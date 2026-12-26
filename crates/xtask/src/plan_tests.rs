@@ -381,7 +381,7 @@ fn benchmarks_are_compiled_when_they_the_compiler_or_std_change() {
     assert_eq!(p.goldens, Goldens::None);
     assert!(p.filterset().unwrap().contains("binary(bench_programs)"));
     // Every veltc test binary, `bench_programs` among them, runs for these.
-    assert_eq!(plan(&["std/db/index.velt"]).veltc, Veltc::All);
+    assert_eq!(plan(&["std/hash/index.velt"]).veltc, Veltc::All);
     assert_eq!(plan(&["crates/velt_sema/src/check.rs"]).veltc, Veltc::All);
 }
 

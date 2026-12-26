@@ -1,0 +1,12 @@
+<i title="none">{'id':'id 1, a long text','title':'t','list':[1,2]}</i>
+<i title="none">{'id':'id 1, a long text','title':'t','list':[1,2]}</i>
+<i title="none">{'id':'after','title':'t','list':[1,2]}</i>
+<i title="k">{'id':'id 2, a long text','title':'called once','kind':'k'}<b>child</b></i>
+<i title="spread">{'kind':'spread','id':'id 3, a long text'}</i>
+<i title="after">{'id':'id 4, a long text','kind':'after'}</i>
+<i title="none">{'id':'id 6, a long text','a':3,'b':2}</i>
+<i title="none">{'id':'wrapped id 1, a long text','title':'t','list':[1,2]}</i>
+<b><i title="none">{'id':'wrapped id 1, a long text','title':'t','list':[1,2]}</i><i title="none">{'id':'last','title':'t','list':[1,2]}</i></b>
+<i title="none">{'id':'id 7, a long text'}</i>
+<i title="none">{'id':'plain'}</i>
+id,title,list 7

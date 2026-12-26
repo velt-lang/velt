@@ -309,6 +309,12 @@ impl FnCx<'_, '_> {
         {
             return self.method_object_for(props, exp, span);
         }
+        // `{ ...u }` of a union: one literal a member (union_members.rs).
+        if super::spread::has_spread(props) {
+            if let Some(h) = self.union_spread(props, exp, span) {
+                return h;
+            }
+        }
         // A union's member by the literal's discriminants or fields (`union_member_for`).
         let exp = match self.union_literal_member(props, exp) {
             Ok(Some(d)) if self.cx.dynamic(d).is_some() => {
@@ -323,6 +329,9 @@ impl FnCx<'_, '_> {
             Err(()) => return self.error_expr(span),
         };
         if let Some(target) = self.literal_iface(exp) {
+            if let Some(h) = self.partial_literal(props, &target, span) {
+                return h;
+            }
             if let Some(h) = self.plain_literal_as_iface(props, &target, span) {
                 return h;
             }
@@ -405,10 +414,11 @@ impl FnCx<'_, '_> {
         for (name, value) in &ps {
             let h = self.prop_value_site(name, *value, dynamic, (fields.len(), &mut ms));
             let h = if dynamic { h } else { self.held_to_first(h) };
-            fields.push((name.name.clone(), h.ty));
+            let (h, field) = self.deletable_field(name, h, dynamic);
+            fields.push(field);
             hs.push(h);
         }
-        let (def, type_args) = self.anon_def(&fields);
+        let (def, type_args) = self.cx.anon_def_with(&fields, self.module);
         self.cx.note_method_field_sites(def, ms);
         self.note_anon_written(def, ps.iter().map(|(_, v)| *v));
         // Its own order, the declaration's: a field-only interface of these fields shares this

@@ -11,8 +11,7 @@
 //! Otherwise they return an operand like JS: `a || b` is `a` when `a` is truthy, else `b`; `a &&
 //! b` is `b` when `a` is truthy, else `a`. The type is TypeScript's: the left side's (without
 //! `null` for `||`) joined with the right side's, a union when they differ. On a nullable object
-//! `a || b` is `a ?? b`, and `a && b` is `b` when `a` is there, else the `null` or `undefined`
-//! that `a` is.
+//! `a || b` is `a ?? b`, and `a && b` is `b` when `a` is there, else `a`.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -96,7 +95,10 @@ impl FnCx<'_, '_> {
                 .expect("ICE: truthiness of a union value"),
             Test::Enum(d) => self.enum_truthy(h, d),
             Test::Const(c) => self.then_const(h, c),
-            Test::Object if self.may_hold_nothing(h.ty) => self.generic_truthy(h),
+            Test::Object if self.may_hold_nothing(h.ty) => {
+                let (held, test) = (h.clone(), self.generic_truthy(h));
+                self.bool_if_undefined(&held, false, test)
+            }
             Test::Object => self.object_truthy(h),
             Test::Generic => self.generic_truthy(h),
             Test::Dynamic => self.intrinsic(Intrinsic::AnyTruthy, vec![h], b, span),
@@ -397,12 +399,16 @@ impl FnCx<'_, '_> {
         // The right side runs when the left one is truthy (`&&`) / falsy (`||`).
         let facts = if is_and { when_true } else { when_false };
         // No `bool` hint unless one is expected: `a && a.b && a.b.c` chains values.
-        let hint = exp.filter(|t| *t == b);
+        let hint = (exp.filter(|t| *t == b)).or_else(|| self.bool_element(is_and, lhs, exp));
         // `v && x` is `v`'s own `null` in Node (`cast_null.rs`).
         self.null_kept_by_and = is_and && hint.is_none();
         self.left_asks(is_and, lhs, exp, span);
-        let l = self.only_tested(lhs, |s| {
-            s.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow))
+        // `u && u.length` with `u` a copy of a place that may have been cleared since its test
+        // is what the test left (`await_cleared`), as `u?.length` is.
+        let left = is_and && exp.is_none() && self.is_awaited_copy(lhs) && self.narrowed_copy(lhs);
+        let l = self.only_tested(lhs, |s| match left {
+            true => s.payload_expr(lhs, None, Want::Borrow),
+            false => s.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow)),
         });
         self.null_kept_by_and = false;
         if self.rejected(l.ty) {
@@ -416,7 +422,10 @@ impl FnCx<'_, '_> {
             let r = self.scoped(&facts, |s| s.cond(rhs));
             return self.logic_op(is_and, l, r, span);
         }
-        let l = renullable_object(self, l);
+        let l = match left {
+            true => l,
+            false => renullable_object(self, l),
+        };
         if self.cx.ty.core(l.ty) == Some(self.cx.ty.never) {
             // `r` is always `null` or `undefined` (a variable holding a `void` result): `r || x`
             // is `x`, after `r`, and `r && x` is `r`.
@@ -521,6 +530,7 @@ impl FnCx<'_, '_> {
             self.force_move(&mut l);
             let missing = self.only_missing(&l);
             let t = self.new_local("<operand>", lty, false, lspan, LocalKind::Temp);
+            self.note_std_ints(t, &l);
             if missing {
                 (self.f.index_reads).insert(t, vec![super::index_locals::Held::ALWAYS]);
             }

@@ -19,14 +19,14 @@
 //!
 //! A function may give back a wrapper if it casts a value to `T`, returns a value held as `any`, or
 //! names a function that may ([`Wrapped::of`]: `outer(f) { return limited(f); }`). What a call
-//! reaches through a value or an interface isn't known: there any function of the program may be
-//! it. All this is told by the source alone, before any body is checked, so a call's type doesn't
+//! reaches through a value or an interface of the program isn't known: there any of its functions
+//! may be it. One of std (`new Set()`) gives back none. All this is told by the source alone, before any body is checked, so a call's type doesn't
 //! depend on which body was checked first. Too many only widens what a `catch` takes.
 
 use std::rc::Rc;
 
 use rustc_hash::FxHashSet;
-use velt_common::Span;
+use velt_common::{FileId, Span};
 use velt_syntax::ast::{self, ExprKind as E, TypeExprKind as K};
 use velt_syntax::visit::{self, Visit};
 
@@ -42,6 +42,8 @@ use crate::types;
 pub(crate) struct Wrapped {
     marked: FxHashSet<Span>,
     others: FxHashSet<Span>,
+    /// The files of std, whose functions give back no wrapper of the program's.
+    std: FxHashSet<FileId>,
 }
 
 /// A function with a type parameter `T` in the type of its parameters `params`.
@@ -258,7 +260,7 @@ impl<'a> Visit<'a> for Found<'a> {
 impl Wrapped {
     /// The functions that may give back a wrapper: those that make one, and those that name one of
     /// these, by any of its names.
-    fn of(found: Found) -> Self {
+    fn of(found: Found, std: FxHashSet<FileId>) -> Self {
         let mut marked = FxHashSet::default();
         let mut names: FxHashSet<&str> = FxHashSet::default();
         let mut left = found.generics;
@@ -283,12 +285,14 @@ impl Wrapped {
         Wrapped {
             others: &found.others - &marked,
             marked,
+            std,
         }
     }
 
     /// May the call of a function with the parameter whose name is at `param` give back a wrapper?
     fn may(&self, param: Span) -> bool {
-        self.marked.contains(&param) || !self.marked.is_empty() && !self.others.contains(&param)
+        let unknown = !self.others.contains(&param) && !self.std.contains(&param.file);
+        self.marked.contains(&param) || !self.marked.is_empty() && unknown
     }
 }
 
@@ -302,7 +306,8 @@ impl Ctx<'_> {
         for m in self.modules.iter().filter(|m| !m.is_std) {
             visit::walk_module(&m.ast, &mut found);
         }
-        let found = Rc::new(Wrapped::of(found));
+        let std = self.modules.iter().filter(|m| m.is_std).map(|m| m.file);
+        let found = Rc::new(Wrapped::of(found, std.collect()));
         self.wrapped_params = Some(found.clone());
         found
     }
@@ -311,10 +316,19 @@ impl Ctx<'_> {
 impl FnCx<'_, '_> {
     /// The type arguments `args` of a call of `c`, those that a wrapper is given back as with what it
     /// may throw (module docs).
-    pub(crate) fn wrapper_errors(&mut self, c: &Callable, mut args: Vec<TyId>) -> Vec<TyId> {
-        // A function of std gives back no wrapper as its caller's type.
-        if c.js_numbers {
-            return args;
+    pub(crate) fn wrapper_errors(&mut self, c: &Callable, args: Vec<TyId>) -> Vec<TyId> {
+        let mut slots: Vec<Option<TyId>> = args.iter().copied().map(Some).collect();
+        self.wrapper_slots(c, &mut slots);
+        (slots.into_iter().zip(args))
+            .map(|(s, a)| s.unwrap_or(a))
+            .collect()
+    }
+
+    /// [`Self::wrapper_errors`] of the type arguments known so far, for an argument whose own type
+    /// comes from theirs.
+    pub(crate) fn wrapper_slots(&mut self, c: &Callable, args: &mut [Option<TyId>]) {
+        if !(args.iter().flatten()).any(|&t| matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. })) {
+            return;
         }
         let mut given = vec![];
         types::collect_params(&self.cx.ty, c.ret, &mut given);
@@ -322,13 +336,12 @@ impl FnCx<'_, '_> {
             let mut named = vec![];
             types::collect_params(&self.cx.ty, p.ty, &mut named);
             for k in named.into_iter().filter(|k| given.contains(k)) {
-                let t = args.get(k as usize).copied();
+                let t = args.get(k as usize).copied().flatten();
                 if let Some(t) = t.and_then(|t| self.wrapper_type(c, p.span, k as usize, t)) {
-                    args[k as usize] = t;
+                    args[k as usize] = Some(t);
                 }
             }
         }
-        args
     }
 
     /// The type `t` of type parameter `k` of `c`, in the type of its parameter whose name is at
@@ -348,6 +361,8 @@ impl FnCx<'_, '_> {
             return None;
         }
         let throws = self.cx.any_type()?;
+        // The promise of an async wrapper rejects with its errors.
+        let ret = self.open_promise_error(ret);
         Some(self.cx.ty.intern(TyKind::FnPtr {
             params,
             ret,

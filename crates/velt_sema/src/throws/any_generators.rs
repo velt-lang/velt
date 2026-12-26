@@ -12,6 +12,7 @@ use velt_common::Span;
 
 use super::any_calls::{larger_than, std_class, subst, MAX_NESTING, MAX_TYPES, MAX_TYPE_SIZE};
 use crate::ctx::Ctx;
+use crate::defs::IfaceMethod;
 use crate::hir::{DefId, TyId, TyKind};
 
 impl Ctx<'_> {
@@ -33,8 +34,12 @@ impl Ctx<'_> {
             if self.error_outside(had, Some(any)).is_none() {
                 continue;
             }
-            if let Some(site) = cast.and_then(|c| self.promise_site_in(c, g)) {
-                self.seed_site_with(site, any);
+            // Each one written in the assertion (`{ a: Generator<T>; b: Generator<T>[] }`).
+            let sites = cast.map_or(vec![], |c| self.promise_sites_in(c, g));
+            if !sites.is_empty() {
+                for s in sites {
+                    self.seed_site_with(s, any);
+                }
                 continue;
             }
             let from = self.with_rejection_error(g, any);
@@ -43,6 +48,54 @@ impl Ctx<'_> {
                 self.fn_sites.any_loose.push((closure, g));
             }
         }
+    }
+
+    /// Does generator type `g` say that it throws?
+    pub(crate) fn generator_takes_errors(&self, g: TyId) -> bool {
+        self.rejection_error(g).is_some_and(|e| e != self.ty.never)
+    }
+
+    /// May the function of type `f`, a member of an object literal held as `any`, fill method `m`
+    /// of an interface, both returning a generator? What the literal's throws goes to the
+    /// generator type the interface's method is written with, as where the literal is stored as
+    /// the interface, and the program is checked again. Not where that gave errors
+    /// (`Ctx::without_any_calls`): the conversion then stops when it runs.
+    pub(crate) fn seed_slot_generator(&mut self, f: TyId, m: &IfaceMethod, full: &[TyId]) {
+        let TyKind::FnPtr { ret, .. } = *self.ty.kind(f) else {
+            return;
+        };
+        let want = self.subst(m.ret, full);
+        if !self.is_generator_type(ret) || !self.is_generator_type(want) {
+            return;
+        }
+        let (allowed, throws) = (self.rejection_error(want), self.rejection_error(ret));
+        if self.error_outside(allowed, throws).is_none() || self.fn_sites.seeds.any_loose_off {
+            return;
+        }
+        if let (Some(site), Some(e)) = (self.written_promise_site(m.span, m.ret), throws) {
+            if self.seed_site_with(site, e) {
+                self.fn_sites.found.any_loose = true;
+            }
+        }
+    }
+
+    /// Is each generator of type `from` one of type `to`, which takes `any`'s errors: of the same
+    /// class and values, given and taken (velt_vir `async_fn/gen_error.rs`)?
+    pub(crate) fn one_generator(&mut self, from: TyId, to: TyId) -> bool {
+        let (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) =
+            (self.ty.kind(from).clone(), self.ty.kind(to).clone())
+        else {
+            return false;
+        };
+        d == e
+            && self.any_generator_casts
+            && self.is_generator_class(d)
+            && ys.get(1).copied() == self.any_type()
+            && (xs.iter().zip(&ys).enumerate()).all(|(i, (x, y))| i == 1 || self.one_type(*x, *y))
+    }
+
+    fn is_generator_type(&self, t: TyId) -> bool {
+        matches!(self.ty.kind(t), TyKind::Adt(d, _) if self.is_generator_class(*d))
     }
 
     /// Is `d` the async generator class, in a program that takes a generator out of an `any`?

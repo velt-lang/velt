@@ -311,6 +311,7 @@ pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
     cx.lazy.live.promises = assumed.promises;
     cx.lazy.live.host_text = assumed.host_text;
     cx.lazy.stubs.demand_at_check(&assumed.hooks);
+    cx.lazy.stubs.not_linked = assumed.own.clone();
 }
 
 /// The live definitions for lowering to check against (`hir::Program::live`), when it does, with
@@ -387,7 +388,7 @@ fn demand_hooks(cx: &mut Ctx) -> bool {
     }
     let mut marked = false;
     for h in newly_demanded(before, now).filter(|h| !constructs::gated(h.name)) {
-        if super::hook_stubs::declared_lowered(cx, h) {
+        if super::hook_stubs::declared_lowered(cx, h) || crate::std_known::unneeded(cx, h) {
             continue;
         }
         cx.demand_std(&h.module());
@@ -497,9 +498,8 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     cx.lazy.live.held.roots.extend(&w.formats);
     cx.lazy.live.held.targs.extend(&w.targs);
     for &t in &w.conversions {
-        if !cx.lazy.record_conversion {
-            let holds = super::holds_string_record_once(cx, t);
-            cx.lazy.record_conversion = holds;
+        if !cx.lazy.record_to && super::holds_string_record_once(cx, t) {
+            (cx.lazy.record_conversion, cx.lazy.record_to) = (true, true);
         }
     }
     cx.lazy.live.kinds |= w.kinds;

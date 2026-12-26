@@ -230,7 +230,7 @@ drivers (`velt/db/sqlite`, `velt/db/postgres`, `velt/db/redis`) are packages in 
 public std APIs, so that anyone could write them. Each has `src/lib.velt`
 (its API, named re-exports), `tests/`, a `README.md`, and `native/` and `docs/` where it needs
 them; `crates/veltc/tests/packages.rs` runs `velt test` in every package here. What the drivers and the
-server need from std is public API: `velt/db` decodes rows and binds parameters, `velt/net/http`
+server need from std is public API: `velt/generate` for code per row type, `velt/net/http`
 has the server-side parts of `Request` and `Response`, `velt/net/http/h2` the HTTP/2 framing, and
 `velt/dev` the graceful stop on reload and word of hot swaps.
 

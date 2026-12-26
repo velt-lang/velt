@@ -55,10 +55,11 @@ an object still held lives on, and its last drop doesn't run the hook again.
   `[Symbol.dispose]` and no `Name { … }` literal (an object literal where the type is known, or
   `{ … } as Name`). A struct has no identity: `==`, `===`, `includes` and `Map`/`Set` keys
   compare its content (numbers by their bits, so a `NaN` equals itself when the bits match and
-  `-0` is not `0`; strings by text; objects inside by identity), and the hash agrees. A struct
-  whose fields are all Copy is Copy. The prelude's `Mutex`, `RwLock`, `Atomic` and `ThreadLocal`
-  are declared with `struct` to be stored inline but are places, not values: none of this
-  applies to them.
+  `-0` is not `0`; strings by text; objects inside by identity), and the hash agrees. An optional
+  field that is there and holds `undefined` differs from one left out, as `in` and `Object.keys`
+  tell them apart; so it is for a struct held as `any`. A struct whose fields are all Copy is Copy.
+  The prelude's `Mutex`, `RwLock`, `Atomic` and `ThreadLocal` are declared with `struct` to be
+  stored inline but are places, not values: none of this applies to them.
 
 ### Strings
 
@@ -402,7 +403,14 @@ reaches it through one of the places above, never through a runtime hook of its 
   (`ownership/local_async/types.rs`). A callback that spawns its argument is followed per call
   site (`crossing_params`), and a crossing value whose type mentions a type parameter crosses
   with that parameter's instantiations, so one spawn helper does not make every closure of its
-  function type cross. Where the analysis does not follow a path, the transfer at the boundary
+  function type cross. What a thrown or rejected value of a dynamic type holds (`catch (e)`, the
+  error of a `Promise<T, any>`) isn't followed, as it may be anything the program throws: when
+  the transfer ends, a closure in it that changes a captured variable, itself or through a
+  closure it captured, panics while the task that made it still holds the closure or the variable
+  (`Program::closure_changes`, velt_vir `lower/glue/closure_left.rs`). Held is enough, also where
+  the task doesn't use it again. An arrow in a class field given to the program's own `spawn`, by itself or in its
+  object, isn't reported for changing `this`: the two hold each other, so the counts don't tell
+  whether anything else holds them. Where the analysis does not follow a path, the transfer at the boundary
   still copies what is shared, and the many-threads check (`lower/glue/many.rs`) panics on the
   rest; a captured variable's cell that crosses through a spawn of a function value is guarded
   only by the analysis.
