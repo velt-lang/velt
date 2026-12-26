@@ -36,6 +36,13 @@ export const DATA: usize = 80;
 export const TAKEN: usize = 88;
 const BYTES: usize = 96;
 
+/** An operation's result (std/net/tls/engine_handle.velt): it is done. */
+export const DONE: i64 = 0;
+/** It needs more bytes from the socket. */
+export const MORE: i64 = -1;
+/** The connection failed (`errorCode`, `errorText`). */
+export const FAILED: i64 = -2;
+
 /** Given to the engine in place of a count: the socket's stream ended. */
 export const ENDED_NOW: i64 = -1;
 

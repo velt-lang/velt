@@ -3,20 +3,16 @@
 // the connection that owns the socket is to move (std/net/tls/handle_block.velt).
 
 import { Uint8Array } from "velt/lang/typed_array/uint8_array";
-import { ByteStream, TryStream } from "velt/net/byte_stream";
+import { DirectStream } from "velt/net/direct_stream";
 import * as b from "velt/net/tls/handle_block";
 import { bytesAt } from "velt/net/tls/bytes_at";
 
 /** The transport of the engine in block `at`. It keeps no state of its own, so a copy is as good. */
-export struct HandlePipe implements TryStream {
+export struct HandlePipe implements DirectStream {
   private at: usize;
 
   static of(at: usize): HandlePipe {
     return { at: at };
-  }
-
-  tryStream(): TryStream | null {
-    return this;
   }
 
   /** The bytes that arrived since the last call, which are in place already; else asks for more. */
@@ -54,17 +50,5 @@ export struct HandlePipe implements TryStream {
 
   close() {
     b.store(this.at, b.CLOSED, 1);
-  }
-
-  async readInto(buf: Uint8Array): Promise<number | null> {
-    panic("ICE: a TLS engine behind a handle never waits");
-  }
-
-  async writeBytes(data: u8[] | Uint8Array, start: number, end?: number): Promise<void> {
-    panic("ICE: a TLS engine behind a handle never waits");
-  }
-
-  async halfClose(): Promise<void> {
-    panic("ICE: a TLS engine behind a handle never waits");
   }
 }
