@@ -65,6 +65,7 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
     cx.lazy.stubs.hook_of(d)
 }
 
+pub(crate) use live::roots::finish_kept;
 pub(crate) use live::{
     mark_hooks, never_made, note_facts, note_new_facts, program_notes, walk_again, OWN_JSON_MODULE,
 };

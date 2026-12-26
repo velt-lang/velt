@@ -582,7 +582,9 @@ impl FnLower<'_, '_> {
             self.format_inspect(&buf, p, ty, m, &depth);
         } else if let Some(kind) = self.cx.weak_class(ty).filter(|k| *k != "WeakRef") {
             self.format_weak(&buf, &place, ty, kind, &depth);
-        } else if !self.format_collection(&buf, &place, ty, &depth) {
+        } else if !self.format_collection(&buf, &place, ty, &depth)
+            && !self.format_error(&buf, &place, ty, &depth)
+        {
             // An object literal's struct made a class (a method using `this`) prints as the
             // literal it is too: `Ctx::hidden_struct_def`'s `<interface> literal` name.
             let literal = matches!(self.cx.kind(ty), TyKind::Adt(d, _)

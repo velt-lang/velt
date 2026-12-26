@@ -366,6 +366,21 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> hir::Expr {
+        let outer = self.note_falsy_unused(op, lhs, rhs, span);
+        let h = self.logical_operands(op, lhs, rhs, exp, want, span);
+        self.falsy_unused.truncate(outer);
+        h
+    }
+
+    fn logical_operands(
+        &mut self,
+        op: ast::BinaryOp,
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+        exp: Option<TyId>,
+        want: Want,
+        span: Span,
+    ) -> hir::Expr {
         let b = self.cx.ty.bool_;
         let is_and = op == ast::BinaryOp::And;
         let caught = self.decided_by_caught(lhs, if is_and { "&&" } else { "||" }, lhs.span);
@@ -581,6 +596,10 @@ impl FnCx<'_, '_> {
             // `n || d` with `d: number`: the integer literal type is that `number` too.
             _ if r.ty == self.cx.ty.f64 => (self.int_literal_as_number(left), r),
             _ => (left, r),
+        };
+        let (left, r) = match is_and && self.falsy_unused.contains(&span) {
+            true => self.falsy_any_left(left, r, span),
+            false => (left, r),
         };
         // An `any` on the right makes the value an `any`, as for a conditional (`any_arms`): `s ||
         // o.name` with `s: string` is `o.name` as it is, a number or `undefined` too (#5458).

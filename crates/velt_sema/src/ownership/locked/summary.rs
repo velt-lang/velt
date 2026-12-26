@@ -221,19 +221,20 @@ impl Summaries {
     /// use: its callee's summary, or the union of the summaries of the methods a dispatched call
     /// may run.
     pub(super) fn promised(&self, callee: &Callee, span: Span) -> u64 {
-        match callee {
-            Callee::Def(g, _) => self.get(*g).map_or(0, |s| s.promises),
-            _ if dispatched(callee) => {
-                let mut out = 0;
-                for &t in self.dispatch.targets(span) {
-                    let Some(s) = self.get(t.0) else { continue };
-                    let args = bits_of(s.promises).filter_map(|p| self.dispatch.arg_of(t, p));
-                    out |= args.fold(0, |b, a| b | bit(a));
+        self.hidden_promised(span)
+            | match callee {
+                Callee::Def(g, _) => self.get(*g).map_or(0, |s| s.promises),
+                _ if dispatched(callee) => {
+                    let mut out = 0;
+                    for &t in self.dispatch.targets(span) {
+                        let Some(s) = self.get(t.0) else { continue };
+                        let args = bits_of(s.promises).filter_map(|p| self.dispatch.arg_of(t, p));
+                        out |= args.fold(0, |b, a| b | bit(a));
+                    }
+                    out
                 }
-                out
+                _ => 0,
             }
-            _ => 0,
-        }
     }
 
     /// The arguments (indices among the `n` of the `new` at `span`) the object it makes holds:
@@ -526,6 +527,7 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
         if skip {
             return;
         }
+        (self.callees).extend(self.s.dispatch.hidden(span).iter().map(|t| t.0));
         if let Callee::Def(g, _) = callee {
             self.callees.insert(*g);
         } else if dispatched(callee) {

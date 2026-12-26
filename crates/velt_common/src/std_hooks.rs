@@ -593,17 +593,24 @@ with_outside_hooks! {
     /// The mirror written back to the original after a change through the view.
     array_view_flush => lang_hooks_array_view, "arrayViewFlush", sig(<A>(&ArrayView(A)) -> void), lowered;
     /// The mirror kept as it is before a write into it by address (a C buffer, `readSync`).
-    array_view_keep => lang_hooks_array_view, "arrayViewKeep", sig(<A>(&mut ArrayView(A)) -> void), lowered;
+    array_view_keep => lang_hooks_array_view_bytes, "arrayViewKeep", sig(<A>(&mut ArrayView(A)) -> void), lowered;
     /// After that write: the elements it changed written back to the original.
-    array_view_flush_kept => lang_hooks_array_view, "arrayViewFlushKept", sig(<A>(&mut ArrayView(A)) -> void), lowered;
+    array_view_flush_kept => lang_hooks_array_view_bytes, "arrayViewFlushKept", sig(<A>(&mut ArrayView(A)) -> void), lowered;
     /// `array_view_flush` of the mirror's elements from an index on (after a `push`).
     array_view_flush_from => lang_hooks_array_view, "arrayViewFlushFrom", sig(<A>(&ArrayView(A), usize) -> void), lowered;
+    /// `truncate` of a view: the original cut, nothing converted.
+    array_view_truncate => lang_hooks_array_view, "arrayViewTruncate", sig(<A>(&mut ArrayView(A), usize) -> void), lowered;
+    /// `push` onto a view: onto its mirror and its original, nothing converted.
+    array_view_push => lang_hooks_array_view, "arrayViewPush", sig(<A>(&mut ArrayView(A), move A) -> void), lowered;
     /// `length` of a view: the original's, nothing converted.
     array_view_len => lang_hooks_array_view, "arrayViewLen", sig(<A>(&ArrayView(A)) -> usize), lowered;
     /// Before a read of element `i` of a view: the mirror up to date up to `i`.
     array_view_sync_at => lang_hooks_array_view, "arrayViewSyncAt", sig(<A>(&mut ArrayView(A), usize) -> void), lowered;
     /// Before a store over element `i` of a view: the mirror has a place for it, nothing read.
     array_view_sync_set => lang_hooks_array_view, "arrayViewSyncSet", sig(<A>(&mut ArrayView(A), usize) -> void), lowered;
+    /// `array_view_sync_set` before the store of a value, which stands in the mirror for the
+    /// elements no read asked for: none is converted.
+    array_view_sync_store => lang_hooks_array_view, "arrayViewSyncStore", sig(<A>(&mut ArrayView(A), usize, &A) -> void), lowered;
     /// At a conversion to a view type whose `TypeError` a `catch` takes: the elements not in the
     /// mirror yet converted; `undefined`, or the first failure's message.
     array_view_check => lang_hooks_array_view, "arrayViewCheck", sig(<A>(&mut ArrayView(A)) -> any), lowered;
@@ -622,7 +629,7 @@ with_outside_hooks! {
     /// was replaced, not written into).
     array_view_flush_at => lang_hooks_array_view, "arrayViewFlushAt", sig(<A>(&ArrayView(A), usize, bool) -> void), lowered;
     /// `sort(cmp)` of a view: the mirror sorted by the stable sort and written back.
-    array_view_sort => lang_hooks_array_view, "arrayViewSort", sig(<A, B>(&mut ArrayView(A), &mut Fn((A, A) -> B), &mut Fn((B) -> bool)) -> void), lowered;
+    array_view_sort => lang_hooks_array_view_sort, "arrayViewSort", sig(<A, B>(&mut ArrayView(A), &mut Fn((A, A) -> B), &mut Fn((B) -> bool)) -> void), lowered;
 
     // tuple_view.velt: a tuple viewed as a tuple of other element types (`velt_vir` `tuple_view.rs`).
     /// One tuple view's state: the original.

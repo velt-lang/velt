@@ -1,0 +1,21 @@
+// A type that would grow without end is no error where nothing uses it, also in a program that
+// looks for cycles of objects over all its types, as one with a proxy does.
+class Node<X> {
+  v: X | null = null;
+  next: Node<{ x: X }> | null = null;
+}
+
+interface List<X> {
+  v: X;
+  next: List<X | { k: X }> | null;
+}
+
+type Grown<X> = { v: X; next: Grown<{ x: X }> | null };
+type Named = Grown<number>;
+
+interface Holder {
+  held: Named;
+}
+
+const p = new Proxy({ a: 1 }, {});
+console.log("not used", p.a);

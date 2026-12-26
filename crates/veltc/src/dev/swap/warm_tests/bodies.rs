@@ -118,11 +118,11 @@ export function last(xs: number[]): number { return xs[7]; }
         now = now.replacen(from, to, 1);
         let out = d.reload(&[("app.velt", &now)]);
         assert!(matches!(out, Reload::Warm), "{from}: {out:?}");
-        // (One more function passed to `map` is one more its parameter may be: lowered whole.)
+        // (One more function passed to `map` is one more instance of it: lowered whole.)
         let whole = d.whole.clone().unwrap_or_default();
         match to.contains("map") {
             true => assert!(
-                whole.contains("may reach a function value"),
+                whole.contains("tells lowering something new"),
                 "{from}: {whole}"
             ),
             false => assert_eq!(whole, "", "{from}: lowered whole"),
@@ -283,7 +283,7 @@ function main() {
         1,
     );
     // The type of `g` is the same: any function may throw. The program had no error before.
-    refused(&reloads(src, &[thrown.clone()]), "std");
+    refused(&reloads(src, std::slice::from_ref(&thrown)), "std");
     // Where it had one, the reload is the program a cold build makes.
     let h = "function h(n: number): number { if (n > 5) throw new Error(\"h\"); return n; }
 console.log(h(1));

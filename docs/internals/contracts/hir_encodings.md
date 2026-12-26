@@ -292,7 +292,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
 ## Async closures, locks and JSON
 - An async fn's `FnDef::ret` is the body's return type `T` (the call's type is `Promise<T>`).
 - `spawn` accepts a promise value or an async closure. Promise errors: see "Errors" below.
-- `Mutex<T>` is the prelude struct `{ lock: u64; value: T }` (std/prelude/sync.velt);
+- `Mutex<T>` is the prelude struct `{ lock: u64; value: T; suspects: u64 }` (std/prelude/sync.velt);
   `m.with(f)` is `Intrinsic::MutexWith`, which calls `f` with the value by reference.
 - `JsonError` and `JsonValue` are the prelude's classes, found by qualified name. Optional fields
   are `T | undefined` fields (`T | null | undefined` for `a?: T | null`) with an `undefined`
@@ -696,7 +696,9 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
 ## Discriminated unions
 - No encoding of their own: a union of object types sharing a literal-typed field is an ordinary
   union enum (see "Union types"); the discriminant field is a zero-sized literal field of each
-  member, so the member's variant index *is* the tag. Object types `{ a: T }` written in types
+  member, so the member's variant index *is* the tag. (A value that is a view of an object whose tag
+  the program may write through another name asks that object at each `Match`: `ObjectViews::tested`,
+  velt_vir `live_tags.rs`.) Object types `{ a: T }` written in types
   are the same `AdtKind::Anon` defs as object literals of that shape.
 - `x.kind == "lit"` is a bool `Match` on `x` with `Variant { args: [Wildcard] }` arms for the
   members with that discriminant; `x.kind` as a value (and any field all members have) is a
@@ -1079,7 +1081,9 @@ functions with a written clause.
   freezes (an element store, `length =`, and `push`, `pop`, `shift`, `unshift`, `splice`,
   `fill`, `copyWithin`, `sort`, `reverse`) and calls `frozenArrayWrite` / `frozenArrayFail`
   (std/lang/hooks/frozen.velt), which throw the `TypeError` of the first write Node's algorithm
-  makes. No `Program` field: which array types are frozen is a lowering fact.
+  makes. A write through `any` tests the mark in the array's slot, which gives back the message
+  `frozenArrayRefusal` has for it as `ST_REFUSED` (`any_frozen_array.rs`). No `Program` field: which array
+  types are frozen is a lowering fact.
 - `FieldDef::private` (additive): the field is declared `private` (in the type or the base class
   that declares it; interface fields never are). `console.log` / `inspect` leave out private
   fields of zero size (std's `runtime` markers); other `private` fields show, as in Node; `#x`

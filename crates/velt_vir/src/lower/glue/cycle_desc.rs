@@ -1,7 +1,7 @@
 //! What the cycle collector (#3119; docs/internals/design/cycles.md "The collector", rt_abi.md
 //! "Cycle collector") needs of a cycle-capable class: its descriptor, six words of static data
-//! (its trace glue, dispose glue, field drop glue and free glue, each taking the object as one
-//! word, whether it may hold what trace glue does not report, and the glue that clears the weak
+//! (its trace glue, dispose glue and field drop glue, each taking the object as one word, the size
+//! of its block, whether it may hold what trace glue does not report, and the glue that clears the weak
 //! references to the object), the glue behind them, and the program's table of `(trace glue,
 //! descriptor)` pairs that std's first collection copies and sorts (`entry.rs`).
 //! The collector finds a type by its trace glue's address, so no link may fold identical functions
@@ -11,6 +11,7 @@
 //! first, then every object's fields, then every block, so no dispose sees a field another
 //! object's drop released. `ObjDrop` does the three for one object; these are its parts.
 
+use super::super::boxing::refs::Node;
 use super::super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::super::operand::proj;
 use super::super::record::{self, Say};
@@ -29,12 +30,11 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(obj), Rvalue::Use(at));
         match g {
             Glue::CycleDispose => self.cycle_dispose_body(obj, ty),
-            Glue::CycleFields => self.cycle_fields_body(obj, ty),
             Glue::CycleGone => {
                 self.weak_gone(Operand::Copy(Place::local(obj)));
                 self.terminate(Terminator::Return(unit()));
             }
-            _ => self.cycle_free_body(obj, ty),
+            _ => self.cycle_fields_body(obj, ty),
         }
     }
 
@@ -117,19 +117,25 @@ impl FnLower<'_, '_> {
         if self.dead() || !self.cx.collects_cycles() || !self.has_cycle_roots() {
             return run(self);
         }
-        hooks::cycle_hold(self, Construct::Cycles).emit(self);
+        let before = self.temp(vir::Ty::U64);
+        hooks::cycle_hold(self, Construct::Cycles).emit_to(self, Place::local(before));
         let key = self.temp(vir::Ty::U8);
-        let let_go: crate::lower::cleanup::Awaited = std::rc::Rc::new(|lw| {
-            hooks::cycle_unhold(lw, Construct::Cycles).emit(lw);
-        });
+        let let_go: crate::lower::cleanup::Awaited =
+            std::rc::Rc::new(move |lw| lw.cycle_unhold(before));
         let held = self.pads.popped.len();
         let entry = super::super::DropEntry::Run(key, let_go.clone(), let_go);
         self.pads.popped.push(entry);
         run(self);
         self.pads.popped.truncate(held);
         if !self.dead() {
-            hooks::cycle_unhold(self, Construct::Cycles).emit(self);
+            self.cycle_unhold(before);
         }
+    }
+
+    /// Std's `cycleUnhold`, given what `cycleHold` gave.
+    fn cycle_unhold(&mut self, before: vir::Local) {
+        let before = ty::U64::arg(Operand::Copy(Place::local(before)));
+        hooks::cycle_unhold(self, Construct::Cycles, before).emit(self);
     }
 
     /// At the program's normal end: std's `cyclesExit`, where the end can tell that cyclic
@@ -166,19 +172,16 @@ impl FnLower<'_, '_> {
             (self.cx.boxing.cycles.0.as_ref()).is_some_and(|c| !c.walked.is_empty())
         })
     }
-
-    /// `Glue::CycleFree`: the block of `ObjDrop`, its fields gone.
-    fn cycle_free_body(&mut self, obj: vir::Local, ty: TyId) {
-        self.object_free(Operand::Copy(Place::local(obj)), ty);
-        self.terminate(Terminator::Return(unit()));
-    }
 }
 
 impl super::super::Cx<'_> {
-    /// The descriptor of cycle-capable class `ty` (made once): `{ trace, dispose, fields, free,
-    /// hides, gone }`, `dispose` 0 for a class without a `[Symbol.dispose]()`, `hides` 1 for one
-    /// whose objects may hold references its trace glue does not report ([`Self::hides`]), `gone` 0 for one no
-    /// weak reference refers to.
+    /// The descriptor of cycle-capable class `ty` (made once): `{ trace, dispose, fields, block,
+    /// hides, gone }`, `dispose` 0 for a class without a `[Symbol.dispose]()`, `block` the bytes and
+    /// the header of its counted block (`counted_block`; a number, where a function to free it would be
+    /// one more per class), `hides` 1 for one
+    /// whose objects may hold references its trace glue does not report ([`Self::hides`]), and 2 (a
+    /// bit of its own, filled in with the table: drop_code.rs) for one whose drop may run code of the program, `gone` 0 for one no weak reference
+    /// refers to.
     pub(in crate::lower) fn cycle_desc(&mut self, ty: TyId) -> StaticId {
         record::named("cycle_desc", || ty.say());
         let _apart = record::apart();
@@ -193,7 +196,7 @@ impl super::super::Cx<'_> {
             Some(self.own_trace(ty)),
             disposes.then_some(Glue::CycleDispose),
             Some(Glue::CycleFields),
-            Some(Glue::CycleFree),
+            None,
             None,
             self.weak_capable(ty).then_some(Glue::CycleGone),
         ];
@@ -203,7 +206,15 @@ impl super::super::Cx<'_> {
             .filter_map(|(i, g)| Some(((i * 8) as u32, g?)))
             .map(|(at, g)| (at, Const::Func(self.func(Work::Glue(g, ty)))))
             .collect();
+        debug_assert!(
+            !self.is_generator_obj(ty),
+            "no collection frees a generator"
+        );
+        let layout = vir::Ty::Agg(self.obj_agg(ty));
+        let (size, header) = self.counted_block(layout);
         let mut bytes = vec![0; 48];
+        bytes[24..28].copy_from_slice(&size.to_le_bytes());
+        bytes[28..32].copy_from_slice(&header.to_le_bytes());
         bytes[32] = u8::from(self.hides(ty));
         let id = StaticId(self.statics.len() as u32);
         self.statics.push(StaticData {
@@ -314,9 +325,48 @@ impl super::super::Cx<'_> {
         id
     }
 
+    /// The trace glue of the blocks a collection looks through from the tracked classes `of`: the
+    /// types of [`Self::ways_to_tracked`], and the environments of the closures and the cells of the
+    /// variables they capture that lead to a tracked class. Every function is built by now: a block
+    /// whose trace glue none of them names is one no collection meets, and has no entry.
+    fn cycle_blocks(&mut self, of: Vec<TyId>) -> Vec<vir::FuncId> {
+        let (mut blocks, leads) = self.ways_to_tracked(of);
+        blocks.sort_by_cached_key(|&t| (self.type_key(t), t.0));
+        let mut fns: Vec<TyId> = (leads.iter())
+            .filter_map(|n| match *n {
+                Node::Ty(t) if matches!(self.kind(t), TyKind::FnPtr { .. }) => Some(t),
+                _ => None,
+            })
+            .collect();
+        fns.sort_by_cached_key(|&t| (self.type_key(t), t.0));
+        let (mut envs, mut cells) = (vec![], vec![]);
+        let mut met = FxHashSet::default();
+        for t in fns {
+            for (def, targs) in self.referring_closures(t).iter() {
+                if !met.insert((*def, targs.clone())) {
+                    continue;
+                }
+                let mut owned = self.env_owned(*def, targs);
+                owned.retain(|&(c, _)| leads.contains(&Node::Ty(c)));
+                if !owned.is_empty() {
+                    envs.push(Work::EnvTrace(*def, targs.clone()));
+                }
+                cells.extend(owned.iter().filter(|(_, cell)| *cell).map(|&(c, _)| c));
+            }
+        }
+        cells.sort_by_cached_key(|&t| (self.type_key(t), t.0));
+        cells.dedup();
+        let glue = |g: Glue, tys: Vec<TyId>| tys.into_iter().map(move |t| Work::Glue(g, t));
+        (glue(Glue::Trace, blocks).chain(glue(Glue::WeakBoxTrace, cells)))
+            .chain(envs)
+            .filter_map(|w| self.func_made(w))
+            .collect()
+    }
+
     /// Fills the table `main` registers (`cycle_table`), if it made one, with every descriptor
-    /// made: in the order of their types' names, which the first collection sorts by address. Then the
-    /// blocks to look through, each with the word 1 (std's `BLOCK`) for a descriptor.
+    /// made: in the order of their types' names, which the first collection sorts by address. Then
+    /// the blocks to look through in the same order, each with the word 1 (std's `BLOCK`) for a
+    /// descriptor, and the closures told by their environments' drop entries (`table_envs`).
     pub(in crate::lower) fn cycle_table_fill(&mut self) {
         let Some(table) = self.cycle_table else {
             return;
@@ -324,22 +374,32 @@ impl super::super::Cx<'_> {
         let mut descs: Vec<(TyId, StaticId)> =
             self.cycle_descs.iter().map(|(&t, &d)| (t, d)).collect();
         descs.sort_by_cached_key(|&(t, d)| (self.type_key(t), d.0));
+        let types: Vec<TyId> = descs.iter().map(|&(t, _)| t).collect();
+        let runs = self.drops_run_code(&types);
         let mut relocs = vec![];
         for (i, (t, d)) in descs.iter().enumerate() {
+            self.statics[d.0 as usize].bytes[32] |= u8::from(runs.contains(t)) << 1;
             let own = self.own_trace(*t);
             let trace = self.func(Work::Glue(own, *t));
             relocs.push(((8 + i * 16) as u32, Const::Func(trace)));
             relocs.push(((8 + i * 16 + 8) as u32, Const::Static(*d)));
         }
-        let (blocks, _) = self.ways_to_tracked(descs.iter().map(|(t, _)| *t).collect());
-        let n = descs.len() + blocks.len();
+        let blocks = self.cycle_blocks(descs.iter().map(|(t, _)| *t).collect());
+        let envs = self.table_envs();
+        let n = descs.len() + blocks.len() + envs.len();
         let mut bytes = vec![0u8; 8 + n * 16];
         bytes[..8].copy_from_slice(&(n as u64).to_le_bytes());
-        for (i, t) in blocks.into_iter().enumerate() {
+        let mut blocks_end = 8 + descs.len() * 16;
+        for (i, trace) in blocks.into_iter().enumerate() {
             let at = 8 + (descs.len() + i) * 16;
-            let trace = self.func(Work::Glue(Glue::Trace, t));
             relocs.push((at as u32, Const::Func(trace)));
             bytes[at + 8] = 1;
+            blocks_end = at + 16;
+        }
+        for (i, (drop, trace)) in envs.into_iter().enumerate() {
+            let at = blocks_end + i * 16;
+            relocs.push((at as u32, Const::Func(drop)));
+            relocs.push((at as u32 + 8, Const::Func(trace)));
         }
         let data = &mut self.statics[table.0 as usize];
         data.bytes = bytes;

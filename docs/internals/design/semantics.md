@@ -225,6 +225,14 @@ Hashing an object type or an array as a `Map` key counts it, so its pointer is t
 wherever the map moves it. Granularity is per type: one share of `T[]` anywhere counts every
 `T[]` of the program.
 
+An object literal given straight to a function that doesn't keep it is the exception to the heap: its
+box, count and all, is made in the caller's frame (`frame_literals.rs`, #7470), so that an options
+object costs no block because of code far from the call. Whether a function keeps a parameter is asked
+of the checked program (`kept_params.rs`): it may only read and write the object's fields, test it for
+`null`, and give it to functions that don't keep it either. The count starts at 2, so no release in
+the call is the last one; the caller drops the fields at the end of the statement. Not in `velt dev`,
+where an edit may give the caller a version of the function that keeps the object.
+
 **Why the count lives at `-8`:** a pointer to a boxed value is exactly the pointer the borrow
 ABI passes for an inline value (`&T`). Borrowed parameters, `this`, glue functions and externs
 taking `T*` work unchanged; only owning storage (locals, fields, elements, captures, results)

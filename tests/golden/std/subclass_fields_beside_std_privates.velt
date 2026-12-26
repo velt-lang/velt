@@ -1,0 +1,44 @@
+// A subclass of a std class may use any name for its own fields and methods: std's own members
+// are private names, which no program can meet (#7188).
+
+class Stamp extends Date {
+  constructor(public t: string) {
+    super(3);
+  }
+  parts(): string {
+    return `${this.t}/${this.getTime()}`;
+  }
+  field(name: string): string {
+    return name;
+  }
+  set(ms: number): number {
+    return this.setTime(ms);
+  }
+}
+
+class UiEvent extends Event {
+  kind = "ui";
+  phase = "early";
+  stopped = 0;
+  constructor(type: string) {
+    super(type, { cancelable: true });
+  }
+}
+
+class Bus extends EventTarget {
+  lists: string[] = [];
+}
+
+const s = new Stamp("x");
+console.log(s.t, s.parts(), s.field("f"), s.set(5), s.getTime(), s.toISOString());
+const plain: Date = s;
+console.log(plain.getUTCMilliseconds(), plain.getTime() === s.getTime());
+
+const bus = new Bus();
+bus.addEventListener("go", (e) => {
+  bus.lists.push(e.type);
+  e.preventDefault();
+});
+const e = new UiEvent("go");
+console.log(bus.dispatchEvent(e), e.kind, e.phase, e.stopped, e.type, e.eventPhase);
+console.log(e.defaultPrevented, bus.lists.join());

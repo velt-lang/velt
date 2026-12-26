@@ -701,12 +701,12 @@ owner that takes it to 0 runs an Acquire fence, then drops the value and frees t
 A `Mutex`'s and an `RwLock`'s locks and read mode are std's hooks on every target (no runtime
 has a copy; on WebAssembly's one thread a lock that would wait is a deadlock's panic, std's
 `#word-wait`). Lowering calls them as below, an address passed as a `usize`. An `RwLock<T>`
-starts with its lock words, 19 words (152 bytes), align 8, then the value (std
-`prelude/sync.velt`; §9.2); zero is unlocked and biased, as its zero value makes them.
+starts with its lock words, 19 words (152 bytes), align 8, then the value, then `suspects`
+as a `Mutex`'s (std `prelude/rw_lock.velt`; §9.2); zero is unlocked and biased, as its zero value makes them.
 
 | Hook (std/lang/hooks) | Signature | Notes |
 |---|---|---|
-| `mutexLock` / `mutexUnlock` (mutex.velt) | `(u64* lock)` | `m.with(f)` = lock; call f; unlock. The `Mutex<T>` lock word is 8 bytes, align 8, inside the shared object, unlocked at 0, with nothing to destroy. A compare-and-swap of the whole 64-bit word (bit 0: held; bit 1: threads may be parked on it), and the slow paths of mutex_slow.velt (spin, then park in park_table.velt's queue of the word's address; the unlock wakes the first parked thread, and about every half a millisecond hands the lock straight to it, so it cannot starve). Blocks the thread; bodies must not await. |
+| `mutexLock` / `mutexUnlock` (mutex.velt) | `(u64* lock)` | `m.with(f)` = lock; call f; unlock. The `Mutex<T>` lock word is 8 bytes, align 8, inside the shared object, unlocked at 0, with nothing to destroy; after the value is the word `suspects`, the set of the cycle collector's that the lock keeps (cycles.md; 0: none). A compare-and-swap of the whole 64-bit word (bit 0: held; bit 1: threads may be parked on it), and the slow paths of mutex_slow.velt (spin, then park in park_table.velt's queue of the word's address; the unlock wakes the first parked thread, and about every half a millisecond hands the lock straight to it, so it cannot starve). Blocks the thread; bodies must not await. |
 | `mutexLockChecked` (mutex_slow.velt) | `(u64* lock)` | the lock from code that may run in read mode (§9.1): there it stops the program before locking |
 | `rwRead` (rw_read.velt) | `(u64* lock, u64 reader) -> u64 how` | `rw.read(f)`: the lock shared with other readers; the thread is in read mode (§9.1) until the unlock, which takes `how` back. `reader` is `how & ~7` of an earlier `read` or `write` in the same call of the calling function (never across an `await`: the task may continue on another thread), else 0 |
 | `rwReadUnlock` (rw_read.velt) | `(u64* lock, u64 how)` | the end of the read that returned `how`, on the same thread (callbacks never await) |

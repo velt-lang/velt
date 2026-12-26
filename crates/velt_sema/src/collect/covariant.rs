@@ -243,7 +243,9 @@ pub(super) fn promise_as(cx: &mut Ctx, have: TyId, want: TyId) -> Option<TyId> {
         return None;
     };
     let other = !cx.ty.has_error(x) && !cx.ty.has_error(y) && !cx.same_ty(x, y);
-    (other && settles_as(cx, x, y)).then(|| cx.ty.intern(TyKind::Promise(y, e)))
+    // One that never gives a value (`Promise<never>`) rejects as any promise does (#7440).
+    let settles = other && (x == cx.ty.never || settles_as(cx, x, y));
+    settles.then(|| cx.ty.intern(TyKind::Promise(y, e)))
 }
 
 /// Does a value of type `x` convert to `y` as an error does (`promise_as`)?

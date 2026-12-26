@@ -58,7 +58,7 @@ struct Handed {
     known_calls: Option<std::rc::Rc<super::known_calls::KnownCalls>>,
     assigned_fields: Option<super::index_order::AssignedFields>,
     captured_types: Option<rustc_hash::FxHashSet<hir::TyId>>,
-    reassigned_slots: Option<rustc_hash::FxHashSet<hir::DefId>>,
+    reassigned_slots: Option<super::module_state::Reassigned>,
     fn_writes: Option<super::write_effects::FnWrites>,
     can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
     counted_missed: std::collections::BTreeSet<hir::DefId>,
@@ -128,6 +128,7 @@ pub(super) fn lower_program_kept<'h>(
     keep: bool,
 ) -> Kept<'h> {
     let mut types = hir.types.for_lowering();
+    let endless = velt_sema::expansive_types::unused_endless(hir);
     let mut counted = boxing::Boxing::initial(Whole::new(hir));
     let mut no_await_steps = opts.counted_seed.is_some_and(|s| s.no_await_steps);
     let mut entry_no_steps = false;
@@ -170,7 +171,8 @@ pub(super) fn lower_program_kept<'h>(
         let standing = seed.map(|s| cx.seeded_standing(s));
         cx.take_can_throw(handed.can_throw.take(), standing);
         cx.find_rejecting();
-        cx.find_answered_shapes();
+        cx.lay.endless = Some(endless.clone());
+        cx.find_answered_shapes(&endless);
         cx.proxy_loaded = cx.find_proxy_class().is_some();
         let locs = std::mem::take(&mut handed).give(&mut cx);
         cx.cell_checks = opts.cell_checks;

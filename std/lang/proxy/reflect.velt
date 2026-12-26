@@ -3,7 +3,7 @@
 
 import { ArrayMethod, proxyArrayMethod } from "velt/lang/proxy/array";
 import { inheritedMethod } from "velt/lang/proxy/inherited";
-import { anyTrySet, share } from "velt/lang/intrinsics";
+import { anyTrySet, share, stdUsed } from "velt/lang/intrinsics";
 import { refuseSize } from "velt/lang/proxy/collection";
 import { cutHoles, forgetHole, recordHole } from "velt/lang/proxy/holes";
 import { anyDeletePlain, keySpellsSymbol } from "velt/lang/hooks/any_object";
@@ -136,6 +136,9 @@ export class Reflect {
       }
     }
     if (Array.isArray(target) && (typeof key === "string" || typeof key === "number")) {
+      if (stdUsed("frozenArrays") && "\uFFFFfrozen" in target) {
+        return false;
+      }
       const i = proxyIndex(proxyKey(key) as string);
       if (i >= 0) {
         const n = target.length as number;

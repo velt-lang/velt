@@ -23,6 +23,8 @@ use crate::LowerOptions;
 
 #[path = "kept_answers.rs"]
 mod answers;
+#[path = "reread.rs"]
+mod reread;
 pub(super) use answers::About;
 
 #[path = "kept_places.rs"]
@@ -223,12 +225,13 @@ impl KeptLowering {
         cx.names = std::cell::OnceCell::new();
         // Keyed by this program's types and definitions.
         cx.fn_views = None;
-        cx.known_calls = None;
         cx.hook_externs = std::cell::OnceCell::new();
+        let again =
+            (self.hir.as_deref()).map_or(vec![], |old| reread::others(old, &program, files));
         drop(self.hir.replace(program));
         cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root).into());
         let holds = self.places.of(files);
-        match cx.relower(files, &holds, literals) {
+        match cx.relower(files, &again, &holds, literals) {
             Ok(built) => {
                 let delta = cx.delta(built.into_iter());
                 for (i, f) in &delta.funcs {
@@ -324,10 +327,12 @@ fn refuse(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Option<St
 impl Cx<'_> {
     /// Lower the functions defined in `files` again and those at `holds`, then what they reach that
     /// is not lowered yet, and the functions built from everything else (`velt_main`, the function
-    /// tables). `literals`: only values of literals changed.
+    /// tables). `again`: the definitions whose code may be another ([`reread::others`]).
+    /// `literals`: only values of literals changed.
     fn relower(
         &mut self,
         files: &[FileId],
+        again: &[DefId],
         holds: &FxHashSet<u32>,
         literals: bool,
     ) -> Result<Vec<usize>, String> {
@@ -401,7 +406,8 @@ impl Cx<'_> {
         self.tables.retain(|d, _| !edited_constant(*d));
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
-        let asked = self.forget_answers(files, literals);
+        let same_callees = self.read_again(again)?;
+        let asked = self.forget_answers(files, literals, same_callees);
         self.built_log = Some(vec![]);
         for (id, work) in &redo {
             self.build_now(*id, work);

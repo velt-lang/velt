@@ -5,7 +5,7 @@
 use velt_sema::hir;
 
 use super::{lower_ok, lower_src, std_src};
-use crate::vir::{Callee, Terminator};
+use crate::vir::{self, Callee, Terminator};
 
 const PRINTS_AN_INTEGER: &str =
     "function main() {\n  const n: i64 = 7;\n  console.log(`n=${n}`);\n}\n";
@@ -27,6 +27,15 @@ fn a_hook_sema_did_not_demand_is_an_ice() {
     let mut p = std_src::check_src(PRINTS_AN_INTEGER);
     p.hooks_demanded = Default::default();
     lower_ok(&p);
+}
+
+/// The glue that formats one of the classes `P`, `Q` and `R`, from its symbol (`_G<glue>_<type>`):
+/// std has functions with "format" in their names, and which of them a program lowers differs
+/// between systems.
+fn formats_a_class(f: &vir::Function) -> bool {
+    (f.symbol.strip_prefix("_G"))
+        .and_then(|s| s.split_once('_'))
+        .is_some_and(|(glue, ty)| glue.contains("format") && ["1P", "1Q", "1R"].contains(&ty))
 }
 
 /// A class's format glue is in its table only when something formats it, so each path that
@@ -52,7 +61,7 @@ fn every_way_of_formatting_a_class_builds_its_format_glue() {
     ] {
         let v = lower_src(&format!("{class}{main}\n"));
         assert!(
-            (v.funcs.iter()).any(|f| f.symbol.contains("format")),
+            v.funcs.iter().any(formats_a_class),
             "no format glue for\n{main}\n{v}"
         );
     }
@@ -61,15 +70,17 @@ fn every_way_of_formatting_a_class_builds_its_format_glue() {
 /// An `Error` a function has only from what it implements declares: its report is built too.
 #[test]
 fn an_error_only_an_interface_declares_lowers() {
-    lower_src(
+    for src in [
         "interface I { f(): void throws RangeError; }\nclass C implements I { f(): void { } }\n\
          function main() { new C().f(); console.log(true); }\n",
-    );
-    lower_src(
         "class E extends Error { }\ninterface I { f(): void throws E; }\n\
          class C implements I { f(): void { } }\n\
          function main() { new C().f(); console.log(true); }\n",
-    );
+    ] {
+        for target in [None, Some("x86_64-pc-windows-msvc")] {
+            lower_ok(&std_src::check_src_for(src, target));
+        }
+    }
 }
 
 /// A function type's `throws`, with no value that throws it: inference sees the closure, so

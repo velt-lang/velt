@@ -82,7 +82,10 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/ctor_value_identity.velt",
         Kind::Vir("{ c: new (f64) => A }"),
     ),
-    ("golden/lang/ctor_values.velt", Kind::Vir("T[]")),
+    // The module's state holds a class value once per constructor type it is used at. Without
+    // variables one such type throws `Fails`' `RangeError`, so a class is held a second time; with
+    // them it throws nothing and is the first one (#2602). The output is the same.
+    ("golden/lang/ctor_values.velt", Kind::Vir("tuple")),
     (
         "golden/lang/generator_expression_captures.velt",
         Kind::Rounds,
@@ -156,7 +159,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // Layouts come in another order with variables (#2602).
     (
         "golden/lang/any_to_iface_literal_union.velt",
-        Kind::Vir("option"),
+        Kind::Vir("<any as () => any>::{closure#0} env"),
     ),
     // Record operations of a proxy with a `get` trap that throws an `Error` and an `ownKeys` trap
     // that throws a `TypeError`, in functions stored as types written without `throws`, which take
@@ -293,9 +296,13 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/any_held_promises_kept.velt",
         Kind::Vir("Result<f64, std/prelude/errors::ReferenceError>::Ok"),
     ),
+    // The same for a `let` (#7461).
+    (
+        "golden/lang/let_in_own_initializer.velt",
+        Kind::Vir("Result<string, std/prelude/errors::ReferenceError>::Ok"),
+    ),
     // The same VIR, a round later.
     ("golden/lang/any_held_promises_forms.velt", Kind::Rounds),
-    ("golden/lang/field_init_rejects.velt", Kind::Rounds),
     // The same VIR and output, a round later.
     (
         "golden/bugs/lower_adapted_closure_kept.velt",

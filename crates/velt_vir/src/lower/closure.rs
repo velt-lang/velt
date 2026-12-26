@@ -446,7 +446,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.assign(proj(&base, Proj::Field(0)), Rvalue::Use(drop_fn));
         self.assign(proj(&base, Proj::Field(1)), Rvalue::Use(clone_fn));
         let in_frame = self.frame_closures.contains(&def);
-        let transfer = match !in_frame && self.cx.closure_env_is_heap(def) {
+        // One that captured nothing is its function's identity (`identity_closure`), counted as any
+        // environment: another thread gets one of its own.
+        let identity = heap && f.captures.is_empty();
+        let transfer = match !in_frame && (identity || self.cx.closure_env_is_heap(def)) {
             true => cfunc(self.cx.func(Work::EnvTransfer(def, targs.clone()))),
             false => cint(0, Ty::Ptr),
         };

@@ -46,6 +46,7 @@ pub(in crate::lower) use hand::own_params;
 mod kept;
 mod lazy_return;
 mod lazy_union;
+mod lock_sets;
 mod spawn;
 mod spill;
 mod start;

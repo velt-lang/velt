@@ -187,8 +187,11 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// 62): 80,123 on Windows. About 870 more since `byteSlice` cuts a short piece in place (#5228):
 /// std/lang/string/byte_slice's `longPiece` (1,193 lines) and the copies `inlinedWide` (540) and
 /// `block` (276) are functions of their own, with `byteSlice` 1,146 fewer (623): 81,055 on
-/// Windows (80,189 before), 78,242 on Linux (77,376 before). A real build links them prebuilt.
-const PRINTS_ANY_BUDGET: usize = 81_800;
+/// Windows (80,189 before), 78,242 on Linux (77,376 before). About 660 more since an error prints as
+/// in Node, without the call places (#7478): inspect_layout_parse's `container` +730 and `entry` -468,
+/// and inspect_layout_width's `utf16Units` (276), a function of its own: 81,822 on Windows, 79,021 on
+/// Linux (78,361 before). A real build links them prebuilt.
+const PRINTS_ANY_BUDGET: usize = 82_600;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {

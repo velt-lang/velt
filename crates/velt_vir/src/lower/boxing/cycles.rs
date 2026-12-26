@@ -40,6 +40,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use velt_sema::expansive_types::{mentions_one, unused_endless};
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::cycles_keys::CycleKey;
@@ -338,12 +339,20 @@ impl Cx<'_> {
     }
 
     /// Every type of the table that is a concrete type of this program (not a shape
-    /// placeholder, nor a type mentioning one).
-    fn table_types(&self) -> Vec<TyId> {
+    /// placeholder, nor a type mentioning one), and none whose fields never end: nothing uses
+    /// one, or sema had refused the program (velt_sema `expansive_types.rs`).
+    fn table_types(&mut self) -> Vec<TyId> {
+        if self.lay.endless.is_none() {
+            let hir = self.hir;
+            let endless = crate::lower::record::table(|o| unused_endless(hir.program(o)));
+            self.lay.endless = Some(endless);
+        }
+        let endless = self.lay.endless.as_ref().filter(|e| !e.is_empty());
         // A placeholder mentions itself, so this leaves out placeholders too.
         (0..self.types.len() as u32)
             .map(TyId)
             .filter(|&t| !self.mentions_ph(t))
+            .filter(|&t| endless.is_none_or(|e| !mentions_one(&self.types, t, e)))
             .collect()
     }
 

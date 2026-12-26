@@ -414,6 +414,7 @@ impl FnLower<'_, '_> {
                 argv.push(v);
                 continue;
             }
+            self.framed = self.frames_arg(a, *mode, callee, (i, modes.len()));
             match (self.vty(a.ty), mode) {
                 (Ty::Unit, _) => {
                     self.expr(a);
