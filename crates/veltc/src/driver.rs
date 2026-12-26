@@ -34,6 +34,7 @@ mod std_load;
 mod std_summary;
 pub(crate) mod units_key;
 mod units_lowering;
+mod units_net;
 mod units_pay;
 mod verify_stage;
 mod vir_key;
@@ -141,6 +142,8 @@ pub struct Session {
     /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`), whose
     /// load reports again what that one did. The number of diagnostics before that load.
     pub units_unserved: Option<usize>,
+    /// How many errors of a check by units had the program checked again whole (`units_net`).
+    pub(crate) whole_again: Option<usize>,
     /// Which of the session's diagnostics the last load of the program reported: a check thrown
     /// away for a load again (`sema_stage`) takes them out, as that load reports them again.
     pub load_reported: std::ops::Range<usize>,
