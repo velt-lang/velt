@@ -1,0 +1,25 @@
+// The only object of the program with a closure in it, which changes that object: nothing but the
+// closure is counted by references. Thrown by a task that is over, the two go along (#7219).
+class Kept {
+  n = 0;
+  step: (() => Promise<number>) | null = null;
+}
+
+async function one(): Promise<number> {
+  const s = new Kept();
+  s.step = async () => {
+    s.n++;
+    return s.n;
+  };
+  throw { step: s.step } as any;
+}
+
+async function main(): Promise<void> {
+  try {
+    await spawn(one());
+  } catch (e) {
+    console.log(await (e as any).step(), await (e as any).step());
+  }
+}
+
+await main();
