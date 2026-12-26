@@ -515,6 +515,9 @@ pub struct FnDef {
     /// (another reference, or the cell of a `LocalDef::boxed` capture) instead of copying them.
     /// False for everything else, including async closures that may run on another thread.
     pub shares_captures: bool,
+    /// The locals no path uses after a `spawn`, by the span of the call it is given. Lowering lets go of them as it hands the
+    /// call over, so what they hold isn't held by the task that made it (velt_sema `moves::going`).
+    pub let_go: Vec<(Span, LocalId)>,
     pub body: Body,
     /// Thrown error type (a union when several types can be thrown; see hir_encodings.md
     /// "Errors"). May mention type params; `Some(Never)` after substitution means non-throwing.

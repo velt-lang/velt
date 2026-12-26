@@ -310,6 +310,8 @@ pub(super) struct Cx<'h> {
     /// Has the program a `[Symbol.dispose]` whose code may look at a container of its own
     /// (`drop_may_dispose`, disposes.rs), found on first use.
     pub(super) program_disposes: Option<bool>,
+    /// Does a closure of the program capture a value whose end it may see (end_seen.rs)?
+    pub(super) captured_ends: Option<bool>,
     /// The tags one error union's members have in another, where only these differ (widen.rs).
     pub(super) new_tags: FxHashMap<(TyId, TyId), Option<Rc<[u32]>>>,
     /// Memoized `reaches_dispose` answers per type (disposes.rs).

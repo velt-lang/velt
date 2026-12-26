@@ -111,7 +111,12 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         ".xfer_begin()",
         SPAWN,
     ),
-    ("async_fn/spawn.rs", "spawn", ".result_transfer(", SPAWN),
+    (
+        "async_fn/spawn.rs",
+        "spawn_call",
+        ".result_transfer(",
+        SPAWN,
+    ),
     (
         "async_fn/spawn.rs",
         "transfer_result",

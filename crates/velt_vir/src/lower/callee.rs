@@ -281,7 +281,7 @@ impl FnLower<'_, '_> {
         ty: TyId,
         transfer: bool,
     ) -> Operand {
-        if transfer || !self.args_go_early(args, ty) {
+        if transfer || !self.temps_go_early(args, ty) {
             return self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, transfer));
         }
         self.start_given();
@@ -290,18 +290,24 @@ impl FnLower<'_, '_> {
         v
     }
 
-    /// Are the temporaries made for `args` let go of as the call returns, not at the end of the
-    /// statement? Where it makes a promise, whose state has shares of its own then, and a closure in
-    /// one could be reported as held here while that runs (closure_left.rs): `await f(counter())`.
-    fn args_go_early(&mut self, args: &[hir::Expr], ty: TyId) -> bool {
+    /// Are the temporaries of the call let go of as it returns, not at the end of the statement? In a
+    /// program where a closure in one could be reported as held here by a `spawn` later in the statement
+    /// (closure_left.rs). Those made for `args` where the call makes a promise, whose state has shares of
+    /// its own then (`await f(counter())`); all, the share of the function called too, where its result is
+    /// a plain value (`c.get() + (await spawn(run(1)))`).
+    fn temps_go_early(&mut self, args: &[hir::Expr], ty: TyId) -> bool {
+        if !self.has_xfer() || self.cx.hir.closure_changes().is_empty() {
+            return false;
+        }
         let ret = self.sub(ty);
-        matches!(self.kind(ret), TyKind::Promise(..))
-            && self.has_xfer()
-            && !self.cx.hir.closure_changes().is_empty()
-            && (args.iter()).any(|a| {
+        if matches!(self.kind(ret), TyKind::Promise(..)) {
+            return args.iter().any(|a| {
                 let t = self.sub(a.ty);
                 self.cx.reaches_fn(t)
-            })
+            });
+        }
+        let vt = self.cx.ty(ret);
+        (vt == Ty::Unit || vt.is_scalar()) && !self.cx.needs_drop(ret)
     }
 
     fn call_indirect_in(
