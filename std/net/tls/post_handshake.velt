@@ -1,7 +1,12 @@
 // velt/net (internal): which messages after the handshake a TLS connection acts on
 // (std/net/tls/tls_engine.velt).
 
-import { TlsFailure, UNEXPECTED_MESSAGE } from "velt/net/tls/alert";
+import {
+  DECODE_ERROR,
+  ILLEGAL_PARAMETER,
+  TlsFailure,
+  UNEXPECTED_MESSAGE,
+} from "velt/net/tls/alert";
 import { KEY_UPDATE, NEW_SESSION_TICKET } from "velt/net/tls/client_handshake";
 import { afterHandshake12 } from "velt/net/tls/suites12";
 
@@ -26,4 +31,14 @@ export function isKeyUpdate(m: u8[], tls12: bool, peerClient: bool): bool {
     );
   }
   return true;
+}
+
+/** Checks a KeyUpdate message `m` (RFC 8446 §4.6.3): its length, then `request_update`. */
+export function checkKeyUpdate(m: u8[]) {
+  if (m.length != 5) {
+    throw new TlsFailure(DECODE_ERROR, `a KeyUpdate of ${m.length} bytes`);
+  }
+  if (m[4] > 1) {
+    throw new TlsFailure(ILLEGAL_PARAMETER, `a KeyUpdate with request_update ${m[4]}`);
+  }
 }

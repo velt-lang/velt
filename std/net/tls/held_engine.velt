@@ -7,7 +7,7 @@
 import { IoError } from "velt/io/error";
 import { slotForget, slotStore, slotTake } from "velt/lang/intrinsics";
 import { TlsFailure } from "velt/net/tls/alert";
-import { ClientHandshake } from "velt/net/tls/client_handshake";
+import { ClientSteps } from "velt/net/tls/client_steps";
 import * as b from "velt/net/tls/handle_block";
 import { ServerSteps } from "velt/net/tls/server_steps";
 import { TlsEngine } from "velt/net/tls/tls_engine";
@@ -19,7 +19,7 @@ export class HeldEngine {
   engine: TlsEngine | null;
   /** The server's or the client's handshake until it is done. */
   server: ServerSteps | null = null;
-  client: ClientHandshake | null = null;
+  client: ClientSteps | null = null;
   /** The first failure: its code and message, and whether the peer just went away. */
   code: string = "";
   text: string = "";

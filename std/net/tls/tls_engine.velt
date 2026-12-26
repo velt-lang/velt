@@ -13,6 +13,7 @@ import { IoError } from "velt/io/error";
 import { ByteStream, TryStream } from "velt/net/byte_stream";
 import { TlsFailure, UNEXPECTED_MESSAGE } from "velt/net/tls/alert";
 import * as ch from "velt/net/tls/client_handshake";
+import * as cs from "velt/net/tls/client_steps";
 import { HelloInput } from "velt/net/tls/client_hello";
 import { HandshakeBuffer } from "velt/net/tls/handshake_buffer";
 import { nextSecret } from "velt/net/tls/key_schedule";
@@ -20,8 +21,7 @@ import { RecordCipher } from "velt/net/tls/record_cipher";
 import * as rr from "velt/net/tls/record_reader";
 import { RecordWriter } from "velt/net/tls/record_writer";
 import * as steps from "velt/net/tls/server_steps";
-import { DONE12, SEND12 } from "velt/net/tls/client_handshake12";
-import { isKeyUpdate } from "velt/net/tls/post_handshake";
+import { checkKeyUpdate, isKeyUpdate } from "velt/net/tls/post_handshake";
 
 /** What `tryFill` found: nothing has arrived yet. */
 export const NOTHING_YET: u8 = 0;
@@ -63,7 +63,7 @@ export class TlsEngine {
   }
 
   /** Runs the client handshake `h`, waiting on the transport. */
-  async connect(h: ch.ClientHandshake): Promise<void> {
+  async connect(h: cs.ClientSteps): Promise<void> {
     this.out.hold(true);
     try {
       this.startClient(h);
@@ -92,7 +92,7 @@ export class TlsEngine {
   }
 
   /** Queues the ClientHello of handshake `h`, for `tryClientHandshake`. */
-  startClient(h: ch.ClientHandshake) {
+  startClient(h: cs.ClientSteps) {
     this.out.queue(rr.HANDSHAKE, h.hello(), true, false, 1);
   }
 
@@ -100,7 +100,7 @@ export class TlsEngine {
    * Runs the client's handshake `h` (`startClient`) as far as what has arrived allows, without
    * waiting, as `tryServerHandshake` runs the server's: true once it is done.
    */
-  tryClientHandshake(h: ch.ClientHandshake): bool throws IoError {
+  tryClientHandshake(h: cs.ClientSteps): bool throws IoError {
     const t = this.out.tryTransport();
     try {
       while (!this.clientStep(h)) {
@@ -116,7 +116,7 @@ export class TlsEngine {
 
   // Takes the client's handshake `h` through the messages that were read, queueing what goes out:
   // true once it is done, false when it needs more from the transport.
-  private clientStep(h: ch.ClientHandshake): bool {
+  private clientStep(h: cs.ClientSteps): bool {
     const r = this.r;
     const out = this.out;
     while (!h.done()) {
@@ -131,29 +131,28 @@ export class TlsEngine {
         continue;
       }
       const step = h.onMessage(this.hs.take());
-      if (step == SEND12) {
+      if (step == cs.SEND12) {
         // TLS 1.2: the ClientKeyExchange, a ChangeCipherSpec, and the Finished under the new
         // write keys.
-        const t = h.tls12!;
-        out.queue(rr.HANDSHAKE, t.keyExchange!, true);
-        out.cipher = t.writeCipher;
-        out.queue(rr.HANDSHAKE, t.finished!, false, true);
-      } else if (step == DONE12) {
+        out.queue(rr.HANDSHAKE, h.keyExchange12(), true);
+        out.cipher = h.writeCipher12();
+        out.queue(rr.HANDSHAKE, h.finished12(), false, true);
+      } else if (step == cs.DONE12) {
         this.hs.checkEmpty();
         this.tls12 = true;
         out.tls12 = true;
-      } else if (step == ch.SEND_RETRY) {
+      } else if (step == cs.SEND_RETRY) {
         if (h.compat()) {
           out.queue(rr.CHANGE_CIPHER_SPEC, [1], true);
           h.ccsSent = true;
         }
         out.queue(rr.HANDSHAKE, h.retryHello, true);
-      } else if (step == ch.HANDSHAKE_KEYS) {
+      } else if (step == cs.HANDSHAKE_KEYS) {
         this.hs.checkEmpty();
         this.suite = h.suite;
         r.cipher = new RecordCipher(h.suite, h.serverHandshake);
         out.cipher = new RecordCipher(h.suite, h.clientHandshake);
-      } else if (step == ch.FINISHED_DONE) {
+      } else if (step == cs.FINISHED_DONE) {
         this.hs.checkEmpty();
         // The ChangeCipherSpec (once, in compatibility mode) goes out with the flight.
         out.queue(rr.HANDSHAKE, h.lastFlight, false, h.compat() && !h.ccsSent);
@@ -423,7 +422,7 @@ export class TlsEngine {
 
   // Moves to the server's next read keys: whether it asked for a KeyUpdate back.
   private keyUpdate(m: u8[]): bool {
-    ch.checkKeyUpdate(m);
+    checkKeyUpdate(m);
     // New read keys from the next record on (RFC 8446 §4.6.3).
     this.hs.checkEmpty();
     this.readSecret = nextSecret(this.readSecret!);
