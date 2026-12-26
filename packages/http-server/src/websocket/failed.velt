@@ -5,6 +5,7 @@
 
 import { WebSocket, WebSocketKeepAlive } from "velt/net/websocket";
 import { HttpResponse } from "../response";
+import { AcceptedSocket, SocketKeeper, SocketWatch } from "./watch";
 import { Http1Response } from "../http1/response";
 import { H2Response } from "../h2/response";
 
@@ -16,16 +17,54 @@ const INTERNAL_ERROR: i64 = 1011;
  * to the server's keep-alive (`webSocketIdleTimeout`).
  */
 export function keepSocket(res: HttpResponse, ws: WebSocket) {
-  let watch: WebSocketKeepAlive | null = null;
+  let watch: SocketWatch | null = null;
   if (res instanceof Http1Response) {
-    res.socket = ws;
+    res.socket = new Accepted(ws);
     watch = res.webSockets;
   } else if (res instanceof H2Response) {
-    res.socket = ws;
+    res.socket = new Accepted(ws);
     watch = res.webSockets();
   }
   if (watch != null) {
-    watch.add(ws);
+    const keeper = watch.keeper() ?? watch.keep(keepAlive(watch.times()));
+    keeper?.add(ws);
+  }
+}
+
+function keepAlive(times: [number, number]): SocketKeeper {
+  const [pingMs, idleMs] = times;
+  return new Keeper(new WebSocketKeepAlive({ pingInterval: pingMs, idleTimeout: idleMs }));
+}
+
+class Keeper implements SocketKeeper {
+  private alive: WebSocketKeepAlive;
+
+  constructor(alive: WebSocketKeepAlive) {
+    this.alive = alive;
+  }
+
+  add(ws: WebSocket) {
+    this.alive.add(ws);
+  }
+
+  stop() {
+    this.alive.stop();
+  }
+}
+
+class Accepted implements AcceptedSocket {
+  private ws: WebSocket;
+
+  constructor(ws: WebSocket) {
+    this.ws = ws;
+  }
+
+  async fail(): Promise<void> {
+    try {
+      await this.ws.close(INTERNAL_ERROR);
+    } catch (e) {
+      // The connection is gone already.
+    }
   }
 }
 
@@ -34,7 +73,7 @@ export function keepSocket(res: HttpResponse, ws: WebSocket) {
  * (nothing happens if it closed it already, or accepted none).
  */
 export async function closeFailedSocket(res: HttpResponse) {
-  let ws: WebSocket | null = null;
+  let ws: AcceptedSocket | null = null;
   if (res instanceof Http1Response) {
     ws = res.socket;
     res.socket = null;
@@ -42,12 +81,7 @@ export async function closeFailedSocket(res: HttpResponse) {
     ws = res.socket;
     res.socket = null;
   }
-  if (ws == null) {
-    return;
-  }
-  try {
-    await ws.close(INTERNAL_ERROR);
-  } catch (e) {
-    // The connection is gone already.
+  if (ws != null) {
+    await ws.fail();
   }
 }
