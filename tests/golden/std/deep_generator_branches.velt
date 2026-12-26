@@ -1,0 +1,254 @@
+// A recursion 1,000 calls deep through a generator whose branches each have texts of their own: a call
+// has room on the stack for those of the branch it takes, not for all of them side by side (#7632).
+interface Item { kind: number; name: string; next: Item | null }
+async function* walk(n: Item): AsyncGenerator<string> {
+  if (n.kind === 0) {
+    const a = n.name.replaceAll("a", "<0>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|0`;
+    yield c.padEnd(10, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 1) {
+    const a = n.name.replaceAll("b", "<1>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|1`;
+    yield c.padEnd(11, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 2) {
+    const a = n.name.replaceAll("c", "<2>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|2`;
+    yield c.padEnd(12, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 3) {
+    const a = n.name.replaceAll("d", "<3>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|3`;
+    yield c.padEnd(13, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 4) {
+    const a = n.name.replaceAll("e", "<4>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|4`;
+    yield c.padEnd(14, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 5) {
+    const a = n.name.replaceAll("f", "<5>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|5`;
+    yield c.padEnd(15, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 6) {
+    const a = n.name.replaceAll("g", "<6>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|6`;
+    yield c.padEnd(16, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 7) {
+    const a = n.name.replaceAll("h", "<7>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|7`;
+    yield c.padEnd(17, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 8) {
+    const a = n.name.replaceAll("i", "<8>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|8`;
+    yield c.padEnd(18, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 9) {
+    const a = n.name.replaceAll("j", "<9>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|9`;
+    yield c.padEnd(19, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 10) {
+    const a = n.name.replaceAll("k", "<10>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|10`;
+    yield c.padEnd(20, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 11) {
+    const a = n.name.replaceAll("l", "<11>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|11`;
+    yield c.padEnd(21, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 12) {
+    const a = n.name.replaceAll("m", "<12>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|12`;
+    yield c.padEnd(22, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 13) {
+    const a = n.name.replaceAll("n", "<13>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|13`;
+    yield c.padEnd(23, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 14) {
+    const a = n.name.replaceAll("o", "<14>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|14`;
+    yield c.padEnd(24, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 15) {
+    const a = n.name.replaceAll("p", "<15>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|15`;
+    yield c.padEnd(25, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 16) {
+    const a = n.name.replaceAll("q", "<16>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|16`;
+    yield c.padEnd(26, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 17) {
+    const a = n.name.replaceAll("r", "<17>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|17`;
+    yield c.padEnd(27, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 18) {
+    const a = n.name.replaceAll("s", "<18>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|18`;
+    yield c.padEnd(28, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 19) {
+    const a = n.name.replaceAll("t", "<19>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|19`;
+    yield c.padEnd(29, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 20) {
+    const a = n.name.replaceAll("u", "<20>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|20`;
+    yield c.padEnd(30, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 21) {
+    const a = n.name.replaceAll("v", "<21>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|21`;
+    yield c.padEnd(31, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 22) {
+    const a = n.name.replaceAll("w", "<22>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|22`;
+    yield c.padEnd(32, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 23) {
+    const a = n.name.replaceAll("x", "<23>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|23`;
+    yield c.padEnd(33, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 24) {
+    const a = n.name.replaceAll("y", "<24>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|24`;
+    yield c.padEnd(34, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 25) {
+    const a = n.name.replaceAll("z", "<25>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|25`;
+    yield c.padEnd(35, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 26) {
+    const a = n.name.replaceAll("a", "<26>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|26`;
+    yield c.padEnd(36, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 27) {
+    const a = n.name.replaceAll("b", "<27>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|27`;
+    yield c.padEnd(37, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 28) {
+    const a = n.name.replaceAll("c", "<28>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|28`;
+    yield c.padEnd(38, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 29) {
+    const a = n.name.replaceAll("d", "<29>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|29`;
+    yield c.padEnd(39, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 30) {
+    const a = n.name.replaceAll("e", "<30>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|30`;
+    yield c.padEnd(40, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 31) {
+    const a = n.name.replaceAll("f", "<31>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|31`;
+    yield c.padEnd(41, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 32) {
+    const a = n.name.replaceAll("g", "<32>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|32`;
+    yield c.padEnd(42, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 33) {
+    const a = n.name.replaceAll("h", "<33>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|33`;
+    yield c.padEnd(43, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 34) {
+    const a = n.name.replaceAll("i", "<34>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|34`;
+    yield c.padEnd(44, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 35) {
+    const a = n.name.replaceAll("j", "<35>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|35`;
+    yield c.padEnd(45, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 36) {
+    const a = n.name.replaceAll("k", "<36>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|36`;
+    yield c.padEnd(46, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 37) {
+    const a = n.name.replaceAll("l", "<37>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|37`;
+    yield c.padEnd(47, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 38) {
+    const a = n.name.replaceAll("m", "<38>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|38`;
+    yield c.padEnd(48, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 39) {
+    const a = n.name.replaceAll("n", "<39>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|39`;
+    yield c.padEnd(49, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 40) {
+    const a = n.name.replaceAll("o", "<40>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|40`;
+    yield c.padEnd(50, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 41) {
+    const a = n.name.replaceAll("p", "<41>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|41`;
+    yield c.padEnd(51, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 42) {
+    const a = n.name.replaceAll("q", "<42>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|42`;
+    yield c.padEnd(52, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 43) {
+    const a = n.name.replaceAll("r", "<43>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|43`;
+    yield c.padEnd(53, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 44) {
+    const a = n.name.replaceAll("s", "<44>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|44`;
+    yield c.padEnd(54, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 45) {
+    const a = n.name.replaceAll("t", "<45>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|45`;
+    yield c.padEnd(55, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 46) {
+    const a = n.name.replaceAll("u", "<46>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|46`;
+    yield c.padEnd(56, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 47) {
+    const a = n.name.replaceAll("v", "<47>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|47`;
+    yield c.padEnd(57, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 48) {
+    const a = n.name.replaceAll("w", "<48>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|48`;
+    yield c.padEnd(58, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 49) {
+    const a = n.name.replaceAll("x", "<49>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|49`;
+    yield c.padEnd(59, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 50) {
+    const a = n.name.replaceAll("y", "<50>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|50`;
+    yield c.padEnd(60, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 51) {
+    const a = n.name.replaceAll("z", "<51>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|51`;
+    yield c.padEnd(61, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 52) {
+    const a = n.name.replaceAll("a", "<52>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|52`;
+    yield c.padEnd(62, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 53) {
+    const a = n.name.replaceAll("b", "<53>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|53`;
+    yield c.padEnd(63, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 54) {
+    const a = n.name.replaceAll("c", "<54>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|54`;
+    yield c.padEnd(64, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 55) {
+    const a = n.name.replaceAll("d", "<55>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|55`;
+    yield c.padEnd(65, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 56) {
+    const a = n.name.replaceAll("e", "<56>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|56`;
+    yield c.padEnd(66, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 57) {
+    const a = n.name.replaceAll("f", "<57>"); const b = a.toUpperCase().slice(0); const c = `${a}:${b}|57`;
+    yield c.padEnd(67, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 58) {
+    const a = n.name.replaceAll("g", "<58>"); const b = a.toUpperCase().slice(1); const c = `${a}:${b}|58`;
+    yield c.padEnd(68, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.kind === 59) {
+    const a = n.name.replaceAll("h", "<59>"); const b = a.toUpperCase().slice(2); const c = `${a}:${b}|59`;
+    yield c.padEnd(69, "."); if (c.includes("zz")) { await null; yield b.trim() + a.trimEnd(); }
+  }
+  if (n.next !== null) yield* walk(n.next);
+}
+async function main(): Promise<void> {
+  let item: Item | null = null;
+  for (let i = 0; i < 1000; i++) item = { kind: i % 60, name: "abc" + i, next: item };
+  let n = 0;
+  for await (const s of walk(item!)) n += s.length;
+  console.log(n);
+}
+await main();
