@@ -32,6 +32,8 @@ async function main(): Promise<void> {
   for (let i = 0; i < 8; i++) { ps.push(spawn(user())); }
   let n = 0;
   for (const p of ps) { n += await p; }
+  // A task's result may come before what it left is let go, in a later turn of its own.
+  while (closed < 2400) { await new Promise<void>((r) => { setTimeout(r, 1); }); }
   console.log("done", n, closed);
 }
 await main();
@@ -53,7 +55,8 @@ await main();
             .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
-        // A watchdog, not a synchronization: a lock nobody gives back hangs the program.
+        // A watchdog, not a synchronization: a lock nobody gives back, or a lost count,
+        // hangs the program.
         let start = std::time::Instant::now();
         while child.try_wait().unwrap().is_none() {
             if start.elapsed() > std::time::Duration::from_secs(60) {
