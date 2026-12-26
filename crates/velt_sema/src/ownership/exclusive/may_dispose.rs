@@ -90,7 +90,11 @@ fn may_dispose_in(cx: &Ctx, below: &Below, t: TyId, in_adt: bool, seen: &mut Vec
 /// [`may_dispose_in`] for the class (or other definition) `d` and its subclasses.
 fn adt_may_dispose(cx: &Ctx, below: &Below, d: DefId, seen: &mut Vec<TyId>) -> bool {
     let Some(a) = cx.adt(d) else {
-        return !matches!(cx.info[d.0 as usize], crate::defs::DefInfo::Enum(_));
+        // A union or enum: a member's value goes with it.
+        return cx.enum_info(d).is_none_or(|e| {
+            let mut members = e.variants.iter().flat_map(|v| &v.payload);
+            members.any(|&t| may_dispose_in(cx, below, t, true, seen))
+        });
     };
     let mut related: Vec<DefId> = vec![d];
     related.extend(below.get(&d).into_iter().flatten());
