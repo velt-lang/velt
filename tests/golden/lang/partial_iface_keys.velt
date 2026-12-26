@@ -1,0 +1,21 @@
+// check: no leaks
+// A `Partial` of an interface with methods where the program converts full values to it: a literal
+// of it has the keys it was written with, a value can be listed, spread and taken apart, and has its
+// own properties only (a class instance's methods are on its prototype).
+interface Ctx { n: number; status(code: number): number }
+class K implements Ctx { n = 4; status(c: number): number { return c + this.n; } }
+const e: Partial<Ctx> = { n: 1 };
+const a: any = e;
+console.log("status" in a, Object.keys(a).join());
+for (const k in a) console.log(k);
+console.log(e, JSON.stringify(e), Object.keys(e), "status" in e, "n" in e);
+for (const k in e) console.log(k);
+function f(p: Partial<Ctx>): number { return p.n ?? 0; }
+console.log(f(new K() as Ctx));
+const s: Partial<Ctx> = {}; s.status = (c) => c * 2; console.log(s.status?.(4), Object.keys(s));
+const k: Partial<Ctx> = new K(); console.log(Object.keys(k), "status" in k, k);
+const show = (x: any): void => console.log(Object.keys(x).join(), x.n);
+show({ ...e }); show({ ...k }); show({ ...e, z: 1 }); const kk: Partial<Ctx> = { ...k, status: (c) => c }; show(kk); console.log(kk.status?.(9));
+const { n, ...rest } = e; console.log(n); show(rest);
+const { status, ...r2 } = k; show(r2);
+const back: Partial<Ctx> = { status: (c) => c, n: 2 }; show({ ...back }); show(back);

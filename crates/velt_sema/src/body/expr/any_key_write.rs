@@ -9,6 +9,7 @@ use velt_syntax::ast;
 
 use super::accessor_rmw::{block, stmt};
 use super::assign_paths::is_pure_value;
+use super::dynamic_arith::DynRmw;
 use super::method_value::{path_text, strip_parens};
 use super::record::{record_parts, RecordKey};
 use super::setters::synth;
@@ -95,6 +96,16 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> (hir::Expr, bool) {
+        let obj = match op {
+            Some(op) => {
+                let rmw = DynRmw::Assign(op, value);
+                match self.any_record_rmw(obj, target, rmw, as_value, span) {
+                    Ok(h) => return (h, as_value),
+                    Err(obj) => obj,
+                }
+            }
+            None => obj,
+        };
         let obj = match as_value {
             true => match self.any_key_assign_value(obj, op, target, value, span) {
                 Ok(h) => return (h, true),
@@ -483,7 +494,7 @@ fn reads_element(e: &ast::Expr) -> bool {
 }
 
 /// Does `e` assign no variable (nor a nested function in it, which may run in it)?
-fn assigns_nothing(e: &ast::Expr) -> bool {
+pub(super) fn assigns_nothing(e: &ast::Expr) -> bool {
     use ast::ExprKind as E;
     !holds(e, |e| matches!(e, E::Assign { .. } | E::Update { .. }))
 }
