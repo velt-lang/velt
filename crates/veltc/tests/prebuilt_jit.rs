@@ -385,7 +385,6 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
 }
 
 /// A program that keeps printing a string `trim` made, tagged `v1`.
-#[cfg(unix)]
 const WATCHED: &str = r#"function main() {
   const s = "  x" + (process.argv.length > 99 ? "!" : "") + "  ";
   setInterval(() => {
