@@ -99,22 +99,34 @@ impl Ctx<'_> {
             if f == s || self.one_type(f, s) {
                 return true;
             }
-            let TyKind::Dyn(i, _) = *self.ty.kind(f) else {
+            if !matches!(self.ty.kind(f), TyKind::Dyn(..)) {
                 continue;
-            };
-            let types = made.entry(f).or_insert_with(|| {
-                let mut types: FxHashSet<TyId> = (self.impls.iter())
-                    .filter(|m| self.extends_or_is_iface(m.iface, i, 0) && self.loads_impl(m))
-                    .map(|m| m.ty)
-                    .collect();
-                types.extend(self.literal_object(f));
-                types
-            });
+            }
+            let types = self.objects_of(f, made);
             if types.contains(&s) {
                 return true;
             }
         }
         false
+    }
+
+    /// The types of the objects a value of interface type `f` may be. `made`: those of each, once asked.
+    pub(crate) fn objects_of<'m>(
+        &mut self,
+        f: TyId,
+        made: &'m mut FxHashMap<TyId, FxHashSet<TyId>>,
+    ) -> &'m FxHashSet<TyId> {
+        made.entry(f).or_insert_with(|| {
+            let TyKind::Dyn(i, _) = *self.ty.kind(f) else {
+                return FxHashSet::default();
+            };
+            let mut types: FxHashSet<TyId> = (self.impls.iter())
+                .filter(|m| self.extends_or_is_iface(m.iface, i, 0) && self.loads_impl(m))
+                .map(|m| m.ty)
+                .collect();
+            types.extend(self.literal_object(f));
+            types
+        })
     }
 
     /// Is object type `t` (or the core of an optional one) an interface or a class of std? An
