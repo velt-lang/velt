@@ -39,6 +39,16 @@ export interface Shape {
   grow(by: number): void;
 }
 
+export class Square implements Shape {
+  constructor(private side: number) {}
+  area(): number {
+    return this.side * this.side;
+  }
+  grow(by: number) {
+    this.side += by;
+  }
+}
+
 export function total(shapes: Shape[]): number {
   let sum = 0;
   for (const s of shapes) {
@@ -49,17 +59,7 @@ export function total(shapes: Shape[]): number {
 }
 "#;
 
-const APP: &str = r#"import { counter, named, Shape, total } from "lib";
-
-class Square implements Shape {
-  constructor(private side: number) {}
-  area(): number {
-    return this.side * this.side;
-  }
-  grow(by: number) {
-    this.side += by;
-  }
-}
+const APP: &str = r#"import { counter, named, Square, total } from "lib";
 
 // Never called, which the load warns of: said once, also when the check loads the program again.
 function main() {}
@@ -339,14 +339,14 @@ const PROGRAMS: &[(&str, Option<&str>)] = &[
     ("overrides", EXTENDS),
     ("proxies", VIEWS),
     ("shape", None),
-    ("sink", None),
+    ("sink", IMPLEMENTS),
     ("stores_async", STORES),
     ("stores_caught", STORES),
-    ("stores_clean", None),
+    ("stores_clean", IMPLEMENTS),
     ("stores_field", STORES),
     ("stores_gen", STORES),
     ("stores_generic", STORES),
-    ("stores_iface", None),
+    ("stores_iface", IMPLEMENTS),
     ("stores_map", STORES),
     ("stores_narrow", STORES),
     ("stores_stored", STORES),
@@ -358,6 +358,7 @@ const PROGRAMS: &[(&str, Option<&str>)] = &[
 const CONVERTS: Option<&str> =
     Some("one of them converts a function to a type with other parameters");
 const EXTENDS: Option<&str> = Some("it extends a package's class");
+const IMPLEMENTS: Option<&str> = Some("it implements an interface a package calls through");
 const PROXIES: Option<&str> = Some("it makes proxies");
 /// Found first of a program whose proxies are seen as another type.
 const VIEWS: Option<&str> = Some("it sees objects as other types");
@@ -485,7 +486,7 @@ fn what_a_package_s_code_notes_counts_for_the_program() {
 /// and an optimized build reads the field again.
 #[test]
 fn a_method_through_a_package_s_interface_may_change_its_object() {
-    check_programs("meter", &[("main", None)]);
+    check_programs("meter", &[("main", IMPLEMENTS)]);
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/units_packages_programs/meter");
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
@@ -598,7 +599,7 @@ fn programs_that_differed_by_units_do_what_they_do_whole() {
         ("s4", EXTENDS),
         ("t1", EXTENDS),
         ("t10", PROXIES),
-        ("t11", None),
+        ("t11", IMPLEMENTS),
         ("t12", None),
         ("t2", EXTENDS),
         ("t3", EXTENDS),
@@ -617,7 +618,7 @@ fn programs_that_differed_by_units_do_what_they_do_whole() {
 /// both are found again by name in the next round.
 #[test]
 fn an_inferred_field_has_a_type_of_a_package_or_of_the_program() {
-    let app = APP.replace("import { ", "import { Box, ").replace(
+    let app = APP.replace("import { ", "import { Box, Shape, ").replace(
         "// Never called",
         r#"function boxed(n: number): Box {
   const b = new Box();
@@ -630,9 +631,18 @@ function square(side: number): Square {
 function shapes(): Shape[] {
   return [square(3)];
 }
+class Side {
+  constructor(public n: number) {}
+  area(): number {
+    return this.n * this.n;
+  }
+}
+function side(n: number): Side {
+  return new Side(n);
+}
 class Table {
   box = boxed(4);
-  own = square(5);
+  own = side(5);
   all = shapes();
 }
 const t = new Table();
@@ -862,7 +872,7 @@ fn an_error_in_a_package_s_body_is_told_once() {
 /// parameter of a function the program calls through `any`.
 #[test]
 fn a_package_converts_the_program_s_objects() {
-    let programs = [("asserted", None), ("called", None), ("generic", None)];
+    let programs = ["asserted", "called", "generic"].map(|n| (n, IMPLEMENTS));
     check_programs("anys", &programs);
 }
 
@@ -880,4 +890,57 @@ fn what_a_package_leaves_open_is_settled_with_the_program() {
         ("part", errors),
     ];
     check_programs("settled", &programs);
+}
+
+/// A package calls an interface that the program implements: what the method does decides whether an
+/// element may be borrowed over the call and what a lock is held around. And the program changes a
+/// constant that another one of the package read.
+#[test]
+fn what_a_program_puts_behind_a_package_s_interface_counts() {
+    let programs = [
+        ("borrow", IMPLEMENTS),
+        ("constant", Some("it keeps or changes a constant of one")),
+        ("locked", IMPLEMENTS),
+    ];
+    check_programs("open", &programs);
+}
+
+/// Servers and other programs give a package functions, or nothing it calls: the rules that send a
+/// program's packages out of the unit leave these in.
+#[test]
+fn programs_as_people_write_them_keep_their_packages_in_the_unit() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    for program in [
+        "http_hello.velt",
+        "todo_api.velt",
+        "apps/chat/demo.velt",
+        "apps/hono-ssr/demo.velt",
+        "apps/notes-cli/demo.velt",
+        "apps/redis-clone/demo.velt",
+        "apps/shop-api/demo.velt",
+        "apps/ssr-blog/demo.velt",
+        "apps/todo-api/src/main.velt",
+    ] {
+        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .arg("check")
+            .arg(root.join(program))
+            .current_dir(&root)
+            .env("VELT_BUILD_CACHE", dir.join("cache"))
+            .env("VELT_UNITS", "2")
+            .env("VELT_UNITS_PACKAGES", "all")
+            .env("VELT_UNITS_DISK", dir.join("units"))
+            .env("VELT_UNITS_MAKE", "1")
+            .env("VELT_UNITS_SAY", "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{program}: {said}");
+        let left_out = said.contains("are checked with the program");
+        assert!(
+            !left_out && said.contains("std's unit"),
+            "{program}: {said}"
+        );
+    }
 }

@@ -53,6 +53,11 @@ pub(crate) fn unknown_to_packages(cx: &Ctx, assumed: &Assumed) -> Option<&'stati
     if extends {
         return Some("extends a package's class");
     }
+    // What its method does is not known where a package calls it: a borrow is held over the call, a
+    // lock is taken around it.
+    if implements_what_packages_call(cx) {
+        return Some("implements an interface a package calls through");
+    }
     // An object type and what extends it share a layout, which is found as they are declared
     // (`collect::extended_layouts`), and with the base in the unit the extension is not even one
     // of the object types (`Ctx::field_only`): the program's interfaces tell.
@@ -64,4 +69,22 @@ pub(crate) fn unknown_to_packages(cx: &Ctx, assumed: &Assumed) -> Option<&'stati
         .filter_map(|i| cx.iface(DefId(i as u32)))
         .any(|i| (i.parents.iter()).any(|p| p.iface.0 < cx.unit_base && of_package(p.iface)));
     extends.then_some("extends a package's object type")
+}
+
+/// Does the program implement an interface, a package's or std's, whose methods or fields the code of
+/// a package in the unit calls or reads through it?
+fn implements_what_packages_call(cx: &Ctx) -> bool {
+    let mut added = cx.impls.iter().skip(cx.unit_sums.impls as usize).peekable();
+    if added.peek().is_none() {
+        return false;
+    }
+    let of_package = |d: &DefId| {
+        let module = cx.try_fn(*d).map(|f| f.module);
+        module.is_some_and(|m| !cx.modules[m].is_std)
+    };
+    let callers = &cx.unit_sums.calls.get().callers;
+    added.any(|i| {
+        let by = callers.get(&i.iface).into_iter().flatten();
+        cx.has_impl(i) && by.into_iter().any(of_package)
+    })
 }
