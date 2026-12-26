@@ -21,7 +21,10 @@ pub(super) fn check(cx: &mut Ctx, fns: &[DefId]) {
         if let Some(clause) = by_c {
             // C takes no error: one of a call through a value ends the program there.
             if let Some((Out::Error(m), at)) = lets_out(cx, d, true) {
-                report_never(cx, d, clause.span, Out::Error(m), at);
+                match crate::decorators::export::lets_out(cx, d, m, at) {
+                    Some(e) => cx.error(e),
+                    None => report_never(cx, d, clause.span, Out::Error(m), at),
+                }
             }
             continue;
         }

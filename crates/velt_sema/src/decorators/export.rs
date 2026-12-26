@@ -441,13 +441,25 @@ pub(crate) fn throws(cx: &mut Ctx) {
         })
         .collect();
     for (span, name, t) in found {
-        let shown = cx.display(t);
-        cx.error(
-            Diagnostic::error(
-                format!("the `@export` function `{name}` may throw `{shown}`, which can't reach C"),
-                span,
-            )
-            .with_note("C has no exceptions: catch the error in the function and return a result C can read"),
-        );
+        let d = may_throw(cx, &name, t, span);
+        cx.error(d);
     }
+}
+
+/// The error that the function exported as `name` at `span` may throw a `t`.
+fn may_throw(cx: &Ctx, name: &str, t: hir::TyId, span: Span) -> Diagnostic {
+    let shown = cx.display(t);
+    Diagnostic::error(
+        format!("the `@export` function `{name}` may throw `{shown}`, which can't reach C"),
+        span,
+    )
+    .with_note(
+        "C has no exceptions: catch the error in the function and return a result C can read",
+    )
+}
+
+/// [`may_throw`] for the function `d`, which throws the `t` at `at`; none if it isn't exported.
+pub(crate) fn lets_out(cx: &Ctx, d: hir::DefId, t: hir::TyId, at: Span) -> Option<Diagnostic> {
+    let e = cx.c_exports.iter().find(|e| e.def == d)?;
+    Some(may_throw(cx, &e.name, t, e.span).with_label(at, "thrown here"))
 }
