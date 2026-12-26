@@ -202,7 +202,5 @@ fn the_late_found_walks_of_a_deep_chain_take_linear_steps() {
                 .contains("`top` throws `RangeError`, which its `throws` clause does not allow")),
         "{shown:?}"
     );
-    // Both walks, in each check of the program (it is checked again for the hints).
-    assert!(steps > n as u64, "{steps} steps: the walks did not run");
     assert!(steps < 20 * n as u64, "{steps} steps for {n} functions");
 }

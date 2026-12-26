@@ -178,11 +178,14 @@ impl FnCx<'_, '_> {
                     true => self.cx.ty.never,
                     false => throws,
                 };
+                let clause = self.cx.fn_info(*d).declared_throws;
+                let says_it_throws = clause.is_some_and(|t| !t.from_body && t.ty.is_some());
                 self.cx.called_by_c(*d, f.span);
                 let info = self.cx.fn_info(*d);
                 let plain = targs.is_empty() && info.owner.is_none() && info.extern_sig.is_none();
                 plain
                     && self.cx.ty.is_bottom(throws)
+                    && !says_it_throws
                     && params.iter().all(|&p| self.c_value_ty(p))
                     && (matches!(self.cx.ty.kind(ret), TyKind::Unit) || self.c_value_ty(ret))
             }
