@@ -593,3 +593,37 @@ fn a_reload_of_an_edit_giving_back_an_any_as_a_wrapper_is_refused() {
         (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
     assert!(e.contains("returns or throws"), "{e}");
 }
+
+/// Whether the program writes a `[Symbol.toStringTag]` decides what a `toString` of an `any` calls,
+/// also in the functions an edit leaves as they are: one that writes the first is checked whole,
+/// whichever way it names the symbol.
+#[test]
+fn a_reload_of_an_edit_writing_the_first_string_tag_is_refused() {
+    let base = |line: &str| {
+        format!(
+            "function main(): void {{\n  const o = made(1);\n  console.log(o.toString());\n}}\n\
+             function made(n: number): any {{\n  const o: any = {{ n }};\n  {line:<64}\n  return o;\n}}\n"
+        )
+    };
+    let (_, kept) = program_and_kept(&base("o.other = 1;"));
+    let reload = |line: &str| {
+        let l = load_src(&base(line));
+        let names = vec![("main".to_string(), "made".to_string())];
+        kept.reload(&l.modules, l.root, &names, CheckOptions::default())
+            .map(|_| ())
+    };
+    assert_eq!(reload("o.another = 1;"), Ok(()));
+    for line in [
+        "o[Symbol.toStringTag] = \"T\";",
+        "o.held = { [Symbol.toStringTag]: \"T\" };",
+        "Object.defineProperty(o, Symbol.toStringTag, { value: \"T\" });",
+        "const k = Symbol.toStringTag; o[k] = \"T\";",
+        "Reflect.set(o, Symbol.toStringTag, \"T\");",
+        "const S: any = Symbol; o[S.toStringTag] = \"T\";",
+    ] {
+        assert!(reload(line).is_err(), "not refused: {line}");
+    }
+    // The name alone counts as one, though no scan of the source tells it apart.
+    let why = reload("o.toStringTag = \"T\";").expect_err("refused");
+    assert!(why.contains("first `[Symbol.toStringTag]`"), "{why}");
+}
