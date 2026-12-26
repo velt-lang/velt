@@ -1,0 +1,20 @@
+// The closure that crosses adds to a captured `Set`, which the task would do to a copy.
+async function use(p: Promise<number, any>): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    await (e as any)();
+  }
+}
+
+async function main(): Promise<void> {
+  const ids = new Set<number>();
+  const change = async (): Promise<void> => {
+    await null;
+    ids.add(ids.size);
+  };
+  await spawn(use(Promise.reject<number>(change as any)));
+  await change();
+  console.log(ids.size);
+}
+await main();

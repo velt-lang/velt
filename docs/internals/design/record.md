@@ -140,24 +140,36 @@ closures included): such a record would turn into a map at once, which costs mor
 
 These go through the shape: a read, `in`, a write of a key the shape has, a delete,
 `Object.keys`, `for...in` and a spread of the record. A delete takes the key out of the shape
-and its value out of the slots: the record gets a shape of its own (bit 0 of the `RecordShaped`'s
-`shape` word set; a static shape is aligned), a heap block laid out as a static shape, which a
-further delete edits in place and which `[Symbol.dispose]()` frees with the record. A spread into
+and its value out of the slots. The shape without the key is made once and kept for the program's
+life, in a table that has it for the shape it came from and the key's place there
+(`std/lang/hooks/record_shape_without.velt`), and is as good as a static one. A rest pattern asks
+for the shape without all the keys it names at once (`[RECORD_TAKE_FRESH]`, `recordShapedTake`),
+which also says which of them the record has: a component's
+`const { children, key, ref, ...rest } = props` makes no shape after the first time, and pays
+nothing for a key that is absent. A key that is added leads to a kept shape too when it is static
+text, a literal of the program's (`props.children = undefined`). The table takes 512
+shapes. When it has no place for one, and for a key made at run time (their number has no bound), the
+record gets a shape of its own (bit 0 of the `RecordShaped`'s
+`shape` word set; a static or kept shape is aligned), a heap block laid out as a static shape, which a
+further write or delete edits in place and which `[Symbol.dispose]()` frees with the record. A spread into
 a new record (`{ ...r }`, and the copy a rest pattern makes before deleting the keys it takes)
 gives the new record the same shape (a copy of it when it is the record's own) and a copy of the
 slot array: no map and no hashing (`bench/records/spread_rest.velt`, the props chain of a JSX
 runtime's component). A read masks bit 0 and is otherwise a literal's: any other state in a
 `RecordShaped` (a mask of deleted keys was measured in a field, inverted, and in the shape word's
 top bits) made reads of shaped literals 5 to 11% slower (`bench/records/shape_by_name.velt`). A
-`for...in` over a record whose shape is its own walks the list of its keys: the body may turn
-the record into a map, which frees that shape. Anything
+`for...in` whose body runs no code of the program goes over the shape by index. Any other goes over
+a list of the keys, each tested for presence when reached, and that list is the shape's own keys
+where they lie, which the loop borrows (`recordShapedLoopKeys`): a static or kept shape outlives
+the record's turn into a map. Over a record whose shape is its own, both walk a copied list, as the body
+may change or free that shape. Anything
 else first turns the record into a plain one, once, in place (`recordUnshape`): the entries
 it has are set in the shape's order, which is the literal's, and field 4 is cleared. That covers:
 
 - a write of a key outside the shape that the shape can't take: a ninth key, a key held in a heap
   buffer (a shape holds its keys' words uncounted), one starting with a digit (it may be an array
   index, which Node lists first) or `__proto__`. Any other new key, deleted before or not, goes last
-  in the record's own shape, as Node puts it last;
+  in the record's new shape, as Node puts it last;
 - `Object.values` and `Object.entries`, JSON, `console.log`;
 - a copy, and a transfer to another thread.
 

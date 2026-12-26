@@ -786,14 +786,15 @@ fn props_with_known_names_are_a_shaped_record() {
         "<p id=\"x\" />",
         "<p id=\"x\" data-n={1}>text</p>",
         "<p id=\"x\" key={id()} class=\"y\" />",
-        "<p {...some} class=\"y\" />",
         "<p a={1} b={2} c={3} d={4} e={5} f={6} g={7} h={8} />",
     ] {
         assert_eq!(shaped(one), (1, 0), "{one}");
     }
-    // No props; a name that may be missing; names only known at run time; more than a shape has.
+    // No props; a spread, whose object may have keys its type lacks; a name that may be missing;
+    // names only known at run time; more than a shape has.
     for map in [
         "<p />",
+        "<p {...some} class=\"y\" />",
         "<p {...maybe} class=\"y\" />",
         "<p {...record} class=\"y\" />",
         "<p a={1} b={2} c={3} d={4} e={5} f={6} g={7} h={8} i={9} />",

@@ -1,0 +1,4 @@
+// What a graphics card lacks is told of a package's `@gpu` function that the program doesn't use, too.
+import { name } from "hosted";
+
+console.log(name());

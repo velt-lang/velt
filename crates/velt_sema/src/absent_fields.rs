@@ -28,7 +28,6 @@ use velt_common::{Diagnostic, Span};
 
 use crate::any::Dynamic;
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Lit, TyId, TyKind, UseMode};
 
 /// Report the `in` tests of optional fields that a stored `undefined` would answer wrongly.
@@ -50,8 +49,8 @@ pub(crate) fn check(cx: &mut Ctx) {
             let mut w = Walk::new(rd, &names);
             crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| w.expr(e));
             stores.append(&mut w.stores);
-        } else if let DefInfo::Global(g) = &rd.info[i] {
-            if let Some(init) = &g.init {
+        } else {
+            for init in crate::inst_sites::inits_of(&rd.info[i]) {
                 let mut w = Walk::new(rd, &names);
                 crate::visit_ref::exprs_in(init, &mut |e: &Expr| w.expr(e));
                 stores.append(&mut w.stores);

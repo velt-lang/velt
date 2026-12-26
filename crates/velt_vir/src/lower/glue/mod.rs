@@ -28,6 +28,7 @@
 //! | Transfer  | `(p: ptr)`                         | make `*p` safe for another thread, in place (transfer.rs) |
 //! | TransferRoot | `(p: ptr)`                      | Transfer of a whole value: one copy per object reached twice (std's transfer map) |
 //! | ObjTransfer/DynTransfer | `(obj: ptr) -> ptr`  | the same for a class object / interface data (a tagged pointer: check for many threads, many.rs) |
+//! | UntoldClone/UntoldTransfer | `(obj: ptr) -> ptr` | DynClone/DynTransfer in the `any` table of a type with functions: they are no copies by design (transfer_map.rs) |
 //! | ManyCheck | `(p: ptr)`                         | panic if `*p` holds a function value that cannot be called from several threads, and in the strict walk what a call's copy would break (many.rs) |
 //! | Trace     | `(obj: ptr, visit: ptr, ctx: ptr)` | weak maps: visit the counted objects `obj` refers to (trace.rs) |
 //! | TraceIn   | `(p: ptr, visit: ptr, ctx: ptr)`   | the same for an inline value at `p`      |
@@ -38,9 +39,12 @@
 //! | ProxyGetTry | `(proxy: ptr, key: ptr, v: ptr, err: ptr) -> bool` | ProxyGet, or `false` with what the trap threw at `err` (proxy_routed.rs) |
 //! | SpreadCopy | `(fields: ptr, uses: ptr, order: ptr, lacks: ptr, kept: bool) -> ptr` | the object of type `ty` a spread of a typed proxy reads (spread_source.rs) |
 //! | KeptCopy | `(obj: ptr) -> ptr` | another object with its fields and the keys it keeps that its type lacks (held_order.rs) |
+//! | SpreadTaken | `(e: ptr, at: ptr, fields: ptr)` | the keys of the object at `at`, spread next, to those kept in `e` (extra_spread.rs) |
 //! | JsText    | `(p: ptr, buf: ptr)`               | append `String(*p)` of an array that may hold itself (template/js_list.rs) |
 //! | ViewDrop  | `(p: ptr)`                         | release the array or tuple view whose header is at `p` (array_view.rs, tuple_view.rs) |
 //! | MirrorDrop | `(p: ptr)`                        | Drop of an array that is not a view: a view's mirror (array_view.rs) |
+//! | WatchLocked | `(ask: ptr)`                     | what a transfer asks of the object a lock counts at `ask`, by the word after it (closure_left.rs) |
+//! | EnvReplaced | `(slot: ptr)`                    | release the closure environment in `slot`, a copy of which took its place (closure_left.rs) |
 //! | CellRelease | `(p: ptr)`                       | release one reference to the captured variable's cell (holding a `ty`) at slot `p` (transfer_env.rs `own_cell`) |
 //!
 //! Class objects in a hierarchy with a vtable are dropped/cloned/formatted/transferred through
@@ -156,6 +160,8 @@ pub(crate) enum Glue {
     /// `(obj) -> obj`: the object with its fields and the keys it keeps that its type lacks, which
     /// it has, as another (held_order.rs).
     KeptCopy,
+    /// `(e, at, fields)`: the keys of the object at `at`, spread next, to `e` (extra_spread.rs).
+    SpreadTaken,
     ObjClone,
     ObjFormat,
     /// `(buf, obj, default) -> wrote`: `String(obj)` of a class with a `toString()` or a
@@ -170,6 +176,8 @@ pub(crate) enum Glue {
     TransferRoot,
     ObjTransfer,
     DynTransfer,
+    UntoldClone,
+    UntoldTransfer,
     ManyCheck,
     /// `ManyCheck`'s strict walk, for a function in `shared(...)` (many.rs).
     ManyCheckStrict,
@@ -286,6 +294,8 @@ pub(crate) enum Glue {
     ViewDrop,
     MirrorDrop,
     CellRelease,
+    WatchLocked,
+    EnvReplaced,
     /// `(src, out)`: the value at `src` (taken) as an `any` at `out`; `ToAnyParam` as a type
     /// parameter's value, which an option or union unpacks into (shape/glue.rs).
     ToAny,
@@ -343,6 +353,7 @@ impl Glue {
             Glue::AnyArrayLoop => "anyarrayloop",
             Glue::ExtrasDrop => "extrasdrop",
             Glue::KeptCopy => "keptcopy",
+            Glue::SpreadTaken => "spreadtaken",
             Glue::ObjClone => "objclone",
             Glue::ObjFormat => "objformat",
             Glue::ObjToString => "objtostring",
@@ -354,6 +365,8 @@ impl Glue {
             Glue::TransferRoot => "transferroot",
             Glue::ObjTransfer => "objtransfer",
             Glue::DynTransfer => "dyntransfer",
+            Glue::UntoldClone => "untoldclone",
+            Glue::UntoldTransfer => "untoldtransfer",
             Glue::ManyCheck => "manycheck",
             Glue::ManyCheckStrict => "manycheckstrict",
             Glue::ManyCheckScoped => "manycheckscoped",
@@ -417,6 +430,8 @@ impl Glue {
             Glue::ViewDrop => "viewdrop",
             Glue::MirrorDrop => "mirrordrop",
             Glue::CellRelease => "cellrelease",
+            Glue::WatchLocked => "watchlocked",
+            Glue::EnvReplaced => "envreplaced",
             Glue::ToAny => "toany",
             Glue::ToAnyParam => "toanyparam",
             Glue::FromAny => "fromany",
@@ -445,6 +460,8 @@ impl Glue {
             | Glue::ViewDrop
             | Glue::MirrorDrop
             | Glue::CellRelease
+            | Glue::WatchLocked
+            | Glue::EnvReplaced
             | Glue::AnyNumbersKept => (vec![Ptr], Unit),
             Glue::Clone | Glue::Share => (vec![Ptr, Ptr], Unit),
             Glue::SharePoll => (vec![Ptr, Ptr], U32),
@@ -461,6 +478,8 @@ impl Glue {
             | Glue::DynShare
             | Glue::ObjTransfer
             | Glue::ManyBoxScoped
+            | Glue::UntoldClone
+            | Glue::UntoldTransfer
             | Glue::DynTransfer => (vec![Ptr], Ptr),
             Glue::Format | Glue::ObjFormat | Glue::DynFormat => (vec![Ptr, Ptr, U32], Unit),
             Glue::Eq
@@ -498,6 +517,7 @@ impl Glue {
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::ProxyGetTry => (vec![Ptr, Ptr, Ptr, Ptr], Bool),
+            Glue::SpreadTaken => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr, Bool], Ptr),
             Glue::AnyIface
             | Glue::AnyIfaceMember
@@ -558,6 +578,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyArrayLoop => lw.any_array_loop_body(args[0], ty),
             Glue::ExtrasDrop => lw.extras_drop_body(args[0], ty),
             Glue::KeptCopy => lw.kept_copy_body(args[0], ty),
+            Glue::SpreadTaken => lw.spread_taken_glue([args[0], args[1], args[2]], ty),
             Glue::ObjClone => lw.obj_clone_body(args[0], ty),
             Glue::ObjFormat => lw.obj_format_body(a(0), args[1], a(2), ty),
             Glue::ObjToString => lw.obj_to_string_body(a(0), args[1], a(2), ty),
@@ -569,6 +590,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::TransferRoot => lw.transfer_root_body(args[0], ty),
             Glue::ObjTransfer => lw.obj_transfer_body(args[0], ty),
             Glue::DynTransfer => lw.dyn_transfer_body(args[0], ty),
+            Glue::UntoldClone => lw.untold_body(Glue::DynClone, args[0], ty),
+            Glue::UntoldTransfer => lw.untold_body(Glue::DynTransfer, args[0], ty),
             Glue::ManyCheck => lw.many_check_body(args[0], ty),
             Glue::ManyCheckStrict => {
                 lw.many_strict = true;
@@ -656,6 +679,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.release_cell_ptr(cell, ty);
                 lw.terminate(vir::Terminator::Return(super::unit()));
             }
+            Glue::WatchLocked => lw.watch_locked_body(args[0], ty),
+            Glue::EnvReplaced => lw.env_replaced_body(args[0]),
             Glue::MirrorDrop => {
                 lw.mirror_drop = true;
                 lw.drop_body(args[0], ty);
@@ -695,7 +720,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // with kept keys alone (#5360), and for a key named as an inherited member (#6516).
         if matches!(
             g,
-            Glue::SpreadCopy | Glue::ExtrasDrop | Glue::KeptCopy | Glue::AnyGetNamed
+            Glue::SpreadCopy
+                | Glue::SpreadTaken
+                | Glue::ExtrasDrop
+                | Glue::KeptCopy
+                | Glue::AnyGetNamed
         ) {
             f.inline = vir::Inline::Never;
             f.rare = true;

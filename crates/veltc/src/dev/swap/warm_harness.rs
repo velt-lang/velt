@@ -1,12 +1,15 @@
 //! The random body edits of the warm-against-cold test (`warm_tests.rs`).
 
 /// The line tables of `p`'s functions, by function name: the file, line and column each
-/// statement is from.
+/// statement is from. Without the functions nothing uses, which a kept program and a cold one have
+/// others of, and what the tables of all functions say of them.
 pub(super) fn lines(p: &velt_vir::vir::Program) -> std::collections::BTreeMap<String, String> {
     let place = |l: &velt_vir::vir::SrcLoc| {
         let file = p.files.get(l.file as usize).map_or("?", String::as_str);
         format!("{file}:{}:{}", l.line, l.col)
     };
+    let mut p = p.clone();
+    velt_opt::remove_unused_functions(&mut p);
     (p.funcs.iter())
         .map(|f| {
             let places = f.locs.iter().flatten().map(|l| l.as_ref().map(place));

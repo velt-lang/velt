@@ -23,10 +23,11 @@ pub(super) struct Dynamic<'a> {
     pub(super) flow: &'a CopyFlow,
     /// What the type walks below found, as each copy asks them of each look at a type: which
     /// types can hold one of a copy's types, by that type, whether a type can hold a dynamic
-    /// value, and [`dynamic_holds`] of a generic copy, which depends only on its type.
+    /// value, and [`dynamic_holds`] of each copy, by its number, or of a generic one, by its type,
+    /// on which alone it depends.
     pub(super) held: RefCell<FxHashMap<TyId, holders::Holders>>,
     pub(super) dynamic: RefCell<holders::Holders>,
-    pub(super) generic: RefCell<FxHashMap<TyId, bool>>,
+    pub(super) reaches: RefCell<FxHashMap<(Option<usize>, TyId), bool>>,
 }
 
 impl Dynamic<'_> {
@@ -55,10 +56,9 @@ impl Dynamic<'_> {
 /// Does the program convert a value that may be (or hold) the copy `c` (number `ci`) made to a
 /// dynamic type?
 pub(super) fn dynamic_holds(cx: &mut Ctx, c: &Copy, ci: usize, looks: &Dynamic) -> bool {
-    if c.generic {
-        if let Some(&h) = looks.generic.borrow().get(&c.to) {
-            return h;
-        }
+    let key = ((!c.generic).then_some(ci), c.to);
+    if let Some(&h) = looks.reaches.borrow().get(&key) {
+        return h;
     }
     let h = looks.seen.iter().any(|&(t, _, how)| match how {
         Seen::Dynamic(i) => {
@@ -67,9 +67,7 @@ pub(super) fn dynamic_holds(cx: &mut Ctx, c: &Copy, ci: usize, looks: &Dynamic) 
         }
         _ => false,
     });
-    if c.generic {
-        looks.generic.borrow_mut().insert(c.to, h);
-    }
+    looks.reaches.borrow_mut().insert(key, h);
     h
 }
 
