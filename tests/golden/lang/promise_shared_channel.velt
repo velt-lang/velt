@@ -1,3 +1,4 @@
+// check: no leaks
 // A shared promise sent over a channel to a task started later (#212): the receiving task
 // awaits a copy of the result made on the sending task's side.
 import { channel, Channel } from "velt/sync";
@@ -32,4 +33,3 @@ async function main() {
   }
   console.log("end");
 }
-// check: no leaks

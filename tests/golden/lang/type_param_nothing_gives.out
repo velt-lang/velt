@@ -1,0 +1,21 @@
+number string
+2 1 1
+1 1 1
+2 1 1
+string number
+Map(2) { 1 => [ 1, 1 ], 2 => [ 2 ] } Map(2) { 2 => [ 'aa' ], 1 => [ 'b' ] }
+number string number
+number number number string
+number string
+numberstring stringstring numbernumber booleanboolean
+number 
+number object
+undefined string number
+stringundefined stringnumber numberundefined
+null a true
+number
+none some none none some
+0 1 2
+numberundefined stringundefined stringboolean
+numberundefined stringundefined stringnumber
+undefined 1 z 1 undefined 2

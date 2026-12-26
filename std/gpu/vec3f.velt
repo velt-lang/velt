@@ -6,7 +6,9 @@ import type { Mat3f } from "velt/gpu/mat3f";
 import type { Vec2f } from "velt/gpu/vec2f";
 import type { Vec3b } from "velt/gpu/vec3b";
 import type { Vec3i } from "velt/gpu/vec3i";
+import { exp2, inverseSqrt, roundEven } from "velt/gpu/numbers";
 import "velt/lang/math/exp_functions";
+import "velt/lang/math/trig_functions";
 
 /**
  * A vector of three `f32`: a struct like any other on the processor, 12 bytes in an array or
@@ -102,6 +104,16 @@ export struct Vec3f {
     return this - n * (2 * this.dot(n));
   }
 
+  /**
+   * The vector, of length 1, as a surface with the normal `n` bends it, by the quotient `eta` of the
+   * two materials' refraction. The zero vector where it is thrown back.
+   */
+  refract(n: Vec3f, eta: f32): Vec3f {
+    const by = this.dot(n);
+    const k = 1 - eta * eta * (1 - by * by);
+    return k < 0 ? Vec3f.splat(0) : this * eta - n * (eta * by + Math.sqrt(k));
+  }
+
   /** The smaller of each part and `o`'s, or one number, as `Math.min`. */
   min(o: Vec3f): Vec3f;
   min(k: f32): Vec3f;
@@ -145,6 +157,18 @@ export struct Vec3f {
     return { x: e.x <= this.x ? 1 : 0, y: e.y <= this.y ? 1 : 0, z: e.z <= this.z ? 1 : 0 };
   }
 
+  /** The step of each part from 0, up to `low`, to 1, from `high` on, along a smooth curve. */
+  smoothstep(low: Vec3f, high: Vec3f): Vec3f;
+  smoothstep(low: f32, high: f32): Vec3f;
+  smoothstep(low: f32, high: Vec3f): Vec3f;
+  smoothstep(low: Vec3f, high: f32): Vec3f;
+  smoothstep(low: Vec3f | f32, high: Vec3f | f32): Vec3f {
+    const from = typeof low == "number" ? Vec3f.splat(low) : low;
+    const to = typeof high == "number" ? Vec3f.splat(high) : high;
+    const t = ((this - from) / (to - from)).clamp(0, 1);
+    return t * t * (3 - 2 * t);
+  }
+
   /** Each part without its sign. */
   abs(): Vec3f {
     return { x: Math.abs(this.x), y: Math.abs(this.y), z: Math.abs(this.z) };
@@ -172,6 +196,41 @@ export struct Vec3f {
   /** `Math.exp` of each part. */
   exp(): Vec3f {
     return { x: Math.exp(this.x), y: Math.exp(this.y), z: Math.exp(this.z) };
+  }
+
+  /** `Math.sin` of each part. */
+  sin(): Vec3f {
+    return { x: Math.sin(this.x), y: Math.sin(this.y), z: Math.sin(this.z) };
+  }
+
+  /** `Math.cos` of each part. */
+  cos(): Vec3f {
+    return { x: Math.cos(this.x), y: Math.cos(this.y), z: Math.cos(this.z) };
+  }
+
+  /** The smallest whole number not below each part. */
+  ceil(): Vec3f {
+    return { x: Math.ceil(this.x), y: Math.ceil(this.y), z: Math.ceil(this.z) };
+  }
+
+  /** Each part without what is behind its point. */
+  trunc(): Vec3f {
+    return { x: Math.trunc(this.x), y: Math.trunc(this.y), z: Math.trunc(this.z) };
+  }
+
+  /** The nearest whole number to each part, a half to the even one. */
+  roundEven(): Vec3f {
+    return { x: roundEven(this.x), y: roundEven(this.y), z: roundEven(this.z) };
+  }
+
+  /** 2 to the power of each part. */
+  exp2(): Vec3f {
+    return { x: exp2(this.x), y: exp2(this.y), z: exp2(this.z) };
+  }
+
+  /** `1 / Math.sqrt(x)` of each part, which has to be above 0. */
+  inverseSqrt(): Vec3f {
+    return { x: inverseSqrt(this.x), y: inverseSqrt(this.y), z: inverseSqrt(this.z) };
   }
 
   /** Each part to the power of that part of `by`, or of one number: `**`. */

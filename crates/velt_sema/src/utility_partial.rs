@@ -4,14 +4,15 @@
 //! field `m?: (x: A) => R`, the type `m?(x: A): R` written in an interface has. Its function type
 //! is resolved from the method's declared signature, in the scope of the interface that declares
 //! it, so a method without a `throws` clause is a function type without one, as written. A
-//! generic method, which no function type of fixed types holds, is not supported yet; neither
-//! is a method inherited from a generic interface.
+//! generic method, which no function type of fixed types holds, is not supported yet.
+//! A method inherited from a generic interface has its type at the arguments that is extended with.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::anon::ShapeField;
 use crate::ctx::Ctx;
+use crate::defs::Bound;
 use crate::hir::{DefId, TyId, TyKind};
 use crate::resolve::TyEnv;
 
@@ -45,7 +46,9 @@ impl Ctx<'_> {
         let TyKind::Dyn(d, args) = self.ty.kind(t).clone() else {
             return None;
         };
-        let mut fields = self.indexed_iface_members(t)?;
+        // Inherited ones from the interfaces it extends: a `Partial<I>` a signature writes is made
+        // before they are in `I` (#6624), and is the same type.
+        let mut fields = self.all_iface_members(d, &args);
         let mut methods: Vec<String> = (self.iface(d)?.methods.iter())
             .filter(|m| {
                 !m.is_getter && !m.name.starts_with("set ") && m.name != crate::generic_fns::CALL
@@ -54,7 +57,7 @@ impl Ctx<'_> {
             .collect();
         // The declared ones too: an alias of another module can be expanded before this
         // interface's methods are collected (a `Partial<I>` without them would be another type).
-        for name in self.declared_methods(d, 0) {
+        for name in self.declared_methods(d, &args) {
             if !methods.contains(&name) {
                 methods.push(name);
             }
@@ -246,21 +249,12 @@ impl Ctx<'_> {
     /// The function type of method `name` of interface `d` at `args`, from its declaration.
     fn partial_method_ty(&mut self, d: DefId, args: &[TyId], name: &str) -> Result<TyId, String> {
         let (owner, sig) = self
-            .method_declaration(d, name, 0)
+            .method_declaration(d, args, name)
             .ok_or_else(|| {
                 format!("method `{name}` comes from a type Velt made (`Pick`, `Omit` or an intersection of interfaces with methods), which has no written signature to make optional")
             })?;
         if !sig.generics.is_empty() {
             return Err(format!("method `{name}` is generic"));
-        }
-        if owner != d
-            && self
-                .iface(owner)
-                .is_some_and(|i| !i.generics.names.is_empty())
-        {
-            return Err(format!(
-                "method `{name}` comes from a generic interface it extends"
-            ));
         }
         let span = sig.name.span;
         let ret = sig.ret.clone().unwrap_or(ast::TypeExpr {
@@ -276,49 +270,51 @@ impl Ctx<'_> {
             },
             span,
         };
-        let info = self.iface(owner).expect("ICE: declaring interface");
+        let info = self.iface(owner.iface).expect("ICE: declaring interface");
         let env = TyEnv::new(info.module, &info.generics.names);
         let ty = self.resolve_type(&fn_ty, &env);
-        Ok(match owner == d {
-            true => self.subst(ty, args),
-            false => ty,
-        })
+        // An inherited one is at the arguments `d` extends its interface with.
+        Ok(self.subst(ty, &owner.args))
     }
 
-    /// The names of the methods interface `d` and those it extends declare, as written
+    /// The names of the methods interface `d` (at `args`) and those it extends declare, as written
     /// (getters and setters left out).
-    fn declared_methods(&self, d: DefId, depth: u32) -> Vec<String> {
-        let Some(info) = self.iface(d).filter(|_| depth <= 32) else {
-            return vec![];
-        };
-        let own = (info.decl.get().into_iter().flat_map(|x| x.methods.iter()))
-            .filter(|m| !m.is_getter && !m.is_setter)
-            .map(|m| m.sig.name.name.clone());
-        let mut out: Vec<String> = own.collect();
-        for p in &info.parents {
-            for name in self.declared_methods(p.iface, depth + 1) {
-                if !out.contains(&name) {
-                    out.push(name);
+    fn declared_methods(&mut self, d: DefId, args: &[TyId]) -> Vec<String> {
+        let mut all = vec![d];
+        all.extend(self.extended_ifaces(d, args).into_iter().map(|p| p.iface));
+        let mut out: Vec<String> = vec![];
+        for i in all {
+            let Some(info) = self.iface(i) else {
+                continue;
+            };
+            for m in info.decl.get().into_iter().flat_map(|x| x.methods.iter()) {
+                let name = &m.sig.name.name;
+                if !m.is_getter && !m.is_setter && !out.contains(name) {
+                    out.push(name.clone());
                 }
             }
         }
         out
     }
 
-    /// The interface among `d` and those it extends that declares method `name`, and the
-    /// method's signature as written.
-    fn method_declaration(&self, d: DefId, name: &str, depth: u32) -> Option<(DefId, &ast::FnSig)> {
-        if depth > 32 {
-            return None;
-        }
-        let info = self.iface(d)?;
-        if let Some(m) = (info.decl.get()?.methods.iter())
-            .find(|m| m.sig.name.name == name && !m.is_getter && !m.is_setter)
-        {
-            return Some((d, &m.sig));
-        }
-        info.parents
-            .iter()
-            .find_map(|p| self.method_declaration(p.iface, name, depth + 1))
+    /// The interface among `d` (at `args`) and those it extends that declares method `name`, at its
+    /// type arguments, and the method's signature as written.
+    fn method_declaration(
+        &mut self,
+        d: DefId,
+        args: &[TyId],
+        name: &str,
+    ) -> Option<(Bound, ast::FnSig)> {
+        let mut all = vec![Bound {
+            iface: d,
+            args: args.to_vec(),
+        }];
+        all.extend(self.extended_ifaces(d, args));
+        all.into_iter().find_map(|b| {
+            let decl = self.iface(b.iface)?.decl.get()?;
+            let m = (decl.methods.iter())
+                .find(|m| m.sig.name.name == name && !m.is_getter && !m.is_setter)?;
+            Some((b, m.sig.clone()))
+        })
     }
 }

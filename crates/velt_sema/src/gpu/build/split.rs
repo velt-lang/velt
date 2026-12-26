@@ -9,6 +9,7 @@
 use velt_common::{Diagnostic, Span};
 
 use super::expr::keeps_whole;
+use super::sign::Sign;
 use super::{Builder, Reported, Slot, Target, Val, R};
 use crate::ctx::Ctx;
 use crate::gpu::ir::{Expr, Stmt, StmtKind, Ty, VarId};
@@ -328,6 +329,8 @@ impl Builder<'_, '_> {
                 let v = self.var(&local.name, Ty::I32, false, None);
                 let e = Expr::Convert(Ty::I32, Box::new(Expr::Var(run)));
                 self.is_line(v, &e);
+                // It is below the count, an `i32`.
+                self.f.signs.insert(v, Sign::NotBelow);
                 self.emit(StmtKind::Let(v, Some(e)));
                 (v, false)
             }

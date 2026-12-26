@@ -160,6 +160,7 @@ impl FnLower<'_, '_> {
                 false => RefBinds::Proven,
             };
             let stores = self.stores_while_bound(binding, Some(body));
+            self.refers_to_element(binding, Some(iter));
             self.bind_declared((binding, how, share_elems), stores, &ep, elem, false);
         }
         self.block(body);
