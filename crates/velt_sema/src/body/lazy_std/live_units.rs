@@ -425,6 +425,9 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         .map(|d| d.0 as usize)
         .collect();
     std_defs.sort_unstable();
+    if crate::ctx::def_table::decoded::asks() {
+        crate::ctx::def_table::decoded::has(std_defs.iter().map(|&d| d as u32));
+    }
     cx.units_walk.defs = Some(((sizes.0, sizes.1, set.len()), std_defs));
     cx.lazy.units_live_memo = Some((sizes.0, sizes.1, set.clone()));
     set

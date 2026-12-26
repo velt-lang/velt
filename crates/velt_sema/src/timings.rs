@@ -5,6 +5,8 @@
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
+use crate::ctx::def_table::decoded;
+
 thread_local! {
     /// The passes timed in this check, in order, with their time; `None` when timing is off.
     static PASSES: RefCell<Option<Vec<(&'static str, Duration)>>> = const { RefCell::new(None) };
@@ -54,6 +56,12 @@ pub(crate) fn start() {
 
 /// Run `f`, the pass `name`, timing it when timing is on.
 pub(crate) fn pass<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
+    if decoded::asks() {
+        let before = decoded::in_pass(name);
+        let r = f();
+        decoded::in_pass(before);
+        return r;
+    }
     if PASSES.with(|p| p.borrow().is_none()) {
         return f();
     }

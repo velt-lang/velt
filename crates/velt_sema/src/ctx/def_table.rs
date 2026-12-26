@@ -188,6 +188,7 @@ impl<T> DefTable<T> {
         unsafe { self.items.set(i, lazy.get(i)) };
         decoded::count();
         decoded::trace::<T>();
+        decoded::unasked::<T>(i);
         self.items.get(i).expect("ICE: decoded entry")
     }
 
@@ -366,7 +367,10 @@ impl DefTable<Option<crate::hir::Def>> {
 
 /// How many entries were decoded on demand, of how many the lazy tables held.
 pub(crate) mod decoded {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+
+    use rustc_hash::FxHashSet;
+
     thread_local! {
         static N: Cell<usize> = const { Cell::new(0) };
         static HELD: Cell<usize> = const { Cell::new(0) };
@@ -388,7 +392,9 @@ pub(crate) mod decoded {
     /// path).
     fn mode() -> Option<bool> {
         static ON: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| std::env::var_os("VELT_UNITS_DECODE_TRACE").map(|v| v != "count"))
+        *ON.get_or_init(|| {
+            (std::env::var_os("VELT_UNITS_DECODE_TRACE")).map(|v| v != "count" && v != "unasked")
+        })
     }
 
     fn tracing() -> bool {
@@ -427,6 +433,58 @@ pub(crate) mod decoded {
         SITES.with(|s| *s.borrow_mut().entry(key).or_default() += 1);
     }
 
+    /// `VELT_UNITS_DECODE_TRACE=unasked`: [`report`] tells which definitions were decoded that no
+    /// walk of the program's found (`lazy_std::units_live_set`), by the pass that did
+    /// (`crate::timings::pass`): one that reads a definition of std's asks first whether the program
+    /// has it.
+    pub(crate) fn asks() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| {
+            std::env::var_os("VELT_UNITS_DECODE_TRACE").is_some_and(|v| v == "unasked")
+        })
+    }
+
+    thread_local! {
+        /// The pass under way, the definitions decoded with theirs, and what the walks found.
+        static PASS: Cell<&'static str> = const { Cell::new("no pass") };
+        static DECODED: RefCell<Vec<(u32, &'static str)>> = const { RefCell::new(vec![]) };
+        static HAS: RefCell<FxHashSet<u32>> = RefCell::default();
+    }
+
+    /// Pass `name` starts, or goes on; gives the one there was.
+    pub(crate) fn in_pass(name: &'static str) -> &'static str {
+        PASS.with(|p| p.replace(name))
+    }
+
+    /// A walk found that the program has these definitions.
+    pub(crate) fn has(defs: impl Iterator<Item = u32>) {
+        HAS.with(|h| h.borrow_mut().extend(defs));
+    }
+
+    pub(super) fn unasked<T>(i: usize) {
+        if asks() && std::any::type_name::<T>() == std::any::type_name::<Option<crate::hir::Def>>()
+        {
+            DECODED.with(|d| d.borrow_mut().push((i as u32, PASS.with(Cell::get))));
+        }
+    }
+
+    fn report_unasked() {
+        let has = HAS.with(|h| std::mem::take(&mut *h.borrow_mut()));
+        let decoded = DECODED.with(|d| std::mem::take(&mut *d.borrow_mut()));
+        let mut by: Vec<(&str, usize)> = vec![];
+        for (_, pass) in decoded.iter().filter(|(i, _)| !has.contains(i)) {
+            match by.iter_mut().find(|(p, _)| p == pass) {
+                Some((_, n)) => *n += 1,
+                None => by.push((pass, 1)),
+            }
+        }
+        let (all, more) = (decoded.len(), by.iter().map(|(_, n)| n).sum::<usize>());
+        eprintln!("velt-decode: {all} definitions, {more} the program doesn't have");
+        for (pass, n) in by {
+            eprintln!("velt-decode: unasked: {n} in {pass}");
+        }
+    }
+
     /// Prints the number of entries decoded on demand and the traced first-decode sites to
     /// stderr, most first.
     pub(crate) fn report() {
@@ -434,6 +492,9 @@ pub(crate) mod decoded {
             return;
         }
         eprintln!("velt-decode: total {} of {}", get(), HELD.with(Cell::get));
+        if asks() {
+            return report_unasked();
+        }
         let sites = SITES.with(|s| std::mem::take(&mut *s.borrow_mut()));
         let mut v: Vec<_> = sites.into_iter().collect();
         v.sort_by_key(|s| std::cmp::Reverse(s.1));
