@@ -10,8 +10,6 @@
 //! known once the rest of the program is built, so each access calls a small function
 //! (`Work::ModuleAccess`), built last (`Cx::drain`).
 
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 
 mod reassigned;

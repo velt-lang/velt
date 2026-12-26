@@ -343,9 +343,8 @@ const CYCLE_HOOKS: [usize; 8] = {
 
 /// Is the hook named `name` one that [`demand_gated`] marks, not the constructs alone? Besides
 /// [`CYCLE_HOOKS`], the hook that prints an array (std/lang/hooks/inspect.velt `inspectArray`),
-/// checked only once an array type is live: its `E[]` parameter makes the `Array` class live,
-/// which a program without arrays doesn't check. Lowering writes an array with its own glue
-/// where it is unchecked.
+/// checked only once an array type is live: its `E[]` parameter makes the `Array` class live, which
+/// a program without arrays doesn't check. Lowering writes an array with its own glue there.
 pub(super) fn gated(name: &str) -> bool {
     use velt_common::std_hooks::{hook_index, HOOKS};
     name == HOOKS[hook_index::inspect_array].name
