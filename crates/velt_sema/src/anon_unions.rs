@@ -12,17 +12,29 @@ impl Ctx<'_> {
     /// `[i64, string]` the written `string | i64`). Only when every member is a plain type: a
     /// member that is itself a union or nullable would flatten into its parts, and lowering maps
     /// one generic variant onto one canonical variant (velt_vir `Cx::canon`, `union_variant`).
+    /// A `never` member is none: `E | A` at `E = never` is `A`, also where `A` is a union or
+    /// nullable. One that may be `undefined` stays a member, as beside any other `E`: `E | A | null`
+    /// would hold both nothings in one value (#930).
     pub(crate) fn canon_union(&mut self, d: DefId, args: &[TyId], depth: u32) -> Option<TyId> {
         if args.is_empty() || args.iter().any(|a| self.ty.has_error(*a)) {
             return None;
         }
         let t = self.ty.intern(TyKind::Adt(d, args.to_vec()));
         self.union_def(t)?;
-        let members: Vec<TyId> = self
+        let mut members: Vec<TyId> = self
             .union_members(t)?
             .into_iter()
             .map(|m| self.canon_depth(m, depth + 1))
             .collect();
+        let named = members.len();
+        members.retain(|m| *m != self.ty.never);
+        match members[..] {
+            [] => return Some(self.ty.never),
+            [m] if named > 1 && !self.ty.nothing_of(m).is_some_and(|n| n.has_undefined()) => {
+                return Some(m)
+            }
+            _ => {}
+        }
         // A dynamic member (`T | Mod<T>` at `T = unknown`) keeps the union: written, it would
         // be that `unknown`, but lowering maps each generic variant onto one of the instance.
         if members.iter().any(|m| self.keeps_generic_union(*m)) {

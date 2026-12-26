@@ -1,0 +1,41 @@
+class Kept {
+  f: () => Promise<string>;
+  constructor(f: () => Promise<string>) {
+    this.f = f;
+  }
+}
+
+function make(n: number): Kept[] {
+  return [
+    new Kept(async () => {
+      await sleep(0);
+      return `B ${n}`;
+    }),
+    new Kept(async () => {
+      await sleep(0);
+      return `A ${n}`;
+    }),
+    new Kept(async () => `C ${n}`),
+    new Kept(async () => `D ${n}`),
+  ];
+}
+
+function gen<T>(x: T): (() => string)[] {
+  return [() => `G ${x}`, () => `H ${x}`];
+}
+
+async function main() {
+  const before = make(1);
+  const others = gen(1);
+  while (true) {
+    const said: string[] = [];
+    for (const k of before) {
+      said.push(await k.f());
+    }
+    for (const f of others) {
+      said.push(f());
+    }
+    console.log(said.join(", "));
+    await sleep(20);
+  }
+}

@@ -1,0 +1,27 @@
+// The closure crosses in a field of the error a promise is rejected with, which its task still
+// uses: the error is copied, and the closure with it.
+class Failed extends Error {
+  constructor(public f: any) {
+    super("failed");
+  }
+}
+
+async function use(p: Promise<number, any>): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    await (e as any).f();
+  }
+}
+
+async function main(): Promise<void> {
+  let count = 0;
+  const add = async (): Promise<void> => {
+    count += 1;
+  };
+  const e = new Failed(add);
+  await spawn(use(Promise.reject<number>(e as any)));
+  await add();
+  console.log(count, e.message);
+}
+await main();

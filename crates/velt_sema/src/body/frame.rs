@@ -83,6 +83,9 @@ pub(crate) struct Frame {
     /// A forwarding `get` trap: its target and key parameters (`proxy_method_values.rs`), and its reads by it.
     pub trap_key: Option<(Span, Span)>,
     pub forward_reads: Vec<Span>,
+    /// The `const`s that hold a class instance cast to another type, with the class
+    /// (`expr/replaced_method.rs`).
+    pub cast_instances: Vec<(LocalId, TyId)>,
     /// Nesting depth of the `try` blocks with a `catch` being checked: in a program that calls
     /// a generator's `throw()`, a `yield` in one may throw (`generators.rs`).
     pub catch_depth: u32,
@@ -176,6 +179,13 @@ pub(crate) struct Frame {
     /// generator held as `any` apart assigns each in its turn (`any_take.rs`).
     pub any_places:
         rustc_hash::FxHashMap<String, (velt_syntax::ast::Expr, Option<velt_syntax::ast::Expr>)>,
+    /// The cleanups of `using` locals of an interface type (`expr/dispose_iface.rs`), and the
+    /// calls of the method itself, for a value that is no instance of a class with the hook.
+    pub iface_disposes: Vec<Span>,
+    pub iface_dispose_calls: Vec<Span>,
+    /// What follows the `[Symbol.asyncDispose]()` of an `await using` local of an interface type:
+    /// an object whose class has the drop hook too is let go of without it.
+    pub iface_drops: Vec<Span>,
     /// Checking the hook call of such a cleanup: `[Symbol.dispose]()` is called as a method.
     pub using_hook: bool,
     /// Marks of locals: [`READONLY`] for one declared with a read-only array or collection type,
@@ -280,6 +290,9 @@ pub(crate) struct Frame {
     /// The temporaries of optional chains on an `any` (`o.m?.()`), with how a `TypeError`
     /// names the value each holds (`o.m`; dynamic_member.rs `callee_text`).
     pub chain_texts: Vec<(LocalId, String)>,
+    /// The chains `v?.m()` of a `v` of type `JsonValue` itself, which is `null` for `?.` where it
+    /// holds JSON's (`FnCx::json_chain_error`).
+    pub json_chains: Vec<Span>,
     /// How many calls through `any` this function's user code has made so far (a `try` whose
     /// body makes one may catch Node's `TypeError`, `expr::catch_any`).
     pub any_calls: u32,
@@ -460,6 +473,7 @@ impl Frame {
         Frame {
             trap_key: None,
             forward_reads: vec![],
+            cast_instances: vec![],
             kind,
             target: None,
             cpu_guards: vec![],
@@ -517,6 +531,9 @@ impl Frame {
             using_alias: None,
             using_disposes: vec![],
             using_drops: vec![],
+            iface_disposes: vec![],
+            iface_dispose_calls: vec![],
+            iface_drops: vec![],
             using_hook: false,
             using_tries: vec![],
             using_finallies: vec![],
@@ -554,6 +571,7 @@ impl Frame {
             any_caught: vec![],
             fault_catch: vec![],
             chain_texts: vec![],
+            json_chains: vec![],
             any_calls: 0,
             frozen_faults: 0,
             json_calls: 0,

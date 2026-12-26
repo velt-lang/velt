@@ -206,6 +206,17 @@ impl Ctx<'_> {
             self.type_level.callable_params = outer;
             stuck = std::mem::replace(&mut self.type_level.stuck, outer_stuck);
         }
+        if stuck && defer && has_function(&decl.ty) {
+            // `Partial<S> | ((s: S) => Partial<S>)`: each form waits on its own, as where the union
+            // is written in place, so a generic body can tell the function from the rest (#6530).
+            self.forget_reported(reported);
+            let outer = std::mem::replace(&mut self.type_level.deferring, 0);
+            env.args.clear();
+            body = self.resolve_type(&decl.ty, &env);
+            self.type_level.deferring = outer;
+            stuck = std::mem::replace(&mut self.type_level.stuck, outer_stuck);
+            stuck |= self.diags.len() > reported;
+        }
         self.decl_spelling -= 1;
         if defer {
             self.type_level.deferring -= 1;
@@ -251,6 +262,14 @@ impl Ctx<'_> {
         self.diags.truncate(reported);
         self.type_level.mentioned.types.clear();
     }
+}
+
+/// Is `t` a union with a function type among its members?
+fn has_function(t: &ast::TypeExpr) -> bool {
+    let ast::TypeExprKind::Union(members) = &t.kind else {
+        return false;
+    };
+    (members.iter()).any(|m| matches!(m.kind, ast::TypeExprKind::Function { .. }))
 }
 
 /// The spans of the function types among the parts of `t` when it is an intersection of them

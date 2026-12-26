@@ -317,7 +317,10 @@ impl FnCx<'_, '_> {
             f(s, v).or_else(|| s.view_retag(again, exp, span))
         }));
         if live.len() < src.len() {
+            let retag = self.field_retag || self.reads_tested_copy(&h);
+            let outer = std::mem::replace(&mut self.field_retag, retag);
             arms.push(self.unreachable_arm(h.ty, span));
+            self.field_retag = outer;
         }
         let kind = H::Match {
             scrutinee: Box::new(h),

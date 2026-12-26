@@ -1,0 +1,29 @@
+3 1 2 4 5
+{} 
+undefined c k undefined undefined
+{ z: 0, a: 1, m: 2 } z,a,m
+undefined undefined undefined undefined undefined
+{ m: 2, a: 1, z: 0 } m,a,z
+0 undefined null undefined undefined
+{ z: undefined } z
+last-named-first undefined undefined undefined undefined
+{ b: [ 1, 2 ], a: { key: 'inner' } } b,a
+undefined undefined 5 undefined undefined
+{ h: 1, g: 2, f: 3, e: 4, c: 6, b: 7, a: 8 } h,g,f,e,c,b,a
+undefined 2 4 undefined undefined
+{ a: 1, z: 3, b: 5 } a,z,b
+ref children undefined undefined slots
+{ '2': '2', '10': '10', q: 'q', p: 'p', o: 'o' } 2,10,q,p,o
+undefined 4 2 undefined undefined
+{ b: 3, c: 5 } b,c
+undefined undefined undefined undefined undefined
+{} 
+{ b: 2, d: 5, a: 1, c: 3 } { d: 5, a: undefined, c: 3 }
+{ n: 4 } [ { second: { n: 4 } }, { second: { n: 4 } } ]
+aundefined2 cundefined1  x+y2
+1 2 { c: 3 } 2 1 1 { c: 3 }
+undefined 2 { a: 1 }
+undefined [ 1 ] k undefined undefined
+{ title: 't' } title
+1 { b: 2, a: 3 } key,b,a
+nnundefined titletitleundefined data-0data-0undefined nn1 data-1data-11 nnundefined titletitleundefined data-2data-2undefined nn3 data-0data-03 nnundefined titletitleundefined data-1data-1undefined nn5 data-2data-25 

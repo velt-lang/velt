@@ -73,6 +73,7 @@ impl FnCx<'_, '_> {
             args: args.to_vec(),
             optional: false,
         });
+        self.note_object_method(&recv, &prop.name, args);
         let h = self.dynamic_method_call_plain(recv, prop, args, span)?;
         Ok(self.as_overload_part(h, part))
     }

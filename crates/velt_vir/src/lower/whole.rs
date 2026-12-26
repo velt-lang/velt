@@ -123,6 +123,7 @@ questions! {
         gives_cause: bool,
         c_callbacks: bool,
         void_members_kept: bool,
+        own_object_changes: bool,
     }
     sets {
         assigned_objects: DefId,
