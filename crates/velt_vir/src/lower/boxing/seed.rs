@@ -48,6 +48,7 @@
 //! counts, and a lowering done again without it may count fewer.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::HookSet;
@@ -62,9 +63,22 @@ use crate::lower::ask::Known;
 use crate::lower::record;
 use crate::lower::Cx;
 
-/// The counted types of a lowered program, in a form that outlives its type table.
+/// The counted types of a lowered program, in a form that outlives its type table. Copies share
+/// them: a version of `velt dev` that a reload lowered into the one before has the same.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CountedSeed {
+pub struct CountedSeed(Arc<Counted>);
+
+impl std::ops::Deref for CountedSeed {
+    type Target = Counted;
+
+    fn deref(&self) -> &Counted {
+        &self.0
+    }
+}
+
+/// What a [`CountedSeed`] holds.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Counted {
     /// [`Boxing`]'s sets of types, in the order of [`Cx::seed`]'s destructuring.
     types: Vec<BTreeSet<String>>,
     /// How to make the types in `types` that lowering made, instances of generic code (std's
@@ -212,6 +226,9 @@ impl CountedSeed {
     /// drop), or a type whose values one version made and the other reads: a class with a field of
     /// another type, a function with another signature (shapes.rs). `None` when every value of the running program is represented the same in `next`.
     pub fn representation_change(&self, next: &CountedSeed) -> Option<String> {
+        if Arc::ptr_eq(&self.0, &next.0) {
+            return None;
+        }
         let both = |name: &&String| self.known.contains(*name) && next.known.contains(*name);
         let sets = (self.types.iter().zip(&next.types).zip(TYPE_SETS))
             .filter_map(|((a, b), what)| Some((a, b, what?)))
@@ -436,7 +453,7 @@ impl Cx<'_> {
         let traced = traced.chain(iface_traced.whole(o).values().flatten().map(|(_, t)| t));
         let held = held.chain(proxy_traced.all(o)).chain(traced).copied();
         let made = self.made_types(held.chain(env_types(env_traced.whole(o))));
-        CountedSeed {
+        CountedSeed(Arc::new(Counted {
             made,
             types: vec![
                 types(&mut boxes.all(o)),
@@ -486,7 +503,7 @@ impl Cx<'_> {
             keeping: self.keeping_types(),
             known: self.known_names(),
             shapes: self.shapes(),
-        }
+        }))
     }
 
     /// Every type key and definition name of the program ([`CountedSeed::known`]). Types made
