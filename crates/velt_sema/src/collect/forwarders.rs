@@ -279,6 +279,7 @@ pub(crate) fn synth_method(
         self_ty: Some(self_ty),
         captures: vec![],
         shares_captures: false,
+        let_go: vec![],
         body,
         throws: None,
         span,

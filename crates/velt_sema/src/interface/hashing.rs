@@ -167,6 +167,7 @@ impl<'p> Hashing<'p> {
             self_ty,
             captures,
             shares_captures,
+            let_go,
             body,
             throws,
             span, // Moves with an edit before it; read only to find the function's shape.
@@ -199,6 +200,7 @@ impl<'p> Hashing<'p> {
             is_async,
             is_generator,
             shares_captures,
+            let_go.len(),
             changes_held,
             runs_code,
         )

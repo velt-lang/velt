@@ -6,7 +6,7 @@ use super::keeps::borrowed_root;
 use super::scopes::pat_indices;
 use super::state::{join, Flow, Path, UNWRAP, VARIANT};
 use super::Moves;
-use crate::hir::{Arm, Callee, DefId, Expr, ExprKind, LocalId, PassMode, UseMode};
+use crate::hir::{Arm, Callee, DefId, Expr, ExprKind, Intrinsic as I, LocalId, PassMode, UseMode};
 
 /// `(local, path)` of a place made of `Local` / `Field` / `UnwrapSome` / `UnwrapVariant`
 /// projections.
@@ -160,6 +160,12 @@ impl Moves<'_> {
                 self.operands(args, st);
                 if let Callee::Indirect(c) = callee {
                     self.held_call(c, e.span, st);
+                    self.called(c, st);
+                }
+                if let (Callee::Intrinsic(I::Spawn | I::SpawnHandled), [p, ..]) =
+                    (callee, args.as_slice())
+                {
+                    self.lets_go(p, st);
                 }
                 // The call may throw: a handler (and `finally`) can start from here.
                 self.record_throw(st);
