@@ -5,6 +5,7 @@
 use velt_loader as loader;
 use velt_sema::hir;
 
+use super::units_net::Doubted;
 use super::{
     load_modules, prebuilt_finder, std_cache, std_summary, units_key, BuildError, BuildOptions,
     CheckScope, Session, StdLoad,
@@ -27,6 +28,8 @@ pub(super) fn sema_stage(
     let mut scope = std::borrow::Cow::Borrowed(scope);
     // The files the session had before the program's load, which a load again keeps.
     let before_load = (loaded.modules.iter()).map(|m| m.file.0).min().unwrap_or(0);
+    // The errors of a check by units that a whole one has to have too.
+    let mut doubted: Option<Doubted> = None;
     loop {
         let mut diags_before = sess.diagnostics.len();
         // A check by units that std's unit can't serve, from its load (no unit on disk for these
@@ -48,9 +51,19 @@ pub(super) fn sema_stage(
         let fresh: Vec<String> = (refused.into_iter().chain(globals))
             .filter(|p| !scope.preload.contains(p))
             .collect();
-        if fresh.is_empty() && !unserved {
+        // Checked again whole for errors of a check by units, once: that scope is by no unit.
+        let late = match fresh.is_empty() && !unserved {
+            true => Doubted::of(sess, &scope, diags_before),
+            false => None,
+        };
+        if fresh.is_empty() && !unserved && late.is_none() {
+            if let Some(doubted) = doubted {
+                doubted.settle(sess, diags_before);
+            }
             return finish_sema(sess, opts, hir);
         }
+        let unserved = unserved || late.is_some();
+        doubted = late.or(doubted);
         // What the thrown-away check reported, or kept, is not the program's; what its load
         // reported, the load below reports again.
         sess.diagnostics.truncate(diags_before);
