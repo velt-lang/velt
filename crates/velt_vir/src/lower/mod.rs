@@ -132,6 +132,7 @@ mod c_struct_call;
 mod c_struct_wasm;
 mod c_thunk;
 mod call;
+mod changed_params;
 mod consts;
 use consts::{cfunc, cint, ice, unit};
 mod callee;

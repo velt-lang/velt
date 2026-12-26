@@ -61,6 +61,7 @@ mod containers;
 mod dyn_fields;
 mod events;
 mod fed;
+mod fn_names;
 mod from_std;
 mod generic_closures;
 mod gives;
