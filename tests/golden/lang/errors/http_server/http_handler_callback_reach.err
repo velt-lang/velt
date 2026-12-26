@@ -20,13 +20,13 @@ http_handler_callback_reach.velt:82:21: but it is stored in a `Box<(f64, f64) =>
   = note: then read it with `k.with((v) => v)` and change it with `k.with((v) => { v = … })`
 http_handler_callback_reach.velt:80:5: error: this closure changes captured `t`, but each worker runs its own copy of it
 http_handler_callback_reach.velt:82:21: but it is installed on the workers here, and each worker runs its own copy
-= note: a change one worker makes would not be seen on the others: share it with `shared`: `const t = shared(...)` and `t.add(1)` / `t.set(v)`
+  = note: a change one worker makes would not be seen on the others: share it with `shared`: `const t = shared(...)` and `t.add(1)` / `t.set(v)`
 http_handler_callback_reach.velt:100:5: error: this closure changes captured `hit`, but each worker runs its own copy of it
 http_handler_callback_reach.velt:99:21: but it is installed on the workers here, and each worker runs its own copy
-= note: a change one worker makes would not be seen on the others: share it with `shared`: `const hit = shared(...)` and `hit.get()` / `hit.set(v)`
+  = note: a change one worker makes would not be seen on the others: share it with `shared`: `const hit = shared(...)` and `hit.get()` / `hit.set(v)`
 http_handler_callback_reach.velt:61:5: error: this closure changes captured `c`, but each worker runs its own copy of it
 http_handler_callback_reach.velt:99:21: what the workers run is installed here, and may call it
-= note: a change one worker makes would not be seen on the others: share the value, `const c = shared(new Mutex(…))` changed with `c.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+  = note: a change one worker makes would not be seen on the others: share the value, `const c = shared(new Mutex(…))` changed with `c.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
 http_handler_callback_reach.velt:66:5: error: this closure changes captured `d`, but each worker runs its own copy of it
 http_handler_callback_reach.velt:99:21: what the workers run is installed here, and may call it
-= note: a change one worker makes would not be seen on the others: share the value, `const d = shared(new Mutex(…))` changed with `d.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+  = note: a change one worker makes would not be seen on the others: share the value, `const d = shared(new Mutex(…))` changed with `d.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`

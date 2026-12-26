@@ -1,15 +1,15 @@
 http_sync_handler_indirect.velt:16:5: error: this closure changes captured `made`, but each worker runs its own copy of it
 http_sync_handler_indirect.velt:38:20: but it is installed on the workers here, and each worker runs its own copy
-= note: a change one worker makes would not be seen on the others: share it with `shared`: `const made = shared(...)` and `made.add(1)` / `made.set(v)`
+  = note: a change one worker makes would not be seen on the others: share it with `shared`: `const made = shared(...)` and `made.add(1)` / `made.set(v)`
 http_sync_handler_indirect.velt:28:5: error: this closure changes captured `a`, but each worker runs its own copy of it
 http_sync_handler_indirect.velt:31:20: but it is installed on the workers here, and each worker runs its own copy
-= note: a change one worker makes would not be seen on the others: share it with `shared`: `const a = shared(...)` and `a.add(1)` / `a.set(v)`
+  = note: a change one worker makes would not be seen on the others: share it with `shared`: `const a = shared(...)` and `a.add(1)` / `a.set(v)`
 http_sync_handler_indirect.velt:41:5: error: this closure changes captured `c`, but each worker runs its own copy of it
 http_sync_handler_indirect.velt:22:16: but it is installed on the workers here, and each worker runs its own copy
-= note: a change one worker makes would not be seen on the others: share it with `shared`: `const c = shared(...)` and `c.add(1)` / `c.set(v)`
+  = note: a change one worker makes would not be seen on the others: share it with `shared`: `const c = shared(...)` and `c.add(1)` / `c.set(v)`
 http_sync_handler_indirect.velt:46:5: error: this closure changes captured `d`, but each worker runs its own copy of it
 http_sync_handler_indirect.velt:45:20: but it is installed on the workers here, and each worker runs its own copy
-= note: a change one worker makes would not be seen on the others: share it with `shared`: `const d = shared(...)` and `d.add(1)` / `d.set(v)`
+  = note: a change one worker makes would not be seen on the others: share it with `shared`: `const d = shared(...)` and `d.add(1)` / `d.set(v)`
 http_sync_handler_indirect.velt:34:5: error: this closure changes captured `b`, but each worker runs its own copy of it
 http_sync_handler_indirect.velt:38:20: what the workers run is installed here, and may call it
-= note: a change one worker makes would not be seen on the others: share the value, `const b = shared(new Mutex(…))` changed with `b.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+  = note: a change one worker makes would not be seen on the others: share the value, `const b = shared(new Mutex(…))` changed with `b.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
