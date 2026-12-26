@@ -14,11 +14,42 @@ a.each = function* (): Generator<number> { yield 1; throw new Error(\"each\"); }
 try { for (const v of h.each()) { console.log(v); } } catch (e) { console.log(\"caught\"); }
 ";
 
+/// A cast of a generator from `any` (#5864), through the same module, and one of a generator that
+/// throws nothing to another element type, through any_generator_plain.velt.
+const CASTS: [(&str, &str); 2] = [
+    (
+        "function* g(): Generator<number> { yield 1; throw new Error(\"x\"); }
+const a: any = g();
+try { for (const v of a as Generator<number>) { console.log(v); } } catch (e) { console.log(\"caught\"); }
+",
+        "1\ncaught\n",
+    ),
+    (
+        "function* g(): Generator<number> { yield 1; }
+const a: any = g();
+for (const v of a as Generator<number | string>) { console.log(v); }
+",
+        "1\n",
+    ),
+];
+
 #[test]
 fn a_generator_function_held_as_any_runs_with_std_up_front() {
+    runs(PROGRAM, "1\ncaught\n");
+}
+
+#[test]
+fn a_generator_cast_from_any_runs_with_std_up_front() {
+    for (program, out) in CASTS {
+        runs(program, out);
+    }
+}
+
+/// `program` prints `expected` with std on demand and up front.
+fn runs(program: &str, expected: &str) {
     for eager in [false, true] {
         let dir = test_dir::TestDir::new();
-        std::fs::write(dir.path().join("main.velt"), PROGRAM).unwrap();
+        std::fs::write(dir.path().join("main.velt"), program).unwrap();
         let mut c = no_window::command(env!("CARGO_BIN_EXE_velt"));
         c.args(["run", "main.velt"])
             .current_dir(dir.path())
@@ -33,7 +64,7 @@ fn a_generator_function_held_as_any_runs_with_std_up_front() {
             String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
             String::from_utf8_lossy(&out.stderr),
         );
-        assert_eq!(stdout, "1\ncaught\n", "eager: {eager}\n{stderr}");
+        assert_eq!(stdout, expected, "eager: {eager}\n{stderr}");
     }
 }
 

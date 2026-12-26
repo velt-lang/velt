@@ -89,6 +89,7 @@ impl Ctx<'_> {
         let any_ty = self.ty.intern(hir::TyKind::Dyn(defs.any, vec![]));
         let imp = self.any_impl()?;
         let span = self.adt(class).map_or(Span::DUMMY, |a| a.span);
+        let mark = self.impl_fns_mark();
         let methods = (found.iter())
             .map(|(name, ty)| {
                 let any = (any_ty, imp);
@@ -115,6 +116,7 @@ impl Ctx<'_> {
             methods,
         });
         self.note_setters(index, setters);
+        self.keep_impl_fns_since(mark);
         Some(index)
     }
 
@@ -146,7 +148,7 @@ impl Ctx<'_> {
             return None;
         }
         // As a slot of an interface takes it.
-        self.fn_info_mut(get).fixed_modes = true;
+        self.fix_modes(get);
         let callee = match self.vslot(d, name) {
             Some(slot) => Callee::Virtual { slot },
             None => Callee::Def(get, owner.clone()),

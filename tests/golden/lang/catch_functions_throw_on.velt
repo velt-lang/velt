@@ -1,0 +1,338 @@
+// A function made in a `catch` that takes a check's `TypeError`, and what it does with it: async and
+// awaited, throwing the error on (called there, given to another function, to `map`, or kept for
+// the caller), and at the top level of a module (#6599).
+// check: no leaks
+class AppError extends Error {
+  code = 1;
+}
+
+async function awaited(o: any): Promise<string> {
+  try {
+    return o.p.q;
+  } catch (e) {
+    const h = async () => {
+      await null;
+      throw e;
+    };
+    try {
+      await h();
+    } catch (x) {
+      return "re " + (x as Error).name;
+    }
+    return "no";
+  }
+}
+
+async function rejects(o: any): Promise<string> {
+  try {
+    return o.p.q;
+  } catch (e) {
+    const h = async (): Promise<string> => {
+      throw e;
+    };
+    return await h();
+  }
+}
+
+function throwsOn(o: any): string {
+  try {
+    return o.a.b;
+  } catch (e) {
+    const t = (): string => {
+      throw e;
+    };
+    return t();
+  }
+}
+
+function named(o: any): string {
+  try {
+    return o.a.b;
+  } catch (e) {
+    function t(): string {
+      throw e;
+    }
+    return t();
+  }
+}
+
+function wraps(o: any): string {
+  try {
+    return o.a.b;
+  } catch (e) {
+    const t = () => {
+      throw new AppError((e as Error).name);
+    };
+    if (o !== null) {
+      t();
+    }
+    return "none";
+  }
+}
+
+function mapped(o: any): string[] {
+  try {
+    return o.a.b;
+  } catch (e) {
+    return [1, 2].map((n) => {
+      if (n === 3) {
+        throw e;
+      }
+      return n + (e as Error).name;
+    });
+  }
+}
+
+function both(o: any, own: boolean): string {
+  try {
+    if (own) {
+      throw new AppError("own");
+    }
+    return o.a.b;
+  } catch (e) {
+    const t = () => {
+      throw e;
+    };
+    if (o === 1) {
+      t();
+    }
+    return "both " + (e as Error).name;
+  }
+}
+
+function finallyToo(o: any): string {
+  let s = "";
+  try {
+    try {
+      s = o.a.b;
+    } catch (e) {
+      const t = () => {
+        throw e;
+      };
+      t();
+    } finally {
+      s += "f";
+    }
+  } catch (e2) {
+    s += (e2 as Error).name;
+  }
+  return s;
+}
+
+const caught = (f: () => string | string[]): string => {
+  try {
+    return "ok " + String(f());
+  } catch (e) {
+    return `${e instanceof AppError} ${(e as Error).name} ${(e as Error).message}`;
+  }
+};
+
+async function main() {
+  console.log(await awaited({}));
+  try {
+    console.log(await rejects({}));
+  } catch (e) {
+    console.log("rejected", (e as Error).message);
+  }
+  console.log(caught(() => throwsOn({})));
+  console.log(caught(() => named({})));
+  console.log(caught(() => wraps({})));
+  console.log(caught(() => mapped({})));
+  console.log(both({}, false), both({}, true));
+  console.log(finallyToo({}));
+}
+
+await main();
+const raw: any = null;
+let port = 0;
+for (let i = 0; i < 2; i++) {
+  try {
+    port += raw.port;
+  } catch (e) {
+    const why = async () => (e as Error).name;
+    why().then((w) => console.log("later", w));
+    port += 80;
+  }
+}
+console.log(port);
+
+class Box {
+  v = "";
+  constructor(o: any) {
+    try {
+      this.v = o.a.b;
+    } catch (e) {
+      const t = () => {
+        throw e;
+      };
+      if (o === 1) {
+        t();
+      }
+      this.v = "ctor " + (e as Error).name;
+    }
+  }
+  get g(): string {
+    const o: any = this;
+    try {
+      return o.zz.y;
+    } catch (e) {
+      const f = () => (e as Error).name;
+      return f();
+    }
+  }
+}
+
+function helper(f: () => void): void {
+  f();
+}
+
+function viaHelper(o: any): string {
+  try {
+    return o.a.b;
+  } catch (e) {
+    helper(() => {
+      throw e;
+    });
+    return "no";
+  }
+}
+
+function each(o: any): string {
+  try {
+    return o.a.b;
+  } catch (e) {
+    [1].forEach(() => {
+      throw e;
+    });
+    return "no";
+  }
+}
+
+function* gen(o: any): Generator<string> {
+  try {
+    yield o.a.b;
+  } catch (e) {
+    const t = () => (e as Error).name;
+    yield t();
+    const u = () => {
+      throw e;
+    };
+    if (o === 2) {
+      u();
+    }
+    yield "end";
+  }
+}
+
+function pickErr(o: any): string {
+  try {
+    return o.a.b;
+  } catch (e) {
+    const t = () => {
+      if (e instanceof AppError) {
+        throw e;
+      }
+      return "kept";
+    };
+    return t();
+  }
+}
+
+function timers(o: any): Promise<string> {
+  return new Promise((res, rej) => {
+    try {
+      res(o.a.b);
+    } catch (e) {
+      setTimeout(() => rej(e), 1);
+    }
+  });
+}
+
+async function all(o: any): Promise<string[]> {
+  try {
+    return [o.a.b];
+  } catch (e) {
+    return await Promise.all([1, 2].map(async (n) => n + (e as Error).name));
+  }
+}
+
+interface Job {
+  run(): string;
+}
+
+function job(o: any): Job {
+  try {
+    return { run: () => o.a.b };
+  } catch (e) {
+    return {
+      run: () => {
+        throw e;
+      },
+    };
+  }
+}
+
+function job2(o: any): Job {
+  try {
+    const v = o.a.b;
+    return { run: () => v };
+  } catch (e) {
+    return {
+      run: () => {
+        throw e;
+      },
+    };
+  }
+}
+
+const caughtText = (f: () => string): string => {
+  try {
+    return "ok " + f();
+  } catch (e) {
+    return `${(e as Error).name} ${(e as Error).message}`;
+  }
+};
+console.log(new Box({}).v, new Box({ a: { b: "x" } }).v, new Box({}).g);
+console.log(caughtText(() => viaHelper({})));
+console.log(caughtText(() => each({})));
+console.log([...gen({})]);
+console.log(pickErr({}));
+console.log(caughtText(() => job2({}).run()));
+
+async function more() {
+  try {
+    console.log(await timers({}));
+  } catch (e) {
+    console.log("rej", (e as Error).message);
+  }
+  console.log(await all({}));
+}
+
+await more();
+const top: any = undefined;
+let text = "";
+try {
+  text = top.x;
+} catch (e) {
+  const f = async () => {
+    await null;
+    return (e as Error).name;
+  };
+  const s = await f();
+  text = s;
+}
+console.log(text);
+try {
+  text = top.x;
+} catch (e) {
+  const t = () => {
+    throw e;
+  };
+  try {
+    t();
+  } catch (again) {
+    text = "again " + (again === e);
+  }
+}
+console.log(text);
+export {};

@@ -73,8 +73,22 @@ fn ambiguous_change(old: &Facts, new: &Facts) -> Option<String> {
         .filter(|k| roles::is_ambiguous(k) && changed(old, new, k))
         .collect();
     keys.sort();
-    keys.first()
-        .map(|k| format!("`{}` has an ambiguous name", roles::display(k)))
+    keys.first().map(|k| ambiguous(k))
+}
+
+/// Why a version is not swapped in, as [`classify`] and `kept::Kept::change` say it.
+pub(crate) const MAIN_CHANGED: &str = "main changed (it already ran)";
+
+pub(crate) fn ambiguous(key: &str) -> String {
+    format!("`{}` has an ambiguous name", roles::display(key))
+}
+
+pub(crate) fn other_signature(key: &str) -> String {
+    format!("the signature of {} changed", roles::display(key))
+}
+
+pub(crate) fn closures_shifted(parent: &str) -> String {
+    format!("closures in {parent} were added or reordered")
 }
 
 /// A value made before the swap points at the table its version had for its type, and code tells
@@ -156,35 +170,42 @@ fn signature_change(old: &Facts, new: &Facts) -> Option<String> {
                 .get(*k)
                 .is_some_and(|f| f.signature != new.funcs[*k].signature)
         })
-        .map(|k| format!("the signature of {} changed", roles::display(k)))
+        .map(|k| other_signature(k))
 }
 
 fn main_change(old: &Facts, new: &Facts) -> Option<String> {
     let mut keys: Vec<&String> = old.main.union(&new.main).collect();
     keys.sort();
+    let other = |k: &String| {
+        let code = old.main_code.get(k).zip(new.main_code.get(k));
+        changed(old, new, k) && code.is_none_or(|(a, b)| a != b)
+    };
     keys.into_iter()
-        .find(|k| changed(old, new, k))
-        .map(|_| "main changed (it already ran)".to_string())
+        .find(|k| other(k))
+        .map(|_| MAIN_CHANGED.to_string())
 }
 
 fn removed_entry_point(old: &Facts, new: &Facts) -> Option<String> {
-    let mut keys: Vec<&String> = old
-        .address_taken
-        .iter()
-        .filter(|k| !roles::is_pinned(k) && !new.funcs.contains_key(*k))
-        .collect();
-    keys.sort();
-    keys.first().map(|k| {
-        format!(
-            "{} was removed, but live values may still call it",
-            roles::display(k)
-        )
-    })
+    let gone = |k: &str| !new.funcs.contains_key(k) || new.unused.contains(k);
+    removed(old, gone)
+}
+
+/// What is said where a function whose address `old` takes is `gone` from the version after it: of
+/// one of the program's rather than of one made for it.
+pub(crate) fn removed(old: &Facts, gone: impl Fn(&str) -> bool) -> Option<String> {
+    let key = (old.address_taken.iter().map(String::as_str))
+        .filter(|k| !roles::is_pinned(k) && !old.unused.contains(*k) && gone(k))
+        .min_by_key(|k| (k.starts_with("_G"), *k))?;
+    let name = roles::display(key);
+    Some(format!(
+        "{name} was removed, but live values may still call it"
+    ))
 }
 
 /// Closures are numbered in source order: a new closure before existing ones renumbers them,
 /// and a live closure would then run another closure's code. Detected as: a parent whose
-/// closure count changed while one of the closures both versions have changed.
+/// closure count changed while one of the closures both versions have changed. Two that change
+/// places are seen as an edit of each.
 fn shifted_closures(old: &Facts, new: &Facts) -> Option<String> {
     let count = |facts: &Facts| {
         let mut parents: FxHashMap<String, Vec<String>> = FxHashMap::default();
@@ -208,7 +229,7 @@ fn shifted_closures(old: &Facts, new: &Facts) -> Option<String> {
                 .iter()
                 .any(|k| new.funcs.contains_key(k) && changed(old, new, k))
         {
-            return Some(format!("closures in {parent} were added or reordered"));
+            return Some(closures_shifted(parent));
         }
     }
     None

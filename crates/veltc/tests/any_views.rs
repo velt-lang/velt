@@ -1,7 +1,8 @@
 //! Views (#1485, velt_vir `lower/any_view.rs`): an `any` holding an object of another type,
-//! converted to an object type, becomes a view of it only in a program with typed proxies.
-//! A program without proxies keeps the checked conversion and gets no view code at all, also
-//! none of the runtime's table that gives an object one view.
+//! converted to an object type, becomes a view of it in a program with typed proxies, and in one
+//! that could tell a copy from the object: that writes it, compares it, or runs its code.
+//! Another program keeps the checked conversion and gets no view code at all, also none of the
+//! runtime's table that gives an object one view.
 
 mod no_window;
 mod test_dir;
@@ -29,8 +30,8 @@ fn calls(vir: &str, name: &str) -> bool {
         .any(|l| !l.starts_with("fn#") && l.contains("call fn#") && l.contains(name))
 }
 
-/// An annotated `const`, no written cast: a written cast of a class instance may be a view of it
-/// in a program without proxies too (velt_sema `view_refusal.rs`, #4730).
+/// A program that compares the object with what the conversion gave (velt_sema
+/// `view_generic_casts.rs`, #5908).
 const CONVERSION: &str = "
 type Item = { name: string; price: number };
 
@@ -69,20 +70,38 @@ fn a_program_with_proxies_makes_views() {
     );
 }
 
+/// The same conversion of a plain object, which is only read.
+const READ: &str = "
+type Item = { name: string; price: number };
+
+function price(a: any): number {
+  const item: Item = a;
+  return item.price;
+}
+
+console.log(price({ name: \"pen\", price: 2, stock: 10 }));
+";
+
 #[test]
-fn a_program_without_proxies_has_no_views() {
+fn a_program_that_could_tell_a_copy_makes_views() {
     let vir = vir_of(CONVERSION);
     assert!(
-        !calls(&vir, "proxyView"),
-        "a view in a program without proxies"
+        calls(&vir, "proxyView") && calls(&vir, velt_common::std_hook_name!(view_get)),
+        "no view of an object that is compared"
     );
+}
+
+#[test]
+fn a_program_that_only_reads_has_no_views() {
+    let vir = vir_of(READ);
+    assert!(!calls(&vir, "proxyView"), "a view of an object only read");
     assert!(
         !calls(&vir, "proxyIsView"),
-        "a view test in a program without proxies"
+        "a view test in a program without views"
     );
     assert!(
         !calls(&vir, velt_common::std_hook_name!(view_get))
             && !calls(&vir, velt_common::std_hook_name!(view_remove)),
-        "the table of views in a program without proxies"
+        "the table of views in a program without views"
     );
 }

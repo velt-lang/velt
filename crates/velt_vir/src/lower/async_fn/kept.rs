@@ -51,23 +51,24 @@ pub(super) fn is_race(p: &hir::Expr) -> bool {
     )
 }
 
+/// In the alignment `schedBox` gets: the promise awaits others that the task making it runs.
+pub(super) const STAYS: i128 = 1 << 32;
+
 impl<'c, 'h> FnLower<'c, 'h> {
     /// The combinator promise `v` of concrete type `t` (built by intrinsic `i`) is kept as a
-    /// value: the startable heap future to start in its place, or `None` when there is nothing
-    /// to report (it cannot reject, or `i` is not a combinator) and it stays lazy.
+    /// value: the startable heap future to start in its place, or `None` when `i` is not a
+    /// combinator and it stays lazy.
     pub(super) fn kept_combinator(&mut self, i: Intrinsic, v: Operand, t: TyId) -> Option<Operand> {
         let race = match i {
             Intrinsic::PromiseAll => false,
             Intrinsic::PromiseRace | Intrinsic::PromiseAny => true,
             _ => return None,
         };
-        // Nothing to report when it cannot reject. On the executor in Velt a kept race is
-        // boxed all the same: handed to another task, its result is transferred by the box, a
-        // node its own task drives, as the race's children (that executor's nodes) are not the
+        // One that cannot reject is started too: polled first by whoever awaits it, it would settle
+        // without the microtask Node takes for it, and wake nobody else that holds it (#6292).
+        // A race is boxed: handed to another task, its result is transferred by the box, a node
+        // its own task drives, as the race's children (that executor's nodes) are not the
         // runtime's to mark (sched.velt `schedTransfer`, #2854).
-        if self.cx.promise_error(t).is_none() && !race {
-            return None;
-        }
         Some(if race { self.box_race(v, t) } else { v })
     }
 
@@ -78,7 +79,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// its result (`schedTransfer`, set next) runs here as it finishes, before the spawned task
     /// sees objects this one may still use (#160, #2854, #4163).
     pub(super) fn spawned_value(&mut self, p: &hir::Expr, fut: Operand, t: TyId) -> Operand {
-        if self.dead() || !self.made_here(p) {
+        if self.dead() {
+            return fut;
+        }
+        if !self.made_here(p) {
+            self.start_staying(p, &fut, t);
             return fut;
         }
         let v = match is_race(p) {
@@ -127,9 +132,62 @@ impl<'c, 'h> FnLower<'c, 'h> {
         Some(v)
     }
 
+    /// The promise `fut` (type `t`) that the call or closure `p` gave for `spawn`, maybe unstarted:
+    /// this task starts one that awaits what it runs (`awaits_here`), as `spawned_value` does. The
+    /// new task runs any other from its start.
+    pub(super) fn start_staying(&mut self, p: &hir::Expr, fut: &Operand, t: TyId) {
+        if self.dead() {
+            return;
+        }
+        // Results that hold nothing counted are the new task's own whenever it takes them.
+        let slot = self.cx.promise_slot(t);
+        if !self.cx.root_holds_counted(slot) {
+            return;
+        }
+        let Some(stays) = self.awaits_here(p, fut) else {
+            return;
+        };
+        let (start, on) = (self.new_block(), self.new_block());
+        self.branch(stays, start, on);
+        self.switch_to(start);
+        self.start_kept(fut.clone(), t);
+        self.goto(on);
+        self.switch_to(on);
+    }
+
+    /// Whether the promise `fut` that `p` gave unstarted awaits promises this task runs: a
+    /// `Promise.all` a function returned (lazy_return.rs), a converted promise. `None` when it is a
+    /// call of an async function, which awaits nothing yet.
+    pub(super) fn awaits_here(&mut self, p: &hir::Expr, fut: &Operand) -> Option<Operand> {
+        if !self.may_await_here(p) {
+            return None;
+        }
+        let f = self.as_usize(fut.clone());
+        let stays = hooks::sched_stays(self, ty::USize::arg(f)).emit(self).op();
+        Some(stays)
+    }
+
+    /// May the promise `p` gives unstarted await others: does its function return some call's
+    /// promise so, or isn't it known?
+    fn may_await_here(&mut self, p: &hir::Expr) -> bool {
+        match &p.kind {
+            hir::ExprKind::Call { callee, args } => match callee {
+                hir::Callee::Def(d, _) => self.cx.returns_lazy(*d),
+                hir::Callee::Intrinsic(Intrinsic::PromiseWiden | Intrinsic::PromiseSame) => {
+                    args.last().is_some_and(|p| self.may_await_here(p))
+                }
+                hir::Callee::Intrinsic(_) => false,
+                _ => true,
+            },
+            // (An async one is a task of its own from its start.)
+            hir::ExprKind::Closure(d) => !self.cx.is_async_fn(*d),
+            _ => false,
+        }
+    }
+
     /// Is the promise `p` this task's to drive when it is spawned: anything but a call that
     /// returns it unstarted (start.rs), which the new task runs from its start?
-    fn made_here(&mut self, p: &hir::Expr) -> bool {
+    pub(super) fn made_here(&mut self, p: &hir::Expr) -> bool {
         let hir::ExprKind::Call { callee, args } = &p.kind else {
             return true;
         };
@@ -149,7 +207,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// Starts the promise `v` of type `t`, kept as a value. One that can reject is watched for a
     /// rejection its owner has not claimed by the next microtask checkpoint, reported then as in Node.
+    ///
+    /// A program with a function type that returns a promise and no promise at all (an optional
+    /// `load?: () => Promise<T>` nobody gives) has no executor, and never gets here.
     pub(super) fn start_kept(&mut self, v: Operand, t: TyId) {
+        if !self.cx.executor_loaded() {
+            return;
+        }
         let drop = self.unclaimed_drop_fn(t);
         let start = match self.cx.promise_error(t) {
             Some(_) => Job::FutStartRejecting,

@@ -39,7 +39,7 @@ use ctype::Headers;
 use record::{compare_record, library_record};
 use shape::shape;
 
-pub use constants::{read as read_constants, Constants};
+pub use constants::{inputs_hold, read as read_constants, Constants};
 pub use std_check::{check_std, never_met};
 
 /// One `declare c` function to check: its name in C, what it passes, where it is.
@@ -408,9 +408,19 @@ fn still_holds(remembered: &Path) -> Option<Vec<(PathBuf, String)>> {
 fn file_digest(file: &Path) -> Option<String> {
     let bytes = std::fs::read(file).ok()?;
     let mut h = Sha256::new();
-    for (i, b) in bytes.iter().enumerate() {
-        if *b != b'\r' || bytes.get(i + 1) != Some(&b'\n') {
-            h.update([*b]);
+    match bytes.contains(&b'\r') {
+        // Every check of a program with a C library hashes its headers: a text in one piece.
+        false => h.update(&bytes),
+        true => {
+            for line in bytes.split_inclusive(|b| *b == b'\n') {
+                match line.strip_suffix(b"\r\n") {
+                    Some(text) => {
+                        h.update(text);
+                        h.update(b"\n");
+                    }
+                    None => h.update(line),
+                }
+            }
         }
     }
     Some(h.finalize().iter().map(|b| format!("{b:02x}")).collect())

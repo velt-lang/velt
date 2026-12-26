@@ -3,6 +3,7 @@
 // on from where it stopped), heads whose end falls at each place in a 16-byte block, pipelined
 // heads, bare LF line ends (not an end), and the bytes left in the buffer past what was read
 // (stale CR and LF there must not end a head).
+import { BadRequest } from "../src/http1/bad_request";
 import { byteClasses } from "../src/http1/head_parser";
 import { Parser } from "../src/http1/parser";
 import { Head } from "../src/http1/head";
@@ -146,5 +147,20 @@ describe("the end of a request head", () => {
     p.end = n;
     expect(p.next(new Head())).toBe(true);
     expect(p.pos).toBe(n);
+  });
+});
+
+describe("a head that is no request", () => {
+  it("is refused with an Error that has the answer's status", () => {
+    const p = loaded(bytesOf("GET / HTTP/1.1\r\nbad header\r\n\r\n"));
+    p.end = 32;
+    let refused: Error | null = null;
+    try {
+      p.next(new Head());
+    } catch (e) {
+      refused = e;
+    }
+    expect(refused?.message).toBe("not an HTTP/1.1 request");
+    expect(refused instanceof BadRequest ? refused.status : 0).toBe(400);
   });
 });

@@ -6,7 +6,7 @@
 import { IoError } from "velt/io";
 import { HostRef } from "velt/host";
 import * as worker from "velt/host/worker";
-import { RequestSource } from "velt/net/http";
+import { clientGone, RequestSource } from "velt/net/http";
 import { AbortSignal } from "velt/task";
 import { Peer } from "../serve_info";
 
@@ -86,7 +86,7 @@ export class QueuedRequest implements RequestSource, Peer {
    * The next piece of the body, or null at its end; `IoError` "EMSGSIZE" past the server's
    * `maxBodySize`, as natively.
    */
-  async read(): Promise<u8[] | null, IoError> {
+  async read(): Promise<u8[] | null> throws IoError {
     if (this.ended) {
       return null;
     }
@@ -98,13 +98,13 @@ export class QueuedRequest implements RequestSource, Peer {
     this.size += piece.length as i64;
     if (this.size > this.maxBody) {
       this.ended = true;
-      throw new IoError("EMSGSIZE", `request body larger than ${this.maxBody} bytes`);
+      throw clientGone("EMSGSIZE", `request body larger than ${this.maxBody} bytes`);
     }
     return piece;
   }
 
   /** The rest of the body. */
-  async body(): Promise<u8[], IoError> {
+  async body(): Promise<u8[]> throws IoError {
     let out: u8[] = [];
     for (;;) {
       const piece = await this.read();

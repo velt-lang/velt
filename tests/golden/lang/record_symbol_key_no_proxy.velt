@@ -1,0 +1,37 @@
+// check: no leaks
+// The symbol keys of a record converted from an `any` to an object type, in a program without a
+// `Proxy` (#6695; `record_symbol_key_converted` has one).
+interface T {
+  k: number;
+}
+
+const s = Symbol("s");
+const same = Symbol("s");
+const r: Record<string | symbol, number> = { k: 1, e: 2, [s]: 7 };
+const both: Record<string | symbol, number> = { k: 5, [same]: 6 };
+
+const o: any = (r as any) as T;
+console.log(o[s], o.e, s in o, o[same], same in o);
+
+const p: any = (both as any) as T;
+console.log(p[s], s in p, p[same], same in p, p.k);
+
+function read(x: any): string {
+  return s in x ? String(x[s]) : "none";
+}
+
+const t: T = r as any;
+console.log(read(t), read(both), read({ k: 1 }));
+
+o[s] = 8;
+console.log(o[s], o[same]);
+console.log(delete o[s], o[s], s in o, o.k);
+o[same] = 9;
+console.log(o[same], same in o, s in o);
+
+class Tagged {
+  [s] = 4;
+}
+
+const c: any = new Tagged();
+console.log(c[s], s in c, c[same]);

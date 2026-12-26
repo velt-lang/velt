@@ -63,10 +63,13 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(ty) else {
             return tys;
         };
+        // The keys the object keeps that its type lacks (extra_keys.rs).
+        let extras = self.extras_part(ty);
         let fields = &self.adt_def(d).fields;
         (tys.into_iter().zip(fields))
             .filter(|(_, f)| !f.weak)
             .map(|(t, _)| t)
+            .chain(extras)
             .collect()
     }
 
@@ -110,7 +113,7 @@ impl Cx<'_> {
         };
         self.note_identity(t);
         self.note_share(t);
-        self.note_weak_seed(t);
+        self.note_weak_target(t);
         if self.proxiable(t) {
             let pty = self.proxy_class_ty();
             self.note_weak_seed(pty);
