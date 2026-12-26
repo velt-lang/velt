@@ -130,6 +130,13 @@ foreach ($List in @("programs.txt", "all.txt")) {
         }
     }
 }
+# The servers among them, and the package they use, where their package.velt says it is
+# (crates/veltc/src/commands/warm.rs). No other program finds it there.
+Copy-Item -Recurse (Join-Path $WarmDir "server") (Join-Path $Out "share\velt\warm\server")
+$HttpServer = Join-Path $Out "packages\http-server"
+New-Item -ItemType Directory -Force $HttpServer | Out-Null
+Copy-Item -Recurse (Join-Path $Repo "packages/http-server/src") (Join-Path $HttpServer "src")
+Copy-Item (Join-Path $Repo "packages/http-server/package.velt") $HttpServer
 if (Test-Path $StdDir -PathType Container) {
     Copy-Item -Recurse (Join-Path $StdDir "*") (Join-Path $Out "std")
     # std's white-box tests (`velt test std/`, docs/internals/design/std-layout.md §9) are not
@@ -183,7 +190,7 @@ Then add ``%LOCALAPPDATA%\velt\bin`` to PATH and run ``velt doctor``.
     velt new app; cd app; velt run
 
 Layout: bin/ (the velt command, its compiler veltc, and the launcher), lib/ (runtime library linked into every program),
-std/ (standard library sources). Full guide: https://veltlang.com/docs/tooling/platforms/.
+std/ (standard library sources), packages/ (what `velt cache warm` builds servers with). Full guide: https://veltlang.com/docs/tooling/platforms/.
 "@ | Set-Content -Encoding utf8 (Join-Path $Out "README.md")
 
 Copy-Item (Join-Path $Repo "LICENSE-MIT"), (Join-Path $Repo "LICENSE-APACHE"), (Join-Path $Repo "NOTICE") $Out

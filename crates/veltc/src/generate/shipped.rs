@@ -138,6 +138,14 @@ pub(super) fn find(root: &Path, needs: &[(String, String)]) -> Option<(PathBuf, 
     (hosts.iter()).find_map(|dir| find_in(&check, dir, needs, &std_root, &compiler))
 }
 
+/// Whether this toolchain carries a host at all.
+pub(super) fn carried() -> bool {
+    let std_root = velt_loader::std_root();
+    std::env::var_os(BUILD_ENV).is_none()
+        && (std_root.zip(std::env::current_exe().ok()))
+            .is_some_and(|(std_root, exe)| dir_of(&exe, &std_root).is_some())
+}
+
 /// [`find`] in the host directory `dir`, for the std at `std_root` and version line `compiler`,
 /// checked by `check`.
 fn find_in(
@@ -233,6 +241,8 @@ pub(crate) fn ship(out: &Path) -> Result<PathBuf, String> {
         .env("VELT_BUILD_CACHE", &cache)
         .env("VELT_STD", &std_root)
         .env(BUILD_ENV, "1")
+        // A check that knows std's functions without their bodies asks for no code of JSON's.
+        .env("VELT_STD_KNOWN", "off")
         .status()
         .map_err(|e| e.to_string())?;
     if !status.success() {
@@ -249,11 +259,51 @@ pub(crate) fn ship(out: &Path) -> Result<PathBuf, String> {
     let (home, src) = sources
         .max_by_key(|(_, src)| served(src).len())
         .ok_or("no generator host was built")?;
+    // One that lacks any fits few programs, and each first build of the others makes its own.
+    let serves = served(&src);
+    let missing: Vec<String> = (declared(&std_root)?.into_iter())
+        .filter(|g| !serves.contains(g))
+        .map(|(module, function)| format!("{module} {function}"))
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "the generator host lacks generators std declares: {} (`shipped_probe.velt` uses each)",
+            missing.join(", ")
+        ));
+    }
     let host = home.join(EXE);
     let stamp = std::fs::read_to_string(crate::driver::stamp::path(&host))
         .map_err(|e| format!("the host's build stamp: {e}"))?;
     let inputs = crate::driver::stamp::generator_inputs_of(&stamp, &host);
     write(out, &src, &host, &inputs, &std_root)
+}
+
+/// The generators std declares (`export declare generated("<module>") function <name>`).
+fn declared(std_root: &Path) -> Result<Vec<(String, String)>, String> {
+    let mut found = vec![];
+    let mut dirs = vec![std_root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let said = |e: std::io::Error| format!("{}: {e}", dir.display());
+        for entry in std::fs::read_dir(&dir).map_err(said)? {
+            let path = entry.map_err(said)?.path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let name = path.to_string_lossy();
+            if !name.ends_with(".velt") || name.ends_with(".test.velt") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).map_err(said)?;
+            found.extend(text.lines().filter_map(|line| {
+                let line = line.strip_prefix("export declare generated(\"")?;
+                let (module, rest) = line.split_once("\") function ")?;
+                let function = rest.split(['<', '(']).next()?;
+                Some((module.to_string(), function.to_string()))
+            }));
+        }
+    }
+    Ok(found)
 }
 
 /// A directory of this process's, removed when dropped.

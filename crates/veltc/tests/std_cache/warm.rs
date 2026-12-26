@@ -211,3 +211,64 @@ fn a_warm_up_whose_objects_are_not_stored_is_made_again() {
     assert!(!err.contains("warm for this velt already"), "{err}");
     assert!(!entries(&cache).is_empty(), "{err}");
 }
+
+/// Copies the files of `from` and its directories, but no tests, to `to`.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let (path, to) = (entry.path(), to.join(entry.file_name()));
+        match path.is_dir() {
+            true if entry.file_name() == "tests" => {}
+            true => copy_tree(&path, &to),
+            false => drop(std::fs::copy(&path, &to).unwrap()),
+        }
+    }
+}
+
+/// The warm-up's servers keep what another server's first build needs: that finds most of its
+/// functions, the way a program catches panics and the package it serves with included.
+#[test]
+fn a_server_s_first_build_finds_what_the_warm_up_s_servers_kept() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (cache, share) = (dir.join("cache"), dir.join("toolchain/share/velt"));
+    let server = share.join("warm/server");
+    copy_tree(&repo.join("share/velt/warm/server"), &server);
+    // One of them, for the time it takes.
+    std::fs::remove_file(server.join("src/socket.velt")).unwrap();
+    let package = repo.join("packages/http-server");
+    copy_tree(&package, &dir.join("toolchain/packages/http-server"));
+    let app = dir.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let package = package.canonicalize().unwrap();
+    let text = format!(
+        "import type {{ Package }} from \"velt/package\";\nexport const pkg: Package = {{\n  \
+         name: \"app\",\n  version: \"0.1.0\",\n  \
+         dependencies: {{ \"http-server\": {{ path: {:?} }} }},\n}};\n",
+        package.to_string_lossy()
+    );
+    std::fs::write(app.join("package.velt"), text).unwrap();
+    std::fs::copy(repo.join("examples/http_hello.velt"), app.join("main.velt")).unwrap();
+    let velt = |args: &[&str]| {
+        let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(args)
+            .current_dir(&app)
+            .env("VELT_UNITS", "off")
+            .env("VELT_BUILD_CACHE", &cache)
+            .env("VELT_SHARE", &share)
+            .output()
+            .unwrap();
+        let err = text(&out.stderr);
+        assert!(out.status.success(), "{err}");
+        err
+    };
+    velt(&["cache", "warm"]);
+    let built = velt(&["build", "--timings", "main.velt", "-o", "app"]);
+    // `(5394 of 5882 functions from the build cache; …)`
+    let counts = built.split_once(" functions from the build cache");
+    let counts = counts.and_then(|(before, _)| before.rsplit_once('(')?.1.split_once(" of "));
+    let (found, all) = counts.unwrap_or_else(|| panic!("no counts: {built}"));
+    let (found, all): (usize, usize) = (found.parse().unwrap(), all.parse().unwrap());
+    assert!(found * 100 >= all * 85, "{found} of {all}: {built}");
+}

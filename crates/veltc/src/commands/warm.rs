@@ -1,15 +1,21 @@
 //! `velt cache warm`: compile std into the build cache before a first build needs it (#1612).
 //!
 //! Debug builds link std's functions as objects optimized by LLVM where the build cache has them
-//! (`std_cache::serve`), and else compile them with Cranelift as fast as they would find them: a
-//! first build takes the same time either way, but the program runs std's hot loops up to three
+//! (`std_cache::serve`): without them a program runs std's hot loops up to three
 //! times slower. So the warm-up programs (`<prefix>/share/velt/warm/`, those its `programs.txt`
 //! lists; in a checkout, the files that list names) are the benchmarks of std's hot code: seconds of
 //! work, which every install does in the background, at the lowest priority and on half of the cores.
 //! Each is built in debug, as an executable (what `velt build`, `velt run` and `velt test` build: an
 //! object alone compiles some code differently), for this machine's CPU (what `velt run` and `velt
 //! test` build for) and for the target's default CPU (what `velt build` builds for), with
-//! `VELT_STD_OBJECT_FILL`. Before them comes the object of every prebuilt hook module a debug build
+//! `VELT_STD_OBJECT_FILL`.
+//!
+//! The rest of a debug program's functions is compiled by Cranelift, each kept in the cache under its
+//! lowered code (`driver::one_go`). So after those come two servers ([`servers`]), built as any
+//! program is: nine of ten functions of another server's first build are theirs too. They use the
+//! `http-server` package, whose source a toolchain carries for them alone.
+//!
+//! Before all of them comes the object of every prebuilt hook module a debug build
 //! links (`std_cache::prebuilt`), which an installed velt has already.
 //!
 //! With `--all` (minutes, for CI and for measuring) it also builds the programs of `all.txt`, which
@@ -93,6 +99,7 @@ pub fn warm_command(background: bool, all: bool) -> Result<(), String> {
     // The cache didn't take what a program compiled: a full disk, most likely.
     let mut lost = false;
     let mut hooks_failed = vec![];
+    let servers = servers(&dir);
     if clang {
         // First, so that the programs are compiled as later builds compile them, linking those
         // objects (without the modules' code, and with the hooks objects call out to exported). An
@@ -101,9 +108,12 @@ pub fn warm_command(background: bool, all: bool) -> Result<(), String> {
     }
     // Debug builds only: a release build links none of the functions one would store.
     for cpu in CPUS {
-        for program in &programs {
+        let hot = programs.iter().map(|p| (p, Builds::Objects));
+        // After them: they link those objects, as a user's program does.
+        let kept = servers.iter().map(|p| (p, Builds::AsUsers));
+        for (program, how) in hot.chain(kept) {
             let name = program.display().to_string();
-            let done = compile(program, cpu, &out);
+            let done = compile(program, cpu, how, &out);
             lost |= done == Done::NotStored;
             if done == Done::Failed && !failed.contains(&name) {
                 failed.push(name);
@@ -123,14 +133,14 @@ pub fn warm_command(background: bool, all: bool) -> Result<(), String> {
     }
     eprintln!(
         "velt: warmed the build cache with {} programs in {:.1}s",
-        programs.len(),
+        programs.len() + servers.len(),
         started.elapsed().as_secs_f64()
     );
     // The marker is written when some program compiled: one that no longer compiles warms
     // nothing, but the others did their part, and a run again would only fail on it again, after
     // building every other program once more (each background warm-up, each install). When none
     // did, what failed is likely this machine (no linker, no runtime), and a later run retries.
-    if failed.len() < programs.len() {
+    if failed.len() < programs.len() + servers.len() {
         std::fs::write(&marker, marker_text(&failed))
             .map_err(|e| format!("cannot write `{}`: {e}", marker.display()))?;
     }
@@ -296,9 +306,18 @@ enum Done {
     NotStored,
 }
 
+/// What a warm-up program is built for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Builds {
+    /// The objects of std's hot functions.
+    Objects,
+    /// The functions a build of a user's program keeps.
+    AsUsers,
+}
+
 /// Build `program` as a debug executable in `out` for `cpu` by a child `velt build`, so one program that fails stops nothing else. The build stamp is off: an unchanged
 /// stamp would skip codegen.
-fn compile(program: &Path, cpu: Option<&str>, out: &Path) -> Done {
+fn compile(program: &Path, cpu: Option<&str>, how: Builds, out: &Path) -> Done {
     let Ok(exe) = std::env::current_exe() else {
         return Done::Failed;
     };
@@ -308,10 +327,12 @@ fn compile(program: &Path, cpu: Option<&str>, out: &Path) -> Done {
         .arg("-o")
         .arg(out.join(if cfg!(windows) { "warm.exe" } else { "warm" }))
         .env("VELT_BUILD_STAMP", "off")
-        .env("VELT_STD_OBJECT_FILL", "1")
         .env_remove(super::cpu::CPU_VAR)
         .stdin(Stdio::null())
         .stdout(Stdio::null());
+    if how == Builds::Objects {
+        cmd.env("VELT_STD_OBJECT_FILL", "1");
+    }
     if let Some(cpu) = cpu {
         cmd.args(["--cpu", cpu]);
     }
@@ -557,6 +578,27 @@ fn programs(dir: &Path, all: bool) -> Vec<PathBuf> {
     programs
 }
 
+/// The servers among the warm-up programs: the files of `server/src` in `dir`, a package of its own.
+/// None where the `http-server` package it uses is missing.
+fn servers(dir: &Path) -> Vec<PathBuf> {
+    let package = dir.join("server");
+    if !package.join(HTTP_SERVER).join("package.velt").is_file() {
+        return vec![];
+    }
+    let mut programs: Vec<PathBuf> = (std::fs::read_dir(package.join("src")).into_iter())
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "velt"))
+        .collect();
+    programs.sort();
+    programs
+}
+
+/// Where `server/package.velt` says the `http-server` package is: the checkout's, and in a toolchain
+/// the copy packaging puts there (`<prefix>/packages/http-server`), which no other program finds.
+const HTTP_SERVER: &str = "../../../../packages/http-server";
+
 /// The list of warm-up programs, in a checkout with their paths there (packaging writes one of
 /// the files it copied).
 const LIST: &str = "programs.txt";
@@ -673,5 +715,22 @@ mod tests {
         for p in programs {
             assert!(p.is_file(), "{} is listed but missing", p.display());
         }
+        assert_eq!(servers(&dir).len(), 2);
+        let package = std::fs::read_to_string(dir.join("server/package.velt")).unwrap();
+        assert!(package.contains(&format!("{HTTP_SERVER:?}")), "{package}");
+    }
+
+    /// A toolchain without the package builds the other programs.
+    #[test]
+    fn servers_need_their_package() {
+        let tmp = tempfile::tempdir().unwrap();
+        let warm = tmp.path().join("share/velt/warm");
+        std::fs::create_dir_all(warm.join("server/src")).unwrap();
+        std::fs::write(warm.join("server/src/a.velt"), "").unwrap();
+        assert!(servers(&warm).is_empty());
+        let http = tmp.path().join("packages/http-server");
+        std::fs::create_dir_all(&http).unwrap();
+        std::fs::write(http.join("package.velt"), "").unwrap();
+        assert_eq!(servers(&warm), [warm.join("server/src/a.velt")]);
     }
 }

@@ -515,7 +515,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   Cranelift version), `fn` (compiled functions of debug builds by their lowered code,
   docs/internals/design/build-architecture.md "Caches that exist"; `VELT_KEPT_FUNCTIONS=off`
   builds without them), `stdfn` (the std cache below: objects of single std functions, file
-  entries), `stdeh` (the exceptions' personality's object, for a release build that links std
+  entries), `stdfn-made` (the symbols of those stored for debug builds), `stdeh` (the exceptions' personality's object, for a release build that links std
   objects naming it while its own code has no pads), `stdhook` (prebuilt hook modules, below),
   `stdhooklib` (their library for `velt dev`, below), `llvm`
   (unit objects, keyed by clang's path, size, time, reported version (for zig's clang, zig's
@@ -600,7 +600,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   everything the target's default CPU requires) look up every std function that is not one
   `velt_opt::debug_inlined` names, not a `$dup` rename, and reaches only statics that can be named
   (and, where Cranelift keeps thread-local values on thread keys, none of those),
-  when the cache has held any `stdfn` entry. The key is as above with `velt std function digests
+  among those of which an object was stored (the symbols in the `stdfn-made` entry of the compiler and
+  target). The key is as above with `velt std function digests
   1`, no clang (`llvm`), `cpu` unset, and BLAKE3 digests of each function's symbol, code and
   attributes in place of the texts. A found entry makes the function an `Import` declaration and
   its object is placed as above, before optimization; one that can't be placed, or isn't found,
@@ -898,7 +899,11 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `$VELT_SHARE/warm`, else `share/velt/warm` beside the std root's directory:
   `<prefix>/share/velt/warm`, or the checkout's) with a child `velt build <file> -o
   <tmp>/warm[.exe]` (`VELT_BUILD_STAMP=off`, `VELT_STD_OBJECT_FILL=1`, no `VELT_CPU`), each for
-  `--cpu native` and then without `--cpu`. Such a build stores no LLVM codegen units, only `stdfn`
+  `--cpu native` and then without `--cpu`. After them, for each CPU, come the servers: the `*.velt` files
+  of `server/src` there, a package that uses the one at `../../../../packages/http-server`
+  (`<prefix>/packages/http-server`, which packaging copies for this alone; without it they are left
+  out). They are built without `VELT_STD_OBJECT_FILL`, so they store what a user's debug build does:
+  most of the functions of another server. A build with `VELT_STD_OBJECT_FILL` stores no LLVM codegen units, only `stdfn`
   entries, and the `stdhook` objects of the prebuilt hook modules it calls and misses. Before them,
   with clang found, it compiles, itself, the object of every module with a `prebuilt` hook that
   neither the cache nor the toolchain has (`stdhook`, with its manifest; above), whether a warm-up
@@ -946,7 +951,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   from the std this `velt` finds, in a build cache of its own (the user's is neither read nor
   written), and writes `<dir>/<host triple>/<source key>/host` (`host.exe` on Windows) and its
   `manifest`, `<dir>` being a toolchain's `lib/generate-host`; then `velt: wrote the generator
-  host to <path>` on stderr. No host built → `error: …`, exit 1. The manifest: `velt shipped
+  host to <path>` on stderr. No host built, or one that lacks a generator std declares → `error: …`,
+  exit 1. The manifest: `velt shipped
   generator host 2`, `compiler <version line>`, `host <content hash of the executable>`, one
   `serves <generator module> <function>` per generated function std declares, one `file <content
   hash> <path below the std root, /-separated>` per std file the host's build read, and `end`. An
@@ -954,7 +960,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   runs the toolchain's when the manifest is whole, it serves all of them, its version line is this
   `velt`'s, the executable hashes as recorded and every listed file hashes as recorded; it is
   never copied into the cache. One that does not run (this machine can't start it) is left for a
-  host the build cache builds, with a line under `-v`.
+  host the build cache builds, with a line under `-v`, which also says when it doesn't serve the
+  program.
 - `cache std-snapshot --out <dir>` (additive; for packaging a release, not in `velt help`):
   parses every std file this `velt` finds (`*.test.velt` left out) and writes their sources and
   parses to `<dir>/std.snapshot`, `<dir>` being a toolchain's `lib/std-snapshot`, for this
