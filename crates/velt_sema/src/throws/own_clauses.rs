@@ -136,8 +136,7 @@ fn lets_out(cx: &mut Ctx, d: DefId, certain: bool) -> Option<(Out, Span)> {
     let never = cx.ty.never;
     let (mut seen, mut classes) = (FxHashSet::default(), FxHashSet::default());
     seen.insert(d);
-    let mut todo: Vec<(Vec<ThrowSrc>, Option<Span>)> =
-        vec![(cx.fn_info(d).throw_srcs.clone(), None)];
+    let mut todo: Vec<(Vec<ThrowSrc>, Option<Span>)> = vec![(shown_srcs(cx, d), None)];
     while let Some((srcs, from)) = todo.pop() {
         let own = own_errors(&srcs, never);
         // A call of a function whose body is known (a `const` that holds it) is that function's.
@@ -192,7 +191,7 @@ fn lets_out(cx: &mut Ctx, d: DefId, certain: bool) -> Option<(Out, Span)> {
                         }
                         None => {
                             if seen.insert(*g) {
-                                todo.push((cx.fn_info(*g).throw_srcs.clone(), Some(at)));
+                                todo.push((shown_srcs(cx, *g), Some(at)));
                             }
                             continue;
                         }
@@ -302,7 +301,7 @@ fn outside(cx: &mut Ctx, d: DefId, clause: Option<TyId>) -> Option<(TyId, Span)>
     seen.insert(d);
     let mut classes = FxHashSet::default();
     // What is still to look at, the first last, each with the place in `d` it comes from.
-    let start = cx.fn_info(d).throw_srcs.clone();
+    let start = shown_srcs(cx, d);
     let own = own_errors(&start, cx.ty.never);
     let mut todo: Vec<(ThrowSrc, Span, bool)> = (start.into_iter().rev())
         .map(|s| {
@@ -323,7 +322,7 @@ fn outside(cx: &mut Ctx, d: DefId, clause: Option<TyId>) -> Option<(TyId, Span)>
                     None if cx.scopes[f.module].is_std => (cx.fn_throws(g), false),
                     None => {
                         if seen.insert(g) {
-                            push(&mut todo, cx.fn_info(g).throw_srcs.clone(), at, cx.ty.never);
+                            push(&mut todo, shown_srcs(cx, g), at, cx.ty.never);
                         }
                         continue;
                     }
@@ -351,6 +350,16 @@ fn outside(cx: &mut Ctx, d: DefId, clause: Option<TyId>) -> Option<(TyId, Span)>
         }
     }
     None
+}
+
+/// What `d` throws, without what no clause has to name: the errors of a plain field's write, where
+/// some proxy of the program may refuse one, and the like (`Ctx::hidden_throws`). They reach the
+/// caller's `catch` all the same.
+fn shown_srcs(cx: &Ctx, d: DefId) -> Vec<ThrowSrc> {
+    let srcs = cx.fn_info(d).throw_srcs.iter();
+    srcs.filter(|s| !cx.hidden_throws.contains(&s.span()))
+        .cloned()
+        .collect()
 }
 
 fn push(todo: &mut Vec<(ThrowSrc, Span, bool)>, srcs: Vec<ThrowSrc>, at: Span, never: TyId) {
