@@ -5,8 +5,9 @@ use crate::defs::DefInfo;
 use crate::hir::DefId;
 
 /// A kept check's reload (crate `kept`) checked the bodies of `defs` again, which the live set
-/// walked as they were: the program's live code is walked again, `defs` included, and what it
-/// reaches with it ([`super::super::reach`]). Whether that changed what is live, or what lowering is
+/// walked as they were: the live code of their modules is walked again, `defs` and the closures
+/// their checks made anew included, and what it reaches with it ([`super::super::reach`]). The
+/// other modules' code is what it was, and what it reaches is live already. Whether that changed what is live, or what lowering is
 /// told to build: anything new (std code checked or demanded late, a module it cannot load)
 /// needs the cold check, which checks it in its place.
 pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
@@ -45,8 +46,34 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
         )
     };
     let before = state(cx);
+    let edited: Vec<usize> = defs.iter().filter_map(|&d| module_of(cx, d)).collect();
+    walk_again(cx, defs, |m| edited.contains(&m));
+    let changed = state(cx) != before || cx.std_missed;
+    #[cfg(debug_assertions)]
+    if !changed {
+        let live = cx.lazy.live.live.clone();
+        walk_again(cx, defs, |_| true);
+        assert!(
+            state(cx) == before && !cx.std_missed && cx.lazy.live.live == live,
+            "ICE: code of a module without an edit reaches more after it"
+        );
+    }
+    changed
+}
+
+/// The module `d`, a function or a variable, is in.
+fn module_of(cx: &Ctx, d: DefId) -> Option<usize> {
+    match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => Some(f.module),
+        DefInfo::Global(g) => Some(g.module),
+        _ => None,
+    }
+}
+
+/// Walks `defs` and the program's live code of the modules `of` again.
+fn walk_again(cx: &mut Ctx, defs: &[DefId], of: impl Fn(usize) -> bool) {
     let mut todo: Vec<DefId> = (cx.lazy.live.live.iter().copied())
-        .filter(|&d| super::program_code(cx, d))
+        .filter(|&d| super::program_code(cx, d) && module_of(cx, d).is_some_and(&of))
         .collect();
     todo.extend(defs.iter().copied());
     todo.sort_unstable_by_key(|d| d.0);
@@ -56,5 +83,4 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
         cx.lazy.live.todo.push(d);
     }
     super::super::reach(cx);
-    state(cx) != before || cx.std_missed
 }
