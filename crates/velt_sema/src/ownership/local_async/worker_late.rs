@@ -41,10 +41,9 @@ use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, TyId};
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::changes::Memo;
-use super::fed::Field;
 use super::module_installs::initializer;
 use super::reach::constructor;
-use super::settled::asking;
+use super::settled::Asking;
 use super::targets::{held_adts, Literals};
 use super::types;
 use super::worker_awaits::{call_at, held_calls, Call, Held, HeldCalls, Mode};
@@ -72,8 +71,10 @@ pub(super) struct Installed<'a> {
     pub(super) copied: &'a [DefId],
     /// The function whose body makes each closure.
     pub(super) parents: &'a FxHashMap<DefId, DefId>,
-    /// The functions the program runs itself.
-    pub(super) app: &'a FxHashSet<DefId>,
+    /// What the workers start with.
+    pub(super) roots: &'a [DefId],
+    /// The functions the program runs itself, when they were asked for.
+    pub(super) app: Option<&'a FxHashSet<DefId>>,
     pub(super) values: &'a [ValueInstall],
     /// The installs of the values.
     pub(super) spans: &'a [Span],
@@ -84,20 +85,16 @@ pub(super) struct Installed<'a> {
 pub(super) fn check_late_writes(
     cx: &mut Ctx,
     installed: Installed,
-    (lits, uses, fed): (&Rc<Literals>, Rc<Uses>, Rc<Option<FxHashSet<Field>>>),
+    (lits, uses, ask): (&Rc<Literals>, Rc<Uses>, &mut Asking),
     rets: &mut Returns,
     e1: &FxHashSet<DefId>,
 ) {
     let Installed { isolate, spans, .. } = installed;
     let mut read = reads(cx, isolate);
-    let workers: FxHashSet<DefId> = (isolate.fns.iter().copied())
-        .filter(|d| !installed.app.contains(d))
-        .collect();
     let mut holders = Holders::find(
         cx,
         (lits, &uses),
-        (installed.copied, &workers),
-        installed.parents,
+        (installed.copied, installed.parents),
         (installed.values, spans),
     );
     read.extend(&holders.slots);
@@ -117,8 +114,15 @@ pub(super) fn check_late_writes(
     let spans = if outer.is_empty() { spans } else { &outer };
     if !bodies.is_empty() {
         let installs = installs(cx, spans);
-        let walks = (lits, &uses, fed.clone());
-        check_captured(cx, &mut holders, walks, entry, (&installs, spans[0]));
+        let walks = (lits, &uses, &mut *ask);
+        check_captured(
+            cx,
+            &mut holders,
+            installed,
+            walks,
+            entry,
+            (&installs, spans[0]),
+        );
     }
     if read.is_empty() && entry_reads.is_empty() {
         return;
@@ -147,22 +151,13 @@ pub(super) fn check_late_writes(
     codes.extend(slots.filter(|&d| app_slot(cx, d)).map(Code::Slot));
     let mut found: FxHashMap<DefId, Vec<(Site, Option<Why>)>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
-    let mut ask = asking(lits);
-    ask.fed = fed.clone();
     for code in codes {
         let Some(f) = body(cx, code) else { continue };
-        let mut memo = Memo {
-            lits: lits.clone(),
-            held: true,
-            every: true,
-            fed: fed.clone(),
-            ..Memo::default()
-        };
-        let mut sites = slot_changes(cx, &f, rets, (&mut memo, &mut ask));
+        let mut sites = slot_changes(cx, &f, rets, (lits, ask), true);
         sites.retain(|s| read.contains(&s.0));
         for (slot, site) in sites {
             let within = innermost(cx, code, &f, site.span);
-            let ty = cx.global(slot).map_or(cx.ty.void, |g| g.ty);
+            let ty = cx.global(slot).map_or(cx.ty.unit, |g| g.ty);
             let late = match before.late(cx, within, (site.span, ty)) {
                 None if site.view => None,
                 None => continue,
@@ -310,7 +305,7 @@ impl Before {
             caught: FxHashMap::default(),
             shown: FxHashSet::default(),
             reached: FxHashMap::default(),
-            memo: asking(lits),
+            memo: super::settled::asking(lits),
         }
     }
 

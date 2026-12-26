@@ -594,7 +594,7 @@ fn part_holds(cx: &mut Ctx, part: TyId, root: TyId, memo: &mut Memo) -> Option<b
     if memo.exact {
         return can_hold(cx, part, root, memo).then(|| is_part(cx, part, root, memo));
     }
-    match memo.fed.is_some() {
+    match memo.fed.is_some() || memo.any_field {
         true => super::passed::handed(cx, root, part, memo),
         false => can_hold(cx, part, root, memo).then_some(true),
     }

@@ -16,8 +16,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId};
-use crate::ownership::local_closures::walk::{self, Visit};
+use crate::hir::{Def, DefId, LocalId};
 
 use super::callbacks::assigned_captures;
 use super::graph::{Graph, CROSSES, STORED};
@@ -206,27 +205,6 @@ pub(super) fn run_by_program(
         .collect();
     let app = isolate_from(cx, lits, uses, rest.into_iter(), &stop, None);
     app.fns.into_iter().collect()
-}
-
-/// The function whose body makes each closure.
-pub(super) fn parents(cx: &Ctx) -> FxHashMap<DefId, DefId> {
-    struct Made(Vec<DefId>);
-    impl Visit for Made {
-        fn expr(&mut self, e: &Expr) {
-            if let E::Closure(k) = e.kind {
-                self.0.push(k);
-            }
-        }
-    }
-    let mut out = FxHashMap::default();
-    for d in cx.unit_fns() {
-        if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
-            let mut made = Made(vec![]);
-            walk::block(&f.body.block, &mut made);
-            out.extend(made.0.into_iter().map(|k| (k, d)));
-        }
-    }
-    out
 }
 
 /// The function that declares the variable capture `l` of closure `c` stands for, and the closures

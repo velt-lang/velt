@@ -29,7 +29,6 @@ use super::reach::{constructor, held_types, open};
 use super::shares::{call_mentions, locals_of, BodyVars, Else};
 use super::targets::{self, Literals, Read};
 use super::types;
-use super::worker_held::parents;
 
 /// How many times a body is read for one function: more, and it is not known to be confined.
 const MAX_READS: usize = 400;
@@ -149,7 +148,7 @@ impl Confined {
             (installers.iter().filter_map(|&d| cx.try_fn(d)))
                 .any(|f| cx.modules[f.module].package == *p)
         });
-        let parents = parents(cx);
+        let parents = lits.made_in.clone();
         let mut std_closures = FxHashSet::default();
         for d in parents.keys() {
             if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {

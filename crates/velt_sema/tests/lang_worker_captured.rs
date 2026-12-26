@@ -32,6 +32,41 @@ async function setLater(c: Cfg): Promise<void> { await Promise.resolve(1); c.v =
 function read(c: Cfg): number { return c.v; }
 function keep(c: Cfg): void { all.push(c); }
 function put(list: Cfg[], c: Cfg): void { list.push(c); }
+class Ctx { n: number = 0; }
+type Route = (c: Ctx) => Promise<string>;
+class Router {
+  added: { route: Route; at: number }[] = [];
+  get(route: Route): Router {
+    this.added.push({ route: (c: Ctx): Promise<string> => route(c), at: this.added.length });
+    return this;
+  }
+  mount(sub: Router): void {
+    for (const a of sub.added) this.added.push({ route: (c: Ctx) => a.route(c), at: a.at });
+  }
+  handler(): Handler {
+    const all = this.added;
+    return async (n: number) => { const c = new Ctx(); for (const a of all) await a.route(c); return "" + c.n; };
+  }
+}
+class Res { sent: boolean = false; fail(): void { this.sent = true; } }
+async function guard(f: () => Promise<void>): Promise<void> { await f(); }
+function connection(h: (r: Res) => Promise<void>): Handler {
+  return async (n: number) => {
+    const res = new Res();
+    try { await guard(async () => await h(res)); } catch (e) { res.fail(); }
+    return "" + res.sent;
+  };
+}
+class Items {
+  list: Cfg[] = [{ v: 0 }];
+  *all(): Generator<Cfg> { yield* this.list; }
+  *each(): Generator<Cfg> { for (const c of this.list) yield c; }
+  weak(f: (c: WeakRef<Items>) => void): void { f(new WeakRef(this)); }
+  add(): void { this.list.push({ v: 1 }); }
+}
+async function it(name: string, f: () => Promise<void>): Promise<void> { await f(); }
+function startLater(c: Cfg): void { c.v = 5; start(c); }
+function startFirst(c: Cfg): void { start(c); c.v = 5; }
 function start(c: Cfg): void { installOnWorkers(async (n: number) => "" + c.v); }
 function handlerOf(c: Cfg): Handler { return async (n: number) => "" + c.v; }
 async function with1(f: (c: Cfg) => Promise<void>): Promise<void> { const c: Cfg = { v: 1 }; await f(c); c.v = 2; }
@@ -112,6 +147,12 @@ fn a_change_after_the_install_is_refused() {
         "const app = new App(); installOnWorkers(app.handler()); app.use({ v: 1 });",
         "const app = new App(); const c: Cfg = { v: 1 }; app.use(c); const h = app.handler(); installOnWorkers(h); c.v = 2;",
         "start(shared1); shared1.v = 2;",
+        "const c: Cfg = { v: 1 }; startFirst(c);",
+        "const app = new Router(); app.get(async (c) => \"\"); installOnWorkers(app.handler()); app.get(async (c) => \"\");",
+        "const app = new Items(); installOnWorkers(async (n: number) => { for (const x of app.all()) x.v++; return \"\"; });",
+        "const app = new Items(); installOnWorkers(async (n: number) => { for (const x of app.each()) x.v++; return \"\"; });",
+        "const app = new Items(); installOnWorkers(async (n: number) => { app.weak((c) => { c.deref()!.add(); }); return \"\"; });",
+        "let c = 0; const h: Handler = async (n) => { c++; return \"\" + c; }; let g: Handler = async (n) => \"y\"; new Set([h]).forEach((x) => { g = x; }); installOnWorkers(g);",
         "await with1(async (c) => { installOnWorkers(async (n: number) => \"\" + c.v); });",
     ];
     check(true, bodies.into_iter().map(|b| (b, program(b))));
@@ -140,6 +181,12 @@ fn a_change_before_the_install_or_a_read_after_it_is_accepted() {
     let bodies = [
         "for (let i = 0; i < 2; i++) { const c: Cfg = { v: 1 }; set(c); installOnWorkers(handlerOf(c)); }",
         "const a: Cfg = { v: 1 }; installOnWorkers(handlerOf(a)); const b: Cfg = { v: 1 }; set(b); installOnWorkers(handlerOf(b));",
+        "const c: Cfg = { v: 1 }; startLater(c);",
+        "const app = new Router(); app.get(async (c) => { c.n++; return \"\"; }).get(async (c) => \"\"); installOnWorkers(app.handler());",
+        "await it(\"a\", async () => { const app = new Router(); app.get(async (c) => { c.n++; return \"\"; }); const h = app.handler(); installOnWorkers(h); });",
+        "const api = new Router(); api.get(async (c) => { c.n++; return \"\"; }); const app = new Router(); app.mount(api); const h = app.handler(); installOnWorkers((n: number) => h(n));",
+        "installOnWorkers(connection(async (r) => { r.sent = true; }));",
+        "const h = connection(async (r) => { r.sent = true; }); console.log(await h(1)); installOnWorkers(h);",
         "const app = new App(); app.use({ v: 1 }); installOnWorkers(app.handler()); console.log(app.cfgs.length);",
     ];
     check(false, bodies.into_iter().map(|b| (b, program(b))));

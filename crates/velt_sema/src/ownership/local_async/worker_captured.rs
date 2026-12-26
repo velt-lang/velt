@@ -30,14 +30,14 @@ use velt_common::{Diagnostic, Span};
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, FnDef, LocalId};
 
-use super::changes::{changes, Memo, Root, Roots};
-use super::fed::Field;
+use super::changes::{changes, Root, Roots};
 use super::labels::share_fix;
-use super::settled::{any_change, asking};
+use super::settled::Asking;
 use super::targets::Literals;
 use super::types;
+use super::worker_held::run_by_program;
 use super::worker_holders::{Holder, Holders};
-use super::worker_late::{innermost, Before, Why};
+use super::worker_late::{innermost, Before, Installed, Why};
 use super::worker_places::start_after;
 use super::worker_roots::app_fn;
 use super::worker_uses::{Code, Uses};
@@ -55,18 +55,39 @@ struct Late {
 pub(super) fn check_captured(
     cx: &mut Ctx,
     holders: &mut Holders,
-    (lits, uses, fed): (&Rc<Literals>, &Rc<Uses>, Rc<Option<FxHashSet<Field>>>),
+    installed: Installed,
+    (lits, uses, ask): (&Rc<Literals>, &Rc<Uses>, &mut Asking),
     entry: Option<DefId>,
     (installs, first): (&[(Code, Span)], Span),
 ) {
-    let leads: Vec<_> = (installs.iter()).map(|&i| holders.leads(uses, i)).collect();
     let mut bodies = holders.by_body();
+    bodies.retain_mut(|(d, list)| {
+        list.retain(|h| data(cx, *d, h.local));
+        app_fn(cx, *d) && !list.is_empty()
+    });
+    if bodies.is_empty() {
+        return;
+    }
+    // A function only the workers run: its variables are the workers' own.
+    let Installed { isolate, roots, .. } = installed;
+    let own;
+    let app = match installed.app {
+        Some(app) => app,
+        None => {
+            own = run_by_program(cx, isolate, roots, (lits, uses));
+            &own
+        }
+    };
+    let workers: FxHashSet<DefId> = (isolate.fns.iter().copied())
+        .filter(|d| !app.contains(d))
+        .collect();
+    let leads: Vec<_> = (installs.iter()).map(|&i| holders.leads(uses, i)).collect();
     bodies.reverse();
     let mut seen: FxHashSet<(DefId, LocalId)> = (bodies.iter())
         .flat_map(|(d, l)| l.iter().map(|h| (*d, h.local)))
         .collect();
     while let Some((d, list)) = bodies.pop() {
-        if !app_fn(cx, d) {
+        if !app_fn(cx, d) || workers.contains(&d) {
             continue;
         }
         let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
@@ -83,9 +104,6 @@ pub(super) fn check_captured(
         let mut parts: BTreeMap<u32, Vec<Holder>> = BTreeMap::new();
         for h in list {
             let l = &f.body.locals[h.local.0 as usize];
-            if types::fn_like(cx, l.ty) || l.name.starts_with('#') {
-                continue;
-            }
             let given = f.params.iter().any(|p| p.local == h.local);
             let declared = (!given).then_some(l.span);
             let cut = (spans.iter())
@@ -109,7 +127,7 @@ pub(super) fn check_captured(
                     (h.local, (root, h.itself))
                 })
                 .collect();
-            let sites = found(cx, &f, &roots, lits, &fed);
+            let sites = found(cx, &f, &roots, ask);
             if sites.is_empty() {
                 continue;
             }
@@ -146,7 +164,7 @@ pub(super) fn check_captured(
                 // the body it runs. A function it is given changes what it captured on the workers.
                 if spans.contains(&site.span) {
                     for (k, h) in holders.given_on(cx, &f, site.span, local) {
-                        if seen.insert((k, h.local)) {
+                        if data(cx, k, h.local) && seen.insert((k, h.local)) {
                             bodies.push((k, vec![h]));
                         }
                     }
@@ -175,26 +193,23 @@ pub(super) fn check_captured(
     }
 }
 
+/// Is variable `l` of function `d` one that is written in the program and holds data?
+fn data(cx: &Ctx, d: DefId, l: LocalId) -> bool {
+    match &cx.defs[d.0 as usize] {
+        Some(Def::Fn(f)) => {
+            let l = &f.body.locals[l.0 as usize];
+            !types::fn_like(cx, l.ty) && !l.name.starts_with('#')
+        }
+        _ => false,
+    }
+}
+
 /// The changes body `f` makes to what the variables of `roots` hold.
-fn found(
-    cx: &mut Ctx,
-    f: &FnDef,
-    roots: &Roots,
-    lits: &Rc<Literals>,
-    fed: &Rc<Option<FxHashSet<Field>>>,
-) -> Vec<(LocalId, Site)> {
-    let mut ask = asking(lits);
-    ask.fed = fed.clone();
-    if !any_change(cx, f, roots, &mut ask) {
+fn found(cx: &mut Ctx, f: &FnDef, roots: &Roots, ask: &mut Asking) -> Vec<(LocalId, Site)> {
+    if !ask.changes(cx, f, roots, (&FxHashSet::default(), &FxHashMap::default())) {
         return vec![];
     }
-    let mut memo = Memo {
-        lits: lits.clone(),
-        held: true,
-        every: true,
-        fed: fed.clone(),
-        ..Memo::default()
-    };
+    let mut memo = ask.memo(true);
     let mut out = vec![];
     changes(cx, f, roots, &FxHashMap::default(), 0, &mut memo, &mut out);
     let site = |(local, span, place, via, _): super::changes::Found| {

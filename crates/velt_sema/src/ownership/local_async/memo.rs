@@ -28,6 +28,9 @@ pub(super) struct Memo {
     /// The fields some code stores a value that is not new in (fed.rs), found once per check;
     /// `None`: any field may be.
     pub fed: std::rc::Rc<Option<FxHashSet<super::fed::Field>>>,
+    /// Every field is taken to be one of `fed`, which isn't known yet: what is found is all that is
+    /// with it, and more.
+    pub any_field: bool,
     /// The functions object literals store in their fields (targets.rs), found once per check.
     pub lits: std::rc::Rc<super::targets::Literals>,
     /// Where each field fed by key was first fed (keyed.rs), for the error.

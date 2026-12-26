@@ -34,6 +34,27 @@ impl Dynamic {
     }
 }
 
+/// Types, each once: every expression of the program says one.
+#[derive(Default)]
+struct TySet {
+    has: Vec<bool>,
+    list: Vec<TyId>,
+}
+
+impl TySet {
+    fn insert(&mut self, t: TyId) -> bool {
+        let at = t.0 as usize;
+        if at >= self.has.len() {
+            self.has.resize((at + 1).next_power_of_two(), false);
+        }
+        let new = !std::mem::replace(&mut self.has[at], true);
+        if new {
+            self.list.push(t);
+        }
+        new
+    }
+}
+
 pub(super) fn dynamic(cx: &Ctx) -> Dynamic {
     let n = named(cx);
     Dynamic::new(n.dynamic, n.extracted)
@@ -63,7 +84,7 @@ pub(super) struct Named {
 pub(super) fn named(cx: &Ctx) -> Named {
     #[derive(Default)]
     struct Types {
-        all: FxHashSet<TyId>,
+        all: TySet,
         thrown: Vec<TyId>,
         converted: Converts,
         calls: Vec<(DefId, Vec<TyId>)>,
@@ -202,9 +223,9 @@ pub(super) fn named(cx: &Ctx) -> Named {
         .flat_map(|(_, args)| args)
         .collect();
     let mut instances: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
-    let mut seen = FxHashSet::default();
+    let mut seen = TySet::default();
     for (types, std) in [(own.all, false), (std.all, true)] {
-        let mut work: Vec<TyId> = types.into_iter().collect();
+        let mut work: Vec<TyId> = types.list;
         while let Some(t) = work.pop() {
             if std && types::mentions_param(cx, t) || !seen.insert(t) {
                 continue;

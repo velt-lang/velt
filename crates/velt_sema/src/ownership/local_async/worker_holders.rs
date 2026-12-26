@@ -54,8 +54,6 @@ pub(super) struct Holders<'a> {
     uses: &'a Uses,
     /// The function whose body makes each closure.
     parents: &'a FxHashMap<DefId, DefId>,
-    /// The functions only the workers run: their variables are the workers' own.
-    workers: &'a FxHashSet<DefId>,
     installs: FxHashSet<Span>,
     /// The calls through a function value that may run each function, with the body of each.
     by_value: FxHashMap<DefId, Vec<(DefId, Expr)>>,
@@ -105,15 +103,13 @@ impl<'a> Holders<'a> {
     pub(super) fn find(
         cx: &mut Ctx,
         (lits, uses): (&'a Rc<Literals>, &'a Uses),
-        (copied, workers): (&[DefId], &'a FxHashSet<DefId>),
-        parents: &'a FxHashMap<DefId, DefId>,
+        (copied, parents): (&[DefId], &'a FxHashMap<DefId, DefId>),
         (values, spans): (&[ValueInstall], &[Span]),
     ) -> Holders<'a> {
         let mut h = Holders {
             lits,
             uses,
             parents,
-            workers,
             installs: spans.iter().copied().collect(),
             by_value: FxHashMap::default(),
             bodies: FxHashMap::default(),
@@ -261,7 +257,7 @@ impl<'a> Holders<'a> {
     }
 
     fn add(&mut self, cx: &mut Ctx, d: DefId, l: LocalId, itself: bool) {
-        if self.workers.contains(&d) || is_std(cx, d) {
+        if is_std(cx, d) {
             return;
         }
         if self.found.get(&(d, l)).is_some_and(|&i| i || !itself) {
