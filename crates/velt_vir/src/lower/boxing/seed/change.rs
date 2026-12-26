@@ -1,0 +1,77 @@
+//! What makes the values of a running program unfit for its next version.
+
+use std::sync::Arc;
+
+use super::{CountedSeed, DEF_SETS, FLAGS, TYPE_SETS, UNSEEDED_SETS};
+
+impl CountedSeed {
+    /// Why values the program lowered as `self` made would not fit code lowered as `next`, the
+    /// next version (`velt dev` restarts then instead of swapping, #2653): a type or class both
+    /// versions have that one counts and the other does not (the old code frees or reads an
+    /// object by a count that is not there), or a program-wide choice such as whether closures
+    /// carry an identity (`fn_identity`, which decides whether a closure has an environment to
+    /// drop), or a type whose values one version made and the other reads: a class with a field of
+    /// another type, a function with another signature (shapes.rs). `None` when every value of the running program is represented
+    /// the same in `next`.
+    pub fn representation_change(&self, next: &CountedSeed) -> Option<String> {
+        if Arc::ptr_eq(&self.0, &next.0) {
+            return None;
+        }
+        let both = |name: &&String| self.known.contains(*name) && next.known.contains(*name);
+        let sets = (self.types.iter().zip(&next.types).zip(TYPE_SETS))
+            .filter_map(|((a, b), what)| Some((a, b, what?)))
+            .chain((self.defs.iter().zip(&next.defs).zip(DEF_SETS)).map(|((a, b), w)| (a, b, w)))
+            .chain(
+                (self
+                    .unseeded_types
+                    .iter()
+                    .zip(&next.unseeded_types)
+                    .zip(UNSEEDED_SETS))
+                .map(|((a, b), w)| (a, b, w)),
+            )
+            .chain(
+                (self
+                    .unseeded_defs
+                    .iter()
+                    .zip(&next.unseeded_defs)
+                    .zip(UNSEEDED_SETS))
+                .map(|((a, b), w)| (a, b, w)),
+            )
+            .chain([(
+                &self.keeping,
+                &next.keeping,
+                "given properties it doesn't declare",
+            )]);
+        for (before, after, what) in sets {
+            let mut changed: Vec<&String> =
+                before.symmetric_difference(after).filter(both).collect();
+            changed.sort();
+            if let Some(name) = changed.first() {
+                let shown = shown_name(name);
+                return Some(match after.contains(*name) {
+                    true => format!("{shown} is now {what}"),
+                    false => format!("{shown} is no longer {what}"),
+                });
+            }
+        }
+        if self.unseeded_flags != next.unseeded_flags {
+            return Some("whether `object` values can be held weakly changed".to_string());
+        }
+        if self.any_walked != next.any_walked {
+            return Some("the `any` tables' trace slot changed".to_string());
+        }
+        (self.flags.iter().zip(&next.flags).zip(FLAGS))
+            .find(|((a, b), _)| a != b)
+            .map(|(_, what)| format!("{what} changed"))
+            .or_else(|| self.shapes.change(&next.shapes))
+    }
+}
+
+/// A seed name as a restart reason shows it: `class Node` for `adt Node`.
+fn shown_name(name: &str) -> String {
+    match name.split_once(' ') {
+        Some(("adt", n)) => format!("class {n}"),
+        Some(("iface", n)) => format!("interface {n}"),
+        _ => name.to_string(),
+    }
+}

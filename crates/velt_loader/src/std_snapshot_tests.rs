@@ -93,7 +93,7 @@ fn core(l: &Loaded, sm: &SourceMap) -> (String, String) {
     let m = (l.modules.iter())
         .find(|m| m.path == "std/prelude/core")
         .expect("core loaded");
-    let src = sm.get(m.file).src.clone();
+    let src = sm.get(m.file).src.to_string();
     let fresh = velt_syntax::parse_file(m.file, &src).0;
     let got = velt_syntax::dump(&whole(m));
     assert_eq!(got, velt_syntax::dump(&fresh));
@@ -559,7 +559,7 @@ fn a_load_by_skeletons_takes_them_from_the_snapshot() {
             drop(l.state.snapshot.take());
             let core = (l.modules.iter()).find(|m| m.path == "std/prelude/core");
             let core = core.expect("core loaded");
-            assert_eq!(sm.get(core.file).src, src);
+            assert_eq!(sm.get(core.file).text(), src);
             let parse = velt_syntax::parse_file(core.file, src).0;
             let skeleton = crate::std_skeleton::skeleton(&parse);
             let got = whole(core);
