@@ -9,4 +9,9 @@ export class CodedTypeError extends TypeError {
     super(message);
     this.code = code;
   }
+
+  /** As Node prints it: `<name> [<code>]: <message>`. */
+  toString(): string {
+    return `${this.name} [${this.code}]: ${this.message}`;
+  }
 }

@@ -24,7 +24,6 @@ import * as std_collections from "velt/collections";
 import * as std_compiler from "velt/compiler";
 import * as std_compress from "velt/compress";
 import * as std_crypto from "velt/crypto";
-import * as std_db from "velt/db";
 import * as std_dev from "velt/dev";
 import * as std_encoding from "velt/encoding";
 import * as std_encoding_csv from "velt/encoding/csv";

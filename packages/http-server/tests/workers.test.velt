@@ -2,6 +2,7 @@
 // serves, on a listener of its own where the OS spreads a port's connections over several
 // (`reusePortSpreads()`, Linux), else one task hands them to the workers in turn;
 // `VELT_SERVE_ACCEPT` picks the other ways for A/B rows. Every way answers every connection, and `close()` frees the port at once.
+import { IoError } from "velt/io";
 import { HttpRequest, HttpResponse, serveHttp } from "../src/lib";
 import { connect, listen, reusePortSpreads, spreadsConnections, TcpStream } from "velt/net";
 import { removeEnv, setEnv } from "velt/process";
@@ -116,7 +117,7 @@ describe("a server on several workers", () => {
       const second = await serveHttp({ port: first.port }, which);
       second.close();
     } catch (e) {
-      code = e.code;
+      code = e instanceof IoError ? e.code : `${e}`;
     } finally {
       await first.shutdown();
     }

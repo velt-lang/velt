@@ -40,7 +40,7 @@ pub(crate) mod any_fallback;
 mod any_loops;
 mod any_take;
 mod arrow_scans;
-mod asked_defaults;
+pub(crate) mod asked_defaults;
 mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
@@ -316,6 +316,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The member of a union of function types each arrow (by span) was typed by, for the
     /// members it was tried against and the types of the locals it names (`expr/closure.rs`).
     pub member_choices: FxHashMap<(Span, Vec<TyId>, Vec<NamedLocal>), TyId>,
+    /// The type arguments each call that may give back a wrapper had when its arguments were checked
+    /// again (`expr/wrapped_args.rs`).
+    pub wrapper_calls: FxHashMap<expr::wrapped_args::WrapperCall, Vec<Option<TyId>>>,
     /// While an arrow (by span) is tried against a `void` member of a union of function types:
     /// whether its expression body gave a promise, which that member would drop (#3644).
     pub dropped_promise: Option<(Span, bool)>,
@@ -411,9 +414,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The keys the spread being checked leaves out, those an object pattern took before its
     /// `...rest` (`object_rest.rs`): a proxy's traps don't run for them.
     pub rest_taken: Vec<String>,
-    /// The source of the spread just read, where its type has no field for the plan to name it by
-    /// but its objects may keep other keys (`FnCx::plan_sources`).
-    pub fieldless_source: Option<hir::Expr>,
+    /// The literal being checked is such a `...rest`: it leaves fields out on purpose.
+    pub making_rest: bool,
     /// How many `unsafe { … }` blocks and expressions lexically enclose the code being checked:
     /// closures inside one are unsafe code too, a nested `function` is not (`unsafe_code.rs`).
     pub unsafe_depth: u32,
@@ -684,6 +686,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             method_hide: None,
             task_callback: None,
             member_choices: FxHashMap::default(),
+            wrapper_calls: FxHashMap::default(),
             dropped_promise: None,
             memo_trials: 0,
             null_set: vec![],
@@ -724,7 +727,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             typed_proxy_branch: false,
             literal_view: false,
             rest_taken: vec![],
-            fieldless_source: None,
+            making_rest: false,
             unsafe_depth: 0,
             explicit_type_spans: None,
             signature_result_hint: None,

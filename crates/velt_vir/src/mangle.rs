@@ -19,6 +19,11 @@
 //! matches functions across versions by symbol). A long spelling is written as its start, `~`
 //! and a hash of the whole ([`type_segment`]).
 
+/// The symbol of a script's own statements where the script declares a `main` itself.
+pub fn script_main() -> String {
+    mangle(velt_syntax::SCRIPT_MAIN)
+}
+
 /// Mangle a fully qualified HIR function name (`FnDef::name`) into a linker symbol.
 pub fn mangle(name: &str) -> String {
     let mut out = String::from("_V");

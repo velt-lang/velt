@@ -153,6 +153,7 @@ impl Ctx<'_> {
     /// or its promise type (`promise_sites`).
     pub(crate) fn site_in(&self, range: Span, t: TyId) -> Option<Span> {
         let t = self.site_core(t);
+        let t = self.promise_member(t).unwrap_or(t);
         if !matches!(self.ty.kind(t), TyKind::FnPtr { .. }) && !self.takes_rejections(t) {
             return None;
         }
@@ -177,6 +178,22 @@ impl Ctx<'_> {
         }
     }
 
+    /// The one promise (or generator) among the members of the written union `t` (`T |
+    /// Promise<T>`), as [`Ctx::promise_part`] has it: what is stored into such a place rejects
+    /// there.
+    fn promise_member(&self, t: TyId) -> Option<TyId> {
+        let (d, args) = self.union_def(t)?;
+        if !args.is_empty() {
+            return None;
+        }
+        let members = self.enum_info(d)?.variants.iter().map(|v| v.payload[0]);
+        let mut promises = members.filter(|m| self.takes_rejections(*m));
+        match (promises.next(), promises.next()) {
+            (Some(p), None) => Some(p),
+            _ => None,
+        }
+    }
+
     /// The site of the parameter, field or variable declared at `name` with type `t`.
     pub(crate) fn decl_site(&self, name: Span, t: TyId) -> Option<Span> {
         // A declaration's type is written in its own file, which must have sites.
@@ -190,11 +207,16 @@ impl Ctx<'_> {
         }
     }
 
-    /// Where a value stored into the parameter, field or variable declared at `name` with type `t`
-    /// goes: its site ([`Self::decl_site`]), else the type written there, which has the sites of
-    /// the functions and promises in it (an array, a record or a tuple of them).
-    pub(crate) fn store_site(&self, name: Span, t: TyId) -> Option<Span> {
-        self.decl_site(name, t).or_else(|| self.written_range(name))
+    /// The site of the function type `t` made at `at` itself (a method's type in a `Partial`,
+    /// `crate::utility_partial`), else where the declaration named there writes it.
+    pub(crate) fn made_site(&self, at: Span, t: TyId) -> Option<Span> {
+        let core = self.site_core(t);
+        let made = (self.fn_sites.by_file.get(&at.file).into_iter().flatten())
+            .any(|&i| self.fn_sites.sites[i] == (at, core));
+        match made {
+            true => Some(at),
+            false => self.decl_site(at, t),
+        }
     }
 
     /// The site a value of type `to` being stored is stored into, if it is known.
@@ -209,9 +231,23 @@ impl Ctx<'_> {
         // A `Promise<T>` written within the target's type: a generic parameter's, a tuple
         // element's, a union member (`promise_sites`).
         match self.takes_rejections(to) {
-            true => self.promise_site_in(s, to),
+            true => self.promise_site_named(s, to),
             false => None,
         }
+    }
+
+    /// [`Ctx::promise_site_in`] of the type written at `range`, or of the body of the alias it
+    /// names (`type MaybeP<T> = T | Promise<T>`, `const v: MaybeP<number> = f()`).
+    fn promise_site_named(&self, range: Span, to: TyId) -> Option<Span> {
+        let mut at = range;
+        // An alias may name another.
+        for _ in 0..16 {
+            if let Some(s) = self.promise_site_in(at, to) {
+                return Some(s);
+            }
+            at = *(self.fn_sites.alias_written.get(&at)).filter(|&&body| body != at)?;
+        }
+        None
     }
 
     /// A closure created at `span` where a value of type `exp` is stored into the current
