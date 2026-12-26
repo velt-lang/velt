@@ -72,6 +72,9 @@ pub fn is_state_layout(name: &str) -> bool {
     name.ends_with(" state") || name.ends_with(" promise")
 }
 
+/// The prints of statics by how far down they were reached ([`Canon::static_print`]).
+type Printed = std::collections::HashMap<(StaticId, usize), Fingerprint>;
+
 /// Canonical spellings of one program's aggregates and statics, computed once.
 pub struct Canon<'p> {
     program: &'p Program,
@@ -132,8 +135,9 @@ impl<'p> Canon<'p> {
         canon.names.aggs.extend(new);
         // A static's text names those far below it as ones not spelled yet (`static_print`).
         let mut statics = std::mem::take(&mut canon.names.statics);
+        let mut done = Printed::default();
         for i in statics.len()..program.statics.len() {
-            statics.push(canon.static_print(StaticId(i as u32), &mut vec![]));
+            statics.push(canon.static_print(StaticId(i as u32), &mut vec![], &mut done));
         }
         canon.names.statics = statics;
         canon
@@ -276,7 +280,32 @@ impl<'p> Canon<'p> {
     /// reload: statics 8 levels down count by contents only. Link: the whole graph; a static
     /// already on the way to this one (`path`, a cycle such as two vtables naming each other)
     /// counts by its position on the way.
-    fn static_print(&self, id: StaticId, path: &mut Vec<StaticId>) -> Fingerprint {
+    fn static_print(
+        &self,
+        id: StaticId,
+        path: &mut Vec<StaticId>,
+        done: &mut Printed,
+    ) -> Fingerprint {
+        // Hot reload: the same at the same depth, whatever the way there. Tables name each other
+        // many times over (a type's names its fields', each of which names others'), so spelled
+        // anew on each way they took seconds of a large program's start.
+        let at = (self.mode == Mode::HotReload).then_some((id, path.len()));
+        if let Some(print) = at.and_then(|at| done.get(&at)) {
+            return *print;
+        }
+        let print = self.static_print_anew(id, path, done);
+        if let Some(at) = at {
+            done.insert(at, print);
+        }
+        print
+    }
+
+    fn static_print_anew(
+        &self,
+        id: StaticId,
+        path: &mut Vec<StaticId>,
+        done: &mut Printed,
+    ) -> Fingerprint {
         let Some(data) = self.program.statics.get(id.0 as usize) else {
             return 0;
         };
@@ -316,7 +345,7 @@ impl<'p> Canon<'p> {
                 // Hot reload: static tables point at each other only shallowly (vtables, string
                 // objects).
                 Const::Static(s) if self.mode == Mode::Link || depth < 8 => {
-                    let _ = write!(out, "S{:x}", self.static_print(*s, path));
+                    let _ = write!(out, "S{:x}", self.static_print(*s, path, done));
                 }
                 other => self.constant(&mut out, other),
             }
