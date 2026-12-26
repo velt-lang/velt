@@ -22,6 +22,7 @@ pub(crate) struct Lens {
     pub(super) reported: usize,
     pub(super) completed: usize,
     pub(super) globals_done: usize,
+    pub(super) once_done: usize,
     pub(super) kept: usize,
     pub(super) class_values: usize,
     /// All definitions (never dropped: a function from before the mark has a smaller id).
@@ -48,6 +49,7 @@ impl Lens {
             reported: cx.rec.reported.len(),
             completed: cx.rec.completed.len(),
             globals_done: cx.rec.globals_done.len(),
+            once_done: cx.rec.once_done.len(),
             kept: cx.kept_consts.len(),
             class_values: cx.objects.class_values.len(),
             defs: cx.info.len(),
@@ -84,6 +86,7 @@ impl Lens {
             reported: to(&|l| l.reported),
             completed: to(&|l| l.completed),
             globals_done: to(&|l| l.globals_done),
+            once_done: to(&|l| l.once_done),
             kept: self.kept,
             class_values: to(&|l| l.class_values),
             defs: self.defs,

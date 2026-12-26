@@ -1,0 +1,43 @@
+// check: no leaks
+// Keys added to records of one shape, pieces of one text and made at run time, each in turn: a
+// record gets the shape for its own key, never the one kept for another (the table of kept shapes
+// tells pairs apart by both words, std/lang/hooks/record_shape_without.velt, #379).
+type R = Record<string, number>;
+
+const TEXT =
+  "alphabetagammadeltaepsilonzetaetathetaiotakappalambdamunuxiomicronpirhosigmatauupsilonphichipsiomega";
+
+function literal(): R {
+  const r: R = { x: 1, y: 2 };
+  return r;
+}
+
+function keep(s: string): string {
+  return s;
+}
+
+let wrong = 0;
+for (let i = 0; i < 3000; i++) {
+  const r = literal();
+  const at = (i * 7) % 90;
+  const piece = TEXT.slice(at, at + 1 + (i % 40));
+  const key = i % 2 === 0 || i % 4 === 1 ? piece : piece + "#" + i;
+  r[key] = i;
+  r.z = 5;
+  const { x, z, ...rest } = r;
+  let seen = "";
+  for (const q in rest) {
+    seen += keep(q) + rest[q] + ",";
+  }
+  let want = "y2," + key + i + ",";
+  if (key === "z" || key === "x") {
+    want = "y2,";
+  }
+  if (key === "y") {
+    want = "y" + i + ",";
+  }
+  if (seen !== want) {
+    wrong++;
+  }
+}
+console.log(wrong);

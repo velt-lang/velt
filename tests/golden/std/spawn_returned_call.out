@@ -1,0 +1,8 @@
+function 401,402,403 true
+one of two 801,802,803 true
+closure 401,402,403 true
+function value 401,402,403 true
+method 401,402,403 true
+module object 1601
+put in as an argument 3201
+in itself 18600

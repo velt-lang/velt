@@ -1,0 +1,14 @@
+/** Called by the marked functions, and has no mark. */
+export function glow(x: f32): f32 {
+  return Math.exp(-x) * cos(x);
+}
+
+/** Not `Math`'s. */
+function cos(x: f32): f32 {
+  return x + 0.25;
+}
+
+/** Nor this. */
+export function sign(x: f32): f32 {
+  return x * 3.0;
+}

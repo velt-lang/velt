@@ -1,0 +1,31 @@
+// A program's own declarations of TypeScript's library names hide the global ones (#7031), and
+// its additions to the global namespace `NodeJS` stand beside `NodeJS.Timeout`.
+type ArrayLike<T> = { v: T };
+interface NoInfer {
+  n: number;
+}
+type RegExpExecArray = string;
+class PromiseLike {
+  x = 1;
+}
+type WeakKey = 1 | 2;
+type BufferEncoding = { bits: number };
+
+declare global {
+  namespace NodeJS {
+    interface ProcessEnv {
+      APP: string;
+    }
+  }
+}
+
+const a: ArrayLike<number> = { v: 1 };
+const n: NoInfer = { n: 2 };
+const r: RegExpExecArray = "s";
+const k: WeakKey = 2;
+const b: BufferEncoding = { bits: 8 };
+console.log(a.v, n.n, r, new PromiseLike().x, k, b.bits);
+const env: NodeJS.ProcessEnv = { APP: "app" };
+const t: NodeJS.Timeout = setTimeout(() => console.log("late"), 1);
+console.log(env.APP);
+export {};
