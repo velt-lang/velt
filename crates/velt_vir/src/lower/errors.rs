@@ -87,10 +87,11 @@ impl FnLower<'_, '_> {
         }
         let Some(to) = self.throws else {
             // C takes no error, and neither does glue, where any function may throw the one error
-            // type of all. (In a function's own code a wrong answer of can_throw/ stopped above.)
+            // type of all. (A function's own code is lowered again where the answer was wrong.)
             let ends = |d: hir::DefId| self.cx.hir.ends_uncaught().contains(&d);
             let glue = self.never_throws.is_none() && self.cx.hir.types().one_error.is_some();
-            if glue || self.cx.cur_def.is_some_and(ends) {
+            let missed = |d| self.cx.missed.contains(&d);
+            if glue || self.cx.cur_def.is_some_and(|d| ends(d) || missed(d)) {
                 return self.uncaught_error(err, from);
             }
             let name = match self
@@ -128,17 +129,12 @@ impl FnLower<'_, '_> {
 
     /// The error type of this function, for an error (of type `err` where that is known) that may
     /// leave it here. A function found to throw nothing (can_throw/) whose type says it throws
-    /// such an error would lose it: the compiler stops instead.
+    /// such an error would lose it: it is lowered again as one that throws, with its callers
+    /// (passes.rs), and what this pass makes of the error is not used.
     pub(super) fn own_error(&mut self, err: Option<TyId>) -> Option<TyId> {
         if let Some(says) = self.never_throws {
             if err.is_none_or(|e| self.takes_error(says, e)) {
-                let name = match self.cx.cur_def {
-                    Some(d) => self.cx.fn_def(d).name.as_str(),
-                    None => "?",
-                };
-                ice(format_args!(
-                    "`{name}` throws, which can_throw did not find"
-                ));
+                self.cx.miss();
             }
         }
         self.throws
