@@ -64,8 +64,20 @@ pub(super) fn seed(cx: &mut Ctx) {
 pub(super) fn of_live_types(cx: &mut Ctx) {
     super::dynamic::bigint_root(cx);
     super::collections::collections_root(cx);
+    string_tag_root(cx);
     fn_views(cx);
 }
+
+/// Notes [`STRING_TAG`] for `stdUsed` in a program that names `Symbol.toStringTag`: one of its records
+/// or objects may have been given a tag, which their text is then to ask for.
+fn string_tag_root(cx: &mut Ctx) {
+    if !std::mem::replace(&mut cx.lazy.tag_looked, true) && cx.writes_string_tag() {
+        super::note_std_uses(cx, vec![STRING_TAG.to_string()], vec![]);
+    }
+}
+
+/// The `stdUsed` name of "the program names `Symbol.toStringTag`" (std/lang/hooks/any_object.velt).
+pub(super) const STRING_TAG: &str = "stringTag";
 
 /// The conversions of an `any` to a function type that lowering makes inside another one, where
 /// live code has that type (`dynamic_fn_views`, `Ctx::library_fn_views`).

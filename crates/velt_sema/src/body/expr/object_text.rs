@@ -50,14 +50,15 @@ impl FnCx<'_, '_> {
     }
 
     /// The text of `h` with `hint` through `any` where it is an instance of a class declaring
-    /// its own `[Symbol.toStringTag]` (or one or nothing), which only that way writes the tag
+    /// its own `[Symbol.toStringTag]` (or one or nothing), or a record that may have one, which only
+    /// that way writes the tag
     /// (`[object Tag]`, #4795), as in Node. Else `Err(h)`. A view of an object of another type is
     /// written by lowering, after a test of a bit (velt_vir `push_view_text`): any other object
     /// of its type keeps its own text.
     pub(crate) fn view_text(&mut self, h: hir::Expr, hint: Hint) -> Result<hir::Expr, hir::Expr> {
         let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
         let tagged = match self.cx.ty.kind(core) {
-            TyKind::Adt(d, _) => self.own_string_tag(*d),
+            TyKind::Adt(d, _) => self.may_have_tag(*d),
             _ => false,
         };
         if !tagged || !self.writes_dynamic_text() {

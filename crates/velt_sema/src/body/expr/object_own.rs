@@ -469,6 +469,13 @@ impl FnCx<'_, '_> {
                 let n = lw.cx.adt(c).map_or(0, |a| a.generics.len());
                 let params: Vec<TyId> = (0..n as u32).map(|i| lw.cx.ty.param(i)).collect();
                 let t = lw.cx.ty.intern(TyKind::Adt(c, params));
+                // A record the program may have written a tag to: std asks it (`stdUsed`), and in
+                // std's own unit, which knows no program, whether one does.
+                let std_unit = lw.cx.units_stage == crate::units::Stage::Std;
+                if lw.cx.prelude_adt("Record") == Some(c) && (std_unit || lw.cx.writes_string_tag())
+                {
+                    return hooks::any_object_tag(ty::Any::of(read)).check(lw, span);
+                }
                 match lw.string_tag(t) {
                     Some(tag) => lw.str_lit(&format!("[object {tag}]"), span),
                     None if lw.own_string_tag(c) => lw.own_tag_text(read, span),
@@ -496,10 +503,10 @@ impl FnCx<'_, '_> {
         if self.spreads_dynamic(sty) && self.cx.ty.opt_payload(sty).is_none() {
             return self.dynamic_to_string(s, span);
         }
-        // A class declaring its own `[Symbol.toStringTag]`: read through `any`, as its subclasses'
-        // instances are.
+        // A class declaring its own `[Symbol.toStringTag]`, or a record that may have one: read
+        // through `any`, as its subclasses' instances are.
         if let (TyKind::Adt(d, _), Some(any)) = (self.cx.ty.kind(sty).clone(), self.any_ty()) {
-            if self.own_string_tag(d) {
+            if self.may_have_tag(d) {
                 let s = self.share_if_place(s);
                 if let Ok(a) = self.try_coerce(s, any) {
                     return self.dynamic_to_string(a, span);
@@ -537,6 +544,13 @@ impl FnCx<'_, '_> {
             arms,
         };
         self.mk(kind, str_, span)
+    }
+
+    /// May an instance of `d` have a `[Symbol.toStringTag]` that its text is to have: one its class
+    /// declares, or for a `Record` one the program writes to it?
+    pub(crate) fn may_have_tag(&self, d: DefId) -> bool {
+        self.own_string_tag(d)
+            || (self.cx.prelude_adt("Record") == Some(d) && self.cx.writes_string_tag())
     }
 
     /// Does class `c` or a base of it below the standard library's declare its own

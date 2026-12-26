@@ -264,7 +264,17 @@ export function anyObjectTag(v: any): string {
   if (anyIsPromise(v)) {
     return "[object Promise]";
   }
+  // A record, or an object that keeps keys its type lacks, may have been given a tag.
+  if (stdUsed("stringTag")) {
+    return anyWrittenTag(v);
+  }
   return "[object Object]";
+}
+
+/** The text of the object `v` by its `[Symbol.toStringTag]`, if that is a string. */
+function anyWrittenTag(v: any): string {
+  const tag: any = v[Symbol.toStringTag];
+  return typeof tag === "string" ? `[object ${tag}]` : "[object Object]";
 }
 
 /** `Object.prototype.toString.call(v)` of an `any` holding an instance of class `name`, whose tag Velt doesn't know. */
