@@ -45,6 +45,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/net/tls/fd_server\";\nimport \"velt/net/tls/fd_client\";\n\
     import \"velt/lang/hooks/json_replace\";\n\
     import \"velt/lang/hooks/timer_callback\";\n\
+    import \"velt/lang/hooks/class_statics\";\n\
     import \"velt/lang/hooks/proxy_literal\";\n\
     import \"velt/lang/hooks/json_revive\";\n\
     function main() {\n  const p = new Proxy({}, {});\n  const s = new Set<number>();\n  \
@@ -531,6 +532,8 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "any_own_listed_proxy",
             "any_own_shadowed",
             "any_tag_text",
+            // A write of a frozen array through `any`.
+            "frozen_array_refusal",
             "rw_read",
             "rw_read_unlock",
             "rw_write",
@@ -733,6 +736,7 @@ fn check_renamed(src: &str, renamed: &[(&str, &str)]) -> String {
         kept: &kept,
         prebuilt: None,
         entries: None,
+        serves: true,
         entry_facts: None,
         known: None,
         same: None,

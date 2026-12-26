@@ -27,6 +27,7 @@ impl FnLower<'_, '_> {
         fields: &[hir::Expr],
         (at, spread): LitAt,
     ) -> Operand {
+        let framed = std::mem::take(&mut self.framed);
         let ty = self.sub(ty);
         if self.cx.is_class(ty) {
             let obj = self.alloc_object(ty);
@@ -113,6 +114,7 @@ impl FnLower<'_, '_> {
         // A literal has no other keys its type lacks (extra_keys.rs).
         let made = extras.is_some();
         ops.extend(extras.or_else(|| self.no_extras(ty)));
+        self.framed = framed;
         let v = self.build_agg(ty, ops);
         match kept {
             Some(s) if late && s.finished_later => {
@@ -148,10 +150,10 @@ impl FnLower<'_, '_> {
     fn sparse_agg(&mut self, p: &Place, a: crate::vir::AggId, ops: Vec<Operand>) {
         self.zero_slot(p, Ty::Agg(a));
         for (i, op) in ops.into_iter().enumerate() {
-            let zero = matches!(
-                op,
-                Operand::Const(Const::Unit | Const::Bool(false) | Const::Int(0), _)
-            );
+            let zero = match &op {
+                Operand::Const(Const::Int(n), _) => *n == 0,
+                op => matches!(op, Operand::Const(Const::Unit | Const::Bool(false), _)),
+            };
             if !zero {
                 self.assign(proj(p, Proj::Field(i as u32)), Rvalue::Use(op));
             }
@@ -172,6 +174,7 @@ impl FnLower<'_, '_> {
         }) else {
             ice("aggregate literal of a non-aggregate type")
         };
+        let framed = std::mem::take(&mut self.framed);
         if self.dead() {
             return unit();
         }
@@ -192,6 +195,12 @@ impl FnLower<'_, '_> {
         }
         let ops = self.stored_fields(ty, ops);
         let sparse = (ops.iter()).any(|o| matches!(o, Operand::Const(Const::Unit, _)));
+        if framed && self.cx.boxed(ty) {
+            return self.frame_box(ty, a, |lw, at| match sparse {
+                true => lw.sparse_agg(at, a, ops),
+                false => lw.assign(at.clone(), Rvalue::Aggregate(a, ops)),
+            });
+        }
         // A debug build makes it where it stays: one of each literal on the stack is a frame of
         // megabytes for an array of a thousand shapes. The optimizer takes one on the stack apart,
         // and writes only what is read of it.

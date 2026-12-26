@@ -60,6 +60,20 @@ impl FnTypeSeeds {
         }
     }
 
+    /// The seeds of a check in which calls through `any` throw it by rule (`throws::common`), and
+    /// what a program holds as `any` may reject or be a generator: nothing about it is found late.
+    pub(crate) fn any_by_rule() -> Self {
+        FnTypeSeeds {
+            any_calls_throw: true,
+            any_rejects: true,
+            any_generators: true,
+            // With one error type there is nothing to find for a function type.
+            no_vars: super::super::common::common().types,
+            exact: super::super::common::common().types,
+            ..Default::default()
+        }
+    }
+
     /// The seeds of a check in which everything a check with errors is started over without is
     /// off (`crate::rounds`).
     pub(crate) fn all_off() -> Self {
@@ -177,7 +191,11 @@ impl FnSites {
     /// this check finds.
     pub fn new(seeds: FnTypeSeeds, last: bool) -> Self {
         let allowed = std::env::var_os("VELT_NO_SITE_VARS").is_none_or(|v| v.is_empty());
-        let user_vars = seeds.sites.is_empty() && !seeds.no_vars && allowed;
+        let c = crate::throws::common::common();
+        let user_vars = seeds.sites.is_empty()
+            && !seeds.no_vars
+            && allowed
+            && (c.nonparam || !(c.fns || c.promises));
         let trap_vars = allowed && !seeds.exact && !seeds.proxy_sites.is_empty();
         let mut found = seeds.clone();
         found.origins.for_new_check();

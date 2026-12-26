@@ -1,0 +1,178 @@
+//! A debug build's functions, optimized, checked, compiled and then freed a group at a time
+//! (`velt_opt::DebugPlan`, `velt_codegen_cl::compile_functions`): on every core, and never all of
+//! them optimized side by side. Everything that needs the program as a whole comes before it or
+//! reads the notes the functions leave.
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
+
+use velt_codegen_cl::{CodeCache, Ready};
+use velt_vir::vir;
+
+use super::{cpu_check, memory, vir_key, BuildError, BuildOptions, Emit, Session};
+use crate::backend::Backend;
+
+/// Whether a build goes this way: one with Cranelift whose optimized program nobody else reads.
+pub(super) fn applies(sess: &Session, opts: &BuildOptions) -> bool {
+    !opts.release
+        && !opts.report_numbers
+        && !sess.generator_build
+        && !vir_key::wanted()
+        && matches!(opts.emit, Emit::Exe | Emit::Obj)
+        && Backend::of_build(opts) == Backend::Cranelift
+        && !velt_codegen_llvm::is_wasm(&opts.target())
+}
+
+/// Optimize and compile `program` (lowered and verified). Its declarations are left, without the
+/// functions nothing uses.
+pub(super) fn run(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    program: &mut vir::Program,
+) -> Result<Ready, BuildError> {
+    let t = Instant::now();
+    let target = opts.target();
+    let required = Backend::Cranelift
+        .required_features(&target, opts.cpu.as_deref())
+        .map_err(BuildError::Failed)?;
+    let cg = velt_codegen_cl::CodegenOptions {
+        target: target.clone(),
+        optimize: opts.release,
+        cpu: opts.cpu.clone(),
+    };
+    let mut passes = velt_opt::PassTimings::new();
+    let mut plan = velt_opt::DebugPlan::new(program, &mut passes);
+    // The start-up code, which goes by what it calls once it is optimized (`velt_vir::start_up`).
+    velt_vir::start_up::mark_baseline_with(program, &mut |program, id| {
+        plan.run_now(program, id, &mut passes);
+    });
+    sess.record("optimize", t);
+
+    let t = Instant::now();
+    memory::give_back_sooner();
+    memory::give_back();
+    let steps = Steps {
+        plan,
+        required,
+        target,
+        passes: Mutex::new(passes),
+        failed: Mutex::default(),
+    };
+    let cache = crate::build_cache::cache().map(crate::build_cache::Functions);
+    let cache = cache.as_ref().map(|c| c as &dyn CodeCache);
+    let made = velt_codegen_cl::compile_functions(program, &cg, cache, &steps);
+    let mut ready = made.map_err(|e| match lock(&steps.failed).first_key_value() {
+        Some((_, why)) => BuildError::Ice(format!(
+            "VIR verification failed after optimization:\n  {why}"
+        )),
+        None => BuildError::Failed(format!("code generation failed: {e}")),
+    })?;
+    sess.record("compile", t);
+    let passes = lock(&steps.passes).entries().to_vec();
+    sess.record_details("compile", &passes);
+    if let Some(to) = velt_opt::remove_unused_noted(program, ready.notes()) {
+        ready.renumbered(to);
+    }
+    Ok(ready)
+}
+
+/// What a function goes through before it is compiled.
+struct Steps {
+    plan: velt_opt::DebugPlan,
+    /// The build's CPU requirement for `target` (`cpu_check`).
+    required: u32,
+    target: String,
+    /// The time of each pass, over all threads.
+    passes: Mutex<velt_opt::PassTimings>,
+    /// What the verifier has to say, by function.
+    failed: Mutex<BTreeMap<u32, String>>,
+}
+
+impl velt_codegen_cl::Prepare for Steps {
+    fn change(&self, program: &vir::Program, id: vir::FuncId, func: &mut vir::Function) {
+        let mut t = velt_opt::PassTimings::new();
+        velt_common::ice::noting(
+            func,
+            |f| (self.plan).run(&program.externs, &program.aggs, id, f, &mut t),
+            |f| velt_vir::working_on("optimizing", f),
+        );
+        cpu_check::fill_function(program, func, self.required, &self.target);
+        lock(&self.passes).add(&t);
+    }
+
+    fn check(
+        &self,
+        program: &vir::Program,
+        id: vir::FuncId,
+        func: &vir::Function,
+    ) -> Result<(), String> {
+        let mut t = velt_opt::PassTimings::new();
+        let verified = t.time("verify", || velt_vir::verify_function(program, id, func));
+        lock(&self.passes).add(&t);
+        verified.map_err(|errs| {
+            let why = errs.join("\n  ");
+            lock(&self.failed).insert(id.0, why.clone());
+            why
+        })
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::driver::{compile, optimize::optimize_stage};
+
+    /// The object is the one of the whole program optimized first, here with a function nothing
+    /// uses.
+    #[test]
+    fn the_object_is_the_whole_programs() {
+        let source = "class P {\n  constructor(public n: number) {}\n}\nfunction main() {\n  \
+                      const ps: P[] = [];\n  for (let i = 0; i < 9; i++) ps.push(new P(i % 4));\n  \
+                      console.log(ps.map((p) => p.n).join(\",\"));\n}\n";
+        let opts = BuildOptions {
+            input: "main.velt".into(),
+            root_source: Some(source.into()),
+            ..Default::default()
+        };
+        let mut sess = Session::new();
+        let mut program =
+            compile(&mut sess, &opts).unwrap_or_else(|_| panic!("{}", sess.render_diagnostics()));
+        let mut unused = vir::Function::new(
+            "unused".into(),
+            vec![],
+            vir::Ty::Unit,
+            vir::Linkage::Internal,
+        );
+        unused.blocks = vec![vir::BasicBlock {
+            stmts: vec![],
+            term: vir::Terminator::Return(vir::Operand::Const(vir::Const::Unit, vir::Ty::Unit)),
+        }];
+        program.funcs.push(unused);
+        velt_vir::verify(&program).unwrap_or_else(|e| panic!("{e:?}"));
+
+        let target = opts.target();
+        let cg = velt_codegen_cl::CodegenOptions {
+            target: target.clone(),
+            optimize: false,
+            cpu: None,
+        };
+        let mut whole = program.clone();
+        optimize_stage(&mut sess, &opts, &mut whole).unwrap_or_else(|e| panic!("{e:?}"));
+        let required = Backend::Cranelift.required_features(&target, None).unwrap();
+        cpu_check::fill(&mut whole, required, &target);
+        velt_vir::start_up::mark_baseline(&mut whole);
+        let (wanted, _) =
+            velt_codegen_cl::emit_object_timed(&whole, &cg, None, &mut vec![]).unwrap();
+
+        let ready = run(&mut sess, &opts, &mut program).unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(program.funcs.iter().all(|f| f.symbol != "unused"));
+        let (object, _) =
+            velt_codegen_cl::emit_ready(&mut program, &cg, ready, &mut vec![]).unwrap();
+        assert!(object == wanted);
+    }
+}

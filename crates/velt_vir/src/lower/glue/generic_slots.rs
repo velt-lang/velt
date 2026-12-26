@@ -83,7 +83,7 @@ impl Cx<'_> {
             .keys
             .clone();
         for k in &keys {
-            self.push_slot_entry(id, &entry, k);
+            self.push_slot_entry(&key, id, &entry, k);
         }
         let g = self.lay.generic_slots.entry(key).or_default();
         g.tables.push((id, entry));
@@ -117,20 +117,22 @@ impl Cx<'_> {
         g.index.insert(margs.clone(), i);
         let tables = g.tables.clone();
         for (id, entry) in tables {
-            self.push_slot_entry(id, &entry, &margs);
+            self.push_slot_entry(&key, id, &entry, &margs);
         }
         i
     }
 
     /// Appends the entry of `entry` at the slot's own type arguments `margs` to table `id`.
-    fn push_slot_entry(&mut self, id: StaticId, entry: &Entry, margs: &[TyId]) {
+    fn push_slot_entry(&mut self, key: &SlotKey, id: StaticId, entry: &Entry, margs: &[TyId]) {
         let f = match entry {
             Entry::Method(m, targs) => {
                 let all = [targs.as_slice(), margs].concat();
+                self.entry_meets(key, (*m, &all));
                 self.self_entry(*m, all)
             }
             Entry::Closure(def, targs) => {
                 let all = [targs.as_slice(), margs].concat();
+                self.entry_meets(key, (*def, &all));
                 self.func(Work::Thunk(ThunkKind::BoxedClosure, *def, all))
             }
         };
@@ -142,20 +144,10 @@ impl Cx<'_> {
 
     /// The interface arguments of impl `index` for concrete `ty`.
     pub(in crate::lower) fn impl_iface_args(&mut self, index: u32, ty: TyId) -> Vec<TyId> {
-        let imp = self.hir.imp(index);
-        let (pattern, generics, iargs) = (imp.ty, imp.generics, imp.iface_args.clone());
-        let mut binds = vec![None; generics as usize];
-        let found = self.self_and_bases(ty).into_iter().any(|c| {
-            binds = vec![None; generics as usize];
-            self.match_ty(pattern, c, &mut binds)
-        });
-        if !found {
+        let iargs = self.hir.imp(index).iface_args.clone();
+        let Some((_, targs)) = self.implementor(index, ty) else {
             crate::lower::ice("impl does not match its type");
-        }
-        let targs: Vec<TyId> = binds
-            .into_iter()
-            .map(|b| b.unwrap_or_else(|| crate::lower::ice("impl type parameter left unbound")))
-            .collect();
+        };
         iargs.iter().map(|&a| self.subst(a, &targs)).collect()
     }
 }

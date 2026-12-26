@@ -24,26 +24,26 @@ import { iteratorDone } from "velt/lang/iterator/done";
  * `return()`: a loop left early leaves it where it was. Only a map makes one.
  */
 export class MapIterator<T> implements IterableIterator<T>, IteratorObject<T> {
-  private walk: MapWalk<T>;
-  private at: IteratorCursor;
-  private finished: bool = false;
+  #walk: MapWalk<T>;
+  #at: IteratorCursor;
+  #finished: bool = false;
 
   /** An iterator reading `walk` from `at` (std only: a map's methods make these). */
   constructor(walk: MapWalk<T>, at: IteratorCursor) {
-    this.walk = walk;
-    this.at = at;
+    this.#walk = walk;
+    this.#at = at;
   }
 
   /** The next entry's key, value or pair, or a `done` result past the end. */
   next(): IteratorResult<T> {
-    if (this.finished) {
+    if (this.#finished) {
       return iteratorDone();
     }
-    if (!this.walk.advance(this.at)) {
-      this.finished = true;
+    if (!this.#walk.advance(this.#at)) {
+      this.#finished = true;
       return iteratorDone();
     }
-    return { value: this.walk.read(this.at), done: false };
+    return { value: this.#walk.read(this.#at), done: false };
   }
 
   /**
@@ -51,11 +51,11 @@ export class MapIterator<T> implements IterableIterator<T>, IteratorObject<T> {
    * A spread or `Array.from` of the iterator takes its values this way, in one pass.
    */
   toArray(): T[] {
-    if (this.finished) {
+    if (this.#finished) {
       return [];
     }
-    this.finished = true;
-    return this.walk.rest(this.at);
+    this.#finished = true;
+    return this.#walk.rest(this.#at);
   }
 
   /** The iterator itself. */
@@ -73,16 +73,16 @@ export class MapIterator<T> implements IterableIterator<T>, IteratorObject<T> {
 
   /** The iterator's cursor (the same object: moving it moves the iterator). */
   [MAP_CURSOR](): IteratorCursor {
-    return this.at;
+    return this.#at;
   }
 
   /** Moves `c` (the iterator's cursor) to the next value; false once done. */
   [MAP_ADVANCE](c: IteratorCursor): bool {
-    if (this.finished) {
+    if (this.#finished) {
       return false;
     }
-    if (!this.walk.advance(c)) {
-      this.finished = true;
+    if (!this.#walk.advance(c)) {
+      this.#finished = true;
       return false;
     }
     return true;
@@ -93,24 +93,24 @@ export class MapIterator<T> implements IterableIterator<T>, IteratorObject<T> {
 
   /** Puts `c` where the iterator is; false once it is done. */
   [MAP_LOAD](c: MapCursor): bool {
-    if (this.finished) {
+    if (this.#finished) {
       return false;
     }
-    loadCursor(c, this.at);
+    loadCursor(c, this.#at);
     return true;
   }
 
   /** Leaves the iterator done unless `more`, whether the map's `[MAP_ADVANCE](c)` found a value. */
   [MAP_STEP](more: bool): bool {
     if (!more) {
-      this.finished = true;
+      this.#finished = true;
     }
     return more;
   }
 
   /** Puts the iterator where `c` found a value. */
   [MAP_STORE](c: MapCursor) {
-    storeCursor(this.at, c);
+    storeCursor(this.#at, c);
   }
 
   // A loop through `any` steps it by these (std/lang/hooks/any_walk.velt), which take
@@ -118,11 +118,11 @@ export class MapIterator<T> implements IterableIterator<T>, IteratorObject<T> {
 
   /** Moves the iterator to its next value; false once done. */
   [ANY_NEXT](): bool {
-    if (this.finished) {
+    if (this.#finished) {
       return false;
     }
-    if (!this.walk.advance(this.at)) {
-      this.finished = true;
+    if (!this.#walk.advance(this.#at)) {
+      this.#finished = true;
       return false;
     }
     return true;
@@ -130,13 +130,13 @@ export class MapIterator<T> implements IterableIterator<T>, IteratorObject<T> {
 
   /** The value it is at, boxed here where its type is known, for values of any type. */
   [ANY_VALUE](): any {
-    const v: any = this.walk.read(this.at);
+    const v: any = this.#walk.read(this.#at);
     return v;
   }
 
   /** The value `c` is at. */
   [MAP_KEY_AT](c: IteratorCursor): T {
-    return this.walk.read(c);
+    return this.#walk.read(c);
   }
 
   /**
@@ -144,8 +144,8 @@ export class MapIterator<T> implements IterableIterator<T>, IteratorObject<T> {
    * what is left to visit, without moving it (velt_vir's format glue prints it).
    */
   [INSPECT](): IteratorShown<T> {
-    const items = this.finished ? [] : this.walk.rest({ place: this.at.place });
-    const shown: IteratorShown<T> = { pairs: this.walk.pairs(), items: items };
+    const items = this.#finished ? [] : this.#walk.rest({ place: this.#at.place });
+    const shown: IteratorShown<T> = { pairs: this.#walk.pairs(), items: items };
     return shown;
   }
 }

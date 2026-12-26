@@ -7,6 +7,8 @@
 mod computed;
 mod no_window;
 mod test_dir;
+#[path = "cycle_capable/wrappers.rs"]
+mod wrappers;
 
 /// What lowering prints for `src` under `VELT_DEBUG_COUNTED=1` (stderr).
 fn debug_out(src: &str) -> String {

@@ -1,0 +1,103 @@
+after true [ 1, 2 ] true u undefined
+run true [ 1, 2 ] true u undefined
+set true [ 1, 2 ] true u undefined
+maybe true [ 1, 2 ] true u 1
+untyped true [ 1, 2 ] true u undefined
+last true last true u undefined
+after true undefined true undefined undefined
+run true undefined true undefined undefined
+set true undefined true undefined undefined
+maybe true undefined true undefined 1
+untyped true undefined true undefined undefined
+last true last true undefined undefined
+after true null true null undefined
+run true null true null undefined
+set true null true null undefined
+maybe true null true null 1
+untyped true null true null undefined
+last true last true null undefined
+after true [ 1, 2 ] true u 5
+run true [ 1, 2 ] true u 5
+set true [ 1, 2 ] false undefined 5
+maybe true [ 1, 2 ] true u 1
+untyped true [ 1, 2 ] true u 5
+last true last true u 5
+missing true [ 1, 2 ] true u 1
+after true [ 1, 2 ] true u undefined
+run true [ 1, 2 ] true u undefined
+set true [ 1, 2 ] true u undefined
+maybe true [ 1, 2 ] true u 1
+untyped true [ 1, 2 ] true u undefined
+last true last true u undefined
+after true undefined true undefined undefined
+run true undefined true undefined undefined
+set true undefined true undefined undefined
+maybe true undefined true undefined 1
+untyped true undefined true undefined undefined
+last true last true undefined undefined
+after true null true null undefined
+run true null true null undefined
+set true null true null undefined
+maybe true null true null 1
+untyped true null true null undefined
+last true last true null undefined
+after true undefined true undefined 5
+run true undefined true undefined 5
+set true undefined false undefined 5
+maybe true undefined true undefined 1
+untyped true undefined true undefined 5
+last true last true undefined 5
+missing true undefined true undefined 1
+after true [ 1, 2 ] true u undefined
+run true [ 1, 2 ] true u undefined
+set true [ 1, 2 ] true u undefined
+maybe true [ 1, 2 ] true u 1
+untyped true [ 1, 2 ] true u undefined
+last true last true u undefined
+after true undefined true undefined undefined
+run true undefined true undefined undefined
+set true undefined true undefined undefined
+maybe true undefined true undefined 1
+untyped true undefined true undefined undefined
+last true last true undefined undefined
+after true null true null undefined
+run true null true null undefined
+set true null true null undefined
+maybe true null true null 1
+untyped true null true null undefined
+last true last true null undefined
+after true null true null 5
+run true null true null 5
+set true null false undefined 5
+maybe true null true null 1
+untyped true null true null 5
+last true last true null 5
+missing true null true null 1
+after true [ 1, 2 ] true u 5
+run true [ 1, 2 ] true u 5
+set true [ 1, 2 ] true u undefined
+maybe true [ 1, 2 ] true u 1
+untyped true [ 1, 2 ] true u 5
+last true last true u 5
+after true undefined true undefined 5
+run true undefined true undefined 5
+set true undefined true undefined undefined
+maybe true undefined true undefined 1
+untyped true undefined true undefined 5
+last true last true undefined 5
+after true null true null 5
+run true null true null 5
+set true null true null undefined
+maybe true null true null 1
+untyped true null true null 5
+last true last true null 5
+after true undefined true 0 5
+run true undefined true 45 5
+set true undefined false undefined 5
+maybe true first false undefined 1
+untyped true first false undefined 5
+last true last false undefined 5
+missing true first false undefined 1
+instance true undefined false undefined 7
+proxy true [ 1, 2 ] true u 1
+proxy run true [ 1, 2 ] true u 1

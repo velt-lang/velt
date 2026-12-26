@@ -12,7 +12,7 @@ crate::units::codec::structs! {
         ref_atomic, opened,
         waiting, texts, dynamic_classes, held, finishing, present, extra_targets, any_written, makes_proxies, assumed, late, demanded, int_text,
         prints_float, prints_containers, error_prints, tasks, module_state, promises, host_text, std_noted,
-        std_guarded, cycles_asked, sets_held, sets_generic, sets_left,
+        std_guarded, cycles_asked, captured, sets_held, sets_generic, sets_left,
         units, units_loaded,
     }
 }
@@ -22,6 +22,12 @@ crate::units::codec::structs! {
 crate::units::codec::structs! {
     Held { roots, targs, generic, held, dropped, from }
     Followed { types, adts }
+    Walk {
+        promises, refs, types, texts, conversions, into_any, any_written, formats, prints_float,
+        hidden, prints, thrown, ifaces, kinds, generators, async_host, host_text, constructs,
+        tasks, module_state, stub_calls, program, std_noted, std_guarded, targs, asked_records,
+        exports, given, sets_left, set_read, last_type, fn_address,
+    }
 }
 crate::units::codec::enums! {
     @fielded Gate {

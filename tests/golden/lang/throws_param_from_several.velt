@@ -1,0 +1,82 @@
+// A type parameter for what functions throw is what any of the arguments throws, not only the
+// first one: `E` of `both(good, fails)` is `Mine` (#7440).
+class Mine extends Error {}
+
+class Yours extends Error {}
+
+async function good(n: number): Promise<string> {
+  return `g${n}`;
+}
+
+async function fails(n: number): Promise<string> {
+  throw new Mine(`m${n}`);
+}
+
+async function other(n: number): Promise<string> {
+  throw new Yours(`y${n}`);
+}
+
+type Step<E> = (n: number) => Promise<string, E>;
+
+async function both<E>(f: Step<E>, g: Step<E>): Promise<string> throws E {
+  return (await f(1)) + (await g(2));
+}
+
+async function all<E>(steps: Step<E>[]): Promise<string> throws E {
+  let out = "";
+  for (const s of steps) {
+    out += await s(3);
+  }
+  return out;
+}
+
+async function rest<E>(...steps: Step<E>[]): Promise<string> throws E {
+  return await all(steps);
+}
+
+function sum<E>(f: () => number throws E, g: () => number throws E): number throws E {
+  return f() + g();
+}
+
+async function handled<E>(f: Step<E>, h: (e: E) => string, g: Step<E>): Promise<string> {
+  try {
+    return (await f(4)) + (await g(5));
+  } catch (e) {
+    return h(e as E);
+  }
+}
+
+async function show(name: string, p: Promise<string>): Promise<void> {
+  try {
+    console.log(name, await p);
+  } catch (e) {
+    console.log(name, e instanceof Mine, e instanceof Yours, (e as Error).message);
+  }
+}
+
+await show("none", both(good, good));
+await show("second", both(good, fails));
+await show("first", both(fails, good));
+await show("arrows", both((n) => good(n), (n) => fails(n)));
+await show("two", both(good, other));
+await show("each", both(fails, other));
+await show("given", both<Mine>(good, fails));
+await show("listed", all([good, fails]));
+await show("listed arrow", all([good, (n) => fails(n)]));
+await show("rest", rest(good, good, other));
+await show("handled", handled(good, (e) => `h ${e.message}`, fails));
+
+function one(): number {
+  return 1;
+}
+
+function stops(): number {
+  throw new Mine("stops");
+}
+
+try {
+  console.log(sum(one, stops));
+} catch (e) {
+  console.log(e instanceof Mine, e.message);
+}
+console.log(sum(one, one));

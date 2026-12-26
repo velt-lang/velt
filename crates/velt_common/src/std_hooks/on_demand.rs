@@ -152,6 +152,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/extra_keys",
     // Those of an object spread into a record (`Construct::SpreadRecord`).
     "std/lang/hooks/extra_into",
+    // The static members of a class held as `any` (#5478), demanded where the program uses such a
+    // class as a plain value.
+    "std/lang/hooks/class_statics",
     // The inline `Mutex` lock (#2196), demanded by a `Mutex`'s `with` (`Construct::Mutex`).
     "std/lang/hooks/mutex",
     // Its waiting, which mutex.velt calls by role, and its checked lock.
