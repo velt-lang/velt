@@ -67,6 +67,9 @@ pub(in crate::lower) struct CycleCapable {
     pub(in crate::lower) roots: FxHashSet<DefId>,
     /// Those of `roots` on a cycle the collector can walk (cycles_walked.rs): the ones it tracks.
     pub(in crate::lower) walked: FxHashSet<DefId>,
+    /// What an `any` or `unknown` holds is on such a cycle: the trace glue looks into dynamic values
+    /// (`Cx::traces_any`), and every `any` table says how (weak_object.rs).
+    pub(in crate::lower) any_walked: bool,
     /// Dropping an object of one of `walked` may run code of the program (`Cx::drops_dispose`): so
     /// may a collection, whichever objects it is about.
     pub(in crate::lower) runs_code: bool,
@@ -99,7 +102,8 @@ pub(in crate::lower) struct ClosedCycles(pub(in crate::lower) Option<CycleCapabl
 
 impl PartialEq for ClosedCycles {
     fn eq(&self, other: &Self) -> bool {
-        self.0.as_ref().map(|c| &c.walked) == other.0.as_ref().map(|c| &c.walked)
+        let read = |c: &Self| c.0.as_ref().map(|c| (c.walked.clone(), c.any_walked));
+        read(self) == read(other)
     }
 }
 
@@ -116,15 +120,25 @@ impl Cx<'_> {
 
     /// Is `ty` a cycle-capable class the collector tracks from its allocation (std's cycles.velt):
     /// not yet one that a weak map's key or value may be or lead to, a lock-set or a freezable one
-    /// (their count words carry other marks), nor one the trace glue cannot walk, nor a generator
-    /// object, whose block holds its function's state and has no slot word (async_fn/gen_object.rs).
+    /// (their count words carry other marks), nor one of a hierarchy a collection leaves out
+    /// ([`Self::collected`]), nor a generator object, whose block holds its function's state and has no
+    /// slot word (async_fn/gen_object.rs).
     pub(in crate::lower) fn tracked_class(&mut self, ty: TyId) -> bool {
         self.cycle_class(ty)
             && !self.is_generator_obj(ty)
-            && self.traceable(ty)
+            && self.collected(ty)
             && !self.lock_counted(ty)
             && !self.freezable(ty)
             && (!self.weak_capable(ty) || self.weak_ref_only(ty))
+    }
+
+    /// Does a collection look into dynamic values (did the last pass close them as on a cycle the
+    /// collector can walk)?
+    pub(in crate::lower) fn traces_any(&self) -> bool {
+        self.collects_cycles()
+            && crate::lower::record::answer("traces_any", (), || {
+                (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.any_walked)
+            })
     }
 
     /// May a `new` of `ty` run code of the program before its constructor: a collection that is
@@ -270,7 +284,7 @@ impl Cx<'_> {
                 Node::Dynamics => out.dynamics = true,
             }
         }
-        out.walked = self.walked_roots(&g, &out.roots);
+        (out.walked, out.any_walked) = self.walked_roots(&g, &out.roots);
         out.runs_code = g.nodes.iter().any(|n| match n {
             Node::Ty(t) => match self.kind(*t) {
                 TyKind::Adt(d, _) if self.is_class(*t) => {

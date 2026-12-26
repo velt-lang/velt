@@ -75,6 +75,7 @@ impl Facts {
         take(&mut self.weak_seeds, &mut out.weak_seeds, &one);
         take(&mut self.weak_ref_seeds, &mut out.weak_ref_seeds, &one);
         take(&mut self.dyn_types, &mut out.dyn_types, &one);
+        take(&mut self.dyn_held, &mut out.dyn_held, &one);
         take(&mut self.object_types, &mut out.object_types, &one);
         take(&mut self.proxy_targets, &mut out.proxy_targets, &one);
         take(&mut self.proxy_casts, &mut out.proxy_casts, &two);
@@ -149,6 +150,7 @@ impl Facts {
             &other.weak_seeds,
             &other.weak_ref_seeds,
             &other.dyn_types,
+            &other.dyn_held,
             &other.object_types,
             &other.proxy_targets,
             &other.array_view_targets,
@@ -194,7 +196,7 @@ impl Facts {
     pub(in crate::lower) fn add_mapped(&mut self, other: &Facts, map: &FxHashMap<TyId, TyId>) {
         let m = |t: &TyId| *map.get(t).unwrap_or(t);
         let mut mf = |t: TyId| m(&t);
-        let sets: [(&mut Notes<TyId>, &Notes<TyId>); 19] = [
+        let sets: [(&mut Notes<TyId>, &Notes<TyId>); 20] = [
             (&mut self.shares, &other.shares),
             (&mut self.identity, &other.identity),
             (&mut self.identity_borrows, &other.identity_borrows),
@@ -206,6 +208,7 @@ impl Facts {
             (&mut self.weak_seeds, &other.weak_seeds),
             (&mut self.weak_ref_seeds, &other.weak_ref_seeds),
             (&mut self.dyn_types, &other.dyn_types),
+            (&mut self.dyn_held, &other.dyn_held),
             (&mut self.object_types, &other.object_types),
             (&mut self.proxy_targets, &other.proxy_targets),
             (&mut self.array_view_targets, &other.array_view_targets),
