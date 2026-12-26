@@ -21,22 +21,9 @@ import {
 } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 import { EXTRA_SOURCE } from "velt/lang/hooks/any_object";
+import { indexIn, without } from "velt/lang/hooks/extra_names";
 import { namesSymbol, noteSource, sourceGet, sourceHas } from "velt/lang/hooks/extra_source";
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
-
-/**
- * The index of `key` in `names`, or -1. A loop of its own: this module's code is checked in every
- * program that keeps such keys, and `includes`, `sort` or a string's `indexOf` would bring in
- * more code to check than all of it.
- */
-export function indexIn(names: string[], key: string): i64 {
-  for (let i = 0; i < names.length; i++) {
-    if (names[i] === key) {
-      return i as i64;
-    }
-  }
-  return -1;
-}
 
 /**
  * The keys an object has that its type lacks: those of the object it was converted from, `src`
@@ -58,6 +45,8 @@ export class ExtraKeys {
    * for any other object: each conversion from an `any` makes one of these.
    */
   order: string[] | null = null;
+  /** The fields a spread gave the object before the source's keys (`extraAfter`). */
+  before: string[] | null = null;
 
   constructor(src: any) {
     this.src = src;
@@ -136,16 +125,8 @@ export function extraNew(key: string, value: any): ExtraKeys {
  */
 export function extraDelete(e: ExtraKeys, key: string) {
   removed(e, key);
-  const order = e.order;
-  if (order !== null && indexIn(order, key) >= 0) {
-    const others: string[] = [];
-    for (const k of order) {
-      if (k !== key) {
-        others.push(k);
-      }
-    }
-    e.order = others;
-  }
+  e.order = without(e.order, key);
+  e.before = without(e.before, key);
 }
 
 /**
@@ -195,9 +176,18 @@ export function extraKeyNames(
   symbols: bool,
 ): string[] {
   const out: string[] = [];
+  const before = e.before;
+  if (before !== null) {
+    for (const k of before) {
+      if (indexIn(have, k) >= 0) {
+        out.push(k);
+      }
+    }
+  }
   if (e.src !== undefined) {
     for (const k of Object.keys(e.src)) {
-      if (indexIn(e.gone, k) < 0 && (indexIn(own, k) < 0 || indexIn(have, k) >= 0)) {
+      const kept = indexIn(e.gone, k) < 0 && (indexIn(own, k) < 0 || indexIn(have, k) >= 0);
+      if (kept && (before === null || indexIn(out, k) < 0)) {
         out.push(k);
       }
     }
@@ -294,6 +284,10 @@ export function extraCopy(e: ExtraKeys): ExtraKeys {
   if (order !== null) {
     own.order = order.slice();
   }
+  const before = e.before;
+  if (before !== null) {
+    own.before = before.slice();
+  }
   return own;
 }
 
@@ -387,6 +381,33 @@ function take(e: ExtraKeys, k: string, fields: string[], from: ExtraKeys) {
     e.gone.push(k);
   }
   extraPut(e, k, extraGet(from, k));
+}
+
+/**
+ * `e`, the keys of the one object a spread takes any its type lacks from, are the new object's: they
+ * come after its fields `before`, without those named `gone`.
+ */
+export function extraAfter(e: ExtraKeys, before: string[], gone: string[]) {
+  if (before.length > 0) {
+    e.before = before;
+  }
+  e.gone = gone;
+}
+
+/**
+ * The object `from` is made of (`extraFrom`), a class instance's fields, spread into the one that has
+ * `e`, whose type's fields are named `fields`, without the keys `gone`. A field the instance's type has
+ * is given its value by a later part, as in `extraTaken`.
+ */
+@cold
+export function extraWhole(e: ExtraKeys, gone: string[], fields: string[], from: ExtraKeys) {
+  for (const k of Object.keys(from.src)) {
+    if (indexIn(gone, k) >= 0) {
+      continue;
+    }
+    take(e, k, fields, from);
+    ordered(e, k);
+  }
 }
 
 /** Does a key the spread took give the field `key` its value? */
