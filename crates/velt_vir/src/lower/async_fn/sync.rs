@@ -416,13 +416,18 @@ impl FnLower<'_, '_> {
         // never waits for it while it holds the lock (std/lang/hooks/sched_module.velt
         // `withStart`; WebAssembly has one thread and no lock). Sema lists the callbacks that
         // never reach them (`Program::lock_free_callbacks`).
-        let lock_free = match &f.kind {
-            hir::ExprKind::Closure(d) | hir::ExprKind::FnRef(d, _) => {
-                self.cx.hir.lock_free_callbacks().contains(d)
-            }
-            _ => false,
+        let (lock_free, viewless) = match &f.kind {
+            hir::ExprKind::Closure(d) | hir::ExprKind::FnRef(d, _) => (
+                self.cx.hir.lock_free_callbacks().contains(d),
+                self.cx.hir.viewless_callbacks().contains(d),
+            ),
+            _ => (false, false),
         };
-        let module_took = (self.cx.boxing.fn_props.get() && !lock_free).then(|| {
+        // One that converts an `any` to a record may take a declared function's view, which is module
+        // state too (`Boxing::fn_views`): all but those known not to (`Program::viewless_callbacks`).
+        let views = self.cx.boxing.fn_views.get() && !viewless;
+        let props = self.cx.boxing.fn_props.get() || views;
+        let module_took = (props && !lock_free).then(|| {
             let took = Place::local(self.temp(Ty::U8));
             self.module_lock(Access::With, vec![], Some(took.clone()));
             took

@@ -75,7 +75,7 @@ impl FnLower<'_, '_> {
     /// are module state, so the module lock comes first, as for an access of module state
     /// (std/lang/hooks/sched_module.velt `touch`; the table's own lock is taken after it). Which
     /// function it is is known only at run time, so any function's properties take it.
-    fn fn_props_touch(&mut self) {
+    pub(super) fn fn_props_touch(&mut self) {
         self.module_lock(super::module_state::Access::Touch, vec![], None);
     }
 

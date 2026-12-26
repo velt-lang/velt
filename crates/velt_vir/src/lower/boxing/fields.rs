@@ -47,6 +47,7 @@ fields! {
     any_try_writes
     any_members
     fn_props
+    fn_views
     any_has
     shared_fns
     cycle_walks

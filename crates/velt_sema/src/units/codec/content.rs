@@ -252,7 +252,7 @@ impl Contents {
     /// but with what its body does to the parameters; anything else whole.
     ///
     /// What the program's tables say of a function (`Program::changes_held`, `runs_code`,
-    /// `fresh_closures`, `fn_wrappers`, `lock_free_callbacks`, `cpu_targets`, `fn_shapes`) is not
+    /// `fresh_closures`, `fn_wrappers`, `lock_free_callbacks`, `viewless_callbacks`, `cpu_targets`, `fn_shapes`) is not
     /// in its definition: a reader that goes by them compares them too, as
     /// `interface::hashing::Hashing::function` does.
     pub fn of_signature(&mut self, def: &Def) -> (&[u8], &[Aside]) {

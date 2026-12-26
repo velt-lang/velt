@@ -152,6 +152,7 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         }
         let (fd, ws) = (v.facts, v.withs);
         init_callbacks.extend(v.callbacks);
+        proxies.add(v.proxies);
         if !std {
             withs.extend(ws);
         }
@@ -418,7 +419,9 @@ impl crate::visit::VisitMut for FactsOf<'_, '_> {
                             E::Closure(c) | E::FnRef(c, _) => self.callbacks.push(*c),
                             // Lowering takes the module lock for it: the code around it may
                             // not hold a `Mutex` then (locked_props.rs).
-                            _ => self.facts.props = true,
+                            _ => {
+                                self.facts.props = true;
+                            }
                         }
                     }
                 }

@@ -399,6 +399,10 @@ pub struct Program {
     /// lowering takes the module lock before the lock of every other such call in a program
     /// whose functions may have properties. Additive.
     pub lock_free_callbacks: HashSet<DefId>,
+    /// Those known not to convert an `any` to a record, which may be the live view of a declared
+    /// function (`locked_plain.rs`): lowering takes the module lock before the lock of every other such call in a program
+    /// that makes record views and holds functions as `any`. Additive.
+    pub viewless_callbacks: HashSet<DefId>,
     /// The files with a function or a module constant that a shader's text was put in (`gpuCode`,
     /// `crate::gpu::fill`), each with a hash of the texts it got: `velt dev` lowers such a file
     /// again when a function of another one changed them. Additive.
