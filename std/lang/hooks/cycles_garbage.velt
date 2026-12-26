@@ -7,7 +7,7 @@ import { D_BLOCK, D_DROP, D_HIDES, D_RUNS } from "./cycles_table";
 import { heapFree } from "./heap";
 import { clearWeak } from "./cycles_walks";
 import { underLock } from "./cycles_due";
-import { freesGarbage } from "#cycles-owner";
+import { freesGarbage } from "./worker_here";
 import * as ts from "./cycles_roots";
 
 /** Has `set` an object without a reference from outside it, and without a dispose? */
