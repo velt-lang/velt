@@ -63,8 +63,7 @@ pub(crate) fn module_exists(cx: &Ctx, m: usize) -> bool {
         return true;
     }
     cx.units_walk.loaded_asked.set(true);
-    cx.lazy.units_live_memo.is_none()
-        || cx.lazy.units_loaded_memo.get(m).copied().unwrap_or(true)
+    cx.lazy.units_live_memo.is_none() || cx.lazy.units_loaded_memo.get(m).copied().unwrap_or(true)
 }
 
 /// The definitions of kind `kind` (`units::kind`) a pass over every definition of that kind
