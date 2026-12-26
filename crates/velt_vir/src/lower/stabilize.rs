@@ -632,9 +632,10 @@ impl FnLower<'_, '_> {
                     || self.callee_writes_path(base, callee)
             }
             K::Index { .. } => true,
-            K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
-                self.callee_writes_path(base, callee)
-            }
+            K::UnwrapSome(base, _)
+            | K::UnwrapVariant { expr: base, .. }
+            | K::Downcast(base)
+            | K::Upcast(base) => self.callee_writes_path(base, callee),
             _ => false,
         }
     }
@@ -671,7 +672,8 @@ impl FnLower<'_, '_> {
         | K::Index { base, .. }
         | K::UnwrapSome(base, _)
         | K::UnwrapVariant { expr: base, .. }
-        | K::Downcast(base) = &e.kind
+        | K::Downcast(base)
+        | K::Upcast(base) = &e.kind
         {
             bases.push(self.sub(base.ty));
             e = base;

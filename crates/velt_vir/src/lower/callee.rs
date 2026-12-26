@@ -493,9 +493,10 @@ impl FnLower<'_, '_> {
                 let bty = self.sub(base.ty);
                 self.cx.counted(bty) || self.callee_replaceable(base) || self.rooted_in_slot(base)
             }
-            K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
-                self.callee_replaceable(base)
-            }
+            K::UnwrapSome(base, _)
+            | K::UnwrapVariant { expr: base, .. }
+            | K::Downcast(base)
+            | K::Upcast(base) => self.callee_replaceable(base),
             _ => false,
         }
     }
