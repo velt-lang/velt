@@ -1,0 +1,131 @@
+// A closure in the initializer of a `let` uses the variable, as one in a `const`'s does (#7461):
+// it sees the value the variable has when it runs, also after another was assigned, and throws
+// a `ReferenceError` while the initializer still runs.
+
+class Item {
+  constructor(
+    public f: () => number,
+    public n: number,
+  ) {}
+}
+
+function reassigned(i: number): string {
+  let a: Item = new Item(() => a.n, i);
+  const first = a;
+  a = new Item(() => a.n + 1, i * 2);
+  return `${a.f()} ${first.f()}`;
+}
+
+function recursive(): string {
+  let fact = (n: number): number => (n <= 1 ? 1 : n * fact(n - 1));
+  const kept = fact;
+  const a = fact(5);
+  fact = (n) => n + 1;
+  return `${a} ${fact(1)} ${kept(3)}`;
+}
+
+function literal(): string {
+  let o = {
+    n: 1,
+    up(): number {
+      o.n += 1;
+      return o.n;
+    },
+    get: (): number => o.n,
+  };
+  o.up();
+  const a = o;
+  o = { n: 10, up: (): number => 0, get: (): number => o.n + 100 };
+  return `${a.get()} ${o.get()} ${a.up()}`;
+}
+
+function assigned(): number {
+  let run: (() => void) | null = null;
+  const keep = (f: () => void): number => {
+    run = f;
+    return 1;
+  };
+  let x: number = keep(() => {
+    x = x + 5;
+  });
+  run!();
+  run!();
+  return x;
+}
+
+function early(): string {
+  const now = (f: () => number): number => {
+    try {
+      return f();
+    } catch (e) {
+      console.log((e as Error).name, (e as Error).message);
+      return -1;
+    }
+  };
+  let x: number = now(() => x + 1);
+  const a = x;
+  x = now(() => x + 1);
+  return `${a} ${x}`;
+}
+
+function each(): string {
+  const fs: (() => number)[] = [];
+  for (let i = 0; i < 3; i++) {
+    let b = { v: i, f: (): number => b.v };
+    b.v += 10;
+    fs.push(b.f);
+  }
+  return fs.map((f) => f()).join();
+}
+
+function two(): string {
+  let a = { f: (): number => b.n, n: 1 },
+    b = { f: (): number => a.n + b.n, n: 2 };
+  a = { f: a.f, n: 5 };
+  return `${a.f()} ${b.f()}`;
+}
+
+function throwing(): string {
+  let f = (n: number): number => {
+    if (n > 2) throw new RangeError("big");
+    return f(n + 1);
+  };
+  try {
+    return String(f(0));
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+async function awaited(): Promise<string> {
+  let r = {
+    v: 1,
+    f: async (): Promise<number> => {
+      await null;
+      return r.v;
+    },
+  };
+  const first = r;
+  r = { v: 3, f: r.f };
+  const p = r.f();
+  r = first;
+  return `${await p} ${await first.f()}`;
+}
+
+let count = 0;
+let step = (): void => {
+  count += 1;
+  if (count < 4) step();
+};
+
+console.log("reassigned", reassigned(3));
+console.log("recursive", recursive());
+console.log("literal", literal());
+console.log("assigned", assigned());
+console.log("early", early());
+console.log("each", each());
+console.log("two", two());
+console.log("throwing", throwing());
+console.log("awaited", await awaited());
+step();
+console.log("module", count);

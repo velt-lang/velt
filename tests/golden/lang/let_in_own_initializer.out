@@ -1,0 +1,11 @@
+reassigned 7 6
+recursive 120 2 9
+literal 10 110 11
+assigned 11
+ReferenceError Cannot access 'x' before initialization
+early -1 0
+each 10,11,12
+two 2 7
+throwing big
+awaited 1 1
+module 4
