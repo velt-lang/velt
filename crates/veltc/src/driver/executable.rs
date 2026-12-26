@@ -197,6 +197,7 @@ pub(super) fn build_on_current_thread(
             outside: &reaches,
             generator_inputs: &sess.generator_inputs,
             c_libs: &sess.c_libs,
+            std_tree: sess.std_tree.as_ref(),
         };
         // Best effort: without a stamp the next build compiles again.
         let _ = stamp::write(&stamp_path, &stamp::render(&key, &sess.sm, &built));

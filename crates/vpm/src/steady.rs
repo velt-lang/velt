@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Size and modification time (`crate::probe::stat`).
-type Stat = Option<(u64, u128)>;
+pub type Stat = Option<(u64, u128)>;
 
 #[derive(Default)]
 struct Known {
@@ -109,6 +109,15 @@ pub fn stat(path: &Path) -> Stat {
         || path.to_path_buf(),
         || crate::probe::stat(path),
     )
+}
+
+/// Each path [`stat`] was asked while files stay, with its answer.
+pub fn each_stat(mut f: impl FnMut(&Path, Stat)) {
+    KNOWN.with(|k| {
+        for (path, stat) in k.borrow().iter().flat_map(|k| &k.stats) {
+            f(path, *stat);
+        }
+    });
 }
 
 #[cfg(test)]

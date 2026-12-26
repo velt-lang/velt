@@ -284,16 +284,13 @@ pub(crate) fn add_stubs(
     let Some(modules) = velt_sema::units_std_modules(key) else {
         return Ok(false);
     };
-    let std = velt_loader::std_root().ok_or_else(|| {
-        BuildError::Failed("cannot find the standard library; set VELT_STD".into())
-    })?;
     // Each std file by the module it is the file of.
-    let mut file_of: std::collections::HashMap<String, PathBuf> = Default::default();
-    for file in std_files_once(sess, &std)? {
-        if let Some(rel) = rel_below(&std, &file) {
-            let path = format!("std/{}", velt_loader::module_path(&rel));
-            file_of.entry(path).or_insert(file);
-        }
+    let mut file_of: std::collections::HashMap<String, &super::std_listing::StdFile> =
+        Default::default();
+    let listing = sess.std_tree.as_ref().map(|t| t.listing.clone());
+    for file in listing.iter().flat_map(|l| &l.files) {
+        let path = format!("std/{}", velt_loader::module_path(&file.rel));
+        file_of.entry(path).or_insert(file);
     }
     let have: std::collections::HashSet<String> = (loaded.modules.iter())
         .filter(|m| m.is_std)
@@ -312,10 +309,10 @@ pub(crate) fn add_stubs(
         // stubs' never are ([`settled`] reports a read that fails). An unreadable file has
         // no stub: std's unit then has a module the load lacks and is refused, and the check
         // loads all of std, which reports the file.
-        let id = match loaded.state.deferred_std_unparsed(&file) {
-            Some(read) => sess.sm.add_deferred(file, read),
-            None => match loaded.state.read_std_unparsed(&file) {
-                Ok(src) => sess.sm.add(file, src),
+        let id = match (loaded.state).deferred_std_unparsed(&file.path, file.stat) {
+            Some(read) => sess.sm.add_deferred(file.path.clone(), read),
+            None => match loaded.state.read_std_unparsed(&file.path) {
+                Ok(src) => sess.sm.add(file.path.clone(), src),
                 Err(_) => continue,
             },
         };
@@ -368,7 +365,7 @@ pub(super) fn settled(sess: &mut super::Session) -> Result<(), BuildError> {
 /// `root` joined with their path, so their bytes start with `root`'s, which is told without
 /// `Path::strip_prefix`'s walk over the components of both (a thousand std files per check). A
 /// path not so written is compared by its components.
-fn rel_below(root: &Path, file: &Path) -> Option<String> {
+pub(super) fn rel_below(root: &Path, file: &Path) -> Option<String> {
     let (r, f) = (
         root.as_os_str().as_encoded_bytes(),
         file.as_os_str().as_encoded_bytes(),
@@ -392,36 +389,22 @@ fn rel_below(root: &Path, file: &Path) -> Option<String> {
     }
 }
 
-/// [`std_files`] of `std`, listed once per session: a check by units reads the list for its
-/// key and for its stubs.
-pub(crate) fn std_files_once(
-    sess: &mut super::Session,
-    std: &Path,
-) -> Result<Vec<PathBuf>, BuildError> {
-    if let Some((root, files)) = &sess.std_file_list {
-        if root == std {
-            return Ok(files.clone());
-        }
-    }
-    let files = std_files(std)?;
-    sess.std_file_list = Some((std.to_path_buf(), files.clone()));
-    Ok(files)
-}
-
 /// Every file of the standard library at `std` (its tests and its import map aside), sorted.
 pub(crate) fn std_files(std: &Path) -> Result<Vec<PathBuf>, BuildError> {
     let mut files: Vec<PathBuf> = crate::commands::test::discover::source_files(std)
         .map_err(BuildError::Failed)?
         .into_iter()
-        .filter(|f| {
-            let name = f.file_name().map(|n| n.to_string_lossy().into_owned());
-            name.is_some_and(|n| n.ends_with(".velt") && !n.ends_with(".test.velt"))
-        })
+        .filter(|f| (f.file_name()).is_some_and(|n| is_std_file(&n.to_string_lossy())))
         .collect();
     // std's conditional imports are data the loader reads, as a manifest is, not a module.
     let imports = std.join(vpm::imports::STD_IMPORTS_FILE);
     files.retain(|f| *f != imports);
     Ok(files)
+}
+
+/// Is a file of std named `name` a module of it, not a test or data?
+pub(super) fn is_std_file(name: &str) -> bool {
+    name.ends_with(".velt") && !name.ends_with(".test.velt")
 }
 
 /// The files of `imports` (variants relative to `base`) that a build for `target` uses for no

@@ -11,6 +11,9 @@
 //!   hashed again, so touching a file without changing it rebuilds nothing. As git does with
 //!   "racily clean" files, a file whose time is not older than the stamp's own is hashed too: it
 //!   may have changed within the time's granularity after it was read;
+//! - for a build by units, which depends on every file of std, one entry for them all
+//!   ([`super::std_listing`]) in place of one each: by the hash of their sizes and times, and of
+//!   their contents;
 //! - what module resolution looked at ([`vpm::probe`]): every path it probed (still a file, a
 //!   directory or missing as it was) and every directory it listed (the same entries), so a file
 //!   an import would now resolve to (a `.ts` beside a `.velt`, a `node_modules` package nearer
@@ -39,11 +42,12 @@ use velt_build_cache::{Key, KeyHasher};
 use velt_common::SourceMap;
 use vpm::probe::{self, Kind, Seen};
 
+use super::std_listing::{self, StdTree};
 use super::BuildOptions;
 use crate::backend::Backend;
 
 /// The stamp's first line; a new format changes it, so old stamps just miss.
-const HEADER: &str = "velt-build-stamp 6";
+const HEADER: &str = "velt-build-stamp 7";
 
 /// `<exe>.build-stamp`.
 pub(crate) fn path(exe: &Path) -> PathBuf {
@@ -210,6 +214,16 @@ pub(super) struct Built<'a> {
     /// The system libraries of the program's C functions (`Session::c_libs`), whose names hold no
     /// space (`vpm`'s manifest checks them).
     pub c_libs: &'a [String],
+    /// Every file of std, when the build depends on them all (`Session::std_tree`).
+    pub std_tree: Option<&'a StdTree>,
+}
+
+/// Does `tree`'s entry stand for the build's file `path`, read as `read` says? One read at another
+/// time, or whose time wasn't settled, keeps an entry of its own: the text the build has may not
+/// be the one listed.
+fn in_tree(tree: Option<&StdTree>, path: &std::ffi::OsStr, read: &probe::Read) -> bool {
+    tree.zip(read.stat)
+        .is_some_and(|(tree, stat)| tree.listing.has(Path::new(path), stat))
 }
 
 /// The stamp of a build configured by `key` that read the files in `sm` and `built`.
@@ -223,21 +237,26 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
     );
     let seen = built.seen;
     let mut files = seen.read.clone();
+    let tree = built.std_tree;
+    files.retain(|path, read| !in_tree(tree, path, read));
     for (_, file) in sm.files() {
         // Generated modules are no files: the generators' files stand for them.
         if Some(file.path.as_path()) == built.virtual_root
             || file.path.starts_with(crate::generate::GENERATED_DIR)
+            // A stub's (`all_std::add_stubs`), whose text is read only as it was listed.
+            || tree.is_some() && file.is_deferred()
         {
             continue;
         }
         // Read other than through `probe` (none is): no time, so it is always hashed. A file
         // `probe` read is recorded with its hash already, and is not hashed again.
-        files
-            .entry(vpm::relpath::absolute(&file.path).into_os_string())
-            .or_insert_with(|| probe::Read {
+        let path = vpm::relpath::absolute(&file.path).into_os_string();
+        if !seen.read.contains_key(&path) {
+            files.entry(path).or_insert_with(|| probe::Read {
                 stat: None,
                 hash: probe::content_hash(file.written().as_bytes()),
             });
+        }
     }
     // What the build's generators read (entries of their hosts' stamps): files, and what
     // resolving their imports looked at (`dir`, `probe` and `real` entries, kept as they are).
@@ -269,6 +288,9 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
             .stat
             .map_or_else(String::new, |(size, t)| format!(" {size} {t}"));
         lines.push((format!("file {}{time}", read.hash), shown(path)));
+    }
+    if let Some((head, root)) = tree.map(StdTree::entry) {
+        lines.push((head, root.display().to_string()));
     }
     for (dir, hash) in &seen.listed {
         lines.push((format!("dir {hash}"), shown(dir)));
@@ -429,6 +451,7 @@ pub(crate) fn inputs_text(
     seen: &Seen,
     virtual_root: &Path,
     generator_inputs: &[String],
+    std_tree: Option<&StdTree>,
 ) -> String {
     let built = Built {
         seen,
@@ -439,12 +462,13 @@ pub(crate) fn inputs_text(
         outside: "-",
         generator_inputs,
         c_libs: &[],
+        std_tree,
     };
     render(&Key::of(&[b"generator host inputs"]), sm, &built)
 }
 
-/// The entries of stamp `text` that say what a generator host's build read (`file`, `c-file`, `dir`,
-/// `probe` and `real`): what the program's stamp and the caches built on the generators' output
+/// The entries of stamp `text` that say what a generator host's build read (`file`, `c-file`, `tree`,
+/// `dir`, `probe` and `real`): what the program's stamp and the caches built on the generators' output
 /// check. A stamp whose entries aren't known (none, or a path with a line break) can't say what
 /// the generators read: one entry that never matches (naming `what`) stands for them. An empty
 /// list would say "nothing".
@@ -452,7 +476,7 @@ pub(crate) fn generator_inputs_of(text: &str, what: &Path) -> Vec<String> {
     match entry_lines(text) {
         Some(lines) => (lines.into_iter())
             .filter(|l| {
-                ["file ", "c-file ", "dir ", "probe ", "real "]
+                ["file ", "c-file ", "tree ", "dir ", "probe ", "real "]
                     .iter()
                     .any(|k| l.starts_with(k))
             })
@@ -597,6 +621,10 @@ fn check_all(
                 file_unchanged(path, hash, recorded, written)
             }
             "c-file" => crate::native::c_stamp_entry_holds(path, fields.next()?),
+            "tree" => {
+                let (times, contents) = (fields.next()?, fields.next()?);
+                std_listing::entry_holds(path, times, contents, written)
+            }
             "dir" => probe::listing_hash(path).as_deref() == Some(fields.next()?),
             "probe" => {
                 let mut letter = fields.next()?.chars();

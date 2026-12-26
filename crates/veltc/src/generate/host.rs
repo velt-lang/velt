@@ -267,7 +267,13 @@ pub fn host_main(root: &Path) -> ExitCode {
     // What the build read, for the compiler that runs this host (`Host::run`): without it the
     // program's stamp would not list the generators' files.
     if let Some(path) = std::env::var_os(INPUTS_ENV) {
-        let text = stamp::inputs_text(&sess.sm, &seen, root, &sess.generator_inputs);
+        let text = stamp::inputs_text(
+            &sess.sm,
+            &seen,
+            root,
+            &sess.generator_inputs,
+            sess.std_tree.as_ref(),
+        );
         let _ = std::fs::write(path, text);
     }
     let loaded = match session.load_timed(&program, &mut vec![]) {

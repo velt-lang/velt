@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::std_listing::{self, StdFile, StdListing};
 use super::{all_std, loader, CheckScope, Session};
 
 /// A toolchain's directory of std's unit, made when it is packaged (`velt cache std-unit`).
@@ -68,8 +69,8 @@ pub(crate) fn ship(out: &Path) -> std::io::Result<(&'static str, &'static str)> 
 /// the key of this compiler, the build's conditions and std's sources that std's unit and the
 /// facts with it are kept under (velt_sema `units::disk`): a build for another target has other
 /// modules of std (the conditions select each `#name`'s variant), so a unit of its own. The key
-/// has every file of the standard library ([`super::all_std::std_files`], each `#name` variant
-/// too) by its path below the std root and the hash of its contents, and std's import map, which
+/// has every file of the standard library ([`StdListing`], each `#name` variant too) by its path
+/// below the std root and the hash of its contents, and std's import map, which
 /// says which file each `#name` is; whatever the load has of std, so a check that loads all of std
 /// and one with stubs of what the program does not reach ([`CheckScope::std_stubs`]) give the
 /// same key. Found once per session.
@@ -89,16 +90,9 @@ pub(super) fn units_std_key(
         return Some(key);
     }
     let std = loader::std_root()?;
-    let files = super::all_std::std_files_once(sess, &std).ok()?;
-    // `VELT_UNITS_KEY_TRACE`: each file the key is of, with its hash, and how many were read.
-    let trace = std::env::var_os("VELT_UNITS_KEY_TRACE").is_some();
-    // With the build cache off, every file is read and hashed, as std's snapshot is off then
-    // too: an edit that keeps a file's size and time is not missed.
+    let listing = std_listing::StdListing::read(&std)?.into_first_asked();
     let ship = std::env::var_os(SHIP).is_some();
-    let mut memo = match crate::build_cache::root() {
-        Some(_) if !ship => HashMemo::open(),
-        _ => HashMemo::in_dir(None),
-    };
+    let (times, contents) = std_contents(&listing, loaded, ship)?;
     let installed = installed_identity();
     let mut h = Keys::new();
     h.own.part(&match ship {
@@ -111,33 +105,9 @@ pub(super) fn units_std_key(
     for condition in conditions {
         h.part(condition.as_bytes());
     }
-    for file in files {
-        let rel = file
-            .strip_prefix(&std)
-            .ok()?
-            .to_string_lossy()
-            .replace('\\', "/");
-        // By the hash of its contents: std's snapshot keeps it with each file it serves (hashing
-        // every std file's text again was 3% of a hello world's check), the memo beside std's
-        // unit with each other file ([`HashMemo`]); a file neither has as it is on disk is read
-        // and hashed the same way, so all give the same key.
-        memo.list(&rel);
-        let hash = match loaded.state.std_file_hash_kept(&file) {
-            Some(hash) => hash,
-            None => memo.hash(&rel, &file)?,
-        };
-        h.part(rel.as_bytes());
-        h.part(hash.as_bytes());
-        if trace {
-            eprintln!("velt-units: key part {rel} {hash}");
-        }
-    }
+    h.part(contents.as_bytes());
     // The map says which file each `#name` is under these conditions; it is no module of `files`.
     h.part(&std::fs::read(std.join(vpm::imports::STD_IMPORTS_FILE)).ok()?);
-    if trace {
-        eprintln!("velt-units: key read {} std files", memo.read);
-    }
-    memo.save();
     let (mut key, shipped) = h.finish();
     if let Some(dir) = shipped_dir().filter(|_| velt_sema::units_std_modules(key).is_none()) {
         velt_sema::units_shipped(shipped, &dir);
@@ -146,7 +116,60 @@ pub(super) fn units_std_key(
         }
     }
     sess.units_key = Some(key);
+    sess.std_tree = Some(std_listing::StdTree {
+        listing: std::sync::Arc::new(listing),
+        times,
+        contents,
+    });
     Some(key)
+}
+
+/// The hashes of `listing`'s times and contents. The contents' is the one kept for these times
+/// ([`std_listing::kept_contents`]), else made of each file's hash: std's snapshot has those of
+/// the files it serves, the memo beside std's unit those of the others ([`HashMemo`]), and a file
+/// neither has as it is on disk is read and hashed the same way, so all give the same key.
+fn std_contents(
+    listing: &StdListing,
+    loaded: &loader::Loaded,
+    ship: bool,
+) -> Option<(String, String)> {
+    // `VELT_UNITS_KEY_TRACE`: each file the key is of, with its hash, and how many were read.
+    let trace = std::env::var_os("VELT_UNITS_KEY_TRACE").is_some();
+    // With the build cache off, every file is read and hashed, as std's snapshot is off then
+    // too: an edit that keeps a file's size and time is not missed.
+    let dir = (crate::build_cache::root())
+        .filter(|_| !ship)
+        .and_then(|_| all_std::units_dir());
+    let times = listing.times();
+    let kept = dir.as_deref().filter(|_| listing.is_settled());
+    if let Some(contents) = kept
+        .filter(|_| !trace)
+        .and_then(|d| std_listing::kept_contents(d, &times))
+    {
+        return Some((times, contents));
+    }
+    let mut memo = HashMemo::in_dir(dir.clone());
+    let contents = listing.contents(|f| {
+        let hash = match f
+            .stat
+            .and_then(|s| loaded.state.std_file_hash_at(&f.path, s))
+        {
+            Some(hash) => hash,
+            None => memo.hash(f)?,
+        };
+        if trace {
+            eprintln!("velt-units: key part {} {hash}", f.rel);
+        }
+        Some(hash)
+    })?;
+    if trace {
+        eprintln!("velt-units: key read {} std files", memo.read);
+    }
+    if let Some(dir) = kept.filter(|_| !memo.changed) {
+        std_listing::keep_contents(dir, &times, &contents);
+    }
+    memo.save(listing);
+    Some((times, contents))
 }
 
 /// The two keys of one std: for the directory of units, and for the toolchain's.
@@ -191,20 +214,15 @@ struct HashMemo {
     known: std::collections::HashMap<String, (u64, u128, String)>,
     /// The lines of the files read or confirmed this time, which replace those in `known`.
     asked: std::collections::HashMap<String, (u64, u128, String)>,
-    /// Every file std has now ([`HashMemo::list`]): a line of a file it no longer has is dropped.
-    listed: std::collections::HashSet<String>,
     /// How many files were read and hashed.
     read: usize,
+    /// A file read was no longer as it was listed.
+    changed: bool,
 }
 
 const HASH_MEMO: &str = "std-file-hashes";
 
 impl HashMemo {
-    /// The memo beside std's unit (`all_std::units_dir`).
-    fn open() -> HashMemo {
-        HashMemo::in_dir(super::all_std::units_dir())
-    }
-
     /// The memo in directory `dir`; with none, one that keeps nothing.
     fn in_dir(dir: Option<std::path::PathBuf>) -> HashMemo {
         let path = dir.map(|d| d.join(HASH_MEMO));
@@ -214,50 +232,45 @@ impl HashMemo {
             path,
             known,
             asked: Default::default(),
-            listed: Default::default(),
             read: 0,
+            changed: false,
         }
     }
 
-    /// Std has file `rel` (below the std root), whether or not the memo is asked its hash.
-    fn list(&mut self, rel: &str) {
-        self.listed.insert(rel.to_string());
-    }
-
-    /// The hash of std file `file` (`rel` below the std root), noted as read for the build stamp.
-    fn hash(&mut self, rel: &str, file: &std::path::Path) -> Option<String> {
-        let now = vpm::probe::stat(file);
-        let settled = now.filter(|&(_, time)| vpm::probe::is_settled(time));
+    /// The hash of std file `f` as it was listed.
+    fn hash(&mut self, f: &StdFile) -> Option<String> {
+        let settled = f.stat.filter(|&(_, time)| vpm::probe::is_settled(time));
         if let Some((size, time)) = settled {
-            if let Some((s, t, hash)) = self.known.get(rel) {
+            if let Some((s, t, hash)) = self.known.get(&f.rel) {
                 if (*s, *t) == (size, time) {
-                    vpm::probe::note_read(file, settled, hash.clone());
-                    self.asked
-                        .insert(rel.to_string(), (size, time, hash.clone()));
-                    return Some(hash.clone());
+                    let hash = hash.clone();
+                    (self.asked).insert(f.rel.clone(), (size, time, hash.clone()));
+                    return Some(hash);
                 }
             }
         }
-        let text = vpm::probe::read_to_string(file).ok()?;
-        let hash = vpm::probe::content_hash(text.as_bytes());
+        let hash = vpm::probe::content_hash(&std::fs::read(&f.path).ok()?);
         self.read += 1;
         // Kept only when the file did not change while it was read.
-        if let Some((size, time)) = settled.filter(|&s| vpm::probe::stat(file) == Some(s)) {
-            self.asked
-                .insert(rel.to_string(), (size, time, hash.clone()));
+        if vpm::probe::stat(&f.path) != f.stat {
+            self.changed = true;
+        } else if let Some((size, time)) = settled {
+            (self.asked).insert(f.rel.clone(), (size, time, hash.clone()));
         }
         Some(hash)
     }
 
-    /// Write the memo when it differs from the one read: the lines kept of the files std still
+    /// Write the memo when it differs from the one read: the lines kept of the files `listing`
     /// has, with those of this time in their place. Written to a file of its own first, then moved in place, so
     /// a check that reads it meanwhile sees the old one or the new one whole.
-    fn save(self) {
+    fn save(self, listing: &StdListing) {
         let Some(path) = self.path else {
             return;
         };
         let mut lines = self.known.clone();
-        lines.retain(|rel, _| self.listed.contains(rel));
+        let has: std::collections::HashSet<&str> =
+            (listing.files.iter()).map(|f| f.rel.as_str()).collect();
+        lines.retain(|rel, _| has.contains(rel.as_str()));
         lines.extend(self.asked);
         if lines == self.known {
             return;
@@ -302,7 +315,7 @@ fn parse_memo(text: &str) -> std::collections::HashMap<String, (u64, u128, Strin
 
 #[cfg(test)]
 mod tests {
-    use super::HashMemo;
+    use super::{HashMemo, StdFile, StdListing};
     use std::time::{Duration, SystemTime};
 
     /// `text` written to `dir/name`, its modification time an hour ago (settled).
@@ -318,10 +331,17 @@ mod tests {
     /// One memo's hash of `path` (`rel`), saved: the hash and how many files it read.
     fn hash_once(dir: &std::path::Path, rel: &str, path: &std::path::Path) -> (String, usize) {
         let mut memo = HashMemo::in_dir(Some(dir.to_path_buf()));
-        memo.list(rel);
-        let hash = memo.hash(rel, path).unwrap();
+        let listing = StdListing {
+            root: dir.to_path_buf(),
+            files: vec![StdFile {
+                path: path.to_path_buf(),
+                rel: rel.to_string(),
+                stat: vpm::probe::stat(path),
+            }],
+        };
+        let hash = memo.hash(&listing.files[0]).unwrap();
         let read = memo.read;
-        memo.save();
+        memo.save(&listing);
         (hash, read)
     }
 

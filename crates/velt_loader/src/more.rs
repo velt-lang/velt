@@ -79,6 +79,12 @@ impl LoadState {
         self.snapshot.as_ref().and_then(|s| s.unchanged_hash(path))
     }
 
+    /// [`Self::std_file_hash_kept`] of a file whose size and time the caller has asked (`stat`), and
+    /// which it notes itself (veltc's listing of std).
+    pub fn std_file_hash_at(&self, path: &Path, stat: (u64, u128)) -> Option<String> {
+        self.snapshot.as_ref()?.hash_at(path, stat)
+    }
+
     /// The text of std file `path` for a stub of its module, which the check takes from std's
     /// unit on disk (veltc's check by units, `velt_sema::CheckOptions::std_stubs`): the
     /// snapshot's when it holds the file as it is on disk, its parse not decoded (then
@@ -98,8 +104,15 @@ impl LoadState {
     /// ([`velt_common::SourceMap::add_deferred`]), when std's snapshot holds the file as it is on
     /// disk: noted as read for the build stamp now, as [`Self::read_std_unparsed`] notes it, and
     /// failing when the file changed meanwhile. `None`: read it now ([`Self::read_std_unparsed`]).
-    pub fn deferred_std_unparsed(&self, path: &Path) -> Option<velt_common::DeferredRead> {
-        self.snapshot.as_ref()?.deferred_unparsed(path)
+    ///
+    /// With `listed`, the file's size and time as the caller asked them, it isn't noted: the
+    /// caller's listing stands for it.
+    pub fn deferred_std_unparsed(
+        &self,
+        path: &Path,
+        listed: Option<(u64, u128)>,
+    ) -> Option<velt_common::DeferredRead> {
+        self.snapshot.as_ref()?.deferred_unparsed(path, listed)
     }
 }
 

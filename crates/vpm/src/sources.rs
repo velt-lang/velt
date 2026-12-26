@@ -63,12 +63,15 @@ pub fn walks_into(dir: &Path) -> bool {
         return false;
     };
     let link = std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink());
-    !link
-        && !SKIPPED_DIRS.contains(&name)
-        && !name.starts_with('.')
-        && !dir.join(MANIFEST_FILE).is_file()
-        && !dir.join(LEGACY_MANIFEST_FILE).is_file()
-        && !dir.join(OLD_MANIFEST_FILE).is_file()
+    !link && may_walk_into(name) && !MANIFESTS.iter().any(|m| dir.join(m).is_file())
+}
+
+/// The names of a package's manifest: a directory with a file of one is a package's root.
+pub const MANIFESTS: [&str; 3] = [MANIFEST_FILE, LEGACY_MANIFEST_FILE, OLD_MANIFEST_FILE];
+
+/// [`walks_into`], as far as the directory's name says.
+pub fn may_walk_into(name: &str) -> bool {
+    !SKIPPED_DIRS.contains(&name) && !name.starts_with('.')
 }
 
 /// Whether a walk for source files keeps a file named `name`: a source module that

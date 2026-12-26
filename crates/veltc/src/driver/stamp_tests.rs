@@ -33,6 +33,7 @@ fn render_of(sm: &SourceMap, seen: &Seen, link_inputs: &[PathBuf]) -> String {
         outside: "-",
         generator_inputs: &[],
         c_libs: &[],
+        std_tree: None,
     };
     render(&Key::of(&[b"opts"]), sm, &built)
 }
@@ -178,6 +179,7 @@ fn a_generated_root_is_left_to_the_key() {
         outside: "-",
         generator_inputs: &[],
         c_libs: &[],
+        std_tree: None,
     };
     let stamp = render(&key, &sm, &built);
     assert!(!stamp.contains("harness.velt"));
@@ -207,6 +209,7 @@ fn std_objects_are_linked_again_and_must_stay_as_they_were() {
         outside: "-",
         generator_inputs: &[],
         c_libs: &[],
+        std_tree: None,
     };
     let stamp = render(&key, &SourceMap::new(), &built);
     let path = tmp.path().join("app.build-stamp");
@@ -341,6 +344,7 @@ fn the_c_libraries_are_handed_back() {
             outside: "-",
             generator_inputs: &[],
             c_libs: &libs,
+            std_tree: None,
         };
         let path = dir.path().join("a.build-stamp");
         write(&path, &render(&key, &sm, &built)).unwrap();
@@ -495,7 +499,7 @@ fn a_generator_host_that_wrote_no_whole_inputs_never_matches() {
     let (sm, seen) = build(&dir, &[("gen.velt", "g")]);
     let host = dir.join("host-inputs");
     let unknown = vec![unknown_entry(&host)];
-    let text = inputs_text(&sm, &seen, Path::new("/virtual/root.velt"), &[]);
+    let text = inputs_text(&sm, &seen, Path::new("/virtual/root.velt"), &[], None);
     let whole = generator_inputs_of(&text, &host);
     assert!(
         whole
@@ -517,4 +521,72 @@ fn a_generator_host_that_wrote_no_whole_inputs_never_matches() {
             "cut at {cut}"
         );
     }
+}
+
+/// One entry stands for the files of std, but for one the build read as it no longer was when
+/// std was listed.
+#[test]
+fn std_is_one_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let std = dir.join("std");
+    std::fs::create_dir(&std).unwrap();
+    for name in ["a.velt", "b.velt", "c.velt"] {
+        std::fs::write(std.join(name), name).unwrap();
+        set_time(&std.join(name), 10);
+    }
+    let (sm, seen) = probe::record(|| {
+        let mut sm = SourceMap::new();
+        for name in ["a.velt", "b.velt"] {
+            let path = std.join(name);
+            let src = probe::read_to_string(&path).unwrap();
+            sm.add(path, src);
+        }
+        sm
+    });
+    std::fs::write(std.join("b.velt"), "edited").unwrap();
+    set_time(&std.join("b.velt"), 20);
+    let listing = std_listing::StdListing::read(&std).unwrap();
+    let read = |f: &std_listing::StdFile| std::fs::read(&f.path).ok();
+    let contents = listing.contents(|f| Some(probe::content_hash(&read(f)?)));
+    let tree = StdTree {
+        times: listing.times(),
+        contents: contents.unwrap(),
+        listing: std::sync::Arc::new(listing),
+    };
+    let built = Built {
+        seen: &seen,
+        virtual_root: None,
+        objects: 2,
+        link_inputs: &[],
+        std_objects: &[],
+        outside: "-",
+        generator_inputs: &[],
+        c_libs: &[],
+        std_tree: Some(&tree),
+    };
+    let key = Key::of(&[b"opts"]);
+    let stamp = render(&key, &sm, &built);
+    let lines = entry_lines(&stamp).unwrap();
+    assert_eq!(lines.len(), 2, "{stamp}");
+    assert!(lines.iter().any(|l| l.starts_with("tree ")), "{stamp}");
+    assert!(lines.iter().any(|l| l.ends_with("b.velt")), "{stamp}");
+    assert_eq!(check(&stamp, &key, LATER), None);
+    // The file as the build read it, and then std as it was listed: each entry's own.
+    std::fs::write(std.join("b.velt"), "b.velt").unwrap();
+    assert_eq!(check(&stamp, &key, LATER), None);
+    let of_std = compose(
+        &key,
+        2,
+        &lines[..]
+            .iter()
+            .filter(|l| l.starts_with("tree "))
+            .cloned()
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(check(&of_std, &key, LATER), None);
+    std::fs::write(std.join("b.velt"), "edited").unwrap();
+    assert_eq!(check(&of_std, &key, LATER), Some(2));
+    std::fs::write(std.join("c.velt"), "a file the program doesn't load").unwrap();
+    assert_eq!(check(&of_std, &key, LATER), None);
 }

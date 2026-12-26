@@ -21,4 +21,11 @@ impl StdSnapshot {
         vpm::probe::note_read(path, settled, entry.hash.clone());
         Some(entry.hash.clone())
     }
+
+    /// [`Self::unchanged_hash`] of a file whose size and time the caller has asked, not noted.
+    pub(crate) fn hash_at(&self, path: &Path, stat: (u64, u128)) -> Option<String> {
+        let entry = self.entries.get(&self.rel(path)?);
+        let entry = entry.filter(|e| !e.shipped && (e.size, e.time) == stat)?;
+        Some(entry.hash.clone())
+    }
 }
