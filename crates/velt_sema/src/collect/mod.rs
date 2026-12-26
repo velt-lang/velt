@@ -29,9 +29,11 @@ mod c_struct;
 mod classes;
 mod comparable;
 mod constants;
+pub(crate) use constants::stored_from_start;
 pub(crate) mod covariant;
 mod ctor_defaults;
 mod declare;
+mod default_forwarders;
 mod default_snapshots;
 pub(crate) mod enum_values;
 mod export_walk;
@@ -41,11 +43,13 @@ pub(crate) mod ext_impls;
 mod extend_shadow;
 pub(crate) mod extended_layouts;
 mod extensions;
+mod field_inits;
 mod field_only;
 pub(crate) mod fill_defaults;
 pub(crate) mod forwarders;
 mod generator_sig;
 pub(crate) mod getters;
+mod hidden_accessors;
 pub(crate) mod host_sig;
 pub(crate) mod iface_extends;
 mod impl_sigs;
@@ -53,11 +57,14 @@ pub(crate) mod impls;
 mod imports;
 mod iterable;
 mod lookup;
+mod member_halves;
+mod method_fields;
 mod narrow_overrides;
 mod nested;
 mod operators;
 pub(crate) mod optional_members;
 mod program_slots;
+mod protected;
 mod readonly_props;
 mod readonly_sigs;
 pub(crate) mod ret_infer;
@@ -96,9 +103,10 @@ pub(crate) fn base_class(cx: &Ctx, d: DefId) -> Option<DefId> {
 /// the definitions made.
 pub(crate) fn collect_generated(cx: &mut Ctx, ms: &[usize]) -> ItemDefs {
     let mut items = ItemDefs::new();
+    let from = cx.info.len() as u32;
     declare::declare_generated(cx, ms, &mut items);
     sigs::resolve_def_sigs(cx, &items);
-    sigs::fill_deferred(cx);
+    sigs::fill_deferred(cx, from);
     items
 }
 
@@ -109,7 +117,7 @@ pub(crate) fn collect(cx: &mut Ctx) -> ItemDefs {
     crate::any::add_impl(cx);
     collect_items(cx, &items, Added::default());
     cx.bodies_ok = true;
-    sigs::fill_deferred(cx);
+    sigs::fill_deferred(cx, 0);
     items
 }
 
@@ -125,7 +133,7 @@ pub(crate) fn collect_std(cx: &mut Ctx) {
     };
     collect_items(cx, &items, from);
     cx.bodies_ok = true;
-    sigs::fill_deferred(cx);
+    sigs::fill_deferred(cx, 0);
 }
 
 /// Where what a collection adds starts: a whole program's starts at 0, that of std modules added
@@ -144,6 +152,7 @@ pub(crate) struct Added {
 
 /// Phases 2 to 5 of the module docs, for what starts at `from`.
 fn collect_items(cx: &mut Ctx, items: &ItemDefs, from: Added) {
+    crate::gpu::find_types(cx);
     // Before signatures: an intrinsic's parameters take their modes from its declaration.
     crate::decorators::intrinsics(cx, from.defs);
     cx.name_symbol_keys();
@@ -162,6 +171,7 @@ fn collect_items(cx: &mut Ctx, items: &ItemDefs, from: Added) {
     iface_extends::flatten_from(cx, from.defs);
     cx.fill_synth_ifaces();
     field_only::fill(cx, from.defs);
+    cx.settle_shared_shapes();
     iface_extends::check_narrowed(cx);
     let narrowed = classes::check_classes(cx, from.defs);
     extend_shadow::check(cx, from);
@@ -219,7 +229,7 @@ fn collect_added_in(cx: &mut Ctx, ms: &[usize], unit: Option<bool>) -> Added {
     if app {
         cx.bodies_ok = true;
     }
-    sigs::fill_deferred(cx);
+    sigs::fill_deferred(cx, from.defs);
     cx.added_defs.push((from.defs, cx.info.len() as u32));
     from
 }

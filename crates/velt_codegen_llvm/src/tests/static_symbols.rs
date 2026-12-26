@@ -69,6 +69,8 @@ fn unnamed_statics_keep_their_names_when_others_are_added() {
             linkage: Linkage::Internal,
             c_global: false,
             address_free: false,
+            position: false,
+            place: None,
         },
     );
     // References to the old statics move up by one.

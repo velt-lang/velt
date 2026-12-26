@@ -12,6 +12,10 @@ use crate::hir::{self, DefId, ExprKind as H};
 pub(super) fn check(cx: &mut Ctx, d: DefId, decl: &ast::TypeDecl, module: usize, qual: &str) {
     let redefined = cx.adt(d).expect("ICE: adt").redefined.clone();
     for (k, r) in redefined.iter().enumerate() {
+        if r.init.is_some() {
+            // A constructor's parameter property (collect/shapes.rs): its value is the parameter's.
+            continue;
+        }
         let mut own = decl.fields.iter();
         let own = own.find(|af| !af.is_static && af.name.name == r.name);
         let Some(ast_field) = own.filter(|af| !af.declared_only) else {
@@ -33,5 +37,19 @@ pub(super) fn check(cx: &mut Ctx, d: DefId, decl: &ast::TypeDecl, module: usize,
         let r = &mut cx.adt_mut(d).redefined[k];
         r.init = Some(h);
         r.throws = throws;
+    }
+}
+
+/// Those of class `d` that [`check`] checked, not checked any more (`once_done`).
+pub(super) fn unset(cx: &mut Ctx, d: DefId) {
+    let Some(a) = cx.adt(d) else { return };
+    let Some(decl) = a.decl.get().filter(|_| !a.redefined.is_empty()) else {
+        return;
+    };
+    for r in &mut cx.adt_mut(d).redefined {
+        // (A constructor's parameter property is no field of the declaration's.)
+        if (decl.fields.iter()).any(|af| !af.is_static && af.name.name == r.name) {
+            (r.init, r.throws) = (None, vec![]);
+        }
     }
 }

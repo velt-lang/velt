@@ -45,6 +45,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/net/tls/fd_server\";\nimport \"velt/net/tls/fd_client\";\n\
     import \"velt/lang/hooks/json_replace\";\n\
     import \"velt/lang/hooks/timer_callback\";\n\
+    import \"velt/lang/hooks/class_statics\";\n\
     import \"velt/lang/hooks/proxy_literal\";\n\
     import \"velt/lang/hooks/json_revive\";\n\
     function main() {\n  const p = new Proxy({}, {});\n  const s = new Set<number>();\n  \
@@ -53,14 +54,15 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     const f = (x: number) => x;\n}\n";
 
 /// The modules of the iterator helpers and of loops and spreads through `any`, which a check
-/// serves on demand (`velt_sema::iteration_module`) and this test's loader does not: imported
+/// serves on demand and this test's loader does not: imported
 /// for the checks with every std body, which compare their rows.
 const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
     import \"velt/lang/map/iterator_helpers_throwing\";\nimport \"velt/lang/map/iterator_slices\";\n\
     import \"velt/lang/hooks/range_iter\";\n\
     import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n\
-    import \"velt/lang/hooks/any_generators\";\n\
-    import \"velt/lang/hooks/any_generator_view\";\n";
+    import \"velt/lang/hooks/any_generators\";\nimport \"velt/lang/hooks/any_elements\";\n\
+    import \"velt/lang/hooks/any_generator_view\";\n\
+    import \"velt/lang/hooks/any_generator_plain\";\n";
 
 /// The prelude modules the driver's loader adds for what a program uses (a `Function` replacer
 /// of `JSON.stringify`, a `BigInt`) and this test's loader does not.
@@ -102,7 +104,7 @@ fn edit_module(l: &mut Loaded, module: &str, edit: impl FnOnce(&str) -> String) 
     let (ast, diags) = velt_syntax::parse_file(id, &src);
     assert!(diags.is_empty(), "the edit of `{module}` does not parse");
     l.modules[m].file = id;
-    l.modules[m].ast = ast;
+    l.modules[m].ast = ast.into();
 }
 
 /// The type arguments a generic union's payloads are read under: its payload `Param(i)` is
@@ -347,7 +349,7 @@ fn differs(p: &Program, qualified: &str, sig: &Sig) -> Option<String> {
         }
         (Def::Fn(f), Sig::Fn(s)) => (f, s),
         // A process static: a module constant `new Atomic<u64>(literal)` (no module state slot);
-        // one only the executor's object on WebAssembly shares, which the runtime never reads,
+        // one only the executor's object shares, which the runtime never reads,
         // may be an `Atomic<u32>` (velt_common `prebuilt::shares_static`).
         (Def::Global(g), Sig::ProcessStatic) => {
             use velt_common::std_hooks::prebuilt;
@@ -500,10 +502,15 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "extra_read",
             "extra_put",
             "extra_new",
+            "extra_spreads",
+            "extra_shared",
+            "extra_copy",
             "extra_spread",
             "extra_entries",
             "extra_placed",
             "extra_taken",
+            // Those spread into a record (`Construct::SpreadRecord`).
+            "extra_into",
             "extra_claims",
             "extra_claim",
             "extra_delete",
@@ -512,6 +519,14 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "extra_key_text",
             "class_object",
             "class_object_statics",
+            // `Object.prototype`'s methods called through `any` (any_own.velt).
+            "any_own_has",
+            "any_own_has_named",
+            "any_own_listed",
+            "any_own_has_proxy",
+            "any_own_listed_proxy",
+            "any_own_shadowed",
+            "any_tag_text",
             "rw_read",
             "rw_read_unlock",
             "rw_write",
@@ -713,7 +728,11 @@ fn check_renamed(src: &str, renamed: &[(&str, &str)]) -> String {
         run: &none,
         kept: &kept,
         prebuilt: None,
+        entries: None,
+        serves: true,
+        entry_facts: None,
         known: None,
+        same: None,
     };
     let opts = velt_sema::CheckOptions::default();
     let gen = Default::default();

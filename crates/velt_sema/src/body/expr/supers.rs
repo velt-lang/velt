@@ -44,6 +44,11 @@ impl FnCx<'_, '_> {
         let c = self.fn_callable(ctor, "the base class constructor".into(), span);
         let slots = ctor_args.iter().map(|t| Some(*t)).collect();
         let ck = self.check_call(&c, slots, args, None, span);
+        // What the base constructor makes of the class's own type parameters (#6841).
+        for p in &c.params {
+            let t = self.cx.subst(p.ty, &ck.type_args);
+            self.note_wrapper_passed(p.span, t);
+        }
         // The arguments run before the base constructor: `this` is usable after it.
         self.f.before_super = false;
         let this = self.this_expr(Want::BorrowMut, span);
@@ -143,7 +148,7 @@ impl FnCx<'_, '_> {
             }) = self.base_extension_method(base, &prop.name)
             {
                 let recv = self.this_expr(Want::Borrow, span);
-                self.cx.super_calls.insert(span);
+                self.cx.note_place(|p| p.super_calls.push(span));
                 return self.def_method_call(recv, def, slots, recv_ty, &[], args, exp, span);
             }
         }
@@ -192,7 +197,7 @@ impl FnCx<'_, '_> {
             .map(|(i, _)| owner_args.get(i).copied())
             .collect();
         let recv_ty = found.recv_ty(self.cx);
-        self.cx.super_calls.insert(span);
+        self.cx.note_place(|p| p.super_calls.push(span));
         self.def_method_call(recv, def, slots, recv_ty, &[], args, exp, span)
     }
 
@@ -214,6 +219,9 @@ impl FnCx<'_, '_> {
     /// `super.prop` of an accessor: the base class's getter, called directly. `None` where the
     /// base class has no getter of the name.
     pub(super) fn super_property(&mut self, prop: &ast::Ident, span: Span) -> Option<hir::Expr> {
+        if self.static_this.is_some() {
+            return self.super_static_read(prop, span);
+        }
         self.base_getter(&prop.name)?;
         Some(self.super_method_call(prop, &[], None, span))
     }
@@ -237,9 +245,20 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
-        let Some(f) = self.super_property(prop, span) else {
-            return self.super_method_call(prop, args, exp, span);
-        };
+        match self.super_property(prop, span) {
+            Some(f) => self.getter_called(f, prop, args, span),
+            None => self.super_method_call(prop, args, exp, span),
+        }
+    }
+
+    /// A call of `f`, the value of the getter `prop`.
+    pub(super) fn getter_called(
+        &mut self,
+        f: hir::Expr,
+        prop: &ast::Ident,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> hir::Expr {
         if self.callable_value(f.ty) || self.cx.ty.is_bottom(f.ty) {
             return self.call_value(f, args, span);
         }

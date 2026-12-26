@@ -6,13 +6,16 @@
 //!   the CPU it is for (`--cpu`) and the features code for it needs.
 //! - `module`: `build_module<M: Module>` declares/defines a whole program in any Cranelift
 //!   module (the object backend and the JIT share the exact same path); `parallel`: its
-//!   functions translated and compiled on every core, defined in order.
+//!   functions translated and compiled on every core, defined in order (`compile`: one of them);
+//!   `bodies`: their lowered code, freed on the way.
+//! - `kept`: functions compiled by an earlier build, defined without their VIR ([`KeptCode`]).
 //! - `dev`: [`DevSession`], the in-process JIT behind `velt dev`, with hot swap; `c_symbols`:
 //!   the C library functions it resolves by address; `jit_memory`: one contiguous arena per JIT
 //!   module.
 //! - `abi`: VIR type → Cranelift type / C-ABI signature mapping, layout lookups.
 //! - `function`: per-function translation (places, operands, ops, casts, terminators).
 //! - `entry`: the `main` of executables ([`emit_entry_object`]).
+//! - `keep_exports`: the functions C calls stay in a macOS executable (`-dead_strip`).
 //! - `debug_info`: DWARF line tables (objects, and JIT code through the GDB JIT interface).
 //! - `unwind`: unwind tables (Windows x64/arm64 `.pdata`/`.xdata`, ELF/Mach-O eh_frame), and their
 //!   run-time registration for JIT code.
@@ -27,11 +30,15 @@ macro_rules! bail {
     ($($t:tt)*) => { return Err(format!($($t)*)) };
 }
 
+use bodies::Program;
+
 mod abi;
+mod bodies;
 mod c_libraries;
 #[cfg(unix)]
 mod c_symbols;
 mod cache;
+mod compile;
 mod cpu;
 mod cpu_names;
 mod cpuid;
@@ -44,12 +51,17 @@ mod entry;
 mod externs;
 mod function;
 mod hook_libraries;
+mod ids;
 mod isa;
 mod jit_memory;
+mod keep_exports;
+mod kept;
 mod module;
 mod parallel;
 #[cfg(any(windows, test))]
 mod pe_imports;
+mod ready;
+mod statics;
 mod tls;
 mod unwind;
 #[cfg(windows)]
@@ -71,6 +83,11 @@ pub use hook_libraries::{
     ForeignImport,
 };
 pub use isa::has_thread_local_data;
+pub use kept::{
+    call_shape, Code, CodeData, CodeLines, CodePosition, CodeReloc, CodeUnwind, Extent, Hole,
+    KeptCode, Placed, SharedStatic, Target as CodeTarget, TypeName,
+};
+pub use ready::{compile_functions, emit_ready, Prepare, Ready};
 
 /// Internal result type: errors are human-readable messages.
 pub(crate) type CodegenResult<T> = Result<T, String>;
@@ -119,9 +136,9 @@ pub fn emit_object_timed(
 }
 
 /// [`emit_object_timed`] for a caller that is done with the program: each function's code (its
-/// blocks and their source locations) is freed once every function is compiled, before the
-/// object and its debug information are written, the moment a debug build needs the most
-/// memory. Its declarations stay (debug information describes their locals and types).
+/// blocks, their source locations and its locals) is freed as soon as that function is compiled,
+/// so the program gives way to its machine code instead of standing beside it. Its declarations
+/// stay.
 pub fn emit_object_freeing(
     program: &mut vir::Program,
     opts: &CodegenOptions,
@@ -129,7 +146,40 @@ pub fn emit_object_freeing(
     timings: &mut Vec<(&'static str, Duration)>,
 ) -> Result<(Vec<u8>, CacheStats), String> {
     let jobs = velt_vir::parallel::jobs();
-    emit_object_from(Program::Freeing(program), opts, cache, timings, jobs)
+    emit_object_from(
+        Program::Freeing(program),
+        opts,
+        module::How {
+            cache,
+            kept: None,
+            ready: None,
+            jobs,
+        },
+        timings,
+    )
+}
+
+/// [`emit_object_freeing`], with the functions `kept` has code of taken as they are, and those it
+/// wants handed to it.
+pub fn emit_object_keeping(
+    program: &mut vir::Program,
+    opts: &CodegenOptions,
+    cache: Option<&dyn CodeCache>,
+    kept: &dyn KeptCode,
+    timings: &mut Vec<(&'static str, Duration)>,
+) -> Result<(Vec<u8>, CacheStats), String> {
+    let jobs = velt_vir::parallel::jobs();
+    emit_object_from(
+        Program::Freeing(program),
+        opts,
+        module::How {
+            cache,
+            kept: Some(kept),
+            ready: None,
+            jobs,
+        },
+        timings,
+    )
 }
 
 /// [`emit_object_timed`] on `jobs` threads (verified VIR).
@@ -140,31 +190,25 @@ fn emit_object_on(
     timings: &mut Vec<(&'static str, Duration)>,
     jobs: usize,
 ) -> Result<(Vec<u8>, CacheStats), String> {
-    emit_object_from(Program::Borrowed(program), opts, cache, timings, jobs)
-}
-
-/// The program [`emit_object_from`] compiles, and whether it may free the functions' code.
-enum Program<'a> {
-    Borrowed(&'a vir::Program),
-    Freeing(&'a mut vir::Program),
-}
-
-impl Program<'_> {
-    fn get(&self) -> &vir::Program {
-        match self {
-            Program::Borrowed(p) => p,
-            Program::Freeing(p) => p,
-        }
-    }
+    emit_object_from(
+        Program::Borrowed(program),
+        opts,
+        module::How {
+            cache,
+            kept: None,
+            ready: None,
+            jobs,
+        },
+        timings,
+    )
 }
 
 /// Compile a verified program on `jobs` threads.
 fn emit_object_from(
     mut program: Program<'_>,
     opts: &CodegenOptions,
-    cache: Option<&dyn CodeCache>,
+    how: module::How,
     timings: &mut Vec<(&'static str, Duration)>,
-    jobs: usize,
 ) -> Result<(Vec<u8>, CacheStats), String> {
     let isa = isa::make_isa(&opts.target, opts.cpu.as_deref(), opts.optimize, false)?;
     let builder = ObjectBuilder::new(
@@ -177,23 +221,16 @@ fn emit_object_from(
     let built = module::build_module_cached(
         &mut module,
         &*isa,
-        program.get(),
+        program.reborrow(),
         &module::Naming::Program,
-        cache,
-        jobs,
+        how,
     )?;
     timings.extend_from_slice(&built.timings);
-    if let Program::Freeing(p) = &mut program {
-        for f in &mut p.funcs {
-            f.blocks = Vec::new();
-            f.locs = Vec::new();
-        }
-    }
-    let program = program.get();
     let start = Instant::now();
     let mut product = module.finish();
     unwind::add_unwind_info(&mut product, &*isa, &built.unwind, built.eh.as_ref())?;
-    debug_info::object::add_debug_info(&mut product, program, &built.lines)?;
+    keep_exports::keep(&mut product, program.get(), &built.funcs);
+    debug_info::object::add_debug_info(&mut product, built.unit)?;
     let obj = product
         .emit()
         .map_err(|e| format!("codegen: cannot write object file: {e}"))?;

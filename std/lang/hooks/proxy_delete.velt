@@ -8,7 +8,12 @@
 import { Proxy } from "velt/lang/proxy";
 import { proxyKey, proxyKeyText, symbolKeyName } from "velt/lang/proxy/keys";
 import { anyDeleteFault, anyDeleteMember, anyDeleteRefused } from "velt/lang/hooks/any_object";
-import { PROXY_DELETE, PROXY_DELETE_PROPERTY, PROXY_TARGET } from "velt/lang/hooks/keys";
+import {
+  PROXY_DELETE,
+  PROXY_DELETE_PROPERTY,
+  PROXY_IS_VIEW,
+  PROXY_TARGET,
+} from "velt/lang/hooks/keys";
 import { Reflect } from "velt/lang/proxy/reflect";
 import { arrayIndex } from "velt/lang/hooks/record";
 import { anyTrySet, noteStdUse, stdUsed } from "velt/lang/intrinsics";
@@ -144,14 +149,25 @@ export function proxySetRefused(p: any, k: any): string {
         return `'defineProperty' on proxy: trap returned falsish for property '${key}'`;
       }
     }
-    return proxySetRefused(p[PROXY_TARGET](), k);
+    const target = p[PROXY_TARGET]();
+    // A view is the object itself.
+    return p[PROXY_IS_VIEW]() && !(target instanceof Proxy)
+      ? setRefused(target, k)
+      : proxySetRefused(target, k);
   }
   // On a proxy the property is defined, not added.
-  const why =
-    typeof k === "symbol"
-      ? anyTrySet<string, string>(p, symbolKeyName(k as symbol), undefined)
-      : anyTrySet<string, any>(p, k, undefined);
+  const why = setRefused(p, k);
   return why.slice(0, 11) === "Cannot add " ? `Cannot define ${why.slice(11)}` : why;
+}
+
+/**
+ * Why `target`, not a proxy, refuses a write of `k`: asked with a symbol, which no field takes that
+ * can refuse a value for its type (velt_sema `view_refusal/tested.rs`).
+ */
+function setRefused(target: any, k: any): string {
+  return typeof k === "symbol"
+    ? anyTrySet<string, string>(target, symbolKeyName(k as symbol), PROXY_TARGET)
+    : anyTrySet<string, any>(target, k, PROXY_TARGET);
 }
 
 /**

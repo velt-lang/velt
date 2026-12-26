@@ -121,8 +121,8 @@ pub(super) fn term_acc<'a>(t: &'a Terminator, out: &mut Vec<Acc<'a>>) {
         Terminator::Call {
             callee, args, dest, ..
         } => {
-            if let crate::vir::Callee::Ptr { target, .. } = callee {
-                operand_acc(target, out);
+            if let crate::vir::Callee::Ptr(through) = callee {
+                operand_acc(&through.target, out);
             }
             args.iter().for_each(|a| operand_acc(a, out));
             if let Some(d) = dest {
@@ -285,7 +285,7 @@ pub(super) fn maybe_written(f: &Function, s: &Susp, u: &Universe) -> Vec<Bits> {
 
 /// The strongly connected components of the graph `succs` (Tarjan), each listed after every
 /// component it reaches.
-fn components(succs: &[Vec<usize>]) -> Vec<Vec<usize>> {
+pub(super) fn components(succs: &[Vec<usize>]) -> Vec<Vec<usize>> {
     const NONE: usize = usize::MAX;
     let n = succs.len();
     let (mut index, mut low, mut on_stack) = (vec![NONE; n], vec![0; n], vec![false; n]);

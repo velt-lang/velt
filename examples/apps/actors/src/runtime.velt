@@ -58,8 +58,10 @@ export function errorReply(status: i64, kind: string, message: string): Reply {
   };
 }
 
-function fromError(e: ActorError): Reply {
-  return errorReply(e.status, e.kind, e.message);
+function fromError(e: Error): Reply {
+  return e instanceof ActorError
+    ? errorReply(e.status, e.kind, e.message)
+    : errorReply(500, "internal", e.message);
 }
 
 // ---------------------------------------------------------------------------------------------

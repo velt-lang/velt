@@ -1,6 +1,7 @@
 //! The rounds a call's arguments are checked in (`super::args`): typed ones first, then literals
 //! that take a type from the context, then arrows, each binding type parameters for the next.
 
+use velt_common::Span;
 use velt_syntax::ast;
 
 use super::args::{as_arrow, want_of, Callable};
@@ -10,6 +11,7 @@ use super::tuple_rest_lit::{holds_literal, tuple_shaped};
 use super::widen_fresh::is_fresh;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, PassMode, TyId, TyKind};
+use crate::infer::UntoldSlots;
 
 impl FnCx<'_, '_> {
     /// Check `args` (typed ones first, then context-typed literals, then arrows), binding
@@ -18,9 +20,9 @@ impl FnCx<'_, '_> {
     /// argument is checked takes its type from `context` (inferred from the expected result).
     pub(super) fn args_in_rounds(
         &mut self,
-        c: &Callable,
+        (c, call): (&Callable, Span),
         slots: &mut [Option<TyId>],
-        context: &[Option<TyId>],
+        (context, open): (&[Option<TyId>], &UntoldSlots),
         args: &[ast::Expr],
         (collect, system, ret_core, c_fn): (bool, bool, Option<(usize, TyId)>, CCall),
     ) -> Vec<hir::Expr> {
@@ -37,7 +39,9 @@ impl FnCx<'_, '_> {
             .collect();
         self.annotations_before_literals(c, args, slots);
         let mut out: Vec<Option<hir::Expr>> = (0..args.len()).map(|_| None).collect();
-        for i in order {
+        let mut order = std::collections::VecDeque::from(order);
+        let mut put_off = vec![];
+        while let Some(i) = order.pop_front() {
             let p = &c.params[i];
             if untyped(&args[i]) {
                 self.number_slot_from_callback(
@@ -50,12 +54,24 @@ impl FnCx<'_, '_> {
             }
             self.class_arg_slots((i, args), c, slots, &given);
             // `{ handler: (rq: Ctx, n: number) => … }` for `Options<S, R>` (`object_arg_infer`).
-            self.infer_from_object_members(&args[i], p.ty, (slots, context));
-            let absent = self.infer_from_elements(&args[i], p.ty, slots);
+            let mut absent = self.infer_from_object_members(&args[i], p.ty, (slots, context));
+            // `f({ next: () => stop() }, 5)`: the other arguments give the slot first.
+            if !absent.is_empty() && !order.is_empty() && !put_off.contains(&i) {
+                put_off.push(i);
+                order.push_back(i);
+                continue;
+            }
+            absent.extend(self.infer_from_elements(&args[i], p.ty, slots));
             let mut known: Vec<Option<TyId>> =
                 slots.iter().zip(context).map(|(s, c)| s.or(*c)).collect();
+            self.unsaid_slots(c, (args, i), open, &mut known);
             for k in absent {
                 known[k] = known[k].or(Some(self.cx.ty.never));
+            }
+            // `twice(f, (f, n) => f(n))`, `on(f, { call: (f) => f(1) })`: the arrow's `f` has the
+            // wrapper's errors too.
+            if takes_wrapped(&args[i]) {
+                self.wrapper_errors(c, &mut known, call);
             }
             // A parameter of a type parameter that keeps literal keys (`K extends keyof T`)
             // already fixed by an earlier key: this one adds to it (`"x" | "y"`), as in TS.
@@ -77,6 +93,7 @@ impl FnCx<'_, '_> {
             let open = tuple_shaped(&args[i]) && self.cx.has_tuple_rest_field(p.ty);
             let shut = std::mem::replace(&mut self.cx.type_level.open_rest, open);
             let expected = self.cx.subst_known(p.ty, &known);
+            let expected = self.cx.open_to_context(p.ty, expected, (slots, context));
             self.cx.type_level.open_rest = shut;
             let expected = self.rest_form_target(c, i, expected, &args[i]);
             self.cx.type_level.use_site = outer;
@@ -162,9 +179,16 @@ impl FnCx<'_, '_> {
                 true => self.collected_arg(h, p.ty),
                 false => h,
             };
+            // An `undefined` that stands for the parameter's default says nothing of its type.
+            let takes = (self.cx.ty.nothing_of(p.ty)).is_some_and(|n| n.has_undefined());
+            if p.default.is_some() && !takes && h.ty == self.cx.ty.undefined() {
+                out[i] = Some(h);
+                continue;
+            }
             if let Some(k) = keys {
                 self.add_literal_key(k, h.ty, slots);
             }
+            self.per_use_callback(&args[i], h.ty, p, c.js_numbers);
             let given_ty = self.narrowed_union_ty(&h);
             let candidate = self.widened_candidate(c, &args[i], p.ty, given_ty);
             self.fresh_call |= self.gives_widening(c, &args[i], p.ty);
@@ -303,5 +327,16 @@ impl FnCx<'_, '_> {
                 slots[s] = Some(*t);
             }
         }
+    }
+}
+
+/// May `e` be a literal with an arrow whose parameters get their types from the call: an arrow, an
+/// object or an array, or a conditional with one (`x ? (f) => f(1) : (f) => f(2)`)?
+fn takes_wrapped(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Object(_) | ast::ExprKind::Array(_) => true,
+        ast::ExprKind::Paren(x) => takes_wrapped(x),
+        ast::ExprKind::Cond { then, els, .. } => takes_wrapped(then) || takes_wrapped(els),
+        _ => as_arrow(e).is_some(),
     }
 }

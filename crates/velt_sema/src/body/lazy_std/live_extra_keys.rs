@@ -7,6 +7,7 @@ use velt_common::std_hooks::Construct;
 use crate::any_iface_sites::taken::Targets;
 use crate::any_iface_sites::KeySources;
 use crate::ctx::Ctx;
+use crate::extra_keys::named;
 use crate::hir::{DefId, TyId, TyKind};
 
 use super::{kind_bit, program_code, Walk};
@@ -27,6 +28,10 @@ pub(super) fn note_demand(cx: &mut Ctx) {
     let live = &cx.lazy.live;
     let bit = Construct::ExtraKeys.bit();
     if live.present & bit != 0 {
+        return;
+    }
+    if cx.object_impls.views.extends || named::any(cx) {
+        cx.lazy.live.present |= bit;
         return;
     }
     // Where conversions make views of the object, which have every key, only a record's fill
@@ -67,11 +72,31 @@ fn keepers_now(cx: &mut Ctx) -> FxHashSet<DefId> {
     if cx.lazy.live.present & Construct::ExtraKeys.bit() == 0 {
         return FxHashSet::default();
     }
-    let Some((targets, held, written)) = live_targets(cx) else {
-        return FxHashSet::default();
+    let mut out = match live_targets(cx) {
+        Some((targets, held, written)) => {
+            let keyed = has_keyed_types(cx);
+            crate::extra_keys::keepers(cx, targets, held, &written, keyed)
+        }
+        None => FxHashSet::default(),
     };
-    let keyed = has_keyed_types(cx);
-    crate::extra_keys::keepers(cx, targets, held, &written, keyed)
+    // The classes a view adds a field to an instance of (#7208).
+    if !cx.object_impls.views.added_classes.is_empty() {
+        let all = (0..cx.info.len() as u32).map(DefId);
+        out.extend(all.filter(|&d| cx.may_gain_field(d)));
+    }
+    out
+}
+
+/// Does the program's own code make an object of what an `any` holds: does it convert one to an object
+/// type, write through one, or hold a function as one, whose arguments are converted? [`live_keepers`]
+/// counts std's generic conversions as such too, and what its regexes write (`lastIndex`), which
+/// programs without an `any` have.
+pub(crate) fn takes_dynamic(cx: &Ctx) -> bool {
+    let live = &cx.lazy.live;
+    let function = |t: &TyId| matches!(cx.ty.kind(*t), TyKind::FnPtr { .. } | TyKind::Closure(_));
+    !live.extra_targets.is_empty()
+        || (live.any_written.iter()).any(|k| k.as_deref() != Some("lastIndex"))
+        || cx.lazy.dyn_held.iter().any(function)
 }
 
 /// Has live code a record or a map?
@@ -86,6 +111,7 @@ pub(crate) fn has_keyed_types(cx: &Ctx) -> bool {
 /// `any`, and whether it is the program's own code and makes a proxy. std's code may hold one in
 /// a program that makes none (a promise, `JSON.parse`), whose conversions make no views then.
 pub(super) fn note_dynamic(cx: &mut Ctx, d: DefId, w: &mut Walk, into_any: usize) {
+    super::counted::note_captures(cx, d);
     let own = program_code(cx, d);
     let mut written = std::mem::take(&mut w.any_written);
     if !own {

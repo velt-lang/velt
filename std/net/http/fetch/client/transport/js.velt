@@ -27,7 +27,7 @@ import {
 export { Fetched } from "./js_fetched";
 
 /** Sends `o` with the host's `fetch` and resolves with the response once its head arrived. */
-export async function send(o: ClientRequest): Promise<Fetched, IoError | AbortError> {
+export async function send(o: ClientRequest): Promise<Fetched> throws IoError | AbortError {
   if (o.ca != "") {
     throw new IoError(
       "ENOTSUP",

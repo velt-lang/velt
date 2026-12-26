@@ -282,6 +282,7 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         self.chain_nothing = self.undefined_fits(exp, span);
         self.index_reads.chain = self.takes_undefined(exp, span);
+        self.index_reads.chain_past_end = self.takes_past_end(exp, span);
         self.optional_chain(object, span, f)
     }
 
@@ -499,7 +500,7 @@ impl FnCx<'_, '_> {
             _ => format!("{shown} | {word}"),
         };
         let msg = format!("`{word}` where a `{shown}` is expected: a `{shown}` can't hold `{word}`, so the program stops here with a `TypeError` if this runs");
-        let seen = (self.cx.diags.iter())
+        let seen = (self.cx.all_diags())
             .any(|d| d.message == msg && d.labels.first().map(|l| l.span) == Some(span));
         if !seen {
             self.cx.error(

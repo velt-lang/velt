@@ -1,0 +1,90 @@
+// check: no leaks
+// A pattern that takes an array apart reads its elements, which runs a proxy's trap, and the trap
+// gives a field another object. A const read from that field before keeps what it had.
+class Leaf {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+class Holder {
+  leaf: Leaf = make();
+}
+
+let made = 0;
+
+function make(): Leaf {
+  made += 1;
+  return new Leaf(`a leaf with a long name, number ${made}`);
+}
+
+const holder = new Holder();
+const handler: any = {
+  get(t: any, k: any): any {
+    holder.leaf = make();
+    return t[k];
+  },
+};
+const proxied: number[] = new Proxy([1, 2], handler) as any as number[];
+const one: { a: number[] } = { a: proxied };
+const list: { a: number[] }[] = [one];
+const nested: number[][][] = [[proxied]];
+let total = 0;
+
+function wayConst(h: Holder): void {
+  const leaf = h.leaf;
+  const { a: [n] } = one;
+  total += n;
+  console.log("const", leaf.name);
+}
+
+function wayNested(h: Holder): void {
+  const leaf = h.leaf;
+  const [[[, n]]] = nested;
+  total += n;
+  console.log("nested", leaf.name);
+}
+
+function wayAssigned(h: Holder): void {
+  const leaf = h.leaf;
+  let n = 0;
+  ({ a: [n] } = one);
+  total += n;
+  console.log("assigned", leaf.name);
+}
+
+function wayForOf(h: Holder): void {
+  const leaf = h.leaf;
+  for (const { a: [n] } of list) {
+    total += n;
+  }
+  console.log("for of", leaf.name);
+}
+
+function wayForOfInner(h: Holder): void {
+  const leaf = h.leaf;
+  for (const [[n]] of nested) {
+    total += n;
+  }
+  console.log("for of inner", leaf.name);
+}
+
+function first({ a: [n] }: { a: number[] }): number {
+  return n;
+}
+
+function wayParameter(h: Holder): void {
+  const leaf = h.leaf;
+  total += first(one);
+  console.log("parameter", leaf.name);
+}
+
+for (let i = 0; i < 2; i++) {
+  for (const way of [wayConst, wayNested, wayAssigned, wayForOf, wayForOfInner, wayParameter]) {
+    made = 0;
+    holder.leaf = make();
+    way(holder);
+  }
+}
+console.log(total);

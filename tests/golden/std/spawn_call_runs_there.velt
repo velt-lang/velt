@@ -1,0 +1,46 @@
+// check: only with VELT_THREADS=1
+// An async function's call that `spawn` gets, straight or through a function that returns it, runs
+// on the new task from its start, and not on the one that spawns it: a `Promise.all` is what stays
+// (spawn_join_from_call.velt).
+const runs = new Atomic<i64>(0);
+
+async function work(n: number): Promise<number> {
+  runs.add(1);
+  return n * 2;
+}
+
+function given(n: number): Promise<number> {
+  return work(n);
+}
+
+interface Worker {
+  go(n: number): Promise<number>;
+}
+
+class Async implements Worker {
+  async go(n: number): Promise<number> {
+    return work(n);
+  }
+}
+
+class Sync implements Worker {
+  go(n: number): Promise<number> {
+    return work(n);
+  }
+}
+
+async function check(name: string, start: (n: number) => Promise<number>): Promise<void> {
+  const before = runs.load();
+  const got = start(4);
+  const early = runs.load() - before;
+  console.log(name, "ran before:", early, "result:", await got);
+}
+
+const workers: Worker[] = [new Async(), new Sync()];
+await check("call", (n) => spawn(work(n)));
+await check("through a function", (n) => spawn(given(n)));
+await check("closure", (n) => spawn(() => work(n)));
+await check("async closure", (n) => spawn(async () => await work(n)));
+for (const w of workers) {
+  await check("method", (n) => spawn(w.go(n)));
+}

@@ -1,39 +1,96 @@
-// velt/lang/hooks (internal): the blocks of isolates (sched_isolate.velt, #5224): the snapshot of
-// module state an install takes, and the workers' copies made from it, kept apart so that the
-// module lock's end (sched_module.velt `dropAtExit`) drops them with the shared block.
+// velt/lang/hooks (internal): the blocks of isolates (sched_isolate.velt, #5224): the snapshots of
+// module state the installs take, and the workers' copies made from them, with who still needs
+// them, so that both are given back once an install was released and its last task ended. Kept
+// apart so that the module lock's end (sched_module.velt `dropAtExit`) drops those left with the
+// shared block.
+//
+// A snapshot is needed (`S_NEEDS`) by its installs not released, and by each worker with a live
+// task of theirs (its count in `S_TASKS`; a task on a worker adds to that count alone, so tasks a
+// worker spawns for itself share nothing with the other workers). The last need to go gives it
+// back. A worker's copy goes when the worker's last task of a released snapshot ends, on that
+// worker's thread. A snapshot's record is never freed before the program's end, only used again
+// (`FREE`), so a late look at one reads its number (`S_ID`), which no two installs share.
 
-import { atomicAddress } from "velt/lang/intrinsics";
+import { atomicAddress, noInline } from "velt/lang/intrinsics";
 import { addressCall3 } from "velt/lang/intrinsics/future";
-import { propsMine, setPropsMine } from "./fn_props_here";
+import { propsMine, setIdsHere, setPropsMine } from "./fn_props_here";
 import { lastingRelease, lastingZeroed } from "./mem_raw";
 import * as m from "./sched_mem";
 import * as isoF from "./sched_isolate_fields";
 import * as t from "./sched_task";
 
-/** The descriptor and copy glue of the snapshot's block (0: no snapshot yet). */
-export const SNAP_DESC = new Atomic<u64>(0);
-export const SNAP_COPY = new Atomic<u64>(0);
-/** The snapshot's block, and how many of its slots were initialized when it was taken. */
-export const SNAP_BLOCK = new Atomic<u64>(0);
-export const SNAP_READY = new Atomic<u64>(0);
-/** Worker copies made from the snapshot: an install after the first copy can't change it. */
-export const COPIES = new Atomic<u64>(0);
-/**
- * The snapshot's map of declared functions' identities with properties (fn_props_isolate.velt), a
- * map field (fn_props_map.velt): each worker's isolate starts with a copy of it.
- */
-export const SNAP_IDS = new Atomic<u64>(0);
+/** The snapshots, newest first, linked by `S_NEXT` (0: none); changed under the copies' lock. */
+export const SNAPS = new Atomic<u64>(0);
+/** The records given back, linked by `S_NEXT`, for the next snapshots. */
+const FREE = new Atomic<u64>(0);
+/** The number of the last snapshot taken (`S_ID`). */
+const IDS = new Atomic<u64>(0);
+/** The lock of the copies: one is made from a snapshot at a time. 0 free, 1 held. */
+const MAKING = new Atomic<u32>(0);
 /**
  * fn_props_isolate.velt `releaseIsolate`, by address (0: no snapshot taken): set by the snapshot,
  * so the executor's end, which every program has, loads no table of function properties.
  */
 export const RELEASE_IDS = new Atomic<u64>(0);
 
+/**
+ * A snapshot's fields: its block, how many of its slots were initialized when it was taken, its
+ * map of declared functions' identities with properties (fn_props_isolate.velt, a map field
+ * (fn_props_map.velt): each worker's copy starts with a copy of it), and how many workers copied
+ * it (an install after the first can't change it any more); then the descriptor and copy glue of
+ * its block (code `velt dev` swapped in has others), its words by worker (`word`), and the number
+ * its functions' properties go by (fn_props_late.velt).
+ */
+export const S_BLOCK: usize = 0;
+export const S_READY: usize = 8;
+export const S_IDS: usize = 16;
+export const S_COPIES: usize = 24;
+export const S_DESC: usize = 32;
+export const S_COPY: usize = 40;
+const S_WORKERS: usize = 48;
+export const S_NUMBER: usize = 56;
+/** What needs it (module docs), its installs not released yet, and 1 once none is left. */
+const S_NEEDS: usize = 64;
+export const S_INSTALLS: usize = 72;
+const S_RELEASED: usize = 80;
+/** The next record of its list, its own number, and 1 for one taken in a worker's isolate. */
+const S_NEXT: usize = 88;
+export const S_ID: usize = 96;
+export const S_NESTED: usize = 104;
+const S_SIZE: usize = 112;
+
+/**
+ * A worker's words in a snapshot, on a cache line of their own: its live tasks of the snapshot's
+ * installs, and 1 while it has a copy.
+ */
+const W_TASKS: usize = 0;
+const W_COPIED: usize = 8;
+const W_SIZE: usize = 64;
+
 /** The module descriptor's fields (rt_abi.md `ModuleDesc`): size, alignment. */
 const DESC_SIZE: usize = 0;
 const DESC_ALIGN: usize = 8;
 /** The alignment of the C library's blocks (`calloc`, `lastingZeroed`). */
 const C_ALIGN: usize = 16;
+
+/** 1 while this thread holds it: a copy runs the classes' own `clone()`, which could ask again. */
+const MINE = new ThreadLocal<u32>(0);
+
+/** Takes the lock of the copies made from the snapshots. */
+export function lock(): void {
+  if (MINE.get() !== 0) {
+    panic(
+      "a clone() that runs while the module variables are copied for the workers (installOnWorkers) can't install a value on them or release one",
+    );
+  }
+  m.spinLock(atomicAddress(MAKING));
+  MINE.set(1);
+}
+
+export function unlock(): void {
+  MINE.set(0);
+  m.store32(atomicAddress(MAKING), 0);
+}
 
 /**
  * A zeroed block of `desc`'s size, from the C library (outside the block counters), 16 bytes into
@@ -52,56 +109,321 @@ export function setReady(p: usize, n: u64): void {
   m.st(p - 8, n as usize);
 }
 
+/** The last snapshot taken that is left, or 0; the lock of the copies held. */
+export function newest(): usize {
+  return SNAPS.load("relaxed") as usize;
+}
+
+/** Is `s` the snapshot number `id`, with an install not released? */
+function live(s: usize, id: u64): bool {
+  return (m.load(s + S_ID) as u64) === id && m.load(s + S_RELEASED) === 0;
+}
+
 /**
- * Drops block `p`, a copy of a block of the snapshot's descriptor initialized below `n`, and frees
- * it. The copy glue drops what it copied (`src` 0): the slots below `n`, which are not all of them
- * when the install came before a module variable's initializer (#7087), and not those of
- * `workers.process` modules, which are `main`'s.
+ * One need of snapshot `s` more, if it is still number `id` with an install not released: did it
+ * get one? Until `needsLess` it is not given back then, whoever releases its installs meanwhile.
+ * One that nothing needs any more gets no new need: its values go, or went, and its record may be
+ * another snapshot's.
  */
-export function dropBlock(p: usize, n: u64): void {
-  // SAFETY: the copy glue of the descriptor `p` is a block of, with `src` 0, drops the slots below
-  // `n` it copied into `p` (velt_vir `_Gmodule_copy`), once.
-  unsafe {
-    addressCall3(SNAP_COPY.load("relaxed") as usize, p, 0, n as usize);
+export function claim(s: usize, id: u64): bool {
+  let n = m.load(s + S_NEEDS);
+  while (n !== 0) {
+    const was = m.cas(s + S_NEEDS, n, n + 1);
+    if (was === n) {
+      if (live(s, id)) {
+        return true;
+      }
+      needsLess(s);
+      return false;
+    }
+    n = was;
   }
+  return false;
+}
+
+/** One need of snapshot `s` more, for a caller that holds one. */
+export function claimMore(s: usize): void {
+  const _was = m.inc(s + S_NEEDS);
+}
+
+/** A new snapshot with nothing in it, the newest one from now on (the lock of the copies held). */
+export function snapNew(): usize {
+  let s = FREE.load("relaxed") as usize;
+  if (s !== 0) {
+    FREE.store(m.ld(s + S_NEXT) as u64, "relaxed");
+    const words = m.ld(s + S_WORKERS);
+    for (let i: usize = 0; i < S_SIZE; i += 8) {
+      m.st(s + i, 0);
+    }
+    m.st(s + S_WORKERS, words);
+  } else {
+    s = lastingZeroed(S_SIZE);
+    m.st(s + S_WORKERS, lastingZeroed(m.ld(t.main() + t.E_COUNT) * W_SIZE));
+  }
+  // Its installs' need, until `released`; who claims one (`claim`) sees the words before it.
+  m.storeRelease(s + S_NEEDS, 1);
+  m.st(s + S_NEXT, newest());
+  m.storeRelease(s + S_ID, (IDS.add(1, "relaxed") + 1) as usize);
+  SNAPS.store(s as u64, "release");
+  return s;
+}
+
+/** Worker `w`'s word `at` in snapshot `s`: its address. */
+function word(s: usize, w: usize, at: usize): usize {
+  return m.ld(s + S_WORKERS) + w * W_SIZE + at;
+}
+
+/** Worker `w` makes its copy of snapshot `s` (the lock of the copies held). */
+export function copies(s: usize, w: usize): void {
+  m.st(s + S_COPIES, m.ld(s + S_COPIES) + 1);
+  m.st(word(s, w, W_COPIED), 1);
+}
+
+/** The copy worker `w` began (`copies`) wasn't made: a panic ended it. */
+export function notCopied(s: usize, w: usize): void {
+  m.st(s + S_COPIES, m.ld(s + S_COPIES) - 1);
+  m.st(word(s, w, W_COPIED), 0);
+}
+
+/** Has worker `w` a copy of snapshot `s` (the lock of the copies held)? */
+export function copied(s: usize, w: usize): bool {
+  return m.ld(word(s, w, W_COPIED)) !== 0;
+}
+
+/**
+ * Task `k` of snapshot `s`'s installs was made for worker `w`: by a task of theirs on that worker
+ * (`here`), whose own count keeps the worker's need, or by any other thread.
+ */
+export function joins(k: usize, s: usize, w: usize, here: bool): void {
+  m.st(k + t.T_GEN, s);
+  if (here) {
+    const _was = m.inc(word(s, w, W_TASKS));
+    return;
+  }
+  needs(s, w);
+}
+
+/** `joins` for a task whose spawn holds a need of `s` (`claim`), the worker's from now on. */
+export function joinsClaimed(k: usize, s: usize, w: usize): void {
+  m.st(k + t.T_GEN, s);
+  claimed(s, w);
+}
+
+/** One live task of snapshot `s` more on worker `w`, or one thing as lasting as `keeps`'. */
+function needs(s: usize, w: usize): void {
+  // The worker's need first: its count may go back to 0 at once.
+  claimMore(s);
+  claimed(s, w);
+}
+
+/** `needs` with the need taken: one too many when the worker has one for its other tasks. */
+function claimed(s: usize, w: usize): void {
+  if (m.inc(word(s, w, W_TASKS)) !== 0) {
+    const _less = m.dec(s + S_NEEDS);
+  }
+}
+
+/** Worker `w` needs snapshot `s` to the program's end: its copy holds what another one reads. */
+export function keeps(s: usize, w: usize): void {
+  needs(s, w);
+}
+
+/**
+ * Task `k`, in worker `e`'s isolate, ends: its last poll is over, its microtasks too. The worker's
+ * last one of a released snapshot drops the worker's copy, as that task.
+ */
+@noInline
+export function ended(e: usize, k: usize): void {
+  const s = m.ld(k + t.T_GEN);
+  if (m.dec(word(s, m.ld(e + t.E_INDEX), W_TASKS)) !== 1) {
+    return;
+  }
+  if (m.load(s + S_RELEASED) !== 0) {
+    m.st(e + t.E_CURRENT, k);
+    dropHere(e, s);
+    m.st(e + t.E_CURRENT, 0);
+  }
+  needsLess(s);
+}
+
+/** Snapshot `s` has one install less (the lock of the copies held): was it the last one? */
+export function released(s: usize): bool {
+  const left = m.ld(s + S_INSTALLS) - 1;
+  m.st(s + S_INSTALLS, left);
+  if (left === 0) {
+    const _was = m.swap(s + S_RELEASED, 1);
+  }
+  return left === 0;
+}
+
+/** One need of snapshot `s` less: with the last one it is given back. */
+export function needsLess(s: usize): void {
+  if (m.dec(s + S_NEEDS) !== 1) {
+    return;
+  }
+  lock();
+  let at = atomicAddress(SNAPS);
+  while (m.ld(at) !== s) {
+    at = m.ld(at) + S_NEXT;
+  }
+  m.st(at, m.ld(s + S_NEXT));
+  unlock();
+  // Out of the list, so no other thread reaches it: its values go without the lock.
+  dropBlock(m.ld(s + S_BLOCK), m.ld(s + S_READY), m.ld(s + S_COPY));
+  releaseIds(s + S_IDS, 0, false);
+  lock();
+  m.st(s + S_NEXT, FREE.load("relaxed") as usize);
+  FREE.store(s as u64, "relaxed");
+  unlock();
+}
+
+/**
+ * Worker `e`'s polls reach its copy of snapshot `s` from now on (sched_isolate_pin.velt `enter`):
+ * its record, made (empty: the copy itself is made at its first access, sched_isolate.velt
+ * `ensure`) if the worker has none for it yet.
+ */
+@noInline
+export function choose(e: usize, s: usize): usize {
+  let c = m.ld(e + isoF.E_ISO_COPIES);
+  while (c !== 0 && m.ld(c + isoF.C_GEN) !== s) {
+    c = m.ld(c + isoF.C_NEXT);
+  }
+  if (c === 0) {
+    c = lastingZeroed(isoF.C_SIZE);
+    m.st(c + isoF.C_GEN, s);
+    m.st(c + isoF.C_NEXT, m.ld(e + isoF.E_ISO_COPIES));
+    m.st(e + isoF.E_ISO_COPIES, c);
+  }
+  m.st(e + isoF.E_ISO_DESC, m.ld(c + isoF.C_DESC));
+  m.st(e + isoF.E_ISO_BLOCK, m.ld(c + isoF.C_BLOCK));
+  m.st(e + isoF.E_ISO_READY, m.ld(c + isoF.C_READY));
+  m.st(e + isoF.E_ISO_GEN, s);
+  m.st(e + isoF.E_ISO_COPY, c);
+  return c;
+}
+
+/**
+ * Drops this worker's copy of snapshot `s`, as its last task, which was polled last here: what its
+ * values reach as they go is still that copy.
+ */
+function dropHere(e: usize, s: usize): void {
+  const c = choose(e, s);
+  setIdsHere(c + isoF.C_IDS);
+  setPropsMine(c + isoF.C_PROPS);
+  const block = m.ld(c + isoF.C_BLOCK);
+  if (block !== 0) {
+    dropValues(block, m.ld(c + isoF.C_READY), m.ld(s + S_COPY));
+  }
+  m.st(e + isoF.E_ISO_DESC, 0);
+  m.st(e + isoF.E_ISO_GEN, 0);
+  m.st(e + isoF.E_ISO_COPY, 0);
+  let at = e + isoF.E_ISO_COPIES;
+  while (m.ld(at) !== c) {
+    at = m.ld(at) + isoF.C_NEXT;
+  }
+  m.st(at, m.ld(c + isoF.C_NEXT));
+  setIdsHere(0);
+  setPropsMine(0);
+  releaseIds(c + isoF.C_IDS, c + isoF.C_PROPS, false);
+  if (block !== 0) {
+    lastingRelease(block - C_ALIGN);
+  }
+  lastingRelease(c);
+  lock();
+  m.st(word(s, m.ld(e + t.E_INDEX), W_COPIED), 0);
+  unlock();
+}
+
+/** Drops block `p`, a copy made with copy glue `copy` of the slots below `n`, and frees it. */
+export function dropBlock(p: usize, n: usize, copy: usize): void {
+  dropValues(p, n, copy);
   lastingRelease(p - C_ALIGN);
 }
 
 /**
+ * The copy glue drops what it copied (`src` 0): the slots of `workers.process` modules are
+ * `main`'s, not the copy's.
+ */
+function dropValues(p: usize, n: usize, copy: usize): void {
+  // SAFETY: `copy` is the copy glue of the descriptor `p` is a block of; with `src` 0 it drops
+  // the slots below `n` it copied into `p` (velt_vir `_Gmodule_copy`), once.
+  unsafe {
+    addressCall3(copy, p, 0, n);
+  }
+}
+
+/**
  * The program ends normally with the debug counters on (sched_module.velt `dropAtExit`, the module
- * lock held): the workers' copies and the snapshot go, as the shared block does, so their values
+ * lock held): the workers' copies and the snapshots go, as the shared block does, so their values
  * count as freed. Their tasks have ended by then.
  */
 export function dropAtExit(): void {
-  const s = SNAP_BLOCK.load("acquire") as usize;
-  if (s === 0) {
-    return;
-  }
-  const desc = SNAP_DESC.load("relaxed") as usize;
-  const n = m.ld(t.main() + t.E_COUNT);
+  let s = newest();
+  // Without a snapshot no worker has a copy, and the executor may not have started.
+  const n = s === 0 ? 0 : m.ld(t.main() + t.E_COUNT);
+  // Only the blocks of the code that runs now are dropped (the last snapshot's descriptor): those
+  // of code `velt dev` swapped out keep their values.
+  const desc = s === 0 ? 0 : m.ld(s + S_DESC);
   // A worker's values are dropped with its map of entries of function properties as this
   // thread's (fn_props_open.velt), where their functions' entries are.
   const own = propsMine();
-  for (let i: usize = 0; i < n; i++) {
+  for (let i: usize = 0; s !== 0 && i < n; i++) {
     const e = t.worker(i);
-    if (m.ld(e + isoF.E_ISO_DESC) === desc) {
-      m.st(e + isoF.E_ISO_DESC, 0);
-      setPropsMine(e + isoF.E_ISO_PROPS);
-      dropBlock(m.ld(e + isoF.E_ISO_BLOCK), m.ld(e + isoF.E_ISO_READY) as u64);
+    let c = m.ld(e + isoF.E_ISO_COPIES);
+    m.st(e + isoF.E_ISO_DESC, 0);
+    m.st(e + isoF.E_ISO_COPY, 0);
+    m.st(e + isoF.E_ISO_COPIES, 0);
+    while (c !== 0) {
+      const next = m.ld(c + isoF.C_NEXT);
+      dropCopy(c, desc, m.ld(s + S_COPY));
+      c = next;
     }
-    // The worker's identities of declared functions, with their properties (fn_props_isolate.velt).
-    releaseIds(e + isoF.E_ISO_IDS, e + isoF.E_ISO_PROPS);
     setPropsMine(own);
   }
-  SNAP_BLOCK.store(0, "relaxed");
-  dropBlock(s, SNAP_READY.load("relaxed"));
-  releaseIds(atomicAddress(SNAP_IDS), 0);
+  while (s !== 0) {
+    if (m.ld(s + S_DESC) === desc) {
+      dropBlock(m.ld(s + S_BLOCK), m.ld(s + S_READY), m.ld(s + S_COPY));
+    }
+    releaseIds(s + S_IDS, 0, false);
+    s = freeRecord(s);
+  }
+  s = FREE.load("relaxed") as usize;
+  while (s !== 0) {
+    s = freeRecord(s);
+  }
+  SNAPS.store(0, "relaxed");
+  FREE.store(0, "relaxed");
+  if (RELEASE_IDS.load("relaxed") !== 0) {
+    releaseIds(0, 0, true);
+  }
 }
 
-/** fn_props_isolate.velt `releaseIsolate(ids, props)` (`RELEASE_IDS`). */
-function releaseIds(ids: usize, props: usize): void {
+/** Frees the record of a snapshot whose values went; the next one of its list. */
+function freeRecord(s: usize): usize {
+  const next = m.ld(s + S_NEXT);
+  lastingRelease(m.ld(s + S_WORKERS));
+  lastingRelease(s);
+  return next;
+}
+
+/**
+ * Drops a worker's copy `c` of module state and frees it: its block's values too when it is a
+ * block of descriptor `desc`, whose copy glue is `glue`.
+ */
+function dropCopy(c: usize, desc: usize, glue: usize): void {
+  setPropsMine(c + isoF.C_PROPS);
+  if (m.ld(c + isoF.C_DESC) === desc) {
+    dropBlock(m.ld(c + isoF.C_BLOCK), m.ld(c + isoF.C_READY), glue);
+  }
+  // The isolate's identities of declared functions, with their properties (fn_props_isolate.velt).
+  releaseIds(c + isoF.C_IDS, c + isoF.C_PROPS, false);
+  lastingRelease(c);
+}
+
+/** fn_props_isolate.velt `releaseIsolate(ids, props, end)` (`RELEASE_IDS`). */
+export function releaseIds(ids: usize, props: usize, end: bool): void {
   // SAFETY: the address of `releaseIsolate`, which takes three words and returns nothing.
   unsafe {
-    addressCall3(RELEASE_IDS.load("relaxed") as usize, ids, props, 0);
+    addressCall3(RELEASE_IDS.load("relaxed") as usize, ids, props, end ? 1 : 0);
   }
 }

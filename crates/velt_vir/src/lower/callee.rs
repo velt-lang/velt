@@ -13,7 +13,9 @@ use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use super::boxing::ShareKind;
 use super::operand::proj;
+use super::spawn_args::SpawnedOn;
 use super::{cfunc, cint, ice, FnLower, ThunkKind, Work};
+use crate::lower::record::Overview;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl super::Cx<'_> {
@@ -62,10 +64,13 @@ impl super::Cx<'_> {
                     rest: b,
                 },
             ) => {
+                // With one error type for all, whether its values throw is found, not written.
+                let written = self.hir.types().one_error.is_none()
+                    || matches!(self.raw_kind(*t), TyKind::Param(_));
                 a == b
                     && self.match_all(p, q, binds)
                     && self.match_ty(*r, *s, binds)
-                    && self.match_ty(*t, *u, binds)
+                    && (!written || self.match_ty(*t, *u, binds))
             }
             _ => pat == ty,
         }
@@ -126,7 +131,7 @@ impl super::Cx<'_> {
         crate::lower::record::answer_as(
             "impls_of",
             iface,
-            || self.find_impls_of(iface),
+            |o| self.find_impls_of(iface, o),
             |found| {
                 super::record::Said::List(
                     found.iter().map(|&i| super::record::Said::Imp(i)).collect(),
@@ -135,10 +140,10 @@ impl super::Cx<'_> {
         )
     }
 
-    fn find_impls_of(&mut self, iface: DefId) -> Rc<[u32]> {
+    fn find_impls_of(&mut self, iface: DefId, o: Overview<'_>) -> Rc<[u32]> {
         let index = self.iface_impls.get_or_insert_with(|| {
             let mut by_iface: FxHashMap<DefId, Vec<u32>> = FxHashMap::default();
-            for (i, imp) in self.hir.all_impls().iter().enumerate() {
+            for (i, imp) in self.hir.all_impls(o).iter().enumerate() {
                 by_iface.entry(imp.iface).or_default().push(i as u32);
             }
             by_iface.into_iter().map(|(k, v)| (k, v.into())).collect()
@@ -150,25 +155,14 @@ impl super::Cx<'_> {
     /// method takes the interface args plus the implementor as its last type param.
     pub(super) fn impl_method(&mut self, index: u32, ty: TyId, slot: u32) -> (DefId, Vec<TyId>) {
         let imp = self.hir.imp(index);
-        let (iface, pattern, generics) = (imp.iface, imp.ty, imp.generics);
+        let iface = imp.iface;
         let method = imp.methods[slot as usize];
         let hir::Def::Interface(idef) = self.hir.def(iface) else {
             ice("impl of a non-interface")
         };
         let is_default = idef.methods[slot as usize].default == Some(method);
-        let mut binds = vec![None; generics as usize];
-        let implementor = self
-            .self_and_bases(ty)
-            .into_iter()
-            .find(|&c| {
-                binds = vec![None; generics as usize];
-                self.match_ty(pattern, c, &mut binds)
-            })
-            .unwrap_or_else(|| ice("impl does not match its type"));
-        let targs: Vec<TyId> = binds
-            .into_iter()
-            .map(|b| b.unwrap_or_else(|| ice("impl type parameter left unbound")))
-            .collect();
+        let (implementor, targs) =
+            (self.implementor(index, ty)).unwrap_or_else(|| ice("impl does not match its type"));
         if is_default {
             let iface_args = imp.iface_args.clone();
             let mut args: Vec<TyId> = iface_args.iter().map(|&a| self.subst(a, &targs)).collect();
@@ -205,12 +199,15 @@ impl FnLower<'_, '_> {
         let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
         let f = self.cx.fn_def(def);
         let own = (!f.is_async && !f.is_generator)
-            .then(|| self.cx.fn_throws(f, &targs))
+            .then(|| self.cx.fn_throws(def, &targs))
             .flatten();
         let wanted = match self.kind(ty) {
             TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)),
             _ => None,
         };
+        if own.is_some() && wanted.is_none() {
+            self.cx.meets(def, &targs, None, "its function type");
+        }
         let adapt = (wanted != own).then_some(wanted).flatten();
         let thunk = self.cx.func(Work::Thunk(ThunkKind::Env(adapt), def, targs));
         self.cx.note_fn_value(def, thunk);
@@ -234,40 +231,39 @@ impl FnLower<'_, '_> {
         if abi.out.is_some() {
             params.push(Ty::Ptr);
         }
-        let callee = vir::Callee::Ptr {
-            target,
-            params,
-            ret: abi.ret,
-        };
+        let callee = vir::Callee::ptr(target, params, abi.ret);
         self.finish_call(callee, argv, ret, throws)
     }
 
     /// Call `target(first, args…)` with the borrow ABI; `modes` are the callee's param modes
-    /// (`this` first) when known; `transfer`: the call starts a spawned task (its arguments are
-    /// copied for it, transfer.rs).
+    /// (`this` first) when known; `on`: the call starts a spawned task (it and the arguments are
+    /// copied for it, spawn_args.rs, and `first` is what the copy gives).
     pub(super) fn call_ptr(
         &mut self,
         target: Operand,
         first: Operand,
         args: &[hir::Expr],
         modes: Option<&[PassMode]>,
-        (ret, throws, transfer): (TyId, Option<TyId>, bool),
+        (ret, throws, mut on): (TyId, Option<TyId>, Option<SpawnedOn>),
     ) -> Operand {
         let receiver_mut = modes.is_some_and(|m| m.first() == Some(&PassMode::BorrowMut));
         let arg_modes = modes.map(|m| m.get(1..).unwrap_or_default());
-        let (mut argv, mut params) = self.borrow_args(args, arg_modes, receiver_mut, transfer);
-        argv.insert(0, first);
+        let (mut argv, mut params) = self.borrow_args(args, arg_modes, receiver_mut, on.as_mut());
+        let open = on.as_mut().and_then(Self::open_of);
+        let first = match on {
+            Some(on) => self.spawned_first(on),
+            None => first,
+        };
+        argv.insert(0, first.clone());
         params.insert(0, Ty::Ptr);
         let abi = self.cx.ret_abi(ret, throws);
         if abi.out.is_some() {
             params.push(Ty::Ptr);
         }
-        let callee = vir::Callee::Ptr {
-            target,
-            params,
-            ret: abi.ret,
-        };
-        self.finish_call(callee, argv, ret, throws)
+        let callee = vir::Callee::ptr(target, params, abi.ret);
+        self.park_call(open, first, throws.is_some(), |lw| {
+            lw.finish_call(callee, argv, ret, throws)
+        })
     }
 
     /// A call through function value `f`, whose code takes no frozen arguments as they are
@@ -310,7 +306,10 @@ impl FnLower<'_, '_> {
                 let env = Operand::Copy(Place::local(env));
                 let ret = self.sub(ty);
                 self.spread_last = spread;
-                return self.call_ptr(cfunc(code), env, args, None, (ret, throws, false));
+                // Its code, not its value's: an async one throws nothing (`ThunkKind::Closure`).
+                let targs = self.targs.clone();
+                let throws = self.cx.call_sig(def, &targs).1;
+                return self.call_ptr(cfunc(code), env, args, None, (ret, throws, None));
             }
         }
         if !transfer && !spread {
@@ -322,21 +321,17 @@ impl FnLower<'_, '_> {
             let fv = self.expr(f);
             let fp = self.place_of(fv, fty);
             let (code, env) = self.shared_call_env(&fp, fty);
+            self.never_fn_stop(&code, fty);
             let ret = self.sub(ty);
             self.spread_last = spread;
-            return self.call_ptr(code, env, args, None, (ret, throws, false));
+            return self.call_ptr(code, env, args, None, (ret, throws, None));
         }
         let ret_ty = self.sub(ty);
         let waits = matches!(self.kind(ret_ty), TyKind::Promise(..));
         let fv = match transfer {
-            // A spawned call: the callee's state takes its captures from the environment (an
-            // async closure copies them, or shares a resource that cannot be copied,
-            // async_fn/ctor.rs `take_capture`), so it gets an environment of the task's own:
-            // the function value itself when this was its last use (sema made the callee a
-            // soft move; a unique environment moves), else a copy.
+            // A spawned call: transferred with the arguments (spawn_args.rs).
             true => {
                 let v = self.consume(f);
-                let v = self.transfer_value(v, fty);
                 self.own_value(v, fty)
             }
             // A function value read from a holder another reference reaches (a field of a
@@ -351,6 +346,7 @@ impl FnLower<'_, '_> {
             }
             false => self.expr(f),
         };
+        let on = transfer.then(|| SpawnedOn::new(fv.clone(), fty));
         let fp = self.place_of(fv, fty);
         let code = self.rvalue_temp(
             Ty::Ptr,
@@ -361,9 +357,10 @@ impl FnLower<'_, '_> {
             Rvalue::Use(Operand::Copy(proj(&fp, Proj::Field(1)))),
         );
         let ret = self.sub(ty);
+        self.never_fn_stop(&code, fty);
         // The callee is unknown: every non-Copy argument is a plain borrow.
         self.spread_last = spread;
-        self.call_ptr(code, env, args, None, (ret, throws, transfer))
+        self.call_ptr(code, env, args, None, (ret, throws, on))
     }
 
     /// The code and environment for a call of the function in a `shared` box at `fp`. Every thread

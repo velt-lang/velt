@@ -25,12 +25,14 @@ impl FnLower<'_, '_> {
                 && !self.part_copy(from, to)
                 && !self.callable_copy(from, to)
             {
+                self.never_layout_stop(from, to);
                 self.cx.note_proxy_cast(from, to);
                 self.read_copy = read;
                 return self.consume(inner);
             }
         }
         if let K::Downcast(inner) = &e.kind {
+            self.note_narrowed(inner.ty, e.ty);
             self.read_copy = read;
             let v = self.consume(inner);
             let owned = matches!(inner.kind, K::Local(_, hir::UseMode::Move));
@@ -115,7 +117,7 @@ impl FnLower<'_, '_> {
 
     /// Is the moved part `e` (`x.f`, `x!`, a narrowed member of `x`) rooted at a variable that
     /// does not own its value (a binding by reference, or a borrowed parameter)?
-    fn borrowed_root(&self, e: &hir::Expr) -> bool {
+    pub(super) fn borrowed_root(&self, e: &hir::Expr) -> bool {
         super::place::part_root(e).is_some_and(|id| {
             let info = &self.info[id.0 as usize];
             !info.droppable && info.vir.is_some()
@@ -174,18 +176,7 @@ impl FnLower<'_, '_> {
             K::Lit(l) => self.lit(l, e.ty),
             K::Local(id, mode) => self.local_expr(*id, *mode),
             K::Unary { op, expr } => self.unary(*op, expr, e.ty),
-            K::Binary { op, lhs, rhs } => {
-                if let Some(v) = self.float_param_ordering(*op, lhs, rhs, e.ty) {
-                    return v;
-                }
-                if let Some(v) = self.any_string_test(*op, lhs, rhs) {
-                    return v;
-                }
-                let later = self.later_of(rhs);
-                let l = self.expr_held(lhs, later);
-                let r = self.expr(rhs);
-                self.binop(*op, l, r, lhs.ty, e.ty)
-            }
+            K::Binary { op, lhs, rhs } => self.binary_of(*op, lhs, rhs, e.ty),
             K::Logical { op, lhs, rhs } => self.logical(*op, lhs, rhs),
             K::Assign { place, value } => {
                 self.refuse_tuple_rest_write(place);
@@ -208,7 +199,7 @@ impl FnLower<'_, '_> {
             }
             K::Call { callee, args } => {
                 // `super.m(args)` (`Program::super_calls`), taken by `call_def`.
-                let sup = self.cx.hir.super_calls().contains(&e.span);
+                let sup = self.cx.hir.super_call(e.span);
                 let prev = std::mem::replace(&mut self.super_call, sup);
                 let v = self.call_value(callee, args, e.ty);
                 self.super_call = prev;
@@ -281,10 +272,12 @@ impl FnLower<'_, '_> {
                     let v = self.consume(inner);
                     return self.upcast_value(v, from, to, slot);
                 }
+                self.never_layout_stop(from, to);
                 self.cx.note_proxy_cast(from, to);
                 self.expr(inner)
             }
             K::Downcast(inner) => {
+                self.note_narrowed(inner.ty, e.ty);
                 let v = self.expr(inner);
                 self.downcast_value(v, (inner.ty, e.ty), false, false)
             }
@@ -309,6 +302,7 @@ impl FnLower<'_, '_> {
             }
             return unit();
         }
+        self.raw_part_read(id);
         let p = self.local_place(id);
         if mode == UseMode::Move {
             self.mark_moved(id);
@@ -338,6 +332,9 @@ impl FnLower<'_, '_> {
         }
         if let Some(p) = self.static_atomic(d) {
             return Operand::Copy(p);
+        }
+        if self.cx.is_constant_fn(g) {
+            return self.call_constant(d, g);
         }
         let saved = std::mem::take(&mut self.targs);
         let v = self.consume(&g.init);
@@ -438,6 +435,20 @@ impl FnLower<'_, '_> {
             } => {
                 let t = self.sub(args.first()?.ty);
                 (!self.cx.may_be_subclass(t)).then_some(true)
+            }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::KeepsKeys),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                self.cx.extras_slot(t).is_none().then_some(false)
+            }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::IsTypedProxy),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                (!self.cx.proxiable(t) || self.cx.ty(t) != Ty::Ptr).then_some(false)
             }
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::MayHoldPrimitive),
@@ -647,6 +658,7 @@ impl FnLower<'_, '_> {
     /// Place of a local read in place-expression position (`x = …`, `x.f = …`).
     pub(super) fn local_target(&mut self, id: LocalId) -> Option<Place> {
         self.info[id.0 as usize].vir?;
+        self.raw_part_read(id);
         Some(self.local_place(id))
     }
 
@@ -666,91 +678,6 @@ impl FnLower<'_, '_> {
         if !matches!(v, Operand::Const(Const::Unit, _)) {
             self.assign(p, Rvalue::Use(v));
         }
-    }
-}
-
-impl FnLower<'_, '_> {
-    /// Is `e` an `Upcast` that copies an object type's fields into a new object of the
-    /// target type (`part_copy`): a fresh owned temporary, not a place rooted in its operand?
-    pub(super) fn part_copy_upcast(&mut self, e: &hir::Expr) -> bool {
-        let hir::ExprKind::Upcast(inner) = &e.kind else {
-            return false;
-        };
-        let (from, to) = (self.sub(inner.ty), self.sub(e.ty));
-        self.part_copy(from, to) || self.callable_copy(from, to)
-    }
-
-    /// Is the `Upcast` of a `from` to a `to` a function with properties seen as one whose call
-    /// can't be made (`callable_retyped`) that is built as a new value? Both types are counted
-    /// boxes once the program has been lowered with the view (it notes both as shared, so the
-    /// next pass boxes them): then the view is the same box, the one object, as sema promises
-    /// (`===` holds, property writes are shared). Until then the value is built from the same
-    /// fields.
-    pub(super) fn callable_copy(&mut self, from: TyId, to: TyId) -> bool {
-        if !self.callable_retyped(from, to) {
-            return false;
-        }
-        // Counted boxes, whatever else the program does with either type: a box is the
-        // object's identity, which `===` compares (an identity fact boxes a type that is only
-        // copied, `note_identity`).
-        self.cx.note_share(from);
-        self.cx.note_share(to);
-        self.cx.note_identity(from);
-        self.cx.note_identity(to);
-        !(self.cx.boxed(from) && self.cx.boxed(to))
-    }
-
-    /// Is the `Upcast` of a `from` to a `to` a function with properties seen as one whose call
-    /// can't be made (sema's `never_call`): two callable object types of one layout, the same
-    /// fields in order, of different defs? Its value is built as a `to` from the same fields.
-    pub(super) fn callable_retyped(&mut self, from: TyId, to: TyId) -> bool {
-        let (hir::TyKind::Adt(a, _), hir::TyKind::Adt(b, _)) =
-            (self.cx.kind(from), self.cx.kind(to))
-        else {
-            return false;
-        };
-        if a == b {
-            return false;
-        }
-        let (hir::Def::Adt(da), hir::Def::Adt(db)) = (self.cx.hir.def(a), self.cx.hir.def(b))
-        else {
-            return false;
-        };
-        let call = |d: &hir::AdtDef| d.fields.first().is_some_and(|f| f.name == "#call");
-        let same_names = call(da)
-            && call(db)
-            && da.fields.len() == db.fields.len()
-            && da
-                .fields
-                .iter()
-                .zip(&db.fields)
-                .all(|(f, g)| f.name == g.name);
-        // Only a view: the target's call takes only `never` (sema's `never_call`).
-        same_names && self.cx.never_call(to)
-    }
-
-    /// Is the `Upcast` of a `from` to a `to` a copy of some of `from`'s fields (both object
-    /// types, `to` with fewer fields; sema accepted it as such, `generic_spread::part_copy`)?
-    /// Two forms of one layout are the same value.
-    pub(super) fn part_copy(&mut self, from: TyId, to: TyId) -> bool {
-        let (hir::TyKind::Adt(a, _), hir::TyKind::Adt(b, _)) =
-            (self.cx.kind(from), self.cx.kind(to))
-        else {
-            return false;
-        };
-        if a == b || self.cx.is_class(from) || self.cx.is_class(to) {
-            return false;
-        }
-        let (hir::Def::Adt(da), hir::Def::Adt(db)) = (self.cx.hir.def(a), self.cx.hir.def(b))
-        else {
-            return false;
-        };
-        if da.fields.len() <= db.fields.len() {
-            return false;
-        }
-        db.fields
-            .iter()
-            .all(|f| da.fields.iter().any(|g| g.name == f.name))
     }
 }
 

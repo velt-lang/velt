@@ -1,8 +1,10 @@
 //! Class vtable glue only for the operations the program performs.
 //!
-//! Every class with a vtable gets clone, format and transfer entries (`SLOT_CLONE`,
-//! `SLOT_FORMAT`, `SLOT_TRANSFER`), and the entries keep their glue alive: a program that never
-//! logs, clones or sends an object still compiled all three for every class. On the generated
+//! A class with a vtable gets clone, format and transfer entries (`SLOT_CLONE`,
+//! `SLOT_FORMAT`, `SLOT_TRANSFER`) once a function being built dispatches them on it or on a base
+//! (demand.rs), and the entries keep their glue alive, also where that function turns out never to
+//! run. With all three for every class, a program that never logged, cloned or sent an object
+//! compiled them all. On the generated
 //! 10k-line scale program that glue was a quarter of the release build's clang time.
 //!
 //! The only readers of these entries are the dispatches that clone, format and transfer an object
@@ -25,9 +27,8 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 use super::{SLOT_CLONE, SLOT_FORMAT, SLOT_TO_STRING, SLOT_TRANSFER};
 use crate::lower::record::{self, Say as _};
 use crate::lower::{Cx, FnLower};
-use crate::vir::{
-    Callee, Const, FuncId, Function, Linkage, Operand, Rvalue, StaticId, Stmt, Terminator,
-};
+use crate::notes::FnNotes;
+use crate::vir::{Const, FuncId, Function, Linkage, Operand, StaticId};
 
 use super::vtable::HIDDEN;
 
@@ -59,6 +60,11 @@ impl GlueSlots {
         self.building.push(fid);
     }
 
+    /// The function being built, the innermost.
+    pub(in crate::lower) fn being_built(&self) -> Option<FuncId> {
+        self.building.last().copied()
+    }
+
     /// The innermost build is done.
     pub(in crate::lower) fn leave(&mut self) {
         self.building.pop();
@@ -72,7 +78,7 @@ impl Cx<'_> {
     }
 
     /// The class `cls` and its bases, as definitions.
-    fn class_chain(&mut self, cls: TyId) -> Vec<DefId> {
+    pub(super) fn class_chain(&mut self, cls: TyId) -> Vec<DefId> {
         let mut chain = vec![];
         let mut cur = cls;
         while let TyKind::Adt(d, args) = self.kind(cur) {
@@ -125,8 +131,7 @@ impl Cx<'_> {
         let mut followed: FxHashSet<(u32, u32)> = FxHashSet::default();
         loop {
             while let Some(f) = walk.todo_funcs.pop() {
-                let func = funcs[f as usize];
-                for_each_const(func, |c| walk.reach(c));
+                (FnNotes::of(funcs[f as usize]).constants()).for_each(|c| walk.reach(&c));
                 if let Some(uses) = self.glue_slots.uses.get(&FuncId(f)) {
                     needed.extend(uses.iter().copied());
                 }
@@ -196,61 +201,6 @@ impl Walk {
     }
 }
 
-/// Every constant `func` uses (operands, direct callees).
-fn for_each_const(func: &Function, mut f: impl FnMut(&Const)) {
-    let mut op = |o: &Operand| {
-        if let Operand::Const(c, _) = o {
-            f(c);
-        }
-    };
-    for b in &func.blocks {
-        for s in &b.stmts {
-            match s {
-                Stmt::Assign(_, rv) => match rv {
-                    Rvalue::Use(a) | Rvalue::Unary(_, a) | Rvalue::Cast(a, _) => op(a),
-                    Rvalue::Binary(_, a, c) => {
-                        op(a);
-                        op(c);
-                    }
-                    Rvalue::Aggregate(_, ops) | Rvalue::Intrinsic(_, ops) => {
-                        ops.iter().for_each(&mut op)
-                    }
-                    Rvalue::AddrOf(_) => {}
-                },
-                Stmt::MemCopy { dst, src, .. } => {
-                    op(dst);
-                    op(src);
-                }
-                Stmt::MemCopyDyn { dst, src, len, .. } => {
-                    op(dst);
-                    op(src);
-                    op(len);
-                }
-                Stmt::MemSet { dst, byte, len } => {
-                    op(dst);
-                    op(byte);
-                    op(len);
-                }
-                Stmt::Nop => {}
-            }
-        }
-        match &b.term {
-            Terminator::Branch { cond, .. } => op(cond),
-            Terminator::Switch { value, .. } => op(value),
-            Terminator::Return(v) => op(v),
-            Terminator::Call { callee, args, .. } => {
-                match callee {
-                    Callee::Func(g) => op(&Operand::Const(Const::Func(*g), crate::vir::Ty::Ptr)),
-                    Callee::Ptr { target, .. } => op(target),
-                    Callee::Extern(_) => {}
-                }
-                args.iter().for_each(&mut op);
-            }
-            Terminator::Goto(_) | Terminator::Unreachable => {}
-        }
-    }
-}
-
 impl FnLower<'_, '_> {
     /// [`FnLower::dispatch`] of a pruned slot of the table in the header of an object of class
     /// `cls` (or a subclass of it), noting the use (module docs).
@@ -271,6 +221,7 @@ impl FnLower<'_, '_> {
             return;
         };
         record::named("class_glue", || (slot, d).say());
+        self.cx.demand_class_glue(slot, d);
         let slots = &mut self.cx.glue_slots;
         match slots.building.last() {
             Some(&f) => slots.uses.entry(f).or_default().push((slot, d)),

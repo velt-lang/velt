@@ -4,12 +4,14 @@
 
 import { anyArg, anyFnArg, anyIntArg } from "./any_methods";
 import { anyJoin, anyString, anyText } from "./any_text";
-import { anyToKept } from "velt/lang/intrinsics";
+import { anySort } from "./any_array_sort";
+import { anyToKept, hookCall } from "velt/lang/intrinsics";
 
 // Arrays: `T` is the element type of the array held; arguments are converted to it as
 // `x as T` converts them (a value of another type is a `TypeError`; a number for an integer `T`
 // is kept or stops, as a write through `any` keeps it: `anyToKept`), elements go to callbacks
-// and back as `any`.
+// and back as `any`. A callback may change the array: as in JavaScript, a method goes up to the
+// length the array had before the first call, and past the positions that are gone by then.
 
 /** The position `i` (`ToIntegerOrInfinity`, negative from the end) clamped to `0..=n`. */
 function anyPos(i: i64, n: i64): i64 {
@@ -17,6 +19,11 @@ function anyPos(i: i64, n: i64): i64 {
     return i + n < 0 ? 0 : i + n;
   }
   return i > n ? n : i;
+}
+
+/** Is `x` an array, or a `Proxy` of one (in a program that has proxies)? */
+function isList(x: any): bool {
+  return Array.isArray(x) || hookCall("any_is_array_proxy", x);
 }
 
 export function anyArr_push<T>(a: T[], args: any[]): any {
@@ -77,42 +84,26 @@ export function anyArr_copyWithin<T>(a: T[], args: any[]): any {
   return a;
 }
 
+export function anyArr_fill<T>(a: T[], args: any[]): any {
+  const x = anyToKept<T>(anyArg(args, 0), true);
+  const n = a.length as i64;
+  const start = anyPos(anyIntArg(args, 1, 0), n);
+  const end = anyPos(anyIntArg(args, 2, 9223372036854775807), n);
+  if (start < end) {
+    a.fill(x, start, end);
+  }
+  return a;
+}
+
 export function anyArr_sort<T>(a: T[], args: any[]): any {
   const f = anyArg(args, 0);
-  if (f === undefined) {
-    a.sort((x: T, y: T): number => anySortDefault(x, y));
-    return a;
-  }
-  if (typeof f !== "function") {
+  if (f !== undefined && typeof f !== "function") {
     panic(
       `TypeError: The comparison function must be either a function or undefined: ${anyText(f, "")}`,
     );
   }
-  a.sort((x: T, y: T): number => {
-    const ex: any = x;
-    const ey: any = y;
-    // `SortCompare` puts `undefined` last before it calls the comparator.
-    if (ex === undefined || ey === undefined) {
-      return anySortDefault(ex, ey);
-    }
-    // The comparator's result is `ToNumber`ed; `NaN` counts as equal.
-    const n: number = +f(ex, ey);
-    return n !== n ? 0 : n;
-  });
+  anySort(a, f);
   return a;
-}
-
-/** `sort`'s default order: by `ToString`, `undefined` last. */
-function anySortDefault(x: any, y: any): number {
-  if (x === undefined) {
-    return y === undefined ? 0 : 1;
-  }
-  if (y === undefined) {
-    return -1;
-  }
-  const sx = anyString(x, "");
-  const sy = anyString(y, "");
-  return sx < sy ? -1 : sx > sy ? 1 : 0;
 }
 
 export function anyArr_concat<T>(a: T[], args: any[]): any {
@@ -122,9 +113,12 @@ export function anyArr_concat<T>(a: T[], args: any[]): any {
   }
   for (let k: i64 = 0; k < (args.length as i64); k++) {
     const x = args[k as usize];
-    if (Array.isArray(x)) {
-      for (const y of x) {
-        out.push(y);
+    if (isList(x)) {
+      // By index: the steps of a loop over an `any` may throw, and the glue calls this as one that
+      // doesn't.
+      const n = x.length as number;
+      for (let i = 0; i < n; i++) {
+        out.push(x[i]);
       }
     } else {
       out.push(x);
@@ -175,16 +169,23 @@ export function anyArr_includes<T>(a: T[], args: any[]): any {
 export function anyArr_map<T>(a: T[], args: any[]): any {
   const f = anyFnArg(args, 0);
   const out: any[] = [];
-  for (let i: usize = 0; i < a.length; i++) {
-    const e: any = a[i];
-    out.push(f(e, i as number, a));
+  const n = a.length;
+  for (let i: usize = 0; i < n; i++) {
+    if (i < a.length) {
+      const e: any = a[i];
+      out.push(f(e, i as number, a));
+    } else {
+      // Its place stays empty.
+      out.push(undefined);
+    }
   }
   return out;
 }
 
 export function anyArr_forEach<T>(a: T[], args: any[]): any {
   const f = anyFnArg(args, 0);
-  for (let i: usize = 0; i < a.length; i++) {
+  const n = a.length;
+  for (let i: usize = 0; i < n && i < a.length; i++) {
     const e: any = a[i];
     f(e, i as number, a);
   }
@@ -194,10 +195,13 @@ export function anyArr_forEach<T>(a: T[], args: any[]): any {
 export function anyArr_filter<T>(a: T[], args: any[]): any {
   const f = anyFnArg(args, 0);
   const out: T[] = [];
-  for (let i: usize = 0; i < a.length; i++) {
-    const e: any = a[i];
+  const n = a.length;
+  for (let i: usize = 0; i < n && i < a.length; i++) {
+    // The callback may put another element in its place.
+    const item = a[i];
+    const e: any = item;
     if (f(e, i as number, a)) {
-      out.push(a[i]);
+      out.push(item);
     }
   }
   return out;
@@ -205,10 +209,15 @@ export function anyArr_filter<T>(a: T[], args: any[]): any {
 
 export function anyArr_find<T>(a: T[], args: any[]): any {
   const f = anyFnArg(args, 0);
-  for (let i: usize = 0; i < a.length; i++) {
-    const e: any = a[i];
-    if (f(e, i as number, a)) {
-      return e;
+  const n = a.length;
+  for (let i: usize = 0; i < n; i++) {
+    if (i < a.length) {
+      const e: any = a[i];
+      if (f(e, i as number, a)) {
+        return e;
+      }
+    } else if (f(undefined, i as number, a)) {
+      return undefined;
     }
   }
   return undefined;
@@ -216,9 +225,14 @@ export function anyArr_find<T>(a: T[], args: any[]): any {
 
 export function anyArr_findIndex<T>(a: T[], args: any[]): any {
   const f = anyFnArg(args, 0);
-  for (let i: usize = 0; i < a.length; i++) {
-    const e: any = a[i];
-    if (f(e, i as number, a)) {
+  const n = a.length;
+  for (let i: usize = 0; i < n; i++) {
+    if (i < a.length) {
+      const e: any = a[i];
+      if (f(e, i as number, a)) {
+        return i as number;
+      }
+    } else if (f(undefined, i as number, a)) {
       return i as number;
     }
   }
@@ -227,7 +241,8 @@ export function anyArr_findIndex<T>(a: T[], args: any[]): any {
 
 export function anyArr_some<T>(a: T[], args: any[]): any {
   const f = anyFnArg(args, 0);
-  for (let i: usize = 0; i < a.length; i++) {
+  const n = a.length;
+  for (let i: usize = 0; i < n && i < a.length; i++) {
     const e: any = a[i];
     if (f(e, i as number, a)) {
       return true;
@@ -238,7 +253,8 @@ export function anyArr_some<T>(a: T[], args: any[]): any {
 
 export function anyArr_every<T>(a: T[], args: any[]): any {
   const f = anyFnArg(args, 0);
-  for (let i: usize = 0; i < a.length; i++) {
+  const n = a.length;
+  for (let i: usize = 0; i < n && i < a.length; i++) {
     const e: any = a[i];
     if (!f(e, i as number, a)) {
       return false;
@@ -249,6 +265,7 @@ export function anyArr_every<T>(a: T[], args: any[]): any {
 
 export function anyArr_reduce<T>(a: T[], args: any[]): any {
   const f = anyFnArg(args, 0);
+  const n = a.length;
   let i: usize = 0;
   let acc: any = undefined;
   if ((args.length as i64) > 1) {
@@ -260,7 +277,7 @@ export function anyArr_reduce<T>(a: T[], args: any[]): any {
     acc = a[0];
     i = 1;
   }
-  for (; i < a.length; i++) {
+  for (; i < n && i < a.length; i++) {
     const e: any = a[i];
     acc = f(acc, e, i as number, a);
   }
@@ -296,7 +313,7 @@ export function anyArr_flatMap<T>(a: T[], args: any[]): any {
   for (let i: usize = 0; i < n && i < a.length; i++) {
     const e: any = a[i];
     const part: any = f(e, i as number, a);
-    if (Array.isArray(part)) {
+    if (isList(part)) {
       const len = part.length as number;
       for (let j: number = 0; j < len; j++) {
         out.push(part[j]);

@@ -18,6 +18,8 @@ pub(crate) type NarrowState = Vec<(
 
 /// What a local is narrowed to: non-null, union members, a subclass (or string literals).
 pub(crate) type Narrowing = (bool, Option<Vec<u32>>, Option<Known>);
+use super::meet_narrowing::folded;
+use super::scopes::{add_known_keys, keep_known_keys, known_keys};
 use super::{CaptureCx, Excluded, FnCx, Frame, LocalKind, Scope};
 use crate::ctx::Item;
 use crate::hir::{LocalDef, LocalId, TyId};
@@ -99,6 +101,7 @@ fn add_capture(f: &mut Frame, name: &str, outer: LocalId, ty: TyId, span: Span) 
         replaced: false,
         narrowed: false,
         start: (false, None, None),
+        keys: vec![],
     });
     f.scopes[0].names.insert(name.to_string(), inner);
     inner
@@ -261,6 +264,7 @@ impl FnCx<'_, '_> {
         let method = self.outer[j].method_values.contains(&prev);
         // (A closure may run after what a variable is assigned later.)
         let index_read = self.outer[j].always_index_read(prev);
+        let group = self.outer[j].captured_group_flag(prev);
         // A read-only array or collection (or a number-keyed record) is one in the closures that
         // capture it too.
         let marks = self.outer[j].local_marks.get(&prev).copied();
@@ -269,9 +273,14 @@ impl FnCx<'_, '_> {
         let key_read = self.outer[j].key_locals.get(&prev).cloned();
         let key_const = self.outer[j].key_consts.get(&prev).cloned();
         let late = super::expr::catch_any::late_in(&self.outer[j], prev);
+        let keys = match assigned {
+            true => vec![],
+            false => known_keys(&self.outer[j].scopes, prev),
+        };
         for idx in j + 1..self.outer.len() {
             let f = &mut self.outer[idx];
             prev = add_narrowed_capture(f, name, prev, ty, span, narrowing);
+            add_known_keys(f, prev, &keys);
             f.locals[prev.0 as usize].weak = weak;
             if let Some(c) = closure {
                 f.closure_consts.insert(prev, c);
@@ -287,6 +296,9 @@ impl FnCx<'_, '_> {
             }
             if index_read {
                 f.index_reads.insert(prev, vec![Held::ALWAYS]);
+            }
+            if let Some(flag) = &group {
+                f.group_flags.insert(prev, flag.clone());
             }
             if let Some(m) = marks {
                 f.local_marks.insert(prev, m);
@@ -310,6 +322,7 @@ impl FnCx<'_, '_> {
             };
         }
         let inner = add_narrowed_capture(&mut self.f, name, prev, ty, span, narrowing);
+        add_known_keys(&mut self.f, inner, &keys);
         self.f.locals[inner.0 as usize].weak = weak;
         if late {
             self.f.unset_lets.insert(inner);
@@ -331,6 +344,9 @@ impl FnCx<'_, '_> {
         }
         if index_read {
             self.f.index_reads.insert(inner, vec![Held::ALWAYS]);
+        }
+        if let Some(flag) = group {
+            self.f.group_flags.insert(inner, flag);
         }
         if let Some(m) = marks {
             self.f.local_marks.insert(inner, m);
@@ -420,7 +436,7 @@ impl FnCx<'_, '_> {
 
     /// The frame declaring the visible local `name`, and the local's id there (no capture is
     /// made).
-    pub(super) fn peek_local(&self, name: &str) -> Option<(&Frame, LocalId)> {
+    pub(crate) fn peek_local(&self, name: &str) -> Option<(&Frame, LocalId)> {
         if let Some(l) = frame_lookup(&self.f, name) {
             return Some((&self.f, l));
         }
@@ -485,6 +501,7 @@ impl FnCx<'_, '_> {
         if let Some(&at) = self.f.token_tests.get(&fact.local()) {
             self.innermost_scope().tested_at.push((fact.local(), at));
         }
+        self.note_tested(fact.local());
         match fact {
             Fact::NonNull(l) => self.innermost_scope().narrowed.extend([*l, tested(*l)]),
             Fact::Excludes(l, crate::hir::Nothing::Both) => {
@@ -503,6 +520,10 @@ impl FnCx<'_, '_> {
                 }
             }
             Fact::NotBool(l, b) => self.exclude_bool(*l, *b),
+            Fact::HasKey(l, k) => {
+                let known = (*l, Excluded::Lacks(*k));
+                self.innermost_scope().excluded.push(known);
+            }
             Fact::Members(l, vs) => {
                 let vs = match self.allowed_members(*l) {
                     Some(cur) => vs.iter().copied().filter(|v| cur.contains(v)).collect(),
@@ -599,7 +620,7 @@ impl FnCx<'_, '_> {
     /// The facts the innermost scope holds now about locals declared outside it: what a branch
     /// that ends here passes on to the code after it (assumed at its start and not undone by an
     /// assignment since, or established by its own statements).
-    pub fn scope_end_facts(&self) -> Vec<Fact> {
+    pub fn scope_end_facts(&mut self) -> Vec<Fact> {
         let Some(s) = self.f.scopes.last() else {
             return vec![];
         };
@@ -627,11 +648,15 @@ impl FnCx<'_, '_> {
             .iter()
             .filter(|(l, _)| outer(l))
             .map(|(l, k)| k.fact(*l));
-        narrowed
+        let facts: Vec<Fact> = narrowed
             .chain(excluded)
             .chain(members)
             .chain(classes)
-            .collect()
+            .collect();
+        for f in &facts {
+            self.note_passed_on(f.local());
+        }
+        facts
     }
 
     pub fn restore_narrowing(&mut self, st: &NarrowState) {
@@ -647,11 +672,12 @@ impl FnCx<'_, '_> {
     /// The narrowing each capture starts with, in the closure's outermost scope again: a state
     /// saved before the capture was made (at the start of a branch the closure first names the
     /// variable in) does not hold it, yet it holds in the whole body.
-    fn keep_capture_narrowing(&mut self) {
+    pub(super) fn keep_capture_narrowing(&mut self) {
         let f = &mut self.f;
         let Some(root) = f.scopes.first_mut() else {
             return;
         };
+        keep_known_keys(root, &f.captures);
         for c in f.captures.iter().filter(|c| c.narrowed) {
             let (non_null, members, class) = &c.start;
             if *non_null && !root.narrowed.contains(&c.inner) {
@@ -668,46 +694,6 @@ impl FnCx<'_, '_> {
                 }
             }
         }
-    }
-
-    /// After sibling branches that both continue: keep only the facts `other` (the state at the
-    /// end of the other branch) still has.
-    pub fn meet_narrowing(&mut self, other: &NarrowState) {
-        // Wherever `other` recorded it: a branch that assigns a variable narrowed outside it
-        // records what the new value is in a scope of its own.
-        let non_null = |l: &LocalId| other.iter().any(|s| s.0.contains(l));
-        let members = |f: &(LocalId, Vec<u32>)| {
-            let mut sets = (other.iter().flat_map(|s| &s.1)).filter(|g| g.0 == f.0);
-            // It can be the members every one of them allows.
-            sets.next().is_some_and(|first| {
-                let rest: Vec<_> = sets.collect();
-                (first
-                    .1
-                    .iter()
-                    .filter(|v| rest.iter().all(|g| g.1.contains(v))))
-                .all(|v| f.1.contains(v))
-            })
-        };
-        let class = |f: &(LocalId, Known)| other.iter().any(|s| s.2.contains(f));
-        let excluded = |f: &(LocalId, Excluded)| other.iter().any(|s| s.3.contains(f));
-        for (s, (.., x)) in self.f.scopes.iter_mut().zip(other) {
-            // A nothing is ruled out after both branches when each rules it out, by a strict
-            // test or by narrowing the local to its value (`NonNull` rules out both).
-            let mut kept: Vec<_> = (s.excluded.iter())
-                .filter(|f| excluded(f) || (f.1.by_non_null() && non_null(&f.0)))
-                .copied()
-                .collect();
-            for f in x {
-                if f.1.by_non_null() && s.narrowed.contains(&f.0) && !kept.contains(f) {
-                    kept.push(*f);
-                }
-            }
-            s.excluded = kept;
-            s.narrowed.retain(non_null);
-            s.members.retain(members);
-            s.classes.retain(class);
-        }
-        self.keep_capture_narrowing();
     }
 
     /// The local was reassigned: its narrowing no longer holds.
@@ -770,20 +756,4 @@ impl FnCx<'_, '_> {
         }
         self.f.locals[l.0 as usize].mutable = true;
     }
-}
-
-/// The state `st` in the outermost `depth` scopes, with what the inner ones hold in the last.
-pub(super) fn folded(mut st: NarrowState, depth: usize) -> NarrowState {
-    if depth == 0 || st.len() <= depth {
-        return st;
-    }
-    let inner = st.split_off(depth);
-    let last = st.last_mut().expect("ICE: no scope");
-    for (n, m, c, x) in inner {
-        last.0.extend(n);
-        last.1.extend(m);
-        last.2.extend(c);
-        last.3.extend(x);
-    }
-    st
 }

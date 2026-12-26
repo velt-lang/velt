@@ -1,21 +1,18 @@
 //! TypeScript's `Object.keys`, `Object.values` and `Object.entries` (the prelude's `Object`,
 //! std/prelude/record.velt), checked here rather than as ordinary generic calls:
 //!
-//! - `Object.keys(x)` accepts any object, as in TypeScript (issue #230), and returns a
-//!   `string[]`: a record's keys in insertion order (`r[RECORD_KEY_NAMES]()`), or the field names of an
-//!   object type, struct or class instance in declaration order (base class fields first, as
-//!   JS defines them). The names are known statically; only an optional field of a struct or
-//!   object type (`b?: T`) is tested at run time, and listed while it is present, as
-//!   `JSON.stringify` writes it: not null, or for `b?: T | null` its presence flag (a present
-//!   `null` is listed). A class field is always listed, optional or not, as TS-compiled classes
-//!   define every field.
+//! - `Object.keys(x)` accepts any object, as in TypeScript (issue #230), and returns a `string[]`: a record's
+//!   keys in insertion order (`r[RECORD_KEY_NAMES]()`), or the field names of an object type, struct or class
+//!   instance in declaration order (base class fields first, as JS defines them). The names are known statically;
+//!   only an optional field of a struct or object type (`b?: T`) is tested at run time, and listed while it is
+//!   present, as `JSON.stringify` writes it: not null, or for `b?: T | null` its presence flag (a present `null`
+//!   is listed). A class field is always listed, optional or not, as TS-compiled classes define every field.
 //! - `Object.values(r)` / `Object.entries(r)` of a `Record` (an object literal is read as one,
 //!   `record_literal.rs`), and of another object (`object_values.rs`).
 //!
-//! A value of a class with subclasses may hold a subclass instance, whose own fields JS lists
-//! too: the names are chosen by the dynamic class, testing the subclasses deepest first
-//! (`PatKind::InstanceOf`, a vtable read; `expr::downcast`). An interface value is tested the
-//! same way against every class whose instances it can hold.
+//! A value of a class with subclasses may hold a subclass instance, whose own fields JS lists too: the names are
+//! chosen by the dynamic class, testing the subclasses deepest first (`PatKind::InstanceOf`, a vtable read;
+//! `expr::downcast`). An interface value is tested the same way against every class whose instances it can hold.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -24,7 +21,7 @@ use super::setters::synth;
 use crate::body::{FnCx, Want};
 use crate::ctx::Item;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, PatKind as P, TyId, TyKind};
-use crate::hook_calls::{self as hooks, ty, HookTy};
+use crate::units::asked::Question;
 
 /// What `Object.values` and `Object.entries` take, for a value they don't.
 const VALUES_NOTE: &str = "they take an object, a class or struct instance or a `Record`; a `Map` has `m.values()` and `m.entries()`";
@@ -177,6 +174,9 @@ impl FnCx<'_, '_> {
             Some(Item::Def(d)) if d == prelude => {}
             _ => return None,
         }
+        if let Some(h) = self.union_listed(callee, arg, span) {
+            return Some(h);
+        }
         if !keys {
             let h = (self.any_values(&prop.name, arg, span))
                 .or_else(|| self.object_values(callee, &prop.name, arg, span));
@@ -280,8 +280,9 @@ impl FnCx<'_, '_> {
         // A value of a class that only declares an optional field (`declare x?: T`, a bodyless
         // `m?(): T`), or that may hold an instance of such a subclass: the dynamic class lists
         // that key while present, as the keys of an `any` do. So for an error, whose class says
-        // which keys it has (velt_vir `error_keys.rs`).
-        if self.keyed_by_instance(obj.ty) {
+        // which keys it has (velt_vir `error_keys.rs`), and for an object of an interface a view
+        // may have added a field to (#5791).
+        if self.keyed_by_instance(obj.ty) || self.may_gain_keys(obj.ty) {
             if let Some(any) = self.any_ty() {
                 let h = self.share_if_place(obj);
                 match self.box_dynamic(h, any) {
@@ -309,7 +310,9 @@ impl FnCx<'_, '_> {
         let own = match self.cx.ty.kind(obj.ty) {
             // The interface of a literal with no expected type holds only that literal.
             TyKind::Dyn(i, _) if self.cx.literal_ifaces.contains(i) => {
-                (self.cx.impls.iter()).find(|m| m.iface == *i).map(|m| m.ty)
+                (self.cx.impls_asked(Question::Implementers(*i)).iter())
+                    .find(|m| m.iface == *i)
+                    .map(|m| m.ty)
             }
             _ => None,
         };
@@ -398,35 +401,6 @@ impl FnCx<'_, '_> {
         self.any_op(hir::Intrinsic::AnyKeys, vec![obj], str_array, span)
     }
 
-    /// `Object.values(x)` / `Object.entries(x)` (`helper`) of an `any`, `object` or `Function`
-    /// `x`: the hook `anyValues(x)` / `anyEntries(x)` (an `any[]` / `[string, any][]`,
-    /// as TypeScript types them). `None`: `x` is not dynamic.
-    pub(super) fn any_values(
-        &mut self,
-        helper: &str,
-        arg: &ast::Expr,
-        span: Span,
-    ) -> Option<hir::Expr> {
-        let t = self.trial_type(arg)?;
-        let t = self.cx.ty.core(t).unwrap_or(t);
-        let d = self.cx.dynamic(t)?;
-        if d == crate::any::Dynamic::Unknown {
-            self.expr(arg, None, Want::Borrow);
-            self.unknown_use_error(arg.span);
-            return Some(self.error_expr(span));
-        }
-        let x = ty::Any::of(arg.clone());
-        let call = match (helper, self.uses_proxy()) {
-            ("values", false) => hooks::any_values(x).ast(span),
-            ("values", true) => hooks::any_values_proxy(x).ast(span),
-            (_, false) => hooks::any_entries(x).ast(span),
-            (_, true) => hooks::any_entries_proxy(x).ast(span),
-        };
-        // The keys and values are read through the value's descriptor.
-        self.note_dyn_members();
-        Some(self.expr(&call, None, Want::Move))
-    }
-
     /// `["a", "b"]`.
     fn name_array(&mut self, keys: &[Key], span: Span) -> hir::Expr {
         let lits = keys.iter().map(|k| self.str_lit(&k.name, span)).collect();
@@ -438,6 +412,9 @@ impl FnCx<'_, '_> {
     /// whose keys are only known at run time: of one with a field it only declares
     /// (`FieldInfo::declared_only`), or of an error?
     fn keyed_by_instance(&mut self, t: TyId) -> bool {
+        if self.partial_object_ty(t).is_some() {
+            return true;
+        }
         let error = self.cx.prelude_adt("Error");
         let declares = |cx: &crate::ctx::Ctx, d: DefId| {
             error.is_some_and(|e| d == e || cx.class_extends(d, e))
@@ -450,7 +427,7 @@ impl FnCx<'_, '_> {
         let TyKind::Dyn(i, _) = self.cx.ty.kind(t).clone() else {
             return false;
         };
-        let adts = self.cx.adt_defs().clone();
+        let adts = self.cx.classes_asked(Question::Implementers(i)).clone();
         adts.into_iter().any(|d| {
             self.cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
                 && declares(self.cx, d)
@@ -472,7 +449,7 @@ impl FnCx<'_, '_> {
         let (d, _) = self.cx.class_of(t)?;
         // Among the object type defs only: a scan of every def made this cost grow with the
         // program's functions at each call. The order is the sort's below.
-        let adts = self.cx.adt_defs();
+        let adts = self.cx.classes_asked(Question::Subclasses(d));
         let mut subs: Vec<(usize, DefId)> = (adts.iter().copied())
             .filter(|&s| {
                 s != d
@@ -495,7 +472,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<Vec<DefId>> {
         let mut classes = vec![];
-        for d in (self.cx.unit_base..self.cx.info.len() as u32).map(DefId) {
+        for d in self.cx.types_asked(Question::Implementers(iface)) {
             let Some(a) = self.cx.adt(d) else { continue };
             if self.cx.scopes[a.module].is_std {
                 continue;

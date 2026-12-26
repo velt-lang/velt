@@ -1,0 +1,40 @@
+// check: no leaks
+// A key the rows of a cast object lack is written through their type (#5879, #5791): the row keeps
+// it, as it does the writes of its own fields. So does an object given to a type without a cast.
+interface Row {
+  n: number;
+  tag?: string;
+}
+
+interface Table {
+  rows: Row[];
+  name: string;
+}
+
+const o: any = { name: "a", rows: [{ n: 1, e: 0 }] };
+console.log("before");
+const table = o as Table;
+table.name = "b";
+for (const row of table.rows) {
+  row.n = 5;
+  row.tag = "t";
+}
+console.log(JSON.stringify(o));
+
+interface Item {
+  k: string;
+  count?: number;
+}
+
+function add(item: Item): void {
+  item.count = (item.count ?? 0) + 1;
+}
+
+const src: any = { k: "x", n: 1 };
+add(src);
+add(src);
+const item: Item = src;
+item.k = "y";
+console.log(src, "count" in item, Object.keys(item));
+delete item.count;
+console.log(src, "count" in item);

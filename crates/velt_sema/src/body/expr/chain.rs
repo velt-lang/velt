@@ -92,14 +92,40 @@ impl FnCx<'_, '_> {
             return Some(h);
         }
         let object = chain_object(link)?;
+        let takes = self.takes_past_end(exp, e.span);
+        if takes {
+            if let Some((present, read)) = self.present_element(object) {
+                let at = read.span;
+                let r = self.reading(at, |s| {
+                    s.past_object(e, link, &read, (true, true), exp, want)
+                })?;
+                return Some(self.where_present(present, r, e.span));
+            }
+            self.asks_for_element(object);
+        }
+        self.past_object(e, link, object, (takes, false), exp, want)
+    }
+
+    /// `short_circuit_at` of `link` with `object` as its object: as written, or (`present`) the
+    /// read of an element that is there, in a chain that may give `undefined` anyway. `takes`:
+    /// `takes_past_end` of the chain.
+    fn past_object(
+        &mut self,
+        e: &ast::Expr,
+        link: &ast::Expr,
+        object: &ast::Expr,
+        (takes, present): (bool, bool),
+        exp: Option<TyId>,
+        want: Want,
+    ) -> Option<hir::Expr> {
         let name = format!("<chain@{}>", link.span.lo);
         let rest = rewrite(e, link.span, &name, object.span);
         let span = e.span;
         // A view of a nothing (`null!`) gives `undefined` where that fits (nothing_slot.rs).
         let fits = self.undefined_fits(exp, span);
-        let takes = self.takes_undefined(exp, span);
-        let s = self.link_object(object, fits, |s| s.chain_operand_of(object, takes));
-        let s = match takes {
+        let undefined = self.takes_undefined(exp, span);
+        let s = self.link_object(object, fits, |s| s.chain_operand_of(object, undefined));
+        let s = match undefined {
             true => self.missing_option(s),
             false => s,
         };
@@ -113,6 +139,8 @@ impl FnCx<'_, '_> {
             H::UnwrapSome(base, _) if nothing => *base,
             _ => s,
         };
+        self.warn_json_is_null(e, link, object, s.ty);
+        let s = self.json_chain_object(s, span);
         if self.cx.ty.is_bottom(s.ty) {
             // The rest is still checked (its own errors), on the link's object bound as an
             // error value: the synthetic name must not be reported as unknown.
@@ -143,9 +171,9 @@ impl FnCx<'_, '_> {
         if let Some(live) = payload.and_then(|p| self.chain_members(object, p)) {
             self.narrow(&crate::body::narrow::Fact::Members(l, live));
         }
-        let known = payload.is_some() || dynamic;
-        if payload.is_some() {
-            self.index_reads.open = Some(rest.span);
+        let known = payload.is_some() || dynamic || present;
+        if known || takes {
+            (self.index_reads.open, self.index_reads.asked) = (Some(rest.span), payload.is_none());
         }
         let exp = if known { None } else { exp };
         let r = self.past_link(object, reads_more(&rest), |s| s.expr(&rest, exp, want));

@@ -57,12 +57,15 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return None;
         };
-        if self.is_class(t) || !self.keeps_extras(d) {
+        if !self.keeps_extras(d) {
             return None;
         }
         // In a program with proxies an object converted to a proxiable type is a view of it
-        // (any_view.rs), which has every key: only a record's fill (any_record.rs) builds one.
-        if self.boxing.proxies_anywhere.get() && self.proxiable(t) && !self.hir.record_fills() {
+        // (any_view.rs), which has every key: only a record's fill (any_record.rs) builds one,
+        // and a view adds keys to the object it is of (#5791).
+        let extended = self.hir.object_views().extended().sorted_has(&d);
+        let proxies = self.boxing.proxies_anywhere.get() && self.proxiable(t);
+        if proxies && !self.hir.record_fills() && !extended {
             return None;
         }
         self.extras_ty()
@@ -72,11 +75,22 @@ impl Cx<'_> {
     /// `names`, tells by their table, and whether one can have a key `ty` lacks, now or later: a
     /// record, an object that keeps extra keys itself, or one whose type has another field.
     pub(super) fn extra_sources(&mut self, ty: TyId, names: &[String]) -> Vec<(TyId, bool)> {
+        super::record::answer("extra_sources", (ty, names), |o| {
+            self.find_extra_sources(ty, names, o)
+        })
+    }
+
+    fn find_extra_sources(
+        &mut self,
+        ty: TyId,
+        names: &[String],
+        o: super::record::Overview<'_>,
+    ) -> Vec<(TyId, bool)> {
         const MOST: usize = 8;
         let to = self.canon(ty);
         let hir = self.hir;
         let mut out: Vec<(TyId, bool)> = vec![];
-        for &s in hir.extra_sources().all() {
+        for &s in hir.extra_sources().all(o) {
             let s = self.canon(s);
             if s == to || out.iter().any(|(o, _)| *o == s) {
                 continue;
@@ -116,6 +130,11 @@ impl Cx<'_> {
         let hir::Def::Adt(a) = self.hir.def(d) else {
             return None;
         };
+        // An object literal whose methods use `this`: after the last field (`Cx::vir_field`).
+        if self.is_class(t) {
+            let n = self.adt_field_tys(t).len() as u32;
+            return Some(self.vir_field(t, n));
+        }
         let flags = a.fields.iter().filter(|f| f.presence).count() as u32;
         let stored = self
             .adt_field_tys(t)
@@ -133,6 +152,10 @@ impl FnLower<'_, '_> {
         let slot = self.cx.extras_slot(ty)?;
         if self.cx.proxiable(ty) {
             self.proxy_guard(vp);
+        }
+        if self.cx.is_class(ty) {
+            let n = self.cx.adt_field_tys(ty).len() as u32;
+            return Some(self.field_place(vp, ty, n));
         }
         let value = self.content(vp, ty);
         Some(proj(&value, Proj::Field(slot)))
@@ -220,28 +243,6 @@ impl FnLower<'_, '_> {
             .op();
         self.pop_scope();
         e
-    }
-
-    /// The names of the fields of the object type `ty`, in the order its objects list them: a new
-    /// `string[]`, which the caller drops.
-    pub(super) fn own_names(&mut self, ty: TyId) -> Place {
-        let names: Vec<String> = match self.plain_adt(ty) {
-            Some((d, _)) => (self.cx.adt_def(d).fields.iter())
-                .map(|f| f.name.clone())
-                .collect(),
-            None => vec![],
-        };
-        let str_ = self.cx.str_ty();
-        let sa = self.cx.intern(TyKind::Array(str_));
-        let v = self.with_capacity(cint(names.len() as i128, Ty::U64), sa);
-        let vt = self.cx.ty(sa);
-        let out = Place::local(self.copy_to_temp(v, vt));
-        let arr = self.content(&out, sa);
-        for n in self.listed_names(ty, &names) {
-            let n = self.str_lit(&n);
-            self.push_value(&arr, str_, n);
-        }
-        out
     }
 
     /// Look `key` up among the extra keys of the object at `data` of type `ty`: the current
@@ -351,7 +352,7 @@ impl FnLower<'_, '_> {
 
     /// An `ExtraKeys` made for one question about the object in the `any` at `src`, which it
     /// shares; the caller drops it.
-    fn source_keys(&mut self, src: &Place) -> Place {
+    pub(super) fn source_keys(&mut self, src: &Place) -> Place {
         let any = self.cx.any_ty();
         let vt = self.cx.ty(any);
         let held = self.share_value(Operand::Copy(src.clone()), any);
@@ -386,8 +387,9 @@ impl FnLower<'_, '_> {
     }
 
     /// `Object.keys` through `any` of the object at `vp` of type `ty`: the array at `have`, its
-    /// type's keys it has, replaced by all its keys where it keeps others (`extraKeyNames`).
-    pub(super) fn extras_list(&mut self, vp: &Place, ty: TyId, have: &Place) {
+    /// type's keys it has, replaced by all its keys where it keeps others (`extraKeyNames`);
+    /// `symbols`: its symbol keys too.
+    pub(super) fn extras_list(&mut self, vp: &Place, ty: TyId, have: &Place, symbols: bool) {
         let Some(ep) = self.extras_place(vp, ty) else {
             return;
         };
@@ -395,7 +397,7 @@ impl FnLower<'_, '_> {
         let done = self.new_block();
         self.extras_source(e.clone(), done, |lw, held, _| {
             let made = lw.source_keys(&held);
-            lw.extras_names(Operand::Copy(made.clone()), ty, have);
+            lw.extras_names(Operand::Copy(made.clone()), ty, have, symbols);
             if let Some(t) = lw.cx.extras_ty() {
                 lw.drop_glue(made, t);
             }
@@ -405,13 +407,13 @@ impl FnLower<'_, '_> {
         let list = self.new_block();
         self.branch(some, list, done);
         self.switch_to(list);
-        self.extras_names(e, ty, have);
+        self.extras_names(e, ty, have, symbols);
         self.goto(done);
         self.switch_to(done);
     }
 
     /// The array at `have` replaced by `extraKeyNames` of it and the `ExtraKeys` `e`.
-    fn extras_names(&mut self, e: Operand, ty: TyId, have: &Place) {
+    fn extras_names(&mut self, e: Operand, ty: TyId, have: &Place, symbols: bool) {
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
         let vt = self.cx.ty(sa);
@@ -428,6 +430,7 @@ impl FnLower<'_, '_> {
             ty::ExtraKeys::arg(e),
             ty::Array::<ty::Str>::arg(names),
             ty::Array::<ty::Str>::arg(had),
+            ty::Bool::arg(cint(i128::from(symbols), Ty::Bool)),
         )
         .emit_to(self, all.clone());
         self.pop_scope();
@@ -485,20 +488,6 @@ impl FnLower<'_, '_> {
         self.switch_to(absent);
     }
 
-    /// In the `AnyGet` slot body of object type `ty`, after its members: [`Self::extras_get`],
-    /// then a property `defineProperty` added (any_added_props.rs `added_get`).
-    pub(super) fn extra_or_added_get(
-        &mut self,
-        (data, key): (crate::vir::Local, crate::vir::Local),
-        out: &Place,
-        ty: TyId,
-    ) {
-        self.extras_get((data, key), out, ty);
-        if self.added_props() {
-            self.added_get(data, key, out);
-        }
-    }
-
     /// In the `AnyHas` slot body of object type `ty`, after its members: `yes` when the object
     /// at `data` has the extra key `key`; on in a new block if not.
     pub(super) fn extras_has(
@@ -512,6 +501,37 @@ impl FnLower<'_, '_> {
         };
         self.ret_status(yes);
         self.switch_to(absent);
+    }
+
+    /// Before a write to the `ExtraKeys` in the hidden field `ep`, where it is not `null`: a copy of
+    /// its own in the field, where another object has it too (extra_spread.rs `spread_same`).
+    pub(super) fn extras_own(&mut self, ep: &Place) {
+        let Some(cls) = self.cx.extras_class() else {
+            return;
+        };
+        let e = Operand::Copy(Place::local(
+            self.copy_to_temp(Operand::Copy(ep.clone()), Ty::Ptr),
+        ));
+        let (has, copy, done) = (self.new_block(), self.new_block(), self.new_block());
+        let some = Rvalue::Binary(BinOp::Ne, e.clone(), cint(0, Ty::Ptr));
+        let some = self.rvalue_temp(Ty::Bool, some);
+        self.branch(some, has, done);
+        self.switch_to(has);
+        let shared = hooks::extra_shared(self, Construct::ExtraKeys, ty::ExtraKeys::arg(e.clone()))
+            .emit(self)
+            .op();
+        self.branch(shared, copy, done);
+        self.switch_to(copy);
+        self.push_scope(ScopeKind::Block);
+        let own = hooks::extra_copy(self, Construct::ExtraKeys, ty::ExtraKeys::arg(e))
+            .emit(self)
+            .op();
+        let own = Operand::Copy(Place::local(self.copy_to_temp(own, Ty::Ptr)));
+        self.scopes.pop();
+        self.drop_glue(ep.clone(), cls);
+        self.assign(ep.clone(), Rvalue::Use(own));
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// In the `AnyDelete` slot body of object type `ty`, after its members: `delete x.k` of the
@@ -533,6 +553,7 @@ impl FnLower<'_, '_> {
         let frozen = self.frozen_test(&vp, ty);
         self.unless_frozen(&frozen, |s| s.ret_status(super::any_delete::DEL_FALSE));
         self.extras_boxed(&ep);
+        self.extras_own(&ep);
         let e = Operand::Copy(Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr)));
         let str_ = self.cx.str_ty();
         let kp = self.deref_param(key, str_);
@@ -616,14 +637,7 @@ impl FnLower<'_, '_> {
         self.extras_value(at, key, &held);
         self.goto(call);
         self.switch_to(call);
-        let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
-        self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);
-        let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-        let a = vec![fd, a[0].clone(), a[1].clone(), a[2].clone()];
-        let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-        let st = self.any_slot(fdesc, super::any_member::SLOT_APPLY, a, p);
-        self.drop_glue(held, any);
-        self.terminate(crate::vir::Terminator::Return(st));
+        self.call_held((held, any), (data, argv, argc, out), ty);
         self.switch_to(absent);
     }
 
@@ -714,6 +728,7 @@ impl FnLower<'_, '_> {
             });
         }
         self.extras_boxed(&ep);
+        self.extras_own(&ep);
         let e = Operand::Copy(Place::local(
             self.copy_to_temp(Operand::Copy(ep.clone()), Ty::Ptr),
         ));

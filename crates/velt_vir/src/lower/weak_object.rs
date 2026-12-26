@@ -25,6 +25,9 @@
 //! (`Cx::any_table_entry`, as for a conversion to `any`), whose weak word says what the data
 //! pointer is. A `WeakRef` of an interface keeps the interface table, from which `deref()`
 //! rebuilds the interface value.
+//!
+//! A program whose cycles go through `any` values has the word too (`Cx::traces_any`), for the
+//! cycle collector: there it says only how to trace the object the data pointer leads to.
 
 use velt_sema::hir::{self, DefId, Nothing, TyId, TyKind};
 
@@ -32,6 +35,7 @@ use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, Cx, FnLower, Work};
+use crate::lower::record::Overview;
 use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// The weak slot of an `any` table (module docs), after the member slots (any_has.rs's 11).
@@ -41,6 +45,9 @@ pub(super) const SLOT_WEAK: i128 = 12;
 pub(in crate::lower) enum WeakSlot {
     No,
     Opaque,
+    /// The object's class is known at run time: its own table has its trace glue. Only where the
+    /// slot is read by cycle collections alone.
+    Table,
     Trace(Const),
 }
 
@@ -65,12 +72,21 @@ impl WeakUse {
 
 impl Cx<'_> {
     /// The weak slot of the `any` table of `t` (module docs).
+    ///
+    /// Where only a cycle collection reads it (`Cx::traces_any`), it is the trace glue of a counted
+    /// object, 1 for one that refers to nothing, or 2 for one of a tracked class with a table.
     pub(in crate::lower) fn weak_slot(&mut self, t: TyId) -> WeakSlot {
-        if !self.weak_keyable(t) {
+        let object = match self.weak_object() {
+            true => self.weak_keyable(t),
+            false => (self.is_class(t) || self.boxed(t)) && self.counted(t),
+        };
+        if !object {
             return WeakSlot::No;
         }
         if self.traceable(t) && self.object_refers(t) {
             WeakSlot::Trace(Const::Func(self.func(Work::Glue(Glue::Trace, t))))
+        } else if !self.weak_object() && !self.traceable(t) && self.tracked_class(t) {
+            WeakSlot::Table
         } else {
             WeakSlot::Opaque
         }
@@ -279,16 +295,52 @@ impl FnLower<'_, '_> {
         self.build_agg(t, vec![live, v])
     }
 
-    /// The trace glue's step into a dynamic value at `place`: visit its data pointer when its
-    /// weak word says it is a counted object. An interface value (`iface`) finds the word in
-    /// the `any` table its interface table keeps.
-    pub(super) fn trace_dyn(
+    /// The trace glue's step into the interface value at `place`, whose table keeps an `any` table: as
+    /// the `any` of its object ([`Self::trace_as_any`]).
+    pub(super) fn trace_iface_as_any(
         &mut self,
         place: Place,
         tv: (crate::vir::Local, crate::vir::Local),
-        iface: bool,
     ) {
-        let mut desc = Operand::Copy(proj(&place, Proj::Field(1)));
+        let table = Operand::Copy(proj(&place, Proj::Field(1)));
+        let done = self.new_block();
+        let has = self.non_null(table.clone());
+        self.when(has, done);
+        let desc = self.dispatch(table, super::glue::SLOT_NAME);
+        let has = self.non_null(desc.clone());
+        self.when(has, done);
+        let any = self.cx.any_ty();
+        let any = self.cx.ty(any);
+        let value = Place::local(self.temp(any));
+        let data = Operand::Copy(proj(&place, Proj::Field(0)));
+        self.assign(proj(&value, Proj::Field(0)), Rvalue::Use(data));
+        self.assign(proj(&value, Proj::Field(1)), Rvalue::Use(desc));
+        self.trace_as_any(value, tv);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// The trace glue's step into the dynamic value at `place`, by the glue of an `any`
+    /// ([`Self::trace_dyn`]): the types it may hold are listed there alone. In the glue of each
+    /// interface type they were most of the code of a program with many of them.
+    pub(super) fn trace_as_any(
+        &mut self,
+        place: Place,
+        tv: (crate::vir::Local, crate::vir::Local),
+    ) {
+        let any = self.cx.any_ty();
+        let args = vec![
+            self.addr(place),
+            Operand::Copy(Place::local(tv.0)),
+            Operand::Copy(Place::local(tv.1)),
+        ];
+        self.call_glue(super::Glue::TraceIn, any, args);
+    }
+
+    /// Body of the trace glue of an `any` at `place`: visit its data pointer when its weak word
+    /// says it is a counted object.
+    pub(super) fn trace_dyn(&mut self, place: Place, tv: (crate::vir::Local, crate::vir::Local)) {
+        let desc = Operand::Copy(proj(&place, Proj::Field(1)));
         let data = Operand::Copy(proj(&place, Proj::Field(0)));
         let done = self.new_block();
         let has_desc = self.rvalue_temp(
@@ -296,14 +348,6 @@ impl FnLower<'_, '_> {
             Rvalue::Binary(BinOp::Ne, desc.clone(), cint(0, Ty::Ptr)),
         );
         self.when(has_desc, done);
-        if iface {
-            desc = self.dispatch(desc, super::glue::SLOT_NAME);
-            let has = self.rvalue_temp(
-                Ty::Bool,
-                Rvalue::Binary(BinOp::Ne, desc.clone(), cint(0, Ty::Ptr)),
-            );
-            self.when(has, done);
-        }
         let word = self.dispatch(desc.clone(), SLOT_WEAK);
         let held = self.rvalue_temp(
             Ty::Bool,
@@ -312,6 +356,9 @@ impl FnLower<'_, '_> {
         let (visit, boxed) = (self.new_block(), self.new_block());
         self.branch(held, visit, boxed);
         self.switch_to(visit);
+        if !self.cx.weak_object() {
+            self.visit_by_table(word.clone(), data.clone(), tv, done);
+        }
         let tf = self.weak_word_trace(word);
         self.call_visit(tv, data.clone(), tf);
         self.goto(done);
@@ -358,14 +405,14 @@ impl Cx<'_> {
     /// The function types a dynamic value may hold in a box of its own (`trace_dyn_fn`) whose
     /// environment the trace glue visits, sorted; found once per pass.
     pub(in crate::lower) fn held_fns(&mut self) -> std::rc::Rc<[TyId]> {
-        crate::lower::record::answer("held_fns", (), || self.find_held_fns())
+        crate::lower::record::answer("held_fns", (), |o| self.find_held_fns(o))
     }
 
-    fn find_held_fns(&mut self) -> std::rc::Rc<[TyId]> {
+    fn find_held_fns(&mut self, o: Overview<'_>) -> std::rc::Rc<[TyId]> {
         if let Some(fns) = &self.refs.held_fns {
             return fns.clone();
         }
-        let mut fns: Vec<TyId> = (self.boxing.dyn_types.all().copied())
+        let mut fns: Vec<TyId> = (self.boxing.dyn_types.all(o).copied())
             .filter(|&t| matches!(self.kind(t), TyKind::FnPtr { .. }))
             .collect();
         fns.sort_by_key(|t| t.0);

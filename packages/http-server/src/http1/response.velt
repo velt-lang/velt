@@ -30,7 +30,7 @@ import { HeadParts, TYPE_BYTES, TYPE_HTML, TYPE_JSON, TYPE_SSE, TYPE_TEXT } from
 import { bodyGone, endOpen, handOut, later, SharedBody, writeOpen } from "./open_body";
 import { Out } from "./out";
 import { endEarly, writeStreamBody } from "./stream_body";
-import { setHeader, writeHead, writeSwitch, writeWhole } from "./write_head";
+import { sendAtOnce, setHeader, writeHead, writeSwitch, writeWhole } from "./write_head";
 
 /// How many bytes of a streamed body may wait to be sent before `write` waits.
 const QUEUED: number = 65536;
@@ -207,8 +207,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
     this.switched = true;
     this.keepAlive = false;
     writeSwitch(out, protocol, fields);
-    this.conn.writeBytesLater(out.buf, 0, out.length as number);
-    out.length = 0;
+    sendAtOnce(this.conn, out);
     return this.conn;
   }
 
@@ -341,7 +340,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
       } catch (e) {
         this.emptied();
         this.connectionFailed();
-        throw clientGone(e.code);
+        throw clientGone(e instanceof IoError ? e.code : "ECONNRESET");
       }
       this.emptied();
     }
@@ -376,7 +375,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
       await taken(this.conn, QUEUED, this.writeMs);
     } catch (e) {
       this.connectionFailed();
-      throw clientGone(e.code);
+      throw clientGone(e instanceof IoError ? e.code : "ECONNRESET");
     }
   }
 

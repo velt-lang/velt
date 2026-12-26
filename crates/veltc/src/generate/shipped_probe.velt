@@ -1,55 +1,7 @@
-import { CellKind, ParamSink, RowSource, readRows, writeParams } from "velt/db";
-
 type P = { x: number };
-
-class Rows implements RowSource {
-  columnCount(): i64 {
-    return 0;
-  }
-  columnName(i: i64): string {
-    return "";
-  }
-  next(): bool {
-    return false;
-  }
-  kind(i: i64): CellKind {
-    return CellKind.Null;
-  }
-  bool(i: i64): bool {
-    return false;
-  }
-  int(i: i64): i64 {
-    return 0;
-  }
-  float(i: i64): f64 {
-    return 0;
-  }
-  text(i: i64): string {
-    return "";
-  }
-  blob(i: i64): u8[] {
-    return [];
-  }
-  json(i: i64): string {
-    return "";
-  }
-}
-
-class Sink implements ParamSink {
-  object(): void {}
-  name(name: string): void {}
-  int(v: i64): void {}
-  uint(v: u64): void {}
-  float(v: f64): void {}
-  bool(v: bool): void {}
-  null(): void {}
-  text(v: string): void {}
-  blob(v: u8[]): void {}
-}
 
 function main() {
   const p = JSON.parse<P>('{"x":1}');
   console.log(JSON.stringify(p), JSON.stringify(p, (key, v: JsonValue) => v));
   console.log(deepEqual(p, p));
-  console.log(readRows<P, Rows>(new Rows()).length, writeParams<P, Sink>(new Sink(), p));
 }

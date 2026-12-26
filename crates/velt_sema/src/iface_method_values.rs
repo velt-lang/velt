@@ -78,6 +78,9 @@ pub(crate) struct MethodValues {
     /// The same of a record (`r[k]`), which holds an object literal's methods at most: a class's
     /// are no properties of its objects.
     pub record_read_computed: bool,
+    /// Where the program reads a member by its name (`o.f`, `{ f } = o`; the name's place):
+    /// whether every check of it found a field, which no method is (`crate::detached_methods`).
+    pub field_reads: FxHashMap<Span, bool>,
 }
 
 /// A function not written in an object literal, stored as its property `name`
@@ -99,6 +102,11 @@ pub(crate) struct StoredRead {
     /// The literal is of an object type, not an interface's: only a call the program writes
     /// passes it as `this`, so a property the program never calls as a method is no difference.
     pub plain: bool,
+    /// A spread or `...rest` of a `Partial` of this interface copies its method `name`
+    /// (`body/expr/partial_own.rs`), an own property of an object literal: no difference unless
+    /// one written as the interface, or one converting to it, has a method of that name reading
+    /// `this`.
+    pub partial_of: Option<DefId>,
 }
 
 /// The methods Node's runtime calls on an object without the program writing the call: string
@@ -115,6 +123,9 @@ pub(crate) fn check(cx: &mut Ctx) {
     if reads.is_empty() {
         return;
     }
+    let (copied, stored) = reads.into_iter().partition(|r| r.partial_of.is_some());
+    reads = stored;
+    check_copied(cx, copied);
     let (names, mut sigs) = this_methods(cx);
     if names.is_empty() {
         return;
@@ -163,7 +174,62 @@ pub(crate) fn check(cx: &mut Ctx) {
     }
 }
 
+/// Report the methods of a `Partial` a spread copies where an object literal's reads `this`
+/// ([`StoredRead::partial_of`]).
+fn check_copied(cx: &mut Ctx, reads: Vec<StoredRead>) {
+    let mut seen = FxHashSet::default();
+    for r in reads {
+        let Some(of) = r.partial_of else { continue };
+        let mut from = cx.converting_to(of);
+        from.push(of);
+        let slots = &cx.object_impls.method_values.this_slots;
+        let reads_this = slots.iter().any(|(d, slot)| {
+            from.contains(d)
+                && (cx.iface(*d)).is_some_and(|i| i.methods[*slot as usize].name == r.name)
+        });
+        if reads_this && seen.insert((r.span.file, r.span.lo, r.span.hi)) {
+            let (name, iname) = (&r.name, cx.iface_name(of));
+            cx.error(
+                velt_common::Diagnostic::error(
+                    format!("a copy of a `Partial<{iname}>` is not supported yet where the method `{name}` of an object literal uses `this`"),
+                    r.span,
+                )
+                .with_note("Node calls the copied method with the new object as `this`, while Velt keeps the object it was read from")
+                .with_note(format!("write `{name}` in that literal without `this`, or give the copy a method of its own")),
+            );
+        }
+    }
+}
+
 impl FnCx<'_, '_> {
+    /// The member named at `name` is read as a field.
+    pub(crate) fn note_field_read(&mut self, name: Span) {
+        if !self.cx.scopes[self.module].is_std {
+            let reads = &mut self.cx.object_impls.method_values.field_reads;
+            reads.entry(name).or_insert(true);
+        }
+    }
+
+    /// `read` checks the member named at `name`, which counts as a field only where each check of
+    /// it notes one: a closure's body may be checked with parameters of other types first.
+    pub(crate) fn field_read_or_not<R>(
+        &mut self,
+        name: Span,
+        read: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if self.cx.scopes[self.module].is_std {
+            return read(self);
+        }
+        let reads = &mut self.cx.object_impls.method_values.field_reads;
+        let before = reads.remove(&name);
+        let r = read(self);
+        let reads = &mut self.cx.object_impls.method_values.field_reads;
+        if before == Some(false) || !reads.contains_key(&name) {
+            reads.insert(name, false);
+        }
+        r
+    }
+
     /// Record the properties `names` ([`Self::method_call_names`]) the checked call `h` calls
     /// as methods (`MethodValues::called`), unless `h` calls a class's (or struct's) own
     /// method, directly or through its table: an object literal's property is never one.
@@ -352,6 +418,6 @@ fn this_methods(cx: &Ctx) -> (MethodNames, Vec<(String, Span, Sig)>) {
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
-    MethodValues { this_slots, reads, called, called_computed, read_computed, record_read_computed }
-    StoredRead { name, read, span, methods, sig, dynamic, plain }
+    MethodValues { this_slots, reads, called, called_computed, read_computed, record_read_computed, field_reads }
+    StoredRead { name, read, span, methods, sig, dynamic, plain, partial_of }
 }

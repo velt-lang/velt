@@ -66,7 +66,7 @@ impl FnLower<'_, '_> {
             self.switch_to(yes);
             let data = Operand::Copy(proj(p, Proj::Field(0)));
             let fut = self.dyn_box_take(data, plain);
-            let w = self.widen_fut(fut, plain, ty, false);
+            let w = self.widen_fut(fut, plain, ty, false, None);
             self.move_into(w, out);
             self.goto(done);
             self.switch_to(no);
@@ -84,7 +84,7 @@ impl FnLower<'_, '_> {
         // The slot's promise holds a share of the held one: the `any` is released.
         self.drop_glue(p.clone(), from);
         let held = self.cx.awaited_any_promise();
-        let w = self.widen_fut(Operand::Copy(Place::local(fut)), held, ty, false);
+        let w = self.widen_fut(Operand::Copy(Place::local(fut)), held, ty, false, None);
         self.move_into(w, out);
         self.goto(done);
         self.switch_to(no);
@@ -432,25 +432,7 @@ impl FnLower<'_, '_> {
 
     /// `new TypeError(msg)`, owned.
     fn new_type_error(&mut self, msg: &str, te: TyId) -> Operand {
-        let TyKind::Adt(d, _) = self.cx.kind(te) else {
-            super::ice("`TypeError` is not a class")
-        };
-        let str_ty = self.cx.intern(TyKind::Str);
-        let span = velt_common::Span::DUMMY;
-        let lit = hir::Expr {
-            kind: hir::ExprKind::Lit(hir::Lit::Str(msg.to_string())),
-            ty: str_ty,
-            span,
-        };
-        let new = hir::Expr {
-            kind: hir::ExprKind::New {
-                def: d,
-                type_args: vec![],
-                args: vec![lit],
-            },
-            ty: te,
-            span,
-        };
+        let new = self.type_error_new(msg, te);
         let v = self.expr(&new);
         if let Operand::Copy(p) = &v {
             self.take_temp(p);

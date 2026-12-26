@@ -536,9 +536,11 @@ const ALONE: &[(&str, &str, &str)] = &[
 fn a_program_reaching_one_module_links_its_object() {
     use velt_common::std_hooks::{prebuilt, HOOKS};
     let tested = |m: &str| m == "lang_hooks_prebuilt_probe" || ALONE.iter().any(|(t, ..)| *t == m);
-    // The executor's modules have an object on WebAssembly only (tests/prebuilt_executor_wasm.rs).
-    let native =
-        |m: &'static str| prebuilt::for_target(prebuilt::object_of(m, false), false, false);
+    // The executor's object needs others': tests/prebuilt_executor_native.rs.
+    let native = |m: &'static str| {
+        let object = prebuilt::object_of(m, false);
+        object != prebuilt::EXECUTOR && prebuilt::for_target(object, false, false)
+    };
     for h in (HOOKS.iter()).filter(|h| h.prebuilt && native(h.module_entry)) {
         assert!(tested(h.module_entry), "add {} to ALONE", h.module_entry);
     }
@@ -589,6 +591,7 @@ fn warm(dir: &Path) {
     let warm = no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["cache", "warm"])
         .current_dir(dir)
+        .env("VELT_UNITS", "off")
         .env("VELT_STD", std_in(dir))
         .env("VELT_SHARE", &share)
         .env("VELT_BUILD_CACHE", dir.join("cache"))

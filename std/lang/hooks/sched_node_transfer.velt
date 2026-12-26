@@ -102,17 +102,20 @@ export function transfer(f: usize, glue: usize, hdrPoll: usize): bool {
     // for is shared on: dropped on the other task with the node, it would touch that hub from
     // there (sched_share_alias.velt `forget`). Its claim and its quiet drop keep the hub's block.
     al.forget(n);
+    al.wrapsAway(n);
   }
   return true;
 }
 
 /**
  * [`transfer`] of node `n`, a promise of this task's, with nothing to transfer: in line for one that
- * is in no list and stands for no other promise.
+ * is in no list and neither stands for nor wraps another promise.
  */
 @inline("always")
 export function handPlain(n: usize): void {
-  if ((m.load32(n + nd.N_FLAGS) & (ls.WAITS | lt.LISTED | al.ALIASED | HANDED_OVER)) === 0) {
+  if (
+    (m.load32(n + nd.N_FLAGS) & (ls.WAITS | lt.LISTED | al.ALIASED | al.WRAPS | HANDED_OVER)) === 0
+  ) {
     m.or32(n + nd.N_FLAGS, HANDED_OVER);
   } else {
     transfer(n + nd.N_HEAD, 0, fnAddress(nd.nodePoll));
@@ -201,4 +204,38 @@ function transferResult(n: usize): void {
       stateDrop(g, n + nd.N_HEAD + 16);
     }
   }
+}
+
+/**
+ * Whether promise `f`, which a call gave for `spawn`, is a lazy one that the task that made it runs,
+ * which starts it then, as any promise handed over is: its result is transferred where it finishes,
+ * and not on the new task while the first one may still change the objects (velt_vir
+ * `async_fn/hand.rs`). It is one that awaits promises that task runs (sched.velt `schedBox`: a `Promise.all`
+ * a function returned, a converted promise), or a call given objects it holds (`schedCallStays`).
+ * Any other is an async function's call that didn't run yet: the new task runs it from its start.
+ */
+export function schedPromiseStays(f: usize): bool {
+  const n = lazyNode(f);
+  return n !== 0 && m.ld(n + nd.N_CX) === nd.STAYS;
+}
+
+/**
+ * Promise `f` is of a call that a function returns: the call was given objects that this task may
+ * hold, so it runs here if `f` is lazy and goes to `spawn` (`schedPromiseStays`).
+ */
+export function schedCallStays(f: usize): void {
+  const n = lazyNode(f);
+  if (n !== 0) {
+    m.st(n + nd.N_CX, nd.STAYS);
+  }
+}
+
+/** The node of promise `f`, 0 unless it is one that didn't start. */
+@inline("always")
+function lazyNode(f: usize): usize {
+  if (m.ld(f) !== fnAddress(nd.nodePoll)) {
+    return 0;
+  }
+  const n = nd.nodeOf(f);
+  return (m.load32(n + nd.N_FLAGS) & (nd.STARTED | nd.FINISHED)) === 0 ? n : 0;
 }

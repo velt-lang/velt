@@ -12,6 +12,8 @@ use crate::vir::SrcLoc;
 pub(super) enum Work {
     /// A user function instance (monomorphized with concrete type args).
     Fn(DefId, Vec<TyId>),
+    /// One whose caller takes the tuple it returns apart (apart_returns.rs).
+    Apart(DefId, Vec<TyId>),
     /// Per-type compiler-generated glue.
     Glue(Glue, TyId),
     /// Borrow-ABI adapter around a function instance (function values, virtual/dyn calls).
@@ -103,6 +105,9 @@ pub(super) enum Work {
     Poll(DefId, Vec<TyId>),
     /// `(state: ptr)` drop function of an async function instance.
     AsyncDrop(DefId, Vec<TyId>),
+    /// `(state: ptr)`: the unstarted state of an async function instance goes to another task
+    /// (async_fn/hand.rs).
+    AsyncHand(DefId, Vec<TyId>),
     /// `(state: ptr)`: request the awaited close of an async generator instance (sets
     /// `CLOSE_BIT`; async_fn/generator.rs).
     AsyncCloseStart(DefId, Vec<TyId>),
@@ -112,6 +117,9 @@ pub(super) enum Work {
     /// `(state: ptr) -> u32`: close a generator instance for `return()` and report how
     /// (async_fn/generator.rs `build_gen_return`).
     GenReturn(DefId, Vec<TyId>),
+    /// `(state: ptr, out: ptr)`: the error a generator instance threw, from its result slot, as
+    /// an `any` (async_fn/gen_error.rs).
+    GenError(DefId, Vec<TyId>),
     /// Poll / drop of the promise-value wrapper of a throwing async function (async_fn/value.rs).
     ValuePoll(DefId, Vec<TyId>),
     ValueDrop(DefId, Vec<TyId>),
@@ -149,6 +157,13 @@ pub(super) enum Work {
     /// `(state: ptr)`: the initializer of module state slots `from..to` (module_state.rs):
     /// the state's own (`0..deferred`), or the root file's slots its `main` initializes.
     ModuleInit(u32, u32),
+    /// `(state: ptr)`: the initializer of one module state slot, in a program for `velt dev`
+    /// alone: `ModuleInit` calls it, and a reload that changed it runs it over the running value
+    /// (module_state.rs, std's module_blocks.velt `takeOver`).
+    ModuleSlot(u32),
+    /// `(out: ptr)`: the value of a constant evaluated at each use, in a program for `velt dev`
+    /// alone (constant_fn.rs).
+    Constant(DefId),
     /// `(state: ptr)`: the module state's drop at exit when a slot is a `weak` module `let`
     /// (weak_globals.rs); otherwise the state tuple's drop glue.
     ModuleDrop,
@@ -189,6 +204,7 @@ impl Cx<'_> {
             | Work::ByMode(w)
             | Work::Deferred(w) => return self.place_of(w),
             Work::Fn(def, _)
+            | Work::Apart(def, _)
             | Work::Tracked(def, ..)
             | Work::Frozen(def, ..)
             | Work::Poll(def, _) => ("lowering", *def),
@@ -199,9 +215,11 @@ impl Cx<'_> {
             | Work::EnvTrace(def, _)
             | Work::EnvTransfer(def, _)
             | Work::AsyncDrop(def, _)
+            | Work::AsyncHand(def, _)
             | Work::AsyncCloseStart(def, _)
             | Work::GenThrow(def, _)
             | Work::GenReturn(def, _)
+            | Work::GenError(def, _)
             | Work::ValuePoll(def, _)
             | Work::ValueDrop(def, _)
             | Work::GenNew(def, _)

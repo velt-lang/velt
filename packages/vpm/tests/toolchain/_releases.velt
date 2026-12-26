@@ -100,13 +100,13 @@ export class FileServer {
     this.signed("/releases/download/index/releases.json", utf8Encode(text), by);
   }
 
-  async #run(): Promise<void, Error> {
+  async #run(): Promise<void> throws Error {
     while (true) {
       this.#answer(await this.#listener.accept()).catch((e) => {});
     }
   }
 
-  async #answer(conn: TcpStream): Promise<void, Error> {
+  async #answer(conn: TcpStream): Promise<void> throws Error {
     try {
       let head = "";
       while (!head.includes("\r\n\r\n")) {

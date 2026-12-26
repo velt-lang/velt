@@ -1,0 +1,71 @@
+// check: no leaks
+// A record cast to an object type with a field the record holds at another type, which has to be
+// converted: a write to what that field holds would go to a copy. Unless the cast's result is only
+// read down to primitives, the cast stops with a `TypeError`, wherever the value goes. No Node twin:
+// Node prints 5 for each.
+type Q = { a: { z: number; y?: number } };
+type Xs = { xs: { z: number; y?: number }[] };
+const make = (): Record<string, { z: number }> => ({ a: { z: 1 } });
+function param(o: Q): void {
+  o.a.z = 5;
+}
+function part(a: Q["a"]): void {
+  a.z = 5;
+}
+class Holder {
+  o: Q;
+  constructor(o: Q) {
+    this.o = o;
+  }
+}
+try {
+  param(make() as unknown as Q);
+  console.log("parameter went on");
+} catch (e) {
+  console.log("parameter:", (e as Error).message);
+}
+try {
+  const o = make() as unknown as Q;
+  part(o.a);
+  console.log("a field's value went on");
+} catch (e) {
+  console.log("a field's value:", (e as Error).message);
+}
+try {
+  const { a } = make() as unknown as Q;
+  a.z = 5;
+  console.log("destructured went on");
+} catch (e) {
+  console.log("destructured:", (e as Error).message);
+}
+try {
+  const h = new Holder(make() as unknown as Q);
+  h.o.a.z = 5;
+  console.log("in a field went on");
+} catch (e) {
+  console.log("in a field:", (e as Error).message);
+}
+try {
+  const xs = [make() as unknown as Q];
+  xs[0].a.z = 5;
+  console.log("in an array went on");
+} catch (e) {
+  console.log("in an array:", (e as Error).message);
+}
+try {
+  const r = make();
+  const o = r as unknown as Q;
+  r["a"].z = 5;
+  console.log(o.a.z);
+  console.log("through the record went on");
+} catch (e) {
+  console.log("through the record:", (e as Error).message);
+}
+try {
+  const r: Record<string, { z: number }[]> = { xs: [{ z: 1 }] };
+  const o = r as unknown as Xs;
+  o.xs.push({ z: 2 });
+  console.log("an array's elements went on");
+} catch (e) {
+  console.log("an array's elements:", (e as Error).message);
+}

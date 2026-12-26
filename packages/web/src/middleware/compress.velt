@@ -142,7 +142,7 @@ class CancelsFirst implements AsyncIterable<u8[], IoError>, AsyncIterator<u8[], 
     return this;
   }
 
-  async next(): Promise<IteratorResult<u8[]>, IoError> {
+  async next(): Promise<IteratorResult<u8[]>> throws IoError {
     try {
       return await this.gen.next();
     } catch (e) {

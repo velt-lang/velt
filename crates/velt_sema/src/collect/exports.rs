@@ -548,13 +548,7 @@ fn list_members(
         match imported {
             Some(s) => Some(s),
             None => {
-                let prefix = format!("{}.", n.name.name);
-                names.extend(
-                    cx.scopes[t]
-                        .items
-                        .keys()
-                        .filter_map(|k| k.strip_prefix(&prefix).map(str::to_string)),
-                );
+                names.extend(cx.scopes[t].items.members_of(&n.name.name));
                 None
             }
         }

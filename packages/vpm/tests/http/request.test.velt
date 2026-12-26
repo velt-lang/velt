@@ -38,7 +38,8 @@ async function failure(
     const r = await request(method, url, options);
     return `answered ${r.status}`;
   } catch (e) {
-    return (e.unanswered ? "unanswered: " : "refused: ") + e.message;
+    const unanswered = e instanceof HttpError && e.unanswered;
+    return (unanswered ? "unanswered: " : "refused: ") + e.message;
   }
 }
 

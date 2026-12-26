@@ -35,7 +35,7 @@ async function outcome(p: Promise<void, IoError>): Promise<string> {
     await p;
     return "ok";
   } catch (e) {
-    return `${e.code} ${e.message}`;
+    return e instanceof IoError ? `${e.code} ${e.message}` : `${e}`;
   }
 }
 

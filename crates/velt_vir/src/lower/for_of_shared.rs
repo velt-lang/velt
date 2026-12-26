@@ -75,6 +75,10 @@ impl FnLower<'_, '_> {
             self.note_view_test(&hdr, &is);
             is
         });
+        if view.is_some() && self.unnamed(binding) {
+            self.for_of_unread(label, (&arr, aty, k), body);
+            return self.pop_scope();
+        }
         let first = self.loop_start();
         let (cond_bb, body_bb, exit) = (self.new_block(), self.new_block(), self.new_block());
         self.goto(cond_bb);
@@ -103,8 +107,8 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(k), Rvalue::Use(next));
         // Elements the body leaves where they are (sema `ForOf::elems_stay`) live as long as the
         // array the loop holds: the binding points at its element without a share. Not in a
-        // program with proxies, whose traps a field access in the body may run.
-        let mut bare = elems_stay && !consume && !is_view && !self.cx.has_proxies();
+        // program with proxies, whose traps a read in the body may run.
+        let mut bare = elems_stay && !consume && !is_view && self.runs_no_trap(body);
         // An `Atomic` is used where it is, not in a copy (atomic_held.rs).
         let stays = self.atomics_stay(elem, body) || self.std_keeps_atomics(elem);
         let in_place = !consume && !is_view && stays;
@@ -141,6 +145,10 @@ impl FnLower<'_, '_> {
                 self.own_place(e.clone(), elem);
             }
             self.lend_element(binding);
+            if !is_view {
+                let place = (held == ArrayHeld::Frame).then_some(iter);
+                self.refers_to_element(binding, place);
+            }
             self.bind_declared((binding, how, share_elems), stores, &e, elem, false);
         }
         // Given to the object its conversion makes, when that is its only use (loop_element.rs).

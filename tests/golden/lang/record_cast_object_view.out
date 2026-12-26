@@ -1,9 +1,38 @@
-5 5
-7 a,b 5,7 true false
-17 {"a":5,"b":17}
-a 5
-b 17
-3 2
-Lovelace Ada Lovelace
-true 5
-9 9
+5 5 true true
+{ p: 8, s: 3 } { p: 8, s: 3 } 3 true [ 'p', 's' ] {"p":8,"s":3}
+{ p: 8, z: 'z' } undefined false
+p
+z
+the record
+2:1 2:2 { precision: 2, name: 'a', scale: 2 }
+{ a: { n: 5 }, b: { n: 2 } } true
+{ xs: [ 1, 2, 3 ] } true
+7 7
+{ mode: 'off' }
+{ p: 4 }
+{ p: 41 } 9
+100 2 2
+true z
+8 8
+[{"n":16},{"n":0,"m":0}] { n: 0, m: 0 }
+12
+[ 2, 2, 2 ]
+5
+8
+2
+5
+7
+8
+9
+10
+11
+36
+1 6
+51
+3
+70
+12
+13
+14
+5 11 true
+9 8 3

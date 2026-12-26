@@ -15,7 +15,7 @@ import { sameDirectory } from "../files/real";
 import { Lockfile } from "../lock/lockfile";
 import { Locations } from "../registry/locations";
 import { Unreachable } from "../registry/unreachable";
-import { VpmError } from "../vpm_error";
+import { asVpmError, VpmError } from "../vpm_error";
 import { Candidate } from "./candidate";
 import { Provider } from "./provider";
 import { conflict, describeWant, overriddenVersion, Selected, twoSources } from "./report";
@@ -99,7 +99,7 @@ async function solve(
       try {
         return await solve(select({ selected, pending }, asked, candidate, provider.std), provider);
       } catch (e) {
-        first = first ?? e;
+        first = first ?? asVpmError(e);
       }
     }
     if (first != null) {
@@ -121,7 +121,7 @@ async function solveRoot(
     if (!provider.usedCache || e instanceof Unreachable) {
       throw e;
     }
-    first = e;
+    first = asVpmError(e);
   }
   // A locked version from the cache is the only candidate offered for its name; when that leaves no
   // solution (the manifest gained a requirement it doesn't meet), solve again with every version the
@@ -132,7 +132,7 @@ async function solveRoot(
   } catch (e) {
     // Offline that fails on the index: the first error is the one to fix, shown with why the registry
     // was needed.
-    throw e instanceof Unreachable ? new VpmError(`${first.message}\n${e.message}`) : e;
+    throw e instanceof Unreachable ? new VpmError(`${first.message}\n${e.message}`) : asVpmError(e);
   }
 }
 

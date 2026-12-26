@@ -100,6 +100,22 @@ pub const DROP_STATE_SLOT: &str = "std/lang/hooks/drop_queue::STATE:U32";
 /// std/lang/hooks/many_walk.velt, named the same way (lower/glue/many.rs, #2438).
 pub const MANY_VISITS_SLOT: &str = "std/lang/hooks/many_walk::VISITS:U64";
 
+/// The word `velt dev`'s host counts the swaps of functions in, for the loops that await a function
+/// of the version they were compiled with (lower/async_fn/suspend.rs `note_swaps`).
+pub const SWAPS_WORD: &str = "velt.lower.swaps";
+
+/// The nested begins of the transfer under way on a thread (0: none): std's `DEPTH` in
+/// std/lang/hooks/transfer.velt, named the same way (lower/transfer_map.rs `xfer_open`).
+pub const XFER_DEPTH_SLOT: &str = "std/lang/hooks/transfer::DEPTH:U32";
+
+/// The environment of the one function value the transfer under way is of (0: none): std's `FN`
+/// there (`xfer_is_fn`).
+pub const XFER_FN_SLOT: &str = "std/lang/hooks/transfer::FN:U64";
+
+/// The environment of the function called while the transfer that made it is set aside (0: none):
+/// std's `PARKED` there (`xfer_parked_for`).
+pub const XFER_PARKED_SLOT: &str = "std/lang/hooks/transfer::PARKED:U64";
+
 /// A constant's id: the 64-bit FNV-1a hash of its qualified name (`module::name`), stable across
 /// versions of a program, unlike its `DefId`.
 pub fn stable_id(qualified_name: &str) -> u64 {

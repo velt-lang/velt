@@ -9,10 +9,11 @@
 //! A default that throws is applied by the arrow itself instead (`defaults::untyped_param`),
 //! as is one whose parameter's type is written (`by: number = 2`, `defaults::in_callee`).
 
-use crate::body::defaults::undefined_only;
+use crate::body::defaults::takes_undefined;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind};
 use crate::hir::{self, Def, DefId, LocalId};
+use crate::units::asked::Question;
 
 /// Makes the functions of the program's arrows' defaults (module docs).
 pub(crate) fn default_fns(cx: &mut Ctx) {
@@ -20,8 +21,9 @@ pub(crate) fn default_fns(cx: &mut Ctx) {
     if cx.any.is_none() || cx.units_stage == crate::units::Stage::Std {
         return;
     }
-    let fns = crate::body::lazy_std::defs_of(cx, crate::units::kind::FN);
-    for d in fns.into_iter().map(|i| DefId(i as u32)) {
+    // std's arrows are left out below, and reading one of std's unit decodes it.
+    let own: Vec<DefId> = cx.defs_outside_std_unit(Question::Pass).collect();
+    for d in own {
         let DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
             continue;
         };
@@ -46,7 +48,7 @@ fn placed_params(cx: &Ctx, d: DefId) -> Vec<usize> {
     let fixed = f.params.len() - usize::from(f.rest);
     (f.params[..fixed].iter().enumerate())
         .filter(|(_, p)| p.default.is_some())
-        .filter(|(_, p)| cx.dynamic(p.ty).is_none() && undefined_only(cx, p.ty).is_none())
+        .filter(|(_, p)| cx.dynamic(p.ty).is_none() && !takes_undefined(cx, p.ty))
         .map(|(i, _)| i)
         .collect()
 }

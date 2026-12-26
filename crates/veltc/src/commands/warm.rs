@@ -18,9 +18,10 @@
 //! start `velt cache warm --background` after installing a version, except in CI (`$CI` set),
 //! whose cache goes with the runner, and when `$VELT_CACHE_WARM` is `off`.
 //!
-//! With `VELT_UNITS` and `VELT_UNITS_DISK` set, or with `VELT_UNITS=auto` (in the build cache), it
-//! first makes std's unit on disk for the std it finds (velt_sema `units`, #2943), which a check by units that finds none doesn't make: it is a
-//! whole-program check instead (`all_std::making`). Made whether or not the build cache is warm:
+//! It first makes std's unit on disk for the std it finds (velt_sema `units`, #2943), in the build
+//! cache or `VELT_UNITS_DISK`, which builds of programs with async code start from with
+//! `VELT_UNITS=auto` (`units_lowering::load`). A build that finds none doesn't make it: it is a whole-program build
+//! instead. `VELT_UNITS=off` makes none. Made whether or not the build cache is warm:
 //! an edit of std needs a unit of its own.
 
 use std::path::{Path, PathBuf};
@@ -44,20 +45,20 @@ pub fn warm_command(background: bool) -> Result<(), String> {
         eprintln!("velt: the build cache is off ($VELT_BUILD_CACHE): nothing to warm");
         return Ok(());
     };
-    if !background {
-        make_std_known();
+    // Also with a warm cache: std's unit may be gone, or be another std's, which only the
+    // warm-up itself looks at. It ends at once when nothing is missing.
+    if background {
+        return start_in_background();
     }
+    make_std_known();
     let Some(dir) = warm_dir() else {
         return Err("no warm-up programs: this velt has no share/velt/warm/".into());
     };
     let clang = velt_codegen_llvm::find_clang().is_some();
-    let marker = root.join("warm").join(marker_name(&toolchain_key(), clang));
+    let marker = velt_build_cache::warm_marker(&root, &toolchain_key(), clang);
     if marker.is_file() {
         eprintln!("velt: the build cache is warm for this velt already");
         return Ok(());
-    }
-    if background {
-        return start_in_background();
     }
     std::fs::create_dir_all(marker.parent().unwrap_or(&root))
         .map_err(|e| format!("cannot create `{}`: {e}", root.display()))?;
@@ -70,9 +71,7 @@ pub fn warm_command(background: bool) -> Result<(), String> {
     }
     let programs = programs(&dir);
     // The objects are thrown away: what counts is what codegen stored in the cache.
-    let out = root
-        .join("warm")
-        .join(format!("out-{}", std::process::id()));
+    let out = velt_build_cache::warm_out(&root);
     std::fs::create_dir_all(&out).map_err(|e| format!("cannot create `{}`: {e}", out.display()))?;
     let started = std::time::Instant::now();
     // Every prebuilt hook module, whether a warm-up program calls one of its hooks or not; first,
@@ -272,13 +271,13 @@ fn compile(program: &Path, cpu: Option<&str>, release: bool, out: &Path) -> bool
     cmd.status().is_ok_and(|s| s.success())
 }
 
-/// Make std's unit on disk ([`std_unit`]) where checks by units look for it: in
-/// `VELT_UNITS_DISK` with `VELT_UNITS` set, or in the build cache with `VELT_UNITS=auto`.
+/// Make std's unit on disk ([`std_unit`]) where builds and checks look for it: in
+/// `VELT_UNITS_DISK`, or in the build cache. Not with `VELT_UNITS=off`, and in the build cache
+/// not for `VELT_UNITS=1` or `2`, which look only in `VELT_UNITS_DISK`.
 fn make_std_unit() -> Result<(), String> {
     use crate::driver::all_std;
-    let units = std::env::var_os("VELT_UNITS").is_some_and(|v| !v.is_empty());
-    let disk = std::env::var_os("VELT_UNITS_DISK").filter(|d| units && !d.is_empty());
-    if disk.is_none() && !all_std::auto() {
+    let disk = std::env::var_os("VELT_UNITS_DISK").filter(|d| !d.is_empty());
+    if all_std::off() || disk.is_none() && all_std::by_units() {
         return Ok(());
     }
     let Some(dir) = all_std::units_dir() else {
@@ -286,7 +285,7 @@ fn make_std_unit() -> Result<(), String> {
     };
     if disk.is_none() {
         if let Some(root) = crate::build_cache::root() {
-            let cache = velt_build_cache::Cache::new(&root, u64::MAX);
+            let cache = crate::build_cache::with_limit(&root, u64::MAX);
             let _ = cache.own_dir_for_write("std-unit");
         }
     }
@@ -449,15 +448,6 @@ fn toolchain_key() -> velt_build_cache::Key {
     crate::build_cache::compiler_identity()
 }
 
-/// The marker of a warm-up by this toolchain. One with clang stores objects, which one without
-/// has not: clang installed later is work left to do.
-fn marker_name(toolchain: &velt_build_cache::Key, clang: bool) -> String {
-    match clang {
-        true => format!("{}-objects", toolchain.hex()),
-        false => toolchain.hex(),
-    }
-}
-
 /// The warm-up programs: the `.velt` files of `dir` by name, then those `programs.txt` there lists
 /// (one path per line, relative to `dir`; `#` starts a comment line).
 fn programs(dir: &Path) -> Vec<PathBuf> {
@@ -547,7 +537,8 @@ mod tests {
     #[test]
     fn a_warm_up_without_clang_does_not_count_for_one_with_it() {
         let key = velt_build_cache::Key([1; 32]);
-        assert_ne!(marker_name(&key, true), marker_name(&key, false));
+        let marker = |objects| velt_build_cache::warm_marker(Path::new("cache"), &key, objects);
+        assert_ne!(marker(true), marker(false));
     }
 
     /// The checkout's list names programs that exist (a golden renamed or removed would make

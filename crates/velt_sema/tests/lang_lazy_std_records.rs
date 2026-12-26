@@ -54,6 +54,8 @@ fn the_record_hooks_are_checked_only_for_a_program_that_may_convert_to_a_record(
     // but gives none for the parameter: `new Response` alone has one in its options.
     for body in [
         "const r: Record<string, number> = { a: 1 };\n  log(5);\n  console.log(r.a, new Response(\"a\").status);\n}\nfunction log<T>(x: T) {\n  console.error(\"failed:\", x);",
+        // An interface given one that has no default method.
+        "const r: Record<string, number> = { a: 1 };\n  log(r.a);\n  console.log(new Held().get().a);\n}\nfunction log<T>(x: T) {\n  console.error(\"failed:\", x);\n}\ninterface Store<T> {\n  get(): T;\n}\nclass Held implements Store<Record<string, number>> {\n  get(): Record<string, number> {\n    return { a: 1 };\n  }",
         "const r: Record<string, number> = { a: 1 };\n  console.log(new Leaf().load(r.a));\n}\nclass Repo<T> {\n  load(x: any): T {\n    return x;\n  }\n}\nclass Leaf extends Repo<number> {",
     ] {
         let names = unchecked(&ok_src(&format!("function main() {{\n  {body}\n}}\n")));
@@ -70,6 +72,10 @@ fn the_record_hooks_are_checked_only_for_a_program_that_may_convert_to_a_record(
         "const n = conv<Record<string, number>>({ a: 1 });\n  console.log(n.a);\n}\nfunction conv<T>(x: any): T {\n  return x;",
         // The type a class gives the one it extends, whose method is called through an interface.
         "const l: Loader = new Leaf();\n  l.load({ a: 1 });\n}\ninterface Loader {\n  load(x: any): void;\n}\nclass Repo<T> {\n  load(x: any): void {\n    keep<T>(x);\n  }\n}\nfunction keep<U>(x: any): U {\n  return x;\n}\nclass Mid<U> extends Repo<{ data: U }> {}\nclass Leaf extends Mid<Record<string, number>> implements Loader {",
+        // The type a class gives the interface it implements, whose default method runs with it,
+        // called through the interface or a bound (#7134).
+        "const s: Store<Record<string, number>> = new Held();\n  console.log(s.get().a);\n}\ninterface Store<T> {\n  raw(): any;\n  get(): T {\n    return this.raw() as T;\n  }\n}\nclass Held implements Store<Record<string, number>> {\n  raw(): any {\n    return { a: 1 };\n  }",
+        "console.log(first(new Held()));\n}\nfunction first<S extends Store<Record<string, number>>>(s: S): number {\n  return s.get().a;\n}\ninterface Store<T> {\n  raw(): any;\n  get(): T {\n    return this.raw() as T;\n  }\n}\nclass Held implements Store<Record<string, number>> {\n  raw(): any {\n    return { a: 1 };\n  }",
         // A type whose method takes a record, called through the `any`.
         "console.log(call(new Held()));\n}\nclass Held {\n  put(m: Record<string, number>): number {\n    return m.n;\n  }\n}\nfunction call<T>(x: T): any {\n  const a: any = x;\n  return a.put({ n: 6 });",
         // One only a class that extends the type argument has, or one that implements it; one

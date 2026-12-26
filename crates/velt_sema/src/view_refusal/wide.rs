@@ -44,6 +44,7 @@ impl Ctx<'_> {
                     parts.push((s, core));
                 }
             }
+            parts.extend(self.open_lists(have, want, known).unwrap_or_default());
             return Some(parts);
         }
         if self.dynamic(want).is_some() {
@@ -91,19 +92,15 @@ impl Ctx<'_> {
     /// [`Self::wide_fit`] of an object's optional field of type `have` where the view's isn't: the
     /// objects of a literal's array have one type (`[{ t: "a", x: 1 }, { t: "b", y: 2 }]`), at which
     /// each lacks what the others have. A read of one that is absent stops, as its conversion does.
-    pub(super) fn present_fit(
-        &mut self,
-        have: TyId,
-        want: TyId,
-        known: &mut Known,
-    ) -> Option<Vec<(TyId, TyId)>> {
+    pub(super) fn present_fit(&mut self, have: TyId, want: TyId, known: &mut Known) -> Option<Fit> {
         if !self.undefined_option(have) || !self.view_writes(have) {
             return None;
         }
         let core = self.view_core(have);
-        match self.one_type(core, want) {
-            true => Some(vec![]),
-            false => self.wide_fit(core, want, known),
+        match self.view_fit((core, false), (want, false)) {
+            Some(Fit::Same) => Some(Fit::Present),
+            Some(Fit::Checked(part)) => Some(Fit::Checked(part)),
+            _ => self.wide_fit(core, want, known).map(Fit::Wide),
         }
     }
 
@@ -127,6 +124,9 @@ impl Ctx<'_> {
         if let Some(parts) = self.element_parts(h, w, known) {
             return Some(parts);
         }
+        if self.only_primitives(h) && self.holds_each(h, w) {
+            return Some(vec![]);
+        }
         if self.objects_only(w) && self.union_members(self.view_core(w)).is_some() {
             return self.wide_fit(h, w, known);
         }
@@ -134,6 +134,15 @@ impl Ctx<'_> {
             Fit::Checked(part) => part.map(|p| vec![p]),
             _ => None,
         }
+    }
+
+    /// Is each value of type `have`, a primitive, one of type `want` (`string` of a `string | null`)?
+    fn holds_each(&mut self, have: TyId, want: TyId) -> bool {
+        let (h, w) = (self.view_core(have), self.view_core(want));
+        let of = self.union_members(h).unwrap_or_else(|| vec![h]);
+        let to = self.union_members(w).unwrap_or_else(|| vec![w]);
+        self.nothings_fit(have, want)
+            && (of.into_iter()).all(|h| to.iter().any(|&w| self.one_type(h, w)))
     }
 
     /// Is each nothing (`null`, `undefined`) a value of type `have` may be one of type `want`?
@@ -144,6 +153,19 @@ impl Ctx<'_> {
                 (!a.has_null() || b.has_null()) && (!a.has_undefined() || b.has_undefined())
             }
             (Some(_), None) => false,
+        }
+    }
+
+    /// Is `t` (or its payload) an enum, or a union with one, whose values an `any` holds as a
+    /// number or a string?
+    pub(crate) fn enum_in(&mut self, t: TyId) -> bool {
+        let core = self.view_core(t);
+        match self.union_members(core) {
+            Some(members) => members.into_iter().any(|m| self.enum_in(m)),
+            None => match *self.ty.kind(core) {
+                TyKind::Adt(d, _) => self.enum_info(d).is_some(),
+                _ => false,
+            },
         }
     }
 
@@ -166,7 +188,7 @@ impl Ctx<'_> {
 
     /// May an object of type `from` be one of object type `to`: has it each field that isn't
     /// optional?
-    pub(super) fn may_be(&self, from: TyId, to: TyId) -> bool {
+    pub(crate) fn may_be(&self, from: TyId, to: TyId) -> bool {
         match self.ty.kind(to) {
             TyKind::Adt(d, _) => (self.adt(*d)).is_some_and(|a| {
                 (a.fields.iter()).all(|f| f.optional || self.has_field(from, &f.name))
@@ -176,11 +198,13 @@ impl Ctx<'_> {
     }
 
     /// The object types cast to whose views are made only where the program could tell a copy
-    /// (`Views::looked`): the members of a union, those given without a cast, and those with a field
+    /// (`Views::looked`): the members of a union, those given without a cast, those a
+    /// record is cast to, and those with a field
     /// that may be wider than an object's, which any is where an object has a field of type `any`.
     pub(crate) fn told_targets(&mut self) -> Vec<TyId> {
         let views = &self.object_impls.views;
         let mut out = views.members.clone();
+        out.extend(views.records.iter().filter(|t| !views.members.contains(t)));
         for (t, _) in &views.given {
             if !out.contains(t) {
                 out.push(*t);

@@ -7,7 +7,7 @@
 <p>| call | thread |
 |------|--------|
 | <code>toHtml</code> | this one |
-| <code>toHtmlAsync</code> | the crate's |</p>
+| <code>toHtmlAsync</code> | the pool's |</p>
 <p>"Quotes" -- and ~~strike~~.</p>
 
 <h1>Velt and Rust</h1>
@@ -20,7 +20,7 @@ a copy of the text going in</li>
 </ul>
 <table><thead><tr><th>call</th><th>thread</th></tr></thead><tbody>
 <tr><td><code>toHtml</code></td><td>this one</td></tr>
-<tr><td><code>toHtmlAsync</code></td><td>the crate’s</td></tr>
+<tr><td><code>toHtmlAsync</code></td><td>the pool’s</td></tr>
 </tbody></table>
 <p>“Quotes” – and <del>strike</del>.</p>
 

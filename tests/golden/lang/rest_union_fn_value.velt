@@ -1,0 +1,61 @@
+// check: no leaks
+// A function value whose rest parameter takes a union (`...values: (string | number)[]`), `any`
+// or a value or `undefined`: held in a `const` while a call may throw, given to a function,
+// kept in a field and in a list, and returned.
+function parsed(text: string): number {
+  if (text == "") {
+    throw new Error("empty");
+  }
+  return text.length;
+}
+
+function run(text: string): string {
+  const join = (sep: string, ...values: (string | number)[]): string => values.join(sep);
+  const n = parsed(text);
+  return join("-", "a", n, text);
+}
+
+type Row = { name: string } | { id: number };
+
+function apply(f: (...rows: Row[]) => number, name: string): number {
+  return f({ name }, { id: parsed(name) });
+}
+
+console.log(run("two"));
+try {
+  console.log(run(""));
+} catch (e) {
+  console.log(e.message);
+}
+
+const count = (...rows: Row[]): number =>
+  rows.reduce((sum, r) => sum + ("id" in r ? r.id : r.name.length), 0);
+console.log(apply(count, "four"), apply((...rows) => rows.length, "x"));
+
+const held = {
+  show: (...values: (string | null)[]): string => values.map((v) => v ?? "none").join(),
+};
+const all: ((...values: (boolean | string)[]) => string)[] = [
+  (...values) => values.join("|"),
+  (...values) => `${values.length}`,
+];
+console.log(held.show("a", null), all.map((f) => f(true, "b")).join(" "));
+
+class Log {
+  write: (...parts: (string | undefined)[]) => void;
+  constructor(prefix: string, lines: string[]) {
+    this.write = (...parts) => {
+      lines.push(prefix + parts.map((p) => p ?? "-").join(""));
+    };
+  }
+}
+const lines: string[] = [];
+const log = new Log("> ", lines);
+log.write("a", undefined, "b");
+log.write();
+console.log(lines);
+
+function texts(sep: string): (...values: any[]) => string {
+  return (...values: any[]): string => values.map((v) => String(v)).join(sep);
+}
+console.log(texts("/")(1, "b", null, [2, 3]));

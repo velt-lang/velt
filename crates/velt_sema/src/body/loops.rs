@@ -222,6 +222,7 @@ impl FnCx<'_, '_> {
         let it = self.for_of_source(iter);
         let (frozen, first) = (frozen_source(self.cx, &it), self.f.locals.len());
         let root = source_root(self.cx, &it);
+        self.note_loop_misses(p.pattern.span, iter);
         if !self.for_of_map(iter, &it, p, out) && !self.for_of_entries(iter, &it, p, out) {
             self.for_of(it, p, out)
         }
@@ -441,13 +442,14 @@ impl FnCx<'_, '_> {
     fn loop_elements(&mut self, pattern: Span, first: usize, root: hir::LocalId) {
         let elems = self.f.locals[first..].iter().map(|l| l.span);
         let elems = elems.filter(|s| pattern.lo <= s.lo && s.hi <= pattern.hi);
-        self.cx.loop_roots.extend(elems.map(|s| (s, root)));
+        self.cx
+            .note_place(|p| p.loop_roots.extend(elems.map(|s| (s, root))));
     }
 
     fn frozen_elements(&mut self, pattern: Span, first: usize) {
         let elems = self.f.locals[first..].iter().map(|l| l.span);
         let elems = elems.filter(|s| pattern.lo <= s.lo && s.hi <= pattern.hi);
-        self.cx.frozen_elems.extend(elems);
+        self.cx.note_place(|p| p.frozen_elems.extend(elems));
     }
 
     /// The checked source of a `for...of` or `for await`: a record is an error (it is not
@@ -531,10 +533,11 @@ impl FnCx<'_, '_> {
             false => BindCtx::Elem { mutable },
         };
         let binding = self.pattern(p.pattern, elem, ctx);
-        let numbers = self.std_number_bindings(&binding, &it, true);
+        let mut again = self.std_number_bindings(&binding, &it, true);
+        self.flat_bindings(&binding, Some(p.body), &mut again);
         self.enter_loop(p.label, false);
         let mut b = self.block(p.body);
-        b.stmts.splice(0..0, numbers);
+        b.stmts.splice(0..0, again);
         let label = self.exit_loop().hir_label();
         self.pop_scope();
         let f = S::ForOf {

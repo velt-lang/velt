@@ -19,6 +19,7 @@ mod reload_support;
 mod test_dir;
 mod timed_output;
 mod zig_env;
+mod zig_home;
 
 const CARGO_TOML: &str = "[package]\nname = \"md\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"src/lib.rs\"\n\n# Its own workspace, wherever the package is.\n[workspace]\n";
 
@@ -116,18 +117,6 @@ fn project_with(dir: &Path, entry: &str) -> PathBuf {
     .unwrap();
     std::fs::write(app.join("src/main.velt"), MAIN).unwrap();
     app
-}
-
-/// A shared cache for zig across tests, as tests/c_sources.rs's.
-fn home(dir: &Path) -> PathBuf {
-    let home = dir.join("home");
-    let shared = std::env::temp_dir().join("velt-test-c-sources-zig-cache");
-    std::fs::create_dir_all(&shared).unwrap();
-    let cache = home.join("cache").join("zig");
-    std::fs::create_dir_all(&cache).unwrap();
-    #[cfg(unix)]
-    let _ = std::os::unix::fs::symlink(&shared, cache.join("build-cache"));
-    home
 }
 
 fn velt_command(dir: &Path, home: &Path, args: &[&str]) -> Command {
@@ -271,7 +260,7 @@ fn a_package_s_crate_builds_and_links_in_every_mode() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path());
     let o = velt(&app, &home, &["check"]);
     assert!(o.status.success(), "{}", text(&o));
@@ -320,6 +309,23 @@ fn a_package_s_crate_builds_and_links_in_every_mode() {
     assert_eq!(run(&app, &home, true), "43 3 5 70\n");
 }
 
+/// cargo builds a crate without the C runtime zig builds for the first library of a target, so `velt`
+/// says nothing of it, and leaves that to the first C library (tests/c_sources.rs, #6856).
+#[test]
+fn a_crate_says_nothing_of_the_c_runtime() {
+    let Some(_zig) = zig_env::zig("build a package's Rust crate") else {
+        return;
+    };
+    let dir = test_dir::TestDir::new();
+    project(dir.path());
+    // A home of its own: its cache has nothing.
+    let home = dir.path().join("empty-home");
+    let o = velt(&dir.path().join("md"), &home, &["native", "build"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("Built"), "{}", text(&o));
+    assert!(!text(&o).contains("C runtime"), "{}", text(&o));
+}
+
 /// A crate that doesn't compile says why, through the compiler's own message; one without its
 /// lockfile is refused before cargo runs; a declaration the crate's header contradicts is an
 /// error at the declaration.
@@ -329,7 +335,7 @@ fn a_crate_s_mistakes_are_reported() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path());
     let md = dir.path().join("md");
 
@@ -373,7 +379,7 @@ fn a_crate_without_headers_is_checked_against_its_generated_header() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project_with(dir.path(), "{ crate: \"native/md\" }");
     let md = dir.path().join("md");
     std::fs::remove_file(md.join("native/md/md.h")).unwrap();
@@ -560,7 +566,7 @@ fn a_crate_completes_calls_with_velt_native() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project_with(dir.path(), "{ crate: \"native/md\" }");
     let md = dir.path().join("md");
     std::fs::remove_file(md.join("native/md/md.h")).unwrap();
@@ -610,7 +616,7 @@ fn a_crate_completes_calls_with_velt_native() {
 }
 
 /// examples/apps/markdown, the worked example of a crate library: pulldown-cmark wrapped as the C
-/// library `cmark`, with `velt_native` for its asynchronous call.
+/// library `cmark`, its asynchronous call on the library's pool.
 fn markdown_example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/apps/markdown")
 }
@@ -630,24 +636,6 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// The example's copy of `velt_native` (a package ships what its crate builds from) is the
-/// toolchain's SDK, as it is now.
-#[test]
-fn the_markdown_example_s_velt_native_is_the_sdk_s() {
-    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/rust/velt_native");
-    let copy = markdown_example().join("native/velt_native");
-    for f in ["Cargo.toml", "src/lib.rs"] {
-        let (a, b) = (
-            std::fs::read_to_string(sdk.join(f)).unwrap(),
-            std::fs::read_to_string(copy.join(f)).unwrap(),
-        );
-        assert!(
-            a.replace("\r\n", "\n") == b.replace("\r\n", "\n"),
-            "examples/apps/markdown/native/velt_native/{f} differs from sdk/rust/velt_native's: copy it again"
-        );
-    }
-}
-
 /// The worked example builds pulldown-cmark from crates.io and prints its `demo.expected.txt`,
 /// in debug and release builds. Not in the pull request gate (it downloads the crate and its
 /// dependencies): the nightly's `c-headers` job runs it.
@@ -661,7 +649,7 @@ fn the_markdown_example_renders_with_pulldown_cmark() {
         "the markdown example's crate needs zig: set VELT_ZIG to a zig 0.17.1"
     );
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = dir.path().join("markdown");
     copy_tree(&markdown_example(), &app);
     let o = velt(&app, &home, &["check", "demo.velt"]);
@@ -691,5 +679,33 @@ fn the_markdown_example_renders_with_pulldown_cmark() {
             expected,
             "{args:?}"
         );
+    }
+    // A `toHtmlAsync` cancelled while its call renders leaves nothing of the crate's behind: the
+    // handle frees the cell and its HTML after C returned. `catchPanic` catches on Unix only.
+    #[cfg(unix)]
+    {
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/c_crates/markdown_cancelled.velt"),
+            app.join("cancelled.velt"),
+        )
+        .unwrap();
+        for args in [
+            &["run", "cancelled.velt"][..],
+            &["run", "--release", "cancelled.velt"],
+        ] {
+            let (o, killed) =
+                timed_output::output_within(&mut velt_command(&app, &home, args), RUN_LIMIT);
+            assert!(
+                !killed,
+                "{args:?} still running after {RUN_LIMIT:?}: {}",
+                text(&o)
+            );
+            assert!(o.status.success(), "{args:?}: {}", text(&o));
+            assert_eq!(
+                String::from_utf8_lossy(&o.stdout),
+                "caught: 8\n<p><em>done</em></p>\nlive: 0\n",
+                "{args:?}"
+            );
+        }
     }
 }

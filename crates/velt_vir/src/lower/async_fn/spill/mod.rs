@@ -192,8 +192,8 @@ fn suspending_blocks(f: &Function) -> FxHashMap<i128, usize> {
         {
             let is_tag = p.local == Local(0)
                 && p.proj == [Proj::Deref(Ty::Agg(PLACEHOLDER)), Proj::Field(0)];
-            if is_tag && *k != DONE && *k != super::generator::GEN_RUNNING {
-                out.insert(*k, b);
+            if is_tag && k.get() != DONE && k.get() != super::generator::GEN_RUNNING {
+                out.insert(k.get(), b);
             }
         }
     }
@@ -254,10 +254,16 @@ fn layout(
             .collect();
         let off = lowest_free(base, u64::from(a), s, busy);
         placed.push((l, off, s));
-        map.insert(Local(l as u32), fields.len() as u32);
-        fields.push((f.locals[l].ty, off));
         end = end.max(off + s);
         align = align.max(a);
+    }
+    // Numbered in the order of the locals, not by place: code that names a field, this function's
+    // or a caller's that fills in the inputs, stays the same when another local's size changes
+    // (`velt dev` compares the code of a function that embeds another's state).
+    placed.sort_unstable();
+    for (l, off, _) in placed {
+        map.insert(Local(l as u32), fields.len() as u32);
+        fields.push((f.locals[l].ty, off));
     }
     let size = end.next_multiple_of(u64::from(align));
     let l = cx.checked_layout(format!("{name} state"), size, align, fields);
@@ -360,8 +366,8 @@ fn places_mut(f: &mut Function, g: &mut impl FnMut(&mut Place)) {
             Terminator::Call {
                 callee, args, dest, ..
             } => {
-                if let crate::vir::Callee::Ptr { target, .. } = callee {
-                    operand_mut(target, g);
+                if let crate::vir::Callee::Ptr(through) = callee {
+                    operand_mut(&mut through.target, g);
                 }
                 args.iter_mut().for_each(|a| operand_mut(a, g));
                 if let Some(d) = dest {

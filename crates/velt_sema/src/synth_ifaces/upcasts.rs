@@ -84,10 +84,12 @@ impl Ctx<'_> {
         let known = self.synth_ifaces.upcasts.contains(&(have, want));
         let ours = self.iface_members(have, from);
         let theirs = self.iface_members(want, to);
+        let partial = self.partial_of(want).is_some();
         let fits = theirs.iter().all(|(n, m)| {
             ours.iter().any(|(o, x)| {
                 o == n
                     && match (x, m) {
+                        _ if partial => self.partial_member_fits(x, m),
                         // A mutable array gives a read-only one (`collect::readonly_sigs`), out
                         // of a field nothing writes.
                         (Member::Field(a, ra), Member::Field(b, rb)) => {
@@ -152,6 +154,14 @@ impl Ctx<'_> {
     /// value is the same object. Made once per definition, over its type parameters.
     pub(crate) fn synth_impl(&mut self, ty: TyId, iface: DefId) -> Option<(u32, Vec<TyId>, TyId)> {
         let (form, _) = self.synth_ifaces.forms.get(&iface)?.clone();
+        if let Form::Partial { iface: of, .. } = &form {
+            let TyKind::Dyn(of, _) = *self.ty.kind(*of) else {
+                return None;
+            };
+            let (from, _, _) = self.find_impl(ty, of)?;
+            let index = self.partial_impl(from, iface)?;
+            return self.try_impl(index, ty);
+        }
         let TyKind::Adt(d, targs) = self.ty.kind(ty).clone() else {
             return None;
         };
@@ -201,7 +211,7 @@ impl Ctx<'_> {
     ) -> Option<u32> {
         let parts: Vec<TyId> = match &form {
             Form::Meet { ifaces, .. } => ifaces.clone(),
-            Form::Pick { iface, .. } => vec![*iface],
+            Form::Pick { iface, .. } | Form::Partial { iface, .. } => vec![*iface],
         };
         let k = self.iface(iface)?.generics.len();
         let mut slots: Vec<Option<TyId>> = vec![None; k];
@@ -386,7 +396,7 @@ impl Ctx<'_> {
 
     /// How the implementation of the first of `impls` whose interface has field
     /// `name` stores it (`crate::iface_writes`).
-    fn part_setter(&self, impls: &[(DefId, u32)], name: &str) -> Option<SetterSrc> {
+    pub(super) fn part_setter(&self, impls: &[(DefId, u32)], name: &str) -> Option<SetterSrc> {
         for &(p, index) in impls {
             let i = self.iface(p)?;
             let Some(f) = i.fields.iter().position(|f| f.name == name) else {
@@ -399,7 +409,12 @@ impl Ctx<'_> {
 
     /// The method in the slot of member `name` (a field's getter when `field`) of the first of
     /// `impls` (per interface, its implementation) whose interface has it.
-    fn part_slot(&self, impls: &[(DefId, u32)], name: &str, field: bool) -> Option<DefId> {
+    pub(super) fn part_slot(
+        &self,
+        impls: &[(DefId, u32)],
+        name: &str,
+        field: bool,
+    ) -> Option<DefId> {
         for &(p, index) in impls {
             let i = self.iface(p)?;
             let slot = match field {
@@ -431,7 +446,7 @@ impl Ctx<'_> {
         let throwing = theirs.iter().find_map(|(n, m)| match m {
             Member::Method(..) => ours.iter().find_map(|(o, x)| match x {
                 Member::Field(f, _) if o == n => match self.ty.kind(*f) {
-                    TyKind::FnPtr { throws, .. } if *throws != self.ty.never => Some(n.clone()),
+                    TyKind::FnPtr { throws, .. } if !self.no_errors(*throws) => Some(n.clone()),
                     _ => None,
                 },
                 _ => None,
@@ -509,6 +524,11 @@ impl Ctx<'_> {
         }) {
             return j as u32;
         }
+        if self.partial_of(b).is_some() {
+            if let Some(j) = self.partial_impl(index, b) {
+                return j;
+            }
+        }
         let iface_args: Vec<TyId> = (known.into_iter())
             .map(|k| k.unwrap_or(self.ty.never))
             .collect();
@@ -581,7 +601,7 @@ impl Ctx<'_> {
                 ret,
                 throws,
                 rest,
-            } => !rest && *throws == self.ty.never && params == ps && *ret == r,
+            } => !rest && self.no_errors(*throws) && params == ps && *ret == r,
             _ => false,
         }
     }

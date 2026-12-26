@@ -61,7 +61,7 @@ class Relay<E> implements AsyncIterator<u8[], IoError | AbortError> {
     this.source = source;
   }
 
-  async next(): Promise<IteratorResult<u8[]>, IoError | AbortError> {
+  async next(): Promise<IteratorResult<u8[]>> throws IoError | AbortError {
     try {
       const r = await this.source.next();
       if (r.done) {

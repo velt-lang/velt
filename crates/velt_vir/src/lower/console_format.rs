@@ -13,6 +13,7 @@ use velt_sema::hir::{self, DefId, LitValue, TyId, TyKind};
 
 use super::hooks::Hook;
 use super::FnLower;
+use crate::lower::record::Overview;
 use crate::vir::{Operand, Place};
 
 /// A part of a formatted line.
@@ -217,11 +218,13 @@ impl FnLower<'_, '_> {
     /// built-in declares? Node's `hasBuiltInToString` is false for it, so `%s` writes it with
     /// `String(x)`.
     pub(super) fn own_to_primitive(&self, ty: TyId) -> bool {
-        crate::lower::record::answer("own_to_primitive", ty, || self.find_own_to_primitive(ty))
+        crate::lower::record::answer("own_to_primitive", ty, |o| {
+            self.find_own_to_primitive(ty, o)
+        })
     }
 
-    fn find_own_to_primitive(&self, ty: TyId) -> bool {
-        let classes = self.cx.primitive_classes();
+    fn find_own_to_primitive(&self, ty: TyId, o: Overview<'_>) -> bool {
+        let classes = self.cx.primitive_classes(o);
         let mut t = ty;
         for _ in 0..64 {
             let TyKind::Adt(d, _) = self.cx.kind(t) else {
@@ -265,6 +268,7 @@ impl FnLower<'_, '_> {
                 self.switch_to(done);
             }
             TyKind::Adt(..) if self.cx.is_union(ty) && !self.cx.is_json_value(ty) => {
+                let after = self.when_undefined(place, ty, |lw| lw.push_text(buf, "undefined"));
                 self.for_each_variant(place, ty, |lw, v, parts| {
                     if let Some(l) = lw.variant_literal(ty, v) {
                         lw.push_literal(buf, &l, false);
@@ -273,6 +277,7 @@ impl FnLower<'_, '_> {
                         lw.push_spec_s(buf, &pp, pt);
                     }
                 });
+                self.unset_join(after);
             }
             // A class instance with a `toString()` of its own (a member of a nullable or a
             // union, or a type parameter's value: sema calls it where it knows the class).
@@ -293,10 +298,10 @@ impl FnLower<'_, '_> {
 
 impl super::Cx<'_> {
     /// The classes declaring a `[Symbol.toPrimitive]` method.
-    fn primitive_classes(&self) -> &FxHashSet<DefId> {
+    fn primitive_classes(&self, o: Overview<'_>) -> &FxHashSet<DefId> {
         self.to_primitive_classes.get_or_init(|| {
             let mut out = FxHashSet::default();
-            for def in self.hir.all_defs() {
+            for def in self.hir.all_defs(o) {
                 let hir::Def::Fn(f) = def else { continue };
                 if !f.name.ends_with(".[Symbol.toPrimitive]") {
                     continue;
@@ -311,16 +316,16 @@ impl super::Cx<'_> {
 
     /// Does a class of the program declare a `[Symbol.toPrimitive]`?
     pub(super) fn has_primitives(&self) -> bool {
-        super::record::answer("has_primitives", (), || {
-            !self.primitive_classes().is_empty()
+        super::record::answer("has_primitives", (), |o| {
+            !self.primitive_classes(o).is_empty()
         })
     }
 
     /// Does a class extending `d` declare a `[Symbol.toPrimitive]`?
     pub(super) fn primitive_below(&mut self, d: DefId) -> bool {
-        super::record::answer("primitive_below", d, || {
-            !self.primitive_classes().is_empty()
-                && (self.subclasses(d).iter()).any(|s| self.primitive_classes().contains(s))
+        super::record::answer("primitive_below", d, |o| {
+            !self.primitive_classes(o).is_empty()
+                && (self.subclasses(d).iter()).any(|s| self.primitive_classes(o).contains(s))
         })
     }
 }

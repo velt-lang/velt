@@ -114,6 +114,24 @@ impl FnLower<'_, '_> {
         self.switch_to(no);
     }
 
+    /// After a call slot's status `st` was found not `ST_OK`: for `ST_REFUSED` (an argument that is
+    /// no value of its parameter's type, any_errors.rs `refusing_args`) the `TypeError` whose
+    /// message the `any` at `out` holds, to the `catch` of this function that takes it, or
+    /// reported as uncaught. Continues in the block for another status.
+    fn any_args_refused_check(&mut self, st: &Operand, out: &Place) {
+        if !self.cx.hir.refusals_caught() || self.dead() {
+            return;
+        }
+        let refused = super::cint(super::any_set::ST_REFUSED, Ty::U8);
+        let is = Rvalue::Binary(BinOp::Eq, st.clone(), refused);
+        let is = self.rvalue_temp(Ty::Bool, is);
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(is, yes, no);
+        self.switch_to(yes);
+        self.write_refused(out);
+        self.switch_to(no);
+    }
+
     /// After a slot call: a `TypeError` for a status other than `ST_OK`. `not_fn`: the callee's
     /// text for `ST_NOT_FN`, and whether the error is thrown where a `catch` of this function
     /// takes it (a call through `any` in user code, any_not_fn.rs) rather than a panic.
@@ -135,6 +153,7 @@ impl FnLower<'_, '_> {
         self.switch_to(bad);
         if let Some((out, routed)) = threw {
             self.any_threw_check(&st, out, routed);
+            self.any_args_refused_check(&st, out);
         }
         if let Some((text, thrown)) = not_fn {
             self.uses_this_check(&st, Some(text), thrown);
@@ -159,7 +178,10 @@ impl FnLower<'_, '_> {
             self.fn_changed_check(&st, k);
         }
         match key {
-            Some(k) => self.panic_with_key(before, k, after),
+            Some(k) => {
+                self.throw_proto_key(before, k, after);
+                self.panic_with_key(before, k, after);
+            }
             None => self.panic_msg(&format!("{before}{after}")),
         }
         self.terminate(Terminator::Unreachable);
@@ -186,7 +208,7 @@ impl FnLower<'_, '_> {
             Some(None) => false,
             // Out of a function that throws: `route_error` converts it to the function's error
             // type, or reports it as uncaught (`any_error_into`).
-            None => self.throws.is_some(),
+            None => self.may_leave(Some(any)).is_some(),
         }
     }
 

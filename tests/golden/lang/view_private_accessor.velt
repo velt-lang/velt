@@ -1,0 +1,161 @@
+// check: no leaks
+// A class instance held at an object type (`const m: Model = new Store()`), in a program that uses
+// `Proxy`: its accessors run on the instance itself, so they reach its private members, as in Node.
+type Model = { value: string };
+type Counted = { count: number };
+
+const marker =
+  new Proxy({ value: "" } as any, { get: (_: any, k: any): any => "proxied" }) as Model;
+
+class Store {
+  #on: string = "a";
+  get value(): string {
+    return this.#on;
+  }
+  set value(v: string) {
+    this.#on = v + "!";
+  }
+  read(): string {
+    return this.#on;
+  }
+}
+
+class Tally {
+  #n = 0;
+  get count(): number {
+    return ++this.#n;
+  }
+}
+
+class Base {
+  #on = "base";
+  get value(): string {
+    return this.#on;
+  }
+  both(): string {
+    return this.#on;
+  }
+}
+
+class Derived extends Base {
+  #on = "derived";
+  get own(): string {
+    return this.#on;
+  }
+}
+
+class Over extends Base {
+  #on = "over";
+  override get value(): string {
+    return this.#on + "/" + super.both();
+  }
+}
+
+class Peer {
+  #on: string;
+  constructor(s: string) {
+    this.#on = s;
+  }
+  static peek(p: Peer): string {
+    return p.#on;
+  }
+  get value(): string {
+    return Peer.peek(this);
+  }
+}
+
+interface HasRead {
+  read(): string;
+}
+
+function accessors() {
+  const store = new Store();
+  const m: Model = store;
+  console.log(marker.value, m.value);
+  m.value = "b";
+  console.log(m.value, store.value, store.read(), (m as unknown) === store);
+  m.value += "c";
+  const { value } = m;
+  console.log(value, m["value"]);
+  const t: Counted = new Tally();
+  console.log(t.count, t.count, t.count);
+}
+
+function classes() {
+  const derived = new Derived();
+  const all: Model[] = [derived, new Over(), new Base(), new Peer("z"), marker];
+  const own: { own: string } = derived;
+  console.log(all.map((x) => x.value).join(), own.own);
+}
+
+function shown<T extends Model>(x: T): string {
+  return x.value;
+}
+
+class Reader implements HasRead {
+  #on = "r";
+  get value(): string {
+    return this.#on;
+  }
+  set value(v: string) {
+    this.#on = v;
+  }
+  read(): string {
+    return this.#on;
+  }
+}
+
+function kinds() {
+  const r = new Reader();
+  const a: any = r;
+  const i: HasRead = r;
+  const u = r as (Model | string);
+  console.log(a.value, i.read(), typeof u === "string" ? u : u.value, shown(r));
+  a.value = "q";
+  const back = a as Model;
+  back.value += "s";
+  console.log(r.value, back.value);
+  const byName = new Map<string, Model>();
+  byName.set("k", r);
+  console.log(byName.get("k")?.value);
+}
+
+// A proxy in the way of signals: with `Reflect.get(target, key)` the target's accessor runs on the
+// target, and with the receiver on the proxy, whose traps it runs through.
+class Plain {
+  on = "p";
+  get value(): string {
+    return this.on;
+  }
+  set value(v: string) {
+    this.on = v;
+  }
+}
+
+function traps(log: string[], receiver: boolean): (o: any) => any {
+  return (o: any) => new Proxy(o, {
+    get(t: any, k: any, r: any): any {
+      log.push(`get ${String(k)}`);
+      return receiver ? Reflect.get(t, k, r) : Reflect.get(t, k);
+    },
+    set(t: any, k: any, v: any, r: any): boolean {
+      log.push(`set ${String(k)}`);
+      return receiver ? Reflect.set(t, k, v, r) : Reflect.set(t, k, v);
+    },
+  });
+}
+
+function proxies() {
+  const log: string[] = [];
+  const s = traps(log, false)(new Reader()) as Model;
+  s.value = "b";
+  console.log(s.value);
+  const p = traps(log, true)(new Plain()) as Model;
+  p.value = "d";
+  console.log(p.value, log.join("|"));
+}
+
+accessors();
+classes();
+kinds();
+proxies();

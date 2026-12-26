@@ -27,6 +27,16 @@ fn counted_header(align: u32) -> i128 {
     COUNT.max(i128::from(align))
 }
 
+impl super::Cx<'_> {
+    /// The counted block of a `layout` value: its bytes, the header with them, and the header, which
+    /// is its alignment too (std frees a collected object's block by them, cycles_collect.velt).
+    pub(super) fn counted_block(&mut self, layout: Ty) -> (u32, u32) {
+        let (size, align) = self.size_align(layout);
+        let header = counted_header(align) as u32;
+        (size + header, header)
+    }
+}
+
 /// The `LOCAL` bit of a lock-set object's count word (std's read_mode.velt), and its count
 /// without it.
 pub(super) const LOCAL: i128 = 1 << 62;
@@ -88,10 +98,37 @@ impl FnLower<'_, '_> {
             None => place,
         };
         let p = self.count_ptr(Operand::Copy(ptr), t);
-        let one = self.unique_of(p, t);
+        let one = self.alone(p, t);
         self.assign(out.clone(), Rvalue::Use(one));
         self.goto(done);
         self.switch_to(done);
+        Operand::Copy(out)
+    }
+
+    /// Does nothing but the one reference `p` lead to the (non-null) counted object of type `t`? Its
+    /// count is 1, and it is no array view: the array one stands for is reached through the `any` it
+    /// was made from as well, and another conversion of that is the same view, which brings its
+    /// elements up to date in place.
+    pub(super) fn alone(&mut self, p: Operand, t: TyId) -> Operand {
+        let one = self.unique_of(p.clone(), t);
+        if !self.cx.array_view(t) {
+            return one;
+        }
+        let payload = self.cx.payload_ty(t);
+        let obj = self.operand_place(p, Ty::Ptr);
+        let out = Place::local(self.temp(Ty::Bool));
+        // A branch, which a loop's copy for plain arrays leaves out (view_unswitch/).
+        let view = self.view_tagged(&proj(&obj, Proj::Deref(payload)));
+        let (yes, no, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(view, yes, no);
+        self.switch_to(yes);
+        let never = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        self.assign(out.clone(), Rvalue::Use(never));
+        self.goto(join);
+        self.switch_to(no);
+        self.assign(out.clone(), Rvalue::Use(one));
+        self.goto(join);
+        self.switch_to(join);
         Operand::Copy(out)
     }
 
@@ -216,9 +253,7 @@ impl FnLower<'_, '_> {
         // among the objects it tracks from their allocation (`object_alloc`); an object in no
         // set (sent from another task) joins this task's when it stays shared.
         if self.cx.tracked_class(ty) {
-            let desc = self.cx.cycle_desc(ty);
-            let desc = super::glue::static_addr(desc);
-            return self.release_tracked(p, desc, weak, last);
+            return self.release_tracked(p, ty, weak, last);
         }
         if self.cx.freezable(ty) {
             // Never lock-set (boxing/locks.rs): the count compared without the frozen bit.

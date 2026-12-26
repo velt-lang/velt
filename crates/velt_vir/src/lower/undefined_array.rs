@@ -17,6 +17,7 @@ use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, unit, Cx, FnLower, ScopeKind, Work};
 use crate::atomic::{AtomicCall, Order};
+use crate::lower::record::Overview;
 use crate::vir::{
     self, BinOp, Const, Function, Operand, Place, Proj, Rvalue, StaticData, StaticId, Ty, STR_AGG,
 };
@@ -42,16 +43,18 @@ impl Cx<'_> {
     /// Does the program have an array field a constructor may leave unset? Its slot then starts
     /// as the `undefined` box where the array is boxed.
     pub(super) fn undefined_arrays(&mut self) -> bool {
-        !self.undefined_array_types().is_empty()
+        super::record::answer("undefined_arrays", (), |o| {
+            !self.undefined_array_types(o).is_empty()
+        })
     }
 
     /// The array types (without type parameters) of the fields a constructor may leave unset:
     /// only their values may be the box (a `u8[]` in a program whose unset field is a `number[]`
     /// is never tested).
-    pub(super) fn undefined_array_types(&mut self) -> Vec<TyId> {
+    pub(super) fn undefined_array_types(&mut self, o: Overview<'_>) -> Vec<TyId> {
         let hir = self.hir;
         let mut out = vec![];
-        for &(d, i) in hir.unset_fields().all() {
+        for &(d, i) in hir.unset_fields().all(o) {
             let velt_sema::hir::Def::Adt(a) = hir.def(d) else {
                 continue;
             };
@@ -93,7 +96,9 @@ impl Cx<'_> {
         !self.hir.unset_fields().is_empty()
             && matches!(self.kind(t), TyKind::Array(_))
             && self.boxed(t)
-            && self.undefined_array_types().contains(&t)
+            && super::record::answer("unset_array", t, |o| {
+                self.undefined_array_types(o).contains(&t)
+            })
     }
 }
 
@@ -144,21 +149,45 @@ impl FnLower<'_, '_> {
         self.counted_free(p, payload);
     }
 
-    /// `Intrinsic::MayBeUndefined` of the path `e`: whether it is the `undefined` box, `false`
-    /// for a type that never holds it (`never_undefined`).
+    /// `Intrinsic::MayBeUndefined` of the path `e`: whether it is the `undefined` box, or the
+    /// `undefined` of a union (undefined_union.rs), also of the one `e` is a member of. `false`
+    /// for a type that never holds either (`never_undefined`).
     pub(super) fn maybe_undefined(&mut self, e: &hir::Expr) -> Operand {
         if self.never_undefined(e) {
             return Operand::Const(Const::Bool(false), Ty::Bool);
         }
-        let p = self.place_expr(e);
-        self.is_undefined_array(Operand::Copy(p))
+        if self.undefined_union_of(e).is_none() {
+            let (p, t) = (self.place_expr(e), self.sub(e.ty));
+            return self.slot_empty(p, t);
+        }
+        let out = Place::local(self.temp(Ty::Bool));
+        let no = || Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool));
+        let mut after = None;
+        if let Some((union, t)) = self.undefined_union_of(e) {
+            let p = self.place_expr(union);
+            after = Some(self.when_slot_empty(&p, t, |lw| {
+                let yes = Operand::Const(Const::Bool(true), Ty::Bool);
+                lw.assign(out.clone(), Rvalue::Use(yes));
+            }));
+        }
+        let t = self.sub(e.ty);
+        let is = match self.may_be_undefined(t) {
+            true => {
+                let p = self.place_expr(e);
+                Rvalue::Use(self.slot_empty(p, t))
+            }
+            false => no(),
+        };
+        self.assign(out.clone(), is);
+        self.unset_join(after);
+        Operand::Copy(out)
     }
 
     /// Whether `e`'s type never holds the `undefined` box: `MayBeUndefined(e)` is `false`, and
     /// sema's `If` on it lowers only its other branch, the code of a program without the box.
     pub(super) fn never_undefined(&mut self, e: &hir::Expr) -> bool {
         let t = self.sub(e.ty);
-        !self.cx.may_be_undefined_array(t)
+        !self.may_be_undefined(t) && self.undefined_union_of(e).is_none()
     }
 
     /// Whether the array pointer `p` is the `undefined` box.

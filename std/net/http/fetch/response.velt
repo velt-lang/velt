@@ -296,7 +296,7 @@ export class Response {
   }
 
   /** The body as text (invalid UTF-8 becomes U+FFFD, as in JS). */
-  async text(): Promise<string, IoError | AbortError> {
+  async text(): Promise<string> throws IoError | AbortError {
     return await responseText(this);
   }
 
@@ -305,7 +305,7 @@ export class Response {
    * match). Velt has no `any`: name the type, `await res.json<User[]>()`, or annotate the
    * variable that receives it.
    */
-  async json<T = any>(): Promise<T, IoError | AbortError | JsonError> {
+  async json<T = any>(): Promise<T> throws IoError | AbortError | JsonError {
     return JSON.parse<T>(await this.text());
   }
 

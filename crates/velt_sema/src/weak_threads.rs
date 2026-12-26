@@ -33,6 +33,7 @@ use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, Stmt, StmtKind as S, TyId, TyKind,
 };
 use crate::inst_sites::carry_guard;
+use crate::names_cause::holds_no_cause;
 use crate::types::collect_params;
 
 /// What a type found in a body does: crosses threads, or is converted to the interface or
@@ -221,8 +222,11 @@ impl crate::visit_ref::Visit for Found<'_, '_> {
                     let (t, err) = (*t, *err);
                     self.needs
                         .push((t, Need::Cross(GenCopy::TaskResult, e.span)));
-                    self.needs
-                        .push((err, Need::Cross(GenCopy::TaskError, e.span)));
+                    // One that says nothing (`TyTable::one_error`) is looked at when it crosses.
+                    if self.cx.ty.table.one_error != Some(err) {
+                        self.needs
+                            .push((err, Need::Cross(GenCopy::TaskError, e.span)));
+                    }
                 }
             }
             E::Call {
@@ -621,6 +625,7 @@ fn reachable(
             }
         }
         match kind {
+            TyKind::Adt(d, _) if holds_no_cause(cx, d) => {}
             TyKind::Adt(d, args) => {
                 let tys: Vec<TyId> = match &cx.info[d.0 as usize] {
                     crate::defs::DefInfo::Adt(a) => a.fields.iter().map(|f| f.ty).collect(),
@@ -652,6 +657,7 @@ fn hidden(
     let parts: Vec<TyId> = match cx.ty.kind(t).clone() {
         TyKind::Adt(d, _) | TyKind::Dyn(d, _) if hiding.contains(&d) => return Some(d),
         TyKind::Shared(_) | TyKind::FnPtr { .. } => return None,
+        TyKind::Adt(d, _) if holds_no_cause(cx, d) => return None,
         TyKind::Adt(d, args) => {
             let tys: Vec<TyId> = match &cx.info[d.0 as usize] {
                 crate::defs::DefInfo::Adt(a) => a.fields.iter().map(|f| f.ty).collect(),

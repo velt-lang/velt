@@ -14,6 +14,8 @@
 //! writable one when JavaScript would throw, is an error at the `defineProperty` call
 //! (`object_builtins.rs`). Programs without such a call are not rewritten.
 
+use std::sync::Arc;
+
 use velt_syntax::ast::{self, ExprKind as E};
 use velt_syntax::visit::{self, Visit};
 
@@ -22,6 +24,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
+use crate::units::asked::Question;
 use crate::SourceModule;
 
 /// One `Object.defineProperty(obj, KEY, { ... })` call with a computed key.
@@ -48,7 +51,8 @@ pub(crate) struct Brands {
     /// The string keys `Object.defineProperty` is given as literals (`"dispose"`): a value may
     /// have such a property added while the program runs (`body::expr::added_props`), so
     /// `"k" in o` of one its type doesn't declare is tested then.
-    pub added: Vec<String>,
+    /// With the module of the call.
+    pub added: Vec<(usize, String)>,
 }
 
 impl Brands {
@@ -58,6 +62,8 @@ impl Brands {
             .retain_mut(|b| at(b.module).map(|m| b.module = m).is_some());
         self.direct
             .retain_mut(|d| at(d.0).map(|m| d.0 = m).is_some());
+        self.added
+            .retain_mut(|a| at(a.0).map(|m| a.0 = m).is_some());
     }
 }
 
@@ -117,23 +123,10 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceMod
         return (brands, None);
     }
     let adds = expand_unions(&own, adds);
-    let mut out: Vec<SourceModule> = modules
-        .iter()
-        .map(|m| SourceModule {
-            path: m.path.clone(),
-            is_std: m.is_std,
-            package: m.package.clone(),
-            worker_class: m.worker_class,
-            extra: m.extra,
-            file: m.file,
-            ast: m.ast.clone(),
-            imports: m.imports.clone(),
-            jsx_runtime: m.jsx_runtime.clone(),
-            lazy_bodies: m.lazy_bodies.clone(),
-        })
-        .collect();
-    for m in out.iter_mut().filter(|m| !m.is_std) {
-        for item in &mut m.ast.items {
+    let mut out = modules.to_vec();
+    let takes = |m: &SourceModule| !m.is_std && m.ast.items.iter().any(|i| is_added_to(i, &adds));
+    for m in out.iter_mut().filter(|m| takes(m)) {
+        for item in &mut Arc::make_mut(&mut m.ast).items {
             add_members(item, &adds);
         }
     }
@@ -144,7 +137,9 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceMod
             .filter(|k| adds.iter().any(|a| a.1.name == format!("[{k}]")))
             .chain(cast_keys.iter().filter(|c| c.0 == i).map(|c| c.1.as_str()))
             .collect();
-        hoist_keys(&mut m.ast, &keys);
+        if !keys.is_empty() {
+            hoist_keys(Arc::make_mut(&mut m.ast), &keys);
+        }
     }
     (brands, Some(out))
 }
@@ -299,6 +294,7 @@ fn add_members(item: &mut ast::Item, adds: &[(String, ast::Ident, ast::TypeExpr)
                     readonly: false,
                     optional: true,
                     is_private: false,
+                    is_protected: false,
                     is_static: false,
                     decorators: vec![],
                     declared_only: false,
@@ -469,7 +465,7 @@ impl Scan<'_> {
             ) {
                 for p in props {
                     if let ast::ObjectProp::KeyValue(k, _) = p {
-                        self.brands.added.push(k.name.clone());
+                        self.brands.added.push((self.module, k.name.clone()));
                     }
                 }
             }
@@ -484,7 +480,7 @@ impl Scan<'_> {
             return;
         }
         if let E::Lit(ast::Lit::Str(s)) = &key.kind {
-            self.brands.added.push(s.clone());
+            self.brands.added.push((self.module, s.clone()));
             return;
         }
         let (E::Ident(k), E::Object(props)) = (&key.kind, &desc.kind) else {
@@ -554,6 +550,24 @@ fn module_consts(module: &ast::Module) -> FxHashSet<String> {
     names
 }
 
+/// Is `item` a type [`add_members`] adds one of `adds` to, or a function that declares one?
+fn is_added_to(item: &ast::Item, adds: &[(String, ast::Ident, ast::TypeExpr)]) -> bool {
+    fn within(stmts: &[ast::Stmt], adds: &[(String, ast::Ident, ast::TypeExpr)]) -> bool {
+        stmts.iter().any(|s| match &s.kind {
+            ast::StmtKind::Item(item) => is_added_to(item, adds),
+            ast::StmtKind::Block(b) | ast::StmtKind::Unsafe(b) => within(&b.stmts, adds),
+            _ => false,
+        })
+    }
+    let named = |n: &ast::Ident| adds.iter().any(|a| a.0 == n.name);
+    match &item.kind {
+        ast::ItemKind::Function(f) => within(&f.body.stmts, adds),
+        ast::ItemKind::Interface(i) => named(&i.name),
+        ast::ItemKind::TypeAlias(a) => named(&a.name),
+        _ => false,
+    }
+}
+
 /// [`add_members`] for the declarations among `stmts` (and in their blocks).
 fn add_nested(stmts: &mut [ast::Stmt], adds: &[(String, ast::Ident, ast::TypeExpr)]) {
     for s in stmts {
@@ -621,6 +635,7 @@ impl Ctx<'_> {
     /// The key names of the fields `defineProperty` brands hide (not `enumerable: true`),
     /// resolved once.
     pub(crate) fn hidden_keys(&mut self) -> FxHashSet<String> {
+        self.ask(Question::HiddenKeys);
         if let Some(h) = &self.objects.hidden {
             return h.clone();
         }
@@ -635,6 +650,18 @@ impl Ctx<'_> {
         set
     }
 
+    /// Does the program give `Object.defineProperty` a string key?
+    pub(crate) fn adds_props(&self) -> bool {
+        self.ask(Question::AddedKeys);
+        !self.objects.brands.added.is_empty()
+    }
+
+    /// Does the program give `Object.defineProperty` the string key `key`?
+    pub(crate) fn adds_prop(&self, key: &str) -> bool {
+        self.ask(Question::AddedKeys);
+        self.objects.brands.added.iter().any(|(_, k)| k == key)
+    }
+
     /// The attributes (`enumerable`, `writable`, `configurable`) every `defineProperty` call
     /// with key name `key` gives (`own`, the attributes of a call the scan didn't record), or
     /// `None` if two of them differ: Velt keeps them per symbol.
@@ -643,6 +670,7 @@ impl Ctx<'_> {
         key: &str,
         own: (bool, bool, bool),
     ) -> Option<(bool, bool, bool)> {
+        self.ask(Question::HiddenKeys);
         let sites = self.objects.brands.sites.clone();
         let mut found = None;
         for b in &sites {

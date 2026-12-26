@@ -1,0 +1,36 @@
+// A field written through a cast of a parsed object, beside a class with a method of that name: the
+// write is the object's, and a read through a cast of an instance gives the method (#7208).
+
+class View {
+  name = "view";
+  t?: number;
+  render(): string {
+    return "class";
+  }
+}
+
+interface Config {
+  name: string;
+  render?: () => string;
+}
+
+function load(s: string): Config {
+  const v: unknown = JSON.parse(s);
+  return v as Config;
+}
+
+const a = load('{"name":"a"}');
+a.render = () => "set";
+console.log(a.name, a.render());
+const held: any = new View();
+console.log(held.name);
+console.log(typeof (new View() as unknown as Config).render);
+
+// An error's message is no key of its own in JSON.
+class Failure extends Error {
+  code = 1;
+}
+
+const failure = new Failure("n");
+(failure as unknown as { extra?: string }).extra = "y";
+console.log(JSON.stringify(failure), JSON.stringify([failure, { failure }]), Object.keys(failure));

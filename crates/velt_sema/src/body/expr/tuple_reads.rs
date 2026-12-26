@@ -36,19 +36,27 @@ impl FnCx<'_, '_> {
         self.try_coerce(h, view).unwrap_or_else(|h| h)
     }
 
-    /// The tuple `h` where the `Iterable<T>` `exp` is expected: a `readonly T[]` view of it.
-    /// `Err` gives any other value back.
+    /// The tuple `h`, or an array of another element type, where the `Iterable<T>` `exp` is
+    /// expected: a `readonly T[]` view of it. `Err` gives any other value back.
     pub(super) fn tuple_as_iterable(
         &mut self,
         h: hir::Expr,
         exp: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
-        if !matches!(self.cx.ty.kind(h.ty), TyKind::Tuple(_)) {
-            return Err(h);
-        }
+        let of = match self.cx.ty.kind(h.ty) {
+            TyKind::Tuple(_) => None,
+            TyKind::Array(e) => Some(*e),
+            _ => return Err(h),
+        };
         let Some(elem) = self.cx.iterable_elem(exp) else {
             return Err(h);
         };
+        if let Some(of) = of {
+            let other = |s: &Self, t| s.cx.dynamic(t).is_some() || s.cx.has_type_params(t);
+            if of == elem || other(self, of) || other(self, elem) {
+                return Err(h);
+            }
+        }
         let view = self.cx.ty.readonly_array(elem);
         let view = self.try_coerce(h, view)?;
         self.try_coerce(view, exp)

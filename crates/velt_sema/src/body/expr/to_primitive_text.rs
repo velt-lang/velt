@@ -13,6 +13,7 @@
 //! itself). An instance in a list or a union, which lowering writes, is written by the text hooks
 //! ([`FnCx::note_primitive_elements`]). A `Date` is written by its own rules (`concat_value_of`, `own_to_string`).
 
+use crate::units::asked::Question;
 use velt_common::std_hooks::hook_index;
 use velt_common::Span;
 use velt_syntax::ast;
@@ -23,9 +24,7 @@ use crate::body::consume::Synth;
 use crate::body::places::{is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::defs::DefInfo;
-use crate::hir::{
-    self, AdtKind, DefId, ExprKind as H, Intrinsic, PatKind as P, TyId, TyKind, UseMode,
-};
+use crate::hir::{self, DefId, ExprKind as H, Intrinsic, PatKind as P, TyId, TyKind, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
 /// Deeper than this, a type is not looked into (recursive types).
@@ -540,9 +539,11 @@ impl FnCx<'_, '_> {
         // A type parameter's list may be one of interface values, which its class writes.
         let iface = !own
             && self.cx.mentions_params(t)
-            && self.cx.info.iter().any(|d| match d {
-                DefInfo::Iface(i) => !self.cx.scopes[i.module].is_std,
-                _ => false,
+            && self.cx.defs_past_std_unit(Question::Interfaces).any(|d| {
+                match &self.cx.info[d.0 as usize] {
+                    DefInfo::Iface(i) => !self.cx.scopes[i.module].is_std,
+                    _ => false,
+                }
             });
         if own || iface {
             // Lowering puts the instance in an `any`, which the program may not use itself.
@@ -551,7 +552,7 @@ impl FnCx<'_, '_> {
             // What `[Symbol.toPrimitive]` gives may be Node's `TypeError`, thrown to a `catch` here.
             self.note_any_call();
             for hook in [hook_index::any_string, hook_index::any_concat_text] {
-                crate::body::lazy_std::mark_hook(self.cx, hook);
+                crate::body::lazy_std::ask_hook(self.cx, hook);
             }
         }
         own
@@ -579,22 +580,9 @@ impl FnCx<'_, '_> {
         parts.into_iter().any(|p| self.holds_instance(p, depth + 1))
     }
 
-    /// The classes of the program that declare a `[Symbol.toPrimitive]`, found again when
-    /// definitions were added since (`Ctx::to_primitive_classes`).
+    /// The classes of the program that declare a `[Symbol.toPrimitive]`.
     fn primitive_classes(&mut self) -> Vec<DefId> {
-        let n = self.cx.info.len();
-        if self.cx.to_primitive_classes.0 != n {
-            let found = (0..n as u32)
-                .map(DefId)
-                .filter(|&d| {
-                    self.cx.adt(d).is_some_and(|a| {
-                        a.kind == AdtKind::Class && a.methods.contains_key("[Symbol.toPrimitive]")
-                    })
-                })
-                .collect();
-            self.cx.to_primitive_classes = (n, found);
-        }
-        self.cx.to_primitive_classes.1.clone()
+        self.cx.classes_declaring(Question::ToPrimitive)
     }
 
     /// A string `+` operand `h` holding, inside `null` / `undefined`, an instance of a class
@@ -605,7 +593,8 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         let inner = self.without_nothing(h.ty);
-        if !self.concat_value_of_class(inner) {
+        let loose = self.writes_dynamic_text() && self.loose_value_of(inner).is_some();
+        if !loose && !self.concat_value_of_class(inner) {
             return Err(h);
         }
         Ok(self.nothing_or_text(h, payload, |s, v| s.concat_operand(v)))

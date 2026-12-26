@@ -9,10 +9,12 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::super::args::as_arrow;
+use super::super::key_order_sites::PlanItem;
+use super::super::spread::Src;
 use super::attrs::attr_name;
 use super::children::{child_span, real_children};
 use super::component::{Component, TypeParams};
-use super::key::is_key;
+use super::key::{is_key, KEY};
 use super::provider::Provider;
 use crate::body::FnCx;
 use crate::hir::{self, DefId, TyId};
@@ -32,6 +34,11 @@ struct Filled {
     staged: Vec<(usize, Vec<hir::Stmt>)>,
     /// What was written (for the "missing" message).
     given: Vec<(String, TyId)>,
+    /// The keys each attribute adds, with its index, for those an object spread here has and its
+    /// type lacks (`SpreadLit::kept`).
+    plan: Vec<(usize, Vec<PlanItem>)>,
+    /// The spreads that give names the props' type lacks, with those ([`super::whole_spread`]).
+    lost: Vec<(Span, Vec<String>)>,
     /// Fields given by a written attribute (a second one is an error).
     written: Vec<usize>,
     /// The component's type arguments inferred so far.
@@ -150,6 +157,8 @@ impl FnCx<'_, '_> {
             staged: vec![],
             fields,
             given: vec![],
+            plan: vec![],
+            lost: vec![],
             written: vec![],
             slots,
             common,
@@ -203,8 +212,16 @@ impl FnCx<'_, '_> {
                 absent_if_null: e.absent_if_null,
             })
             .collect();
+        let mut props = self.finish_struct(d, slots, values, None, el.span);
+        self.note_lost_props([c.props, props.ty], std::mem::take(&mut filled.lost));
+        if el.attrs.iter().any(is_spread) {
+            filled.plan.sort_by_key(|(seq, _)| *seq);
+            let plan: Vec<PlanItem> = filled.plan.into_iter().flat_map(|p| p.1).collect();
+            let sources = self.spread_plan(props.ty, &plan, None);
+            self.set_sources(&mut props, lets, sources);
+        }
         Some(ElementProps {
-            props: self.finish_struct(d, slots, values, None, el.span),
+            props,
             type_args,
             key,
             extra,
@@ -466,6 +483,43 @@ impl FnCx<'_, '_> {
         filled.seq[i] = Some(seq);
     }
 
+    /// What the spread at `span`, of `fields`, gives that the props' type doesn't name: all its keys
+    /// for the plan where the program shows them, else `None` and a note (`whole_spread.rs`).
+    fn lost_names(
+        &mut self,
+        span: Span,
+        fields: &[(String, hir::Expr, Src)],
+        filled: &mut Filled,
+        lets: &mut Vec<hir::Stmt>,
+    ) -> Option<Vec<PlanItem>> {
+        let (base, there) = self.spread_read.base.take()?;
+        let common = filled.common.iter().flat_map(|c| &c.1);
+        let taken: Vec<String> = common.map(|f| f.name.clone()).collect();
+        let named = |n: &String| filled.fields.iter().any(|(f, _)| f == n) || taken.contains(n);
+        let mut lost: Vec<String> = (fields.iter().map(|f| f.0.clone()))
+            .filter(|n| n != KEY && !named(n))
+            .collect();
+        if self.record_args(base.ty).is_some() {
+            // Whatever keys it has.
+            lost.push(String::new());
+        }
+        if lost.is_empty() || self.cx.scopes[self.module].is_std {
+            return None;
+        }
+        if self.cx.object_copies.left_out.has_room(span) {
+            let mut items = self.whole_spread((base, there), &taken, lets)?;
+            // Its fields, as values given after: not a source, whose other names would go again.
+            self.spread_read.fieldless = None;
+            let given = fields
+                .iter()
+                .filter(|f| named(&f.0) && !taken.contains(&f.0));
+            items.extend(given.map(|f| PlanItem::Key(f.0.clone())));
+            return Some(items);
+        }
+        filled.lost.push((span, lost));
+        None
+    }
+
     /// One attribute or spread source (the element's attribute `seq`) of a component element.
     fn prop_attr(
         &mut self,
@@ -482,7 +536,13 @@ impl FnCx<'_, '_> {
                 // `JSX.IntrinsicAttributes` declares them, else are left out, as in an object
                 // spread.
                 let mut lets = vec![];
-                for (name, h, optional) in self.spread_source(expr, &mut lets) {
+                let fields = self.spread_fields(expr, None, &mut lets, true);
+                let items = match self.lost_names(expr.span, &fields, filled, &mut lets) {
+                    Some(items) => items,
+                    None => self.plan_sources(&fields),
+                };
+                filled.plan.push((seq, items));
+                for (name, h, optional) in self.held_fields(fields, &mut lets) {
                     if let Some(i) = filled.fields.iter().position(|(n, _)| *n == name) {
                         self.check_common_too(filled, &name, h.ty, h.span);
                         self.set_prop(filled, (i, seq), name, h);
@@ -519,6 +579,7 @@ impl FnCx<'_, '_> {
                     );
                 }
                 filled.written.push(i);
+                filled.plan.push((seq, vec![PlanItem::Key(n.clone())]));
                 let exp = self.cx.subst_known(filled.fields[i].1, &filled.slots);
                 let (h, _) = self.attr_value(p, value, Some(exp), *span);
                 self.check_common_too(filled, &n, h.ty, h.span);
@@ -560,6 +621,8 @@ impl FnCx<'_, '_> {
         let h = self.children_prop(p, &kids, exp, tag);
         // After the attributes, as TypeScript puts `children` last.
         let seq = el.attrs.len();
+        let children = PlanItem::Key(p.children_field.clone());
+        filled.plan.push((seq, vec![children]));
         self.set_prop(filled, (i, seq), p.children_field.clone(), h);
     }
 
@@ -610,7 +673,7 @@ impl FnCx<'_, '_> {
                 .cx
                 .adt(d)
                 .and_then(|a| a.fields.get(i))
-                .is_some_and(|f| f.default.is_some());
+                .is_some_and(|f| f.default.is_some() || f.optional);
             if filled.values[i].is_some() || has_default || self.cx.ty.opt_payload(ty).is_some() {
                 continue;
             }

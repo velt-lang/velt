@@ -26,7 +26,7 @@ pub(super) struct Flow<'a, 'm> {
     pub c: &'a mut Containers,
     conversions: &'a Conversions,
     /// The function walked; none for a field's initializer.
-    of: Option<(DefId, &'a FnDef)>,
+    pub of: Option<(DefId, &'a FnDef)>,
 }
 
 /// The body of the function `of`; `unseen`: calls the walk doesn't see may reach it.
@@ -53,7 +53,9 @@ pub(super) fn function(
     if unseen {
         // Not a closure's captures, which are the variables it captured ([`Flow::captures`]).
         let captured = |l: LocalId| f.captures.iter().any(|c| c.inner == l);
-        for p in f.params.iter().filter(|p| !captured(p.local)) {
+        // Nor a part of the container a call of std's is on, whose group it is in.
+        let known = |l: LocalId| captured(l) || super::calls::is_part(g, d, l);
+        for p in f.params.iter().filter(|p| !known(p.local)) {
             if let Some(k) = w.local(p.local) {
                 w.c.escape(k);
             }

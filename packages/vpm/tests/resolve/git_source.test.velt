@@ -18,7 +18,7 @@ async function resolved(
   up: Upstream,
   deps: string,
   lock: Lockfile | null = null,
-): Promise<Resolution, Error> {
+): Promise<Resolution> throws Error {
   const app = join(up.root, "app");
   write(app, "package.velt", manifestOf("app", deps));
   return await resolve(app, manifestAt(app), up.loc, lock, null);

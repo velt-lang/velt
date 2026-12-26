@@ -1,0 +1,26 @@
+false
+A io io A Error
+not gone A
+Z io Z
+true
+E gone gone io E Error
+at 7
+Z gone io Z
+false
+other x
+true
+E gone gone io E Error
+at 9
+Z gone io Z
+false
+net 1
+ok 5
+true E! null true
+again io A false
+again gone io E true
+swallowed
+again gone io E true
+swallowed
+null gone io E p io q
+1 2 2 -1
+io A,gone io E,x,gone io E,net,ok

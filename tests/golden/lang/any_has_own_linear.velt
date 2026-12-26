@@ -1,0 +1,24 @@
+// check: heap blocks at most 25000
+// A loop over the keys of an `any` that tests each one, the guard of older JavaScript, looks each
+// key up (#7001): a list of the keys for each of the 12,000 tests makes it 76,000 blocks.
+// Node twin: any_has_own_linear.mjs.
+type First = { k0: number };
+
+function guarded(o: any): number {
+  let n = 0;
+  for (const k in o) {
+    if (Object.hasOwn(o, k) && Object.prototype.hasOwnProperty.call(o, k)) {
+      n++;
+    }
+  }
+  return n;
+}
+
+const r: Record<string, any> = {};
+const xs: number[] = [];
+for (let i = 0; i < 2000; i++) {
+  r["k" + i] = i;
+  xs.push(i);
+}
+const any: any = r;
+console.log(guarded(r), guarded(xs), guarded(any as First));

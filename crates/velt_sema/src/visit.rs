@@ -5,9 +5,10 @@
 use crate::hir::{
     Block, Callee, Expr, ExprKind as E, LocalId, Pat, PatKind, Stmt, StmtKind as S, TyId,
 };
-pub use crate::init_this::this_of as init_this_of;
+pub use crate::init_this::{is_init_method, this_of as init_this_of};
 
 pub(crate) trait VisitMut {
+    fn block(&mut self, _b: &mut Block) {}
     fn stmt(&mut self, _s: &mut Stmt) {}
     fn expr(&mut self, _e: &mut Expr) {}
     fn pat(&mut self, _p: &mut Pat) {}
@@ -15,6 +16,7 @@ pub(crate) trait VisitMut {
 }
 
 pub(crate) fn block<V: VisitMut + ?Sized>(b: &mut Block, v: &mut V) {
+    v.block(b);
     for s in &mut b.stmts {
         stmt(s, v);
     }
@@ -339,20 +341,11 @@ impl VisitMut for Exprs<'_> {
     }
 }
 
-/// Visit every expression of a block (pre-order, including nested blocks and match arms).
-/// Calls `f` on every expression of `b`, reading: a pass that only reads a body (a frozen unit's
-/// body, `crate::units`, is read and never written) walks it with this.
-pub(crate) fn exprs(b: &Block, f: &mut dyn FnMut(&Expr)) {
-    use crate::ownership::local_closures::walk;
-    struct Exprs<'a>(&'a mut dyn FnMut(&Expr));
-    impl walk::Visit for Exprs<'_> {
-        fn expr(&mut self, e: &Expr) {
-            (self.0)(e);
-        }
-    }
-    walk::block(b, &mut Exprs(f));
-}
+pub(crate) use crate::visit_ref::exprs;
 
+/// Calls `f` on every expression of `b` (pre-order, nested blocks and match arms included), which
+/// it may change. A pass that only reads a body (a frozen unit's, `crate::units`, is never
+/// written) uses [`exprs`].
 pub(crate) fn exprs_mut(b: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
     block(b, &mut Exprs(f));
 }

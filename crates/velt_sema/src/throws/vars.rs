@@ -193,6 +193,8 @@ impl Ctx<'_> {
             t
         } else if let Some(r) = self.map_array_rest(t, &mut |cx, x| cx.plain_type(x)) {
             r
+        } else if let Some(r) = self.map_kept_union(t, &mut |cx, x| cx.plain_type(x)) {
+            r
         } else if let Some(orig) = self.union_members(t) {
             let ms: Vec<TyId> = orig.iter().map(|m| self.plain_type(*m)).collect();
             self.solved_union(&orig, &ms)
@@ -237,6 +239,9 @@ impl Ctx<'_> {
             return t;
         }
         if let Some(r) = self.map_array_rest(t, &mut |cx, x| cx.plain_seeded(x)) {
+            return r;
+        }
+        if let Some(r) = self.map_kept_union(t, &mut |cx, x| cx.plain_seeded(x)) {
             return r;
         }
         if let Some(orig) = self.union_members(t) {
@@ -629,6 +634,11 @@ impl Ctx<'_> {
                 break;
             }
         }
+        if let Some(common) = self.common_error().filter(|_| super::common::common().sets) {
+            for s in sets.iter_mut().filter(|s| !s.is_empty()) {
+                *s = vec![common];
+            }
+        }
         let mut ok = !self.fn_sites.var_sets.unsupported && self.fn_sites.reject_values == 0;
         self.fn_sites.sets_empty = Some(reps.iter().all(|&r| sets[r as usize].is_empty()));
         for (v, &r) in reps.iter().enumerate() {
@@ -672,6 +682,8 @@ impl Ctx<'_> {
         }
         let s = if let Some(r) = self.map_array_rest(t, &mut |cx, x| cx.solved_type(x)) {
             r
+        } else if let Some(r) = self.map_kept_union(t, &mut |cx, x| cx.solved_type(x)) {
+            r
         } else if let Some(orig) = self.union_members(t) {
             let ms: Vec<TyId> = orig.iter().map(|m| self.solved_type(*m)).collect();
             self.solved_union(&orig, &ms)
@@ -691,7 +703,7 @@ impl Ctx<'_> {
     /// later than the type it would be without variables: a new union def made here orders
     /// each member by the earlier of the two ids, the order it has without variables (and the
     /// order of its variants in VIR).
-    fn solved_union(&mut self, orig: &[TyId], ms: &[TyId]) -> TyId {
+    pub(crate) fn solved_union(&mut self, orig: &[TyId], ms: &[TyId]) -> TyId {
         let before = self.unions.len();
         let u = self.error_union(ms).unwrap_or(self.ty.never);
         if self.unions.len() == before {
@@ -765,7 +777,7 @@ impl Ctx<'_> {
             let ps: Vec<_> = ms.into_iter().filter_map(|m| self.port_type(m)).collect();
             self.add_seed(span, ps);
         }
-        self.bring_async_stores();
+        self.bring_value_stores();
     }
 }
 

@@ -3,10 +3,11 @@
 //! as `any`s, reading the length before each step as JavaScript's array iterator does, or a
 //! `Map`'s or a `Set`'s iterator (`MapIterator`, `SetIterator`) or a helper (`IteratorHelper`),
 //! walked live on its own cursor, as a loop over one held in a variable is (`for_map.rs`), so a
-//! loop left early leaves the rest:
+//! loop left early leaves the rest. A `Map` and a `Set` are walked live too, on a cursor of the
+//! loop's, and a string by its code points:
 //!
 //! ```text
-//! { const <array> = it;
+//! { const <array> = proxyIterable(it);                   // `it` in a program without proxies
 //!   const <helper> = <array> instanceof IteratorHelper;   // only where the class is loaded
 //!   const <proxied> = anyIsArrayProxy(<array>);           // only in a program with proxies
 //!   const <walk> = anyWalk(<array>, <helper>, <proxied>); // else a TypeError
@@ -16,11 +17,11 @@
 //! Where a helper may be walked, a loop left early closes it, as JavaScript's `for...of` calls
 //! its `return()` (a map's iterator has none, so it stays where it was): `any_walk_loop`. A spread
 //! of an `any` takes such an iterator's values in one pass ([`FnCx::any_iterator_values`]).
-//! Another value (a string, a `Map`, an iterable object) stops the program with a `TypeError`
-//! saying it is not supported through `any` yet, never a loop over the wrong values.
+//! Another value (a typed array, a generator, an iterable object) stops the program with a
+//! `TypeError` saying it is not supported through `any` yet, never a loop over the wrong values.
 
 use velt_common::std_hooks::{hook_index as ix, Hook, HOOKS};
-use velt_common::{std_module, Span};
+use velt_common::Span;
 use velt_syntax::ast::{self, ExprKind as E};
 
 use super::consume::Synth;
@@ -28,13 +29,6 @@ use super::for_iter::ForOfParts;
 use super::FnCx;
 use crate::hir::{self, ExprKind as H, StmtKind as S, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
-
-/// The loops' module.
-pub(crate) const MODULE: &str = std_module!(lang_hooks_any_walk);
-/// The spreads' module.
-pub(crate) const VALUES: &str = std_module!(lang_hooks_any_values);
-/// The spreads' and array patterns' module in a program that may hold a generator as `any`.
-pub(crate) const GENERATORS: &str = std_module!(lang_hooks_any_generators);
 
 impl FnCx<'_, '_> {
     /// `for (kind pattern of it) body` where `it` is an `any`.
@@ -49,6 +43,7 @@ impl FnCx<'_, '_> {
         self.push_scope_until(span.hi);
         let mut stmts = vec![];
         let init = self.share_if_place(it);
+        let init = self.proxy_iterable(init, p.iter_span);
         let dty = init.ty;
         let array = self.hidden_local(syn.ident(&syn.array), init, false, &mut stmts);
         let helper = self.any_helper_local(&syn, array, dty, p.iter_span, &mut stmts);
@@ -81,6 +76,35 @@ impl FnCx<'_, '_> {
             span,
         };
         Self::push(out, S::Block(block), span);
+    }
+
+    /// The `any` `h` that a loop or a spread takes, in a program with proxies: what the iterator
+    /// method of a proxy gives in place of the proxy (std/lang/hooks/proxy_walk.velt). Its
+    /// `TypeError` and what a trap throws count as thrown here, and are never a compile error
+    /// (`FnCx::proxy_field_src`).
+    fn proxy_iterable(&mut self, h: hir::Expr, span: Span) -> hir::Expr {
+        if !self.uses_proxy() || self.cx.scopes[self.module].is_std {
+            return h;
+        }
+        let h = self.share_if_place(h);
+        let ty = h.ty;
+        let h = ty::Any::of(h);
+        match self.proxy_iterable_counts(span) {
+            true => hooks::proxy_iterable(h).emit(self, ty, span),
+            false => hooks::proxy_iterable_uncaught(h).emit(self, ty, span),
+        }
+    }
+
+    /// Before a call of `proxyIterable` at `span`: do its errors count as thrown here? Else it is
+    /// `proxyIterableUncaught`.
+    pub(super) fn proxy_iterable_counts(&mut self, span: Span) -> bool {
+        self.note_any_call();
+        let counts = self.proxy_errors_count();
+        if counts {
+            self.cx.fn_sites.proxy_fields = true;
+            self.note_throwing(span);
+        }
+        counts
     }
 
     /// `<helper> = <array> instanceof IteratorHelper` into `stmts` where the class is loaded
@@ -152,6 +176,7 @@ impl FnCx<'_, '_> {
             self.cx.method_facts.any_iterated = true;
         }
         let (ty, span) = (h.ty, h.span);
+        let h = self.proxy_iterable(h, span);
         let syn = Synth::new(span, self.f.locals.len());
         let name = format!("<any@{}>", self.f.locals.len());
         self.push_scope_until(span.hi);

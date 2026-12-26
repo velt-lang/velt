@@ -19,7 +19,7 @@ export function reactorUp(): bool {
 export async function dialPlain(
   addr: string,
   signal: AbortSignal | null,
-): Promise<TcpStream, IoError | AbortError> {
+): Promise<TcpStream> throws IoError | AbortError {
   panic("ICE: fetch dials on the reactor only with the executor in Velt");
 }
 
@@ -27,7 +27,7 @@ export async function dialPlain(
 export async function dialFd(
   addr: string,
   signal: AbortSignal | null,
-): Promise<u64, IoError | AbortError> {
+): Promise<u64> throws IoError | AbortError {
   panic("ICE: fetch dials on the reactor only with the executor in Velt");
 }
 
@@ -39,7 +39,7 @@ export async function dialTls(
   alpn: string,
   tls: TlsOn,
   signal: AbortSignal | null,
-): Promise<TcpStream, IoError | AbortError> {
+): Promise<TcpStream> throws IoError | AbortError {
   panic("ICE: fetch dials on the reactor only with the executor in Velt");
 }
 
@@ -52,7 +52,7 @@ export async function tlsOn(
   alpn: string,
   left: i64,
   signal: AbortSignal | null,
-): Promise<u64, IoError | AbortError> {
+): Promise<u64> throws IoError | AbortError {
   // The runtime's close, not `TcpStream`'s: a `TcpStream` reachable from the function `fetch`
   // stores (`TlsOn`) made a JS host's check of a Worker that serves and fetches take minutes.
   tcpClose(fd);

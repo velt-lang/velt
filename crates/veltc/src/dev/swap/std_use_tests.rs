@@ -43,6 +43,7 @@ fn reload_both(before: &str, after: &str) -> Vec<Reloaded> {
             warm_reloads: 0,
             kept_lowering: None,
             dev_program: None,
+            ahead: Default::default(),
         };
         write(&main, after);
         let flags = super::Report {
@@ -61,7 +62,7 @@ fn reload_both(before: &str, after: &str) -> Vec<Reloaded> {
 
 /// The VIR of `anyPrimitive` (std/lang/hooks/any_ops.velt) in the program `velt dev` builds of
 /// `after` when the running version is `before`, or with no running version.
-fn any_primitive(before: Option<&str>, after: &str) -> String {
+fn built_after(before: Option<&str>, after: &str) -> String {
     let mut seed = Some(velt_vir::CountedSeed::default());
     for src in before.into_iter().chain([after]) {
         let opts = BuildOptions {
@@ -75,16 +76,16 @@ fn any_primitive(before: Option<&str>, after: &str) -> String {
             .unwrap_or_else(|e| panic!("{e:?}\n{}", sess.render_diagnostics()));
         seed = sess.counted_seed.take();
         if std::ptr::eq(src, after) {
-            let text = p.to_string();
-            let mut lines = text
-                .lines()
-                .skip_while(|l| !(l.starts_with("fn#") && l.contains("N12anyPrimitive(")));
-            let header = lines.next().expect("anyPrimitive is built");
-            let body = lines.take_while(|l| !l.starts_with("fn#"));
-            return body.fold(header.to_string(), |a, l| a + "\n" + l);
+            return p.to_string();
         }
     }
     unreachable!("the loop builds `after`")
+}
+
+/// The function of the program `vir` whose mangled name ends in `name`, with its header.
+fn function_of<'a>(vir: &'a str, name: &str) -> Option<&'a str> {
+    let header = format!("{name}(");
+    (vir.split("\nfn#")).find(|f| f.lines().next().is_some_and(|l| l.contains(&header)))
 }
 
 fn write(path: &Path, src: &str) {
@@ -137,12 +138,19 @@ async function main(): Promise<void> {
     for reloaded in reload_both(before, &after) {
         assert!(matches!(reloaded, Reloaded::Swapped { .. }), "{reloaded:?}");
     }
-    // The test calls `Date`'s methods (`getTime`, `toString`).
-    let tests_date = |vir: String| vir.contains("P4dateN");
-    let swapped = any_primitive(Some(before), &after);
-    assert!(tests_date(swapped.clone()), "{swapped}");
-    let fresh = any_primitive(None, &after);
-    assert!(!tests_date(fresh.clone()), "{fresh}");
+    // `anyPrimitive` hands a `Date` to `dateToPrimitive`, which calls its methods (`valueOf`,
+    // `toString`).
+    let any_primitive = "N12anyPrimitive";
+    let asks = |vir: &str| {
+        let asker = function_of(vir, any_primitive).expect("anyPrimitive is built");
+        asker.contains("N15dateToPrimitive(")
+    };
+    let swapped = built_after(Some(before), &after);
+    assert!(asks(&swapped), "{:?}", function_of(&swapped, any_primitive));
+    let date = function_of(&swapped, "N15dateToPrimitive").expect("dateToPrimitive is built");
+    assert!(date.contains("P4dateN"), "{date}");
+    let fresh = built_after(None, &after);
+    assert!(!asks(&fresh), "{:?}", function_of(&fresh, any_primitive));
 }
 
 /// A timer, then none: the executor's park and run loops test `nodeTimers`.
@@ -178,7 +186,7 @@ async function main(): Promise<void> {
     );
 }
 
-/// A class getter read through a typed proxy, then a field (`brandGetter`).
+/// A class getter read through a typed proxy, then a field.
 #[test]
 fn a_reload_that_drops_the_last_proxy_getter_lowers_what_is_live() {
     let before = "class Box {

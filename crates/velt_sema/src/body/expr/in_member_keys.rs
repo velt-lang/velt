@@ -13,6 +13,7 @@ use super::in_keys::{InKey, OBJECT_PROTOTYPE};
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, DefId, TyId, TyKind};
 use crate::symbols::Presence;
+use crate::units::asked::Question;
 
 impl FnCx<'_, '_> {
     /// `k in o` (`lhs`, `rhs`) for a string key known only at run time, where `o`'s type `t`
@@ -81,6 +82,16 @@ impl FnCx<'_, '_> {
         Some(self.with_temp("<key>", k, lhs.span, span, |cx, k| {
             let o = cx.expr(rhs, None, Want::Borrow);
             cx.with_temp("<object>", o, rhs.span, span, |cx, o| {
+                if let (true, Some(any)) =
+                    (members.iter().any(|&m| cx.may_gain_keys(m)), cx.any_ty())
+                {
+                    // The object itself tells: a view may have added any key.
+                    let o = cx.expr(o, None, Want::Borrow);
+                    let o = cx.share_if_place(o);
+                    let o = cx.coerce(o, any);
+                    let k = cx.expr(k, None, Want::Borrow);
+                    return cx.any_has(o, k, span, span);
+                }
                 // A typed proxy, or a view of an object with more keys, answers itself.
                 if let Some(h) = cx.proxy_in(k, o, span) {
                     return h;
@@ -103,8 +114,26 @@ impl FnCx<'_, '_> {
     /// the type tells?
     pub(super) fn may_keep_keys(&self, t: TyId) -> bool {
         match self.cx.ty.kind(t) {
-            TyKind::Adt(d, _) => crate::extra_keys::keeps(self.cx, *d),
+            TyKind::Adt(d, _) => crate::extra_keys::may_get_keys(self.cx, *d),
             TyKind::Dyn(i, _) => self.cx.iface(*i).is_some_and(|x| x.methods.is_empty()),
+            _ => false,
+        }
+    }
+
+    /// Is `t` an interface with methods in a program where a write through a cast adds a field to
+    /// an object (`Views::extends`, #5791, #5159), or a class one adds a field to an instance of (#7208)?
+    /// One of its objects may have a key no type of the interface's, or the class, declares.
+    pub(super) fn may_gain_keys(&self, t: TyId) -> bool {
+        match self.cx.ty.kind(t) {
+            TyKind::Dyn(i, _) => {
+                let own = (self.cx.iface(*i))
+                    .is_some_and(|x| !x.methods.is_empty() && !self.cx.scopes[x.module].is_std);
+                own && crate::view_refusal::early::extends(
+                    self.cx,
+                    "mark: views asked: gained keys",
+                )
+            }
+            TyKind::Adt(d, _) => self.cx.may_gain_field(*d),
             _ => false,
         }
     }
@@ -131,7 +160,7 @@ impl FnCx<'_, '_> {
                     return None;
                 }
                 iface_names(self.cx, i, &mut names);
-                for d in (self.cx.unit_base..self.cx.info.len() as u32).map(DefId) {
+                for d in self.cx.types_asked(Question::Implementers(i)) {
                     if let Some(x) = self.cx.iface(d) {
                         // Not one the program makes no value of (`crate::never_made`).
                         if !self.cx.scopes[x.module].is_std

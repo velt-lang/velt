@@ -9,16 +9,18 @@
 //! type with a field of such a type. The copy reads the members by name, so the
 //! program's `any` tables need them for it ([`FnCx::note_list_view`]).
 
+use crate::units::asked::Question;
 use rustc_hash::FxHashSet;
 
 use velt_common::Span;
 
 use super::only_read::Reads;
+use super::Known;
 use crate::any_iface_sites::{held_types, std_def};
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{self, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
+use crate::hir::{self, Callee, Def, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
 use crate::object_copies::{holders::Holders, holds_by};
 use crate::visit_ref as visit;
 
@@ -100,7 +102,14 @@ impl Ctx<'_> {
         if to.is_empty() {
             return vec![];
         }
-        // Also those within a value converted: `x[0] as Len` of an `x: any` that holds a `T[][]`.
+        (self.held_lists().iter())
+            .flat_map(|&s| to.iter().map(move |&t| (s, t)))
+            .collect()
+    }
+
+    /// The types of the arrays and tuples the program holds as `any`, also of those within a value
+    /// converted: `x[0] as Len` of an `x: any` that holds a `T[][]`.
+    fn held_lists(&mut self) -> Vec<TyId> {
         let (mut lists, mut seen) = (vec![], FxHashSet::default());
         let mut note = |cx: &mut Ctx, t: TyId| {
             if cx.is_list(t) && !cx.has_type_params(t) {
@@ -111,9 +120,23 @@ impl Ctx<'_> {
         for t in held_types(self) {
             holds_by(self, t, &mut note, &mut seen);
         }
-        (lists.iter())
-            .flat_map(|&s| to.iter().map(move |&t| (s, t)))
-            .collect()
+        lists
+    }
+
+    /// Where a field of type `want`, one with an array's `length`, is of an object whose field, of
+    /// type `have`, holds anything (an array whose elements the program writes,
+    /// `body/expr/written_literals.rs`): the pairs of the arrays it may hold. `None` for other
+    /// fields.
+    pub(super) fn open_lists(
+        &mut self,
+        have: TyId,
+        want: TyId,
+        known: &mut Known,
+    ) -> Option<Vec<(TyId, TyId)>> {
+        self.dynamic(self.view_core(have))?;
+        let to = self.list_view_type(want)?;
+        let lists = known.lists.get_or_insert_with(|| self.held_lists());
+        Some(lists.iter().map(|&s| (s, to)).collect())
     }
 
     /// The conversions to types of arrays' fields, and to those of `targets` with a field of one.
@@ -127,9 +150,10 @@ impl Ctx<'_> {
         let mut known = Holders::default();
         with.retain(|&t| known.holds(self, t, &mut is));
         let with = &with[..];
-        for (i, d) in self.defs.iter().enumerate() {
-            match d {
-                _ if std_def(self, DefId(i as u32)) => {}
+        // None of std's unit: reading a definition of it decodes it.
+        for d in self.defs_past_std_unit(Question::Pass) {
+            match self.defs.get(d.0 as usize).and_then(|d| d.as_ref()) {
+                _ if std_def(self, d) => {}
                 Some(Def::Fn(f)) => {
                     visit::exprs(&f.body.block, &mut |e| self.list_site(e, with, &mut out));
                 }
@@ -139,9 +163,9 @@ impl Ctx<'_> {
                 _ => {}
             }
         }
-        for (i, info) in self.info.iter().enumerate() {
-            match info {
-                _ if std_def(self, DefId(i as u32)) => {}
+        for d in self.defs_past_std_unit(Question::Pass) {
+            match &self.info[d.0 as usize] {
+                _ if std_def(self, d) => {}
                 DefInfo::Global(g) => {
                     if let Some(init) = &g.init {
                         visit::exprs_in(init, &mut |e| self.list_site(e, with, &mut out));

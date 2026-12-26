@@ -54,15 +54,16 @@ impl Scan<'_> {
 impl Cx<'_> {
     /// Whether calls of `def` report their call site when it panics (memoized).
     pub(super) fn tracks_caller(&mut self, def: DefId) -> bool {
-        super::record::answer("tracks_caller", def, || self.find_tracks_caller(def))
+        super::record::answer("tracks_caller", def, |_| self.find_tracks_caller(def))
     }
 
     fn find_tracks_caller(&mut self, def: DefId) -> bool {
-        if let Some(&t) = self.tracked.get(&def) {
-            return t;
+        if let Some(sites) = self.hir.entry_of(def) {
+            return sites;
         }
-        // Provisionally false: breaks recursion cycles.
-        self.tracked.insert(def, false);
+        if let Some(untracked) = self.untracked.begin(def) {
+            return !untracked;
+        }
         let hir_prog = self.hir;
         let tracked = match (hir_prog.def(def), self.locs.as_ref()) {
             (hir::Def::Fn(f), Some(m))
@@ -71,7 +72,7 @@ impl Cx<'_> {
                     && !f.is_generator
                     && f.captures.is_empty()
                     && !untracked(&f.name)
-                    && !prebuilt_hook(&f.name, super::c_call::wasm32(&self.target)) =>
+                    && !prebuilt_hook(&f.name, self.executor_object) =>
             {
                 let mut exact = |t: hir::TyId| match self.kind(t) {
                     hir::TyKind::Adt(d, _) if self.adt_def(d).kind == hir::AdtKind::Class => {
@@ -91,8 +92,7 @@ impl Cx<'_> {
             }
             _ => false,
         };
-        self.tracked.insert(def, tracked);
-        tracked
+        !self.untracked.end(!tracked)
     }
 
     /// Whether calls of `def` (caller-tracking) pass their location as a parameter: it is
@@ -101,12 +101,15 @@ impl Cx<'_> {
     /// location as a parameter: a copy per call site is compiled again for each site and
     /// nothing inlines it there (8% of a generated application's VIR, #2707).
     pub(super) fn tracks_by_arg(&mut self, def: DefId) -> bool {
-        super::record::answer("tracks_by_arg", def, || self.find_tracks_by_arg(def))
+        super::record::answer("tracks_by_arg", def, |_| self.find_tracks_by_arg(def))
     }
 
     fn find_tracks_by_arg(&mut self, def: DefId) -> bool {
         self.tracks_caller(def)
-            && (self.shapes.wanted || self.tracked_size.get(&def).is_some_and(|&n| n > COPY_LIMIT))
+            && (self.hir.entry_of(def).is_some()
+                || self.shapes.wanted
+                || self.entries
+                || self.tracked_size.get(&def).is_some_and(|&n| n > COPY_LIMIT))
     }
 }
 
@@ -153,22 +156,23 @@ fn untracked(name: &str) -> bool {
 /// one function from every site. So it does not track its caller, and its panics report where
 /// they are, whether the program links the object or loads the module (where its world calls
 /// it, `prebuilt_object.rs`, an instance per site would leave the entry point unlowered). The
-/// executor's hooks are entry points only on WebAssembly (`prebuilt::for_target`): natively, where
-/// no object serves them, they track their callers as other std functions do.
-fn prebuilt_hook(name: &str, wasm: bool) -> bool {
+/// executor's hooks are entry points only in a build that may link its object (`executor`,
+/// `Cx::executor_object`): in any other they track their callers as other std functions do.
+fn prebuilt_hook(name: &str, executor: bool) -> bool {
     type Names = std::sync::OnceLock<std::collections::HashSet<String>>;
-    static WASM: Names = std::sync::OnceLock::new();
-    static NATIVE: Names = std::sync::OnceLock::new();
+    static ALL: Names = std::sync::OnceLock::new();
+    static OTHERS: Names = std::sync::OnceLock::new();
     use velt_common::std_hooks::{prebuilt, Hook, HOOKS};
-    let names = match wasm {
-        true => &WASM,
-        false => &NATIVE,
+    let names = match executor {
+        true => &ALL,
+        false => &OTHERS,
     };
-    let executor = |h: &Hook| prebuilt::object_of(h.module_entry, true) == prebuilt::EXECUTOR;
+    // module_blocks.velt's among them: natively its own object's, whose hooks stop nowhere.
+    let its = |h: &Hook| prebuilt::object_of(h.module_entry, true) == prebuilt::EXECUTOR;
     names
         .get_or_init(|| {
             (HOOKS.iter())
-                .filter(|h| h.prebuilt && (wasm || !executor(h)))
+                .filter(|h| h.prebuilt && (executor || !its(h)))
                 .map(Hook::qualified)
                 .collect()
         })

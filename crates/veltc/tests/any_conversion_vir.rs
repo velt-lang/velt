@@ -34,8 +34,15 @@ fn a_conversion_makes_only_the_lists_it_needs() {
         })
         .take_while(|l| *l != "}")
         .collect();
+    // Its lists (the keys, their values, those gone) lie in the object, empty: `string[]` and `any[]`
+    // are not counted in this program, and the one for a spread's order is `null`.
+    let empty = from
+        .iter()
+        .filter(|l| l.contains("{ 0_ptr, 0_u64, 0_u64 }"))
+        .count();
+    assert!(empty >= 3, "the constructor's lists: {}", from.join("\n"));
     let allocs = from.iter().filter(|l| l.contains("heapAlloc(")).count();
-    assert_eq!(allocs, 2, "{}", from.join("\n"));
+    assert_eq!(allocs, 0, "{}", from.join("\n"));
     let has = |l: &&str| l.starts_with("fn#") && l.contains(" _Ganyhas_");
     let tables: Vec<&str> = v.lines().filter(has).collect();
     assert!(tables.is_empty(), "`in` for types nothing asks: {tables:?}");

@@ -46,13 +46,23 @@ pub(crate) fn generic_entries(cx: &mut Ctx) {
         return;
     };
     let any = cx.ty.intern(TyKind::Dyn(any, vec![]));
-    for d in program_types(cx) {
-        for m in called_methods(cx, d) {
-            if let Some(e) = generic_entry(cx, d, m, any) {
-                cx.any_generic_entries.insert(m, e);
-            }
+    let called = called(cx);
+    for &(d, m) in &called {
+        if let Some(e) = generic_entry(cx, d, m, any) {
+            cx.any_generic_entries.insert(m, e);
         }
     }
+    cx.for_reload.any_called_methods = called;
+}
+
+/// The methods of the program's types that may be called through `any`, by their type.
+pub(crate) fn called(cx: &Ctx) -> Vec<(DefId, DefId)> {
+    if cx.any.is_none() {
+        return vec![];
+    }
+    (program_types(cx).into_iter())
+        .flat_map(|d| called_methods(cx, d).into_iter().map(move |m| (d, m)))
+        .collect()
 }
 
 fn generic_entry(cx: &mut Ctx, d: DefId, m: DefId, any: TyId) -> Option<DefId> {

@@ -96,71 +96,6 @@ impl FnCx<'_, '_> {
         (members.iter()).any(|m| self.cx.ty.promise_payload(*m).is_some())
     }
 
-    /// The value `e` returned from an async function whose result type is `ret` (not itself a
-    /// promise): a promise (`return Promise.resolve(x)`, `return fetchIt()`) or a union holding
-    /// one (`return fn()` with `fn: () => T | Promise<T>`) is adopted, as in JS (issue #1148).
-    /// JS settles the function's promise as the returned one only after every enclosing scope
-    /// is left (`finally` blocks, `using` disposal, closing the iterator of a `for…of`), and
-    /// one microtask later than `return await` would. So the promise is stored and the scopes
-    /// are left (a `break` out of the loop `wrap_adopted` puts around the body); after it the
-    /// function takes one step and returns the awaited promise. A plain value of a union is
-    /// returned at once, as `return 5` adds no steps in JS.
-    pub(crate) fn async_returned(&mut self, e: &ast::Expr, ret: TyId) -> hir::Expr {
-        let h = self.expr(e, Some(ret), Want::Move);
-        let span = h.span;
-        // The promise is awaited after the enclosing `try` statements are left: what it
-        // rejects with is thrown from the function, not into their `catch` blocks.
-        let tries = std::mem::take(&mut self.f.tries);
-        let dynamic =
-            |s: &Self, t: TyId| matches!(s.cx.dynamic(t), Some(Dynamic::Any | Dynamic::Unknown));
-        let h = match self.cx.ty.kind(h.ty) {
-            TyKind::Promise(..) => {
-                self.await_throws(&h);
-                self.f.adopt_stmt = true;
-                Ok(self.adopt(h, ret, span))
-            }
-            // An `any` or `unknown` may hold a promise (#924), adopted; into a typed result,
-            // its value (or the value it holds) converts with a check (`adopt_dynamic`).
-            _ if dynamic(self, h.ty) && self.adopts_dynamic(ret) => {
-                Ok(self.adopt_dynamic(h, ret, span))
-            }
-            _ => {
-                self.await_union_with(h, false, span, &mut |s, read, _| s.adopt(read, ret, span))
-                    .or_else(|h| {
-                        let ty = h.ty;
-                        match awaited(e) {
-                            // What an `await` gave is no promise.
-                            true => Err(h),
-                            false => {
-                                self.param_awaited(h, &mut |s, p| s.return_held(p, (ty, ret), span))
-                            }
-                        }
-                    })
-            }
-        };
-        self.f.tries = tries;
-        match h {
-            Ok(h) if h.ty == self.cx.ty.never => h,
-            Ok(h) | Err(h) => self.coerce(h, ret),
-        }
-    }
-
-    /// `h`, a union with a promise member or a promise that may be missing, returned from an
-    /// async body whose inferred result is `ret` (`awaited_union`): as with a written result
-    /// ([`Self::async_returned`]).
-    pub(crate) fn inferred_union_return(&mut self, h: hir::Expr, ret: TyId) -> hir::Expr {
-        let span = h.span;
-        let tries = std::mem::take(&mut self.f.tries);
-        let h = self.await_union_with(h, false, span, &mut |s, read, _| {
-            s.adopt_as(read, ret, true, span)
-        });
-        self.f.tries = tries;
-        match h {
-            Ok(h) if h.ty == self.cx.ty.never => h,
-            Ok(h) | Err(h) => self.coerce(h, ret),
-        }
-    }
-
     /// `{ <adopted> = p; break <adopt>; }`: stores the returned promise `p` for the function to
     /// await once its scopes are left (`async_returned`); records how it is returned then.
     pub(crate) fn adopt(&mut self, p: hir::Expr, ret: TyId, span: Span) -> hir::Expr {
@@ -169,7 +104,13 @@ impl FnCx<'_, '_> {
 
     /// [`Self::adopt`]; `inferred`: `ret` was made from the returned values, so a `void`
     /// promise gives its `undefined`.
-    fn adopt_as(&mut self, p: hir::Expr, ret: TyId, inferred: bool, span: Span) -> hir::Expr {
+    pub(super) fn adopt_as(
+        &mut self,
+        p: hir::Expr,
+        ret: TyId,
+        inferred: bool,
+        span: Span,
+    ) -> hir::Expr {
         let (pty, unit, never) = (p.ty, self.cx.ty.unit, self.cx.ty.never);
         let payload = self.cx.ty.promise_payload(pty).unwrap_or(self.cx.ty.error);
         let slot_ty = self.cx.ty.option(pty);
@@ -290,13 +231,13 @@ impl FnCx<'_, '_> {
             if e != self.cx.ty.never {
                 self.throw_src(ThrowSrc::Direct(e, h.span));
             }
-            self.await_site(h);
+            self.await_origins(h);
         }
     }
 
-    /// `Promise.allSettled(ps)` / `Promise.any(ps)`: calls of the prelude's `promiseAllSettled` /
-    /// `promiseAny` (std/prelude/promise.velt), so a directly awaited `Promise.any` throws like
-    /// any async call.
+    /// `Promise.allSettled(ps)` / `Promise.any(ps)`: calls of `promiseAllSettled`
+    /// (std/prelude/promise.velt) / `promiseAny` (std/lang/promise/any.velt), so a directly
+    /// awaited `Promise.any` throws like any async call.
     pub(crate) fn prelude_call(
         &mut self,
         name: &str,
@@ -422,6 +363,7 @@ impl FnCx<'_, '_> {
     /// surface where its promise is awaited: the promise's type carries them (`ret` is
     /// `Promise<T, E>`, built from what `d` was known to throw; checked after inference).
     pub(crate) fn call_throws(&mut self, d: DefId, targs: &[TyId], ret: TyId, span: Span) {
+        self.note_effect();
         let f = self.cx.fn_info(d);
         if f.kind == FnKind::Extern || f.is_generator {
             // A generator's errors come out of `next()`, not out of the call creating it.
@@ -602,6 +544,8 @@ impl FnCx<'_, '_> {
     /// task needs `g`'s captures of its own. `g` is taken (a soft move): moved to the task when
     /// this is its last use, so a capture nothing else uses moves with it, and shared, then
     /// copied for the task, when `g` is used again (velt_vir callee.rs `call_indirect`).
+    /// So are the objects that it, or a method found when the program runs, is given: one still
+    /// held by the task that made it would be copied, and a closure in it reported (#7373).
     fn hand_on_spawned_callee(&mut self, p: &mut hir::Expr) {
         match &mut p.kind {
             H::If { then, els, .. } => {
@@ -613,12 +557,23 @@ impl FnCx<'_, '_> {
                     self.hand_on_spawned_callee(v);
                 }
             }
-            H::Call {
-                callee: Callee::Indirect(f),
-                ..
-            } if is_place(f) => {
-                crate::body::places::set_place_mode(f, hir::UseMode::Move);
-                self.f.soft_moves.push(f.span);
+            H::Call { callee, args, .. } => {
+                match callee {
+                    Callee::Indirect(f) if is_place(f) => {
+                        crate::body::places::set_place_mode(f, hir::UseMode::Move);
+                        self.f.soft_moves.push(f.span);
+                    }
+                    Callee::Indirect(_) | Callee::Virtual { .. } | Callee::Dyn { .. } => {}
+                    _ => return,
+                }
+                // So is an object it is given, as a compiled call's argument is.
+                for a in args {
+                    let object = is_place(a) && self.cx.is_shared_value(a.ty);
+                    if object && !self.cx.owns_resource(a.ty) {
+                        crate::body::places::set_place_mode(a, hir::UseMode::Move);
+                        self.soft_move(a, true);
+                    }
+                }
             }
             _ => {}
         }
@@ -766,13 +721,4 @@ fn floating_code(e: &ast::Expr) -> Option<String> {
     };
     let name = source_text(callee);
     (!name.contains("the value")).then(|| format!("{name}(...)"))
-}
-
-/// Is `e` an `await`, possibly parenthesized?
-fn awaited(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Await(_) => true,
-        ast::ExprKind::Paren(inner) => awaited(inner),
-        _ => false,
-    }
 }

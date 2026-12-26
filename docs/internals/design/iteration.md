@@ -168,7 +168,8 @@ function* range(n: i64): Generator<i64> {
 ```
 
 - `function*` (and `*name()`, `static *name()`, `*[Symbol.iterator]()` methods) is a generator.
-  Its declared result is required and is `Generator<T, E>`, `Iterator<T, E>` or
+  Its declared result, or without one the `Generator<T>` its `yield`s give (velt_sema
+  `body/yield_infer.rs`), is `Generator<T, E>`, `Iterator<T, E>` or
   `Iterable<T, E>` (or `IterableIterator<T, E>` / `IteratorObject<T, E>`, `known.rs`
   `SYNC_RESULTS`). A written `E` is a `throws` clause; otherwise `E` is inferred from the body
   like any `throws` (`collect/generator_sig.rs`, `body/generators.rs`). The call only creates
@@ -231,10 +232,18 @@ function* range(n: i64): Generator<i64> {
   `return;` at that `yield` runs, every scope's drops *and `finally` blocks*, where async
   cancellation runs drops only. Before the first resume it drops the arguments; after the end
   it does nothing. Both leave the tag DONE, so `next()` after `return()` is done.
-- Because closing runs `finally` blocks where the generator cannot pause, report an error or
-  continue its body, sema rejects `yield` in a `finally` block, a `finally` block that may
-  throw, and a `break` or `continue` in a `finally` block that targets a loop outside it
-  (`FnCx::loop_target`, `Frame::finally_loops`).
+- Because closing runs `finally` blocks where the generator cannot pause or continue its body,
+  sema rejects `yield` in a `finally` block, and a `break` or `continue` in a `finally` block
+  that targets a loop outside it (`FnCx::loop_target`, `Frame::finally_loops`); in an async
+  generator also a `finally` block that may throw.
+- **An error a close throws**, from a `finally` block or the `[Symbol.dispose]()` of a `using`
+  (velt_vir `async_fn/gen_close.rs`): `return()` throws it; a loop left by `break` or `return`
+  throws it where it is left, also through any number of `yield*`; a loop left by an error,
+  one given to `throw()` too, keeps that error. A generator that is only dropped has nobody to
+  give it to: the error is uncaught, as one that the `[Symbol.dispose]()` of any dropped object
+  throws, whatever `try` is around the drop, and also while another error is on its way out: the
+  dropped one's is then the one reported. (JavaScript runs nothing of a dropped generator, so a
+  program that lets such a generator go works there and ends here.)
 - While the body runs the tag is `GEN_RUNNING`; resuming or closing the generator from its own
   body panics with `generator is already running` (JavaScript throws a `TypeError`). The body
   cannot free its own state by dropping the last reference to its generator: a call's receiver
@@ -375,9 +384,9 @@ caller (section 4): no allocation per item, the same runtime calls as the pull l
 | `FileReader` (`std/fs/file_reader.velt`) | `async *lines(): AsyncGenerator<string, IoError>` | remaining lines | `IoError` |
 | `velt/process` (`std/process/stdin.velt`) | `export async function* lines()` | remaining lines of stdin | `IoError` |
 | `WebSocket` (`std/net/websocket/socket.velt`) | `implements AsyncIterable<WsMessage, IoError>` | messages until the peer closed | `IoError` |
-| `RedisSubscriber` (`packages/redis/src/subscriber.velt`) | `implements AsyncIterable<RedisMessage, RedisError>` | messages until `close()` | `RedisError` |
+| `RedisSubscriber` (velt-lang/db, `packages/redis/src/subscriber.velt`) | `implements AsyncIterable<RedisMessage, RedisError>` | messages until `close()` | `RedisError` |
 | `Ticker` (`std/time/ticker.velt`) | `implements AsyncIterable<i64>` | tick numbers 1, 2, … until stopped | `never` |
-| `CopyReader` (`packages/postgres/src/copy_reader.velt`) | `implements AsyncIterable<string, PgError>` | `read()` chunks to the end | `PgError` |
+| `CopyReader` (velt-lang/db, `packages/postgres/src/copy_reader.velt`) | `implements AsyncIterable<string, PgError>` | `read()` chunks to the end | `PgError` |
 
 `FileReader` and stdin have a `lines()` method rather than being iterable themselves: a reader
 also reads bytes and chunks, so the line view is named, like Node's `filehandle.readLines()`.
@@ -418,8 +427,9 @@ write `E`. The prelude defines:
 
 `Map`'s `keys()`, `values()` and `entries()` return `MapIterator<K>`, `MapIterator<V>` and
 `MapIterator<[K, V]>`, and `Set`'s `SetIterator<T>` (and `SetIterator<[T, T]>`): prelude classes
-holding a `MapWalk<T>` (std/lang/map/walk.velt) and a cursor, so they have only their own type
-argument and work through `any` too. Like JavaScript's they have no `return()`.
+holding a `MapWalk<T>` (std/lang/map/walk.velt) and a cursor of a type the loops over maps don't
+share (`IteratorCursor`, std/lang/map/cursor.velt: an iterator held as an `any` would put every
+loop's on the heap), so they have only their own type argument and work through `any` too. Like JavaScript's they have no `return()`.
 
 ES2025's iterator helpers on them (`map`, `filter`, `flatMap`, `take`, `drop`, `reduce`, `some`,
 `every`, `find`, `forEach`; `toArray` is a method) are functions of
@@ -602,13 +612,13 @@ The generator's state is embedded in the filling loop, so the only allocation is
 | `[Symbol.iterator](): Counter[]` | `` `[Symbol.iterator]()` must return an `Iterator<T>`, found `Counter[]` `` |
 | a loop over `Iterable<T, Read>` in a function `throws Other` | `` `f` throws `Read`, which its `throws` clause does not allow `` |
 | `next()` throwing in `implements Iterator<i64>` | `` `C.next` throws `Read`, but `Iterator.next` does not allow it `` |
-| `function* g() { ... }` | `a generator must declare its return type` |
+| `function* g() { yield* g(); }` | `` function `g` needs a return type annotation ``: its result would be inferred from itself |
 | `return 2;` in a generator | `a generator cannot return a value` |
 | `const x = yield 1;` without `N` | `` the value of `yield` cannot be used ``, suggesting `Generator<T, void, N>` |
 | `g.next(5)` without `N` | `` `next()` takes no argument `` |
 | `const r = yield* inner();` | `` the value of `yield*` cannot be used `` |
 | `yield` in a `finally` block | `` `yield` cannot be used in a `finally` block `` |
-| a `finally` block that may throw | `` a `finally` block in a generator cannot throw, but this one may throw `Boom` `` |
+| a `finally` block that may throw, in an async generator | `` a `finally` block in an async generator cannot throw, but this one may throw `Boom` `` |
 | `break` out of a `finally` block | `` `break` cannot leave a `finally` block in a generator `` |
 | `Generator<number, string>` | `` the second type argument of `Generator` is the error type it throws, and `string` is not an error type `` |
 | `Generator<number, string, unknown>` | `` `Generator` takes no return type: `string` is TypeScript's `TReturn` `` |
@@ -629,8 +639,8 @@ and what to write.
 - `Generator<T, E, N>` is a class, not an interface, and `[Symbol.iterator]()` on generators
   and builtins returns `Iterator<T, E>`, not TypeScript's `ArrayIterator<T>` / `MapIterator<T>`
   and so on (Velt has no covariant returns).
-- A `finally` block in a generator cannot `yield`, throw, or `break` / `continue` out of
-  itself. `finally` blocks of an async generator may `await` when it is closed with `return()`;
+- A `finally` block in a generator cannot `yield` or `break` / `continue` out of itself, and one
+  in an async generator cannot throw. `finally` blocks of an async generator may `await` when it is closed with `return()`;
   an async generator dropped without `return()` cancels such cleanup instead of running it
   (JavaScript never runs it at all).
 - `for await` over an `Iterable<T>` that is left early gives other code one turn, also where the

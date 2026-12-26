@@ -8,8 +8,10 @@
 //! cached by the entries and the states they read, so calls in one ownership state share a pad
 //! and a new temporary adds one link.
 
+use std::fmt::Write as _;
+
 use rustc_hash::FxHashMap;
-use velt_sema::hir::LocalId;
+use velt_sema::hir::{LocalId, TyId};
 
 use super::state::{DropEntry, LState};
 use super::FnLower;
@@ -27,6 +29,11 @@ pub(super) struct Pads {
     cache: FxHashMap<String, BlockId>,
     /// The links of the exits errors take (error_exits.rs), by key as in `cache`.
     pub(super) exits: FxHashMap<String, BlockId>,
+    /// The `finally` blocks those keys name by address, kept alive as `keyed_pats` are.
+    pub(super) keyed_blocks: Vec<std::rc::Rc<velt_sema::hir::Block>>,
+    /// The locals that hold what an exit carries through `finally` blocks (error_exits.rs
+    /// `exit_value`), by how many such blocks it starts in and its type.
+    pub(super) exit_values: Vec<(usize, vir::Ty, vir::Local)>,
     /// The patterns of the `Rest` entries the keys in `cache` name by address (`entry_key`),
     /// kept alive while the function is lowered: a pattern made later (a `switch` makes one per
     /// case and drops it after the case) can't be allocated at one of their addresses and take
@@ -55,14 +62,16 @@ pub(super) struct Pads {
 pub(super) struct Unwinding {
     /// Whether calls get cleanup pads, once asked.
     on: Option<bool>,
+    /// They do whether or not the program catches (`LowerOptions::pads`).
+    pub(super) always: bool,
 }
 
 impl super::Cx<'_> {
-    /// Whether this program's calls get cleanup pads: it catches (sema demanded `panic_raise`,
-    /// so `catchUnwind` is live), the target unwinds, and `VELT_UNWIND_PADS=0` (for measuring
-    /// only) doesn't turn them off.
+    /// Whether this program's calls get cleanup pads: it catches (sema demanded `panic_raise`, so
+    /// `catchUnwind` is live) or every program's do (`LowerOptions::pads`), and the target unwinds.
+    /// `VELT_UNWIND_PADS`, for measuring only: `0` turns them off, `1` on where the target unwinds.
     pub(super) fn unwind_pads(&mut self) -> bool {
-        crate::lower::record::answer("unwind_pads", (), || self.find_unwind_pads())
+        crate::lower::record::answer("unwind_pads", (), |_| self.find_unwind_pads())
     }
 
     fn find_unwind_pads(&mut self) -> bool {
@@ -70,9 +79,12 @@ impl super::Cx<'_> {
             return on;
         }
         let index = velt_common::std_hooks::hook_index::panic_raise;
-        let on = self.hir.hooks_demanded().contains(index)
-            && eh::Catching::of_triple(&self.target).catches()
-            && std::env::var("VELT_UNWIND_PADS").map_or(true, |v| v != "0");
+        let on = eh::Catching::of_triple(&self.target).catches()
+            && match std::env::var("VELT_UNWIND_PADS").as_deref() {
+                Ok("0") => false,
+                Ok("1") => true,
+                _ => self.unwinding.always || self.hir.hooks_demanded().contains(index),
+            };
         self.unwinding.on = Some(on);
         on
     }
@@ -110,22 +122,12 @@ impl FnLower<'_, '_> {
         };
         let mut key = String::new();
         for d in &entries {
-            key.push_str(&self.entry_key(d));
-            key.push(';');
-            if let Some(&b) = self.pads.cache.get(&key) {
-                next = b;
-                continue;
-            }
-            let start = self.new_block();
-            self.live[start.0 as usize] = true;
-            self.switch_to(start);
-            self.drop_entry(d);
-            self.goto(next);
-            if let DropEntry::Rest(_, _, pat) = d {
-                self.pads.keyed_pats.push(pat.clone());
-            }
-            self.pads.cache.insert(key.clone(), start);
-            next = start;
+            next = match d {
+                DropEntry::Disposing(p, ty, from) => {
+                    self.object_links(&mut key, (p, *ty, *from), next)
+                }
+                _ => self.link(&mut key, d, next),
+            };
         }
         if let Some(drop_child) = self.pads.awaited.clone() {
             // The awaited child first, as the `await`'s cancel block drops it before the scopes'.
@@ -141,6 +143,57 @@ impl FnLower<'_, '_> {
         self.switch_to(cur);
         self.loc = loc;
         Some(next)
+    }
+
+    /// The link of `d` before the pad `next`, whose key `key` is: made once per key.
+    fn link(&mut self, key: &mut String, d: &DropEntry, next: BlockId) -> BlockId {
+        self.entry_key(d, key);
+        key.push(';');
+        if let Some(&b) = self.pads.cache.get(key) {
+            return b;
+        }
+        let start = self.new_block();
+        self.live[start.0 as usize] = true;
+        self.switch_to(start);
+        self.drop_entry(d);
+        self.goto(next);
+        if let DropEntry::Rest(_, _, pat) = d {
+            self.pads.keyed_pats.push(pat.clone());
+        }
+        self.pads.cache.insert(key.clone(), start);
+        start
+    }
+
+    /// The links of an object being dropped, from its field `from` on: one per field that needs
+    /// a drop, and one that frees it. The drop of each field enters the one chain at the field
+    /// after it; a link that dropped all the rest would repeat every later field's drop in each.
+    fn object_links(
+        &mut self,
+        key: &mut String,
+        (p, ty, from): (&vir::Place, TyId, u32),
+        mut next: BlockId,
+    ) -> BlockId {
+        let tys = self.cx.part_types(ty);
+        let end = tys.len() as u32;
+        let mut parts: Vec<u32> = (from..end)
+            .filter(|&i| self.cx.needs_drop(tys[i as usize]))
+            .collect();
+        parts.push(end);
+        // A field's link leads to those after it, so its key needn't name them.
+        let outer = key.len();
+        let first = DropEntry::Disposing(p.clone(), ty, parts[0]);
+        let mut known = key.clone();
+        self.entry_key(&first, &mut known);
+        known.push(';');
+        if let Some(&b) = self.pads.cache.get(&known) {
+            *key = known;
+            return b;
+        }
+        for &i in parts.iter().rev() {
+            key.truncate(outer);
+            next = self.link(key, &DropEntry::Disposing(p.clone(), ty, i), next);
+        }
+        next
     }
 
     /// Emits `poll`, the poll of an `await`'s pending child, which no scope owns (the cancel
@@ -192,9 +245,10 @@ impl FnLower<'_, '_> {
         b
     }
 
-    /// Is a pad being lowered?
-    pub(super) fn pads_inside(&self) -> bool {
-        self.pads.inside
+    /// Is a pad, a drop or an awaited poll being lowered, whose pads own more than the scopes?
+    pub(super) fn pads_busy(&self) -> bool {
+        let p = &self.pads;
+        p.inside || p.awaited.is_some() || !p.popped.is_empty() || !p.dropping.is_empty()
     }
 
     /// Whether dropping `d` now emits code (`drop_entry`): a local only when it is a cell, has
@@ -210,33 +264,52 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// What the code dropping `d` now depends on.
-    pub(super) fn entry_key(&self, d: &DropEntry) -> String {
-        match d {
+    /// Adds what the code dropping `d` now depends on to `key`. Asked for every entry of every call
+    /// that may unwind: keys are only compared, so nothing is formatted that a letter tells.
+    pub(super) fn entry_key(&self, d: &DropEntry, key: &mut String) {
+        // Writing to a string never fails.
+        let _ = match d {
             DropEntry::Local(id) => {
                 let i = &self.info[id.0 as usize];
-                format!(
-                    "L{}:{:?}:{:?}:{:?}:{}:{}",
-                    id.0,
-                    i.state,
-                    i.flag,
-                    i.moved_fields,
-                    i.cell,
-                    i.gen.is_some()
-                )
+                key.push('L');
+                push_number(key, id.0);
+                key.push(match i.state {
+                    LState::Uninit => 'u',
+                    LState::Init => 'i',
+                    LState::Moved => 'm',
+                });
+                key.push(if i.cell { 'c' } else { '-' });
+                key.push(if i.gen.is_some() { 'g' } else { '-' });
+                if let Some(flag) = i.flag {
+                    key.push('f');
+                    push_number(key, flag.0);
+                }
+                for &f in &i.moved_fields {
+                    key.push(',');
+                    push_number(key, f);
+                }
+                Ok(())
             }
-            DropEntry::Temp(p, ty) => format!("T{p}:{}", ty.0),
-            DropEntry::HalfBuilt(p, ty) => format!("H{p}:{}", ty.0),
-            DropEntry::Disposing(p, ty, from) => format!("D{p}:{}:{from}", ty.0),
-            DropEntry::Flagged(p, ty, flag) => format!("F{p}:{}:{}", ty.0, flag.0),
+            DropEntry::Temp(p, ty) => write!(key, "T{p}:{}", ty.0),
+            DropEntry::HalfBuilt(p, ty) => write!(key, "H{p}:{}", ty.0),
+            DropEntry::Disposing(p, ty, from) => write!(key, "D{p}:{}:{from}", ty.0),
+            DropEntry::Flagged(p, ty, flag) => write!(key, "F{p}:{}:{}", ty.0, flag.0),
             DropEntry::Rest(p, ty, pat) => {
-                format!("R{p}:{}:{:p}", ty.0, std::rc::Rc::as_ptr(pat))
+                write!(key, "R{p}:{}:{:p}", ty.0, std::rc::Rc::as_ptr(pat))
             }
             DropEntry::ConsumedArray { arr, next, elem } => {
-                format!("C{arr}:{}:{}", next.0, elem.0)
+                write!(key, "C{arr}:{}:{}", next.0, elem.0)
             }
             // `own_run` registers one run per key local, made once, so the local names it.
-            DropEntry::Run(key, ..) => format!("X{}:{}", key.0, self.cancelling),
-        }
+            DropEntry::Run(run, ..) => write!(key, "X{}:{}", run.0, self.cancelling),
+        };
     }
+}
+
+/// Adds `n` in decimal to `key`.
+fn push_number(key: &mut String, n: u32) {
+    if n >= 10 {
+        push_number(key, n / 10);
+    }
+    key.push(char::from(b'0' + (n % 10) as u8));
 }

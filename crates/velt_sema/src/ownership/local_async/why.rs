@@ -3,7 +3,7 @@
 
 use velt_common::Span;
 
-use crate::hir::{DefId, TyId};
+use crate::hir::{DefId, LocalId, TyId};
 
 use super::graph::Site;
 
@@ -26,6 +26,30 @@ pub(super) enum Boundary {
     Install,
 }
 
+/// Whose code a call is in.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(super) enum Home {
+    Program,
+    /// A package the program depends on.
+    Package,
+    Std,
+}
+
+impl Home {
+    pub(super) fn of(cx: &crate::ctx::Ctx, module: usize) -> Home {
+        let scope = &cx.scopes[module];
+        match (scope.is_std, scope.is_library) {
+            (true, _) => Home::Std,
+            (_, true) => Home::Package,
+            _ => Home::Program,
+        }
+    }
+
+    pub(super) fn library(self) -> bool {
+        self != Home::Program
+    }
+}
+
 /// Why a value crosses: the boundary, where (in the program when the boundary is in a library, std
 /// or a package it depends on: the call into it), and the type that carries it there when the value
 /// is reached through the heap.
@@ -35,6 +59,8 @@ pub(super) struct Why {
     pub boundary: Boundary,
     /// `span` is in a library (std or a package the program depends on).
     pub library: bool,
+    /// `span` is in std, and no package handed std the value.
+    pub std: bool,
     /// The boundary is in a library, reached through the program's call at `span`: a library
     /// function that hands a callback to other threads runs a copy of it on each (a server's
     /// handler, a connection per task).
@@ -53,6 +79,12 @@ pub(super) struct Why {
     /// The field, of an object that crosses, holding the dynamic values (`made_dyn`) in a container
     /// (an `unknown[]`): its class or object type, and its index there.
     pub field: Option<(DefId, u32)>,
+    /// The variable of a dynamic type, with its function, that std's generic code gave the value
+    /// (`super::from_std`): what it holds isn't known, so it stands for everything made dynamic.
+    pub given: Option<(DefId, LocalId)>,
+    /// Only an error crosses: the value goes where its type is an error's class, and is of a type
+    /// here that says nothing (`super::as_error`).
+    pub error: bool,
 }
 
 impl Why {
@@ -62,12 +94,15 @@ impl Why {
             span,
             boundary: Boundary::Channel,
             library: false,
+            std: false,
             in_library: false,
             via: None,
             depth: 0,
             in_value: false,
             made_dyn: None,
             field: None,
+            given: None,
+            error: false,
         }
     }
 
@@ -100,17 +135,22 @@ impl Why {
 
     /// The order in which reasons are preferred: one in user code, one that hands the value over
     /// ([`Self::hands_over`]), the earliest, and between two at one place one that doesn't go
-    /// through a dynamic value (the more direct), then the holder whose name sorts first, so that
+    /// through a dynamic value (the more direct), nor through one std gave, then the holder whose name sorts first, so that
     /// the choice never depends on how types happen to be numbered.
-    pub(super) fn rank(&self, cx: &crate::ctx::Ctx) -> (bool, bool, u32, u32, u8, bool, String) {
+    pub(super) fn rank(
+        &self,
+        cx: &crate::ctx::Ctx,
+    ) -> (bool, bool, bool, u32, u32, u8, bool, bool, String) {
         let via = self.via.map(|t| cx.display(t)).unwrap_or_default();
         (
             self.library,
+            self.std,
             !self.hands_over(),
             self.span.file.0,
             self.span.lo,
             self.depth,
             self.made_dyn.is_some(),
+            self.given.is_some(),
             via,
         )
     }
@@ -120,11 +160,13 @@ impl Why {
         let key = |w: &Why| {
             (
                 w.library,
+                w.std,
                 !w.hands_over(),
                 w.span.file.0,
                 w.span.lo,
                 w.depth,
                 w.made_dyn.is_some(),
+                w.given.is_some(),
             )
         };
         match key(self).cmp(&key(other)) {
@@ -147,15 +189,17 @@ impl Why {
             return Some(self);
         }
         let w = match site {
-            Some((span, false)) if self.depth == 0 => Why {
+            Some((span, Home::Program)) if self.depth == 0 => Why {
                 span,
                 library: false,
+                std: false,
                 in_library: true,
                 ..self
             },
-            Some((_, false)) => return None,
-            Some((_, true)) => Why {
+            Some((_, Home::Program)) => return None,
+            Some((_, home)) => Why {
                 depth: self.depth.saturating_sub(1),
+                std: self.std && home == Home::Std,
                 ..self
             },
             None => self,
@@ -186,15 +230,21 @@ impl Why {
 /// ([`Why::step`]), and the types of what the library makes there itself only hold the
 /// library's own closures. Matching those by shape alone would make every program closure stored
 /// in a `(() => void) | null` cross once a library spawns anything holding such a field (fetch's
-/// HTTP/2 session and its `onClose`).
+/// HTTP/2 session and its `onClose`). So with a package's closures and a boundary in std
+/// (`w.std`): the table std shares for open files holds the closures std wakes its readers with, not
+/// every `() => void` of every package.
 pub(super) fn heap_reaches(cx: &crate::ctx::Ctx, w: &Why, c: crate::hir::DefId) -> bool {
-    !w.library || cx.try_fn(c).is_some_and(|i| cx.scopes[i.module].is_library)
+    !w.library
+        || cx.try_fn(c).is_some_and(|i| match w.std {
+            true => cx.scopes[i.module].is_std,
+            false => cx.scopes[i.module].is_library,
+        })
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Why {
-        span, boundary, library, in_library, via, depth, in_value, made_dyn, field,
+        span, boundary, library, std, in_library, via, depth, in_value, made_dyn, field, given, error,
     }
 }
 crate::units::codec::enums! {

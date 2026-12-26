@@ -1,0 +1,27 @@
+// Row for #379 records: writes to keys a record has already (counting into it). Count instructions
+// (cachegrind), base and head compiler with their std.
+function count(keys: string[], times: number): number {
+  const r: Record<string, number> = {};
+  for (let i = 0; i < times; i++) {
+    const k = keys[i % keys.length];
+    r[k] = (r[k] ?? 0) + i;
+  }
+  let sum = 0;
+  for (const k in r) {
+    sum += r[k];
+  }
+  return sum;
+}
+
+function named(times: number): number {
+  const r: Record<string, number> = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9 };
+  for (let i = 0; i < times; i++) {
+    r["i"] = i;
+    r["a"] = i;
+  }
+  return r.a + r.i;
+}
+
+console.log(count(["one", "two", "three", "four"], 200000));
+console.log(count(["1a", "2b", "3c", "4d"], 200000));
+console.log(named(200000));

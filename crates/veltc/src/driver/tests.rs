@@ -79,8 +79,8 @@ fn each_stage_frees_its_input_when_done() {
     assert!(sess.memory.is_empty(), "read only for `--timings`");
 }
 
-/// The driver verifies the VIR after lowering and after optimizing, so the path it compiles
-/// through (which frees the code) must not verify it again.
+/// The driver verifies the VIR after lowering, and each function between its passes and Cranelift
+/// (`one_go`), so the path it compiles through (which frees the code) must not verify it again.
 #[test]
 fn codegen_does_not_verify_what_the_driver_verified() {
     let dir = tempfile::tempdir().unwrap();
@@ -104,7 +104,7 @@ fn codegen_does_not_verify_what_the_driver_verified() {
     let stages = sess.timings.iter().filter(|(n, _)| *n == "verify").count();
     assert_eq!(stages, 1, "{:?}", sess.timings);
     let steps: Vec<_> = sess.details.iter().filter(|d| d.1 == "verify").collect();
-    assert!(steps.iter().all(|d| d.0 == "optimize"), "{steps:?}");
+    assert!(matches!(steps[..], [("compile", ..)]), "{steps:?}");
     let codegen = sess.memory.iter().any(|(s, _)| *s == "codegen");
     assert!(codegen, "{:?}", sess.memory);
 }
@@ -150,6 +150,31 @@ fn timings_show_each_recording_of_a_stage_its_own_memory() {
         "",
     ];
     assert_eq!(ends, want, "{text}");
+}
+
+/// A reload of `velt dev` counts from its own start: not the CPU time and the checks of the
+/// versions the process built before it.
+#[test]
+fn timings_of_a_reload_leave_out_what_came_before() {
+    let mut sess = Session::new();
+    sess.before = memory::Before {
+        cpu: Duration::from_millis(1000),
+        rounds: velt_sema::check_rounds(),
+    };
+    sess.std_files = vec![sess.sm.add("std/a.velt", "one\n")];
+    sess.timings.push(("sema", Duration::ZERO));
+    let end = memory::Reading {
+        rss: 1 << 20,
+        peak: 1 << 20,
+        cpu: Some(Duration::from_millis(1025)),
+    };
+    sess.memory = vec![("sema", end)];
+    let text = sess.render_timings();
+    assert_eq!(
+        text.matches("cpu 25 ms").count(),
+        2,
+        "sema and the total: {text}"
+    );
 }
 
 /// A stage's CPU time is what the process used from the end of the stage before to its own end;

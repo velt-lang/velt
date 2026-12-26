@@ -12,10 +12,10 @@ use velt_common::Diagnostic;
 use velt_syntax::ast;
 
 use super::abstracts::{self, implements_abstract};
+use super::default_forwarders::default_forwarder;
 use super::fill_defaults::{
     fill_key, fill_method, fill_positions, trailing_counts, Overrides, FILL,
 };
-use super::forwarders::{synth_method, Host, Target};
 use super::lookup::{lookup_method, Found};
 use super::short_overrides::{may_widen, plain, Takes};
 use crate::ctx::Ctx;
@@ -34,20 +34,21 @@ pub(super) fn check_classes(cx: &mut Ctx, from: u32) -> Vec<super::covariant::Pe
     for &d in &adts {
         base_first(cx, d, &mut seen, &mut order);
     }
+    super::member_halves::check(cx, &adts);
     let (overridden, overrides) = overridden_methods(cx, &adts);
     // The slots the program's overrides add to a finished unit's classes, kept beside them.
     super::program_slots::add(cx, &overridden, &overrides);
     let mut pending = vec![];
     for d in order {
-        // A base class of a finished unit (`crate::units`): its vtable and constructor are final
-        // (the slots the program adds are beside it).
+        // A finished unit's base class (`crate::units`): its slots and constructor are final.
         if cx.is_frozen(d) {
             continue;
         }
         layout_vtable(cx, d, &overridden, &overrides, &mut pending);
         inherit_ctor(cx, d);
-        check_field_inits(cx, d);
+        super::field_inits::check_field_inits(cx, d);
         abstracts::check_implemented(cx, d);
+        super::protected::check(cx, d);
     }
     pending
 }
@@ -166,11 +167,12 @@ fn base_static(cx: &Ctx, d: DefId, name: &str) -> bool {
 }
 
 /// The ancestor of `d` (excluding `d`) that first declares the instance method `name` without
-/// `override`, or that gets it as the default method of an interface it implements (static
-/// methods of the name are skipped).
+/// `override`, else the one nearest to the root that gets it as the default method of an interface
+/// it implements (static methods of the name are skipped).
 fn introducer(cx: &Ctx, d: DefId, name: &str) -> Option<DefId> {
     let mut cur = base_of_def(cx, d);
     let mut found = None;
+    let mut default = None;
     let mut guard = 0;
     while let Some(c) = cur {
         guard += 1;
@@ -191,11 +193,11 @@ fn introducer(cx: &Ctx, d: DefId, name: &str) -> Option<DefId> {
                 return found;
             }
         } else if has_default(cx, c, name) {
-            return Some(c);
+            default = Some(c);
         }
         cur = base_of_def(cx, c);
     }
-    found
+    default.or(found)
 }
 
 /// Does class `c` get `name` as a default method of an interface it implements?
@@ -203,9 +205,9 @@ pub(super) fn has_default(cx: &Ctx, c: DefId, name: &str) -> bool {
     cx.adt(c).is_some_and(|a| {
         a.implements.iter().any(|b| {
             cx.iface(b.iface).is_some_and(|i| {
-                i.methods
-                    .iter()
-                    .any(|m| m.name == name && m.default.is_some())
+                (i.methods.iter()).any(|m| {
+                    m.name == name && m.default.is_some() && !super::member_halves::field_wins(a, m)
+                })
             })
         })
     })
@@ -262,6 +264,7 @@ fn layout_vtable(
         },
     };
     own_methods(cx, d, overridden, &mut vt, pending);
+    super::method_fields::check(cx, d);
     for (key, def) in super::abstract_fields::field_methods(cx, d) {
         if let Some(&slot) = vt.slots.get(&key) {
             vt.entries[slot as usize] = def;
@@ -282,6 +285,7 @@ fn layout_vtable(
             vt.push(name, fwd);
         }
     }
+    super::default_forwarders::conversions(cx, d, &self_args);
     fill_slots(cx, d, base_vt, overrides, &mut vt);
     mark_dispatched(cx, &vt.entries);
     let a = cx.adt_mut(d);
@@ -526,57 +530,6 @@ fn mark_dispatched(cx: &mut Ctx, entries: &[DefId]) {
     }
 }
 
-/// A class method of `d` forwarding to the interface default `name` it inherits (so the class
-/// vtable holds a class method), registered as `d`'s own method.
-fn default_forwarder(cx: &mut Ctx, d: DefId, self_args: &[TyId], name: &str) -> Option<DefId> {
-    let Some(Found::Default {
-        def,
-        iface,
-        iface_args,
-        implementor,
-    }) = lookup_method(cx, d, self_args, name)
-    else {
-        return None;
-    };
-    let m = cx
-        .iface(iface)?
-        .methods
-        .iter()
-        .find(|m| m.name == name)?
-        .clone();
-    let params = m
-        .params
-        .iter()
-        .map(|p| {
-            let mut p = p.clone();
-            p.ty = cx.subst(p.ty, &iface_args);
-            p
-        })
-        .collect();
-    let ret = cx.subst(m.ret, &iface_args);
-    let mut targs = iface_args;
-    targs.push(implementor);
-    let qual = cx.adt(d)?.qual_name.clone();
-    let host = Host::adt(cx, d);
-    let mut_this = m.mut_this;
-    let fwd = synth_method(
-        cx,
-        &host,
-        implementor,
-        format!("{qual}.{name}"),
-        params,
-        ret,
-        mut_this,
-        Target::Default(def, targs),
-    );
-    let r = MethodRef {
-        def: fwd,
-        is_static: false,
-    };
-    cx.adt_mut(d).methods.insert(name.to_string(), r);
-    Some(fwd)
-}
-
 /// May an override returning `this` (the class `own`) give the base method's result `base`:
 /// is `base` a class that `own` extends?
 fn this_result_ok(cx: &mut Ctx, own: TyId, base: TyId) -> bool {
@@ -772,27 +725,4 @@ fn inherit_ctor(cx: &mut Ctx, d: DefId) {
     }
     let inherited = base_of_def(cx, d).and_then(|b| cx.adt(b).and_then(|a| a.ctor));
     cx.adt_mut(d).ctor = own.or(inherited);
-}
-
-/// Fields without a default need a constructor of this class to initialize them.
-fn check_field_inits(cx: &mut Ctx, d: DefId) {
-    let a = cx.adt(d).expect("ICE: adt");
-    if a.kind != AdtKind::Class || a.own_ctor.is_some() {
-        return;
-    }
-    let missing: Vec<(String, velt_common::Span)> = a.fields[a.own_fields_start..]
-        .iter()
-        .filter(|f| !f.has_default)
-        .map(|f| (f.name.clone(), f.span))
-        .collect();
-    let class = a.name.clone();
-    for (name, span) in missing {
-        cx.error(
-            Diagnostic::error(
-                format!("field `{name}` of class `{class}` has no default value"),
-                span,
-            )
-            .with_note("give it a default (`= value`) or initialize it in a `constructor`"),
-        );
-    }
 }

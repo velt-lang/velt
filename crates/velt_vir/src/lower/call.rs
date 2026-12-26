@@ -6,7 +6,9 @@
 use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use super::arg_moves::PartOp;
+pub(super) use super::copied_args::transferred;
 use super::operand::proj;
+use super::spawn_args::SpawnedOn;
 use super::stabilize::ArgReach;
 use super::view_unswitch::plain::FLOAT_INDEX;
 use super::{ice, unit, FnLower, LkMode, Work};
@@ -108,6 +110,7 @@ impl FnLower<'_, '_> {
                 let (def, mut targs) = self.resolve_param_method(*iface, &iargs, *slot, recv_ty);
                 // A generic method's own type args follow its owner's.
                 targs.extend(method_type_args.iter().map(|&t| self.sub(t)));
+                self.same_function_type(def, &targs, ty);
                 self.call_def(def, targs, vec![], args)
             }
         }
@@ -123,12 +126,18 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         let f = self.cx.fn_def(def);
         let modes: Vec<PassMode> = f.params[pre.len()..].iter().map(|p| p.mode).collect();
-        let (ret, throws) = self.cx.call_sig(f);
+        let (ret, throws) = self.cx.call_sig(def, &targs);
+        // Its result is taken apart at once (apart_returns.rs).
+        let apart = self.apart_callee.take() == Some(def);
         let lent = self.frozen_shares_lent(args, &modes);
         let args = lent.as_deref().unwrap_or(args);
         // Frozen counted arguments and counted tables go to an instance that never counts them.
         let tables = self.table_mask(f, &modes, args, pre.len());
-        let frozen = self.frozen_mask(&modes, args, pre.len()) | tables;
+        let frozen = match self.cx.hir.entry_of(def) {
+            // An entry of std's prebuilt object has the one instance.
+            Some(_) => 0,
+            None => self.frozen_mask(&modes, args, pre.len()) | tables,
+        };
         let at = self.panic_loc().filter(|_| self.cx.tracks_caller(def));
         // A large caller-tracking callee, or any called from an instance that takes its own
         // caller's location, takes the location as its last argument (track_caller.rs).
@@ -139,7 +148,7 @@ impl FnLower<'_, '_> {
         // A direct call: the callee runs in this function's mode (`Work::Checked`).
         let work = match (frozen, at) {
             (0, Some(at)) => Work::Tracked(def, targs.clone(), at),
-            (0, None) => Work::Fn(def, targs.clone()),
+            (0, None) => Work::direct(def, targs.clone(), apart),
             (mask, at) => {
                 let fns = self.known_fns_of(&modes, args, pre.len());
                 Work::Frozen(def, targs.clone(), mask, at, fns)
@@ -157,8 +166,9 @@ impl FnLower<'_, '_> {
                 (i == 0 && f.self_ty.is_some() || *m == PassMode::BorrowMut)
                     && self.captured_root(a)
             });
-        let rty = self.cx.subst(ret, &targs);
+        let rty = ret;
         let plain = changes_captured && self.hand_result_ok(rty, args, &modes);
+        let own = matches!(work, Work::Apart(..));
         let mode = match plain {
             true => LkMode::Deferred,
             false => self.mode,
@@ -169,6 +179,13 @@ impl FnLower<'_, '_> {
         if f.self_ty.is_some() && !args.is_empty() && pre.is_empty() && !sup {
             let rty = self.sub(args[0].ty);
             if self.cx.is_class(rty) && self.cx.proxiable(rty) {
+                if let Some(name) = self.accessor_name(def, args.len()) {
+                    let v = self.proxy_accessor_call((def, targs), args, (&name, ret));
+                    return match apart.then(|| self.cx.apart_ty(ret)).flatten() {
+                        Some(to) => self.apart_made(v, ret, to),
+                        None => v,
+                    };
+                }
                 self.proxy_recv = Some((def, targs.clone()));
             }
         }
@@ -211,9 +228,9 @@ impl FnLower<'_, '_> {
         self.kept_args = kept;
         self.args_to_caller = to_caller;
         self.frozen_args = outer;
-        let ret = self.cx.subst(ret, &targs);
-        let throws = throws.map(|e| self.cx.subst(e, &targs));
-        let throws = self.cx.error_ty(throws);
+        let whole = ret;
+        let parts = apart.then(|| self.cx.apart_ty(whole)).flatten();
+        let ret = parts.filter(|_| own).unwrap_or(whole);
         let view_sort = self.view_sort_branch(def, &targs, &argv);
         let refusable = self.refusable_set(def, &modes, args, &argv);
         let routed = match &refusable {
@@ -249,7 +266,10 @@ impl FnLower<'_, '_> {
             self.drop_glue(p, t);
             self.mode = mode;
         }
-        r
+        match parts.filter(|_| !own) {
+            Some(to) => self.apart_made(r, whole, to),
+            None => r,
+        }
     }
 
     /// Externs use the same mapping as Velt functions: aggregates by pointer (read-only borrow),
@@ -559,9 +579,15 @@ impl FnLower<'_, '_> {
         args: &[hir::Expr],
         modes: Option<&[PassMode]>,
         receiver_mut: bool,
-        transfer: bool,
+        spawned: Option<&mut SpawnedOn>,
     ) -> (Vec<Operand>, Vec<Ty>) {
-        let (mut argv, mut params) = (vec![], vec![]);
+        let transfer = spawned.is_some();
+        let mut out = (vec![], vec![]);
+        // A spawned call's arguments: handed over once all are evaluated (spawn_args.rs).
+        let (mut given, mut tied) = (vec![], false);
+        if transfer {
+            self.start_given();
+        }
         let spread = std::mem::take(&mut self.spread_last);
         let any_mut = receiver_mut || modes.is_some_and(|m| m.contains(&PassMode::BorrowMut));
         let later = self.later_each(args);
@@ -572,6 +598,7 @@ impl FnLower<'_, '_> {
                 continue;
             }
             let t = self.vty(a.ty);
+            let owned = self.temps_owned();
             let mode = modes.and_then(|m| m.get(i).copied());
             // A table (a module constant of number literals, #1334) to a param that only reads it:
             // its read-only data, not a new array (sema rejects every use that could write or
@@ -586,18 +613,12 @@ impl FnLower<'_, '_> {
             } else if self.moved_arg(a) {
                 self.own_moved_arg(a)
             } else {
-                // A spawned call's borrows are settled right away, before the later arguments.
-                let rest = if transfer { &[][..] } else { &args[i + 1..] };
                 let sibling = args.len() > 1 && self.sibling_container(args, i);
                 let reach = ArgReach {
                     sibling,
                     ..ArgReach::default()
                 };
-                let v = self.stable_borrow_in(a, rest, true, reach);
-                if transfer {
-                    // The copy for the task reads the argument now.
-                    self.finish_borrows(Vec::new());
-                }
+                let v = self.stable_borrow_in(a, &args[i + 1..], true, reach);
                 match mode {
                     // A value the callee modifies stays where it is; a frozen one changes for
                     // nobody, and is not counted (frozen.rs).
@@ -615,42 +636,69 @@ impl FnLower<'_, '_> {
                 }
             };
             self.view_widen = false;
-            let v = match transfer {
-                true => self.transfer_copy(v, a.ty),
-                false => v,
-            };
-            if spread && i + 1 == args.len() {
-                self.push_rest_tuple(v, a.ty, &mut argv, &mut params);
+            if transfer {
+                let apart = self.given_apart(&v, a.ty, owned);
+                tied |= apart.is_none();
+                given.push(((apart.unwrap_or(v), a.ty), i));
                 continue;
             }
-            match t {
-                Ty::Unit => {}
-                Ty::Agg(_) => {
-                    // A closure the callee runs may also give the place another value.
-                    let copy = any_mut
-                        || self.changes_during_call(a)
-                        || args.len() > 1 && self.sibling_container(args, i);
-                    let v = if copy
-                        && mode != Some(PassMode::BorrowMut)
-                        && super::reg_args::is_copy_read(a)
-                    {
-                        let tmp = self.copy_to_temp(v, t);
-                        Operand::Copy(Place::local(tmp))
-                    } else {
-                        v
-                    };
-                    argv.push(self.operand_addr(v, t));
-                    params.push(Ty::Ptr);
-                }
-                s => {
-                    argv.push(v);
-                    params.push(s);
-                }
+            // A closure the callee runs may also give the place another value.
+            let copies = (mode != Some(PassMode::BorrowMut)).then_some(any_mut);
+            self.push_borrow((args, i), v, spread, copies, &mut out);
+        }
+        let owned = self.temps_owned();
+        self.finish_borrows(outer);
+        if let Some(on) = spawned {
+            tied |= self.temps_owned() > owned;
+            let (mut vals, at): (Vec<_>, Vec<usize>) = given.into_iter().unzip();
+            self.end_given(&vals, &never, tied);
+            self.transfer_copies(on, &mut vals);
+            for ((v, _), i) in vals.into_iter().zip(at) {
+                self.push_borrow((args, i), v, spread, None, &mut out);
             }
         }
-        self.finish_borrows(outer);
         self.keep_never(never);
-        (argv, params)
+        out
+    }
+
+    /// Argument `i` of `args`, lowered to `v`, as `borrow_args` passes it, and its parameter's
+    /// type; `spread`: the last one's elements are arguments of their own; `copies`: the callee
+    /// doesn't modify it, and whether it modifies another.
+    fn push_borrow(
+        &mut self,
+        (args, i): (&[hir::Expr], usize),
+        v: Operand,
+        spread: bool,
+        copies: Option<bool>,
+        out: &mut (Vec<Operand>, Vec<Ty>),
+    ) {
+        let a = &args[i];
+        let (argv, params) = out;
+        if spread && i + 1 == args.len() {
+            return self.push_rest_tuple(v, a.ty, argv, params);
+        }
+        match self.vty(a.ty) {
+            Ty::Unit => {}
+            t @ Ty::Agg(_) => {
+                let copy = copies.is_some_and(|any_mut| {
+                    any_mut
+                        || self.changes_during_call(a)
+                        || args.len() > 1 && self.sibling_container(args, i)
+                });
+                let v = if copy && super::reg_args::is_copy_read(a) {
+                    let tmp = self.copy_to_temp(v, t);
+                    Operand::Copy(Place::local(tmp))
+                } else {
+                    v
+                };
+                argv.push(self.operand_addr(v, t));
+                params.push(Ty::Ptr);
+            }
+            s => {
+                argv.push(v);
+                params.push(s);
+            }
+        }
     }
 
     /// Emit the call; aggregate/`Result` results go through an out-pointer temp. Owned results
@@ -745,36 +793,4 @@ pub(super) enum Stabilize {
     Facts,
     /// A runtime extern: plain borrows.
     No,
-}
-
-/// Is `e` a copy sema made (`Intrinsic::Transfer`)?
-pub(super) fn transferred(e: &hir::Expr) -> bool {
-    matches!(
-        &e.kind,
-        hir::ExprKind::Call {
-            callee: hir::Callee::Intrinsic(hir::Intrinsic::Transfer),
-            ..
-        }
-    )
-}
-
-impl FnLower<'_, '_> {
-    /// A copy sema made of what a `read` callback lends a call changing the caller's
-    /// containers (`holder.fill(x.items.slice())`, caller_stores.rs): the call may keep it,
-    /// counted by the counts outside read mode, so the call's own reference goes by those counts
-    /// after it too. Read mode's would leave it counted: the reader no longer made it.
-    fn lent_copy(&mut self, a: &hir::Expr) -> Operand {
-        let ty = self.sub(a.ty);
-        let vt = self.cx.ty(ty);
-        let v = self.consume(a);
-        let p = match &v {
-            Operand::Copy(p) if self.take_temp(&p.clone()) => p.clone(),
-            _ => Place::local(self.copy_to_temp(v, vt)),
-        };
-        self.kept_drops.push((p.clone(), ty, LkMode::Deferred));
-        match vt {
-            Ty::Agg(_) => self.addr(p),
-            _ => Operand::Copy(p),
-        }
-    }
 }

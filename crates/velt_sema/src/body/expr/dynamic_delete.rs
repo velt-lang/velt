@@ -34,14 +34,24 @@ impl FnCx<'_, '_> {
         self.cx.object_impls.views.deletes |= !self.cx.scopes[self.module].is_std;
         // A delete through `any` writes whatever object the value holds (`crate::object_copies`).
         match key {
-            super::record::RecordKey::Name(p) => self.note_dynamic_write(&p.name, span),
-            _ => self.note_dynamic_write("", span),
+            super::record::RecordKey::Name(p) => {
+                self.note_dynamic_write(&p.name, span);
+                self.note_deleted(None, &p.name);
+            }
+            _ => {
+                self.note_dynamic_write("", span);
+                if let super::record::RecordKey::Index(e) = key {
+                    if let ast::ExprKind::Lit(ast::Lit::Str(name)) = &e.kind {
+                        self.note_deleted(None, name);
+                    }
+                }
+            }
         }
         let k = match key {
             super::record::RecordKey::Name(p) => lit(p.name.clone(), p.span),
             super::record::RecordKey::Index(e) | super::record::RecordKey::Computed(e) => {
                 // A symbol constant names the member it keys; a proxy's trap sees the symbol.
-                match self.symbol_key_of(e) {
+                match self.symbol_const_of(e) {
                     Some(name) if self.uses_proxy() => {
                         let call = hooks::any_delete_sym(
                             ty::Any::of(object.clone()),
@@ -55,7 +65,7 @@ impl FnCx<'_, '_> {
                         let (o, n) = (ty::Any::of(object.clone()), ty::Str::of(lit(name, e.span)));
                         let k = ty::Symbol::of((*e).clone());
                         self.demand_any_sym();
-                        if self.cx.objects.brands.added.is_empty() {
+                        if !self.cx.adds_props() {
                             return Some(hooks::any_delete_sym_fault(o, n, k).check(self, span));
                         }
                         let h = hooks::any_delete_sym_checked(o, n, k).check(self, span);
@@ -77,7 +87,7 @@ impl FnCx<'_, '_> {
         // variant (velt_vir `fault_variants.rs`) throws it where such a `catch` is, and which
         // passes a trap's own errors on as before.
         let (o, k) = (ty::Any::of(object.clone()), ty::Any::of(k));
-        if self.cx.objects.brands.added.is_empty() {
+        if !self.cx.adds_props() {
             let call = match self.uses_proxy() {
                 true => hooks::any_delete_proxy(o, k),
                 false => hooks::any_delete_fault(o, k),

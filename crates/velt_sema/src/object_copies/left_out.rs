@@ -5,6 +5,11 @@
 //! that may hold the object, or tests it for that field), or doesn't compile, the check runs another
 //! round (`crate::rounds`) in which the literal has a type of its own, and what holds both has their
 //! union. A program that doesn't compile with that union is checked as before.
+//!
+//! So for a variable with a written type (`const x: A = { a: 2, ...n }`, #6344), whose type then has
+//! room for those fields (`body::expr::spread_room`). Only what the program shows asks for it, not an
+//! error (`x.b` stays one). Where a value of such a variable is refused as a copy, the variable is
+//! given up, by the type and the name the copy is of; after any other error all of them are.
 
 use rustc_hash::FxHashSet;
 use velt_common::Span;
@@ -25,6 +30,14 @@ pub(crate) struct LeftOut {
     pub(crate) made: Vec<Copy>,
     /// Of those, the places where the program could tell.
     pub(super) shown: Vec<Span>,
+    /// The places of `made` that are variables with a written type.
+    pub(super) written: Vec<Span>,
+    /// The variables whose types have room: the first value, the name and the types made.
+    pub(crate) rooms: Vec<(Span, String, Vec<TyId>)>,
+    /// The copies refused: the type and the name of what was copied.
+    pub(super) refused: Vec<(TyId, Option<String>)>,
+    /// How many of the errors are literals that lose a field (`Copy::literal`).
+    pub(super) lost: u32,
 }
 
 /// Where a place comes: by file and start, one around another first.
@@ -37,8 +50,14 @@ fn place(s: &Span) -> (u32, u32, std::cmp::Reverse<u32>) {
 pub(crate) struct Apart {
     /// In order ([`place`]), none inside another.
     pub(super) at: Vec<Span>,
+    /// The first values of variables with a written type, which has room for their fields.
+    pub(super) written: Vec<Span>,
     /// The program doesn't compile with them.
     pub(super) off: bool,
+    /// Those given up: the program doesn't compile with them.
+    pub(super) given_up: Vec<Span>,
+    /// It doesn't with any of `written`.
+    pub(super) written_off: bool,
 }
 
 impl Apart {
@@ -47,6 +66,15 @@ impl Apart {
         let i = (self.at).partition_point(|s| (s.file.0, s.lo) <= (span.file.0, span.lo));
         let last = i.checked_sub(1).map(|i| self.at[i]);
         last.is_some_and(|s| s.file == span.file && span.hi <= s.hi)
+    }
+
+    fn has_room(&self, span: Span) -> bool {
+        self.written.contains(&span)
+    }
+
+    /// Every place in it.
+    pub(crate) fn places(&self) -> impl Iterator<Item = Span> + '_ {
+        (self.at.iter().chain(&self.written).chain(&self.given_up)).copied()
     }
 
     /// Adds `found`: whether one is new.
@@ -92,12 +120,40 @@ impl LeftOut {
             generic: false,
             record: false,
             assign: false,
+            literal: false,
             callees: vec![],
         });
     }
 
     pub(crate) fn is_off(&self) -> bool {
         self.apart.off
+    }
+
+    /// Notes that copy `c` is refused.
+    pub(super) fn note_refused(&mut self, c: &Copy) {
+        let name = |s: &String| s.split(['.', '[', '!']).next().unwrap_or(s).to_string();
+        self.refused.push((c.from, c.source.as_ref().map(name)));
+    }
+
+    /// Is `t` a type with room that a variable got, not one the program names?
+    pub(crate) fn is_room(&self, t: TyId) -> bool {
+        self.rooms.iter().any(|r| r.2.contains(&t))
+    }
+
+    /// Has the written type of the variable whose first value is at `span` room for its fields?
+    pub(crate) fn has_room(&self, span: Span) -> bool {
+        self.apart.has_room(span)
+    }
+
+    /// Notes that the decisions at `span` are for a variable with a written type; false when those are
+    /// given up.
+    pub(crate) fn note_written(&mut self, span: Span) -> bool {
+        let a = &self.apart;
+        if a.off || a.written_off || a.given_up.contains(&span) {
+            return false;
+        }
+        self.written.push(span);
+        true
     }
 }
 
@@ -150,26 +206,79 @@ pub(super) fn find_shown(
 /// Did this round, which found no error, leave out a field the program could see? Then the program
 /// is checked again with those literals' own types.
 pub(crate) fn grown(cx: &mut Ctx, assumed: &mut Apart) -> bool {
-    let shown = std::mem::take(&mut cx.object_copies.left_out.shown);
-    assumed.add(shown)
+    let left = &mut cx.object_copies.left_out;
+    let shown = std::mem::take(&mut left.shown);
+    let written = std::mem::take(&mut left.written);
+    let (written, own): (Vec<Span>, Vec<Span>) =
+        shown.into_iter().partition(|s| written.contains(s));
+    let before = assumed.written.len();
+    for s in written {
+        if !assumed.off && !assumed.has_room(s) {
+            assumed.written.push(s);
+        }
+    }
+    assumed.add(own) || assumed.written.len() > before
 }
 
 /// After a round with errors: the literals' own types may be what the program is written for (`c ?
 /// { a: 2, ...n } : { a: 3 }`, `r.b`), so the next round has them; or they are what doesn't compile,
-/// and it is checked without any. False: neither.
+/// and it is checked without those of variables with a written type, or then without any. False:
+/// neither.
 pub(crate) fn retry(cx: &mut Ctx, assumed: &mut Apart) -> bool {
     if assumed.off || error_count(cx) == 0 {
         return false;
     }
+    // A lost field that the program sees is an error too (`FnCx::note_lost_fields`), but for the
+    // literals that get room for it.
+    if grown(cx, assumed) {
+        return true;
+    }
+    // Where that is all that is wrong, the program is, whatever the other literals' types.
+    let left = &cx.object_copies.left_out;
+    if left.lost as usize == error_count(cx) && left.refused.is_empty() {
+        return false;
+    }
+    if !assumed.written.is_empty() {
+        let refused = |types: &[TyId], name: &String| {
+            (left.refused.iter())
+                .any(|(t, of)| types.contains(t) && of.as_ref().is_none_or(|of| of == name))
+        };
+        // Or an error is in the value itself.
+        let errors: Vec<Span> = (cx
+            .diags
+            .iter()
+            .filter(|d| d.severity == velt_common::Severity::Error))
+        .filter_map(|d| d.labels.first().map(|l| l.span))
+        .collect();
+        let inside = |at: &Span| {
+            (errors.iter()).any(|e| e.file == at.file && at.lo <= e.lo && e.hi <= at.hi)
+        };
+        let up: Vec<Span> = (left.rooms.iter())
+            .filter(|(at, name, types)| {
+                assumed.has_room(*at) && (refused(types, name) || inside(at))
+            })
+            .map(|r| r.0)
+            .collect();
+        if up.is_empty() {
+            assumed.written.clear();
+            assumed.written_off = true;
+        }
+        assumed.written.retain(|s| !up.contains(s));
+        assumed.given_up.extend(up);
+        return true;
+    }
     if !assumed.at.is_empty() {
         *assumed = Apart {
-            at: vec![],
             off: true,
+            ..Default::default()
         };
         return true;
     }
-    let made = std::mem::take(&mut cx.object_copies.left_out.made);
-    assumed.add(made.into_iter().map(|c| c.span).collect())
+    let left = &mut cx.object_copies.left_out;
+    let written = std::mem::take(&mut left.written);
+    let made = std::mem::take(&mut left.made);
+    let own = made.into_iter().map(|c| c.span);
+    assumed.add(own.filter(|s| !written.contains(s)).collect())
 }
 
 /// Does a round with errors that ended in `cx` have literals for [`retry`]?

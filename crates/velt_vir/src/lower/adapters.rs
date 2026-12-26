@@ -10,9 +10,11 @@
 //! without adapters compiles as before.
 
 use velt_sema::hir::{self, AdtKind, TyId, TyKind};
+use velt_sema::iteration_wrappers::ITERATION_WRAPPERS;
 
 use super::operand::proj;
 use super::{cint, Cx, FnLower};
+use crate::lower::record::Overview;
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 /// The class id word of an adapter's table: the value it wraps says what the object is.
@@ -37,22 +39,30 @@ impl Cx<'_> {
         let hir::Def::Adt(a) = self.hir.def(d) else {
             return false;
         };
-        a.kind == AdtKind::Struct
-            && a.name.ends_with(" adapter")
-            && a.fields.len() == 1
-            && matches!(self.kind(a.fields[0].ty), TyKind::Dyn(..))
+        let named = match a.kind {
+            AdtKind::Struct => a.name.ends_with(" adapter"),
+            AdtKind::Class => ITERATION_WRAPPERS.contains(&a.name.as_str()),
+            _ => false,
+        };
+        named && a.fields.len() == 1 && matches!(self.kind(a.fields[0].ty), TyKind::Dyn(..))
     }
 
     /// Does the program convert an interface value to another instance of its interface?
     pub(super) fn has_adapters(&mut self) -> bool {
-        crate::lower::record::answer("has_adapters", (), || self.find_has_adapters())
+        crate::lower::record::answer("has_adapters", (), |o| self.find_has_adapters(o))
     }
 
-    fn find_has_adapters(&mut self) -> bool {
+    fn find_has_adapters(&mut self, o: Overview<'_>) -> bool {
         if let Some(b) = self.lay.adapters {
             return b;
         }
-        let b = self.hir.all_impls().iter().any(|i| self.is_adapter(i.ty));
+        // The prelude's are in every program: one that makes some lists their types.
+        let class = |t: TyId| match self.kind(t) {
+            TyKind::Adt(d, _) => self.adt_def(d).kind == AdtKind::Class,
+            _ => false,
+        };
+        let b = (self.hir.all_impls(o).iter()).any(|i| self.is_adapter(i.ty) && !class(i.ty))
+            || (self.hir.counted_objects().all(o).iter()).any(|&t| class(t) && self.is_adapter(t));
         self.lay.adapters = Some(b);
         b
     }
@@ -62,7 +72,9 @@ impl Cx<'_> {
     fn note_wrapped_identity(&mut self) {
         let wrapped: Vec<TyId> = self
             .hir
-            .all_impls()
+            .all_impls(crate::lower::record::never_kept(
+                "the interfaces adapters wrap",
+            ))
             .iter()
             .filter(|i| self.is_adapter(i.ty))
             .filter_map(|i| match self.kind(i.ty) {
@@ -92,7 +104,16 @@ impl FnLower<'_, '_> {
         let (head, body, done) = (self.new_block(), self.new_block(), self.new_block());
         self.goto(head);
         self.switch_to(head);
-        let id = self.vtable_class_id(Operand::Copy(proj(&cur, Proj::Field(1))));
+        // The key a deleted entry of a map had is no value: it has no table.
+        let table = Operand::Copy(proj(&cur, Proj::Field(1)));
+        let none = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Eq, table.clone(), cint(0, Ty::Ptr)),
+        );
+        let some = self.new_block();
+        self.branch(none, done, some);
+        self.switch_to(some);
+        let id = self.vtable_class_id(table);
         let ask = cint(ASK_INNER as i128, Ty::U64);
         let wraps = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, ask));
         self.branch(wraps, body, done);

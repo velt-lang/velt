@@ -79,24 +79,12 @@ pub(crate) fn flatten(
         .iter()
         .map(|m| {
             let mut p = Private::default();
-            let mut ast = m.ast.clone();
-            if has(m) {
+            let new = has(m).then(|| {
                 import_conflicts(&m.ast.items, &mut diags);
-                ast.items = flatten_items(std::mem::take(&mut ast.items), &globals, &mut p);
-            }
+                flatten_items(m.ast.items.clone(), &globals, &mut p)
+            });
             private.push(p);
-            SourceModule {
-                path: m.path.clone(),
-                is_std: m.is_std,
-                package: m.package.clone(),
-                worker_class: m.worker_class,
-                extra: m.extra,
-                file: m.file,
-                ast,
-                imports: m.imports.clone(),
-                jsx_runtime: m.jsx_runtime.clone(),
-                lazy_bodies: m.lazy_bodies.clone(),
-            }
+            new.map_or_else(|| m.clone(), |items| m.with_items(items))
         })
         .collect();
     (Some(out), private, diags)
@@ -191,19 +179,19 @@ pub(crate) fn lookup(cx: &Ctx, module: usize, path: &[ast::Ident], at: Span) -> 
     if let Some(item) = cx.scopes[module].items.get(&key) {
         return Some(*item);
     }
+    // Std's code names none of a program's.
+    if cx.scopes[module].is_std {
+        return None;
+    }
     // A member of a global namespace another module declares (every member of a `declare
     // global` namespace is exported from it, so none is private).
     let declaring = cx.global_namespaces.get(&path[0].name)?;
     // A namespace the module declares or imports itself hides the global one (TS2694); the
     // implicit `JSX` of a runtime's exports does not (`docs/internals/contracts/jsx.md`).
-    let prefix = format!("{}.", path[0].name);
     let implicit = path[0].name == "JSX" && cx.modules[module].jsx_runtime.is_some();
     if !implicit
         && !declaring.contains(&module)
-        && cx.scopes[module]
-            .items
-            .keys()
-            .any(|k| k.starts_with(&prefix))
+        && cx.scopes[module].items.has_members(&path[0].name)
     {
         return None;
     }

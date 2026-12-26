@@ -17,6 +17,9 @@ use super::{lower_src, std_src};
 /// points that reach them.
 const ENTRIES: &[&str] = &[
     ".xfer_begin()",
+    ".xfer_begin_fn(",
+    ".xfer_begin_here(",
+    ".xfer_begin_root(",
     ".xfer_keep_begin()",
     ".xfer_share_begin()",
     "Glue::TransferRoot,",
@@ -24,11 +27,14 @@ const ENTRIES: &[&str] = &[
     ".clone_keeping_identity(",
     ".many_walk(",
     ".transfer_value(",
+    ".transfer_as_copy(",
+    ".transfer_spawned(",
     ".transfer_copy(",
     ".reader_copy(",
     ".reader_keep(",
     ".transfer_root_in_place(",
-    ".maybe_transfer(",
+    ".transfer_given(",
+    ".transfer_copies(",
     ".transfer_stored(",
     ".share_stored(",
 ];
@@ -64,11 +70,18 @@ const ROOT: Cover = Through("Glue::TransferRoot,");
 /// `(file, function, entry, cover)` for every call of an entry.
 const SITES: &[(&str, &str, &str, Cover)] = &[
     ("adt.rs", "shared_new", ".many_walk(", SHARED),
+    ("adt.rs", "shared_new", ".transfer_as_copy(", SHARED),
     ("adt.rs", "shared_new", ".transfer_value(", SHARED),
     (
         "async_fn/ctor.rs",
+        "state_from_call",
+        ".transfer_given(",
+        SPAWN,
+    ),
+    (
+        "async_fn/ctor.rs",
         "state_from_closure",
-        ".maybe_transfer(",
+        ".transfer_given(",
         SPAWN,
     ),
     (
@@ -77,17 +90,29 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         ".clone_keeping_identity(",
         AsyncClosure,
     ),
+    (
+        "async_fn/ctor.rs",
+        "ctor_state",
+        ".xfer_begin_here(",
+        AsyncClosure,
+    ),
+    (
+        "async_fn/hand.rs",
+        "build_async_hand",
+        ".transfer_root_in_place(",
+        SPAWN,
+    ),
+    (
+        "async_fn/hand.rs",
+        "build_async_hand",
+        ".xfer_begin()",
+        SPAWN,
+    ),
     ("async_fn/spawn.rs", "spawn", "Glue::TransferRoot,", SPAWN),
     (
         "async_fn/spawn.rs",
         "transfer_result",
         "Glue::TransferRoot,",
-        SPAWN,
-    ),
-    (
-        "async_fn/suspend.rs",
-        "async_arg",
-        ".maybe_transfer(",
         SPAWN,
     ),
     ("async_fn/sync.rs", "leave_lock", ".reader_keep(", LOCKS),
@@ -99,8 +124,7 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         ".transfer_root_in_place(",
         WITH,
     ),
-    ("call.rs", "borrow_args", ".transfer_copy(", SPAWN),
-    ("callee.rs", "call_indirect_in", ".transfer_value(", SPAWN),
+    ("call.rs", "borrow_args", ".transfer_copies(", SPAWN),
     ("caller_stores.rs", "copy_mut_arg", ".reader_copy(", READS),
     (
         "caller_stores.rs",
@@ -123,9 +147,18 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         "Glue::TransferRoot,",
         Through(".reader_keep("),
     ),
-    ("closure.rs", "capture_copy", ".maybe_transfer(", SPAWN),
-    ("closure.rs", "fill_env_from", ".maybe_transfer(", SPAWN),
-    ("dispatch.rs", "receiver", ".transfer_copy(", SPAWN),
+    (
+        "closure/way_back.rs",
+        "xfer_begin_root",
+        ".xfer_begin()",
+        Through(".xfer_begin_root("),
+    ),
+    (
+        "closure/way_back.rs",
+        "xfer_begin_root",
+        ".xfer_begin_fn(",
+        Through(".xfer_begin_root("),
+    ),
     (
         "glue/many.rs",
         "many_walk",
@@ -141,7 +174,7 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     (
         "glue/transfer.rs",
         "transfer_root_body",
-        ".xfer_begin()",
+        ".xfer_begin_root(",
         ROOT,
     ),
     (
@@ -179,16 +212,52 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     ("slot.rs", "slot_put", ".transfer_value(", PUT),
     ("slot.rs", "slot_transfer", ".transfer_value(", MOVED),
     (
-        "transfer.rs",
-        "clone_keeping_identity",
+        "spawn_args.rs",
+        "transfer_arg",
+        ".transfer_copy(",
+        Through(".transfer_copies("),
+    ),
+    (
+        "spawn_args.rs",
+        "transfer_arg",
+        ".transfer_root_in_place(",
+        Through(".transfer_copies("),
+    ),
+    (
+        "spawn_args.rs",
+        "transfer_copies",
+        ".transfer_root_in_place(",
+        Through(".transfer_copies("),
+    ),
+    (
+        "spawn_args.rs",
+        "transfer_copies",
         ".xfer_begin()",
-        Through(".clone_keeping_identity("),
+        Through(".transfer_copies("),
+    ),
+    (
+        "spawn_args.rs",
+        "transfer_given",
+        ".transfer_root_in_place(",
+        Through(".transfer_given("),
+    ),
+    (
+        "spawn_args.rs",
+        "transfer_given",
+        ".transfer_spawned(",
+        Through(".transfer_given("),
+    ),
+    (
+        "spawn_args.rs",
+        "transfer_given",
+        ".xfer_begin()",
+        Through(".transfer_given("),
     ),
     (
         "transfer.rs",
-        "maybe_transfer",
-        ".transfer_value(",
-        Through(".maybe_transfer("),
+        "clone_keeping_identity",
+        ".xfer_begin_here(",
+        Through(".clone_keeping_identity("),
     ),
     (
         "transfer.rs",
@@ -219,6 +288,24 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         "transfer_value",
         "Glue::TransferRoot,",
         Through(".transfer_value("),
+    ),
+    (
+        "transfer_map.rs",
+        "transfer_as_copy",
+        ".transfer_value(",
+        Through(".transfer_as_copy("),
+    ),
+    (
+        "transfer_map.rs",
+        "transfer_spawned",
+        ".transfer_value(",
+        Through(".transfer_spawned("),
+    ),
+    (
+        "transfer_map.rs",
+        "xfer_begin_here",
+        ".xfer_begin()",
+        Through(".xfer_begin_here("),
     ),
 ];
 

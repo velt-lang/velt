@@ -11,8 +11,12 @@ use crate::defs::{BodyState, DefInfo, FnKind, FnSource, RetSource};
 use crate::hir::{self, Def, DefId, ExprKind as H, TyId};
 use crate::resolve::TyEnv;
 
+#[path = "driver_fields.rs"]
+mod fields;
 #[path = "self_typed.rs"]
 mod self_typed;
+
+pub(super) use fields::{check_field_defaults, field_init};
 
 /// How many times a body is checked again for the types of its locals declared from literals
 /// (`literal_locals`): one decision may let another local be decided.
@@ -21,13 +25,21 @@ const LITERAL_PASSES: usize = 3;
 pub(crate) fn check_bodies(cx: &mut Ctx) {
     super::lazy_std::plan(cx);
     super::added_bodies::check_bodies_from(cx, 0);
+    crate::timings::pass("expansive_types::check_early", || {
+        crate::expansive_types::check_early(cx)
+    });
+    if cx.objects.endless {
+        return;
+    }
     finish_bodies(cx, 0);
 }
 
 /// What follows checking the bodies: deferred std reached, deferred returns, the checks of what
 /// the bodies recorded. Also after the app's bodies in a check by units (`crate::units`).
 pub(crate) fn finish_bodies(cx: &mut Ctx, from: u32) {
+    crate::view_refusal::early_fills::decide(cx);
     // What the checked code refers to of the standard library's deferred definitions.
+    super::recheck::once_done::check_left(cx);
     super::lazy_std::reach(cx);
     super::returns::check_deferred(cx);
     static_copy_uses(cx);
@@ -38,6 +50,8 @@ pub(crate) fn finish_bodies(cx: &mut Ctx, from: u32) {
 }
 
 /// The errors of copies of static methods (`Ctx::copy_diags`) that the program uses, each once.
+/// Any other copy with one may still be called through a class held as `any`
+/// (`expr::class_statics`), and stops there ([`stop_copy`]).
 fn static_copy_uses(cx: &mut Ctx) {
     if cx.copy_diags.is_empty() {
         return;
@@ -56,16 +70,50 @@ fn static_copy_uses(cx: &mut Ctx) {
             break;
         }
     }
-    let mut seen = rustc_hash::FxHashSet::default();
+    let (mut seen, mut stopped) = (rustc_hash::FxHashSet::default(), used.clone());
     for (copy, d) in std::mem::take(&mut cx.copy_diags) {
+        if !used.contains(&copy) {
+            if stopped.insert(copy) {
+                stop_copy(cx, copy);
+            }
+            continue;
+        }
         let key = (
             format!("{:?}", d.labels.first().map(|l| l.span)),
             d.message.clone(),
         );
-        if used.contains(&copy) && seen.insert(key) {
+        if seen.insert(key) {
             cx.error(d);
         }
     }
+}
+
+/// The copy `copy` of a static method, which has an error the program doesn't see, ends the
+/// program when it is called: `TypeError: `C.name` …`.
+fn stop_copy(cx: &mut Ctx, copy: DefId) {
+    let (never, str_) = (cx.ty.never, cx.ty.str_);
+    // `Base.inc` for `Sub`: `Sub.inc`.
+    let method = (cx.static_copy_of.get(&copy)).map(|&m| cx.fn_info(m).name.clone());
+    let class = (cx.static_this.get(&copy)).and_then(|&d| cx.adt(d));
+    let (Some(method), Some(class)) = (method, class.map(|a| a.name.clone())) else {
+        return;
+    };
+    let method = method.rsplit('.').next().unwrap_or(&method);
+    let Some(Def::Fn(f)) = &mut cx.defs[copy.0 as usize] else {
+        return;
+    };
+    let span = f.span;
+    let msg = format!(
+        "TypeError: `{class}.{method}` of a class held as `any` is not supported yet (#5478)"
+    );
+    let e = |kind, ty| hir::Expr { kind, ty, span };
+    let msg = e(H::Lit(hir::Lit::Str(msg)), str_);
+    let stop = H::Call {
+        callee: hir::Callee::Intrinsic(hir::Intrinsic::Panic),
+        args: vec![msg],
+    };
+    let kind = hir::StmtKind::Expr(e(stop, never));
+    f.body.block.stmts.insert(0, hir::Stmt { kind, span });
 }
 
 /// A checker for an expression outside any function body (defaults, constants).
@@ -83,80 +131,6 @@ pub(super) fn detached<'a, 'm>(
 /// Can values of type `t` be printed / formatted (`FnCx::printable`), checked outside a body?
 pub(crate) fn printable(cx: &mut Ctx, t: TyId) -> bool {
     detached(cx, 0, &[]).printable(t)
-}
-
-/// [`super::field_defaults`], which keeps what this reports.
-pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
-    if cx.adt(d).is_none_or(|a| a.decl.get().is_none()) || !cx.field_defaults_checked.insert(d) {
-        return;
-    }
-    let a = cx.adt(d).expect("ICE: adt");
-    let (decl, module, names, start, qual) = (
-        a.decl.get().expect("ICE: decl"),
-        a.module,
-        a.generics.names.clone(),
-        a.own_fields_start,
-        a.qual_name.clone(),
-    );
-    let fields = cx.adt(d).expect("ICE: adt").fields[start..].to_vec();
-    let saved = std::mem::replace(&mut cx.display_params, names.clone());
-    for (i, f) in fields.iter().enumerate() {
-        let Some(ast_field) = decl.fields.iter().find(|af| {
-            // A static field may have an instance field's name.
-            !af.is_static
-                && (af.name.name == f.name
-                    || cx.resolve_key(module, &af.name).ok() == Some(f.name.clone()))
-        }) else {
-            continue;
-        };
-        let mut throws = vec![];
-        let default = match &ast_field.default {
-            Some(e) => {
-                let init = (e, f.ty, f.span, ast_field.name.span);
-                let h;
-                (h, throws) = field_init(cx, d, module, format!("{qual}.{}", f.name), init);
-                Some(h)
-            }
-            None if f.optional && cx.dynamic(f.ty).is_some() => {
-                // `q?: any` left out holds the dynamic `undefined`, as in JavaScript.
-                let mut fcx = detached(cx, module, &names);
-                Some(fcx.dynamic_nothing(hir::Nothing::Undefined, f.ty, f.span))
-            }
-            None if f.optional => Some(hir::Expr {
-                kind: H::Lit(hir::Lit::Null),
-                ty: f.ty,
-                span: f.span,
-            }),
-            None => None,
-        };
-        let field = &mut cx.adt_mut(d).fields[start + i];
-        field.default = default;
-        field.default_throws = throws;
-    }
-    super::redefined_inits::check(cx, d, decl, module, &qual);
-    cx.display_params = saved;
-}
-
-/// The initializer `e` of a field of class `d` named at `own`, of type `ty` written at `at`, and
-/// what it throws.
-/// Stored into the field as an assignment is: a promise's or a function's error type there takes
-/// what the initializer brings.
-pub(super) fn field_init(
-    cx: &mut Ctx,
-    d: DefId,
-    module: usize,
-    fn_name: String,
-    (e, ty, at, own): (&ast::Expr, TyId, velt_common::Span, velt_common::Span),
-) -> (hir::Expr, Vec<crate::defs::ThrowSrc>) {
-    let names = cx.display_params.clone();
-    let mut fcx = detached(cx, module, &names);
-    fcx.owner = Some(d);
-    fcx.fn_name = fn_name;
-    let site = fcx.cx.store_site(at, ty);
-    let mut h = fcx.stored_into(site, |fx| fx.field_init(d, own, e, Some(ty)));
-    let throws = std::mem::take(&mut fcx.f.uncaught);
-    super::detached_closures::make_apart(cx, &mut h, names.len());
-    (h, throws)
 }
 
 /// Check a module-level constant (on first use or in declaration order).
@@ -226,13 +200,14 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     cx.literal_hosts.in_constants += 1;
     let depth = std::mem::take(&mut cx.fn_value_depth);
     let saved = std::mem::take(&mut cx.display_params);
+    recheck::enter(cx);
     let mark = recheck::Mark::here(cx);
+    let closures = (qual.clone(), cx.closure_counts.get(&qual).copied());
     let mut fcx = detached(cx, module, &[]);
     fcx.fn_name = qual;
     fcx.owner = owner;
     fcx.any_uses.decided = fcx.cx.any_uses.get(&d).cloned().unwrap_or_default();
-    fcx.late_returns_of(d);
-    fcx.key_body_of(d);
+    fcx.decided_before(d);
     // Where its type is written, for the sites in it (`throws::promise_sites`).
     let written = ann.or(init_expr.and_then(crate::throws::written_init_type));
     if let (Some(w), DefInfo::Global(g)) = (written, &fcx.cx.info[d.0 as usize]) {
@@ -241,6 +216,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     }
     // A module `let` declared `weak` holds its target's slot (body/weak_globals.rs).
     let (ann, weak) = fcx.global_annotation(ann, module, (mutable, owner.is_some()));
+    let ann = ann.map(|t| fcx.flat_type(t, decl_span).unwrap_or(t));
     if let (Some(t), DefInfo::Global(g)) = (ann, &mut fcx.cx.info[d.0 as usize]) {
         g.ty = t;
         g.weak = weak;
@@ -267,12 +243,10 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             Some(fcx.untyped_global_init(e, mutable))
         }
         (None, Some(t)) if weak => Some(fcx.weak_global_null(t, decl_span)),
-        // `let x: T | undefined;` starts as `undefined`, as in JavaScript.
+        // `let x: T | undefined;` and `static x: T | undefined;` start as `undefined`, as in
+        // JavaScript.
         (None, Some(t))
-            if mutable
-                && owner.is_none()
-                && (fcx.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined())
-                    || fcx.cx.dynamic(t).is_some()) =>
+            if (mutable || owner.is_some()) && crate::any_defaults::takes_undefined(fcx.cx, t) =>
         {
             let u = ast::Expr {
                 id: ast::NodeId(u32::MAX),
@@ -295,6 +269,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     };
     let any_found = std::mem::take(&mut fcx.any_uses.found);
     fcx.late_returns_done(d);
+    fcx.flat_done(d);
     cx.fn_value_depth = depth;
     // Checked again with the uses of an `any` it found that take another type (`any_fallback`),
     // and the `catch`es of its closures that take an error (`late_returns`).
@@ -304,8 +279,10 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     let failed = mark.own_errors(cx);
     let any_uses = super::any_fallback::decide(cx, d, failed);
     let keys = super::expr::key_reads_decide(cx, d, failed);
-    if super::late_returns::decide(cx, d, failed) || any_uses || keys {
+    let again = super::late_returns::decide(cx, d, failed) || any_uses || keys;
+    if again || super::flat_uses::decide(cx, d, failed) {
         mark.rollback(cx);
+        recheck::leave_undone(cx);
         cx.display_params = saved;
         cx.literal_hosts.in_constants -= 1;
         set_global_state(cx, d, BodyState::Unchecked);
@@ -385,7 +362,8 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         g.stored = stored;
         g.state = BodyState::Done;
     }
-    super::once_errors::global_done(cx, d, mark.lens().diags());
+    super::once_errors::global_done(cx, d, mark.diags());
+    recheck::leave_global(cx, d, closures);
 }
 
 fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {
@@ -397,6 +375,7 @@ fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {
 /// Check `def`'s body now unless it is already checked or being checked. A body whose
 /// inferred return type was needed before it was known is checked again (`body::recursion`).
 pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
+    crate::entries::take(cx, def);
     let f = cx.fn_info(def);
     if f.state != BodyState::Unchecked {
         return;
@@ -412,15 +391,10 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     if let Some(m) = copy_of {
         ensure_body(cx, m);
     }
-    let diags_before = cx.diags.len();
     cx.fn_info_mut(def).state = BodyState::InProgress;
-    let mark = recheck::Mark::new(cx, def);
     recheck::enter(cx);
-    let mut fndef = check_body(cx, def, src);
-    let recursive = recursion::needs_second_pass(cx, def, &mark);
-    if recursive {
-        fndef = check_body(cx, def, src);
-    }
+    let mark = recheck::Mark::new(cx, def);
+    let (mut fndef, recursive) = check_inferring(cx, def, src, &mark);
     // Locals declared from literals that the body uses as one integer type: checked again
     // with that type (`literal_locals`); each check may decide more of them.
     for pass in 0..super::any_fallback::PASSES {
@@ -430,32 +404,51 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
         // And the `catch`es a later `return` lets take an error (`late_returns`).
         let late = super::late_returns::decide(cx, def, failed);
         let late = super::expr::key_reads_decide(cx, def, failed) || late;
-        if !super::any_fallback::decide(cx, def, failed) && !literals && !late {
+        let again = super::any_fallback::decide(cx, def, failed) || literals || late;
+        let late = late || !again && super::flat_uses::decide(cx, def, failed);
+        if !again && !late {
             break;
         }
         mark.rollback_own(cx);
         // A `catch` that takes an error may give the result another type (`late_returns`), which
         // a call of the function in its own body has too.
-        let result = inferred && (late || !recursive);
-        if result {
+        if inferred && (late || !recursive) {
             cx.fn_info_mut(def).ret_source = RetSource::Body;
         }
-        fndef = check_body(cx, def, src);
-        if result && recursive && recursion::needs_second_pass(cx, def, &mark) {
-            fndef = check_body(cx, def, src);
-        }
+        (fndef, _) = check_inferring(cx, def, src, &mark);
     }
-    literal_locals::finish(cx, def, mark.lens().diags());
+    literal_locals::finish(cx, def, mark.diags());
     if copy_of.is_some() {
-        drop_repeated_diags(cx, def, diags_before);
+        drop_repeated_diags(cx, def);
     }
     super::once_errors::body_done(cx, def, &mark);
-    recheck::record(cx, def, &mark, inferred);
-    recheck::leave(cx, mark.lens());
+    recheck::leave_body(cx, def, &mark, inferred);
     cx.defs[def.0 as usize] = Some(Def::Fn(fndef));
     cx.fn_info_mut(def).state = BodyState::Done;
-    recursion::completed(cx, def, inferred);
     recheck::settle_throws(cx, def);
+}
+
+/// Checks `def`'s body; one that decides `def`'s result twice where the second check learns from
+/// it: the body of a recursive function (`recursion`; whether it is), and a generator's, which is
+/// then checked as if the result had been written (`yield_infer`). `mark`: the body's start.
+fn check_inferring(
+    cx: &mut Ctx,
+    def: DefId,
+    src: FnSource,
+    mark: &recheck::Mark,
+) -> (hir::FnDef, bool) {
+    let f = cx.fn_info(def);
+    let yields = f.is_generator && f.ret_source == RetSource::Body;
+    let fndef = check_body(cx, def, src);
+    let recursive = recursion::needs_second_pass(cx, def, mark);
+    let again = recursive || yields && !cx.ty.has_error(cx.fn_info(def).ret);
+    if !again {
+        return (fndef, recursive);
+    }
+    if !recursive {
+        mark.rollback_own(cx);
+    }
+    (check_body(cx, def, src), recursive)
 }
 
 /// The body of `d`, a function of module `m`: decoded the first time when the loader kept it
@@ -467,15 +460,15 @@ pub(super) fn decl_body<'a>(m: &'a crate::SourceModule, d: &'a ast::FnDecl) -> &
     }
 }
 
-/// Drops the diagnostics from `from` on at a place reported before (a static method's copy
+/// Drops the diagnostics of the body being checked at a place reported before (a static method's copy
 /// repeats the method's errors, naming the subclass where the method names its own class).
 /// The ones kept say which copy they come from.
-fn drop_repeated_diags(cx: &mut Ctx, def: DefId, from: usize) {
-    let new = cx.diags.split_off(from.min(cx.diags.len()));
+fn drop_repeated_diags(cx: &mut Ctx, def: DefId) {
+    let new = std::mem::take(&mut cx.diags);
     let place = |e: &Diagnostic| e.labels.first().map(|l| l.span);
     let note = super::expr::static_copy::copy_note(cx, def);
     for mut d in new {
-        if !cx.diags.iter().any(|e| place(e) == place(&d)) {
+        if !cx.all_diags().any(|e| place(e) == place(&d)) {
             if let Some(n) = note.as_ref().filter(|n| !d.notes.contains(n)) {
                 d.notes.push(n.clone());
             }
@@ -485,10 +478,23 @@ fn drop_repeated_diags(cx: &mut Ctx, def: DefId, from: usize) {
 }
 
 fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
+    let m = &cx.modules[cx.fn_info(def).module];
+    let origin = if m.is_std {
+        "bodies: std"
+    } else if m.is_dependency() {
+        "bodies: packages"
+    } else {
+        "bodies: program"
+    };
+    crate::timings::own(origin, || check_body_timed(cx, def, src))
+}
+
+fn check_body_timed(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     cx.checking.push(def);
     let in_return = std::mem::take(&mut cx.rec.in_return);
     let names = cx.fn_info(def).generics.names.clone();
     let saved = std::mem::replace(&mut cx.display_params, names);
+    let asked = crate::units::asked::begin(cx);
     let fndef = velt_common::ice::noting(
         cx,
         |cx| check_fn(cx, def, src),
@@ -498,6 +504,7 @@ fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             span: cx.fn_info(def).name_span,
         },
     );
+    crate::units::asked::end(cx, def, asked);
     cx.display_params = saved;
     cx.rec.in_return = in_return;
     cx.checking.pop();
@@ -520,8 +527,9 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     // `FnInfo::ret`, and the type of a call stay `Promise<T>`); `None` while it is inferred.
     let body_ret = declared.map(|r| if f.is_async { cx.ty.async_result(r) } else { r });
     // A generator's body yields `T` of its declared `Generator<T>` and returns nothing; the HIR
-    // `ret` stays the declared result (hir_encodings.md "Generators"). Its result is never
-    // inferred (`collect::sigs`).
+    // `ret` stays the declared result (hir_encodings.md "Generators"). Without one, `T` is what
+    // the `yield`s give (`yield_infer`).
+    let yields = f.is_generator && declared.is_none();
     let yield_ty = f.is_generator.then(|| {
         cx.generator_result(f.ret)
             .and_then(|(_, a)| a.first().copied())
@@ -539,6 +547,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
         && (f.name == "main" || f.name == velt_syntax::SCRIPT_MAIN)
         && f.name_span.lo == f.name_span.hi;
     frame.yield_ty = yield_ty;
+    frame.infer_yields = yields.then(Default::default);
     if yield_ty.is_some() {
         let n = cx.generator_next_ty(f.ret);
         frame.next_ty = (!cx.ty.is_bottom(n)).then_some(n);
@@ -576,8 +585,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     let mut fcx = FnCx::new(cx, f.module, env, frame);
     fcx.literal.decided = decided;
     fcx.any_uses.decided = fcx.cx.any_uses.get(&def).cloned().unwrap_or_default();
-    fcx.late_returns_of(def);
-    fcx.key_body_of(def);
+    fcx.decided_before(def);
     fcx.bounds = f.generics.bounds.clone();
     fcx.constraints = f.generics.constraints.clone();
     fcx.fn_name = f.name.clone();
@@ -607,6 +615,11 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             &mut stmts,
         );
     }
+    fcx.flat_names(
+        sig_params.iter().map(|p| p.name.name.as_str()),
+        &|u| u.of_fn(sig_params.iter().filter_map(|p| p.default.as_ref()), body),
+        &mut stmts,
+    );
     fcx.destructure_params(
         sig_params
             .iter()
@@ -623,6 +636,9 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.reused_assign_targets(&mut block);
     if f.kind == FnKind::Ctor {
         fcx.check_ctor(def, &f, &block);
+    }
+    if yields {
+        fcx.inferred_gen_ret(def, &mut block);
     }
     let frame_ret = match frame_ret {
         Some(r) => r,
@@ -648,14 +664,11 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     let frame = std::mem::replace(&mut fcx.f, Frame::new(f.kind, None));
     let any_found = std::mem::take(&mut fcx.any_uses.found);
     fcx.late_returns_done(def);
+    fcx.flat_done(def);
     let found = fcx.literal_take();
-    let asked_proxy = fcx.asked_proxy.get();
     cx.literal_found.insert(def, found);
     if !any_found.is_empty() {
         cx.any_uses_found.insert(def, any_found);
-    }
-    if asked_proxy && cx.units_stage == crate::units::Stage::Std {
-        cx.unit_sums.proxy_bodies.insert(def);
     }
     let info = cx.fn_info_mut(def);
     info.local_kinds = frame.kinds;

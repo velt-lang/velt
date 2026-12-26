@@ -43,13 +43,25 @@ fn dynamic_writes<'a>(cx: &'a Ctx<'_>) -> Vec<&'a Write> {
 
 /// Notes the types whose objects carry their own order (module docs).
 pub(crate) fn note_dynamic_writes(cx: &mut Ctx) {
+    let found = dynamic_orders(cx);
+    (cx.key_orders).extend(found.iter().map(|&d| (d, OPTIONAL_WRITE.to_vec())));
+    cx.for_reload.dynamic_orders = found;
+}
+
+/// The types [`note_dynamic_writes`] notes.
+pub(crate) fn dynamic_orders(cx: &mut Ctx) -> Vec<DefId> {
+    // Of std's unit, the types of the modules the program loads (reading another decodes it).
+    crate::body::lazy_std::prepare_walk(cx);
     let dynamic = dynamic_writes(cx);
     // Every type with such a field: the flow says which are held as a dynamic value, also within
     // another object or as what a function gives. It walks the program's bodies, so it is only
     // asked of those a type converted to `any` leads to.
     let mut held = match dynamic.is_empty() {
         true => vec![],
-        false => written(cx, (0..cx.info.len() as u32).map(DefId), &dynamic),
+        false => {
+            let types = crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT);
+            written(cx, types.into_iter().map(|i| DefId(i as u32)), &dynamic)
+        }
     };
     if !held.is_empty() {
         let converted = crate::any_iface_sites::held_types(cx);
@@ -63,7 +75,8 @@ pub(crate) fn note_dynamic_writes(cx: &mut Ctx) {
     let through_iface: Vec<&Write> = (cx.object_copies.writes.iter())
         .filter(|w| !w.dynamic && w.ty.is_none())
         .collect();
-    let implementing = cx.impls.iter().filter_map(|i| match *cx.ty.kind(i.ty) {
+    let impls = cx.impls.iter().filter(|i| cx.has_impl(i));
+    let implementing = impls.filter_map(|i| match *cx.ty.kind(i.ty) {
         TyKind::Adt(d, _) => Some(d),
         _ => None,
     });
@@ -76,10 +89,7 @@ pub(crate) fn note_dynamic_writes(cx: &mut Ctx) {
                 .map(|(&d, _)| d),
         );
     }
-    let notes: Vec<_> = (found.into_iter())
-        .map(|d| (d, OPTIONAL_WRITE.to_vec()))
-        .collect();
-    cx.key_orders.extend(notes);
+    found
 }
 
 /// The types a value converted to `any` may hold, or give: the types converted, and from each
@@ -88,11 +98,12 @@ pub(crate) fn note_dynamic_writes(cx: &mut Ctx) {
 /// types on the way too.
 fn within_dynamic(cx: &Ctx, converted: Vec<TyId>) -> FxHashSet<DefId> {
     let mut wider: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
-    for i in &cx.impls {
+    for i in cx.impls.iter().filter(|i| cx.has_impl(i)) {
         wider.entry(i.iface).or_default().push(i.ty);
     }
     let mut subclasses: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-    for d in (0..cx.info.len() as u32).map(DefId) {
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        let d = DefId(i as u32);
         if let Some(TyKind::Adt(b, _)) = cx.adt(d).and_then(|a| a.base).map(|b| cx.ty.kind(b)) {
             subclasses.entry(*b).or_default().push(d);
         }

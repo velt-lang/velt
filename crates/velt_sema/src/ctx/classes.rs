@@ -2,6 +2,7 @@
 
 use crate::ctx::Ctx;
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
+use crate::units::asked::Question;
 
 /// The defs that are object types (`DefInfo::Adt`) among the first `scanned` defs: what a search
 /// for a class's subclasses looks through instead of every def (functions and closures are most
@@ -12,7 +13,98 @@ pub(crate) struct AdtDefs {
     adts: Vec<DefId>,
 }
 
+/// The classes below a class, deepest first, each with the method its vtable calls at a slot
+/// (`Ctx::classes_below`).
+pub(crate) type ClassesBelow = std::rc::Rc<[(DefId, DefId)]>;
+
 impl Ctx<'_> {
+    /// Is `i` an implementation by a type the program loads ([`Self::loads_def`])? For what a
+    /// checked body asks of the values of an interface: by units std's unit has the
+    /// implementations of every std class.
+    pub(crate) fn loads_impl(&self, i: &crate::hir::ImplDef) -> bool {
+        match self.ty.kind(i.ty) {
+            TyKind::Adt(d, _) => self.loads_def(*d),
+            _ => true,
+        }
+    }
+
+    /// May a value of the program's be of the type of implementation `i`? No only once it is known
+    /// that the program doesn't have the type (`lazy_std::exists`): for the passes that must see
+    /// every value there may be, a module demanded while the bodies were checked included.
+    pub(crate) fn has_impl(&self, i: &crate::hir::ImplDef) -> bool {
+        match self.ty.kind(i.ty) {
+            TyKind::Adt(d, _) => crate::body::lazy_std::exists(self, *d) || self.loads_def(*d),
+            _ => true,
+        }
+    }
+
+    /// The definitions after those of std's unit, in a check by units; otherwise every one, std's
+    /// too. For the answer to `q`.
+    pub(crate) fn defs_past_std_unit(&self, q: Question) -> impl Iterator<Item = DefId> {
+        self.ask(q);
+        let first = match self.units_stage {
+            crate::units::Stage::App => self.unit_base,
+            _ => 0,
+        };
+        (first..self.info.len() as u32).map(DefId)
+    }
+
+    /// The definitions of the program and its packages, and in a check of a whole program std's too:
+    /// of std's unit those of a package checked with it, told by the unit's summary, so that none of
+    /// std's is decoded. For the answer to `q`.
+    pub(crate) fn defs_outside_std_unit(&self, q: Question) -> impl Iterator<Item = DefId> + '_ {
+        let of_package = |i: &u32| {
+            let place = self.unit_sums.places.get(*i as usize);
+            place.is_none_or(|(_, m)| self.modules.get(m as usize).is_some_and(|m| !m.is_std))
+        };
+        let first = self.defs_past_std_unit(q).next().map_or(0, |d| d.0);
+        let packages = (0..first).filter(of_package).map(DefId);
+        packages.chain(self.defs_past_std_unit(q))
+    }
+
+    /// The classes that declare the method `q` is about themselves, in definition order. By units,
+    /// those of std's unit as its summary lists them (`units::Summaries`), instead of reading each
+    /// of the unit's definitions, which decodes it.
+    ///
+    /// Found again when definitions were added since; asked each time, as each body that asks is
+    /// noted.
+    pub(crate) fn classes_declaring(&mut self, q: Question) -> Vec<DefId> {
+        self.ask(q);
+        let n = self.info.len();
+        let of_unit = match q {
+            Question::ValueOf if self.value_of_classes.0 == n => {
+                return self.value_of_classes.1.clone();
+            }
+            Question::ToPrimitive if self.to_primitive_classes.0 == n => {
+                return self.to_primitive_classes.1.clone();
+            }
+            Question::ValueOf => &self.unit_sums.value_of_classes,
+            Question::ToPrimitive => &self.unit_sums.primitive_classes,
+            _ => unreachable!("ICE: no classes are kept for {q:?}"),
+        };
+        let mut found = match self.units_stage {
+            crate::units::Stage::App => of_unit.clone(),
+            _ => vec![],
+        };
+        let own = self.defs_past_std_unit(q);
+        found.extend(own.filter(|&d| self.declares(d, q)));
+        match q {
+            Question::ValueOf => self.value_of_classes = (n, found.clone()),
+            _ => self.to_primitive_classes = (n, found.clone()),
+        }
+        found
+    }
+
+    /// Does class `d` itself declare the method `q` is about?
+    fn declares(&self, d: DefId, q: Question) -> bool {
+        let name = match q {
+            Question::ValueOf => "valueOf",
+            _ => "[Symbol.toPrimitive]",
+        };
+        self.adt(d)
+            .is_some_and(|a| a.kind == AdtKind::Class && a.methods.contains_key(name))
+    }
+
     /// The defs that are object types, by [`AdtDefs`] (made up to date first). Called again while
     /// a list it gave is still read (a search for subclasses asking whether a class has any), it
     /// gives the same list: no def can be made while the context is borrowed to read it.
@@ -21,12 +113,12 @@ impl Ctx<'_> {
             let AdtDefs { scanned, adts } = &mut *memo;
             // By units, std's as its unit's summary lists them: reading a definition decodes it.
             let places = match self.units_stage {
-                crate::units::Stage::App => &self.unit_sums.places[..],
-                _ => &[],
+                crate::units::Stage::App => Some(&self.unit_sums.places),
+                _ => None,
             };
             for i in *scanned..self.info.len() {
-                let adt = match places.get(i) {
-                    Some((kind, _)) => *kind == crate::units::kind::ADT,
+                let adt = match places.and_then(|p| p.get(i)) {
+                    Some((kind, _)) => kind == crate::units::kind::ADT,
                     None => matches!(self.info[i], crate::defs::DefInfo::Adt(_)),
                 };
                 if adt {

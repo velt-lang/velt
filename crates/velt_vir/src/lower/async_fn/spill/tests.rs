@@ -5,7 +5,7 @@
 
 use super::super::{DONE, PLACEHOLDER};
 use super::flow::{live_in_at, maybe_written, Bits, Susp, Universe, WORDS};
-use super::overlap::{interference, interference_reference, ROW_UNIONS};
+use super::overlap::{interference, interference_reference, LIVE_VISITS, ROW_UNIONS};
 use crate::lower::successors;
 use crate::vir::{
     BasicBlock, BlockId, Callee, Const, FuncId, Function, Linkage, Local, LocalDecl, Operand,
@@ -39,6 +39,7 @@ fn func(locals: usize, blocks: Vec<BasicBlock>) -> Function {
         inline: crate::vir::Inline::Default,
         inline_calls: vec![],
         stops_unwind: false,
+        called_by_name: false,
         c_abi: None,
     }
 }
@@ -51,7 +52,7 @@ fn local(l: usize) -> Place {
 }
 
 fn int(v: i128, ty: Ty) -> Operand {
-    Operand::Const(Const::Int(v), ty)
+    Operand::Const(Const::int(v), ty)
 }
 
 fn copy(l: usize) -> Operand {
@@ -713,5 +714,62 @@ fn the_states_of_two_awaits_in_a_loop_share_bytes() {
     assert!(
         interf.conflict(2, 3),
         "without the kill, the loop keeps both live"
+    );
+}
+
+/// A poll function that writes `k` locals and suspends; cancelled there, it uses them one by one
+/// in a chain of blocks each of which goes on to the block before it, as the links that exits
+/// share do (error_exits.rs).
+fn cancelled_through_links(k: usize) -> Function {
+    let first = (0..k).map(|i| Stmt::Assign(local(3 + i), Rvalue::Use(int(1, Ty::I64))));
+    let end = BlockId(3);
+    let mut blocks = vec![
+        block(
+            vec![],
+            Terminator::Switch {
+                value: Operand::Copy(tag()),
+                cases: vec![(0, BlockId(1)), (1, BlockId(3 + k as u32))],
+                default: BlockId(2),
+            },
+        ),
+        block(
+            first
+                .chain([Stmt::Assign(tag(), Rvalue::Use(int(1, Ty::U32)))])
+                .collect(),
+            Terminator::Return(int(0, Ty::U32)),
+        ),
+        block(vec![], Terminator::Unreachable),
+        block(
+            vec![Stmt::Assign(tag(), Rvalue::Use(int(DONE, Ty::U32)))],
+            Terminator::Return(int(0, Ty::U32)),
+        ),
+    ];
+    for i in 0..k {
+        blocks.push(block(
+            vec![],
+            Terminator::Call {
+                callee: Callee::Func(FuncId(0)),
+                args: vec![copy(3 + i)],
+                dest: None,
+                next: BlockId(end.0 + i as u32),
+                unwind: None,
+            },
+        ));
+    }
+    func(3 + k, blocks)
+}
+
+#[test]
+fn liveness_through_a_chain_of_links_visits_each_block_once() {
+    let k = 200;
+    let f = cancelled_through_links(k);
+    LIVE_VISITS.with(|v| v.set(0));
+    let (spilled, _) = super::analyse(&f, &[], &[]);
+    let visits = LIVE_VISITS.with(|v| v.get());
+    assert_eq!(spilled.iter().count(), k);
+    assert!(
+        visits <= 2 * f.blocks.len(),
+        "{visits} visits of {} blocks",
+        f.blocks.len()
     );
 }

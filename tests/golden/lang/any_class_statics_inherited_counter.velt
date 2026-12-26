@@ -1,0 +1,55 @@
+// A static method of a base class that writes the base class's field (`this.made++`) has no form
+// for a subclass yet: a program with the subclass held as `any` compiles and runs, and stops only
+// where it calls the method on it (any_class_statics_inherited_counter_stops, #5478).
+class Base {
+  static made = 0;
+  static list: string[] = [];
+  static cache: Map<string, number> | null = null;
+  static inc(): number {
+    this.made++;
+    return this.made;
+  }
+  static both(): number {
+    return this.inc() + 1;
+  }
+  static add(s: string): number {
+    this.list.push(s);
+    return this.list.length;
+  }
+  static count(k: string): number {
+    const m = this.cache ?? new Map<string, number>();
+    this.cache = m;
+    const n = (m.get(k) ?? 0) + 1;
+    m.set(k, n);
+    return n;
+  }
+}
+
+class Sub extends Base {
+  static own = 1;
+}
+
+class Plain extends Base {}
+
+class Cached extends Sub {
+  static cache: Map<string, number> | null = null;
+}
+
+const reg: any[] = [Base, Sub];
+console.log(reg.length, Base.inc());
+const o: any = new Plain();
+console.log(o.constructor === Plain);
+
+const b: any = Base;
+const s: any = Sub;
+console.log(b.inc(), b.both(), s.add("x"), b.add("y"));
+for (const c of [b, s]) {
+  console.log(typeof c.inc, "inc" in c, "made" in c);
+}
+const all: Record<string, any> = { Base, Sub, Cached };
+console.log(
+  all.Base.count("a"),
+  all.Base.count("a"),
+  all.Cached.count("a"),
+  Object.keys(all).join(),
+);

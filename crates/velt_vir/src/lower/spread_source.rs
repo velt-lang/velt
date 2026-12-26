@@ -91,10 +91,13 @@ impl FnLower<'_, '_> {
         let out = self.local_place(local);
         let var = self.info[local.0 as usize].vir;
         let (mut lacks, mut is_made, mut order) = (vec![], None, None);
-        if self.cx.proxiable(t) && self.cx.ty(t) == Ty::Ptr {
+        if matches!(self.cx.kind(t), TyKind::Adt(d, _) if matches!(self.cx.hir.def(d), hir::Def::Adt(_)))
+        {
             for i in 0..self.cx.adt_field_tys(t).len() as u32 {
                 self.cx.note_proxy_read(t, i);
             }
+        }
+        if self.cx.proxiable(t) && self.cx.ty(t) == Ty::Ptr {
             let asked = reads.asked.iter();
             let mut words: Vec<u32> = (asked.filter(|i| self.lack_said(t, **i)))
                 .map(|i| i / WORD)
@@ -193,7 +196,7 @@ impl FnLower<'_, '_> {
         }
     }
 
-    fn set_made(&mut self, flag: vir::Local, to: bool) {
+    pub(super) fn set_made(&mut self, flag: vir::Local, to: bool) {
         let v = Operand::Const(vir::Const::Bool(to), Ty::Bool);
         self.assign(Place::local(flag), Rvalue::Use(v));
     }
@@ -376,7 +379,17 @@ impl FnLower<'_, '_> {
             self.switch_to(some);
             let unread = cint(UNREAD.into(), Ty::U8);
             let unread = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, byte, unread));
-            self.branch(unread, next, read);
+            // A function that copies all fields of the object may take it (spread_run.rs).
+            let empty = match self.copies_field(ty, i) {
+                true => self.new_block(),
+                false => next,
+            };
+            self.branch(unread, empty, read);
+            if empty != next {
+                self.switch_to(empty);
+                self.absent_into(fty, &val);
+                self.goto(next);
+            }
             self.switch_to(read);
             let v = self.share_value(Operand::Copy(value), any);
             let tmp = Place::local(self.copy_to_temp(v, avt));

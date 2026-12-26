@@ -54,9 +54,7 @@ impl FnCx<'_, '_> {
         });
         self.pop_scope();
         if let Some((h, valued, facts)) = r {
-            if !facts.is_empty() && self.held_in_fields(target) {
-                self.narrow_written(target, &facts);
-            }
+            self.narrow_written(target, &facts);
             return Some((self.with_temps_value(stmts, h), valued));
         }
         if is_pure_place(target) {
@@ -206,10 +204,12 @@ impl FnCx<'_, '_> {
         Some(None)
     }
 
-    /// Remember an assignment to field `prop` of an object type (or of a type parameter, which
-    /// may be one) for the copies of `crate::object_copies`, and of a type parameter, which may
-    /// be a struct, for `struct_tuples::check_field_writes`.
-    pub(super) fn note_field_write(&mut self, ty: TyId, prop: &ast::Ident) {
+    /// Remember an assignment to `place`, field `prop` of an object type (or of a type parameter,
+    /// which may be one) for the copies of `crate::object_copies`, and of a type parameter, which
+    /// may be a struct, for `struct_tuples::check_field_writes`.
+    pub(super) fn note_field_write(&mut self, ty: TyId, prop: &ast::Ident, place: Span) {
+        // A record's value read by a key it may lack (`r.a.n = 1`) is one that is there.
+        let ty = self.cx.ty.opt_payload(ty).unwrap_or(ty);
         let ty = match self.cx.ty.kind(ty) {
             TyKind::Param(_) => {
                 if let Some(f) = self.body_def {
@@ -217,7 +217,10 @@ impl FnCx<'_, '_> {
                 }
                 None
             }
-            _ if self.cx.is_object_type(ty) => Some(ty),
+            _ if self.cx.is_object_type(ty) => {
+                self.tested_write_src(ty, prop, place);
+                Some(ty)
+            }
             _ => return,
         };
         self.cx

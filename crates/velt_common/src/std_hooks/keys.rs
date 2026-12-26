@@ -15,6 +15,16 @@ pub struct Key {
     pub registered: bool,
 }
 
+/// Is the member name `name` the key of a registered symbol (`Symbol.for(key)`), which programs
+/// reach too? Any other symbol of std's is one only std can say.
+pub fn is_registered(name: &str) -> bool {
+    (KEYS.iter().filter(|k| k.registered)).any(|k| {
+        name.strip_prefix("\u{FFFF}Symbol(")
+            .and_then(|n| n.strip_suffix(')'))
+            .is_some_and(|n| n == k.description)
+    })
+}
+
 macro_rules! keys {
     (@registered) => { false };
     (@registered registered) => { true };
@@ -76,7 +86,12 @@ keys! {
     map_live_at => "MAP_LIVE_AT", "mapLiveAt";
     // MapIterator, SetIterator: a step of a loop over a held iterator that walks its map
     // directly (`velt_sema` `for_map.rs`).
+    map_load => "MAP_LOAD", "mapLoad";
     map_step => "MAP_STEP", "mapStep";
+    map_store => "MAP_STORE", "mapStore";
+    // A step of a loop through `any` over an iterator (std/lang/hooks/any_walk.velt).
+    any_next => "ANY_NEXT", "anyNext";
+    any_value => "ANY_VALUE", "anyValue";
     // Generator, AsyncGenerator: `return(value)` called through `any`, which finishes with
     // `value` (`velt_vir` `any_generator.rs`).
     generator_return_value => "GENERATOR_RETURN_VALUE", "generatorReturnValue";
@@ -90,7 +105,7 @@ keys! {
     record_at => "RECORD_AT", "recordAt";
     record_decoded => "RECORD_DECODED", "recordDecoded";
     record_delete => "RECORD_DELETE", "recordDelete";
-    record_delete_fresh => "RECORD_DELETE_FRESH", "recordDeleteFresh";
+    record_take_fresh => "RECORD_TAKE_FRESH", "recordTakeFresh";
     record_entries => "RECORD_ENTRIES", "recordEntries";
     record_extend => "RECORD_EXTEND", "recordExtend";
     record_extend_from => "RECORD_EXTEND_FROM", "recordExtendFrom";
@@ -101,6 +116,7 @@ keys! {
     record_in_any => "RECORD_IN_ANY", "recordInAny";
     record_is_null_proto => "RECORD_IS_NULL_PROTO", "recordIsNullProto";
     record_key_names => "RECORD_KEY_NAMES", "recordKeyNames";
+    record_loop_keys => "RECORD_LOOP_KEYS", "recordLoopKeys";
     record_json => "RECORD_JSON", "recordJson";
     record_json_keys => "RECORD_JSON_KEYS", "recordJsonKeys";
     record_json_at => "RECORD_JSON_AT", "recordJsonAt";
@@ -108,6 +124,7 @@ keys! {
     record_key_step => "RECORD_KEY_STEP", "recordKeyStep";
     record_key_at => "RECORD_KEY_AT", "recordKeyAt";
     record_mark_null_proto => "RECORD_MARK_NULL_PROTO", "recordMarkNullProto";
+    record_map => "RECORD_MAP", "recordMap";
     record_perm => "RECORD_PERM", "recordPerm";
     record_positions => "RECORD_POSITIONS", "recordPositions";
     record_set => "RECORD_SET", "recordSet";
@@ -136,8 +153,6 @@ keys! {
     record_descriptor => "RECORD_DESCRIPTOR", "recordDescriptor";
     record_put_sym => "RECORD_PUT_SYM", "recordPutSym";
     // Proxy: what an operation on `any` asks a proxy (`velt_vir` `any_proxy.rs` & co.).
-    proxy_get_getter => "PROXY_GET_GETTER", "proxyGetGetter";
-    proxy_reads_getter => "PROXY_READS_GETTER", "proxyReadsGetter";
     proxy_view => "PROXY_VIEW", "proxyView";
     proxy_is_view => "PROXY_IS_VIEW", "proxyIsView";
     proxy_plain => "PROXY_PLAIN", "proxyPlain";

@@ -8,6 +8,9 @@ pub(super) fn build_on_current_thread(
     opts: &BuildOptions,
 ) -> Result<Artifact, BuildError> {
     let target = opts.target();
+    if matches!(opts.emit, Emit::Exe | Emit::Obj) {
+        OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target).check()?;
+    }
     // From before the stamp, which names objects a build at the same time could remove, through
     // the link. With no lock there yet, no build has placed any: its turn comes at placing them.
     let place =
@@ -57,9 +60,14 @@ pub(super) fn build_on_current_thread(
         let _ = std::fs::remove_file(stamp::path(&paths.executable));
     }
     if let Some((_, paths, _, Some(objects))) = &stamped {
+        // Before anything asks for units: said only to who asks for it.
+        if std::env::var_os("VELT_UNITS_SAY").is_some() {
+            eprintln!("velt-units: the program is as it was built last: used again");
+        }
         link_stage(sess, opts, &target, objects, paths)?;
         return Ok(Artifact::Executable(paths.executable.clone()));
     }
+    sess.one_go = one_go::applies(sess, opts);
     // What module resolution looked at, for the stamp.
     let (program, seen) = match &stamped {
         Some(_) => vpm::probe::record_reusing(known, || {
@@ -71,6 +79,7 @@ pub(super) fn build_on_current_thread(
             vpm::probe::Seen::default(),
         ),
     };
+    sess.one_go = false;
     let mut program = memory::Noted::new(program?, "vir freed", &sess.lifetimes);
     check_generator_host(sess, &program)?;
     // For the stamp: what the program reaches outside itself (`velt test` keeps a result only
@@ -114,18 +123,27 @@ pub(super) fn build_on_current_thread(
         )));
     }
     let mut steps = vec![];
+    memory::give_back_sooner();
+    // What lowering and the optimizer's threads left behind.
+    memory::give_back();
     // `--emit obj` promises one object file.
     let units = if opts.emit == Emit::Obj {
         Some(1)
     } else {
         codegen_units()
     };
-    let (objects, cached) = backend
-        .emit_objects(&mut program, &cg, units, &mut steps)
-        .map_err(|e| BuildError::Failed(format!("code generation failed: {e}")))?;
+    let emitted = match sess.ready.take() {
+        // Compiled function by function already.
+        Some(ready) => velt_codegen_cl::emit_ready(&mut program, &cg, ready, &mut steps)
+            .map(|(object, stats)| (vec![object], crate::build_cache::cache().map(|_| stats))),
+        None => backend.emit_objects(&mut program, &cg, units, &mut steps),
+    };
+    let (objects, cached) =
+        emitted.map_err(|e| BuildError::Failed(format!("code generation failed: {e}")))?;
     // The objects are all the rest of the build needs: the VIR is freed before they are written
     // and linked.
     drop(program);
+    memory::give_back();
     sess.record("codegen", t);
     sess.cached = cached.map(|c| match backend {
         Backend::Cranelift => (c.hits, c.hits + c.misses, "functions"),

@@ -6,6 +6,9 @@
 //! The variable must hold one value from its declaration to the end of its scope
 //! (`flags::Scan::fate`): what is read then stays where it is, however long the read is used, and
 //! whether it is `null` is tested once, where it is declared, when a loop reads it.
+//!
+//! The variable keeps the value: a `match` over such a read (`v?.m()`) binds it without owning it,
+//! though sema, which sees a value of its own there, binds it by move (`FnLower::checked_lent`).
 
 use velt_sema::hir::{self, LocalId, PatKind, UseMode};
 
@@ -99,6 +102,7 @@ impl FnLower<'_, '_> {
         self.pop_scope();
         self.terminate(Terminator::Unreachable);
         self.switch_to(read);
+        self.checked_lent = true;
         Some(v)
     }
 }

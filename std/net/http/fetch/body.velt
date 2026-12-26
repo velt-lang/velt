@@ -108,7 +108,7 @@ export function sourceType(body: BodyInit | null): string | null {
 }
 
 /** The bytes of a stream, in one array. */
-export async function collect(stream: BodyStream): Promise<u8[], IoError | AbortError> {
+export async function collect(stream: BodyStream): Promise<u8[]> throws IoError | AbortError {
   let out: u8[] = [];
   for await (const chunk of stream) {
     if (out.length == 0) {

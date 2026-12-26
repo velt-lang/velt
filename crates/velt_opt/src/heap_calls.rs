@@ -59,12 +59,13 @@ pub(crate) const HOOKS: [(&str, &str); 3] = [
 
 /// std's `endProcess` and `heapExit`, where the program has both: a build with std's checking
 /// allocator lowers `heapExit` (`LowerOptions::heap_checks`), and every exit reports and checks
-/// first.
+/// first. An object of std's functions only declares the two (veltc's `std_cache`), and its calls
+/// are to go the same way as those of the program that links it.
 pub(crate) fn exit_pair(program: &Program) -> Option<(FuncId, FuncId)> {
     let find = |hook: &str| {
         let symbol = velt_vir::mangle::mangle(hook);
         (program.funcs.iter())
-            .position(|f| f.symbol == symbol && !f.blocks.is_empty())
+            .position(|f| f.symbol == symbol)
             .map(|i| FuncId(i as u32))
     };
     let check = find(velt_common::std_hook!(heap_exit))?;
@@ -78,15 +79,19 @@ fn exit_calls(program: &mut Program) -> bool {
     };
     let mut changed = false;
     for (i, f) in program.funcs.iter_mut().enumerate() {
-        if i == check.0 as usize {
-            continue;
-        }
-        for b in &mut f.blocks {
-            if let Terminator::Call { callee, .. } = &mut b.term {
-                if *callee == Callee::Func(exit) {
-                    *callee = Callee::Func(check);
-                    changed = true;
-                }
+        changed |= i != check.0 as usize && exit_calls_in(f, (exit, check));
+    }
+    changed
+}
+
+/// [`exit_calls`] in one function that isn't `heapExit`.
+fn exit_calls_in(func: &mut Function, (exit, check): (FuncId, FuncId)) -> bool {
+    let mut changed = false;
+    for b in &mut func.blocks {
+        if let Terminator::Call { callee, .. } = &mut b.term {
+            if *callee == Callee::Func(exit) {
+                *callee = Callee::Func(check);
+                changed = true;
             }
         }
     }
@@ -155,33 +160,7 @@ pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
     let mut changed = false;
     for f in callers(program) {
         let func = &mut program.funcs[f.0 as usize];
-        // Each block's predecessors, counted at the first call rewritten: a rewrite moves no
-        // edge (the result's cast block, if any, takes the call's place before `next`).
-        let mut preds: Option<Vec<u32>> = None;
-        for b in 0..func.blocks.len() {
-            let Some((e, hook)) = paired(&pairs, &func.blocks[b].term) else {
-                continue;
-            };
-            let ext = &program.externs[e.0 as usize];
-            let wrapper = match wrapped(ext, &func.blocks[b].term) {
-                Some(ALLOC_WRAPPER) => alloc,
-                Some(_) => realloc,
-                None => None,
-            };
-            match wrapper {
-                Some(w) => {
-                    let Terminator::Call { callee, .. } = &mut func.blocks[b].term else {
-                        unreachable!("ICE: heap_calls rewrites a call")
-                    };
-                    *callee = Callee::Func(w);
-                }
-                None => {
-                    let preds = preds.get_or_insert_with(|| pred_counts(func));
-                    rewrite(func, b, &ext.params, hook, preds);
-                }
-            }
-            changed = true;
-        }
+        changed |= hook_calls_in(func, &program.externs, &pairs, (alloc, realloc));
     }
     if !speed {
         let own = hooks.iter().copied().chain(alloc).chain(realloc);
@@ -190,6 +169,98 @@ pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
         }
     }
     changed || exits
+}
+
+/// The calls of the allocator externs in `func`, which isn't one of their hooks, made calls of
+/// their hooks and the wrappers (of `velt_heap_alloc` and `velt_heap_realloc`).
+fn hook_calls_in(
+    func: &mut Function,
+    externs: &[ExternFn],
+    pairs: &[(ExternId, FuncId)],
+    (alloc, realloc): (Option<FuncId>, Option<FuncId>),
+) -> bool {
+    let mut changed = false;
+    // Each block's predecessors, counted at the first call rewritten: a rewrite moves no
+    // edge (the result's cast block, if any, takes the call's place before `next`).
+    let mut preds: Option<Vec<u32>> = None;
+    for b in 0..func.blocks.len() {
+        let Some((e, hook)) = paired(pairs, &func.blocks[b].term) else {
+            continue;
+        };
+        let ext = &externs[e.0 as usize];
+        let wrapper = match wrapped(ext, &func.blocks[b].term) {
+            Some(ALLOC_WRAPPER) => alloc,
+            Some(_) => realloc,
+            None => None,
+        };
+        match wrapper {
+            Some(w) => {
+                let Terminator::Call { callee, .. } = &mut func.blocks[b].term else {
+                    unreachable!("ICE: heap_calls rewrites a call")
+                };
+                *callee = Callee::Func(w);
+            }
+            None => {
+                let preds = preds.get_or_insert_with(|| pred_counts(func));
+                rewrite(func, b, &ext.params, hook, preds);
+            }
+        }
+        changed = true;
+    }
+    changed
+}
+
+/// What [`run`] does in a debug build, a function at a time (`debug_plan`).
+pub(crate) struct Plan {
+    pairs: Vec<(ExternId, FuncId)>,
+    alloc: Option<FuncId>,
+    realloc: Option<FuncId>,
+    exit: Option<(FuncId, FuncId)>,
+}
+
+impl Plan {
+    /// The plan for `program`, with the wrappers added: one no call needs is unused, and goes with
+    /// the other unused functions.
+    pub(crate) fn new(program: &mut Program) -> Plan {
+        let exit = exit_pair(program);
+        let pairs = pairs(program);
+        let mut wrapper = |extern_: &str, symbol: &str| {
+            let (e, hook) = (pairs.iter().copied())
+                .find(|(e, _)| program.externs[e.0 as usize].symbol == extern_)?;
+            Some(wrapper_of(program, e, hook, symbol))
+        };
+        let alloc = wrapper("velt_heap_alloc", ALLOC_WRAPPER);
+        let realloc = wrapper("velt_heap_realloc", REALLOC_WRAPPER);
+        Plan {
+            pairs,
+            alloc,
+            realloc,
+            exit,
+        }
+    }
+
+    /// The functions [`Plan::flatten`] changes: the hooks and wrappers.
+    pub(crate) fn flattened(&self) -> Vec<FuncId> {
+        let hooks = self.pairs.iter().map(|&(_, h)| h);
+        hooks.chain(self.alloc).chain(self.realloc).collect()
+    }
+
+    /// The calls in `func`, function `id`.
+    pub(crate) fn run(&self, id: FuncId, func: &mut Function, externs: &[ExternFn]) {
+        if let Some(exit) = self.exit.filter(|&(_, check)| check != id) {
+            exit_calls_in(func, exit);
+        }
+        if !self.pairs.iter().any(|&(_, h)| h == id) {
+            hook_calls_in(func, externs, &self.pairs, (self.alloc, self.realloc));
+        }
+    }
+
+    /// The hooks and wrappers in one piece ([`flatten`]), once the functions they call are done.
+    pub(crate) fn flatten(&self, program: &mut Program) {
+        for f in self.flattened() {
+            flatten(program, f);
+        }
+    }
 }
 
 /// The most levels of `@inline("always")` calls [`flatten`] inlines; std's hooks have four.
@@ -242,7 +313,7 @@ fn large_constant(term: &Terminator) -> bool {
     matches!(
         term,
         Terminator::Call { args, .. }
-            if matches!(args.first(), Some(Operand::Const(Const::Int(n), _)) if *n > LARGE)
+            if matches!(args.first(), Some(Operand::Const(Const::Int(n), _)) if n.get() > LARGE)
     )
 }
 

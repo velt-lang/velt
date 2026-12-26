@@ -40,6 +40,10 @@ impl FnLower<'_, '_> {
         else {
             return None;
         };
+        // One whose code is asked what it takes is called as usual (never_seen.rs).
+        if self.never_fn(fty) {
+            return None;
+        }
         let simple = params.iter().all(|&p| self.cx.ty(p) != Ty::Unit);
         // A rest parameter's array would be boxed as one argument (Node passes its elements):
         // such a field is read (through the trap) and called as usual.
@@ -79,7 +83,7 @@ impl FnLower<'_, '_> {
         self.assign(fv.clone(), Rvalue::Use(s));
         self.goto(join);
         self.switch_to(join);
-        let (argv, mut pts) = self.borrow_args(args, None, false, false);
+        let (argv, mut pts) = self.borrow_args(args, None, false, None);
         let rvt = self.cx.ty(ret);
         let res = (rvt != Ty::Unit).then(|| Place::local(self.temp(rvt)));
         let (cold, hot, join) = (self.new_block(), self.new_block(), self.new_block());
@@ -103,11 +107,7 @@ impl FnLower<'_, '_> {
         if abi.out.is_some() {
             pts.push(Ty::Ptr);
         }
-        let callee = vir::Callee::Ptr {
-            target: code,
-            params: pts,
-            ret: abi.ret,
-        };
+        let callee = vir::Callee::ptr(code, pts, abi.ret);
         let r = self.finish_call(callee, av, ret, None);
         if let Operand::Copy(p) = &r {
             self.take_temp(&p.clone());

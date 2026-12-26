@@ -73,7 +73,7 @@ export abstract class HttpRequest {
   abstract body(): Promise<u8[], IoError | BodyTooLarge | RangeError>;
 
   /// The whole body as text (UTF-8; invalid bytes become U+FFFD).
-  async bodyText(): Promise<string, IoError | BodyTooLarge | RangeError> {
+  async bodyText(): Promise<string> throws IoError | BodyTooLarge | RangeError {
     return utf8DecodeLossy(await this.body());
   }
 

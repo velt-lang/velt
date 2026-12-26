@@ -41,13 +41,34 @@
 //! hashes). Only thread-local values: their static atomics would be copies, and stay refused.
 //!
 //! **One object, several modules.** Modules whose hooks share state are served by one object,
-//! named by its first module ([`object_of`]): on WebAssembly the executor in Velt's modules and
-//! module_blocks.velt ([`EXECUTOR`]), which WebAssembly builds link instead of those modules'
-//! own objects ([`for_target`]); they link every other module's object as native builds do.
+//! named by its first module ([`object_of`]): the executor in Velt's modules ([`EXECUTOR`]). On
+//! WebAssembly it serves module_blocks.velt too, whose own object no build links there
+//! ([`for_target`]). Natively programs without the executor reach that module and the stdout
+//! writer, so each keeps an object of its own, whose entry points the executor's calls: a program
+//! that links the executor's links them with it ([`calls_objects`]). Only native debug builds link
+//! the executor's: a release build compiles the executor in ([`executor_object`]).
 //! Its private modules are imported by std modules outside them too (`AbortSignal`'s, the
-//! sockets', child processes'): a program that loads one loads the executor with it, and calls
-//! none of the object (`velt_sema` `lazy_std/hook_stubs.rs`: such a module loads before any hook
-//! is declared).
+//! sockets', child processes'): on WebAssembly a program that loads one loads the executor with
+//! it, and calls none of the object (`velt_sema` `lazy_std/hook_stubs.rs`: such a module loads
+//! before any hook is declared). Natively its entries serve such a program.
+//!
+//! **Entries.** The executor's native object also defines std's plain functions (#5249): of the
+//! modules [`entry_module`] names, every free function that crosses as a hook does (and takes or
+//! returns C addresses), throws nothing and is neither generic nor `async`, under
+//! `velt_obj_<its symbol>`; one that reports its caller's site when it stops takes that site as its
+//! last parameter, as in a program. A program loads those modules for their signatures: the body
+//! of an entry it reaches is neither checked, lowered nor compiled (`velt_sema` `entries.rs`,
+//! `velt_vir` `lower/entries.rs`), and the other functions of the module, generic or `async`, are
+//! the program's own. So both work on the module's state, which is the program's: each static
+//! atomic of a number or `bool` the object uses goes by a symbol made of its id (`velt_word_<id>`),
+//! which the program defines, and a thread-local value by its id's as always. What a program can
+//! have in one copy only is never in an entry, which the object's build enforces (veltc
+//! `std_cache/prebuilt_entries.rs`): a word that holds a reference, a function told by its address
+//! (`fnAddress`) that is no entry itself, a module constant's symbol, `async` code, and the catch of
+//! a panic, by which lowering knows that the program's frames unwind. The object is compiled for
+//! the general program: with every fact its code reads on, and in two versions, one for a program
+//! that catches panics and one without cleanup pads (veltc `std_cache/prebuilt_pair.rs`). The facts
+//! its code notes hold for the program.
 //!
 //! Std's process statics (a `process_static` entry, #2779) are the exception to the first rule:
 //! the program defines their words, and hands the runtime the address of the one it reads
@@ -61,6 +82,10 @@
 //! world declares instead of compiling (`veltc` `prebuilt_object.rs`), so the object holds a
 //! call of the hook's symbol and the program that links it defines that function, exported. An
 //! object may call nothing else outside itself but the runtime.
+
+#[path = "entry_modules.rs"]
+mod entry_modules;
+pub use entry_modules::{entry_module, ENTRY_MODULES};
 
 use super::{Hook, BLOCKS_MODULE_ENTRY, HOOKS};
 use crate::hook_sig::{FnSig, Mode, Sig, T};
@@ -93,17 +118,17 @@ pub fn process_static(qualified: &str) -> Option<&'static Hook> {
     (HOOKS.iter()).find(|h| matches!(h.sig, Sig::ProcessStatic) && h.qualified() == qualified)
 }
 
-/// The process statics only the executor's object shares with the program, on WebAssembly
-/// ([`EXECUTOR`]): `performance.now()`'s origin, which its timers count from, the environment's
+/// The process statics only the executor's object shares with the program ([`EXECUTOR`]): `performance.now()`'s origin, which its timers count from, the environment's
 /// lock and own-variable bits, which its debug switches read with, and the off-task hub's link.
-/// Natively each is an ordinary static atomic of the program's, under no symbol.
-const WASM_STATICS: &[&str] = &["clock_origin", "env_lock", "env_own", "share_off_link"];
+/// In a build that never links it ([`executor_object`]) each is an ordinary static atomic of the
+/// program's, under no symbol.
+const EXECUTOR_STATICS: &[&str] = &["clock_origin", "env_lock", "env_own", "share_off_link"];
 
-/// Is process static `h` the program's word under its symbol ([`static_symbol`]) in a build for
-/// WebAssembly (`wasm`) or not: every one on WebAssembly, natively those the runtime or a native
-/// object reads ([`WASM_STATICS`] aren't).
-pub fn shares_static(h: &Hook, wasm: bool) -> bool {
-    wasm || !WASM_STATICS.contains(&h.name)
+/// Is process static `h` the program's word under its symbol ([`static_symbol`]) in a build that
+/// may link the executor's object (`executor`, [`executor_object`]) or not: every one in the
+/// first, else those the runtime or another object reads ([`EXECUTOR_STATICS`] aren't).
+pub fn shares_static(h: &Hook, executor: bool) -> bool {
+    executor || !EXECUTOR_STATICS.contains(&h.name)
 }
 
 /// The index in [`HOOKS`] of the prebuilt hook whose entry point is `symbol`.
@@ -145,7 +170,8 @@ pub fn pure(h: &Hook) -> bool {
 }
 
 /// Per prebuilt module (its table entry): the std modules whose state its object keeps as its own
-/// (module docs, "State"), the module itself among them. Each is imported only by the others of
+/// (module docs, "State"), the module itself among them; the executor's native object shares its
+/// state with the program instead ("Entries"). Each is imported only by the others of
 /// its list and by tests (`veltc`'s `prebuilt_private_modules` test).
 const PRIVATE: &[(&str, &[&str])] = &[
     (
@@ -169,7 +195,10 @@ const PRIVATE: &[(&str, &[&str])] = &[
         "lang_hooks_cycles",
         &[
             "std/lang/hooks/cycles",
+            "std/lang/hooks/cycles_blocks",
+            "std/lang/hooks/cycles_callback",
             "std/lang/hooks/cycles_collect",
+            "std/lang/hooks/cycles_garbage",
             "std/lang/hooks/cycles_group",
             "std/lang/hooks/cycles_holds",
             "std/lang/hooks/cycles_notes",
@@ -200,7 +229,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
         "lang_hooks_module_blocks",
         &["std/lang/hooks/module_blocks"],
     ),
-    // The executor in Velt on WebAssembly (#3905, [`GROUPS`]): its tasks, timers, wakers and
+    // The executor in Velt (#3905, #5249, [`EXECUTOR`]): its tasks, timers, wakers and
     // lock, which programs reach through its hooks alone. A std module outside the list that
     // imports one of them (abort signals, the sockets, child processes) is loaded only with the
     // executor itself: a program that loads one calls no entry point of the object
@@ -234,7 +263,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_io_table",
             "std/lang/hooks/sched_io_wait",
             "std/lang/hooks/sched_io_write",
-            // The workers' isolates (#5224): a WebAssembly program that installs a value on the
+            // The workers' isolates (#5224): a program that installs a value on the
             // workers loads them (velt/task's install.velt imports sched_isolate_pin.velt), so it
             // compiles the executor with them; in the object their hooks take the path of a
             // program without isolates (`stdUsed("isolates")`).
@@ -275,6 +304,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_order_move",
             "std/lang/hooks/sched_order_pass",
             "std/lang/hooks/sched_order_wait",
+            "std/lang/hooks/sched_output",
             "std/lang/hooks/sched_park",
             "std/lang/hooks/sched_peek",
             "std/lang/hooks/sched_queue",
@@ -325,6 +355,8 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_yield",
             "std/lang/hooks/sched_yield_list",
             "std/lang/hooks/sched_yield_turn",
+            // The reactor's wait on Windows: whether the timer resolution is raised.
+            "std/lang/hooks/wait_win32",
         ],
     ),
     // The command-line arguments, read once and kept (#2196): `argList` reaches them by role.
@@ -391,8 +423,9 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
         "lang_hooks_prebuilt_probe",
         &["std/lang/hooks/prebuilt_probe_mark"],
     ),
-    // The executor on WebAssembly prints, translates string positions and reads the clock as the
-    // program does: the console's per-thread marks, the translation cache, WASI's clock buffer;
+    // The executor prints, translates string positions and reads the clock as the program does:
+    // the console's per-thread marks, the translation cache, the clock's buffer and a thread's
+    // scratch block for the C library's calls (mem_raw.velt);
     // the thread's record of `RwLock` readers, which the executor reads too (a pool thread
     // gives it back at its end, sched_blocking.velt); the end of a panic's mark of a thread
     // already ending the process (panic.velt `EXITING`), as the program's own panics read it; and
@@ -402,7 +435,11 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     (
         EXECUTOR,
         &[
+            "std/lang/hooks/clock_darwin",
+            "std/lang/hooks/clock_linux",
             "std/lang/hooks/clock_wasi",
+            "std/lang/hooks/clock_win32",
+            "std/lang/hooks/mem_raw",
             "std/lang/hooks/panic",
             "std/lang/hooks/process",
             "std/lang/hooks/rw_self",
@@ -435,6 +472,21 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// Per object: the std modules whose static atomics it may keep a copy of beside a program's own,
+/// as each copy only remembers what any thread works out again to the same value.
+const COPIED: &[(&str, &[&str])] = &[
+    // The performance counter's frequency, fixed at boot (Windows' `#sched-os`, which `RwLock`'s
+    // code imports too).
+    (EXECUTOR, &["std/lang/hooks/os_win32"]),
+];
+
+/// The modules whose static atomics object `object` may keep a copy of ([`COPIED`]).
+pub fn copied(object: &str) -> &'static [&'static str] {
+    (COPIED.iter())
+        .find(|(m, _)| *m == object)
+        .map_or(&[], |(_, list)| list)
+}
+
 /// Per object: the facts of a program its code reads (`stdUsed(name)`, which lowering answers
 /// from the `noteStdUse(name)` the program reaches) that code outside its modules notes. The
 /// object is compiled once for every program, so its world notes them all: a guard turned on
@@ -451,6 +503,15 @@ pub fn facts_on(object: &str) -> &'static [&'static str] {
         .find(|(m, _)| *m == object)
         .map_or(&[], |(_, list)| list)
 }
+
+/// The facts only std's own tests note, off in the executor's object: what they switch on makes a
+/// program wait at chosen points. A program that notes one links no such object.
+pub const TESTS_ONLY: &[&str] = &[
+    "orderDeliverPause",
+    "orderFlightPause",
+    "orderGrantPause",
+    "orderTakePause",
+];
 
 /// The modules whose thread-local values the object of prebuilt module `module_entry` uses as the
 /// program's (module docs, "State"): none for most.
@@ -494,8 +555,8 @@ pub fn of_module(module_entry: &str) -> impl Iterator<Item = (usize, &'static Ho
     (HOOKS.iter().enumerate()).filter(move |(_, h)| h.prebuilt && h.module_entry == module_entry)
 }
 
-/// The modules of the executor in Velt, whose hooks one object serves on WebAssembly
-/// ([`EXECUTOR`]): they share its state.
+/// The modules of the executor in Velt, whose hooks one object serves ([`EXECUTOR`]): they share
+/// its state.
 const EXECUTOR_MODULES: &[&str] = &[
     "lang_hooks_sched",
     "lang_hooks_program_thread",
@@ -510,11 +571,11 @@ const EXECUTOR_MODULES: &[&str] = &[
     "lang_hooks_sched_yield",
 ];
 
-/// The object of the executor in Velt, named by its first module: on WebAssembly it serves the
-/// hooks of [`EXECUTOR_MODULES`] and of module_blocks.velt ([`BLOCKS_MODULE_ENTRY`]), whose
-/// blocks the executor reaches through its hooks and `velt_main` drops at its end, so that a
-/// program has one copy of both. Native builds link no object of it ([`for_target`]): a program
-/// compiles the executor, and links module_blocks.velt's object of its own.
+/// The object of the executor in Velt, named by its first module: it serves the hooks of
+/// [`EXECUTOR_MODULES`]. On WebAssembly also those of module_blocks.velt
+/// ([`BLOCKS_MODULE_ENTRY`]), whose blocks the executor reaches through its hooks and `velt_main`
+/// drops at its end, so that a program has one copy of both; natively those are an object of
+/// their own, which it calls ([`calls_objects`]).
 pub const EXECUTOR: &str = "lang_hooks_sched";
 
 /// The modules of the executor on a JS host only (wasm32-unknown-unknown): the turns the host
@@ -523,14 +584,30 @@ pub const EXECUTOR: &str = "lang_hooks_sched";
 /// (their host functions are the glue's), it serves none, and nothing calls them there.
 pub const HOST_MODULES: &[&str] = &["lang_hooks_sched_host"];
 
+/// Whether a build for WebAssembly (`wasm`) or not, `release` or debug, links the executor's
+/// object ([`EXECUTOR`]) where it finds it: natively a debug build only, as a release build
+/// compiles the executor into the program, whose code inlines it.
+pub fn executor_object(wasm: bool, release: bool) -> bool {
+    wasm || !release
+}
+
+/// The objects whose entry points object `object` calls natively, so that a program that links it
+/// links them too: the executor's calls the blocks of module state and std's writer, which keep
+/// state of their own that programs without the executor reach as well.
+pub fn calls_objects(object: &str, wasm: bool) -> &'static [&'static str] {
+    match object == EXECUTOR && !wasm {
+        true => &[BLOCKS_MODULE_ENTRY, "lang_hooks_out_native"],
+        false => &[],
+    }
+}
+
 /// The object that serves the prebuilt hooks of module `module_entry` in a build for
-/// WebAssembly (`wasm`) or not: the executor's for its modules on WebAssembly ([`EXECUTOR`]),
-/// else the module's own.
+/// WebAssembly (`wasm`) or not: the executor's for its modules ([`EXECUTOR`]), else the module's
+/// own.
 pub fn object_of(module_entry: &'static str, wasm: bool) -> &'static str {
-    let executor = EXECUTOR_MODULES.contains(&module_entry)
-        || HOST_MODULES.contains(&module_entry)
-        || module_entry == BLOCKS_MODULE_ENTRY;
-    match wasm && executor {
+    let executor = EXECUTOR_MODULES.contains(&module_entry);
+    let wasm_only = HOST_MODULES.contains(&module_entry) || module_entry == BLOCKS_MODULE_ENTRY;
+    match executor || wasm && wasm_only {
         true => EXECUTOR,
         false => module_entry,
     }
@@ -562,10 +639,10 @@ pub fn kept_exports(object: &str, host: bool) -> &'static [&'static str] {
 }
 
 /// Whether builds for WebAssembly (`wasm`) or not, for a JS host (`host`, wasm32-unknown-unknown)
-/// or not, link object `object`: every object but those of the executor's modules, whose state a
-/// program shares with its own code natively; on WebAssembly the executor's one object
-/// ([`EXECUTOR`]) instead, which serves module_blocks.velt and the JS host's modules too
-/// ([`object_of`]), none of [`NATIVE_ONLY`]'s, and on a JS host none of [`C_CALLERS`]'.
+/// or not, link object `object`: every object, with one for all the executor's modules
+/// ([`EXECUTOR`]; natively in debug builds only, [`executor_object`]). On WebAssembly that one
+/// serves module_blocks.velt and the JS host's modules too ([`object_of`]); builds there link
+/// none of [`NATIVE_ONLY`]'s, and on a JS host none of [`C_CALLERS`]'.
 pub fn for_target(object: &str, wasm: bool, host: bool) -> bool {
     match wasm {
         true => {
@@ -576,7 +653,10 @@ pub fn for_target(object: &str, wasm: bool, host: bool) -> bool {
                     && !NATIVE_ONLY.contains(&object)
                     && !(host && C_CALLERS.contains(&object))
         }
-        false => !EXECUTOR_MODULES.contains(&object) && !HOST_MODULES.contains(&object),
+        false => {
+            object == EXECUTOR
+                || !EXECUTOR_MODULES.contains(&object) && !HOST_MODULES.contains(&object)
+        }
     }
 }
 

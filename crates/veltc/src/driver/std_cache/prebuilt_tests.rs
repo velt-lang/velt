@@ -23,6 +23,8 @@ fn finder(dir: &Path) -> Finder {
         jit: None,
         debug_runtime: false,
         heap: crate::driver::heap_hooks::ObjectHeap::Hooks,
+        release: false,
+        entries: Default::default(),
     }
 }
 
@@ -78,9 +80,18 @@ fn an_object_gone_from_the_cache_by_the_link_is_still_linked() {
         dir: tmp.path().join("app.std"),
         ext: "o".into(),
     };
-    let placed = put(&place, &objects).unwrap();
+    let placed = super::super::prebuilt_pair::put(&place, &objects, false).unwrap();
     assert_eq!(placed, [place.dir.join("hook0.o")]);
     assert_eq!(std::fs::read(&placed[0]).unwrap(), b"object bytes");
+    // Of an object in two versions, the program's.
+    let pair = tmp.path().join("pair.o");
+    let file = super::super::prebuilt_pair::join(b"plain", b"with pads");
+    std::fs::write(&pair, file).unwrap();
+    for (catches, object) in [(false, &b"plain"[..]), (true, b"with pads")] {
+        let placed =
+            super::super::prebuilt_pair::put(&place, std::slice::from_ref(&pair), catches).unwrap();
+        assert_eq!(std::fs::read(&placed[0]).unwrap(), object);
+    }
     // The pin goes with the build.
     let pinned = found[0].1.object.clone();
     drop(found);
@@ -131,7 +142,7 @@ fn a_stale_pin_directory_is_swept() {
 #[test]
 fn the_sweep_runs_at_most_once_an_hour() {
     let tmp = tempfile::tempdir().unwrap();
-    let swept = tmp.path().join("warm/hooks").join(SWEPT);
+    let swept = velt_build_cache::hooks_swept(&velt_build_cache::hooks_dir(tmp.path()));
     let now = std::time::SystemTime::now();
     assert!(sweep_due(&swept, now));
     assert!(!sweep_due(&swept, now));

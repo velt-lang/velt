@@ -5,8 +5,11 @@
 //! precedence climbing for operators, speculative parsing for arrows / generic calls, and
 //! statement/item-level error recovery.
 
+mod array_prototype;
 pub mod ast;
 mod ast_names;
+pub mod bodies;
+pub use array_prototype::{array_prototype_reads, ArrayPrototypeReads};
 pub use ast_names::{
     call_hold, held_ptr_param, CallHold, CALL_HOLDS, HELD_PTR_CLASS, HELD_PTR_MODULE,
 };
@@ -42,6 +45,7 @@ pub use parser::optional_types::or_undefined;
 pub use parser::script_names::{
     expr_free_uses, free_names as item_free_names, stmt_free_uses, FreeUse,
 };
+pub use parser::static_blocks::own_returns;
 
 /// The name of the identifier a hole of an array literal parses as (`[a, , b]`): empty, so it
 /// prints as nothing and no source can name it. Only a destructuring assignment target takes

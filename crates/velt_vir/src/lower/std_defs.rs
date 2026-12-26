@@ -23,10 +23,11 @@
 //! never call, is an internal error in any program that loads its module (`unlisted_method`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_sema::hir::{self, DefId};
+use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::whole::Whole;
 use super::{ice, Cx};
+use crate::lower::record::Overview;
 
 /// std's definitions by qualified name, and the modules they come from.
 #[derive(Default)]
@@ -38,6 +39,9 @@ pub(super) struct StdDefs<'h> {
     /// Modules loaded under a second name: the canonical std module (`std/lang/hooks/sched_all`)
     /// to the name it has here (`std/../../…/std/lang/hooks/sched_all`).
     second_names: FxHashMap<&'h str, &'h str>,
+    /// What holds an error's `cause` ([`Cx::no_cause`]), in a program that gives none: the class,
+    /// and the type of its options.
+    no_cause: Option<(DefId, Option<DefId>)>,
 }
 
 /// The canonical std module whose second name `module` is: what follows its last `/std/`, for a
@@ -65,18 +69,42 @@ fn unlisted_method(name: &str, item: &str) {
     }
 }
 
+/// `ErrorExtras` (std/prelude/errors.velt) and the type of its `given`, `ErrorOptions` as it is laid
+/// out: an interface of fields alone is an object type of its own.
+fn cause_holders(hir: Whole<'_>, defs: &StdDefs<'_>) -> Option<(DefId, Option<DefId>)> {
+    let name = velt_common::std_item!(prelude_error, "ErrorExtras");
+    let extras = *defs.by_name.get(name)?;
+    let hir::Def::Adt(a) = hir.def(extras) else {
+        return None;
+    };
+    let given = a.fields.iter().find(|f| f.name == "given").map(|f| f.ty);
+    let class = |t: TyId| match hir.types().kind(t) {
+        TyKind::Adt(d, _) => Some(*d),
+        _ => None,
+    };
+    let options = given.and_then(|t| match hir.types().kind(t) {
+        TyKind::Option(t, _) => class(*t),
+        _ => class(t),
+    });
+    Some((extras, options))
+}
+
 impl<'h> Cx<'h> {
-    fn std_defs(&self) -> &StdDefs<'h> {
+    fn std_defs(&self, o: Overview<'_>) -> &StdDefs<'h> {
         let hir: Whole<'h> = self.hir;
         self.prelude_defs.get_or_init(|| {
             let mut defs = StdDefs::default();
-            for (i, d) in hir.all_defs().iter().enumerate() {
+            for (i, d) in hir.all_defs(o).iter().enumerate() {
                 let name = match d {
                     hir::Def::Fn(f) => f.name.as_str(),
                     hir::Def::Adt(a) if !a.absent => a.name.as_str(),
                     _ => continue,
                 };
                 defs.by_name.entry(name).or_insert(DefId(i as u32));
+                // A hook its prebuilt object defines: declared, its module not loaded for it.
+                if hir.is_hook_entry(DefId(i as u32)) {
+                    continue;
+                }
                 if let Some((module, item)) = name.split_once("::") {
                     // A module's own functions only: not a closure in one (`anyArr_sort::{closure#0}`).
                     if matches!(d, hir::Def::Fn(_))
@@ -92,7 +120,37 @@ impl<'h> Cx<'h> {
                     }
                 }
             }
+            if !hir.gives_cause() {
+                defs.no_cause = cause_holders(hir, &defs);
+            }
             defs
+        })
+    }
+
+    /// Is `d` a type that holds the `cause` of an error, in a program that gives no error one: what
+    /// an error keeps of it, or the options its constructor takes? Nothing the program makes is in
+    /// a value of it, so it refers to no object and runs no code when it goes.
+    pub(super) fn no_cause(&self, d: DefId) -> bool {
+        crate::lower::record::answer("no_cause", d, |o| {
+            let holders = self.std_defs(o).no_cause;
+            holders.is_some_and(|(extras, options)| extras == d || options == Some(d))
+        })
+    }
+
+    /// Is `t` the type of the options an error's constructor takes, in a program that gives no error
+    /// a cause? It has no value of it: code that needs one never runs.
+    pub(super) fn never_made(&self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.raw_kind(t) else {
+            return false;
+        };
+        self.never_made_def(*d)
+    }
+
+    /// [`Self::never_made`] of the type `d` defines.
+    pub(super) fn never_made_def(&self, d: DefId) -> bool {
+        crate::lower::record::answer("never_made", d, |o| {
+            let holders = self.std_defs(o).no_cause;
+            holders.is_some_and(|(_, options)| options == Some(d))
         })
     }
 
@@ -100,21 +158,61 @@ impl<'h> Cx<'h> {
     /// if the program has one. Lowering asks for a hook through [`Self::std_hook`],
     /// [`Self::std_hook_if_loaded`] or [`Self::std_hook_live`], which say what its absence means.
     pub(in crate::lower) fn prelude_def(&self, name: &str) -> Option<DefId> {
-        crate::lower::record::answer("std_def", name, || self.find_prelude_def(name))
+        crate::lower::record::answer("std_def", name, |o| self.find_prelude_def(name, o))
     }
 
-    fn find_prelude_def(&self, name: &str) -> Option<DefId> {
-        self.std_defs().by_name.get(name).copied()
+    fn find_prelude_def(&self, name: &str, o: Overview<'_>) -> Option<DefId> {
+        self.std_defs(o).by_name.get(name).copied()
+    }
+
+    /// The method with the qualified name `name` (`Map.set`).
+    pub(in crate::lower) fn method_named(&self, name: &str) -> Option<DefId> {
+        super::record::answer("method_named", name, |o| {
+            self.def_where(
+                o,
+                |d| matches!(d, hir::Def::Fn(f) if f.name == name && f.self_ty.is_some()),
+            )
+        })
+    }
+
+    /// The function with the qualified name `name`, a closure in one too.
+    pub(in crate::lower) fn fn_named(&self, name: &str) -> Option<DefId> {
+        super::record::answer("fn_named", name, |o| {
+            self.def_where(o, |d| matches!(d, hir::Def::Fn(f) if f.name == name))
+        })
+    }
+
+    /// The type with fields and the qualified name `name`, loaded or not.
+    pub(in crate::lower) fn class_named(&self, name: &str) -> Option<DefId> {
+        super::record::answer("class_named", name, |o| {
+            self.def_where(o, |d| matches!(d, hir::Def::Adt(a) if a.name == name))
+        })
+    }
+
+    /// [`Self::class_named`] whose module the program loads.
+    pub(in crate::lower) fn class_loaded(&self, name: &str) -> Option<DefId> {
+        super::record::answer("class_loaded", name, |o| {
+            self.def_where(
+                o,
+                |d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == name),
+            )
+        })
+    }
+
+    /// The first definition that `is` it.
+    fn def_where(&self, o: Overview<'_>, is: impl Fn(&hir::Def) -> bool) -> Option<DefId> {
+        let i = self.hir.all_defs(o).iter().position(is)?;
+        Some(DefId(i as u32))
     }
 
     /// Does the program load the module of the qualified name `name`?
     pub(in crate::lower) fn std_module_loaded(&self, name: &str) -> bool {
-        crate::lower::record::answer("std_module", name, || self.find_std_module_loaded(name))
+        crate::lower::record::answer("std_module", name, |o| self.find_std_module_loaded(name, o))
     }
 
-    fn find_std_module_loaded(&self, name: &str) -> bool {
+    fn find_std_module_loaded(&self, name: &str, o: Overview<'_>) -> bool {
         let module = name.split_once("::").map_or(name, |(m, _)| m);
-        self.std_defs().modules.contains(module)
+        self.std_defs(o).modules.contains(module)
     }
 
     /// Hook `name`, missing under its canonical name, found under a second name of its module:
@@ -123,7 +221,7 @@ impl<'h> Cx<'h> {
         let Some((module, item)) = name.split_once("::") else {
             return;
         };
-        let defs = self.std_defs();
+        let defs = super::record::table(|o| self.std_defs(o));
         let Some(second) = defs.second_names.get(module) else {
             return;
         };
@@ -164,7 +262,9 @@ impl<'h> Cx<'h> {
     /// Does `work` have no version for the lock's read mode: the program has no lock set, or it is
     /// found by its symbol?
     pub(super) fn has_one_version(&self, work: &super::Work) -> bool {
-        !self.has_lock_set() || self.found_by_symbol(work)
+        let declared = matches!(work, super::Work::Fn(d, _) | super::Work::Tracked(d, ..)
+            if self.hir.entry_of(*d).is_some());
+        !self.has_lock_set() || declared || self.found_by_symbol(work)
     }
 
     /// Is `work` one of the hooks the optimizer finds by their plain symbol (velt_opt

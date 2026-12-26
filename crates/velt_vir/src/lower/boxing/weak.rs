@@ -18,6 +18,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::refs::RefsWalk;
 use super::Boxing;
+use crate::lower::record;
 use crate::lower::Cx;
 
 impl Cx<'_> {
@@ -45,6 +46,20 @@ impl Cx<'_> {
     /// Record that dynamic values hold values of the concrete type `t` (an `any` table).
     pub(in crate::lower) fn note_dyn_type(&mut self, t: TyId) {
         self.facts.dyn_types.insert(t);
+    }
+
+    /// Fill `Boxing::any_held` from the `any` tables this pass built.
+    pub(super) fn close_any_held(&self, next: &mut Boxing) {
+        if next.any_writes.get() || next.any_try_writes.get() {
+            let roots = (self.facts.dyn_types.iter()).filter_map(|t| self.class_root_of(*t));
+            next.any_held.extend(roots);
+        }
+    }
+
+    /// Record that a dynamic value may hold one of the concrete type `t`: its `any` table is used, not
+    /// only compared with.
+    pub(in crate::lower) fn note_dyn_held(&mut self, t: TyId) {
+        self.facts.dyn_held.insert(t);
     }
 
     /// Record that values of the concrete type `t` convert to `object` (`None`: an `any`,
@@ -125,14 +140,16 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return vec![];
         };
-        let built = b.unwrap_or(&self.boxing).built_classes.whole().clone();
-        (built.into_iter())
-            .filter(|&c| {
-                c == t
-                    || matches!(self.kind(c), TyKind::Adt(cd, _)
-                        if self.is_class(c) && self.strict_subclass(cd, d))
-            })
-            .collect()
+        record::answer("hierarchy", t, |o| {
+            let built = b.unwrap_or(&self.boxing).built_classes.whole(o).clone();
+            (built.into_iter())
+                .filter(|&c| {
+                    c == t
+                        || matches!(self.kind(c), TyKind::Adt(cd, _)
+                            if self.is_class(c) && self.strict_subclass(cd, d))
+                })
+                .collect::<Vec<_>>()
+        })
     }
 
     /// The concrete types of interface `i`'s implementation tables whose data is a counted class
@@ -163,11 +180,13 @@ impl Cx<'_> {
         if !is_proxy {
             return vec![];
         }
-        let cands: Vec<TyId> = bx.proxy_traced.all().copied().collect();
-        cands
-            .into_iter()
-            .filter(|&c| self.counted_in(b.unwrap_or(&self.boxing), c) && self.traceable(c))
-            .collect()
+        record::answer("proxy_traced_as", t, |o| {
+            let traced = &b.unwrap_or(&self.boxing).proxy_traced;
+            let cands: Vec<TyId> = traced.all(o).copied().collect();
+            (cands.into_iter())
+                .filter(|&c| self.counted_in(b.unwrap_or(&self.boxing), c) && self.traceable(c))
+                .collect::<Vec<_>>()
+        })
     }
 
     /// Display names of the weak-capable types (`VELT_DEBUG_COUNTED=1`).
@@ -175,12 +194,16 @@ impl Cx<'_> {
         let roots = self
             .boxing
             .weak_roots
-            .all()
+            .all(record::between())
             .map(|d| match self.hir.def(*d) {
                 velt_sema::hir::Def::Adt(a) => format!("class {}", a.name),
                 _ => "?".into(),
             });
-        let tys = self.boxing.weak.all().map(|&t| self.type_name(t));
+        let tys = self
+            .boxing
+            .weak
+            .all(record::between())
+            .map(|&t| self.type_name(t));
         let mut out: Vec<String> = roots.chain(tys).collect();
         out.sort();
         out
@@ -193,22 +216,32 @@ impl Cx<'_> {
         // captured variable's cell may then be weakly held: their releases take the three-way
         // sequence (`Boxing::weak_envs`, program-wide, so no shape question depends on it).
         next.weak_graph |= !self.facts.weak_seeds.is_empty() || next.weak_object.get();
-        if next.weak_graph.get() {
+        // A collection looks through environments and cells as blocks (glue/cycle_desc.rs), whose
+        // releases stay plain.
+        if next.weak_graph.get() || self.collects_cycles() {
             next.env_traced.set(self.closures_by_key());
-            let envs = !next.env_traced.whole().is_empty();
+        }
+        if next.weak_graph.get() {
+            let envs = !next.env_traced.whole(record::between()).is_empty();
             next.weak_envs.set(envs);
+        }
+        // What the trace glue asks of an object whose static type doesn't say its class, also in a
+        // program with the cycle collector.
+        if next.weak_graph.get() || self.collects_cycles() {
             let mut classes: Vec<TyId> = (self.facts.vtable_types.iter().copied())
                 .filter(|&t| self.is_class(t))
                 .collect();
             classes.sort_by_key(|t| t.0);
             next.built_classes.set(classes);
             next.iface_traced.set(self.iface_tables());
+        }
+        if next.weak_graph.get() {
             next.gen_types.set(self.gen_frame_types());
         }
         let mut seeds: Vec<TyId> = self.facts.weak_seeds.iter().copied().collect();
         if next.weak_object.get() {
             // Every type converted to a dynamic type may reach a weak `object` key.
-            seeds.extend(next.dyn_types.all().copied());
+            seeds.extend(next.dyn_types.all(record::between()).copied());
         }
         // One walk for all of them: what it met before is in `work` already.
         let mut walk = RefsWalk::default();

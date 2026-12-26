@@ -102,7 +102,7 @@ jobs:
         with:
           tools: ${{ matrix.part != 'lint' }}
       # The pinned zig, from the Actions cache, only when this part's tests build a package's C
-      # `sources` (packages/sqlite and what uses it: crates/xtask/src/zig.rs). Lint builds none.
+      # `sources` (packages/gui and what uses it: crates/xtask/src/zig.rs). Lint builds none.
       - name: does this part build C sources?
         id: plan
         if: matrix.part != 'lint'
@@ -503,13 +503,15 @@ jobs:
     with:
       os: ${{ matrix.os }}
       shards: ${{ toJSON(fromJSON(needs.queue-plan.outputs.golden_shards)[matrix.os]) }}
-      # Every golden, the example apps' that build packages/sqlite's C sources among them.
+      # Every golden: the release builds take the pinned zig's clang.
       zig: true
       # The VIR identity runs in the golden shards, beside the goldens: they finish long before
       # this OS's `check` job, after whose unit tests it ran for 20 to 41 minutes until 2026-11.
       # The sample only, also when a train touches the code loading std on demand: all of it took
       # Windows shards to their time limit (2026-11-23).
       vir_identity: ${{ needs.queue-plan.outputs.vir_identity }}
+      # On every OS, whatever the change: goldens built from std's unit, as users' debug builds are.
+      units_shards: '["sample"]'
       scope: ${{ !startsWith(matrix.os, 'ubuntu') && needs.queue-plan.outputs.os_scope || 'full' }}
       extra: ${{ needs.queue-plan.outputs.os_extra }}
       changed: ${{ needs.queue-plan.outputs.changed_tests }}
@@ -891,7 +893,10 @@ jobs:
   # The build-speed yardstick before merge (#5337): `velt check` and a debug build of the 10k-line
   # program under callgrind, with the pull request's velt and std and with its base's
   # (the merge commit's first parent), both measured by the head's yardstick
-  # (bench/compile/scale/yard_gate.py). A stage more than 3% over the base fails, more than 0.5%
+  # (bench/compile/scale/yard_gate.py), and a build after a one-line edit of a generated user
+  # interface, whose check takes several rounds where the service's takes one. A round more than the
+  # base's fails, and so do 1% more functions and 10% more memory.
+  # A stage more than 3% over the base fails, more than 0.5%
   # warns in the summary, and the head over the nightly's budgets fails as the nightly would,
   # unless the base is over that budget too (main is: a warning, the nightly reports it).
   # Labels, read when the job runs (a re-run keeps the event's labels): `ci:yardstick-accepted`,
@@ -899,8 +904,8 @@ jobs:
   # grew more than 3%; `ci:yardstick-100k` measures the debug build at 100k lines too, where a
   # growth with the program's size shows (#5205: +2.3% at 10k, +8.8% at 100k). Only changes to the
   # front end, the checker, lowering, the optimizer, the debug code generator or std run it
-  # (crates/xtask/src/yardstick_gate.rs): two release builds and four measurements, 23 minutes at
-  # the median (106 runs, 12-22 to 12-24), then the compile-stress build's peak memory
+  # (crates/xtask/src/yardstick_gate.rs): two release builds and eight measurements, 23 minutes at
+  # the median (106 runs, 12-22 to 12-24) before those of the interface, 3 for each side, then the compile-stress build's peak memory
   # (bench/compile/stress.sh, under a minute).
   pr-yardstick:
     needs: pr-plan
@@ -940,10 +945,11 @@ jobs:
         run: |
           set -o pipefail
           sizes=${{ steps.labels.outputs.sizes }}
-          VELT_STD="$RUNNER_TEMP/base/std" python3 bench/compile/scale/yardstick.py --modes check,debug \
-            --sizes "$sizes" --velt "$RUNNER_TEMP/base-target/release/velt" --out "$RUNNER_TEMP/ys-base"
-          VELT_STD="$PWD/std" python3 bench/compile/scale/yardstick.py --modes check,debug \
-            --sizes "$sizes" --velt target/release/velt --out "$RUNNER_TEMP/ys-head"
+          ui=ui-edit,ui-rounds
+          VELT_STD="$RUNNER_TEMP/base/std" python3 bench/compile/scale/yardstick.py --modes "check,debug,$ui" \
+            --sizes "$sizes" --ui-sizes 8 --velt "$RUNNER_TEMP/base-target/release/velt" --out "$RUNNER_TEMP/ys-base"
+          VELT_STD="$PWD/std" python3 bench/compile/scale/yardstick.py --modes "check,debug,$ui" \
+            --sizes "$sizes" --ui-sizes 8 --velt target/release/velt --out "$RUNNER_TEMP/ys-head"
       - name: head against base
         run: |
           python3 bench/compile/scale/yard_gate.py --base "$RUNNER_TEMP/ys-base" --head "$RUNNER_TEMP/ys-head" \

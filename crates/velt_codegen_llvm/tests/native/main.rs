@@ -86,6 +86,45 @@ const TRIPLES: [&str; 6] = [
     "aarch64-unknown-linux-gnu",
 ];
 
+/// Of std's prebuilt object a link takes the functions a program calls, so each has a section of its
+/// own on every target whose linker drops code by the section; Mach-O's does by the symbol.
+#[test]
+fn a_parts_object_has_a_section_per_function() {
+    use object::{Object, ObjectSection, ObjectSymbol};
+    if harness::tools().is_none() {
+        return;
+    }
+    use common::builder::{int, FuncBuilder, ProgramBuilder};
+    use velt_vir::vir::Ty;
+    let mut pb = ProgramBuilder::new();
+    for (i, name) in ["one", "two", "velt_main"].into_iter().enumerate() {
+        let mut fb = FuncBuilder::export(name, &[], Ty::I32);
+        let b = fb.block();
+        fb.ret(b, int(i as i128, Ty::I32));
+        pb.add(fb.finish());
+    }
+    let program = pb.finish();
+    for triple in TRIPLES.into_iter().filter(|t| !t.contains("darwin")) {
+        let opts = velt_codegen_llvm::CodegenOptions {
+            target: triple.into(),
+            optimize: true,
+            cpu: None,
+        };
+        let obj = velt_codegen_llvm::emit_parts_object(&program, &opts)
+            .unwrap_or_else(|e| panic!("{triple}: {e}"));
+        let file = object::File::parse(&obj[..]).expect("parsable object");
+        let text = |s: &object::Section| s.kind() == object::SectionKind::Text;
+        let code: Vec<_> = (file.sections().filter(text).map(|s| s.index())).collect();
+        let functions: Vec<_> = (file.symbols())
+            .filter(|s| s.is_definition() && s.kind() == object::SymbolKind::Text)
+            .filter_map(|s| s.section_index().filter(|i| code.contains(i)))
+            .collect();
+        let own: std::collections::BTreeSet<_> = functions.iter().map(|i| i.0).collect();
+        assert_eq!(functions.len(), 3, "{triple}: {functions:?}");
+        assert_eq!(own.len(), functions.len(), "{triple}: {functions:?}");
+    }
+}
+
 /// Object file magic per triple: COFF machine type, Mach-O 64-bit, or ELF.
 fn object_format_ok(triple: &str, obj: &[u8]) -> bool {
     match triple {

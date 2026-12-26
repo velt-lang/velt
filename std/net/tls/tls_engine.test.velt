@@ -460,7 +460,7 @@ describe("the write key's record limit", () => {
     try {
       await e.write(payload(2 * 16384), 0, 2 * 16384);
     } catch (err) {
-      code = err.code;
+      code = err instanceof IoError ? err.code : `${err}`;
       message = err.message;
     }
     expect(code).toBe("EPROTO");
@@ -482,7 +482,7 @@ describe("the write key's record limit", () => {
     try {
       await e.write(payload(2 * 16384), 0, 2 * 16384);
     } catch (err) {
-      code = err.code;
+      code = err instanceof IoError ? err.code : `${err}`;
     }
     expect(code).toBe("EPIPE");
     expect(t.closed).toBe(true);

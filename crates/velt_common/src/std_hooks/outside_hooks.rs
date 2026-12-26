@@ -16,6 +16,8 @@ macro_rules! with_outside_hooks {
             array_method => lang_proxy_array, "ArrayMethod", class, lowered;
             /// `Array.prototype[key]` read through `any` (`velt_vir` `any_get_body`).
             array_prototype_member => lang_proxy_array_apply, "arrayPrototypeMember", sig((move string) -> any), lowered;
+            /// A method of a `Map`, or with `true` of a `Set`, read as a value through `any` (`velt_vir` `any_collection_methods.rs`).
+            collection_method => lang_proxy_collection, "collectionMethod", sig((bool, move string) -> any), lowered;
 
             // lang/this_fn: a function whose `this` is bound at the call (a global loaded on demand).
             /// `o.m(...args)` of a member read other than as a slot (`object_call_on.rs`, `this_fn_call.rs`).
@@ -26,8 +28,8 @@ macro_rules! with_outside_hooks {
             this_fn => lang_this_fn, "ThisFn", class, lowered;
             /// The one `ThisFn` of a declared function with a `this: any` parameter (`this_fn_expr.rs`).
             this_fn_of => lang_this_fn_declared, "thisFnOf", sig((move string, &Fn(() -> ThisFn)) -> ThisFn);
-            /// An object literal's method read as a value through `any`: it, its name, its `length`.
-            literal_method => lang_this_fn_literal_method, "literalMethod", sig((move any, move any, move any) -> any), lowered;
+            /// An object literal's method read as a value through `any`: it, its name, its `length`, whether it takes any `this`.
+            literal_method => lang_this_fn_literal_method, "literalMethod", sig((move any, move any, move any, bool) -> any), lowered;
 
             // collections/set.velt: the adapter of `Set<unknown>` (not exported).
             /// The `Set<unknown>` copy of a set an interface adapter passes (`velt_sema` `iface_adapt.rs`).

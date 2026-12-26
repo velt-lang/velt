@@ -88,7 +88,7 @@ impl Cx<'_> {
         if !self.is_class(ty) || self.has_header(d) || self.is_generator_obj(ty) {
             return None;
         }
-        let tys = self.adt_field_tys(ty);
+        let tys = self.part_types(ty);
         let mut own = vec![];
         for (i, &t) in tys.iter().enumerate() {
             // A weak field holds a slot, not a node (weak_fields.rs): it drops in its place.
@@ -131,7 +131,7 @@ impl FnLower<'_, '_> {
         for &f in &chain.rotate {
             self.rotate_field(&cur, ty, f, chain.tail, top);
         }
-        let tys = self.cx.adt_field_tys(ty);
+        let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
             let i = i as u32;
             if !chain.loops_over(i) && self.cx.needs_drop(t) {

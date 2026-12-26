@@ -11,8 +11,8 @@ use super::shapes::{resolve_bounds, self_type};
 use super::ItemDefs;
 use crate::ctx::Ctx;
 use crate::defs::{
-    is_setter_key, static_key, Bound, DeclaredThrows, DefInfo, FnKind, FnSource, Generics,
-    IfaceMethod, MethodRef, ParamSig, RetSource, ThisSig,
+    is_setter_key, member_key, static_key, Bound, DeclaredThrows, DefInfo, FnKind, FnSource,
+    Generics, IfaceMethod, MethodRef, ParamSig, RetSource, ThisSig,
 };
 use crate::hir::{DefId, PassMode, TyId, TyKind};
 use crate::resolve::TyEnv;
@@ -21,7 +21,7 @@ pub(super) fn resolve_sigs(cx: &mut Ctx, items: &ItemDefs, from: super::Added) {
     resolve_def_sigs(cx, items);
     let mut used = FxHashSet::default();
     for m in from.modules..cx.modules.len() {
-        let other_unit = from.unit.is_some_and(|std| cx.modules[m].is_std != std);
+        let other_unit = (from.unit).is_some_and(|first| cx.in_first_unit(m) != first);
         if cx.is_generated_module(m) || other_unit {
             continue;
         }
@@ -67,8 +67,12 @@ pub(super) fn resolve_def_sigs(cx: &mut Ctx, items: &ItemDefs) {
 
 /// The signatures `resolve_sigs` deferred, now that bodies may be checked (`Ctx::bodies_ok`).
 /// A type query may reach one still pending (`fill_pending`), so they are filled in dependency
-/// order, whatever the declaration order.
-pub(super) fn fill_deferred(cx: &mut Ctx) {
+/// order, whatever the declaration order. What starts at definition `from` is being collected.
+pub(super) fn fill_deferred(cx: &mut Ctx, from: u32) {
+    if !cx.sigq.deferred_sigs.is_empty() {
+        crate::decorators::check_before_bodies(cx, from);
+        crate::body::iface_defaults_before_bodies(cx, from);
+    }
     while let Some((&d, _)) = cx.sigq.deferred_sigs.first_key_value() {
         fill_pending(cx, d);
     }
@@ -129,7 +133,12 @@ fn params(cx: &mut Ctx, ps: &[ast::Param], env: &TyEnv) -> Vec<ParamSig> {
         }
         let mut ty = match cx.sigq.param_props.contains(&p.span) {
             true => cx.resolve_type(&crate::weak_types::without_weak(&p.ty), env),
-            false => cx.resolve_type(&p.ty, env),
+            false => {
+                let outer = cx.fn_sites.common_param.replace(p.ty.span);
+                let t = cx.resolve_type(&p.ty, env);
+                cx.fn_sites.common_param = outer;
+                t
+            }
         };
         // A rest parameter typed by a type parameter (`...xs: S` with `S extends unknown[]`):
         // the tuple of the arguments a call passes (`body::expr::args`).
@@ -230,8 +239,7 @@ pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generic
     if let Some(f) = cx.sigq.filling_sigs.last_mut().filter(|f| f.0 == d) {
         f.1.clone_from(&sig.name.name);
     }
-    // A generator declares its result (`generator_sig`), so it is never inferred.
-    let inferred = sig.ret.is_none() && !sig.is_generator && infers_ret(cx, d);
+    let inferred = sig.ret.is_none() && infers_ret(cx, d, sig.is_generator);
     let (mut ret, ret_span) = match &sig.ret {
         // A decorator's result type says where it may be used (`crate::decorators`): no type.
         Some(t) if sig.is_decorator => (cx.ty.unit, Some(t.span)),
@@ -258,7 +266,9 @@ pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generic
             FnKind::Extern => {}
             _ => owned_async_params(cx, &mut ps),
         }
-        (ret, throws) = promise_throws(cx, ret, throws, sig);
+        if kind != FnKind::Extern || !crate::throws::common::common().types {
+            (ret, throws) = promise_throws(cx, ret, throws, sig);
+        }
     }
     if sig.is_generator {
         (ret, throws) = super::generator_sig::generator_sig(cx, kind, ret, throws, sig, &mut ps);
@@ -305,13 +315,14 @@ pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generic
 }
 
 /// Does `d`, written without a return type, take it from its body? Functions and methods
-/// (not setters) whose body has a `return` with a value; the others return `void`.
-fn infers_ret(cx: &Ctx, d: DefId) -> bool {
+/// (not setters) whose body has a `return` with a value, and every generator; the others
+/// return `void`.
+fn infers_ret(cx: &Ctx, d: DefId, is_generator: bool) -> bool {
     let f = cx.fn_info(d);
     let key = f.name.rsplit('.').next().unwrap_or_default();
     matches!(f.kind, FnKind::Free | FnKind::Method | FnKind::Static)
         && !is_setter_key(key)
-        && super::ret_infer::returns_value(f.source.get())
+        && (is_generator || super::ret_infer::returns_value(f.source.get()))
 }
 
 /// The result and error type of a function whose promise carries its errors (an async function,
@@ -328,15 +339,24 @@ fn promise_throws(
     };
     let written = cx.ty.promise_error(ret).filter(|e| *e != cx.ty.never);
     let throws = match throws {
-        Some(DeclaredThrows { ty, span, .. }) => Some(DeclaredThrows {
+        Some(DeclaredThrows {
+            ty,
+            span,
+            written: w,
+            ..
+        }) => Some(DeclaredThrows {
             ty: cx.join_errors(ty, written),
             span,
             from_body: false,
+            written: w,
+            by_c: false,
         }),
         None => written.map(|e| DeclaredThrows {
             ty: Some(e),
             span: sig.ret.as_ref().map_or(sig.name.span, |t| t.span),
             from_body: false,
+            written: None,
+            by_c: false,
         }),
     };
     (cx.ty.promise(v), throws)
@@ -346,10 +366,13 @@ fn promise_throws(
 pub(super) fn throws_clause(cx: &mut Ctx, sig: &ast::FnSig, env: &TyEnv) -> Option<DeclaredThrows> {
     let t = sig.throws.as_ref()?;
     let ty = cx.resolve_error(t, env);
+    let ty = cx.canon_error(Some(ty));
     Some(DeclaredThrows {
-        ty: cx.canon_error(Some(ty)),
+        ty: cx.open_clause(ty),
         span: t.span,
         from_body: false,
+        written: ty,
+        by_c: false,
     })
 }
 
@@ -445,10 +468,13 @@ fn adt_methods(cx: &mut Ctx, d: DefId) {
         // A static method is a property of the class, apart from the instances' field or method of
         // that name, as in JavaScript.
         let field = |a: &crate::defs::AdtInfo| a.fields.iter().any(|f| f.name == name.name);
-        let beside_instance =
-            instance.contains(&name.name.as_str()) || cx.adt(d).is_some_and(field);
+        let beside_instance = match m.is_setter {
+            true => (decl.methods.iter())
+                .any(|x| x.is_setter && !x.is_static && x.decl.sig.name.name == name.name),
+            false => instance.contains(&name.name.as_str()) || cx.adt(d).is_some_and(field),
+        };
         let key = if m.is_static && beside_instance {
-            static_key(&name.name)
+            static_key(&member_key(&name.name, m.is_setter))
         } else {
             cx.check_method_key(module, name);
             cx.method_key(module, name, m.is_setter)
@@ -513,6 +539,9 @@ fn method_def<'m>(cx: &mut Ctx<'m>, o: &Owner, m: &'m ast::Method, key: &str) ->
     let mut info = fn_placeholder(full, name.span, m.decl.sig.span, o.module, kind, src);
     info.owner = Some(o.d);
     info.is_private = m.is_private;
+    if m.is_protected {
+        cx.protected_names.insert(name.name.clone());
+    }
     info.is_getter = m.is_getter;
     let resumable = m.decl.sig.is_async || m.decl.sig.is_generator;
     info.this = (!m.is_static).then(|| method_this(o.self_ty, always_mutates(m), resumable));
@@ -715,7 +744,7 @@ fn default_method<'m>(
     qual: &str,
     generics: &Generics,
     m: &'m ast::InterfaceMethod,
-    body: &'m ast::Block,
+    body: &'m ast::Body,
     module: usize,
 ) -> DefId {
     let name = &m.sig.name;

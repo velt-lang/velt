@@ -1,0 +1,4 @@
+caught neg -5
+top neg -6
+1
+caught TypeError: big

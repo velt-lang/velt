@@ -17,7 +17,7 @@ async function code(p: Promise<void, IoError>): Promise<string> {
     await p;
     return "";
   } catch (e) {
-    return e.code;
+    return e instanceof IoError ? e.code : `${e}`;
   }
 }
 

@@ -25,7 +25,14 @@ impl FnCx<'_, '_> {
         use Intrinsic as I;
         let t = type_args.first().copied();
         match i {
-            I::AddressLoad | I::AddressStore | I::AddressArray | I::AddressArrayOwned => {
+            // Strings too, for an array: those that own nothing (static or inline ones).
+            I::AddressArray => {
+                let string = t.is_some_and(|t| t == self.cx.ty.str_);
+                let ok = string || t.is_none_or(|t| self.raw_value_ty(t, false));
+                self.raw_type_error(i, t, ok, "a number type, `bool` or `string`", span)?;
+                Some(args)
+            }
+            I::AddressLoad | I::AddressStore | I::AddressArrayOwned => {
                 let ok = t.is_none_or(|t| self.raw_value_ty(t, false));
                 self.raw_type_error(i, t, ok, "a number type or `bool`", span)?;
                 Some(args)
@@ -173,6 +180,12 @@ impl FnCx<'_, '_> {
             ) => {
                 // A promise or a generator is no number: async functions and generators fail
                 // the result's check.
+                let throws = match crate::throws::common::common().types {
+                    // Its type says nothing: the function itself does (`Ctx::called_by_c`).
+                    true => self.cx.ty.never,
+                    false => throws,
+                };
+                self.cx.called_by_c(*d, f.span);
                 let info = self.cx.fn_info(*d);
                 let plain = targs.is_empty() && info.owner.is_none() && info.extern_sig.is_none();
                 plain

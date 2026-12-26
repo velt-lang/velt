@@ -13,6 +13,9 @@
 //! (`hir::Program::any_fn_views`); the closure is made at the conversion, so a call of the
 //! converted function costs one call through `any`. A result no `any` converts to: a function
 //! that differs from `T` in what it throws alone is called directly (`dynamic_same_fn`).
+//!
+//! A generator type has such a function too (#5864): it passes the values of the generator `f`
+//! holds through a generator of the type (`dynamic_generator.rs`).
 
 use std::collections::hash_map::Entry;
 
@@ -89,6 +92,20 @@ impl Ctx<'_> {
         }
     }
 
+    /// The generator types a value of type `t` holds one of when it is converted from `any`: `t`
+    /// itself, or those among its members.
+    pub(super) fn generators_in(&mut self, t: TyId) -> Vec<TyId> {
+        let found = self.converted_in(t, Parts::Generators);
+        found
+            .into_iter()
+            .filter(|g| self.is_generator(*g))
+            .collect()
+    }
+
+    fn is_generator(&self, t: TyId) -> bool {
+        matches!(self.ty.kind(t), TyKind::Adt(d, _) if self.is_generator_class(*d))
+    }
+
     /// Note a target with type parameters that holds a function type (`FnViews::generic`).
     fn note_generic_fn_view(&mut self, module: usize) {
         let first = self.fn_views.generic;
@@ -112,18 +129,23 @@ impl Ctx<'_> {
     }
 
     /// Note the function type `t`, which lowering may convert a dynamic value to (module docs),
-    /// for a conversion at `span` in `module`.
+    /// for a conversion at `span` in `module`. Its conversion function calls the value through
+    /// `any`, which makes every method of a live class live (`lazy_std`): known here, while bodies
+    /// are checked. The function is made after them, when that has the program checked again.
     pub(super) fn note_fn_view(&mut self, t: TyId, module: usize, span: Span) {
         if let Entry::Vacant(e) = self.fn_views.made.entry(t) {
             e.insert(None);
             self.fn_views.pending.push((t, module, span));
+            let by = self.checking.last().copied();
+            self.note_dyn_members_in(module, by);
         }
     }
 
     /// The function types among the members of `t` (`note_fn_views`), not `t` itself, and the
-    /// overload sets, `t` itself included (lowering converts to one with its function).
+    /// overload sets and generator types, `t` itself included (lowering converts to one with its
+    /// function).
     fn fn_members(&mut self, t: TyId) -> Vec<TyId> {
-        let mut out = self.fn_types_in(t);
+        let mut out = self.converted_in(t, Parts::Generators);
         if matches!(self.ty.kind(t), TyKind::FnPtr { .. }) {
             out.retain(|f| *f != t);
         }
@@ -133,17 +155,26 @@ impl Ctx<'_> {
     /// The function types a value of type `t` converts to one of when it is converted from
     /// `any`: `t` itself, or those among its members (`note_fn_views`).
     pub(crate) fn fn_types_in(&mut self, t: TyId) -> Vec<TyId> {
-        self.converted_in(t, false)
+        self.converted_in(t, Parts::Functions)
     }
 
     /// The promise types a value of type `t` holds one of when it is converted from `any`: `t`
     /// itself, or those among its members.
     pub(crate) fn promises_in(&mut self, t: TyId) -> Vec<TyId> {
-        self.converted_in(t, true)
+        self.converted_in(t, Parts::Promises)
     }
 
-    /// [`Self::fn_types_in`], or [`Self::promises_in`] when `promises`.
-    fn converted_in(&mut self, t: TyId, promises: bool) -> Vec<TyId> {
+    /// The object types a value of type `t` holds one of when it is converted from `any`: `t`
+    /// itself, and those among its members.
+    pub(super) fn objects_in(&mut self, t: TyId) -> Vec<TyId> {
+        let mut out = self.converted_in(t, Parts::Objects);
+        out.retain(|t| self.view_object(*t));
+        out
+    }
+
+    /// The types among `t` and its members that `parts` asks for.
+    fn converted_in(&mut self, t: TyId, parts: Parts) -> Vec<TyId> {
+        let promises = parts == Parts::Promises;
         let (mut out, mut seen) = (vec![], vec![]);
         let mut work = vec![(t, 0)];
         while let Some((t, depth)) = work.pop() {
@@ -155,6 +186,10 @@ impl Ctx<'_> {
             // own conversion function.
             if self.is_overload_set(t) || self.is_generic_fn(t) {
                 out.extend((!promises).then_some(t));
+                continue;
+            }
+            if parts == Parts::Generators && self.is_generator(t) {
+                out.push(t);
                 continue;
             }
             let inner: Vec<TyId> = match self.ty.kind(t).clone() {
@@ -179,6 +214,7 @@ impl Ctx<'_> {
                 }
                 TyKind::Adt(d, args) => match &self.info[d.0 as usize] {
                     DefInfo::Adt(a) if a.kind != AdtKind::Class => {
+                        out.extend((parts == Parts::Objects).then_some(t));
                         // Not a constructor type's (`new () => T`): a class is no function that is
                         // called through `any`, and its own fields aren't read by a name.
                         let fields: Vec<TyId> = (a.fields.iter())
@@ -206,11 +242,23 @@ pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
     make_fn_views(cx);
     super::iface_adapt_dynamic::make_dynamic_iface_adapters(cx);
     crate::object_ifaces::make_dynamic_object_impls(cx);
+    cx.make_partial_impls();
     make_fn_views(cx);
     // Before the passes that see every body (`lazy_std::finish_live`).
     if std::mem::take(&mut cx.fn_views.generators) {
         crate::body::lazy_std::reach(cx);
     }
+}
+
+/// Which types `Ctx::converted_in` looks for among a type's members.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Parts {
+    Functions,
+    /// Functions, and generators.
+    Generators,
+    Promises,
+    /// Object types, with what they hold.
+    Objects,
 }
 
 /// The function types of the program the conversion functions are made by.
@@ -261,9 +309,10 @@ fn make_fn_views(cx: &mut Ctx) {
     }
 }
 
-/// The function `(f: any) => T` for the function or overload set type `t`: the closure calling `f` through
-/// `any`. `None` when there is no `any` or `t` has no such conversion (a result of a promise
-/// type, which no `any` holds).
+/// The function `(f: any) => T` for the function or overload set type `t`: the closure calling
+/// `f` through `any`; for a generator type, the generator running the one `f` holds
+/// (`dynamic_generator.rs`). `None` when there is no `any` or `t` has no such conversion (a
+/// result of a promise type, which no `any` holds).
 fn make_view(
     cx: &mut Ctx,
     t: TyId,
@@ -274,9 +323,18 @@ fn make_view(
     let any = cx.ty.intern(TyKind::Dyn(defs.any, vec![]));
     let params = match cx.ty.kind(t) {
         TyKind::FnPtr { params, .. } => Some(params.len()),
-        _ if cx.is_overload_set(t) || cx.is_generic_fn(t) => None,
+        _ if cx.is_overload_set(t) || cx.is_generic_fn(t) || cx.is_generator(t) => None,
         _ => return None,
     };
+    if cx.is_generator(t) {
+        // Every generator an `any` holds is one of the type as it is (velt_vir
+        // `async_fn/gen_error.rs`).
+        if !cx.holds_generator_of_others(t) {
+            return None;
+        }
+        // The conversion calls its `next()` by name.
+        cx.note_dyn_members(None);
+    }
     let name = format!("<any as {}>", cx.display(t));
     let mut info =
         crate::collect::fn_placeholder(name.clone(), span, span, module, FnKind::Free, None);
@@ -308,6 +366,7 @@ fn make_view(
                 g.dynamic_as_same_fn(held, t, n, from)
             }
         },
+        None if g.cx.is_generator(t) => g.generator_from_any(held, t).ok(),
         None if g.cx.is_generic_fn(t) => g.dynamic_as_generic(held, t),
         None => g.dynamic_as_set(held, t),
     };

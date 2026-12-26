@@ -9,7 +9,58 @@ use super::any_ready::Ready;
 use super::instance_unions::VariantAt;
 use super::operand::proj;
 use super::{cint, ice, Cx, FnLower};
+use crate::lower::record::Overview;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
+
+impl Cx<'_> {
+    /// Of a generator type that throws `any`: its class and type arguments.
+    fn caught_generator(&mut self, ty: TyId) -> Option<(DefId, Vec<TyId>)> {
+        match self.kind(ty) {
+            TyKind::Adt(d, args)
+                if args.len() >= 2 && self.is_generator(d) && self.is_dynamic(args[1]) =>
+            {
+                Some((d, args))
+            }
+            _ => None,
+        }
+    }
+
+    /// The types of generator class `d` that this program has tables of, as an `any` that holds
+    /// one does (all of them from the next pass on).
+    pub(super) fn held_generators(&mut self, d: DefId) -> Vec<TyId> {
+        self.note_instances_asked(d);
+        super::record::answer("held_generators", d, |o| {
+            let all: Vec<TyId> = self.boxing.class_instances.all(o).copied().collect();
+            (all.into_iter())
+                .filter(|&t| matches!(self.kind(t), TyKind::Adt(c, _) if c == d))
+                .collect()
+        })
+    }
+
+    /// Is `ty` a generator type that throws `any` (what a cast of an `any` gives) of which no
+    /// `any` holds an object? The test for one must not build its table, which would then count
+    /// as a held one (`held_generators`).
+    pub(super) fn generator_never_held(&mut self, ty: TyId) -> bool {
+        match self.caught_generator(ty) {
+            Some((d, _)) => !self.held_generators(d).contains(&ty),
+            None => false,
+        }
+    }
+
+    /// Has the generator type `t` the values, given and taken, of one with the arguments `args`?
+    fn same_values(&mut self, t: TyId, args: &[TyId]) -> bool {
+        matches!(self.kind(t), TyKind::Adt(_, a) if a[0] == args[0] && a[2..] == args[2..])
+    }
+
+    /// Is `d` std's `Generator` or `AsyncGenerator` class?
+    pub(in crate::lower) fn is_generator(&self, d: DefId) -> bool {
+        let generator = [
+            velt_common::std_item!(prelude_iter, "Generator"),
+            velt_common::std_item!(prelude_async_generator, "AsyncGenerator"),
+        ];
+        generator.contains(&self.adt_def(d).name.as_str())
+    }
+}
 
 impl FnLower<'_, '_> {
     /// In a call slot, before member `name` of class `d` (the `any`'s value, of type `ty` at
@@ -35,14 +86,7 @@ impl FnLower<'_, '_> {
         if name != "return" || !self.is_generator_class(d) {
             return;
         }
-        if !self
-            .cx
-            .hir
-            .any_call_names()
-            .all()
-            .iter()
-            .any(|n| n == "return")
-        {
+        if !(self.cx.hir.any_call_names()).contains(&"return".to_string()) {
             return;
         }
         let sync = self.cx.adt_def(d).name == velt_common::std_item!(prelude_iter, "Generator");
@@ -195,10 +239,7 @@ impl FnLower<'_, '_> {
             (a.name.clone(), a.generics)
         };
         let full = format!("{class}.{member}");
-        let i = self.cx.hir.all_defs().iter().position(|f| match f {
-            hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
-            _ => false,
-        })?;
+        let def = self.cx.method_named(&full)?;
         let args: Vec<TyId> = (0..generics)
             .map(|k| self.cx.intern(TyKind::Param(k)))
             .collect();
@@ -206,20 +247,65 @@ impl FnLower<'_, '_> {
         let m = DynMember {
             name: full,
             kind: DynMemberKind::Method,
-            def: DefId(i as u32),
+            def,
             owner,
             rest: false,
         };
         self.ready_with(ty, &m, true)
     }
 
+    /// `x as Generator<T, any>` where the `any` at `p` holds a generator of the same values with
+    /// another error type: the same object (async_fn/gen_error.rs), written to `out`, then `done`;
+    /// else on to the next test. All of them are counted, as an object an `any` holds is.
+    pub(super) fn any_to_generator(
+        &mut self,
+        p: &Place,
+        ty: TyId,
+        out: &Place,
+        done: vir::BlockId,
+    ) {
+        let Some((d, args)) = self.cx.caught_generator(ty) else {
+            return;
+        };
+        let held = self.cx.held_generators(d);
+        let same: Vec<TyId> = (held.into_iter())
+            .filter(|&t| t != ty && self.cx.same_values(t, &args))
+            .collect();
+        self.cx.note_share(ty);
+        for &t in &same {
+            self.cx.note_share(t);
+        }
+        let any = self.cx.any_ty();
+        for t in same {
+            if self.cx.counted(ty) != self.cx.counted(t) {
+                continue;
+            }
+            let is = self.any_holds_own(p, any, t);
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(is, yes, no);
+            self.switch_to(yes);
+            let v = self.any_take_own(p, t);
+            self.assign(out.clone(), Rvalue::Use(v));
+            self.goto(done);
+            self.switch_to(no);
+        }
+    }
+
+    /// May an `any` hold a generator of the class of `ty`, a generator type, that isn't one of
+    /// `ty`'s values as it is ([`any_to_generator`](Self::any_to_generator))? One of other values
+    /// passes them through a generator that converts them (any_generic_fn.rs `any_to_fn_view`).
+    pub(super) fn holds_other_generator(&mut self, ty: TyId) -> bool {
+        let TyKind::Adt(d, args) = self.cx.kind(ty) else {
+            return true;
+        };
+        let caught = self.cx.caught_generator(ty).is_some();
+        (self.cx.held_generators(d).into_iter())
+            .any(|t| t != ty && !(caught && self.cx.same_values(t, &args)))
+    }
+
     /// Is `d` std's `Generator` or `AsyncGenerator` class?
-    fn is_generator_class(&self, d: DefId) -> bool {
-        let generator = [
-            velt_common::std_item!(prelude_iter, "Generator"),
-            velt_common::std_item!(prelude_async_generator, "AsyncGenerator"),
-        ];
-        generator.contains(&self.cx.adt_def(d).name.as_str())
+    pub(super) fn is_generator_class(&self, d: DefId) -> bool {
+        self.cx.is_generator(d)
     }
 }
 
@@ -232,12 +318,12 @@ impl Cx<'_> {
     /// would only add glue, as in a program whose proxies open every method but call none by
     /// name, or one that calls a `sort` through `any` and iterates arrays.
     pub(super) fn generic_union_boxed(&self, d: DefId) -> bool {
-        crate::lower::record::answer("generic_union_boxed", d, || {
-            self.find_generic_union_boxed(d)
+        crate::lower::record::answer("generic_union_boxed", d, |o| {
+            self.find_generic_union_boxed(d, o)
         })
     }
 
-    fn find_generic_union_boxed(&self, d: DefId) -> bool {
+    fn find_generic_union_boxed(&self, d: DefId, o: Overview<'_>) -> bool {
         if self.hir.any_generators() {
             return true;
         }
@@ -246,13 +332,13 @@ impl Cx<'_> {
             if self.hir.any_call_names().is_empty() {
                 return out;
             }
-            for def in self.hir.all_defs() {
+            for def in self.hir.all_defs(o) {
                 let hir::Def::Fn(f) = def else { continue };
                 if f.self_ty.is_none() {
                     continue;
                 }
                 let short = f.name.rsplit('.').next().unwrap_or(&f.name);
-                if !self.hir.any_call_names().all().iter().any(|n| n == short) {
+                if !self.hir.any_call_names().all(o).iter().any(|n| n == short) {
                     continue;
                 }
                 // An async method's result is boxed as the promise it is.

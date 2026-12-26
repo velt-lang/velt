@@ -24,7 +24,7 @@ impl Cx<'_> {
     pub(super) fn close_locks(&mut self, next: &mut Boxing) {
         next.lock_values
             .extend(self.facts.lock_values.iter().copied());
-        let values: Vec<TyId> = next.lock_values.all().copied().collect();
+        let values: Vec<TyId> = next.lock_values.all(record::between()).copied().collect();
         // Where code in read mode calls a function value, every class hierarchy, array and
         // object type a shared read's value reaches is counted, also one nothing aliases: read
         // mode tells the store's objects from a reader's own by their count word (the write
@@ -90,7 +90,7 @@ impl Cx<'_> {
                         return false;
                     }
                     reached.push(t);
-                    self.adt_field_tys(t)
+                    self.part_types(t)
                 }
                 TyKind::Array(e) => {
                     reached.push(t);
@@ -109,7 +109,7 @@ impl Cx<'_> {
 
     /// Collect the counted types `v` reaches into `roots` (class hierarchies) and `boxes`;
     /// false when a `read` of a `v` cannot run beside others (module docs).
-    fn lock_reach(
+    pub(super) fn lock_reach(
         &mut self,
         b: &Boxing,
         v: TyId,
@@ -143,7 +143,7 @@ impl Cx<'_> {
                         }
                         roots.insert(root);
                     }
-                    self.adt_field_tys(t)
+                    self.part_types(t)
                 }
                 TyKind::Array(e) => {
                     if self.counted_in(b, t) {
@@ -178,10 +178,10 @@ impl Cx<'_> {
     /// whether they call a function value, `Boxing::read_indirect`)?
     pub(in crate::lower) fn has_lock_set(&self) -> bool {
         let b = &self.boxing;
-        record::answer("has_lock_set", (), || {
+        record::answer("has_lock_set", (), |o| {
             !b.lock_roots.is_empty()
                 || !b.lock_boxes.is_empty()
-                || (b.lock_values.all()).any(|v| !b.lock_exclusive.contains(v))
+                || (b.lock_values.all(o)).any(|v| !b.lock_exclusive.contains(v))
         })
     }
 
@@ -220,7 +220,6 @@ impl Cx<'_> {
                 | TyKind::FnPtr { .. }
                 | TyKind::Closure(_)
                 | TyKind::Promise(..) => return true,
-                TyKind::Adt(..) if self.is_class(t) => self.adt_field_tys(t),
                 TyKind::Array(e) => vec![e],
                 _ => self.part_types(t),
             };

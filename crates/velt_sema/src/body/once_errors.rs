@@ -16,7 +16,6 @@ use velt_syntax::ast;
 /// Module constant or static field `d`, whose check reported the diagnostics from `from` on, is
 /// checked.
 pub(super) fn global_done(cx: &mut Ctx, d: DefId, from: usize) {
-    cx.rec.globals_done.push(d);
     let Some(g) = cx.global(d) else { return };
     let spans = [
         Some(g.src.span),
@@ -62,9 +61,11 @@ pub(crate) fn field_init_type(cx: &mut Ctx, d: DefId, f: &ast::Field, e: &ast::E
         return cx.ty.error;
     };
     let (module, names) = (a.module, a.generics.names.clone());
+    let generics = (a.generics.bounds.clone(), a.generics.constraints.clone());
     let qual = format!("{}.{}", a.qual_name, f.name.name);
     let saved = std::mem::replace(&mut cx.display_params, names.clone());
     let mut fcx = super::driver::detached(cx, module, &names);
+    (fcx.bounds, fcx.constraints) = generics;
     fcx.owner = Some(d);
     fcx.fn_name = qual;
     fcx.note_key_use(e, super::expr::KeyUse::Inferred);

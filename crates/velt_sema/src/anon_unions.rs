@@ -12,29 +12,32 @@ impl Ctx<'_> {
     /// `[i64, string]` the written `string | i64`). Only when every member is a plain type: a
     /// member that is itself a union or nullable would flatten into its parts, and lowering maps
     /// one generic variant onto one canonical variant (velt_vir `Cx::canon`, `union_variant`).
+    /// A `never` member is none: `E | A` at `E = never` is `A`, also where `A` is a union or
+    /// nullable. One that may be `undefined` stays a member, as beside any other `E`: `E | A | null`
+    /// would hold both nothings in one value (#930).
     pub(crate) fn canon_union(&mut self, d: DefId, args: &[TyId], depth: u32) -> Option<TyId> {
         if args.is_empty() || args.iter().any(|a| self.ty.has_error(*a)) {
             return None;
         }
         let t = self.ty.intern(TyKind::Adt(d, args.to_vec()));
         self.union_def(t)?;
-        let members: Vec<TyId> = self
+        let mut members: Vec<TyId> = self
             .union_members(t)?
             .into_iter()
             .map(|m| self.canon_depth(m, depth + 1))
             .collect();
-        let plain = |cx: &Self, m: TyId| {
-            !matches!(
-                cx.ty.kind(m),
-                TyKind::Option(..) | TyKind::Never | TyKind::Error
-            ) && cx.union_def(m).is_none()
-        };
+        let named = members.len();
+        members.retain(|m| *m != self.ty.never);
+        match members[..] {
+            [] => return Some(self.ty.never),
+            [m] if named > 1 && !self.ty.nothing_of(m).is_some_and(|n| n.has_undefined()) => {
+                return Some(m)
+            }
+            _ => {}
+        }
         // A dynamic member (`T | Mod<T>` at `T = unknown`) keeps the union: written, it would
         // be that `unknown`, but lowering maps each generic variant onto one of the instance.
-        if !members
-            .iter()
-            .all(|m| plain(self, *m) && self.dynamic(*m).is_none())
-        {
+        if members.iter().any(|m| self.keeps_generic_union(*m)) {
             return None;
         }
         // Members that are one type for lowering (`crate::readonly`: a field-only interface `A`
@@ -48,9 +51,6 @@ impl Ctx<'_> {
         // `R | Promise<R>` at `R = void` is the written `void | Promise<void>`: `union_of` makes a
         // `void` member the union's `undefined`. Of `void`s alone, it is `void`.
         let void = members.contains(&self.ty.unit);
-        if void && self.void_members_kept {
-            return None;
-        }
         if void && members.iter().all(|m| *m == self.ty.unit) {
             return Some(self.ty.unit);
         }
@@ -67,5 +67,42 @@ impl Ctx<'_> {
             false => u,
         };
         (u != t).then_some(u)
+    }
+
+    /// Does a generic union with member `m` at its type arguments keep its form there, `m` being
+    /// more than one plain type of the union as written?
+    pub(crate) fn keeps_generic_union(&self, m: TyId) -> bool {
+        matches!(
+            self.ty.kind(m),
+            TyKind::Option(..) | TyKind::Never | TyKind::Error
+        ) || self.union_def(m).is_some()
+            || self.dynamic(m).is_some()
+            || self.void_members_kept && m == self.ty.unit
+    }
+
+    /// `f` on the parts of generic union `t` that keeps its form at its type arguments
+    /// (`Ctx::canon_union`): `R | R[]` at `R = (() => void) | null`, whose `null` is the member
+    /// `R`'s. Its values are made in that form, so flattened into `(() => void) | … | null` it
+    /// would be another type than theirs (#6769). `None` for another type.
+    pub(crate) fn map_kept_union(
+        &mut self,
+        t: TyId,
+        f: &mut dyn FnMut(&mut Self, TyId) -> TyId,
+    ) -> Option<TyId> {
+        let (d, args) = self.union_def(t).filter(|(_, args)| !args.is_empty())?;
+        let members = self.union_members(t)?;
+        if !members.iter().any(|m| self.keeps_generic_union(*m)) {
+            return None;
+        }
+        let own: Vec<TyId> = (self.enum_info(d)?.variants.iter())
+            .map(|v| v.payload[0])
+            .collect();
+        let mapped: Vec<TyId> = own.iter().map(|m| f(self, *m)).collect();
+        let args: Vec<TyId> = args.iter().map(|a| f(self, *a)).collect();
+        if mapped == own {
+            return Some(self.ty.intern(TyKind::Adt(d, args)));
+        }
+        let generic = self.solved_union(&own, &mapped);
+        Some(self.subst(generic, &args))
     }
 }

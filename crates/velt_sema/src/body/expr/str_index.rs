@@ -10,7 +10,7 @@
 //! parameter, a result or a field typed `string` is `""` from there on. std's own code keeps
 //! `charAt`'s meaning.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 use velt_syntax::ast;
 
@@ -24,6 +24,8 @@ use crate::hir::{self, ExprKind as H, LocalId, Nothing, TyId};
 pub(crate) struct IndexReads {
     /// Those checked so far.
     reads: FxHashSet<Span>,
+    /// A group of a match was read (`regexp_match_reads.rs`).
+    pub(super) groups: bool,
     /// Those known to be inside the string (`body/inside.rs`), which are never `""`.
     inside: FxHashSet<Span>,
     /// The `JSON.stringify(s[i])` that are `""` where `s[i]` is missing, which no text of one is.
@@ -38,12 +40,24 @@ pub(crate) struct IndexReads {
     there: Vec<(Span, LocalId)>,
     /// The optional chain being checked may give `undefined` where its object is missing.
     pub(super) chain: bool,
+    /// The same for an array's element past the end, also where the chain is the object of an
+    /// outer link that takes it (`xs[i]?.up` in `xs[i]?.up?.v`: `link`).
+    pub(super) chain_past_end: bool,
+    /// The optional chain that is the object of such an outer link.
+    pub(super) link: Option<velt_common::Span>,
     /// A case of the `switch` whose value is checked tells `undefined` from `""`
     /// (`str_index_uses.rs`).
     pub(crate) switch: bool,
-    /// The element read that ends an optional chain whose object may be missing (`xs?.[i]`,
-    /// `o?.xs[i]`): the chain's type has `undefined` for one past the end too.
+    /// The element read that is `undefined` past the end: one that ends an optional chain whose
+    /// object may be missing (`xs?.[i]`, `o?.xs[i]`), whose type has `undefined`, or one that is
+    /// only asked for being there (`asks_for_element`).
     pub(super) open: Option<velt_common::Span>,
+    /// Is `open` one that is asked for (`past_end`), whose test may be written out?
+    pub(super) asked: bool,
+    /// The reads that are the value of an expression asked for being there (`past_end`).
+    pub(super) values: FxHashSet<Span>,
+    /// While a `??` of a group is checked: the types of the right sides in it (`default_type`).
+    pub(super) defaults: Option<FxHashMap<Span, Option<TyId>>>,
 }
 
 impl FnCx<'_, '_> {
@@ -73,9 +87,9 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Has the function being checked an `s[i]` so far?
+    /// Has the function being checked an `s[i]`, or a group of a match, so far?
     pub(super) fn any_index_read(&self) -> bool {
-        !self.index_reads.reads.is_empty()
+        !self.index_reads.reads.is_empty() || self.index_reads.groups
     }
 
     /// Is the `s[i]` `read` one of a string whose declaration says `string`? Every other `s[k]`
@@ -142,6 +156,7 @@ impl FnCx<'_, '_> {
             return false;
         }
         match &h.kind {
+            H::Local(..) | H::Call { .. } if self.holds_group(h) => true,
             H::Local(l, _) => {
                 let at = h.span;
                 (self.index_reads.reads.contains(&at)
@@ -166,6 +181,8 @@ impl FnCx<'_, '_> {
     pub(super) fn only_missing(&self, h: &hir::Expr) -> bool {
         self.maybe_missing(h)
             && match &h.kind {
+                // A group may have matched `""`: its own test tells (`group_locals.rs`).
+                H::If { .. } | H::Block(_) if self.holds_group(h) => false,
                 H::If { .. } if self.index_reads.json.contains(&h.span) => true,
                 H::If { then, els, .. } => {
                     (shows_text(then) || self.only_missing(then))
@@ -253,6 +270,10 @@ impl FnCx<'_, '_> {
 
     /// `h` as a `string | undefined` where it may be missing, else `h`.
     pub(crate) fn missing_option(&mut self, h: hir::Expr) -> hir::Expr {
+        let h = match self.match_group_as(h, "indexOrUndefined") {
+            Ok(group) => return group,
+            Err(h) => h,
+        };
         if !self.maybe_missing(&h) {
             return h;
         }
@@ -262,6 +283,10 @@ impl FnCx<'_, '_> {
 
     /// `h` as JavaScript writes it in text: `undefined` where it is missing.
     pub(crate) fn missing_text(&mut self, h: hir::Expr) -> hir::Expr {
+        let h = match self.match_group_as(h, "indexText") {
+            Ok(text) => return text,
+            Err(h) => h,
+        };
         self.missing_word(h, "undefined")
     }
 
@@ -300,7 +325,7 @@ impl FnCx<'_, '_> {
         &mut self,
         op: ast::BinaryOp,
         l: hir::Expr,
-        r: hir::Expr,
+        mut r: hir::Expr,
         span: Span,
     ) -> Result<hir::Expr, Box<(hir::Expr, hir::Expr)>> {
         use ast::BinaryOp as B;
@@ -310,11 +335,19 @@ impl FnCx<'_, '_> {
             B::LtEq => hir::BinOp::LtEq,
             B::Gt => hir::BinOp::Gt,
             B::GtEq => hir::BinOp::GtEq,
-            B::Eq | B::NotEq if self.only_missing(&l) && empty(&r) => {
+            // (A group may have matched `""`.)
+            B::Eq | B::NotEq if self.only_missing(&l) && !self.holds_group(&l) && empty(&r) => {
                 return Ok(self.constant_test(l, op == B::NotEq, span));
             }
-            B::Eq | B::NotEq if self.only_missing(&r) && empty(&l) => {
+            B::Eq | B::NotEq if self.only_missing(&r) && !self.holds_group(&r) && empty(&l) => {
                 return Ok(self.constant_test(r, op == B::NotEq, span));
+            }
+            B::Eq | B::NotEq
+                if (self.holds_group(&l) || self.holds_group(&r))
+                    && self.maybe_missing(&l)
+                    && self.maybe_missing(&r) =>
+            {
+                return Ok(self.groups_equal(l, r, op == B::NotEq, span));
             }
             // Two that are both missing are equal.
             B::Eq | B::NotEq if self.maybe_missing(&l) != self.maybe_missing(&r) => hir::BinOp::Eq,
@@ -326,8 +359,16 @@ impl FnCx<'_, '_> {
             B::Lt | B::LtEq => !(op == B::LtEq && empty(&l)),
             _ => op == B::GtEq && empty(&r),
         };
-        // (A read bound first stays what it was; a variable may change.)
-        let moves = left && matches!(l.kind, H::Local(..)) && crate::effects::may_change_memory(&r);
+        // (A read bound first stays what it was; a variable may change. One that holds a group does
+        // so only by an assignment written here: none that a closure assigns holds one.)
+        let moves = left
+            && match l.kind {
+                H::Local(x, _) if self.holds_group(&l) => {
+                    super::hand_back::assigns(std::slice::from_mut(&mut r), x)
+                }
+                H::Local(..) => crate::effects::may_change_memory(&r),
+                _ => false,
+            };
         let (read, other) = if left { (&l, &r) } else { (&r, &l) };
         let shown = bop == hir::BinOp::Eq
             && (shows_text(other) || self.known_inside(other) || self.known_inside(read));
@@ -455,6 +496,13 @@ impl FnCx<'_, '_> {
     /// The test for a missing `h`, and `h` itself once it is not: a variable is read twice, any
     /// other read is bound to a temporary (by the statements).
     pub(super) fn missing_test(&mut self, h: hir::Expr) -> (Vec<hir::Stmt>, hir::Expr, hir::Expr) {
+        let h = match self.holds_group(&h) {
+            true => match self.group_test(h) {
+                Ok(parts) => return parts,
+                Err(h) => h,
+            },
+            false => h,
+        };
         let (str_, b, span) = (h.ty, self.cx.ty.bool_, h.span);
         let mut stmts = vec![];
         let value = match h.kind {
@@ -488,7 +536,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `l == r`, a `bool` (`b`).
-    fn eq(&mut self, l: hir::Expr, r: hir::Expr, b: TyId) -> hir::Expr {
+    pub(super) fn eq(&mut self, l: hir::Expr, r: hir::Expr, b: TyId) -> hir::Expr {
         let span = l.span;
         let kind = H::Binary {
             op: hir::BinOp::Eq,
@@ -527,7 +575,13 @@ impl FnCx<'_, '_> {
             place: Box::new(place.clone()),
             value: Box::new(self.str_lit("undefined", span)),
         };
-        let set = self.mk(set, unit, span);
+        let mut set = self.mk(set, unit, span);
+        if let H::Local(l, _) = place.kind {
+            let no = self.bool_lit(false, span);
+            if let Some(flag) = self.group_flag_set(l, no, span) {
+                set = self.with_temps(vec![flag], set);
+            }
+        }
         let nothing = H::Block(hir::Block {
             stmts: vec![],
             value: None,

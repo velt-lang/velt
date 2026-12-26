@@ -17,9 +17,18 @@ use velt_syntax::ast;
 
 use super::proxy_refusals::{may_refuse, REFUSING};
 use crate::body::stmt_shapes::closure_def;
-use crate::body::FnCx;
-use crate::defs::DefInfo;
+use crate::body::{FnCx, Frame};
+use crate::ctx::Ctx;
+use crate::defs::{DefInfo, FnKind};
 use crate::hir::{self, DefId};
+use crate::resolve::TyEnv;
+
+/// [`FnCx::program_facts`] of the program, found if no body asked yet.
+pub(crate) fn settle_program_facts(cx: &mut Ctx) {
+    let env = TyEnv::new(cx.root, &[]);
+    let root = cx.root;
+    FnCx::new(cx, root, env, Frame::new(FnKind::Free, None)).program_facts(0);
+}
 
 impl FnCx<'_, '_> {
     /// Does the program's own code make a proxy whose handler may have a `get` or `set` trap
@@ -31,31 +40,32 @@ impl FnCx<'_, '_> {
     /// Does the program's own code make a proxy whose handler may have one of `names`, each in
     /// [`TRAPS`]? The program is walked once per check.
     pub(crate) fn program_traps(&mut self, names: &[&str]) -> bool {
-        let all = self.program_facts();
         let bit = |(i, t): (usize, &&str)| u16::from(names.contains(t)) << i;
-        all & TRAPS.iter().enumerate().map(bit).sum::<u16>() != 0
+        self.program_facts(TRAPS.iter().enumerate().map(bit).sum()) != 0
     }
 
-    /// [`Self::find_traps`], `getter_only` and `json_errors`, once per check.
-    pub(super) fn program_facts(&mut self) -> u16 {
-        if let Some(all) = self.cx.object_copies.trap_proxies {
-            return all;
-        }
-        let all = self.find_traps() | self.find_getter_only() | self.find_json_code();
+    /// The bits `mask` of [`Self::find_traps`], `getter_only`, `json_errors` and
+    /// `literal_receiver`, found once per check.
+    pub(super) fn program_facts(&mut self, mask: u16) -> u16 {
+        let all = match self.cx.object_copies.trap_proxies {
+            Some(all) => all,
+            None => {
+                self.find_traps()
+                    | self.find_getter_only()
+                    | self.find_json_code()
+                    | self.find_receivers()
+            }
+        };
         self.cx.object_copies.trap_proxies = Some(all);
-        all
+        self.cx.ask_facts(mask, all)
     }
 
     /// May trap `trap`, one of `proxy_refusals::REFUSING`, of a proxy the program's own code makes
     /// answer `false`?
     pub(super) fn program_refuses(&mut self, trap: &str) -> bool {
-        // (Finds them.)
-        if !self.program_traps(&[trap]) {
-            return false;
-        }
-        let all = self.cx.object_copies.trap_proxies.unwrap_or(0);
         let at = REFUSING.iter().position(|t| *t == trap);
-        at.is_some_and(|i| all & (1 << (TRAPS.len() + i)) != 0)
+        self.program_traps(&[trap])
+            && at.is_some_and(|i| self.program_facts(1 << (TRAPS.len() + i)) != 0)
     }
 
     /// The traps a handler of the program's proxies may have, a bit per [`TRAPS`] entry, then one
@@ -204,8 +214,15 @@ impl FnCx<'_, '_> {
 
     /// Are the typed proxy field reads being checked in a function refused as a value by an
     /// earlier check (`FnTypeSeeds::proxy_fields_off_in`): the declaration being checked, or a
-    /// closure it is in?
+    /// closure it is in? So they are from the first check on in a method that may not throw
+    /// (`toString`, an error's `get message()`), which every such check would refuse. Not in a
+    /// closure made there: a `catch` around its call may take the error.
     pub(crate) fn proxy_fields_off_here(&self) -> bool {
+        let checked = self.cx.checking.last();
+        if self.outer.is_empty() && checked.is_some_and(|d| crate::hooks::cannot_throw(self.cx, *d))
+        {
+            return true;
+        }
         let off_in = &self.cx.fn_sites.seeds.proxy_fields_off_in;
         !off_in.is_empty() && self.checked_in(off_in)
     }

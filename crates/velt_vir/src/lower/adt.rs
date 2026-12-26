@@ -4,9 +4,16 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
+use super::field_absent::is_field_absent;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, VtableKey};
 use crate::vir::{Const, Operand, Place, Proj, Rvalue, Stmt, Ty};
+
+/// From how many absent fields on a literal is made of zeros (`sparse_literal`), in a debug build
+/// and in one that is optimized: there each absent field written by itself is one the optimizer
+/// knows to hold nothing, so that it leaves the field's drop out, and a small object altogether.
+const SPARSE_FIELDS: usize = 16;
+const SPARSE_FIELDS_OPT: usize = 100;
 
 /// Where a literal is and what it says of the objects it is made from (`AdtLit::spread`).
 pub(super) type LitAt<'e> = (velt_common::Span, Option<&'e hir::spread_lit::SpreadLit>);
@@ -31,6 +38,10 @@ impl FnLower<'_, '_> {
                     Some(read) => self.weak_store(p, v, read),
                     None => self.store(p, v),
                 }
+            }
+            // An object literal whose methods use `this`: no key its type lacks yet.
+            if let Some(slot) = self.extras_place(&obj, ty) {
+                self.store(slot, cint(0, Ty::Ptr));
             }
             return Operand::Copy(obj);
         }
@@ -60,16 +71,28 @@ impl FnLower<'_, '_> {
             Some(s) if late => (None, self.spread_kept_word(s, ty)),
             _ => (self.spread_extras(kept, ty), None),
         };
+        // The new object's from here on: a throw in a field's value drops them.
+        let owned = match (&extras, self.cx.extras_ty()) {
+            (Some(Operand::Copy(p)), Some(t)) => {
+                self.own_place(p.clone(), t);
+                Some(p.clone())
+            }
+            _ => None,
+        };
         // A `presence` field given `FieldAbsent` is `null` with its flag clear; any other value
         // sets the flag (the flags are stored after the fields, `Cx::presence_slot`).
+        let sparse = self.sparse_literal(ty, fields);
         let mut ops = match self.unread_set_fn(ty) {
             true => {
                 let mut ops = self.consume_each(&fields[..fields.len() - 1]);
                 ops.push(unit());
                 ops
             }
-            false => self.consume_each(fields),
+            false => self.consume_parts(fields, sparse),
         };
+        if let Some(p) = owned {
+            self.take_temp(&p);
+        }
         for (i, f) in fields.iter().enumerate() {
             if self.cx.presence_slot(ty, i as u32).is_some() {
                 let absent = matches!(
@@ -101,6 +124,38 @@ impl FnLower<'_, '_> {
             _ => {}
         }
         v
+    }
+
+    /// Does a literal of object type `ty` leave so many of its fields absent that it is made of
+    /// zeros, all its absent fields and their flags are, and only the others written? The
+    /// elements of an array of objects of `n` shapes have the fields of all of them, so written
+    /// one by one the array was `n * n` statements.
+    fn sparse_literal(&mut self, ty: TyId, fields: &[hir::Expr]) -> bool {
+        let from = match self.cx.calls_for_size() {
+            true => SPARSE_FIELDS,
+            false => SPARSE_FIELDS_OPT,
+        };
+        if fields.iter().filter(|f| is_field_absent(f)).count() < from {
+            return false;
+        }
+        // An absent `a?: any` holds the dynamic `undefined`, which is no zero.
+        let tys = self.cx.adt_field_tys(ty);
+        let mut absent = (fields.iter().zip(tys)).filter(|(f, _)| is_field_absent(f));
+        absent.all(|(_, t)| !self.cx.is_dynamic(t)) && !self.unread_set_fn(ty)
+    }
+
+    /// The new aggregate `a` at `p` with the fields `ops`, a unit one being zero.
+    fn sparse_agg(&mut self, p: &Place, a: crate::vir::AggId, ops: Vec<Operand>) {
+        self.zero_slot(p, Ty::Agg(a));
+        for (i, op) in ops.into_iter().enumerate() {
+            let zero = match &op {
+                Operand::Const(Const::Int(n), _) => *n == 0,
+                op => matches!(op, Operand::Const(Const::Unit | Const::Bool(false), _)),
+            };
+            if !zero {
+                self.assign(proj(p, Proj::Field(i as u32)), Rvalue::Use(op));
+            }
+        }
     }
 
     pub(super) fn tuple(&mut self, es: &[hir::Expr], ty: TyId) -> Operand {
@@ -136,8 +191,21 @@ impl FnLower<'_, '_> {
             ops.extend(self.no_extras(ty));
         }
         let ops = self.stored_fields(ty, ops);
+        let sparse = (ops.iter()).any(|o| matches!(o, Operand::Const(Const::Unit, _)));
+        // A debug build makes it where it stays: one of each literal on the stack is a frame of
+        // megabytes for an array of a thousand shapes. The optimizer takes one on the stack apart,
+        // and writes only what is read of it.
+        if sparse && self.cx.boxed(ty) && self.cx.calls_for_size() {
+            let p = self.counted_alloc_of(Ty::Agg(a), ty);
+            let at = self.operand_place(p.clone(), Ty::Ptr);
+            self.sparse_agg(&proj(&at, Proj::Deref(Ty::Agg(a))), a, ops);
+            return self.own_value(p, ty);
+        }
         let t = self.temp(Ty::Agg(a));
-        self.assign(Place::local(t), Rvalue::Aggregate(a, ops));
+        match sparse {
+            true => self.sparse_agg(&Place::local(t), a, ops),
+            false => self.assign(Place::local(t), Rvalue::Aggregate(a, ops)),
+        }
         if self.cx.boxed(ty) {
             let v = self.box_value(Operand::Copy(Place::local(t)), ty);
             return self.own_value(v, ty);
@@ -204,6 +272,7 @@ impl FnLower<'_, '_> {
 
     /// A zeroed object of class `ty` with its vtable pointer set, owned by the caller.
     pub(super) fn alloc_object_raw(&mut self, ty: TyId) -> Place {
+        self.note_made_in_read(ty);
         let oa = self.cx.obj_agg(ty);
         let size = self.cx.size_align(Ty::Agg(oa)).0;
         let ptr = self.object_alloc(ty);
@@ -227,8 +296,9 @@ impl FnLower<'_, '_> {
 
     /// An `any` or `unknown` field a constructor may leave unset (`Program::unset_fields`, #4285)
     /// starts as `undefined`, as in JavaScript: its zero isn't a value (the descriptor is null).
-    /// The immortal `undefined` (`Cx::undefined_box`) costs two stores. Nothing is emitted for
-    /// any other field, or where no constructor lets `this` escape.
+    /// The immortal `undefined` (`Cx::undefined_box`) costs two stores. An array and a union
+    /// have a start of their own. Nothing is emitted for any other field, or where no
+    /// constructor lets `this` escape.
     fn unset_dynamic_fields(&mut self, obj: &Place, ty: TyId, d: hir::DefId) {
         if self.cx.hir.unset_fields().is_empty() {
             return;
@@ -244,6 +314,12 @@ impl FnLower<'_, '_> {
                 let fp = self.field_place(obj, ty, i);
                 let u = self.undefined_array();
                 self.assign(fp, Rvalue::Use(u));
+                continue;
+            }
+            // A union: the tag of `undefined` (undefined_union.rs, #4191).
+            if let Some(tag) = self.undefined_tag(fty) {
+                let fp = self.field_place(obj, ty, i);
+                self.assign(proj(&fp, Proj::Field(0)), Rvalue::Use(tag));
                 continue;
             }
             if !self.cx.is_dynamic(fty) || self.cx.is_narrow_dynamic(fty) {
@@ -304,6 +380,15 @@ impl FnLower<'_, '_> {
                     false => self.none_value(ty),
                 };
             }
+            // Of a value that never is: its expression, run for what it does.
+            super::instance_unions::VariantAt::Never => {
+                self.consume(&args[0]);
+                let vt = self.cx.ty(ty);
+                return match self.dead() {
+                    true => unit(),
+                    false => self.zero_value(vt),
+                };
+            }
             super::instance_unions::VariantAt::Present(i) => {
                 let TyKind::Option(inner, _) = self.cx.kind(ty) else {
                     ice("a present variant of a non-option type")
@@ -327,6 +412,19 @@ impl FnLower<'_, '_> {
 
     /// Variant `variant` of the enum or union `ty` holding `args`, in an owned temporary.
     fn build_variant(&mut self, ty: TyId, variant: u32, args: &[hir::Expr]) -> Operand {
+        let kept = match args {
+            [a] if self.cx.is_union(ty) => {
+                self.undefined_kept(a, ty, |lw| lw.build_member(ty, variant, args))
+            }
+            _ => None,
+        };
+        match kept {
+            Some(v) => v,
+            None => self.build_member(ty, variant, args),
+        }
+    }
+
+    fn build_member(&mut self, ty: TyId, variant: u32, args: &[hir::Expr]) -> Operand {
         let tag_ty = match self.cx.kind(ty) {
             TyKind::Adt(d, _) if self.cx.is_c_like_enum(d) => {
                 let disc = self.cx.enum_def(d).variants[variant as usize].discriminant;
@@ -373,6 +471,21 @@ impl FnLower<'_, '_> {
 
     pub(super) fn wrap_some(&mut self, inner: &hir::Expr, ty: TyId) -> Operand {
         let ty = self.sub(ty);
+        // A union as the payload keeps it. An object's option can't: the variable it is assigned
+        // to is read as the object, without a test.
+        let kept = match self.cx.kind(ty) {
+            TyKind::Option(u, _) if self.cx.is_union(u) => {
+                self.undefined_kept(inner, ty, |lw| lw.wrap_present(inner, ty))
+            }
+            _ => None,
+        };
+        match kept {
+            Some(v) => v,
+            None => self.wrap_present(inner, ty),
+        }
+    }
+
+    fn wrap_present(&mut self, inner: &hir::Expr, ty: TyId) -> Operand {
         let v = self.consume(inner);
         // A generic `U` into `U | null` at a nullable `U`: the value already is the option. It
         // is owned here (consumed above), so it goes into an owned temporary, which a consumer
@@ -406,8 +519,16 @@ impl FnLower<'_, '_> {
     /// Concrete value → interface value `{ data, vtable }`. Class objects and boxed values are
     /// their own data pointer; other values are moved into a heap box.
     pub(super) fn make_dyn(&mut self, e: &hir::Expr, impl_index: u32, ty: TyId) -> Operand {
-        let cty = self.sub(e.ty);
         let ty = self.sub(ty);
+        match self.undefined_to_dyn(e, impl_index, ty) {
+            Some(v) => v,
+            None => self.member_to_dyn(e, impl_index, ty),
+        }
+    }
+
+    /// [`Self::make_dyn`] of a value that isn't `undefined` (undefined_union.rs).
+    pub(super) fn member_to_dyn(&mut self, e: &hir::Expr, impl_index: u32, ty: TyId) -> Operand {
+        let cty = self.sub(e.ty);
         if self.cx.mentions_ph(cty) {
             return self.shape_to_dyn(e, impl_index, cty, ty);
         }
@@ -584,7 +705,10 @@ impl FnLower<'_, '_> {
         // The value becomes reachable from every thread holding the `shared` (a thread
         // boundary): transferred like a `spawn` argument, then checked for function values
         // that could not be called from several threads at once (glue/many.rs).
-        let v = self.transfer_value(v, inner);
+        let v = match self.cx.reaches_fn(inner) {
+            true => self.transfer_as_copy(v, inner),
+            false => self.transfer_value(v, inner),
+        };
         let v = match self.cx.reaches_fn(inner) {
             true => {
                 let vt = self.cx.ty(inner);

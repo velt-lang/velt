@@ -148,12 +148,11 @@ impl FnLower<'_, '_> {
         // `cast_failed`, #4712), and so does the caller of a `Glue::AnyUnboxTry` this is a
         // member's conversion in: the glue asks instead of stopping.
         let lookup = self.cast_fail.miss.is_some();
-        let stops = !lookup
-            && (self.any_context.is_none() || self.any_write)
-            && (self.any_write || !self.cast_error_caught());
+        let stops =
+            !lookup && (self.any_context.is_none() || self.any_write) && !self.cast_error_caught();
         let g = match (self.any_write, stops) {
-            (true, _) if lookup => Glue::AnyNumericFits,
-            (true, _) => Glue::AnyNumericExact,
+            (true, false) => Glue::AnyNumericFits,
+            (true, true) => Glue::AnyNumericExact,
             (_, true) => Glue::AnyNumericOrError,
             _ => Glue::AnyNumeric,
         };
@@ -182,8 +181,35 @@ impl FnLower<'_, '_> {
         self.goto(done);
         if let Some(no) = no {
             self.switch_to(no);
+            if self.any_write && !lookup {
+                self.unfit_number_failed(p, ty);
+            }
         }
         stops
+    }
+
+    /// The `TypeError` of the `any` at `p` where it holds a number, one the integer type `ty` doesn't
+    /// hold, given to who takes it (`cast_error_caught`); on in a new block for any other value.
+    fn unfit_number_failed(&mut self, p: &Place, ty: TyId) {
+        let tag = self.any_tag_of(Operand::Copy(super::operand::proj(p, Proj::Field(1))));
+        let number = cint(TAG_NUMBER as i128, Ty::U64);
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, number));
+        let (unfit, other) = (self.new_block(), self.new_block());
+        self.branch(is, unfit, other);
+        self.switch_to(unfit);
+        let msg = self.unfit_number(ty);
+        self.cast_failed(&msg);
+        self.switch_to(other);
+    }
+
+    /// What the `TypeError` of a number the integer type `ty` doesn't hold says.
+    fn unfit_number(&self, ty: TyId) -> String {
+        let name = match self.cx.kind(ty) {
+            TyKind::Int(k) => format!("{k:?}"),
+            _ => "integer".to_string(),
+        };
+        let name = name.to_lowercase();
+        format!("the number written through `any` doesn't fit the type {name}")
     }
 
     /// Goes to `yes` when the `any` at `vp` holds a number the integer type `ty` holds exactly
@@ -462,14 +488,8 @@ impl FnLower<'_, '_> {
             self.terminate(Terminator::Return(no));
             return self.switch_to(good);
         }
-        let name = match self.cx.kind(ty) {
-            TyKind::Int(k) => format!("{k:?}"),
-            _ => "integer".to_string(),
-        };
-        self.panic_msg(&format!(
-            "TypeError: the number written through `any` doesn't fit the type {}",
-            name.to_lowercase()
-        ));
+        let msg = self.unfit_number(ty);
+        self.panic_msg(&format!("TypeError: {msg}"));
         self.terminate(Terminator::Unreachable);
         self.switch_to(good);
     }

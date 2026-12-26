@@ -15,11 +15,12 @@
 
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::anon::ShapeField;
+use crate::body::asked_defaults::Candidate;
 use crate::ctx::{Ctx, Item};
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, Nothing, TyId, TyKind};
@@ -67,6 +68,35 @@ enum Kept {
 #[derive(Clone, Default)]
 pub(crate) struct Found {
     types: Rc<FxHashMap<Span, Kept>>,
+    /// The functions with defaults in their initializers (`crate::body::asked_defaults`).
+    functions: Rc<Vec<Candidate>>,
+    /// The interfaces (by their span) whose values the program converts to their `Partial`,
+    /// which is an interface then (`crate::synth_ifaces::partial`).
+    partials: Rc<FxHashSet<Span>>,
+    /// Whether the calls through `any` threw (`throws::any_calls`) as these of them were found, which
+    /// may be in their types: found again in a check for which it is the other way round.
+    told: Rc<FxHashMap<Span, bool>>,
+}
+
+impl Found {
+    /// The next check has callers leave out parameters of the functions `taken`: where one is in a
+    /// field's initializer, it finds the types of the fields again.
+    pub(crate) fn left_out(&mut self, taken: &[Span]) {
+        if self.functions.iter().any(|f| taken.contains(&f.at)) {
+            *self = Found {
+                partials: self.partials.clone(),
+                ..Found::default()
+            };
+        }
+    }
+
+    /// Is the type of the field at `at` to be found again in this check ([`Found::told`])?
+    fn is_stale(&self, cx: &Ctx, at: Span) -> bool {
+        self.told.get(&at).is_some_and(|&throw| match throw {
+            true => cx.any_calls_off(),
+            false => cx.any_calls_flagged(),
+        })
+    }
 }
 
 // std's unit is saved without: its classes have no such field.
@@ -107,6 +137,8 @@ pub(crate) struct FieldInference<'m> {
     next: Option<Found>,
     /// What the initializers no type was found for reported ([`report_errors`]).
     errors: Vec<Diagnostic>,
+    /// The conversions to a `Partial` this check refused: the interface's span, the value's.
+    partials: Vec<(Span, Span)>,
 }
 
 /// Is `f` written without a type its initializer states? The parser gives such a field an empty
@@ -148,6 +180,8 @@ pub(crate) fn lacks_args(cx: &Ctx, module: usize, ty: &ast::TypeExpr, init: &ast
 /// The next check of the program knows the types in `found`.
 pub(crate) fn assume(cx: &mut Ctx, found: &Found) {
     cx.field_inference.found = found.clone();
+    let left_out = &mut cx.objects.kept_literals.left_out;
+    left_out.candidates.extend(found.functions.iter().cloned());
 }
 
 /// What the next check starts with, when this one stopped for it.
@@ -158,6 +192,53 @@ pub(crate) fn next(cx: &mut Ctx) -> Option<Found> {
 /// Did this check stop to start over ([`next`])?
 pub(crate) fn starts_over(cx: &Ctx) -> bool {
     cx.field_inference.next.is_some()
+}
+
+/// Does the program convert values of the interface at `iface` to its `Partial`, as a check before
+/// found?
+pub(crate) fn partial_converted(cx: &Ctx, iface: Span) -> bool {
+    cx.field_inference.found.partials.contains(&iface)
+}
+
+/// Does the program convert values of any interface to its `Partial`? A `Partial` shows which of its
+/// object's keys are there, so in such a program an object literal of an interface keeps an
+/// optional member left out or deleted apart from one that holds `undefined`, and `in` and
+/// `delete` through an interface ask the object.
+pub(crate) fn any_partial_converted(cx: &Ctx) -> bool {
+    !cx.field_inference.found.partials.is_empty()
+}
+
+/// A value of the interface at `iface` is converted to its `Partial` at `at`, an error unless the
+/// check starts over ([`converted_partials`]).
+pub(crate) fn note_partial(cx: &mut Ctx, iface: Span, at: Span) {
+    cx.field_inference.partials.push((iface, at));
+}
+
+/// Once the bodies are checked: the check starts over with the interfaces whose conversions to
+/// their `Partial` were refused, the errors of checks that were rolled back left out.
+pub(crate) fn converted_partials(cx: &mut Ctx) {
+    let noted = std::mem::take(&mut cx.field_inference.partials);
+    if noted.is_empty() || starts_over(cx) {
+        return;
+    }
+    let mut partials = (*cx.field_inference.found.partials).clone();
+    let had = partials.len();
+    let errors: FxHashSet<Span> = (cx.diags.iter().filter(|d| d.is_error()))
+        .flat_map(|d| d.labels.iter().map(|l| l.span))
+        .collect();
+    partials.extend(
+        (noted.iter())
+            .filter(|(_, at)| errors.contains(at))
+            .map(|(i, _)| *i),
+    );
+    if partials.len() > had {
+        cx.field_inference.next = Some(Found {
+            types: cx.field_inference.found.types.clone(),
+            functions: cx.field_inference.found.functions.clone(),
+            partials: Rc::new(partials),
+            told: cx.field_inference.found.told.clone(),
+        });
+    }
 }
 
 /// The type of field `f` of `class`, declared in `module`, from its initializer ([`unstated`],
@@ -171,13 +252,13 @@ pub(crate) fn field_type<'m>(
     if let Some(t) = crate::field_literals::as_const_type(cx, f) {
         return t;
     }
-    let known = cx.field_inference.found.types.clone();
-    if let Some(t) = known
-        .get(&f.name.span)
+    let found = cx.field_inference.found.clone();
+    if let Some(t) = (found.types.get(&f.name.span))
+        .filter(|_| !found.is_stale(cx, f.name.span))
         .and_then(|k| cx.read_kept(k, module))
     {
         // A function field may be assigned a closure that throws, as a `let` without a type.
-        return cx.untyped_let_site(t, f.ty.span, module);
+        return cx.untyped_field_site(t, f.ty.span, module);
     }
     cx.field_inference.pending.push(Pending { class, field: f });
     cx.ty.error
@@ -194,20 +275,45 @@ pub(crate) fn infer(cx: &mut Ctx) {
     }
     let pending = std::mem::take(&mut cx.field_inference.pending);
     let mut checked = std::mem::take(&mut cx.field_inference.checked);
-    let mut types: FxHashMap<Span, Kept> = (*cx.field_inference.found.types).clone();
+    let found = cx.field_inference.found.clone();
+    let mut types: FxHashMap<Span, Kept> = (*found.types).clone();
+    let mut told = (*found.told).clone();
+    for at in pending.iter().map(|p| p.field.name.span) {
+        if found.is_stale(cx, at) {
+            types.remove(&at);
+            told.remove(&at);
+        }
+    }
+    // Known from the first of them on: the type one initializer commits (a `const`'s) is the one the
+    // next reads.
+    let dead = cx.fn_sites.any_now.dead;
+    let throw = !dead && (cx.any_calls_flagged() || cx.fn_sites.any_now.live);
     let had = types.len();
     let mut open = vec![];
     for p in &pending {
         match checked.remove(&p.field.name.span) {
-            Some(Checked::Found(k)) => drop(types.insert(p.field.name.span, k)),
+            Some(Checked::Found(k)) => {
+                types.insert(p.field.name.span, k);
+                if throw || dead || cx.any_calls_off() {
+                    told.insert(p.field.name.span, throw);
+                }
+            }
             Some(Checked::Open(errors)) => open.push((p, errors)),
             Some(Checked::Now) | None => open.push((p, vec![])),
         }
     }
-    // Each start finds a type at least, so there are no more of them than fields.
+    // Each start finds a type at least, so there are no more of them than fields, and as many each
+    // time the calls through `any` turn out to throw, or are left out.
     if types.len() > had {
+        // Those of the fields found before too, which this check may not have looked at.
+        let mut functions = cx.objects.kept_literals.left_out.candidates.clone();
+        let known: FxHashSet<Span> = functions.iter().map(|f| f.at).collect();
+        functions.extend((found.functions.iter().filter(|f| !known.contains(&f.at))).cloned());
         cx.field_inference.next = Some(Found {
             types: Rc::new(types),
+            functions: Rc::new(functions),
+            partials: cx.field_inference.found.partials.clone(),
+            told: Rc::new(told),
         });
         return;
     }
@@ -279,7 +385,7 @@ pub(crate) fn report_errors(cx: &mut Ctx) {
             let at = |d: &Diagnostic| d.labels.first().map(|l| l.span);
             x.message == d.message && at(x) == at(&d)
         };
-        if !cx.diags.iter().any(same) {
+        if !cx.all_diags().any(same) {
             cx.diags.push(d);
         }
     }
@@ -319,6 +425,8 @@ impl Subclasses {
     /// Gives the copies of the field at `at` below `class` its type `ty`, with the type arguments
     /// each class has for its base class.
     fn give(&mut self, cx: &mut Ctx, class: DefId, at: Span, ty: TyId) {
+        // A class of a finished unit, std's or a package's, extends none of the program's.
+        self.seen = self.seen.max(cx.unit_base as usize);
         while self.seen < cx.info.len() {
             let d = DefId(self.seen as u32);
             self.seen += 1;
@@ -520,15 +628,67 @@ impl Ctx<'_> {
         ks.iter().map(|k| self.read_kept(k, module)).collect()
     }
 
-    /// The type definition named `name` that `is` accepts.
+    /// The type definition named `name` that `is` accepts: the first there is.
     fn kept_def(&self, name: &str, is: impl Fn(&DefInfo) -> bool) -> Option<DefId> {
-        let named = |i: &DefInfo| match i {
-            DefInfo::Adt(a) => a.qual_name == name && a.kind != AdtKind::Anon,
-            DefInfo::Enum(e) => e.qual_name == name && !e.is_union,
-            DefInfo::Iface(i) => i.qual_name == name,
-            _ => false,
+        let named = |i: &DefInfo| is(i) && type_named(i, name);
+        let first = match self.unit_type(name, self.unit_base) {
+            UnitType::At(d) if named(&self.info[d.0 as usize]) => return Some(d),
+            UnitType::At(_) | UnitType::Unknown => 0,
+            UnitType::None => self.unit_base,
         };
-        let at = (self.info.iter()).position(|i| is(i) && named(i))?;
-        Some(DefId(at as u32))
+        let at = (self.info.iter().skip(first as usize)).position(named)?;
+        Some(DefId(first + at as u32))
+    }
+
+    /// Where a finished unit has the type named `name`: among the definitions before `end`, each
+    /// decoded when it is read, so a name is looked up in the module it begins with.
+    fn unit_type(&self, name: &str, end: u32) -> UnitType {
+        if end == 0 {
+            return UnitType::Unknown;
+        }
+        // The root module's names say no module, and it is no unit's.
+        let Some((module, own)) = name.split_once("::") else {
+            return UnitType::None;
+        };
+        // A unit has std and maybe packages, no module of the program itself: one of a package goes
+        // before one of the program that is called the same, as its definitions do.
+        let of_path = |dependency: bool| {
+            let mut all = self.modules.iter();
+            all.position(|m| m.path == module && m.is_dependency() == dependency)
+        };
+        let library = match velt_common::std_modules::is_std(module) {
+            true => crate::collect::exports::std_module(self, module),
+            false => of_path(true),
+        };
+        match library.and_then(|m| self.scopes[m].items.get(own)) {
+            Some(Item::Def(d)) if d.0 < end => UnitType::At(*d),
+            None if library.is_none() && of_path(false).is_some() => UnitType::None,
+            _ => UnitType::Unknown,
+        }
     }
 }
+
+/// What [`Ctx::unit_type`] says of a name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnitType {
+    /// The definition its module has under it.
+    At(DefId),
+    /// It is no definition of a unit.
+    None,
+    /// Any definition may have it.
+    Unknown,
+}
+
+/// Is `i` a type definition that types are kept by the name of, and is that `name`?
+fn type_named(i: &DefInfo, name: &str) -> bool {
+    match i {
+        DefInfo::Adt(a) => a.qual_name == name && a.kind != AdtKind::Anon,
+        DefInfo::Enum(e) => e.qual_name == name && !e.is_union,
+        DefInfo::Iface(i) => i.qual_name == name,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+#[path = "field_inference_tests.rs"]
+mod tests;

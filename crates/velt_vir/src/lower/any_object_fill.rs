@@ -159,7 +159,7 @@ impl FnLower<'_, '_> {
                         }
                     }
                 }
-                None => self.any_get_str(&data, &desc, ka, ta),
+                None => self.any_get_name(&data, &desc, name, (ka, ta)),
             }
             if !optional {
                 let mut v = self.any_unbox_member(&tmp, fty);
@@ -273,8 +273,8 @@ impl FnLower<'_, '_> {
 
     /// In `AnyTo` to the union `ty` (`n` variants) of the `any` at `p` (of type `from`, owned)
     /// that holds none of its members, in a program without proxies: an object of another type
-    /// built as the union's first member [`Self::any_object_fill`] fills, into `out`, and on to
-    /// `done`, as sema's conversion of a union in the program's own code does member by member
+    /// built as the first member it fits (any_union_object.rs) of those [`Self::any_object_fill`]
+    /// fills, into `out`, and on to `done`, as sema's conversion of a union in the program's own code does member by member
     /// (`o as Leaf | string`). Glue converts a union this way where the target is a type
     /// argument (`cur as T` of an array view's element, #5312); anything else goes on in the
     /// current block. With proxies it is a view (any_view.rs `union_object_view`).
@@ -287,30 +287,24 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: BlockId,
     ) {
-        for v in 0..n {
-            let [pt] = self.cx.variant_tys(ty, v)[..] else {
-                continue;
-            };
-            if !self.object_fills(pt, false) {
-                continue;
-            }
-            let vt = self.cx.ty(pt);
-            let val = Place::local(self.temp(vt));
-            let made = self.new_block();
-            self.any_object_fill(p, (from, None), pt, &val, made);
-            let other = self.new_block();
-            self.goto(other);
-            self.switch_to(made);
-            let vp = proj(out, Proj::Cast(self.cx.view(ty, v)));
-            self.assign(
-                proj(&vp, Proj::Field(0)),
-                Rvalue::Use(cint(v as i128, Ty::U32)),
-            );
-            self.assign(proj(&vp, Proj::Field(1)), Rvalue::Use(Operand::Copy(val)));
-            self.goto(done);
-            self.switch_to(other);
-            return;
-        }
+        let members: Vec<(u32, TyId)> = (0..n)
+            .filter_map(|v| match self.cx.variant_tys(ty, v)[..] {
+                [pt] if self.object_fills(pt, false) => Some((v, pt)),
+                _ => None,
+            })
+            .collect();
+        self.union_object_member(p, ty, &members, |lw, v, pt| {
+            let vt = lw.cx.ty(pt);
+            let val = Place::local(lw.temp(vt));
+            let made = lw.new_block();
+            lw.any_object_fill(p, (from, None), pt, &val, made);
+            let other = lw.new_block();
+            lw.goto(other);
+            lw.switch_to(made);
+            lw.union_member_into(ty, v, val, out);
+            lw.goto(done);
+            lw.switch_to(other);
+        });
     }
 }
 
@@ -436,10 +430,12 @@ impl FnLower<'_, '_> {
         // has no view (`add_proxiable`): it is filled from the function.
         let viewless = value || function || self.cx.is_function_object(ty);
         !((self.cx.hir.dyn_members().is_none() && !direct)
+            || self.cx.uncopied(ty)
             || (self.cx.boxing.proxies_anywhere.get() && !viewless)
             || self.record_fill >= super::any_record::FILL_DEPTH
             || !(a.kind == hir::AdtKind::Anon || value)
-            || a.fields.is_empty()
+            // An `{}` where the program reads all of its keys (extra_keys.rs).
+            || (a.fields.is_empty() && self.cx.extras_slot(ty).is_none())
             || (a.fields.iter().enumerate())
                 .any(|(i, f)| f.name.starts_with('#') && (i, f.name.as_str()) != (0, "#call"))
             || self.prelude_record(ty).is_some())
@@ -481,7 +477,7 @@ impl FnLower<'_, '_> {
         let o = Operand::Copy(Place::local(obj));
         let vt = self.obj_vtable(o.clone(), src);
         let entry = self.dispatch(vt, i128::from(slot));
-        let v = self.call_ptr(entry, o, &[], Some(&modes), (r.ret, None, false));
+        let v = self.call_ptr(entry, o, &[], Some(&modes), (r.ret, None, None));
         self.any_box_result(v, &r, out);
     }
 

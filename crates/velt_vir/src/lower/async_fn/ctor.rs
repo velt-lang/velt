@@ -27,6 +27,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         info: &AsyncInfo,
         dst: &Place,
         vals: Vec<Option<Operand>>,
+        spawned: bool,
     ) {
         self.assign(proj(dst, Proj::Field(0)), Rvalue::Use(cint(0, Ty::U32)));
         for (i, v) in vals.into_iter().enumerate() {
@@ -35,10 +36,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
         }
         // The async context's frame (context.rs): the current one, or the empty context for a
-        // task that may run on another thread (a spawn transfers its arguments), where the
-        // frame's plain count could not go.
+        // task that may run on another thread (`spawned`), where the frame's plain count could
+        // not go.
         if let (Some(field), Some(ty)) = (info.ctx, self.cx.context_frame_ty()) {
-            let v = self.context_capture(ty, self.transfer_args);
+            let v = self.context_capture(ty, spawned);
             self.store(proj(dst, Proj::Field(field)), v);
         }
     }
@@ -142,6 +143,26 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if lw.copies_captures(def) {
             lw.cycle_safepoint_copying();
         }
+        // Called for a task: a capture and an argument that reach one object or function get one
+        // copy of it, the transfer's that made this environment and the arguments (#7291).
+        let given = match env {
+            Some(env)
+                if lw.copied_captures(def) > 0 && lw.has_xfer() && lw.captures_meet_args(def) =>
+            {
+                Some(lw.xfer_parked_for(Operand::Copy(Place::local(env))))
+            }
+            _ => None,
+        };
+        if let (Some(given), Some(env)) = (&given, env) {
+            let env = Operand::Copy(Place::local(env));
+            lw.when_given(given, |lw| lw.park_transfer(env, false));
+        }
+        // Two captures that reach one object get one copy of it (#6555).
+        let as_one = lw.copied_captures(def) > 1;
+        if as_one {
+            let fns = lw.value_captures(def).iter().any(|c| lw.cx.reaches_fn(c.2));
+            lw.xfer_begin_here(fns);
+        }
         let mut vals = vec![];
         for (k, (p, inc)) in f.params.iter().zip(incoming).enumerate() {
             if let Some((rk, v)) = &rest_val {
@@ -158,9 +179,25 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 _ => None,
             });
         }
+        if as_one {
+            lw.xfer_end();
+        }
+        if let (Some(given), Some(env)) = (&given, env) {
+            let env = Operand::Copy(Place::local(env));
+            lw.when_given(given, |lw| lw.park_transfer(env, true));
+        }
         let s = lw.temp(Ty::Agg(info.state));
-        lw.init_state(&info, &Place::local(s), vals);
+        lw.init_state(&info, &Place::local(s), vals, false);
         (lw, params, info, s, out)
+    }
+
+    /// `f`, where the condition `given` holds.
+    fn when_given(&mut self, given: &Operand, f: impl FnOnce(&mut Self)) {
+        let next = self.new_block();
+        self.when(given.clone(), next);
+        f(self);
+        self.goto(next);
+        self.switch_to(next);
     }
 
     /// Does a call of async closure `def` copy an object it captured ([`take_capture`](Self::take_capture)'s
@@ -174,6 +211,22 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let ty = self.sub(f.body.locals[c.inner.0 as usize].ty);
             matches!(c.mode, PassMode::Owned) && self.cx.needs_drop(ty)
         })
+    }
+
+    /// How many captures each call of closure `def` copies ([`take_capture`](Self::take_capture)).
+    fn copied_captures(&mut self, def: DefId) -> usize {
+        let f = self.cx.fn_def(def);
+        if f.is_generator || f.shares_captures {
+            return 0;
+        }
+        let mut n = 0;
+        for c in f.captures.iter().filter(|c| c.mode == PassMode::Owned) {
+            let l = &f.body.locals[c.inner.0 as usize];
+            let ty = self.sub(l.ty);
+            let copied = !l.boxed && !l.weak && self.cx.unshareable_part(ty).is_none();
+            n += usize::from(copied && self.cx.root_holds_counted(ty));
+        }
+        n
     }
 
     /// Capture `k` of async or generator closure `def`, taken from the environment for the
@@ -312,6 +365,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 Some(Place::local(d)),
                 false,
             );
+            lw.report_dropped(def, targs, st, d);
         }
         lw.terminate(Terminator::Return(unit()));
         let sym = format!("{}${what}", lw.cx.instance_symbol(&name, targs));
@@ -328,14 +382,43 @@ impl<'c, 'h> FnLower<'c, 'h> {
     ) -> Option<(AsyncInfo, Local)> {
         let info = self.cx.async_info(def, targs)?;
         let modes: Vec<PassMode> = self.cx.fn_def(def).params.iter().map(|p| p.mode).collect();
-        let vals = self.async_args(args, &modes);
+        let mut vals = self.spawned_args(args, &modes);
+        // The task may run on another thread: its arguments are transferred.
+        let owned: Vec<Option<TyId>> = (args.iter().zip(&modes))
+            .map(|(a, m)| self.state_owns(a, *m).then_some(a.ty))
+            .collect();
+        self.transfer_given(&mut vals, &owned);
         let s = self.temp(Ty::Agg(info.state));
-        self.init_state(&info, &Place::local(s), vals);
+        self.init_state(&info, &Place::local(s), vals, true);
         Some((info, s))
     }
 
-    /// Initial state of an async closure literal `def` taking no arguments, filled directly from
-    /// the captured variables (owned captures are moved in).
+    /// The arguments `args` of a spawned call of an async function, as
+    /// [`async_args`](Self::async_args) gives them for its state, without the temporaries made
+    /// for them.
+    fn spawned_args(&mut self, args: &[hir::Expr], modes: &[PassMode]) -> Vec<Option<Operand>> {
+        self.start_given();
+        let mut vals = self.async_args(args, modes);
+        let mut tied = false;
+        for ((v, a), mode) in vals.iter_mut().zip(args).zip(modes) {
+            let Some(v) = v else { continue };
+            let borrowed = matches!(mode, PassMode::Borrow | PassMode::BorrowMut);
+            if borrowed && (self.needs_drop(a.ty) || !self.vty(a.ty).is_scalar()) {
+                tied = true;
+            } else if !self.dead() && self.temps_owned() > 0 {
+                let ty = self.sub(a.ty);
+                *v = self.read_given(v, ty);
+            }
+        }
+        let given: Vec<_> = (vals.iter().zip(args))
+            .filter_map(|(v, a)| Some((v.clone()?, a.ty)))
+            .collect();
+        self.end_given(&given, &[], tied);
+        vals
+    }
+
+    /// Initial state of a spawned async closure literal `def` taking no arguments, filled directly
+    /// from the captured variables (owned captures are moved in).
     pub(in crate::lower) fn state_from_closure(
         &mut self,
         def: DefId,
@@ -343,10 +426,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let targs = self.targs.clone();
         let info = self.cx.async_info(def, &targs)?;
         let f = self.cx.fn_def(def);
-        let mut vals = vec![];
+        let (mut vals, mut owned) = (vec![], vec![]);
         for p in &f.params {
             let cap = f.captures.iter().find(|c| c.inner == p.local);
             let v = cap.and_then(|c| {
+                if let Some(v) = self.captured_part(f, c) {
+                    return Some(v);
+                }
                 let outer = self.local_target(c.outer)?;
                 let ty = self.info[c.outer.0 as usize].ty;
                 if c.counted {
@@ -358,12 +444,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
                         _ => Operand::Copy(outer),
                     },
                     // Like a closure environment (closure.rs `build_env`): a shared capture is
-                    // another reference, and a value entering a spawned task is transferred.
-                    PassMode::Owned if c.share => {
-                        let v = self.share_value(Operand::Copy(outer), ty);
-                        self.maybe_transfer(v, ty)
-                    }
-                    PassMode::Owned => self.maybe_transfer(Operand::Copy(outer), ty),
+                    // another reference.
+                    PassMode::Owned if c.share => self.share_value(Operand::Copy(outer), ty),
+                    PassMode::Owned => Operand::Copy(outer),
                     PassMode::Copy => self.capture_copy(Operand::Copy(outer), ty),
                 })
             });
@@ -371,9 +454,17 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.mark_moved(c.outer);
             }
             vals.push(v);
+            owned.push(cap.and_then(|c| {
+                let ty = self.info[c.outer.0 as usize].ty;
+                let owns =
+                    c.mode == PassMode::Owned || c.mode == PassMode::Copy && self.needs_drop(ty);
+                owns.then_some(ty)
+            }));
         }
+        // The task may run on another thread: its captures are transferred.
+        self.transfer_given(&mut vals, &owned);
         let s = self.temp(Ty::Agg(info.state));
-        self.init_state(&info, &Place::local(s), vals);
+        self.init_state(&info, &Place::local(s), vals, true);
         Some((info, s))
     }
 }

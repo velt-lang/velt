@@ -419,10 +419,10 @@ fn an_installed_toolchain_s_generator_host_is_run_until_std_changes() {
         .filter(|l| l.starts_with("serves "))
         .collect();
     let declared = std_generators();
-    assert!(declared.len() >= 15, "{declared:?}");
+    assert!(declared.len() >= 12, "{declared:?}");
     assert_eq!(serves, declared);
 
-    // Deep equality, a replacer and `velt/db`, whose code asks for JSON's.
+    // Deep equality and a replacer, whose code asks for JSON's.
     let probe = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/src/generate/shipped_probe.velt"

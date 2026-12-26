@@ -51,6 +51,8 @@ mod rewrite;
 mod simplify;
 pub(crate) mod step_counter;
 
+use std::borrow::Cow;
+
 use velt_vir::math::MathOp;
 use velt_vir::vir::{
     AggId, AggLayout, Callee, ExternFn, ExternId, Function, Intrinsic, Local, Operand, Rvalue,
@@ -99,7 +101,7 @@ pub(crate) fn int32_helpers(funcs: &[Function]) -> Vec<bool> {
 
 /// The program-wide names `numrep` recognizes.
 pub(crate) struct Env<'p> {
-    externs: &'p [ExternFn],
+    externs: Cow<'p, [ExternFn]>,
     /// Per function: is it (an instance of) the prelude's `floatIndex`?
     float_index: Vec<bool>,
     /// Per function: is it (an instance of) std's `charCodeAtWide`, `s.charCodeAt(i)` past the
@@ -145,13 +147,26 @@ impl<'p> Env<'p> {
             .map(|a| a.fields.iter().map(|f| f.0).collect())
             .collect();
         Env {
-            externs,
+            externs: Cow::Borrowed(externs),
             float_index,
             char_code_at,
             array,
             field_tys,
             params,
             formatters: print::pairs(funcs),
+        }
+    }
+
+    /// The same, borrowing nothing of the program.
+    pub fn owned(self) -> Env<'static> {
+        Env {
+            externs: Cow::Owned(self.externs.into_owned()),
+            float_index: self.float_index,
+            char_code_at: self.char_code_at,
+            array: self.array,
+            field_tys: self.field_tys,
+            params: self.params,
+            formatters: self.formatters,
         }
     }
 
@@ -167,7 +182,7 @@ impl<'p> Env<'p> {
         match callee {
             Callee::Func(f) => self.char_code_at.get(f.0 as usize) == Some(&true),
             Callee::Extern(e) => self.symbol(*e) == velt_vir::math::CHAR_CODE_AT_ENTRY,
-            Callee::Ptr { .. } => false,
+            Callee::Ptr(_) => false,
         }
     }
 

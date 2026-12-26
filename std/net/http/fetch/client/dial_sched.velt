@@ -46,7 +46,7 @@ export function reactorUp(): bool {
 export async function dialPlain(
   addr: string,
   signal: AbortSignal | null,
-): Promise<TcpStream, IoError | AbortError> {
+): Promise<TcpStream> throws IoError | AbortError {
   return TcpStream.ofHandle(await dialSocket(addr, signal));
 }
 
@@ -54,7 +54,7 @@ export async function dialPlain(
 export async function dialFd(
   addr: string,
   signal: AbortSignal | null,
-): Promise<u64, IoError | AbortError> {
+): Promise<u64> throws IoError | AbortError {
   return await dialSocket(addr, signal);
 }
 
@@ -71,7 +71,7 @@ export async function dialTls(
   alpn: string,
   tls: TlsOn,
   signal: AbortSignal | null,
-): Promise<TcpStream, IoError | AbortError> {
+): Promise<TcpStream> throws IoError | AbortError {
   const start = wt.now();
   const fd = await dialSocket(addr, signal);
   const spent = ((wt.now() - start) / 1000000) as i64;
@@ -92,7 +92,7 @@ export async function tlsOn(
   alpn: string,
   left: i64,
   signal: AbortSignal | null,
-): Promise<u64, IoError | AbortError> {
+): Promise<u64> throws IoError | AbortError {
   const r = await hookCall("sched_tls_handshake", fd, serverName, ca, alpn, left, signal);
   if (r.code === 0) {
     return r.value;
@@ -110,7 +110,7 @@ export async function tlsOn(
 async function dialSocket(
   addr: string,
   signal: AbortSignal | null,
-): Promise<u64, IoError | AbortError> {
+): Promise<u64> throws IoError | AbortError {
   if (signal != null) {
     signal.throwIfAborted();
   }
@@ -142,9 +142,10 @@ async function dialSocket(
   try {
     return unwrapIo(r);
   } catch (e) {
-    throw e.message.startsWith("fetch failed")
-      ? e
-      : new IoError(e.code, `fetch failed: ${e.message}`);
+    if (e instanceof IoError && e.message.startsWith("fetch failed")) {
+      throw e;
+    }
+    throw new IoError(e instanceof IoError ? e.code : "EIO", `fetch failed: ${e.message}`);
   }
 }
 

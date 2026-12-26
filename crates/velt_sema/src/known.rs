@@ -30,10 +30,10 @@ pub(crate) enum PreludeClass {
 pub(crate) struct PreludeClasses([std::cell::OnceCell<DefId>; 4]);
 
 /// The interfaces a generator may be declared to return (`Generator<T, E>` implements them).
-const SYNC_RESULTS: [&str; 4] = ["Iterator", "Iterable", "IterableIterator", "IteratorObject"];
+pub const SYNC_RESULTS: [&str; 4] = ["Iterator", "Iterable", "IterableIterator", "IteratorObject"];
 
-/// The interfaces an async generator may be declared to return.
-const ASYNC_RESULTS: [&str; 3] = ["AsyncIterator", "AsyncIterable", "AsyncIterableIterator"];
+/// Those of an async generator.
+pub const ASYNC_RESULTS: [&str; 3] = ["AsyncIterator", "AsyncIterable", "AsyncIterableIterator"];
 
 /// How many levels of fields, elements and payloads the searches for a resource look through: a
 /// generic type that grows as it recurses (`class A<T> { next: A<T[]> }`) has no end.
@@ -148,7 +148,7 @@ impl Ctx<'_> {
             return true;
         }
         match self.unit_sums.places.get(d.0 as usize) {
-            Some(&(_, m)) if m != crate::units::NO_MODULE => {
+            Some((_, m)) if m != crate::units::NO_MODULE => {
                 let module = &self.modules[m as usize];
                 !module.extra
                     || (crate::object_view_demand::proxy_module(&module.path)
@@ -160,6 +160,10 @@ impl Ctx<'_> {
 
     /// Does the program load std's class `name` ([`Self::prelude_adt`], [`Self::loads_def`])?
     pub(crate) fn loads_adt(&self, name: &str) -> bool {
+        #[cfg(test)]
+        if name == "Proxy" && crate::units::codec::hook::proxies(self) {
+            return false;
+        }
         self.prelude_adt(name).is_some_and(|d| self.loads_def(d))
     }
 
@@ -172,10 +176,11 @@ impl Ctx<'_> {
     /// module demanded where the check can load: `None` where it cannot be had. A check with a
     /// loader that lacks it reports an internal error (#2197: a hook the compiler calls is always
     /// there); only a check without one (the editor's, `velt check --perf`) does without it, and
-    /// the caller then leaves the construct as it was written.
+    /// the caller then leaves the construct as it was written. (A kept check's reload has none
+    /// either: it is refused, `Ctx::std_missed`.)
     pub(crate) fn hook_fn(&mut self, hook: &'static Hook, span: Span) -> Option<DefId> {
         let qualified = hook.qualified();
-        if self.loads.is_some() && self.std_def(&qualified).is_none() {
+        if self.loads_std() && self.std_def(&qualified).is_none() {
             self.demand_std(&hook.module());
         }
         match self.std_def(&qualified) {
@@ -205,21 +210,24 @@ impl Ctx<'_> {
             let Some(msg) = hook.map(missing_hook) else {
                 continue;
             };
-            if !self.diags.iter().any(|d| d.message == msg) {
+            if !self.all_diags().any(|d| d.message == msg) {
                 self.error(velt_common::Diagnostic::error(msg, Span::DUMMY));
             }
         }
     }
 
     /// Does the private field `private_to`/`name` hold data that JSON may skip? Only the
-    /// prelude `Error`'s `#name` and `#named` (behind `e.name`) and `#stack` (behind `e.stack`): they are no
-    /// runtime handles, so error classes keep their JSON form (written without them, as Node
-    /// leaves out a `name` from the prototype and the non-enumerable `stack`; decoded with their
-    /// defaults).
+    /// prelude `Error`'s `#name` and `#named` (behind `e.name`) and `#extras` (behind `e.stack` and
+    /// `e.cause`), and `AggregateError`'s `#errors`: they are no runtime handles, so error classes
+    /// keep their JSON form (written without them, as Node leaves out a `name` from the prototype
+    /// and the non-enumerable `stack`, `cause` and `errors`; decoded with their defaults).
     pub(crate) fn plain_private(&self, private_to: Option<DefId>, name: &str) -> bool {
-        matches!(name, "#name" | "#named" | "#stack")
-            && private_to.is_some()
-            && private_to == self.prelude_adt("Error")
+        let class = match name {
+            "#name" | "#named" | "#extras" => "Error",
+            "#errors" => "AggregateError",
+            _ => return false,
+        };
+        private_to.is_some() && private_to == self.prelude_adt(class)
     }
 
     /// An ADT exported by the prelude under `name`, or the compiler hook class with qualified
@@ -282,7 +290,7 @@ impl Ctx<'_> {
 
     /// [`Self::prelude_adt`] of `c`, kept once found: a prelude class's def never changes, and
     /// one not loaded yet is looked up again.
-    fn prelude_class(&self, c: PreludeClass) -> Option<DefId> {
+    pub(crate) fn prelude_class(&self, c: PreludeClass) -> Option<DefId> {
         let cell = &self.prelude_classes.0[c as usize];
         if let Some(d) = cell.get() {
             return Some(*d);
@@ -310,6 +318,13 @@ impl Ctx<'_> {
     /// Is `d` the prelude's `Generator` or `AsyncGenerator` class?
     pub fn is_generator_class(&self, d: DefId) -> bool {
         Some(d) == self.generator_class() || Some(d) == self.async_generator_class()
+    }
+
+    /// Is `d` one of the interfaces that generators implement (`Iterable<T, E>`,
+    /// `AsyncIterator<T, E>`)?
+    pub(crate) fn is_iteration(&self, d: DefId) -> bool {
+        let named = |n: &&str| self.prelude_iface(n) == Some(d);
+        SYNC_RESULTS.iter().any(named) || ASYNC_RESULTS.iter().any(named)
     }
 
     /// `(def, [T, E])` when `t` is a type a generator may be declared to return:
@@ -388,7 +403,7 @@ impl Ctx<'_> {
             }
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return true;
             }
@@ -411,18 +426,12 @@ impl Ctx<'_> {
             .all(|p| self.frozen_readable_in(p, frozen, seen))
     }
 
-    /// Is `d` a generic type that refers to itself at a growing type argument? Asked only of a
-    /// type whose arguments nest deeper than `types::MAX_ARG_DEPTH`.
-    pub(crate) fn expansive(&self, d: DefId) -> bool {
-        crate::expansive_types::is_expansive(self, d)
-    }
-
     /// Does some class extend class `d`? Looked for among the object type defs (`adt_defs`): a
     /// class with no subclass went through every def at each question.
     pub(crate) fn has_subclass(&self, d: DefId) -> bool {
         let is_class = |s: DefId| self.adt(s).is_some_and(|a| a.kind == AdtKind::Class);
-        is_class(d)
-            && (self.adt_defs().iter()).any(|&s| s != d && is_class(s) && self.class_extends(s, d))
+        let of = || self.classes_asked(crate::units::asked::Question::Subclasses(d));
+        is_class(d) && (of().iter()).any(|&s| s != d && is_class(s) && self.class_extends(s, d))
     }
 
     /// Does a value of type `t` hold a function value (in a field, element or payload)?
@@ -440,7 +449,7 @@ impl Ctx<'_> {
             TyKind::Shared(_) | TyKind::Dyn(..) => return false,
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return false;
             }
@@ -477,7 +486,7 @@ impl Ctx<'_> {
             TyKind::Shared(_) | TyKind::FnPtr { .. } | TyKind::Dyn(..) => return false,
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return false;
             }
@@ -561,16 +570,6 @@ impl Ctx<'_> {
         }
     }
 
-    /// `struct Mutex<T> { lock: u64; value: T }` from the prelude.
-    pub fn mutex_ty(&self) -> Option<DefId> {
-        self.prelude_class(PreludeClass::Mutex)
-    }
-
-    /// `struct RwLock<T> { lock: u64; value: T }` from the prelude.
-    pub fn rwlock_ty(&self) -> Option<DefId> {
-        self.prelude_class(PreludeClass::RwLock)
-    }
-
     /// `struct Atomic<T> { v: T }` from the prelude (docs/internals/design/atomics.md).
     pub fn atomic_ty(&self) -> Option<DefId> {
         self.prelude_adt("Atomic")
@@ -609,7 +608,7 @@ impl Ctx<'_> {
             TyKind::Adt(d, _) if Some(d) == self.atomic_ty() => return true,
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return false;
             }
@@ -646,30 +645,6 @@ impl Ctx<'_> {
             TyKind::Adt(d, args) if Some(*d) == self.atomic_ty() => args.first().copied(),
             _ => None,
         }
-    }
-
-    /// `T` of a `Mutex<T>` or `RwLock<T>` receiver, or a `shared` one: a lock word and a value,
-    /// reached only through the lock.
-    pub fn mutex_value(&self, t: TyId) -> Option<TyId> {
-        let m = match self.ty.kind(t) {
-            TyKind::Shared(inner) => *inner,
-            _ => t,
-        };
-        match self.ty.kind(m) {
-            TyKind::Adt(d, args) if Some(*d) == self.mutex_ty() || Some(*d) == self.rwlock_ty() => {
-                args.first().copied()
-            }
-            _ => None,
-        }
-    }
-
-    /// Is `t` an `RwLock<T>` or `shared<RwLock<T>>`?
-    pub fn is_rwlock(&self, t: TyId) -> bool {
-        let m = match self.ty.kind(t) {
-            TyKind::Shared(inner) => *inner,
-            _ => t,
-        };
-        matches!(self.ty.kind(m), TyKind::Adt(d, _) if Some(*d) == self.rwlock_ty())
     }
 
     /// The integer type of a `shared<int>` receiver whose atomics the runtime provides (64-bit).

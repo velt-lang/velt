@@ -1,0 +1,6 @@
+async_return_wrong_branch.velt:7:18: error: mismatched types
+async_return_wrong_branch.velt:11:14: error: mismatched types
+async_return_wrong_branch.velt:16:7: error: mismatched types
+async_return_wrong_branch.velt:21:26: error: mismatched types
+async_return_wrong_branch.velt:24:49: error: mismatched types
+async_return_wrong_branch.velt:26:5: error: mismatched types

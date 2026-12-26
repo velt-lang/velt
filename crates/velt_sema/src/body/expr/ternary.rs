@@ -26,6 +26,9 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let soft = self.soft_cond.take() == Some(span) && exp.is_some();
+        // Returned from an async function: each branch is, as in `if (c) return a; return b;`.
+        let returned = self.returned_cond.filter(|r| r.0 == span).map(|r| r.1);
+        let exp = returned.or(exp);
         let (when_true, when_false) = self.narrowing(cond);
         let c = self.cond(cond);
         let exp = exp.or_else(|| self.nothings_conditional_ty(then, els));
@@ -60,8 +63,13 @@ impl FnCx<'_, '_> {
             let nested = from_branch && matches!(inner.kind, ast::ExprKind::Cond { .. });
             s.soft_cond = nested.then_some(inner.span);
             let dead = known.is_some_and(|k| std::ptr::eq(e, if k { els } else { then }));
-            let h = s.dead_if(dead, |s| {
-                s.expr(lit.as_ref().unwrap_or(e), hint, Want::Move)
+            let h = s.dead_if(dead, |s| match returned {
+                Some(ret) => match s.async_returned(e, ret) {
+                    h if h.ty == ret || h.ty == s.cx.ty.never => h,
+                    // Reported there.
+                    h => s.error_expr(h.span),
+                },
+                None => s.expr(lit.as_ref().unwrap_or(e), hint, Want::Move),
             });
             if outer.is_some_and(|t| h.ty != t) && s.plain_type(h.ty) {
                 (plain_arms.borrow_mut()).push((std::ptr::from_ref(e), h.clone()));
@@ -143,7 +151,7 @@ impl FnCx<'_, '_> {
             let f = self.beside_f32s(&before, |s| branch(s, els, &when_false, h));
             self.meet_narrowing(&after);
             // Each is a member of the union expected.
-            apart |= exp.is_some_and(|e| self.members_apart((e, span), (then, t.ty), (els, f.ty)));
+            apart |= exp.is_some_and(|e| self.members_apart(e, t.ty, f.ty));
             (t, f)
         };
         // Two texts are a text, as under a condition that narrows nothing, not two values of the
@@ -241,7 +249,8 @@ impl FnCx<'_, '_> {
     }
 
     /// The `any` an arm `h` converts to the expected type (`AnyTo(x)` with `x` an `any`), unless
-    /// the arm is written as a conversion (`a.v as string`); else `h` itself.
+    /// the arm is written as a conversion (`a.v as string`) or is an object literal with
+    /// accessors, whose view that conversion is; else `h` itself.
     pub(in crate::body) fn unconverted_any(&self, h: hir::Expr, e: &ast::Expr) -> hir::Expr {
         if matches!(
             super::object_builtins::strip_parens(e).kind,
@@ -253,9 +262,13 @@ impl FnCx<'_, '_> {
             H::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyTo),
                 mut args,
-            } if args.len() == 1 && self.is_any(args[0].ty) => args
-                .pop()
-                .unwrap_or_else(|| unreachable!("ICE: AnyTo of one operand without it")),
+            } if args.len() == 1
+                && self.is_any(args[0].ty)
+                && !self.cx.object_impls.views.is_literal(&args[0]) =>
+            {
+                args.pop()
+                    .unwrap_or_else(|| unreachable!("ICE: AnyTo of one operand without it"))
+            }
             kind => hir::Expr { kind, ..h },
         }
     }
@@ -384,7 +397,8 @@ impl FnCx<'_, '_> {
                 Some(_) => {}
             }
         }
-        Some(first.ty)
+        // One function may be called without a parameter that the other needs (`fn_array`).
+        Some(self.all_given(first.ty, 0))
     }
 
     /// Common type of two branches (coercing one to the other, or both to `exp`), else their
@@ -457,8 +471,8 @@ impl FnCx<'_, '_> {
         }
         // Promises join (`c ? Promise.reject(e) : Promise.resolve(1)`, `promise_array`).
         if let Some(j) = self.join_promises(tt, ft) {
-            let t = self.coerce(t, j);
-            let f = self.coerce(f, j);
+            let t = self.convert_literal(t, j, 0);
+            let f = self.convert_literal(f, j, 0);
             return (t, f, j);
         }
         let unit = self.cx.ty.unit;
@@ -508,5 +522,20 @@ pub(super) fn kept_arm(e: &ast::Expr, plain: bool) -> bool {
         _ if plain_str(e).is_some() => plain,
         ast::ExprKind::Cond { then, els, .. } => kept_arm(then, plain) && kept_arm(els, plain),
         _ => false,
+    }
+}
+
+/// The conditional that `e` is (`true`), or that its `??` or `||` gives (`a ?? (c ? x : y)`).
+pub(super) fn returned_cond(e: &ast::Expr) -> Option<(Span, bool)> {
+    use ast::{BinaryOp as B, ExprKind as E};
+    let e = super::object_builtins::strip_parens(e);
+    match &e.kind {
+        E::Cond { .. } => Some((e.span, true)),
+        E::Binary {
+            op: B::Or | B::Nullish,
+            rhs,
+            ..
+        } => returned_cond(rhs).map(|(at, _)| (at, false)),
+        _ => None,
     }
 }

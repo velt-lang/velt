@@ -1,0 +1,144 @@
+// check: no leaks
+// An array pattern of an `any` throws a `TypeError` where the value isn't iterable (#6853). It is never
+// a compile error: a comparator, a `toString`, a getter and a function type without `throws` may hold
+// one, and a `catch` around a pattern still takes the error.
+{
+  const rows: any[] = [
+    [1, 2],
+    [3, 4],
+  ];
+  console.log(rows.sort(([a]: any, [b]: any) => b - a));
+  console.log(
+    rows.filter(([a]: any) => a > 1),
+    rows.map(([a, b]) => a + b),
+    rows.reduce((n: number, [a]: any) => n + a, 0),
+  );
+  rows.forEach(([a]) => console.log(a));
+  const by = (x: any, y: any): number => {
+    const [a] = x;
+    const [b] = y;
+    return a - b;
+  };
+  console.log(rows.sort(by));
+  const f: (r: any) => number = ([a]) => a;
+  console.log(f(rows[0]));
+  const nested: any[] = [[[1], 2]];
+  console.log(nested.sort(([[a]]: any, [[b]]: any) => a - b));
+  try {
+    console.log(
+      ((r: any) => {
+        const [a] = r;
+        return a;
+      })(5),
+    );
+  } catch (e) {
+    console.log((e as Error).name);
+  }
+}
+{
+  const rows: any[] = [
+    [3, "c"],
+    [1, "a"],
+    [2, "b"],
+  ];
+  console.log(rows.toSorted(([a]: any, [b]: any) => a - b));
+  class P {
+    constructor(public raw: any) {}
+    toString(): string {
+      const [a, b] = this.raw;
+      return `${a}:${b}`;
+    }
+    valueOf(): number {
+      const [a] = this.raw;
+      return a;
+    }
+    get first(): any {
+      const [a] = this.raw;
+      return a;
+    }
+    toJSON(): any {
+      const [a] = this.raw;
+      return a;
+    }
+  }
+  const p = new P([4, 5]);
+  console.log(`${p}`, String(p), p.valueOf(), p.first, JSON.stringify({ p }), p.toString());
+  type F = (r: any) => number;
+  const f: F = ([a]) => a;
+  const g: F = (r) => {
+    const [a] = r;
+    return a;
+  };
+  console.log(f(rows[0]), g(rows[1]));
+  interface H {
+    on(r: any): string;
+  }
+  const h: H = {
+    on([, b]: any) {
+      return b;
+    },
+  };
+  console.log(h.on(rows[2]));
+  class I implements H {
+    on(r: any): string {
+      const [, b] = r;
+      return b;
+    }
+  }
+  const i: H = new I();
+  console.log(i.on(rows[0]));
+  const m = new Map<string, any>([
+    ["x", [1, 2]],
+    ["y", [3, 4]],
+  ]);
+  m.forEach(([a, b]) => console.log(a, b));
+  const objs: any[] = [
+    { v: [2, 1], n: 1 },
+    { v: [1, 2], n: 2 },
+  ];
+  console.log(objs.sort(({ v: [a] }: any, { v: [b] }: any) => a - b).map(({ n }: any) => n));
+  console.log(objs.sort(({ n: a }: any, { n: b }: any) => a - b).map((o) => o.n));
+  console.log(
+    rows.map((r) => r).sort((x, y) => {
+      const [a] = x;
+      const [b] = y;
+      return b - a;
+    }),
+  );
+  console.log(
+    Array.from(rows, ([a]: any) => a),
+    rows.some(([a]: any) => a > 2),
+    rows.every(([a]: any) => a > 2),
+    rows.find(([a]: any) => a === 2),
+    rows.findIndex(([a]: any) => a === 2),
+    rows.flatMap(([a, b]: any) => [a, b]),
+  );
+  console.log(
+    [..."abc"].map((c, i) => {
+      let x: any;
+      let y: any;
+      [x, y] = rows[i];
+      return c + x + y;
+    }),
+  );
+  const cmp = ([a]: any, [b]: any): number => a - b;
+  const wrapped = (x: any, y: any): number => cmp(x, y);
+  console.log(rows.sort(cmp), rows.sort(wrapped));
+  "k=v".replace(/(k)=(v)/, (...args: any[]) => {
+    const [all, k] = args as any;
+    console.log(all, k);
+    return "";
+  });
+}
+
+class Bad extends Error {
+  constructor(readonly at: any) {
+    super("bad");
+  }
+  toString(): string {
+    const [line, column] = this.at;
+    return `bad at ${line}:${column}`;
+  }
+}
+
+console.log(new Bad([1, 2]).toString(), `${new Bad([3, 4])}`);

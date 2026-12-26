@@ -51,10 +51,7 @@ impl FnLower<'_, '_> {
             } if self.cx.is_async_fn(*d) => {
                 let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
                 if self.cx.async_info(*d, &targs).is_some() {
-                    // The task may run on another thread: its arguments are transferred.
-                    self.transfer_args = true;
                     let state = self.state_from_call(*d, &targs, args);
-                    self.transfer_args = false;
                     state.map(|(info, s)| self.value_future(*d, &targs, &info, s, detached))
                 } else {
                     None
@@ -63,10 +60,7 @@ impl FnLower<'_, '_> {
             _ => match async_closure_literal(p) {
                 Some(d) if self.cx.is_async_fn(d) => {
                     let targs = self.targs.clone();
-                    // The task may run on another thread: its captures are transferred.
-                    self.transfer_args = true;
                     let state = self.state_from_closure(d);
-                    self.transfer_args = false;
                     state.map(|(info, s)| self.value_future(d, &targs, &info, s, detached))
                 }
                 _ => None,
@@ -113,7 +107,9 @@ impl FnLower<'_, '_> {
         let fut = match self.kind(p.ty) {
             TyKind::Closure(_) | TyKind::FnPtr { .. } => {
                 let v = self.call_indirect(p, &[], pty, false);
-                self.take_owned(v)
+                let v = self.take_owned(v);
+                self.start_staying(p, &v, pty);
+                v
             }
             _ if dynamic_call(p) => {
                 // The callee keeps a share of each argument: they are copies for the task,
@@ -128,6 +124,7 @@ impl FnLower<'_, '_> {
                     "ICE: spawned call did not take transfer_call"
                 );
                 self.pop_scope();
+                self.start_staying(p, &fut, pty);
                 fut
             }
             _ => match self.spawned_all(spawned(p), pty) {

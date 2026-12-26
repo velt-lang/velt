@@ -8,6 +8,9 @@
 //! The apps that open windows ([`WINDOWED`]) run on Linux only, against an X server of their own
 //! (`Xvfb`, crates/veltc/tests/xvfb), as packages/gui's own tests do.
 //!
+//! Every app's programs are checked too (`velt check`), also those of an app without tests, and those
+//! its tests don't reach; those of an app that opens windows on Linux only here as well.
+//!
 //! Filter with `VELT_EXAMPLE_APPS=<name>` (several separated by `,`).
 
 use std::path::{Path, PathBuf};
@@ -19,11 +22,26 @@ mod xvfb;
 /// The apps that open windows (packages/gui, whose only backend yet is X11).
 const WINDOWED: &[&str] = &["counter-window"];
 
+/// The programs that import npm packages, which are not in the repository: checked where they are
+/// installed (`node_modules` beside the app's `package.json`).
+const NEEDS_NPM: &[&str] = &[
+    "sigx-fullstack/server/main.velt",
+    "sigx-ssr/app/src/server.velt",
+];
+
+/// The names of the files that are programs.
+const PROGRAMS: &[&str] = &["main.velt", "server.velt", "demo.velt"];
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
         .expect("repo root")
+}
+
+/// Does the app `name` build on this system ([`WINDOWED`])?
+fn builds_here(name: &str) -> bool {
+    cfg!(target_os = "linux") || !WINDOWED.contains(&name)
 }
 
 /// The apps with tests, sorted, after the `VELT_EXAMPLE_APPS` filter.
@@ -36,10 +54,7 @@ fn apps(root: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| p.join("tests").is_dir() && p.join("package.velt").is_file())
         .filter(|p| wanted(&p.file_name().unwrap().to_string_lossy()))
-        .filter(|p| {
-            cfg!(target_os = "linux")
-                || !WINDOWED.contains(&&*p.file_name().unwrap().to_string_lossy())
-        })
+        .filter(|p| builds_here(&p.file_name().unwrap().to_string_lossy()))
         .collect();
     apps.sort();
     apps
@@ -96,7 +111,7 @@ fn run_tests(app: &Path) -> Option<String> {
     if let Some(x) = &x {
         command.env("DISPLAY", &x.display);
     }
-    // todo-api builds SQLite with the pinned zig, which this compiler doesn't download: the
+    // counter-window builds GLFW with the pinned zig, which this compiler doesn't download: the
     // machine's, as the app's own home has none.
     let home = vpm::locations::velt_home().expect("a home directory");
     if let Some(zig) = velt_toolchain::zig::installed(&home) {
@@ -183,5 +198,87 @@ fn every_example_app_passes_its_tests() {
             .filter_map(|(app, r)| r.join().unwrap_or_else(|p| Some(panicked(app, p))))
             .collect()
     });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The programs under `dir`, but for tests, what is installed and what is built.
+fn programs(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let (path, name) = (entry.path(), entry.file_name());
+        let name = name.to_string_lossy();
+        if entry.file_type().unwrap().is_dir() {
+            if !["tests", "node_modules", "target"].contains(&&*name) {
+                programs(&path, out);
+            }
+        } else if PROGRAMS.contains(&&*name) {
+            out.push(path);
+        }
+    }
+}
+
+/// `velt check` of `program`: `None` if it passes, else the report.
+fn check(program: &Path, shown: &str) -> Option<String> {
+    let home = test_dir::TestDir::new();
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .arg("check")
+        .arg(program)
+        .env("VELT_HOME", home.path())
+        .env("VELT_REGISTRY", home.path().join("registry"))
+        .env_remove("CLICOLOR_FORCE")
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("run velt check");
+    let said = String::from_utf8_lossy(&out.stderr);
+    (!out.status.success()).then(|| format!("examples/apps/{shown}: `velt check` failed\n{said}"))
+}
+
+/// A program no test imports would break unseen, as the command of `vindex` did.
+#[test]
+fn every_example_app_s_programs_check() {
+    let dir = root().join("examples/apps");
+    let filter = std::env::var("VELT_EXAMPLE_APPS").unwrap_or_default();
+    let mut all = vec![];
+    for app in std::fs::read_dir(&dir).unwrap().flatten() {
+        let name = app.file_name().to_string_lossy().into_owned();
+        if !app.path().is_dir()
+            || !builds_here(&name)
+            || !(filter.is_empty() || filter.split(',').any(|f| f.trim() == name))
+        {
+            continue;
+        }
+        let before = all.len();
+        programs(&app.path(), &mut all);
+        assert!(
+            all.len() > before,
+            "examples/apps/{name} has no program ({PROGRAMS:?})"
+        );
+    }
+    let shown = |p: &Path| {
+        let p = p.strip_prefix(&dir).unwrap();
+        p.to_string_lossy().replace('\\', "/")
+    };
+    all.retain(|p| {
+        let of = shown(p);
+        let installed =
+            (p.ancestors().take_while(|a| *a != dir)).any(|a| a.join("node_modules").is_dir());
+        installed || !NEEDS_NPM.contains(&of.as_str())
+    });
+    all.sort();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failures = std::sync::Mutex::new(vec![]);
+    // A few at a time: each takes some hundred megabytes in a debug compiler.
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(p) = all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    if let Some(why) = check(p, &shown(p)) {
+                        failures.lock().unwrap().push(why);
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

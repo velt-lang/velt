@@ -19,6 +19,17 @@ pub(super) fn is_field_absent(value: &hir::Expr) -> bool {
 }
 
 impl FnLower<'_, '_> {
+    /// Records what writing the absent field `e` of a literal does (`consume`: another reference to
+    /// its nothing), without its code: which types a program counts, and so how its objects are
+    /// laid out, doesn't depend on how many fields its literals leave out.
+    pub(super) fn note_absent(&mut self, e: &hir::Expr) {
+        if self.tracked(e.ty) {
+            let ty = self.sub(e.ty);
+            self.cx.note_share(ty);
+            self.cx.note_tuple_copy(ty);
+        }
+    }
+
     /// `store_assigned` of `value`, then for `Intrinsic::FieldAbsent` the field's presence flag
     /// cleared.
     #[allow(clippy::too_many_arguments)]
@@ -54,6 +65,12 @@ impl FnLower<'_, '_> {
             if self.cx.is_class(bt) {
                 self.class_order_deleted(p, bt, *index);
             }
+            let mut object = p.clone();
+            object.proj.pop();
+            if self.cx.ty(bt) == Ty::Ptr && matches!(object.proj.last(), Some(Proj::Deref(_))) {
+                object.proj.pop();
+            }
+            self.extras_forget(&object, bt, *index);
         }
     }
 

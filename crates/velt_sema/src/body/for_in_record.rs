@@ -13,19 +13,22 @@
 //!     kind k = <forinr#N>.[RECORD_KEY_AT](<forinw#N>, <forink#N>);
 //!     { body }
 //!   }
-//!   // any other body, when the record is held: the parser's loop over the held record
-//!   label: for (kind k of Object.keys(<forinr#N>)) body
+//!   // any other body
+//!   const <forink#N> = <forinr#N>.[RECORD_LOOP_KEYS]();
+//!   label: for (kind k of <forink#N>) {
+//!     if (!<forinr#N>.[RECORD_HAS](k)) continue;
+//!     { body }
+//!   }
 //! }
 //! ```
 //!
-//! (`r` itself where it is not held; a body that is not quiet over a record not held is the
-//! parser's loop as written.)
+//! (`r` itself where it is not held.) The list is a local, so that the loop borrows its keys: they
+//! may be those of a shaped record's shape, which nothing may write (`recordShapedLoopKeys`).
 //!
 //! The walk (std/prelude/record_walk.velt) goes over a plain record live, up to the entries it
 //! had when the loop started, with no array of its keys and no key copied or hashed again; a view
 //! or a record with array-index keys, over a list of its keys, each tested for presence when
-//! reached. The loop over `Object.keys` tests each key for presence too
-//! (`object_keys::for_in_presence_test`): JavaScript visits a key deleted and added again before
+//! reached. The loop over the list tests each key for presence too: JavaScript visits a key deleted and added again before
 //! it is reached, which a live walk would miss. Either way a key the body adds is not visited,
 //! and assigning the variable or property in the body, or in a function it calls, changes
 //! nothing. Any other `for...in` (an `any`, a closed key type, a proxy, a pattern) is the
@@ -65,10 +68,6 @@ impl FnCx<'_, '_> {
         let ast::PatternKind::Ident(key) = &pattern.kind else {
             return false;
         };
-        // The loop written below for a body that is not quiet, over the record held already.
-        if matches!(&obj.kind, E::Ident(id) if id.name.starts_with("<forinr#")) {
-            return false;
-        }
         let Some(t) = self.trial_type(obj) else {
             return false;
         };
@@ -80,17 +79,13 @@ impl FnCx<'_, '_> {
         // The record the loop started on: its variable read again, unless the body may bind it to
         // another record, or the walk would read a property (which may be a getter) at each
         // step. Held by a counted reference, which the body's keyed reads and writes pay for, so
-        // a body that is not quiet keeps the parser's loop as written when it can: over a variable
-        // that nothing the body calls can assign. A property path is held for such a body, which
-        // may assign the property or run code that does.
+        // not where the body isn't quiet but nothing it calls can assign the variable. A property
+        // path is held for such a body, which may assign the property or run code that does.
         let hold = !reevaluable(obj)
             || match live {
                 true => may_rebind(body, obj) || !matches!(obj.kind, E::Ident(_)),
                 false => self.may_change(obj, body),
             };
-        if !live && !hold {
-            return false;
-        }
         let n = self.f.locals.len();
         let syn = Synth::new(span, n);
         self.push_scope_until(span.hi);
@@ -107,16 +102,59 @@ impl FnCx<'_, '_> {
         let mut lp = match live {
             true => self.record_walk(kind, pattern, body, &syn, rec, n, &mut stmts),
             false => {
-                // The parser's loop over the held record's keys (`for_in_presence_test`).
-                let mut iter = iter.clone();
-                if let E::Call { args, .. } = &mut iter.kind {
-                    args[0] = rec;
-                }
+                let list = format!("<forink#{n}>");
+                let keys = velt_common::std_key!(record_loop_keys);
+                let init = syn.method(rec.clone(), keys, vec![]);
+                let init = self.expr(&init, None, Want::Move);
+                self.hidden_local(syn.ident(&list), init, false, &mut stmts);
+                let has = velt_common::std_key!(record_has);
+                // A body that assigns `k` gets a copy: the loop's own name borrows the key.
+                let own = kind != ast::VarKind::Const && may_rebind(body, &syn.name(&key.name));
+                let entry = match own {
+                    true => format!("<forine#{n}>"),
+                    false => key.name.clone(),
+                };
+                let has = syn.method(rec, has, vec![syn.name(&entry)]);
+                let gone = syn.stmt(ast::StmtKind::If {
+                    cond: syn.expr(E::Unary {
+                        op: ast::UnaryOp::Not,
+                        expr: Box::new(has),
+                    }),
+                    then: syn.block(vec![syn.stmt(ast::StmtKind::Continue(None))]),
+                    els: None,
+                });
+                let mut inner = vec![gone];
+                let (kind, pattern) = match own {
+                    true => {
+                        inner.push(syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+                            kind,
+                            pattern: pattern.clone(),
+                            ty: None,
+                            init: Some(syn.name(&entry)),
+                            span: pattern.span,
+                            c_const: false,
+                            c_global: None,
+                        })));
+                        let name = ast::PatternKind::Ident(syn.ident(&entry));
+                        let span = pattern.span;
+                        let id = pattern.id;
+                        (
+                            ast::VarKind::Const,
+                            ast::Pattern {
+                                id,
+                                kind: name,
+                                span,
+                            },
+                        )
+                    }
+                    false => (kind, pattern.clone()),
+                };
+                inner.push(syn.stmt(ast::StmtKind::Block(body.clone())));
                 syn.stmt(ast::StmtKind::ForOf {
                     kind,
-                    pattern: pattern.clone(),
-                    iter,
-                    body: body.clone(),
+                    pattern,
+                    iter: syn.name(&list),
+                    body: syn.block(inner),
                     is_await: false,
                 })
             }

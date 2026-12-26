@@ -3,10 +3,10 @@
 // commands on one shard run as one batch under its lock, and the replies go back in one write.
 import { listen, TcpListener, TcpStream } from "velt/net";
 import { workerCount } from "velt/task";
-import { utf8DecodeLossy } from "velt/encoding";
+import { utf8DecodeLossy, utf8Encode } from "velt/encoding";
 import { execute } from "./commands";
 import { Db } from "./db";
-import { protocolErrorReply, RespParser, Writer } from "./resp";
+import { ProtocolError, protocolErrorReply, RespParser, Writer } from "./resp";
 import { across, Merge, mergeOf, shardOf } from "./shards";
 
 /// Runs `commands` on `db`, their replies into `out`; false when the client quit.
@@ -90,7 +90,7 @@ async function serveClient(conn: TcpStream, shards: shared<Mutex<Db>>[]): Promis
           args = parser.next();
         }
       } catch (e) {
-        protocolError = e.detail;
+        protocolError = e instanceof ProtocolError ? e.detail : utf8Encode(e.message);
       }
       let open = true;
       if (commands.length > 0) {

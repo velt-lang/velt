@@ -26,6 +26,7 @@ pub mod model;
 mod model_adt;
 mod model_key_order;
 pub(crate) mod phase;
+mod plain_data;
 mod quote;
 pub mod spell;
 
@@ -39,6 +40,10 @@ use crate::hir::{AdtKind, DefId};
 /// "<name>", …type arguments>` (written by the driver from [`spell`]), resolved only in
 /// generated files.
 pub const QUALIFIED: &str = "__qualified";
+
+/// What the name of a class starts with that sema itself puts after an `instanceof`, before the
+/// number of its definition: no program can write it.
+pub(crate) const CLASS: &str = "<class>";
 
 /// `__union<[<members>], …type arguments>` in generated code: a generic union at those type
 /// arguments, its members naming its type parameters `__T0`, `__T1`, … (written by the driver
@@ -119,9 +124,12 @@ const GENERATED_SLOTS: usize = 64;
 /// `Ctx` of the check (sema may check again from scratch, with them, `crate::check_timed`).
 pub struct Generator<'a> {
     pub run: &'a GenerateFn<'a>,
-    slots: Vec<std::sync::OnceLock<crate::SourceModule>>,
+    slots: Slots,
     pub(crate) state: std::cell::RefCell<GenState>,
 }
+
+/// The modules a [`Generator`] made, each at a heap address of its own while the vector lives.
+pub(crate) type Slots = Vec<std::sync::OnceLock<crate::SourceModule>>;
 
 /// What a [`Generator`] added during the check.
 #[derive(Default)]
@@ -160,6 +168,12 @@ impl<'a> Generator<'a> {
     pub(crate) fn stopped(&self) -> bool {
         let state = self.state.borrow();
         state.failed || state.restart
+    }
+
+    /// The modules kept, for the kept check that borrows them (`crate::kept::offer`): each stays
+    /// at its heap address.
+    pub(crate) fn into_modules(self) -> Slots {
+        self.slots
     }
 
     /// The modules kept so far, in order.
@@ -293,12 +307,27 @@ impl Ctx<'_> {
         }
     }
 
+    /// The program's generated functions; in a check by units, of std's those the program has
+    /// (`lazy_std::walks`, whose walk is prepared), told by the unit's summary.
+    pub(crate) fn generated_fns(&self) -> impl Iterator<Item = DefId> + '_ {
+        (self.all_generated_fns()).filter(|d| crate::body::lazy_std::walks(self, *d))
+    }
+
+    /// Every generated function there is, in the order of their definitions; std's unit's as its
+    /// summary tells, without reading its other definitions.
+    fn all_generated_fns(&self) -> impl Iterator<Item = DefId> + '_ {
+        let std = &self.unit_sums.generated_fns;
+        let own = (self.unit_base..self.info.len() as u32).map(DefId);
+        (std.iter().copied().filter(|d| d.0 < self.unit_base))
+            .chain(own.filter(|d| self.generator_of(*d).is_some()))
+    }
+
     /// Does the program declare a generated function? (No cost for programs without one.)
     pub(crate) fn has_generated_fns(&self) -> bool {
         // A unit's functions as its summary tells (a std module may be only a stub, with no
         // items, `units::disk`; reading every record would decode it). Below the unit's base
         // there are none outside a check by units.
-        let unit = self.unit_base > 0 && self.unit_sums.generated_fns;
+        let unit = self.unit_base > 0 && !self.unit_sums.generated_fns.is_empty();
         unit || self.modules.iter().any(|m| {
             m.ast.items.iter().any(|i| {
                 matches!(&i.kind, velt_syntax::ast::ItemKind::Function(f) if f.sig.generator.is_some())
@@ -543,7 +572,14 @@ impl Ctx<'_> {
         let TypeExprKind::Named { path, args } = &t.kind else {
             return None;
         };
-        if path.len() != 1 || !self.in_generated_file(t.span) {
+        if path.len() != 1 {
+            return None;
+        }
+        // One that a rewrite of the compiler's names (`body/expr/dispose_iface.rs`).
+        if let Some(d) = path[0].name.strip_prefix(CLASS) {
+            return d.parse().ok().map(DefId);
+        }
+        if !self.in_generated_file(t.span) {
             return None;
         }
         if path[0].name == handles::TYPE {
@@ -600,6 +636,8 @@ fn check_throws(cx: &mut Ctx, bound: &bind::Bound) {
         if cx.fn_info(*g).declared_throws.is_some() {
             continue;
         }
+        // What it may throw through values leaves no generated function.
+        cx.keep_generated(*body);
         let Some(t) = cx.fn_info(*body).throws.filter(|t| !cx.ty.is_bottom(*t)) else {
             continue;
         };
@@ -616,7 +654,8 @@ fn check_throws(cx: &mut Ctx, bound: &bind::Bound) {
 fn functions(cx: &mut Ctx) -> (Vec<GenFunction>, rustc_hash::FxHashMap<DefId, usize>) {
     let mut out = vec![];
     let mut index = rustc_hash::FxHashMap::default();
-    for d in (0..cx.info.len() as u32).map(DefId) {
+    let all: Vec<DefId> = cx.all_generated_fns().collect();
+    for d in all {
         let Some(f) = gen_function(cx, d) else {
             continue;
         };

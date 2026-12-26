@@ -43,7 +43,7 @@ impl Walk<'_, '_> {
                 if direct {
                     let n = self.ret_node(*g);
                     self.connect(n, to);
-                    self.std_result(e, *g, args, to);
+                    self.std_result(e, (*g, targs), args, to);
                 } else {
                     self.unknown(e, to);
                 }
@@ -72,7 +72,8 @@ impl Walk<'_, '_> {
                     callee,
                     args: nodes,
                     span: e.span,
-                    library: self.library,
+                    home: self.home,
+                    owner: self.d,
                     only: cell.then_some(self.d),
                 });
                 if let To::Node(m, _) = to {
@@ -122,7 +123,7 @@ impl Walk<'_, '_> {
                     super::super::unknown_callees::dispatch_targets(self.cx, callee, args);
                 self.g
                     .dispatched_calls
-                    .push((targets, nodes, e.span, self.library));
+                    .push((targets, nodes, e.span, self.home));
                 self.unknown(e, to);
             }
             Callee::Intrinsic(i) => self.intrinsic(e, *i, args, to),
@@ -152,7 +153,7 @@ impl Walk<'_, '_> {
         for (a, l) in args.iter().zip(params) {
             let ty = gf.body.locals[l.0 as usize].ty;
             let n = self.g.node(Node::Local(g, l), ty);
-            self.value(a, To::Node(n, Some((span, self.library))));
+            self.value(a, To::Node(n, Some((span, self.home))));
         }
     }
 }

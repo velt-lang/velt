@@ -35,6 +35,7 @@ use velt_sema::hir::{self, DefId, TyId, TyKind};
 use super::any::{TAG_FUNCTION, TAG_NULL, TAG_OBJECT};
 use super::operand::proj;
 use super::{cint, FnLower};
+use crate::lower::record::Overview;
 use crate::vir::{self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// The class of `Cx::nothing_carrier`.
@@ -49,21 +50,30 @@ const PROXY_VIEW: &str = concat!(
 
 impl super::Cx<'_> {
     /// The pairs of `Program::object_views` whose types lowering tells apart, as it names them.
-    pub(super) fn object_view_pairs(&mut self) -> Vec<(TyId, TyId)> {
+    pub(super) fn object_view_pairs(&mut self, o: Overview<'_>) -> Vec<(TyId, TyId)> {
         let hir = self.hir;
-        (hir.object_views().pairs.iter())
+        (hir.object_views().pairs().all(o).iter())
             .map(|&(s, t)| (self.canon(s), self.canon(t)))
             .filter(|(s, t)| s != t)
             .collect()
     }
 
+    /// Is no object of another type copied to `ty` (`ObjectViews::uncopied`)?
+    pub(super) fn uncopied(&mut self, ty: TyId) -> bool {
+        super::record::answer("uncopied", ty, |o| {
+            let ty = self.canon(ty);
+            let all = self.hir.object_views().uncopied().all(o);
+            all.iter().any(|&t| self.canon(t) == ty)
+        })
+    }
+
     /// Is the conversion of a value written at `span`, in the function being lowered, one of
     /// `Program::object_views`?
     pub(super) fn view_site(&self, span: Span) -> bool {
-        let views = &self.hir.object_views();
-        !views.pairs.is_empty()
-            && (views.casts.contains(&span)
-                || self.cur_def.is_some_and(|d| views.getters.contains(&d))
+        let views = self.hir.object_views();
+        !views.pairs().is_empty()
+            && (views.casts().contains(&span)
+                || self.cur_def.is_some_and(|d| views.getters().contains(&d))
                 || self.in_element_view())
     }
 
@@ -154,7 +164,10 @@ impl FnLower<'_, '_> {
 
     /// `any_unbox` of the value written at `span`, as `Program::object_views` says it converts.
     pub(super) fn any_unbox_at(&mut self, p: &Place, from: TyId, ty: TyId, span: Span) -> Operand {
-        self.string_site = self.cx.hir.object_views().strings.contains(&span);
+        if let Some(pair) = self.lazy_pair(p, ty) {
+            return pair;
+        }
+        self.string_site = self.cx.hir.object_views().strings().contains(&span);
         let v = match self.cx.view_site(span) {
             true => self.any_unbox_view(p, from, ty),
             false => self.any_unbox(p, from, ty),
@@ -283,9 +296,11 @@ impl FnLower<'_, '_> {
         if self.cx.boxing.proxies_anywhere.get() || !self.cx.proxiable(ty) {
             return vec![];
         }
-        let mut pairs = self.cx.object_view_pairs();
-        pairs.retain(|p| p.1 == ty);
-        pairs.into_iter().map(|p| p.0).collect()
+        super::record::answer("view_sources", ty, |o| {
+            let mut pairs = self.cx.object_view_pairs(o);
+            pairs.retain(|p| p.1 == ty);
+            pairs.into_iter().map(|p| p.0).collect::<Vec<_>>()
+        })
     }
 
     /// Where the `any` at `p` holds an object of one of `sources`: `yes`, whose current block
@@ -498,9 +513,10 @@ impl FnLower<'_, '_> {
 
     /// In `AnyTo` to the union `ty` (`n` variants) of the `any` at `p` (owned) that holds none
     /// of its members, as glue converts it (the prelude's `x as T` at a union `T`, such as an
-    /// array view's element): an object of another type is a view of it as the union's first
-    /// proxiable object member, into `out`, and on to `done` (what sema's own conversion of a
-    /// union does member by member); anything else (an array too) goes on in the current block.
+    /// array view's element): an object of another type is a view of it as the first
+    /// proxiable object member it fits (any_union_object.rs), into `out`, and on to `done` (what
+    /// sema's own conversion of a union does member by member); anything else (an array too) goes
+    /// on in the current block.
     pub(super) fn union_object_view(
         &mut self,
         p: &Place,
@@ -510,39 +526,41 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: vir::BlockId,
     ) {
+        let mut members = vec![];
         for v in 0..n {
             let [pt] = self.cx.variant_tys(ty, v)[..] else {
                 continue;
             };
             let object = matches!(self.cx.kind(pt), TyKind::Adt(..)) && !self.cx.is_class(pt);
-            if !object || !self.cx.proxiable(pt) {
-                continue;
+            if object && self.cx.proxiable(pt) {
+                members.push((v, pt));
             }
-            // An array (or tuple) is never an object's view: it stays an array (a view of it
-            // as an array member is `union_array_view`).
-            let id = self.vtable_class_id(desc);
-            let want = cint(super::any_set_site::ARRAY_ID as i128, Ty::U64);
-            let array = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, want));
-            let (object, other) = (self.new_block(), self.new_block());
-            self.branch(array, other, object);
-            self.switch_to(object);
-            let vt = self.cx.ty(pt);
-            let val = Place::local(self.temp(vt));
-            let made = self.new_block();
-            self.any_view(p, pt, &val, made);
-            self.goto(other);
-            self.switch_to(made);
-            let view = self.cx.view(ty, v);
-            let vp = proj(out, Proj::Cast(view));
-            self.assign(
-                proj(&vp, Proj::Field(0)),
-                Rvalue::Use(cint(v as i128, Ty::U32)),
-            );
-            self.assign(proj(&vp, Proj::Field(1)), Rvalue::Use(Operand::Copy(val)));
-            self.goto(done);
-            self.switch_to(other);
+        }
+        if members.is_empty() {
             return;
         }
+        // An array (or tuple) is never an object's view: it stays an array (a view of it
+        // as an array member is `union_array_view`).
+        let id = self.vtable_class_id(desc);
+        let want = cint(super::any_set_site::ARRAY_ID as i128, Ty::U64);
+        let array = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, want));
+        let (object, other) = (self.new_block(), self.new_block());
+        self.branch(array, other, object);
+        self.switch_to(object);
+        self.union_object_member(p, ty, &members, |lw, v, pt| {
+            let vt = lw.cx.ty(pt);
+            let val = Place::local(lw.temp(vt));
+            let made = lw.new_block();
+            lw.any_view(p, pt, &val, made);
+            let next = lw.new_block();
+            lw.goto(next);
+            lw.switch_to(made);
+            lw.union_member_into(ty, v, val, out);
+            lw.goto(done);
+            lw.switch_to(next);
+        });
+        self.goto(other);
+        self.switch_to(other);
     }
 
     /// The `Proxy` class and its type.
@@ -669,7 +687,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `Proxy[PROXY_IS_VIEW]()` of the (untagged, borrowed) `Proxy` object at `obj`.
-    fn proxy_is_view(&mut self, pd: DefId, obj: &Place) -> Operand {
+    pub(super) fn proxy_is_view(&mut self, pd: DefId, obj: &Place) -> Operand {
         let m = self.class_method(pd, velt_common::std_key!(proxy_is_view));
         let f = self.cx.func_for_direct(m, vec![], self.mode);
         let b = self.temp(Ty::Bool);
@@ -679,7 +697,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `Proxy[PROXY_TARGET]()` of the (untagged, borrowed) `Proxy` object at `obj`: an owned `any`.
-    fn proxy_view_target(&mut self, pd: DefId, obj: &Place) -> Place {
+    pub(super) fn proxy_view_target(&mut self, pd: DefId, obj: &Place) -> Place {
         let m = self.class_method(pd, velt_common::std_key!(proxy_target));
         let f = self.cx.func_for_direct(m, vec![], self.mode);
         let any = self.cx.any_ty();
@@ -741,26 +759,27 @@ impl super::Cx<'_> {
     /// (view_options.rs `nothing_table_type`): any class would do, as the glue of one that may be
     /// a proxy drops, shares and prints the view itself. No program names this one.
     pub(super) fn nothing_carrier(&mut self) -> Option<TyId> {
-        if let Some(t) = self.nothing_carrier {
-            return t;
-        }
-        let is = |d: &hir::Def| matches!(d, hir::Def::Adt(a) if a.name == NOTHING_CARRIER);
-        let found = self.hir.all_defs().iter().position(is);
-        let t = found.map(|i| self.intern(TyKind::Adt(DefId(i as u32), vec![])));
-        self.nothing_carrier = Some(t);
-        t
+        super::record::answer("nothing_carrier", (), |_| {
+            if let Some(t) = self.nothing_carrier {
+                return t;
+            }
+            let found = self.class_named(NOTHING_CARRIER);
+            let t = found.map(|d| self.intern(TyKind::Adt(d, vec![])));
+            self.nothing_carrier = Some(t);
+            t
+        })
     }
 
     /// The prelude's `Proxy[PROXY_VIEW]`, in a program that has loaded `Proxy`.
     pub(super) fn view_fn(&mut self) -> Option<DefId> {
-        crate::lower::record::answer("view_fn", (), || self.find_view_fn())
+        crate::lower::record::answer("view_fn", (), |o| self.find_view_fn(o))
     }
 
-    fn find_view_fn(&mut self) -> Option<DefId> {
+    fn find_view_fn(&mut self, o: Overview<'_>) -> Option<DefId> {
         if let Some(f) = self.view_fn {
             return f;
         }
-        let found = self.hir.all_defs().iter().position(|d| match d {
+        let found = self.hir.all_defs(o).iter().position(|d| match d {
             hir::Def::Fn(f) => f.name == PROXY_VIEW && f.params.len() == 1,
             _ => false,
         });
@@ -770,7 +789,7 @@ impl super::Cx<'_> {
         // a stub of `Proxy` there). Without it every cast that should make a view would throw
         // `TypeError: the value is not a V`, so the build refuses and is built whole-program
         // (`crate::refusing`).
-        let views = !self.hir.object_views().pairs.is_empty()
+        let views = !self.hir.object_views().pairs().is_empty()
             && (self.hir.hooks_demanded()).contains(velt_common::std_hooks::hook_index::view_get);
         if f.is_none() && views {
             crate::refusing::refuse("the `Proxy` class without `[PROXY_VIEW]`");

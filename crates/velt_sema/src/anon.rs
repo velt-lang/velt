@@ -60,6 +60,8 @@ pub(crate) struct ObjectState {
     pub frozen_found: FxHashSet<String>,
     /// The interfaces the program never makes a value of (`crate::never_made`).
     pub never_made: crate::never_made::NeverMade,
+    /// The classes whose objects answer for their static members (`crate::static_tables`).
+    pub static_tables: crate::static_tables::StaticTables,
     /// Array literals that keep their elements' literal types (`crate::body::kept_literals`).
     pub kept_literals: crate::body::kept_literals::KeptLiterals,
     /// The types of the values given to `Object.isFrozen` (`freezable` module docs).
@@ -89,6 +91,9 @@ pub(crate) struct ObjectState {
     /// stopped at a type of this expansive definition: its answer was not looked for, and
     /// `crate::expansive_types::check` reports the definition if nothing else does.
     pub expansive_cut: Option<DefId>,
+    /// The program was refused for such a type once its bodies were checked
+    /// (`crate::expansive_types::check_early`): no pass after them runs.
+    pub endless: bool,
 }
 
 impl Ctx<'_> {
@@ -437,6 +442,7 @@ impl Ctx<'_> {
         }
         let d = self.new_anon_def(&norm, params.len(), module);
         self.anon.insert(norm.clone(), d);
+        self.note_instances(d);
         if norm.iter().any(|f| f.readonly) {
             let plain: Vec<ShapeField> = norm
                 .iter()
@@ -476,6 +482,7 @@ impl Ctx<'_> {
             return None;
         }
         if let Some(&f) = self.objects.frozen.get(&d) {
+            self.note_shared_shape(f, module);
             return Some(self.ty.intern(TyKind::Adt(f, vec![])));
         }
         let fields: Vec<ShapeField> = a
@@ -605,15 +612,13 @@ impl Ctx<'_> {
                 } else {
                     f.ty
                 };
-                let default = if dynamic {
-                    self.dynamic_undefined(ty, Span::DUMMY)
-                } else {
-                    f.optional.then_some(crate::hir::Expr {
-                        kind: crate::hir::ExprKind::Lit(crate::hir::Lit::Null),
-                        ty,
-                        span: Span::DUMMY,
-                    })
-                };
+                // It is made where a literal leaves the field out, and for the finished program
+                // (`finalize::field_defaults`): a type alone brings no `impl<T> any for T`.
+                let default = (f.optional && !dynamic).then_some(crate::hir::Expr {
+                    kind: crate::hir::ExprKind::Lit(crate::hir::Lit::Null),
+                    ty,
+                    span: Span::DUMMY,
+                });
                 FieldInfo {
                     name: f.name.clone(),
                     ty,
@@ -730,8 +735,8 @@ pub(crate) fn absent_is_null(ty: &crate::types::Types, kind: AdtKind, f: &FieldI
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     ObjectState {
-        frozen, frozen_defs, freezable, frozen_keys, frozen_found, never_made, kept_literals, is_frozen_types, partial_types, null_proto_records, record_accessors, ctor_reads, record_fills,
-        brands, hidden, layouts, class_values, expansive_cut,
+        frozen, frozen_defs, freezable, frozen_keys, frozen_found, never_made, static_tables, kept_literals, is_frozen_types, partial_types, null_proto_records, record_accessors, ctor_reads, record_fills,
+        brands, hidden, layouts, class_values, expansive_cut, endless,
     }
     ShapeField {
         name, ty, readonly, optional,

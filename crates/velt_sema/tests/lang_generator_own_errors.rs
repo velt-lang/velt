@@ -1,12 +1,12 @@
 //! A generator given to an iterable type that names no error: what calls through `any` throw in it
-//! is no compile error (`throws::any_endings`), an error of its own beside one is, also when it is an
-//! `any` itself.
+//! is no compile error (`throws::any_endings`), nor is an error of its own beside one, also when it is
+//! an `any` itself.
 //! The process-wide round counter (`velt_sema::check_rounds`) counts the rounds of one program:
 //! this file has one test.
 
 mod common;
 
-use common::programs::{load_src, ok_src};
+use common::programs::ok_src;
 
 const CALLS: &str = r#"
 function boom(n: number): number { if (n > 1) throw new Error("boom"); return n; }
@@ -25,22 +25,18 @@ try {{ for (const v of all) console.log(v, proxy.a, own); }} catch (e) {{ consol
 }
 
 #[test]
-fn an_error_of_its_own_is_reported() {
+fn an_error_of_its_own_is_taken() {
     // Whose the `any` is, is clear while bodies are checked: the program is not checked again for it
     // (three rounds, and as many in each check started over).
     let before = velt_sema::check_rounds();
     ok_src(&read(""));
     assert_eq!(velt_sema::check_rounds() - before, 1);
-    // Refused where it is given away, whichever check says so first.
-    for (throws, name) in [
-        ("if (x > 0) throw own;", "any"),
-        ("if (x > 0) throw new RangeError(\"own\");", "RangeError"),
+    // The iterable takes the error of what is stored in it, which the loop's `catch` gets
+    // (tests/golden/lang/generator_own_error_caught).
+    for throws in [
+        "if (x > 0) throw own;",
+        "if (x > 0) throw new RangeError(\"own\");",
     ] {
-        let (_, diags) = load_src(&read(throws)).check();
-        let errors: Vec<String> = (diags.iter().filter(|d| d.is_error()))
-            .map(|d| format!("{} {}", d.message, d.notes.join(" ")))
-            .collect();
-        assert_eq!(errors.len(), 1, "{throws}: {errors:?}");
-        assert!(errors[0].contains(name), "{throws}: {errors:?}");
+        ok_src(&read(throws));
     }
 }

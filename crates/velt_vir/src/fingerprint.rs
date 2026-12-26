@@ -16,7 +16,8 @@
 //!   by the digest of its spelling, and statics deeper than 8 levels are named only, for speed.
 //!   The location an error records for an `Uncaught …` report (the argument of std's
 //!   `setThrownAt`) is left out: nearly every call into the standard library records one, so
-//!   counting it would make an edit that only moves lines change `main` and force a restart.
+//!   counting it would make an edit that only moves lines change `main` and force a restart. So
+//!   is every other text that says where in the source something is (`StaticData::position`).
 //! - [`Mode::Link`] (the cached std object, docs/internals/design/std-object.md): whether a
 //!   function's code compiled elsewhere is right for this program. Nothing recompiles a function
 //!   the other way, so every omission above is unsound there: state aggregates and every nesting
@@ -71,10 +72,20 @@ pub fn is_state_layout(name: &str) -> bool {
     name.ends_with(" state") || name.ends_with(" promise")
 }
 
+/// The prints of statics by how far down they were reached ([`Canon::static_print`]).
+type Printed = std::collections::HashMap<(StaticId, usize), Fingerprint>;
+
 /// Canonical spellings of one program's aggregates and statics, computed once.
 pub struct Canon<'p> {
     program: &'p Program,
     mode: Mode,
+    names: Names,
+}
+
+/// What a [`Canon`] computed of a program's aggregates and statics, apart from the program: kept
+/// between the versions of a `velt dev` session, whose tables mostly grow ([`Canon::resume`]).
+#[derive(Clone, Default)]
+pub struct Names {
     aggs: Vec<String>,
     /// How [`Mode::HotReload`]'s texts name each aggregate: a digest of its spelling. A module
     /// state's tuple holds every module-level value, and each function that reads one names it:
@@ -86,43 +97,70 @@ pub struct Canon<'p> {
     set_thrown_at: String,
 }
 
+impl Names {
+    /// [`Canon::static_fingerprint`] of static `id`.
+    pub fn static_fingerprint(&self, id: StaticId) -> Fingerprint {
+        self.statics.get(id.0 as usize).copied().unwrap_or(0)
+    }
+}
+
 impl<'p> Canon<'p> {
     /// Precompute the program's aggregate and static spellings.
     pub fn new(program: &'p Program, mode: Mode) -> Self {
+        let names = Names {
+            set_thrown_at: crate::mangle::mangle(velt_common::std_hook!(set_thrown_at)),
+            ..Names::default()
+        };
+        Canon::resume(program, mode, names)
+    }
+
+    /// The spellings of `program`, whose first aggregates and statics are the ones `names` holds:
+    /// only those after them are spelled.
+    pub fn resume(program: &'p Program, mode: Mode, names: Names) -> Self {
         let mut canon = Canon {
             program,
             mode,
-            aggs: vec![],
-            agg_names: vec![],
-            statics: vec![],
-            set_thrown_at: crate::mangle::mangle(velt_common::std_hook!(set_thrown_at)),
+            names,
         };
         let mut aggs = vec![None; program.aggs.len()];
-        for i in 0..program.aggs.len() {
+        for i in canon.names.aggs.len()..program.aggs.len() {
             canon.agg_text(AggId(i as u32), &mut aggs);
         }
-        canon.aggs = aggs.into_iter().map(Option::unwrap_or_default).collect();
+        let new = aggs.drain(canon.names.aggs.len()..);
+        let new: Vec<String> = new.map(Option::unwrap_or_default).collect();
         if mode == Mode::HotReload {
-            canon.agg_names = (canon.aggs.iter())
-                .map(|text| format!(" {}", digest(text)))
-                .collect();
+            let names = new.iter().map(|text| format!(" {}", digest(text)));
+            canon.names.agg_names.extend(names);
         }
-        canon.statics = (0..program.statics.len())
-            .map(|i| canon.static_print(StaticId(i as u32), &mut vec![]))
-            .collect();
+        canon.names.aggs.extend(new);
+        // A static's text names those far below it as ones not spelled yet (`static_print`).
+        let mut statics = std::mem::take(&mut canon.names.statics);
+        let mut done = Printed::default();
+        for i in statics.len()..program.statics.len() {
+            statics.push(canon.static_print(StaticId(i as u32), &mut vec![], &mut done));
+        }
+        canon.names.statics = statics;
         canon
+    }
+
+    /// The spellings, for a later version of the program ([`Canon::resume`]).
+    pub fn into_names(self) -> Names {
+        self.names
     }
 
     /// The fingerprint of static `id`: its bytes, alignment, writability and what its
     /// relocations point at, by content, and its symbol and linkage when it has them (vir.rs
     /// invariant 13). Before any static is named, this is its contents alone.
     pub fn static_fingerprint(&self, id: StaticId) -> Fingerprint {
-        self.statics.get(id.0 as usize).copied().unwrap_or(0)
+        self.names.static_fingerprint(id)
     }
 
     /// The structural spelling of aggregate `id` (hot reload: state machines by name only).
     pub fn agg(&self, id: AggId) -> &str {
-        self.aggs.get(id.0 as usize).map_or("?", String::as_str)
+        self.names
+            .aggs
+            .get(id.0 as usize)
+            .map_or("?", String::as_str)
     }
 
     /// The fingerprint of `func`: signature, locals and code.
@@ -137,21 +175,7 @@ impl<'p> Canon<'p> {
     /// that asks whether two versions' code makes the same values (the module state's, which a
     /// reload keeps when the key holds); whether a function changed is [`Self::function`]'s.
     pub fn function_hooks_as_entries(&self, func: &Function) -> Fingerprint {
-        let text = self.text(func);
-        let entries = hook_entries();
-        // Words are separated by spaces and lines by newlines; a function's name is a word.
-        let lines: Vec<String> = (text.split('\n'))
-            .map(|line| {
-                let words: Vec<std::borrow::Cow<str>> = (line.split(' '))
-                    .map(|w| match w.strip_prefix('F').and_then(|n| entries.get(n)) {
-                        Some(entry) => format!("E{entry}").into(),
-                        None => w.into(),
-                    })
-                    .collect();
-                words.join(" ")
-            })
-            .collect();
-        fingerprint(&lines.join("\n"))
+        hooks_as_entries(&self.text(func))
     }
 
     /// The canonical text [`Self::function`] fingerprints, for a key of its own (the std cache
@@ -188,10 +212,12 @@ impl<'p> Canon<'p> {
     }
 
     /// The spelling of aggregate `id`, once per aggregate (`memo`; aggregates nest by value, never
-    /// in a cycle). Link: whole. Hot reload: one inside it by the digest of its spelling, state
-    /// machines by name.
+    /// in a cycle). Link: whole, but for a long one inside it, which goes by the digest of its
+    /// spelling: written out, types that hold two of the next one double at each level. Hot
+    /// reload: each one inside it by its digest, state machines by name.
     fn agg_text(&self, id: AggId, memo: &mut Vec<Option<String>>) -> String {
-        if let Some(Some(done)) = memo.get(id.0 as usize) {
+        let done = self.names.aggs.get(id.0 as usize);
+        if let Some(done) = done.or_else(|| memo.get(id.0 as usize)?.as_ref()) {
             return done.clone();
         }
         let link = self.mode == Mode::Link;
@@ -205,7 +231,7 @@ impl<'p> Canon<'p> {
                 match ty {
                     Ty::Agg(inner) => {
                         let mut inner = self.agg_text(*inner, memo);
-                        if !link {
+                        if !link || inner.len() > WHOLE {
                             inner = digest(&inner);
                         }
                         let _ = write!(out, " {inner}@{offset}");
@@ -229,6 +255,7 @@ impl<'p> Canon<'p> {
         match self.mode {
             Mode::Link => self.agg(id),
             Mode::HotReload => self
+                .names
                 .agg_names
                 .get(id.0 as usize)
                 .map_or("?", String::as_str),
@@ -239,13 +266,50 @@ impl<'p> Canon<'p> {
     /// reload: statics 8 levels down count by contents only. Link: the whole graph; a static
     /// already on the way to this one (`path`, a cycle such as two vtables naming each other)
     /// counts by its position on the way.
-    fn static_print(&self, id: StaticId, path: &mut Vec<StaticId>) -> Fingerprint {
+    fn static_print(
+        &self,
+        id: StaticId,
+        path: &mut Vec<StaticId>,
+        done: &mut Printed,
+    ) -> Fingerprint {
+        // Hot reload: the same at the same depth, whatever the way there. Tables name each other
+        // many times over (a type's names its fields', each of which names others'), so spelled
+        // anew on each way they took seconds of a large program's start.
+        let at = (self.mode == Mode::HotReload).then_some((id, path.len()));
+        if let Some(print) = at.and_then(|at| done.get(&at)) {
+            return *print;
+        }
+        let print = self.static_print_anew(id, path, done);
+        if let Some(at) = at {
+            done.insert(at, print);
+        }
+        print
+    }
+
+    fn static_print_anew(
+        &self,
+        id: StaticId,
+        path: &mut Vec<StaticId>,
+        done: &mut Printed,
+    ) -> Fingerprint {
         let Some(data) = self.program.statics.get(id.0 as usize) else {
             return 0;
         };
+        // Only shown: `velt dev` writes the text an edit moved into the running program.
+        if data.position && self.mode == Mode::HotReload {
+            return fingerprint("a position");
+        }
+        // The cycle collector's list of types, given to it by `main`, which has run: what the list
+        // of a later version adds, the collector takes for something it can't look through.
+        let glue = |(_, t): &(u32, Const)| matches!(t, Const::Func(_));
+        if self.mode == Mode::HotReload && data.address_free && data.relocs.iter().any(glue) {
+            return fingerprint("a list of glue");
+        }
         let depth = path.len();
         path.push(id);
-        let mut out = format!("{} {:?}", data.align, data.bytes);
+        // The bytes by their hash: written out as text they were most of a build's time here.
+        let bytes = fingerprint_of(data.bytes.as_slice());
+        let mut out = format!("{} {} {bytes:x}", data.align, data.bytes.len());
         // Static atomics with the same starting value are different words.
         if let Some(id) = data.mutable {
             let _ = write!(out, " M{id:x}");
@@ -268,7 +332,7 @@ impl<'p> Canon<'p> {
                 // Hot reload: static tables point at each other only shallowly (vtables, string
                 // objects).
                 Const::Static(s) if self.mode == Mode::Link || depth < 8 => {
-                    let _ = write!(out, "S{:x}", self.static_print(*s, path));
+                    let _ = write!(out, "S{:x}", self.static_print(*s, path, done));
                 }
                 other => self.constant(&mut out, other),
             }
@@ -280,9 +344,7 @@ impl<'p> Canon<'p> {
     fn ty(&self, out: &mut String, ty: Ty) {
         match ty {
             Ty::Agg(id) => out.push_str(self.agg_name(id)),
-            scalar => {
-                let _ = write!(out, " {scalar:?}");
-            }
+            scalar => out.push_str(scalar_name(scalar)),
         }
     }
 
@@ -295,7 +357,7 @@ impl<'p> Canon<'p> {
             Const::Static(s) => write!(
                 out,
                 " S{:x}",
-                self.statics.get(s.0 as usize).copied().unwrap_or(0)
+                self.names.statics.get(s.0 as usize).copied().unwrap_or(0)
             ),
             Const::Func(f) => write!(out, " F{}", self.func_name(f.0)),
             Const::Extern(e) => {
@@ -373,11 +435,13 @@ impl<'p> Canon<'p> {
     }
 
     fn place(&self, out: &mut String, place: &Place) {
-        let _ = write!(out, " _{}", place.local.0);
+        out.push_str(" _");
+        number(out, place.local.0);
         for proj in &place.proj {
             match proj {
                 Proj::Field(n) => {
-                    let _ = write!(out, ".{n}");
+                    out.push('.');
+                    number(out, *n);
                 }
                 Proj::Deref(ty) => {
                     out.push_str(".*");
@@ -516,18 +580,15 @@ impl<'p> Canon<'p> {
             Callee::Func(f) => {
                 let name = self.func_name(f.0);
                 let _ = write!(out, " F{name}");
-                if self.mode == Mode::HotReload && name == self.set_thrown_at.as_str() {
+                if self.mode == Mode::HotReload && name == self.names.set_thrown_at.as_str() {
                     return;
                 }
             }
             Callee::Extern(e) => {
                 self.extern_ref(out, e.0);
             }
-            Callee::Ptr {
-                target,
-                params,
-                ret,
-            } => {
+            Callee::Ptr(through) => {
+                let (target, params, ret) = (&through.target, &through.params, &through.ret);
                 self.operand(out, target);
                 params.iter().for_each(|t| self.ty(out, *t));
                 self.ty(out, *ret);
@@ -555,6 +616,20 @@ pub fn attrs_hold(compiled: &Function, here: &Function) -> bool {
         })
 }
 
+/// The positions `func`'s code names (`StaticData::position`), in the order of its operands:
+/// functions with one hot-reload fingerprint name as many, each where the other does.
+pub fn positions(program: &Program, func: &Function) -> Vec<StaticId> {
+    let mut out = vec![];
+    for op in operands(func) {
+        if let Operand::Const(Const::Static(s), _) = op {
+            if (program.statics.get(s.0 as usize)).is_some_and(|d| d.position) {
+                out.push(*s);
+            }
+        }
+    }
+    out
+}
+
 /// Every operand of `func`'s code.
 pub fn operands(func: &Function) -> Vec<&Operand> {
     let mut out = vec![];
@@ -578,8 +653,8 @@ pub fn operands(func: &Function) -> Vec<&Operand> {
             | Terminator::Switch { value: a, .. }
             | Terminator::Return(a) => out.push(a),
             Terminator::Call { callee, args, .. } => {
-                if let Callee::Ptr { target, .. } = callee {
-                    out.push(target);
+                if let Callee::Ptr(through) = callee {
+                    out.push(&through.target);
                 }
                 out.extend(args);
             }
@@ -589,6 +664,36 @@ pub fn operands(func: &Function) -> Vec<&Operand> {
     out
 }
 
+/// A space and `ty` as `{:?}` writes it, which every operand of a function's text ends with:
+/// through the formatter they were a third of its time.
+fn scalar_name(ty: Ty) -> &'static str {
+    match ty {
+        Ty::I8 => " I8",
+        Ty::I16 => " I16",
+        Ty::I32 => " I32",
+        Ty::I64 => " I64",
+        Ty::U8 => " U8",
+        Ty::U16 => " U16",
+        Ty::U32 => " U32",
+        Ty::U64 => " U64",
+        Ty::F32 => " F32",
+        Ty::F64 => " F64",
+        Ty::Bool => " Bool",
+        Ty::Ptr => " Ptr",
+        Ty::V128 => " V128",
+        Ty::Unit => " Unit",
+        Ty::Agg(_) => " Agg",
+    }
+}
+
+/// `n` in decimal, without the formatter.
+fn number(out: &mut String, n: u32) {
+    if n >= 10 {
+        number(out, n / 10);
+    }
+    out.push((b'0' + (n % 10) as u8) as char);
+}
+
 /// The static a relocation target names, if it is one (else an id no static has).
 fn target_static(target: &Const) -> &StaticId {
     const NONE: StaticId = StaticId(u32::MAX);
@@ -596,6 +701,29 @@ fn target_static(target: &Const) -> &StaticId {
         Const::Static(s) => s,
         _ => &NONE,
     }
+}
+
+/// [`Canon::function_hooks_as_entries`] of the function whose canonical text is `text`.
+pub fn hooks_as_entries(text: &str) -> Fingerprint {
+    let entries = hook_entries();
+    // Words are separated by spaces and lines by newlines; a function's name is a word.
+    let lines: Vec<String> = (text.split('\n'))
+        .map(|line| {
+            let words: Vec<std::borrow::Cow<str>> = (line.split(' '))
+                .map(|w| match w.strip_prefix('F').and_then(|n| entries.get(n)) {
+                    Some(entry) => format!("E{entry}").into(),
+                    None => w.into(),
+                })
+                .collect();
+            words.join(" ")
+        })
+        .collect();
+    fingerprint(&lines.join("\n"))
+}
+
+/// Is `symbol` a function that [`hooks_as_entries`] spells as its entry point?
+pub fn has_entry(symbol: &str) -> bool {
+    hook_entries().contains_key(symbol)
 }
 
 /// Each prebuilt hook's function (its mangled qualified name) to its entry point's symbol in its
@@ -612,6 +740,9 @@ fn hook_entries() -> &'static std::collections::HashMap<String, String> {
     })
 }
 
+/// The longest spelling of an aggregate that one around it repeats (`Canon::agg_text`).
+const WHOLE: usize = 256;
+
 /// The [`fingerprint`] of an aggregate's spelling, as a word of a text.
 fn digest(text: &str) -> String {
     format!("#{:x}", fingerprint(text))
@@ -620,10 +751,15 @@ fn digest(text: &str) -> String {
 /// Two independent 64-bit hashes of `text` (std's SipHash with fixed keys, so the result is the
 /// same for one compiler binary).
 pub fn fingerprint(text: &str) -> Fingerprint {
+    fingerprint_of(text)
+}
+
+/// [`fingerprint`] of any value.
+fn fingerprint_of(value: impl Hash) -> Fingerprint {
     let mut a = DefaultHasher::new();
-    text.hash(&mut a);
+    value.hash(&mut a);
     let mut b = DefaultHasher::new();
     0x5eed_u32.hash(&mut b);
-    text.hash(&mut b);
+    value.hash(&mut b);
     (u128::from(a.finish()) << 64) | u128::from(b.finish())
 }

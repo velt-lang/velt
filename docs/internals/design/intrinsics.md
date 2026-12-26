@@ -120,7 +120,9 @@ comment. velt/ffi's unsafe functions are the public surface ([c-ffi.md](c-ffi.md
   know `velt_heap_realloc` as the allocator's resize, which frees the old block when it moves.
 - `addressArray<T>(address, length): T[]` is an array over memory it does not own: the header
   `{ data: address, len: length, cap: 0 }`, the form a constant table's read-only data has, so
-  dropping it frees nothing and a copy of it is an ordinary array. `T` is a number type or `bool`.
+  dropping it frees nothing and a copy of it is an ordinary array. `T` is a number type, `bool`, or
+  `string` for strings that own nothing (the static keys of a record's shape): such an array's
+  drop leaves its elements alone too.
   Every read is the usual bounds-checked element read or SIMD load, at no cost over an owned
   array. Nothing may write or grow it, so std wraps it in `shared(...)` before it leaves the
   unsafe function that makes it: `shared<T[]>` is read-only for every holder. Its users are
@@ -234,6 +236,9 @@ comment. velt/ffi's unsafe functions are the public surface ([c-ffi.md](c-ffi.md
   storing the result starts nothing either (velt_vir `async_fn/tasks.rs`, `take_promise`).
   `catchPanic` holds an async body's promise so and polls it itself, through the catch, with its
   own `cx` (std/task/catch_sched.velt `inline`): no started node per call (#4535).
+- `promisesHandled(ps)` (std/lang/intrinsics/task.velt) marks the promises of `ps` as handled, as
+  `Promise.race` does its inputs, and leaves them in the array. `Promise.any` races an unstarted
+  promise around each input, which notes its reason, so the race's own marking reaches only those.
 
 ## Compilation
 

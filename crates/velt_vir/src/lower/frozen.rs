@@ -385,7 +385,7 @@ impl FnLower<'_, '_> {
             // Without captures the closure's own code takes no env (its value's code is a
             // thunk that drops it, closure.rs).
             0 => {
-                let (argv, params) = self.borrow_args(args, None, false, false);
+                let (argv, params) = self.borrow_args(args, None, false, None);
                 self.call_code(cfunc(code), argv, params, ret, throws)
             }
             _ => {
@@ -394,7 +394,7 @@ impl FnLower<'_, '_> {
                 let fp = self.place_of(fv, fty);
                 let env = Rvalue::Use(Operand::Copy(proj(&fp, Proj::Field(1))));
                 let env = self.rvalue_temp(Ty::Ptr, env);
-                self.call_ptr(cfunc(code), env, args, None, (ret, throws, false))
+                self.call_ptr(cfunc(code), env, args, None, (ret, throws, None))
             }
         };
         self.frozen_args = outer;
@@ -438,14 +438,15 @@ impl FnLower<'_, '_> {
             return false;
         };
         use velt_common::std_key as key;
+        use velt_sema::record_traps::std_method;
         let read = [key!(map_key_at), key!(map_value_at), key!(map_entry_at)]
             .into_iter()
-            .find(|m| f.name.ends_with(&format!("Map.{m}")));
+            .find(|&m| std_method(&f.name, "Map") == Some(m));
         // A `Set` (velt/collections) walks the map it keeps its elements in (`items`), its
         // element the map's key.
         let set_read = || {
             let m = key!(map_key_at);
-            f.name.ends_with(&format!("Set.{m}")).then_some(m)
+            (std_method(&f.name, "Set") == Some(m)).then_some(m)
         };
         let (read, through_set) = match read {
             Some(read) => (read, false),

@@ -108,11 +108,16 @@ export function due(e: usize): bool {
 /**
  * The I/O countdown of worker `e` reached 0 with a round marked (sched_loop.velt `ioCountdown`):
  * whether the look comes now. It does when the second queue reached the round (`due`), when a
- * write is due (sched_io.velt `due` sets the countdown to 1, which it is already) or when the
- * polls kept in `E_YTICK` ran out; else the countdown asks again after the next poll.
+ * write is due (sched_io.velt `due` sets the countdown to 1, which it is already), when the output
+ * held back is looked at (sched_output.velt; `heldOnly`) or when the polls kept in `E_YTICK` ran
+ * out; else the countdown asks again after the next poll.
  */
 export function lookNow(e: usize): bool {
   if (due(e) || io.anyDue(m.ld(e + t.E_IO))) {
+    return true;
+  }
+  const held = m.ld(e + t.E_HELD);
+  if (held !== 0 && held <= m.ld(e + t.E_POLLS)) {
     return true;
   }
   // Below `YTICK_PUT_OFF` too: a put-off look's countdown runs out at the bit (`putOff`).
@@ -123,6 +128,23 @@ export function lookNow(e: usize): bool {
   m.st(e + t.E_YTICK, n);
   m.st(e + t.E_TICK, 1);
   return false;
+}
+
+/**
+ * The tick of worker `e` with a round marked, after its look at the output held back: whether that
+ * was all it came for (the round not reached, no write due, its countdown not run out), and it goes
+ * on. `rest`: the polls the countdown to that look left out (sched_task.velt `E_HELD_REST`), which
+ * the round's count goes on with.
+ */
+export function heldOnly(e: usize, rest: usize): bool {
+  const y = m.ld(e + t.E_YTICK) + rest;
+  m.st(e + t.E_YTICK, y);
+  if (due(e) || io.anyDue(m.ld(e + t.E_IO)) || y === 1 || y === YTICK_PUT_OFF + 1) {
+    return false;
+  }
+  m.st(e + t.E_YTICK, y - 1);
+  m.st(e + t.E_TICK, 1);
+  return true;
 }
 
 /**

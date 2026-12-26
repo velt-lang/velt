@@ -5,6 +5,7 @@
 use velt_sema::hir::{self, LocalId, TyKind};
 
 use super::drops::Carried;
+use super::error_exits::ExitTo;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, LkMode, ScopeKind};
 use crate::vir::{BlockId, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -72,7 +73,9 @@ impl FnLower<'_, '_> {
                 step,
             } => {
                 let cells = self.head_cells(s.span);
-                self.while_stmt(label, cond, (body, step.as_ref()), cells)
+                self.closing_loop(cond, |lw| {
+                    lw.while_stmt(label, cond, (body, step.as_ref()), cells)
+                })
             }
             S::ForOf {
                 label,
@@ -97,13 +100,11 @@ impl FnLower<'_, '_> {
             } => self.try_stmt(body, catch.as_ref(), finally.as_ref()),
             S::Break(label) => {
                 let (depth, brk, _) = self.find_loop(label);
-                self.emit_drops_from(depth + 1);
-                self.goto(brk);
+                self.jump_out(depth + 1, brk);
             }
             S::Continue(label) => {
                 let (depth, _, cont) = self.find_loop(label);
-                self.emit_drops_from(depth + 1);
-                self.goto(cont);
+                self.jump_out(depth + 1, cont);
             }
             S::Block(b) => {
                 let head = velt_sema::for_head::for_head(b);
@@ -163,6 +164,9 @@ impl FnLower<'_, '_> {
     pub(super) fn let_value(&mut self, local: LocalId, init: Option<&hir::Expr>) {
         if let Some(place) = init.and_then(|e| self.lent_read(local, e)) {
             return self.lend(local, place);
+        }
+        if init.is_some_and(|e| self.lent_text(local, e)) {
+            return;
         }
         if let Some(bare) = self.info[local.0 as usize].cursor {
             if let Some(e) = init {
@@ -237,7 +241,13 @@ impl FnLower<'_, '_> {
                         let p = self.local_place(local);
                         self.store(p, v);
                     }
-                    false => self.store(Place::local(l), v),
+                    false => {
+                        self.store(Place::local(l), v);
+                        let held = &self.info[local.0 as usize];
+                        if held.fixed {
+                            self.note_plain_tuple(l, e, held.ty);
+                        }
+                    }
                 }
             }
             self.pop_scope();
@@ -272,15 +282,24 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Leaves the scopes from `depth` on for block `to`.
+    fn jump_out(&mut self, depth: usize, to: BlockId) {
+        if !self.finally_exit(depth, ExitTo::Block(to), None) {
+            self.emit_drops_from(depth);
+            self.goto(to);
+        }
+    }
+
     fn return_stmt(&mut self, e: Option<&hir::Expr>) {
         self.push_scope(ScopeKind::Temps);
         let v = e
             .map(|e| {
                 // A call's promise returned unstarted (async_fn/lazy_return.rs).
                 self.lazy_call |= self.lazy_return(e);
-                let v = self.consume(e);
+                let v = self.returned_value(e);
                 // Not taken in dead code (`expr`): it must not reach a later call.
                 self.lazy_call = false;
+                self.mark_returned(e, &v);
                 v
             })
             .filter(|v| !matches!(v, Operand::Const(Const::Unit, _)));
@@ -293,6 +312,11 @@ impl FnLower<'_, '_> {
     pub(super) fn emit_return(&mut self, v: Option<Operand>) {
         let mut carried = None;
         let finally = self.exit_runs_finally(0);
+        // A type of one value (`"a"`) has no place in a result.
+        let v = match (self.throws, self.ret_ty) {
+            (Some(_), Some(t)) if self.cx.is_unit(t) => None,
+            _ => v,
+        };
         let ret_op = match self.out_ptr {
             Some(_) => {
                 let mut tag = None;
@@ -320,6 +344,7 @@ impl FnLower<'_, '_> {
                         place: self.out_place(),
                         ty,
                         tag,
+                        error: false,
                     });
                 }
                 unit()
@@ -333,16 +358,20 @@ impl FnLower<'_, '_> {
             (Operand::Copy(_), Some(ty)) if finally => {
                 // In a place of its own: a `finally` block may change the one it was read from.
                 let vt = self.cx.ty(ty);
-                let place = Place::local(self.copy_to_temp(ret_op, vt));
+                let place = self.exit_value(ret_op, vt);
                 carried = Some(Carried {
                     place: place.clone(),
                     ty,
                     tag: None,
+                    error: false,
                 });
                 Operand::Copy(place)
             }
             _ => ret_op,
         };
+        if self.finally_exit(0, ExitTo::Return(ret_op.clone()), carried.as_ref()) {
+            return;
+        }
         self.emit_exit(0, carried);
         self.exit_return(ret_op);
     }
@@ -460,7 +489,9 @@ impl FnLower<'_, '_> {
         self.goto(cond_bb);
         self.switch_to(cond_bb);
         self.push_scope(ScopeKind::Temps);
+        self.loop_conds += 1;
         let c = self.expr(cond);
+        self.loop_conds -= 1;
         let c = self.pop_temps(c, Ty::Bool);
         self.branch(c, body_bb, exit);
         self.switch_to(body_bb);

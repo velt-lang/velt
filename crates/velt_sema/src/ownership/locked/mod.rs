@@ -1,15 +1,13 @@
-//! `m.with(f)` callbacks (https://veltlang.com/docs/reference/async/ "Thread safety"). The lock protects the value
-//! only while `f` runs, and the value's counts are not atomic, so nothing `f` does may leave a
-//! reference to a part of the value outside the lock, or one to an outside object inside it
-//! (#398). `with`'s result is transferred as it leaves the lock (velt_vir async_fn/sync.rs
-//! `leave_lock`); this pass covers the rest:
+//! `m.with(f)` callbacks (https://veltlang.com/docs/reference/async/ "Thread safety"). The lock protects the
+//! value only while `f` runs, and the value's counts are not atomic, so nothing `f` does may leave a reference to
+//! a part of the value outside the lock, or one to an outside object inside it (#398). `with`'s result is
+//! transferred as it leaves the lock (velt_vir async_fn/sync.rs `leave_lock`); this pass covers the rest:
 //!
-//! - **Promises** ([`promises`]). `f` runs synchronously, so a promise it makes runs after the
-//!   lock is released — returned, stored or dropped — without the lock. One made from the
-//!   locked value is an error (also by a function the callback calls, `super::summary`), and
-//!   so is a callback whose result holds a promise where the callback's body is not visible
-//!   (`callbacks`). Awaiting under the lock instead would need an asynchronous lock and a way
-//!   to cancel a started promise together with its holder.
+//! - **Promises** ([`promises`]). `f` runs synchronously, so a promise it makes runs after the lock is released
+//!   — returned, stored or dropped — without the lock. One made from the locked value is an error (also by a
+//!   function the callback calls, `super::summary`), and so is a callback whose result holds a promise where the
+//!   callback's body is not visible (`callbacks`). Awaiting under the lock instead would need an asynchronous
+//!   lock and a way to cancel a started promise together with its holder.
 //! - **Stores** ([`stores`]). A value stored into the callback's captured state
 //!   (`out.push(v.inner)`, `last = v.inner`), or an outside object stored into the value
 //!   (`v.items.push(item)`), is transferred like a `spawn` argument: moved when it is the only
@@ -23,13 +21,18 @@
 //! library's own callbacks keep identity through stores: they move values out of the lock
 //! deliberately.
 
+mod asked;
 mod callbacks;
 mod candidates;
 mod dispatch;
+mod facts;
+mod gives;
 mod handles;
 mod kept;
 mod later;
+mod links;
 mod moves;
+mod of_unit;
 mod opaque;
 mod promises;
 mod read_only;
@@ -42,6 +45,7 @@ mod summary;
 mod values;
 mod wrapped;
 
+pub(crate) use of_unit::{of as of_unit, OfUnit};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{Diagnostic, Span};
@@ -66,7 +70,7 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
     crate::body::lazy_std::prepare_walk(cx);
     // An opaque callback's candidates may ask about any function: any named function with its
     // parameter types, even one never used as a value (`mutex_with_opaque_candidate`).
-    let asked = found.opaque.is_empty().then(|| summary::asked(cx, &found));
+    let asked = found.opaque.is_empty().then(|| asked::asked(cx, &found));
     let summaries = summary::Summaries::compute(cx, asked);
     // Before the callbacks are rewritten: a candidate is checked as written. Only programs with
     // an opaque callback pay for the candidates.
@@ -314,6 +318,7 @@ fn crossings(
     (moved, read, all_lock_tys): Taking,
 ) -> Crossings {
     let mut r = regions::Regions::new(c, bodies, moved);
+    r.sums = s.sums.clone();
     r.read = read;
     if read.is_some() {
         let value = bodies.iter().find(|(d, _)| *d == c).and_then(|(_, f)| {
@@ -328,15 +333,7 @@ fn crossings(
     }
     r.resolved = resolved;
     r.named = named;
-    loop {
-        r.changed = false;
-        for (d, f) in bodies.iter_mut() {
-            stores::visit(cx, &mut r, s, *d, f, false);
-        }
-        if !r.changed {
-            break;
-        }
-    }
+    stores::grow(cx, &mut r, s, bodies);
     let std = cx.scopes[cx.fn_info(c).module].is_std;
     let mut made = vec![];
     for (d, f) in bodies.iter_mut() {

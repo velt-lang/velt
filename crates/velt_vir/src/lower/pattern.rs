@@ -125,6 +125,9 @@ impl FnLower<'_, '_> {
                     ice("tuple pattern")
                 };
                 for (i, p) in ps.iter().enumerate() {
+                    if matches!(p.kind, PatKind::Wildcard | PatKind::Binding(..)) {
+                        continue;
+                    }
                     let fp = self.field_place(place, ty, i as u32);
                     self.test_pat(p, &fp, tys[i], fail);
                 }
@@ -187,6 +190,11 @@ impl FnLower<'_, '_> {
                 self.cond_jump(some, fail);
                 let (payload, inner) = self.present_part(place, ty);
                 self.test_variant_at(VariantAt::in_payload(i), args, &payload, inner, fail);
+            }
+            VariantAt::Never => {
+                self.goto(fail);
+                let never = self.new_block();
+                self.switch_to(never);
             }
         }
     }
@@ -285,10 +293,15 @@ impl FnLower<'_, '_> {
         // Parts of a counted value have other owners: moving bindings inside it take shares of
         // them (a binding of the whole value just takes it over).
         let outer = self.share_binds;
+        let private = self.part_private;
         self.share_binds |=
             !self.frozen_binds && self.cx.counted(ty) && !matches!(pat.kind, PatKind::Binding(..));
+        if matches!(pat.kind, PatKind::Adt { .. } | PatKind::Tuple(_)) {
+            self.part_private = private.saturating_sub(1);
+        }
         self.bind_parts(pat, place, ty, register);
         self.share_binds = outer;
+        self.part_private = private;
     }
 
     fn bind_parts(&mut self, pat: &Pat, place: &Place, ty: TyId, register: bool) {
@@ -307,7 +320,12 @@ impl FnLower<'_, '_> {
                     UseMode::Borrow => self.may_lose_part(*id),
                     _ => false,
                 };
-                if shares && !self.frozen_binds {
+                // Text of a copy only this pattern has: the copy keeps it, and one text is as good
+                // as another (an object would have to be the one it was read from).
+                let kept = self.part_private == 1
+                    && *mode == UseMode::Borrow
+                    && self.cx.is_str_or_null(self.info[id.0 as usize].ty);
+                if shares && !kept && !self.frozen_binds {
                     return self.bind_share(*id, place);
                 }
                 // A tuple taken as plain bits (sema's `Copy`) that is a counted object here: a
@@ -353,6 +371,12 @@ impl FnLower<'_, '_> {
                 let outer = self.part_written;
                 self.part_written |= self.step_written(ty, 0);
                 for (i, p) in ps.iter().enumerate() {
+                    // A part no name takes is not read.
+                    if matches!(p.kind, PatKind::Wildcard)
+                        || self.bind_lazy_part(p, (place, ty, i), register)
+                    {
+                        continue;
+                    }
                     let fp = self.field_place(place, ty, i as u32);
                     self.bind_pat(p, &fp, tys[i], register);
                 }
@@ -445,12 +469,12 @@ impl FnLower<'_, '_> {
     }
 
     /// May the part a binding by reference `id` refers to be replaced or released while it lives?
-    fn may_lose_part(&self, id: hir::LocalId) -> bool {
+    fn may_lose_part(&mut self, id: hir::LocalId) -> bool {
         // Nothing replaces what a cursor name refers to (sema `cursor_lets`); a module variable
         // outlives the block that says so.
         let stays = self.info[id.0 as usize].cursor.is_some()
             && !self.init_local(id)
-            && !self.cx.has_proxies();
+            && self.scope_runs_no_trap(id);
         match self.ref_binds {
             RefBinds::Stay => false,
             RefBinds::Share => true,
@@ -621,8 +645,8 @@ impl FnLower<'_, '_> {
                 }
             }
             VariantAt::Whole => self.bind_pat(&args[0], place, ty, register),
-            VariantAt::Nothing => {
-                // A `void` has no place to read.
+            VariantAt::Nothing | VariantAt::Never => {
+                // A `void` has no place to read, and no value is a `never`.
                 let nothing = self.sub(args[0].ty);
                 self.bind_pat(&args[0], place, nothing, register)
             }
@@ -651,7 +675,7 @@ impl FnLower<'_, '_> {
                     }
                 }
                 VariantAt::Whole => self.drop_rest(place, ty, &args[0]),
-                VariantAt::Nothing => {}
+                VariantAt::Nothing | VariantAt::Never => {}
                 VariantAt::Present(i) => {
                     let (payload, inner) = self.present_part(&place, ty);
                     match i {

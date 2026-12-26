@@ -3,9 +3,9 @@
 //!
 //! - The poll function of a generator instance is its *resume* function: `f$poll(state, cx)`
 //!   with a null `cx` (it never awaits) returning [`GEN_DONE`], [`GEN_YIELDED`] (the value is in
-//!   the result region at offset 0: the `Ok` payload of `Result<T, E>` when the body throws,
-//!   else the `T` itself) or [`GEN_THREW`] (the region holds `Err(e)`). Each `yield` stores the
-//!   value, sets the tag and returns; its resume block continues after the `yield`.
+//!   the result region at offset 0: the `Ok` payload of `Result<T, E>`, at the same place
+//!   whatever `E` is, `gen_slot_error`) or [`GEN_THREW`] (the region holds `Err(e)`). Each `yield`
+//!   stores the value, sets the tag and returns; its resume block continues after the `yield`.
 //! - The *close* path (`f$drop`, `return()`, dropping the generator): the dispatch case
 //!   `DROP_BIT | k` of `yield` `k` runs everything a `return;` there would run — the `finally`
 //!   blocks and drops (`using` disposals) of the scopes the `yield` is in — then finishes. A
@@ -24,9 +24,10 @@
 
 use velt_sema::hir::{self, DefId, FnDef, Intrinsic, PassMode, TyId, TyKind};
 
+use super::gen_close::RETURN_THREW;
 use super::{AsyncInfo, Unstarted, CLOSE_BIT, DONE, DROP_BIT};
 use crate::lower::operand::proj;
-use crate::lower::{cint, unit, Cx, FnLower, Work};
+use crate::lower::{cint, unit, Cx, FnLower, LkMode, ScopeKind, Work};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Resume results.
@@ -38,9 +39,9 @@ pub(super) const GEN_THREW: i128 = 2;
 pub(super) const GEN_RETURNED: i128 = 3;
 /// [`FnLower::gen_return`]'s results: closed, ended by a `return` in a `finally`, or not closed
 /// because the generator is running (the caller throws "Generator is already running").
-const RETURN_CLOSED: i128 = 0;
-const RETURN_RETURNED: i128 = 1;
-const RETURN_RUNNING: i128 = 2;
+pub(super) const RETURN_CLOSED: i128 = 0;
+pub(super) const RETURN_RETURNED: i128 = 1;
+pub(super) const RETURN_RUNNING: i128 = 2;
 /// The `cx` a sync generator is closed with by `return()`, where its drop passes null.
 const EXPLICIT_CLOSE: i128 = 1;
 /// Tag of a generator whose body is running: resuming or closing it from inside (`next()` or
@@ -97,8 +98,18 @@ impl Cx<'_> {
         }
     }
 
+    /// The error type a generator's result slot is laid out with: `e`, or where the body throws
+    /// nothing, any other, so the value is in the same place whatever the error type
+    /// (gen_error.rs).
+    pub(in crate::lower) fn gen_slot_error(&mut self, e: Option<TyId>) -> TyId {
+        match self.error_ty(e) {
+            Some(e) => e,
+            None => self.intern(TyKind::Bool),
+        }
+    }
+
     /// `[T, E]` of a `Generator<T, E, N>` value type.
-    fn gen_value_args(&mut self, t: TyId) -> (TyId, TyId) {
+    pub(super) fn gen_value_args(&mut self, t: TyId) -> (TyId, TyId) {
         match self.kind(t) {
             TyKind::Adt(_, a) if a.len() >= 2 => (a[0], a[1]),
             _ => crate::lower::ice("generator operand is not a `Generator<T, E>`"),
@@ -242,11 +253,14 @@ impl FnLower<'_, '_> {
         self.set_tag(GEN_RUNNING);
         let before = self.actx().next_tag;
         self.actx().closing = true;
-        self.emit_drops_from(0);
-        self.actx().closing = false;
-        if !self.dead() {
-            self.finish_poll();
+        // An async generator's cleanup may await, which a shared one would hide from here.
+        if self.actx().async_gen || !self.close_exit() {
+            self.emit_drops_from(0);
+            if !self.dead() {
+                self.finish_close();
+            }
         }
+        self.actx().closing = false;
         let awaits = self.actx().next_tag != before;
         self.switch_to(saved);
         if !self.actx().async_gen {
@@ -259,8 +273,7 @@ impl FnLower<'_, '_> {
         let c = self.new_block();
         self.live[c.0 as usize] = true;
         self.switch_to(c);
-        self.emit_cancel_drops();
-        self.finish_cancel();
+        self.cancel_exit();
         self.switch_to(saved);
         self.actx().cases.push((DROP_BIT | k, c));
     }
@@ -390,7 +403,21 @@ impl FnLower<'_, '_> {
         let r = self.gen_step(&gr, cx);
         let r = Operand::Copy(Place::local(self.copy_to_temp(r, Ty::U32)));
         self.after_poll(k, r.clone(), |_| {});
-        if !flag {
+        let gty = self.sub(g.ty);
+        let te = self.cx.gen_value_args(gty);
+        // With an error type of its own for each function, std's `return()` has none.
+        let caught = |s: &crate::lower::Scope| matches!(s.kind, ScopeKind::Try { .. });
+        let nowhere = self.cx.hir.types().one_error.is_none()
+            && self.throws.is_none()
+            && !self.scopes.iter().any(caught);
+        if nowhere {
+            self.push_scope(ScopeKind::Uncaught);
+        }
+        self.raise_close_error(&gr, &r, cint(GEN_THREW + 1, Ty::U32), te);
+        if nowhere {
+            self.scopes.pop();
+        }
+        if self.dead() || !flag {
             return unit();
         }
         self.rvalue_temp(
@@ -414,7 +441,8 @@ impl FnLower<'_, '_> {
             Ty::Bool,
             Rvalue::Binary(BinOp::Eq, r.clone(), cint(GEN_YIELDED + shift, Ty::U32)),
         );
-        if let Some(e) = self.cx.error_ty(Some(e)) {
+        let e = self.cx.error_ty(Some(e));
+        if let Some(e) = e.filter(|_| shift != 0 || self.cx.value_throws(gty)) {
             let threw = self.rvalue_temp(
                 Ty::Bool,
                 Rvalue::Binary(BinOp::Eq, r, cint(GEN_THREW + shift, Ty::U32)),
@@ -422,21 +450,22 @@ impl FnLower<'_, '_> {
             let (err_bb, ok_bb) = (self.new_block(), self.new_block());
             self.branch(threw, err_bb, ok_bb);
             self.switch_to(err_bb);
-            let state = self.gen_state(gr);
-            let rty = self.cx.intern(TyKind::Result(t, e));
-            let rv = self.cx.ty(rty);
-            let sp = self.operand_place(state, Ty::Ptr);
-            let ev = self.cx.view(rty, 1);
-            let payload = proj(
-                &proj(&proj(&sp, Proj::Deref(rv)), Proj::Cast(ev)),
-                Proj::Field(1),
-            );
-            let et = self.cx.ty(e);
-            let err = self.copy_to_temp(Operand::Copy(payload), et);
-            self.route_error(Operand::Copy(Place::local(err)), e);
+            let err = self.gen_thrown(gr, (t, e));
+            self.route_error(err, e);
             self.switch_to(ok_bb);
         }
         yielded
+    }
+
+    /// The error the generator `gr`, a `Generator<t, e>`, threw, moved out of its state.
+    pub(super) fn gen_thrown(&mut self, gr: &GenRef, (t, e): (TyId, TyId)) -> Operand {
+        if let Some(err) = self.gen_error_as_any(gr, e) {
+            return err;
+        }
+        let state = self.gen_state(gr);
+        let at = self.gen_error_slot(state, (t, e));
+        let et = self.cx.ty(e);
+        Operand::Copy(Place::local(self.copy_to_temp(Operand::Copy(at), et)))
     }
 
     /// `GeneratorValue(g)`: the value of the last `yield`, moved out of the result region.
@@ -446,22 +475,17 @@ impl FnLower<'_, '_> {
         let gr = self.gen_ref(g);
         let state = self.gen_state(&gr);
         let sp = self.operand_place(state, Ty::Ptr);
-        let vt = self.cx.ty(t);
-        if vt == Ty::Unit {
+        if self.cx.ty(t) == Ty::Unit {
             return unit();
         }
-        let slot = match self.cx.error_ty(Some(e)) {
-            Some(e) => {
-                let rty = self.cx.intern(TyKind::Result(t, e));
-                let rv = self.cx.ty(rty);
-                let ov = self.cx.view(rty, 0);
-                proj(
-                    &proj(&proj(&sp, Proj::Deref(rv)), Proj::Cast(ov)),
-                    Proj::Field(1),
-                )
-            }
-            None => proj(&sp, Proj::Deref(vt)),
-        };
+        let e = self.cx.gen_slot_error(Some(e));
+        let rty = self.cx.intern(TyKind::Result(t, e));
+        let rv = self.cx.ty(rty);
+        let ov = self.cx.view(rty, 0);
+        let slot = proj(
+            &proj(&proj(&sp, Proj::Deref(rv)), Proj::Cast(ov)),
+            Proj::Field(1),
+        );
         self.own_value(Operand::Copy(slot), t)
     }
 
@@ -495,7 +519,22 @@ impl FnLower<'_, '_> {
                 self.call_entry(f, vec![state, how], vec![Ty::Ptr; 2], Ty::U32)
             }
         };
-        Operand::Copy(Place::local(self.copy_to_temp(r, Ty::U32)))
+        let r = Operand::Copy(Place::local(self.copy_to_temp(r, Ty::U32)));
+        let gty = self.sub(g.ty);
+        if self.cx.value_throws(gty) {
+            let te = self.cx.gen_value_args(gty);
+            let threw = cint(RETURN_THREW, Ty::U32);
+            match explicit {
+                true => self.raise_close_error(&gr, &r, threw, te),
+                // The drop: uncaught, as what the `[Symbol.dispose]()` of a dropped object throws.
+                false => {
+                    self.push_scope(ScopeKind::Uncaught);
+                    self.trap_error_reported(|lw| lw.raise_close_error(&gr, &r, threw, te));
+                    self.scopes.pop();
+                }
+            }
+        }
+        r
     }
 
     /// `GeneratorClosing()`: on the close path of the generator being lowered, does an explicit
@@ -525,11 +564,14 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, cx, cint(0, Ty::Ptr)))
     }
 
-    /// `GeneratorClosing(true)`: is this the close path of the generator being lowered, whether an
-    /// explicit close or its drop runs it?
+    /// `GeneratorClosing(true)`: does the drop of the generator being lowered run this, and no
+    /// explicit close, which hands on what it throws? The drop polls without a `cx`.
     fn gen_stopped(&mut self) -> Operand {
-        let stopped = self.in_generator() && self.actx().closing;
-        Operand::Const(vir::Const::Bool(stopped), Ty::Bool)
+        if !self.in_generator() || !self.actx().closing {
+            return Operand::Const(vir::Const::Bool(false), Ty::Bool);
+        }
+        let cx = self.poll_cx();
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, cx, cint(0, Ty::Ptr)))
     }
 
     /// Does the body of generator `f` start with `if (generatorClosing())`, which an explicit close
@@ -606,80 +648,6 @@ impl FnLower<'_, '_> {
         unit()
     }
 
-    /// [`Work::GenReturn`]: `f$return(state, cx) -> u32`, `cx` what it polls with
-    /// ([`EXPLICIT_CLOSE`] or null). A running body (tag `GEN_RUNNING`) is left as it is:
-    /// [`RETURN_RUNNING`]; a finished one (`DONE`) is [`RETURN_CLOSED`]. Otherwise as the drop,
-    /// `DROP_BIT` and a resume, which runs the close path: [`RETURN_RETURNED`] when it ended with
-    /// [`GEN_RETURNED`], else [`RETURN_CLOSED`].
-    pub(in crate::lower) fn build_gen_return(
-        cx: &mut Cx<'_>,
-        def: DefId,
-        targs: &[TyId],
-    ) -> vir::Function {
-        let info = cx
-            .async_info(def, targs)
-            .unwrap_or_else(|| crate::lower::ice("generator state layout unavailable"));
-        let name = cx.fn_def(def).name.clone();
-        let mut lw = FnLower::bare(cx, targs.to_vec());
-        let st = lw.new_local(Ty::Ptr, Some("state".into()));
-        let how = lw.new_local(Ty::Ptr, Some("cx".into()));
-        let tag = Place {
-            local: st,
-            proj: vec![Proj::Deref(Ty::Agg(info.state)), Proj::Field(0)],
-        };
-        let t = lw.rvalue_temp(Ty::U32, Rvalue::Use(Operand::Copy(tag.clone())));
-        let running = lw.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Eq, t.clone(), cint(GEN_RUNNING, Ty::U32)),
-        );
-        let (yes, no) = (lw.new_block(), lw.new_block());
-        lw.branch(running, yes, no);
-        lw.switch_to(yes);
-        lw.terminate(Terminator::Return(cint(RETURN_RUNNING, Ty::U32)));
-        lw.switch_to(no);
-        // A finished generator is closed already. Not polled: in a program that calls `throw()`,
-        // `DROP_BIT | DONE` is `THROW_BIT | DONE`, whose case reports `GEN_REJECTED`, the same
-        // number as `GEN_RETURNED`.
-        let done = lw.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Eq, t.clone(), cint(DONE, Ty::U32)),
-        );
-        let (fin, open) = (lw.new_block(), lw.new_block());
-        lw.branch(done, fin, open);
-        lw.switch_to(fin);
-        lw.terminate(Terminator::Return(cint(RETURN_CLOSED, Ty::U32)));
-        lw.switch_to(open);
-        let closing = lw.rvalue_temp(
-            Ty::U32,
-            Rvalue::Binary(BinOp::BitOr, t, cint(DROP_BIT, Ty::U32)),
-        );
-        lw.assign(tag, Rvalue::Use(closing));
-        let r = lw.temp(Ty::U32);
-        let args = [st, how].map(|l| Operand::Copy(Place::local(l))).to_vec();
-        lw.call(
-            vir::Callee::Func(info.poll),
-            args,
-            Some(Place::local(r)),
-            false,
-        );
-        let returned = lw.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(
-                BinOp::Eq,
-                Operand::Copy(Place::local(r)),
-                cint(GEN_RETURNED, Ty::U32),
-            ),
-        );
-        let (ret, closed) = (lw.new_block(), lw.new_block());
-        lw.branch(returned, ret, closed);
-        lw.switch_to(ret);
-        lw.terminate(Terminator::Return(cint(RETURN_RETURNED, Ty::U32)));
-        lw.switch_to(closed);
-        lw.terminate(Terminator::Return(cint(RETURN_CLOSED, Ty::U32)));
-        let sym = format!("{}$return", lw.cx.instance_symbol(&name, targs));
-        lw.finish(sym, vec![Ty::Ptr; 2], Ty::U32)
-    }
-
     /// `let <generator> = GeneratorEmbed(gen(args))`: build the state in the local itself.
     /// Returns false when the instance's layout is not available (a generator iterating a
     /// direct call of itself): the local then holds a generator object as usual.
@@ -699,12 +667,13 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return true;
         }
+        self.note_generator(def, self.mode == LkMode::Plain);
         let f = self.cx.fn_def(def);
         let modes: Vec<PassMode> = f.params.iter().map(|p| p.mode).collect();
         self.push_scope(crate::lower::ScopeKind::Temps);
         let vals = self.async_args(args, &modes);
         let st = self.new_local(Ty::Agg(info.state), Some(f.name.clone()));
-        self.init_state(&info, &Place::local(st), vals);
+        self.init_state(&info, &Place::local(st), vals, false);
         self.pop_scope();
         let i = &mut self.info[local.0 as usize];
         i.vir = Some(st);

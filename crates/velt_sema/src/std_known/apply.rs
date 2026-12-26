@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::file::{Record, CLOSED, CLOSED_BEYOND, KEEPS_THIS, NEW, SKIPS, SKIPS_BEYOND};
+use super::file::{Record, CLOSED, CLOSED_BEYOND, KEEPS_THIS, NEW, PLAIN, SKIPS, SKIPS_BEYOND};
 use super::{set_modes, tag, StdKnown};
 use crate::ctx::{Ctx, Item};
 use crate::defs::{AdtInfo, BodyState, DeclaredThrows, DefInfo, FnKind, RetSource};
@@ -15,7 +15,15 @@ use crate::{CheckOptions, Loads, SourceModule};
 #[derive(Clone, Default)]
 pub(crate) struct Applied {
     /// The program can use the table ([`plan`]).
-    on: bool,
+    pub(super) on: bool,
+    /// Only for the functions a value of the program's can't reach ([`PLAIN`]): it has objects
+    /// that do more than hold their fields.
+    pub(super) plain_only: bool,
+    /// The program changes nothing of what std's own check makes of std ([`install`]).
+    pub(super) usable: bool,
+    /// In a check by units, per set of classes the unit's functions depend on: whether the
+    /// program extends one of it (`super::unit`).
+    pub(super) unit_changed: Vec<bool>,
     /// Per function whose body needn't be checked: its modes, a name of the table.
     skips: FxHashMap<DefId, Record>,
     /// The std classes a class of the program extends, through any number of classes, by name.
@@ -42,23 +50,39 @@ type Source<'a> = (
 
 /// Gives check `cx` its `loads`, with the table only when the program can use it as far as its
 /// source tells: not when it changes what std's own check makes of std
-/// (`units::disk::shaped_by_program`), or gives values std works on code of its own.
+/// (`units::disk::shaped_by_program`). One whose objects std's code reads differently (without a
+/// prototype, asked for their `constructor`, with accessors, given properties by
+/// `Object.defineProperty`) uses it for the functions such an object can't reach ([`PLAIN`]). So
+/// does one with a global namespace: std's own names hide it (`namespaces::lookup`), and what
+/// comes nearest to one, the `JSX` of a runtime, is of objects. And one that calls a generator's
+/// `throw`, with which a `yield` of any generator may throw.
 pub(crate) fn install<'m>(
     cx: &mut Ctx<'m>,
     loads: Option<Loads<'m>>,
     opts: CheckOptions,
     (modules, brands, global_namespaces, found): Source<'_>,
 ) {
-    let usable = || {
-        opts.check_only
-            && !found[..4].contains(&true) // the last one changes nothing std's facts tell
-            && !crate::units::disk::shapes_std(modules, brands, global_namespaces)
-    };
-    cx.loads = loads.map(|l| Loads {
+    let usable = || opts.check_only && !crate::units::disk::shapes_std(modules);
+    cx.std_known.plain_only = plain_only(brands, global_namespaces, found);
+    cx.std_known.usable = opts.units && usable();
+    cx.unit_objects = loads.filter(|l| !l.serves && opts.units && !opts.check_only);
+    cx.loads = loads.filter(|l| l.serves).map(|l| Loads {
         known: l.known.filter(|_| usable()),
         ..l
     });
     cx.make_std_known = opts.make_std_known;
+    cx.entry.world = opts.entry_world;
+}
+
+/// Is the table good for the plain functions only, as far as the program's source tells ([`install`])?
+pub(super) fn plain_only(
+    brands: &crate::defined_props::Brands,
+    global_namespaces: &crate::namespaces::GlobalNamespaces,
+    found: [bool; 5],
+) -> bool {
+    let defines = !brands.sites.is_empty() || !brands.added.is_empty();
+    // The last one changes nothing std's facts tell.
+    found[..4].contains(&true) || defines || !global_namespaces.is_empty()
 }
 
 /// Take the table's answers for the definitions from `from` on (`lazy_std::plan`).
@@ -69,6 +93,7 @@ pub(crate) fn plan(cx: &mut Ctx, from: u32) {
     if from == 0 {
         cx.std_known = Applied {
             on: !crate::body::lazy_std::lowers(cx) && !brings_code(cx),
+            plain_only: cx.std_known.plain_only || cx.prelude_adt("Proxy").is_some(),
             extended: extended(cx),
             ..Applied::default()
         };
@@ -100,21 +125,39 @@ pub(crate) fn plan(cx: &mut Ctx, from: u32) {
                 }
             }
             Some(_) => {}
+            // What a slot throws may be the program's to say.
+            None if cx.std_known.plain_only => {}
             None => slots(cx, table, d, (&of, position)),
         }
     }
 }
 
+/// Where the definitions start that can be the program's: after the unit in a check over one,
+/// which keeps the answers of the packages it holds (`super::unit`).
+fn first_of_program(cx: &Ctx) -> u32 {
+    match cx.units_stage {
+        crate::units::Stage::App => cx.unit_base,
+        _ => 0,
+    }
+}
+
+/// The definitions that can be the program's.
+fn programs<'a, 'm>(cx: &'a Ctx<'m>) -> impl Iterator<Item = (DefId, &'a DefInfo<'m>)> {
+    let from = first_of_program(cx) as usize;
+    (from..cx.info.len()).map(|i| (DefId(i as u32), &cx.info[i]))
+}
+
 /// Does the program bring code std runs without naming it: C code that may call back
-/// ([`calls_back`]), a host function, an `extend` block of a type that isn't the program's own,
-/// whose methods std's code could find, or `Proxy`, whose traps any access of a value can run?
+/// ([`calls_back`]), a host function, or an `extend` block of a type that isn't the program's own,
+/// whose methods std's code could find? (`Proxy`, whose traps any access of an object can run,
+/// leaves the functions no object reaches: [`Applied::plain_only`].)
 ///
 /// Methods of an `extend` block of the program's own class are as the class's own: a function of
 /// std that a value of the class can reach is told from the types of its parameters.
-fn brings_code(cx: &Ctx) -> bool {
+pub(super) fn brings_code(cx: &Ctx) -> bool {
     let own = |module: usize| !cx.modules[module].is_std;
-    let host =
-        (cx.info.iter()).any(|d| matches!(d, DefInfo::Fn(f) if f.host.is_some() && own(f.module)));
+    let host = (programs(cx))
+        .any(|(_, d)| matches!(d, DefInfo::Fn(f) if f.host.is_some() && own(f.module)));
     let of_program = |t: TyId| match cx.ty.kind(t) {
         TyKind::Adt(d, _) => cx.adt(*d).is_some_and(|a| own(a.module)),
         _ => false,
@@ -122,8 +165,9 @@ fn brings_code(cx: &Ctx) -> bool {
     let extends = (cx.extensions.iter())
         .filter(|x| !of_program(x.target))
         .flat_map(|x| x.methods.values())
+        .filter(|m| m.def.0 >= first_of_program(cx))
         .any(|m| cx.try_fn(m.def).is_some_and(|f| own(f.module)));
-    host || extends || calls_back(cx) || cx.wasm32 || cx.prelude_adt("Proxy").is_some()
+    host || extends || calls_back(cx) || cx.wasm32
 }
 
 /// Can C code the program declares call a function of the program's? Only one it is given: the
@@ -131,7 +175,7 @@ fn brings_code(cx: &Ctx) -> bool {
 /// which a module that makes one, or has a C function that takes one, names.
 fn calls_back(cx: &Ctx) -> bool {
     let own = |f: &crate::defs::FnInfo<'_>| !cx.modules[f.module].is_std;
-    let c = (cx.info.iter()).any(|d| matches!(d, DefInfo::Fn(f) if f.c.is_some() && own(f)));
+    let c = programs(cx).any(|(_, d)| matches!(d, DefInfo::Fn(f) if f.c.is_some() && own(f)));
     let exports = || (cx.c_exports.iter()).any(|e| cx.try_fn(e.def).is_some_and(own));
     c && (exports() || names_c_pointers(cx))
 }
@@ -150,10 +194,11 @@ fn names_c_pointers(cx: &Ctx) -> bool {
         .any(|m| cx.scopes[m].items.values().any(named))
 }
 
-/// `Proxy`'s module came in while the program was checked with the table: it is refused, so the
-/// driver loads it up front and the check starts again, without the table ([`brings_code`]).
+/// `Proxy`'s module came in while the program was checked with all of the table: it is refused, so
+/// the driver loads it up front and the check starts again, with the part of the table that holds
+/// then ([`Applied::plain_only`]).
 pub(crate) fn refuse_proxy(cx: &Ctx) {
-    if !cx.std_known.on {
+    if !cx.std_known.on || cx.std_known.plain_only {
         return;
     }
     let module = (cx.prelude_adt("Proxy").and_then(|d| cx.adt(d))).map(|a| a.module);
@@ -167,25 +212,24 @@ pub(crate) fn refuse_proxy(cx: &Ctx) {
 /// but a constructor (`class AppError extends Error { constructor(readonly code: number) … }`): to
 /// std's code it is as its base is, since a call on it runs the base's methods, and only the
 /// program makes one. Of another class std can make one, with its constructor (`speciesNew`).
-fn extended(cx: &Ctx) -> FxHashSet<String> {
+pub(super) fn extended(cx: &Ctx) -> FxHashSet<String> {
     let own = |module: usize| !cx.modules[module].is_std;
     // The classes with a method, an accessor or what a decorator or a mixin made of one.
-    let runs: FxHashSet<DefId> = (cx.info.iter())
-        .filter_map(|d| match d {
+    let runs: FxHashSet<DefId> = programs(cx)
+        .filter_map(|(_, d)| match d {
             DefInfo::Fn(f) if own(f.module) && f.kind != FnKind::Ctor => f.owner,
             _ => None,
         })
         .collect();
     let error = cx.prelude_adt("Error");
     let mut out = FxHashSet::default();
-    for (i, d) in cx.info.iter().enumerate() {
-        let DefInfo::Adt(a) = d else {
+    for (d, info) in programs(cx) {
+        let DefInfo::Adt(a) = info else {
             continue;
         };
         if !own(a.module) {
             continue;
         }
-        let d = DefId(i as u32);
         let is_error = error.is_some_and(|e| cx.class_extends(d, e));
         if is_error && !runs.contains(&d) && !hides_a_member(cx, a) {
             continue;
@@ -239,6 +283,9 @@ fn owned_by_std(cx: &Ctx, d: DefId) -> bool {
 
 /// Std function `d` is as `r` says.
 fn function(cx: &mut Ctx, table: &StdKnown, d: DefId, r: Record) {
+    if cx.std_known.plain_only && r.flags & PLAIN == 0 {
+        return;
+    }
     let Some((classes, thrown)) = errors(cx, table, r.throws) else {
         return;
     };
@@ -261,6 +308,8 @@ fn function(cx: &mut Ctx, table: &StdKnown, d: DefId, r: Record) {
                 ty: thrown,
                 span: f.name_span,
                 from_body: false,
+                written: None,
+                by_c: false,
             });
             f.throws = thrown;
         }
@@ -318,9 +367,26 @@ fn is_extended(cx: &mut Ctx, table: &StdKnown, id: u16) -> bool {
     })
 }
 
+/// Does the check do without the code of JSON of plain data (`generated::plain_data`)? Not when an
+/// object of the program can do more than hold its fields: that code reads it.
+pub(crate) fn in_use(cx: &Ctx) -> bool {
+    cx.std_known.on && !cx.std_known.plain_only
+}
+
+/// Can the check do without hook `h`, which only lowering calls? When the check takes the table's
+/// answers and the hook's module, with all it imports, is still the one std's own check passed:
+/// it has no error to report, and what the hook throws is no program's to know. A program whose
+/// objects do more than hold their fields has them loaded: hooks work on values held as `any`.
+pub(crate) fn unneeded(cx: &Ctx, h: &velt_common::std_hooks::Hook) -> bool {
+    let same = |l: Loads| l.known.is_some() && l.same.is_some_and(|same| same(&h.module()));
+    // Std's unit is of all of std's modules, as they are.
+    let unit = cx.units_stage == crate::units::Stage::App;
+    cx.std_known.on && !cx.std_known.plain_only && (unit || cx.loads.is_some_and(same))
+}
+
 /// Can the check do without std function `d`'s body?
 pub(crate) fn skips(cx: &Ctx, d: DefId) -> bool {
-    cx.std_known.skips.contains_key(&d)
+    cx.std_known.skips.contains_key(&d) || super::unit::left_out(cx, d)
 }
 
 /// Is the result of std function `d`, whose body the check doesn't have, a new value, or what
@@ -338,12 +404,10 @@ pub(crate) fn keeps_this(cx: &Ctx, d: DefId) -> bool {
 /// the check can do without, when `d` is std's: they stay unchecked. The program's own calls of
 /// one have its body checked (`returns::ret_of`), as has one whose result comes from its body.
 pub(crate) fn leave_out(cx: &Ctx, d: DefId, refs: &mut Vec<DefId>, from: usize) {
-    let module = match &cx.info[d.0 as usize] {
-        DefInfo::Fn(f) => f.module,
-        DefInfo::Global(g) => g.module,
-        _ => return,
-    };
-    if !cx.std_known.on || !cx.modules[module].is_std {
+    if !cx.std_known.on {
+        return;
+    }
+    if !super::unit::of_std(cx, d) {
         return;
     }
     let called = refs.split_off(from);
@@ -354,7 +418,10 @@ pub(crate) fn leave_out(cx: &Ctx, d: DefId, refs: &mut Vec<DefId>, from: usize) 
 /// std's code calls ([`leave_out`]), or that is live with its class or because C calls it?
 pub(crate) fn unseen(cx: &Ctx, d: DefId) -> bool {
     let written = |f: &crate::defs::FnInfo<'_>| matches!(f.ret_source, RetSource::Known);
-    cx.std_known.on && skips(cx, d) && cx.try_fn(d).is_some_and(written)
+    // The unit has the result of each of its functions, written or not.
+    cx.std_known.on
+        && (super::unit::left_out(cx, d)
+            || cx.std_known.skips.contains_key(&d) && cx.try_fn(d).is_some_and(written))
 }
 
 /// Gives the functions whose bodies were not checked the modes theirs would have

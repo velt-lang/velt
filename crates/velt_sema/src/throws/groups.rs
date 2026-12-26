@@ -28,6 +28,8 @@ use crate::ctx::Ctx;
 use crate::defs::{DeclaredThrows, DefInfo};
 use crate::hir::{DefId, TyId};
 
+mod gain;
+
 /// A node of the union-find: a function, or an interface method slot.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Node {
@@ -77,6 +79,16 @@ pub(crate) struct Groups {
     /// Each vtable entry that replaces another one: its slot, the overridden method and the
     /// override.
     pub overrides: Vec<(u32, DefId, DefId)>,
+    known: Known,
+}
+
+/// How much of the program the groups were made of ([`gain`]).
+#[derive(Clone, Debug, Default)]
+struct Known {
+    defs: usize,
+    impls: usize,
+    /// The implementations whose methods are in the groups.
+    joined: rustc_hash::FxHashSet<u32>,
 }
 
 impl Groups {
@@ -133,6 +145,7 @@ impl UnionFind {
 
 /// Build the groups; reports conflicting or generic bounds.
 pub(crate) fn build(cx: &mut Ctx) -> Groups {
+    crate::check_work::add_group_build();
     let mut uf = UnionFind {
         ids: FxHashMap::default(),
         nodes: vec![],
@@ -140,7 +153,16 @@ pub(crate) fn build(cx: &mut Ctx) -> Groups {
     };
     let mut bounds: Vec<(Node, GroupBound)> = vec![];
     link_interfaces(cx, &mut uf, &mut bounds);
-    let mut groups = Groups::default();
+    let mut groups = Groups {
+        known: Known {
+            defs: cx.info.len(),
+            impls: cx.impls.len(),
+            joined: (0..cx.impls.len() as u32)
+                .filter(|&i| !cx.impls[i as usize].methods.is_empty())
+                .collect(),
+        },
+        ..Groups::default()
+    };
     let roots = link_vtables(cx, &mut uf, &mut bounds, &mut groups.overrides);
     let mut by_root: FxHashMap<usize, usize> = FxHashMap::default();
     for i in 0..uf.nodes.len() {
@@ -248,7 +270,9 @@ fn set_bound(cx: &mut Ctx, g: &mut Group, b: GroupBound) {
 /// made (`throws::infer_all`), and a first build may already have seen the same bounds.
 fn report(cx: &mut Ctx, d: Diagnostic) {
     let at = |d: &Diagnostic| d.labels.first().map(|l| l.span);
-    let seen = (cx.diags.iter()).any(|e| e.message == d.message && at(e) == at(&d));
+    let seen = cx
+        .all_diags()
+        .any(|e| e.message == d.message && at(e) == at(&d));
     if !seen {
         cx.error(d);
     }
@@ -305,10 +329,12 @@ fn link_interfaces(cx: &mut Ctx, uf: &mut UnionFind, bounds: &mut Vec<(Node, Gro
         let (wf, hf) = (w.fields.len(), h.fields.len());
         for (j, f) in w.fields.iter().enumerate() {
             let method = |n: &str| h.methods.iter().position(|m| m.name == n);
+            let getter = |n: &str| h.methods.iter().position(|m| m.is_getter && m.name == n);
             // A getter (and setter) method fills a field's slots too (`upcast_impl`).
             let (get, set) = match h.fields.iter().position(|x| x.name == f.name) {
                 Some(s) => (Some(hn + s), Some(hn + hf + s)),
-                None => (method(&f.name), method(&format!("set {}", f.name))),
+                // (A method a `Partial` reads as a function is no member of its getter's group.)
+                None => (getter(&f.name), method(&format!("set {}", f.name))),
             };
             for (wat, hat) in [(wn + j, get), (wn + wf + j, set)] {
                 if let Some(hat) = hat {
@@ -387,6 +413,8 @@ fn written_rejection(cx: &mut Ctx, m: DefId) -> Option<DeclaredThrows> {
         ty: cx.canon_error(Some(e)),
         span,
         from_body: false,
+        written: None,
+        by_c: false,
     })
 }
 

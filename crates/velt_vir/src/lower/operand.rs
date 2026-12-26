@@ -131,9 +131,9 @@ impl FnLower<'_, '_> {
             return op;
         }
         match op {
-            Operand::Const(Const::Int(v), _) if to.is_int() => cint(wrap_int(v, to), to),
+            Operand::Const(Const::Int(v), _) if to.is_int() => cint(wrap_int(v.get(), to), to),
             Operand::Const(Const::Int(v), _) if to.is_float() => {
-                Operand::Const(Const::Float(v as f64), to)
+                Operand::Const(Const::Float(v.get() as f64), to)
             }
             op => self.rvalue_temp(to, Rvalue::Cast(op, to)),
         }
@@ -183,6 +183,9 @@ impl FnLower<'_, '_> {
 
     /// The `null` value of an option type.
     pub(super) fn none_value(&mut self, opt: TyId) -> Operand {
+        if self.cx.is_union(opt) {
+            return self.undefined_of(opt);
+        }
         match self.cx.ty(opt) {
             Ty::Ptr => cint(0, Ty::Ptr),
             Ty::Bool => Operand::Const(Const::Bool(false), Ty::Bool),

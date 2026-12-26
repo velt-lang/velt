@@ -39,7 +39,7 @@ export class FileServer {
     this.#listener.close();
   }
 
-  async #run(): Promise<void, Error> {
+  async #run(): Promise<void> throws Error {
     while (true) {
       const conn = await this.#listener.accept();
       try {
@@ -51,7 +51,7 @@ export class FileServer {
     }
   }
 
-  async #answer(conn: TcpStream): Promise<void, Error> {
+  async #answer(conn: TcpStream): Promise<void> throws Error {
     let head = "";
     while (!head.includes("\r\n\r\n")) {
       const piece = await conn.readString();

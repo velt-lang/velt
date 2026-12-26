@@ -52,12 +52,12 @@ use cranelift_codegen::entity::EntityRef;
 use cranelift_codegen::ir::{self, InstBuilder, StackSlotData, StackSlotKey, StackSlotKind};
 use cranelift_codegen::isa::TargetFrontendConfig;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
-use cranelift_module::{DataId, FuncId};
 use target_lexicon::{Architecture, BinaryFormat};
 use velt_vir::vir::{self, BlockId, Place, Proj, Rvalue, SrcLoc, Stmt, Terminator, Ty};
 
 use crate::abi::{scalar_type, size_align};
-use crate::module::Declarations;
+use crate::dev::notes::{NoteIn, Started};
+use crate::ids::{Data, Func};
 use crate::CodegenResult;
 
 pub(crate) use target::{LibFunction, Target};
@@ -120,10 +120,6 @@ enum Val {
 struct Translator<'a, 'b> {
     module: &'a Target<'a>,
     program: &'a vir::Program,
-    decls: &'a Declarations,
-    /// A C library function the module has not declared yet, which the function calls (the
-    /// translation then fails, see `Translation::NeedsLib`).
-    needs: Option<LibFunction>,
     function: &'a vir::Function,
     builder: FunctionBuilder<'b>,
     frontend_config: TargetFrontendConfig,
@@ -137,10 +133,10 @@ struct Translator<'a, 'b> {
     /// `Storage::Value` locals read before their assignment, or assigned twice, in translation
     /// order: translated again as variables.
     demote: Vec<u32>,
-    func_refs: FxHashMap<FuncId, ir::FuncRef>,
+    func_refs: FxHashMap<Func, ir::FuncRef>,
     /// Function refs used only to take addresses (see `far_addresses`).
-    addr_refs: FxHashMap<FuncId, ir::FuncRef>,
-    data_refs: FxHashMap<DataId, ir::GlobalValue>,
+    addr_refs: FxHashMap<Func, ir::FuncRef>,
+    data_refs: FxHashMap<Data, ir::GlobalValue>,
     /// Materialize symbol addresses with absolute relocations instead of PC-relative page
     /// addressing: cranelift-object cannot emit ADRP relocations for aarch64 COFF.
     far_addresses: bool,
@@ -160,7 +156,9 @@ struct Translator<'a, 'b> {
     /// The landing block of each pad a `try_call` unwinds to, by VIR block.
     landings: FxHashMap<u32, ir::Block>,
     /// References with the SystemV convention to functions a `try_call` calls (terminator.rs).
-    try_refs: FxHashMap<FuncId, ir::FuncRef>,
+    try_refs: FxHashMap<Func, ir::FuncRef>,
+    /// In a `velt dev` version's initializer of a module-level value: what its end puts back.
+    noting: Option<Started>,
 }
 
 /// The shadow stack slots that debug info reads described scalar locals from, and the fields of
@@ -174,24 +172,16 @@ struct Shadows {
     pointers: FxHashMap<u32, (ir::StackSlot, ir::StackSlot, i32)>,
 }
 
-/// The outcome of [`translate_function`].
-pub(crate) enum Translation {
-    /// The source locations the instructions carry (Cranelift `SourceLoc` *n* is entry *n*;
-    /// empty without debug info).
-    Done(Vec<SrcLoc>),
-    /// The function calls this C library function, which the module must declare first.
-    NeedsLib(LibFunction),
-}
-
-/// Translate `function` into `func` (whose signature and name are already set).
+/// Translate `function` into `func` (whose signature and name are already set). The source
+/// locations the instructions carry: Cranelift `SourceLoc` *n* is entry *n*; empty without debug
+/// info.
 pub(crate) fn translate_function(
     module: &Target,
     program: &vir::Program,
-    decls: &Declarations,
     function: &vir::Function,
     func: &mut ir::Function,
     builder_ctx: &mut FunctionBuilderContext,
-) -> CodegenResult<Translation> {
+) -> CodegenResult<Vec<SrcLoc>> {
     check_shape(function)?;
     let mut in_memory = memory_locals(function)?;
     let split = fields::split(program, function);
@@ -208,7 +198,6 @@ pub(crate) fn translate_function(
                 translate_once(
                     module,
                     program,
-                    decls,
                     function,
                     func,
                     builder_ctx,
@@ -224,16 +213,9 @@ pub(crate) fn translate_function(
             // the builder's context dirty: the next function on this thread must not see it.
             *builder_ctx = FunctionBuilderContext::new();
         })?;
-        let (demote, srclocs) = match attempt {
-            Ok(done) => done,
-            Err(lib) => {
-                // The builder stopped half-way: its context is not reusable as it is.
-                *builder_ctx = FunctionBuilderContext::new();
-                return Ok(Translation::NeedsLib(lib));
-            }
-        };
+        let (demote, srclocs) = attempt;
         if demote.is_empty() {
-            return Ok(Translation::Done(srclocs));
+            return Ok(srclocs);
         }
         for local in demote {
             single[local as usize] = false;
@@ -248,20 +230,18 @@ pub(crate) fn translate_function(
 type Attempt = (Vec<u32>, Vec<SrcLoc>);
 
 /// One translation attempt; returns the single-assignment locals that must become variables
-/// (then `func` holds a finished but meaningless body), and the source location table; or the
-/// C library function it needs declared.
+/// (then `func` holds a finished but meaningless body), and the source location table.
 #[allow(clippy::too_many_arguments)]
 fn translate_once(
     module: &Target,
     program: &vir::Program,
-    decls: &Declarations,
     function: &vir::Function,
     func: &mut ir::Function,
     builder_ctx: &mut FunctionBuilderContext,
     in_memory: &[bool],
     split: &fields::Split,
     single: &[bool],
-) -> CodegenResult<Result<Attempt, LibFunction>> {
+) -> CodegenResult<Attempt> {
     let frontend_config = module.target_config();
     let triple = module.isa().triple();
     let far_addresses = matches!(triple.architecture, Architecture::Aarch64(_))
@@ -282,8 +262,6 @@ fn translate_once(
     let mut translator = Translator {
         module,
         program,
-        decls,
-        needs: None,
         function,
         builder,
         frontend_config,
@@ -304,20 +282,15 @@ fn translate_once(
         exn: None,
         landings: FxHashMap::default(),
         try_refs: FxHashMap::default(),
+        noting: None,
     };
-    if let Err(e) = translator.run() {
-        // Not an error of the function: the module declares the function and translates again.
-        if let Some(lib) = translator.needs {
-            return Ok(Err(lib));
-        }
-        return Err(e);
-    }
+    translator.run()?;
     translator.builder.seal_all_blocks();
     translator.builder.finalize();
     let mut demote = translator.demote;
     demote.sort_unstable();
     demote.dedup();
-    Ok(Ok((demote, translator.srclocs)))
+    Ok((demote, translator.srclocs))
 }
 
 fn check_shape(function: &vir::Function) -> CodegenResult<()> {
@@ -543,7 +516,7 @@ fn allocate_locals(
     Ok((storage, fields, shadows))
 }
 
-impl Translator<'_, '_> {
+impl<'p> Translator<'p, '_> {
     fn run(&mut self) -> CodegenResult<()> {
         // A separate entry block: VIR block 0 may be a loop header, and Cranelift's entry
         // block cannot have predecessors.
@@ -561,6 +534,10 @@ impl Translator<'_, '_> {
             let loc = self.place(&Place::local(vir::Local(i as u32)))?;
             self.write(loc, Val::Scalar(value))?;
         }
+        if let Some(notes) = self.notes() {
+            let params = self.builder.block_params(entry).to_vec();
+            self.noting = notes.start(&mut self.builder, &self.function.symbol, &params);
+        }
         let first = self.blocks[0];
         self.builder.ins().jump(first, &[]);
 
@@ -577,6 +554,14 @@ impl Translator<'_, '_> {
                 .map_err(|e| format!("bb{bi} terminator ({:?}): {e}", block.term))?;
         }
         Ok(())
+    }
+
+    /// How a `velt dev` version's code notes what an initializer reads.
+    fn notes(&self) -> Option<NoteIn<'p>> {
+        Some(NoteIn {
+            code: self.module.notes()?,
+            call_conv: self.module.call_conv,
+        })
     }
 
     /// Tag the instructions that follow with `at` (debug info; a no-op without locations).

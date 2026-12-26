@@ -97,7 +97,7 @@ impl FnLower<'_, '_> {
                 let slots = vec![ua.clone(), ub.clone()];
                 let arr = self.content_with(bxp, aty, ViewSync::Slots(slots));
                 let r = self.swap_elems(&arr, aty, (ia, ta), (ib, tb));
-                self.view_flush(bx, aty, ViewFlush::Slots(vec![ua, ub]));
+                self.view_flush(bx, aty, ViewFlush::Stored(vec![ua, ub]));
                 r
             }
             _ => {
@@ -175,7 +175,9 @@ impl FnLower<'_, '_> {
         self.branch(is, yes, no);
         self.switch_to(yes);
         let (cmp, neg) = (ty::Func::arg(cmp.clone()), ty::Func::arg(neg.clone()));
-        _ = hooks::array_view_sort(self, [*e, *c], ty::ArrayView::arg(v), cmp, neg).emit(self);
+        // What the comparator throws goes where the stable sort's error would.
+        let sort = hooks::array_view_sort(self, [*e, *c], ty::ArrayView::arg(v), cmp, neg);
+        _ = sort.emit_thrown(self);
         self.goto(join);
         self.switch_to(no);
         Some(join)

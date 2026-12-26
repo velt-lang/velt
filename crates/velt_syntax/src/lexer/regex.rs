@@ -105,6 +105,29 @@ fn closes_statement_head(toks: &[Token]) -> bool {
     false
 }
 
+/// Is what follows `toks` directly in the parentheses of a `for`? An `of` anywhere else is a
+/// variable, also at the start of a line after an operand (`let x = a` and then `of / 2 / b`).
+fn in_loop_head(toks: &[Token]) -> bool {
+    let mut depth = 0usize;
+    for (i, t) in toks.iter().enumerate().rev() {
+        match t.kind {
+            Tok::RParen | Tok::RBracket | Tok::RBrace => depth += 1,
+            Tok::LParen if depth == 0 => {
+                let (before, _) = toks.split_at(i);
+                return match before {
+                    [.., f, a] if a.kind == Tok::Kw(Kw::Await) => f.kind == Tok::Kw(Kw::For),
+                    [.., f] => f.kind == Tok::Kw(Kw::For) && !is_member(before),
+                    [] => false,
+                };
+            }
+            Tok::LBracket | Tok::LBrace if depth == 0 => return false,
+            Tok::LParen | Tok::LBracket | Tok::LBrace => depth -= 1,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Is the last token of `toks` a member's name (`o.for`, `o?.of`)?
 fn is_member(toks: &[Token]) -> bool {
     let before = toks.len().checked_sub(2).and_then(|i| toks.get(i));
@@ -143,7 +166,7 @@ fn expects_operand(toks: &[Token]) -> bool {
             let names = |t: &&Token| t.kind == Tok::Kw(Kw::Of);
             let run = before.iter().rev().take_while(names).count();
             let (bound, _) = before.split_at(before.len() - run);
-            (run % 2 == 0) != expects_operand(bound)
+            (run % 2 == 0) != expects_operand(bound) && in_loop_head(bound)
         }
         // A contextual keyword may be a variable (`from / 2`).
         Tok::Kw(k) => !k.is_soft(),

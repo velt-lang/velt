@@ -1,0 +1,47 @@
+type Job = () => Promise<number>;
+
+class Listeners {
+  all: (() => void)[] = [];
+}
+
+/** Closures of the shape that wakes a stream's reader, which change what they captured. */
+export async function heard(): Promise<number> {
+  let n = 0;
+  const on = new Listeners();
+  on.all.push(async () => {
+    n += 1;
+    await null;
+    n += 1;
+  });
+  for (const f of on.all) {
+    f();
+    f();
+  }
+  await null;
+  await null;
+  return n;
+}
+
+class Shape {
+  size = 2;
+
+  [Symbol.dispose](): void {
+    console.log("disposed");
+  }
+}
+
+/** Closures of other shapes, one of which holds a resource. */
+export async function done(): Promise<number> {
+  const shape = new Shape();
+  const size = (): number => shape.size;
+  let n = 0;
+  const jobs: Job[] = [
+    async () => {
+      n += 1;
+      await null;
+      return n + size();
+    },
+  ];
+  const typed = await new Promise<Job[]>((resolve) => resolve(jobs));
+  return (await typed[0]()) + (await jobs[0]());
+}

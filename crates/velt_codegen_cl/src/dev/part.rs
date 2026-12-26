@@ -3,7 +3,7 @@
 //! save changes a few functions of tens of thousands, and declaring the others in the version's
 //! module took longer than compiling the few.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use velt_vir::vir::{
     Callee, Const, ExternId, FuncId, Function, Operand, Program, Rvalue, StaticId, Stmt, Terminator,
@@ -16,18 +16,14 @@ pub(crate) struct Part {
     pub statics: FxHashMap<usize, usize>,
 }
 
-/// The part of `program` that defines the functions in `define` (keys).
-pub(crate) fn of(program: &Program, define: &FxHashSet<&str>) -> Part {
+/// The part of `program` that defines the functions `defined`, by index in order.
+pub(crate) fn of(program: &Program, defined: &[usize]) -> Part {
     let mut part = Builder {
         whole: program,
         funcs: Numbers::default(),
         statics: Numbers::default(),
         externs: Numbers::default(),
     };
-    let defined: Vec<usize> = (program.funcs.iter().enumerate())
-        .filter(|(_, f)| define.contains(f.symbol.as_str()))
-        .map(|(i, _)| i)
-        .collect();
     defined.iter().for_each(|&i| {
         part.funcs.of(i as u32);
     });
@@ -78,6 +74,7 @@ fn signature(f: &Function) -> Function {
     out.cold = f.cold;
     out.rare = f.rare;
     out.stops_unwind = f.stops_unwind;
+    out.called_by_name = f.called_by_name;
     out.c_abi = f.c_abi.clone();
     out
 }
@@ -127,7 +124,7 @@ impl Builder<'_> {
 
 /// Calls `visit` with every constant of `f`'s code and every function or extern it calls (as the
 /// constant naming it).
-fn for_each_id(f: &mut Function, visit: &mut impl FnMut(&mut Const)) {
+pub(crate) fn for_each_id(f: &mut Function, visit: &mut impl FnMut(&mut Const)) {
     // Call-site hints, which this backend ignores.
     f.inline_calls.clear();
     for block in &mut f.blocks {
@@ -170,7 +167,7 @@ fn for_each_id(f: &mut Function, visit: &mut impl FnMut(&mut Const)) {
                             *e = new;
                         }
                     }
-                    Callee::Ptr { target, .. } => constant(target, visit),
+                    Callee::Ptr(through) => constant(&mut through.target, visit),
                 }
                 args.iter_mut().for_each(|a| constant(a, visit));
             }
@@ -240,7 +237,7 @@ mod tests {
         };
         let mut edited = function(
             "edited",
-            vec![Const::Static(StaticId(2)), Const::Int(5)],
+            vec![Const::Static(StaticId(2)), Const::int(5)],
             call(Callee::Func(FuncId(1))),
         );
         edited.blocks.push(BasicBlock {
@@ -265,7 +262,7 @@ mod tests {
             ],
             ..Program::default()
         };
-        let part = of(&program, &FxHashSet::from_iter(["edited"]));
+        let part = of(&program, &[3]);
         let p = &part.program;
         let names: Vec<(&str, usize)> = (p.funcs.iter())
             .map(|f| (f.symbol.as_str(), f.blocks.len()))

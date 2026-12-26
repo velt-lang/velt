@@ -1,0 +1,7 @@
+42 40 42 true true false 42
+named named! named 0 true
+0 -1 7 0
+42 41 both both1 true false true both
+5 10 prim string prim default true true
+5 4 true true string
+false "1970-01-01T00:00:00.000Z" 0

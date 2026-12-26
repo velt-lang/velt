@@ -255,14 +255,7 @@ impl FnCx<'_, '_> {
         lets: &mut Vec<hir::Stmt>,
     ) -> Vec<(String, hir::Expr, bool)> {
         let fields = self.spread_fields(e, None, lets, true);
-        // What runs before the caller reads them is not known here.
-        self.hold_sources(lets);
-        (fields.into_iter())
-            .map(|(n, h, src)| {
-                let optional = src.optional && !(src.presence && self.is_three_state(h.ty));
-                (n, h, optional)
-            })
-            .collect()
+        self.held_fields(fields, lets)
     }
 
     /// [`spread_source`](Self::spread_source), with whether each field is optional;
@@ -279,7 +272,9 @@ impl FnCx<'_, '_> {
         let e = called.as_ref().unwrap_or(e);
         let hint = hint.or_else(|| self.cond_spread_hint(e));
         let h = self.expr(e, hint, Want::Borrow);
+        self.spread_read.base = None;
         let h = self.held_to_first(h);
+        let h = self.partial_own(h);
         if !record_ok && self.record_args(h.ty).is_some() {
             let tn = self.cx.display(h.ty);
             self.cx.error(
@@ -350,6 +345,7 @@ impl FnCx<'_, '_> {
             Some(ProxyRead::Entries(p)) => (Some(p), false, None),
             None => (None, false, None),
         };
+        self.spread_read.base = Some((base.clone(), None));
         let (fields, kind) = self
             .cx
             .adt(d)
@@ -402,8 +398,8 @@ impl FnCx<'_, '_> {
         if let Some(p) = &proxy {
             self.note_proxy_order(p, &mut out, e.span, lets);
         }
-        if fields.is_empty() && crate::extra_keys::keeps(self.cx, d) {
-            self.fieldless_source = Some(base);
+        if fields.is_empty() && self.cx.spreads_extra_keys(d) {
+            self.spread_read.fieldless = Some(base);
         }
         if let (Some(f), Some(_)) = (out.first_mut(), &order) {
             f.2.proxy = order;
@@ -523,11 +519,15 @@ impl FnCx<'_, '_> {
         let (sname, fields, kind) = (a.name.clone(), a.fields.clone(), a.kind);
         let mut values: Vec<Option<hir::Expr>> = fields.iter().map(|_| None).collect();
         let mut posts = vec![];
+        let mut lost: Vec<(String, TyId)> = vec![];
         for (name, v) in entries {
             let i = fields.iter().position(|f| f.name == name);
             let h = match (v, i) {
                 // Extra fields of a spread source are not part of the target type.
-                (Value::Read(..) | Value::Over(..), None) => continue,
+                (Value::Read(h, _) | Value::Over(h, ..), None) => {
+                    lost.push((name, h.ty));
+                    continue;
+                }
                 // A target field that keeps "absent" apart from `null` (`a?: T | null`): left
                 // absent in the literal, then set from each source that has it, in order.
                 (v @ (Value::Read(..) | Value::Over(..)), Some(i))
@@ -545,6 +545,12 @@ impl FnCx<'_, '_> {
                 }
                 (Value::Prop(k, value), Some(i)) => {
                     self.check_private(fields[i].private_to, &k.name, k.span);
+                    self.check_protected(
+                        self.cx.protected_field(d, &k.name),
+                        None,
+                        &k.name,
+                        k.span,
+                    );
                     self.cx
                         .rec_ref(k.span, crate::ide::record::Target::Field(d, i as u32));
                     let expected = self.cx.subst_known(fields[i].ty, &slots);
@@ -560,6 +566,12 @@ impl FnCx<'_, '_> {
                 }
                 (Value::Held(k, value, h), Some(i)) => {
                     self.check_private(fields[i].private_to, &k.name, k.span);
+                    self.check_protected(
+                        self.cx.protected_field(d, &k.name),
+                        None,
+                        &k.name,
+                        k.span,
+                    );
                     self.cx
                         .rec_ref(k.span, crate::ide::record::Target::Field(d, i as u32));
                     if fields[i].optional {
@@ -586,6 +598,7 @@ impl FnCx<'_, '_> {
             values[i] = Some(h);
         }
         let lit = self.finish_struct(d, slots, values, exp, span);
+        self.note_lost_fields(lit.ty, lost, span);
         self.apply_posts(lit, posts, span, lets)
     }
 
@@ -623,14 +636,17 @@ impl FnCx<'_, '_> {
                     // is present, as in JavaScript: into a temporary, after the spread sources.
                     Value::Prop(k, value) => {
                         let p = self.field_value(&k, value, expected, watched);
-                        let mode = if self.cx.is_copy(p.ty) {
-                            UseMode::Copy
-                        } else {
-                            UseMode::Move
-                        };
-                        let mut t = self.temp("<spread>", p, lets);
-                        set_place_mode(&mut t, mode);
-                        t
+                        // A constant is made only where it stays.
+                        match self.constant_part(&p) {
+                            true => p,
+                            false => {
+                                let copy = self.cx.is_copy(p.ty);
+                                let mut t = self.temp("<spread>", p, lets);
+                                let mode = if copy { UseMode::Copy } else { UseMode::Move };
+                                set_place_mode(&mut t, mode);
+                                t
+                            }
+                        }
                     }
                     prev => self.spread_value(prev, expected, watched, span, lets),
                 };
@@ -653,7 +669,16 @@ impl FnCx<'_, '_> {
                     };
                 }
                 if self.cx.ty.opt_payload(h.ty).is_none() {
-                    return h;
+                    // `f?: any`: its type holds `undefined` itself, and whether the source has it
+                    // is told apart. One a class declares is always there.
+                    let told = !src.own && (src.guard.is_some() || src.presence);
+                    let cond = self.source_guard(&src, span).filter(|_| told);
+                    let Some(cond) = cond else {
+                        return h;
+                    };
+                    let ty = h.ty;
+                    let prev = self.coerce(prev, ty);
+                    return self.spread_if(cond, h, prev, span);
                 }
                 // A target field that cannot hold `undefined` (`name: string` from a
                 // `Partial<U>`'s `name?: string`) keeps the earlier value when the source holds
@@ -737,19 +762,6 @@ impl FnCx<'_, '_> {
                 }
             }
         }
-    }
-}
-
-/// The parts of a field's spread value, earliest first (an `Over` unfolds into what it is
-/// over, then itself).
-pub(super) fn chain(v: Value) -> Vec<Value> {
-    match v {
-        Value::Over(h, src, prev) => {
-            let mut out = chain(*prev);
-            out.push(Value::Read(h, src));
-            out
-        }
-        v => vec![v],
     }
 }
 

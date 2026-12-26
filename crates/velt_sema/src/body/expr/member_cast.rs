@@ -115,7 +115,7 @@ impl FnCx<'_, '_> {
             }
             let h = self.cast_dynamic(inner, target);
             self.note_view_cast(&h);
-            return h;
+            return self.stopped_record_cast(h);
         }
         // `id as string`: a brand's value as its primitive.
         let inner = match self.cx.brand_base(inner.ty) == Some(target) {
@@ -272,6 +272,7 @@ impl FnCx<'_, '_> {
         );
         let target_site = container.then(|| self.set_target(Some(written.span)));
         let inner = self.asserted_operand(expr, hint, want);
+        self.cx.added_keys.made_of(span, inner.ty);
         if let Some(outer) = target_site {
             self.set_target(outer);
         }
@@ -305,6 +306,7 @@ impl FnCx<'_, '_> {
         if self.dropped_rest_value(inner.ty, target, span) {
             return self.error_expr(span);
         }
+        let inner = self.unknown_promise_operand(inner, target);
         // `v as Promise<T>` of a dynamic `v` may reject with anything (any_promise_cast.rs).
         let open = open && self.cx.dynamic(inner.ty).is_some();
         let target = match open {
@@ -330,7 +332,9 @@ impl FnCx<'_, '_> {
         // its `undefined`: `(x as Shape | undefined) as Named` is refused.
         let asserted = match kept {
             Some(h) => Ok(h),
-            None => (self.extending_iface_cast(inner, target, span))
+            None => (self.adding_object_cast(inner, target, span))
+                .or_else(|h| self.written_iface_cast(h, target, span))
+                .or_else(|h| self.extending_iface_cast(h, target, span))
                 .or_else(|h| self.assert_value(h, target, span)),
         };
         self.cx.cast_range = cast;
@@ -344,6 +348,10 @@ impl FnCx<'_, '_> {
                 .unwrap_or_else(|h| self.cast_error(h, target, span)),
         };
         self.note_view_cast(&h);
+        if let Some(site) = site {
+            self.cx.note_cast_site(h.span, site);
+        }
+        let h = self.stopped_record_cast(h);
         // The cast's own span, which names the site a `push` argument is stored into
         // (`throws::promise_sites`): its rejections go there.
         match open {

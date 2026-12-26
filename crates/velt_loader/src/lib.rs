@@ -53,12 +53,14 @@
 mod ambient;
 mod case;
 mod conditional;
+mod edit_room;
 mod globals;
 mod import_meta;
 mod jsx;
 mod locate;
 mod more;
 mod old_extension;
+mod once;
 mod options;
 mod packages;
 mod paths;
@@ -82,11 +84,11 @@ use velt_common::{std_modules, Diagnostic, Diagnostics, FileId, SourceMap, Span}
 use velt_sema::SourceModule;
 use velt_syntax::ast;
 
+pub use edit_room::{is_edited_here, EditRoom};
+pub use globals::LaterGlobals;
 use locate::Origin;
 pub use locate::{module_path, PackageImports, PackageResolver};
-pub use more::{
-    demand_std_on, executor_module, json_replace_module, load_more, tls_module, LoadState,
-};
+pub use more::{demand_std_on, load_more, loaded_up_front, LoadState};
 pub use options::{lazy_std_bodies, LoadOptions};
 use paths::{file_key, is_std_path, shown_in_package, shown_path};
 pub use resolve::resolve_module;
@@ -103,6 +105,8 @@ pub struct Loaded {
     pub root: usize,
     /// What [`load_more`] goes on from.
     pub state: LoadState,
+    /// The globals left out that generated code may need.
+    pub later: LaterGlobals,
 }
 
 /// Read and parse the root file, the extra roots ([`LoadOptions::extra_roots`]) and everything
@@ -113,8 +117,14 @@ pub struct Loaded {
 /// the load as it was. `None` when the load would have read more from the parse than the module
 /// (ambient declarations) or when it has syntax errors:
 /// the caller loads the program again. The program's `defines` are not applied: the caller
-/// checks that the file's previous text parses this way to its loaded module.
-pub fn reparse(path: &Path, file: FileId, src: &str, main: bool) -> Option<ast::Module> {
+/// checks that the file's previous text parses this way to its loaded module. With it come the
+/// parser's warnings, which the load reports.
+pub fn reparse(
+    path: &Path,
+    file: FileId,
+    src: &str,
+    main: bool,
+) -> Option<(ast::Module, Diagnostics)> {
     let opts = velt_syntax::ParseOptions {
         plain_ts: vpm::sources::is_plain_ts(path),
         tsx: path.extension().is_some_and(|e| e == "tsx"),
@@ -126,7 +136,7 @@ pub fn reparse(path: &Path, file: FileId, src: &str, main: bool) -> Option<ast::
     }
     let mut ast = parsed.module;
     import_meta::fill(&mut ast, path, main);
-    Some(ast)
+    Some((ast, parsed.diags))
 }
 
 pub fn load_program(
@@ -180,6 +190,9 @@ pub fn load_program(
     }
     let mut queue: VecDeque<usize> = (0..loader.modules.len()).collect();
     loader.resolve_all(&mut queue);
+    // Before the extra roots: a module that is loaded as one of std's ([`SourceModule::extra`]) stays
+    // that, and these are the program's.
+    more::preload(&mut loader, &mut queue);
     loader.extra_phase = true;
     for file in opts.extra_roots {
         loader.add_extra_root(file, &origin, &mut queue);
@@ -188,14 +201,19 @@ pub fn load_program(
     if !opts.demand_std {
         more::load_up_front(&mut loader, &mut queue);
     }
-    more::preload(&mut loader, &mut queue);
     loader.check_variants();
     loader.check_ambients();
     loader.declare_global_types();
     let modules = std::mem::take(&mut loader.modules);
+    let canonical = |file: &Path| {
+        let std = opts.std_root.clone().unwrap_or_default();
+        Origin::Std(std).canonical(file)
+    };
+    let later = LaterGlobals::of(std::mem::take(&mut loader.globals), &modules, canonical);
     Ok(Loaded {
         modules,
         root: root_index,
+        later,
         state: loader.into_state(),
     })
 }
@@ -262,7 +280,9 @@ struct Loader<'a, 'o> {
     conditions: Vec<String>,
     /// std's conditional imports (`std/imports.velt`), read when a std module first imports a
     /// `#name`.
-    std_imports: Option<vpm::imports::ImportMap>,
+    std_imports: Option<std::sync::Arc<vpm::imports::ImportMap>>,
+    /// What std's modules imported so far ([`once`]).
+    std_imports_done: once::StdImports,
     /// The `#name` imports resolved, once each, whose variants [`variants`] compares.
     variant_checks: Vec<conditional::Resolved>,
     /// Each file's exports as written, for [`variants`], by [`file_key`].
@@ -305,19 +325,10 @@ impl Loader<'_, '_> {
         let src = self.sm.get(self.modules[index].file).text();
         let ast = &self.modules[index].ast;
         let own = globals::bound_names(ast);
-        let words = globals::Words::of(src);
+        let words = self.said.words(self.modules[index].file, src);
         let mut stripped = None;
-        let (wanted, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.globals)
-            .into_iter()
-            .partition(|g| {
-                g.names.iter().any(|n| {
-                    ((!own.contains(n.as_str()) || globals::through_global_this(src, n))
-                        && globals::names_global(&words, ast, n, || {
-                            globals::in_code(src, ast, n, &mut stripped)
-                        }))
-                        || globals::compiler_needs_global(&words, ast, n)
-                })
-            });
+        let (wanted, rest): (Vec<_>, Vec<_>) = (std::mem::take(&mut self.globals).into_iter())
+            .partition(|g| globals::names_any(&g.names, (&words, ast), &own, &mut stripped));
         self.globals = rest;
         let Some(std) = self.opts.std_root.clone() else {
             return;
@@ -338,7 +349,18 @@ impl Loader<'_, '_> {
         canonical: String,
         origin: Origin,
     ) -> usize {
-        let file = self.sm.add(path, src);
+        let edited = || {
+            !self.overlay.contains_key(&key)
+                && match &origin {
+                    Origin::Std(_) => false,
+                    Origin::Root(_) => true,
+                    Origin::Package { .. } => is_edited_here(path),
+                }
+        };
+        let file = match self.opts.edit_room.as_ref().filter(|_| edited()) {
+            Some(room) => room.add(self.sm, path, src),
+            None => self.sm.add(path, src),
+        };
         let is_std = matches!(origin, Origin::Std(_));
         self.warn_old_extension(file, path, &origin);
         let plain_ts = vpm::sources::is_plain_ts(path);
@@ -384,8 +406,8 @@ impl Loader<'_, '_> {
             worker_class: locate::workers::class(self.opts.packages, path, &origin),
             extra: is_std && self.std_extras,
             file,
-            ast,
-            imports: vec![],
+            ast: ast.into(),
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies,
         });
@@ -491,7 +513,8 @@ impl Loader<'_, '_> {
             return;
         }
         for (i, vars) in vars {
-            ambient::declare_global_types(&mut self.modules[i].ast, &vars);
+            let ast = std::sync::Arc::make_mut(&mut self.modules[i].ast);
+            ambient::declare_global_types(ast, &vars);
         }
     }
 
@@ -593,7 +616,7 @@ impl Loader<'_, '_> {
 
     /// Locate (and load if new) the module `spec` imported by module `index`; `written`: the
     /// import is the source's, so std's visibility rule applies ([`visibility`]).
-    fn import(
+    fn import_anew(
         &mut self,
         index: usize,
         spec: &str,

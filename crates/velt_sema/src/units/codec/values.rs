@@ -166,6 +166,16 @@ impl Codec for String {
     }
 }
 
+impl<T: Codec> Codec for std::rc::Rc<[T]> {
+    fn enc(&self, w: &mut Writer) {
+        w.uint(self.len() as u64);
+        self.iter().for_each(|x| x.enc(w));
+    }
+    fn dec(r: &mut Reader) -> Self {
+        Vec::dec(r).into()
+    }
+}
+
 impl Codec for std::rc::Rc<str> {
     fn enc(&self, w: &mut Writer) {
         w.uint(self.len() as u64);
@@ -180,6 +190,9 @@ impl Codec for Span {
     fn enc(&self, w: &mut Writer) {
         if *self == Span::DUMMY {
             w.byte(0);
+            return;
+        }
+        if w.places_near(*self) {
             return;
         }
         w.byte(1);
@@ -274,6 +287,15 @@ impl<T: Codec> Codec for Option<T> {
                 None
             }
         }
+    }
+}
+
+impl<const N: usize> Codec for [bool; N] {
+    fn enc(&self, w: &mut Writer) {
+        self.iter().for_each(|b| b.enc(w));
+    }
+    fn dec(r: &mut Reader) -> Self {
+        std::array::from_fn(|_| bool::dec(r))
     }
 }
 

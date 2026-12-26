@@ -32,6 +32,9 @@ impl Printer<'_> {
             return self.expr(e);
         };
         let broken = self.broken_jsx_bodies.remove(&e.span.lo);
+        if self.commented_element == Some(e.span.lo) {
+            return self.jsx_with_comments(el);
+        }
         self.with_leading(e.span.lo, |p| {
             let inner = p.jsx_element(el);
             let wrapped = cat![
@@ -46,6 +49,56 @@ impl Printer<'_> {
                 group(wrapped)
             }
         })
+    }
+
+    /// [`expr_jsx_parens`](Self::expr_jsx_parens) after `return`, `throw`, `yield`, `=>`, `=` and
+    /// `&&`, for an `e` that is or starts with an element. The parser drops the parentheses
+    /// around an element; a comment in them that breaks the line stays in them: after the first
+    /// three keywords a line break ends the statement.
+    pub(super) fn expr_on_same_line(&mut self, e: &Expr) -> Doc {
+        if self.keeps_comment(e) {
+            self.commented_element = self.first_element(e);
+        }
+        self.expr_jsx_parens(e)
+    }
+
+    /// Does `e` start with an element whose comment stays in parentheses with it?
+    pub(super) fn keeps_comment(&self, e: &Expr) -> bool {
+        self.first_element(e)
+            .is_some_and(|lo| self.comments.break_line_before(lo))
+    }
+
+    /// Where the element is that `e` is or starts with (`<b /> || x`, `<b /> as T`).
+    fn first_element(&self, mut e: &Expr) -> Option<u32> {
+        loop {
+            e = match &e.kind {
+                ExprKind::Jsx(_) => return Some(e.span.lo),
+                // `<b /> satisfies T`.
+                ExprKind::Call { callee, args, .. } if self.is_satisfies(callee) => args.first()?,
+                ExprKind::Binary { lhs: first, .. }
+                | ExprKind::Cond { cond: first, .. }
+                | ExprKind::Call { callee: first, .. }
+                | ExprKind::Member { object: first, .. }
+                | ExprKind::Index { object: first, .. }
+                | ExprKind::Cast { expr: first, .. }
+                | ExprKind::InstanceOf { expr: first, .. }
+                | ExprKind::NonNull(first) => first,
+                ExprKind::Comma(items) => items.first()?,
+                _ => return None,
+            };
+        }
+    }
+
+    /// An element, with the comments before it in parentheses if they were left to it.
+    pub(super) fn jsx_with_comments(&mut self, el: &JsxElement) -> Doc {
+        if self.commented_element != Some(el.span.lo) {
+            return self.jsx_element(el);
+        }
+        self.commented_element = None;
+        let comments = self.comments.take_before(el.span.lo);
+        let leading = self.leading_doc(&comments);
+        let inner = cat![hardline(), leading, self.jsx_element(el)];
+        cat!["(", indent(inner), hardline(), ")"]
     }
 
     /// An element or fragment (prettier's `printJsxElementInternal`): on one line if it fits

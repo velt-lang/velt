@@ -3,6 +3,7 @@
 //! `Generator<T, E>` class provides — `Generator<T, E>`, `Iterator<T, E>` or `Iterable<T, E>` —
 //! or for an async generator (`async function*`, `async *name()`) those of `AsyncGenerator<T,
 //! E>`: `AsyncGenerator<T, E>`, `AsyncIterator<T, E>` or `AsyncIterable<T, E>`.
+//! Without a declared one it is inferred from the body (`body/yield_infer.rs`).
 //! Like an async function's `Promise<T, E>`, a written `E` is the same as `throws E`: it moves
 //! into the declared `throws`, and the signature keeps the result with `E = never`; a call's
 //! result carries the generator's final error type (`body/generators.rs`). Parameters are owned
@@ -31,21 +32,35 @@ pub(super) fn generator_sig(
         FnKind::Extern => {}
         _ => owned_async_params(cx, ps),
     }
+    // Without one written, its body's `yield`s give it (`body::yield_infer`); a constructor and
+    // the like have none.
+    if sig.ret.is_none() && ret == cx.ty.error {
+        return (ret, throws);
+    }
     let Some(args) = generator_args(cx, ret, sig.is_async) else {
         report_bad_result(cx, ret, sig);
         return (cx.ty.error, throws);
     };
     let written = (written_error(sig) || args[1] != cx.ty.never).then_some(args[1]);
     let throws = match (throws, written) {
-        (Some(DeclaredThrows { ty, span, .. }), w) => Some(DeclaredThrows {
-            ty: cx.join_errors(ty, w),
+        (
+            Some(DeclaredThrows {
+                ty, span, written, ..
+            }),
+            w,
+        ) => Some(DeclaredThrows {
+            ty: open(cx, ty, w),
             span,
             from_body: false,
+            written,
+            by_c: false,
         }),
         (None, Some(e)) => Some(DeclaredThrows {
-            ty: cx.canon_error(Some(e)),
+            ty: open(cx, None, Some(e)),
             span: sig.ret.as_ref().map_or(sig.name.span, |t| t.span),
             from_body: false,
+            written: None,
+            by_c: false,
         }),
         (None, None) => None,
     };
@@ -70,6 +85,12 @@ pub(crate) fn expr_result_args(
 
 /// `[T, E]` of a generator result type (`Generator`, `Iterator` or `Iterable`; for an async
 /// generator `AsyncGenerator`, `AsyncIterator` or `AsyncIterable`).
+/// The errors `a` and `b`, as a written clause has them.
+fn open(cx: &mut Ctx, a: Option<TyId>, b: Option<TyId>) -> Option<TyId> {
+    let t = cx.join_errors(a, b);
+    cx.open_clause(t)
+}
+
 fn generator_args(cx: &Ctx, ret: TyId, is_async: bool) -> Option<Vec<TyId>> {
     let (_, args, async_) = cx.generator_result_kind(ret)?;
     (args.len() >= 2 && async_ == is_async).then_some(args)
@@ -107,7 +128,7 @@ fn report_bad_result(cx: &mut Ctx, ret: TyId, sig: &ast::FnSig) {
                 sig.name.span,
             )
             .with_note(format!(
-                "TypeScript allows this (it infers `{g}<T, void, unknown>`); Velt doesn't because the type of the values a generator yields is part of its signature, which is not inferred from its body; write `{g}<T>`, where `T` is the type of the values it yields"
+                "TypeScript allows this (it infers `{g}<T, void, unknown>`); Velt infers it of a function and of a class's method, but not of an interface's; write `{g}<T>`, where `T` is the type of the values it yields"
             )),
         );
         return;

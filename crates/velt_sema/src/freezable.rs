@@ -29,16 +29,17 @@
 //! (`object_views::check_frozen`): `Object.freeze` sets the mark through the interface value
 //! (velt_vir `frozen_mark.rs`).
 //!
-//! In a program that makes proxies, `Object.freeze` of a typed proxy or a view marks the object
+//! In a program that makes proxies or views, `Object.freeze` of a typed proxy or a view marks the object
 //! behind it, of whatever type ([`frozen_peers`], #4730): the types it may be of keep the mark
 //! too, and those it is seen as test it. They are keyed apart ([`PEER`]): a write of one that
 //! can't be tested goes on untested, as in a program that doesn't freeze them.
 
-use rustc_hash::FxHashSet;
+use crate::units::asked::Question;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
-use crate::object_copies::Seen;
+use crate::object_copies::{holds_by, Seen};
 
 /// Starts the key (`Assumed::frozen`) of a type that keeps the mark only for the proxies and
 /// views of it, or it is one of (module docs).
@@ -63,14 +64,15 @@ impl Ctx<'_> {
     /// Is `t` (an object type, or the payload of `T | null` of one) one this round tests the
     /// writes of: a freezable type (module docs)?
     pub(crate) fn frozen_checked(&mut self, t: TyId) -> bool {
-        if self.objects.frozen_keys.is_empty() {
-            return false;
-        }
         let t = self.ty.opt_payload(t).unwrap_or(t);
         let TyKind::Adt(d, _) = *self.ty.kind(t) else {
             return false;
         };
         if !self.is_object_type(t) && !self.marked_literal(t) {
+            return false;
+        }
+        self.ask(Question::Freezes);
+        if self.objects.frozen_keys.is_empty() {
             return false;
         }
         let Some(key) = self.frozen_key(d) else {
@@ -85,7 +87,7 @@ impl Ctx<'_> {
     pub(crate) fn frozen_through_proxy(&mut self, span: velt_common::Span) {
         use velt_common::std_hooks::{hook_index, HOOKS};
         self.write_refusals = true;
-        if self.program_constructs_proxies() {
+        if self.sees_through_objects() {
             self.hook_fn(&HOOKS[hook_index::proxy_innermost], span);
             self.set_refusal(span);
         }
@@ -164,9 +166,16 @@ pub(crate) fn frozen_peers(
     let mut out: Vec<TyId> = vec![];
     let of = |how: fn(Seen) -> bool| seen.iter().filter(move |s| how(s.2)).map(|s| s.0);
     let mut types: Vec<TyId> = of(|h| matches!(h, Seen::Dynamic(_))).collect();
+    let mut views: Vec<TyId> = of(|h| h == Seen::FromDynamic).collect();
+    views.extend(&cx.object_impls.views.targets);
+    if cx.object_impls.views.expected {
+        // An object within a viewed one is seen as a view of it too (`w.part.x = 1`).
+        views.extend(&cx.object_impls.views.elements);
+        types = held(cx, types);
+        views = held(cx, views);
+    }
     let objects = types.len();
-    types.extend(of(|h| h == Seen::FromDynamic));
-    types.extend(&cx.object_impls.views.targets);
+    types.extend(views);
     let mut asked = FxHashSet::default();
     for (i, x) in types.into_iter().enumerate() {
         if i == objects {
@@ -184,6 +193,19 @@ pub(crate) fn frozen_peers(
         {
             out.push(x);
         }
+    }
+    out
+}
+
+/// `types`, and the types of what their values hold, each once.
+fn held(cx: &mut Ctx, types: Vec<TyId>) -> Vec<TyId> {
+    let (mut out, mut looked) = (vec![], FxHashSet::default());
+    for t in types {
+        let mut note = |_: &mut Ctx, x: TyId| {
+            out.push(x);
+            false
+        };
+        holds_by(cx, t, &mut note, &mut looked);
     }
     out
 }
@@ -219,7 +241,21 @@ fn with_related(cx: &mut Ctx, types: &[TyId]) -> Vec<TyId> {
         .into_iter())
     .map(|i| DefId(i as u32))
     .collect();
-    let mut objects = vec![];
+    // Two object types are related only where their fields have the same names, or where both
+    // mention an extended layout (`object_copies::related`): each is compared with those, not
+    // with every object type of the program.
+    let names = |cx: &Ctx, t: TyId| -> Option<Vec<String>> {
+        let TyKind::Adt(d, _) = *cx.ty.kind(t) else {
+            return None;
+        };
+        let a = cx.adt(d).filter(|_| cx.is_object_type(t))?;
+        let mut names: Vec<String> = a.fields.iter().map(|f| f.name.clone()).collect();
+        names.sort_unstable();
+        Some(names)
+    };
+    let mut objects: Vec<TyId> = vec![];
+    let mut alike: FxHashMap<Vec<String>, Vec<usize>> = FxHashMap::default();
+    let mut extended: Vec<usize> = vec![];
     for d in defs {
         // A generic one over its own type parameters: the key covers every instance.
         let Some(n) = cx.adt(d).map(|a| a.generics.names.len()) else {
@@ -227,13 +263,34 @@ fn with_related(cx: &mut Ctx, types: &[TyId]) -> Vec<TyId> {
         };
         let args: Vec<TyId> = (0..n as u32).map(|i| cx.ty.param(i)).collect();
         let t = cx.ty.intern(TyKind::Adt(d, args));
-        if cx.is_object_type(t) {
+        if let Some(own) = names(cx, t) {
+            alike.entry(own).or_default().push(objects.len());
+            if cx.in_family(t) {
+                extended.push(objects.len());
+            }
             objects.push(t);
         }
     }
+    let mut asked: FxHashSet<TyId> = FxHashSet::default();
+    let mut taken = vec![false; objects.len()];
     for &f in types {
-        for &o in &objects {
-            if o != f && crate::object_copies::related(cx, o, f) {
+        // Many frozen types have the same peers.
+        if !asked.insert(f) {
+            continue;
+        }
+        let near: Vec<usize> = match names(cx, f) {
+            Some(own) => {
+                let same = alike.get(&own).into_iter().flatten();
+                let layouts = extended.iter().filter(|_| cx.in_family(f));
+                same.chain(layouts).copied().collect()
+            }
+            None => (0..objects.len()).collect(),
+        };
+        for i in near {
+            let o = objects[i];
+            crate::check_work::add_frozen_pair();
+            if o != f && !taken[i] && crate::object_copies::related(cx, o, f) {
+                taken[i] = true;
                 out.push(o);
             }
         }

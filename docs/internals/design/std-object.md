@@ -238,6 +238,44 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   slot; whether stdout is a terminal from the OS, kept in its own atomic, not velt/process/tty's
   cache; and the OS's clock, not `#clock`, whose buffer is a thread-local value (the exit flush's
   wait for its lock is timed).
+- **The executor** (`prebuilt::EXECUTOR`, #3905, #5249): one object serves the executor in Velt's
+  modules, which share its state (`prebuilt::object_of`). It takes some 24,000 lines of std out of
+  an async program's check and compile. Natively only debug builds link it
+  (`prebuilt::executor_object`): a release build compiles the executor in, whose code inlines it.
+  The blocks of module state and the writer have objects of their own there, which programs without
+  the executor link too, so the executor's object calls their entry points
+  (`prebuilt::calls_objects`) and a program that links it links them. Its private modules are
+  imported by some std modules outside them (`AbortSignal`'s, the sockets', child processes'). On
+  WebAssembly a program that loads one loads the executor too and calls none of the object;
+  natively it calls the object's entries.
+  The object is compiled as a release build: the executor of a debug program runs without the
+  checks a debug build of std has (its cell checks are lowered in the program and still run,
+  through the object's hooks). A build that may link it lowers the same whether it finds it or
+  not (`LowerOptions::executor_object`): the executor's hooks track no caller, and
+  `performance.now()`'s origin, the environment's lock and the off-task hub's link are process
+  statics under their symbols (`prebuilt::shares_static`), which stay the program's internal
+  statics in every other build. On arm64 Windows, whose debug backend shares no thread-local
+  storage, it is a miss.
+- **Entries** (`prebuilt.rs` "Entries", #5249): the executor's native object also defines std's
+  plain functions, so a server's debug build leaves out most of the std code it reaches. Of the
+  modules in `std_hooks/entry_modules.rs`, every free function that crosses as a hook does, throws
+  nothing and is neither generic nor `async` is an entry. Sema takes a live one as a stub, its
+  body never checked (`velt_sema` `entries.rs`), and lowering declares it like any imported
+  function: calls, function values and `fnAddress` name the object's. The rest of its module is
+  compiled into the program and works on the same state: the words of static atomics go by
+  symbols the program defines (`velt_word_<id>`), as thread-local values do. A function stays out
+  when a second copy of what it uses would differ from the program's (`prebuilt_entries.rs`):
+  a word holding a reference (whose class the program lays out), an object of a class kept at an
+  address (`slotPut`), a function std tells by its address that is no entry, a symbol, `async` code,
+  the catch of a panic. A program that holds the state of an object the executor's calls (std's
+  writer's), or asks for the pauses of std's own tests (`prebuilt::TESTS_ONLY`), calls none of it. A constant initialized
+  through an entry is decided by the function's real body (`entries::keep`). The world of the
+  object is the general program's: every fact (`stdUsed`) its code reads is on; the facts it notes
+  hold for the program that calls it (`fact:` entries of the manifest). It comes in two versions in
+  one file (`std_cache/prebuilt_pair.rs`): with cleanup pads, for a program that catches panics,
+  and without, for any other, which the pads would make link the unwinder (#5514). A program needs
+  a small part of it, so each function has a section of its own and its code is made for size
+  (`velt_codegen_llvm::emit_parts_object`); a debug link drops what the program doesn't call.
 - **Pinned.** Once sema has called the entry points the build must link the object, so a build
   hard-links (or copies) the object it finds into a temporary directory it holds until it is done;
   another build's garbage collection or `velt clean --cache` cannot fail it. An object that
@@ -247,23 +285,12 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   `VELT_PREBUILT_HOOKS=0` turns prebuilt objects off. `velt cache warm` also fills the objects
   WebAssembly builds link (below), for wasm32-wasip1 and wasm32-unknown-unknown.
 - **WebAssembly** links the objects of every prebuilt module as native builds do, compiled for
-  its target, except the executor's modules and module_blocks.velt: one object serves them
-  together there, the executor in Velt's (`prebuilt::EXECUTOR`, `prebuilt::object_of`), so that a
-  program holds one copy of the executor's state and of the blocks of module state. The other
+  its target, except module_blocks.velt's: the executor's object serves it there, in debug and
+  release builds alike, so that a program holds one copy of the executor's state and of the blocks of module state. The other
   objects call the program's writer and end of a panic (`prebuilt::calls_out`), which the
   program exports as natively; so does the executor's, as the writer is std's with its buffers
   on both WebAssembly targets (out_hooked_wasi.velt: what one thread leaves of it, its idle and
-  bounded flushes through `flushForExit`; a JS host's writes are the glue's, out_js.velt). The
-  executor's object compiles once per toolchain and target (6-9 s) and takes
-  some 24,000 lines of std out of every async program's check and compile (#3905: async wasm
-  builds take about what they took with the runtime's executor). Its private modules are imported
-  by some std modules outside them (`AbortSignal`'s, the sockets'): a program that loads one loads
-  the executor too and calls none of the object (such a module loads before any hook is declared;
-  one loaded after would be an ICE, `hook_stubs::late_conflicts`). The object is compiled as a
-  release build, also for debug programs: their executor runs without the checks a debug build
-  of std has (its debug cell checks are lowered in the program and still run, through the
-  object's hooks). `performance.now()`'s origin is a process static there only
-  (`prebuilt::shares_static`): natively it stays the program's internal static.
+  bounded flushes through `flushForExit`; a JS host's writes are the glue's, out_js.velt).
 - **Under `velt dev`** (`prebuilt_jit.rs`): the JIT looks the objects up as a debug build does and
   links those of the modules that keep no state of the program's (no `static` or `tls` line) into
   one shared library per std state, stored in the build cache, which the host opens and the

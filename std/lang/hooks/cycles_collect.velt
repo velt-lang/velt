@@ -11,10 +11,9 @@
 // A dispose may change the graph: rewire the garbage, attach new objects to it, or store or move a
 // member where the program still reaches it. So after the disposes the references are counted
 // again, as they are then: garbage they added joins the rest (its disposes run too), and a member
-// that is no longer garbage (resurrection) stops the program. A block the collector doesn't follow
-// (an array two references lead to, a closure's environment) counts as a reference from outside,
-// so where a dispose put a member into one that the garbage holds, whether the program reaches it
-// can't be told: such members stay allocated, disposed of once.
+// that is no longer garbage (resurrection) stops the program. But a dispose may hand
+// an array of its object on to a live one, and what a closure captures the collector can't see: where
+// the garbage holds a block with members in it, those found live stay allocated, disposed of once.
 
 import { addressCall3, addressCallWord, fnAddress, noInline } from "velt/lang/intrinsics";
 import {
@@ -31,9 +30,19 @@ import {
   vset,
   vtruncate,
 } from "./weak_mem";
-import { D_DISPOSE, D_DROP, D_FREE, D_HIDES, D_TRACE, descOf } from "./cycles_table";
+import { BLOCK, D_DISPOSE, D_TRACE, descOf, sortTable } from "./cycles_table";
+import { anyFree, disposes, freeGarbage, gather, resurrected } from "./cycles_garbage";
 import { noteCollection } from "./cycles_stats";
-import { clearWeak, pin } from "./cycles_walks";
+import { pin } from "./cycles_walks";
+import {
+  blockAlone,
+  blockLess,
+  blockLive,
+  blocksHeld,
+  dropBlocks,
+  inBlock,
+  traceBlocks,
+} from "./cycles_blocks";
 import * as ts from "./cycles_roots";
 
 // A collection's state, passed to trace glue as its context: the set, the mode, the stack of
@@ -44,9 +53,24 @@ const C_STACK: usize = 16;
 const C_ADDED: usize = 24;
 /** The objects the set held when it was last counted again (`recount`; 0: never). */
 const C_HELD: usize = 32;
-/** A block the garbage holds, no object of the set, refers to objects of the set (`inBlock`). */
-const C_BLOCK: usize = 40;
-const C: usize = 48;
+/** The blocks the counting looks through (cycles_blocks.velt), while `findLive` runs. */
+const C_BLOCKS: usize = 40;
+/**
+ * What `visit` found in the program's table: eight pairs of words (trace glue, its descriptor),
+ * a glue's at the bits `SEEN` of its address. A search of the table is most of a visit's cost.
+ */
+const C_SEEN: usize = 48;
+const SEEN: usize = 0x70;
+/** How many more objects in no set may join (`collectBounded`). */
+const C_ROOM: usize = 176;
+/** 1 where an object with a dispose counts as referenced from outside (`collectBounded`). */
+const C_KEEPS: usize = 184;
+/**
+ * An object with more references left than this is referenced from outside as far as this search can
+ * tell (`collectBounded`), so it is not traced: it may have as many children.
+ */
+const C_MOST: usize = 192;
+export const C: usize = 200;
 const SUBTRACT: usize = 0;
 const MARK: usize = 1;
 
@@ -60,16 +84,27 @@ function visit(ctx: u64, child: u64, t: u64): void {
   if (child === 0) {
     return;
   }
-  const d = descOf(t as usize);
-  if (d === 0) {
-    return;
-  }
   const c = ctx as usize;
   const o = child as usize;
+  const seen = c + C_SEEN + ((t as usize) & SEEN);
+  let d = ld(seen + 8);
+  if (ld(seen) !== (t as usize)) {
+    d = descOf(t as usize);
+    st(seen, t as usize);
+    st(seen + 8, d);
+  }
+  if (d <= BLOCK) {
+    if (d === BLOCK) {
+      visitBlock(c, o, t as usize);
+    }
+    return;
+  }
   const set = ld(c + C_SET);
   const n = ts.numberOf(o);
   if (n === 0) {
-    if (ld(c + C_MODE) === SUBTRACT) {
+    const room = ld(c + C_ROOM);
+    if (ld(c + C_MODE) === SUBTRACT && room !== 0) {
+      st(c + C_ROOM, room - 1);
       const joined = ts.add(set, o, d);
       if (joined !== 0) {
         st(c + C_ADDED, ld(c + C_ADDED) + 1);
@@ -91,7 +126,20 @@ function visit(ctx: u64, child: u64, t: u64): void {
   }
 }
 
-/** Runs the trace glue of slot `s`'s object with collection state `c`. */
+/** `visit` of a block `o` with trace glue `t`; apart, so that `visit` stays small. */
+@noInline
+function visitBlock(c: usize, o: usize, t: usize): void {
+  if (blockAlone(c + C_BLOCKS, o, t)) {
+    return;
+  }
+  if (ld(c + C_MODE) === SUBTRACT) {
+    blockLess(c + C_BLOCKS, o, t);
+  } else {
+    blockLive(c + C_BLOCKS, o);
+  }
+}
+
+/** Runs the trace glue of slot `s`'s object, and of the blocks it leads to, with collection state `c`. */
 function trace(c: usize, s: usize): void {
   const t = ld(ts.slotDesc(s) + D_TRACE);
   if (t !== 0) {
@@ -100,17 +148,37 @@ function trace(c: usize, s: usize): void {
     unsafe {
       addressCall3(t, ts.slotObject(s), fnAddress(visit), c);
     }
+    if (ld(c + C_BLOCKS) !== 0) {
+      traceBlocks(c + C_BLOCKS, fnAddress(visit), c);
+    }
   }
 }
 
 /** A collection of `set` (none starts while one of it runs): the objects it freed. */
 export function collect(set: usize): usize {
-  return run(set, NOT_COMPACTED);
+  return run(set, NOT_COMPACTED, ts.NO_BOUND, 0);
+}
+
+/**
+ * `collect` of the set of a lock's callback (cycles_callback.velt): at most `room` objects it reaches
+ * join it, what lies further counting as referenced from outside, and so does an object with a dispose.
+ * `state`: `C` bytes for the collection, zeroed before the first one.
+ */
+export function collectBounded(set: usize, room: usize, state: usize): usize {
+  return run(set, NOT_COMPACTED, room, state);
+}
+
+/** Gives back the `state` of `collectBounded`. */
+export function dropState(state: usize): void {
+  if (ld(state + C_STACK) !== 0) {
+    free(ld(state + C_STACK));
+  }
+  free(state);
 }
 
 /** `collect` of a set compacted just now, which holds `held` objects (`due`). */
 export function collectCompacted(set: usize, held: usize): usize {
-  return run(set, held);
+  return run(set, held, ts.NO_BOUND, 0);
 }
 
 /** `run`'s `compacted` when the set was not compacted just now. */
@@ -121,21 +189,27 @@ const NOT_COMPACTED: usize = 0xffff_ffff_ffff_ffff;
  * (`due`), else `NOT_COMPACTED`.
  */
 @noInline
-function run(set: usize, compacted: usize): usize {
+function run(set: usize, compacted: usize, room: usize, state: usize): usize {
   if (ld(set + ts.TS_BUSY) !== 0) {
     return 0;
   }
   st(set + ts.TS_BUSY, 1);
+  sortTable();
   // The set compacted, each object's count in its slot.
   const n = compacted === NOT_COMPACTED ? ts.compact(set) : compacted;
-  const c = alloc(C);
+  const c = state === 0 ? alloc(C) : state;
   st(c + C_SET, set);
-  st(c + C_STACK, 0);
+  if (state === 0) {
+    st(c + C_STACK, 0);
+  }
   st(c + C_ADDED, 0);
   st(c + C_HELD, 0);
-  findLive(c, set);
+  st(c + C_BLOCKS, 0);
+  st(c + C_ROOM, room);
+  st(c + C_KEEPS, state === 0 ? 0 : 1);
+  st(c + C_MOST, room === ts.NO_BOUND ? room : (n + room) * 4);
   // The rest is cyclic garbage.
-  let dead = gather(set, 0);
+  let dead = findLive(c, set) ? gather(set, 0) : 0;
   let held = n + ld(c + C_ADDED);
   if (dead !== 0) {
     dead = disposeGarbage(c, set, dead);
@@ -148,10 +222,9 @@ function run(set: usize, compacted: usize): usize {
   if (dead !== 0) {
     free(dead);
   }
-  if (ld(c + C_STACK) !== 0) {
-    free(ld(c + C_STACK));
+  if (state === 0) {
+    dropState(c);
   }
-  free(c);
   noteCollection(1, freed);
   const left = held - freed;
   ts.settle(set, left, 0);
@@ -161,19 +234,23 @@ function run(set: usize, compacted: usize): usize {
 
 /**
  * Trial deletion over `set`, compacted, each object's count of references to account for in its
- * slot: marks `REFS_LIVE` those referenced from outside it and what they reach.
+ * slot: marks `REFS_LIVE` those referenced from outside it and what they reach. False where it saw
+ * before marking that every object is (the search of a lock's callback, which mostly finds none).
  */
-function findLive(c: usize, set: usize): void {
+function findLive(c: usize, set: usize): bool {
   // 1. Less the references from other objects of the set; an object in no set that it reaches
-  // joins it (`visit`, at the set's end) and is traced in its turn.
+  // joins it (`visit`, at the set's end) and is traced in its turn, and so is a block.
   st(c + C_MODE, SUBTRACT);
+  const most = ld(c + C_MOST);
   let ch = ld(set + ts.TS_FIRST);
   let s = ch === 0 ? 0 : ch + ts.CH_SLOTS;
   while (ch !== 0) {
     // The set's end is read again only at the limit it gave: a trace that adds moves it.
     let lim = ts.limitOf(ch, ld(set + ts.TS_END));
     while (s !== lim) {
-      trace(c, s);
+      if (ts.slotRefs(s) <= most) {
+        trace(c, s);
+      }
       s += ts.SLOT;
       if (s === lim) {
         lim = ts.limitOf(ch, ld(set + ts.TS_END));
@@ -182,47 +259,39 @@ function findLive(c: usize, set: usize): void {
     ch = s === ld(set + ts.TS_END) ? 0 : ld(ch + ts.CH_NEXT);
     s = ch === 0 ? 0 : ch + ts.CH_SLOTS;
   }
+  if (ld(c + C_KEEPS) !== 0 && !anyFree(set)) {
+    dropBlocks(c + C_BLOCKS);
+    return false;
+  }
   // 2. Those still referenced are live, and so is everything they reach.
   st(c + C_MODE, MARK);
   const end = ld(set + ts.TS_END);
+  const keeps = ld(c + C_KEEPS) !== 0;
   let stack = ld(c + C_STACK);
   ch = ld(set + ts.TS_FIRST);
   while (ch !== 0) {
     const lim = ts.limitOf(ch, end);
     for (s = ch + ts.CH_SLOTS; s !== lim; s += ts.SLOT) {
       const r = ts.slotRefs(s);
-      if (r !== 0 && r !== ts.REFS_LIVE) {
+      const held = r !== 0 || (keeps && disposes(s));
+      if (held && r !== ts.REFS_LIVE) {
         ts.setSlotRefs(s, ts.REFS_LIVE);
-        stack = vpush(stack, s);
+        // Not traced above either: what it refers to still counts that reference.
+        if (r <= most) {
+          stack = vpush(stack, s);
+        }
       }
     }
     ch = lim === end ? 0 : ld(ch + ts.CH_NEXT);
   }
   st(c + C_STACK, stack);
+  blocksHeld(c + C_BLOCKS);
+  traceBlocks(c + C_BLOCKS, fnAddress(visit), c);
   while (vlen(ld(c + C_STACK)) !== 0) {
     trace(c, vecPop(c + C_STACK));
   }
-}
-
-/**
- * Adds to `dead` (0: none yet) the objects of `set` that `findLive` left unmarked, as (object,
- * descriptor) pairs: the set stays as it is.
- */
-function gather(set: usize, found: usize): usize {
-  let dead = found;
-  const end = ld(set + ts.TS_END);
-  let ch = ld(set + ts.TS_FIRST);
-  while (ch !== 0) {
-    const lim = ts.limitOf(ch, end);
-    for (let s = ch + ts.CH_SLOTS; s !== lim; s += ts.SLOT) {
-      if (ts.slotRefs(s) < ts.REFS_DEAD) {
-        dead = vpush(dead, ts.slotObject(s));
-        dead = vpush(dead, ts.slotDesc(s));
-      }
-    }
-    ch = lim === end ? 0 : ld(ch + ts.CH_NEXT);
-  }
-  return dead;
+  dropBlocks(c + C_BLOCKS);
+  return true;
 }
 
 /**
@@ -293,87 +362,4 @@ function recount(c: usize, set: usize, dead: usize): void {
     }
   }
   vtruncate(dead, left * 2);
-}
-
-/**
- * Does one of the `n` objects of `dead` refer to a block that is no object of a tracked class and
- * refers to objects of the set, or to another such block, or may it hold references its trace glue
- * does not report? Asked once a member is found live.
- */
-@noInline
-export function inBlock(set: usize, dead: usize, n: usize): bool {
-  const c = alloc(C);
-  st(c + C_SET, set);
-  st(c + C_BLOCK, 0);
-  for (let j: usize = 0; j < n; j++) {
-    const d = vat(dead, j * 2 + 1);
-    if (ld(d + D_HIDES) !== 0) {
-      free(c);
-      return true;
-    }
-    const t = ld(d + D_TRACE);
-    if (t !== 0) {
-      // SAFETY: the object's trace glue; every member is alive.
-      unsafe {
-        addressCall3(t, vat(dead, j * 2), fnAddress(visitBlock), c);
-      }
-    }
-  }
-  const found = ld(c + C_BLOCK) !== 0;
-  free(c);
-  return found;
-}
-
-/** `inBlock`'s visit of what a member refers to: a block is looked into. */
-function visitBlock(ctx: u64, child: u64, t: u64): void {
-  if (child !== 0 && t !== 0 && descOf(t as usize) === 0) {
-    // SAFETY: a block's own trace glue, called with it.
-    unsafe {
-      addressCall3(t as usize, child as usize, fnAddress(visitInBlock), ctx as usize);
-    }
-  }
-}
-
-/** `inBlock`'s visit of what a block refers to. */
-function visitInBlock(ctx: u64, child: u64, t: u64): void {
-  if (child === 0 || t === 0) {
-    return;
-  }
-  const c = ctx as usize;
-  if (descOf(t as usize) === 0) {
-    st(c + C_BLOCK, 1);
-    return;
-  }
-  const n = ts.numberOf(child as usize);
-  if (n !== 0 && ts.setOfSlot(ts.slotAt(n), n) === ld(c + C_SET)) {
-    st(c + C_BLOCK, 1);
-  }
-}
-
-@noInline
-export function resurrected(): never {
-  panic(
-    "a [Symbol.dispose]() of cyclic garbage stored an object of that garbage where the " +
-      "program still reaches it",
-  );
-}
-
-/** Frees the pinned garbage `dead`: every member's fields, then every block. */
-export function freeGarbage(dead: usize): void {
-  const n = vlen(dead) / 2;
-  for (let j: usize = 0; j < n; j++) {
-    // SAFETY: the object's field drop glue; the members it releases are pinned.
-    unsafe {
-      addressCallWord(ld(vat(dead, j * 2 + 1) + D_DROP), vat(dead, j * 2) as u64);
-    }
-  }
-  for (let j: usize = 0; j < n; j++) {
-    // Weak references a dispose made, to another object of the garbage.
-    clearWeak(vat(dead, j * 2), vat(dead, j * 2 + 1));
-    // SAFETY: the object's free glue, which empties its slot and gives its block back without
-    // touching its fields.
-    unsafe {
-      addressCallWord(ld(vat(dead, j * 2 + 1) + D_FREE), vat(dead, j * 2) as u64);
-    }
-  }
 }

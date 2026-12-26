@@ -7,22 +7,23 @@
 //! function `(f: any) => F` makes (`Program::any_fn_views`, velt_sema `dynamic_fn_views.rs`),
 //! which calls the function through `any`.
 
-use velt_sema::hir::{self, DefId, TyId};
+use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::any::TAG_FUNCTION;
 use super::glue::{SLOT_GENERIC_TABLE, SLOT_GENERIC_TYPE};
 use super::operand::proj;
 use super::{cint, Cx, FnLower};
+use crate::lower::record::Overview;
 use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Ty};
 
 impl Cx<'_> {
     /// The conversion function giving the function type `ty` (`Program::any_fn_views`), looked
     /// up for each conversion lowering makes: by type, not through the list of them.
     pub(in crate::lower) fn fn_view(&mut self, ty: TyId) -> Option<DefId> {
-        crate::lower::record::answer("fn_view", ty, || self.find_fn_view(ty))
+        crate::lower::record::answer("fn_view", ty, |o| self.find_fn_view(ty, o))
     }
 
-    fn find_fn_view(&mut self, ty: TyId) -> Option<DefId> {
+    fn find_fn_view(&mut self, ty: TyId, o: Overview<'_>) -> Option<DefId> {
         let hir = self.hir;
         let views = self.fn_views.get_or_insert_with(|| {
             let ret = |d: DefId| match hir.def(d) {
@@ -30,7 +31,7 @@ impl Cx<'_> {
                 _ => super::ice("a conversion to a function type that is no function"),
             };
             // The first one of a type, as made.
-            (hir.any_fn_views().all().iter().rev())
+            (hir.any_fn_views().all(o).iter().rev())
                 .map(|&d| (ret(d), d))
                 .collect()
         });
@@ -89,8 +90,9 @@ impl FnLower<'_, '_> {
         self.switch_to(no);
     }
 
-    /// `x as F` for the function type `ty` (module docs): when the `any` at `p` (owned,
-    /// descriptor `desc`) holds a function, the closure of `F`'s conversion function over it
+    /// `x as F` for the function type `ty` (module docs), or for a generator type (velt_sema
+    /// `dynamic_generator.rs`): when the `any` at `p` (owned, descriptor `desc`) holds a function
+    /// (a generator), what `F`'s conversion function makes of it (for a function its closure)
     /// written to `out`, then `done`; else on to the next test. The conversion function takes
     /// the `any`.
     pub(super) fn any_to_fn_view(
@@ -104,13 +106,25 @@ impl FnLower<'_, '_> {
         let Some(view) = self.cx.fn_view(ty) else {
             return;
         };
-        let tag = self.any_tag_of(desc);
-        let is_fn = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Eq, tag, cint(TAG_FUNCTION as i128, Ty::U64)),
-        );
+        // A program whose generators are all taken as they are has no use for the conversion.
+        if matches!(self.cx.kind(ty), TyKind::Adt(d, _) if self.is_generator_class(d))
+            && !self.holds_other_generator(ty)
+        {
+            return;
+        }
+        let is = match self.cx.kind(ty) {
+            TyKind::Adt(d, _) if self.is_generator_class(d) => {
+                let any = self.cx.any_ty();
+                self.instance_test(p, any, d)
+            }
+            _ => {
+                let tag = self.any_tag_of(desc);
+                let want = cint(TAG_FUNCTION as i128, Ty::U64);
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, want))
+            }
+        };
         let (yes, no) = (self.new_block(), self.new_block());
-        self.branch(is_fn, yes, no);
+        self.branch(is, yes, no);
         self.switch_to(yes);
         let arg = self.addr(p.clone());
         let f = self.cx.func_for(view, vec![]);

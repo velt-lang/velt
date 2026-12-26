@@ -42,7 +42,9 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    pass finds types that must be counted (`lower/boxing/`). Those passes only find them: their
    functions leave out the versions of view loops, which are made once the counted types are
    complete (`lower/deferred_versions.rs`; `VELT_LOWER_WHOLE=1` lowers every pass whole, for
-   comparing). `VELT_LOWER_PROFILE=1` prints each pass's time, what it found, and its slowest
+   comparing). A function that was told "no" by an answer that is "yes" when the pass ends (std's
+   uses, shaped records) is lowered again within it (`lower/late_answers.rs`), so that it costs no
+   pass. `VELT_LOWER_PROFILE=1` prints each pass's time, what it found, and its slowest
    functions (their own time, with their size) to stderr.
 5. **Optimize** (`velt_opt`, release builds): inlining, constant folding, copy propagation,
    scalar replacement of aggregates, closure specialization, dead-code elimination, CFG
@@ -138,6 +140,10 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
    Debug builds run only the cheap part: the int32 helpers and std's forwarders inlined, CFG
    simplification, `numrep`, and removal of unused functions (`dead_funcs`).
+   What these need of the whole program is found out first (`DebugPlan`); then the functions go
+   through them, the verifier and Cranelift in groups of up to 256 and are freed (`veltc`'s `driver/one_go.rs`,
+   `velt_codegen_cl`'s `ready.rs`). What it calls and uses stays as its notes (`velt_vir::notes`),
+   which tell the unused functions; the object is declared and written when all are compiled.
 6. **Generate code**: Cranelift for debug builds and the `velt dev` JIT (its IR verifier runs in
    the compiler's own debug builds or with `VELT_CL_VERIFY=1`; `VELT_CL_REGALLOC=single_pass`
    trades slower programs for faster builds; a struct of up to four numbers whose address goes
@@ -159,8 +165,8 @@ The **runtime** is std: native programs have no Rust runtime since #2196 M5, onl
 `velt_support`'s archive (mimalloc, which std's heap hooks call, and the compiler helpers). The
 standard library does its own I/O (file system, sockets, timers, processes) on its executor's
 reactor (`std/lang/hooks/reactor_*.velt`). TLS (`std/net/tls`) and HTTP are
-written in Velt (`std/net/http`), and the database drivers are packages (`packages/sqlite`,
-`packages/postgres`, `packages/redis`). On native targets the executor that runs tasks, microtasks
+written in Velt (`std/net/http`), and the database drivers are packages in a repository
+of their own ([velt-lang/db](https://github.com/velt-lang/db)). On native targets the executor that runs tasks, microtasks
 and timers is written in Velt (`std/lang/hooks/sched.velt`): lowering calls its hooks where it would
 call the runtime's executor (`crates/velt_vir/src/lower/sched.rs`); no runtime has a future of its
 own. WebAssembly has no runtime crate: its programs run on the same executor in Velt, on their one
@@ -294,8 +300,7 @@ whether it is implemented, partly implemented, accepted or proposed.
 - [Source generators](design/source-generators.md): Velt code that generates Velt code at
   build time.
 - [The JSON engine](design/json-engine.md),
-  [the regular expression engine](design/regex-engine.md),
-  [a SQLite engine in Velt](design/sqlite-engine.md) and [HTTP/2](design/http2.md).
+  [the regular expression engine](design/regex-engine.md) and [HTTP/2](design/http2.md).
 - [Known HTTP security problems](design/http-security.md): each kind, what Velt does about it and
   its test.
 - [Velt on Cloudflare Workers](design/cloudflare-workers.md).
@@ -323,7 +328,8 @@ whether it is implemented, partly implemented, accepted or proposed.
   failures fail the run only with `VELT_GOLDEN_STRICT=1`. An entry marked `units` fails only in a
   run by units (`VELT_UNITS=2` or `1`, the nightly's `golden-units`, #2943), `units=2` or `units=1`
   only in that mode: there it is reported with how it failed, and it fails the run once it passes,
-  to be taken off the list. The WebAssembly goldens
+  to be taken off the list. With `VELT_UNITS=always` only the goldens with async code run, started
+  from std's unit in `VELT_UNITS_DISK`, and none may differ. The WebAssembly goldens
   (`crates/veltc/tests/wasm_goldens.rs`) run most of the M1-M4 and `lang` goldens on WebAssembly.
 - **Documentation tests**: every `ts` code block in the repository's own user-facing Markdown (the
   README, the docs of `packages/http-server` and `packages/web`) is compiled

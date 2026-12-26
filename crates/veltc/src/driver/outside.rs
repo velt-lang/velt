@@ -428,6 +428,7 @@ mod tests {
             inline: velt_vir::vir::Inline::Default,
             inline_calls: vec![],
             stops_unwind: false,
+            called_by_name: false,
             c_abi: None,
         }
     }

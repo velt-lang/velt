@@ -212,8 +212,11 @@ impl Loader {
                     .lines()
                     .find_map(|l| l.split_once(" uses: ").map(|(_, w)| w))
                     .is_some_and(|words| words.split_whitespace().any(|w| src.contains(w)));
+            // `Promise.any` needs `AggregateError`'s global, as the driver's loader sees it.
+            let any = name == "promise_any" && src.contains("Promise.any");
             if float_text
                 || tuple_method
+                || any
                 || reexports(&text)
                     .iter()
                     .any(|n| !own.contains(n) && mentions(&src, n))
@@ -370,6 +373,23 @@ pub fn load_src(src: &str) -> Loaded {
     load_src_at(&repo_root().join("tests/inline/main.velt"), src)
 }
 
+/// `src` with the module `./pack` it imports, `pack`, as one of a package it depends on.
+pub fn load_with_package(pack: &str, src: &str) -> Loaded {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("velt-with-package-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("pack.velt"), pack).unwrap();
+    let mut loaded = load_src_at(&dir.join("main.velt"), src);
+    let _ = std::fs::remove_dir_all(&dir);
+    for m in &mut loaded.modules {
+        if m.path.ends_with("pack") {
+            m.package = Some("pack".into());
+        }
+    }
+    loaded
+}
+
 /// Check an inline program and require success.
 pub fn ok_src(src: &str) -> hir::Program {
     let l = load_src(src);
@@ -391,7 +411,7 @@ pub fn ok_src_prebuilt(src: &str) -> hir::Program {
     // This check's loader serves nothing, where a build's serves on demand what the walks
     // through `any` in std's own code need (a missing walk is an internal error).
     let walks = "import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n\
-        import \"velt/lang/hooks/any_generators\";\n";
+        import \"velt/lang/hooks/any_generators\";\nimport \"velt/lang/hooks/any_elements\";\n";
     let mut l = load_src(&format!("{walks}{src}"));
     // Their modules are not loaded: the build links the objects instead (std's float printing,
     // and `console.log`'s line breaking with its private state).
@@ -412,7 +432,11 @@ pub fn ok_src_prebuilt(src: &str) -> hir::Program {
         run: &none,
         kept: &kept,
         prebuilt: Some(&linked),
+        entries: None,
+        serves: true,
+        entry_facts: None,
         known: None,
+        same: None,
     };
     let opts = velt_sema::CheckOptions::default();
     let gen = Default::default();
@@ -443,8 +467,8 @@ pub fn std_module(path: &str, file: FileId, ast: ast::Module) -> SourceModule {
         worker_class: Default::default(),
         extra: false,
         file,
-        ast,
-        imports: vec![],
+        ast: ast.into(),
+        imports: Default::default(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
     }

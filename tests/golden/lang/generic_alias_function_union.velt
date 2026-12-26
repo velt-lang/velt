@@ -1,0 +1,58 @@
+// check: no leaks
+// A generic alias for a union of a function type and a type known only per instantiation is a union
+// in a generic body, as where it is written in place (#6530): in another alias, a tuple, an
+// interface.
+
+type Lazy<S, K extends keyof S> = Pick<S, K> | (() => Pick<S, K>);
+
+function part<S extends { a: number; b: string }>(p: Lazy<S, "a">): number {
+  return (typeof p === "function" ? p() : p).a;
+}
+
+console.log(
+  part<{ a: number; b: string }>({ a: 1 }),
+  part<{ a: number; b: string }>(() => ({ a: 2 })),
+);
+type Next<S> = Partial<S> | ((s: S) => Partial<S>);
+type Opt<S> = Next<S> | null;
+
+function maybe<S extends object>(p: Opt<S>, s: S): S {
+  if (p === null) {
+    return s;
+  }
+  const x = typeof p === "function" ? p(s) : p;
+  return { ...s, ...x };
+}
+
+console.log(
+  maybe(null, { n: 1 }),
+  maybe<{ n: number }>({ n: 2 }, { n: 1 }),
+  maybe<{ n: number }>((s) => ({ n: s.n + 5 }), { n: 1 }),
+);
+type Setter<S> = (p: Next<S>) => void;
+
+function store<S extends object>(init: S): [() => S, Setter<S>] {
+  let s = init;
+  return [
+    () => s,
+    (p) => {
+      s = { ...s, ...(typeof p === "function" ? p(s) : p) };
+    },
+  ];
+}
+
+const [get, set] = store({ n: 1, w: "a" });
+set({ n: 4 });
+set((s) => ({ w: s.w + s.n }));
+console.log(get());
+
+interface Api<S> {
+  setState: Setter<S>;
+  getState: () => S;
+}
+
+const api: Api<{ n: number; w: string }> = { setState: set, getState: get };
+api.setState((s) => ({ n: s.n + 1 }));
+console.log(api.getState());
+const both: Next<{ n: number }>[] = [{ n: 1 }, (s) => ({ n: s.n })];
+console.log(both.length, typeof both[1]);

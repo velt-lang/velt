@@ -85,6 +85,8 @@ impl FnLower<'_, '_> {
             _ if self.cx.is_union(t) => {
                 let vt = self.cx.ty(t);
                 let p = Place::local(self.copy_to_temp(v, vt));
+                let after =
+                    self.when_undefined(&p, t, |lw| lw.any_nothing_into(Nothing::Undefined, out));
                 self.for_each_variant_total(&p, t, |lw, k, parts| match parts.as_slice() {
                     [(pp, pt)] => lw.any_into(Operand::Copy(pp.clone()), *pt, ty, out),
                     _ => match lw.variant_literal(t, k) {
@@ -92,6 +94,7 @@ impl FnLower<'_, '_> {
                         None => lw.any_nothing_into(Nothing::Undefined, out),
                     },
                 });
+                self.unset_join(after);
             }
             _ if self.is_enum(t) => self.any_enum_into(v, t, out),
             _ => self.any_box_into(v, t, out),
@@ -156,7 +159,7 @@ impl FnLower<'_, '_> {
             LitValue::Int(it, n) => {
                 let t = self.cx.intern(TyKind::Int(*it));
                 let vt = self.cx.ty(t);
-                (Operand::Const(Const::Int(*n), vt), TyKind::Int(*it))
+                (Operand::Const(Const::int(*n), vt), TyKind::Int(*it))
             }
             LitValue::Float(_, bits) => {
                 let f = Operand::Const(Const::Float(f64::from_bits(*bits)), Ty::F64);

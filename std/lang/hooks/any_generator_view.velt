@@ -2,19 +2,32 @@
 // anything (`velt_sema` `body/expr/dynamic_generator.rs`): what a function held as `any` returns,
 // where a function type returning a `Generator<T>` or an `AsyncGenerator<T>` is expected. A
 // generator's results are laid out by its error type, so its values pass through a generator of
-// the wanted type, as a typed one's do (`generatorWiden`, std/prelude/iter.velt). Closing or
-// dropping the outer generator drops the inner one, which closes it. Its calls through `any` are
+// the wanted type, as a typed one's do (`generatorWiden`, std/prelude/iter.velt). Closing the outer
+// generator (`return()`, a loop left early) closes the inner one, which may be held elsewhere too;
+// dropping it only drops the inner one, which goes on where it is still held. Its calls through `any` are
 // the program's (`velt_common::std_modules::ANY_CALL_MODULES`): what the inner generator throws
 // leaves the outer one's `next()`.
 
+import { generatorClosing } from "velt/lang/intrinsics";
+
 /** The values of the generator `g`, each converted to `T`; throws what `g` throws, as `E`. */
 export function* anyGenerator<T, E>(g: any): Generator<T, E> {
-  while (true) {
-    const r = anyNext<E>(g);
-    if (r.done) {
-      return;
+  if (generatorClosing()) {
+    closeAny<E>(g);
+    return;
+  }
+  try {
+    while (true) {
+      const r = anyNext<E>(g);
+      if (r.done) {
+        return;
+      }
+      yield r.value as T;
     }
-    yield r.value as T;
+  } finally {
+    if (generatorClosing()) {
+      closeAny<E>(g);
+    }
   }
 }
 
@@ -29,22 +42,54 @@ function anyNext<E>(g: any): any throws E {
 
 /** The values of the async generator `g`, each converted to `T`; rejects as `g` does, with `E`. */
 export async function* anyAsyncGenerator<T, E>(g: any): AsyncGenerator<T, E> {
-  while (true) {
-    const r = await anyAsyncNext<E>(g);
-    if (r.done) {
-      return;
+  if (generatorClosing()) {
+    await closeAnyAsync(g);
+    return;
+  }
+  try {
+    while (true) {
+      const r = await anyAsyncNext<E>(g);
+      if (r.done) {
+        return;
+      }
+      yield r.value as T;
     }
-    yield r.value as T;
+  } finally {
+    if (generatorClosing()) {
+      await closeAnyAsync(g);
+    }
   }
 }
 
 // The next result of `g` (`anyAsyncGenerator`), what it rejects with converted to `E`. As an object:
 // an `any` an async function returns is awaited, and may reject with anything.
-async function anyAsyncNext<E>(g: any): Promise<{ done: bool; value: any }, E> {
+async function anyAsyncNext<E>(g: any): Promise<{ done: bool; value: any }> throws E {
   try {
     const r = await g.next();
     return { done: r.done === true, value: r.value };
   } catch (e) {
     throw e as E;
   }
+}
+
+/**
+ * Closes the generator `g`, whose values a generator of another type passed on; throws what a
+ * `finally` block of it does, as `E`.
+ */
+function closeAny<E>(g: any): void throws E {
+  try {
+    g.return();
+  } catch (e) {
+    throw e as E;
+  }
+}
+
+/**
+ * Closes the async generator `g`, awaiting its cleanup. Its `finally` blocks can't throw (the
+ * compiler refuses one that may).
+ */
+export async function closeAnyAsync(g: any) {
+  try {
+    await g.return();
+  } catch (e) {}
 }

@@ -33,9 +33,10 @@
 //! and lowering's builder calls the declared function (`velt_vir` `hook_calls.rs`). A program
 //! that loads any of the module's private modules (`prebuilt::private`, the module itself
 //! among them) calls none: the object keeps their state, which would then be in two copies. One
-//! object may serve several modules (`prebuilt::object_of`: the executor's on WebAssembly, whose
-//! private modules other std modules import); a program that loads one of its private modules
-//! after its hooks were declared would be an ICE ([`late_conflicts`]): its importers load first.
+//! object may serve several modules (`prebuilt::object_of`: the executor's, whose private modules
+//! other std modules import); a program that loads one of its private modules
+//! after its hooks were declared (one that calls C with a callback, then reads a file on the
+//! blocking pool) is checked again with none of that object's ([`late_conflicts`]).
 
 use rustc_hash::FxHashMap;
 use velt_common::hook_sig::{FnSig, Mode, Sig, T};
@@ -68,6 +69,15 @@ pub(crate) struct Stubs {
     /// Lowered prebuilt hooks declared for their constructs ([`declared_lowered`]) whose module
     /// was not loaded then: checked once it is ([`check_loaded_declared`]).
     lowered_declared: Vec<usize>,
+    /// Objects a round before declared hooks of though the program loaded one of their private
+    /// modules later (`Assumed::own`): none of theirs is declared.
+    pub(super) not_linked: Vec<String>,
+    /// The program has the executor ([`executor_there`]).
+    executor_there: bool,
+    /// Its object may be linked ([`entries_linked`]).
+    entries_linked: bool,
+    /// How many modules and declared hooks there were when it was last looked for.
+    executor_looked: (usize, usize),
 }
 
 impl Stubs {
@@ -183,8 +193,10 @@ pub(crate) fn declared(cx: &mut Ctx, index: usize, module: usize) -> Option<DefI
         return d;
     }
     let object = prebuilt::object_of(HOOKS[index].module_entry, cx.wasm32);
-    let linked = !own_loaded(cx, object)
-        && (cx.loads.and_then(|l| l.prebuilt)).is_some_and(|linked| linked(index));
+    let linked = !cx.lazy.stubs.not_linked.iter().any(|o| o == object)
+        && !own_loaded(cx, object)
+        && (cx.loads.and_then(|l| l.prebuilt)).is_some_and(|linked| linked(index))
+        && called_objects_linked(cx, object);
     let d = match (linked, &HOOKS[index].sig) {
         (true, Sig::Fn(sig)) => stub_info(cx, index, sig, module).map(|mut f| {
             f.name = prebuilt::symbol(&HOOKS[index]);
@@ -194,28 +206,102 @@ pub(crate) fn declared(cx: &mut Ctx, index: usize, module: usize) -> Option<DefI
         _ => None,
     };
     cx.lazy.stubs.declared.insert(index, d);
+    // A native program that calls C reaches the executor by one hook (`hookCall`), without async
+    // code: lowering may call others, as where the hook's module is loaded with the rest.
+    if d.is_some() && object == prebuilt::EXECUTOR && !cx.wasm32 {
+        for (_, h) in prebuilt::of_object(object, false, false).filter(|(_, h)| h.lowered) {
+            declared_lowered(cx, h);
+        }
+    }
     d
 }
 
+/// Does the build link the objects that object `object` calls (`prebuilt::calls_objects`), with
+/// none of their private modules loaded by the program?
+fn called_objects_linked(cx: &Ctx, object: &str) -> bool {
+    let linked = cx.loads.and_then(|l| l.prebuilt);
+    (prebuilt::calls_objects(object, cx.wasm32).iter()).all(|other| {
+        !own_loaded(cx, other)
+            && (prebuilt::of_module(other).next())
+                .is_some_and(|(i, _)| linked.is_some_and(|linked| linked(i)))
+    })
+}
+
 /// Has the program loaded a private module of object `object` (`prebuilt::private`)?
+/// Not the executor's native object: its words of state are the program's (`prebuilt.rs`
+/// "Entries"), so a program may hold some of its modules' functions beside it.
 fn own_loaded(cx: &Ctx, object: &str) -> bool {
+    if object == prebuilt::EXECUTOR && !cx.wasm32 {
+        return false;
+    }
+    private_loaded(cx, object)
+}
+
+/// Has the program loaded a private module of object `object`, or of one that it calls, which the
+/// link would add with it? Or is it a test of std that makes the executor pause at chosen points
+/// (`prebuilt::TESTS_ONLY`), which the object's code doesn't?
+fn conflicts(cx: &Ctx, object: &str) -> bool {
+    let called = prebuilt::calls_objects(object, cx.wasm32);
+    own_loaded(cx, object)
+        || called.iter().any(|other| own_loaded(cx, other))
+        || object == prebuilt::EXECUTOR
+            && (prebuilt::TESTS_ONLY.iter()).any(|&f| cx.lazy.live.std_noted.contains(f))
+}
+
+/// Is a private module of object `object` loaded?
+fn private_loaded(cx: &Ctx, object: &str) -> bool {
     (prebuilt::private(object).iter()).any(|m| crate::collect::exports::std_module(cx, m).is_some())
 }
 
 /// The objects whose hooks this check declared ([`declared`]) though the program has loaded one
 /// of their private modules since: their state would be in two copies. The modules that import
-/// the executor's internals (abort signals, the sockets) load before any hook is declared, so
-/// none is ever found (an ICE in `too_late`).
+/// the executor's internals (abort signals, the sockets) load before any hook is declared; one
+/// loaded for a hook live code calls may load after (`too_late` starts another round).
 pub(super) fn late_conflicts(cx: &Ctx) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = vec![];
     for (&index, d) in &cx.lazy.stubs.declared {
         let object = prebuilt::object_of(HOOKS[index].module_entry, cx.wasm32);
-        if d.is_some() && !out.contains(&object) && own_loaded(cx, object) {
+        if d.is_some() && !out.contains(&object) && conflicts(cx, object) {
             out.push(object);
         }
     }
+    // Called by its entries alone ([`entries_linked`]).
+    let executor = prebuilt::EXECUTOR;
+    if !cx.entries.is_empty() && !out.contains(&executor) && conflicts(cx, executor) {
+        out.push(executor);
+    }
     out.sort_unstable();
     out
+}
+
+/// May the program, which has the executor ([`executor_there`]), call the entries of its object
+/// (`crate::entries`)? As its hooks ([`declared`]): not where it holds state of an object the
+/// executor's calls (std's writer's: the tests of stdout's buffer load it), which would come with
+/// it.
+pub(crate) fn entries_linked(cx: &mut Ctx) -> bool {
+    executor_there(cx) && cx.lazy.stubs.entries_linked
+}
+
+/// Has the program the executor: a module of it loaded, or a hook of its object declared?
+fn executor_there(cx: &mut Ctx) -> bool {
+    // Asked for each function of std: looked for again only once a module or a hook was added.
+    let now = (cx.modules.len(), cx.lazy.stubs.declared.len());
+    if cx.lazy.stubs.executor_looked == now {
+        return cx.lazy.stubs.executor_there;
+    }
+    cx.lazy.stubs.executor_looked = now;
+    let object = prebuilt::EXECUTOR;
+    if !cx.lazy.stubs.executor_there {
+        let declared = (cx.lazy.stubs.declared.iter()).any(|(&i, d)| {
+            d.is_some() && prebuilt::object_of(HOOKS[i].module_entry, cx.wasm32) == object
+        });
+        cx.lazy.stubs.executor_there = declared || private_loaded(cx, object);
+    }
+    // Not asked without the executor: what a build asks for, it has found and links.
+    cx.lazy.stubs.entries_linked = cx.lazy.stubs.executor_there
+        && !cx.lazy.stubs.not_linked.iter().any(|o| o == object)
+        && called_objects_linked(cx, object);
+    cx.lazy.stubs.executor_there
 }
 
 /// For lowered hook `h` its constructs demand: whether it is a prebuilt hook whose module is not
@@ -236,15 +322,12 @@ pub(super) fn declared_lowered(cx: &mut Ctx, h: &velt_common::std_hooks::Hook) -
     declared
 }
 
-/// On WebAssembly, where the build links the executor's prebuilt object (velt_common
-/// `std_hooks/prebuilt.rs` `EXECUTOR`): every hook lowering may call of it declared as its entry
+/// Where the build links the executor's prebuilt object (velt_common `std_hooks/prebuilt.rs`
+/// `EXECUTOR`; natively a debug build): every hook lowering may call of it declared as its entry
 /// point ([`declared_lowered`]), and no executor module loaded; else false.
 pub(super) fn executor_declared(cx: &mut Ctx) -> bool {
-    if !cx.wasm32 {
-        return false;
-    }
     use velt_common::std_hooks::prebuilt::{of_object, EXECUTOR, HOST_MODULES};
-    let hooks: Vec<_> = (of_object(EXECUTOR, true, true).map(|(_, h)| h))
+    let hooks: Vec<_> = (of_object(EXECUTOR, cx.wasm32, true).map(|(_, h)| h))
         .filter(|h| h.lowered)
         .collect();
     // A JS host's turns (`HOST_MODULES`): declared where the build links them, needed nowhere
@@ -316,6 +399,8 @@ fn stub_info<'m>(cx: &mut Ctx<'m>, index: usize, sig: &FnSig, module: usize) -> 
         ty: Some(t),
         span: Span::DUMMY,
         from_body: false,
+        written: None,
+        by_c: false,
     });
     f.throws = throws;
     Some(f)
@@ -552,5 +637,6 @@ fn rebind(cx: &mut Ctx, caller: DefId) {
 crate::units::codec::structs! {
     Stubs {
         by_hook, hooks, first_call, at_check, declared, hook_calls, lowered_declared,
+        not_linked, executor_there, entries_linked, executor_looked,
     }
 }

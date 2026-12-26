@@ -1,0 +1,8 @@
+never_object_given_to_never.velt:29:24: error: mismatched types
+expected Cell<never>, found Cell<f64>
+`Cell<f64>` does not declare `implements Cell<never>`
+never_object_given_to_never.velt:30:7: error: mismatched types
+expected Cell<never>, found Cell<f64>
+`Cell<f64>` does not declare `implements Cell<never>`
+never_object_given_to_never.velt:32:17: error: no method named `get` found for type `Cell<f64> | Cell<never>`
+`Cell<f64> | Cell<never>` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`

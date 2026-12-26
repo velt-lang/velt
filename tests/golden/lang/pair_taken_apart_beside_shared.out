@@ -1,0 +1,4 @@
+-331955001 [ 5, 2 ] [ 'kept', [ 1, 2 ] ]
+text too long to be kept in the value itself 1 [ 1, 1, 1 ]
+text too long to be kept in the value itself 2 [ 2, 2, 2 ]
+above 2: 3

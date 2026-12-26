@@ -113,6 +113,7 @@ impl FnCx<'_, '_> {
             },
             _ => return (self.error_expr(span), false),
         };
+        self.note_named_write(&obj, target, &key);
         // Used as a value, the receiver and key are bound first: JavaScript evaluates them
         // before the right-hand side, which may replace the object the receiver names.
         let mut stmts = vec![];
@@ -384,6 +385,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let unit = self.cx.ty.unit;
+        self.note_write_fault();
         match key {
             // A setter reached through the write may throw: counted as a call through `any`
             // (`throws/any_calls.rs`), its error goes to a `catch` here (velt_vir any_set.rs).
@@ -393,12 +395,17 @@ impl FnCx<'_, '_> {
                 // it, with Node's `TypeError`, a runtime fault a `catch` here takes, also one
                 // typed by what its `try` throws (`expr::catch_any`). So may a key with only a
                 // getter.
-                let objects = &self.cx.objects;
-                let added = !objects.brands.added.is_empty();
+                let added = self.cx.adds_props();
                 if self.may_refuse_writes() || added {
                     self.note_frozen_fault();
                 }
-                self.any_call_op(Intrinsic::AnySet, vec![obj, k, v], unit, span)
+                if name_of(&k) != "length" {
+                    return self.any_call_op(Intrinsic::AnySet, vec![obj, k, v], unit, span);
+                }
+                let (obj, v, stmts) = self.range_checked(obj, ("length", &[]), vec![v], span);
+                let all = (vec![obj, k].into_iter()).chain(v).collect();
+                let set = self.any_call_op(Intrinsic::AnySet, all, unit, span);
+                self.with_temps(stmts, set)
             }
             WriteKey::Num(k) => self.any_op(Intrinsic::AnySetIndex, vec![obj, k, v], unit, span),
             WriteKey::Sym(n, k) => {
@@ -465,7 +472,7 @@ impl FnCx<'_, '_> {
         index: &ast::Expr,
     ) -> Result<WriteKey, Option<hir::Expr>> {
         // A symbol constant (`o[KEY] = v`) names the member it keys.
-        if let Some(name) = self.symbol_key_of(index) {
+        if let Some(name) = self.symbol_const_of(index) {
             self.note_dynamic_write(&name, index.span);
             let str_ = self.cx.ty.str_;
             let k = self.mk(H::Lit(Lit::Str(name)), str_, index.span);
@@ -477,7 +484,7 @@ impl FnCx<'_, '_> {
             let sym = self.expr(index, None, Want::Borrow);
             return Ok(WriteKey::Sym(k, sym));
         }
-        let k = self.expr(index, None, Want::Borrow);
+        let k = self.dynamic_key(index);
         if self.cx.ty.is_bottom(k.ty) {
             return Err(Some(k));
         }
@@ -490,6 +497,12 @@ impl FnCx<'_, '_> {
         } else {
             // A key known only at run time may name any field.
             self.note_dynamic_write("", index.span);
+            if !self.cx.scopes[self.module].is_std {
+                let kind = self.cx.ty.kind(kt);
+                let number = matches!(kind, hir::TyKind::Int(_) | hir::TyKind::Float(_));
+                let element = number && self.is_element_index(index.span);
+                self.cx.object_impls.views.unknown_keys |= !element;
+            }
         }
         if self.cx.dynamic(k.ty) == Some(Dynamic::Any) || kt == str_ {
             let k = if kt == str_ { self.coerce(k, str_) } else { k };
@@ -520,6 +533,23 @@ impl FnCx<'_, '_> {
             .with_note("use a `string` or `number` key"),
         );
         Err(None)
+    }
+
+    /// Notes the write `target` of a `key` the program names to the object `obj`
+    /// (`extra_keys::named`).
+    pub(super) fn note_named_write(&mut self, obj: &hir::Expr, target: &ast::Expr, key: &WriteKey) {
+        let (WriteKey::Str(k) | WriteKey::Sym(k, _)) = key else {
+            return;
+        };
+        let name = name_of(k);
+        if name.is_empty() || self.cx.scopes[self.module].is_std {
+            return;
+        }
+        if let ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. } =
+            &strip(target).kind
+        {
+            self.cx.note_named_write(obj, object, &name, self.body_def);
+        }
     }
 
     /// A write through `any` to field `name` (empty: a key known only at run time, which may

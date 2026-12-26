@@ -19,6 +19,11 @@
 //! matches functions across versions by symbol). A long spelling is written as its start, `~`
 //! and a hash of the whole ([`type_segment`]).
 
+/// The symbol of a script's own statements where the script declares a `main` itself.
+pub fn script_main() -> String {
+    mangle(velt_syntax::SCRIPT_MAIN)
+}
+
 /// Mangle a fully qualified HIR function name (`FnDef::name`) into a linker symbol.
 pub fn mangle(name: &str) -> String {
     let mut out = String::from("_V");
@@ -108,6 +113,24 @@ pub fn segment(seg: &str) -> String {
         }
     }
     format!("{}{esc}", esc.len())
+}
+
+/// Whether `symbol` has the place of a call in its name (`_L<file>_<line>_<column>`: an instance
+/// of a function that reports its caller's place, one per call; lower/abi.rs).
+pub fn names_a_place(symbol: &str) -> bool {
+    symbol.match_indices("_L").any(|(at, _)| {
+        let mut parts = symbol[at + 2..].splitn(3, '_');
+        let number = |part: Option<&str>, hex: bool| {
+            let digits = part.unwrap_or("");
+            let end = digits.find(|c: char| !c.is_digit(if hex { 16 } else { 10 }));
+            end.unwrap_or(digits.len())
+        };
+        let (file, line) = (parts.next(), parts.next());
+        let whole = |part: Option<&str>, n: usize| n > 0 && part.is_some_and(|p| p.len() == n);
+        whole(file, number(file, true))
+            && whole(line, number(line, false))
+            && number(parts.next(), false) > 0
+    })
 }
 
 /// Is `symbol` a function of the root module (the program's entry file), not std's, a package's
@@ -244,6 +267,20 @@ fn unescape(esc: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{demangle, hash128, mangle, reported, segment, type_segment};
+
+    #[test]
+    fn a_name_with_the_place_of_a_call_is_told() {
+        let f = mangle("std/prelude::unwrap_L1");
+        for with in ["_L2f_13_4", "_L0_1_1_Z1", "_T3i64_Lab_7_12_P"] {
+            assert!(super::names_a_place(&format!("{f}{with}")), "{with}");
+        }
+        for without in [
+            "", "_LA", "_L2f", "_L2f_13", "_L2f_13_", "_L_1_2", "_Lx_1_2",
+        ] {
+            assert!(!super::names_a_place(&format!("{f}{without}")), "{without}");
+        }
+        assert!(!super::names_a_place(&mangle("f_L2f_13_4")));
+    }
 
     #[test]
     fn demangle_round_trips() {

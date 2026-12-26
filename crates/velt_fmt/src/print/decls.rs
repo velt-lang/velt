@@ -88,7 +88,7 @@ impl<'a> Printer<'a> {
         members.extend(decl.call_sigs.iter().map(Member::CallSig));
         // `type T = { get v(): number }`: the parser reads an alias of an object type with
         // accessors as the interface it spells out; it is printed as written.
-        let before = self.src.get(..decl.name.span.lo as usize).unwrap_or("");
+        let before = self.code.get(..decl.name.span.lo as usize).unwrap_or("");
         if before.trim_end().ends_with("type") {
             let head = cat![
                 "type ",
@@ -122,7 +122,7 @@ impl<'a> Printer<'a> {
 
     pub(super) fn enum_decl(&mut self, decl: &EnumDecl) -> Doc {
         // `const enum N`: a plain enum to the parser.
-        let before = self.src.get(..decl.name.span.lo as usize).unwrap_or("");
+        let before = self.code.get(..decl.name.span.lo as usize).unwrap_or("");
         let before = before.trim_end().strip_suffix("enum").unwrap_or("");
         let keyword = match before.trim_end().ends_with("const") {
             true => "const enum ",
@@ -220,6 +220,9 @@ impl<'a> Printer<'a> {
                 if m.is_private && !m.decl.sig.name.is_private_name() {
                     mods.push_str("private ");
                 }
+                if m.is_protected {
+                    mods.push_str("protected ");
+                }
                 if m.is_static {
                     mods.push_str("static ");
                 }
@@ -284,13 +287,21 @@ impl<'a> Printer<'a> {
         }
         let private = if f.is_private && !f.name.is_private_name() {
             "private "
+        } else if f.is_protected {
+            "protected "
         } else {
             ""
         };
         let is_static = if f.is_static { "static " } else { "" };
         // `declare x: T` (a field TypeScript emits no initializer for; the AST does not keep it).
-        let declare = if has_modifier(self.src, f.span.lo, f.name.span.lo, "declare") {
+        let declare = if has_modifier(self.code, f.span.lo, f.name.span.lo, "declare") {
             "declare "
+        } else {
+            ""
+        };
+        // Not in the AST either.
+        let is_override = if has_modifier(self.code, f.span.lo, f.name.span.lo, "override") {
+            "override "
         } else {
             ""
         };
@@ -317,6 +328,7 @@ impl<'a> Printer<'a> {
             private,
             is_static,
             declare,
+            is_override,
             readonly,
             self.prop_key(&f.name),
             optional,
@@ -383,7 +395,7 @@ impl Printer<'_> {
     /// which the parser reads as an abstract getter and setter? A `:` or `?` follows its name.
     fn abstract_property(&self, m: &Method) -> bool {
         let after = self
-            .src
+            .code
             .get(m.decl.sig.name.span.hi as usize..)
             .unwrap_or("");
         m.is_abstract && (m.is_getter || m.is_setter) && after.trim_start().starts_with([':', '?'])
@@ -396,7 +408,7 @@ impl Printer<'_> {
         }
         let name = &m.decl.sig.name;
         let end = self.keep_until(name.span.lo, name.span.lo + 1);
-        let after = self.src.get(name.span.hi as usize..).unwrap_or("");
+        let after = self.code.get(name.span.hi as usize..).unwrap_or("");
         let optional = after.trim_start().starts_with('?');
         let Some(ty) = &m.decl.sig.ret else {
             return cat![end, mods, name.name.clone(), ";"];

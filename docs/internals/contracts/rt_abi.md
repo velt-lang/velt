@@ -268,9 +268,17 @@ count of 1 is the last reference; any other is decremented, and an object with n
 that a collection is due and never collects). A due collection starts in `cycleSafepoint()`,
 called before the allocation of each `new` of a tracked class in the program's own code (never
 std's), and before a call copies what its closure captured (cycles.md). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
-is called between `cycleHold()` and `cycleUnhold()`, also when a panic leaves it: no collection
-starts in between. Its free, and a transfer that moves it in place to another task, empties its slot
-inline: the slot's first word (its object) is set to 0, and a moved object's slot number too. A
+is called between `cycleHold()` and `cycleUnhold(before)`, which is given the first's result, also when a panic leaves it: no collection
+starts in between. The callback of a `with`, `write` or exclusive `read` whose lock may hold a tracked object
+runs between `cycleLocked(at, open)` and `cycleUnlocked(before)` (`cycleUnlockedUnwinding(before)` where a panic
+leaves it), and so does that of a shared `read` whose code makes tracked objects around what the lock holds:
+`at` is the address of the lock's `suspects` word, `open` 1 where the callback can reach a tracked object that
+is not behind the lock, and the result of the first goes to the second. In between, `cycleAdopt` adds to the
+set that word leads to or to one of the callback's own (cycles_callback.velt), and no collection of a task's
+set starts. Before the value of a lock with a set drops, `cycleLockGone(at)` gives its set up. A tracked
+object's free empties its slot inline: the slot's first word (its object) is set
+to 0. A transfer that moves it in place to another task calls `cycleUntrack(obj)` for that, which clears its slot
+number too. A
 slot is two words, object and descriptor, whose upper 16 bits are a count used by collections (0 in
 an emptied one's first word). Slot `n` is at
 `T[n >> 15] + 16 * (n & 0x7fff)`, `T` a table of segments std makes: the program has a writable
@@ -279,8 +287,10 @@ a full `T` by a larger copy (the old one stays allocated).
 While a collection in steps is under way (cycles.md "A collection in steps"), that count is a note of
 the search, and slots move only in its first pass; compiled code reads neither.
 The collector finds a child's descriptor by its trace glue in the program's table
-(`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)` sorted by trace; `slots`: the
-program's word for `T`). A descriptor is six
+(`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)`, which the first collection copies
+and sorts by trace; `slots`: the program's word for `T`); the word 1 for a descriptor is a counted
+block of no class (a shared array, an object of an object type), which has no slot and which a
+collection looks through. A descriptor is six
 words: trace glue, dispose glue (0: the class has no `[Symbol.dispose]()`), field drop glue, free
 glue (the last three take the object as one 64-bit word), and 1 where an object may hold
 references its trace glue does not report (a function's captures, an `any`), else 0, and the glue that clears the weak references to the
@@ -372,7 +382,9 @@ the object's thread-local values (`velt_tls_data_<id>`). Design:
   environment's drop entry (header word 0, one function per closure instance): it visits the
   environment with the trace glue of the closure whose drop entry it is, among those made at the
   value's function type, and leaves out an environment that matches none (one the runtime made, or
-  one whose drop entry a function property replaced, std/lang/hooks/fn_props_env.velt). An environment's trace visits
+  one whose drop entry a function property replaced, std/lang/hooks/fn_props_env.velt). In a program
+  with the cycle collector the collector's table names those closures, and the glue calls
+  `cycleEnvVisit` (std/lang/hooks/cycles.velt) in place of the comparisons. An environment's trace visits
   what its captures own and its captured variables' cells (counted `[count][value]` blocks, traced
   like a map value's box). In a program with such glue, environments and cells may be weakly held,
   and their releases take the three-way sequence below.
@@ -907,6 +919,7 @@ struct ModuleDesc {
   void (*drop)(void *state);
   const char *names;   /* each slot's name, NUL-terminated, in slot order */
   void (*rest)(void *state); /* the root file's slots, or NULL */
+  void **refresh;     /* `velt dev`: the word with the last reload's record, else NULL */
 };
 /* no runtime defines these: lowering calls std's hooks (#2196 9c): */
 void *velt_module_state(const struct ModuleDesc *desc, uint64_t slot);
@@ -945,7 +958,10 @@ with code 1. The block is not dropped while the program runs (only at exit under
 runtime's `VELT_RC_STATS=1`, for the leak counters, and only once every slot is initialized). A
 call with a different descriptor than the block was made with (code swapped in by `velt dev`)
 gets a block of its own, which `rest` (when not null) completes after `init`, as that code's
-`main` does not run again.
+`main` does not run again; or, when the record in the word at `refresh` names the descriptor, it
+takes over the block of the version before and runs the initializers the record lists over it
+(module_blocks.velt `takeOver`, design/hot-reload.md decision 2). Only a program for `velt dev` has
+that word.
 
 The call takes the process-wide *module lock* unless the thread holds it: inside a task until
 the end of the poll, and every later poll of that task takes it at its start; outside a task (a
@@ -990,8 +1006,10 @@ every other access is the one above, and the first one after an install's ask ta
 Within one call the block stays valid as above: a task in an isolate never leaves its worker.
 Function properties held as `any` are the isolate's too (its own table, reached without the
 table's lock: "Function properties" below), so `schedModuleTouch` and `schedModuleWith` take no
-module lock in an isolate. At a normal end with the debug counters on, the workers' copies, the
-snapshot and their identities are dropped with the shared block.
+module lock in an isolate. A task in an isolate that installs takes its snapshot from its worker's
+copy. The copies and the snapshot of a released install go with its last task (`copy` with `src` 0
+drops the slots below `n`); what is left at a normal end with the debug counters on is dropped with
+the shared block, identities too.
 
 ## Process statics
 
@@ -1313,10 +1331,12 @@ types among a union's members, and their object fields' types, to the depth a fi
 value the program holds as `any` may have a key the type lacks (an object type with another field, a
 record or a map) or the program writes another key through `any` (`any_iface_sites/key_sources.rs`;
 where a value's types grow without end, past the bounds of the calls through `any`, any key counts
-as possible and every such type as a target); never a class, a function with properties or a type
-std declares. In a program with proxies a proxiable type is one only when records fill objects: its
+as possible and every such type as a target). So are the types of the objects a write through a view
+adds a field to (#5791, velt_sema `view_refusal.rs` `extended_by`), an object literal whose methods use
+`this` among them, though its hidden type is a class. Never a program's class, a function with
+properties or a type std declares. In a program with proxies a proxiable type is one only when records fill objects: its
 conversions make views. Each object of such a type has one more field after its presence flags and
-its order word, a pointer whose low three bits say what it points to (velt_vir
+its order word (after the fields of a literal that is a class), a pointer whose low three bits say what it points to (velt_vir
 `lower/extra_tags.rs`): 0 is a nullable reference to std's counted class `ExtraKeys`
 (std/lang/hooks/extra_keys.velt), null while the object has no source; `n` is the data of an `any`
 holding the source, an object or record of the `n`th type of `Program::extra_sources` with a key
@@ -1386,6 +1406,9 @@ Where no value of the literal runs code of the program (`SpreadLit::quiet`), the
 without kept keys, and the sources' hidden fields are looked at last, or-ed in one test: an object
 that gets none costs that test. In a literal whose optional fields are set after it
 (`SpreadLit::finished_later`), `Intrinsic::SpreadClaims(x, fields...)` is the end of the object.
+An element of an automatic JSX runtime has a record for its props: `Intrinsic::SpreadExtra(r, x)`, before
+the fields of a spread `x` are set in `r`, gives it the keys of an `x` that keeps some, in their order
+(`extraInto(r, e, own, have)`), where the type's fields then have their places.
 The drop of the hidden field is out of line (`Glue::ExtrasDrop`) and counts its own depth, so the drop
 of an object without kept keys is that of a type that keeps none, and a test.
 

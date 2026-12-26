@@ -106,13 +106,14 @@ const TIMER_ASK: i32 = 2;
 
 /** Handle of a pending `setTimeout` / `setImmediate` task or of a `setInterval` schedule. */
 export class Timer {
-  private state: shared<Mutex<TimerState>>;
-  private repeats: bool;
+  // In `#` fields, which nothing reads through an `any`: a value that holds a timer may become one.
+  #state: shared<Mutex<TimerState>>;
+  #repeats: bool;
 
   /** Wraps the task's state (use `setTimeout` or `setInterval` to create timers). */
   constructor(state: shared<Mutex<TimerState>>, repeats: bool) {
-    this.state = state;
-    this.repeats = repeats;
+    this.#state = state;
+    this.#repeats = repeats;
   }
 
   /**
@@ -121,8 +122,8 @@ export class Timer {
    * the process alive. Dropping the handle does not cancel.
    */
   clear() {
-    const repeats = this.repeats;
-    this.state.with((s) => {
+    const repeats = this.#repeats;
+    this.#state.with((s) => {
       if (repeats || !s.started) {
         s.stopped = true;
         // Out of the order at once, like Node's `clearTimeout`: its turn completes now.
@@ -139,7 +140,7 @@ export class Timer {
    * Returns the timer.
    */
   unref(): Timer {
-    this.state.with((s) => {
+    this.#state.with((s) => {
       s.refd = false;
       s.update();
     });
@@ -151,7 +152,7 @@ export class Timer {
    * `timeout.ref()`. Returns the timer.
    */
   ref(): Timer {
-    this.state.with((s) => {
+    this.#state.with((s) => {
       s.refd = true;
       s.update();
     });
@@ -163,7 +164,7 @@ export class Timer {
    * `timeout.hasRef()`.
    */
   hasRef(): bool {
-    return this.state.with((s) => s.refd);
+    return this.#state.with((s) => s.refd);
   }
 
   /**
@@ -171,12 +172,12 @@ export class Timer {
    * cleared).
    */
   get cleared(): bool {
-    return this.state.with((s) => s.stopped);
+    return this.#state.with((s) => s.stopped);
   }
 
   /** Whether the task has started (an interval: whether it ran at least once). */
   get started(): bool {
-    return this.state.with((s) => s.started);
+    return this.#state.with((s) => s.started);
   }
 }
 
@@ -332,6 +333,6 @@ function uncaught<E>(e: E) {
 }
 
 // Rejects with `e`.
-async function rethrow<E>(e: E): Promise<void, E> {
+async function rethrow<E>(e: E): Promise<void> throws E {
   throw e;
 }

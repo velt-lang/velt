@@ -186,7 +186,9 @@ impl FnLower<'_, '_> {
                 }
                 match self.presence_place(f, &p) {
                     Some(fp) => Operand::Copy(fp),
-                    None => ice("`FieldPresent` of a field without a presence flag"),
+                    // Asked of a spread's source of a type no proxy or view is of, which sema
+                    // can't tell (`source_gives`): a field its type requires is there.
+                    None => Self::ctrue(),
                 }
             }
             (I::PrintErr, _) => self.print(2, args),
@@ -383,7 +385,7 @@ impl FnLower<'_, '_> {
                 };
                 let mut p = self.operand_addr(v, STR);
                 let tracked = self.panic_loc() == Some(super::srcloc::ARG_LOC);
-                if tracked || !self.panic_suffix().is_empty() {
+                if !self.names_place() && (tracked || !self.panic_suffix().is_empty()) {
                     // The process ends right after: the concatenation is never freed.
                     let at = self.panic_at();
                     let str_ty = self.cx.str_ty();
@@ -425,8 +427,9 @@ impl FnLower<'_, '_> {
                 let v = self.expr(a);
                 let t = self.sub(a.ty);
                 // A value that may hold a cycle is copied as a transfer copies it: an object
-                // reached twice once, a cycle as a cycle (#508).
-                let c = match self.cx.may_cycle(t) {
+                // reached twice once, a cycle as a cycle (#508). A function may have captured the
+                // object that holds it (an arrow in a class field, clone_ring.rs).
+                let c = match self.cx.may_cycle(t) || self.cx.clone_rings(t) {
                     true => self.clone_keeping_identity(v, t),
                     false => self.clone_value(v, t),
                 };
@@ -508,7 +511,7 @@ impl FnLower<'_, '_> {
             (I::Truthy, [a]) => self.truthy_intrinsic(a),
             (I::IsNull, [a]) => self.null_intrinsic(a, false),
             (I::IsNullish, [a]) => self.null_intrinsic(a, true),
-            (I::LooseEq, [a, b]) => self.loose_eq_intrinsic(a, b),
+            (I::LooseEq, [a, b]) => self.compared(true, (a, b), |lw| lw.loose_eq_intrinsic(a, b)),
             (I::MayHoldPrimitive, [a]) => {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(!self.cx.object_only(t)), Ty::Bool)
@@ -521,6 +524,9 @@ impl FnLower<'_, '_> {
             (I::AnySymbolField, [a, name]) => self.any_symbol_field(a, name),
             (I::AnyRecordSymbols, [a, like]) => self.any_record_symbols(a, like),
             (I::AnyProxyTarget, [a]) => self.any_proxy_target(a),
+            (I::AnyAccessor | I::AnyHasAccessor, [x, key, setter]) => {
+                self.any_accessor((x, key, setter), ty)
+            }
             (I::AnyZeroSign, [a]) => self.any_zero_sign(a),
             (I::NativeThreads, [library]) => self.native_threads(library, ty),
             (I::NoteStdUse, [name]) => {
@@ -603,6 +609,7 @@ impl FnLower<'_, '_> {
             }
             (I::KeepsKeys, [x]) => self.keeps_keys(x),
             (I::SpreadClaims, [x, fields @ ..]) => self.spread_claims_after(x, fields),
+            (I::SpreadExtra, [r, x]) => self.spread_into_record(r, x),
             (I::KeptKey, [x, k, rest @ ..]) => self.kept_key(x, k, rest.first()),
             (I::AnyIsArray, [a]) => self.any_is_array(a),
             (I::AnyKeys, [o]) => self.any_keys(o, ty),
@@ -636,8 +643,10 @@ impl FnLower<'_, '_> {
             (I::Same, [a, b]) => {
                 self.check_set_identity(a.ty, a.span.to(b.span));
                 let t = self.sub(a.ty);
-                let (pa, pb) = self.two_places(a, b);
-                self.same_values(&pa, &pb, t)
+                self.compared(true, (a, b), |lw| {
+                    let (pa, pb) = lw.two_places(a, b);
+                    lw.same_values(&pa, &pb, t)
+                })
             }
             (I::IncludesEq, [a, b]) => {
                 self.check_set_identity(a.ty, a.span.to(b.span));
@@ -654,8 +663,10 @@ impl FnLower<'_, '_> {
             (I::SameValue, [a, b]) => {
                 self.check_set_identity(a.ty, a.span.to(b.span));
                 let t = self.sub(a.ty);
-                let (pa, pb) = self.two_places(a, b);
-                self.same_value_values(&pa, &pb, t)
+                self.compared(true, (a, b), |lw| {
+                    let (pa, pb) = lw.two_places(a, b);
+                    lw.same_value_values(&pa, &pb, t)
+                })
             }
             (I::Hash, [a]) => {
                 let t = self.sub(a.ty);
@@ -676,6 +687,7 @@ impl FnLower<'_, '_> {
                 I::Spawn
                 | I::SpawnHandled
                 | I::PromiseLazy
+                | I::PromisesHandled
                 | I::Sleep
                 | I::YieldNow
                 | I::PromiseAll

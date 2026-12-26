@@ -112,6 +112,11 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// values into its answer, sets the count of each box it makes (about 200); the traps' `proxyGet`
 /// and the proxy's array reads take the rest. 92,942 on Windows before, 93,598 with it; 94,359
 /// with it and the CPU check's module above.
+/// About 3,800 more since an accessor reached through `Reflect` runs with its receiver: a key is
+/// made plain by keys.velt's `plainKey` (1,697 lines), a view without traps reads its object by
+/// view.velt's `viewGet` (822), and an array's methods take the rest (92,290 on Windows before,
+/// 96,090 with it). `Reflect.get` asks a proxy at one place: at two, the traps' read is compiled
+/// twice (2,700 lines, 98,468 in all).
 const READ_BUDGET: usize = 96_100;
 
 #[test]
@@ -286,7 +291,18 @@ fn array_algorithms_only_when_a_method_can_be_called() {
     assert!(!ir.contains("proxySplice"), "`p.sort()` isn't `splice`");
     // Read as a value and run by `call`, the method isn't named by a call.
     let ir = release_ir("const p = new Proxy([2, 1] as any, {});\nconst f = p.sort;\nf.call(p);\n");
-    assert!(ir.contains("proxySort"), "`f.call(p)` can run any method");
+    assert!(ir.contains("proxySort"), "`f.call(p)` runs `sort`");
+    assert!(!ir.contains("proxySplice"), "`p.sort` read isn't `splice`");
+    // The same of `Array.prototype`, in a program that makes no proxy.
+    let ir = release_ir(
+        "const f = (Array.prototype as any)[\"sort\"];\nconst xs = [2, 1];\nf.call(xs);\n",
+    );
+    assert!(ir.contains("proxySort"), "`f.call(xs)` runs `sort`");
+    assert!(!ir.contains("proxySplice"), "`sort` alone was read");
+    let ir = release_ir(
+        "const p = Array.prototype as any;\nfunction g(k: string, xs: number[]) { p[k].call(xs); }\ng(\"sort\", [2, 1]);\n",
+    );
+    assert!(ir.contains("proxySplice"), "`p[k]` can be any method");
 }
 
 /// The names of the array methods `anyMethodCalled("…")` asks about in `text`.
@@ -353,10 +369,13 @@ fn hole_records_whenever_an_algorithm_can_run() {
 }
 
 #[test]
-fn getter_reads_only_with_a_brand_getter() {
-    assert!(!release_ir(READ).contains("classGetterValue"));
-    let brand = include_str!("../../../tests/golden/lang/proxy_getter_receiver.velt");
-    assert!(release_ir(brand).contains("classGetterValue"));
+fn accessors_only_where_a_type_has_one() {
+    // `Reflect.get` with a receiver asks for an accessor: no code in a program without any.
+    for name in ["accessorOf", "anyaccessor"] {
+        assert!(!release_ir(READ).contains(name), "`{name}` for `p.a`");
+    }
+    let getter = include_str!("../../../tests/golden/lang/proxy_getter_receiver.velt");
+    assert!(release_ir(getter).contains("anyaccessor"));
 }
 
 #[test]
@@ -397,7 +416,9 @@ fn a_slot_compares_only_the_names_called() {
         one, 1,
         "only `m`: no other member or `Object.prototype` name"
     );
-    // Each of a field, a method and an `Object.prototype` name is compared once it is called.
+    // Each of a field, a method and an `Object.prototype` name the type answers is compared once
+    // it is called: its answer is made of the object's own type (`object_proto_call`). The other
+    // names of `Object.prototype` are compared in the function all types share.
     let field = call_compares(&format!("{class}c.m();\nc.f();\n"));
     assert_eq!(field, 2);
     let method = call_compares(&format!("{class}c.m();\nc.n();\n"));
@@ -526,4 +547,44 @@ console.log(r.a);
     }
     // What the test looks for is there in a program with a task.
     assert!(functions_of("setTimeout(() => console.log(1), 1);\n", "sched") > 0);
+}
+
+/// A generator that calls through `any`, given to an iterable type that names no error: what it
+/// throws ends the program (std/lang/iterator/uncaught.velt).
+const ENDS: &str = "const api: any = { check: (k: number) => { if (k < 0) throw new Error(\"a\"); return k; } };
+function* each(n: number): Generator<number> { for (let i = 0; i < n; i++) yield api.check(i) as number; }
+function sum(xs: Iterable<number>): number { let s = 0; for (const x of xs) s += x; return s; }
+try { api.check(-2); } catch (e) { console.log(\"caught\"); }
+console.log(sum(each(3)));
+";
+
+/// Reporting that error needs no task, so a program without async code gets no executor for it
+/// (about 210 KB of a release executable, #6680).
+#[test]
+fn a_generator_that_ends_the_program_brings_no_executor() {
+    let run = "P4langP5hooksP10sched__run";
+    let ir = release_ir(ENDS);
+    assert!(ir.contains("endUncaught"), "nothing ends the program");
+    assert!(!ir.contains(run), "the executor in a program without tasks");
+    // The same name in a program with one: the test looks for the right one.
+    let task = format!("{ENDS}async function later() {{ await sleep(1); }}\nlater();\n");
+    assert!(release_ir(&task).contains(run), "no executor for a task");
+}
+
+/// `Object.keys` of an object that a variable of another type sees too: the list a record gives
+/// for it is std's, made for the call, so no `string[]` of the program may be a view of an array held
+/// as `any`. It was, and each use of one had the code for a view: 873 functions where it takes 771.
+#[test]
+fn a_list_of_keys_is_no_array_view() {
+    let two = "type P = { a: number; b: string; c?: number };
+const pr: P = new Proxy<P>({ a: 5, b: \"p\" }, {});
+const one: P = { a: 1, b: \"x\" };
+const seen: { a?: number } = one;
+console.log(pr.a, seen.a ?? 0, Object.keys(one).length);
+";
+    let views = "hooksP11array__viewN13arrayViewSync_T6string";
+    assert_eq!(functions_of(two, views), 0);
+    // What the test looks for is there in a program that has such a view.
+    let view = format!("{two}const xs: any = [\"a\", 1];\nconst ys = xs as string[];\nys.push(\"b\");\nconsole.log(xs.length);\n");
+    assert!(functions_of(&view, views) > 0);
 }

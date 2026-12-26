@@ -205,7 +205,7 @@ function runOther(e: usize, k: usize, fl: u32): void {
   if ((fl & t.TOUCHED) !== 0) {
     mod.enter();
   }
-  iso.enterIf(e, fl);
+  iso.enterIf(e, k, fl);
   if ((fl & t.CANCEL) !== 0 && lt.lastPoll(k)) {
     // Nothing can wake it: its root is dropped, not polled (sched_task_lost.velt).
   } else if ((fl & t.LOCALS) !== 0) {
@@ -269,6 +269,8 @@ function runWoken(e: usize, k: usize, fl: u32, rootTurn: usize): void {
     let n = wn.takeWoken(k);
     while (n !== 0) {
       const next = wn.nextWoken(n);
+      // Counted, as a microtask is by its ticket (sched_foreign_loop.velt `steps`).
+      t.bump(e + t.E_TICKET, 1);
       node.run(k, n, true, 1);
       if (jd.ranOut(spawned, n)) {
         // A child of a join that only the join's record may have been waiting for
@@ -329,6 +331,7 @@ function runEnd(e: usize, k: usize, mode: u32): void {
   } else if (t.has(k, t.ROOT_DONE) && m.ld(k + t.T_LOCALS) === 0) {
     // What its microtasks and promises recorded in the cycle collector's root set after its root
     // was done (`dn.rootDone` collected the rest).
+    iso.endedIf(e, k, end);
     cy.taskEnded(e, k);
     dn.finish(e, k);
     return;

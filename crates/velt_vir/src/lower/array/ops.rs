@@ -414,8 +414,8 @@ impl FnLower<'_, '_> {
             self.assign(eb, Rvalue::Use(Operand::Copy(Place::local(t))));
         }
         if view {
-            self.view_flush(Operand::Copy(pa), inner, ViewFlush::Slots(vec![ui]));
-            self.view_flush(Operand::Copy(pb), inner, ViewFlush::Slots(vec![uj]));
+            self.view_flush(Operand::Copy(pa), inner, ViewFlush::Stored(vec![ui]));
+            self.view_flush(Operand::Copy(pb), inner, ViewFlush::Stored(vec![uj]));
         }
         unit()
     }
@@ -463,7 +463,7 @@ impl FnLower<'_, '_> {
         let (is, ts) = (self.expr(s), self.vty(s.ty));
         let is = self.freeze(is, s.ty);
         let (nv, nt) = (self.expr(n), self.vty(n.ty));
-        if !bytes && matches!(nv, Operand::Const(vir::Const::Int(1), _)) {
+        if !bytes && matches!(nv, Operand::Const(vir::Const::ONE, _)) {
             let pd = self.elem_place_checked(&darr, dty, id, td);
             let ps = self.elem_place_checked(&sarr, sty, is, ts);
             self.assign(pd, Rvalue::Use(Operand::Copy(ps)));

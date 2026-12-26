@@ -33,7 +33,7 @@ class Release {
     this.server = server;
   }
 
-  static async make(source: string = `sources: ["native/db.c"]`): Promise<Release, Error> {
+  static async make(source: string = `sources: ["native/db.c"]`): Promise<Release> throws Error {
     removeEnv(VAR);
     const r = new Release(new World(), await FileServer.start());
     r.has(LINUX, bundle(LINUX, "linux v1"));

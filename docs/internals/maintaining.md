@@ -153,20 +153,30 @@ not a reason for another round.
   does not judge whether the text still describes the head: that stays part of the review.
 - Queue a stack bottom-up. When the bottom pull request merges, the next one is retargeted to
   `main` and runs its checks again.
-- A nightly workflow runs the whole gate with PostgreSQL and Redis (and the parser's robustness
+- A nightly workflow runs the whole gate (and the parser's robustness
   test cutting every golden at every character, `VELT_ROBUSTNESS=full`, and the WebAssembly
-  goldens, which pull requests and the queue run only for WebAssembly changes, on Linux), the differential
+  goldens, which pull requests and the queue run only for WebAssembly changes, on Linux), the
+  checks of the database packages ([velt-lang/db](https://github.com/velt-lang/db) at its main, with PostgreSQL and Redis:
+  `db-packages`, which opens, or comments on, the issue "nightly: the database packages fail"; the
+  benchmarks here that use them are checked at the commit they pin), the differential
   tests against Node (`tests/difftest`, `tests/httpdiff`), `declare c` checked against C headers (`c-headers`,
   through the pinned zig), std/crypto's constant time under valgrind (`ct-counts`,
   `crates/veltc/tests/ct_counts.rs`; pull requests and the queue run it for a change to
   std/crypto or the check), the Cranelift memory
   stress run (`bench/compile/stress.sh`, `stress.ps1`: long_main_16000 under 2 GB) on Linux and
   Windows, the WebAssembly goldens on Windows and macOS (built once per OS, then run in shards,
-  as in the queue), every golden by units (`golden-units`: `VELT_UNITS=2`, #2943, in eight shards,
-  and the goldens of overrides and classes with `VELT_UNITS=1` in a ninth leg; the goldens listed
+  as in the queue), every golden built from std's unit on disk (`golden-units-every`, #2943: one
+  build per OS, then four shards that each make the unit, `cargo xtask check --part units`; Linux
+  every night, macOS and Windows on Saturdays in debug mode; a program built without the unit for no
+  known reason fails, `crates/veltc/tests/golden_units`), the goldens of overrides and classes with
+  `VELT_UNITS=1` (`golden-units`); the goldens listed
   `units` in `golden_known_failing.txt`, or `units=<mode>` for that mode, report how they fail and
-  fail the leg once they pass; a pull request checks the goldens it adds or edits by units in its
-  golden jobs, `crates/xtask/src/check/goldens.rs`), and the `tsc` oracle for
+  fail the leg once they pass; every golden in two more as an installed `velt` builds
+  it, on a build cache a whole `velt cache warm` filled, each twice; a train builds a sample from
+  the unit on every OS; a pull request checks the goldens it adds or edits by units in its
+  golden jobs, `crates/xtask/src/check/goldens.rs`), what the functions of a
+  third of the goldens asked while they were lowered against the code they got (`asked-goldens`,
+  #5249, another third each night: `crates/veltc/tests/asked.rs`), and the `tsc` oracle for
   `velt check --ts-compat` (`crates/velt_tscompat/tests/oracle.rs` against the `typescript`
   pinned in `tests/tscompat-oracle`), a Worker under workerd with its start-up and CPU budgets
   (`crates/veltc/tests/workerd.rs` with `VELT_WORKERD_TIMINGS=1`, the Miniflare pinned in
@@ -183,11 +193,13 @@ not a reason for another round.
   hook objects or std snapshot: std's parse and hook compile stay measured); and that host's
   own build, as a build without a shipped or cached host pays it, at 10k; and `velt check` and
   a debug build at 10k as a second run of a full release layout (prebuilt hooks, std snapshot,
-  the build cache on) meets them, for what the caches leave of std's cost per program; a
+  the build cache on) meets them, for what the caches leave of std's cost per program; and a
+  generated user interface (`bench/compile/scale/ui.py`), whose check takes several rounds:
+  `velt check`, a debug build again and one after a one-line edit; a
   stage, the functions or statements lowered, the IR lines or the peak memory growing more than
   2.1x per doubling of the lines, or anything past its budget in
   `bench/compile/scale/budgets.tsv` (instructions per line +3%, peak memory +10%, counts of the
-  code +1%), fails on `main` and opens, or comments on, the issue "nightly build-speed yardstick
+  code +1%, not one round of the check more), fails on `main` and opens, or comments on, the issue "nightly build-speed yardstick
   failed"; the budgets are written from the job's `yardstick` artifact with `yardstick.py
   --reuse --write-budgets`; `bench/compile/scale/yard_bisect.py <green> <red> --mode <mode>
   --size <size> --metric <row>` names the commits between two runs that grew a row, measuring
@@ -195,9 +207,10 @@ not a reason for another round.
   nightly" below). A dispatch on a branch
   files no issue for either guard. Pull requests that change velt_syntax, velt_sema, velt_vir,
   velt_opt, velt_codegen_cl or std run a part of it before merge (`pr-yardstick` in ci.yml,
-  `bench/compile/scale/yard_gate.py`, #5337): check and debug at 10k lines, head against base;
-  a stage more than 3% over the base fails, more than 0.5% warns, the budgets fail as in the
-  nightly, but only warn where the base is over them too (main's excess, the nightly's issue);
+  `bench/compile/scale/yard_gate.py`, #5337): check and debug at 10k lines and the user
+  interface after a one-line edit, head against base; a round of the check more than the base
+  fails, as do 1% more functions, 10% more memory and a stage more than 3% over the base; more
+  than 0.5% warns, the budgets fail as in the nightly, but only warn where the base is over them too (main's excess, the nightly's issue);
   the label `ci:yardstick-accepted`, which only the owner or a maintainer gives,
   accepts a head over the budgets when no stage grew more than 3% (re-run the job after adding
   it); a growth past 3% is the owner's call. `ci:yardstick-100k` adds the debug build at 100k.
@@ -206,7 +219,7 @@ not a reason for another round.
   suite stay nightly-only (a randomized soak of 20 minutes per OS).
   An intended slowdown is accepted with `gh workflow run nightly -f only=bench -f
   bench_baseline=accept`. Run one part alone with `gh workflow run nightly -f only=stress` (or
-  `gate`, `oracle`, `workerd`, `bench`, `yardstick`, `wasm`, `flake`, `cache`, `headers`, `units`).
+  `gate`, `oracle`, `workerd`, `bench`, `yardstick`, `wasm`, `flake`, `cache`, `headers`, `units`, `db`).
 - macOS has its own rule (`macos_reason`, `MACOS_PATHS` in `crates/xtask/src/os.rs`), for the queue
   and for the pull request's `lint (macos-latest)`: the runtime, linking and the toolchain, code
   generation, the parts of the standard library that talk to the OS, and the few other files with
@@ -315,7 +328,7 @@ not a reason for another round.
   the sample on 12-15 to 12-17 (#5337). A pull request that selects every golden runs them in the queue's
   Linux shards instead of the one `golden` job (`pr-golden`, crates/xtask/src/pr_shards.rs:
   goldens, WebAssembly goldens and the whole comparison together ran past the job's 210 minutes,
-  #4672), the comparison of every golden in three shards of its own (`--part identity`). The queue's `--full` plan knows no changes, and until 2026-11-23 it ran
+  #4672), the comparison of every golden in five shards of its own (`--part identity`). The queue's `--full` plan knows no changes, and until 2026-11-23 it ran
   all of it whenever that code changed anywhere in the train, which a train of ten pull requests
   nearly always did; that took the Windows golden shards to their 55-minute limit. The nightly gate
   on Linux compares every golden (`VELT_VIR_IDENTITY=all`): what it checks, the order std loads in,

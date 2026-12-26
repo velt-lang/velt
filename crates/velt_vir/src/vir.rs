@@ -88,17 +88,21 @@
 //!     (`llvm.assume`): once a function that returns a share is inlined, the caller's release
 //!     then can't find a count of 1, and the two cancel out.
 
-use std::fmt;
-
 mod debug;
+mod display;
 mod externs;
 mod host;
+mod int;
 mod intrinsic;
+mod place;
 mod print;
+mod trim;
 pub use debug::*;
 pub use externs::{CAbi, CParam, CRet, ExternFn};
 pub use host::{HostImport, HostValue, MANIFEST_SECTION};
+pub use int::Int;
 pub use intrinsic::Intrinsic;
+pub use place::{Extent, SrcLoc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FuncId(pub u32);
@@ -133,7 +137,7 @@ pub enum Ty {
     /// (as WebAssembly's `v128`). 8-byte aligned in memory, so backends load and store it
     /// unaligned. Only moved, passed, returned, loaded and stored; every operation on it is a
     /// call of a `velt_simd_*` extern that backends emit inline (rt_abi.md "SIMD"). Its only
-    /// constant is `Const::Int(0)`, all bits zero.
+    /// constant is `Const::int(0)`, all bits zero.
     V128,
     /// Zero-sized. Only valid as a function return type or the type of a dummy call destination.
     Unit,
@@ -207,14 +211,6 @@ pub struct Program {
     pub files: Vec<String>,
     /// Debug types of source variables, by `DebugTyId` (invariant 10); empty without them.
     pub debug_types: Vec<DebugTy>,
-}
-
-/// A source position: 1-based line and column (in bytes) in `Program::files[file]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct SrcLoc {
-    pub file: u32,
-    pub line: u32,
-    pub col: u32,
 }
 
 impl Program {
@@ -315,6 +311,9 @@ pub struct Function {
     /// carry no extension attribute: the C caller may leave their upper bits unset (AAPCS64
     /// outside Darwin). False for every other function.
     pub stops_unwind: bool,
+    /// An `@export` function C calls by its name (lowering's c_export.rs), not by its address as
+    /// std's `std_*` ones: the backends tell a macOS link, which sees no caller, to keep it.
+    pub called_by_name: bool,
     /// A function C calls taking or returning C structs by value (`@export`, #2187, additive):
     /// how its parameters and result cross, as `ExternFn::c_abi` says for a C function Velt
     /// calls: a struct on the stack is a `Ptr` to the caller's copy (`ByVal`), the result's slot
@@ -391,6 +390,7 @@ impl Function {
             inline: Inline::Default,
             inline_calls: vec![],
             stops_unwind: false,
+            called_by_name: false,
             c_abi: None,
         }
     }
@@ -424,7 +424,7 @@ pub struct LocalDecl {
     /// Source name for debugging, if any.
     pub name: Option<String>,
     /// The source variable this local holds, for debuggers (invariant 10).
-    pub debug: Option<LocalDebug>,
+    pub debug: Option<Box<LocalDebug>>,
     /// A pointer to a counted object it holds no reference of: the object it was read from keeps
     /// it alive (invariant 15).
     pub lent: bool,
@@ -479,6 +479,23 @@ pub struct StaticData {
     /// `false` (the default): code may compare the address (a type's table, a symbol, the mark
     /// of a method read as a value, the box of `undefined`), so the program has one copy.
     pub address_free: bool,
+    /// A string object (`STR_AGG`) whose text says where in the source something is
+    /// (`main.velt:3:1`, `division by zero at …`): only shown, never compared. Code names it by
+    /// address and holds neither its text nor its length, so an edit that only moves lines leaves
+    /// a function's code as it was (`fingerprint`, hot reload), and `velt dev` writes the new text
+    /// into the running program.
+    pub position: bool,
+    /// The place a `position`'s text ends with (`…:<line>:<col>`); `None` when it names none. Code
+    /// kept from an earlier build gets the text for where the place is now.
+    pub place: Option<SrcLoc>,
+}
+
+/// The words of the string object of `text`, a [`StaticData::position`]: the address of its bytes
+/// goes into the first.
+pub fn position_words(text: &str) -> [u8; 24] {
+    let mut object = [0u8; 24];
+    object[8..16].copy_from_slice(&crate::lower::strings::str_w1(text).to_le_bytes());
+    object
 }
 
 #[derive(Clone, Debug)]
@@ -515,7 +532,7 @@ impl Place {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Const {
     /// Integer of any int type, or `Ptr` (e.g. null = 0), or Bool as 0/1.
-    Int(i128),
+    Int(Int),
     Float(f64),
     Bool(bool),
     Unit,
@@ -525,6 +542,16 @@ pub enum Const {
     Func(FuncId),
     /// Address of an extern function (type `Ptr`).
     Extern(ExternId),
+}
+
+impl Const {
+    pub const ZERO: Const = Const::int(0);
+    pub const ONE: Const = Const::int(1);
+
+    /// The integer `v`.
+    pub const fn int(v: i128) -> Const {
+        Const::Int(Int::new(v))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -617,12 +644,27 @@ pub enum Stmt {
 pub enum Callee {
     Func(FuncId),
     Extern(ExternId),
-    /// Indirect call through a `Ptr` operand; signature given explicitly.
-    Ptr {
-        target: Operand,
-        params: Vec<Ty>,
-        ret: Ty,
-    },
+    /// Indirect call; behind a pointer, as few calls are and every terminator has room for one.
+    Ptr(Box<PtrCallee>),
+}
+
+/// An indirect call through a `Ptr` operand; signature given explicitly.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PtrCallee {
+    pub target: Operand,
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+}
+
+impl Callee {
+    /// A call of `target`, a `Ptr`, with this signature.
+    pub fn ptr(target: Operand, params: Vec<Ty>, ret: Ty) -> Callee {
+        Callee::Ptr(Box::new(PtrCallee {
+            target,
+            params,
+            ret,
+        }))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -653,137 +695,4 @@ pub enum Terminator {
         unwind: Option<BlockId>,
     },
     Unreachable,
-}
-
-// ───────────────────────────── Display (debug dumps) ─────────────────────────────
-// Formatting may change freely but must stay deterministic (used in snapshot tests).
-
-impl fmt::Display for Ty {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let s = match self {
-            Ty::I8 => "i8",
-            Ty::I16 => "i16",
-            Ty::I32 => "i32",
-            Ty::I64 => "i64",
-            Ty::U8 => "u8",
-            Ty::U16 => "u16",
-            Ty::U32 => "u32",
-            Ty::U64 => "u64",
-            Ty::F32 => "f32",
-            Ty::F64 => "f64",
-            Ty::Bool => "bool",
-            Ty::Ptr => "ptr",
-            Ty::V128 => "v128",
-            Ty::Unit => "unit",
-            Ty::Agg(a) => return write!(f, "agg#{}", a.0),
-        };
-        f.write_str(s)
-    }
-}
-
-fn fmt_tys(tys: &[Ty]) -> String {
-    tys.iter()
-        .map(|t| t.to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-impl fmt::Display for ParamAttrs {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut parts = vec![];
-        if self.noalias {
-            parts.push("noalias".to_string());
-        }
-        if self.readonly {
-            parts.push("readonly".to_string());
-        }
-        if self.frozen {
-            parts.push("frozen".to_string());
-        }
-        if self.nonnull {
-            parts.push("nonnull".to_string());
-        }
-        if self.dereferenceable > 0 {
-            parts.push(format!("dereferenceable({})", self.dereferenceable));
-        }
-        write!(f, "[{}]", parts.join(" "))
-    }
-}
-
-impl fmt::Display for Place {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut s = format!("_{}", self.local.0);
-        for p in &self.proj {
-            s = match p {
-                Proj::Field(n) => format!("{s}.{n}"),
-                Proj::Deref(t) => format!("(*{s} as {t})"),
-                Proj::Cast(a) => format!("({s} as agg#{})", a.0),
-            };
-        }
-        f.write_str(&s)
-    }
-}
-
-impl fmt::Display for Const {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Const::Int(v) => write!(f, "{v}"),
-            Const::Float(v) => write!(f, "{v:?}"),
-            Const::Bool(b) => write!(f, "{b}"),
-            Const::Unit => f.write_str("()"),
-            Const::Static(s) => write!(f, "static#{}", s.0),
-            Const::Func(x) => write!(f, "fn#{}", x.0),
-            Const::Extern(x) => write!(f, "extern#{}", x.0),
-        }
-    }
-}
-
-impl fmt::Display for Operand {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Operand::Copy(p) => write!(f, "{p}"),
-            Operand::Const(c @ (Const::Int(_) | Const::Float(_)), t) => write!(f, "{c}_{t}"),
-            Operand::Const(c, _) => write!(f, "{c}"),
-        }
-    }
-}
-
-impl fmt::Display for Rvalue {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Rvalue::Use(o) => write!(f, "{o}"),
-            Rvalue::Unary(op, o) => write!(f, "{} {o}", format!("{op:?}").to_lowercase()),
-            Rvalue::Binary(op, a, b) => write!(f, "{} {a}, {b}", format!("{op:?}").to_lowercase()),
-            Rvalue::Cast(o, t) => write!(f, "cast {o} as {t}"),
-            Rvalue::AddrOf(p) => write!(f, "&{p}"),
-            Rvalue::Aggregate(a, ops) => {
-                let ops: Vec<String> = ops.iter().map(|o| o.to_string()).collect();
-                write!(f, "agg#{} {{ {} }}", a.0, ops.join(", "))
-            }
-            Rvalue::Intrinsic(i, ops) => {
-                let ops: Vec<String> = ops.iter().map(|o| o.to_string()).collect();
-                write!(f, "{}({})", i.name(), ops.join(", "))
-            }
-        }
-    }
-}
-
-impl fmt::Display for Stmt {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Stmt::Assign(p, rv) => write!(f, "{p} = {rv}"),
-            Stmt::MemCopy { dst, src, size } => write!(f, "memcopy {dst}, {src}, {size}"),
-            Stmt::MemCopyDyn {
-                dst,
-                src,
-                len,
-                overlapping,
-            } => {
-                let op = if *overlapping { "memmove" } else { "memcopy" };
-                write!(f, "{op} {dst}, {src}, {len}")
-            }
-            Stmt::MemSet { dst, byte, len } => write!(f, "memset {dst}, {byte}, {len}"),
-            Stmt::Nop => f.write_str("nop"),
-        }
-    }
 }

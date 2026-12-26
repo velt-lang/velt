@@ -25,7 +25,7 @@ use super::{Glue, SLOT_FORMAT};
 use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 use crate::lower::hooks::Hook;
 use crate::lower::operand::proj;
-use crate::lower::{cint, unit, FnLower};
+use crate::lower::{cint, unit, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Node's `util.inspect` default `depth` (std's `openPlain` and `inspectArray` cut at it too): a
@@ -93,6 +93,7 @@ impl FnLower<'_, '_> {
                 self.format_json_value(buf, place, ty, true, &top_depth())
             }
             TyKind::Adt(..) if self.cx.is_union(ty) => {
+                let after = self.when_undefined(place, ty, |lw| lw.push_text(buf, "undefined"));
                 self.for_each_variant(place, ty, |lw, v, parts| {
                     if let Some(l) = lw.variant_literal(ty, v) {
                         lw.push_literal(buf, &l, false);
@@ -101,6 +102,7 @@ impl FnLower<'_, '_> {
                         lw.format_top_as(buf, &pp, pt, log);
                     }
                 });
+                self.unset_join(after);
             }
             // `console.log` prints `-0`; `String(x)` writes `0` (`${-0}` is `0`).
             TyKind::Float(_) if log => {
@@ -371,7 +373,14 @@ impl FnLower<'_, '_> {
                 let p = self.cycle_identity(place, ty);
                 self.format_object(buf, name, place, ty, p, depth);
             }
-            TyKind::Tuple(tys) => self.format_tuple(buf, place, ty, &tys, depth),
+            TyKind::Tuple(tys) => {
+                let pair = self.format_lazy_pair(buf, place, ty, depth);
+                self.format_tuple(buf, place, ty, &tys, depth);
+                if let Some(done) = pair {
+                    self.goto(done);
+                    self.switch_to(done);
+                }
+            }
             TyKind::Option(e, n) => {
                 let (some_bb, none_bb, done) =
                     (self.new_block(), self.new_block(), self.new_block());
@@ -388,8 +397,7 @@ impl FnLower<'_, '_> {
             }
             TyKind::Array(e) => {
                 // The `undefined` of an unset array field (undefined_array.rs, #4320).
-                let after = (self.cx.may_be_undefined_array(ty))
-                    .then(|| self.when_slot_empty(place, ty, |lw| lw.push_text(buf, "undefined")));
+                let after = self.when_undefined(place, ty, |lw| lw.push_text(buf, "undefined"));
                 self.format_array_once(buf, place, ty, e, depth);
                 self.unset_join(after);
             }
@@ -398,7 +406,7 @@ impl FnLower<'_, '_> {
                 let inner = proj(&proj(place, Proj::Deref(Ty::Agg(bx))), Proj::Field(1));
                 self.format_nested(buf, &inner, e, depth);
             }
-            TyKind::FnPtr { .. } if self.class_object_tag(ty).is_some() => {
+            TyKind::FnPtr { .. } if self.cx.class_object_tag(ty).is_some() => {
                 self.format_class_object(buf, place, ty)
             }
             TyKind::FnPtr { .. } | TyKind::Closure(_) => self.format_fn(buf, place),
@@ -507,7 +515,8 @@ impl FnLower<'_, '_> {
 
     fn format_variant(&mut self, buf: &Operand, place: &Place, ty: TyId, depth: &Operand) {
         if self.cx.is_union(ty) {
-            return self.for_each_variant(place, ty, |lw, v, parts| {
+            let after = self.when_undefined(place, ty, |lw| lw.push_text(buf, "undefined"));
+            self.for_each_variant(place, ty, |lw, v, parts| {
                 if let Some(l) = lw.variant_literal(ty, v) {
                     lw.push_literal(buf, &l, true);
                 }
@@ -515,6 +524,7 @@ impl FnLower<'_, '_> {
                     lw.format_nested(buf, &pp, pt, depth);
                 }
             });
+            return self.unset_join(after);
         }
         let names: Vec<String> = match self.cx.kind(ty) {
             TyKind::Adt(d, _) => {
@@ -664,34 +674,36 @@ impl FnLower<'_, '_> {
     }
 }
 
-impl FnLower<'_, '_> {
+impl Cx<'_> {
     /// The tag of a class object's function type (velt_sema's `ctor_objects.rs`): its rest
     /// parameter is `ClassMarker<T>[]`, `T` the tag (std/lang/hooks/class_object.velt).
     pub(in crate::lower) fn class_object_tag(&self, ty: TyId) -> Option<TyId> {
         let TyKind::FnPtr {
             params, rest: true, ..
-        } = self.cx.kind(ty)
+        } = self.kind(ty)
         else {
             return None;
         };
-        let TyKind::Array(m) = self.cx.kind(*params.last()?) else {
+        let TyKind::Array(m) = self.kind(*params.last()?) else {
             return None;
         };
-        let TyKind::Adt(d, args) = self.cx.kind(m) else {
+        let TyKind::Adt(d, args) = self.kind(m) else {
             return None;
         };
-        if self.cx.adt_def(d).name != velt_common::std_hook!(class_marker) {
-            return None;
-        }
-        args.first().copied()
+        // The rest's elements may be of a union too (`...values: (string | number)[]`).
+        let marker = matches!(self.hir.def(d),
+            crate::hir::Def::Adt(a) if a.name == velt_common::std_hook!(class_marker));
+        marker.then(|| args.first().copied()).flatten()
     }
+}
 
+impl FnLower<'_, '_> {
     /// The class object at `place`, of type `ty`, as Node prints it: the `Number` kind's
-    /// `[Function: Number]`; one the hook `classObject` made by the text it keeps (its
-    /// closure's first capture: `[class A]`, `[Function: Map]`); one `classObjectStatics` made
+    /// `[Function: Number]`; one `classObject` or `classObjectMethods` made by the text it keeps (its
+    /// closure's capture `printed`: `[class A]`, `[Function: Map]`); one `classObjectStatics` made
     /// stops, as its static fields are not supported yet.
     fn format_class_object(&mut self, buf: &Operand, place: &Place, ty: TyId) {
-        let Some(tag) = self.class_object_tag(ty) else {
+        let Some(tag) = self.cx.class_object_tag(ty) else {
             return;
         };
         match self.cx.kind(tag) {
@@ -700,13 +712,16 @@ impl FnLower<'_, '_> {
                 "TypeError: printing the object of a class with static fields or accessors is not supported yet (#926)",
             ),
             _ => {
-                let Some(def) = self.prelude_closure(velt_common::std_hook!(class_object)) else {
+                let def = self.class_maker(tag).and_then(|m| self.prelude_closure(m));
+                let Some(def) = def else {
                     return self.push_text(buf, "[Function (anonymous)]");
                 };
                 let ea = self.cx.env_agg(def, &[]);
                 let env = proj(place, Proj::Field(1));
-                let first = self.cx.env_header(def);
-                let printed = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(first));
+                let Some(k) = self.capture_field(def, "printed") else {
+                    return self.push_text(buf, "[Function (anonymous)]");
+                };
+                let printed = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(k));
                 let a = self.addr(printed);
                 self.push_str(buf, a);
             }
@@ -718,12 +733,6 @@ impl FnLower<'_, '_> {
     /// (velt_sema `recheck.rs`, #1838).
     pub(in crate::lower) fn prelude_closure(&self, f: &str) -> Option<DefId> {
         let name = format!("{f}::{{closure#0}}");
-        let at = self
-            .cx
-            .hir
-            .all_defs()
-            .iter()
-            .position(|d| matches!(d, velt_sema::hir::Def::Fn(def) if def.name == name))?;
-        Some(DefId(at as u32))
+        self.cx.fn_named(&name)
     }
 }

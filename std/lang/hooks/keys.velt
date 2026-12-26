@@ -53,6 +53,10 @@ export const JSON_OF_PRIMITIVE = Symbol("jsonOfPrimitive");
 export const MAP_CURSOR = Symbol("mapCursor");
 /** `Map`: moves a cursor to the next live entry. */
 export const MAP_ADVANCE = Symbol("mapAdvance");
+/** `Map`: the walk over its entries of a loop over one held as `any`. */
+export const MAP_WALK = Symbol("mapWalk");
+/** `Set`: the iterator a loop over one held as `any` walks, a subclass's own if it has one. */
+export const SET_WALK = Symbol("setWalk");
 /** `Map`: the key of the entry a cursor is at. */
 export const MAP_KEY_AT = Symbol("mapKeyAt");
 /** `Map`: the value of the entry a cursor is at. */
@@ -61,18 +65,26 @@ export const MAP_VALUE_AT = Symbol("mapValueAt");
 export const MAP_ENTRY_AT = Symbol("mapEntryAt");
 /** `Map`: is the entry at a position live? */
 export const MAP_LIVE_AT = Symbol("mapLiveAt");
-/** `MapIterator`, `SetIterator`: one step of a loop that walks the iterator's map directly. */
+/** `MapIterator`, `SetIterator`: brings the cursor of a loop that walks the iterator's map to it. */
+export const MAP_LOAD = Symbol("mapLoad");
+/** The same: leaves the iterator done after its last value; closes an iterator helper. */
 export const MAP_STEP = Symbol("mapStep");
+/** The same: takes the iterator where that cursor moved. */
+export const MAP_STORE = Symbol("mapStore");
+/** The same and iterator helpers: the next step of a loop through `any`; false once done. */
+export const ANY_NEXT = Symbol("anyNext");
+/** The same: the value `ANY_NEXT` moved to, as an `any`. */
+export const ANY_VALUE = Symbol("anyValue");
 /** `Generator`, `AsyncGenerator`: `return(value)` called through `any`, closing with `value`. */
 export const GENERATOR_RETURN_VALUE = Symbol("generatorReturnValue");
+/** `Map`: `set(key, value)`, and whether it added the key. */
+export const MAP_ADDED = Symbol("mapAdded");
 /** `Map`: the value of a key known to be present. */
 export const MAP_AT = Symbol("mapAt");
 /** `Map`: marks a record's map (`NULL_PROTO`, `DEFINES` of `velt/lang/map/layout`). */
 export const MAP_MARK = Symbol("mapMark");
 /** `Map`: was the map marked with one of these by `MAP_MARK`? */
 export const MAP_IS_MARKED = Symbol("mapIsMarked");
-/** `Map`: does the newest key start with a digit? */
-export const MAP_NEWEST_KEY_DIGIT = Symbol("mapNewestKeyDigit");
 /** `Map`: the positions of the live entries. */
 export const MAP_LIVE_POSITIONS = Symbol("mapLivePositions");
 /** `ThisFn`: the call with a `this` and the arguments as an array. */
@@ -83,10 +95,6 @@ export const THIS_FN_BIND = Symbol("thisFnBind");
 export const THIS_FN_SAME = Symbol("thisFnSame");
 /** `ThisFn`: the hash agreeing with `THIS_FN_SAME`. */
 export const THIS_FN_HASH = Symbol("thisFnHash");
-/** `Proxy`: what `getGetter` does for the compiler and `Reflect`. */
-export const PROXY_GET_GETTER = Symbol("proxyGetGetter");
-/** `Proxy`: what `readsGetter` does for the compiler and `Reflect`. */
-export const PROXY_READS_GETTER = Symbol("proxyReadsGetter");
 /** `Proxy`: what `view` does for the compiler and `Reflect`. */
 export const PROXY_VIEW = Symbol("proxyView");
 /** `Proxy`: what `isView` does for the compiler and `Reflect`. */
@@ -148,6 +156,8 @@ export const RECORD_DELETE = Symbol("recordDelete");
  * which no one else holds and no live walk has started on.
  */
 export const RECORD_DELETE_FRESH = Symbol("recordDeleteFresh");
+/** `Record`: `[RECORD_DELETE_FRESH]` of every key a rest pattern takes. */
+export const RECORD_TAKE_FRESH = Symbol("recordTakeFresh");
 /** `Record`: what `entries` does for the compiler. */
 export const RECORD_ENTRIES = Symbol("recordEntries");
 /** `Record`: the map of a record's string-keyed entries, which generated comparisons compare. */
@@ -170,6 +180,8 @@ export const RECORD_IN_ANY = Symbol("recordInAny");
 export const RECORD_IS_NULL_PROTO = Symbol("recordIsNullProto");
 /** `Record`: what `keyNames` does for the compiler. */
 export const RECORD_KEY_NAMES = Symbol("recordKeyNames");
+/** `Record`: the keys a `for (k in r)` loop goes over, a list only the loop holds. */
+export const RECORD_LOOP_KEYS = Symbol("recordLoopKeys");
 /** `Record`: a view of a proxy as JSON writes it (std/lang/hooks/proxy_record.velt). */
 export const RECORD_JSON = Symbol("recordJson");
 /** `Record`: the keys JSON writes for such a view, and the value of one, read when written. */
@@ -183,6 +195,8 @@ export const RECORD_KEY_STEP = Symbol("recordKeyStep");
 export const RECORD_KEY_AT = Symbol("recordKeyAt");
 /** `Record`: what `markNullProto` does for the compiler. */
 export const RECORD_MARK_NULL_PROTO = Symbol("recordMarkNullProto");
+/** `Record`: its map (field 0) made when it has none, before a write. */
+export const RECORD_MAP = Symbol("recordMap");
 /** `Record`: what `perm` does for the compiler. */
 export const RECORD_PERM = Symbol("recordPerm");
 /** `Record`: what `positions` does for the compiler. */
@@ -258,6 +272,8 @@ export const RECORD_SYM_ENTRIES = Symbol("recordSymEntries");
 export const PROTOTYPE_HAS_KEY = Symbol("prototypeHasKey");
 /** `ObjectPrototype`: `===`. */
 export const PROTOTYPE_SAME_AS = Symbol("prototypeSameAs");
+/** `ObjectPrototype`: its own prototype. */
+export const PROTOTYPE_BASE = Symbol("prototypeBase");
 /** `Record`: a record of a map's entries in its order (the hook `recordFromMap`). */
 export const RECORD_FROM_MAP = Symbol("recordFromMap");
 /**

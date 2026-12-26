@@ -42,10 +42,12 @@ how long a new executable takes to start (`packages/velt-cli/src/tools/hello.vel
   directory glob, so imports into std or path dependencies are covered. A new source file
   (`.velt`, `.ts`, `.tsx`) in one of their directories counts too: it may be the module a failed
   build was missing. Changes come from OS notifications (the `notify` crate, each checked against
-  the file's modification time and length), or from polling every 10 ms where notifications are
-  unavailable or `VELT_DEV_POLL=1`. A change is reported once the files have been quiet for 30 ms
-  (`watch::SETTLE`), so an editor's write-rename-touch sequence triggers one rebuild
-  (`crates/veltc/src/dev/watch/`).
+  the file's modification time and length, and its text against the hash of what the last build
+  read: one saved with the same text is no change), or from polling every 10 ms where
+  notifications are unavailable or `VELT_DEV_POLL=1`. A change that replaces the program is
+  reported once the files have been quiet for 30 ms (`watch::SETTLE`), so an editor's
+  write-rename-touch sequence triggers one rebuild; one for a hot swap after 2 ms
+  (`watch::FIRST`), as the host makes sure of what it read (`crates/veltc/src/dev/watch/`).
 - It **rebuilds while the old version keeps serving.** On a compile error it prints the
   diagnostics and keeps the old program; on success it replaces it.
 - **Socket handover**: the supervisor owns the listening sockets, so a restart never refuses a
@@ -137,8 +139,8 @@ code with the old ABI), `main`'s already-executed part changed, a key that live 
 reference disappeared, closures were renumbered, an ambiguous key changed, or a value would be
 represented differently (a class one version counts and the other does not, closures that gain or
 lose an identity). Everything else swaps: function bodies, handler logic, new functions and types,
-string and constant changes, and async bodies (through pinning). Module state is never migrated: it
-is kept as it is, or started over (decision 2).
+string and constant changes, and async bodies (through pinning). Module state is kept, but for the
+values whose initializers changed, which are made again (decision 2).
 
 **Stable function keys.** A function's key does not depend on compilation order: generic
 instances spell out their type arguments (`sum<i64>`), glue is keyed by its type's name, and
@@ -156,16 +158,50 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
 ## Decisions
 
 1. **Stable function keys**: symbols never depend on type-interning order.
-2. **Module state is kept, or starts over; never migrated.** Module-level `let`s live in a
-   process-wide block the runtime keys by the address of the program's module descriptor. A
-   version whose module state has the same key as the running one (the descriptor's contents:
-   size, slot names, init and drop functions, and the fingerprints of those functions, which
-   spell the layout and the initializers) imports the running descriptor, so swapped-in code
-   reads and writes the live values: every edit that leaves the module-level declarations alone
-   keeps the state. An edit that changes an initializer but keeps the block's layout also swaps,
-   into a fresh block: the version gets a descriptor of its own, its code a block initialized by
-   its own initializers, and every function reaching module state is recompiled, changed or not,
-   so all new calls use the new block. An edit that changes the layout (a module-level `let`
+2. **Module state is kept; a value whose initializer changed is made again.** Module-level `let`s
+   live in a process-wide block the runtime keys by the address of the program's module
+   descriptor. A version whose module state has the same key as the running one (the descriptor's
+   contents: size, slot names, init and drop functions, and the fingerprints of those functions,
+   which spell the layout) uses the running block, so swapped-in code reads and writes the live
+   values. In `velt dev` each slot's initializer is a function of its own (`velt_vir::SLOT_INIT`).
+   When some of them changed, the version gets a descriptor of its own, which takes the running
+   block over: at the first access through it, under the module lock, the changed initializers run
+   and store over the old values (std/lang/hooks/module_blocks.velt `takeOver`,
+   `crates/velt_codegen_cl/src/dev/refresh.rs`). With them run the initializers whose values were
+   made of a changed one: that read it, themselves or in a function they called, or ran a function
+   that a constant it uses changed. Not those that only made a closure that will read it (a
+   component stays the one it is when a style changes), and not those that ran a function the save
+   edited: that value was made by the old one, as every other object in the program.
+   - Which values an initializer read and which functions it ran, the program notes itself while
+     the initializer runs (`crates/velt_codegen_cl/src/dev/notes.rs`): every function a session
+     compiles asks one word when it starts, which is 0 when no initializer runs. Only the
+     session's code has this; `velt run` and `velt build` compile without it. Nothing else could
+     say: a search from the initializer through everything it may call reaches, through its calls
+     of function values, most of a large program. An initializer that has not come to its end, and
+     one that started a promise or a task, which may read more later, counts as having read
+     everything, and so do all once the list is full (1.5 million notes).
+   - A function that differs only in how it reaches std's hooks, in the program or in the hook
+     library (veltc `prebuilt_jit.rs`), makes the values it made before and starts nothing again
+     (`FunctionFacts::makes`): the reload that takes the library compiles many of std's again.
+   - What an initializer did outside its value, it does again (a second registration in another
+     module's list, a second connection), when it runs again; the others do nothing. An imported
+     module's top-level statements that would run again restart the program (`top-level statements
+     would run again`).
+   - One that throws is reported (`Uncaught …`) and leaves its slot as it is; the next version
+     runs it again. A fault that no `catch` could take, as an index out of bounds, ends the program,
+     as anywhere.
+   - A constant without a slot, evaluated at each use, is a function of its own in a program for
+     `velt dev` where it makes an object or calls something (`crates/velt_vir/src/lower/constant_fn.rs`):
+     an edit changes that function, and none that uses the constant, so that `main`'s loop
+     shows it too. A literal is written where it is used, and `main` using an edited one restarts.
+   - A module-level `let` whose initializer reads a value that is made again starts again too, also
+     when the program has assigned it since.
+   - A replaced value is not dropped: code that runs since before the save may hold it uncounted,
+     as nothing assigns a module `const`. So that this is bounded, a save that would replace one
+     when the process has grown by 512 MB since the first was replaced restarts it (`reclaiming the
+     memory of replaced module-level values`).
+
+   An edit that changes the layout (a module-level `let`
    added or removed, a slot whose type changes) restarts (`module state gained a slot`, `module
    state lost a slot`, `the type of a module state slot changed`), and so does a renamed slot:
    the descriptor holds the slot names, and `main` reaches the descriptor (`main changed (it
@@ -200,7 +236,8 @@ optionally *code* to define:
   of their slot, so they need no relocation and can be any distance away:
   `movabs r11, slot; jmp [r11]` on x86_64 (13 bytes), `ldr x16, lit; ldr x16, [x16]; br x16`
   plus a literal on aarch64 (24 bytes) (`crates/velt_codegen_cl/src/dev/trampoline.rs`).
-- **Pinned** functions (async `$poll` and `$drop`, the value wrappers' `$value_poll` and
+- **Pinned** functions (async `$poll` and `$drop`, the others a generator's table names, `$return`
+  and `$close` among them, the value wrappers' `$value_poll` and
   `$value_drop`, and the `Promise.all`/`allSettled` glue;
   `crates/velt_codegen_cl/src/dev/roles.rs`): the reference is the code itself; a later version
   that does not recompile one imports the newest address.
@@ -209,6 +246,11 @@ optionally *code* to define:
 `velt_vir::fingerprint`, `Mode::HotReload`): each function key gets a 128-bit fingerprint of its
 code that does not depend on ids (async state aggregates are fingerprinted by name, so code
 embedding a child's state is recompiled through its reference to the child's pinned `poll` instead).
+A text that says where in the source something is (`StaticData::position`: the place an index error
+names, say) counts as a text and not by what it says, so an edit that only moves a function's lines
+leaves its code alone, `main`'s too. The code reads such a text through an object of its own, which a
+version of `velt dev` makes writable, and the swap writes the moved places into the objects of the
+running code (`dev/positions.rs`): its messages name the lines the source has now.
 Before classification, the `veltc` host compares lowering's counted types and the weak and proxy
 sets, and the types, it records for this comparison (`CountedSeed::representation_change`: `class
 Node is now counted`, `the identity of function values changed`). Then the restart rules run in
@@ -223,21 +265,30 @@ order, each with its message:
 | the module state's layout changed | `module state gained a slot` |
 | a signature changed | `the signature of greet changed` |
 | one of `main`'s keys changed | `main changed (it already ran)` |
-| a key whose address was taken disappeared | `f was removed, but live values may still call it` |
-| closures were added or reordered while an existing one changed | `closures in f were added or reordered` |
+| a key whose address was taken disappeared, or is used no more (a warm version keeps it) | `f was removed, but live values may still call it` |
+| the number of closures in a function changed, and an existing one with it; or one's code is now what another one's was (two changed places, or the first went and one came after the last) | `closures in f were added or reordered` |
 
 Otherwise the changed and new keys are compiled, plus every function that refers to a recompiled
-pinned function, plus every function reaching module state when its key changed (its layout did
-not: a changed layout restarts, see decision 2).
+pinned function, plus the functions the module state's block is reached through when an
+initializer runs again (decision 2).
+
+A closure that moved and was edited in the same save can't be told from an edit, where a function has
+as many closures as before: it swaps, and a value made before runs what has its closure's number now.
 
 **Supervisor and host** ([rt_abi_async.md §13](../contracts/rt_abi_async.md)): after `go`, the
 host keeps its build-report connection; on a change the supervisor sends `reload` there, the host
 builds on a background thread while the program runs, and answers `swapped <n>`,
-`restart <reason>` or `failed`. A restart runs the front end twice (once in the running host to
-decide, once in the new host). After a reload that restarted, the same kind of edit likely
+`restart <reason>` or `failed`. The request comes at the first notice of a change, so an editor
+may still be writing. A version one of whose files holds another text by the time it is built is
+not swapped in but built again. A failure or a restart is answered only once every file the build
+read has been quiet for 30 ms and holds what was read, and a file that was missing is still not
+there, so a half-written or half-renamed file shows no error
+(`crates/veltc/src/dev/swap/settled.rs`). A restart runs the front end twice (once in the
+running host to decide, once in the new host). After a reload that restarted, the same kind of edit likely
 follows, so on Linux and Apple platforms the next host starts together with the next `reload`
 request instead of after the answer: both builds run in parallel, and on `swapped` or `failed`
-the spare host is killed before it ran any user code. After a swap no spare starts: a second
+the spare host is killed before it ran any user code. So is one whose report
+names a file that holds another text by then. After a swap no spare starts: a second
 front end beside the running host's only slows the swap down. The spare prints nothing about its
 build (`VELT_DEV_QUIET`; the running host reports the same build), and the supervisor tells its
 build report from a stale one by the peer's process id (`SO_PEERCRED`, `LOCAL_PEERPID`). Windows
@@ -258,8 +309,8 @@ runtime keeps.
 - the reload tests in `tests/reload/`, run by `crates/veltc/tests/reload.rs` in JIT and `--exe`
   mode, with a probe asserting that no connection is refused. Each case is a sequence of saves
   with the expected outcome: swaps that keep state (`shared_counter`'s count continues,
-  `module_state_kept`), restarts with their reasons (`struct_field`, `signature_change`,
-  `closure_captures`, `counted_change`, `fn_identity_change`), a fix after a failed build, and
+  `module_state_kept`; `moved_lines` adds lines above a running `main`), restarts with their reasons (`struct_field`, `signature_change`,
+  `closure_captures`, `closure_removed`, `counted_change`, `fn_identity_change`), a fix after a failed build, and
   `in_flight` (a slow request started before the swap answers from the old code while new
   requests get the new code).
 
@@ -267,6 +318,19 @@ Hot swap runs on Windows x64, macOS and Linux (aarch64 and x86_64) from the same
 trampoline bytes are unit-tested per architecture. On Windows, each version's unwind table is
 aligned to 16 bytes: Windows reads an odd base address's unwind data as a chained entry. JIT
 frames on Windows arm64 have no registered unwind information.
+
+## Telling the program
+
+A program that draws only when something changes goes on showing what its old functions drew.
+`velt/dev`'s `swaps()` counts the swaps, and `onSwap(wake)` adds a C function of the program
+(`CFunction<() => void>`, which can capture nothing and reads no module state) to those called after
+each, in the order they were added; what it returns takes it off again. The count and the function
+to call are words of std/dev/swaps.velt, static atomics, which the session owns
+(`static_atomic_words`): once the functions, the module state and the moved positions of a swap are
+in place, the host writes the count and calls the function, on its own thread (`dev/told.rs`). That
+one is std's: it calls the program's functions from a list that is never changed, only replaced, so
+one added or taken off during the calls counts from the next swap.
+A version that compiled nothing doesn't count. Without `velt dev` they are a load and a store.
 
 ## Runtime cost
 
@@ -285,16 +349,30 @@ slot. `velt build` and `velt run` never use them.
 
 ## Limitations
 
+- The cycle collector's list of types (`Cx::cycle_table`) is the one `main` gave at the start: a type
+  that a save adds isn't on it, and a cycle through a value of it is freed only after a restart.
 - Code that is already running keeps running old code: a future in flight (by design), `main`'s
   remaining body, an endless loop inside one async function. The functions they call do swap.
-- Editing an async function that `main` awaits directly restarts (`main changed`): `main`'s
-  state embeds the child's, so `main::$poll` refers to the child's pinned `poll` and is
+- Editing an async function that `main` awaits directly, outside a loop, restarts (`main changed`):
+  `main`'s state embeds the child's, so `main::$poll` refers to the child's pinned `poll` and is
   recompiled with it. Swapping instead would be useless: the running `main` future and the
   child's state inside it stay pinned to their version, and `main` never creates the child again,
   so the edit would reach only other callers. Migrating the in-flight child's state to the new
   layout is not possible in general (the layout comes from liveness analysis). The restart is
-  therefore the behavior that makes the edit take effect; the user documentation says to move
-  work that should swap into functions the long-running one calls.
+  therefore the behavior that makes the edit take effect.
+- In a loop (`while (true) { draw(await frame()); }`) the child is called again. The running code
+  holds the child's state and calls its code directly, both of the version it was compiled with, so
+  lowering for `velt dev` gives an `await` of the program's own async function in a loop a second way
+  (velt_vir `awaits_anew`): each async function notes at its start how many swaps there were
+  (`tls::SWAPS_WORD`, which the host writes once a swap is in place, `dev/told.rs`), and a round that
+  finds another count calls the child through its entry, as a promise value with a state of its own,
+  which is the newest version. Until a swap it costs a load and a comparison a round; after one, the
+  loops that were running then pay an allocation a round. In an inline `Promise.all` in a loop, and
+  where a parameter is passed another way than the state stores it, every round goes through the
+  entry. The fields of a state are numbered in the order of the locals and not by size, so the
+  running code doesn't change when only the size of the child's state does.
+- Where a script declares `main` and starts it itself (`main();`), its statements are what
+  `velt_main` starts, and `main` counts with them: an edit of its body restarts too.
 - Edits to functions that ran only during startup are swapped but do not run again.
 - Out of scope: browser-side hot module replacement for frontends, and production zero-downtime
   deploys.

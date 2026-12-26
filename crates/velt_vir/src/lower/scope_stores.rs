@@ -1,7 +1,8 @@
 //! What the rest of a block writes after a `const` or `let` that reads a field
 //! (`const p = s.p; …`), for a read that holds no count while nothing gives the field another
 //! value (lent_read.rs). Asked only for a field some code assigns: every such variable of the
-//! function is looked at then, in one walk.
+//! function is looked at then, in one walk. Where a read may run a proxy's trap, also what the scope
+//! of a cursor local runs (cursor_locals.rs), which holds no count where that is no trap.
 
 use std::rc::Rc;
 
@@ -15,7 +16,7 @@ use super::{Cx, FnLower};
 
 /// A scope of more expressions than this counts as writing anything, so that a long function of
 /// many reads takes no time that grows with its square.
-const BUDGET: u32 = 400;
+pub(super) const BUDGET: u32 = 400;
 
 /// Per variable that reads a field: what the code its scope still runs writes. One missing may
 /// write anything.
@@ -35,6 +36,42 @@ impl FnLower<'_, '_> {
         written
     }
 
+    /// May the code after the declaration of `l`, to the end of its block, replace or remove an
+    /// element of an array?
+    pub(super) fn scope_may_change_arrays(&mut self, l: LocalId) -> bool {
+        let scopes = match self.scope_stores.take() {
+            Some(s) => s,
+            None => self.all_scopes(),
+        };
+        let changes = scopes.get(&l).is_none_or(|s| s.arrays());
+        self.scope_stores = Some(scopes);
+        changes
+    }
+
+    /// Can no trap run between the declaration of the cursor local `l` (sema `cursor_lets`) and the
+    /// end of its block? What the program's reads run is what sema doesn't know of there.
+    pub(super) fn scope_runs_no_trap(&mut self, l: LocalId) -> bool {
+        if !self.cx.traps_reads() {
+            return true;
+        }
+        let scopes = match self.scope_stores.take() {
+            Some(s) => s,
+            None => self.all_scopes(),
+        };
+        let known = scopes.get(&l).is_some_and(|s| !s.unknown());
+        self.scope_stores = Some(scopes);
+        known
+    }
+
+    /// Can no trap run in `body`?
+    pub(super) fn runs_no_trap(&mut self, body: &hir::Block) -> bool {
+        if !self.cx.traps_reads() {
+            return true;
+        }
+        let targs = self.targs.clone();
+        (self.cx.stores_of_block(body, &targs)).is_some_and(|s| !s.unknown())
+    }
+
     fn all_scopes(&mut self) -> ScopeStores {
         match self.cx.cur_def {
             Some(d) => self.cx.scopes_of(d, &self.targs),
@@ -46,17 +83,22 @@ impl FnLower<'_, '_> {
 impl Cx<'_> {
     /// [`ScopeStores`] of the body of `def` at `targs`: one question, not one per variable.
     pub(super) fn scopes_of(&mut self, def: DefId, targs: &[TyId]) -> ScopeStores {
-        let find = || self.find_scopes_of(def, targs);
-        record::answer_as("scope_stores", (def, targs), find, say_scopes)
+        let mut find = || self.find_scopes_of(def, targs);
+        record::answer_as("scope_stores", (def, targs), |_| find(), say_scopes)
     }
 
     fn find_scopes_of(&mut self, def: DefId, targs: &[TyId]) -> ScopeStores {
         let hir::Def::Fn(f) = self.hir.def(def) else {
             return ScopeStores::default();
         };
+        let cursors = match self.traps_reads() {
+            true => (f.body.locals.iter()).map(|l| l.cursor).collect(),
+            false => vec![],
+        };
         let mut w = Walk {
             cx: self,
             targs: targs.to_vec(),
+            cursors,
             out: ScopeStores::default(),
         };
         w.block(&f.body.block);
@@ -74,10 +116,17 @@ pub(super) fn say_scopes(scopes: &ScopeStores) -> Said {
 struct Walk<'a, 'h> {
     cx: &'a mut Cx<'h>,
     targs: Vec<TyId>,
+    /// By variable: is it a cursor local? Asked about too where a read may run a trap; empty in any
+    /// other program.
+    cursors: Vec<bool>,
     out: ScopeStores,
 }
 
 impl Walk<'_, '_> {
+    fn is_cursor(&self, l: LocalId) -> bool {
+        self.cursors.get(l.0 as usize).is_some_and(|&c| c)
+    }
+
     fn block(&mut self, b: &hir::Block) {
         for (i, s) in b.stmts.iter().enumerate() {
             self.stmt(s);
@@ -85,9 +134,9 @@ impl Walk<'_, '_> {
                 S::Let {
                     local,
                     init: Some(e),
-                } if reads_field(e) => *local,
-                S::LetPat { pat, init } if reads_field(init) => match pat.kind {
-                    hir::PatKind::Binding(l, _) => l,
+                } if reads_field(e) || self.is_cursor(*local) => *local,
+                S::LetPat { pat, init } => match pat.kind {
+                    hir::PatKind::Binding(l, _) if reads_field(init) || self.is_cursor(l) => l,
                     _ => continue,
                 },
                 _ => continue,
@@ -148,8 +197,12 @@ impl Walk<'_, '_> {
     }
 }
 
-/// Is `e` a place that ends in a field, or a share of one?
+/// Is `e` a place that ends in a field, or a share of one, or a text read from a place
+/// (lent_text.rs)?
 fn reads_field(e: &hir::Expr) -> bool {
+    if super::lent_text::text_place(e).is_some_and(|p| !matches!(p.kind, K::Local(..))) {
+        return true;
+    }
     match &super::stabilize::shared_place(e).unwrap_or(e).kind {
         K::Field { .. } => true,
         K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {

@@ -22,7 +22,7 @@ export function noBody(): BodyParts {
 }
 
 /** `r.text()`: the body as text (invalid UTF-8 becomes U+FFFD, as in JS). */
-export async function requestText(r: Request): Promise<string, IoError | AbortError> {
+export async function requestText(r: Request): Promise<string> throws IoError | AbortError {
   r.claim();
   const received = r.fromServer();
   if (received != null) {
@@ -40,7 +40,7 @@ export async function requestText(r: Request): Promise<string, IoError | AbortEr
 }
 
 /** The body of `r` as Velt's byte array (`bytes()`, `formData()`, …). */
-export async function requestBytes(r: Request): Promise<u8[], IoError | AbortError> {
+export async function requestBytes(r: Request): Promise<u8[]> throws IoError | AbortError {
   r.claim();
   const received = r.fromServer();
   if (received != null) {
@@ -105,7 +105,7 @@ class RequestChunks implements AsyncIterator<u8[], IoError | AbortError> {
     return opened;
   }
 
-  async next(): Promise<IteratorResult<u8[]>, IoError | AbortError> {
+  async next(): Promise<IteratorResult<u8[]>> throws IoError | AbortError {
     const r = await this.open().next();
     if (r.done) {
       this.e.drained = true;

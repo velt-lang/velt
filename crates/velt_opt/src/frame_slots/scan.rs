@@ -281,8 +281,8 @@ impl Scanner<'_, '_> {
             Terminator::Call {
                 callee, args, dest, ..
             } => {
-                if let Callee::Ptr { target, .. } = callee {
-                    self.operand(target, false);
+                if let Callee::Ptr(through) = callee {
+                    self.operand(&through.target, false);
                 }
                 for a in args {
                     let before = self.facts.exposed.len();

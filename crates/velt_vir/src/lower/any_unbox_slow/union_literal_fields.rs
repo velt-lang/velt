@@ -13,9 +13,10 @@
 
 use velt_sema::hir::{Def, LitValue, TyId, TyKind};
 
-use crate::lower::any::{SLOT_NUMBER, TAG_NUMBER, TAG_OBJECT};
+use crate::lower::any::{SLOT_NUMBER, TAG_NUMBER, TAG_OBJECT, TAG_UNDEFINED};
 use crate::lower::glue::VtableKey;
 use crate::lower::operand::proj;
+use crate::lower::record;
 use crate::lower::types::UNION_VIEW_VARIANT;
 use crate::lower::{cint, Cx, FnLower};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
@@ -78,7 +79,7 @@ impl FnLower<'_, '_> {
                 let s = self.str_lit(f);
                 let key = self.operand_addr(s, Ty::Agg(STR_AGG));
                 let at = self.addr(fp.clone());
-                self.any_get_str(&data, &desc, key, at);
+                self.any_get_name(&data, &desc, f, (key, at));
                 let lits: Vec<Lit> = (members.iter())
                     .flat_map(|(_, _, gs)| gs.iter().filter(|(g, _)| g == f))
                     .map(|(_, l)| l.clone())
@@ -219,7 +220,8 @@ impl FnLower<'_, '_> {
     /// Has the `any` at `p` (borrowed), where it holds an object, each literal field of the
     /// interface `ty` (`k: "a"`) as its type says? An object converts to an interface by its
     /// members' names (any_iface.rs), so one whose `k` is another value would be a `ty` until `k`
-    /// is read. `None`: `ty` has no such field.
+    /// is read. One a cast adds (`(x as Marked).mark = true`, velt_sema `object_widen.rs`) may be
+    /// missing before it is written. `None`: `ty` has no such field.
     pub(in crate::lower) fn iface_literals_hold(&mut self, p: &Place, ty: TyId) -> Option<Operand> {
         let fields = self.literal_fields_of(ty).filter(|fs| !fs.is_empty())?;
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
@@ -240,8 +242,14 @@ impl FnLower<'_, '_> {
             let s = self.str_lit(f);
             let key = self.operand_addr(s, Ty::Agg(STR_AGG));
             let at = self.addr(fp.clone());
-            self.any_get_str(&data, &desc, key, at);
-            let is = self.any_is_lit(&fp, l);
+            self.any_get_name(&data, &desc, f, (key, at));
+            let mut is = self.any_is_lit(&fp, l);
+            if self.cx.cast_adds(f) {
+                let tag = self.any_tag_of(Operand::Copy(proj(&fp, Proj::Field(1))));
+                let none = cint(TAG_UNDEFINED as i128, Ty::U64);
+                let absent = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, none));
+                is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, is, absent));
+            }
             self.drop_glue(fp, any);
             let both = Rvalue::Binary(BinOp::BitAnd, Operand::Copy(all.clone()), is);
             self.assign(all.clone(), both);
@@ -310,8 +318,10 @@ impl FnLower<'_, '_> {
         let tys = self.cx.adt_field_tys(t);
         let mut own: Vec<(String, TyId)> = names.into_iter().zip(tys).collect();
         // A getter's, as the interface the literal was made with has it.
-        for imp in self.cx.hir.all_impls() {
-            if self.cx.kind(imp.ty) != self.cx.kind(t) {
+        let o = crate::lower::record::never_kept("the interfaces of a literal");
+        for imp in self.cx.hir.all_impls(o) {
+            // As the value's type is, or as another definition of its shape (`Cx::impl_shape`).
+            if imp.ty != t && (imp.generics > 0 || self.cx.canon(imp.ty) != t) {
                 continue;
             }
             if let Def::Interface(i) = self.cx.hir.def(imp.iface) {
@@ -387,5 +397,17 @@ impl Cx<'_> {
     pub(in crate::lower) fn is_view_variant(&self, t: TyId, v: u32) -> bool {
         matches!(self.kind(t), TyKind::Adt(d, _) if (self.enum_def(d).variants.get(v as usize))
             .is_some_and(|x| x.name == UNION_VIEW_VARIANT))
+    }
+}
+
+impl Cx<'_> {
+    /// Does a cast add a field `name` to objects made without it (`hir::FieldDef::cell`)?
+    pub(in crate::lower) fn cast_adds(&self, name: &str) -> bool {
+        record::answer("cast_adds", name, |o| {
+            (self.hir.all_defs(o).iter()).any(|d| match d {
+                Def::Adt(a) => a.fields.iter().any(|f| f.cell && f.name == name),
+                _ => false,
+            })
+        })
     }
 }

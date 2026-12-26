@@ -12,11 +12,10 @@ import {
   needsDrop,
   nullAs,
   share,
-  strByteAt,
-  strByteLen,
 } from "velt/lang/intrinsics";
 import {
   MAP_ADVANCE,
+  MAP_ADDED,
   MAP_AT,
   MAP_CURSOR,
   MAP_ENTRY_AT,
@@ -25,8 +24,8 @@ import {
   MAP_LIVE_AT,
   MAP_LIVE_POSITIONS,
   MAP_MARK,
-  MAP_NEWEST_KEY_DIGIT,
   MAP_VALUE_AT,
+  MAP_WALK,
 } from "velt/lang/hooks/keys";
 import { equalByContent, equalByFields } from "velt/lang/equal/generated";
 import { applyTo, mutateWith, place, sharedValue, visit } from "velt/lang/map/slots";
@@ -54,8 +53,8 @@ import {
   mapLivePositions,
   mapValues,
 } from "velt/lang/map/live";
-import { MapCursor } from "velt/lang/map/cursor";
-import { mapStep } from "velt/lang/map/place";
+import { AnyEntries } from "velt/lang/map/any_entries";
+import { cursorStep, iteratorCursor, MapCursor } from "velt/lang/map/cursor";
 import { entryWalk, keyWalk, valueWalk } from "velt/lang/map/walk";
 import { ReadonlySetLike } from "./set_like";
 import { SPREAD, textBySecret } from "velt/lang/map/spread";
@@ -136,6 +135,18 @@ export class Map<K, V> implements ReadonlySetLike<K> {
     }
     mapAppend(this, key, value, p, e);
     return this;
+  }
+
+  /** `set(key, value)`: whether it added the key (a record asks: it may be an array index). */
+  [MAP_ADDED](key: K, value: V): bool {
+    const p = hash(key) * (holdsString(key) ? FIB : this.secret);
+    const e = this.lookup(key, p);
+    if (e >= 0) {
+      this.entryValues[e as usize] = value;
+      return false;
+    }
+    mapAppend(this, key, value, p, e);
+    return true;
   }
 
   /**
@@ -287,7 +298,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * keys added while it runs and skips deleted ones (`[...m.keys()]` makes an array of them).
    */
   keys(): MapIterator<K> {
-    return new MapIterator<K>(keyWalk(share(this)), this[MAP_CURSOR]());
+    return new MapIterator<K>(keyWalk(share(this)), iteratorCursor(this));
   }
 
   /** Marks this map as the entries of a record that `mark` describes (`NULL_PROTO`, `DEFINES`). */
@@ -300,24 +311,6 @@ export class Map<K, V> implements ReadonlySetLike<K> {
     return (this.edits & marks) != 0;
   }
 
-  /**
-   * Whether the newest entry's key starts with a digit (a `Record` key that may be an array
-   * index): `${key}` reads a string or a string enum member's value.
-   */
-  [MAP_NEWEST_KEY_DIGIT](): bool {
-    const n = this.entryKeys.length;
-    if (n == 0) {
-      return false;
-    }
-    // On its first byte: a digit is one (#2816).
-    const key = `${this.entryKeys[n - 1]}`;
-    if (strByteLen(key) == 0) {
-      return false;
-    }
-    const c = strByteAt(key, 0);
-    return c >= 48 && c <= 57;
-  }
-
   /** The positions of the live entries in `entryKeys` / `entryValues` (a record's glue). */
   [MAP_LIVE_POSITIONS](): usize[] {
     return mapLivePositions(this);
@@ -325,7 +318,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
 
   /** An iterator over the values, in insertion order, which walks the map live, as `keys()`. */
   values(): MapIterator<V> {
-    return new MapIterator<V>(valueWalk(share(this)), this[MAP_CURSOR]());
+    return new MapIterator<V>(valueWalk(share(this)), iteratorCursor(this));
   }
 
   /**
@@ -333,7 +326,12 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * `keys()` does; so does `for (const [k, v] of m)`.
    */
   entries(): MapIterator<[K, V]> {
-    return new MapIterator<[K, V]>(entryWalk(share(this)), this[MAP_CURSOR]());
+    return new MapIterator<[K, V]>(entryWalk(share(this)), iteratorCursor(this));
+  }
+
+  /** What a loop over the map held as `any` walks: the map itself, no subclass's `entries`. */
+  [MAP_WALK](): AnyEntries<K, V> {
+    return new AnyEntries<K, V>(share(this));
   }
 
   /**
@@ -378,22 +376,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * started); false at the end.
    */
   [MAP_ADVANCE](c: MapCursor): bool {
-    const p = mapStep(this, {
-      pos: c.pos,
-      at: c.at,
-      next: c.next,
-      renumbers: c.renumbers,
-      off: c.off,
-      segEnd: c.segEnd,
-      found: false,
-    });
-    c.pos = p.pos;
-    c.at = p.at;
-    c.next = p.next;
-    c.renumbers = p.renumbers;
-    c.off = p.off;
-    c.segEnd = p.segEnd;
-    return p.found;
+    return cursorStep(this, c);
   }
 
   /** The key of the entry `c` is at (after `[MAP_ADVANCE]` returned true). */

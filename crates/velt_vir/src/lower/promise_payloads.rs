@@ -12,7 +12,7 @@
 //! has the layout of what it holds in the end. A type parameter among the value types (a cast in a
 //! generic function) stands for every type: all the program's promises are such ones then.
 
-use velt_sema::hir::{self, TyId, TyKind};
+use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::record;
 use super::Cx;
@@ -30,7 +30,7 @@ pub(super) struct Rejecting {
 
 impl Rejecting {
     pub(super) fn is_empty(&self) -> bool {
-        self.types.is_empty()
+        !self.all && self.types.is_empty()
     }
 }
 
@@ -38,13 +38,18 @@ impl Cx<'_> {
     /// Finds the value types (module docs), before any type is asked for: their canonical forms
     /// depend on which they are.
     pub(super) fn find_rejecting(&mut self) {
-        let hir = self.hir;
-        if hir.any_rejecting().all().is_empty() {
+        let (hir, o) = (self.hir, super::record::between());
+        if hir.types().one_error.is_some() {
+            // Every promise's type says it may reject: so are those std and C code make.
+            self.rejecting.all = true;
             return;
         }
-        self.rejecting.all = (hir.any_rejecting().all().iter()).any(|&t| self.mentions_params(t));
+        if hir.any_rejecting().is_empty() {
+            return;
+        }
+        self.rejecting.all = (hir.any_rejecting().all(o).iter()).any(|&t| self.mentions_params(t));
         for _ in 0..ROUNDS {
-            let found = (hir.any_rejecting().all().iter())
+            let found = (hir.any_rejecting().all(o).iter())
                 .map(|&t| {
                     let t = self.canon(t);
                     self.held_in_the_end(t)
@@ -69,12 +74,15 @@ impl Cx<'_> {
     }
 
     /// `any`, when a promise of the canonical type `value` rejects with it whatever its own error
-    /// type is (module docs).
+    /// type is (module docs), or the one error type every promise has.
     fn rejects_with(&mut self, value: TyId) -> Option<TyId> {
         let one = self.rejecting.all
             || !self.rejecting.is_empty()
                 && (self.rejecting.types).contains(&self.held_in_the_end(value));
-        one.then(|| self.any_ty())
+        one.then(|| match self.hir.types().one_error {
+            Some(e) => e,
+            None => self.any_ty(),
+        })
     }
 
     /// The canonical type of a promise of the canonical types `value` and `error`.
@@ -88,8 +96,9 @@ impl Cx<'_> {
     }
 
     /// What `f<targs>` throws: for an async function, what the promise of its call rejects with.
-    pub(super) fn fn_throws(&mut self, f: &hir::FnDef, targs: &[TyId]) -> Option<TyId> {
-        let t = self.own_throws(f, targs);
+    pub(super) fn fn_throws(&mut self, d: DefId, targs: &[TyId]) -> Option<TyId> {
+        let t = self.own_throws(d, targs);
+        let f = self.fn_def(d);
         if !f.is_async || f.is_generator || self.rejecting.is_empty() {
             return t;
         }
@@ -99,15 +108,26 @@ impl Cx<'_> {
     }
 
     /// What the code of `f<targs>` throws by its own type.
-    pub(super) fn own_throws(&mut self, f: &hir::FnDef, targs: &[TyId]) -> Option<TyId> {
-        let t = f.throws.map(|e| self.subst(e, targs));
+    pub(super) fn own_throws(&mut self, d: DefId, targs: &[TyId]) -> Option<TyId> {
+        let t = self.type_throws(d, targs)?;
+        self.instance_throws(d, targs).then_some(t)
+    }
+
+    /// What the type of `f<targs>` says it throws at most, whether it does or not (can_throw/).
+    pub(super) fn type_throws(&mut self, d: DefId, targs: &[TyId]) -> Option<TyId> {
+        // A generated body is what runs, and says for itself what it throws.
+        let (d, targs) = match self.generated_body(d, targs) {
+            Some(body) => (body, &[][..]),
+            None => (d, targs),
+        };
+        let t = self.fn_def(d).throws.map(|e| self.subst(e, targs));
         self.error_ty(t)
     }
 
     /// Does the promise type `p` of an async extern, whose slot has no error, have the layout of
     /// one that rejects?
     pub(super) fn extern_rejects(&mut self, p: TyId) -> bool {
-        record::answer("extern_rejects", p, || {
+        record::answer("extern_rejects", p, |_| {
             !self.rejecting.is_empty() && self.promise_error(p).is_some()
         })
     }

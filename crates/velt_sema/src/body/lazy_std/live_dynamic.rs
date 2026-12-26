@@ -6,6 +6,7 @@ use velt_common::std_hooks::hook_index;
 
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
+use crate::names_cause;
 
 use super::{
     class_methods, hook_class, live_classes, live_types, note_std_uses, units_walk, ANY_BIGINT,
@@ -74,7 +75,7 @@ pub(super) struct Followed {
 impl Followed {
     /// The types of the values that values of the types `todo` may have in them and that this
     /// walk had not met: elements, fields (a class's subclasses' too), the members of unions and
-    /// the payloads of enums, and `todo` itself.
+    /// the payloads of enums, and `todo` itself. Not an error's `cause`, which nothing prints.
     fn follow(&mut self, cx: &mut Ctx, mut todo: Vec<TyId>) -> Vec<TyId> {
         let mut met = vec![];
         while let Some(t) = todo.pop() {
@@ -90,7 +91,7 @@ impl Followed {
             while let Some(d) = adts.pop() {
                 if self.adts.insert(d) {
                     if let Some(a) = cx.adt(d) {
-                        todo.extend(a.fields.iter().map(|f| f.ty).chain(a.base));
+                        todo.extend(names_cause::field_types(cx, d).into_iter().chain(a.base));
                     }
                     adts.extend(cx.lazy.subclasses.get(&d).into_iter().flatten());
                 }
@@ -98,6 +99,34 @@ impl Followed {
         }
         met
     }
+}
+
+/// The types of the parameters and results of the members that code calls, reads or writes through
+/// an `any`, of the program's classes among `adts`: glue converts an argument from an `any`, and a
+/// result to one, whichever member of a union it is. `met`: the classes asked for before.
+fn member_types(cx: &Ctx, adts: &FxHashSet<DefId>, met: &mut FxHashSet<DefId>) -> Vec<TyId> {
+    let mut out = vec![];
+    if !class_methods::every_method(cx) {
+        return out;
+    }
+    let mut todo: Vec<DefId> = adts.iter().copied().collect();
+    while let Some(d) = todo.pop() {
+        if !met.insert(d) || crate::any_iface_sites::std_def(cx, d) {
+            continue;
+        }
+        let Some(a) = cx.adt(d) else { continue };
+        todo.extend(a.base.and_then(|b| cx.class_of(b)).map(|b| b.0));
+        let facts = &cx.method_facts;
+        for (key, m) in a.methods.iter().filter(|(_, m)| !m.is_static) {
+            let f = cx.fn_info(m.def);
+            // An accessor's glue is in the table of every class (`any::dyn_members`).
+            let accessor = f.is_getter || crate::defs::is_setter_key(key);
+            if accessor || facts.computed_glue || facts.glue_keys.contains(key) {
+                out.extend(f.params.iter().map(|p| p.ty).chain([f.ret]));
+            }
+        }
+    }
+    out
 }
 
 /// The program's own code prints, throws or puts into an `any` values of the types `formats`: one
@@ -113,13 +142,18 @@ pub(super) fn note_generic(cx: &mut Ctx, formats: &[TyId]) {
 /// makes one. So does the text of a type argument's values where generic code writes them
 /// (`xs.join()`), and the drop of any value for a member with a `[Symbol.dispose]()`. Elsewhere
 /// such a type alone makes no member live (`string | RegExp`, a parameter of std's): only code
-/// that has the member as such calls its methods.
+/// that has the member as such calls its methods. The values such a value's members take and give
+/// through an `any` count as it does ([`member_types`]).
 pub(super) fn held_members(cx: &mut Ctx) {
     let live = &cx.lazy.live;
     let (all, texts) = (live.held.generic, live.texts_generic);
     let from = (
         live.types.len(),
-        live.held.roots.len() + live.held.targs.len(),
+        live.held.roots.len()
+            + live.held.targs.len()
+            + cx.method_facts.glue_keys.len()
+            + usize::from(cx.method_facts.computed_glue)
+            + usize::from(class_methods::every_method(cx)),
         all,
         texts,
     );
@@ -136,7 +170,11 @@ pub(super) fn held_members(cx: &mut Ctx) {
     }
     let mut held = std::mem::take(&mut cx.lazy.live.held);
     held.from = from;
-    let mut members = held.held.follow(cx, roots);
+    let (mut members, mut met) = (vec![], FxHashSet::default());
+    while !roots.is_empty() {
+        members.extend(held.held.follow(cx, roots));
+        roots = member_types(cx, &held.held.adts, &mut met);
+    }
     for t in held.dropped.follow(cx, types) {
         if (cx.class_of(t)).is_some_and(|(d, _)| class_methods::disposes(cx, d)) {
             members.push(t);

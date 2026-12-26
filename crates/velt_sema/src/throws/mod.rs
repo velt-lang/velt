@@ -20,16 +20,20 @@ pub(crate) mod any_endings;
 mod any_generators;
 pub(crate) mod any_missed;
 mod checks;
+pub(crate) mod common;
 mod conventions;
 mod fn_flows;
 pub use fn_flows::closure_site_defs;
 mod fn_types;
 mod generator_sites;
 mod groups;
+mod held_generators;
+mod held_params;
 mod hints;
 mod infer;
 mod inits;
 mod method_sites;
+mod object_sites;
 mod one_promise;
 mod own_errors;
 mod promise_flows;
@@ -38,6 +42,7 @@ mod promise_vars;
 mod proxy_field_fns;
 mod proxy_fields;
 mod recheck;
+mod record_views;
 pub(crate) mod recursive_types;
 mod sets;
 mod site_twins;
@@ -48,14 +53,20 @@ mod std_callers;
 mod std_values;
 mod store_origins;
 mod tdz_stops;
+pub(crate) mod thrown_sets;
 mod traps;
+mod type_sizes;
 mod union_names;
+mod value_args;
+mod value_origins;
 mod var_known;
 mod vars;
 mod walk;
 #[cfg(test)]
 mod walk_tests;
+mod wrappers;
 mod written_args;
+pub(crate) use wrappers::{gives_wrappers, Wrapped, Wraps};
 mod written_params;
 
 use rustc_hash::FxHashSet;
@@ -70,6 +81,7 @@ pub(crate) use infer::{infer_all, slot_group_final as slot_throws, srcs_final};
 pub(crate) use inits::InitsSeen;
 pub(crate) use promise_sites::written_init_type;
 pub(crate) use recheck::{adds_errors, first_check_only};
+pub(crate) use value_origins::{Origins, ValueStore};
 
 use crate::ctx::Ctx;
 use crate::defs::ThrowSrc;
@@ -127,6 +139,7 @@ fn srcs_now_in(cx: &mut Ctx, srcs: &[ThrowSrc], visited: &mut Visited) -> Option
     for s in srcs {
         let t = match s {
             ThrowSrc::Direct(t, _) => cx.trap_call_error(*t).unwrap_or(Some(*t)),
+            ThrowSrc::Through(..) => None,
             ThrowSrc::AnyCall(_) => cx.any_type().filter(|_| cx.any_calls_now()),
             ThrowSrc::Indirect(t, site, _) => cx.indirect_error(*t, *site),
             ThrowSrc::Call(g, targs, _) => {
@@ -220,6 +233,11 @@ fn own_now(cx: &mut Ctx, d: DefId, visited: &mut Visited) -> Option<TyId> {
     let in_progress = cx.try_fn(d)?.state == crate::defs::BodyState::InProgress;
     if in_progress {
         crate::body::recheck::read_throws(cx, d);
+        common::note_open();
+    }
+    // Of a function of std whose errors are the same in every program, what its unit has.
+    if crate::std_known::settled(cx, d) {
+        return cx.fn_throws(d);
     }
     crate::units::glue::before_throws(cx, d);
     crate::body::ensure_body(cx, d);

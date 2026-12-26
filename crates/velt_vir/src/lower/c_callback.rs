@@ -31,7 +31,7 @@ const ARGS: i128 = 32;
 impl Cx<'_> {
     /// Does a closure take a `string` (for a `CStr`) or `string | null` (for a `CStr | null`) as
     /// type `t`?
-    fn is_str_or_null(&self, t: TyId) -> bool {
+    pub(super) fn is_str_or_null(&self, t: TyId) -> bool {
         match self.kind(t) {
             TyKind::Option(inner, _) => matches!(self.kind(inner), TyKind::Str),
             k => matches!(k, TyKind::Str),
@@ -368,20 +368,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let a = self.addr(Place::local(tmp));
                 argv.push(a);
                 vparams.push(Ty::Ptr);
-                let callee = vir::Callee::Ptr {
-                    target: code,
-                    params: vparams,
-                    ret: Ty::Unit,
-                };
+                let callee = vir::Callee::ptr(code, vparams, Ty::Unit);
                 self.call(callee, argv, None, false);
                 self.ok_or_uncaught(tmp, ret, err, hooks::Construct::NativeCallback)
             }
             (None, None) => {
-                let callee = vir::Callee::Ptr {
-                    target: code,
-                    params: vparams,
-                    ret: abi.ret,
-                };
+                let callee = vir::Callee::ptr(code, vparams, abi.ret);
                 match abi.ret {
                     Ty::Unit => {
                         self.call(callee, argv, None, false);

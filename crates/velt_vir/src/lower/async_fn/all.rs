@@ -525,14 +525,17 @@ impl FnLower<'_, '_> {
         {
             let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
             // An embedded call starts after the other elements: a kept value would be theirs.
-            let embeddable = embed && self.cx.is_async_fn(*d) && !self.keeps_never(args);
+            let embeddable = embed
+                && self.cx.is_async_fn(*d)
+                && !self.keeps_never(args)
+                && !self.awaits_anew(*d);
             if let Some(info) = embeddable.then(|| self.cx.async_info(*d, &targs)).flatten() {
                 let modes: Vec<PassMode> =
                     self.cx.fn_def(*d).params.iter().map(|p| p.mode).collect();
                 let vals = self.async_args(args, &modes);
                 let local = self.temp(Ty::Agg(info.state));
                 if !self.dead() {
-                    self.init_state(&info, &Place::local(local), vals);
+                    self.init_state(&info, &Place::local(local), vals, false);
                 }
                 return Child::State {
                     def: *d,
@@ -576,7 +579,7 @@ impl FnLower<'_, '_> {
                 let pty = self.sub(p.ty);
                 let quiet = matches!(self.cx.kind(pty), hir::TyKind::Promise(..))
                     && self.cx.promise_error(pty).is_none();
-                !quiet || self.may_throw(p)
+                !(quiet || self.calm_call(p)) || self.may_throw(p)
             }
             K::Unary { expr, .. }
             | K::Cast(expr)
@@ -600,14 +603,11 @@ impl FnLower<'_, '_> {
             } => {
                 let quiet = match self.cx.hir.def(*d) {
                     hir::Def::Fn(f) if f.is_async => true,
-                    hir::Def::Fn(f) => match f.throws {
-                        None => true,
-                        Some(t) => {
-                            let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
-                            let t = self.cx.subst(t, &targs);
-                            matches!(self.cx.kind(t), hir::TyKind::Never)
-                        }
-                    },
+                    hir::Def::Fn(f) if f.throws.is_none() => true,
+                    hir::Def::Fn(_) => {
+                        let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
+                        self.cx.own_throws(*d, &targs).is_none()
+                    }
                     _ => false,
                 };
                 !quiet || args.iter().any(|a| self.may_throw(a))

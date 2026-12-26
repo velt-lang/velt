@@ -9,7 +9,7 @@ use velt_common::Span;
 
 use super::InitsSeen;
 use crate::ctx::Ctx;
-use crate::defs::ThrowSrc;
+use crate::defs::{BodyState, ThrowSrc};
 use crate::hir::{Def, DefId, TyId, TyKind};
 
 /// Fill `FnInfo::throws` of every checked function, then check written clauses and the error
@@ -68,6 +68,7 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
     }
     cx.note_any_generators();
     cx.note_held_promises();
+    cx.note_held_params();
     // The next check starts from clean seeds when this one counted the calls through `any` too
     // early (`any_calls::note`): what this one's functions throw holds that `any`, which a
     // `catch` variable thrown on would make the program's own.
@@ -77,6 +78,9 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
     }
     if cx.make_std_known {
         crate::std_known::make(cx, fns);
+    }
+    if cx.units_stage == crate::units::Stage::Std {
+        crate::std_known::make_unit(cx, fns);
     }
 }
 
@@ -166,7 +170,7 @@ fn fixpoint(cx: &mut Ctx, fns: &[DefId], std_fns: &[DefId], groups: &super::grou
                 }
             }
         }
-        if super::checks::seed_stored(cx, fns) | cx.seed_async_stores() {
+        if super::checks::seed_stored(cx, fns) | cx.seed_value_stores() {
             round = 0;
             changed = true;
         }
@@ -209,7 +213,10 @@ impl Worklist {
                         }
                     }
                     ThrowSrc::Defaults(..) | ThrowSrc::Slot { .. } => reads_more = true,
-                    ThrowSrc::Direct(..) | ThrowSrc::Indirect(..) | ThrowSrc::AnyCall(_) => {}
+                    ThrowSrc::Direct(..)
+                    | ThrowSrc::Indirect(..)
+                    | ThrowSrc::Through(..)
+                    | ThrowSrc::AnyCall(_) => {}
                 }
             }
             if reads_more {
@@ -308,8 +315,8 @@ impl Guarded {
             ty: &'a crate::types::Types,
             out: Vec<(Span, u64)>,
         }
-        impl crate::visit::VisitMut for Ranges<'_> {
-            fn stmt(&mut self, s: &mut crate::hir::Stmt) {
+        impl crate::visit_ref::Visit for Ranges<'_> {
+            fn stmt(&mut self, s: &crate::hir::Stmt) {
                 let crate::hir::StmtKind::If { cond, then, .. } = &s.kind else {
                     return;
                 };
@@ -323,7 +330,7 @@ impl Guarded {
             }
         }
         for &d in fns {
-            let Some(Some(Def::Fn(f))) = cx.defs.get_mut(d.0 as usize) else {
+            let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
                 continue;
             };
             if f.generics == 0 {
@@ -333,7 +340,7 @@ impl Guarded {
                 ty: &cx.ty,
                 out: vec![],
             };
-            crate::visit::block(&mut f.body.block, &mut r);
+            crate::visit_ref::block(&f.body.block, &mut r);
             if !r.out.is_empty() {
                 g.ranges.insert(d, r.out);
             }
@@ -485,6 +492,7 @@ pub(super) fn src_final(cx: &mut Ctx, s: &ThrowSrc) -> Option<TyId> {
 /// `src_final`, where the field defaults of the classes in `visited` are already counted.
 fn src_final_in(cx: &mut Ctx, s: &ThrowSrc, visited: &mut InitsSeen) -> Option<TyId> {
     let (t, args) = match s {
+        ThrowSrc::Through(..) => return None,
         ThrowSrc::AnyCall(_) => {
             return cx.any_type().filter(|_| cx.any_calls_flagged());
         }
@@ -508,7 +516,12 @@ fn src_final_in(cx: &mut Ctx, s: &ThrowSrc, visited: &mut InitsSeen) -> Option<T
         }
         // A finished unit's function as the app's passes raised it (`units::raised`).
         ThrowSrc::Call(g, targs, _) => {
-            let t = cx.try_fn(*g).and_then(|_| cx.fn_throws(*g));
+            // One that says what it throws and whose body no code of the program needed checked (a
+            // std function another one calls, with nothing but its type used: `ReturnType<typeof
+            // setTimeout>`, #6742) isn't among the functions inferred.
+            let said = cx.try_fn(*g).filter(|f| f.state == BodyState::Unchecked);
+            let said = said.and_then(|f| f.declared_throws).and_then(|t| t.ty);
+            let t = said.or_else(|| cx.try_fn(*g).and_then(|_| cx.fn_throws(*g)));
             (
                 super::slot_generators::sayable(cx, *g, t, targs),
                 targs.clone(),

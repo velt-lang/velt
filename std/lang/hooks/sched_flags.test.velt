@@ -138,6 +138,7 @@ describe("flag words", () => {
       "SWEEP",
       "HELD",
       "DRIVES",
+      "WRAPS",
     ];
     const flags: u32[] = [
       nd.STARTED,
@@ -171,7 +172,26 @@ describe("flag words", () => {
       sw2.SWEEP,
       dead.HELD,
       dr.DRIVES,
+      al.WRAPS,
     ];
     expect(clashes(names, flags).join(", ")).toBe("");
+  });
+
+  it("gives a worker's isolate fields, declared apart, words of their own", () => {
+    // sched_task.velt's last fields and its `E_SIZE`, which counts the isolates' too.
+    const words: usize[] = [
+      t.E_FIRST_CALL,
+      t.E_HELD,
+      t.E_HELD_REST,
+      isoF.E_ISO_DESC,
+      isoF.E_ISO_BLOCK,
+      isoF.E_ISO_READY,
+      isoF.E_ISO_GEN,
+      isoF.E_ISO_COPY,
+      isoF.E_ISO_COPIES,
+      t.E_SIZE,
+    ];
+    expect(words.filter((w, i) => words.indexOf(w) !== i).length).toBe(0);
+    expect(words.every((w) => w <= t.E_SIZE)).toBe(true);
   });
 });

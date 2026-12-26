@@ -39,7 +39,7 @@ pub(super) fn list_dependencies(graph: Option<&PackageGraph>, file: &Path) -> Ve
 }
 
 /// How the language server loads the document at `root`.
-pub(super) fn load_options<'a>(
+pub(crate) fn load_options<'a>(
     root: &Path,
     overlay: &'a HashMap<PathBuf, String>,
     graph: Option<&'a PackageGraph>,
@@ -51,6 +51,7 @@ pub(super) fn load_options<'a>(
         std_skeletons: false,
         // Hovers, references and the rest read std's function bodies.
         full_std_bodies: true,
+        edit_room: None,
         std_root: loader::std_root(),
         packages: graph.map(|g| g as &dyn loader::PackageResolver),
         root_source: None,

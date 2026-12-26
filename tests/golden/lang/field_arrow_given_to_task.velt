@@ -1,0 +1,35 @@
+// An arrow in a class field that changes its own object, given to a task from an object nothing else
+// holds: the arrow and the object hold each other, and the task works on its copy of both.
+type Add = (x: number) => Promise<number>;
+
+class Counter {
+  n = 0;
+  add: Add = async (x) => {
+    this.n += x;
+    return this.n;
+  };
+  twice: Add = async (x) => {
+    this.n += 2 * x;
+    return this.n;
+  };
+
+  adder(): Add {
+    return this.add;
+  }
+}
+
+async function run(add: Add): Promise<number> {
+  return (await add(1)) * 100 + (await add(1));
+}
+
+async function both(c: Counter): Promise<string> {
+  return `${await c.add(1)} ${await c.twice(1)} ${c.n}`;
+}
+
+async function main(): Promise<void> {
+  console.log(await spawn(run(new Counter().add)));
+  console.log(await spawn(run(new Counter().adder())));
+  console.log(await spawn(both(new Counter())));
+}
+
+await main();

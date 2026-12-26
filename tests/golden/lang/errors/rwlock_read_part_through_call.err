@@ -1,0 +1,8 @@
+rwlock_read_part_through_call.velt:49:14: error: this stores a part of the value an `RwLock` holds outside the `read` callback, where JavaScript would share it
+rwlock_read_part_through_call.velt:54:14: error: this stores a part of the value an `RwLock` holds outside the `read` callback, where JavaScript would share it
+rwlock_read_part_through_call.velt:60:14: error: this stores a part of the value an `RwLock` holds outside the `read` callback, where JavaScript would share it
+rwlock_read_part_through_call.velt:64:14: error: this stores a part of the value an `RwLock` holds outside the `read` callback, where JavaScript would share it
+rwlock_read_part_through_call.velt:70:14: error: this stores a part of the value an `RwLock` holds outside the `read` callback, where JavaScript would share it
+rwlock_read_part_through_call.velt:74:14: error: this stores a part of the value an `RwLock` holds outside the `read` callback, where JavaScript would share it
+rwlock_read_part_through_call.velt:76:15: error: this stores a part of the value an `RwLock` holds outside the `read` callback, where JavaScript would share it
+rwlock_read_part_through_call.velt:77:33: error: this stores a part of the value an `RwLock` holds outside the `read` callback, where JavaScript would share it

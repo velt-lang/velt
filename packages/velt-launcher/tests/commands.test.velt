@@ -15,7 +15,7 @@ afterEach(closeOpenReleases);
 
 const OFFLINE: Env = { VELT_INSTALL_BASE_URL: "http://127.0.0.1:9" };
 
-async function installAll(m: Machine, versions: string[]): Promise<void, Error> {
+async function installAll(m: Machine, versions: string[]): Promise<void> throws Error {
   for (const version of versions) {
     await m.ok(m.work, ["toolchain", "install", version]);
   }

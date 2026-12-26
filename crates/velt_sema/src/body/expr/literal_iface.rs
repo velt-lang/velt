@@ -6,6 +6,7 @@
 //!
 //! - a value `k: v` (or `{ k }`, or a method that doesn't use `this`) is a field of `v`'s type;
 //! - a method using `this` is a method, with the parameter types written on it;
+//! - so is a `[Symbol.dispose]()` or `[Symbol.asyncDispose]()` (`using x = { … }`);
 //! - `get k()` is a getter method and `set k(v)` a setter method (`v` of the getter's type when
 //!   not written).
 //!
@@ -19,6 +20,7 @@ use velt_syntax::ast;
 use super::iface_object::{written, Written};
 use super::literal_this::takes_this;
 use crate::body::{FnCx, Want};
+use crate::collect::{ASYNC_DISPOSE, DISPOSE};
 use crate::defs::{DefInfo, FieldInfo, Generics, IfaceInfo, IfaceMethod, ParamSig};
 use crate::hir::{self, DefId, PassMode, TyId, TyKind};
 
@@ -39,8 +41,9 @@ impl FnCx<'_, '_> {
     /// (module docs)?
     fn wants_own_iface(&self, props: &[ast::ObjectProp]) -> bool {
         props.iter().any(|p| match p {
-            ast::ObjectProp::KeyValue(_, v) => {
+            ast::ObjectProp::KeyValue(k, v) => {
                 super::literal_this::prop_takes_this(v)
+                    || is_dispose(k, v)
                     || !matches!(written(Some(v)), Written::Value(_))
             }
             _ => false,
@@ -69,18 +72,38 @@ impl FnCx<'_, '_> {
             return Some(h);
         }
         if self.no_expected_type(exp) && self.wants_own_iface(props) {
-            return Some(self.own_iface_object(props, span));
+            return Some(self.own_iface_object(props, &[], span));
         }
         if let Some(h) = self.accessor_literal_as(props, exp, span) {
             return Some(h);
         }
         let at = props.iter().find_map(super::iface_object::is_accessor)?;
+        if self
+            .hint(exp)
+            .is_some_and(|t| self.data_object(t) && self.cx.class_of(t).is_none())
+        {
+            // A view of its own object, in the round after this one, whose program counts as one
+            // that makes proxies (`Views::literals`). Then this error is gone.
+            self.cx.object_impls.views.literals = true;
+        }
+        let method = props.iter().find(|p| is_this_method(p));
+        if let Some(ast::ObjectProp::KeyValue(k, _)) = method {
+            let name = self.cx.shown_name(&k.name).to_string();
+            self.cx.error(
+                Diagnostic::error(
+                    format!("the method `{name}` uses `this`, which an object literal of an object type can't have yet"),
+                    k.span,
+                )
+                .with_note("its getters and setters may use `this`; in the method use the object's variable instead (`o.n++`), or declare the expected type as an interface with the method (`interface T { m(): R }`)"),
+            );
+            return Some(self.error_expr(span));
+        }
         self.cx.error(
             Diagnostic::error(
                 "getters and setters in object literals are not supported yet where no interface with methods is expected",
                 at,
             )
-            .with_note("an object literal of an object type is plain data: its fields hold values; store the value in a field, annotate the literal with an interface that declares the member, or declare a class with the accessor"),
+            .with_note("they are where an object type or an interface is expected, not a class, a `Record` or a union: annotate the literal with such a type, or declare a class with the accessor"),
         );
         Some(self.error_expr(span))
     }
@@ -88,8 +111,9 @@ impl FnCx<'_, '_> {
     /// A literal with getters or setters where `exp` is expected, typed as TypeScript types it
     /// (#941): as its own interface where `exp` is a type parameter being inferred, converted
     /// to an `any`, `unknown` or `object` expected there, and as a view of it where `exp` is a
-    /// fields-only object type each of whose fields it has (`toSignal`'s `{ value: T[K] }`,
-    /// in a program with typed proxies: `object_view_cast`). `None` otherwise.
+    /// fields-only object type (`toSignal`'s `{ value: T[K] }`, `Partial<Ctx>`:
+    /// `object_view_cast`), whose optional members it may lack. That needs a program that makes
+    /// proxies, or counts as one for such literals (`Views::literals`). `None` otherwise.
     fn accessor_literal_as(
         &mut self,
         props: &[ast::ObjectProp],
@@ -100,12 +124,12 @@ impl FnCx<'_, '_> {
         let param = matches!(self.cx.ty.kind(t), TyKind::Param(_));
         let dynamic = self.cx.dynamic(t).is_some();
         if !self.wants_own_iface(props)
-            || !(param || dynamic || self.constructs_proxies() && self.may_be_typed_proxy(t))
+            || !(param
+                || dynamic
+                || self.constructs_proxies()
+                    && self.may_be_typed_proxy(t)
+                    && self.cx.class_of(t).is_none())
         {
-            return None;
-        }
-        if !param && !dynamic && props.iter().all(|p| !is_getter(p)) {
-            // A view reads the fields through getters.
             return None;
         }
         // A method using `this` called through a view would not get the object: the error where
@@ -116,7 +140,14 @@ impl FnCx<'_, '_> {
         if !param && !any && props.iter().any(is_this_method) {
             return None;
         }
-        let h = self.own_iface_object(props, span);
+        let wanted = match param || dynamic {
+            true => vec![],
+            false => self.object_fields(t).map_or(vec![], |f| f.1),
+        };
+        if !param && !dynamic && self.members_misfit(props, &wanted, t, span) {
+            return Some(self.error_expr(span));
+        }
+        let h = self.own_iface_object(props, &wanted, span);
         if param || self.cx.ty.has_error(h.ty) {
             return Some(h);
         }
@@ -124,6 +155,44 @@ impl FnCx<'_, '_> {
             return Some(self.coerce(h, t));
         }
         self.object_view_cast(h, t, span).ok()
+    }
+
+    /// Reports the members among `props` that object type `t` (of fields `wanted`) doesn't have,
+    /// and those it needs that aren't there, as for a literal without accessors.
+    fn members_misfit(
+        &mut self,
+        props: &[ast::ObjectProp],
+        wanted: &[(String, TyId)],
+        t: TyId,
+        span: Span,
+    ) -> bool {
+        let shown = self.cx.display(t);
+        let mut names = vec![];
+        let mut wrong = false;
+        for p in props {
+            let key = match p {
+                ast::ObjectProp::KeyValue(k, _) | ast::ObjectProp::Shorthand(k) => k.clone(),
+                // Refused where the literal's own type is made.
+                _ => return false,
+            };
+            let key = self.literal_key_name(key);
+            if !wanted.iter().any(|(n, _)| *n == key.name) {
+                let name = self.cx.shown_name(&key.name);
+                self.cx
+                    .err(format!("no field `{name}` on type `{shown}`"), key.span);
+                wrong = true;
+            }
+            names.push(key.name);
+        }
+        for (name, ty) in wanted {
+            if self.cx.ty.opt_payload(*ty).is_none() && !names.contains(name) {
+                let name = self.cx.shown_name(name);
+                self.cx
+                    .err(format!("missing field `{name}` in `{shown}`"), span);
+                wrong = true;
+            }
+        }
+        wrong
     }
 
     /// Is `t` the own interface of a literal with accessors or methods using `this`?
@@ -221,9 +290,15 @@ impl FnCx<'_, '_> {
         Some(self.call(callee, type_args, &args, false, exp, span))
     }
 
-    /// The literal with `props` (no expected type) as the value of its own interface.
-    fn own_iface_object(&mut self, props: &[ast::ObjectProp], span: Span) -> hir::Expr {
-        match self.own_iface(props, span) {
+    /// The literal with `props` as the value of its own interface, its members of the types
+    /// `wanted` gives them by name (none with no expected type).
+    fn own_iface_object(
+        &mut self,
+        props: &[ast::ObjectProp],
+        wanted: &[(String, TyId)],
+        span: Span,
+    ) -> hir::Expr {
+        match self.own_iface(props, wanted, span) {
             Some(target) => self.iface_object(props, target, span),
             None => self.error_expr(span),
         }
@@ -233,8 +308,10 @@ impl FnCx<'_, '_> {
     fn own_iface(
         &mut self,
         props: &[ast::ObjectProp],
+        wanted: &[(String, TyId)],
         span: Span,
     ) -> Option<(DefId, Vec<TyId>, TyId)> {
+        let expected = |name: &str| wanted.iter().find(|(n, _)| n == name).map(|w| w.1);
         let mut members = vec![];
         let mut fields = vec![];
         for p in props {
@@ -259,16 +336,19 @@ impl FnCx<'_, '_> {
                     return None;
                 }
             };
+            let dispose = value.is_some_and(|v| is_dispose(&key, v));
             let key = self.literal_key_name(key);
             let (value, is_getter, is_setter) = match written(value) {
                 Written::Get(a) => (Some(a), true, false),
                 Written::Set(a) => (Some(a), false, true),
+                Written::Value(Some(v)) if dispose => (Some(v), false, false),
                 Written::Value(Some(v)) if takes_this(v) => (Some(v), false, false),
                 Written::Value(v) => {
                     // A field: its value's type, on a remembered trial (the literal checks it
                     // again; tried anew per check of a literal around it, a field nested `n`
                     // literals deep was tried 2^n times, #4528).
                     let h = match v {
+                        _ if expected(&key.name).is_some() => expected(&key.name),
                         Some(v) => self.remembered_type(v),
                         None => {
                             let e =
@@ -296,7 +376,12 @@ impl FnCx<'_, '_> {
             });
         }
         let n = self.bounds.len();
-        let d = self.new_own_iface(fields, n, span);
+        let names: Vec<String> = members.iter().map(slot_name).collect();
+        let place = (self.module, n, span);
+        let d = match self.cx.own_iface_again(&fields, &names, place) {
+            Some(d) => d,
+            None => self.new_own_iface(fields, n, span),
+        };
         let args: Vec<TyId> = (0..n as u32).map(|i| self.cx.ty.param(i)).collect();
         let dyn_ty = self.cx.ty.intern(TyKind::Dyn(d, args.clone()));
         // Signatures with what is written, results unknown (`error`) until inferred.
@@ -304,11 +389,16 @@ impl FnCx<'_, '_> {
         let mut known = vec![];
         for m in &members {
             let e = m.value.expect("ICE: a method member has a value");
-            let (params, ret) = self.written_sig(e, m)?;
-            let name = match m.is_setter {
-                true => format!("set {}", m.name),
-                false => m.name.clone(),
-            };
+            let (mut params, ret) = self.written_sig(e, m)?;
+            // An accessor's type is the one expected of its property, where it writes none.
+            let given = expected(&m.name).filter(|_| m.is_getter || m.is_setter);
+            let ret = ret.or(given.filter(|_| m.is_getter));
+            if let (true, Some(t), Some(p)) = (m.is_setter, given, params.first_mut()) {
+                if p.ty == error {
+                    (p.ty, p.mode) = (t, self.param_mode(t));
+                }
+            }
+            let name = slot_name(m);
             known.push(ret.is_some() || m.is_setter);
             if m.defined {
                 self.cx.defined_setters.insert((d, name.clone()));
@@ -394,6 +484,7 @@ impl FnCx<'_, '_> {
             p.mode = mode;
         }
         self.name_own_iface(d);
+        self.cx.own_iface_made(d);
         Some((d, args, dyn_ty))
     }
 
@@ -611,6 +702,14 @@ impl FnCx<'_, '_> {
     }
 }
 
+/// The name of the interface's method for member `m`.
+fn slot_name(m: &Member) -> String {
+    match m.is_setter {
+        true => format!("set {}", m.name),
+        false => m.name.clone(),
+    }
+}
+
 /// Is `e` the setter `crate::defined_accessors` adds to a getter-only property?
 fn added_setter(e: &ast::Expr) -> bool {
     matches!(&e.kind, ast::ExprKind::Arrow { params, .. }
@@ -658,11 +757,6 @@ fn iface_mut<'c, 'm>(cx: &'c mut crate::ctx::Ctx<'m>, d: DefId) -> &'c mut Iface
     }
 }
 
-/// Is `p` a getter (`get k() { … }`)?
-fn is_getter(p: &ast::ObjectProp) -> bool {
-    matches!(p, ast::ObjectProp::KeyValue(_, v) if matches!(written(Some(v)), Written::Get(_)))
-}
-
 /// `e as any`.
 fn as_any(e: &ast::Expr) -> ast::Expr {
     let any = ast::Ident {
@@ -681,6 +775,13 @@ fn as_any(e: &ast::Expr) -> ast::Expr {
 }
 
 /// Is `p` a method (not an accessor) that uses `this`?
+/// Is `k: v` a `[Symbol.dispose]()` or `[Symbol.asyncDispose]()` method? It is a method of the
+/// literal's interface also without `this`: no object type has a field of such a name.
+fn is_dispose(k: &ast::Ident, v: &ast::Expr) -> bool {
+    matches!(v.kind, ast::ExprKind::Arrow { .. })
+        && [DISPOSE, ASYNC_DISPOSE].contains(&k.name.as_str())
+}
+
 fn is_this_method(p: &ast::ObjectProp) -> bool {
     matches!(p, ast::ObjectProp::KeyValue(_, v) if matches!(written(Some(v)), Written::Value(Some(v)) if takes_this(v)))
 }

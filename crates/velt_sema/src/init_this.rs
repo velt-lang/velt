@@ -33,23 +33,14 @@ const PREFIX: &str = "#init ";
 /// The program with its initializers that use `this` made methods (`None`: there are none).
 pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Vec<SourceModule>> {
     // Std has none: they were an error before.
-    let found = crate::par::map(modules, crate::par::module_weight(modules), |m| {
+    let done = crate::kept_scans::each("init_this", modules, |_, m| {
         let mut f = Finds(false);
         if !m.is_std {
             visit::walk_module(&m.ast, &mut f);
         }
-        f.0
+        (f.0).then(|| m.changed(|items| items.iter_mut().for_each(|i| Rw.item(i))))
     });
-    if !found.contains(&true) {
-        return None;
-    }
-    let mut out: Vec<SourceModule> = modules.to_vec();
-    for (m, _) in out.iter_mut().zip(found).filter(|(_, f)| *f) {
-        for i in &mut m.ast.items {
-            Rw.item(i);
-        }
-    }
-    Some(out)
+    crate::kept_scans::rewritten(modules, done.iter().map(|m| m.as_ref().as_ref()))
 }
 
 /// Does some class have an initializer that uses `this`?
@@ -188,13 +179,15 @@ fn method(name: ast::Ident, ret: Option<ast::TypeExpr>, init: ast::Expr) -> ast:
                 span,
             }],
             span,
-        },
+        }
+        .into(),
         overloads: vec![],
     };
     ast::Method {
         decl,
         is_static: false,
         is_private: true,
+        is_protected: false,
         is_getter: false,
         is_setter: false,
         is_override: false,
@@ -215,6 +208,11 @@ pub(crate) fn call_of(e: &ast::Expr) -> Option<&str> {
     .map(|n| n.as_str())
 }
 
+/// Is function `name` a hidden method that an initializer which uses `this` became (module docs)?
+pub fn is_init_method(name: &str) -> bool {
+    name.contains(PREFIX)
+}
+
 /// In initializer `e` checked with a `this` ([`FnCx::field_init`]), as lowered: that local and
 /// its type. `name_of` gives a function's name.
 pub fn this_of(e: &hir::Expr, name_of: &dyn Fn(DefId) -> String) -> Option<(hir::LocalId, TyId)> {
@@ -225,7 +223,7 @@ pub fn this_of(e: &hir::Expr, name_of: &dyn Fn(DefId) -> String) -> Option<(hir:
         };
         if let (hir::Callee::Def(d, _), [this]) = (callee, &args[..]) {
             if let hir::ExprKind::Local(l, _) = this.kind {
-                if found.is_none() && name_of(*d).contains(PREFIX) {
+                if found.is_none() && is_init_method(&name_of(*d)) {
                     found = Some((l, this.ty));
                 }
             }
