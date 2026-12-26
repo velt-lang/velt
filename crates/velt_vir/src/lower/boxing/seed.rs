@@ -131,6 +131,8 @@ enum Made {
 struct ProxySeed {
     roots: BTreeSet<String>,
     types: BTreeSet<String>,
+    /// The names of the fields of `types`' (`Standing::shapes`).
+    shapes: BTreeSet<Vec<String>>,
     traced: BTreeSet<String>,
     /// The hooks of std the program called for.
     hooks: HookSet,
@@ -483,6 +485,7 @@ impl Cx<'_> {
             proxies: proxies.then(|| ProxySeed {
                 roots: defs(&mut proxy_roots.all(o)),
                 types: types(&mut proxy_types.all(o)),
+                shapes: self.field_names_of(proxy_types.all(o)),
                 traced: types(&mut proxy_traced.all(o)),
                 hooks: self.hir.hooks_demanded().set().clone(),
             }),

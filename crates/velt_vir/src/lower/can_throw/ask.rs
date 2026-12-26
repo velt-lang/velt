@@ -59,12 +59,11 @@ impl Cx<'_> {
             return c.clone();
         }
         let start = std::time::Instant::now();
-        let roots = self.proxied_roots(o);
         let c = Rc::new(CanThrow::of(
             self.hir.program(o),
             &mut self.types,
             &self.counted_missed,
-            roots,
+            self.standing.clone(),
         ));
         if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
             eprintln!("velt-lower: what can throw: {:?}, {c}", start.elapsed());

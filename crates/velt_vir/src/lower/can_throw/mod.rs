@@ -46,6 +46,7 @@ pub(super) use ask::explains;
 pub(crate) use missing::ignoring_errors_of;
 pub(super) use scan::finally_may_throw;
 pub(super) use shapes::AnsweredShapes;
+pub(super) use standing::Standing;
 
 /// How long a chain of functions given to functions is followed.
 const CHAIN: u32 = 12;
@@ -118,23 +119,23 @@ pub(super) struct CanThrow {
     /// The value types of the promises that may reject, some in type parameters (promises.rs);
     /// `None`: any.
     promises: Option<Vec<TyId>>,
-    /// The roots of the class hierarchies a proxy may stand in for, by which this was found.
-    roots: BTreeSet<DefId>,
+    /// What a proxy may stand in for, by which this was found.
+    standing: Standing,
     /// The function types asked about so far.
     values: RefCell<FxHashMap<TyId, bool>>,
 }
 
 impl CanThrow {
-    /// Of `p`, where the functions `missed` throw whatever is found in them, and a proxy may be of
-    /// a class of the hierarchies `roots`.
+    /// Of `p`, where the functions `missed` throw whatever is found in them, and a proxy may stand
+    /// in for `standing`.
     pub(super) fn of(
         p: &Program,
         types: &mut TyTable,
         missed: &BTreeSet<DefId>,
-        roots: BTreeSet<DefId>,
+        standing: Standing,
     ) -> CanThrow {
-        let mut c = solve::Solver::new(p, types, &roots).solve(missed);
-        c.roots = roots;
+        let mut c = solve::Solver::new(p, types, &standing).solve(missed);
+        c.standing = standing;
         c
     }
 

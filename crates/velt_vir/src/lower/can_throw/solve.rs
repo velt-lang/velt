@@ -11,7 +11,7 @@ use super::super::array_view_ops::STABLE_SORT;
 use super::promises::Walked;
 use super::settlers::{reject_param, Makers};
 use super::types::{alike, fill, Binds};
-use super::{may_throw, scan, CanThrow, Made, Source, CHAIN};
+use super::{may_throw, scan, CanThrow, Made, Source, Standing, CHAIN};
 
 /// How many function types a generic function may throw by; one with more throws.
 const MOST: usize = 24;
@@ -59,7 +59,7 @@ pub(super) struct Solver<'p, 't> {
     generators: Option<DefId>,
     /// The types of views of objects with accessors, and what those throw.
     views: scan::Views,
-    /// The classes no proxy stands in for (standing.rs).
+    /// The types no proxy stands in for (standing.rs).
     never_proxies: FxHashSet<DefId>,
     /// std's `anyLooseEq` (`Scan::loose_eq`).
     loose_eq: Option<DefId>,
@@ -75,7 +75,7 @@ pub(super) struct Solver<'p, 't> {
 }
 
 impl<'p, 't> Solver<'p, 't> {
-    pub(super) fn new(p: &'p Program, types: &'t mut TyTable, roots: &BTreeSet<DefId>) -> Self {
+    pub(super) fn new(p: &'p Program, types: &'t mut TyTable, standing: &Standing) -> Self {
         let loose_eq = HOOKS[hook_index::any_loose_eq].qualified();
         Solver {
             p,
@@ -94,7 +94,7 @@ impl<'p, 't> Solver<'p, 't> {
                 .map(DefId)
                 .find(|&d| super::is_generator(p, d)),
             views: scan::views(p),
-            never_proxies: super::standing::never_proxies(p, roots),
+            never_proxies: super::standing::never_proxies(p, standing),
             loose_eq: (p.types.one_error)
                 .and_then(|_| {
                     p.defs

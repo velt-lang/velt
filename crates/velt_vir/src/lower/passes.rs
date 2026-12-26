@@ -166,10 +166,9 @@ pub(super) fn lower_program_kept<'h>(
         let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
         // Types are asked for from here on, which depend on what throws.
         cx.counted_missed = std::mem::take(&mut handed.counted_missed);
-        if let (0, Some(seed)) = (pass, opts.counted_seed) {
-            cx.seed_proxy_roots(seed);
-        }
-        cx.take_can_throw(handed.can_throw.take());
+        let seed = opts.counted_seed.filter(|_| pass == 0);
+        let standing = seed.map(|s| cx.seeded_standing(s));
+        cx.take_can_throw(handed.can_throw.take(), standing);
         cx.find_rejecting();
         cx.find_answered_shapes();
         cx.proxy_loaded = cx.find_proxy_class().is_some();

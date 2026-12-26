@@ -53,7 +53,7 @@ pub(super) fn views(p: &Program) -> Views {
 pub(super) struct Scan<'p, 'v> {
     p: &'p Program,
     pub views: Option<&'v Views>,
-    /// The classes no proxy and no view stands in for (standing.rs).
+    /// The types no proxy and no view stands in for (standing.rs).
     pub never_proxies: Option<&'v FxHashSet<DefId>>,
     /// May a field read here run a proxy's trap that throws, with nothing of velt_sema's at the
     /// place to say so (std's code)?
