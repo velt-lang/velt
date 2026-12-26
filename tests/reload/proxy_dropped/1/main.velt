@@ -1,7 +1,8 @@
-// A version that stops proxying a class (#2653): the running version stored proxies of `Box` in
-// module state. The new version's code still takes a `Box` for a possible proxy (the counted
-// types carried over name it), but no longer has the glue of a `Box` held as `any`, which those
-// proxies call: `velt dev` restarts.
+// A version that stops proxying a class (#2653) while the running one stored proxies of `Box` in
+// module state. The new code still takes a `Box` for a possible proxy (the counted types carried
+// over name it), and the code of a `Box` held as `any`, which those proxies call, is still there:
+// `velt dev` swaps, and the proxies made before go on working (read through their trap, written,
+// listed) beside a `Box` that is none.
 import { serve } from "http-server";
 
 class Box {
@@ -14,9 +15,15 @@ class Other {
 }
 
 let saved: Box[] = [];
+let traps = 0;
 
 function wrap(target: any): any {
-  return new Proxy(target, {});
+  return new Proxy(target, {
+    get(t: any, k: string | symbol, r: any): any {
+      traps++;
+      return Reflect.get(t, k, r);
+    },
+  });
 }
 
 function list(): string {
@@ -32,6 +39,25 @@ function handle(path: string): string {
     const b = new Box();
     saved.push(wrap(b) as Box);
     return `made ${saved.length}`;
+  }
+  if (path == "/bump") {
+    for (const b of saved) {
+      b.v += 1;
+      b.tag += "!";
+      const a: any = b;
+      a.v = a.v * 2;
+    }
+    let keys = "";
+    for (const b of saved) {
+      const a: any = b;
+      keys +=
+        Object.keys(a).join("+") + (a instanceof Box) + (saved.indexOf(b) >= 0) + JSON.stringify(a);
+    }
+    return keys;
+  }
+  if (path == "/drop") {
+    saved = [];
+    return "dropped";
   }
   if (path == "/other") {
     const o = wrap(new Other()) as Other;
