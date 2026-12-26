@@ -3,7 +3,7 @@
 //! over as one transfer (transfer.rs, std's transfer map), so an object two of them reach is one
 //! object in the task too (#6555): `spawn(f(c, c))` gets one copy of `c`, twice.
 
-use velt_sema::hir::{self, PassMode, TyId, TyKind};
+use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use super::boxing::ShareKind;
 use super::operand::proj;
@@ -17,16 +17,20 @@ pub(super) struct SpawnedOn {
     /// The value, still the caller's; a function value is in a temporary of its own.
     value: Operand,
     ty: TyId,
+    /// The transfer that copied it with the arguments, which the call goes on with: the closure
+    /// called copies what it captured when its state is made (`FnLower::park_call`).
+    open: Option<AsOne>,
 }
 
 impl SpawnedOn {
     pub(super) fn new(value: Operand, ty: TyId) -> SpawnedOn {
-        SpawnedOn { value, ty }
+        let open = None;
+        SpawnedOn { value, ty, open }
     }
 }
 
 /// Values that are copied for a task as one.
-struct AsOne {
+pub(super) struct AsOne {
     /// Those that may reach an object another reaches.
     meeting: Vec<(Operand, TyId)>,
     /// Only when this is true (`None`: always).
@@ -47,7 +51,7 @@ impl FnLower<'_, '_> {
     /// `f` transfers a value of type `ty` given to a `spawn`. The transfer itself marks one whose
     /// type holds no `any` ([`FnLower::xfer_given`]); the program's own `spawn` hands over the
     /// others as what they are too.
-    fn given_any(&mut self, ty: TyId, f: impl FnOnce(&mut Self)) {
+    pub(super) fn given_any(&mut self, ty: TyId, f: impl FnOnce(&mut Self)) {
         let own = self.sub(ty);
         match !self.in_std() && self.cx.holds_any(own) {
             true => self.xfer_given(ty, f),
@@ -139,9 +143,74 @@ impl FnLower<'_, '_> {
             let (from, ty) = (v.clone(), *ty);
             self.given_any(ty, |lw| *v = lw.transfer_copy(from, ty));
         }
-        if let Some(one) = &one {
-            self.when_one(one, |lw| lw.xfer_end());
+        match self.cx.kind(on.ty) {
+            TyKind::Closure(_) | TyKind::FnPtr { .. } => on.open = one,
+            _ => {
+                if let Some(one) = &one {
+                    self.when_one(one, |lw| lw.xfer_end());
+                }
+            }
         }
+    }
+
+    /// `call`, the call of the function value handed over with its arguments, whose environment is
+    /// `env`: a transfer still `open` is parked for it, and ends after. `throws`: it may leave by
+    /// an error, as no async closure's does; the transfer ends before it then.
+    pub(super) fn park_call(
+        &mut self,
+        open: Option<AsOne>,
+        env: Operand,
+        throws: bool,
+        call: impl FnOnce(&mut Self) -> Operand,
+    ) -> Operand {
+        let Some(one) = open.filter(|_| !self.dead() && self.has_xfer()) else {
+            return call(self);
+        };
+        if throws {
+            self.when_one(&one, |lw| lw.xfer_end());
+            return call(self);
+        }
+        self.when_one(&one, |lw| lw.park_transfer(env.clone(), true));
+        let out = call(self);
+        if !self.dead() {
+            self.when_one(&one, |lw| lw.end_parked(env));
+        }
+        out
+    }
+
+    /// May something async closure `def` copies of what it captured be, or lead to, what one of its
+    /// arguments does?
+    pub(super) fn captures_meet_args(&mut self, def: DefId) -> bool {
+        let f = self.cx.fn_def(def);
+        let kept = |c: &hir::Capture| c.mode == PassMode::Owned;
+        let captured: Vec<TyId> = (f.captures.iter().filter(|c| kept(c)))
+            .map(|c| f.body.locals[c.inner.0 as usize].ty)
+            .collect();
+        let given: Vec<TyId> = (f.params.iter())
+            .filter(|p| f.captures.iter().all(|c| c.inner != p.local))
+            .map(|p| p.ty)
+            .collect();
+        let mut reach = |tys: Vec<TyId>| -> Vec<Reach> {
+            (tys.into_iter())
+                .map(|t| self.sub(t))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|t| self.cx.reached_objects(t))
+                .collect()
+        };
+        let (captured, given) = (reach(captured), reach(given));
+        captured.iter().any(|c| {
+            given.iter().any(|g| match (c, g) {
+                // A function's type doesn't say what it holds.
+                (Reach::Function, x) | (x, Reach::Function) => x.some(),
+                _ => c.meets(g) != Meets::No,
+            })
+        })
+    }
+
+    /// The transfer `on` was copied in, when it is still open.
+    pub(super) fn open_of(on: &mut SpawnedOn) -> Option<AsOne> {
+        on.open.take()
     }
 
     /// Whether two of `all` may reach one object. Asked when the call runs where only two pointers

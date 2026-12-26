@@ -89,7 +89,8 @@ fn every_name_lowering_looks_up_is_a_helper() {
     // Windows DLL's variable (velt_vir `lower/c_global.rs`), nor the C runtime's handler of
     // structured exceptions (velt_codegen_cl `eh_seh.rs`), nor the entry wasi-libc's start calls,
     // which a WebAssembly program defines itself (velt_codegen_llvm `module.rs`), nor the key of an
-    // object that a test prints (velt_vir `glue/literals.rs`).
+    // object that a test prints (velt_vir `glue/literals.rs`), nor the start of a function's
+    // symbol inside that of one made to call it (velt_codegen_cl `dev/roles.rs`).
     const C_SYMBOLS: &[&str] = &[
         "__error",
         "__main_void",
@@ -99,6 +100,7 @@ fn every_name_lowering_looks_up_is_a_helper() {
         "__gcc_except_tab",
         "__imp_",
         "__proto",
+        "__V",
     ];
     let missing: Vec<&String> = (names.iter())
         .filter(|n| {
@@ -291,8 +293,8 @@ fn empty_std_module(path: &str) -> crate::SourceModule {
         worker_class: Default::default(),
         extra: false,
         file,
-        ast,
-        imports: vec![],
+        ast: ast.into(),
+        imports: Default::default(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
     }

@@ -1,0 +1,79 @@
+// check: also with VELT_THREADS=4
+// requires: unwinding
+// A class's own `clone()` that panics while module state is copied for the workers (#5224), at
+// the install or as a worker makes its copy: caught, the installs there were go on, the next one
+// works, and a worker makes its copy again.
+import { catchPanic, installOnWorkers, PanicError } from "velt/task";
+
+/** Its copies panic while `left` is above 0, once each. */
+class Fails {
+  left: Shared<Atomic<i64>> = shared(new Atomic<i64>(0));
+  name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  clone(): Fails {
+    if (this.left.load() > 0 && this.left.sub(1) === 1) {
+      panic(`no copy of ${this.name}`);
+    }
+    const copy = new Fails(this.name);
+    copy.left = this.left;
+    return copy;
+  }
+
+  [Symbol.dispose]() {}
+}
+
+const held = new Fails("held");
+
+async function call(f: () => string): Promise<string> {
+  return f();
+}
+
+async function attempt(what: string, run: () => Promise<string>): Promise<void> {
+  try {
+    console.log(what, await catchPanic(run));
+  } catch (e) {
+    console.log(what, e instanceof PanicError ? `panic: ${e.message.split(" at ")[0]}` : `${e}`);
+  }
+}
+
+async function main() {
+  const left = held.left;
+  const first = installOnWorkers((): string => `first ${held.name}`);
+  // The snapshot of the next install panics: the first one's stays, also not copied yet.
+  left.store(1);
+  await attempt("install", async () => {
+    const inst = installOnWorkers((): string => `lost ${held.name}`);
+    return await inst.spawnOn(0, call);
+  });
+  await attempt("first", () => first.spawnOn(0, call));
+  // The same once a worker copied it.
+  left.store(1);
+  await attempt("install", async () => {
+    const inst = installOnWorkers((): string => `lost ${held.name}`);
+    return await inst.spawnOn(0, call);
+  });
+  const second = installOnWorkers((): string => `second ${held.name}`);
+  await attempt("second", () => second.spawnOn(0, call));
+  await attempt("first", () => first.spawnOn(0, call));
+  // A worker's own copy panics, in the task that needs it first.
+  const third = installOnWorkers((): string => `third ${held.name}`);
+  left.store(1);
+  await attempt(
+    "worker's copy",
+    () => third.spawnOn(
+      0,
+      async (f: () => string): Promise<string> => await catchPanic(() => call(f)),
+    ),
+  );
+  await attempt("third", () => third.spawnOn(0, call));
+  await first.release();
+  await second.release();
+  await third.release();
+  await attempt("last", () => installOnWorkers((): string => `last ${held.name}`).spawnOn(0, call));
+}
+
+await main();

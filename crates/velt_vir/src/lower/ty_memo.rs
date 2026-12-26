@@ -7,7 +7,7 @@ use velt_sema::hir::TyId;
 const NONE: TyId = TyId(u32::MAX);
 
 /// A map from types to types.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct TyMemo(Vec<TyId>);
 
 impl TyMemo {

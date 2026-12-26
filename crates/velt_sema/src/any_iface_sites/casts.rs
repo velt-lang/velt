@@ -6,7 +6,7 @@ use velt_common::Span;
 
 use super::{callers_of, carry, collect, std_def};
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{DefId, TyId, TyKind};
 
 /// The program's conversions of typed values through `any` written with type parameters at the
 /// places `sites` (the spans of the values cast: `a as A & B` of an `a: A`, `v as Holder` of a
@@ -45,6 +45,25 @@ pub(crate) fn instantiated_casts(cx: &mut Ctx, sites: &FxHashSet<Span>) -> Vec<(
         }
     });
     out.sort_unstable_by_key(|(a, b)| (a.0, b.0));
+    out.dedup();
+    out
+}
+
+/// The types `sites`, each written with type parameters in the definition it comes with, as the
+/// sites instantiating that make them, with the number of each.
+pub(crate) fn instantiated_types(cx: &mut Ctx, sites: Vec<(DefId, TyId)>) -> Vec<(usize, TyId)> {
+    // Reported later, as in `instantiated_conversions`.
+    if sites.is_empty() || crate::instantiation_cycles::has_growing_cycle(cx) {
+        return vec![];
+    }
+    let units = collect(cx);
+    let callers = callers_of(&units);
+    let start = (sites.into_iter().enumerate())
+        .map(|(i, (d, t))| (d, t, i, Span::DUMMY))
+        .collect();
+    let mut out = vec![];
+    carry(cx, &callers, start, &mut |_, t, i, _| out.push((i, t)));
+    out.sort_unstable_by_key(|(i, t)| (*i, t.0));
     out.dedup();
     out
 }
