@@ -173,7 +173,12 @@ pub(crate) fn run(cx: &mut Ctx) {
         if generator.stopped() {
             break;
         }
-        let bound = std::mem::take(&mut cx.gen.binding.bound);
+        // By units a walk made meanwhile follows a generated function to its bodies, as in
+        // [`super::instances`].
+        let bound = match cx.units {
+            true => cx.gen.binding.bound.clone(),
+            false => std::mem::take(&mut cx.gen.binding.bound),
+        };
         let demand = super::demand_with_keys(cx, &found, &bound, &keyed);
         cx.gen.binding.bound = bound;
         match demand {
