@@ -234,6 +234,7 @@ pub(super) fn check_loaded(
             (Ok(hir), Ok(mut kept)) => {
                 kept.load_said = said;
                 kept.std_files.clone_from(&sess.std_files);
+                kept.library_files = std_cache::prebuilt_library_entries();
                 kept.keep_c(hir, std::mem::take(&mut sess.c_inputs));
                 Some(kept)
             }
