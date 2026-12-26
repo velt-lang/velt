@@ -667,6 +667,72 @@ fn a_std_edit_of_a_library_module_refuses_a_warm_reload() {
     dev.wait_stdout(mark, "[  x]v222").unwrap();
 }
 
+/// The same in a program too large to take a library at its next save, where the first check of the
+/// edit fails: the program stays on its library, and the next save still finds that a file of it
+/// changed, also one made while the program itself doesn't compile.
+#[test]
+fn a_std_edit_of_a_library_module_is_seen_after_a_check_that_failed() {
+    let tmp = test_dir::TestDir::new();
+    let (dir, std) = (&tmp.path().join("app"), tmp.path().join("std"));
+    wasm_tools::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        &std,
+    );
+    let program = |tag: &str| {
+        let filler = "// a line of a large program\n".repeat(5000);
+        WATCHED.replace("]v1", tag) + &filler
+    };
+    std::fs::create_dir_all(dir).unwrap();
+    let main = dir.join("main.velt");
+    std::fs::write(&main, program("]v1")).unwrap();
+    fill(dir, &std);
+    let (std_s, cache) = (
+        std.display().to_string(),
+        dir.join("cache").display().to_string(),
+    );
+    let env = [
+        ("VELT_STD", std_s.as_str()),
+        ("VELT_BUILD_CACHE", cache.as_str()),
+        ("VELT_STD_OBJECT_STATS", "1"),
+        ("VELT_DEV_WARM", "1"),
+    ];
+    // The library is linked in one start, for the next ones.
+    let dev = reload_support::Dev::start_with_env(dir, &["-v"], &env);
+    dev.wait_stderr(Default::default(), "hook library is linked and open")
+        .unwrap();
+    drop(dev);
+    let trim = std.join("lang/string/trim.velt");
+    let src = std::fs::read_to_string(&trim).unwrap();
+    // `trim` keeps the leading blanks.
+    let edited = src.replace(TRIM_BODY, TRIM_EDITED);
+    for in_std in [true, false] {
+        std::fs::write(&main, program("]v1")).unwrap();
+        std::fs::write(&trim, &src).unwrap();
+        let dev = reload_support::Dev::start_with_env(dir, &["-v"], &env);
+        dev.wait_stdout(Default::default(), "[x]v1").unwrap();
+        dev.wait_stderr(Default::default(), "std/lang/string/trim: object found")
+            .unwrap();
+        let failed = "build failed";
+        let mark = dev.mark();
+        if in_std {
+            std::fs::write(&trim, src.replace(TRIM_BODY, "return missing(s")).unwrap();
+            dev.wait_stderr(mark, failed).unwrap();
+            let mark = dev.mark();
+            std::fs::write(&trim, &edited).unwrap();
+            dev.wait_stdout(mark, "[  x]v1").unwrap();
+        } else {
+            std::fs::write(&main, program("]v1") + "const n: number = missing;\n").unwrap();
+            dev.wait_stderr(mark, failed).unwrap();
+            let mark = dev.mark();
+            std::fs::write(&trim, &edited).unwrap();
+            dev.wait_stderr(mark, failed).unwrap();
+        }
+        let mark = dev.mark();
+        std::fs::write(&main, program("]v22")).unwrap();
+        dev.wait_stdout(mark, "[  x]v22").unwrap();
+    }
+}
+
 /// A link of a std state the host has left (an edit undone while it ran) that ends during a check
 /// of the current state changes nothing that check calls: the thread waiting for it only opens
 /// the library. A stand-in linker holds the edited state's link until the check of the undone
