@@ -25,6 +25,23 @@ const COPY_TRAPS: [&str; 5] = [
     "defineProperty",
 ];
 
+/// Does evaluating `e` run no code that could change a variable: a variable or a literal?
+fn is_still(e: &ast::Expr) -> bool {
+    matches!(e.kind, ast::ExprKind::Ident(_) | ast::ExprKind::Lit(_))
+}
+
+/// [`is_still`] of a checked expression, as it is or as a member of a union or a wider type.
+fn is_held(e: &hir::Expr) -> bool {
+    match &e.kind {
+        hir::ExprKind::Local(..) | hir::ExprKind::Lit(_) => true,
+        hir::ExprKind::Upcast(x) | hir::ExprKind::WrapSome(x) => is_held(x),
+        // (Boxed; no code of the program runs.)
+        hir::ExprKind::ToDyn { expr, .. } => is_held(expr),
+        hir::ExprKind::Variant { args, .. } => args.iter().all(is_held),
+        _ => false,
+    }
+}
+
 impl FnCx<'_, '_> {
     /// Does an operation at `span` on a record of type `t`, which runs `traps` on a view of a
     /// proxy, count what they throw here (module docs)?
@@ -93,6 +110,36 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// `body` with `name` for the value of `h`: `h`'s own local where it is one and `still` (nothing
+    /// evaluated before its use can change the local), else a temporary that shares the value.
+    /// (A trap that changes the local finds the hook holding the value itself.)
+    fn with_held(
+        &mut self,
+        name: &str,
+        h: hir::Expr,
+        still: bool,
+        span: Span,
+        body: impl FnOnce(&mut Self, &ast::Expr) -> hir::Expr,
+    ) -> hir::Expr {
+        let local = match h.kind {
+            hir::ExprKind::Local(l, _) if still && self.f.locals[l.0 as usize].ty == h.ty => l,
+            _ => {
+                let h = self.share_if_place(h);
+                return self.with_temp(name, h, span, span, body);
+            }
+        };
+        self.push_scope();
+        let scope = self.f.scopes.last_mut().expect("ICE: no scope");
+        scope.names.insert(name.into(), local);
+        let name = ast::Ident {
+            name: name.into(),
+            span,
+        };
+        let value = body(self, &synth(ast::ExprKind::Ident(name), span));
+        self.pop_scope();
+        value
+    }
+
     /// `obj.method(args)` of a `Record` method that has a hook throwing the traps' errors, where
     /// they count (module docs); `Err(obj)`: another method, or they don't.
     pub(super) fn record_trap_call(
@@ -108,8 +155,8 @@ impl FnCx<'_, '_> {
             return Err(obj);
         }
         let obj = self.unview(obj);
-        let obj = self.share_if_place(obj);
-        Ok(self.with_temp("<record>", obj, span, span, |cx, r| {
+        let still = args.iter().all(is_still);
+        Ok(self.with_held("<record>", obj, still, span, |cx, r| {
             let r = r.clone();
             let call = match (method, args) {
                 (std_key!(record_values), []) => {
@@ -170,26 +217,31 @@ impl FnCx<'_, '_> {
         {
             return Err((obj, key, value));
         }
-        let obj = self.share_if_place(obj);
-        let key = self.share_if_place(key);
-        Ok(self.with_temp("<record>", obj, span, span, |cx, r| {
-            cx.with_temp("<key>", key, span, span, |cx, k| {
-                let call = |cx: &mut Self, v: &[ast::Expr]| {
-                    let obj = cx.expr(r, None, Want::Borrow);
-                    let args: Vec<_> = std::iter::once(k).chain(v).cloned().collect();
-                    match cx.record_trap_call(obj, method, &args, span) {
-                        Ok(h) => h,
-                        Err(_) => panic!("ICE: a keyed record operation counted once only"),
+        let value_still = match &value {
+            Some(v) => is_held(v),
+            None => rest.iter().all(is_still),
+        };
+        let key_still = is_held(&key);
+        Ok(
+            self.with_held("<record>", obj, key_still && value_still, span, |cx, r| {
+                cx.with_held("<key>", key, value_still, span, |cx, k| {
+                    let call = |cx: &mut Self, v: &[ast::Expr]| {
+                        let obj = cx.expr(r, None, Want::Borrow);
+                        let args: Vec<_> = std::iter::once(k).chain(v).cloned().collect();
+                        match cx.record_trap_call(obj, method, &args, span) {
+                            Ok(h) => h,
+                            Err(_) => panic!("ICE: a keyed record operation counted once only"),
+                        }
+                    };
+                    match value {
+                        Some(v) => cx.with_temp("<value>", v, span, span, |cx, v| {
+                            call(cx, std::slice::from_ref(v))
+                        }),
+                        None => call(cx, rest),
                     }
-                };
-                match value {
-                    Some(v) => cx.with_temp("<value>", v, span, span, |cx, v| {
-                        call(cx, std::slice::from_ref(v))
-                    }),
-                    None => call(cx, rest),
-                }
-            })
-        }))
+                })
+            }),
+        )
     }
 
     /// `e`, a record spread into a literal: read through a proxy's traps first, where their
