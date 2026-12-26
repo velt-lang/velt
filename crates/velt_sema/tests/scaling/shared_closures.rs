@@ -48,6 +48,69 @@ fn what_closures_call_is_walked_once() {
     );
 }
 
+/// `n` classes that each keep the same state, and `n` closures that each capture one of them and call
+/// the same `n` functions with it, as the components of a user interface do.
+fn closures_of_many_types(n: usize) -> String {
+    let program = closures_into_one_graph(n);
+    let (functions, _) = program.split_once("function main()").unwrap();
+    let classes: String = (0..n)
+        .map(|i| {
+            format!("class C{i} {{ id = {i}; state: State; constructor(s: State) {{ this.state = s; }} }}\n")
+        })
+        .collect();
+    let closures: String = (0..n)
+        .map(|i| {
+            format!(
+                "  const c{i} = new C{i}(s);\n  list.push((k: number) => walk0(c{i}.state, k) + c{i}.id);\n"
+            )
+        })
+        .collect();
+    format!(
+        "{functions}{classes}function main() {{\n  const s: State = {{ names: [\"a\"], seen: new Map() }};\n  \
+         const run = shared((x: number) => x + 1);\n  const list: ((k: number) => number)[] = [];\n\
+         {closures}  let sum = run(1);\n  for (const k of list) sum += k(8);\n  console.log(sum);\n}}\n"
+    )
+}
+
+/// Whether a function changes what it is given was asked anew for each type of value captured.
+#[test]
+fn what_closures_of_many_types_call_is_walked_once() {
+    let walks = || [check_work().change_walks];
+    let load = |n| load_src(&closures_of_many_types(n));
+    assert_linear_counted(&[20, 80], load, ["walks"], walks, 1.5);
+}
+
+/// `n` functions that each call the next, and a closure into each.
+fn closures_into_one_chain(n: usize) -> String {
+    let functions: String = (0..n)
+        .map(|i| {
+            let next = match i + 1 < n {
+                true => format!("step{}(s, d + 1)", i + 1),
+                false => "d".to_string(),
+            };
+            format!("function step{i}(s: State, d: number): number {{\n  return s.names.length + {next};\n}}\n")
+        })
+        .collect();
+    let closures: String = (0..n)
+        .map(|i| format!("  list.push((k: number) => step{i}(s, k));\n"))
+        .collect();
+    format!(
+        "interface State {{ names: string[] }}\n{functions}function main() {{\n  \
+         const s: State = {{ names: [\"a\"] }};\n  const run = shared((x: number) => x + 1);\n  \
+         const list: ((k: number) => number)[] = [];\n{closures}  let sum = run(1);\n  \
+         for (const k of list) sum += k(8);\n  console.log(sum);\n}}\n"
+    )
+}
+
+/// A walk that ended 48 calls down kept nothing of what it found, so each closure into a chain
+/// longer than that walked 48 functions.
+#[test]
+fn what_closures_into_a_long_chain_call_is_walked_once() {
+    let walks = || [check_work().change_walks];
+    let load = |n| load_src(&closures_into_one_chain(n));
+    assert_linear_counted(&[40, 160], load, ["walks"], walks, 1.5);
+}
+
 /// [`closures_into_one_graph`] with each closure put in `shared(...)` itself, and (`changes`) changing
 /// what it captured after the calls.
 fn crossing_into_one_graph(n: usize, changes: bool) -> String {

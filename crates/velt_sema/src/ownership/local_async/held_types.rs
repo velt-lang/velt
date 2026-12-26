@@ -75,6 +75,11 @@ fn holds_part(cx: &mut Ctx, part: TyId, root: TyId, memo: &Memo) -> bool {
     both.any(|&t| !plain(cx, t) && !open(cx, t))
 }
 
+/// May a value of type `t` hold one of any type?
+pub(super) fn holds_any(cx: &mut Ctx, t: TyId, memo: &Memo) -> bool {
+    held_types(cx, t, memo).open
+}
+
 /// The types a value of type `t` may be or hold, through fields (also of subclasses), elements,
 /// entries, union members and interface implementations.
 pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &Memo) -> Rc<Held> {

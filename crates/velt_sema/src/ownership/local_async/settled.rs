@@ -7,13 +7,20 @@
 //! the answer for it is still open, and the ones on the way read "none so far". So "none" is kept
 //! when the first of such a cycle is done and found none either; where that one does find a
 //! change, the others are forgotten and walked again when they are asked for.
+//!
+//! The answer depends on the type of the captured value, by what that may hold ([`can_hold`]): a program
+//! whose classes each keep the same state, and whose closures each capture one of them, asked about
+//! every function once per class. So it is asked first about a value that may hold anything
+//! ([`changes_kept`]).
+//!
+//! [`can_hold`]: super::held_types::can_hold
 
 use rustc_hash::FxHashMap;
 
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, FnDef, TyId};
 
-use super::changes::{changes, Memo, Roots};
+use super::changes::{changes, param_changes, Memo, Roots, MAX_DEPTH};
 
 /// The function, the parameter, whether the argument may be the captured value itself, and that
 /// value's type.
@@ -112,6 +119,66 @@ impl Settled {
             }
         }
     }
+}
+
+/// [`super::changes::callee_changes`] with answers kept. Where a value that may hold anything (an
+/// `any`) is not changed, none is, whatever its type. Every such question comes before the one it
+/// answers, so that a change settled for one type is settled for the `any` as well.
+pub(super) fn changes_kept(
+    cx: &mut Ctx,
+    (d, i, direct, root): Key,
+    depth: u32,
+    memo: &mut Memo,
+) -> Option<String> {
+    // Not where only a known change counts: an `any` is then not taken to hold the value.
+    let any = cx.any_type().filter(|&any| !memo.exact && any != root);
+    let Some(any) = any else {
+        return asked(cx, (d, i, direct, root), depth, memo);
+    };
+    // A function is told apart from what holds one (`super::reach::reaches`), an `any` is not.
+    if super::held_types::holds_any(cx, root, memo) && !super::types::fn_like(cx, root) {
+        return asked(cx, (d, i, direct, any), depth, memo);
+    }
+    asked(cx, (d, i, true, any), depth, memo)?;
+    asked(cx, (d, i, direct, root), depth, memo)
+}
+
+/// Is it settled before this walk ([`Memo::before`]) that there is no change for `key`: for the value's
+/// own type, or for one that may hold anything?
+pub(super) fn settled_unchanged(cx: &mut Ctx, key: Key, memo: &Memo) -> bool {
+    let Some(s) = &memo.before else { return false };
+    let (d, i, direct, _) = key;
+    let any = cx.any_type().filter(|_| !memo.exact);
+    s.unchanged(&key)
+        || any.is_some_and(|any| {
+            s.unchanged(&(d, i, true, any)) || !direct && s.unchanged(&(d, i, false, any))
+        })
+}
+
+/// Does a walk end `depth` calls down? With [`Memo::deep`] only where the stack does.
+pub(super) fn too_deep(cx: &Ctx, depth: u32, memo: &Memo) -> bool {
+    match memo.deep {
+        true => crate::body::returns::stack_exhausted(cx),
+        false => depth > MAX_DEPTH,
+    }
+}
+
+fn asked(cx: &mut Ctx, key: Key, depth: u32, memo: &mut Memo) -> Option<String> {
+    let too_deep = too_deep(cx, depth, memo);
+    let s = memo.settled.as_mut()?;
+    if let Some(r) = s.known(&key) {
+        return r;
+    }
+    if too_deep {
+        s.cut();
+        return None;
+    }
+    s.enter(key);
+    let r = param_changes(cx, key, depth, memo);
+    if let Some(s) = &mut memo.settled {
+        s.leave(r.clone());
+    }
+    r
 }
 
 /// What the checks that report an error ask with first, one for all the bodies they look at
