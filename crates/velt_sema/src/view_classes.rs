@@ -47,8 +47,10 @@ impl Ctx<'_> {
     /// whose values are converted to `any`, or one that extends it: `ctx as unknown as Marked` of
     /// a `ctx: Ctx` views the object `ctx` is.
     fn iface_objects(&mut self) -> Vec<TyId> {
-        let ifaces: FxHashSet<DefId> = (self.object_impls.views.ifaces.iter())
-            .filter_map(|&t| match self.ty.kind(t) {
+        let mut ifaces = self.object_impls.views.ifaces.clone();
+        self.own_sources(&mut ifaces);
+        let ifaces: FxHashSet<DefId> = (ifaces.into_iter())
+            .filter_map(|t| match self.ty.kind(t) {
                 TyKind::Dyn(i, _) => Some(*i),
                 _ => None,
             })

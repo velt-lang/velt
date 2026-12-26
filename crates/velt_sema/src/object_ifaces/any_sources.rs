@@ -100,7 +100,7 @@ impl Ctx<'_> {
             return;
         }
         crate::body::lazy_std::prepare_walk(self);
-        let has = |d| crate::body::lazy_std::walks(self, d);
+        let has = |d| crate::units::has_code(self, d);
         let mut reached: Vec<TyId> = (self.unit_sums.any_types.iter())
             .filter(|(t, users)| !self.object_impls.own.contains(t) && users.any(has))
             .map(|(t, _)| *t)

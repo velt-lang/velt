@@ -143,3 +143,58 @@ fn an_object_std_converts_to_any_is_none_the_program_converts() {
     assert_eq!(whole.1, "corners tinted 2\nplain\n", "{}", whole.2);
     assert_eq!(run(OPTIONS, "2"), whole);
 }
+
+/// The other way round: an object that only std's code converts to an `any`, which the program has
+/// through a map, an error's cause, a rejection, a task's store, a replacer or a callback. A cast of
+/// it is a view: a write through that is one to the object itself.
+const THROUGH_STD: &str = r#"import { AsyncLocalStorage } from "velt/async_context";
+
+interface Options {
+  name?: string;
+  format?: number;
+  extra?: string;
+}
+
+function rename(v: unknown, to: string): void {
+  const o = v as Options;
+  o.name = to;
+}
+
+const how = { format: 2, name: "own" };
+const held = new Map<string, unknown>([["how", how]]);
+rename(held.get("how"), "map");
+console.log(how.name);
+
+rename(new Error("e", { cause: how }).cause, "cause");
+console.log(how.name);
+
+await Promise.reject(how).catch((reason: unknown) => rename(reason, "reason"));
+console.log(how.name);
+
+const store = new AsyncLocalStorage<unknown>();
+store.run(how, () => rename(store.getStore(), "store"));
+console.log(how.name);
+
+rename(Object.values({ how })[0], "values");
+console.log(how.name);
+
+JSON.stringify(how, (key: string, value: unknown) => {
+  if (key === "") {
+    rename(value, "replacer");
+  }
+  return value;
+});
+console.log(how.name);
+
+const same: any = (x: any) => x;
+[0].forEach(() => rename(same(how), "callback"));
+console.log(how.name);
+"#;
+
+#[test]
+fn an_object_the_program_converts_through_std_is_its_own() {
+    let whole = run(THROUGH_STD, "off");
+    let want = "map\ncause\nreason\nstore\nvalues\nreplacer\ncallback\n";
+    assert_eq!(whole.1, want, "{}", whole.2);
+    assert_eq!(run(THROUGH_STD, "2"), whole);
+}
