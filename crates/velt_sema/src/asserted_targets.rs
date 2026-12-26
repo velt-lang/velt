@@ -52,21 +52,9 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Asserted {
         crate::par::module_weight(modules),
         |&(m, marked)| {
             let mut w = Rewrite::default();
-            let mut ast = m.ast.clone();
-            if marked {
-                ast.items.iter_mut().for_each(|i| w.item(i));
-            }
-            let m = SourceModule {
-                path: m.path.clone(),
-                is_std: m.is_std,
-                package: m.package.clone(),
-                worker_class: m.worker_class,
-                extra: m.extra,
-                file: m.file,
-                ast,
-                imports: m.imports.clone(),
-                jsx_runtime: m.jsx_runtime.clone(),
-                lazy_bodies: m.lazy_bodies.clone(),
+            let m = match marked {
+                true => m.changed(|items| items.iter_mut().for_each(|i| w.item(i))),
+                false => m.clone(),
             };
             (m, w.rmw)
         },
