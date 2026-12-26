@@ -20,6 +20,7 @@ use velt_common::Span;
 use super::super::local_async::targets::{
     method_name, targets_by_name, targets_for, Literals, Target,
 };
+use super::hidden::Hidden;
 use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId};
 
@@ -50,6 +51,9 @@ pub(super) struct Dispatch {
     /// The method each call with closures among its targets runs (`Firer.fire`), which a
     /// message names: an object literal's function has no name of its own.
     shown: FxHashMap<Span, String>,
+    /// The methods each call runs without naming them (`super::hidden`), with the argument each
+    /// runs on.
+    hidden: FxHashMap<Span, Vec<(DefId, usize)>>,
     /// The closures made in the bodies resolved, whose captures the summaries ask for.
     pub(super) made: FxHashSet<DefId>,
 }
@@ -63,20 +67,21 @@ impl Dispatch {
         from: Option<FxHashSet<DefId>>,
     ) -> (Option<FxHashSet<DefId>>, Dispatch) {
         let lits: OnceCell<Literals> = OnceCell::new();
+        let hidden = Hidden::default();
         let mut out = Dispatch {
             unit: Some(cx.ty.unit),
             ..Dispatch::default()
         };
         let Some(from) = from else {
             for d in program_fns(cx) {
-                out.resolve(cx, &lits, d, &mut |_| {});
+                out.resolve(cx, (&lits, &hidden), d, &mut |_| {});
             }
             return (None, out);
         };
         let mut todo: Vec<DefId> = from.iter().copied().collect();
         let mut seen = from;
         while let Some(d) = todo.pop() {
-            out.resolve(cx, &lits, d, &mut |g| {
+            out.resolve(cx, (&lits, &hidden), d, &mut |g| {
                 if seen.insert(g) {
                     todo.push(g);
                 }
@@ -90,7 +95,7 @@ impl Dispatch {
     fn resolve(
         &mut self,
         cx: &Ctx,
-        lits: &OnceCell<Literals>,
+        (lits, hidden): (&OnceCell<Literals>, &Hidden),
         d: DefId,
         found: &mut dyn FnMut(DefId),
     ) {
@@ -126,6 +131,11 @@ impl Dispatch {
             let E::Call { callee, args } = &e.kind else {
                 return;
             };
+            let runs = hidden.targets(cx, callee, args);
+            if !runs.is_empty() {
+                runs.iter().for_each(|r| found(r.0));
+                self.hidden.insert(e.span, runs);
+            }
             if let Callee::Def(g, _) = callee {
                 found(*g);
                 return;
@@ -167,6 +177,11 @@ impl Dispatch {
     /// does not take first; empty when they are not known.
     pub(super) fn targets(&self, span: Span) -> &[Target] {
         self.calls.get(&span).map_or(&[], |t| t.as_slice())
+    }
+
+    /// The methods the call at `span` runs without naming them, with the argument each runs on.
+    pub(super) fn hidden(&self, span: Span) -> &[(DefId, usize)] {
+        self.hidden.get(&span).map_or(&[], |t| t.as_slice())
     }
 
     /// Were the targets of the dispatched call at `span` found by name, so not known completely?
