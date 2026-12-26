@@ -21,7 +21,9 @@
 pub(crate) mod asked;
 pub(crate) mod at;
 pub(crate) mod body_facts;
+pub(crate) mod carried;
 pub(crate) mod codec;
+pub(crate) mod difference;
 pub(crate) mod disk;
 pub(crate) mod fit;
 pub(crate) mod glue;

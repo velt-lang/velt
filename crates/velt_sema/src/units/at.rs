@@ -52,6 +52,13 @@ pub(crate) fn own_key(std_key: u64) -> u64 {
     found.map_or(std_key, |s| s.own)
 }
 
+/// The toolchain's directory of units, where what is kept under `std_key` is there.
+pub(crate) fn toolchain_dir(std_key: u64) -> Option<PathBuf> {
+    let shipped = SHIPPED.lock().unwrap_or_else(|e| e.into_inner());
+    let found = shipped.iter().find(|s| s.key == std_key);
+    found.map(|s| s.dir.clone())
+}
+
 /// Is `path` in a toolchain's directory of units ([`units_shipped`])?
 pub(crate) fn read_only(path: &Path) -> bool {
     let shipped = SHIPPED.lock().unwrap_or_else(|e| e.into_inner());
