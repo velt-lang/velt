@@ -1,0 +1,61 @@
+// A function read from a property of an object, kept in another object's literal beside a class
+// with a method of the same name that uses `this`: a read that gives a field is none of the
+// method (#7409).
+class Book {
+  readonly #n: number = 3;
+
+  page(n: number): number {
+    return n + this.#n;
+  }
+}
+
+type Kind = { name: string; page: (n: number) => number };
+
+type Maybe = { page?: (n: number) => number };
+
+class Shelf {
+  page: (n: number) => number;
+
+  constructor(page: (n: number) => number) {
+    this.page = page;
+  }
+}
+
+const k: Kind = { name: "a", page: (n) => n * 2 };
+const book = new Book();
+
+const read: Kind = { name: "read", page: k.page };
+console.log(read.page(2), book.page(1));
+
+const { page } = k;
+const taken: Kind = { name: "taken", page };
+console.log(taken.page(3));
+
+function renamed({ name, page }: Kind): Kind {
+  return { name: name + "!", page };
+}
+
+console.log(renamed(k).name, renamed(k).page(4));
+
+const listed = [k, read].map((o) => ({ name: o.name, page: o.page }));
+for (const { name, page } of listed) {
+  const again: Kind = { name, page };
+  console.log(name, again.page(5));
+}
+
+const maybe: Maybe | undefined = listed.length > 1 ? { page: k.page } : undefined;
+const chained: Maybe = { page: maybe?.page };
+console.log(chained.page?.(6));
+
+const shelf = new Shelf(k.page);
+const held: Kind = { name: "held", page: shelf.page };
+console.log(held.page(7));
+
+// A property that is no function at all.
+const doc = { page: 7 };
+
+function made(page: (n: number) => number): Kind {
+  return { name: "made", page };
+}
+
+console.log(doc.page, made((n) => n + 1).page(8));
