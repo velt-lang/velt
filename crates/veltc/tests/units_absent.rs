@@ -82,12 +82,20 @@ fn a_debug_build_from_the_unit_lowers_no_more_for_them() {
             .find(|l| l.starts_with("velt-lower: pass ") && l.ends_with(" statements"))
             .unwrap_or_else(|| panic!("no pass in\n{err}"));
         // `pass 1: 74.3 ms, 1762 functions, 19907 blocks, 28080 statements`, without the time.
-        last.split_once(" ms, ")
-            .expect("the pass's size")
-            .1
-            .to_string()
+        let sizes = last.split_once(" ms, ").expect("the pass's size").1;
+        let size: Vec<usize> = (sizes.split(", "))
+            .filter_map(|n| n.split(' ').next()?.parse().ok())
+            .collect();
+        <[usize; 3]>::try_from(size).unwrap_or_else(|_| panic!("no three sizes in {last}"))
     };
-    assert_eq!(lowered("always"), lowered("off"));
+    let (unit, whole) = (lowered("always"), lowered("off"));
+    // The whole build also makes the class objects of `WeakMap`, `WeakSet` and `WeakRef`, which
+    // the program doesn't have: the unit leaves them out, and may do so with others.
+    let no_more = unit[0] == whole[0] && unit[1] <= whole[1] && unit[2] <= whole[2];
+    assert!(
+        no_more,
+        "functions, blocks, statements: {unit:?} from the unit, {whole:?} whole"
+    );
 }
 
 /// A class of std's that no code of the program names is still told: one std gives an object of,
