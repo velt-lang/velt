@@ -44,6 +44,9 @@ macro_rules! with_object_hooks {
             any_values => lang_hooks_any_object, "anyValues", sig((&any) -> [any]);
             /// `Object.entries(o)` of an `any` (`velt_sema` `object_keys.rs`).
             any_entries => lang_hooks_any_object, "anyEntries", sig((&any) -> [tuple(string, any)]);
+            /// `(names, values, plan, given)`: the attributes of a host element with a spread that may
+            /// give names no type has (`velt_sema` `jsx/open_spread.rs`).
+            attrs_spread => lang_hooks_attrs_spread, "attrsSpread", sig(<A>(&mut [string], &mut [A], &[string], &[[tuple(string, any)]], bool) -> void);
             /// `Object.getPrototypeOf(v)` of an `any` holding no class instance (`object_prototypes.rs`).
             any_prototype => lang_hooks_any_object, "anyPrototype", sig((&any) -> or_null(ObjectPrototype));
             /// `Object.getPrototypeOf(r)` of an `any` holding a record.

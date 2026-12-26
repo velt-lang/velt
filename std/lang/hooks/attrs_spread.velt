@@ -1,0 +1,122 @@
+// velt/lang/hooks (internal): the attributes a spread gives a host element (`<p {...o}>`) by names no
+// type has: a record's keys, and those an object has that its type lacks (velt_sema
+// `jsx/open_spread.rs`, #6973). Loaded for a program with such a spread.
+
+import { anyString } from "velt/lang/hooks/any_text";
+
+/**
+ * Puts what the spreads `given` give into an element's attributes, `names` and their `values`, which
+ * hold what is written and what the spreads' types name, the last value of each. `plan` is the
+ * element as written: a name, or for the next of `given` a `*` and the names its type has, a `\0` after
+ * each. A name stays where it is first given and has the value given last, as in an object literal.
+ * `every`: the provider takes any value by any name; else what no HTML attribute can be is left out,
+ * as react-dom leaves it out.
+ */
+export function attrsSpread<V>(
+  names: string[],
+  values: V[],
+  plan: string[],
+  given: [string, any][][],
+  every: bool,
+): void {
+  if (given.every((g) => g.length === 0)) {
+    return;
+  }
+  const written = names.slice();
+  const last = values.slice();
+  names.length = 0;
+  values.length = 0;
+  let next = 0;
+  for (const part of plan) {
+    if (!part.startsWith("*")) {
+      put(names, values, part, last[written.indexOf(part)]);
+      continue;
+    }
+    const typed = part.slice(1).split("\0");
+    typed.pop();
+    const entries = given[next++];
+    if (entries.length === 0) {
+      for (const name of typed) {
+        put(names, values, name, last[written.indexOf(name)]);
+      }
+    }
+    for (const [name, value] of entries) {
+      if (typed.includes(name)) {
+        put(names, values, name, last[written.indexOf(name)]);
+        continue;
+      }
+      if (name === "key" || (!every && !attribute(name))) {
+        continue;
+      }
+      if (every) {
+        put(names, values, name, value as V);
+        continue;
+      }
+      const kind = typeof value;
+      if (value == null || kind === "function" || kind === "symbol") {
+        drop(names, values, name);
+      } else if (kind === "object" && name === "style") {
+        const style: any = declarations(value);
+        put(names, values, name, style as V);
+      } else if (kind === "object" || kind === "bigint") {
+        const text: any = anyString(value, "");
+        put(names, values, name, text as V);
+      } else {
+        put(names, values, name, value as V);
+      }
+    }
+  }
+}
+
+function put<V>(names: string[], values: V[], name: string, value: V): void {
+  const i = names.indexOf(name);
+  if (i < 0) {
+    names.push(name);
+    values.push(value);
+  } else {
+    values[i] = value;
+  }
+}
+
+/** The object form of a `style`: its texts and numbers, as the types of a provider have it. */
+function declarations(style: any): Record<string, string | f64> {
+  const out: Record<string, string | f64> = {};
+  for (const [name, value] of Object.entries(style)) {
+    if (typeof value === "string" || typeof value === "number") {
+      out[name] = value;
+    }
+  }
+  return out;
+}
+
+/** A nothing takes the attribute away that an earlier part gave. */
+function drop<V>(names: string[], values: V[], name: string): void {
+  const i = names.indexOf(name);
+  if (i >= 0) {
+    names.splice(i, 1);
+    values.splice(i, 1);
+  }
+}
+
+/**
+ * May `name` be written in a tag? Not one that would end it or the name there (a key may be a user's
+ * text), nor what is no attribute: an event handler, which needs a function, and React's own props.
+ */
+function attribute(name: string): bool {
+  if (name === "" || name === "children" || name === "ref" || name === "dangerouslySetInnerHTML") {
+    return false;
+  }
+  if (name.length > 2 && name.slice(0, 2).toLowerCase() === "on") {
+    return false;
+  }
+  for (let i: usize = 0; i < name.length; i++) {
+    const c = name.charCodeAt(i as i64);
+    // Control characters, a space, `"`, `'`, `/`, `<`, `=`, `>` and what is above ASCII's end.
+    if (
+      c <= 32 || c === 34 || c === 39 || c === 47 || (c >= 60 && c <= 62) || (c >= 127 && c < 160)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}

@@ -155,6 +155,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The static members of a class held as `any` (#5478), demanded where the program uses such a
     // class as a plain value.
     "std/lang/hooks/class_statics",
+    // What a spread gives a host element by names no type has (#6973), demanded by sema's call for one.
+    "std/lang/hooks/attrs_spread",
     // The inline `Mutex` lock (#2196), demanded by a `Mutex`'s `with` (`Construct::Mutex`).
     "std/lang/hooks/mutex",
     // Its waiting, which mutex.velt calls by role, and its checked lock.
