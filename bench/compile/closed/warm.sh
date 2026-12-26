@@ -1,0 +1,1 @@
+O=/home/user/build/ab; export VELT_HOME=$O/home$1; V=$O/inst$1/bin/veltc; $V cache warm 2>&1 | tail -1; for i in $(seq 1 60); do R=$($V cache warm 2>&1 | tail -1); case "$R" in *another*) sleep 10;; *) echo "$R"; break;; esac; done; du -sh $VELT_HOME | cut -f1
