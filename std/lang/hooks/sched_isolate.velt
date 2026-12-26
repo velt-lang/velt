@@ -268,7 +268,8 @@ export function ask(): void {
 
 /**
  * The snapshot the last install on this thread took (`ask`, then its access of module state): its
- * tasks reach the workers' copies of it (sched_isolate_pin.velt `next`).
+ * tasks reach the workers' copies of it (sched_isolate_pin.velt `next`). 0 in a program without
+ * async code alone (`takenId`); `next` stops one that starts a task without a snapshot.
  */
 export function taken(): u64 {
   return TAKEN.get();
