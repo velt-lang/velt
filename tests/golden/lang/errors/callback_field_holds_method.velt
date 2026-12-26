@@ -1,0 +1,23 @@
+// A function read from a property, kept in an object literal, where a class's method that uses
+// `this` does reach the property, through the bound of a type parameter, which the class
+// implements (#7409).
+interface Paged {
+  name: string;
+  page: (n: number) => number;
+}
+
+class Book implements Paged {
+  k = 3;
+  name = "book";
+
+  page(n: number): number {
+    return n + this.k;
+  }
+}
+
+function keep<T extends Paged>(o: T): number {
+  const again = { name: "b", k: 100, page: o.page };
+  return again.page(2);
+}
+
+console.log(keep(new Book()));

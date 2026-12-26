@@ -1,0 +1,1 @@
+callback_field_assigned_method.velt:15:42: error: the value of property `page` is a function not written in the literal, and a method named `page` may use `this`, so it is not supported yet
