@@ -224,6 +224,11 @@ pub(crate) fn used(path: &Path, meta: &fs::Metadata) -> SystemTime {
         .unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
+/// The sidecar of the file entry at `path`, as it is on disk.
+pub(crate) fn sidecar_of(path: &Path) -> Option<fs::Metadata> {
+    fs::metadata(sidecar(path)).ok()
+}
+
 /// Whether the file entry at `path` matches its sidecar.
 fn check_file(path: &Path) -> bool {
     let header = fs::read(sidecar(path)).ok();
