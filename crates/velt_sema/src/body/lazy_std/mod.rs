@@ -296,6 +296,8 @@ pub(crate) struct Lazy {
     /// and whether the program's own code puts a type parameter's value into one.
     dyn_held: FxHashSet<TyId>,
     dyn_generic: bool,
+    /// Whether the program names `Symbol.toStringTag` (`Ctx::names_string_tag`), once looked for.
+    tag_named: Option<bool>,
     /// The program's own code puts an array, or a value holding one, into an `any`.
     dyn_array: bool,
     /// Live types found unable to reach themselves (`live_constructs.rs` `may_cycle`), while
@@ -360,6 +362,7 @@ impl Lazy {
             float_text: false,
             dyn_held: FxHashSet::default(),
             dyn_generic: false,
+            tag_named: None,
             dyn_array: false,
             cycle_closed: FxHashSet::default(),
             cycle_seen: ((0, 0), (false, false), (0, 0)),
@@ -738,7 +741,7 @@ crate::units::codec::structs! {
     Lazy {
         on, check_all, jit, check_only, modules, asked_hooks, subclasses, user_record, own_record, generic_any,
         record_conversion, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
-        dyn_generic, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
+        dyn_generic, tag_named, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
         literal_generic_box, literal_scan_from,
         units_live_memo, units_live_constructs, units_loaded_memo,
