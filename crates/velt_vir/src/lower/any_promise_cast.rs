@@ -94,7 +94,7 @@ impl FnLower<'_, '_> {
     /// type `ty`): a typed `Promise<T>` that `v` holds (the commonest) is awaited itself, as
     /// before the cast converted, with no wrapper; anything else is cast (`any_to_promise`) and
     /// that awaited. Both take the same turns: a wrapper polls the promise it holds itself.
-    /// `None` when the cast is no such cast, or the cast's type is the held one's.
+    /// `None` when the cast is no such cast.
     pub(in crate::lower) fn await_any_promise_cast(
         &mut self,
         inner: &hir::Expr,
@@ -116,8 +116,7 @@ impl FnLower<'_, '_> {
         let never = self.cx.intern(TyKind::Never);
         let plain = self.cx.intern(TyKind::Promise(t, never));
         let plain = self.cx.canon(plain);
-        if plain == ty
-            || !self.cx.is_dynamic(from)
+        if !self.cx.is_dynamic(from)
             || self.cx.mentions_ph(ty)
             || !self.cx.executor_loaded()
             || matches!(a.kind, hir::ExprKind::ToDyn { .. })
