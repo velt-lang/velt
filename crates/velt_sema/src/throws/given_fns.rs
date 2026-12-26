@@ -26,7 +26,9 @@ pub(super) fn given_at(cx: &mut Ctx, d: DefId, g: DefId, span: Span) -> Option<V
     let mut out = vec![];
     for args in calls_at(cx, d, g, span)? {
         for &p in &through {
-            let arg = peel(args.get(p)?);
+            let arg = args.get(p)?;
+            let held = held_fn(cx, d, arg);
+            let arg = peel(held.as_ref().unwrap_or(arg));
             match &arg.kind {
                 E::Closure(f) => out.push(ThrowSrc::Call(*f, vec![], arg.span)),
                 E::FnRef(f, targs) => out.push(ThrowSrc::Call(*f, targs.clone(), arg.span)),
@@ -37,6 +39,45 @@ pub(super) fn given_at(cx: &mut Ctx, d: DefId, g: DefId, span: Span) -> Option<V
         }
     }
     Some(out)
+}
+
+/// What the `const` `x` of the body of `d` holds (`const desc = (a, b) => b - a; xs.sort(desc)`).
+fn held_fn(cx: &Ctx, d: DefId, x: &hir::Expr) -> Option<hir::Expr> {
+    let E::Local(l, _) = peel(x).kind else {
+        return None;
+    };
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return None;
+    };
+    if f.body.locals[l.0 as usize].mutable {
+        return None;
+    }
+    struct Init(LocalId, Option<hir::Expr>);
+    impl crate::visit_ref::Visit for Init {
+        fn stmt(&mut self, s: &hir::Stmt) {
+            if let hir::StmtKind::Let { local, init } = &s.kind {
+                if *local == self.0 {
+                    self.1.clone_from(init);
+                }
+            }
+        }
+    }
+    let mut init = Init(l, None);
+    crate::visit_ref::block(&f.body.block, &mut init);
+    init.1
+}
+
+/// The locals of `f` that its body assigns.
+fn assigned(f: &hir::FnDef) -> FxHashSet<LocalId> {
+    let mut out = FxHashSet::default();
+    crate::visit_ref::exprs(&f.body.block, &mut |e| {
+        if let E::Assign { place, .. } = &e.kind {
+            if let E::Local(l, _) = place.kind {
+                out.insert(l);
+            }
+        }
+    });
+    out
 }
 
 /// Is what is awaited at `span` in the body of `d` a promise that std made of a value, which never
@@ -187,14 +228,7 @@ fn param_locals(cx: &Ctx, g: DefId) -> Held {
     let Some(Def::Fn(f)) = &cx.defs[g.0 as usize] else {
         return Held::default();
     };
-    let mut written = FxHashSet::default();
-    crate::visit_ref::exprs(&f.body.block, &mut |e| {
-        if let E::Assign { place, .. } = &e.kind {
-            if let E::Local(l, _) = place.kind {
-                written.insert(l);
-            }
-        }
-    });
+    let written = assigned(f);
     let locals = f.params.iter().map(|p| p.local).enumerate();
     locals
         .filter(|(_, l)| !written.contains(l))

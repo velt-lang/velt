@@ -118,3 +118,20 @@ fn a_walk_that_goes_on_ends_where_one_from_the_roots_does() {
         assert_eq!(out, want, "{src}\n{err}");
     }
 }
+
+/// The adapter of a function field an `any` is given may throw what the function does, a value that is
+/// no `Error` too: found after `Error` was, which then has the class of such a value beside it.
+#[test]
+fn a_walk_that_goes_on_has_the_class_of_a_thrown_value() {
+    let dir = test_dir::TestDir::new();
+    let src = "const x: any = 5;\nconst o = x as { a: number; f: (n: number) => string };\n\
+               console.log(o.a);\n";
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let ran = velt(dir.path(), "run").output().unwrap();
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("Uncaught TypeError") && !err.contains("ICE"),
+        "{err}"
+    );
+}

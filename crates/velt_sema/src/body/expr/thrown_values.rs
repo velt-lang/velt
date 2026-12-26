@@ -379,6 +379,10 @@ impl FnCx<'_, '_> {
             } => args.iter().any(|a| self.is_plain_catch(a)),
             _ => self.is_plain_catch(a),
         };
+        // `(e as any).k` is asked of the thrown value, whatever its class.
+        if !self.f.generic_tested.contains(&obj.span) {
+            return false;
+        }
         match &obj.kind {
             H::Call {
                 callee: hir::Callee::Def(d, _),

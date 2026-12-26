@@ -16,6 +16,8 @@ pub(super) fn note_std_uses(cx: &mut Ctx, noted: Vec<String>, guarded: Vec<(Stri
     if own_json && !cx.lazy.live.std_noted.contains(OWN_TO_JSON) {
         cx.note_dyn_members(None);
     }
+    let made = noted.iter().any(|n| n == THROWN_MADE);
+    let made = made && !cx.lazy.live.std_noted.contains(THROWN_MADE);
     let live = &mut cx.lazy.live;
     let mut new = false;
     for n in noted {
@@ -33,6 +35,11 @@ pub(super) fn note_std_uses(cx: &mut Ctx, noted: Vec<String>, guarded: Vec<(Stri
             .partition(|(n, _)| live.std_noted.contains(n));
         live.std_guarded = still;
         live.todo.extend(now.into_iter().map(|(_, d)| d));
+    }
+    // `Error` found live before took it for no subclass ([`lives_with_its_base`]).
+    let error = cx.prelude_adt("Error");
+    if made && error.is_some_and(|e| cx.lazy.live.adts.contains(&e)) {
+        live_thrown_value(cx);
     }
 }
 
@@ -52,7 +59,10 @@ pub(super) fn live_type_error(cx: &mut Ctx, w: &mut super::Walk) {
 /// Notes the facts std's prebuilt object notes in its code, which no walk sees (`crate::entries`).
 pub(crate) fn note_facts(cx: &mut Ctx, facts: &[String]) {
     note_std_uses(cx, facts.to_vec(), vec![]);
-    thrown_value_noted(cx, facts);
+    // std's prebuilt object, whose code no walk sees, may make one.
+    if facts.iter().any(|f| f == THROWN_MADE) {
+        live_thrown_value(cx);
+    }
 }
 
 /// [`note_facts`], for each entry met: nothing where they are noted.
@@ -134,11 +144,8 @@ pub(crate) fn never_made(cx: &Ctx, d: DefId) -> bool {
     lazy && !cx.lazy.live.adts.contains(&d)
 }
 
-/// std's prebuilt object, whose code no walk sees, may make one: it is live.
-fn thrown_value_noted(cx: &mut Ctx, facts: &[String]) {
-    if !facts.iter().any(|f| f == THROWN_MADE) {
-        return;
-    }
+/// The class [`THROWN_VALUE`] is live.
+fn live_thrown_value(cx: &mut Ctx) {
     let error = cx.prelude_adt("Error");
     let below = error.and_then(|e| cx.lazy.subclasses.get(&e));
     let class = below.and_then(|s| s.iter().copied().find(|&s| is_thrown_value(cx, s)));
