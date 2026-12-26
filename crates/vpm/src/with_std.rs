@@ -5,7 +5,12 @@
 /// the package, checked and run whole and with the package in the unit, has the same output and
 /// errors. Another version of a listed package is checked with the program, as every package that
 /// isn't listed is.
-const TESTED: &[(&str, &str)] = &[("velt/net/http/server", "0.1.0")];
+const TESTED: &[(&str, &str)] = &[
+    ("velt/net/http/server", "0.1.0"),
+    // What it is called until it has that name (#6365): `velt new --template api` depends on it
+    // from the repository. No registry's package of this name is taken (`PackageGraph::stored`).
+    ("http-server", "0.1.0"),
+];
 
 /// Is `version` of the package `name` one of them? What a package calls itself is not enough:
 /// `crate::PackageGraph::stored` asks where it came from too.
@@ -18,14 +23,16 @@ mod tests {
     use super::*;
 
     /// Where a listed package is in this repository.
-    const DIRECTORIES: &[(&str, &str)] = &[("velt/net/http/server", "http-server")];
+    const DIRECTORIES: &[(&str, &str)] = &[
+        ("velt/net/http/server", "http-server"),
+        ("http-server", "http-server"),
+    ];
 
     /// A release of a listed package has to test it again and change its entry.
     #[test]
     fn a_listed_package_has_the_version_that_was_tested() {
         let packages = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
         for (name, version) in TESTED {
-            assert!(name.starts_with("velt/"), "{name} is no official package");
             let (_, directory) = (DIRECTORIES.iter())
                 .find(|(n, _)| n == name)
                 .unwrap_or_else(|| panic!("where is {name}?"));
@@ -43,7 +50,7 @@ mod tests {
     fn another_version_or_name_is_not_tested() {
         let (name, version) = TESTED[0];
         assert!(tested(name, version));
-        assert!(!tested(name, "0.1.1") && !tested("http-server", version));
+        assert!(!tested(name, "0.1.1") && !tested("server", version));
         assert!(!tested("acme/net/http/server", version));
     }
 }
