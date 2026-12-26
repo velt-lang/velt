@@ -176,16 +176,6 @@ fn function_key(isa: &dyn TargetIsa, func: &cranelift_codegen::ir::Function) -> 
 fn key_bytes(isa: &dyn TargetIsa, func: &cranelift_codegen::ir::Function) -> Vec<u8> {
     use std::hash::{Hash, Hasher};
     struct Bytes(Vec<u8>);
-    // The bytes `write` gets of a number by default, without its call: a program's functions give
-    // millions of them, which was a quarter of the time a key takes.
-    macro_rules! numbers {
-        ($($write:ident $t:ty),*) => {
-            $(#[inline]
-            fn $write(&mut self, n: $t) {
-                self.0.extend(n.to_ne_bytes());
-            })*
-        };
-    }
     impl Hasher for Bytes {
         fn finish(&self) -> u64 {
             // Only `write` is called: a `Hash` impl feeds a hasher, it doesn't read it.
@@ -194,7 +184,6 @@ fn key_bytes(isa: &dyn TargetIsa, func: &cranelift_codegen::ir::Function) -> Vec
         fn write(&mut self, bytes: &[u8]) {
             self.0.extend_from_slice(bytes);
         }
-        numbers!(write_u8 u8, write_u16 u16, write_u32 u32, write_u64 u64, write_usize usize);
     }
     let mut b = Bytes(Vec::with_capacity(16 << 10));
     func.stencil.hash(&mut b);
