@@ -117,11 +117,22 @@ impl FnCx<'_, '_> {
         }
         // `x.toFixed(2)`: a number's method (`literal_locals`).
         self.literal_use_number(&recv);
+        // `s.lastIndexOf(t, p)` with a `p` that may be NaN, which is the end of the string.
+        let recv = match self.last_index_from(recv, prop, args, exp, span) {
+            Ok(h) => return h,
+            Err(recv) => recv,
+        };
         // `s.replace(/a/g, "b")`: std/regex's method for a regex argument (`regex_args`).
         if recv.ty == self.cx.ty.str_ {
             // `s.replace(p, …)` with a `p` that may be a string or a `RegExp` at run time.
             if self.any_pattern(prop, args) {
                 return self.any_pattern_call(recv, prop, args, span);
+            }
+            // `s.replace(re, wrap(f))`: the function a call gives, made once, then as a variable's.
+            if let Some(at) = self.made_replacer(prop, args) {
+                return self.with_temp("<string>", recv, span, span, |lw, s| {
+                    lw.with_made_replacer(s, prop, args, at, exp, span)
+                });
             }
             // `s.replace("a", (m, offset) => …)`: a function as the replacement of a string
             // pattern is std's hook too, called with the same arguments.
@@ -692,6 +703,7 @@ impl FnCx<'_, '_> {
                 prop.name
             ));
         }
+        self.cx.settle_member(recv.ty, &d);
         self.cx.error(d);
         self.check_args_loose(args);
         self.error_expr(span)
