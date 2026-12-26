@@ -43,6 +43,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             reg_slot: None,
             ret_ty: None,
             throws: None,
+            never_throws: None,
+            asked_from: velt_common::Span::DUMMY,
             div_zero_bbs: vec![],
             ref_bindings: FxHashSet::default(),
             held_fns: FxHashMap::default(),
@@ -163,6 +165,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             slot_catch: false,
             finally_left: vec![],
             carrying_exits: 0,
+            leaving: Default::default(),
             held_targets: vec![],
             for_heads: vec![],
             loop_conds: 0,
@@ -319,7 +322,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ice("a frozen instance of an async function or generator");
         }
         if cx.hir.entry_of(def).is_some() {
-            return cx.declare_entry(f, caller.is_some());
+            return cx.declare_entry(def, f, caller.is_some());
         }
         if f.is_generator {
             return Self::build_gen_fn(cx, def, targs);
@@ -331,8 +334,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut lw = FnLower::bare(cx, targs.to_vec());
         lw.instance = instance;
         // The prologue (binding params and captures, copying modified params, making cells) has
-        // no source location: a debugger stopping at a function's first located code finds its
-        // params and captures bound. `lower_body` locates the code from there on.
+        // no source location: a debugger first stops where they are bound (`lower_body`).
         lw.loc = None;
         // A text helper writes its caller's site into its stops itself (track_caller.rs).
         lw.caller_loc = caller.or_else(|| {
@@ -344,7 +346,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.apart_ret = apart.then(|| lw.cx.apart_ty(ret)).flatten();
         let ret = lw.apart_ret.unwrap_or(ret);
         lw.ret_ty = Some(ret);
-        lw.throws = lw.cx.fn_throws(f, targs);
+        lw.set_throws(def, targs);
         lw.ctor_self = lw.ctor_class(def, f);
         lw.epoch_exempt = f.name.starts_with(super::epoch_sections::EPOCH_MODULE);
         lw.in_reflect = f
@@ -492,8 +494,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let vir = (vt != Ty::Unit).then(|| {
                 let pt = if indirect { Ty::Ptr } else { vt };
                 params.push(pt);
-                // Every class-typed param points to its object (not only `this`): sema's
-                // exclusivity rule covers all params alike (param_attrs.rs).
+                // Sema's exclusivity rule covers every class-typed param, as `this` (param_attrs.rs).
                 let shape = match (indirect, self.cx.is_class(ty)) {
                     (true, _) => PtrParam::Value(vt),
                     (false, true) => PtrParam::Object,

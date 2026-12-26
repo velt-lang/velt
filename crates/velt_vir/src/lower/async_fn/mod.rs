@@ -33,6 +33,7 @@ mod client_gone;
 mod context;
 mod ctor;
 mod foreign_promise;
+mod gen_close;
 mod gen_error;
 mod gen_object;
 mod gen_send;
@@ -172,7 +173,7 @@ impl Cx<'_> {
     /// Layout of `def<targs>`'s state, building its poll function now if needed. `None` while
     /// that poll function is itself being built (a recursive await), so callers box instead.
     pub(super) fn async_info(&mut self, def: DefId, targs: &[TyId]) -> Option<AsyncInfo> {
-        let info = crate::lower::record::answer("frame", (def, targs), || {
+        let info = crate::lower::record::answer("frame", (def, targs), |_| {
             self.find_async_info(def, targs)
         });
         if info.is_none() {
@@ -194,21 +195,21 @@ impl Cx<'_> {
     }
 
     /// Result type and thrown type of a *call* of `f`: an async function's call yields
-    /// `Promise<T, E>` and never throws (its errors surface at `await`). Unsubstituted.
-    pub(super) fn call_sig(&mut self, f: &FnDef) -> (TyId, Option<TyId>) {
+    /// `Promise<T, E>` and never throws (its errors surface at `await`). For the type arguments
+    /// `targs`.
+    pub(super) fn call_sig(&mut self, d: DefId, targs: &[TyId]) -> (TyId, Option<TyId>) {
+        let f = self.fn_def(d);
         if f.is_generator {
             // The call creates the generator; its errors come out of `next()`.
-            return (f.ret, None);
+            return (self.subst(f.ret, targs), None);
         }
         if f.is_async {
             let r = self.async_result(f);
             let never = self.intern(TyKind::Never);
-            (
-                self.intern(TyKind::Promise(r, f.throws.unwrap_or(never))),
-                None,
-            )
+            let p = self.intern(TyKind::Promise(r, f.throws.unwrap_or(never)));
+            (self.subst(p, targs), None)
         } else {
-            (f.ret, f.throws)
+            (self.subst(f.ret, targs), self.own_throws(d, targs))
         }
     }
 
@@ -290,7 +291,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             false => self.cx.async_result(f),
         };
         self.ret_ty = Some(self.sub(result));
-        self.throws = self.cx.fn_throws(f, &targs);
+        self.throws = self.cx.fn_throws(def, &targs);
         self.entry_no_steps = self.cx.hir.is_entry(def) && self.cx.entry_takes_no_steps();
         self.out_ptr = Some(state);
         let start = self.new_block();

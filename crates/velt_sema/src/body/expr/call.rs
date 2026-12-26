@@ -482,8 +482,8 @@ impl FnCx<'_, '_> {
         self.guarded_call(call, guard)
     }
 
-    /// What the call at `span` of the function value `f` throws; `closure` is the one the `const` read
-    /// holds, if known.
+    /// What the call at `span` of the function value `f` throws; `closure` is the one the `const`
+    /// read holds, if known.
     pub(super) fn value_call_throws(
         &mut self,
         f: &hir::Expr,
@@ -491,9 +491,14 @@ impl FnCx<'_, '_> {
         span: Span,
     ) {
         if let TyKind::FnPtr { throws, .. } = *self.cx.ty.kind(f.ty) {
-            if throws != self.cx.ty.never {
-                self.throw_src(crate::defs::ThrowSrc::Direct(throws, span));
+            // Of a closure whose body is known, its own errors count (below), not its type's.
+            let known = closure.is_some() && crate::throws::common::common().types;
+            if throws != self.cx.ty.never && !known {
+                self.throw_by_value(throws, span);
             }
+        }
+        if closure.is_none() {
+            self.throw_through(f.ty, span);
         }
         // Through a function type written without `throws` in a user module, it may throw what
         // is stored into the type (`throws::fn_types`); a `const` holding a closure throws what

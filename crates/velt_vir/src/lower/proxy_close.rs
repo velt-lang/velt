@@ -19,7 +19,7 @@ impl Cx<'_> {
     /// converts the `get` trap's answer to the field's type, which `close_proxies` closes over. A
     /// private name (`#f`), or a field of a `Map`, is never asked of a trap.
     pub(super) fn note_proxy_read(&mut self, bty: TyId, index: u32) {
-        if !super::record::answer("proxy_loaded", (), || self.proxy_loaded) {
+        if !super::record::answer("proxy_loaded", (), |_| self.proxy_loaded) {
             return;
         }
         let TyKind::Adt(d, _) = self.kind(bty) else {
@@ -41,12 +41,12 @@ impl Cx<'_> {
     /// Does the program make proxies of its own, by what this pass found, or views at any
     /// conversion (`ObjectViews::anywhere`)?
     pub(super) fn makes_proxies_anywhere(&self) -> bool {
-        self.facts.proxy_new.get() || self.hir.nothing_slots() || self.hir.object_views().anywhere
+        self.facts.proxy_new.get() || self.hir.nothing_slots() || self.hir.object_views().anywhere()
     }
 
     /// The prelude's `Proxy` class, where the program has loaded it.
     pub(super) fn find_proxy_class(&self) -> Option<DefId> {
-        (0..self.hir.all_defs().len() as u32)
+        (0..self.hir.all_defs(super::record::between()).len() as u32)
             .map(DefId)
             .find(|d| matches!(self.hir.def(*d), hir::Def::Adt(a) if a.name == PRELUDE_PROXY))
     }
@@ -57,7 +57,7 @@ impl Cx<'_> {
         // The pairs of `Program::object_views` make their types hold a view; any conversion does
         // where the program makes proxies of its own.
         let anywhere = self.makes_proxies_anywhere();
-        let views = self.object_view_pairs();
+        let views = self.object_view_pairs(super::record::between());
         if !anywhere && views.is_empty() {
             return;
         }

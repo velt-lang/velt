@@ -28,8 +28,8 @@ fn shares(p: &Program, f: &str) -> usize {
             s,
             Stmt::Assign(
                 _,
-                Rvalue::Binary(BinOp::PtrAdd, _, Operand::Const(Const::Int(-8), _))
-            )
+                Rvalue::Binary(BinOp::PtrAdd, _, Operand::Const(Const::Int(by), _))
+            ) if by.get() == -8
         )
     };
     stmts.filter(count).count()

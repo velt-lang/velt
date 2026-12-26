@@ -442,7 +442,8 @@ fn crossing_sync(cx: &mut Ctx, c: DefId, why: Option<Why>) {
 /// at a boundary in the program. What a library runs on other threads has its own check, which
 /// names the call (`callbacks`).
 fn count_through(cx: &mut Ctx, c: DefId, why: Option<Why>) {
-    if why.is_some_and(|w| !w.in_library) {
+    // A finished unit's closure keeps the two apart: the report reads both.
+    if why.is_some_and(|w| !w.in_library) && !cx.is_frozen(c) {
         let info = cx.fn_info_mut(c);
         let through = std::mem::take(&mut info.mutated_through);
         info.mutated_captures.extend(through);
@@ -466,9 +467,7 @@ fn finish(cx: &mut Ctx, c: DefId, local: bool, why: Option<Why>) {
     if local {
         // Already set (std's closures, in a later unit): nothing to write.
         if !shares {
-            if let Some(Def::Fn(f)) = &mut cx.defs[c.0 as usize] {
-                f.shares_captures = true;
-            }
+            cx.raise_shares(c);
         }
         return;
     }

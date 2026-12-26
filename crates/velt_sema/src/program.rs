@@ -116,6 +116,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         unknown,
         object,
         function,
+        throwing_ops,
         super_calls,
         dyn_members,
         array_methods_open,
@@ -193,6 +194,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("module_state", one(module_state)),
         ("type_ops", set(type_ops)),
         ("any_impl", one((any_impl, unknown, object, function))),
+        ("throwing_ops", set(throwing_ops)),
         ("super_calls", set(super_calls)),
         ("dyn_members", one(dyn_members.as_ref().map(set))),
         ("array_methods_open", one(array_methods_open)),
@@ -257,6 +259,7 @@ fn build(
     body::lazy_std::walk_throws(&mut cx);
     let mut unchecked = finalize::build_defs(&mut cx);
     unchecked.extend(body::lazy_std::units_unreached_hooks(&mut cx));
+    unchecked.retain(|d| !cx.entries.contains_key(d));
     unchecked.extend(body::lazy_std::unasked_tag_text(&mut cx));
     let built = cx.info.len();
     let hooks_demanded = body::lazy_std::hooks_demanded(&mut cx);
@@ -265,6 +268,13 @@ fn build(
     // Nothing lowers a check's program: the std definitions it never read stay unread.
     if cx.lazy.check_only && cx.units_stage == crate::units::Stage::App {
         cx.defs.absent_unread();
+    }
+    // Nor does anything read its functions' code from here on: what a check asks of the program
+    // (its C declarations and libraries) is in the declarations. Without it the passes below,
+    // which write down what lowering reads of the code, have nothing to go through.
+    let declared_only = cx.lazy.check_only && std::env::var_os("VELT_STD_SUMMARY").is_none();
+    if declared_only {
+        body::lazy_std::leave_out_code(&mut cx);
     }
     cx.pair_literal_views();
     let instances: Vec<_> = generated.keys().cloned().collect();
@@ -275,7 +285,10 @@ fn build(
     let instances = crate::key_order_shapes::shape_orders(&cx, &cx.key_orders);
     cx.key_orders.extend(instances);
     cx.debug_distinct_variants();
-    let module_state = module_state::build(&mut cx, entry);
+    let module_state = match declared_only {
+        true => None,
+        false => module_state::build(&mut cx, entry),
+    };
     let type_ops = type_level::lowered_ops(&mut cx);
     let anon_shapes = anon::concrete_shapes(&cx);
     let union_shapes = anon::concrete_unions(&cx);
@@ -286,7 +299,10 @@ fn build(
     let (upcasts, upcast_impls) = cx.upcast_tables();
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
-    let live = body::lazy_std::live_defs(&mut cx, &unchecked);
+    let live = match declared_only {
+        true => None,
+        false => body::lazy_std::live_defs(&mut cx, &unchecked),
+    };
     let mut any_call_names = any_call_names;
     any_call_names.extend(body::lazy_std::program_notes(&cx));
     let any_calls_throw = cx.any_calls_flagged();
@@ -320,8 +336,15 @@ fn build(
     };
     let gpu_printed = std::mem::take(&mut cx.gpu.printed);
     let kept_closures = crate::ownership::kept_closures(&cx);
+    // By units std's unit has recorded the closures of all of std: those the program doesn't have
+    // would make it report where it has nothing to report.
+    let mut closure_changes = std::mem::take(&mut cx.closure_changes);
+    closure_changes.retain(|&d, _| crate::body::lazy_std::walks(&cx, d));
     let ctx::Ctx {
         ty,
+        info,
+        scopes,
+        unit_sums,
         defs,
         diags,
         impls,
@@ -330,7 +353,6 @@ fn build(
         disposed_explicitly,
         unset_fields,
         changes_held,
-        closure_changes,
         reaches_writes,
         weak_crossed,
         glue_bodies,
@@ -338,6 +360,7 @@ fn build(
         any,
         gen_throw,
         void_members_kept,
+        throwing_ops,
         super_calls,
         cpu_targets,
         generic_called,
@@ -348,6 +371,9 @@ fn build(
         object_impls,
         ..
     } = cx;
+    if declared_only {
+        std::mem::forget((info, scopes, unit_sums));
+    }
     let any_fn_views = fn_views.into_program();
     let object_views = (object_impls.views).into_program(extended, string_sites);
     let own_object_changes = (closure_changes.values()).any(|(alone, changes)| {
@@ -399,6 +425,7 @@ fn build(
         any_generator_casts,
         closes_delegates,
         gives_cause,
+        throwing_ops: throwing_ops.into_iter().collect(),
         super_calls: super_calls.into_iter().collect(),
         upcasts,
         upcast_impls,
@@ -414,7 +441,7 @@ fn build(
         gpu_code: vec![],
         unchecked: unchecked.into_iter().collect(),
         entries: std::mem::take(&mut cx.entries).into_iter().collect(),
-        entry_facts: std::mem::take(&mut cx.entry_facts),
+        entry_facts: std::mem::take(&mut cx.entry.facts),
         hooks_demanded,
         live: live.map(|l| l.into_iter().collect()),
         any_fn_views,

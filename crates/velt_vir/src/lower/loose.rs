@@ -14,6 +14,7 @@ use velt_sema::hir::{self, DecoratorTarget, Def, DefId};
 
 use super::replaceable::Scan;
 use super::whole::Whole;
+use crate::lower::record::Overview;
 
 /// May `f` be a function that is only ever called by name (module docs)?
 pub(super) fn may_be_named(f: &hir::FnDef) -> bool {
@@ -25,8 +26,8 @@ pub(super) fn may_be_named(f: &hir::FnDef) -> bool {
 }
 
 /// Per definition, whether it is loose; `scans` says what each calls by name and uses as a value.
-pub(super) fn of_program(hir: Whole<'_>, scans: &[Scan]) -> Vec<bool> {
-    let defs = hir.all_defs();
+pub(super) fn of_program(hir: Whole<'_>, scans: &[Scan], o: Overview<'_>) -> Vec<bool> {
+    let defs = hir.all_defs(o);
     let entry = hir.entry();
     // Without an entry (a library) anyone may call anything.
     if entry.is_none() {
@@ -34,8 +35,8 @@ pub(super) fn of_program(hir: Whole<'_>, scans: &[Scan]) -> Vec<bool> {
     }
     let called: FxHashSet<DefId> = (scans.iter().flat_map(|s| &s.calls).map(|c| c.def)).collect();
     let mut used: FxHashSet<DefId> = scans.iter().flat_map(|s| &s.taken).copied().collect();
-    used.extend(hir.c_exports().all().iter().map(|e| e.def));
-    used.extend(hir.decorators().all().filter_map(|(t, _)| match t {
+    used.extend(hir.c_exports().all(o).iter().map(|e| e.def));
+    used.extend(hir.decorators().all(o).filter_map(|(t, _)| match t {
         DecoratorTarget::Def(d) | DecoratorTarget::Param(d, _) => Some(*d),
         DecoratorTarget::Field(..) => None,
     }));

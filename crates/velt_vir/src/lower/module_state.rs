@@ -10,9 +10,10 @@
 //! known once the rest of the program is built, so each access calls a small function
 //! (`Work::ModuleAccess`), built last (`Cx::drain`).
 
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
+
+mod reassigned;
+pub(super) use reassigned::Reassigned;
 
 use super::cint;
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -20,6 +21,7 @@ use super::operand::proj;
 use super::record::{self, Say as _};
 use super::whole::Whole;
 use super::{Cx, FnLower, ScopeKind, Work};
+use crate::lower::record::Overview;
 use crate::vir::{
     self, Const, Function, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
@@ -373,7 +375,10 @@ impl FnLower<'_, '_> {
 
     /// The slot of global `d` when it is a module-level `let`.
     pub(super) fn slot_of(&self, d: hir::DefId) -> Option<u32> {
-        crate::lower::record::answer("slot", d, || self.find_slot_of(d))
+        if !matches!(self.cx.hir.def(d), hir::Def::Global(g) if g.is_slot) {
+            return None;
+        }
+        crate::lower::record::answer("slot", d, |_| self.find_slot_of(d))
     }
 
     fn find_slot_of(&self, d: hir::DefId) -> Option<u32> {
@@ -397,7 +402,7 @@ impl FnLower<'_, '_> {
     /// nothing reassigns (a module `const`, or a `let` only changed in place) keeps its value
     /// while any call runs: only what lies inside it may be replaced.
     pub(super) fn slot_reassigned(&mut self, d: hir::DefId) -> bool {
-        crate::lower::record::answer("slot_reassigned", d, || self.find_slot_reassigned(d))
+        crate::lower::record::answer("slot_reassigned", d, |_| self.find_slot_reassigned(d))
     }
 
     fn find_slot_reassigned(&mut self, d: hir::DefId) -> bool {
@@ -533,80 +538,26 @@ fn ready_count(n: usize, len: usize) -> i128 {
     }
 }
 
-/// The globals some function body or global initializer assigns as a whole (one walk over the
-/// program, only for a program with module state).
-#[derive(Default)]
-pub(super) struct Reassigned {
-    all: FxHashSet<hir::DefId>,
-    /// Those the code of each definition assigns, for a reload to read some again.
-    by: FxHashMap<hir::DefId, Vec<hir::DefId>>,
-}
-
-/// The same globals, whoever assigns them.
-impl PartialEq for Reassigned {
-    fn eq(&self, other: &Reassigned) -> bool {
-        self.all == other.all
-    }
-}
-
-impl Reassigned {
-    pub(super) fn of(hir: Whole<'_>) -> Reassigned {
-        let mut out = Reassigned::default();
-        let n = hir.all_defs().len() as u32;
-        out.read(hir, (0..n).map(hir::DefId));
-        out.all = out.by.values().flatten().copied().collect();
-        out
-    }
-
-    /// Of the program at hand, in which only the definitions `again` may do something else: are
-    /// they the same?
-    pub(super) fn read_again(&mut self, hir: Whole<'_>, again: &[hir::DefId]) -> bool {
-        again.iter().for_each(|d| {
-            self.by.remove(d);
-        });
-        self.read(hir, again.iter().copied());
-        let now: FxHashSet<_> = self.by.values().flatten().copied().collect();
-        now == self.all
-    }
-
-    fn read(&mut self, hir: Whole<'_>, defs: impl Iterator<Item = hir::DefId>) {
-        if hir.module_state().is_none() {
-            return;
-        }
-        for d in defs {
-            walk_writes_of(hir, d, &mut |e| {
-                if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
-                    if let E::Global(g) = place.kind {
-                        self.by.entry(d).or_default().push(g);
-                    }
-                }
-            });
-        }
-    }
-}
-
-impl Cx<'_> {
-    /// The globals some code assigns as a whole ([`Reassigned`]), once asked.
-    pub(super) fn reassigned(&mut self) -> &FxHashSet<hir::DefId> {
-        let hir = self.hir;
-        &(self.reassigned_slots)
-            .get_or_insert_with(|| Reassigned::of(hir))
-            .all
-    }
-}
-
 /// Call `f` with every expression of every function body and global initializer that may
 /// write a place (an assignment, a compound assignment, a call, an `await`), and the definition it is in
 /// (each closure's body is a function of its own, walked with the others).
-pub(super) fn walk_writes(hir: Whole<'_>, f: &mut dyn FnMut(hir::DefId, &hir::Expr)) {
-    for d in (0..hir.all_defs().len() as u32).map(hir::DefId) {
-        walk_writes_of(hir, d, &mut |e| f(d, e));
+pub(super) fn walk_writes(
+    hir: Whole<'_>,
+    o: Overview<'_>,
+    f: &mut dyn FnMut(hir::DefId, &hir::Expr),
+) {
+    for d in (0..hir.all_defs(o).len() as u32).map(hir::DefId) {
+        walk_writes_of((hir, o), d, &mut |e| f(d, e));
     }
 }
 
 /// [`walk_writes`] of the code of definition `d` alone.
-pub(super) fn walk_writes_of(hir: Whole<'_>, d: hir::DefId, f: &mut dyn FnMut(&hir::Expr)) {
-    match &hir.all_defs()[d.0 as usize] {
+pub(super) fn walk_writes_of(
+    (hir, o): (Whole<'_>, Overview<'_>),
+    d: hir::DefId,
+    f: &mut dyn FnMut(&hir::Expr),
+) {
+    match &hir.all_defs(o)[d.0 as usize] {
         hir::Def::Fn(fd) => block(&fd.body.block, f),
         hir::Def::Global(gd) => expr(&gd.init, f),
         _ => {}

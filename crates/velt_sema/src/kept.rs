@@ -546,6 +546,8 @@ impl KeptCheck {
             // Declared before the clone, which borrows the modules in it: dropped after it.
             let probed;
             let mut cx: Ctx<'static> = crate::timings::pass("kept: copy", || copies.take(kept));
+            // What the kept check itself could not load (it had no loader) it went on without.
+            cx.std_missed = false;
             // Everything edited is found in the old modules before any is swapped.
             let mut found = vec![];
             for (module, name) in edited {

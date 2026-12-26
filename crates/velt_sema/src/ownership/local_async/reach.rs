@@ -13,8 +13,9 @@ use crate::hir::{
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::changes::{callee_name, in_library, Memo, Root, Roots};
+use super::changes::{in_library, Memo, Root, Roots};
 use super::fed::field_of;
+use super::fn_names::callee_name;
 use super::held_types::{can_hold, held_types, shares};
 use super::settled::{body, give_back};
 

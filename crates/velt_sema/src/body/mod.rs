@@ -17,8 +17,7 @@
 //!   receiver uses the `this` pass mode (`Borrow`/`BorrowMut`, also for Copy types; `Owned` →
 //!   `Move`/`Copy`). `type_args` = the owner's generics (class / extend block / interface +
 //!   implementor) followed by the method's own.
-//! - **Closures** capture into leading params (see `expr/closure.rs`); function values are
-//!   `TyKind::FnPtr` and not Copy (they may own their captured state).
+//! - **Closures** capture into leading params (`expr/closure.rs`); a `TyKind::FnPtr` is not Copy.
 //! - **Ownership / mutation inference** runs after all bodies (`crate::ownership`): params start
 //!   `Copy` / `Borrow` and may become `BorrowMut` or `Owned`; call sites are patched.
 //! - **Strings**: `a + b` → `Call(Intrinsic::StrConcat, [a, b])`; `s += e` →
@@ -137,6 +136,7 @@ mod narrow_generic;
 mod narrow_join;
 mod nested_pattern;
 pub(crate) mod never_params;
+mod notes;
 mod object_rest;
 mod once_errors;
 mod param_patterns;
@@ -154,8 +154,8 @@ pub(crate) mod pure_hooks;
 pub(crate) mod pure_identity;
 pub(crate) mod pure_init;
 mod readonly_arrays;
+pub(crate) use notes::{Made, Node, Place, Places};
 pub(crate) mod recheck;
-mod recheck_parts;
 mod record_writes;
 pub(crate) mod recursion;
 mod redefined_inits;
@@ -197,6 +197,7 @@ pub(crate) use defaults::{
     gives_nothing, iface_defaults, iface_defaults_before_bodies, param_defaults,
 };
 pub(crate) use driver::{check_bodies, ensure_body, ensure_global, finish_bodies, printable};
+pub(crate) use expr::proxy_field_errors::settle_program_facts;
 pub(crate) use expr::{arrays_written_again, REPORTED};
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
@@ -236,8 +237,6 @@ pub(crate) struct FnCx<'a, 'm> {
     fractions: std::cell::OnceCell<rustc_hash::FxHashSet<String>>,
     /// Its `s[i]` known to be inside the string (`inside`). Found when it is asked.
     inside: std::cell::OnceCell<rustc_hash::FxHashSet<velt_common::Span>>,
-    /// What the body is checked as depended on the program having `Proxy` ([`Self::uses_proxy`]).
-    pub asked_proxy: std::cell::Cell<bool>,
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
     /// is, and the class declaring the method (whose base `super` is).
     pub static_this: Option<(DefId, DefId)>,
@@ -644,7 +643,6 @@ impl<'a, 'm> FnCx<'a, 'm> {
             handed_over: Default::default(),
             fractions: Default::default(),
             inside: Default::default(),
-            asked_proxy: Default::default(),
             static_this: None,
             this_primitive: None,
             enclosing_locals: vec![],

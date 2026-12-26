@@ -48,9 +48,8 @@ pub(super) fn evaluate(cx: &mut Ctx, w: &Walk) {
     note_prints(cx, w.prints.iter().copied(), false);
 }
 
-/// Live code prints values of these types at the top level, each as text (`String(x)`, a
-/// template's part) or inspected: the line breaking is needed once one may hold containers.
-/// `thrown`: they are thrown, and printed when not caught.
+/// Live code prints values of these types at the top level, as text (`String(x)`, a template) or
+/// inspected: line breaking is needed once one may hold containers. `thrown`: printed if uncaught.
 fn note_prints(cx: &mut Ctx, prints: impl Iterator<Item = (TyId, bool)>, thrown: bool) {
     for (t, text) in prints {
         cx.lazy.live.error_prints.note(t, text || thrown);
@@ -188,6 +187,8 @@ pub(crate) struct Assumed {
     pub(crate) literal_views: bool,
     /// Conversions of objects with more fields that would lose a write (`Ctx::fills_stopped`).
     pub(crate) no_fills: bool,
+    /// That was found before a round's end and not at it (`view_refusal/early_fills.rs`).
+    pub(crate) fills_late: bool,
     /// The names of the properties that may be deleted (`crate::deleted_props`), sorted.
     pub(crate) deleted: Vec<String>,
     /// A record may be a view of an object, found only once the bodies were checked
@@ -342,9 +343,8 @@ const CYCLE_HOOKS: [usize; 8] = {
 
 /// Is the hook named `name` one that [`demand_gated`] marks, not the constructs alone? Besides
 /// [`CYCLE_HOOKS`], the hook that prints an array (std/lang/hooks/inspect.velt `inspectArray`),
-/// checked only once an array type is live: its `E[]` parameter makes the `Array` class live,
-/// which a program without arrays doesn't check. Lowering writes an array with its own glue
-/// where it is unchecked.
+/// checked only once an array type is live: its `E[]` parameter makes the `Array` class live, which
+/// a program without arrays doesn't check. Lowering writes an array with its own glue there.
 pub(super) fn gated(name: &str) -> bool {
     use velt_common::std_hooks::{hook_index, HOOKS};
     name == HOOKS[hook_index::inspect_array].name
@@ -795,6 +795,6 @@ crate::units::codec::structs! {
         frozen, record_views, record_lost, records_built, record_stopped, left_out, made_ifaces, made_rounds, made_off, static_tables, kept_literals, literal_unions, field_types,
         strict_catches, no_fn_keeps,
         constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, view_extends, added_classes, view_tests, no_views,
-        no_fills, literal_views, deleted, record_refusals,
+        no_fills, fills_late, literal_views, deleted, record_refusals,
     }
 }

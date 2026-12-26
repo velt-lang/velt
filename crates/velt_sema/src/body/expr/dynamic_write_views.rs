@@ -232,7 +232,7 @@ struct Held {
 
 impl Held {
     fn new(cx: &Ctx, all: Vec<TyId>) -> Held {
-        let bases = (cx.adt_defs().iter())
+        let bases = (cx.classes_asked(crate::units::asked::Question::Pass).iter())
             .filter_map(|&d| cx.adt(d).filter(|a| a.kind == AdtKind::Class)?.base)
             .filter_map(|b| cx.class_of(b).map(|(d, _)| d))
             .collect();

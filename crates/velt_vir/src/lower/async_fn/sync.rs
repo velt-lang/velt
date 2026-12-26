@@ -349,6 +349,7 @@ impl FnLower<'_, '_> {
             hir::ExprKind::Closure(d) => {
                 let key = (*d, self.targs.clone());
                 record::named("by_ref_param", || key.say());
+                debug_assert!(self.cx.is_closure_literal(*d));
                 self.cx.by_ref_params.insert(key);
                 true
             }
@@ -466,7 +467,12 @@ impl FnLower<'_, '_> {
         // A panic in the callback, or in the walk after it, unwinds through this frame with the
         // lock held: a program that catches it would wait for the lock at its next `with` for
         // good (#2438). Its cleanup pads unlock, as the end of the `with` does.
-        let unlock_key = self.cx.unwind_pads().then(|| {
+        // So does an error the callback throws: on its way out the lock is released.
+        let throws = match self.cx.kind(fty) {
+            TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)),
+            _ => None,
+        };
+        let unlock_key = (self.cx.unwind_pads() || throws.is_some()).then(|| {
             let key = self.temp(Ty::U8);
             let (lock, how, took) = (lock.clone(), how.clone(), module_took.clone());
             let unlock: Awaited = Rc::new(move |lw| {
@@ -506,17 +512,13 @@ impl FnLower<'_, '_> {
             _ if by_ref => (self.addr(value.clone()), Ty::Ptr),
             s => (Operand::Copy(value.clone()), s),
         };
-        let abi = self.cx.ret_abi(ret, None);
+        let abi = self.cx.ret_abi(ret, throws);
         let mut params = vec![Ty::Ptr, pt];
         if abi.out.is_some() {
             params.push(Ty::Ptr);
         }
-        let callee = vir::Callee::Ptr {
-            target: code,
-            params,
-            ret: abi.ret,
-        };
-        let r = self.finish_call(callee, vec![env, arg], ret, None);
+        let callee = vir::Callee::ptr(code, params, abi.ret);
+        let r = self.finish_call(callee, vec![env, arg], ret, throws);
         // The callback's environment, holding what it took along, is released under the lock;
         // released after it, it would race the next holder.
         if let Some((key, p)) = env_key {

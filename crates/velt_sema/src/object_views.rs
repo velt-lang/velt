@@ -445,8 +445,9 @@ fn implementations(cx: &mut Ctx, frozen: &[Frozen]) -> Vec<Frozen> {
             );
             continue;
         }
-        let impls: Vec<(TyId, crate::hir::DefId)> =
-            cx.impls.iter().map(|m| (m.ty, m.iface)).collect();
+        let impls: Vec<(TyId, crate::hir::DefId)> = (cx.impls.iter().filter(|m| cx.loads_impl(m)))
+            .map(|m| (m.ty, m.iface))
+            .collect();
         let mut types: Vec<TyId> = vec![];
         let mut unfollowed: Option<TyId> = None;
         for (t, j) in impls {

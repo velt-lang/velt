@@ -735,12 +735,6 @@ impl FnLower<'_, '_> {
     /// (velt_sema `recheck.rs`, #1838).
     pub(in crate::lower) fn prelude_closure(&self, f: &str) -> Option<DefId> {
         let name = format!("{f}::{{closure#0}}");
-        let at = self
-            .cx
-            .hir
-            .all_defs()
-            .iter()
-            .position(|d| matches!(d, velt_sema::hir::Def::Fn(def) if def.name == name))?;
-        Some(DefId(at as u32))
+        self.cx.fn_named(&name)
     }
 }

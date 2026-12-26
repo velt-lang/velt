@@ -454,7 +454,7 @@ impl FnCx<'_, '_> {
         }
         // Only a record can have no prototype, and only where `Object.create(null)` is called:
         // other values never pay for the test.
-        if self.cx.objects.null_proto_records && self.cx.prelude_adt("Record") == Some(c) {
+        if self.cx.has_null_prototypes() && self.cx.prelude_adt("Record") == Some(c) {
             return Some(TextMethod::Record(hint));
         }
         let n = self.cx.adt(c).map_or(0, |a| a.generics.len());

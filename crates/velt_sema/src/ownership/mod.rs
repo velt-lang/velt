@@ -19,6 +19,7 @@ pub(crate) mod derived;
 mod evidence;
 pub(crate) mod exclusive;
 pub(crate) use exclusive::code_written;
+pub(crate) use std_callers::patch_body;
 mod finish;
 mod fn_values;
 mod hidden_entries;
@@ -34,6 +35,7 @@ mod mutation;
 mod patch;
 mod shares;
 mod soft;
+mod std_callers;
 mod validate;
 mod worklist;
 
@@ -60,8 +62,11 @@ pub(crate) use local_async::{
     ValueInstall, WholeProgram,
 };
 pub(crate) use local_closures::{demote_local_closures, held_closures, held_closures_by};
-pub(crate) use locked::{check_locked, WeakCrossings};
+pub(crate) use locked::{
+    check_locked, of_unit as locked_of_unit, OfUnit as LockedOfUnit, WeakCrossings,
+};
 pub(crate) use many::{check_closure as check_copied_closure, check_many_threads, Copied};
 pub(crate) use shares::soften_moves;
 pub(crate) use soft::clone_reused;
+pub(crate) use std_callers::{of_unit as std_calls_of_unit, Calls as StdCalls};
 pub(crate) use validate::validate_moves;

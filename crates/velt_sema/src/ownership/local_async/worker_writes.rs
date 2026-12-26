@@ -200,6 +200,8 @@ pub(super) fn isolate_from(
     stop: &FxHashSet<DefId>,
     mut holds: Option<&mut Holds>,
 ) -> Isolate {
+    let by_name = targets::ByName::default();
+    let defs = cx.defs.len();
     let is_std = |cx: &Ctx, m: usize| cx.modules[m].is_std;
     let mut seen: FxHashSet<DefId> = stop.clone();
     let mut types: FxHashSet<TyId> = FxHashSet::default();
@@ -235,6 +237,11 @@ pub(super) fn isolate_from(
             continue;
         }
         out.fns.push(d);
+        debug_assert_eq!(
+            cx.defs.len(),
+            defs,
+            "ICE: a definition made after its methods were listed by name"
+        );
         let library = library_fn(cx, d);
         let std = cx.try_fn(d).is_none_or(|i| is_std(cx, i.module));
         let mut calls = Calls {
@@ -272,7 +279,7 @@ pub(super) fn isolate_from(
             if t.is_none() {
                 next.extend(targets::class_methods(cx, &callee, recv));
             }
-            let t = t.or_else(|| targets::targets_by_name(cx, lits, &callee, recv));
+            let t = t.or_else(|| targets::targets_by_name(cx, (lits, &by_name), &callee, recv));
             // A function value an object keeps in a field of that name gets there with the object.
             let t = t.into_iter().flatten().map(|(g, _)| g);
             let (values, methods): (Vec<_>, Vec<_>) = t.partition(|&g| known && kept(cx, g));

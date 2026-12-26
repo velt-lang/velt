@@ -136,6 +136,12 @@ Without keys, sema's wrappers (a closure that does not throw, converted to a fun
 may) would make every program with a wrapper cycle-capable, since "any closure" would capture
 "any closure".
 
+A wrapper and the function it wraps have one key where nothing thrown tells their types apart: a
+function type whose values never throw is one type, whatever its `throws` clause says. The capture
+of the wrapped function is then no edge. It was made before the wrapper and is never replaced in it,
+so no cycle consists of such captures alone, and any other edge of the wrapped function's is the
+key's own. Only in a program with closures without a key it stays an edge, as one may be wrapped.
+
 **Interfaces by interface.** An interface value leads to the types its own tables were built for
 and to the interfaces converted to it (`Upcast`), not to every implementation of every
 interface.

@@ -279,7 +279,7 @@ impl Ctx<'_> {
         });
         self.note_setters(index, sources);
         self.keep_impl_fns_since(mark);
-        self.groups = None;
+        self.groups_gain(index);
         Ok(index)
     }
 
