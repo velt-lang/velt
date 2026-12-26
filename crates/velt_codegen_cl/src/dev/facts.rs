@@ -11,7 +11,7 @@ use velt_vir::vir::{
 };
 
 use super::roles;
-use velt_vir::fingerprint::{is_state_layout, Canon, Fingerprint, Mode};
+use velt_vir::fingerprint::{fingerprint, is_state_layout, Canon, Fingerprint, Mode};
 
 /// Facts about one function of a version.
 #[derive(Clone, PartialEq)]
@@ -21,6 +21,9 @@ pub(crate) struct FunctionFacts {
     /// Parameter and return types (scalars only, VIR invariant 2).
     pub signature: (Vec<Ty>, Ty),
     pub fingerprint: Fingerprint,
+    /// Of a closure: the print of its code without its own number, which another closure of the
+    /// function has whose place it takes.
+    pub unnumbered: Option<Fingerprint>,
     /// Keys of the pinned functions it calls or takes the address of.
     pub pinned_refs: Vec<String>,
     /// Keys of the functions whose address it takes.
@@ -236,18 +239,46 @@ pub(crate) fn function_facts(
         true => main_keys(program, &refs),
         false => FxHashSet::default(),
     };
+    let text = canon.text(func);
+    let unnumbered = roles::closure_code(&func.symbol)
+        .map(|closure| unnumbered(program, canon, func, &text, closure));
     let fn_facts = FunctionFacts {
         index,
         signature: (func.params.clone(), func.ret),
-        fingerprint: canon.function(func),
+        fingerprint: fingerprint(&text),
+        unnumbered,
         pinned_refs,
         address_refs,
     };
     (fn_facts, main)
 }
 
+/// [`FunctionFacts::unnumbered`] of `func`, the code of `closure`, whose canonical text is `text`: the
+/// closure's name, which has its number, is in its symbol and in the name of what it captures, or of
+/// its state.
+fn unnumbered(
+    program: &Program,
+    canon: &Canon,
+    func: &Function,
+    text: &str,
+    closure: &str,
+) -> Fingerprint {
+    let name = roles::display(closure);
+    let mut own = text.replace(closure, "itself").replace(&name, "itself");
+    let captured = deref_agg(func).filter(|a| {
+        let layout = program.aggs[a.0 as usize].name.strip_prefix(&name);
+        matches!(layout, Some(" env" | " state"))
+    });
+    if let Some(a) = captured {
+        let printed = format!("#{:x}", fingerprint(canon.agg(a)));
+        own = own.replace(&printed, "captured");
+    }
+    fingerprint(&own)
+}
+
 /// The functions of `program` that no exported one reaches by calls and addresses, nor a static
-/// (velt_opt `dead_funcs`, whose rule this is).
+/// (velt_opt `dead_funcs`, whose rule this is). A static no code uses any more counts too, as an
+/// earlier version's data may point at it.
 pub(crate) fn unused(program: &Program) -> FxHashSet<String> {
     let funcs = &program.funcs;
     let mut live: Vec<bool> = (funcs.iter())
