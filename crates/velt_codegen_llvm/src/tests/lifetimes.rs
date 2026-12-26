@@ -7,11 +7,15 @@ use velt_vir::vir::*;
 use crate::emit_ir;
 
 /// `two_strings` has `fill` write its local 1 and `read` read it, then the same with local 2. With
-/// `kept`, the address of local 1 is stored in memory between the two.
-fn two_strings(kept: bool) -> String {
+/// `kept`, the address of local 1 is stored in memory between the two; with `c`, `read` is a C
+/// function the program declares.
+fn two_strings(kept: bool, c: bool) -> String {
     let mut pb = ProgramBuilder::new();
     let fill = pb.ext("velt_test_fill", &[Ptr], Unit, false);
     let read = pb.ext("velt_test_read", &[Ptr], Unit, false);
+    if c {
+        pb.p.externs[read.0 as usize].c_decl = Some("main.velt:1:1".into());
+    }
     let mut fb = FuncBuilder::export("two_strings", &[Ptr], Unit);
     let mut b = fb.block();
     let out = fb.param(0);
@@ -58,7 +62,7 @@ fn order(ir: &str) -> Vec<String> {
 
 #[test]
 fn a_local_is_marked_from_its_first_write_to_its_last_read() {
-    let ir = two_strings(false);
+    let ir = two_strings(false, false);
     assert_eq!(
         order(&ir),
         ["+1", "fill", "read", "-1", "+2", "fill", "read", "-2"],
@@ -68,10 +72,16 @@ fn a_local_is_marked_from_its_first_write_to_its_last_read() {
 
 #[test]
 fn a_local_whose_address_is_kept_has_no_marks() {
-    let ir = two_strings(true);
+    let ir = two_strings(true, false);
     assert_eq!(
         order(&ir),
         ["fill", "read", "+2", "fill", "read", "-2"],
         "{ir}"
     );
+}
+
+#[test]
+fn a_local_a_c_function_was_given_has_no_marks() {
+    let ir = two_strings(false, true);
+    assert_eq!(order(&ir), ["fill", "read", "fill", "read"], "{ir}");
 }

@@ -16,7 +16,7 @@
 //!    https://veltlang.com/docs/reference/memory/), and carries an argument's address out only
 //!    through a `Ptr` result (docs/internals/contracts/README.md "Pointer arguments"), so the
 //!    call is the last point it uses them. A pointer that leaves the function's registers
-//!    (stored to memory, returned) makes `x` *escaped*: nothing is said of it. The
+//!    (stored to memory, returned, given to a C function the program declares or to its host) makes `x` *escaped*: nothing is said of it. The
 //!    exception is a function's out-pointer (its last param, which lowering names `ret.out`):
 //!    the callee writes its result there without reading what was there, so a call that passes
 //!    exactly `&x` for it writes all of `x`.
@@ -31,12 +31,10 @@
 use crate::vir::{self, Callee, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty};
 
 mod cfg;
-mod kept;
 mod spans;
 #[cfg(test)]
 mod spans_tests;
 use cfg::Cfg;
-pub use kept::{kept, Kept};
 pub use spans::Spans;
 
 /// How an access at a point uses a local's bytes.
@@ -92,6 +90,17 @@ impl Ctx<'_> {
             Callee::Extern(id) => self.program.externs.get(id.0 as usize).map(|e| e.ret),
             Callee::Ptr { ret, .. } => Some(*ret),
         }
+    }
+
+    /// Whether `callee` is code the compiler has no word over: a C function the program declares,
+    /// or its host's. That it only borrows a pointer is what the program's `unsafe` promises, and a
+    /// wrong promise shall not be made worse here.
+    fn outside(&self, callee: &Callee) -> bool {
+        let Callee::Extern(id) = callee else {
+            return false;
+        };
+        (self.program.externs.get(id.0 as usize))
+            .is_some_and(|e| e.c_decl.is_some() || e.host.is_some())
     }
 
     /// Whether a call of `callee` with `nargs` arguments passes its last one as the callee's
@@ -282,16 +291,19 @@ impl Lives {
             Terminator::Call {
                 callee, args, dest, ..
             } => {
+                let mut origins = Vec::new();
+                for a in args {
+                    self.value_origins(ctx, a, &mut origins);
+                }
+                if ctx.outside(callee) {
+                    return self.escape(&origins);
+                }
                 // Only a pointer result can carry an argument's address back.
                 let Some(dest) = dest else {
                     return false;
                 };
                 if ctx.ret(callee) != Some(Ty::Ptr) {
                     return false;
-                }
-                let mut origins = Vec::new();
-                for a in args {
-                    self.value_origins(ctx, a, &mut origins);
                 }
                 self.flow_into(ctx, dest, &mut origins)
             }
