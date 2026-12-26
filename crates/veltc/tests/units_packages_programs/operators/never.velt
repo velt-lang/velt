@@ -1,0 +1,13 @@
+import { half, unit } from "lib";
+import { vec2f, Vec2f } from "velt/gpu";
+import type { Div } from "velt/ops";
+function d<T extends Div<T>>(a: T, b: T): T {
+  return a / b;
+}
+function f(v: Vec2f): Vec2f throws never {
+  return half(v);
+}
+function g(v: Vec2f): Vec2f throws never {
+  return unit(v);
+}
+console.log(f(vec2f(2, 4)).x, g(vec2f(3, 4)).x, d(6, 3));

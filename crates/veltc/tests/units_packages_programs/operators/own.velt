@@ -1,0 +1,21 @@
+import { half } from "lib";
+import { vec2f } from "velt/gpu";
+import type { Div } from "velt/ops";
+function d<T extends Div<T>>(a: T, b: T): T {
+  return a / b;
+}
+class M {
+  constructor(public n: number) {}
+  [Symbol.div](o: M): M {
+    if (o.n == 0) {
+      throw new TypeError("zero");
+    }
+    return new M(this.n / o.n);
+  }
+}
+try {
+  console.log(d(new M(6), new M(3)).n, half(vec2f(2, 4)).y);
+  console.log(d(new M(6), new M(0)).n);
+} catch (e) {
+  console.log("caught", (e as Error).name);
+}
