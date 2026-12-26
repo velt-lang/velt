@@ -6,6 +6,7 @@ import { ld, ld64, vat, vlen, vpush } from "./weak_mem";
 import { D_BLOCK, D_DROP, D_HIDES, D_RUNS } from "./cycles_table";
 import { heapFree } from "./heap";
 import { clearWeak } from "./cycles_walks";
+import { freesGarbage } from "#cycles-owner";
 import * as ts from "./cycles_roots";
 
 /** Has `set` an object without a reference from outside it, and without a dispose? */
@@ -61,12 +62,14 @@ export function resurrected(): never {
 /** Frees the pinned garbage `dead`: every member's fields, then every block. */
 export function freeGarbage(dead: usize): void {
   const n = vlen(dead) / 2;
+  freesGarbage(1);
   for (let j: usize = 0; j < n; j++) {
     // SAFETY: the object's field drop glue; the members it releases are pinned.
     unsafe {
       addressCallWord(ld(vat(dead, j * 2 + 1) + D_DROP), vat(dead, j * 2) as u64);
     }
   }
+  freesGarbage(0);
   for (let j: usize = 0; j < n; j++) {
     // Weak references a dispose made, to another object of the garbage.
     const o = vat(dead, j * 2);

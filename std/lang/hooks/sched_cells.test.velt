@@ -3,6 +3,7 @@
 // addresses (the table only keys on them).
 import { describe, expect, it } from "velt/test";
 import {
+  cellLetGo,
   cellName,
   cellNew,
   cellOwner,
@@ -65,6 +66,18 @@ describe("cell owners", () => {
     expect(cellName(c)).toBe("total");
     expect(cellUse(c, 8, false)).toBe(0);
     expect(cellUse(from, 7, false)).toBe(0);
+  });
+
+  it("takes no collection's release for a use, but reports a use after it", () => {
+    const c = cell();
+    cellNew(c, "last", 7);
+    cellLetGo(c, 8);
+    expect(cellOwner(c)).toBe(7);
+    expect(cellUse(c, 7, false)).toBe(8);
+    // One the task's own collection let go of, and a new cell at the same place.
+    cellNew(c, "last", 7);
+    cellLetGo(c, 7);
+    expect(cellUse(c, 7, false)).toBe(0);
   });
 
   it("forgets a freed cell", () => {
