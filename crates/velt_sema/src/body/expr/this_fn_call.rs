@@ -25,7 +25,7 @@ use velt_syntax::ast;
 use super::setters::synth;
 use crate::any::Dynamic;
 use crate::body::FnCx;
-use crate::hir;
+use crate::hir::{self, TyId};
 
 impl FnCx<'_, '_> {
     /// Does the call `callee(..)` go through `callOn` (module docs)? Only in a user module of
@@ -118,7 +118,7 @@ impl FnCx<'_, '_> {
                 return None;
             }
         }
-        let ot = self.trial_type(object)?;
+        let ot = self.called_object_type(object)?;
         let dynamic_object = self.cx.dynamic(ot).is_some();
         // `r?.t?.(x)` on a typed `T | undefined`: the member of `T` (`call_on` reads it as
         // `r!.t` once `r` is not `null` / `undefined`).
@@ -152,10 +152,46 @@ impl FnCx<'_, '_> {
                     fields.into_iter().find(|f| f.name == prop.name)?.ty
                 }
             },
-            _ => self.trial_type(callee)?,
+            _ => self.called_object_type(callee)?,
         };
         let callable = matches!(self.cx.dynamic(ct), Some(Dynamic::Any | Dynamic::Function));
         (callable && (index || !dynamic_object)).then_some(&**object)
+    }
+
+    /// The type of `e`, the object of a call or the member called, before the call is checked. The
+    /// calls in `e` ask it of their own objects, here and once more in the check of the call: it
+    /// is remembered, or each link of a chain (`s.add(1).add(2)`) would double the work (#7195).
+    pub(super) fn called_object_type(&mut self, e: &ast::Expr) -> Option<TyId> {
+        let around = self.object_trial.replace(self.outer.len());
+        let t = self.remembered_type(e);
+        self.object_trial = around;
+        t
+    }
+
+    /// Is what is checked now, but for a function in it, the object of a call on trial?
+    pub(super) fn in_object_trial(&self) -> bool {
+        self.object_trial == Some(self.outer.len())
+    }
+
+    /// In a trial of an object, a call in it as the object `e` of the next one: its type is all
+    /// that is asked, and remembered, so it isn't checked once more for each link after it. Not
+    /// in a function in the object, whose errors are part of its type, nor where `e` assigns a
+    /// variable, which the rest may read.
+    pub(super) fn tried_object(&mut self, e: &ast::Expr) -> Option<hir::Expr> {
+        let call = matches!(
+            super::object_builtins::strip_parens(e).kind,
+            ast::ExprKind::Call { .. }
+        );
+        if !call || !self.in_object_trial() {
+            return None;
+        }
+        let ty = self.remembered_type(e)?;
+        if self.cx.ty.has_error(ty) || !super::any_key_write::assigns_nothing(e) {
+            return None;
+        }
+        let mut h = self.error_expr(e.span);
+        h.ty = ty;
+        Some(h)
     }
 
     /// `callOn(<callee with o>, o, [args])` when the member read is a function, else the plain

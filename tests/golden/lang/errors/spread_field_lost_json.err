@@ -1,0 +1,3 @@
+spread_field_lost_json.velt:7:10: error: this object literal is an `A`, which has no field `b` that it spreads, and this program serializes an `A`: Node would find it there
+spread_field_lost_json.velt:13:18: error: this object literal is an `A`, which has no field `b` that it spreads, and this program serializes an `A`: Node would find it there
+spread_field_lost_json.velt:14:28: error: this object literal is an `A`, which has no field `b` that it spreads, and this program serializes an `A`: Node would find it there

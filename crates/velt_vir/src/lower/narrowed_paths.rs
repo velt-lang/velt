@@ -1,11 +1,36 @@
-//! The source form of a narrowed field path that lowering checks again (`place.rs`
-//! `check_narrowed_field`), for its `TypeError` (`state.next`, `this.left.right`).
+//! A narrowed field path that lowering checks again (`check_narrowed_field`), and its source
+//! form for the check's `TypeError` (`state.next`, `this.left.right`).
 
-use velt_sema::hir::{self, ExprKind as E, TyKind};
+use velt_sema::hir::{self, ExprKind as E, TyId, TyKind};
 
 use super::FnLower;
+use crate::vir::Place;
 
 impl FnLower<'_, '_> {
+    /// Sema unwraps a narrowed local directly (nothing can change it unseen) and a narrowed
+    /// field path (`node.left` after `node.left !== null`) through this check: a call since
+    /// the test may have set the field to null, which panics here instead of reading `null`
+    /// (true: it checked).
+    pub(super) fn check_narrowed_field(&mut self, inner: &hir::Expr, p: &Place, oty: TyId) -> bool {
+        if matches!(inner.kind, hir::ExprKind::Local(..)) || self.dead() {
+            return false;
+        }
+        let some = self.option_is_some(p, oty);
+        let (ok, null) = (self.new_block(), self.new_block());
+        self.branch(some, ok, null);
+        self.switch_to(null);
+        // The nothing the field's type has (`undefined` for an optional field).
+        let word = match self.cx.kind(oty) {
+            TyKind::Option(_, n) => n.word(),
+            _ => "null",
+        };
+        let msg = self.narrowed_read_error(inner, word);
+        let a = self.panic_text(&msg);
+        self.panic_call(a);
+        self.switch_to(ok);
+        true
+    }
+
     /// `state.next` for the place `inner` (a local or module variable and its fields, under
     /// payload projections); `None` for anything else (a record's `r[k]`, a temporary).
     pub(super) fn narrowed_path_name(&mut self, inner: &hir::Expr) -> Option<String> {

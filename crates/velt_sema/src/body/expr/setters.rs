@@ -164,7 +164,9 @@ impl FnCx<'_, '_> {
         self.abstract_in_ctor(&obj, &prop.name, true, prop.span);
         // On a proxy typed as the class the `set` trap runs, and may throw.
         self.proxy_field_src(obj.ty, true, span);
-        self.method_call_on(obj, &key, &[], args, None, span)
+        let h = self.method_call_on(obj, &key, &[], args, None, span);
+        self.note_range_fault(&h);
+        h
     }
 
     /// `target = value` / `target op= value` where `target` names a setter of `obj`'s type.

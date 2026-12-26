@@ -388,3 +388,43 @@ fn the_first_any_in_a_body_adds_an_implementation() {
         "{found:?}"
     );
 }
+
+/// A function that returns another object type than before is changed however deep and large the
+/// difference is: a large part of an unnamed type isn't written out in its name, by which the
+/// summary knows it (#7285).
+#[test]
+fn a_difference_deep_in_a_large_object_type_is_seen() {
+    for fields in [5, 30, 45, 120, 450] {
+        let many: String = (0..fields).map(|i| format!("f{i}: {i}, ")).collect();
+        let with = |returned: &str| {
+            format!(
+                "const a = {{ p: {{ {many}z: 1 }} }};
+                 const b = {{ p: {{ {many}z: \"s\" }} }};
+                 function pick() {{ return {returned}; }}
+                 function main() {{ console.log(pick().p.f0, a.p.f1, b.p.f1); }}"
+            )
+        };
+        assert_eq!(changes(&with("a"), &with("a")), vec![], "{fields} fields");
+        let found = changes(&with("a"), &with("b"));
+        assert!(
+            found.contains(&changed_fn("pick")),
+            "{fields} fields: {found:?}"
+        );
+    }
+}
+
+/// The digest of a part left out ends where the type reaches itself, and is the same in every check.
+#[test]
+fn a_large_object_type_that_reaches_itself_gets_a_name() {
+    let many: String = (0..45).map(|i| format!("f{i}: number; ")).collect();
+    let with = |last: &str| {
+        format!(
+            "type Part = {{ {many}next: Part | null; list: Part[]; z: {last} }};
+             function wrap(p: Part) {{ return {{ first: {{ p, more: [p] }}, n: 1 }}; }}
+             function main() {{ console.log(wrap.name); }}"
+        )
+    };
+    assert_eq!(changes(&with("number"), &with("number")), vec![]);
+    let found = changes(&with("number"), &with("string"));
+    assert!(found.contains(&changed_fn("wrap")), "{found:?}");
+}

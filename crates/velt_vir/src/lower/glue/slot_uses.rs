@@ -1,8 +1,10 @@
 //! Class vtable glue only for the operations the program performs.
 //!
-//! Every class with a vtable gets clone, format and transfer entries (`SLOT_CLONE`,
-//! `SLOT_FORMAT`, `SLOT_TRANSFER`), and the entries keep their glue alive: a program that never
-//! logs, clones or sends an object still compiled all three for every class. On the generated
+//! A class with a vtable gets clone, format and transfer entries (`SLOT_CLONE`,
+//! `SLOT_FORMAT`, `SLOT_TRANSFER`) once a function being built dispatches them on it or on a base
+//! (demand.rs), and the entries keep their glue alive, also where that function turns out never to
+//! run. With all three for every class, a program that never logged, cloned or sent an object
+//! compiled them all. On the generated
 //! 10k-line scale program that glue was a quarter of the release build's clang time.
 //!
 //! The only readers of these entries are the dispatches that clone, format and transfer an object
@@ -59,6 +61,11 @@ impl GlueSlots {
         self.building.push(fid);
     }
 
+    /// The function being built, the innermost.
+    pub(in crate::lower) fn being_built(&self) -> Option<FuncId> {
+        self.building.last().copied()
+    }
+
     /// The innermost build is done.
     pub(in crate::lower) fn leave(&mut self) {
         self.building.pop();
@@ -72,7 +79,7 @@ impl Cx<'_> {
     }
 
     /// The class `cls` and its bases, as definitions.
-    fn class_chain(&mut self, cls: TyId) -> Vec<DefId> {
+    pub(super) fn class_chain(&mut self, cls: TyId) -> Vec<DefId> {
         let mut chain = vec![];
         let mut cur = cls;
         while let TyKind::Adt(d, args) = self.kind(cur) {
@@ -271,6 +278,7 @@ impl FnLower<'_, '_> {
             return;
         };
         record::named("class_glue", || (slot, d).say());
+        self.cx.demand_class_glue(slot, d);
         let slots = &mut self.cx.glue_slots;
         match slots.building.last() {
             Some(&f) => slots.uses.entry(f).or_default().push((slot, d)),

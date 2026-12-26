@@ -14,6 +14,10 @@ macro_rules! with_fault_variant_hooks {
             // the one a call in a `try` needs.
             /// `s.repeat(n)`'s.
             repeat_or_throw => lang_hooks_range_text, "repeatOrThrow", sig((&string, i64) -> string throws RangeError);
+            /// `s.padStart(n, fill)`'s.
+            pad_start_or_throw => lang_hooks_range_text, "padStartOrThrow", sig((&string, i64, &string) -> string throws RangeError);
+            /// `s.padEnd(n, fill)`'s.
+            pad_end_or_throw => lang_hooks_range_text, "padEndOrThrow", sig((&string, i64, &string) -> string throws RangeError);
             /// `String.fromCodePoint(…)`'s.
             from_code_point_or_throw => lang_hooks_range_text, "fromCodePointOrThrow", sig((&[f64]) -> string throws RangeError);
             /// `x.toExponential(digits)`'s.
@@ -32,6 +36,8 @@ macro_rules! with_fault_variant_hooks {
             to_iso_string_or_throw => lang_hooks_range_date, "toIsoStringOrThrow", sig((&Date) -> string throws RangeError);
             /// `xs.with(i, v)`'s.
             array_with_or_throw => lang_hooks_range_array, "arrayWithOrThrow", sig(<A>(&[A], i64, move A) -> [A] throws RangeError);
+            /// `xs.length = n`'s.
+            array_length_or_throw => lang_hooks_range_array, "arrayLengthOrThrow", sig(<A>(&mut [A], f64) -> void throws RangeError);
             /// `array_filled`'s.
             array_filled_or_throw => lang_hooks_range_array, "arrayFilledOrThrow", sig(<A>(f64, &A) -> [A] throws RangeError);
             /// `iter_take`'s.
@@ -42,6 +48,19 @@ macro_rules! with_fault_variant_hooks {
             iter_take_e_or_throw => lang_hooks_range_iter, "iterTakeEOrThrow", sig(<A, B>(move IteratorHelper(A, B), f64) -> IteratorHelper(A, B) throws RangeError);
             /// `iter_drop_e`'s.
             iter_drop_e_or_throw => lang_hooks_range_iter, "iterDropEOrThrow", sig(<A, B>(move IteratorHelper(A, B), f64) -> IteratorHelper(A, B) throws RangeError);
+            /// Before a call of a built-in method through `any` in a `try` (velt_sema
+            /// `any_range.rs`): the value, the method and its first argument. The first of each
+            /// pair finds nothing; its variant throws.
+            any_range_pass => lang_hooks_any_range, "anyRangePass", sig((&any, i32, &any) -> void);
+            any_range_or_throw => lang_hooks_any_range, "anyRangeOrThrow", sig((&any, i32, &any) -> void throws RangeError);
+            any_length_pass => lang_hooks_any_range, "anyLengthPass", sig((&any, &any) -> void);
+            any_length_or_throw => lang_hooks_any_range, "anyLengthOrThrow", sig((&any, &any) -> void throws RangeError);
+            any_time_pass => lang_hooks_any_range, "anyTimePass", sig((&any) -> void);
+            any_time_or_throw => lang_hooks_any_range, "anyTimeOrThrow", sig((&any) -> void throws RangeError);
+            any_empty_pass => lang_hooks_any_range, "anyEmptyPass", sig((&any) -> void);
+            any_empty_or_throw => lang_hooks_any_range, "anyEmptyOrThrow", sig((&any) -> void throws TypeError);
+            any_member_pass => lang_hooks_any_range, "anyMemberPass", sig((&any, &string) -> void);
+            any_member_or_throw => lang_hooks_any_range, "anyMemberOrThrow", sig((&any, &string) -> void throws TypeError);
             /// `any_delete_proxy`'s.
             any_delete_proxy_or_throw => lang_hooks_proxy_delete, "anyDeleteProxyOrThrow", sig((&any, &any) -> bool throws TypeError), lowered;
             /// `any_delete_sym`'s.
