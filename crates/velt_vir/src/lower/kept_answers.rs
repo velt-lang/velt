@@ -50,7 +50,7 @@
 //! it would change), the module state's slots (declarations), and `main`'s
 //! own signature (warm sema compares interfaces), and the statics table it registers
 //! (`statics_used`). The other code built once per program is
-//! built again by every splice: the module initializers (`Work::ModuleInit`), the function
+//! built again by every splice: the function
 //! tables and the function releasing the static atomics. (Removing the last start keeps a root
 //! task whose scheduler has nothing to run: the same output.)
 //!
@@ -86,10 +86,11 @@
 //!   splice starts them again, as it does `fn_views`, the program's callback conversions.)
 //! - `c_symbols`, `c_globals`, `reg_slot_agg`, `fut_header`:
 //!   `declare` items and C layouts.
-//! - `types`, `aggs`, `externs`, `extern_map`, `statics`, `static_map`, `str_objects`, `shapes_made`, `str_box_words`,
+//! - `types`, `aggs`, `externs`, `extern_map`, `statics`, `static_map`, `str_objects`, `shapes_made`,
+//!   `watch_descs`, `str_box_words`, `key_tables`, `text_tables`,
 //!   `symbol_records`, `numbered`, `callees`, `callee_ids`: tables keyed by content, which only
 //!   grow.
-//! - `cell_checks`, `heap_hooks`, `heap_checks`, `target`, `jit`, `facts_only`: the options and the pass.
+//! - `cell_checks`, `heap_hooks`, `heap_checks`, `target`, `jit`, `finds_keys_in_tables`, `facts_only`: the options and the pass.
 //! - `locs`: source locations, from the source map and std's root; handed from pass to pass
 //!   (passes.rs `Handed`).
 //!

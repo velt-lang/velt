@@ -273,11 +273,14 @@ pub(crate) fn shares_module_state(old: &Facts, new: &Facts) -> bool {
     }
 }
 
-/// The functions both versions have, with other code.
+/// The functions both versions have, with code that may make other values: not those that only call
+/// std's hooks in the hook library now, or in the program again ([`FunctionFacts::makes`]).
+///
+/// [`FunctionFacts::makes`]: super::facts::FunctionFacts::makes
 pub(crate) fn changed_functions(old: &Facts, new: &Facts) -> Vec<String> {
-    (new.funcs.keys())
-        .filter(|k| old.funcs.contains_key(*k) && changed(old, new, k))
-        .cloned()
+    (new.funcs.iter())
+        .filter(|(k, f)| (old.funcs.get(*k)).is_some_and(|o| o.makes != f.makes))
+        .map(|(k, _)| k.clone())
         .collect()
 }
 

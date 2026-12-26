@@ -120,13 +120,14 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `t` an interface with methods in a program where a write through a cast adds a field to
-    /// an object (`Views::extends`, #5791, #5159)? One of its objects may have a key no type of the
-    /// interface's declares.
+    /// an object (`Views::extends`, #5791, #5159), or a class one adds a field to an instance of (#7208)?
+    /// One of its objects may have a key no type of the interface's, or the class, declares.
     pub(super) fn may_gain_keys(&self, t: TyId) -> bool {
         self.cx.object_impls.views.extends
             && match self.cx.ty.kind(t) {
                 TyKind::Dyn(i, _) => (self.cx.iface(*i))
                     .is_some_and(|x| !x.methods.is_empty() && !self.cx.scopes[x.module].is_std),
+                TyKind::Adt(d, _) => self.cx.may_gain_field(*d),
                 _ => false,
             }
     }

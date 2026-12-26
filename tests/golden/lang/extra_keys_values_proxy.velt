@@ -1,0 +1,15 @@
+// `Object.entries` and `Object.values` of a proxy of an object that has keys its type lacks (#7252).
+async function proxied(): Promise<void> {
+  type D = { y: number };
+  const a: any = { y: 1, s: 5 };
+  const d: D = a;
+  const px = new Proxy(d, {});
+  console.log(Object.entries(px), Object.values(px), Object.entries(d));
+  async function f() {
+    await null;
+    return Object.entries(d);
+  }
+  console.log(await f());
+}
+
+await proxied();

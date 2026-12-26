@@ -151,8 +151,9 @@ pub(crate) fn erase(
         match def {
             Def::Fn(f) => crate::union_layouts::renumber_block(&mut f.body.block, ty, &merged),
             Def::Global(g) => crate::union_layouts::renumber_expr(&mut g.init, ty, &merged),
-            Def::Adt(a) => (a.fields.iter_mut().filter_map(|f| f.default.as_mut()))
-                .for_each(|d| crate::union_layouts::renumber_expr(d, ty, &merged)),
+            Def::Adt(a) => {
+                (a.inits_mut()).for_each(|d| crate::union_layouts::renumber_expr(d, ty, &merged))
+            }
             _ => {}
         }
     }
@@ -207,10 +208,8 @@ pub(crate) fn erase(
             Def::Adt(a) => {
                 for f in &mut a.fields {
                     f.ty = e(f.ty);
-                    if let Some(d) = &mut f.default {
-                        visit::map_expr_types(d, &mut e);
-                    }
                 }
+                (a.inits_mut()).for_each(|d| visit::map_expr_types(d, &mut e));
                 a.base = a.base.map(&mut e);
             }
             Def::Enum(en) => {

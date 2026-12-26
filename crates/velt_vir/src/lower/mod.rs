@@ -62,6 +62,7 @@ mod any_not_fn;
 mod any_nullish;
 mod any_number;
 mod any_object_fill;
+mod any_object_proto;
 mod any_own;
 mod any_promise_cast;
 mod any_proto_key;
@@ -246,9 +247,11 @@ mod key_any;
 mod key_order;
 mod key_order_names;
 mod key_order_word;
+mod key_rows;
 mod keys;
 mod kinds;
 mod layout;
+mod lazy_parts;
 mod leave_levels;
 mod literal_accessors;
 mod literal_method;
@@ -314,9 +317,11 @@ mod set_identity;
 mod shape;
 mod share;
 mod simd;
+mod slot_rest;
 mod spawn_args;
 mod spawn_reach;
 mod spread_object;
+mod spread_run;
 mod spread_source;
 mod spread_update;
 mod spread_word;
@@ -564,6 +569,8 @@ struct FnLower<'c, 'h> {
     scope_ends: FxHashMap<LocalId, SrcLoc>,
     /// Set while lowering the body of an async function (a poll function).
     asyncx: Option<async_fn::AsyncCx>,
+    /// Tests of a key against names, written when the function is finished (key_rows.rs).
+    key_chains: Vec<key_rows::Chain>,
     /// The next call lowered is awaited or spawned right away: its promise is not started
     /// (async_fn/start.rs).
     lazy_call: bool,

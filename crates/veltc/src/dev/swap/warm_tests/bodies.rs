@@ -651,7 +651,8 @@ export const USERS = BASE + \"/users\";
 export const SIZES: readonly number[] = [1, 2, 3];
 export const NAMES = [\"a\", \"b\"];
 export const CARD = { gap: GAP, wide: WIDE };
-export class Theme { static readonly pad = GAP + 1; }
+export class Theme { static readonly pad = GAP + 1; static readonly name = \"dark\"; }
+export interface Named { name: string }
 export let count = 3;
 export function near(n: number): number { return n + GAP; }
 ";
@@ -661,7 +662,7 @@ function show(): string {
   return `${G / 4} ${RATE} ${WIDE} ${ON ? \"on\" : \"off\"} ${BASE}/x ${USERS} ${CARD.gap} ${CARD.wide}`;
 }
 function rest(): string {
-  return [near(1), SIZES[1], SIZES.length, NAMES.join(), Theme.pad, count, kind(19), sum()].join(\" \");
+  return [near(1), SIZES[1], SIZES.length, NAMES.join(), Theme.pad, Theme.name, count, kind(19), sum()].join(\" \");
 }
 function main() { console.log(show(), rest()); }
 ";
@@ -687,6 +688,7 @@ export function sum(): number { let s = 0; for (const n of lib.SIZES) s += n; re
         ("[1, 2, 3]", "[1, 20, 3, 4]"),
         ("[\"a\", \"b\"]", "[\"a\", \"bcd\", \"\"]"),
         ("GAP + 1", "GAP + 100"),
+        ("\"dark\"", "\"light\""),
         ("count = 3", "count = 4"),
         ("GAP = 19", "GAP = -7"),
         ("GAP = -7", "GAP = 18"),
@@ -699,6 +701,19 @@ export function sum(): number { let s = 0; for (const n of lib.SIZES) s += n; re
     }
 }
 
+/// Its value is in the callers that leave the parameter out.
+#[test]
+fn an_edited_static_field_named_after_a_comment_is_checked_cold() {
+    let lib = "export class Theme { static readonly size = 3; }\n";
+    let main = "import { Theme } from \"./lib\";
+function g(n: number = Theme./* the */size): number { return n; }
+function main() { console.log(g()); }
+";
+    let mut d = Differential::start(&[("main.velt", main), ("lib.velt", lib)]).expect("it builds");
+    let out = d.reload(&[("lib.velt", &lib.replace("= 3", "= 40"))]);
+    assert!(matches!(out, Reload::Refused(_)), "{out:?}");
+}
+
 /// A symbol is written as a call and is known where it is used, by its description too.
 #[test]
 fn an_edited_symbol_is_checked_cold() {
@@ -709,4 +724,78 @@ function main() { console.log(show()); }
     let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
     let out = d.reload(&[("main.velt", &src.replace("\"a\"", "\"b\""))]);
     assert!(matches!(out, Reload::Refused(_)), "{out:?}");
+}
+
+/// The initializer of a module-level value is lowered again when its own file is edited, or what it
+/// was lowered with is another, and by no other edit: a program has thousands.
+#[test]
+fn an_edit_lowers_the_initializers_of_its_own_file_alone() {
+    let store = "import { first, touch } from \"./lib\";
+export const seen: number[] = [first(1)];
+export const names = new Map<string, number>([[\"a\", first(2)]]);
+export const box = touch({ n: 1, s: \"x\" });
+export function put(n: number): void { seen.push(n); names.set(`k${n}`, n); }
+";
+    let lib = "export interface Box { n: number; s: string }
+export const log: string[] = [];
+export function first(n: number): number { return n + 1; }
+export function touch(b: Box): Box { log.push(b.s); return b; }
+";
+    let main = "import { box, names, put, seen } from \"./store\";
+function show(): string { return `${seen.length} ${names.size} ${box.n} ${box.s}`; }
+function main() { put(3); console.log(show()); }
+";
+    let files = [
+        ("main.velt", main),
+        ("store.velt", store),
+        ("lib.velt", lib),
+    ];
+    let mut d = Differential::start(&files).expect("the program builds");
+    let slots = |d: &Differential| -> usize {
+        assert_eq!(d.whole, None);
+        (d.again.iter().filter(|s| s.starts_with("_Gmodule_slot_"))).count()
+    };
+    let mut edit = |file: &str, text: &str, from: &str, to: &str| {
+        assert!(text.contains(from), "{from}");
+        let out = d.reload(&[(file, &text.replacen(from, to, 1))]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        slots(&d)
+    };
+    let shown = "${seen.length} ${names.size}";
+    assert_eq!(edit("main.velt", main, shown, "${names.size}"), 0);
+    // `log`, `lib`'s own, and none that calls its function.
+    assert_eq!(edit("lib.velt", lib, "n + 1", "n + 1000"), 1);
+    // `seen`, `names` and `box`; the edit of `lib` is undone with it.
+    assert!(edit("store.velt", store, "n); names", "n + 1); names") >= 3);
+    // `lib`'s is `log`; the edit of `store` is undone with it.
+    let twice = "log.push(b.s, b.s);";
+    let n = edit("lib.velt", lib, "log.push(b.s);", twice);
+    assert!(n <= 4, "{n}: both files at most");
+}
+
+/// Code that calls a function of std by a module the first check had no need of is checked cold,
+/// which loads it: the first text given to `console.log` as a format (it was printed with its `%d`),
+/// a comparison of a `bigint` with a number.
+#[test]
+fn an_edit_that_first_needs_a_module_of_std_is_checked_cold() {
+    for (body, from, to) in [
+        (
+            "const t: [number, string] = [7, \"a %d b\"]; console.log(t[0], 5);",
+            "t[0]",
+            "t[1]",
+        ),
+        (
+            "const s = \"a %d b\" + 1; console.log(s.length, 5);",
+            "s.length",
+            "s",
+        ),
+        (
+            "const b = BigInt(5); const n = 4; console.log(b > BigInt(4), n);",
+            "BigInt(4),",
+            "n,",
+        ),
+    ] {
+        let src = format!("function main() {{ {body} }}\n");
+        refused(&edit(&src, from, to), "std code");
+    }
 }

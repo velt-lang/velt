@@ -553,6 +553,75 @@ fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
     assert!(restarts.is_empty(), "{restarts:?}");
 }
 
+/// Module state and what the program put into it while it ran.
+const STATE_WATCHED: &str = r#"import { greetings, names, word } from "./words";
+
+const kept: string[] = [];
+const seen = new Map<string, number>();
+kept.push("  first  ".trim());
+seen.set("one", 1);
+let turns = 0;
+
+setInterval(() => {
+  turns++;
+  console.log(`${word()} ${greetings[0]} ${names[0]} ${kept.length} ${seen.size} ${turns > 1}`);
+}, 50);
+"#;
+
+/// The module of it that is edited: a function, a value made of a constant, and one whose own
+/// initializer changes.
+const STATE_WORDS: &str = r#"const SUFFIX = "-1";
+export const greetings = ["hello"].map((word) => word + SUFFIX);
+export const names = ["one"].slice();
+
+export function word(): string {
+  return "v1";
+}
+"#;
+
+/// The first save after the library was linked moves std's hooks out of the program: the functions
+/// that call them are compiled again and make the same values, so the module state stays. What was
+/// made of a constant changed in the same save, here by a closure in std's `map`, is made again.
+#[test]
+fn a_reload_that_takes_the_library_keeps_module_state() {
+    for warm in ["1", "off"] {
+        let tmp = test_dir::TestDir::new();
+        let dir = tmp.path();
+        let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        std::fs::write(dir.join("main.velt"), STATE_WATCHED).unwrap();
+        std::fs::write(dir.join("words.velt"), STATE_WORDS).unwrap();
+        fill(dir, &std);
+        let (std_s, cache) = (
+            std.display().to_string(),
+            dir.join("cache").display().to_string(),
+        );
+        let env = [
+            ("VELT_STD", std_s.as_str()),
+            ("VELT_BUILD_CACHE", cache.as_str()),
+            ("VELT_STD_OBJECT_STATS", "1"),
+            ("VELT_DEV_WARM", warm),
+        ];
+        let dev = reload_support::Dev::start_with_env(dir, &["-v"], &env);
+        dev.wait_stdout(Default::default(), "v1 hello-1 one 1 1 true")
+            .unwrap();
+        dev.wait_stderr(Default::default(), "hook library is linked and open")
+            .unwrap();
+        let mark = dev.mark();
+        let edited = (STATE_WORDS.replace("v1", "v22"))
+            .replace("-1", "-2")
+            .replace("one", "two");
+        std::fs::write(dir.join("words.velt"), edited).unwrap();
+        // The reload that takes the library.
+        dev.wait_stderr(mark, "std/lang/string/trim: object found")
+            .unwrap();
+        let first = dev.stdout_after("v22 ").unwrap();
+        assert!(
+            first.ends_with("hello-2 two 1 1 true"),
+            "VELT_DEV_WARM={warm}: {first}"
+        );
+    }
+}
+
 /// A link of a std state the host has left (an edit undone while it ran) that ends during a check
 /// of the current state changes nothing that check calls: the thread waiting for it only opens
 /// the library. A stand-in linker holds the edited state's link until the check of the undone

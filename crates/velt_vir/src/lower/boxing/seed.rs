@@ -95,6 +95,9 @@ pub struct CountedSeed {
     unseeded_defs: Vec<BTreeSet<String>>,
     /// `weak_object`.
     unseeded_flags: Vec<bool>,
+    /// The types and classes whose objects keep the keys they lack in one more field
+    /// (extra_keys.rs), which another version's objects may not have (#7208). Compared only.
+    keeping: BTreeSet<String>,
     /// Every type key and definition name the program has, counted or not: a name whose
     /// counting differs between two versions matters only when both have it (a new class has no
     /// live objects yet).
@@ -232,7 +235,12 @@ impl CountedSeed {
                     .zip(&next.unseeded_defs)
                     .zip(UNSEEDED_SETS))
                 .map(|((a, b), w)| (a, b, w)),
-            );
+            )
+            .chain([(
+                &self.keeping,
+                &next.keeping,
+                "given properties it doesn't declare",
+            )]);
         for (before, after, what) in sets {
             let mut changed: Vec<&String> =
                 before.symmetric_difference(after).filter(both).collect();
@@ -476,9 +484,28 @@ impl Cx<'_> {
                 defs(&mut weak_graph_roots.all()),
             ],
             unseeded_flags: vec![weak_object.get()],
+            keeping: self.keeping_types(),
             known: self.known_names(),
             shapes: self.shapes(),
         }
+    }
+
+    /// The names of the program's types whose objects keep extra keys ([`CountedSeed::keeping`]);
+    /// those made around a placeholder of an earlier pass left out, as in [`Self::known_names`].
+    fn keeping_types(&self) -> BTreeSet<String> {
+        if self.hir.extra_keys().is_empty() {
+            return BTreeSet::new();
+        }
+        let stale = self.stale_ph_types();
+        let types = (0..self.types.len()).filter(|&i| !stale.get(i).copied().unwrap_or(true));
+        // (A placeholder of this pass is no object type.)
+        let keeps = |t: &TyId| {
+            !self.is_ph(*t)
+                && matches!(self.raw_kind(*t), TyKind::Adt(d, _) if self.keeps_extras(*d))
+        };
+        (types.map(|i| TyId(i as u32)).filter(keeps))
+            .map(|t| self.type_key(t))
+            .collect()
     }
 
     /// Every type key and definition name of the program ([`CountedSeed::known`]). Types made

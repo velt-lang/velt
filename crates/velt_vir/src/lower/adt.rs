@@ -380,6 +380,15 @@ impl FnLower<'_, '_> {
                     false => self.none_value(ty),
                 };
             }
+            // Of a value that never is: its expression, run for what it does.
+            super::instance_unions::VariantAt::Never => {
+                self.consume(&args[0]);
+                let vt = self.cx.ty(ty);
+                return match self.dead() {
+                    true => unit(),
+                    false => self.zero_value(vt),
+                };
+            }
             super::instance_unions::VariantAt::Present(i) => {
                 let TyKind::Option(inner, _) = self.cx.kind(ty) else {
                     ice("a present variant of a non-option type")
@@ -696,7 +705,10 @@ impl FnLower<'_, '_> {
         // The value becomes reachable from every thread holding the `shared` (a thread
         // boundary): transferred like a `spawn` argument, then checked for function values
         // that could not be called from several threads at once (glue/many.rs).
-        let v = self.transfer_value(v, inner);
+        let v = match self.cx.reaches_fn(inner) {
+            true => self.transfer_as_copy(v, inner),
+            false => self.transfer_value(v, inner),
+        };
         let v = match self.cx.reaches_fn(inner) {
             true => {
                 let vt = self.cx.ty(inner);

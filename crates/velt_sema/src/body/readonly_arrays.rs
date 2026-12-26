@@ -25,6 +25,9 @@ pub(crate) const NUMBER_RECORD: u8 = 2;
 /// [`super::Frame::local_marks`]: a local of an array type whose elements are read-only
 /// (`readonly (readonly T[])[]`, `ReadonlySet<T>[]`).
 pub(crate) const READONLY_ELEMENTS: u8 = 4;
+/// [`super::Frame::local_marks`]: a name of the value of a pair that may be none of its type
+/// (`expr/kept_lists.rs`).
+pub(crate) const PAIR_VALUE: u8 = 8;
 
 impl FnCx<'_, '_> {
     /// Marks local `l` with `mark` ([`super::Frame::local_marks`]).

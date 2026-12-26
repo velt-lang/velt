@@ -1,0 +1,42 @@
+// check: no leaks
+// requires: unwinding
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=8
+// A promise of `catchPanic` given to `then`, `catch` or a combinator settles with the
+// `PanicError`, as `await` throws it, also where its body calls a function value.
+import { catchPanic } from "velt/task";
+
+type Box = { n: number };
+
+function at(b: Box | null): number {
+  return b!.n;
+}
+
+function counter(): (x: number) => number {
+  let sum = 0;
+  return (x) => {
+    sum += x;
+    return sum;
+  };
+}
+
+const count = counter();
+const stops = () => catchPanic(async () => count(1) + at(null));
+const goes = () => catchPanic(async () => count(1) + at({ n: 100 }));
+
+console.log("then", await stops().then((v) => v, () => -1));
+console.log("goes", await goes().then((v) => v, () => -1));
+console.log("name", await stops().then(() => "", (e) => e.name));
+console.log("message", await stops().catch((e) => e.message.includes("null")));
+const settled = await Promise.allSettled([stops(), goes()]);
+console.log("allSettled", settled.map((r) => r.status).join());
+console.log("race", await Promise.race([stops()]).catch((e) => e.name));
+console.log("any", await Promise.any([stops(), goes()]));
+console.log("all", await Promise.all([stops(), goes()]).then(() => "", (e) => e.name));
+console.log("finally", await stops().finally(() => {}).catch((e) => e.name));
+console.log("spawn", await spawn(stops()).then(() => "", (e) => e.name));
+try {
+  await stops();
+} catch (e) {
+  console.log("await", e.name);
+}

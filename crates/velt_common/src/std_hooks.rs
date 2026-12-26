@@ -91,6 +91,11 @@ pub use module_hooks::BLOCKS_MODULE_ENTRY;
 /// program holds a promise (velt_sema `lazy_std` `share_off_hooks`), wherever std is loaded.
 pub const SHARE_OFF_MODULE_ENTRY: &str = "lang_hooks_share_off";
 
+/// The modules of the methods of `Object.prototype` an object held as `any` answers
+/// (std/lang/hooks/any_own.velt, any_own_proxy.velt): their hooks are live only in a program that
+/// calls one (velt_sema `Ctx::calls_object_method`), wherever std is loaded.
+pub const OWN_MODULE_ENTRIES: [&str; 2] = ["lang_hooks_any_own", "lang_hooks_any_own_proxy"];
+
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
 with_outside_hooks! {
     // array.velt: array constructors.

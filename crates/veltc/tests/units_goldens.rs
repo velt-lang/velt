@@ -572,3 +572,11 @@ fn a_catch_takes_the_range_errors_of_std() {
         "lang/range_error_wider_catch",
     ]);
 }
+
+/// `o.hasOwnProperty(k)` of an `any` is answered by std's functions, which only lowering calls: the
+/// walk for the code the program has of std's unit left them out, and a program with nothing else
+/// that names them stopped ("calling 'hasOwnProperty' through `any` is not supported", #6581).
+#[test]
+fn an_any_answers_the_methods_of_object_prototype() {
+    run_by_units(&["lang/any_object_proto_tag_written"]);
+}

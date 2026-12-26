@@ -31,6 +31,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         glue_bodies: _,         // Bodies, which summaries leave to the per-function hashes.
         null_proto_records,     // "flags"
         void_members_kept,      // "flags"
+        own_object_changes,     // "flags"
         record_fills,           // "flags"
         fn_shapes: _,           // Per function, through its span (`Hashing::function`).
         module_state,           // "module state"
@@ -300,7 +301,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let decorators = finish((unordered(uses), exports));
 
     let bits = (
-        (null_proto_records, void_members_kept),
+        (null_proto_records, void_members_kept, own_object_changes),
         record_fills,
         generator_throw,
         nothing_slots,

@@ -415,8 +415,22 @@ impl Ctx<'_> {
                     Some(t) => t == actual,
                 }
             }
+            Some(i) if slots.get(i as usize) == Some(&None) && self.only_vars_of(pat, actual) => {
+                slots[i as usize] = Some(self.ty.never);
+                true
+            }
             _ => self.match_ty(pat, actual, slots),
         }
+    }
+
+    /// Is `actual` one of the error-set variables of the error set `pat`, or several of them?
+    /// `E | V` at `E = never` is `V` ([`Self::canon_union`]), so nothing is left for `E`.
+    fn only_vars_of(&mut self, pat: TyId, actual: TyId) -> bool {
+        let Some(of) = self.union_members(pat) else {
+            return false;
+        };
+        let given = self.union_members(actual).unwrap_or_else(|| vec![actual]);
+        (given.into_iter()).all(|m| self.err_var(m).is_some() && of.contains(&m))
     }
 
     /// The type parameter an error type is: `E` itself, or an error set of `E` and error-set

@@ -114,6 +114,7 @@ fn check_definitions(cx: &mut ctx::Ctx) {
 fn analyze_after_bodies(cx: &mut ctx::Ctx) {
     before_generated(cx);
     generated_phase(cx);
+    body::expr::kept_lists::fill(cx);
     analyze_after_phase(cx);
 }
 
@@ -126,12 +127,14 @@ fn before_generated(cx: &mut ctx::Ctx) {
     crate::any_defaults::method_calls::generic_entries(cx);
     // Before generated code reads the key orders.
     key_order_writes::note_dynamic_writes(cx);
+    body::expr::kept_lists::fill(cx);
 }
 
 /// Would [`before_generated`] make something else of the bodies as they are now?
 pub(crate) fn before_generated_differs(cx: &mut ctx::Ctx) -> bool {
     crate::any_defaults::method_calls::called(cx) != cx.for_reload.any_called_methods
         || key_order_writes::dynamic_orders(cx) != cx.for_reload.dynamic_orders
+        || body::expr::kept_lists::differ(cx)
 }
 
 /// The generated code collected, checked and bound ([`generated::phase`]).

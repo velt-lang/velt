@@ -1,0 +1,34 @@
+// check: no leaks
+// `toString()` of an object held as `any` whose `[Symbol.toStringTag]` was written to it later, in a
+// program none of whose classes and literals has one (#6581).
+function record(): any {
+  const r: Record<string, any> = {};
+  return r;
+}
+
+const late: any = record();
+late.a = 1;
+console.log(late.toString());
+late[Symbol.toStringTag] = "Late";
+console.log(late.toString(), late[Symbol.toStringTag], late.hasOwnProperty("a"));
+late[Symbol.toStringTag] = 5;
+console.log(late.toString());
+delete late[Symbol.toStringTag];
+console.log(late.toString());
+
+// A record made by a literal, which had none when it was made.
+const made: any = { b: 1 } as Record<string, any>;
+const text = made.toString();
+made[Symbol.toStringTag] = "Made";
+console.log(text, made.toString());
+
+// Its own `toString` wins, and one made without a prototype has none.
+const own: any = record();
+own[Symbol.toStringTag] = "Own";
+own.toString = () => "mine";
+console.log(own.toString());
+
+// What std's objects answer is as before.
+const map: any = new Map([[1, 2]]);
+const list: any = [1, 2];
+console.log(map.toString(), list.toString(), (5 as any).toString());

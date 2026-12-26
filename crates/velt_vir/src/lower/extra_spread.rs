@@ -12,9 +12,10 @@ use velt_sema::hir::{self, spread_lit::SpreadLit, TyId, TyKind};
 use velt_sema::key_order::{claimable, plan_parts, PlanPart, STEP_INDEX, STEP_SOME};
 
 use super::any::{TAG_NULL, TAG_UNDEFINED};
+use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
-use super::{cint, FnLower, ScopeKind};
+use super::{cint, FnLower, ScopeKind, Work};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 /// A part of a spread literal, and its source's place and type.
@@ -158,6 +159,105 @@ impl FnLower<'_, '_> {
 
     /// The `ExtraKeys` of the new object of type `ty` made of `parts`.
     fn spread_made(&mut self, s: &SpreadLit, parts: &[Part], ty: TyId) -> Place {
+        let out = Place::local(self.temp(Ty::Ptr));
+        let same = self.spread_same(s, parts, &out, ty);
+        let e = self.spread_new(s, parts, ty);
+        let Some(done) = same else {
+            return e;
+        };
+        self.assign(out.clone(), Rvalue::Use(Operand::Copy(e)));
+        self.goto(done);
+        self.switch_to(done);
+        out
+    }
+
+    /// `{ ...x, k: v }` of an `x` of the type `ty` the literal makes, whose keys `k` are always there:
+    /// the `ExtraKeys` of `x` shared into `out`, where std says it may be (`extraSpreads`), on to the
+    /// block returned; else on in the current one. `None` (nothing done) for any other literal.
+    fn spread_same(
+        &mut self,
+        s: &SpreadLit,
+        parts: &[Part],
+        out: &Place,
+        ty: TyId,
+    ) -> Option<vir::BlockId> {
+        let ((PlanPart::Source { local, path, .. }, Some((x, t))), rest) = parts.split_first()?
+        else {
+            return None;
+        };
+        let plain = path.is_empty() && self.cx.canon(*t) == self.cx.canon(ty);
+        let always = plain
+            && rest.iter().all(|k| match k.0 {
+                PlanPart::Key(i) => self.cx.presence_slot(ty, i).is_none(),
+                _ => false,
+            });
+        if !always {
+            return None;
+        }
+        // The keys as they were where the spread stands, in a copy (the only source has some).
+        let copy = self.kept_now(&s.sources, *local);
+        let at = match &copy {
+            Some(copy) => copy.clone(),
+            None => self.place_expr(x),
+        };
+        let (no, done) = (self.new_block(), self.new_block());
+        // A view of another object has that one's keys (any_view.rs).
+        if let Some(view) = self.stands_for(&at, *t) {
+            let plain = self.new_block();
+            self.branch(view, no, plain);
+            self.switch_to(plain);
+        }
+        self.share_extras(&at, *t, out, no)?;
+        if let Some(copy) = copy {
+            // The other way drops it too, once it took its keys (`spread_new`).
+            self.drop_glue(copy, *t);
+        }
+        self.goto(done);
+        self.switch_to(no);
+        Some(done)
+    }
+
+    /// The `ExtraKeys` of the object of type `t` at `at`, which has some, shared into `out` where a
+    /// spread of the object may keep it as it is (`extraSpreads`); else on to `no`. `None` (nothing
+    /// done) for a type that keeps no keys.
+    pub(super) fn share_extras(
+        &mut self,
+        at: &Place,
+        t: TyId,
+        out: &Place,
+        no: vir::BlockId,
+    ) -> Option<()> {
+        let cls = self.cx.extras_class()?;
+        let slot = self.extras_place(at, t)?;
+        let from = Operand::Copy(Place::local(
+            self.copy_to_temp(Operand::Copy(slot), Ty::Ptr),
+        ));
+        let (keys, yes) = (self.new_block(), self.new_block());
+        // A source object converted from `any` stands there itself (extra_tags.rs).
+        let word = self.rvalue_temp(Ty::U64, Rvalue::Cast(from.clone(), Ty::U64));
+        let tag = Rvalue::Binary(BinOp::BitAnd, word, cint(7, Ty::U64));
+        let tag = self.rvalue_temp(Ty::U64, tag);
+        let tagged = Rvalue::Binary(BinOp::Ne, tag, cint(0, Ty::U64));
+        let tagged = self.rvalue_temp(Ty::Bool, tagged);
+        self.branch(tagged, no, keys);
+        self.switch_to(keys);
+        let e = ty::ExtraKeys::arg(from.clone());
+        let have = match self.cx.kind(t) {
+            TyKind::Adt(d, _) => self.field_key_count(at, t, d),
+            _ => cint(0, Ty::U64),
+        };
+        let may = hooks::extra_spreads(self, Construct::ExtraKeys, e, ty::U64::arg(have))
+            .emit(self)
+            .op();
+        self.branch(may, yes, no);
+        self.switch_to(yes);
+        let shared = self.share_value(from, cls);
+        self.assign(out.clone(), Rvalue::Use(shared));
+        Some(())
+    }
+
+    /// [`Self::spread_made`] made anew, key by key.
+    fn spread_new(&mut self, s: &SpreadLit, parts: &[Part], ty: TyId) -> Place {
         // As in glue: what is made here is dropped here.
         self.push_scope(ScopeKind::Block);
         let e = hooks::extra_spread(self, Construct::ExtraKeys)
@@ -551,8 +651,44 @@ impl FnLower<'_, '_> {
         self.spread_placed(e, &keys, sa);
     }
 
-    /// The object at `at` of type `t` is spread next into the one of type `into`.
+    /// The object at `at` of type `t` is spread next into the one of type `into`: by
+    /// `Glue::SpreadTaken`, as its code grows with the fields of `t` (#6744).
     pub(super) fn spread_taken(&mut self, e: &Place, (at, t): (&Place, TyId), into: TyId) {
+        if !matches!(self.cx.kind(t), TyKind::Adt(..)) {
+            return;
+        }
+        let str_ = self.cx.str_ty();
+        let sa = self.cx.intern(TyKind::Array(str_));
+        let vt = self.cx.ty(t);
+        let from = self.read_addr(at.clone(), vt);
+        let other = self.cx.canon(t) != self.cx.canon(into);
+        let names = other.then(|| self.own_names(into));
+        let fields = match &names {
+            Some(names) => self.array_arg(names, sa),
+            None => cint(0, Ty::Ptr),
+        };
+        let f = self.cx.func(Work::Glue(Glue::SpreadTaken, t));
+        let args = vec![Operand::Copy(e.clone()), from, fields];
+        self.call(vir::Callee::Func(f), args, None, false);
+        if let Some(names) = names {
+            self.drop_glue(names, sa);
+        }
+    }
+
+    /// `Glue::SpreadTaken` of the object type `t`: `(e, at, fields)`, the object at `at` is spread next
+    /// into the one with the `ExtraKeys` `e`, whose type's names are the `string[]` `fields`, or null
+    /// for the names of `t`.
+    pub(super) fn spread_taken_glue(&mut self, [e, at, fields]: [vir::Local; 3], t: TyId) {
+        self.push_scope(ScopeKind::Block);
+        let e = Place::local(e);
+        let at = self.deref_param(at, t);
+        self.take_keys(&e, &at, t, fields);
+        // It drops what it makes itself.
+        self.scopes.pop();
+        self.terminate(vir::Terminator::Return(super::unit()));
+    }
+
+    fn take_keys(&mut self, e: &Place, at: &Place, t: TyId, fields: vir::Local) {
         let TyKind::Adt(d, _) = self.cx.kind(t) else {
             return;
         };
@@ -563,8 +699,8 @@ impl FnLower<'_, '_> {
             let (proxy, plain) = (self.new_block(), self.new_block());
             self.branch(tagged, proxy, plain);
             self.switch_to(proxy);
-            let fields = self.own_names(t);
-            self.spread_placed(e, &fields, sa);
+            let own = self.own_names(t);
+            self.spread_placed(e, &own, sa);
             self.goto(done);
             self.switch_to(plain);
         }
@@ -574,7 +710,7 @@ impl FnLower<'_, '_> {
             self.goto(done);
             return self.switch_to(done);
         };
-        self.extras_list(at, t, &keys);
+        self.extras_list(at, t, &keys, true);
         self.extras_boxed(&slot);
         let from = Operand::Copy(Place::local(
             self.copy_to_temp(Operand::Copy(slot), Ty::Ptr),
@@ -587,8 +723,19 @@ impl FnLower<'_, '_> {
         self.spread_placed(e, &keys, sa);
         self.goto(done);
         self.switch_to(take);
-        let (own, fields) = (self.own_names(t), self.own_names(into));
-        let [k, o, f] = [&keys, &own, &fields].map(|p| self.array_arg(p, sa));
+        let own = self.own_names(t);
+        let [k, o] = [&keys, &own].map(|p| self.array_arg(p, sa));
+        let names = Operand::Copy(Place::local(fields));
+        let f = Place::local(self.copy_to_temp(names.clone(), Ty::Ptr));
+        let (same, go) = (self.new_block(), self.new_block());
+        let null = Rvalue::Binary(BinOp::Eq, names, cint(0, Ty::Ptr));
+        let null = self.rvalue_temp(Ty::Bool, null);
+        self.branch(null, same, go);
+        self.switch_to(same);
+        self.assign(f.clone(), Rvalue::Use(o.clone()));
+        self.goto(go);
+        self.switch_to(go);
+        let f = Operand::Copy(f);
         self.push_scope(ScopeKind::Block);
         hooks::extra_taken(
             self,
@@ -601,7 +748,7 @@ impl FnLower<'_, '_> {
         )
         .emit(self);
         self.pop_scope();
-        for p in [keys, own, fields] {
+        for p in [keys, own] {
             self.drop_glue(p, sa);
         }
         self.goto(done);
