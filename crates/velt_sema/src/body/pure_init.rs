@@ -693,6 +693,7 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::DropMayDispose
         | I::GeneratorClosing
         | I::ModuleStateUsed
+        | I::PromiseRejects
         | I::MayAlias
         | I::HoldsNull
         | I::IsExactClass

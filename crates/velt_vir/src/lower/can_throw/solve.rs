@@ -7,6 +7,7 @@ use velt_sema::hir::{self, Def, DefId, Mentions, Program, TyId, TyKind, TyTable}
 use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::array_view_ops::STABLE_SORT;
 use super::promises::Walked;
+use super::settlers::Makers;
 use super::types::{alike, fill, Binds};
 use super::{may_throw, scan, CanThrow, Made, Source, CHAIN};
 
@@ -58,6 +59,7 @@ pub(super) struct Solver<'p, 't> {
     loose_eq: Option<DefId>,
     /// Does the program have std's `Proxy`?
     pub(super) proxies: bool,
+    pub(super) makers: Makers,
     /// Who throws when the node does.
     then: FxHashMap<Node, Vec<Node>>,
     /// The function types asked about.
@@ -94,6 +96,7 @@ impl<'p, 't> Solver<'p, 't> {
                 .map(|i| DefId(i as u32)),
             proxies: (p.defs.iter())
                 .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
+            makers: Makers::of(p),
             then: FxHashMap::default(),
             values: FxHashSet::default(),
             yes: FxHashSet::default(),
@@ -106,6 +109,7 @@ impl<'p, 't> Solver<'p, 't> {
         self.find_by();
         self.find_made();
         self.edges();
+        self.ask_executors();
         self.spread();
         // A body that awaits a promise of some type throws where those reject, which another body
         // that throws may be the first to do.
@@ -277,7 +281,10 @@ impl<'p, 't> Solver<'p, 't> {
         let mut w = scan::Scan::new(self.p);
         w.views = Some(&self.views);
         w.loose_eq = self.loose_eq;
-        w.walked = (self.p.types.one_error.is_some()).then(Walked::default);
+        w.walked = (self.p.types.one_error.is_some()).then(|| Walked {
+            makers: self.makers,
+            ..Walked::default()
+        });
         read(&mut w);
         let (made, closures, found) = (w.made, w.closures, w.found);
         self.out.plain.extend(w.addresses);
@@ -603,7 +610,7 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     /// Finds what makes a value of the function type `t` throw.
-    fn value(&mut self, t: TyId, chain: u32) {
+    pub(super) fn value(&mut self, t: TyId, chain: u32) {
         if !self.values.insert(t) {
             return;
         }

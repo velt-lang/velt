@@ -23,6 +23,7 @@
 mod ask;
 mod promises;
 mod scan;
+mod settlers;
 mod shapes;
 mod solve;
 #[cfg(debug_assertions)]

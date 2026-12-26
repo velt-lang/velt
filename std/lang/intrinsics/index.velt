@@ -96,6 +96,7 @@ export {
   rawRealloc,
   slotForget,
   slotPut,
+  promiseRejectsOfFirst,
   slotSize,
   slotStore,
   slotTake,

@@ -114,6 +114,9 @@ impl FnLower<'_, '_> {
             }
             (I::FnAddress, [f]) => self.fn_address(f, ty),
             (I::SlotSize, []) => self.slot_size(ty),
+            (I::PromiseRejects, []) => {
+                Operand::Const(crate::vir::Const::Bool(self.first_rejects()), Ty::Bool)
+            }
             (I::FrameAddress, []) => self.frame_address(ty),
             (I::SlotPut, [at, v]) => self.slot_put(at, v),
             (I::SlotTransfer, [v]) => self.slot_transfer(v),

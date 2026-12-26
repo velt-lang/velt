@@ -3,7 +3,14 @@
 // latch the awaiter waits on, and what happens when nothing settles it.
 
 import { Thrown, thrownError } from "velt/lang/hooks/thrown";
-import { anyIsPromise, holdsDynamic, inline, needsTransfer, transfer } from "velt/lang/intrinsics";
+import {
+  anyIsPromise,
+  holdsDynamic,
+  inline,
+  needsTransfer,
+  promiseRejectsOfFirst,
+  transfer,
+} from "velt/lang/intrinsics";
 import {
   ABANDONED,
   BlockRef,
@@ -138,11 +145,52 @@ export function runExecutor<T>(
   retain(ref.b);
 }
 
-/** The promise of block `b`, whose reference it takes. */
+/** `runExecutor` with an executor that takes no `reject`: only an error it throws rejects. */
+export function runResolving<T>(
+  executor: (resolve: (value: T) => void) => void,
+  b: usize,
+) {
+  const home = velt_sched_task_id();
+  const ref = shared(new BlockRef<T>(b, true));
+  const resolve = resolver<T>(ref.clone(), home);
+  try {
+    executor(resolve);
+  } catch (e) {
+    openLatch(rejectWith(b, e));
+  }
+  retain(ref.b);
+}
+
+/**
+ * The promise of block `b`, whose reference it takes. Where nobody can reject a promise of a `T`
+ * (velt_vir can_throw/promises.rs), it is one that never does, whose awaiter has nothing to test.
+ */
 @inline("always")
 export function settlement<T>(b: usize): Promise<T> {
-  return settled<T>(new BlockRef<T>(b, false));
+  if (promiseRejectsOfFirst()) {
+    return settled<T>(new BlockRef<T>(b, false));
+  }
+  return fulfilled<T>(new BlockRef<T>(b, false));
 }
+
+// `settled` of a block nobody rejects.
+async function fulfilled<T>(ref: BlockRef<T>): Promise<T> {
+  const b = ref.b;
+  await velt_sched_latch_wait(latchOf(b));
+  const s = takeState(b);
+  if (s == FULFILLED) {
+    return taken<T>(b);
+  }
+  if (s != ABANDONED) {
+    panic("internal error: a promise nobody can reject was rejected");
+  }
+  // Never settles, as in `settled`; of a type no other promise has, which none rejects either.
+  const never: Promise<Nobody>[] = [];
+  await Promise.race(never);
+  panic("internal error: a promise nobody settles settled");
+}
+
+type Nobody = { nobody: bool };
 
 // Waits for the block of `ref` to be settled (holding only its reference, not the executor).
 async function settled<T>(ref: BlockRef<T>): Promise<T> {

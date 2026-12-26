@@ -8,6 +8,8 @@
 //! hands them to its callers with the type arguments of the call: `promiseThen<T, U>` makes one of
 //! `U`, so `p.then((n) => "" + n)` one of `string`. A generic function whose calls aren't all known
 //! (a method in a table, a hook lowering calls) keeps its own: any `U`.
+//! The promises a program settles by hand say by themselves whether anybody can reject them
+//! (settlers.rs).
 //! An `await` throws where a promise of that value type may reject; one of a type parameter's
 //! always does, as a body has one answer for all its instances.
 //!
@@ -17,8 +19,9 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::HOOKS;
-use velt_sema::hir::{self, Def, Intrinsic as I, Mentions, Program, TyId, TyKind, TyTable};
+use velt_sema::hir::{self, Def, DefId, Intrinsic as I, Mentions, Program, TyId, TyKind, TyTable};
 
+use super::settlers::Makers;
 use super::solve::{Node, Solver};
 use super::types::{alike, fill, Binds};
 use super::{CanThrow, Source};
@@ -34,10 +37,13 @@ pub(super) struct Walked {
     pub calls: FxHashSet<Source>,
     /// The value types of the promises it makes that may reject.
     pub values: Vec<TyId>,
+    /// It may make one of any (settlers.rs).
+    pub any: bool,
+    pub makers: Makers,
 }
 
 impl Walked {
-    fn value(&mut self, types: &TyTable, t: TyId) {
+    pub(super) fn value(&mut self, types: &TyTable, t: TyId) {
         let t = held_in_the_end(types, t);
         if !self.values.contains(&t) {
             self.values.push(t);
@@ -163,12 +169,36 @@ impl Solver<'_, '_> {
             return;
         }
         let walked = std::mem::take(&mut self.walked);
+        // What an object with settlers in a class's own type parameters is, or a view of one.
+        let viewed = p.object_views.pairs.iter().any(|&(s, t)| {
+            let mut w = Walked {
+                makers: self.makers,
+                ..Walked::default()
+            };
+            w.viewed(p, s);
+            w.viewed(p, t);
+            w.any || !w.values.is_empty()
+        });
+        if viewed || walked.iter().any(|(_, w)| w.any) {
+            self.walked = walked;
+            self.out.promises = None;
+            return;
+        }
         let mut own: FxHashMap<Node, Vec<TyId>> = FxHashMap::default();
         for (n, w) in &walked {
             if !w.values.is_empty() {
                 own.insert(*n, w.values.clone());
             }
+            for t in self.executors_that_throw(w) {
+                let its = own.entry(*n).or_default();
+                if !its.contains(&t) {
+                    its.push(t);
+                }
+            }
             let Node::Fn(d) = n else { continue };
+            if self.makers.settled == Some(*d) {
+                continue;
+            }
             let Def::Fn(f) = p.def(*d) else { continue };
             if f.is_async && !f.is_generator && self.yes.contains(&Node::Body(*d)) {
                 let v = match p.types.kind(f.ret) {
@@ -255,6 +285,56 @@ impl Solver<'_, '_> {
         }
         all.sort_unstable();
         self.out.promises = Some(all);
+    }
+
+    /// The value types of the promises `w` makes with an executor that takes no `reject` and may throw.
+    fn executors_that_throw(&mut self, w: &Walked) -> Vec<TyId> {
+        let Some(resolving) = self.makers.resolving else {
+            return vec![];
+        };
+        let made: Vec<Vec<TyId>> = (w.calls.iter())
+            .filter_map(|s| match s {
+                Source::Fn(d, targs) if *d == resolving => Some(targs.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut out = vec![];
+        for targs in made {
+            let t = self.executor(resolving, &targs);
+            if t.is_none_or(|t| self.yes.contains(&Node::Value(t))) {
+                out.extend(targs.first().map(|&t| held_in_the_end(self.types, t)));
+            }
+        }
+        out
+    }
+
+    /// The type of the executor `resolving` takes for `targs`.
+    fn executor(&mut self, resolving: DefId, targs: &[TyId]) -> Option<TyId> {
+        let Def::Fn(f) = self.p.def(resolving) else {
+            return None;
+        };
+        let binds: Binds = targs.iter().map(|&t| Some(t)).collect();
+        let t = fill(self.types, f.params.first()?.ty, &binds);
+        Some(fill(self.types, t, &vec![]))
+    }
+
+    /// Asks of each such executor whether it throws, once.
+    pub(super) fn ask_executors(&mut self) {
+        let Some(resolving) = self.makers.resolving else {
+            return;
+        };
+        let calls = self.walked.iter().flat_map(|(_, w)| &w.calls);
+        let made: Vec<Vec<TyId>> = calls
+            .filter_map(|s| match s {
+                Source::Fn(d, targs) if *d == resolving => Some(targs.clone()),
+                _ => None,
+            })
+            .collect();
+        for targs in made {
+            if let Some(t) = self.executor(resolving, &targs) {
+                self.value(t, 0);
+            }
+        }
     }
 
     /// Is `n` called from where no body says it: through a table, or by lowering?

@@ -187,6 +187,7 @@ impl<'p> Scan<'p, '_> {
                 }
             }
             S::LetPat { pat, init } => {
+                self.apart(init.ty, pat);
                 self.pattern(pat);
                 self.value(init);
             }
@@ -213,6 +214,10 @@ impl<'p> Scan<'p, '_> {
                 body,
                 ..
             } => {
+                match self.p.types.kind(iter.ty) {
+                    TyKind::Array(x) => self.apart(*x, binding),
+                    _ => self.apart(iter.ty, binding),
+                }
                 self.pattern(binding);
                 self.generator(iter.ty);
                 self.value(iter);
@@ -244,6 +249,12 @@ impl<'p> Scan<'p, '_> {
             }
             S::Break(_) | S::Continue(_) => {}
             S::Block(b) => self.block(b),
+        }
+    }
+
+    fn apart(&mut self, t: TyId, pat: &Pat) {
+        if let Some(w) = &mut self.walked {
+            w.taken_apart(self.p, t, pat);
         }
     }
 
@@ -441,6 +452,7 @@ impl<'p> Scan<'p, '_> {
 
 /// Notes what `e` itself calls and which promises it makes.
 fn walk(p: &Program, w: &mut Walked, e: &Expr) {
+    w.settling(p, e);
     match &e.kind {
         E::FnRef(d, targs) => _ = w.calls.insert(Source::Fn(*d, targs.clone())),
         E::Closure(d) => _ = w.calls.insert(Source::Body(*d)),
