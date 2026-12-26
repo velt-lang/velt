@@ -12,6 +12,9 @@ use crate::ctx::Ctx;
 use crate::units::at::units_say;
 use crate::units::codec;
 use crate::{CheckOptions, SourceModule};
+use bytes::Bytes;
+
+pub(crate) mod bytes;
 
 /// Where std's unit for this check is kept: `None` when the driver gave no key or
 /// units are not kept (`super::at`). `voids`: the program keeps the `void` members of its unions
@@ -174,7 +177,7 @@ pub(crate) unsafe fn load<'m>(
     modules: &[&'m SourceModule],
 ) -> Option<(Ctx<'m>, Vec<usize>, OnDisk)> {
     let t = std::time::Instant::now();
-    let bytes = std::rc::Rc::new(std::fs::read(path).ok()?);
+    let bytes = std::rc::Rc::new(bytes::open(path)?);
     let by_path: rustc_hash::FxHashMap<&str, usize> = (modules.iter().enumerate())
         .map(|(i, m)| (m.path.as_str(), i))
         .collect();
@@ -205,7 +208,7 @@ pub(crate) unsafe fn load<'m>(
 /// std's unit as [`load`] read it or [`save`] wrote it, to decode again for a later round of the
 /// app's check, which costs less than copying the context (`units: copy std`).
 pub(crate) struct OnDisk {
-    bytes: std::rc::Rc<Vec<u8>>,
+    bytes: std::rc::Rc<Bytes>,
     /// What the first decode found, which the later ones share: the declarations are decoded once
     /// however many rounds there are.
     opened: Option<codec::Opened>,
@@ -235,7 +238,7 @@ impl OnDisk {
 /// so a check that reads it meanwhile reads the old unit or the new one. Not in a toolchain's
 /// directory (`at::read_only`). Gives the unit as it is there.
 pub(crate) fn save(path: &Path, cx: &Ctx) -> OnDisk {
-    let bytes = std::rc::Rc::new(codec::encode_unit(cx));
+    let bytes = std::rc::Rc::new(Bytes::from(codec::encode_unit(cx)));
     if super::at::read_only(path) {
         return OnDisk {
             bytes,
@@ -246,7 +249,7 @@ pub(crate) fn save(path: &Path, cx: &Ctx) -> OnDisk {
     let written = path
         .parent()
         .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
-        && std::fs::write(&tmp, bytes.as_slice()).is_ok()
+        && std::fs::write(&tmp, &**bytes).is_ok()
         && std::fs::rename(&tmp, path).is_ok();
     match written {
         true => super::at::units_say(format_args!("std's unit written to disk")),

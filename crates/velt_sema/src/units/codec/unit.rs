@@ -17,6 +17,7 @@ use super::{Arena, Codec, Frags, Reader, Writer};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyTable};
 use crate::types::Types;
+use crate::units::disk::bytes::Bytes;
 use crate::units::imports::Kept;
 use crate::SourceModule;
 
@@ -476,7 +477,7 @@ fn checksum(bytes: &[u8]) -> u64 {
 ///
 /// `arena` must outlive the context returned and every copy of it ([`Arena`]).
 pub(crate) unsafe fn decode_unit<'m>(
-    bytes: &std::rc::Rc<Vec<u8>>,
+    bytes: &std::rc::Rc<Bytes>,
     arena: &Arena,
     modules: Vec<&'m SourceModule>,
 ) -> Option<(Ctx<'m>, Opened)> {
@@ -521,7 +522,7 @@ pub(crate) unsafe fn decode_unit<'m>(
 /// A unit whose bytes were found whole ([`decode_unit`]), to decode again for a later round of the
 /// check: over the same declarations, which are decoded once for all rounds.
 pub(crate) struct Opened {
-    bytes: std::rc::Rc<Vec<u8>>,
+    bytes: std::rc::Rc<Bytes>,
     files: std::rc::Rc<Vec<FileId>>,
     frags: std::rc::Rc<Frags>,
     /// In the arena.

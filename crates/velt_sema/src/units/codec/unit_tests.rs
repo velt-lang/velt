@@ -43,7 +43,7 @@ fn round_trip(cx: &Ctx) -> Found {
     let arena = Arena::default();
     let start = Instant::now();
     // SAFETY: the decoded context is dropped in this function, before `arena`.
-    let bytes = std::rc::Rc::new(bytes);
+    let bytes = std::rc::Rc::new(bytes.into());
     let decoded = unsafe { decode_unit(&bytes, &arena, cx.modules.clone()) };
     let decode_ms = start.elapsed().as_secs_f64() * 1e3;
     let (decoded, opened) = decoded.expect("std's unit decodes whole");
@@ -90,7 +90,7 @@ fn round_trip(cx: &Ctx) -> Found {
         decode_ms,
         differs,
         deterministic,
-        tables_ok: types_ok && frozen && again == *bytes,
+        tables_ok: types_ok && frozen && again[..] == bytes[..],
     }
 }
 
@@ -187,7 +187,7 @@ fn checks(cx: &Ctx) -> Checked {
     for at in (super::unit::FORMAT.len()..bytes.len()).step_by(step) {
         let mut damaged = bytes.clone();
         damaged[at] ^= 0x5a;
-        let damaged = std::rc::Rc::new(damaged);
+        let damaged = std::rc::Rc::new(damaged.into());
         let arena = Arena::default();
         // SAFETY: the decoded context, if any, is dropped here, before `arena`.
         let out = unsafe { decode_unit(&damaged, &arena, cx.modules.clone()) };
@@ -223,7 +223,7 @@ fn checks(cx: &Ctx) -> Checked {
     let last = deep.defs.len() - 1;
     let (bytes, _) = encode_unit_sized(&deep);
     drop(deep);
-    let bytes = std::rc::Rc::new(bytes);
+    let bytes = std::rc::Rc::new(bytes.into());
     let arena = Arena::default();
     // SAFETY: the decoded context is dropped here, before `arena`.
     let back = unsafe { decode_unit(&bytes, &arena, cx.modules.clone()) }
