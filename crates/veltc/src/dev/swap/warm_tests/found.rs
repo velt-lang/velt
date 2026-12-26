@@ -113,6 +113,28 @@ function main() { console.log(A.hello(), B.hello()); }
     assert!(matches!(out[0], Reload::Warm), "{out:?}");
 }
 
+/// What a function stored in a field throws is thrown by whoever calls it from there: an edit that
+/// changes it where a constructor makes the function is checked cold. One that leaves it is warm.
+#[test]
+fn a_throw_in_a_function_a_constructor_stores_refuses() {
+    let src = "class E1 extends Error { code = 1; }
+function other(n: number): number { if (n > 9) throw new E1(\"o\"); return n; }
+function f(n: number): string { return new KF(n).h(\"a\"); }
+function main() {
+  try { console.log(f(7), f(1), other(1)); } catch (e) { console.log(\"caught\", e instanceof E1); }
+}
+class KF {
+  h = (x: string): string => x;
+  constructor(n: number) { this.h = (x) => { if (n > 5) return \"big\"; return x; }; }
+}
+";
+    let out = edit(src, "return \"big\";", "throw new E1(\"x\");");
+    refused(&out, "returns or throws");
+    refused(&out[1..], "returns or throws");
+    let out = edit(src, "\"big\"", "\"large\"");
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
+}
+
 /// What a check asks once its bodies are checked (`rounds::unfinished`): an edit after which a cold
 /// check would start another round refuses.
 #[test]

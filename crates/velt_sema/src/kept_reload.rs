@@ -347,6 +347,9 @@ pub(crate) struct Signature {
     /// The closures named in the type (a closure's type is itself, whatever it takes and gives):
     /// the parameters, the result and the errors of each.
     closures: Vec<(DefId, Vec<TyId>, TyId, Thrown)>,
+    /// What each closure in the code throws. It may be stored (by a constructor into a field), and
+    /// then what calls it from there throws the same, though nothing in the type says so.
+    made: Vec<(DefId, Thrown)>,
 }
 
 /// What a function throws, as its throw sources: two are the same when the sources are, wherever
@@ -383,7 +386,39 @@ pub(crate) fn same_signature(cx: &mut Ctx, def: DefId, old: &Signature) -> bool 
     for (a, b) in now.closures.iter_mut().zip(&old.closures) {
         throws(&mut a.3, &b.3);
     }
-    now == *old
+    // A closure one of them lacks throws nothing there.
+    let of = |s: &[(DefId, Thrown)], c: DefId| {
+        let found = s.iter().find(|(d, _)| *d == c);
+        found.map(|(_, t)| t.clone()).unwrap_or_default()
+    };
+    let all: Vec<DefId> = (now.made.iter().chain(&old.made)).map(|m| m.0).collect();
+    let same = all.into_iter().all(|c| {
+        let (mut a, b) = (of(&now.made, c), of(&old.made, c));
+        throws(&mut a, &b);
+        a == b
+    });
+    now.made.clone_from(&old.made);
+    same && now == *old
+}
+
+/// The closures in the code of `def`, those in them too.
+fn closures_in(cx: &Ctx, def: DefId) -> Vec<DefId> {
+    let mut found = vec![];
+    let mut see = |e: &crate::hir::Expr| {
+        if let crate::hir::ExprKind::Closure(c) = e.kind {
+            found.push(c);
+        }
+    };
+    match (cx.global(def), cx.defs.get(def.0 as usize)) {
+        (Some(g), _) => (g.init.iter()).for_each(|e| crate::visit_ref::exprs_in(e, &mut see)),
+        (None, Some(Some(crate::hir::Def::Fn(f)))) => {
+            crate::visit_ref::exprs(&f.body.block, &mut see)
+        }
+        _ => {}
+    }
+    let inner: Vec<DefId> = found.iter().flat_map(|c| closures_in(cx, *c)).collect();
+    found.extend(inner);
+    found
 }
 
 /// Are the declarations in the code of `old` (functions, classes, enums, interfaces) the same in
@@ -463,6 +498,7 @@ pub(crate) fn signature(cx: &Ctx, def: DefId) -> Signature {
             value: (!g.stored).then(|| value_of(g.init.as_ref())),
             widening: (g.src.init).and_then(|e| cx.widening_values.get(&e.span).copied()),
             closures: vec![],
+            made: vec![],
         },
         _ => {
             let f = cx.fn_info(def);
@@ -480,6 +516,7 @@ pub(crate) fn signature(cx: &Ctx, def: DefId) -> Signature {
                 value: None,
                 widening: None,
                 closures: vec![],
+                made: vec![],
             }
         }
     };
@@ -502,6 +539,9 @@ pub(crate) fn signature(cx: &Ctx, def: DefId) -> Signature {
             sig.closures.push((c, params, ret, throws));
         }
     }
+    sig.made = (closures_in(cx, def).into_iter())
+        .map(|c| (c, thrown(cx, c)))
+        .collect();
     sig
 }
 
