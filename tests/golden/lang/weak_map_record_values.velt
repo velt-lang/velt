@@ -1,3 +1,4 @@
+// check: no leaks
 // Weak map entries whose value holds a record literal that refers back to the key: given as it is,
 // or in a class, an object, an array, a map, another record, a tuple, a closure, a field that may
 // be `null`. Each goes with its key while the map is alive, and those whose key is kept stay (#379).
