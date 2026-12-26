@@ -38,21 +38,17 @@ import {
   SEND_RETRY,
 } from "velt/net/tls/client_steps";
 import { AES_256_GCM_SHA384, hashLength, RecordCipher } from "velt/net/tls/record_cipher";
+import {
+  CERTIFICATE,
+  CERTIFICATE_REQUEST,
+  CERTIFICATE_VERIFY,
+  ENCRYPTED_EXTENSIONS,
+  FINISHED,
+  SERVER_HELLO,
+} from "velt/net/tls/message_types";
 import { groupName, parseServerHello } from "velt/net/tls/server_hello";
 import { CertificateVerifier } from "velt/net/tls/verifier";
 import { TranscriptHash } from "velt/net/tls/transcript_hash";
-
-// Handshake message types.
-
-export const CLIENT_HELLO: u8 = 1;
-export const SERVER_HELLO: u8 = 2;
-export const NEW_SESSION_TICKET: u8 = 4;
-export const ENCRYPTED_EXTENSIONS: u8 = 8;
-export const CERTIFICATE: u8 = 11;
-export const CERTIFICATE_REQUEST: u8 = 13;
-export const CERTIFICATE_VERIFY: u8 = 15;
-export const FINISHED: u8 = 20;
-export const KEY_UPDATE: u8 = 24;
 
 // Where the handshake is: what the next message from the server must be.
 const WAIT_SERVER_HELLO = 0;

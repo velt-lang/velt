@@ -15,7 +15,7 @@ import { CryptoError } from "velt/crypto/errors";
 import { IoError } from "velt/io/error";
 import { ByteStream, TryStream } from "velt/net/byte_stream";
 import { CLOSE_NOTIFY, TlsFailure } from "velt/net/tls/alert";
-import { KEY_UPDATE } from "velt/net/tls/client_handshake";
+import { KEY_UPDATE } from "velt/net/tls/message_types";
 import { nextSecret } from "velt/net/tls/key_schedule";
 import { plain } from "velt/net/tls/plain_record";
 import { protectedRecords } from "velt/net/tls/protected_records";
