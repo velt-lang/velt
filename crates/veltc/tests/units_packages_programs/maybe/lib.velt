@@ -1,0 +1,30 @@
+// A package whose calls pass what may be `undefined` for a parameter with a default.
+export class D {
+  m?: number;
+  f(a: number, b: number = 2, c: string = "c"): string {
+    return "D" + a + b + c;
+  }
+  go(b?: number): string {
+    return this.f(1, b);
+  }
+  field(): string {
+    return this.f(3, this.m);
+  }
+  written(): string {
+    return this.f(1, undefined, "z");
+  }
+}
+
+export function all(ds: D[]): string {
+  return ds.map((d) => [d.go(), d.go(7), d.field(), d.written()].join()).join(" ");
+}
+
+/** Calls a generic method, which no class may override then. */
+export class G {
+  pick<T>(a: number, b: T | number = 2): string {
+    return "G" + a + b;
+  }
+  go<T>(b: T): string {
+    return this.pick<T>(1, b);
+  }
+}

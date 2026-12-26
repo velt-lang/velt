@@ -1,0 +1,10 @@
+import { json } from "lib";
+
+let calls = 0;
+class Counted {
+  toJSON(): string {
+    calls += 1;
+    return `a${calls}`;
+  }
+}
+console.log(json(new Mutex<{ n: number }>({ n: 1 }), new Counted()));

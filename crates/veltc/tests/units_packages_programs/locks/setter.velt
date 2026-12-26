@@ -1,0 +1,10 @@
+import { rename } from "lib";
+
+let calls = 0;
+class Counted {
+  set name(to: string) {
+    calls += to.length;
+  }
+}
+rename(new Mutex<{ n: number }>({ n: 1 }), new Counted());
+console.log(calls);

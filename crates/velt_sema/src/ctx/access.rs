@@ -177,6 +177,47 @@ impl Ctx<'_> {
         }
     }
 
+    /// The program stores what throws more at `site`, a type written without its errors
+    /// (`throws::fn_types`). When a package wrote it that is in the unit with std, the unit has the
+    /// type and all code that calls through it without them: this check is made again with the
+    /// packages out of the unit (`units::at`).
+    pub(crate) fn note_package_site(&self, site: velt_common::Span) {
+        if self.units_stage == crate::units::Stage::App
+            && (self.modules[..self.app_modules].iter()).any(|m| m.file == site.file && !m.is_std)
+        {
+            crate::units::at::check_again(format_args!(
+                "it stores what throws in a function type of one"
+            ));
+        }
+    }
+
+    /// The `notes` of bodies in packages that are checked in std's unit, by the module `of` gives:
+    /// what a pass matches with other bodies' notes has to be matched with the program's too, whose
+    /// check starts from the unit. None in any other check, and none of std's.
+    pub(crate) fn keep_of_packages<T: Clone>(
+        &self,
+        notes: &[T],
+        of: impl Fn(&Self, &T) -> Option<usize>,
+    ) -> Vec<T> {
+        if self.units_stage != crate::units::Stage::Std {
+            return vec![];
+        }
+        let package = |n: &&T| of(self, n).is_some_and(|m| !self.modules[m].is_std);
+        notes.iter().filter(package).cloned().collect()
+    }
+
+    /// [`Ctx::keep_of_packages`], by the span each note is of.
+    pub(crate) fn keep_of_package_spans<T: Clone>(
+        &self,
+        notes: &[T],
+        of: impl Fn(&T) -> Span,
+    ) -> Vec<T> {
+        self.keep_of_packages(notes, |cx, n| {
+            let file = of(n).file;
+            cx.modules.iter().position(|m| m.file == file)
+        })
+    }
+
     /// Is `d` a finished unit's definition (`crate::units`), which nothing writes any more?
     pub(crate) fn is_frozen(&self, d: DefId) -> bool {
         self.info.is_frozen(d.0 as usize)

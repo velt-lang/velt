@@ -1,0 +1,7 @@
+import { Conf, nameOf, show } from "lib";
+const c: Conf = { port: 1, name: "n" };
+delete c.name;
+console.log(nameOf(c), show(c));
+const d: any = c;
+delete d.port;
+console.log(show(c));

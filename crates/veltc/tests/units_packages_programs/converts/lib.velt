@@ -1,0 +1,79 @@
+// What a package makes of an `any` that a program gives it: functions, objects and interfaces of the
+// package's types, whose values are the program's.
+export type Item = { id: number; tag: string };
+
+export interface Renderer {
+  render(x: Item): string;
+}
+
+export type Hooks = {
+  before?: (x: Item) => void;
+  map: (x: Item) => Item;
+  names: Record<string, (n: number) => string>;
+};
+
+export function useHooks(x: any): string {
+  const h = x as Hooks;
+  const item: Item = { id: 1, tag: "t" };
+  h.before?.(item);
+  const out = h.map(item);
+  return out.id + out.tag + Object.keys(h.names).map((k) => h.names[k](2)).join("");
+}
+
+export function renderAll(xs: any): string {
+  return (xs as Renderer[]).map((r) => r.render({ id: 2, tag: "r" })).join(" ");
+}
+
+export function asRenderer(x: unknown): Renderer {
+  return x as Renderer;
+}
+
+export function apply<A, B>(f: any, a: A): B {
+  return (f as (a: A) => B)(a);
+}
+
+export function either(x: any): string {
+  const v = x as (string | ((n: number) => string));
+  return typeof v === "string" ? v : v(5);
+}
+
+export function pull(x: any): number {
+  let sum = 0;
+  for (const n of x as Iterable<number>) {
+    sum += n;
+  }
+  return sum;
+}
+
+export function drain(x: any): number {
+  let sum = 0;
+  const g = x as Generator<number>;
+  for (const n of g) {
+    sum += n;
+  }
+  return sum;
+}
+
+export async function settle(x: any): Promise<string> {
+  const o = x as { load: (n: number) => Promise<string> };
+  return await o.load(3);
+}
+
+export class Registry {
+  private made: Map<string, (x: any) => any> = new Map();
+  put(name: string, f: any): void {
+    this.made.set(name, f as (x: any) => any);
+  }
+  run(name: string, x: any): any {
+    const f = this.made.get(name);
+    return f ? f(x) : undefined;
+  }
+}
+
+export function tagOf(x: any): string {
+  return (x as Item).tag;
+}
+
+export function hasRender(x: any): boolean {
+  return typeof x.render === "function";
+}

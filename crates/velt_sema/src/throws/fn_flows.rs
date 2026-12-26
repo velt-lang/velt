@@ -589,6 +589,7 @@ impl Ctx<'_> {
             }
             self.fn_sites.found.sites.entry(s).or_default().extend(new);
             if grew {
+                self.note_package_site(s);
                 self.fn_sites.grew = true;
                 self.fn_sites.sites_grew = true;
                 self.fn_sites.indirect.clear();

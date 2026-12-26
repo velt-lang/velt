@@ -1,0 +1,4 @@
+import { A, keys } from "lib";
+
+const a: A = { a: "1" };
+console.log(keys(a));

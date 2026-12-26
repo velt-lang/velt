@@ -177,13 +177,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             params: &groups,
             names: false,
         };
-        let_borrow::check_body(
-            &col,
-            &f.body.locals,
-            &shared,
-            &mut f.body.block,
-            &mut errors,
-        );
+        let_borrow::check_fn(&col, d, &shared, &mut f.body.block, &mut errors);
         let aliases = aliasing_params(cx, d, &f);
         let params: Vec<(LocalId, LocalId)> = aliases.iter().map(|(l, p)| (*l, p.root)).collect();
         let soft: FxHashSet<Span> = cx.fn_info(d).soft_moves.iter().copied().collect();

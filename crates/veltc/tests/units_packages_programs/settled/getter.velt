@@ -1,0 +1,13 @@
+import { P, set } from "lib";
+
+class C implements P {
+  get n(): number {
+    return 1;
+  }
+  m(): number {
+    return 0;
+  }
+}
+const c = new C();
+set(c);
+console.log(c.n);

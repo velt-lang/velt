@@ -1,0 +1,18 @@
+import { k, list, through } from "lib";
+
+class C {
+  toJSON(): string {
+    return "c";
+  }
+}
+
+console.log(
+  k(new C()),
+  through(new C()),
+  list([new C(), new C()]),
+  k({
+    get q(): number {
+      return 3;
+    },
+  }),
+);

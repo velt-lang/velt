@@ -1,0 +1,14 @@
+import { twice } from "lib";
+
+let n = 0;
+try {
+  twice(() => {
+    n++;
+    if (n > 1) {
+      throw new RangeError("generic " + n);
+    }
+    return n;
+  });
+} catch (e) {
+  console.log(e.name, e.message);
+}

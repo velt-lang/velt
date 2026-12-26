@@ -1,0 +1,104 @@
+// Classes of a package that the programs beside this file extend: what the package's own code
+// calls on them, and passes to them, is the program's.
+export class Base {
+  protected log: string[] = [];
+  private size = 1;
+  constructor() {
+    this.init();
+  }
+  init(): void {
+    this.log.push("base");
+  }
+  step(n: number, by: number = 2): number {
+    return n + by;
+  }
+  get width(): number {
+    return this.size;
+  }
+  set width(n: number) {
+    this.size = n;
+  }
+  visit(xs: number[]): number {
+    return xs.length;
+  }
+  text(): string {
+    return "base " + this.log.join();
+  }
+  run(n: number): number {
+    return this.step(n) + this.step(n, 5);
+  }
+  widen(): number {
+    this.width = this.width + 1;
+    return this.width;
+  }
+  *each(): Generator<number> {
+    yield this.step(0);
+  }
+  async later(n: number): Promise<number> {
+    await sleep(1);
+    return this.step(n);
+  }
+}
+
+export class Mid extends Base {
+  override text(): string {
+    return "mid " + super.text();
+  }
+}
+
+export function visits(b: Base): string {
+  const xs = [1, 2];
+  const n = b.visit(xs);
+  return n + ":" + xs.join();
+}
+
+export function runs(b: Base, n: number): number {
+  return b.run(n);
+}
+
+export function describe(bs: readonly Base[]): string {
+  return bs.map((b) => b.text()).join("; ");
+}
+
+export class Cell<T> {
+  constructor(protected value: T) {}
+  read(): T {
+    return this.value;
+  }
+  show(): string {
+    return "<" + this.read() + ">";
+  }
+}
+
+export function showAll<T>(cs: Cell<T>[]): string {
+  return cs.map((c) => c.show()).join("");
+}
+
+export async function laterAll(b: Base): Promise<number> {
+  let sum = await b.later(1);
+  for (const n of b.each()) {
+    sum += n;
+  }
+  return sum;
+}
+
+/** Calls its methods with arguments left out, which an override's own defaults fill. */
+export class Greeter {
+  first: string;
+  constructor() {
+    this.first = this.greet("new");
+  }
+  greet(name: string, mark: string = "."): string {
+    return name + mark;
+  }
+  async slowly(name: string, times: number = 1, mark: string = "."): Promise<string> {
+    await sleep(1);
+    return name + times + mark;
+  }
+  both(): string {
+    return this.greet("a") + this.greet("b", "?") + this.greet("c", undefined);
+  }
+  async all(): Promise<string> {
+    return (await this.slowly("x")) + (await this.slowly("y", 2));
+  }
+}

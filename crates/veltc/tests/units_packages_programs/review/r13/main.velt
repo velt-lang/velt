@@ -1,0 +1,13 @@
+import { later } from "lib";
+const go = async (n: number): Promise<number> => {
+  if (n > 1) {
+    throw new URIError("late");
+  }
+  return n;
+};
+console.log(await later(() => go(1)));
+try {
+  await later(() => go(2));
+} catch (e) {
+  console.log(String(e));
+}

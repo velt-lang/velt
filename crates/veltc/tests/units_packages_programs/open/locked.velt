@@ -1,0 +1,10 @@
+import { Job, locked } from "lib";
+
+let total = 5;
+class Sum implements Job {
+  go(n: number): number {
+    total += n;
+    return total;
+  }
+}
+console.log(locked(new Sum()));

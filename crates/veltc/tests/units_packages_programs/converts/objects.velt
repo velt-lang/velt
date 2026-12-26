@@ -1,0 +1,22 @@
+import { asRenderer, hasRender, Item, renderAll, Renderer, tagOf } from "lib";
+
+class Plain implements Renderer {
+  calls = 0;
+  render(x: Item): string {
+    this.calls++;
+    return "plain" + x.id;
+  }
+}
+
+class Other implements Renderer {
+  prefix = "other";
+  render(x: Item): string {
+    return this.prefix + x.tag;
+  }
+}
+
+const p = new Plain();
+console.log(renderAll([p, new Other()]), p.calls);
+console.log(asRenderer(p).render({ id: 9, tag: "z" }), p.calls);
+console.log(asRenderer(new Other()).render({ id: 0, tag: "q" }));
+console.log(hasRender(p), hasRender({}), tagOf({ id: 1, tag: "own", more: true }));

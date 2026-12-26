@@ -1,0 +1,10 @@
+import { text } from "lib";
+
+let calls = 0;
+class Counted {
+  toString(): string {
+    calls += 1;
+    return `a${calls}`;
+  }
+}
+console.log(text(new Mutex<{ n: number }>({ n: 1 }), new Counted()));
