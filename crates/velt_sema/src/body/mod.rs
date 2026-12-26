@@ -193,6 +193,7 @@ use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
 pub(crate) use added_bodies::check_added;
+pub(crate) use defaults::iface_defaults;
 pub(crate) use defaults::{gives_nothing, param_defaults};
 pub(crate) use driver::{check_bodies, ensure_body, ensure_global, finish_bodies, printable};
 pub(crate) use expr::arrays_written_again;
@@ -329,6 +330,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// How many remembered trials (`expr/trial_memo.rs`) are running, what each answered, and the
     /// types of the arrows checked inside them.
     pub memo_trials: u32,
+    /// In a trial of a call's object, how many functions that is in (`expr/this_fn_call.rs`).
+    pub object_trial: Option<usize>,
     /// The variables whose hidden one the assignment being checked sets (`expr/cast_null.rs`).
     null_set: Vec<String>,
     /// Has a variable of this function (or one it is in) a hidden one?
@@ -697,6 +700,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             wrapper_calls: FxHashMap::default(),
             dropped_promise: None,
             memo_trials: 0,
+            object_trial: None,
             null_set: vec![],
             null_flags: false,
             null_ok: vec![],

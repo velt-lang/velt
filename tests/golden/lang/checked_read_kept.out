@@ -1,0 +1,38 @@
+s?.keep() an object with a text on the heap 1 a part with a text on the heap 1 an item with a text on the heap 1 1
+in a loop an object with a text on the heap 2 a part with a text on the heap 2 an item with a text on the heap 2 3
+s.keep() an object with a text on the heap 3 a part with a text on the heap 3 an item with a text on the heap 3 1
+s?.again() an object with a text on the heap 4 a part with a text on the heap 4 an item with a text on the heap 4 1
+a chain an object with a text on the heap 5 a part with a text on the heap 5 an item with a text on the heap 5 3
+s?.other(s) an object with a text on the heap 6 a part with a text on the heap 6 an item with a text on the heap 6 0
+no 0
+s?.fail() an object with a text on the heap 7 a part with a text on the heap 7 an item with a text on the heap 7 0
+3 a part with a text on the heap 8
+s?.each() an object with a text on the heap 8 a part with a text on the heap 8 an item with a text on the heap 8 0
+an object with a text on the heap 9
+s?.handler() an object with a text on the heap 9 a part with a text on the heap 9 an item with a text on the heap 9 0
+in a closure an object with a text on the heap 10 a part with a text on the heap 10 an item with a text on the heap 10 2
+s?.part.keep() an object with a text on the heap 11 a part with a text on the heap 11 an item with a text on the heap 11 0
+s?.items an object with a text on the heap 12 a part with a text on the heap 12 an item with a text on the heap 12 0
+s?.items.push() an object with a text on the heap 13 a part with a text on the heap 13 an item with a text on the heap 13,another 0
+s ?? d an object with a text on the heap 14 a part with a text on the heap 14 an item with a text on the heap 14 0
+let t = s ?? d an object with a text on the heap 15 a part with a text on the heap 15 an item with a text on the heap 15 1
+(s ?? d).keep() an object with a text on the heap 16 a part with a text on the heap 16 an item with a text on the heap 16 1
+(c ? s : null) ?? d an object with a text on the heap 17 a part with a text on the heap 17 an item with a text on the heap 17 0
+s || d an object with a text on the heap 18 a part with a text on the heap 18 an item with a text on the heap 18 0
+{ part } = s ?? d an object with a text on the heap 19 a part with a text on the heap 19 an item with a text on the heap 19 0
+literals an object with a text on the heap 20 a part with a text on the heap 20 an item with a text on the heap 20 0
+an object with a text on the heap 100 0
+an object with a text on the heap 21
+a text on the heap 21 21 text
+a text in a list on the heap 21,more 2
+an object with a text on the heap 200
+an A with a text on the heap, long enough
+2 an object with a text on the heap 300 1
+a field an object with a text on the heap 22 a part with a text on the heap 22 an item with a text on the heap 22 1
+an element of a field an object with a text on the heap 23 a part with a text on the heap 23 an item with a text on the heap 23 1
+21 60 a stage with a name on the heap 20
+an object with a text on the heap 24
+an object with a text on the heap 24 3
+s?.later() an object with a text on the heap 24 a part with a text on the heap 24 an item with a text on the heap 24 3
+an object with a text on the heap 500
+an object with a text on the heap 500

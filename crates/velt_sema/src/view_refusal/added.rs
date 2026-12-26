@@ -63,4 +63,22 @@ impl Ctx<'_> {
         }
         out
     }
+
+    /// Does the program copy a value of type `t` with `Object.assign`?
+    pub(super) fn assigned_at(&mut self, t: TyId) -> bool {
+        let assigned = self.object_impls.views.assigned.clone();
+        assigned.into_iter().any(|s| {
+            let s = self.view_core(s);
+            s == t || self.one_type(s, t)
+        })
+    }
+
+    /// Does the program spread a value of type `t` (`{ ...x }`)?
+    pub(super) fn spread_at(&mut self, t: TyId) -> bool {
+        let spread = self.object_impls.views.spreads.clone();
+        spread.into_iter().any(|s| {
+            let s = self.view_core(s);
+            s == t || self.one_type(s, t)
+        })
+    }
 }

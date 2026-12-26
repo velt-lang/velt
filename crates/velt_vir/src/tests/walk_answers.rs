@@ -141,3 +141,42 @@ fn the_classes_below_a_generic_base_are_walked_once_for_all_its_types() {
         }
     }
 }
+
+/// `n` interface types whose values are held as `any` too and by a class weak maps look into, in a
+/// program where an `any` may hold `n` function types.
+fn any_interfaces(n: usize) -> String {
+    let mut s = any_functions(n);
+    for i in 0..n {
+        s += &format!(
+            "interface Shown{i} {{ show{i}(): any; }}\n\
+             class Part{i} implements Shown{i} {{ held: any = null; show{i}(): any {{ return this.held; }} }}\n\
+             class Keeps{i} {{ part: Shown{i}; constructor(part: Shown{i}) {{ this.part = part; }} }}\n\
+             function keep{i}(): void {{\n  const k = new Keeps{i}(new Part{i}());\n  \
+             const same: any = k.part;\n  keys.set(same, k);\n}}\nkeep{i}();\n"
+        );
+    }
+    s
+}
+
+#[test]
+fn what_an_any_may_hold_is_listed_in_one_trace_glue() {
+    let traced = |n: usize| {
+        let program = crate::lower(&check_src(&any_interfaces(n)));
+        if let Err(errs) = crate::verify(&program) {
+            panic!("verify failed:\n{}", errs.join("\n"));
+        }
+        let glue = (program.funcs.iter()).filter(|f| f.symbol.starts_with("_Gtracein_"));
+        let sizes: Vec<usize> = glue.map(|f| f.blocks.len()).collect();
+        (sizes.len(), sizes.into_iter().sum::<usize>())
+    };
+    let ((few_fns, few), (many_fns, many)) = (traced(5), traced(20));
+    assert!(
+        few_fns >= 5 && many_fns >= 20,
+        "an interface type without glue: {few_fns}, {many_fns}"
+    );
+    // Four times the types: at most about four times the code.
+    assert!(
+        many <= 5 * few,
+        "{few} blocks for 5 interface and function types, {many} for 20"
+    );
+}
