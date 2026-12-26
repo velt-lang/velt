@@ -11,6 +11,7 @@ import * as lk from "./sched_lock";
 import * as me from "./sched_main_end";
 import * as mk from "./sched_make";
 import * as mod from "./sched_module";
+import * as ls from "./sched_yield_list";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
 import * as node from "./sched_node";
@@ -85,6 +86,16 @@ export function rootDone(e: usize, k: usize): void {
 }
 
 /**
+ * Is task `k` over: its root done, with no promise it drives, no yield and no garbage left to
+ * collect (`cy.due`)? What it still holds goes under the module lock, if its poll held that
+ * (`over`).
+ */
+@inline("always")
+export function isOver(k: usize): bool {
+  return t.has(k, t.ROOT_DONE) && m.ld(k + t.T_LOCALS) === 0 && !ls.waiting(k) && !cy.due(k);
+}
+
+/**
  * Task `k` (flags `end`) is over: its last cleanup, with the module lock if it reached module
  * state. The promises nobody awaited, microtasks and timers dropped here may hold module state's
  * values or a function's properties, whose counts other tasks change under the lock.
@@ -96,10 +107,7 @@ export function over(e: usize, k: usize, end: u32): void {
     // its list only then (sched_run.velt `runEnd`).
     mod.enter();
   }
-  // What its microtasks and promises recorded in the cycle collector's root set after its root
-  // was done (`rootDone` collected the rest).
   iso.endedIf(e, k, end);
-  cy.taskEnded(e, k);
   finish(e, k);
   mod.ended();
 }
