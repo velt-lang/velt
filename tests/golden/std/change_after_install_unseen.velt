@@ -1,0 +1,80 @@
+// Changes after an install on the workers, or a `spawn`, that nothing on another thread misses: made
+// when the install has done its work, to a part it doesn't read, of a variable declared again in
+// each turn of a loop, to what a lock shares, or read by the task before it waits for anything.
+import { installOnWorkers } from "velt/task";
+
+type Handler = (n: number) => number;
+
+class Config {
+  v = 1;
+  used = 0;
+}
+
+async function afterwards(): Promise<string> {
+  const cfg = new Config();
+  const inst = installOnWorkers((n: number): number => n + cfg.v);
+  const r = await inst.spawnOn(0, async (h: Handler): Promise<number> => h(1));
+  cfg.v = 7;
+  return `${r} ${cfg.v}`;
+}
+
+async function otherField(): Promise<string> {
+  const cfg = new Config();
+  const inst = installOnWorkers((n: number): number => n + cfg.v);
+  cfg.used++;
+  const r = await inst.spawnOn(0, async (h: Handler): Promise<number> => h(1));
+  return `${r} ${cfg.used}`;
+}
+
+async function before(): Promise<number> {
+  const cfg = { v: 1 };
+  let k = 1;
+  cfg.v = 7;
+  k = 5;
+  const inst = installOnWorkers((n: number): number => n + cfg.v + k);
+  return await inst.spawnOn(0, async (h: Handler): Promise<number> => h(1));
+}
+
+async function eachTurn(): Promise<string> {
+  let out = "";
+  for (let i = 0; i < 2; i++) {
+    const cfg = new Config();
+    cfg.v = i * 10;
+    const inst = installOnWorkers((n: number): number => n + cfg.v);
+    out += `${await inst.spawnOn(0, async (h: Handler): Promise<number> => h(1))} `;
+  }
+  return out;
+}
+
+async function locked(): Promise<number> {
+  const cfg = shared(new Mutex(new Config()));
+  const inst = installOnWorkers((n: number): number => n + cfg.with((c) => c.v));
+  cfg.with((c) => {
+    c.v = 7;
+  });
+  return await inst.spawnOn(0, async (h: Handler): Promise<number> => h(1));
+}
+
+async function readAtOnce(): Promise<string> {
+  const cfg = new Config();
+  const read = (): number => cfg.v;
+  const r = await spawn(async (): Promise<number> => read());
+  cfg.v = 7;
+  return `${r} ${read()}`;
+}
+
+// The one object, for a closure of this thread.
+function here(): number {
+  const cfg = new Config();
+  const read = (): number => cfg.v;
+  const all = [read];
+  cfg.v = 7;
+  return all[0]();
+}
+
+console.log(await afterwards());
+console.log(await otherField());
+console.log(await before());
+console.log(await eachTurn());
+console.log(await locked());
+console.log(await readAtOnce(), here());
