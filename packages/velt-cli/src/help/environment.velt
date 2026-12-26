@@ -37,6 +37,11 @@ export const ENVIRONMENT: HelpRow[] = [
     "`off`: installing a toolchain does not warm the build cache (nor does CI, `CI` set)",
   ],
   [
+    "VELT_UNITS",
+    "`off`: checks and debug builds check all of std they use themselves, instead of starting " +
+      "from what `velt cache warm` checked",
+  ],
+  [
     "VELT_STD_OBJECT",
     "`0`: builds compile all of std; `1`: release builds link every std function compiled " +
       "once in the build cache, not only those marked `noInline` (experimental)",
