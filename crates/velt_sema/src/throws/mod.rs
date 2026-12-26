@@ -51,6 +51,7 @@ mod std_callers;
 mod std_values;
 mod store_origins;
 mod tdz_stops;
+pub(crate) mod thrown_sets;
 mod traps;
 mod type_sizes;
 mod union_names;
