@@ -1,6 +1,6 @@
 // A machine with `velt`: a directory to work in, with a `VELT_HOME` and a registry of its own.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "velt/fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "velt/fs";
 import { dirname, join } from "velt/path";
 import { exec } from "velt/process/child";
 import { tempDir } from "../../../vpm/tests/extract/_archives";
@@ -26,6 +26,26 @@ export class Ran {
   get text(): string {
     return this.out + this.err;
   }
+}
+
+/** Where zig keeps what it built, in the `VELT_HOME` of the sandbox made last; "" before the first. */
+let zigCache = "";
+
+/**
+ * Moves zig's cache from the last sandbox to the one in `dir`. In an empty one zig builds a target's C
+ * runtime again, two minutes for Windows (#6856). A sandbox still in use then builds it again itself.
+ */
+function takeZigCache(dir: string): void {
+  const cache = join(dir, "home/cache/zig/build-cache");
+  if (zigCache != "" && existsSync(zigCache)) {
+    mkdirSync(dirname(cache), { recursive: true });
+    try {
+      renameSync(zigCache, cache);
+    } catch {
+      // A file of it is open (Windows): this sandbox starts without.
+    }
+  }
+  zigCache = cache;
 }
 
 export class Sandbox {
@@ -54,8 +74,11 @@ export class Sandbox {
     };
   }
 
+  /** A new one, with nothing in it but zig's cache where the file's last one used zig. */
   static async make(): Promise<Sandbox> {
-    return new Sandbox(tempDir(), await buildProgram("velt-cli", "src/main.velt", "velt"));
+    const dir = tempDir();
+    takeZigCache(dir);
+    return new Sandbox(dir, await buildProgram("velt-cli", "src/main.velt", "velt"));
   }
 
   /** This directory with another program as `velt`, and `env` set for every command too. */

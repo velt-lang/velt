@@ -92,6 +92,7 @@ impl Cx<'_> {
                         for m in members.get(&d).into_iter().flatten() {
                             let read = match m.kind {
                                 DynMemberKind::Getter => true,
+                                DynMemberKind::Method if self.std_only(m) => keys.contains(&m.name),
                                 DynMemberKind::Method => called(&m.name),
                                 _ => false,
                             };

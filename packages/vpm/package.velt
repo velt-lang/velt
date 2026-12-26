@@ -17,6 +17,11 @@ export const pkg: Package = {
       win32: "./src/files/sync_dir_win32.velt",
       default: "./src/files/sync_dir_posix.velt",
     },
+    // A rename over a file: at once, or tried again on Windows while someone has it open.
+    "#replace-file": {
+      win32: "./src/files/replace_file_win32.velt",
+      default: "./src/files/replace_file_posix.velt",
+    },
     // A lock between processes: std's file locks, or a file opened without sharing.
     "#lock-handle": {
       win32: "./src/files/lock_handle_win32.velt",

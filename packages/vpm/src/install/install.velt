@@ -8,7 +8,7 @@ import { fetchPackage } from "../cache/fetch";
 import { absolute } from "../files/paths";
 import { isFile } from "../files/kind";
 import { LOCK_FILE, Lockfile } from "../lock/lockfile";
-import { manifestAt } from "../manifest/manifest_at";
+import { manifestAt, ownManifestAt } from "../manifest/manifest_at";
 import { Locations } from "../registry/locations";
 import { publishedRequirements } from "../registry/publish";
 import { Resolution, ResolvedPackage, Source, Yanked } from "../resolve/resolution";
@@ -20,7 +20,7 @@ import { Member } from "../workspace/member";
 import { Workspace } from "../workspace/workspace";
 import { checkNative } from "./allow_native";
 import { FetchedTree, Installed, InstallOptions, RootPackage } from "./installed";
-import { NativeLibrary, nativeLibraries } from "./native_libraries";
+import { libraryWarnings, NativeLibrary, nativeLibraries } from "./native_libraries";
 import { fetchedTrees, localManifests, packageGraph } from "./package_graph";
 import { lockfileOf, nativeChanges, overrideNotes, settleLock } from "./settle_lock";
 
@@ -174,8 +174,9 @@ async function finish(
   }
   const trees: FetchedTree[] = fetchedTrees(loc, packages, dirs);
   for (const pkg of packages) {
-    const dir = libraries.get(pkg.name)?.prebuilt ?? null;
-    const checksum = lockfile.get(pkg.name)?.native.get(options.target ?? "") ?? null;
+    const library = libraries.get(pkg.name);
+    const dir = library?.prebuilt ?? null;
+    const checksum = library?.checksum ?? null;
     if (dir != null && checksum != null) {
       trees.push({ kind: "native", dir, checksum, fetchedAt: dir });
     }
@@ -184,7 +185,7 @@ async function finish(
     lockRoot,
     lockfile,
     lockChanged,
-    warnings: warningsOf(resolution, existing),
+    warnings: [...warningsOf(resolution, existing), ...libraryWarnings(libraries)],
     notes,
     packages: graph,
     trees,
@@ -318,7 +319,7 @@ export async function install(
       `${join(workspaceRoot, WORKSPACE_FILE)} does not list this package, so it is installed on its own, with its own ${LOCK_FILE}`,
     );
   }
-  const manifest = manifestAt(root);
+  const manifest = ownManifestAt(root);
   const loc = registry.withRegistry(manifest.registry, manifest.registries);
   const existing = Lockfile.read(root);
   const prefer = options.update ? null : existing;

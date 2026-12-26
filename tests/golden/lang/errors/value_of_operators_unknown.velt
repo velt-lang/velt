@@ -1,0 +1,25 @@
+// Instances whose primitive the type does not tell (#6545): a subclass may have a
+// `[Symbol.toPrimitive]`, and a class without `valueOf()` has none.
+class M {
+  constructor(readonly c: number) {}
+
+  valueOf(): number {
+    return this.c;
+  }
+}
+
+class T extends M {
+  [Symbol.toPrimitive](hint: string): number {
+    return 100;
+  }
+}
+
+class Plain {
+  x = 1;
+}
+
+const m: M = new T(1);
+console.log(m > 50);
+console.log(+m);
+console.log(new T(1) > 50, +new T(2));
+console.log(new Plain() < new Plain());
