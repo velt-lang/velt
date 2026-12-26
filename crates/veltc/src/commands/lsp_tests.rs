@@ -96,7 +96,7 @@ fn module_index_lists_std_and_dependencies() {
         "velt/prelude/array",
         "velt/net/url/encode",
         "velt/net/bytes",
-        "velt/db/native",
+        "velt/encoding/json/generated",
     ] {
         assert!(
             !specs.iter().any(|s| s == internal),

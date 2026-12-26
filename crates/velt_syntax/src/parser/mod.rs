@@ -43,7 +43,7 @@ mod result_types;
 mod script;
 pub(crate) mod script_names;
 mod setter_types;
-mod static_blocks;
+pub(crate) mod static_blocks;
 mod stmt;
 mod switch;
 mod symbol_keys;
@@ -120,6 +120,9 @@ pub(crate) struct Parser<'a> {
     /// The abstract setter of the abstract property just parsed (`members::abstracts`), for
     /// the class body to add after its getter.
     abstract_setter: Option<Method>,
+    /// The name of the field just read that has `override`, for the class to check that it
+    /// extends one.
+    override_field: Option<Span>,
     /// How many `static { … }` blocks the file has had so far: each is named by its number
     /// (`static_blocks`), which formatting does not change.
     static_blocks: u32,
@@ -234,6 +237,7 @@ impl<'a> Parser<'a> {
             default_overloads: false,
             typescript: false,
             abstract_setter: None,
+            override_field: None,
             static_blocks: 0,
             accessor_type: None,
             this_param: None,

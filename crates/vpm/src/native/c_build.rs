@@ -9,7 +9,7 @@
 //! it was built from, and zig runs again only when that changes. A Rust `crate` library goes into
 //! the same bundle, built by cargo ([`super::crate_build`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sha2::{Digest, Sha256};
@@ -69,6 +69,9 @@ pub struct CBuildRequest<'a> {
     pub velt_h: Option<&'a Path>,
     /// Told when the libraries are compiled, which can take a while: not when they are current.
     pub compiling: &'a dyn Fn(),
+    /// Told after that when zig's cache has no C runtime of the target yet, which the first link
+    /// for it builds: minutes for Windows (#6856).
+    pub first_for_target: &'a dyn Fn(),
 }
 
 /// The bundle of `req`: the one at `req.out` when its key is current, else built. One process at
@@ -94,6 +97,10 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
             req.target
         )
     })?;
+    let linked = compiles_c(req.manifest).then(|| linked_mark(&cache, zig_target));
+    if linked.as_ref().is_some_and(|mark| !mark.exists()) {
+        (req.first_for_target)();
+    }
     let tmp = req.out.with_extension("tmp");
     clean(&tmp)?;
     let mut c = std::collections::BTreeMap::new();
@@ -126,12 +133,27 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(e);
     }
+    // Best effort: without it the next build says that it is the first again.
+    if let Some(mark) = linked {
+        let _ = std::fs::create_dir_all(&cache).and_then(|()| std::fs::write(mark, ""));
+    }
     clean(req.out)?;
     std::fs::rename(&tmp, req.out)
         .map_err(|e| format!("cannot write `{}`: {e}", req.out.display()))?;
     // Best effort: without it the next build runs zig again.
     let _ = std::fs::write(&key_file, key);
     NativeLib::open(req.out, req.origin)
+}
+
+/// Whether zig compiles a library of the package: cargo builds a crate's, without zig's C runtime.
+fn compiles_c(manifest: &Manifest) -> bool {
+    (manifest.c_source_libraries()).any(|(_, library)| library.crate_dir.is_none())
+}
+
+/// The file in zig's `cache` that says that this zig linked for `zig_target` with it, so the target's
+/// C runtime is there. It goes when the cache does.
+fn linked_mark(cache: &Path, zig_target: &str) -> PathBuf {
+    cache.join(format!("velt-linked-{}-{zig_target}", zig::VERSION))
 }
 
 fn clean(dir: &Path) -> Result<(), String> {
@@ -156,8 +178,7 @@ fn key(req: &CBuildRequest) -> Result<String, String> {
     add(zig::VERSION.as_bytes());
     add(CFLAGS.join(" ").as_bytes());
     // Windows' always had it, and a crate's library is cargo's to link.
-    let compiled = |(_, c): (_, &CLibraryConfig)| c.crate_dir.is_none();
-    if !req.target.contains("windows") && req.manifest.c_source_libraries().any(compiled) {
+    if !req.target.contains("windows") && compiles_c(req.manifest) {
         add(STRIP.as_bytes());
     }
     add(req.target.as_bytes());

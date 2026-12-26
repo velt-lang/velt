@@ -33,6 +33,7 @@ impl FnCx<'_, '_> {
                 || self.cx.union_def(f.ty).is_some()
         });
         if fill {
+            self.cx.members_asked |= !self.cx.modules[self.module].is_std;
             self.cx.note_dyn_members(self.body_def);
         } else if fields.iter().any(|f| self.array_of_wider(f.ty)) {
             self.note_wider_fill(vec![exp]);
