@@ -1,0 +1,4 @@
+const o: any = 1n;
+function* g(): Generator<number> { yield 1; const v: unknown = o + 1; console.log(typeof v); }
+const it = g(); it.next(); it.next();
+console.log("after");

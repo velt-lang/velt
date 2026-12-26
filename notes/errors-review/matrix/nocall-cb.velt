@@ -1,0 +1,2 @@
+const o: any = {};
+Promise.resolve(1).then(() => { const v: unknown = o.nope(); console.log(typeof v); }).then(() => console.log("no"), () => console.log("rej"));

@@ -1,0 +1,4 @@
+const o: any = null;
+async function* g(): AsyncGenerator<number> { yield 1; const v: unknown = o["k"]; console.log(typeof v); }
+async function r(): Promise<void> { for await (const x of g()) console.log(x); console.log("after"); }
+r().then(() => console.log("no"), () => console.log("rej"));

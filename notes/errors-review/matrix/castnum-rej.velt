@@ -1,0 +1,3 @@
+const o: any = "s";
+async function f(): Promise<unknown> { return (o as number) + 1; }
+f().then(() => console.log("no"), () => console.log("rej"));

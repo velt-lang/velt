@@ -1,0 +1,4 @@
+const o: any = "s";
+function f(): void { try { const v: unknown = (o as number) + 1; console.log(typeof v); } finally { console.log("fin"); } }
+f();
+console.log("after");

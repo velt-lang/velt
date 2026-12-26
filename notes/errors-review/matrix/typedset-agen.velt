@@ -1,0 +1,4 @@
+class A { #v = 1; set v(x: number) { throw new RangeError("ts"); } get v(): number { return this.#v; } } const a = new A();
+async function* g(): AsyncGenerator<number> { yield 1; const v: unknown = (a.v = 2); console.log(typeof v); }
+async function r(): Promise<void> { for await (const x of g()) console.log(x); console.log("after"); }
+r().then(() => console.log("no"), () => console.log("rej"));

@@ -1,0 +1,3 @@
+const o: any = {};
+async function f(): Promise<number> { return [1].map((x) => { const v: unknown = new o(); return typeof v === "string" ? 1 : x; }).length; }
+f().then(() => console.log("no"), () => console.log("rej"));

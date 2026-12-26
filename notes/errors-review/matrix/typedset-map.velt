@@ -1,0 +1,3 @@
+class A { #v = 1; set v(x: number) { throw new RangeError("ts"); } get v(): number { return this.#v; } } const a = new A();
+async function f(): Promise<number> { return [1].map((x) => { const v: unknown = (a.v = 2); return typeof v === "string" ? 1 : x; }).length; }
+f().then(() => console.log("no"), () => console.log("rej"));

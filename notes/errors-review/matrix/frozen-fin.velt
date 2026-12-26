@@ -1,0 +1,4 @@
+const o: any = Object.freeze({ a: 1 });
+function f(): void { try { const v: unknown = (o.a = 2); console.log(typeof v); } finally { console.log("fin"); } }
+f();
+console.log("after");

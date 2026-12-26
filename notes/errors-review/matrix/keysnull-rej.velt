@@ -1,0 +1,3 @@
+const o: any = null;
+async function f(): Promise<unknown> { return Object.keys(o).length; }
+f().then(() => console.log("no"), () => console.log("rej"));

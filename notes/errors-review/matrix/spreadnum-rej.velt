@@ -1,0 +1,3 @@
+const o: any = 5;
+async function f(): Promise<unknown> { return [...o].length; }
+f().then(() => console.log("no"), () => console.log("rej"));

@@ -1,0 +1,3 @@
+const o: any = { toString() { throw new RangeError("s"); } };
+async function f(): Promise<unknown> { return `${o}`; }
+f().then(() => console.log("no"), () => console.log("rej"));

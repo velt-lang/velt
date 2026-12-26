@@ -1,0 +1,2 @@
+const o: any = Object.freeze({ a: 1 });
+Promise.resolve(1).then(() => { const v: unknown = (o.a = 2); console.log(typeof v); }).then(() => console.log("no"), () => console.log("rej"));

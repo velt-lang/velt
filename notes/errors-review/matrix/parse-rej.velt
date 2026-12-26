@@ -1,0 +1,3 @@
+const o: any = "{";
+async function f(): Promise<unknown> { return JSON.parse(o); }
+f().then(() => console.log("no"), () => console.log("rej"));

@@ -1,0 +1,4 @@
+const o: any = Symbol("q");
+function* g(): Generator<unknown> { yield 1; yield o + ""; }
+for (const x of g()) console.log(x === 1);
+console.log("after");

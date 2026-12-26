@@ -1,0 +1,2 @@
+const o: any = null;
+Promise.resolve(1).then(() => { const v: unknown = Object.entries(o).length; console.log(typeof v); }).then(() => console.log("no"), () => console.log("rej"));

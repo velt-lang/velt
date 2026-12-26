@@ -1,0 +1,4 @@
+const o: any = 5;
+function f(): void { try { const v: unknown = (() => { let n = 0; for (const x of o) n++; return n; })(); console.log(typeof v); } finally { console.log("fin"); } }
+f();
+console.log("after");

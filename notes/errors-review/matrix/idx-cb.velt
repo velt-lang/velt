@@ -1,0 +1,2 @@
+const xs: number[] = [1];
+Promise.resolve(1).then(() => { const v: unknown = xs.at(0)!.toFixed(200); console.log(typeof v); }).then(() => console.log("no"), () => console.log("rej"));

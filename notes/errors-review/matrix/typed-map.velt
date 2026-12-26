@@ -1,0 +1,3 @@
+function b(): number { throw new RangeError("t"); }
+async function f(): Promise<number> { return [1].map((x) => { const v: unknown = b(); return typeof v === "string" ? 1 : x; }).length; }
+f().then(() => console.log("no"), () => console.log("rej"));

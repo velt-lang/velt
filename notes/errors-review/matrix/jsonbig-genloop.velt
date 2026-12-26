@@ -1,0 +1,4 @@
+const o: any = { a: 1n };
+function* g(): Generator<number> { yield 1; const v: unknown = JSON.stringify(o); console.log(typeof v); }
+const it = g(); it.next(); it.next();
+console.log("after");

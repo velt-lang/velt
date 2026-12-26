@@ -1,0 +1,4 @@
+class A { #v = 1; set v(x: number) { throw new RangeError("ts"); } get v(): number { return this.#v; } } const a = new A();
+function f(): void { try { const v: unknown = (a.v = 2); console.log(typeof v); } finally { console.log("fin"); } }
+f();
+console.log("after");

@@ -1,0 +1,4 @@
+class A { #v = 1; set v(x: number) { throw new RangeError("ts"); } get v(): number { return this.#v; } } const a = new A();
+function* g(): Generator<number> { yield 1; const v: unknown = (a.v = 2); console.log(typeof v); }
+const it = g(); it.next(); it.next();
+console.log("after");

@@ -1,0 +1,3 @@
+const o: any = null;
+async function f(): Promise<unknown> { return (({ a }: any) => a)(o); }
+f().then(() => console.log("no"), () => console.log("rej"));

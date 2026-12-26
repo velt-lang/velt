@@ -1,0 +1,4 @@
+const o: any = "{";
+function* g(): Generator<unknown> { yield 1; yield JSON.parse(o); }
+for (const x of g()) console.log(x === 1);
+console.log("after");

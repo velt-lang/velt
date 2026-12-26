@@ -1,0 +1,3 @@
+const o: any = {}; o.self = o;
+async function f(): Promise<unknown> { return JSON.stringify(o); }
+f().then(() => console.log("no"), () => console.log("rej"));

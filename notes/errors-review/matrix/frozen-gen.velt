@@ -1,0 +1,4 @@
+const o: any = Object.freeze({ a: 1 });
+function* g(): Generator<unknown> { yield 1; yield (o.a = 2); }
+for (const x of g()) console.log(x === 1);
+console.log("after");

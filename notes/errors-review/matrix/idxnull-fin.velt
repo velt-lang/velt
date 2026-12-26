@@ -1,0 +1,4 @@
+const o: any = null;
+function f(): void { try { const v: unknown = o["k"]; console.log(typeof v); } finally { console.log("fin"); } }
+f();
+console.log("after");

@@ -1,0 +1,4 @@
+const o: any = 5;
+function* g(): Generator<unknown> { yield 1; yield (({}) as any) instanceof o; }
+for (const x of g()) console.log(x === 1);
+console.log("after");

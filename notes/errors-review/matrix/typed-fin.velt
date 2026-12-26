@@ -1,0 +1,4 @@
+function b(): number { throw new RangeError("t"); }
+function f(): void { try { const v: unknown = b(); console.log(typeof v); } finally { console.log("fin"); } }
+f();
+console.log("after");

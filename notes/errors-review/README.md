@@ -9,3 +9,5 @@ Programs for errors that are thrown and caught, or end the program, with what No
 Differ from Node for other reasons: `a6` (the text of `new URL`'s error), `a10` (an error kept in a list or an object read through `any`), `a12` (what a conversion of an `any` to a number or a string says).
 
 Wrong at f01d6dd0bb, right with an unused `try … catch` in the program: `gen`, `gen2`, `q5`, `thencb`, `settle2`, `q8brk`, `finmod`, `asyncun`, `q12e`, `q10.test`.
+
+- `matrix/`: 31 operations that throw or refuse, by 7 places that take the error (`gen.py` writes them), none with a `try … catch`; `x.node` ends with Node's exit code.

@@ -1,0 +1,4 @@
+const o: any = 2.5;
+function f(): void { try { const v: unknown = o.toFixed(200); console.log(typeof v); } finally { console.log("fin"); } }
+f();
+console.log("after");

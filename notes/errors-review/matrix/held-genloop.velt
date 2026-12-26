@@ -1,0 +1,4 @@
+const o: any = { f() { throw new RangeError("h"); } };
+function* g(): Generator<number> { yield 1; const v: unknown = o.f(); console.log(typeof v); }
+const it = g(); it.next(); it.next();
+console.log("after");

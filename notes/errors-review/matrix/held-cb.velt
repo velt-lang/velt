@@ -1,0 +1,2 @@
+const o: any = { f() { throw new RangeError("h"); } };
+Promise.resolve(1).then(() => { const v: unknown = o.f(); console.log(typeof v); }).then(() => console.log("no"), () => console.log("rej"));

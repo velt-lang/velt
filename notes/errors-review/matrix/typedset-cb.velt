@@ -1,0 +1,2 @@
+class A { #v = 1; set v(x: number) { throw new RangeError("ts"); } get v(): number { return this.#v; } } const a = new A();
+Promise.resolve(1).then(() => { const v: unknown = (a.v = 2); console.log(typeof v); }).then(() => console.log("no"), () => console.log("rej"));
