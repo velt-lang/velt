@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_sema::hir::{AdtKind, Def, DefId, TyId, TyKind};
+use velt_sema::hir::{Def, DefId, TyId, TyKind};
 
 use super::names::Names;
 use super::{CountedSeed, Made};

@@ -7,9 +7,17 @@
 use velt_sema::hir::{DefId, TyId};
 
 use super::{Boxing, Set};
+use crate::refusing::Refusal;
 use crate::lower::{ice, record, Cx};
 #[cfg(test)]
 use crate::lower::{CYCLE_EDGES, LEFT_OUT, WALK_ANSWERS};
+
+const NOT_COUNTED: &str = "is not in the counted set";
+
+/// Did a lowering stop for its counted types being too few ([`Cx::check_needed`])?
+pub(crate) fn not_counted(stopped: &Refusal) -> bool {
+    stopped.0.contains(NOT_COUNTED)
+}
 
 /// One of the sets.
 type SetOf<T> = fn(&Boxing) -> &Set<T>;
@@ -25,7 +33,7 @@ impl Cx<'_> {
         let b = &self.without_left_out(b);
         if let Some((set, name)) = self.lacking(b, &needs) {
             ice(format_args!(
-                "`{name}` is not in the counted set `{set}`, which this program needs it in"
+                "`{name}` {NOT_COUNTED} `{set}`, which this program needs it in"
             ));
         }
     }
