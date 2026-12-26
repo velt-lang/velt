@@ -6,13 +6,14 @@
 //! machine however many programs contain it (std's functions and generic instances); the key
 //! covers the target and every setting, and Cranelift rejects entries of another version.
 
-use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::{Mutex, PoisonError};
 
 use cranelift_codegen::control::ControlPlane;
 use cranelift_codegen::isa::TargetIsa;
 use cranelift_codegen::{CompiledCode, Context};
+use foldhash::quality::FoldHasher;
+use foldhash::SharedSeed;
 use rustc_hash::FxHashMap;
 
 use crate::CodegenResult;
@@ -109,17 +110,33 @@ pub(crate) fn compile_cached(
 #[derive(Default)]
 pub(crate) struct Twins(Mutex<FxHashMap<u128, Vec<u8>>>);
 
-/// Two hashes of 64 bits side by side, which start apart.
-struct Wide(DefaultHasher, DefaultHasher);
+/// Two hashes of 64 bits side by side, each with constants of its own: for the millions of small
+/// numbers in a program's IR, and only while it is compiled (nothing stored goes by them).
+struct Wide(FoldHasher<'static>, FoldHasher<'static>);
+
+impl Wide {
+    fn new() -> Wide {
+        static SEEDS: [SharedSeed; 2] = [SharedSeed::from_u64(1), SharedSeed::from_u64(2)];
+        let [a, b] = [0, 1].map(|i| FoldHasher::with_seed(i as u64 + 1, &SEEDS[i]));
+        Wide(a, b)
+    }
+}
+
+macro_rules! both {
+    ($($write:ident $t:ty),*) => {
+        $(#[inline]
+        fn $write(&mut self, n: $t) {
+            self.0.$write(n);
+            self.1.$write(n);
+        })*
+    };
+}
 
 impl Hasher for Wide {
     fn finish(&self) -> u64 {
         self.0.finish()
     }
-    fn write(&mut self, bytes: &[u8]) {
-        self.0.write(bytes);
-        self.1.write(bytes);
-    }
+    both!(write &[u8], write_u8 u8, write_u16 u16, write_u32 u32, write_u64 u64, write_usize usize);
 }
 
 impl Twins {
@@ -132,8 +149,7 @@ impl Twins {
         symbol: &str,
     ) -> CodegenResult<(CompiledCode, bool)> {
         use cranelift_codegen::incremental_cache::{serialize_compiled, try_finish_recompile};
-        let mut h = Wide(DefaultHasher::new(), DefaultHasher::new());
-        h.1.write_u8(1);
+        let mut h = Wide::new();
         h.write_u8(isa_number);
         ctx.func.stencil.hash(&mut h);
         let key = u128::from(h.0.finish()) << 64 | u128::from(h.1.finish());
