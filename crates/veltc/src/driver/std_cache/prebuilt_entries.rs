@@ -66,23 +66,15 @@ pub(in crate::driver::std_cache) const FACTS: &[&str] = &[
     "thrownValue",
 ];
 
-/// The facts only std's own tests note, off in the object: what they switch on makes a program
-/// wait at chosen points.
-const TESTS_ONLY: &[&str] = &[
-    "orderDeliverPause",
-    "orderFlightPause",
-    "orderGrantPause",
-    "orderTakePause",
-];
-
 /// `Err` where the world's code reads (`read`) a fact its code doesn't note (`noted`): the object
 /// would leave out the path of the programs that do.
 pub(in crate::driver::std_cache) fn facts_are_on(
     noted: &[(String, String)],
     read: &[String],
 ) -> Result<(), String> {
-    let off = (read.iter())
-        .find(|r| !noted.iter().any(|(_, n)| n == *r) && !TESTS_ONLY.contains(&r.as_str()));
+    let off = (read.iter()).find(|r| {
+        !noted.iter().any(|(_, n)| n == *r) && !prebuilt::TESTS_ONLY.contains(&r.as_str())
+    });
     match off {
         Some(fact) => Err(format!(
             "its code reads `stdUsed({fact:?})`, which is off in it: add it to `FACTS`"
@@ -220,7 +212,7 @@ pub(in crate::driver::std_cache) fn roots(
 pub(in crate::driver::std_cache) fn export(
     program: &mut vir::Program,
     roots: Vec<(usize, String)>,
-    (addressed, symbolic): (&[String], &[String]),
+    (addressed, symbolic, laid_out): (&[String], &[String], &[String]),
     words: &HashMap<u64, String>,
 ) -> Result<Vec<String>, String> {
     // The release of the references static atomics hold (velt_vir `static_atomic.rs`), named by a
@@ -245,6 +237,9 @@ pub(in crate::driver::std_cache) fn export(
     let symbolic: HashSet<String> = (symbolic.iter())
         .map(|n| velt_vir::mangle::mangle(n))
         .collect();
+    let laid_out: HashSet<String> = (laid_out.iter())
+        .map(|n| velt_vir::mangle::mangle(n))
+        .collect();
     let two_copies = |g: usize| {
         let symbol = &program.funcs[g].symbol;
         !entries.contains(&g) && (addressed.iter()).any(|a| is_of(symbol, a))
@@ -266,6 +261,9 @@ pub(in crate::driver::std_cache) fn export(
         let own = f.symbol.strip_suffix("_LA").unwrap_or(&f.symbol);
         if symbolic.contains(own) {
             return Some(format!("a symbol in `{own}`"));
+        }
+        if laid_out.contains(own) {
+            return Some(format!("an object the program lays out in `{own}`"));
         }
         if let Some(&g) = n.addresses.iter().find(|&&g| two_copies(g)) {
             return Some(format!("the address of `{}`", program.funcs[g].symbol));

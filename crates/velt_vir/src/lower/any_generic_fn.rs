@@ -13,16 +13,17 @@ use super::any::TAG_FUNCTION;
 use super::glue::{SLOT_GENERIC_TABLE, SLOT_GENERIC_TYPE};
 use super::operand::proj;
 use super::{cint, Cx, FnLower};
+use crate::lower::record::Overview;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl Cx<'_> {
     /// The conversion function giving the function type `ty` (`Program::any_fn_views`), looked
     /// up for each conversion lowering makes: by type, not through the list of them.
     pub(in crate::lower) fn fn_view(&mut self, ty: TyId) -> Option<DefId> {
-        crate::lower::record::answer("fn_view", ty, || self.find_fn_view(ty))
+        crate::lower::record::answer("fn_view", ty, |o| self.find_fn_view(ty, o))
     }
 
-    fn find_fn_view(&mut self, ty: TyId) -> Option<DefId> {
+    fn find_fn_view(&mut self, ty: TyId, o: Overview<'_>) -> Option<DefId> {
         if self.fn_views.is_none() {
             let hir = self.hir;
             let ret = |d: DefId| match hir.def(d) {
@@ -30,7 +31,7 @@ impl Cx<'_> {
                 _ => super::ice("a conversion to a function type that is no function"),
             };
             // The first one of a type, as made.
-            let all = hir.any_fn_views().all();
+            let all = hir.any_fn_views().all(o);
             let views = (all.iter().rev())
                 .map(|&d| (self.canon(ret(d)), d))
                 .collect();

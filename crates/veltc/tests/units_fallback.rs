@@ -73,16 +73,17 @@ fn a_check_by_units_without_a_unit_is_whole_program_and_velt_cache_warm_makes_it
     assert!(!said.contains("checked whole-program"), "{said}");
 }
 
-/// A program that shapes std's unit (a global namespace) is checked whole-program, not with all
+/// A program that shapes std's unit (adds to one of its interfaces) is checked whole-program, not with all
 /// of std, unless the check makes std's unit (`VELT_UNITS_MAKE`), which checks it with all of std
 /// as before.
 #[test]
 fn a_program_that_shapes_std_s_unit_is_checked_whole_program() {
     let dir = test_dir::TestDir::new();
     let disk = dir.path().join("units");
-    let src = "declare global {\n  namespace Shapes {\n    interface Box { n: number; }\n  }\n}\n\
-               function main() {\n  const b: Shapes.Box = { n: 1 };\n  console.log(b.n);\n}\n\
-               export {};\n";
+    let src = "import type { Cookie } from \"velt/net/http\";\n\
+               declare module \"velt/net/http\" {\n  interface Cookie { mine?: number; }\n}\n\
+               function main() {\n  const c = { name: \"a\", value: \"b\", mine: 1 } as Cookie;\n  \
+               console.log(c.mine);\n}\n";
     let (ok, said) = check(dir.path(), &disk, src, false);
     assert!(ok, "{said}");
     assert!(said.contains("checked whole-program"), "{said}");

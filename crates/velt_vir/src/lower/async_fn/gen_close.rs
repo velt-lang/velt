@@ -13,7 +13,7 @@ use velt_sema::hir::{self, DefId, Intrinsic, TyId, TyKind};
 use super::generator::{GenRef, GEN_RETURNED, GEN_RUNNING, GEN_THREW};
 use super::generator::{RETURN_CLOSED, RETURN_RETURNED, RETURN_RUNNING};
 use super::{DONE, DROP_BIT};
-use crate::lower::{can_throw, cint, Cx, FnLower, ScopeKind};
+use crate::lower::{cint, Cx, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// The generator's return function's result where its `finally` threw: the error is in the state.
@@ -24,9 +24,41 @@ impl FnLower<'_, '_> {
     /// itself or hands it on?
     fn close_throws(&mut self, def: DefId) -> bool {
         let f = self.cx.fn_def(def);
-        !f.is_async
-            && f.is_generator
-            && can_throw::finally_may_throw(self.cx.hir.program(), &f.body.block)
+        !f.is_async && f.is_generator && self.cx.finally_may_throw(def)
+    }
+
+    /// In the drop of an instance of the generator `def` with the state at `state`, whose resume gave
+    /// `r`: an error its `finally` threw is uncaught, as one of the `[Symbol.dispose]()` of any
+    /// dropped object.
+    pub(super) fn report_dropped(
+        &mut self,
+        def: DefId,
+        targs: &[TyId],
+        state: vir::Local,
+        r: vir::Local,
+    ) {
+        let f = self.cx.fn_def(def);
+        if !f.is_generator || !self.cx.finally_may_throw(def) {
+            return;
+        }
+        let (t, e) = self.cx.gen_args(f, targs);
+        let Some(e) = self.cx.error_ty(Some(e)) else {
+            return;
+        };
+        // (An async generator's codes are one more.)
+        let code = GEN_THREW + i128::from(f.is_async);
+        let r = Operand::Copy(Place::local(r));
+        let threw = Rvalue::Binary(BinOp::Eq, r, cint(code, Ty::U32));
+        let threw = self.rvalue_temp(Ty::Bool, threw);
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(threw, yes, no);
+        self.switch_to(yes);
+        let at = self.gen_error_slot(Operand::Copy(Place::local(state)), (t, e));
+        self.uncaught_error(Operand::Copy(at), e);
+        if !self.dead() {
+            self.terminate(Terminator::Unreachable);
+        }
+        self.switch_to(no);
     }
 
     /// Lowers the loop `lower` with the condition `cond`: where that resumes a generator held in
@@ -117,7 +149,7 @@ impl FnLower<'_, '_> {
         self.branch(threw, err_bb, ok_bb);
         self.switch_to(err_bb);
         let err = self.gen_thrown(gr, (t, e));
-        match self.leaving_by_error {
+        match self.leaving.by_error {
             true => {
                 let et = self.cx.ty(e);
                 let held = Place::local(self.copy_to_temp(err, et));
@@ -127,34 +159,6 @@ impl FnLower<'_, '_> {
             false => self.route_error(err, e),
         }
         self.switch_to(ok_bb);
-    }
-
-    /// After the poll of the drop of `def`, a generator's whose state is at `state`, gave `r`: what
-    /// its `finally` threw goes, as nobody waits for it.
-    pub(super) fn drop_close_error(&mut self, def: DefId, state: vir::Local, r: vir::Local) {
-        let f = self.cx.fn_def(def);
-        if !f.is_generator || !can_throw::finally_may_throw(self.cx.hir.program(), &f.body.block) {
-            return;
-        }
-        let code = GEN_THREW + i128::from(f.is_async);
-        let r = Operand::Copy(Place::local(r));
-        let threw = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, r, cint(code, Ty::U32)));
-        let (err, ok) = (self.new_block(), self.new_block());
-        self.branch(threw, err, ok);
-        self.switch_to(err);
-        self.drop_thrown(def, state);
-        self.goto(ok);
-        self.switch_to(ok);
-    }
-
-    /// Drops the error in the result slot of `def`'s state at `state`, this function's instance.
-    fn drop_thrown(&mut self, def: DefId, state: vir::Local) {
-        let targs = self.targs.clone();
-        let (t, e) = self.cx.gen_args(self.cx.fn_def(def), &targs);
-        if let Some(e) = self.cx.error_ty(Some(e)) {
-            let at = self.gen_error_slot(Operand::Copy(Place::local(state)), (t, e));
-            self.drop_glue(at, e);
-        }
     }
 
     /// Is `fin` the `finally` block of a loop over an iterator, which calls its `return()` (sema
@@ -277,21 +281,7 @@ impl FnLower<'_, '_> {
         let (err, closed) = (lw.new_block(), lw.new_block());
         lw.branch(threw, err, closed);
         lw.switch_to(err);
-        // Its drop has nobody to give the error to.
-        let dropped = lw.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(
-                BinOp::Eq,
-                Operand::Copy(Place::local(how)),
-                cint(0, Ty::Ptr),
-            ),
-        );
-        let (lost, given) = (lw.new_block(), lw.new_block());
-        lw.branch(dropped, lost, given);
-        lw.switch_to(lost);
-        lw.drop_thrown(def, st);
-        lw.goto(closed);
-        lw.switch_to(given);
+        // (Its drop reports it where it asks, generator.rs.)
         lw.terminate(Terminator::Return(cint(RETURN_THREW, Ty::U32)));
         lw.switch_to(closed);
         lw.terminate(Terminator::Return(cint(RETURN_CLOSED, Ty::U32)));

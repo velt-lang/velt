@@ -53,7 +53,7 @@ fn check_files(units: Option<&str>, files: &[(&str, &str)]) -> std::process::Out
         .env_remove("VELT_STD_SUMMARY_EAGER");
     match units {
         Some(v) => cmd.env("VELT_UNITS", v),
-        None => cmd.env_remove("VELT_UNITS"),
+        None => cmd.env("VELT_UNITS", "off"),
     };
     cmd.output().unwrap()
 }
@@ -144,6 +144,21 @@ fn a_type_an_interface_doesn_t_name_is_held_where_its_class_is_made() {
         }
         let plain = "show(new Walk<string, number>(\"k\", 2));";
         assert_eq!(check(units, plain), "", "{units:?}");
+    }
+}
+
+/// What is said of an interface's classes is said of those the program has: the note of a refused
+/// `Object.freeze` names one of them, not a class of a std module the program never loads.
+#[test]
+fn a_refused_freeze_names_a_class_the_program_has() {
+    let src =
+        "const it: Iterable<number> = { *[Symbol.iterator](): Generator<number> { yield 1; } };\n\
+               console.log([...Object.freeze(it)]);\n";
+    for units in [None, Some("2")] {
+        let err = String::from_utf8_lossy(&check_in(units, src).stderr).into_owned();
+        let named = err.split("the writes of `").nth(1).unwrap_or_default();
+        // The prelude's iterators, which every program loads.
+        assert!(named.starts_with("Array"), "{units:?}: {err}");
     }
 }
 
@@ -247,7 +262,7 @@ fn check_golden(path: &str, units: bool) -> std::process::Output {
         .env_remove("VELT_UNITS_FREEZE");
     match units {
         true => cmd.env("VELT_UNITS", "1"),
-        false => cmd.env_remove("VELT_UNITS"),
+        false => cmd.env("VELT_UNITS", "off"),
     };
     cmd.output().unwrap()
 }
@@ -264,7 +279,7 @@ fn check_golden_two(path: &str, two: bool) -> std::process::Output {
         .env_remove("VELT_UNITS_DISK");
     match two {
         true => cmd.env("VELT_UNITS", "2"),
-        false => cmd.env_remove("VELT_UNITS"),
+        false => cmd.env("VELT_UNITS", "off"),
     };
     cmd.output().unwrap()
 }

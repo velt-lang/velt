@@ -145,6 +145,23 @@ impl KeptLowering {
         &self.seed
     }
 
+    /// Leaves their numbers to the functions `program`, the last version optimized, has after the
+    /// lowering's own: the optimizer added them (the allocator's wrappers), and the functions it
+    /// kept call them by number. A function a later splice adds comes after them.
+    pub fn leave_numbers(&mut self, program: &vir::Program) {
+        let Some(cx) = self.cx.as_mut() else {
+            return;
+        };
+        for f in program.funcs.iter().skip(cx.funcs.len()) {
+            cx.funcs.push(Some(vir::Function::new(
+                f.symbol.clone(),
+                f.params.clone(),
+                f.ret,
+                f.linkage,
+            )));
+        }
+    }
+
     /// The checked program lowered last, the context dropped.
     pub fn into_hir(mut self) -> Box<hir::Program> {
         self.cx = None;
@@ -179,17 +196,18 @@ impl KeptLowering {
             return Err(("no lowering kept".into(), program));
         };
         // SAFETY: as in `lower`; the old program is dropped only once the context no longer
-        // borrows it (`std_fns`, `prelude_defs` and `hook_externs`, whose keys are its definitions'
+        // borrows it (`std_fns`, `prelude_defs`, `names` and `hook_externs`, whose keys are its definitions'
         // names, are the only other borrows, cleared here).
         cx.hir = Whole::new(unsafe { &*(program.as_ref() as *const hir::Program) });
         cx.std_fns = std::cell::OnceCell::new();
         cx.prelude_defs = std::cell::OnceCell::new();
+        cx.names = std::cell::OnceCell::new();
         // Keyed by this program's types and definitions.
         cx.fn_views = None;
         cx.known_calls = None;
         cx.hook_externs = std::cell::OnceCell::new();
         drop(self.hir.replace(program));
-        cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root));
+        cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root).into());
         let has = |at: &Vec<u32>| at.iter().any(|f| files.contains(&FileId(*f)));
         let holds: FxHashSet<u32> = (self.places.iter())
             .filter(|(_, at)| has(at))
@@ -295,7 +313,7 @@ impl Cx<'_> {
     fn relower(&mut self, files: &[FileId], holds: &FxHashSet<u32>) -> Result<Vec<usize>, String> {
         if let Some(before) = self.can_throw.take() {
             // Callers elsewhere are compiled for what throws.
-            if !before.same_answers(&self.can_throw()) {
+            if !before.same_answers(&self.can_throw(super::record::between())) {
                 return Err("the edit changes what can throw".into());
             }
         }

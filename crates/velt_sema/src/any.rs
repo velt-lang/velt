@@ -631,9 +631,8 @@ impl Ctx<'_> {
     /// (`Program::dyn_members`). `by`: the function whose body does; std's unit notes it, for
     /// the app's stage (`Summaries::member_readers`).
     pub(crate) fn note_dyn_members(&mut self, by: Option<DefId>) {
-        if let Some(a) = &mut self.any {
-            a.members = true;
-        }
+        self.fills_early.members_noted = true;
+        self.give_dyn_members();
         // std's bodies in one context too, before std's end is marked (`Ctx::both_std_end`).
         let std_bodies = match self.units_stage {
             crate::units::Stage::Std => true,
@@ -642,6 +641,13 @@ impl Ctx<'_> {
         };
         if std_bodies {
             self.unit_sums.member_readers.note(by);
+        }
+    }
+
+    /// The program's `any` tables have the member slots.
+    pub(crate) fn give_dyn_members(&mut self) {
+        if let Some(a) = &mut self.any {
+            a.members = true;
         }
     }
 
@@ -654,6 +660,7 @@ impl Ctx<'_> {
                 false => a.concat = true,
             }
             a.members |= a.held_text && a.concat;
+            self.fills_early.members_noted |= a.held_text && a.concat;
         }
     }
 }

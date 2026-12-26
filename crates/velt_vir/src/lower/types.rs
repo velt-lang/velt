@@ -117,7 +117,7 @@ impl<'h> Cx<'h> {
     /// is one of the forms too: its fields may name a generic instance that has a concrete def
     /// (`{ b: Box<number> | null }` beside a written `{ v: number }`). One layout: one type.
     pub(super) fn canon(&mut self, t: TyId) -> TyId {
-        super::record::answer("canon", t, || self.find_canon(t))
+        super::record::answer("canon", t, |_| self.find_canon(t))
     }
 
     fn find_canon(&mut self, t: TyId) -> TyId {
@@ -284,8 +284,9 @@ impl<'h> Cx<'h> {
             return r;
         }
         if self.anon.ops.is_none() {
-            let keys: Vec<(TyId, TyId)> =
-                self.hir.type_ops().all().map(|(k, v)| (*k, *v)).collect();
+            let keys: Vec<(TyId, TyId)> = super::record::table(|o| {
+                self.hir.type_ops().all(o).map(|(k, v)| (*k, *v)).collect()
+            });
             let mut by_canon = FxHashMap::default();
             for (k, v) in keys {
                 let TyKind::Op(o, args) = self.kind(k) else {
@@ -311,6 +312,20 @@ impl<'h> Cx<'h> {
                 self.intern(TyKind::Unit)
             }
         }
+    }
+
+    /// `look`, which only asks: for a whole table of the program, not for code. A type it can't
+    /// reduce is no error (`Cx::unreduced`), and [`Self::canon`] forgets what it made of it and the
+    /// shapes with it, so that code which has the type gets its error, and no other code does.
+    pub(super) fn asking<T>(&mut self, look: impl FnOnce(&mut Self) -> T) -> T {
+        let (mark, known) = (self.unreduced.len(), self.anon.without_ops());
+        let out = look(self);
+        if self.unreduced.len() > mark {
+            self.unreduced.truncate(mark);
+            let ops = self.anon.ops.take();
+            self.anon = AnonShapes { ops, ..known };
+        }
+        out
     }
 
     /// VIR type of a concrete HIR type. `Unit` and `Never` map to `Ty::Unit` (no value), and
@@ -353,7 +368,7 @@ impl<'h> Cx<'h> {
 
     /// Does a value of this type own resources that must be released (drop glue)?
     pub(super) fn needs_drop(&mut self, t: TyId) -> bool {
-        crate::lower::record::answer("needs_drop", t, || self.find_needs_drop(t))
+        crate::lower::record::answer("needs_drop", t, |_| self.find_needs_drop(t))
     }
 
     fn find_needs_drop(&mut self, t: TyId) -> bool {
@@ -648,5 +663,23 @@ pub(super) struct AnonShapes {
     ops: Option<FxHashMap<TyId, TyId>>,
 }
 
+impl AnonShapes {
+    /// A copy, but of `ops`: sema's types, which no question changes.
+    fn without_ops(&self) -> AnonShapes {
+        AnonShapes {
+            memo: self.memo.clone(),
+            reps: self.reps.clone(),
+            union_reps: self.union_reps.clone(),
+            recursive: self.recursive.clone(),
+            recursive_shapes: self.recursive_shapes.clone(),
+            ops: None,
+        }
+    }
+}
+
 /// The name of a union view's variant (velt_sema `union_views.rs`).
 pub(super) const UNION_VIEW_VARIANT: &str = "<view>";
+
+#[cfg(test)]
+#[path = "types_tests.rs"]
+mod tests;

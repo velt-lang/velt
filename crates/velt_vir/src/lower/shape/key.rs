@@ -166,8 +166,8 @@ impl Cx<'_> {
     }
 
     /// `t` and `T[]`, the mirror. A nested view's element (`string[]` in `string[][][]`)
-    /// differs from another at this level, and so does a recursive object type holding an
-    /// array of itself. The helpers also ask about `ArrayView<T>`, which is left out of the
+    /// differs from another at this level, and so does a type the program freezes an array of.
+    /// The helpers also ask about `ArrayView<T>`, which is left out of the
     /// key: no program is known where it differs while `T[]` agrees, and the end-of-pass check
     /// (`shapes_close`) catches one that does.
     fn footprint(&mut self, t: TyId) -> Vec<TyId> {
@@ -185,7 +185,11 @@ impl Cx<'_> {
         // A program without tuple views answers as before they existed (tuple_view.rs): its
         // shared instances keep their names.
         let tuples = &self.boxing.tuple_views;
+        // What is borrowed inside a counted object only says whether references are unique, which
+        // shared code never takes them for (`Cx::unique_refs`).
+        let interior = &self.boxing.interior;
         let sets = (self.boxing.ty_sets().iter())
+            .filter(|s| !std::ptr::eq(**s, interior))
             .filter(|s| !(std::ptr::eq(**s, tuples) && tuples.is_empty()))
             .map(|s| s.contains(&t))
             .collect();
@@ -193,7 +197,7 @@ impl Cx<'_> {
         if let (Some(Lay::Agg(_, a)), true) = (&mut lay, dropped("align")) {
             *a = 0;
         }
-        for (row, bit) in [("niche", 1), ("counted", 4), ("weak", 8)] {
+        for (row, bit) in [("niche", 1), ("counted", 4), ("weak", 7)] {
             if dropped(row) {
                 bits &= !(1 << bit);
             }
@@ -223,7 +227,6 @@ impl Cx<'_> {
             self.boxed(t),
             self.counted(t),
             self.proxiable(t),
-            self.unique_refs(t),
             self.lock_counted(t),
             self.weak_capable(t),
             self.is_union(t),

@@ -28,20 +28,32 @@ const WORK: [&str; 3] = ["cpu_found", "cpu_word_of", "cpu_refuse"];
 /// Mark every function the start-up check reaches as `baseline`. Idempotent; a program without
 /// the check (a test's, or one lowered without the hook) is left as it is.
 pub fn mark_baseline(program: &mut Program) {
-    mark_from(program, &|symbol| crate::mangle::demangle(symbol) == ENTRY);
+    mark_baseline_with(program, &mut |_, _| ());
+}
+
+/// [`mark_baseline`], with `reached` called for each function the check reaches before it is asked
+/// what it reaches itself: a caller that hasn't optimized the program yet does it there.
+pub fn mark_baseline_with(program: &mut Program, reached: &mut dyn FnMut(&mut Program, FuncId)) {
+    let entry = |symbol: &str| crate::mangle::demangle(symbol) == ENTRY;
+    mark_from(program, &entry, reached);
 }
 
 /// In the world of a prebuilt hook module's object, mark every function the entry points of the
 /// start-up check's work reach (`prebuilt::symbol`, after the world's `entry_points`) as
 /// `baseline`: the object of std/lang/hooks/cpu_found.velt. Every other world is left as it is.
 pub fn mark_prebuilt_baseline(program: &mut Program) {
-    mark_from(program, &|symbol| {
+    let work = |symbol: &str| {
         (symbol.strip_prefix(prebuilt::PREFIX)).is_some_and(|name| WORK.contains(&name))
-    });
+    };
+    mark_from(program, &work, &mut |_, _| ());
 }
 
 /// Mark every function reached from those whose symbol `root` accepts as `baseline`.
-fn mark_from(program: &mut Program, root: &dyn Fn(&str) -> bool) {
+fn mark_from(
+    program: &mut Program,
+    root: &dyn Fn(&str) -> bool,
+    visit: &mut dyn FnMut(&mut Program, FuncId),
+) {
     let mut todo: Vec<usize> = (0..program.funcs.len())
         .filter(|&i| root(&program.funcs[i].symbol))
         .collect();
@@ -50,6 +62,7 @@ fn mark_from(program: &mut Program, root: &dyn Fn(&str) -> bool) {
         if std::mem::replace(&mut seen[i], true) {
             continue;
         }
+        visit(program, FuncId(i as u32));
         program.funcs[i].baseline = true;
         let notes = program.funcs[..].notes(FuncId(i as u32));
         let reached = notes.functions().map(|f| f.0 as usize);

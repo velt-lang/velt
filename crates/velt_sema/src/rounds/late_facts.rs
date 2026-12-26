@@ -39,12 +39,14 @@ pub(super) fn late_facts(
             Fact::Frozen => crate::freezable::grown(cx, &mut a.frozen),
             Fact::Records => crate::object_copies::record_views::grown(cx, &mut a.record_views),
             Fact::LeftOut => no_errors && left_out::grown(cx, &mut a.left_out),
+            Fact::Copies => no_errors && late.is_none() && cx.build_records(a),
             Fact::Views => {
                 if object_views && late.is_none() {
                     *late_views = late_views_round(*late_views);
                 }
                 object_views
             }
+            Fact::Lost => no_errors && late.is_none() && cx.lost_record_writes(&mut a.record_lost),
             // They still would after the others: more types that may be frozen make fewer views,
             // and records' views are of no object types.
             Fact::Deleted => deleted,
@@ -75,8 +77,12 @@ enum Fact {
     Records,
     /// Object literals that lost a field of a spread, which the program could see.
     LeftOut,
+    /// Copies of records, known once views and writes are: asked where nothing before was found.
+    Copies,
     /// Views of objects turned on once the bodies were checked.
     Views,
+    /// Writes to a copy of a record, which stop from the next round on; as [`Fact::Copies`].
+    Lost,
     /// Properties that may be deleted, by name (`crate::deleted_props`).
     Deleted,
     /// Conversions of an object with more fields, which can't be views and would lose a write as
@@ -93,11 +99,13 @@ enum Fact {
 }
 
 impl Fact {
-    const ALL: [Fact; 10] = [
+    const ALL: [Fact; 12] = [
         Fact::Frozen,
         Fact::Records,
         Fact::LeftOut,
+        Fact::Copies,
         Fact::Views,
+        Fact::Lost,
         Fact::Deleted,
         Fact::Fills,
         Fact::Made,
@@ -112,7 +120,9 @@ impl Fact {
             Fact::Frozen => ("round: freezable types", false),
             Fact::Records => ("round: record views", false),
             Fact::LeftOut => ("round: left out fields", false),
+            Fact::Copies => ("round: copies of records", false),
             Fact::Views => ("round: views known too late", true),
+            Fact::Lost => ("round: writes a record loses", false),
             Fact::Deleted => ("round: deleted properties", true),
             Fact::Fills => ("round: stopped fills", false),
             Fact::Made => ("round: made interfaces", true),

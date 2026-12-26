@@ -9,16 +9,23 @@ mod test_dir;
 
 /// `velt <args> main.velt` with the files `files` in `dir`: its output and what it said.
 fn velt(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> (String, String) {
-    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(args)
+    output(command(dir, args, envs))
+}
+
+fn command(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> std::process::Command {
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(args)
         .arg("main.velt")
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env("VELT_BUILD_STAMP", "off")
         .env("VELT_UNITS_DISK", dir.join("units"))
         .envs(envs.iter().copied())
-        .current_dir(dir)
-        .output()
-        .unwrap();
+        .current_dir(dir);
+    cmd
+}
+
+fn output(mut cmd: std::process::Command) -> (String, String) {
+    let out = cmd.output().unwrap();
     let (stdout, stderr) = (
         String::from_utf8_lossy(&out.stdout).into_owned(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
@@ -61,7 +68,8 @@ fn a_generated_function_loads_no_global_nothing_mentions() {
 
 /// The generator's code uses methods no source file of the program mentions, not even the
 /// generator's own: they are loaded for it, in the first build, in one that starts from the code
-/// the first cached, and in a check by units that makes std's unit and one that reads it.
+/// the first cached, and in a check by units that makes std's unit and one that reads it; also where
+/// none is kept, with no directory for it or for a program that adds to std (#7445).
 #[test]
 fn generated_code_has_the_globals_it_mentions() {
     let dir = test_dir::TestDir::new();
@@ -80,6 +88,23 @@ export function show(req: InstanceRequest, out: Output): void {
     let units = [("VELT_UNITS", "2"), ("VELT_UNITS_MAKE", "1")];
     for envs in [&[][..], &[], &units, &units] {
         assert_eq!(velt(dir.path(), &["run"], envs).0, "1.50 3 2\n", "{envs:?}");
+    }
+    let namespace =
+        "declare global {\n  namespace Mine {\n    interface Env { a: string }\n  }\n}\n";
+    let adds = "declare module \"velt/net/http\" {\n  interface Cookie { mine?: number; }\n}\n";
+    for (before, nowhere) in [
+        ("", true),
+        (namespace, true),
+        (namespace, false),
+        (adds, false),
+    ] {
+        std::fs::write(dir.path().join("main.velt"), format!("{before}{main}")).unwrap();
+        let mut cmd = command(dir.path(), &["run"], &units);
+        if nowhere {
+            cmd.env_remove("VELT_UNITS_DISK")
+                .env("VELT_BUILD_CACHE", "off");
+        }
+        assert_eq!(output(cmd).0, "1.50 3 2\n", "{nowhere} {before}");
     }
 }
 

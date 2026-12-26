@@ -1,7 +1,7 @@
 // Node twin: generator_close_throws_dropped.mjs.
 // check: no leaks
-// A generator whose `finally` throws, only dropped, gives its error to nobody and leaks nothing;
-// loops over two of them, one in the other, keep the error that left.
+// Loops over two generators whose `finally` throws, one in the other, keep the error that left, and
+// leak nothing. (One that is only dropped: generator_dropped_finally_throws.)
 class S {
   [Symbol.dispose]() {
     throw new Error("s");
@@ -24,17 +24,6 @@ async function* a(): AsyncGenerator<number> {
   } finally {
     throw new Error("long enough to be on the heap " + 2);
   }
-}
-
-function drop() {
-  const i = f();
-  console.log(i.next().value);
-}
-
-async function adrop() {
-  const i = a();
-  const r = await i.next();
-  console.log(r.value);
 }
 
 function nested(): string {
@@ -64,8 +53,7 @@ async function anested(): Promise<string> {
   return "none";
 }
 
-drop();
-adrop().then(async () => {
+(async () => {
   try {
     console.log(nested());
   } catch (e: unknown) {
@@ -85,4 +73,4 @@ adrop().then(async () => {
       console.log(q, String(e));
     }
   }
-});
+})();

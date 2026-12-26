@@ -209,10 +209,15 @@ function* range(n: i64): Generator<i64> {
   it does nothing. Both leave the tag DONE, so `next()` after `return()` is done.
 - Because closing runs `finally` blocks where the generator cannot pause or continue its
   body, sema rejects `yield` in a `finally` block and a `break` or `continue` in a `finally` block
-  that targets a loop outside it (`FnCx::loop_target`, `Frame::finally_loops`). What a `finally`
-  block or a `using` value's hook throws then goes on from the loop left early or from
-  `return()`, unless an error is what leaves the loop: that one goes on
-  (`async_fn/gen_close.rs`). A generator that is only dropped has nobody to give the error to.
+  that targets a loop outside it (`FnCx::loop_target`, `Frame::finally_loops`).
+- **An error a close throws**, from a `finally` block or the `[Symbol.dispose]()` of a `using`
+  (velt_vir `async_fn/gen_close.rs`): `return()` throws it; a loop left by `break` or `return`
+  throws it where it is left, also through any number of `yield*`; a loop left by an error,
+  one given to `throw()` too, keeps that error. A generator that is only dropped has nobody to
+  give it to: the error is uncaught, as one that the `[Symbol.dispose]()` of any dropped object
+  throws, whatever `try` is around the drop, and also while another error is on its way out: the
+  dropped one's is then the one reported. (JavaScript runs nothing of a dropped generator, so a
+  program that lets such a generator go works there and ends here.)
 - While the body runs the tag is `GEN_RUNNING`; resuming or closing the generator from its own
   body panics with `generator is already running` (JavaScript throws a `TypeError`). The body
   cannot free its own state by dropping the last reference to its generator: a call's receiver

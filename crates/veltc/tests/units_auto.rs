@@ -1,5 +1,6 @@
 //! `VELT_UNITS=auto` (velt_sema `units::at`, #2943): `velt check` starts from std's checked unit
-//! when one on disk is of its std, target and compiler, and is the whole-program check otherwise.
+//! when one on disk is of its std, target and compiler and the program is one that costs less so
+//! (`driver::units_lowering::pays`), and is the whole-program check otherwise.
 //! Either way it says the same, and nothing about units.
 
 mod no_window;
@@ -87,7 +88,18 @@ fn files(disk: &Path, kind: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-const HELLO: &str = "console.log(\"hi\", new Map([[1, 2]]).size);\n";
+const HELLO: &str = "await sleep(0);\nconsole.log(\"hi\", new Map([[1, 2]]).size);\n";
+
+/// Programs that load little of std, without `async` code (the second only says so).
+const SMALL: [&str; 2] = [
+    "console.log(\"hi\", new Map([[1, 2]]).size);\n",
+    "// Nothing here is async.\nconsole.log([1, 2].map((x) => x + 1));\n",
+];
+
+/// A program without `async` code that loads much of std.
+const MUCH_OF_STD: &str = "import type { Cookie } from \"velt/net/http\";\n\
+                           const c = { name: \"a\", value: \"b\" } as Cookie;\n\
+                           console.log(c.name);\n";
 
 /// Errors of every stage of the check, in two functions, one in a call of std.
 const WRONG: &str = r#"import { parse } from "velt/encoding/json";
@@ -101,6 +113,7 @@ function b(xs: string[]): string {
   xs.push(3);
   return parse<number>(4);
 }
+await sleep(0);
 console.log(a(), b([]));
 "#;
 
@@ -145,9 +158,18 @@ fn a_unit_of_the_same_std_target_and_compiler_serves_a_check_and_no_other_does()
     let (served, _, said) = on.check_in(&http, "std_handle_forge.velt", &[]);
     assert!(served, "{said}");
 
-    // A build doesn't go by units.
+    // A check of a program that loads little of std and has no `async` code costs more from the
+    // unit, however it is written; one that loads much of std costs less.
+    for small in SMALL {
+        let (served, ok, said) = on.check(small, &[]);
+        assert!(!served && ok, "{small}: {said}");
+    }
+    let (served, ok, said) = on.check(MUCH_OF_STD, &[]);
+    assert!(served && ok, "{said}");
+
+    // A build of a program without `async` code doesn't go by units.
     let dir = test_dir::TestDir::new();
-    std::fs::write(dir.path().join("main.velt"), HELLO).unwrap();
+    std::fs::write(dir.path().join("main.velt"), MUCH_OF_STD).unwrap();
     let vir = on
         .command(&["build", "main.velt", "--emit", "vir"], dir.path())
         .envs([("VELT_UNITS", "auto"), ("VELT_UNITS_SAY", "1")])
@@ -155,7 +177,7 @@ fn a_unit_of_the_same_std_target_and_compiler_serves_a_check_and_no_other_does()
         .unwrap();
     let said = String::from_utf8_lossy(&vir.stderr).into_owned();
     assert!(
-        vir.status.success() && !said.contains("velt-units"),
+        vir.status.success() && !said.contains("std's unit loaded"),
         "{said}"
     );
 
@@ -191,7 +213,7 @@ fn a_unit_of_the_same_std_target_and_compiler_serves_a_check_and_no_other_does()
     let text = std::fs::read_to_string(&edited).unwrap();
     let more = format!("{text}\nexport function added(): number {{\n  return 1;\n}}\n");
     std::fs::write(&edited, more).unwrap();
-    let uses = "import { added } from \"velt/path\";\nconsole.log(added());\n";
+    let uses = "import { added } from \"velt/path\";\nawait sleep(0);\nconsole.log(added());\n";
     let (served, ok, said) = on.check(uses, &[]);
     assert!(!served && ok, "{said}");
     std::fs::write(&edited, text).unwrap();

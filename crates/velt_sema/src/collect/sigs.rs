@@ -21,7 +21,7 @@ pub(super) fn resolve_sigs(cx: &mut Ctx, items: &ItemDefs, from: super::Added) {
     resolve_def_sigs(cx, items);
     let mut used = FxHashSet::default();
     for m in from.modules..cx.modules.len() {
-        let other_unit = from.unit.is_some_and(|std| cx.modules[m].is_std != std);
+        let other_unit = (from.unit).is_some_and(|first| cx.in_first_unit(m) != first);
         if cx.is_generated_module(m) || other_unit {
             continue;
         }
@@ -752,7 +752,7 @@ fn default_method<'m>(
     qual: &str,
     generics: &Generics,
     m: &'m ast::InterfaceMethod,
-    body: &'m ast::Block,
+    body: &'m ast::Body,
     module: usize,
 ) -> DefId {
     let name = &m.sig.name;

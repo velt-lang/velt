@@ -79,6 +79,9 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
     if cx.make_std_known {
         crate::std_known::make(cx, fns);
     }
+    if cx.units_stage == crate::units::Stage::Std {
+        crate::std_known::make_unit(cx, fns);
+    }
 }
 
 /// The error types of `fns` as a fixpoint; the dispatch groups they were found with.

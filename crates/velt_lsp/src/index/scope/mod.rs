@@ -273,7 +273,7 @@ impl<'a> Walker<'a> {
         for m in &i.methods {
             let kind = DeclKind::Method(&m.sig, owner.clone(), false);
             self.declared(&m.sig.name, kind);
-            self.function(&m.sig, m.body.as_ref());
+            self.function(&m.sig, m.body.as_deref());
         }
         i.call_sigs.iter().for_each(|s| self.function(&s.sig, None));
     }

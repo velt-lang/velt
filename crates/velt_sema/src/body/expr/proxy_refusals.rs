@@ -24,9 +24,10 @@ use crate::hir::{TyId, TyKind};
 pub(super) const REFUSING: [&str; 2] = ["set", "deleteProperty"];
 
 impl FnCx<'_, '_> {
-    /// What a refusal of trap `trap` throws (module docs); `None` in a program with none.
+    /// What a refusal of trap `trap` throws (module docs); `None` in a program with none, and in
+    /// std's code, whose operations count none ([`Self::refusal_src`]).
     pub(super) fn refusal_error(&mut self, trap: &str) -> Option<TyId> {
-        if !self.program_refuses(trap) {
+        if self.cx.scopes[self.module].is_std || !self.program_refuses(trap) {
             return None;
         }
         self.counted_type_error()

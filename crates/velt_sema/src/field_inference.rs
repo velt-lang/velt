@@ -385,7 +385,7 @@ pub(crate) fn report_errors(cx: &mut Ctx) {
             let at = |d: &Diagnostic| d.labels.first().map(|l| l.span);
             x.message == d.message && at(x) == at(&d)
         };
-        if !cx.diags.iter().any(same) {
+        if !cx.all_diags().any(same) {
             cx.diags.push(d);
         }
     }
@@ -425,6 +425,8 @@ impl Subclasses {
     /// Gives the copies of the field at `at` below `class` its type `ty`, with the type arguments
     /// each class has for its base class.
     fn give(&mut self, cx: &mut Ctx, class: DefId, at: Span, ty: TyId) {
+        // A class of a finished unit, std's or a package's, extends none of the program's.
+        self.seen = self.seen.max(cx.unit_base as usize);
         while self.seen < cx.info.len() {
             let d = DefId(self.seen as u32);
             self.seen += 1;
@@ -626,15 +628,67 @@ impl Ctx<'_> {
         ks.iter().map(|k| self.read_kept(k, module)).collect()
     }
 
-    /// The type definition named `name` that `is` accepts.
+    /// The type definition named `name` that `is` accepts: the first there is.
     fn kept_def(&self, name: &str, is: impl Fn(&DefInfo) -> bool) -> Option<DefId> {
-        let named = |i: &DefInfo| match i {
-            DefInfo::Adt(a) => a.qual_name == name && a.kind != AdtKind::Anon,
-            DefInfo::Enum(e) => e.qual_name == name && !e.is_union,
-            DefInfo::Iface(i) => i.qual_name == name,
-            _ => false,
+        let named = |i: &DefInfo| is(i) && type_named(i, name);
+        let first = match self.unit_type(name, self.unit_base) {
+            UnitType::At(d) if named(&self.info[d.0 as usize]) => return Some(d),
+            UnitType::At(_) | UnitType::Unknown => 0,
+            UnitType::None => self.unit_base,
         };
-        let at = (self.info.iter()).position(|i| is(i) && named(i))?;
-        Some(DefId(at as u32))
+        let at = (self.info.iter().skip(first as usize)).position(named)?;
+        Some(DefId(first + at as u32))
+    }
+
+    /// Where a finished unit has the type named `name`: among the definitions before `end`, each
+    /// decoded when it is read, so a name is looked up in the module it begins with.
+    fn unit_type(&self, name: &str, end: u32) -> UnitType {
+        if end == 0 {
+            return UnitType::Unknown;
+        }
+        // The root module's names say no module, and it is no unit's.
+        let Some((module, own)) = name.split_once("::") else {
+            return UnitType::None;
+        };
+        // A unit has std and maybe packages, no module of the program itself: one of a package goes
+        // before one of the program that is called the same, as its definitions do.
+        let of_path = |dependency: bool| {
+            let mut all = self.modules.iter();
+            all.position(|m| m.path == module && m.is_dependency() == dependency)
+        };
+        let library = match velt_common::std_modules::is_std(module) {
+            true => crate::collect::exports::std_module(self, module),
+            false => of_path(true),
+        };
+        match library.and_then(|m| self.scopes[m].items.get(own)) {
+            Some(Item::Def(d)) if d.0 < end => UnitType::At(*d),
+            None if library.is_none() && of_path(false).is_some() => UnitType::None,
+            _ => UnitType::Unknown,
+        }
     }
 }
+
+/// What [`Ctx::unit_type`] says of a name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnitType {
+    /// The definition its module has under it.
+    At(DefId),
+    /// It is no definition of a unit.
+    None,
+    /// Any definition may have it.
+    Unknown,
+}
+
+/// Is `i` a type definition that types are kept by the name of, and is that `name`?
+fn type_named(i: &DefInfo, name: &str) -> bool {
+    match i {
+        DefInfo::Adt(a) => a.qual_name == name && a.kind != AdtKind::Anon,
+        DefInfo::Enum(e) => e.qual_name == name && !e.is_union,
+        DefInfo::Iface(i) => i.qual_name == name,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+#[path = "field_inference_tests.rs"]
+mod tests;

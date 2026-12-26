@@ -377,9 +377,16 @@ impl FnLower<'_, '_> {
     /// a dynamic value may hold. In class id order, the order of the tests: an id comes from the
     /// class's qualified name (class_ids.rs), where a `DefId` numbers it in the order std's
     /// modules loaded, which differs between std loaded up front and on demand.
-    fn own_class_roots(&mut self) -> Vec<velt_sema::hir::DefId> {
+    pub(super) fn own_class_roots(&mut self) -> Vec<velt_sema::hir::DefId> {
+        super::record::answer("own_class_roots", (), |o| self.find_own_class_roots(o))
+    }
+
+    fn find_own_class_roots(
+        &mut self,
+        o: super::record::Overview<'_>,
+    ) -> Vec<velt_sema::hir::DefId> {
         let added = (self.cx).std_hook_if_loaded(velt_common::std_hooks::ADDED_PROPS_ENTRY);
-        let roots: Vec<velt_sema::hir::DefId> = (self.cx.boxing.roots.all())
+        let roots: Vec<velt_sema::hir::DefId> = (self.cx.boxing.roots.all(o))
             .filter(|r| !self.cx.boxing.lock_roots.contains(*r) && Some(**r) != added)
             .copied()
             .collect();

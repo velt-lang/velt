@@ -30,7 +30,8 @@ pub(crate) mod content;
 mod def_table;
 mod defs;
 #[cfg(test)]
-mod defs_tests;
+pub(crate) mod defs_tests;
+mod frags;
 mod hir;
 #[cfg(test)]
 mod hir_tests;
@@ -49,6 +50,7 @@ pub(crate) mod unit;
 #[cfg(test)]
 mod unit_tests;
 mod values;
+pub(crate) mod words;
 
 use std::rc::Rc;
 
@@ -133,7 +135,7 @@ pub(crate) struct Writer {
     /// How many of the bytes written are AST fragments ([`ast_refs`]).
     pub(crate) ast_bytes: usize,
     /// The program's own numbers, kept out of the bytes ([`content`]).
-    aside: Option<Vec<content::Aside>>,
+    aside: Option<content::Asides>,
 }
 
 impl Writer {
@@ -261,82 +263,6 @@ pub(crate) struct Reader<'a> {
     pub(crate) src: Option<Rc<Src>>,
 }
 
-/// The AST fragments of an encoding ([`Writer::finish`]), each decoded into an [`Arena`] when a
-/// value first refers to it.
-pub(crate) struct Frags {
-    bytes: Rc<Vec<u8>>,
-    /// Where the fragments' bytes start in `bytes`.
-    base: usize,
-    starts: Vec<u32>,
-    files: Rc<Vec<FileId>>,
-    /// Where decoded nodes live (`Arena`'s contract: it outlives everything decoded).
-    arena: Option<*const Arena>,
-    /// Each fragment decoded so far, with its type.
-    nodes: std::cell::RefCell<Vec<Option<(std::any::TypeId, *const ())>>>,
-}
-
-impl Frags {
-    /// The fragment table at `pos` in `bytes`, and where what follows it starts; `None` when
-    /// it is damaged.
-    fn read(
-        bytes: &Rc<Vec<u8>>,
-        pos: usize,
-        files: Rc<Vec<FileId>>,
-        arena: Option<*const Arena>,
-    ) -> Option<(Frags, usize)> {
-        let mut r = Reader::bare(&bytes[..], &[]);
-        r.pos = pos;
-        r.header();
-        let n = r.len();
-        let starts: Vec<u32> = (0..n).map(|_| r.u32()).collect();
-        let size = r.len();
-        let base = r.pos;
-        r.take(size);
-        if r.failed {
-            return None;
-        }
-        let frags = Frags {
-            bytes: bytes.clone(),
-            base,
-            nodes: std::cell::RefCell::new(vec![None; starts.len()]),
-            starts,
-            files,
-            arena,
-        };
-        Some((frags, r.pos))
-    }
-
-    /// Fragment `i` as a `T`, decoded into the arena if it wasn't; `None` when there is no such
-    /// fragment, it is of another type or doesn't decode, or there is no arena.
-    pub(crate) fn node<T: AstNode>(&self, i: usize) -> Option<*const T> {
-        let id = std::any::TypeId::of::<T>();
-        if let Some(&Some((t, p))) = self.nodes.borrow().get(i) {
-            return (t == id).then_some(p.cast());
-        }
-        let arena = self.arena?;
-        let start = self.base + *self.starts.get(i)? as usize;
-        let mut r = Reader::bare(&self.bytes[..], &self.files);
-        r.pos = start;
-        let file = r.file();
-        let n = r.len();
-        let mut bytes = Vec::with_capacity(velt_syntax::AST_FORMAT.len() + n);
-        bytes.extend_from_slice(velt_syntax::AST_FORMAT);
-        bytes.extend_from_slice(r.take(n));
-        if r.failed {
-            return None;
-        }
-        // On sema's thread, whose stack is sema's (`SEMA_STACK_BYTES`): the fragment decodes
-        // right here, not on a parser thread of its own.
-        let node = velt_syntax::with_stack_of(crate::SEMA_STACK_BYTES, || {
-            velt_syntax::decode_fragment::<T>(&bytes, file, &self.files)
-        })?;
-        // SAFETY: the arena outlives everything decoded with it (`Arena`'s contract).
-        let p = unsafe { (*arena).keep(node) };
-        self.nodes.borrow_mut()[i] = Some((id, p.cast()));
-        Some(p)
-    }
-}
-
 /// What a unit's tables decoded on demand read from: the whole encoding, its file table and
 /// fragments (`DefTable`'s codec).
 pub(crate) struct Src {
@@ -440,9 +366,9 @@ impl<'a> Reader<'a> {
         let owned = Rc::new(bytes.to_vec());
         let files_rc = Rc::new(files.to_vec());
         match Frags::read(&owned, 0, files_rc, Some(arena as *const Arena)) {
-            Some((frags, after)) => {
+            Some(frags) => {
                 let mut r = Reader::bare(bytes, files);
-                r.pos = after;
+                r.pos = frags.end;
                 r.frags = Some(Rc::new(frags));
                 r
             }
@@ -466,22 +392,38 @@ impl<'a> Reader<'a> {
         files: &'a Rc<Vec<FileId>>,
         arena: &'a Arena,
     ) -> Reader<'a> {
-        let mut r = Reader::bare(&bytes[..], files);
         match Frags::read(bytes, pos, files.clone(), Some(arena as *const Arena)) {
-            Some((frags, after)) => {
-                let frags = Rc::new(frags);
-                r.pos = after;
-                r.src = Some(Rc::new(Src {
-                    bytes: bytes.clone(),
-                    files: files.clone(),
-                    frags: frags.clone(),
-                    stack_floor: r.stack_floor,
-                    damaged: std::cell::Cell::new(false),
-                }));
-                r.frags = Some(frags);
+            // SAFETY: the caller's promise about `arena`, which the fragments decode into.
+            Some(frags) => unsafe { Reader::over_frags(bytes, files, Rc::new(frags)) },
+            None => {
+                let mut r = Reader::bare(&bytes[..], files);
+                r.fail();
+                r
             }
-            None => r.fail(),
         }
+    }
+
+    /// A reader of the unit `bytes` whose fragments `frags` are, from what follows them: one read
+    /// before gives the nodes it decoded then, and none is decoded twice.
+    ///
+    /// # Safety
+    ///
+    /// As [`Reader::with_arena`]'s, of the arena `frags` decode into.
+    pub(crate) unsafe fn over_frags(
+        bytes: &'a Rc<Vec<u8>>,
+        files: &'a Rc<Vec<FileId>>,
+        frags: Rc<Frags>,
+    ) -> Reader<'a> {
+        let mut r = Reader::bare(&bytes[..], files);
+        r.pos = frags.end;
+        r.src = Some(Rc::new(Src {
+            bytes: bytes.clone(),
+            files: files.clone(),
+            frags: frags.clone(),
+            stack_floor: r.stack_floor,
+            damaged: std::cell::Cell::new(false),
+        }));
+        r.frags = Some(frags);
         r
     }
 
@@ -787,8 +729,11 @@ pub(crate) use {enums, is_fielded, no_more, structs, tuples};
 
 #[allow(unused_imports)] // Until the unit is saved (#2943 M2).
 pub(crate) use ast_refs::{Arena, AstNode};
+pub(crate) use frags::Frags;
 #[allow(unused_imports)] // Until the unit is saved (#2943 M2).
-pub(crate) use unit::{decode_unit, encode_unit, encode_unit_sized, unit_module_paths, FORMAT};
+pub(crate) use unit::{
+    decode_unit, encode_unit, encode_unit_sized, unit_module_paths, Opened, FORMAT,
+};
 
 impl Reader<'_> {
     /// Mark the value damaged (the macros' unknown tag).

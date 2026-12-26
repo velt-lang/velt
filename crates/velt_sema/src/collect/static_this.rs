@@ -10,12 +10,10 @@
 
 use rustc_hash::FxHashMap;
 
-use velt_syntax::ast;
-use velt_syntax::visit::{walk_fn, Visit};
-
 use crate::ctx::Ctx;
-use crate::defs::{DefInfo, FnSource};
+use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, TyKind};
+use crate::units::body_facts;
 
 pub(crate) fn copy_statics(cx: &mut Ctx, from: u32) {
     let classes: Vec<DefId> = (from..cx.info.len() as u32)
@@ -65,19 +63,7 @@ pub(crate) fn copy_statics(cx: &mut Ctx, from: u32) {
 /// Does method `m`'s body, or an interface's default body, mention `this` or `super` (also in
 /// nested functions, which only costs an unneeded copy of a static method)?
 pub(crate) fn uses_this(cx: &Ctx, m: DefId) -> bool {
-    struct Finder(bool);
-    impl<'a> Visit<'a> for Finder {
-        fn expr(&mut self, e: &'a ast::Expr) {
-            self.0 |= matches!(e.kind, ast::ExprKind::This | ast::ExprKind::Super);
-        }
-    }
-    let mut f = Finder(false);
-    match cx.fn_info(m).source.get() {
-        Some(FnSource::Decl(decl)) => walk_fn(decl, &mut f),
-        Some(FnSource::Default(_, body)) => velt_syntax::visit::walk_block(body, &mut f),
-        None => {}
-    }
-    f.0
+    body_facts::of(cx.fn_info(m)).is_some_and(|f| f.uses_this)
 }
 
 /// The classes above class `c`, nearest first.

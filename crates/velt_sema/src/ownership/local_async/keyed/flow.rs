@@ -452,7 +452,7 @@ impl Feeding<'_, '_> {
             types.push(d);
         } else if let (TyKind::Dyn(iface, _), None) = (cx.ty.kind(ty), cx.dynamic(ty)) {
             let iface = *iface;
-            for i in cx.impls.iter().filter(|i| i.iface == iface) {
+            for i in (cx.impls.iter()).filter(|i| i.iface == iface && cx.has_impl(i)) {
                 types.extend(adt_of(cx, i.ty));
             }
         } else {

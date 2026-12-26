@@ -94,11 +94,7 @@ impl FnLower<'_, '_> {
             if glue || self.cx.cur_def.is_some_and(|d| ends(d) || missed(d)) {
                 return self.uncaught_error(err, from);
             }
-            let name = match self
-                .cx
-                .cur_def
-                .map(|d| &self.cx.hir.all_defs()[d.0 as usize])
-            {
+            let name = match self.cx.cur_def.map(|d| self.cx.hir.def(d)) {
                 Some(hir::Def::Fn(f)) => f.name.as_str(),
                 _ => "?",
             };

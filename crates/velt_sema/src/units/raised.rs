@@ -44,6 +44,13 @@ pub struct Raised {
     /// or an accessor of a std class that a class of the program inherits
     /// ([`Ctx::fix_modes`]).
     pub(crate) fixed: rustc_hash::FxHashSet<DefId>,
+    /// The async closures the program keeps on their task (`ownership::local_async`), which then
+    /// share what they captured (`FnDef::shares_captures`); the unit's own check, which sees no
+    /// use of them, took them to run anywhere.
+    pub(crate) shares: rustc_hash::FxHashSet<DefId>,
+    /// The functions that call what was raised (`ownership::std_callers`), whose bodies' calls
+    /// follow once the freeze lifts.
+    pub(crate) callers: rustc_hash::FxHashSet<DefId>,
 }
 
 /// A class's vtable entries and the slot of each method key, as `AdtInfo` holds them.
@@ -61,7 +68,9 @@ impl super::codec::Codec for Raised {
                 && self.vtables.is_empty()
                 && self.added.is_empty()
                 && self.added_fills.is_empty()
-                && self.fixed.is_empty(),
+                && self.fixed.is_empty()
+                && self.shares.is_empty()
+                && self.callers.is_empty(),
             "ICE: a unit saved with raised definitions"
         );
     }
@@ -175,6 +184,20 @@ impl Ctx<'_> {
         self.fn_info(d).fixed_modes || self.unit_sums.raised.fixed.contains(&d)
     }
 
+    /// Async closure `d` shares its captures with each call: written, or kept when `d` is frozen.
+    pub(crate) fn raise_shares(&mut self, d: DefId) {
+        if self.is_frozen(d) {
+            self.unit_sums.raised.shares.insert(d);
+            return;
+        }
+        // One that copies them for each call starts a transfer, which the walk may have read
+        // (`crate::transfer_starts::copies_captures`).
+        crate::body::lazy_std::note_replaced(self, &[d]);
+        if let Some(crate::hir::Def::Fn(f)) = &mut self.defs[d.0 as usize] {
+            f.shares_captures = true;
+        }
+    }
+
     /// Interface slot `(iface, slot)` takes `mut_this` and `params`: written, or kept when the
     /// interface is frozen.
     pub(crate) fn raise_slot(
@@ -271,8 +294,17 @@ pub(crate) fn apply(cx: &mut Ctx) {
     for ((iface, slot), (mut_this, params)) in slots {
         write_slot(cx, iface, slot as usize, mut_this, &params);
     }
+    // After the modes of functions and slots, which the calls read.
+    let mut callers: Vec<_> = raised.callers.into_iter().collect();
+    callers.sort_unstable();
+    for d in callers {
+        crate::ownership::patch_body(cx, d);
+    }
     for d in raised.fixed {
         cx.fn_info_mut(d).fixed_modes = true;
+    }
+    for d in raised.shares {
+        cx.raise_shares(d);
     }
     for (d, t) in raised.throws {
         cx.fn_info_mut(d).throws = t;
@@ -305,6 +337,9 @@ fn report(cx: &Ctx, raised: &Raised) {
     }
     for d in &raised.fixed {
         lines.push(format!("fixed {}", cx.fn_info(*d).name));
+    }
+    for d in &raised.shares {
+        lines.push(format!("shares {}", cx.fn_info(*d).name));
     }
     // Std's calls no program slot can give an override's default (#3789): none in std today.
     for s in &cx.unit_sums.left_out_general {

@@ -190,6 +190,9 @@ pub fn load_program(
     }
     let mut queue: VecDeque<usize> = (0..loader.modules.len()).collect();
     loader.resolve_all(&mut queue);
+    // Before the extra roots: a module that is loaded as one of std's ([`SourceModule::extra`]) stays
+    // that, and these are the program's.
+    more::preload(&mut loader, &mut queue);
     loader.extra_phase = true;
     for file in opts.extra_roots {
         loader.add_extra_root(file, &origin, &mut queue);
@@ -198,7 +201,6 @@ pub fn load_program(
     if !opts.demand_std {
         more::load_up_front(&mut loader, &mut queue);
     }
-    more::preload(&mut loader, &mut queue);
     loader.check_variants();
     loader.check_ambients();
     loader.declare_global_types();
@@ -323,7 +325,7 @@ impl Loader<'_, '_> {
         let src = self.sm.get(self.modules[index].file).text();
         let ast = &self.modules[index].ast;
         let own = globals::bound_names(ast);
-        let words = globals::Words::of(src);
+        let words = self.said.words(self.modules[index].file, src);
         let mut stripped = None;
         let (wanted, rest): (Vec<_>, Vec<_>) = (std::mem::take(&mut self.globals).into_iter())
             .partition(|g| globals::names_any(&g.names, (&words, ast), &own, &mut stripped));

@@ -214,10 +214,37 @@ fn view(object: &[u8]) -> View {
     out
 }
 
+/// Line of statement `stmt` (the terminator: `stmts.len()`) of block `block` of function `func`.
+pub(super) fn line_of(func: usize, block: usize, stmt: usize) -> u32 {
+    (1000 * func + 10 * block + stmt + 1) as u32
+}
+
+/// `fib` with a source location on every statement and terminator, all in `fib.velt`.
+pub(super) fn located_fib() -> Program {
+    let mut program = super::programs::fib().program;
+    program.files = vec!["/src/fib.velt".into()];
+    for (fi, f) in program.funcs.iter_mut().enumerate() {
+        f.locs = (f.blocks.iter().enumerate())
+            .map(|(bi, b)| {
+                (0..=b.stmts.len())
+                    .map(|si| {
+                        Some(SrcLoc {
+                            file: 0,
+                            line: line_of(fi, bi, si),
+                            col: 1,
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
+    }
+    program
+}
+
 /// `fib` with a second file, lines and columns far apart, and code without a line; its last
 /// function has none at all.
 fn program() -> Program {
-    let mut program = super::debug_info::located_fib();
+    let mut program = located_fib();
     program.files.push("lib/other.velt".into());
     let last = program.funcs.len() - 1;
     for (i, f) in program.funcs.iter_mut().enumerate() {
@@ -267,7 +294,7 @@ fn kept_lines_say_what_a_fresh_build_says() {
 /// types nothing uses come first, so that every number is another one. `at`: where the class's
 /// second field is.
 pub(super) fn typed(pad: u32, at: u32) -> Program {
-    let mut program = super::debug_info::located_fib();
+    let mut program = located_fib();
     let base = pad;
     let agg = |program: &mut Program, name: &str, size, fields: &[(Ty, u32)]| {
         program.aggs.push(AggLayout {

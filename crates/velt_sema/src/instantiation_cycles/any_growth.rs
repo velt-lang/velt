@@ -14,6 +14,7 @@
 //! (#924) where Node goes on. A cycle that grows only through results is that: a warning at
 //! each such member, where the program is written rather than partway through a run.
 
+use crate::units::asked::Question;
 use rustc_hash::FxHashSet;
 
 use velt_common::Diagnostic;
@@ -68,15 +69,7 @@ pub(super) fn glue_calls(cx: &mut Ctx, reach: &Reach, t: TyId) -> Vec<(DefId, Ve
 /// The edges from each member glue calls, of the program's own generic classes, to the members
 /// the glue of its result calls.
 pub(super) fn result_edges(cx: &mut Ctx, reach: &Reach, out: &mut Vec<Edge>) {
-    // In the app's stage of a check by units, std's classes come before `unit_base`: reading
-    // one decodes it.
-    let from = match cx.units_stage == crate::units::Stage::App {
-        true => cx.unit_base as usize,
-        false => 0,
-    };
-    let classes = crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT);
-    for i in classes.into_iter().filter(|&i| i >= from) {
-        let d = DefId(i as u32);
+    for d in cx.types_asked(Question::Pass) {
         let Some(a) = cx.adt(d) else { continue };
         let n = a.generics.names.len();
         if n == 0 || cx.scopes[a.module].is_std {

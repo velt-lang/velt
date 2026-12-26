@@ -15,6 +15,7 @@ use super::boxing::ShareKind;
 use super::operand::proj;
 use super::spawn_args::SpawnedOn;
 use super::{cfunc, cint, ice, FnLower, ThunkKind, Work};
+use crate::lower::record::Overview;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl super::Cx<'_> {
@@ -135,7 +136,7 @@ impl super::Cx<'_> {
         crate::lower::record::answer_as(
             "impls_of",
             iface,
-            || self.find_impls_of(iface),
+            |o| self.find_impls_of(iface, o),
             |found| {
                 super::record::Said::List(
                     found.iter().map(|&i| super::record::Said::Imp(i)).collect(),
@@ -144,10 +145,10 @@ impl super::Cx<'_> {
         )
     }
 
-    fn find_impls_of(&mut self, iface: DefId) -> Rc<[u32]> {
+    fn find_impls_of(&mut self, iface: DefId, o: Overview<'_>) -> Rc<[u32]> {
         let index = self.iface_impls.get_or_insert_with(|| {
             let mut by_iface: FxHashMap<DefId, Vec<u32>> = FxHashMap::default();
-            for (i, imp) in self.hir.all_impls().iter().enumerate() {
+            for (i, imp) in self.hir.all_impls(o).iter().enumerate() {
                 by_iface.entry(imp.iface).or_default().push(i as u32);
             }
             by_iface.into_iter().map(|(k, v)| (k, v.into())).collect()
@@ -159,22 +160,14 @@ impl super::Cx<'_> {
     /// method takes the interface args plus the implementor as its last type param.
     pub(super) fn impl_method(&mut self, index: u32, ty: TyId, slot: u32) -> (DefId, Vec<TyId>) {
         let imp = self.hir.imp(index);
-        let (iface, pattern, generics) = (imp.iface, imp.ty, imp.generics);
+        let iface = imp.iface;
         let method = imp.methods[slot as usize];
         let hir::Def::Interface(idef) = self.hir.def(iface) else {
             ice("impl of a non-interface")
         };
         let is_default = idef.methods[slot as usize].default == Some(method);
-        let mut binds = vec![None; generics as usize];
-        let implementor = self
-            .self_and_bases(ty)
-            .into_iter()
-            .find(|&c| {
-                binds = vec![None; generics as usize];
-                self.match_ty(pattern, c, &mut binds)
-            })
-            .unwrap_or_else(|| ice("impl does not match its type"));
-        let targs = self.impl_binds(&binds);
+        let (implementor, targs) =
+            (self.implementor(index, ty)).unwrap_or_else(|| ice("impl does not match its type"));
         if is_default {
             let iface_args = imp.iface_args.clone();
             let mut args: Vec<TyId> = iface_args.iter().map(|&a| self.subst(a, &targs)).collect();

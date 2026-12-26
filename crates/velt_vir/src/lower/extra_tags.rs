@@ -15,6 +15,7 @@ use super::glue::VtableKey;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, ice, Cx, FnLower, ScopeKind};
+use crate::lower::record::Overview;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// The bits of the field saying what it points to: an object's data is at a multiple of 8.
@@ -37,18 +38,22 @@ impl Cx<'_> {
     /// in a program where a lock's readers hold such objects uncounted (boxing/locks.rs): there
     /// each has an `ExtraKeys`, which those counts know.
     pub(super) fn extra_tags(&mut self) -> Vec<(i128, TyId)> {
+        super::record::answer("extra_tags", (), |o| self.find_extra_tags(o))
+    }
+
+    fn find_extra_tags(&mut self, o: Overview<'_>) -> Vec<(i128, TyId)> {
         if !self.boxing.lock_roots.is_empty() || !self.boxing.lock_boxes.is_empty() {
             return vec![];
         }
         let hir = self.hir;
         let mut out: Vec<(i128, TyId)> = vec![];
-        for &s in hir.extra_sources().all() {
+        for &s in hir.extra_sources().all(o) {
             let s = self.canon(s);
             if out.len() as i128 == TAG {
                 break;
             }
             if out.iter().any(|(_, o)| *o == s)
-                || !self.gives_extras(s)
+                || !self.gives_extras(s, o)
                 || !self.extra_data_aligned(s)
             {
                 continue;
@@ -60,7 +65,7 @@ impl Cx<'_> {
 
     /// Has an object of type `s` a key that some type whose objects keep extra keys lacks? A
     /// record may; an object type whose fields they all have needs no tag.
-    fn gives_extras(&mut self, s: TyId) -> bool {
+    fn gives_extras(&mut self, s: TyId, o: Overview<'_>) -> bool {
         let TyKind::Adt(d, _) = self.kind(s) else {
             return false;
         };
@@ -71,7 +76,7 @@ impl Cx<'_> {
         };
         self.is_class(s)
             || self.keeps_extras(d)
-            || (hir.extra_keys().all().iter())
+            || (hir.extra_keys().all(o).iter())
                 .any(|&to| (fields(d).iter()).any(|f| !fields(to).iter().any(|g| g.name == f.name)))
     }
 

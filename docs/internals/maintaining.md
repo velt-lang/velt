@@ -165,11 +165,18 @@ not a reason for another round.
   std/crypto or the check), the Cranelift memory
   stress run (`bench/compile/stress.sh`, `stress.ps1`: long_main_16000 under 2 GB) on Linux and
   Windows, the WebAssembly goldens on Windows and macOS (built once per OS, then run in shards,
-  as in the queue), every golden by units (`golden-units`: `VELT_UNITS=2`, #2943, in eight shards,
-  and the goldens of overrides and classes with `VELT_UNITS=1` in a ninth leg; the goldens listed
+  as in the queue), every golden built from std's unit on disk (`golden-units-every`, #2943: one
+  build per OS, then four shards that each make the unit, `cargo xtask check --part units`; Linux
+  every night, macOS and Windows on Saturdays in debug mode; a program built without the unit for no
+  known reason fails, `crates/veltc/tests/golden_units`), the goldens of overrides and classes with
+  `VELT_UNITS=1` (`golden-units`); the goldens listed
   `units` in `golden_known_failing.txt`, or `units=<mode>` for that mode, report how they fail and
-  fail the leg once they pass; a pull request checks the goldens it adds or edits by units in its
-  golden jobs, `crates/xtask/src/check/goldens.rs`), and the `tsc` oracle for
+  fail the leg once they pass; every golden in two more as an installed `velt` builds
+  it, on a build cache a whole `velt cache warm` filled, each twice; a train builds a sample from
+  the unit on every OS; a pull request checks the goldens it adds or edits by units in its
+  golden jobs, `crates/xtask/src/check/goldens.rs`), what the functions of a
+  third of the goldens asked while they were lowered against the code they got (`asked-goldens`,
+  #5249, another third each night: `crates/veltc/tests/asked.rs`), and the `tsc` oracle for
   `velt check --ts-compat` (`crates/velt_tscompat/tests/oracle.rs` against the `typescript`
   pinned in `tests/tscompat-oracle`), a Worker under workerd with its start-up and CPU budgets
   (`crates/veltc/tests/workerd.rs` with `VELT_WORKERD_TIMINGS=1`, the Miniflare pinned in

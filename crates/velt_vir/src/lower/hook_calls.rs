@@ -34,6 +34,7 @@
 //!
 //! `velt_vir::hook_args`'s doctest shows that a call with the wrong markers does not compile.
 
+mod declared;
 mod errors;
 
 use std::marker::PhantomData;
@@ -44,6 +45,7 @@ use velt_sema::hir::{self, DefId, PassMode, TyId};
 
 use super::{ice, unit, Cx, FnLower};
 use crate::vir::{Callee, Const, ExternId, FuncId, Operand, Place, Proj, StaticId, Ty};
+use declared::prebuilt_named;
 
 /// The marker types of the hooks' type language (velt_common `hook_sig.rs`): what a builder's
 /// argument or result is. A std class is the marker of its name; type arguments are given to the
@@ -246,59 +248,6 @@ impl<R> Val<R> {
     }
 }
 
-/// The prebuilt hook whose qualified name is `name` (`std/lang/hooks/module_blocks::moduleState`):
-/// one map of the table's prebuilt hooks, built on the first call, not a scan of the table at
-/// every string copy and drop.
-fn prebuilt_named(name: &str) -> Option<&'static velt_common::std_hooks::Hook> {
-    type Named = rustc_hash::FxHashMap<String, &'static velt_common::std_hooks::Hook>;
-    static NAMED: std::sync::OnceLock<Named> = std::sync::OnceLock::new();
-    let named = NAMED.get_or_init(|| {
-        let mut named = Named::default();
-        for h in velt_common::std_hooks::HOOKS.iter().filter(|h| h.prebuilt) {
-            named
-                .entry(format!("{}::{}", h.module(), h.item))
-                .or_insert(h);
-        }
-        named
-    });
-    named.get(name).copied()
-}
-
-impl Cx<'_> {
-    /// The function sema declared for prebuilt hook `hook` in place of loading its module
-    /// (`velt_sema` `lazy_std/hook_stubs.rs` `declared_lowered`), if it did.
-    pub(super) fn hook_declared(&self, hook: &velt_common::std_hooks::Hook) -> Option<DefId> {
-        crate::lower::record::answer("hook", hook.name, || self.find_hook_declared(hook))
-    }
-
-    fn find_hook_declared(&self, hook: &velt_common::std_hooks::Hook) -> Option<DefId> {
-        let hir = self.hir;
-        let externs = self.hook_externs.get_or_init(|| {
-            let mut externs = rustc_hash::FxHashMap::default();
-            for (i, d) in hir.all_defs().iter().enumerate() {
-                if let hir::Def::ExternFn(x) = d {
-                    externs.entry(x.symbol.as_str()).or_insert(DefId(i as u32));
-                    externs.entry(x.name.as_str()).or_insert(DefId(i as u32));
-                }
-            }
-            externs
-        });
-        externs
-            .get(velt_common::std_hooks::prebuilt::symbol(hook).as_str())
-            .copied()
-    }
-
-    /// Can lowering call hook `name` (`std_hook!`): sema checked its function, or declared it as
-    /// its prebuilt object's entry point ([`Cx::hook_declared`]: the executor on WebAssembly,
-    /// whose modules are then not loaded)? A choice between a hook and the runtime's own entry
-    /// asks this, never only whether the function was checked: a program linking the object would
-    /// call the runtime's.
-    pub(super) fn std_hook_callable(&self, name: &str) -> bool {
-        self.std_hook_live(name).is_some()
-            || prebuilt_named(name).is_some_and(|h| self.hook_declared(h).is_some())
-    }
-}
-
 /// The function a hook call goes to: one instance per shape with its dictionary when the hook is
 /// shared in this pass (shape/), else the instance of these type arguments. [`Call::emit_std`]
 /// and [`Call::emit_fault`] always call the latter, so a hook they emit stays per type.
@@ -351,6 +300,13 @@ impl Target {
             Target::Extern(e) => lw.call(Callee::Extern(e), argv, dest, false),
         }
     }
+}
+
+/// Does std infer that the hook changes a param the table has as borrowed, because the program does:
+/// `e.name` in `uncaughtHeader` is a getter of a class of the program that changes its object? An
+/// object is passed as its address either way, and what holds it here sees the change.
+fn changed_by_program(cx: &mut Cx<'_>, mode: Mode, p: &hir::Param) -> bool {
+    mode == Mode::Borrow && p.mode == PassMode::BorrowMut && cx.is_class(p.ty)
 }
 
 impl<R> Call<R> {
@@ -490,7 +446,7 @@ impl<R> Call<R> {
                         | (Mode::Borrow, PassMode::Borrow)
                         | (Mode::BorrowMut, PassMode::BorrowMut)
                         | (Mode::Owned, PassMode::Owned)
-                ),
+                ) || changed_by_program(lw.cx, mode, p),
                 "ICE: a hook's passing mode differs from its table entry (`{}`: {mode:?}, std \
                  infers {:?})",
                 lw.cx.fn_def(def).name,

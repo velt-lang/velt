@@ -11,7 +11,7 @@ import sys
 from collections import OrderedDict
 
 STATES = ["cold", "warm", "body", "let"]
-STAGES = ["parse", "sema", "lower", "optimize", "std_cache", "codegen", "link"]
+STAGES = ["parse", "sema", "lower", "optimize", "std_cache", "compile", "codegen", "link"]
 
 
 def parse(path):
@@ -56,7 +56,7 @@ def main():
     cores(rows)
 
 
-CORES_STAGES = ["parse", "sema", "generate", "lower", "optimize", "codegen", "link", "total"]
+CORES_STAGES = ["parse", "sema", "generate", "lower", "optimize", "compile", "codegen", "link", "total"]
 
 
 def cores(rows):

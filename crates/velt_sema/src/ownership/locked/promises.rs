@@ -18,10 +18,11 @@ use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use super::dispatch::dispatched;
+use super::gives::passed_fns;
 use super::regions::{Regions, IN, MOVED};
 use super::stores::wrap;
+use super::summary::outer_mode;
 use super::summary::Summaries;
-use super::summary::{outer_mode, passed_fns};
 use crate::body::places::is_place;
 use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, TyId, UseMode};
