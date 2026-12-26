@@ -13,7 +13,8 @@
 //! body that may run one of those, along the edges of module_state.rs's walk (calls, closures it
 //! makes, hooks). A callback containing a `with` whose callback may reach them is one too,
 //! through the edge to that callback: the inner call never waits for the module lock while the
-//! outer `Mutex` is held.
+//! outer `Mutex` is held. A record or an array an `any` was converted to may be a view of a
+//! function too, or of an array of them ([`Views`]).
 
 use std::cell::RefCell;
 
@@ -344,6 +345,29 @@ impl Proxies {
         self.casts.extend(o.casts);
     }
 
+    /// Mark the bodies (their types, those of the values they give to code that may list them, and
+    /// whether they reach a function's properties) that handle a view of a function ([`Views`]).
+    pub(crate) fn reach_views<'f>(
+        &self,
+        cx: &Ctx,
+        bodies: impl Iterator<Item = (&'f FxHashSet<TyId>, &'f FxHashSet<TyId>, &'f mut bool)>,
+    ) {
+        let views = Views::of(cx, self);
+        if !views.records && !views.lists {
+            return;
+        }
+        // Whether a value of each type given away holds a view: many bodies give the same types.
+        let mut holds: FxHashMap<TyId, bool> = FxHashMap::default();
+        for (tys, given, props) in bodies {
+            *props = *props
+                || tys.iter().any(|&t| views.is(cx, t))
+                || given.iter().any(|&t| {
+                    *(holds.entry(t))
+                        .or_insert_with(|| views.within(cx, t, &mut FxHashSet::default()))
+                });
+        }
+    }
+
     /// Mark the bodies (their types and whether they reach a function's properties) that handle
     /// a type that may hold a proxy.
     pub(crate) fn reach<'f>(
@@ -379,6 +403,86 @@ impl Proxies {
                 *props = true;
             }
         }
+    }
+}
+
+/// The views a program may make of a function: an `any` converted to a record is a view of what it
+/// holds, whose keys are a function's properties (velt_vir record_view.rs), and one converted to an
+/// array or a tuple converts each element when it is read, a function to an object type by reading
+/// its properties. The conversion is written (`AnyTo`), or done by a write through an `any` to a
+/// slot of a value the program converted to `any`. So a body handling such a type, or giving a
+/// value that holds one to code that may list it, may reach a function's properties.
+#[derive(Default, Clone, Copy)]
+struct Views {
+    records: bool,
+    lists: bool,
+}
+
+impl Views {
+    fn of(cx: &Ctx, proxies: &Proxies) -> Views {
+        let mut v = Views::default();
+        let mut seen = FxHashSet::default();
+        for &t in proxies.targets.iter().chain(&proxies.dynamic) {
+            v.add(cx, t, &mut seen);
+        }
+        v
+    }
+
+    fn add(&mut self, cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) {
+        // A conversion in a generic body: to any type.
+        if matches!(cx.ty.kind(t), TyKind::Param(_) | TyKind::Op(..)) {
+            *self = Views {
+                records: true,
+                lists: true,
+            };
+        }
+        if (self.records && self.lists) || !seen.insert(t) {
+            return;
+        }
+        self.records |= is_record(cx, t);
+        self.lists |= is_object_list(cx, t);
+        for x in parts(cx, t) {
+            self.add(cx, x, seen);
+        }
+    }
+
+    /// Is a value of type `t` one of these, itself or behind a `T | null`?
+    fn is(self, cx: &Ctx, t: TyId) -> bool {
+        match cx.ty.kind(t) {
+            TyKind::Option(x, _) | TyKind::Shared(x) => self.is(cx, *x),
+            _ => self.records && is_record(cx, t) || self.lists && is_object_list(cx, t),
+        }
+    }
+
+    /// Does a value of type `t` hold one, at any depth?
+    fn within(self, cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+        seen.insert(t)
+            && (self.is(cx, t) || (parts(cx, t).into_iter()).any(|x| self.within(cx, x, seen)))
+    }
+}
+
+fn is_record(cx: &Ctx, t: TyId) -> bool {
+    crate::body::lazy_std::record_args(cx, t).is_some()
+}
+
+/// An array or a tuple with elements a function converts to: records and object types, not
+/// classes (a function is an instance of none). A list in it is asked about by itself, at the
+/// expression that reads it: looked into here, a tuple of two of the last tuple doubled the walk
+/// at each level.
+fn is_object_list(cx: &Ctx, t: TyId) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::Array(x) => views_function(cx, *x),
+        TyKind::Tuple(xs) => xs.iter().any(|&x| views_function(cx, x)),
+        _ => false,
+    }
+}
+
+fn views_function(cx: &Ctx, t: TyId) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::Option(x, _) => views_function(cx, *x),
+        TyKind::Adt(..) => is_record(cx, t) || cx.class_of(t).is_none(),
+        TyKind::Dyn(..) | TyKind::Param(_) | TyKind::Op(..) => true,
+        _ => false,
     }
 }
 
