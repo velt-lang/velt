@@ -272,7 +272,10 @@ impl FnCx<'_, '_> {
         }
         for w in rest {
             let t = self.scoped(&w.facts, |s| s.remembered_type(&w.e))?;
-            tys.push(self.cx.widened(t));
+            tys.push(match self.kept_tag(&w.e) {
+                Some(_) => t,
+                None => self.cx.widened(t),
+            });
         }
         let t = match tys[..] {
             [] => self.cx.ty.never,
@@ -300,8 +303,53 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The object literals `es` by their tag, a member of each that is a literal under an `as const`
+    /// whose type the program needs (`crate::body::tag_tests`); `None` when they have one tag or none.
+    fn by_tag<'e>(&mut self, es: &[Written<'e>]) -> Option<Vec<Vec<Written<'e>>>> {
+        let props = |w: &Written<'e>| match w.e {
+            Cow::Borrowed(ast::Expr {
+                kind: ast::ExprKind::Object(props),
+                ..
+            }) => Some(props),
+            _ => None,
+        };
+        for p in props(es.first()?)? {
+            let ast::ObjectProp::KeyValue(k, _) = p else {
+                continue;
+            };
+            let tags: Option<Vec<hir::LitValue>> = (es.iter())
+                .map(|w| self.kept_tag(field(props(w)?, &k.name)??))
+                .collect();
+            let Some(tags) = tags else {
+                continue;
+            };
+            let mut groups: Vec<(hir::LitValue, Vec<Written>)> = vec![];
+            for (w, tag) in es.iter().zip(tags) {
+                let w = w.at(w.e.clone());
+                match groups.iter_mut().find(|(t, _)| *t == tag) {
+                    Some((_, ws)) => ws.push(w),
+                    None => groups.push((tag, vec![w])),
+                }
+            }
+            if groups.len() > 1 {
+                return Some(groups.into_iter().map(|(_, ws)| ws).collect());
+            }
+        }
+        None
+    }
+
     /// The object type that has every field of the object literals `es` (module docs).
     fn join_objects(&mut self, es: &[Written], span: Span) -> Option<TyId> {
+        if let Some(groups) = self.by_tag(es) {
+            let mut tys = vec![];
+            for es in groups {
+                tys.push(self.join_objects(&es, span)?);
+            }
+            let u = self.cx.union_of(&tys, false, span);
+            // A field that one of them leaves out reads as `undefined`.
+            self.cx.returns_literals(u);
+            return Some(u);
+        }
         // Each field with the values written for it, the types a spread gives it, and how many of
         // the literals surely have it.
         struct Joined<'e> {

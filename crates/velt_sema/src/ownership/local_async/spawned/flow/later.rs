@@ -1,0 +1,192 @@
+//! The changes a body makes to a value after it handed a copy of it over, and the reads that miss
+//! them, for [`super::super::handed_over`].
+
+use velt_common::Span;
+
+use super::super::touched::{Into, ELEMENT};
+use super::super::Whose;
+use super::{meet, Access, Ask, Flow, Loop, Node, Walk, START};
+
+/// A change of a part of a value.
+pub(in super::super) struct Later {
+    at: Node,
+    pub fields: Vec<String>,
+    /// By a library's method, which changes the array or `Map` at `fields` itself.
+    pub method: bool,
+    /// Of one by a method: it changes how many elements the array has.
+    pub length: bool,
+    /// It only adds to what is there.
+    adds: bool,
+    /// It may give the part the value it has.
+    pub same: bool,
+    pub span: Span,
+}
+
+impl Flow {
+    /// The changes of `v`; `ask`: the parts a method is certain to change.
+    pub fn changes_of(
+        &self,
+        v: Whose,
+        ask: &mut dyn FnMut(Into) -> Vec<(Vec<String>, bool)>,
+    ) -> Vec<Later> {
+        let mut out = vec![];
+        for (w, a, adds) in &self.stores {
+            if let Some(fields) = self.from(v, *w, &a.fields) {
+                let (at, method, span) = (a.at, a.method, a.span);
+                out.push(Later {
+                    at,
+                    fields,
+                    method,
+                    length: self.lengths.contains(&span),
+                    adds: *adds,
+                    same: self.same.contains(&span),
+                    span,
+                });
+            }
+        }
+        for (w, list) in &self.reads {
+            for a in list.iter().filter(|a| a.method) {
+                let (Some(into), Some(p)) = (a.into, self.from(v, *w, &a.fields)) else {
+                    continue;
+                };
+                for (more, same) in ask(into) {
+                    out.push(Later {
+                        at: a.at,
+                        fields: p.iter().cloned().chain(more).collect(),
+                        method: false,
+                        length: false,
+                        adds: false,
+                        same,
+                        span: a.span,
+                    });
+                }
+            }
+        }
+        out.sort_by_key(|x| x.at);
+        out
+    }
+
+    /// Is the change `c` of `v`, one of `all`, certain to follow the call at `at`, of the same value,
+    /// and not to be taken back by another?
+    pub fn follows(&self, v: Whose, at: Span, c: &Later, all: &[Later]) -> bool {
+        let Some(call) = self.calls.get(&at) else {
+            return false;
+        };
+        // An array a method changes may be another one too.
+        let above = |w: &Access| {
+            let holds = w.fields.len() < c.fields.len() + usize::from(c.method);
+            holds && w.meets(&c.fields)
+        };
+        let written: Vec<Node> = (self.writes.get(&v).into_iter().flatten())
+            .filter(|(w, _)| above(w))
+            .map(|(w, _)| w.at)
+            .collect();
+        let seen = self.reached(call.at, &[]);
+        let same = || (all.iter()).filter(|x| seen[x.at] && meet(&x.fields, &c.fields));
+        let back = same().count() > 1 && same().any(|x| !x.adds);
+        seen[c.at] && !back && self.certain(call.at, c.at, &written, &[])
+    }
+
+    /// May the change `c` come before the body waits for anything after the call at `at`?
+    pub fn at_once(&self, at: Span, c: &Later) -> bool {
+        let waits: Vec<Node> = self.awaits.iter().map(|a| a.0).collect();
+        let call = self.calls.get(&at);
+        call.is_some_and(|x| self.reached(x.at, &waits)[c.at])
+    }
+
+    /// Does the change `c` come only while the task the call at `at` started runs: the body awaits it
+    /// somewhere, and `c` is before that?
+    pub fn before_it_ends(&self, at: Span, c: &Later) -> bool {
+        self.calls.get(&at).is_some_and(|x| {
+            let done = self.settled(x);
+            let after = self.walk(Walk {
+                from: &done,
+                stop: &[x.at],
+                cut: &[],
+            });
+            !done.is_empty() && self.reached(x.at, &done)[c.at] && !after[c.at]
+        })
+    }
+
+    /// The nodes on the ways on from `n`, up to `stop`.
+    fn reached(&self, n: Node, stop: &[Node]) -> Vec<bool> {
+        let stop: Vec<Node> = stop.iter().copied().chain([n]).collect();
+        self.walk(Walk {
+            from: &self.next[n],
+            stop: &stop,
+            cut: &[],
+        })
+    }
+
+    /// Is `fields` of the parameter or capture `v` certain to be read once the body has waited for
+    /// something, and never set by it?
+    pub fn reads_late(&self, v: Whose, fields: &[String], ask: Ask) -> bool {
+        let waits: Vec<Node> = self.awaits.iter().map(|a| a.0).collect();
+        let soon = self.walk(Walk {
+            from: &[START],
+            stop: &waits,
+            cut: &[],
+        });
+        self.reads_in(v, fields, ask, |f, r| !soon[r] && f.runs(r))
+    }
+
+    /// Is `fields` of `v` asked in the condition of a loop that waits in each turn
+    /// (`while (!st.stop) { await …; }`), which nothing else ends, and never set by the body?
+    pub fn polls(&self, v: Whose, fields: &[String], ask: Ask) -> bool {
+        self.reads_in(v, fields, ask, |f, r| {
+            f.loops.iter().any(|l| {
+                let waits = f.awaits.iter().any(|a| l.has(a.0));
+                let asked = |n: Node| l.from <= n && n <= l.body.0;
+                waits && asked(r) && f.runs(r) && !f.ends_else(l, r, &asked)
+            })
+        })
+    }
+
+    /// May loop `l` end by something else than what its condition reads at `r`: a `break`, a
+    /// `return`, or another part of the condition (`!st.stop && i < 3`)?
+    fn ends_else(&self, l: &Loop, r: Node, asked: &dyn Fn(Node) -> bool) -> bool {
+        let test = l.body.0;
+        // The node behind the loop is among its own.
+        let behind = |m: Node| l.exit.is_some_and(|x| x.1 == m);
+        let out = |m: Node| !l.has(m) || behind(m);
+        let left =
+            (l.from..l.to).any(|n| n != test && !behind(n) && self.next[n].iter().any(|&m| out(m)));
+        let reads = self.reads.values().flatten();
+        let own = reads.clone().find(|a| a.at == r).map(|a| a.span);
+        left || reads.map(|a| a.at).any(|n| n != r && asked(n))
+            || (self.calls.iter()).any(|(s, c)| asked(c.at) && Some(*s) != own)
+    }
+
+    fn reads_in(
+        &self,
+        v: Whose,
+        fields: &[String],
+        ask: Ask,
+        there: impl Fn(&Flow, Node) -> bool,
+    ) -> bool {
+        if !self.written(v, fields, ask).is_empty() {
+            return false;
+        }
+        (self.reads.get(&v).into_iter().flatten()).any(|r| {
+            let named = r.meets(fields) && !r.fields.iter().any(|f| f == ELEMENT);
+            named && there(self, r.at) && r.touch(fields, ask).reads
+        })
+    }
+
+    /// Is `v`, which the body only changes and reads fields of, read nowhere after the changes `all`,
+    /// and by no other name? A change whose own result the body goes on with is one it works with
+    /// (`const last = q.pop()`).
+    pub fn unread_after(&self, v: Whose, all: &[Later]) -> bool {
+        if self.parts.values().any(|(w, _)| *w == v) || self.unknown.contains_key(&v) {
+            return false;
+        }
+        if !all.iter().all(|c| self.dropped.contains(&c.span)) {
+            return false;
+        }
+        (self.reads.get(&v).into_iter().flatten()).all(|r| {
+            let own = |c: &Later| c.at == r.at || c.span == r.span;
+            let given = r.fields.is_empty() && !r.method;
+            all.iter().any(own) || !given && all.iter().all(|c| !self.reached(c.at, &[])[r.at])
+        })
+    }
+}

@@ -89,10 +89,7 @@ impl Ctx<'_> {
                     continue;
                 };
                 let found = trial.get(i as usize).copied().flatten();
-                // A program that keeps `void` members apart (`Ctx::void_members_kept`) has no
-                // option for `R | Promise<R>` at `R = void`, so `R` is the whole value there.
-                let apart = self.void_members_kept && found == Some(self.ty.unit);
-                if ok && found.is_some() && !apart {
+                if ok && found.is_some() {
                     slots.copy_from_slice(&trial);
                     return true;
                 }

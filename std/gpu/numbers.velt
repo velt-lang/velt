@@ -1,0 +1,36 @@
+// velt/gpu (internal): more functions of one number that graphics cards have and `Math` doesn't. In the
+// text they are the card's own.
+
+/** 1 where `x` has reached `edge`, 0 where it is below it. */
+export function step(edge: f32, x: f32): f32 {
+  return edge <= x ? 1 : 0;
+}
+
+/** `1 / Math.sqrt(x)`, for an `x` above 0; for any other a graphics card may give any number. */
+export function inverseSqrt(x: f32): f32 {
+  return 1 / Math.sqrt(x);
+}
+
+/** 2 to the power of `x`. */
+export function exp2(x: f32): f32 {
+  return Math.pow(2, x);
+}
+
+/**
+ * The nearest whole number, and of two as near the even one: 2 for 2.5, and 4 for 3.5. The card's own
+ * `round`, where `Math.round` rounds a half up.
+ */
+export function roundEven(x: f32): f32 {
+  const up = Math.round(x);
+  return up - x == 0.5 && up % 2 != 0 ? up - 1 : up;
+}
+
+/** The 32 bits of `x` in the opposite order: the lowest becomes the highest. */
+export function reverseBits(x: u32): u32 {
+  let y = x;
+  y = ((y >>> 1) & 0x55555555) | ((y & 0x55555555) << 1);
+  y = ((y >>> 2) & 0x33333333) | ((y & 0x33333333) << 2);
+  y = ((y >>> 4) & 0x0f0f0f0f) | ((y & 0x0f0f0f0f) << 4);
+  y = ((y >>> 8) & 0x00ff00ff) | ((y & 0x00ff00ff) << 8);
+  return (y >>> 16) | (y << 16);
+}

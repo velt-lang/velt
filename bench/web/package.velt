@@ -1,14 +1,16 @@
 import type { Package } from "velt/package";
 
 // The benchmark's Velt servers (velt/, velt-native/, velt-tsx/), on the repository's HTTP server
-// and postgres packages (postgres's native library is built with cargo the first time).
+// package and the `velt/db/postgres` package of velt-lang/db.
 export const pkg: Package = {
   name: "web-bench",
   version: "0.1.0",
-  // Packages with native code run with no safety net, so the program lists the ones it trusts.
-  allowNative: ["postgres"],
   dependencies: {
     "http-server": { path: "../../packages/http-server" },
-    postgres: { path: "../../packages/postgres" },
+    "velt/db/postgres": {
+      git: "https://github.com/velt-lang/db",
+      rev: "0bc367173d2a0242602618732e556b113332d5b4",
+      path: "packages/postgres",
+    },
   },
 };

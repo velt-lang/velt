@@ -188,7 +188,7 @@ impl FnCx<'_, '_> {
     /// (`const c = st`, `checked_copies`), when it is narrowed to some of its members: them all.
     fn narrowed_whole(&mut self, e: &ast::Expr) -> Option<Vec<TyId>> {
         let ty = match self.named_local(e) {
-            Some(l) if self.is_checked_copy(l) && self.allowed_members(l).is_some() => {
+            Some(l) if self.is_unsure_copy(l) && self.allowed_members(l).is_some() => {
                 self.local_ty(l)
             }
             None if self.is_narrowed_global(e) => {

@@ -29,6 +29,9 @@ pub(crate) fn walk_units_program(cx: &mut Ctx, entry: Option<DefId>) -> FxHashSe
     // what it loaded; a module live code reaches into is loaded then too (`Ctx::demand_std`).
     let loaded = units_loaded_modules(cx);
     cx.lazy.live.units_loaded = loaded.clone();
+    for hook in cx.lazy.asked_hooks.clone() {
+        super::constructs::mark_hook(cx, hook);
+    }
     note_std_subclasses(cx, &loaded);
     // The module state of the modules loaded: a std module lazy std does not load has none
     // (`module_state::build` keeps the live slots). A std module that is only imported by one of
@@ -36,6 +39,7 @@ pub(crate) fn walk_units_program(cx: &mut Ctx, entry: Option<DefId>) -> FxHashSe
     // whole-program check initializes it.
     mark_slots(cx, &loaded);
     seed_units(cx, base, &loaded);
+    super::own_json::own_json_root(cx, base);
     super::super::units_restart(cx);
     walk_units_on(cx, loaded)
 }
@@ -59,6 +63,7 @@ fn walk_units_more(cx: &mut Ctx, from: usize) -> FxHashSet<DefId> {
     // A module slot or C export added since, of a loaded module.
     mark_slots(cx, &loaded);
     super::roots::seed_units_from(cx, from.max(program_base(cx) as usize));
+    super::own_json::own_json_root(cx, from.max(program_base(cx) as usize));
     if new.contains(&true) {
         units_loaded_more(cx, &loaded, &new);
         seed_units_named(cx, program_base(cx) as usize, &new);
@@ -458,7 +463,7 @@ fn program_base(cx: &Ctx) -> u32 {
 #[derive(Clone)]
 pub(crate) struct UnitsWalked {
     /// Lazy std's state at the walk's end.
-    lazy: Box<super::super::Lazy>,
+    pub(super) lazy: Box<super::super::Lazy>,
     /// How many definition records there were: the walk saw those below it.
     seen: usize,
 }
