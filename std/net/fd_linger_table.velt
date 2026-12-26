@@ -1,98 +1,54 @@
 // velt/net (internal): the sockets that wait for their peers to close (std/net/fd_linger.velt), the
-// oldest first, by the handle each stream had: a doubly linked list with a hash table over it, in
-// one block of raw memory, so each step costs the same however many there are. No `Map`, whose
-// random seed every program with a socket would then ask the system for. The block is made by the
-// first such socket and lives as long as the process; a spin lock is held for a step.
+// oldest first, by the handle each stream had: a list in one block of raw memory, short enough
+// (`PLACES`) to be looked through and moved up at each step. The block is made by the first such
+// socket and lives as long as the process; a spin lock is held for a step.
 
 import * as m from "velt/lang/hooks/sched_mem";
 
 /** The most the table holds. */
 export const PLACES: usize = 256;
-const BUCKETS: usize = 512;
 
-// The block: the lock, how many there are, the oldest, the newest and the first free place (places
-// are numbered from 1; 0: none), then a place for each bucket, then the places.
-const T_LOCK: usize = 0;
-const T_SIZE: usize = 4;
-const T_FIRST: usize = 8;
-const T_LAST: usize = 12;
-const T_FREE: usize = 16;
-const T_BUCKETS: usize = 24;
-const T_PLACES: usize = T_BUCKETS + 4 * BUCKETS;
-// A place: the stream's handle, its socket's own, its neighbours, and the next of its bucket (of the
-// free ones: the next free).
-const P_OF: usize = 0;
+// The block: the lock, how many there are, then the places: a stream's handle, its socket's own.
+const T_SIZE: usize = 8;
+const T_PLACES: usize = 16;
 const P_OWN: usize = 8;
-const P_OLDER: usize = 16;
-const P_NEWER: usize = 20;
-const P_NEXT: usize = 24;
-const PLACE: usize = 32;
+const PLACE: usize = 16;
 
 const TABLE = new Atomic<u64>(0);
 
-/** The table, made if there is none yet. */
-function made(): usize {
-  const found = TABLE.load("acquire");
-  if (found !== 0) {
-    return found as usize;
+/** The table, locked, or 0: there is none yet. */
+function locked(): usize {
+  const tb = TABLE.load("acquire") as usize;
+  if (tb !== 0 && m.cas32(tb, 0, 1) !== 0) {
+    m.spinLock(tb);
   }
-  const size = T_PLACES + PLACE * (PLACES + 1);
-  const tb = m.lastingZeroed(size);
-  for (let i: usize = 1; i < PLACES; i++) {
-    m.st32(place(tb, i as u32) + P_NEXT, (i + 1) as u32);
-  }
-  m.st32(tb + T_FREE, 1);
-  // Two first calls race: one block wins.
-  if (TABLE.compareExchange(0, tb as u64, "acqrel") !== 0) {
-    m.lastingRelease(tb);
-  }
-  return TABLE.load("acquire") as usize;
+  return tb;
 }
 
-function lock(tb: usize): void {
-  if (m.cas32(tb + T_LOCK, 0, 1) !== 0) {
-    m.spinLock(tb + T_LOCK);
-  }
-}
-
-function unlock(tb: usize): void {
-  m.store32(tb + T_LOCK, 0);
-}
-
-function place(tb: usize, i: u32): usize {
-  return tb + T_PLACES + PLACE * (i as usize);
-}
-
-/** The word that holds the first place of `of`'s bucket. */
-function bucket(tb: usize, of: u64): usize {
-  const mixed = ((of ^ (of >> 32)) & 0xffffffff) * 0x9e3779b1;
-  return tb + T_BUCKETS + 4 * (((mixed >> 20) as usize) & (BUCKETS - 1));
-}
-
-/** The place of `of` (0: none). */
-function find(tb: usize, of: u64): u32 {
-  let i = m.ld32(bucket(tb, of));
-  while (i !== 0 && (m.ld(place(tb, i) + P_OF) as u64) !== of) {
-    i = m.ld32(place(tb, i) + P_NEXT);
+/** Which of the locked table `tb` is `of`; how many there are where none is. */
+function placeOf(tb: usize, of: u64): usize {
+  const size = m.ld(tb + T_SIZE);
+  let i: usize = 0;
+  while (i < size && (m.ld(tb + T_PLACES + PLACE * i) as u64) !== of) {
+    i++;
   }
   return i;
 }
 
-/** Takes place `i` out: its socket's handle. */
-function takeOut(tb: usize, i: u32): u64 {
-  const p = place(tb, i);
-  const [older, newer] = [m.ld32(p + P_OLDER), m.ld32(p + P_NEWER)] as [u32, u32];
-  m.st32(older === 0 ? tb + T_FIRST : place(tb, older) + P_NEWER, newer);
-  m.st32(newer === 0 ? tb + T_LAST : place(tb, newer) + P_OLDER, older);
-  let at = bucket(tb, m.ld(p + P_OF) as u64);
-  while (m.ld32(at) !== i) {
-    at = place(tb, m.ld32(at)) + P_NEXT;
+/** Takes the `i`th of the locked table `tb` out: its socket's handle (0: there is none). */
+function takeOut(tb: usize, i: usize): u64 {
+  const last = tb + T_PLACES + PLACE * m.ld(tb + T_SIZE);
+  let p = tb + T_PLACES + PLACE * i;
+  if (p >= last) {
+    return 0;
   }
-  m.st32(at, m.ld32(p + P_NEXT));
-  m.st32(p + P_NEXT, m.ld32(tb + T_FREE));
-  m.st32(tb + T_FREE, i);
-  m.st32(tb + T_SIZE, m.ld32(tb + T_SIZE) - 1);
-  return m.ld(p + P_OWN) as u64;
+  const own = m.ld(p + P_OWN) as u64;
+  for (p += PLACE; p < last; p += PLACE) {
+    m.st(p - PLACE, m.ld(p));
+    m.st(p - PLACE + P_OWN, m.ld(p + P_OWN));
+  }
+  m.st(tb + T_SIZE, m.ld(tb + T_SIZE) - 1);
+  return own;
 }
 
 /**
@@ -100,78 +56,53 @@ function takeOut(tb: usize, i: u32): u64 {
  * `PLACES`) there already the oldest goes: its socket's handle (else 0).
  */
 export function put(of: u64, own: u64, most: u32): u64 {
-  const tb = made();
-  lock(tb);
-  const gone = m.ld32(tb + T_SIZE) >= most ? takeOut(tb, m.ld32(tb + T_FIRST)) : 0;
-  const i = m.ld32(tb + T_FREE);
-  const p = place(tb, i);
-  m.st32(tb + T_FREE, m.ld32(p + P_NEXT));
-  m.st(p + P_OF, of as usize);
+  if (TABLE.load("acquire") === 0) {
+    const made = m.lastingZeroed(T_PLACES + PLACE * PLACES);
+    // Two first calls race: one block wins.
+    if (TABLE.compareExchange(0, made as u64, "acqrel") !== 0) {
+      m.lastingRelease(made);
+    }
+  }
+  const tb = locked();
+  const gone = m.ld(tb + T_SIZE) >= (most as usize) ? takeOut(tb, 0) : 0;
+  const p = tb + T_PLACES + PLACE * m.ld(tb + T_SIZE);
+  m.st(p, of as usize);
   m.st(p + P_OWN, own as usize);
-  const last = m.ld32(tb + T_LAST);
-  m.st32(p + P_OLDER, last);
-  m.st32(p + P_NEWER, 0);
-  m.st32(last === 0 ? tb + T_FIRST : place(tb, last) + P_NEWER, i);
-  m.st32(tb + T_LAST, i);
-  const at = bucket(tb, of);
-  m.st32(p + P_NEXT, m.ld32(at));
-  m.st32(at, i);
-  m.st32(tb + T_SIZE, m.ld32(tb + T_SIZE) + 1);
-  unlock(tb);
+  m.st(tb + T_SIZE, m.ld(tb + T_SIZE) + 1);
+  m.store32(tb, 0);
   return gone;
-}
-
-/** Is `of` there? */
-export function has(of: u64): bool {
-  const tb = TABLE.load("acquire") as usize;
-  if (tb === 0) {
-    return false;
-  }
-  lock(tb);
-  const i = find(tb, of);
-  unlock(tb);
-  return i !== 0;
-}
-
-/** Takes `of` out: its socket's handle (0: it isn't there). */
-export function take(of: u64): u64 {
-  const tb = TABLE.load("acquire") as usize;
-  if (tb === 0) {
-    return 0;
-  }
-  lock(tb);
-  const i = find(tb, of);
-  const own = i === 0 ? 0 : takeOut(tb, i);
-  unlock(tb);
-  return own;
-}
-
-/** Takes the oldest out: its socket's handle (0: there is none). */
-export function takeOldest(): u64 {
-  const tb = TABLE.load("acquire") as usize;
-  if (tb === 0) {
-    return 0;
-  }
-  lock(tb);
-  const i = m.ld32(tb + T_FIRST);
-  const own = i === 0 ? 0 : takeOut(tb, i);
-  unlock(tb);
-  return own;
 }
 
 /** The handles the streams had, the oldest first. */
 export function handles(): u64[] {
   const out: u64[] = [];
-  const tb = TABLE.load("acquire") as usize;
-  if (tb === 0) {
-    return out;
+  const tb = locked();
+  if (tb !== 0) {
+    for (let i: usize = 0; i < m.ld(tb + T_SIZE); i++) {
+      out.push(m.ld(tb + T_PLACES + PLACE * i) as u64);
+    }
+    m.store32(tb, 0);
   }
-  lock(tb);
-  let i = m.ld32(tb + T_FIRST);
-  while (i !== 0) {
-    out.push(m.ld(place(tb, i) + P_OF) as u64);
-    i = m.ld32(place(tb, i) + P_NEWER);
-  }
-  unlock(tb);
   return out;
+}
+
+/** Is `of` there? */
+export function has(of: u64): bool {
+  const tb = locked();
+  const there = tb !== 0 && placeOf(tb, of) < m.ld(tb + T_SIZE);
+  if (tb !== 0) {
+    m.store32(tb, 0);
+  }
+  return there;
+}
+
+/** Takes `of` out, or with 0 the oldest: its socket's handle (0: it isn't there). */
+export function take(of: u64): u64 {
+  const tb = locked();
+  if (tb === 0) {
+    return 0;
+  }
+  const own = takeOut(tb, of === 0 ? 0 : placeOf(tb, of));
+  m.store32(tb, 0);
+  return own;
 }
