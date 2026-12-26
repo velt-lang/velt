@@ -33,9 +33,11 @@ impl Rounds {
         let nth = self.0.get() + 1;
         self.0.set(nth);
         note_lately(name);
-        // As it comes: a check that stops in the middle prints no totals.
+        // As it comes: a check that stops in the middle prints no totals. Not by the name the totals
+        // have it under, which tests count.
         if PASSES.with(|p| p.borrow().is_some()) {
-            eprintln!("velt-sema: starts {name} ({nth})");
+            let what = name.strip_prefix("round: ").unwrap_or(name);
+            eprintln!("velt-sema: round {nth} starts: {what}");
         }
         assert!(
             nth <= MOST_ROUNDS,
