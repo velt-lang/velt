@@ -1,0 +1,17 @@
+// check: no leaks
+// Beside a `new Proxy`, a spread copies the keys an object's type lacks also where a callback's typed
+// parameter converts it, also one in a trap whose target was an `any`; the target of a trap alone,
+// `get(t: D, …)`, has none to keep (#7310).
+type D = { y: number };
+
+const px: D = new Proxy(
+  { y: 7 },
+  {
+    get(t: D, k: string | symbol): unknown {
+      return Reflect.get(t, k);
+    },
+  },
+);
+
+const list: any[] = JSON.parse('[{"y":1,"s":"a long text for the heap"},{"y":2}]');
+console.log(JSON.stringify(list.map((d: D) => ({ ...d, z: px.y }))));
