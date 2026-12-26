@@ -379,6 +379,8 @@ impl<'h> Cx<'h> {
         // Provisional answer for recursive types (a type reached again through itself).
         self.lay.drop_memo.insert(t, false);
         let b = match self.kind(t) {
+            // (The options of an error, in a program that gives none a `cause`.)
+            TyKind::Adt(d, _) if self.never_made_def(d) => false,
             _ if self.boxed(t) => true,
             TyKind::Str
             | TyKind::Array(_)
