@@ -72,9 +72,11 @@ _Gmodule_init
 mi_malloc
 _mi_theap_malloc_zero
 _mi_malloc_generic
+mi_find_page
 _mi_bin
 mi_bin
 mi_page_queue_find_free_ex
+mi_page_queue_find_free_ex.constprop.0
 __mi_stat_counter_increase
 _mi_theap_collect_retired
 mi_page_fresh_alloc
@@ -102,6 +104,7 @@ mi_bbitmap_init
 mi_bitmap_init
 mi_bbitmap_unsafe_setN
 mi_bchunk_xsetNC
+mi_bchunk_xsetNC.constprop.0
 __popcountdi2
 mi_arena_id_from_arena
 mi_arena_from_index
@@ -119,6 +122,7 @@ _mi_os_alloc
 __mi_stat_increase
 _mi_page_stats_bin
 _mi_page_init
+mi_page_extend_free.part.0
 mi_page_free_list_extend
 _mi_page_malloc_zero
 _V3stdP4langP5hooksP14sched__workersN5start_L68a7b3bd_109_14
