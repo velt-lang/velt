@@ -27,7 +27,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::defs::FnKind;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, TyId, TyKind};
 use crate::ownership::local_closures::walk::{self, Visit};
 use crate::WorkerClass;
@@ -47,7 +46,7 @@ use super::worker_implicit::{
 };
 use super::worker_line::{never_made, unmade};
 use super::worker_roots::{app_fn, app_props, app_slot, rooted, Returns};
-use super::worker_uses::{made, Code, Uses, Way};
+use super::worker_uses::{made, program_classes, Uses};
 use super::Crossing;
 
 /// Functions deeper than this in the call graph from an installed value are not followed.
@@ -96,6 +95,9 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     if all.is_empty() {
         return;
     }
+    if nothing_changes(cx, (list, &values)) {
+        return;
+    }
     let lits = super::WholeProgram::literals(cx);
     let uses = Uses::scan(cx, &lits);
     let never = never_made(cx, &uses, &all);
@@ -115,9 +117,6 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     };
     for x in list.iter_mut().filter(|x| never.contains(&x.at)) {
         x.at = first;
-    }
-    if nothing_changes(cx, &uses, (list, &values)) {
-        return;
     }
     let of_types: FxHashSet<DefId> = installed.iter().map(|x| x.closure).collect();
     let mut roots: Vec<DefId> = installed.iter().map(|x| x.closure).collect();
@@ -236,41 +235,70 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
 
 /// Has the app nothing that differs between the workers' copies: no module variable, no function
 /// whose value is taken, which may be given properties, and no closure that captured and no
-/// installed object that holds what can change? Most small servers are so, and nothing more is asked about them.
-fn nothing_changes(
-    cx: &mut Ctx,
-    uses: &Uses,
-    (list, values): (&[Crossing], &[super::ValueInstall]),
-) -> bool {
+/// installed object that holds what can change? Most small servers are so, and nothing more is
+/// asked about them.
+fn nothing_changes(cx: &mut Ctx, (list, values): (&[Crossing], &[super::ValueInstall])) -> bool {
     let slot = |i: usize| app_slot(cx, DefId(i as u32));
     if list.iter().any(|x| x.held.is_some()) || cx.unit_defs().into_iter().any(slot) {
         return false;
     }
     // An object that is installed may change its own fields.
-    let mut held: FxHashSet<TyId> = (values.iter().flat_map(|x| x.types.iter().copied()))
-        .filter(|&t| !super::types::fn_like(cx, t))
+    let mut held: FxHashSet<TyId> = (values.iter().flat_map(|x| x.types.iter().copied())).collect();
+    let fields: Vec<FnDef> = (program_classes(cx).into_iter())
+        .filter_map(|c| initializers(cx, c))
         .collect();
+    let mut taken = Taken { cx, found: false };
     for d in cx.unit_fns() {
-        let taken = || {
-            let mut uses = uses.of(Code::Fn(d)).iter();
-            uses.any(|u| u.way == Way::Value)
-        };
-        let i = cx.fn_info(d);
-        if app_props(cx, d) && i.kind != FnKind::Closure && taken() {
-            return false;
+        if !app_props(cx, d) {
+            continue;
         }
         let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
             continue;
         };
+        walk::block(&f.body.block, &mut taken);
         if f.captures.is_empty() || !app_fn(cx, d) {
             continue;
         }
+        let i = cx.fn_info(d);
         if !i.mutated_captures.is_empty() || !i.mutated_through.is_empty() {
             return false;
         }
         held.extend(super::holds::captured(f));
     }
-    !(held.into_iter()).any(|t| super::reach::changeable(cx, t))
+    for i in cx.unit_defs() {
+        let of_app = |g: &crate::defs::GlobalInfo| {
+            let class = cx.modules.get(g.module).map(|m| m.worker_class);
+            matches!(class, Some(WorkerClass::App | WorkerClass::Process))
+        };
+        let d = DefId(i as u32);
+        if cx.global(d).is_some_and(of_app) {
+            if let Some(e) = initializer(cx, d) {
+                walk::expr(e, &mut taken);
+            }
+        }
+    }
+    for f in &fields {
+        walk::block(&f.body.block, &mut taken);
+    }
+    if taken.found {
+        return false;
+    }
+    // What a captured function captured is asked of itself.
+    !held
+        .into_iter()
+        .any(|t| !super::types::fn_like(cx, t) && super::reach::changeable(cx, t))
+}
+
+/// Is the value of a declared function of the app's taken?
+struct Taken<'a, 'm> {
+    cx: &'a Ctx<'m>,
+    found: bool,
+}
+
+impl Visit for Taken<'_, '_> {
+    fn expr(&mut self, e: &Expr) {
+        self.found |= matches!(e.kind, E::FnRef(d, _) if app_props(self.cx, d));
+    }
 }
 
 /// The code the installed values may run.
