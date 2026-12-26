@@ -19,3 +19,12 @@ plain: a=1 b=2
 own sides
 own extra
 function: note=x false
+false true 
+false true  note=x
+false true 
+false true 
+false true 
+false true 
+false note
+length,name,prototype,first keys: length=7 name=n first=1
+length,name,prototype,own keys: own=2 first=1

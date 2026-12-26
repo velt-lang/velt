@@ -3,8 +3,8 @@
 // with static members that a program uses as a plain value.
 
 import { classCall, ClassMarker } from "./class_object";
-import { CLASS_INHERITED } from "./keys";
-import { noteStdUse } from "velt/lang/intrinsics";
+import { CLASS_INHERITED, CLASS_MEMBERS } from "./keys";
+import { noteStdUse, strByteAt } from "velt/lang/intrinsics";
 
 /**
  * `classObject` for a class whose static members are methods, or its base class's: it prints as a
@@ -27,8 +27,14 @@ export function classStatic(ask: any, key: string): any {
   return ask(key, 0, undefined);
 }
 
-/** Has the class whose function is `ask` a static member `key`? */
+/**
+ * Has the class whose function is `ask` a static member `key`? The keys std asks with it always has,
+ * told by their first byte, so that such a question compares the names once.
+ */
 export function classStaticHas(ask: any, key: string): boolean {
+  if (strByteAt(key, 0) === 0 && (key === CLASS_MEMBERS || key === CLASS_INHERITED)) {
+    return true;
+  }
   return ask(key, 1, undefined) as boolean;
 }
 
@@ -49,20 +55,31 @@ export function classStaticNames(ask: any): string[] {
  * class: such a class's own, then those.
  */
 export function classForInKeys(o: any): string[] {
-  const keys = Object.keys(o);
-  if (typeof o === "function") {
-    const more = o[CLASS_INHERITED];
-    if (typeof more === "string") {
-      const names = (more as string).split("\0");
-      names.pop();
-      for (const k of names) {
-        if (!keys.includes(k)) {
-          keys.push(k);
-        }
-      }
+  if (typeof o !== "function") {
+    return Object.keys(o);
+  }
+  return functionForInKeys(o);
+}
+
+function functionForInKeys(f: any): string[] {
+  const keys = Object.keys(f);
+  for (const k of inheritedFields(f)) {
+    if (!keys.includes(k)) {
+      keys.push(k);
     }
   }
   return keys;
+}
+
+/** The names of the static fields that the function `f`, if it is a class, inherits. */
+function inheritedFields(f: any): string[] {
+  const listed = f[CLASS_INHERITED];
+  if (typeof listed !== "string") {
+    return [];
+  }
+  const names = (listed as string).split("\0");
+  names.pop();
+  return names;
 }
 
 /** After a write `v` of a static member: `true`, that it was one. */
