@@ -141,7 +141,7 @@ fn load_where_it_pays(
         return Ok(loaded);
     }
     if !served(sess, &by_units, &loaded) {
-        velt_sema::units_say(format_args!("no std unit on disk for these std sources"));
+        all_std::say_unserved();
         return Ok(loaded);
     }
     again(sess);
