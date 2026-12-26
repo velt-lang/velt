@@ -7,3 +7,4 @@ true 1.5 text
 [ 1, 2 ] undefined
 get a
 7
+row { name: 'k' }

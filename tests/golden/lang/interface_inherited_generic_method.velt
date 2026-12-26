@@ -1,5 +1,8 @@
 // A generic class that implements an interface with a method it inherits from a class with other
-// type arguments than its own: std's collections, an error, the program's own classes.
+// type arguments than its own: std's collections, an error, the program's own classes and
+// a library's.
+import { Memory, Store } from "./_interface_inherited_lib";
+
 interface Sized<T> {
   get(k: string): T | undefined;
 }
@@ -119,3 +122,13 @@ class Loud<V> extends Own<V> {
 const loud = new Loud<number>();
 loud.set("a", 7);
 console.log(look(loud));
+
+// A library's class, used here and extended.
+class Kept extends Memory<{ name: string }> {}
+
+function stored<T>(s: Store<T>, value: T): T | undefined {
+  s.write(3, value);
+  return s.read(3);
+}
+
+console.log(stored(new Memory<string>(), "row"), stored(new Kept(), { name: "k" }));
