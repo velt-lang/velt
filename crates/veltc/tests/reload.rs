@@ -453,6 +453,7 @@ reload_goldens! {
     closure_captures
     closure_moved_async
     closure_removed
+    closure_removed_whole
     compile_error
     constant_in_component
     constant_in_main
