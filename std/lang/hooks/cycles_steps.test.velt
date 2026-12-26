@@ -28,6 +28,7 @@ import { setOwnerSet } from "velt/lang/hooks/cycles_owner_sched";
 import {
   FIRST_THRESHOLD,
   TS_HOLDS,
+  TS_LEFT,
   TS_RUN,
   TS_YOUNG,
   compact,
@@ -508,13 +509,15 @@ describe("a collection in steps", () => {
     cycleCollectAll();
     const before = live();
     // Of each ring one object joins, and the search adds the other.
-    for (let i = 0; i < 270_000; i++) {
+    for (let i = 0; i < 70_000; i++) {
       release(ring(2, false));
     }
     expect(STATE.get() & DUE).toBe(DUE);
+    // As a set that the last collection left large.
+    st(ownSet() + TS_LEFT, 0x20000);
     cycleSafepoint();
     expect(ld(ownSet() + TS_RUN) !== 0).toBe(true);
-    expect(live() < before + 540_000).toBe(true);
+    expect(live() < before + 140_000).toBe(true);
     expect(STATE.get() & DUE).toBe(0);
     runSteps();
     cycleCollectAll();

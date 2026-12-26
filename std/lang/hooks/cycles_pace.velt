@@ -12,10 +12,10 @@ import { R_FREED, R_HELD, R_JOINS, R_PHASE } from "./cycles_notes";
 import * as ts from "./cycles_roots";
 
 /**
- * The objects of a set (those left by the last collection, and joined since) that make it large.
- * A smaller one is collected whole, which takes less time in all where the set really grew.
+ * The objects the last collection left in a set that make it large. A smaller one is collected whole, which
+ * takes less time in all where its garbage is among the older objects, however much of it there is.
  */
-const LARGE: usize = 0x40000;
+const LARGE: usize = 0x20000;
 
 /**
  * The slots a share looks at for each object that joined. A search goes over the slots of a set in
@@ -35,7 +35,7 @@ const FREE: usize = 4;
 
 /** Is `set` collected in steps: large, or in the middle of a search? */
 export function paced(set: usize): bool {
-  return ld(set + ts.TS_RUN) !== 0 || ts.joins(set) + ld(set + ts.TS_LEFT) >= LARGE;
+  return ld(set + ts.TS_RUN) !== 0 || ld(set + ts.TS_LEFT) >= LARGE;
 }
 
 /**
