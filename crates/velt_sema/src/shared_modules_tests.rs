@@ -18,7 +18,7 @@ fn module(path: &str, src: &str) -> SourceModule {
         extra: false,
         file,
         ast: ast.into(),
-        imports: vec![("./plain".into(), "plain".into())],
+        imports: vec![("./plain".into(), "plain".into())].into(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
     }
