@@ -1,0 +1,124 @@
+// check: no leaks
+// A function a task is given twice is one function there, with one variable, as it is where it
+// comes from (#7155).
+
+type Inc = (x: number) => number;
+
+function counter(): Inc {
+  let c = 0;
+  return (x) => {
+    c += x;
+    return c;
+  };
+}
+
+async function two(f: Inc, g: Inc): Promise<number> {
+  return f(1) * 100 + g(1);
+}
+
+class Pair {
+  constructor(public f: Inc, public g: Inc) {}
+}
+
+const i = counter();
+console.log(await spawn(two(i, i)));
+
+function pair(): Pair {
+  const f = counter();
+  return new Pair(f, f);
+}
+
+const p = pair();
+console.log(await spawn(async () => p.f(1) * 100 + p.g(1)));
+
+function plain(): { f: Inc; g: Inc } {
+  const f = counter();
+  return { f, g: f };
+}
+
+const o = plain();
+console.log(await spawn(async () => o.f(1) * 100 + o.g(1)));
+
+function thrice(): Inc[] {
+  const f = counter();
+  return [f, f, counter()];
+}
+
+const list = thrice();
+console.log(await spawn(async () => list.map((f) => f(1)).join()));
+
+const inner = counter();
+const outer = () => inner(1);
+console.log(await spawn(async () => outer() * 100 + inner(1)));
+
+function dynamic(): any {
+  const f: any = counter();
+  return { a: f, b: f };
+}
+
+const d = dynamic();
+console.log(await spawn(async () => d.a(1) * 100 + d.b(1)));
+
+// Given once, and captured by another function that is given (#7275).
+function pairOf(): { inc: () => number; twice: () => number } {
+  let c = 0;
+  const inc = () => ++c;
+  const twice = () => {
+    inc();
+    return inc();
+  };
+  return { inc, twice };
+}
+
+const steps = pairOf();
+console.log(await spawn(async () => [steps.inc(), steps.twice(), steps.inc()].join()));
+
+// In the one place its type has, also one object further in.
+type Box = { n: number; f: Inc };
+
+async function boxed(b: { name: string; box: Box }): Promise<number> {
+  return b.box.f(b.box.n) * 100 + b.box.f(1);
+}
+
+const box = { name: "b", box: { n: 1, f: counter() } };
+console.log(await spawn(boxed(box)), await spawn(boxed(box)));
+
+// In a subclass, given as its base class, whose type has one place.
+class Held {
+  constructor(public f: Inc) {}
+}
+class More extends Held {
+  constructor(f: Inc, public g: Inc) {
+    super(f);
+  }
+}
+async function more(h: Held): Promise<number> {
+  const m = h as More;
+  return m.f(1) * 100 + m.g(1);
+}
+const inBoth = counter();
+console.log(await spawn(more(new More(inBoth, inBoth))));
+
+// With a property of its own.
+const tagged = counter();
+(tagged as any).tag = "t";
+async function tags(f: Inc, g: Inc): Promise<string> {
+  return `${f(1) * 100 + g(1)} ${(f as any).tag} ${(g as any).tag} ${f === g}`;
+}
+console.log(await spawn(tags(tagged, tagged)), (tagged as any).tag, tagged(1));
+
+// Given once, and in a field of another argument.
+async function field(o: { f: Inc }, g: Inc): Promise<number> {
+  return o.f(1) * 100 + g(1);
+}
+
+const held = counter();
+console.log(await spawn(field({ f: held }, held)));
+
+// Given once, by itself.
+async function once(f: Inc): Promise<number> {
+  return f(1) * 100 + f(1);
+}
+
+const single = counter();
+console.log(await spawn(once(single)), await spawn(once(single)));

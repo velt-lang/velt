@@ -12,7 +12,9 @@
 //! its result, which the record would not see, stops with a `TypeError`
 //! ([`Ctx::lost_record_writes`]), unless nothing looks at the record again (unseen.rs).
 
+mod held;
 mod index;
+mod looks;
 mod order;
 mod reads;
 mod unseen;
@@ -451,8 +453,9 @@ impl Ctx<'_> {
     /// The pairs of a record and the object type the program casts it to, where the result is
     /// kept or written to and the program could tell a copy from the record (module docs).
     pub(crate) fn record_casts(&mut self) -> Vec<(TyId, TyId)> {
+        let mut out = self.held_record_casts();
         if self.object_impls.views.records.is_empty() {
-            return vec![];
+            return out;
         }
         let found = self.find_record_casts();
         let written: FxHashSet<Span> = found.written().iter().map(|w| w.0.at).collect();
@@ -468,7 +471,7 @@ impl Ctx<'_> {
         let writes: Vec<_> = (views.writes.iter().filter(|w| !w.2))
             .map(|(at, name, _)| (*at, name.clone()))
             .collect();
-        let (mut out, mut told_in) = (vec![], Holders::default());
+        let mut told_in = Holders::default();
         for (from, to, direct) in casts {
             let told = direct
                 || self.object_impls.views.looked.contains(&to)
@@ -569,8 +572,9 @@ impl Ctx<'_> {
         if self.object_impls.views.targets.is_empty() || self.program_constructs_proxies() {
             return false;
         }
-        let accepted = &self.object_impls.views.accepted;
         let before = lost.len();
+        self.lost_held_writes(lost);
+        let accepted = &self.object_impls.views.accepted;
         let mut known: FxHashSet<Span> = lost.iter().copied().collect();
         let all = self.find_record_casts();
         let mut found = all.written();

@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+// A dependency that installs values on the workers (#5224), in a function the program never calls.
+export const pkg: Package = {
+  name: "install-unused",
+  version: "0.1.0",
+  dependencies: { installer: { path: "_installer" } },
+};

@@ -427,8 +427,9 @@ impl FnLower<'_, '_> {
                 let v = self.expr(a);
                 let t = self.sub(a.ty);
                 // A value that may hold a cycle is copied as a transfer copies it: an object
-                // reached twice once, a cycle as a cycle (#508).
-                let c = match self.cx.may_cycle(t) {
+                // reached twice once, a cycle as a cycle (#508). A function may have captured the
+                // object that holds it (an arrow in a class field, clone_ring.rs).
+                let c = match self.cx.may_cycle(t) || self.cx.clone_rings(t) {
                     true => self.clone_keeping_identity(v, t),
                     false => self.clone_value(v, t),
                 };

@@ -17,6 +17,8 @@
 //! N`, [`FnCx::enum_index`]). `typeof N` is the object type of the members alone, as TypeScript's
 //! keys of it are.
 
+use std::sync::Arc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 use velt_syntax::ast::{self, ExprKind as E, ItemKind as I};
@@ -84,11 +86,16 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Vec<SourceModule>> {
         };
         visit::walk_module(&m.ast, &mut inner);
         let made = inner.made;
+        let is_used = |i: &ast::Item| matches!(&i.kind, I::Enum(e) if used.contains(&e.name.name));
+        if read.is_empty() && made.is_empty() && !m.ast.items.iter().any(is_used) {
+            continue;
+        }
+        let ast = Arc::make_mut(&mut m.ast);
         if !read.is_empty() {
-            m.ast.items.iter_mut().for_each(|i| Rw(&read).item(i));
+            ast.items.iter_mut().for_each(|i| Rw(&read).item(i));
         }
         let mut items = made;
-        for i in std::mem::take(&mut m.ast.items) {
+        for i in std::mem::take(&mut ast.items) {
             let made = match &i.kind {
                 I::Enum(e) if used.contains(&e.name.name) => constants(e, i.span, false),
                 _ => vec![],
@@ -96,7 +103,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Vec<SourceModule>> {
             items.push(i);
             items.extend(made);
         }
-        m.ast.items = items;
+        ast.items = items;
     }
     Some(out)
 }
