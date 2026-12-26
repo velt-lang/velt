@@ -572,7 +572,7 @@ struct FnLower<'c, 'h> {
     asyncx: Option<async_fn::AsyncCx>,
     /// Tests of a key against names, written when the function is finished (key_rows.rs).
     key_chains: Vec<key_rows::Chain>,
-    /// The next call lowered is awaited or spawned right away: its promise isn't started (start.rs).
+    /// The next call lowered is awaited or spawned at once: its promise isn't started (start.rs).
     lazy_call: bool,
     /// The function called next for a tuple that is taken apart at once, and what the instance being
     /// lowered returns when it is one of those (apart_returns.rs).

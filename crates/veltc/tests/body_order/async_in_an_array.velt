@@ -1,0 +1,22 @@
+class N extends Error {
+  s = 3;
+}
+
+type J = () => Promise<number>;
+const jobs: J[] = [];
+
+async function run(j: J) {
+  try {
+    return await j();
+  } catch (e) {
+    return e instanceof N ? e.s : -1;
+  }
+}
+
+jobs.push(
+  async () => {
+    throw new N("n");
+  },
+  async () => 4,
+);
+Promise.all(jobs.map(run)).then((r) => console.log(r));
