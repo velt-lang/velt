@@ -251,24 +251,86 @@ fn what_an_any_runs_without_being_asked_uses_no_module_state() {
     }
 }
 
-/// A getter of an object literal is one too, and a class no `any` holds is none.
+/// The same with an object that got into the `any` in another way than a class's own conversion, or
+/// that the callback has by another type: the type of `x`, what is declared, what `x` is given and
+/// what the callback does. (A declared function reads `calls` too: a variable that only the script's
+/// statements use would move into `main`, which takes no lock.)
+const ELSEWHERE: [(&str, &str, &str, &str); 21] = [
+    ("any", "class I { valueOf(): number { BODY return 1; } } function to<T>(x: T): any { return x; }", "to(new I())", "v.n = Number(x);"),
+    ("any", "", "{ valueOf() { BODY return 1; } }", "v.n = Number(x);"),
+    ("any", "", "{ valueOf: () => { BODY return 1; } }", "v.n = Number(x);"),
+    ("any", "class I { valueOf = () => { BODY return 1; }; }", "new I()", "v.n = Number(x);"),
+    ("any", "", "{ toJSON: () => { BODY return 1; } }", "v.n = JSON.stringify(x).length;"),
+    ("any", "", "{ toString: () => { BODY return 's'; } }", "v.n = `${x}`.length;"),
+    ("any", "class I { valueOf(): number { BODY return 1; } } class H { get it(): I { return new I(); } }", "new H()", "v.n = Number(x.it);"),
+    ("any", "class I { valueOf(): number { BODY return 1; } } class H { mk(): I { return new I(); } }", "new H()", "v.n = Number(x.mk());"),
+    ("any", "class I { valueOf(): number { BODY return 1; } } function mk(): I { return new I(); }", "mk", "v.n = Number(x());"),
+    ("Has", "interface Has { n: number } class I { n = 1; toString(): string { BODY return 's'; } }", "(new I() as any)", "v.n = `${x}`.length;"),
+    ("Has", "interface Has { n: number } class I { n = 1; toJSON(): string { BODY return 's'; } }", "(new I() as any)", "v.n = JSON.stringify(x).length;"),
+    ("Has", "interface Has { n: number } class I { n = 1; [Symbol.for(\"nodejs.util.inspect.custom\")](): string { BODY return 'i'; } }", "(new I() as any)", "console.log(x);"),
+    ("Error", "class I { [Symbol.for(\"nodejs.util.inspect.custom\")](): string { BODY return 'i'; } }", "new Error(\"e\", { cause: new I() })", "console.log(x);"),
+    ("Error", "class I { [Symbol.for(\"nodejs.util.inspect.custom\")](): string { BODY return 'i'; } } class E extends Error {}", "new E(\"e\", { cause: new I() })", "console.error(\"failed:\", x);"),
+    ("any", "", "() => { BODY }", "x();"),
+    ("any", "", "{ go: () => { BODY } }", "x.go();"),
+    ("Function", "", "() => { BODY }", "x();"),
+    ("any", "class I { it = { valueOf: (): number => { BODY return 1; } }; }", "new I()", "v.n = Number(x.it);"),
+    ("any[]", "class I { toString(): string { BODY return 's'; } }", "[new I()]", "v.n = x.join().length;"),
+    ("any", "class I { get g(): number { BODY return 1; } }", "new I()", "v.n = Object.values(x).length;"),
+    ("unknown", "class I { [Symbol.dispose](): void { BODY } }", "new I()", "const l: unknown[] = [x]; l.pop();"),
+];
+
 #[test]
-fn only_what_an_any_can_hold_counts() {
-    let list = |given: &str| {
+fn what_an_any_holds_from_elsewhere_uses_no_module_state() {
+    for (ty, declared, given, run) in ELSEWHERE {
+        let program = |body: &str| {
+            let (declared, given) = (declared.replace("BODY", body), given.replace("BODY", body));
+            format!(
+                "let calls = 0;
+{declared}
+const m = shared(new Mutex<{{ n: number }}>({{ n: 1 }}));
+function f(x: {ty}): void {{ m.with((v) => {{ {run} }}); }}
+f({given});
+function seen(): number {{ return calls; }}
+console.log(seen());
+"
+            )
+        };
+        let e = err_src(&program(STATE));
+        assert!(
+            e.contains("may use module state"),
+            "{ty}, {given}, {run}: {e}"
+        );
+    }
+}
+
+/// An object literal's getter counts as a class's. In code without a dynamic value, or in a
+/// callback that is given one's text, nothing does.
+#[test]
+fn only_code_with_a_dynamic_value_counts() {
+    let program = |f: &str, given: &str| {
         format!(
             "let calls = 0;
 class Item {{ n = 1; valueOf(): number {{ calls += 1; return 1; }} }}
 const m = shared(new Mutex<{{ n: number }}>({{ n: 1 }}));
-function f(x: any): void {{ m.with((v) => {{ v.n = JSON.stringify(x).length + Number(x); }}); }}
-const item = new Item();
+{f}
 f({given});
-console.log(item.valueOf(), calls);
+console.log(new Item().valueOf(), calls);
 "
         )
     };
-    ok_src(&list("3"));
-    let e = err_src(&list("item"));
-    assert!(e.contains("may use module state: it uses `calls`"), "{e}");
-    let e = err_src(&list("{ a: 1, get b(): number { calls += 1; return 2; } }"));
+    let listed = "function f(x: any): void { m.with((v) => { v.n = JSON.stringify(x).length; }); }";
+    let e = err_src(&program(
+        listed,
+        "{ a: 1, get b(): number { calls += 1; return 2; } }",
+    ));
     assert!(e.contains("may use module state"), "{e}");
+    ok_src(&program(
+        "function f(x: string): void { m.with((v) => { v.n = Number(x) + x.length; }); }",
+        "\"1\"",
+    ));
+    ok_src(&program(
+        "function f(x: any): void { const n = Number(x); m.with((v) => { v.n = n; }); }",
+        "new Item()",
+    ));
+    ok_src(&program("function f(e: Error): void { m.with((v) => { console.log(e); v.n = e.message.length; }); }", "new Error(\"e\")"));
 }

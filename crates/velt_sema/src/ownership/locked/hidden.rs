@@ -37,51 +37,60 @@ pub(crate) struct Hidden {
     /// The program's methods and accessors, by name.
     methods: OnceCell<FxHashMap<String, Vec<DefId>>>,
     implicit: OnceCell<Implicit>,
-    /// The getters that implementations have for an interface's.
-    getters: OnceCell<FxHashSet<DefId>>,
     /// The classes whose objects an `any` of the program may hold.
     held: OnceCell<FxHashSet<DefId>>,
     /// How each generic function writes a value whose type its type arguments give.
     writes: RefCell<FxHashMap<DefId, u8>>,
 }
 
-/// How code uses the members of an `any` without naming them ([`Hidden::unnamed`]).
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub(crate) struct Unnamed {
-    pub reads: bool,
-    pub writes: bool,
-    pub calls: bool,
-}
-
-impl Unnamed {
-    /// Notes the call of `i` with `args`: is a member of an `any` named by a key not written out?
-    pub(crate) fn note(&mut self, i: I, args: &[Expr]) {
-        let named = args.get(1).is_some_and(|k| written(k).is_some());
-        match i {
-            I::AnyGet | I::AnyIndex if !named => self.reads = true,
-            I::AnySet | I::AnySetIndex if !named => self.writes = true,
-            I::AnyCall if !named => (self.reads, self.calls) = (true, true),
-            _ => {}
-        }
-    }
-}
-
 impl Hidden {
-    fn named<'a>(&'a self, cx: &Ctx, name: &str) -> &'a [DefId] {
-        let methods = self.methods.get_or_init(|| {
+    pub(crate) fn named<'a>(&'a self, cx: &Ctx, name: &str) -> &'a [DefId] {
+        self.methods(cx).get(name).map_or(&[], |v| v.as_slice())
+    }
+
+    fn methods(&self, cx: &Ctx) -> &FxHashMap<String, Vec<DefId>> {
+        self.methods.get_or_init(|| {
             let mut out: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
             for d in own_fns(cx) {
                 let f = cx.fn_info(d);
                 if f.this.is_none() || cx.scopes[f.module].is_std {
                     continue;
                 }
-                if let Some((_, m)) = f.name.split_once('.') {
+                // `Item.go`, `{ a: x.T; go(): string } literal.go`.
+                let of_literal = f.name.split_once(" literal.");
+                if let Some((_, m)) = of_literal.or_else(|| f.name.split_once('.')) {
                     out.entry(m.to_string()).or_default().push(d);
                 }
             }
             out
-        });
-        methods.get(name).map_or(&[], |v| v.as_slice())
+        })
+    }
+
+    /// The program's accessors and methods that a key known only at run time may name, where code
+    /// reads, writes and calls by such.
+    pub(crate) fn by_any_key(&self, cx: &Ctx, way: (bool, bool, bool)) -> Vec<DefId> {
+        let (reads, writes, calls) = way;
+        if !(reads || writes || calls) {
+            return vec![];
+        }
+        // An object literal's getter is one by the interface the literal is made as.
+        let mut getters: FxHashSet<DefId> = FxHashSet::default();
+        for i in cx.impls.iter().filter(|i| cx.has_impl(i)) {
+            let slots = cx.iface(i.iface).into_iter().flat_map(|x| &x.methods);
+            let of = i.methods.iter().zip(slots).filter(|(_, m)| m.is_getter);
+            getters.extend(of.map(|(&d, _)| d));
+        }
+        let mut out = vec![];
+        for (name, of) in self.methods(cx) {
+            let setter = is_setter_key(name);
+            let runs = |d: &&DefId| match setter {
+                true => writes,
+                false if cx.fn_info(**d).is_getter || getters.contains(d) => reads,
+                false => calls,
+            };
+            out.extend(of.iter().filter(runs));
+        }
+        out
     }
 
     /// The methods the call of `callee` with `args` may run on an argument, each with the index
@@ -146,46 +155,6 @@ impl Hidden {
             }
             _ => vec![],
         }
-    }
-
-    /// What code that has an `any` or an `unknown` may run of an object it holds, by names that
-    /// nothing in the code says: what makes a number or a text of it ([`TO_TEXT`]), and where a
-    /// member is read, written or called by a key known only at run time, or the `any` is given to
-    /// std, which may list what it holds (`{ ...x }`, `JSON.stringify(x)`), its accessors and methods.
-    pub(crate) fn unnamed(&self, cx: &Ctx, by: Unnamed) -> Vec<DefId> {
-        let mut out: Vec<DefId> = (TO_TEXT.iter())
-            .flat_map(|n| self.named(cx, n))
-            .copied()
-            .collect();
-        if by.reads || by.writes || by.calls {
-            let methods = self.methods.get().into_iter().flatten();
-            for (name, of) in methods {
-                let setter = is_setter_key(name);
-                let runs = |d: &&DefId| match (setter, self.is_getter(cx, **d)) {
-                    (true, _) => by.writes,
-                    (_, true) => by.reads,
-                    _ => by.calls,
-                };
-                out.extend(of.iter().filter(runs));
-            }
-        }
-        out.sort_unstable();
-        out.dedup();
-        out
-    }
-
-    /// Is method `d` a getter: of a class, or of an object literal, by the interface it is made as?
-    fn is_getter(&self, cx: &Ctx, d: DefId) -> bool {
-        let of_literals = self.getters.get_or_init(|| {
-            let mut out = FxHashSet::default();
-            for i in cx.impls.iter().filter(|i| cx.has_impl(i)) {
-                let slots = cx.iface(i.iface).into_iter().flat_map(|x| &x.methods);
-                let of = i.methods.iter().zip(slots).filter(|(_, m)| m.is_getter);
-                out.extend(of.map(|(&d, _)| d));
-            }
-            out
-        });
-        cx.fn_info(d).is_getter || of_literals.contains(&d)
     }
 
     /// The accessors and methods `x.key`, `x.key = v` or `x.key(…)` of an `any` may run.
@@ -285,14 +254,14 @@ fn own_fns<'a>(cx: &'a Ctx) -> impl Iterator<Item = DefId> + 'a {
 
 /// The types of the values the program makes an `any` of, and of those it makes interface values of.
 #[derive(Default)]
-pub(crate) struct Made {
+struct Made {
     any: FxHashSet<TyId>,
     iface: FxHashSet<TyId>,
 }
 
 impl Made {
     /// Adds what `e` makes one of.
-    pub(crate) fn note(&mut self, cx: &Ctx, e: &Expr) {
+    fn note(&mut self, cx: &Ctx, e: &Expr) {
         match &e.kind {
             E::ToDyn { expr, .. } if cx.dynamic(e.ty).is_none() => self.iface.insert(expr.ty),
             E::ToDyn { expr, .. } => self.any.insert(expr.ty),
@@ -304,13 +273,8 @@ impl Made {
         };
     }
 
-    pub(crate) fn add(&mut self, other: Made) {
-        self.any.extend(other.any);
-        self.iface.extend(other.iface);
-    }
-
     /// The classes whose objects an `any` may hold, itself or in what it holds.
-    pub(crate) fn classes(self, cx: &Ctx) -> FxHashSet<DefId> {
+    fn classes(self, cx: &Ctx) -> FxHashSet<DefId> {
         let Made { any, mut iface } = self;
         let (mut out, mut seen) = (FxHashSet::default(), FxHashSet::default());
         let mut todo: Vec<TyId> = any.into_iter().collect();
@@ -347,7 +311,7 @@ impl Made {
 }
 
 /// Is an object that has method `m` one of the classes `held`, a class below or one above it?
-pub(crate) fn is_held(cx: &Ctx, held: &FxHashSet<DefId>, m: DefId) -> bool {
+fn is_held(cx: &Ctx, held: &FxHashSet<DefId>, m: DefId) -> bool {
     (cx.fn_info(m).owner)
         .is_none_or(|o| (held.iter()).any(|&c| cx.class_extends(c, o) || cx.class_extends(o, c)))
 }
@@ -374,7 +338,7 @@ fn class_of(cx: &Ctx, e: &Expr) -> Option<DefId> {
 }
 
 /// The text of key `e`, where it is written out.
-fn written(e: &Expr) -> Option<&str> {
+pub(crate) fn written(e: &Expr) -> Option<&str> {
     match &given(e).kind {
         E::Lit(Lit::Str(s)) => Some(s),
         _ => None,
