@@ -63,7 +63,7 @@ fn a_package_s_constants_that_nothing_reads_are_initialized() {
             .env("VELT_BUILD_CACHE", "off")
             // A release compiler checks the live set too.
             .env("VELT_LIVE_CHECK", "1")
-            .env_remove("VELT_UNITS")
+            .env("VELT_UNITS", "off")
             .output()
             .unwrap();
         let err = String::from_utf8_lossy(&out.stderr);

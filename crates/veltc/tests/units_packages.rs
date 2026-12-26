@@ -105,7 +105,7 @@ fn run(dir: &Path, by_units: bool) -> Ran {
     cmd.args(["run", "main.velt"])
         .current_dir(dir.join("app"))
         .env("VELT_BUILD_CACHE", dir.join("cache"))
-        .env_remove("VELT_UNITS")
+        .env("VELT_UNITS", "off")
         .env_remove("VELT_UNITS_DECODE_TRACE")
         // A write to the finished unit fails the build instead of being counted.
         .env("VELT_UNITS_FREEZE", "panic");
