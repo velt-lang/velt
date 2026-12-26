@@ -6,7 +6,7 @@
 //! compiler run from its checkout.
 //!
 //! The same for the unit of std with the packages of a program ([`want_packages`],
-//! [`make_packages`]), where a program is to start from one (`VELT_UNITS_PACKAGES`): a check that
+//! [`make_packages`]), unless `VELT_UNITS_PACKAGES` is `off`: a check that
 //! finds std's unit and none with its packages goes over std's, and has the other made. It is of
 //! the packages' files and versions, so another version of one makes another unit.
 //!
