@@ -60,9 +60,15 @@ pub(super) fn check_captured(
     entry: Option<DefId>,
     (installs, first): (&[(Code, Span)], Span),
 ) {
+    // What an installed function itself changes of what it captured is told of it
+    // (`super::changes::check_crossing_changes`), whoever runs it.
+    let own_capture = |cx: &Ctx, d: DefId, l: LocalId| {
+        installed.roots.contains(&d)
+            && matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if f.captures.iter().any(|c| c.inner == l))
+    };
     let mut bodies = holders.by_body();
     bodies.retain_mut(|(d, list)| {
-        list.retain(|h| data(cx, *d, h.local));
+        list.retain(|h| data(cx, *d, h.local) && !own_capture(cx, *d, h.local));
         app_fn(cx, *d) && !list.is_empty()
     });
     if bodies.is_empty() {
