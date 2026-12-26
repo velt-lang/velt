@@ -317,7 +317,9 @@ fn check_offered(
             });
             Offered::Program(p)
         }
-        Some(Checked::Refused) => {
+        // Rewritten generated code is a module of the program: what its bodies' check finds, or
+        // doesn't, may be of code nothing asks for any more.
+        Some(Checked::Refused) if rewritten.is_none() => {
             sess.diagnostics.extend(diags);
             Offered::Refused
         }
