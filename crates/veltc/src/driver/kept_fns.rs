@@ -65,6 +65,11 @@ pub(super) struct Store {
 }
 
 impl Store {
+    /// Does this build take functions and leave none?
+    pub(super) fn only_taken(&self) -> bool {
+        self.piece.as_ref().is_some_and(|p| !p.makes) && self.check.is_none()
+    }
+
     fn other(&self, id: VersionId, at: usize) {
         let Some(others) = &self.others else { return };
         let version = self.kept.version(id);
@@ -340,6 +345,10 @@ pub(super) fn lowered(
     (store, scope, cache): (Arc<Store>, Key, &'static Cache),
     out: KeptAndMade,
 ) {
+    // It goes on as a build without the store does.
+    if store.only_taken() && out.taken.is_empty() {
+        return;
+    }
     if let Some(build) = &mut sess.kept_fns {
         build.lowered = Some(Lowered {
             cache,

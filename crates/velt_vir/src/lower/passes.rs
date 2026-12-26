@@ -267,7 +267,7 @@ pub(super) fn lower_program_kept<'h>(
             facts_only,
             may_sketch,
             want_seed,
-            records: opts.asked.is_some() || opts.kept.is_some() || beside,
+            records: opts.asked.is_some() || opts.kept.is_some_and(|k| !k.only_taken) || beside,
             records_all: opts.asked.is_some() || beside,
             beside,
         };
@@ -298,7 +298,7 @@ pub(super) fn lower_program_kept<'h>(
         }
         if let Some(kept) = opts.kept {
             cx.works = Some(Default::default());
-            cx.keeper = Some(std::rc::Rc::new(keep::Keeper::new(&cx, kept.from.clone())));
+            cx.keeper = Some(std::rc::Rc::new(keep::Keeper::new(&cx, kept)));
         }
         parts.done("start");
         cx.lower_all();

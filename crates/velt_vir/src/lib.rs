@@ -358,6 +358,9 @@ pub struct LowerOptions<'a> {
 pub struct Kept {
     pub from: std::sync::Arc<dyn KeptFunctions>,
     pub out: std::cell::RefCell<KeptAndMade>,
+    /// Functions are taken and none is left for the store: nothing is recorded, and the pass that
+    /// only finds the counted types, which sketches functions, asks nothing.
+    pub only_taken: bool,
 }
 
 /// A cycle-capable entry of a program, for the `perf/cycle-capable` lint

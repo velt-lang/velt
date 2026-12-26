@@ -492,6 +492,7 @@ fn lower_checked(
     let kept = store.as_ref().map(|s| velt_vir::Kept {
         from: s.0.clone(),
         out: Default::default(),
+        only_taken: s.0.only_taken(),
     });
     lower_opts.kept = kept.as_ref();
     let mut dev_opt = None;

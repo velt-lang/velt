@@ -132,6 +132,8 @@ pub struct MadeFunction {
 /// still asked about: so nothing here is borrowed while a question is answered.
 pub(in crate::lower) struct Keeper {
     pub(super) from: std::sync::Arc<dyn KeptFunctions>,
+    /// `Kept::only_taken`.
+    only_taken: bool,
     names: RefCell<Names>,
     /// What was read of what versions told, by where the store has it (a text is there once).
     told: RefCell<FxHashMap<(usize, usize), Option<Told>>>,
@@ -168,8 +170,9 @@ pub(super) struct Times {
 }
 
 impl Keeper {
-    pub(in crate::lower) fn new(cx: &Cx, from: std::sync::Arc<dyn KeptFunctions>) -> Keeper {
+    pub(in crate::lower) fn new(cx: &Cx, kept: &crate::Kept) -> Keeper {
         let start = Instant::now();
+        let from = kept.from.clone();
         from.start_pass();
         let names = RefCell::new(Names::of(cx));
         let times = Times {
@@ -178,6 +181,7 @@ impl Keeper {
         };
         Keeper {
             from,
+            only_taken: kept.only_taken,
             names,
             told: RefCell::default(),
             symbols: RefCell::default(),
@@ -190,6 +194,10 @@ impl Keeper {
     /// The stand-in for `fid`, built for `work`, when a kept version of it fits; `None`: it is to
     /// be lowered.
     pub(in crate::lower) fn take(&self, cx: &mut Cx, fid: FuncId, work: &Work) -> Option<Function> {
+        // Its calls alone are quicker made than a version is asked about.
+        if self.only_taken && cx.sketches() {
+            return None;
+        }
         // What is asked here is no function's that happens to be built around this one.
         let _apart = record::apart();
         let start = Instant::now();
@@ -464,6 +472,7 @@ impl Keeper {
                 out.linked.push(func.symbol.clone());
             }
         }
+        let records_none = records.functions().is_empty();
         let start = Instant::now();
         let mut texts = Texts::default();
         let frames = super::frame::Frames::of(cx, records);
@@ -477,6 +486,10 @@ impl Keeper {
         };
         let works = cx.works.take().unwrap_or_default();
         for (f, work) in &works {
+            // Of one that is not left for the store nobody asks.
+            if records_none && !is_taken.contains_key(f) {
+                continue;
+            }
             let extent = work_def(work).and_then(|d| cx.extent(d));
             if let (Some(e), Some(func)) = (extent, &cx.funcs[f.0 as usize]) {
                 out.extents.push((func.symbol.clone(), e));

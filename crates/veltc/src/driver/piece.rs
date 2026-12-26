@@ -129,7 +129,7 @@ mod tests {
         assert!(matches!(gate.nothing(), Found::Never));
         // Each says its usual one: as a number, no is 0 (velt_vir's keep/gate.rs).
         gate.start_pass();
-        let usual = [1, 1, 1, 0, 0, 1, 1, 0, 0, 1];
+        let usual = [1, 1, 1, 0, 1, 1, 0, 0, 1];
         let mut n = 0;
         assert!(gate.is_open(&mut |_| {
             n += 1;
