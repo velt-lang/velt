@@ -15,9 +15,8 @@ use std::sync::Mutex;
 const KNOWN: &[&str] = &[
     PAYS_WHOLE,
     "the program defines a symbol brand",
-    "the program adds a property with `Object.defineProperty`",
     "the program defines a global namespace",
-    "the program augments a module",
+    "the program adds to an interface of the unit's",
     "the program has a class named as one std's overloads look up",
     "`get message()` on a class extending `Error`",
     // `velt cache warm` makes the unit of the programs that do none of these.
@@ -280,6 +279,24 @@ fn a_build_without_the_unit_fails_unless_its_reason_is_known() {
     // Nothing said: a program that was built looked for a unit, one that doesn't parse did not.
     assert!(matches!(how("", true), How::Whole(_)));
     assert_eq!(how("error: expected `;`\n", false), How::NotReached);
+}
+
+/// A reason the compiler words anew fails the first golden that has it, and none may have it
+/// today: every one is looked up where it is said.
+#[test]
+fn every_known_reason_is_one_the_compiler_says() {
+    let said: String = [
+        include_str!("../../../velt_sema/src/units/disk.rs"),
+        include_str!("../../src/driver/units_pay.rs"),
+    ]
+    .iter()
+    .flat_map(|source| source.lines())
+    .filter(|l| !l.trim_start().starts_with("//"))
+    .collect();
+    for known in KNOWN {
+        let words = known.trim_start_matches("the program ");
+        assert!(said.contains(words), "nothing says `{known}` any more");
+    }
 }
 
 #[test]
