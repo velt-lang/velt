@@ -131,12 +131,16 @@ pub fn read(
     read
 }
 
-/// A build-stamp `file` entry for `file`: without a time, so it is hashed each time.
+/// A build-stamp `file` entry for `file`: the hash of its contents, and its size and time, by which an
+/// unchanged one isn't read again; without them for a file changed just now, whose time may not
+/// show the next change.
 pub(super) fn stamp_entry(file: &Path) -> String {
-    let bytes = std::fs::read(file).unwrap_or_default();
+    let stat = vpm::probe::stat(file).filter(|(_, time)| vpm::probe::is_settled(*time));
+    let hash = super::digest::content_hash(file);
     format!(
-        "file {}\t{}",
-        vpm::probe::content_hash(&bytes),
+        "file {}{}\t{}",
+        hash.unwrap_or_else(|| vpm::probe::content_hash(b"")),
+        stat.map_or_else(String::new, |(size, time)| format!(" {size} {time}")),
         vpm::relpath::absolute(file).display()
     )
 }
@@ -144,8 +148,17 @@ pub(super) fn stamp_entry(file: &Path) -> String {
 /// Are the files of `inputs` ([`stamp_entry`]) what they were?
 pub fn inputs_hold(inputs: &[String]) -> bool {
     (inputs.iter()).all(|entry| {
-        let path = entry.split_once('\t').map(|(_, path)| Path::new(path));
-        path.is_some_and(|p| stamp_entry(p) == *entry)
+        let Some((head, path)) = entry.split_once('\t') else {
+            return false;
+        };
+        let mut fields = head.splitn(3, ' ').skip(1);
+        let (hash, stat) = (fields.next(), fields.next());
+        let now = vpm::probe::stat(Path::new(path)).map(|(n, t)| format!("{n} {t}"));
+        if stat.is_some() && stat == now.as_deref() {
+            return true;
+        }
+        let bytes = std::fs::read(path).unwrap_or_default();
+        hash == Some(vpm::probe::content_hash(&bytes).as_str())
     })
 }
 

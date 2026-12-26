@@ -4,6 +4,69 @@ use super::*;
 
 const MANIFEST: &str = "import type { Package } from \"velt/package\";\nexport const pkg: Package = { name: \"p\", version: \"1.0.0\", native: { c: { tiny: { sources: [\"native/a.c\"], defines: { X: \"1\" } } } } };\n";
 
+/// The key, by the contents of every file.
+fn full_key(req: &CBuildRequest) -> Result<String, String> {
+    key(req, &|path| std::fs::read(path).map_err(|e| e.to_string()))
+}
+
+/// A build with nothing changed reads no C source, and one with a change is as new: other text of the
+/// same length, a file more, one less, and a change made within the last two seconds, which the
+/// times may not show.
+#[test]
+fn unchanged_sources_are_read_once() {
+    use std::time::{Duration, SystemTime};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = &tmp.path().join("p");
+    std::fs::create_dir_all(root.join("native")).unwrap();
+    std::fs::write(root.join("package.velt"), MANIFEST).unwrap();
+    let write = |name: &str, text: &str, ago: u64| {
+        let path = root.join("native").join(name);
+        std::fs::write(&path, text).unwrap();
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        let time = SystemTime::now() - Duration::from_secs(ago);
+        file.set_modified(time).unwrap();
+    };
+    write("a.c", "int a;\n", 90);
+    write("a.h", "int h;\n", 90);
+    let manifest = Manifest::parse(MANIFEST).unwrap();
+    let req = CBuildRequest {
+        root,
+        manifest: &manifest,
+        target: "x86_64-unknown-linux-gnu",
+        out: &tmp.path().join("out/bundle"),
+        origin: NativeOrigin::BuiltFromSource,
+        velt_h: None,
+        compiling: &|| {},
+        first_for_target: &|| {},
+    };
+    let read = std::cell::Cell::new(0);
+    // The files read for the key, which is always the one by their contents.
+    let ask = || {
+        let found = current_key(&req, &|path| {
+            read.set(read.get() + 1);
+            std::fs::read(path)
+        });
+        assert_eq!(found.unwrap(), full_key(&req).unwrap());
+        read.take()
+    };
+    assert_eq!(ask(), 2, "the first build");
+    assert_eq!(ask(), 0, "nothing changed");
+    write("a.c", "int b;\n", 60);
+    assert_eq!((ask(), ask()), (2, 0), "as long as before");
+    write("b.h", "", 60);
+    assert_eq!((ask(), ask()), (3, 0), "a file more");
+    std::fs::remove_file(root.join("native/b.h")).unwrap();
+    assert_eq!((ask(), ask()), (2, 0), "and gone again");
+    write("a.c", "int c;\n", 0);
+    assert_eq!((ask(), ask()), (2, 2), "changed just now");
+    write("a.c", "int c;\n", 60);
+    ask();
+    let states = req.out.with_extension("states");
+    let text = std::fs::read_to_string(&states).unwrap();
+    std::fs::write(&states, &text[..text.len() - 9]).unwrap();
+    assert_eq!((ask(), ask()), (2, 0), "a damaged note");
+}
+
 /// What makes a bundle stale, and what doesn't; no zig runs for it.
 #[test]
 fn the_key_covers_what_a_library_is_built_from() {
@@ -16,7 +79,7 @@ fn the_key_covers_what_a_library_is_built_from() {
     std::fs::write(root.join("native/a.inc"), "int b;\n").unwrap();
     let key_of = |text: &str, target: &str| {
         let manifest = Manifest::parse(text).unwrap();
-        key(&CBuildRequest {
+        full_key(&CBuildRequest {
             root,
             manifest: &manifest,
             target,
@@ -112,7 +175,7 @@ fn the_key_covers_the_target_s_platforms() {
             compiling: &|| {},
             first_for_target: &|| {},
         };
-        key(&req).unwrap()
+        full_key(&req).unwrap()
     };
     let (linux, windows) = ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc");
     let manifest = Manifest::parse(MANIFEST).unwrap();
@@ -355,7 +418,7 @@ fn a_compile_reads_velt_h_and_its_key_covers_it() {
     assert!(check_reads(&root, (&zig, None, with), "native/a.c", &reads("other.h")).is_err());
     let manifest = Manifest::parse(MANIFEST).unwrap();
     let key_with = |velt_h: Option<&Path>| {
-        key(&CBuildRequest {
+        full_key(&CBuildRequest {
             root: &root,
             manifest: &manifest,
             target: "x86_64-unknown-linux-gnu",

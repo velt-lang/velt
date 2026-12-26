@@ -100,7 +100,26 @@ fn the_stamp_has_the_package_files_a_check_read() {
     stamp_inputs(&checked, &mut inputs);
     let hash = vpm::probe::content_hash(b"int f(int a);\n");
     let path = vpm::relpath::absolute(&header);
+    // Written just now, so by its contents alone; later by its size and time as well.
     assert_eq!(inputs, [format!("file {hash}\t{}", path.display())]);
+    assert!(inputs_hold(&inputs));
+    let changed = |ago: u64| {
+        let file = std::fs::File::options().write(true).open(&header);
+        let time = std::time::SystemTime::now() - std::time::Duration::from_secs(ago);
+        file.unwrap().set_modified(time).unwrap();
+    };
+    changed(60);
+    inputs.clear();
+    stamp_inputs(&checked, &mut inputs);
+    let (size, time) = vpm::probe::stat(&header).unwrap();
+    let entry = format!("file {hash} {size} {time}\t{}", path.display());
+    assert_eq!(inputs, [entry]);
+    assert!(inputs_hold(&inputs));
+    changed(30);
+    assert!(inputs_hold(&inputs), "the same text at another time");
+    std::fs::write(&header, "int g(int a);\n").unwrap();
+    changed(20);
+    assert!(!inputs_hold(&inputs), "another text of the same length");
 }
 
 #[test]
