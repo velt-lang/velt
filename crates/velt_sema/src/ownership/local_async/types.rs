@@ -239,6 +239,13 @@ pub(super) fn union_members(cx: &Ctx, t: TyId) -> Option<Vec<TyId>> {
     Some(members.into_iter().filter(plain).collect())
 }
 
+/// What a value of class, struct or union `d<args>` holds ([`adt_parts_below`], with every
+/// class that extends `d`).
+pub(super) fn adt_parts(cx: &mut Ctx, d: crate::hir::DefId, args: &[TyId]) -> Vec<TyId> {
+    let below = cx.local_async.below(cx);
+    adt_parts_below(cx, d, args, below.get(&d).map_or(&[], |b| b))
+}
+
 /// What a value of class, struct or union `d<args>` holds: its fields (with those of every
 /// subclass in `below`, whose own parameters are not followed) or its variants' payloads. The
 /// classes come from a map built once ([`subclass_map`]), where a walk over every definition per
@@ -361,9 +368,16 @@ fn add_subclasses(
     }
 }
 
+/// Every class that extends `d`, directly or not, as [`super::WholeProgram`] found them.
+pub(super) fn subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefId> {
+    let below = cx.local_async.below(cx);
+    below.get(&d).cloned().unwrap_or_default()
+}
+
 /// Every class that extends `d`, directly or not: a walk over every definition, so what asks it of
-/// each type the program holds takes [`subclass_map`] once instead.
-pub(crate) fn subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefId> {
+/// each type the program holds takes [`subclass_map`] once instead. For checks that run while
+/// classes are still made: [`subclasses`] keeps what it found.
+pub(crate) fn subclasses_now(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefId> {
     if cx.units_stage == crate::units::Stage::App {
         // From std's summary and the app's definitions ([`subclass_map`]).
         let mut out = cx.unit_sums.subclasses.get(&d).cloned().unwrap_or_default();

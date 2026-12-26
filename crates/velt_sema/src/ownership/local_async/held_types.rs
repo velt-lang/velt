@@ -42,8 +42,6 @@ pub(super) struct HeldTypes {
     shares: RefCell<FxHashMap<TyId, bool>>,
     /// Each type met in one: one step of `held`.
     parts: RefCell<FxHashMap<TyId, Part>>,
-    /// The classes that extend each class.
-    below: OnceCell<FxHashMap<DefId, Vec<DefId>>>,
     /// The types that implement each interface.
     impls: OnceCell<FxHashMap<DefId, Vec<TyId>>>,
 }
@@ -128,7 +126,7 @@ impl HeldTypes {
     fn parts(&self, cx: &mut Ctx, t: TyId) -> Vec<TyId> {
         match cx.ty.kind(t).clone() {
             TyKind::Adt(d, args) => {
-                let below = self.below.get_or_init(|| types::subclass_map(cx));
+                let below = cx.local_async.below(cx);
                 let below = below.get(&d).map_or(&[][..], |b| b);
                 types::adt_parts_below(cx, d, &args, below)
             }

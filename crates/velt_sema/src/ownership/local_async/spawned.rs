@@ -97,6 +97,7 @@ struct Lost {
 /// Report the changes spawned calls lose (module docs). After the captures' and arguments' modes
 /// are final: a value moved into the task is the task's own.
 pub(crate) fn check_spawned_changes(cx: &mut Ctx) {
+    cx.local_async = Default::default();
     let fns: Vec<DefId> = (cx.unit_fns().into_iter())
         .filter(|&d| !in_library(cx, d))
         .collect();
@@ -113,14 +114,14 @@ pub(crate) fn check_spawned_changes(cx: &mut Ctx) {
         return;
     }
     crate::body::lazy_std::prepare_walk(cx);
-    let lits = Rc::new(targets::Literals::scan(cx));
+    let lits = super::WholeProgram::literals(cx);
     // First as if any field might hold what is stored nowhere: that finds every change there is
     // and more, and the fields' scan reads the whole program (`fed.rs`).
     if !check_sites(cx, &fns, &sites, &lits, None) {
         return;
     }
     let keyed = super::keyed::keyed_fields(cx, &lits, &[]);
-    let fed = super::fed::fed_fields(cx, keyed.keys().copied().collect());
+    let fed = super::WholeProgram::fed(cx, keyed.keys().copied());
     check_sites(cx, &fns, &sites, &lits, Some((keyed, fed)));
 }
 

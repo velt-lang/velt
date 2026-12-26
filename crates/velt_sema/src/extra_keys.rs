@@ -260,7 +260,7 @@ pub(crate) fn added_classes(cx: &Ctx, types: &[TyId]) -> Vec<String> {
         let Some((d, _)) = cx.class_of(t).filter(|(d, _)| class_keeps(cx, *d)) else {
             continue;
         };
-        let all = std::iter::once(d).chain(crate::ownership::subclasses(cx, d));
+        let all = std::iter::once(d).chain(crate::ownership::subclasses_now(cx, d));
         out.extend(all.filter_map(|d| cx.adt(d).map(|a| a.qual_name.clone())));
     }
     out.sort_unstable();
@@ -280,7 +280,7 @@ impl Ctx<'_> {
     /// instance where no class extends it: the copy has the fields of the type written.
     pub(crate) fn spreads_extra_keys(&self, d: DefId) -> bool {
         may_get_keys(self, d)
-            || self.may_gain_field(d) && crate::ownership::subclasses(self, d).is_empty()
+            || self.may_gain_field(d) && crate::ownership::subclasses_now(self, d).is_empty()
     }
 }
 
@@ -393,7 +393,7 @@ pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
         out.push(own);
         // An instance of a class may be one of a class that extends it.
         if class_keeps(cx, own) {
-            out.extend(crate::ownership::subclasses(cx, own));
+            out.extend(crate::ownership::subclasses_now(cx, own));
             continue;
         }
         for &d in alike.get(&field_names(cx, own)).into_iter().flatten() {
