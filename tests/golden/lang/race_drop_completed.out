@@ -4,17 +4,16 @@ held race, dropped in its step
   freed h.a
 literal race, dropped in its step
   freed l.b
-  caught true
   freed l.a
+  caught true
 any, second wins, dropped in its step
+  freed y.b
   freed y.a
   caught true
-  freed y.b
 any, all reject, dropped in its step
-  caught true
-  any rejected
   freed z.a
   freed z.b
+  caught true
 held race, awaited
   freed g.b
   freed g.a

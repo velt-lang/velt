@@ -1,9 +1,9 @@
-//! `new Promise<T, E>((resolve, reject) => …)`: a call of the prelude's `promiseNew`
-//! (`promiseNewResolving` for an executor that leaves out `reject`, or both), unless a class named `Promise` is in scope. `T` and `E` come from the
-//! type arguments, else from the expected type. Without a written `E` the promise rejects with
-//! what `reject` is called with and what the executor throws (#4047), as JavaScript's does: both
-//! add to the errors of its site (`FnCx::open_reject`). Without any type, `promiseNew`'s own are
-//! inferred from the executor.
+//! `new Promise<T, E>((resolve, reject) => …)`: a call of the prelude's `promiseNew`, or of
+//! `promiseNewResolving` where the executor leaves `reject` out, unless a class named `Promise` is in
+//! scope. `T` and `E` come from the type arguments, else from the expected type. Without a written
+//! `E` the promise rejects with what `reject` is called with and what the executor throws (#4047),
+//! as JavaScript's does: both add to the errors of its site (`FnCx::open_reject`). Without any type,
+//! `promiseNew`'s own are inferred from the executor.
 //!
 //! The executor must be an arrow-function literal: its `resolve` and `reject` are heap closures
 //! the prelude makes, so the literal may keep them (`FnInfo::keeps_fn_params`).
