@@ -289,8 +289,8 @@ impl Cx<'_> {
     /// VIR field index of HIR field `i` of a struct/tuple value or class object `t` (after the
     /// vtable pointer, skipping `void` fields). Meaningless for a `void` field itself.
     pub(super) fn vir_field(&mut self, t: TyId, i: u32) -> u32 {
-        let (tys, base): (std::rc::Rc<[TyId]>, u32) = match self.kind(t) {
-            TyKind::Tuple(es) => (es.into(), self.tuple_view_base(t)),
+        let (tys, base): (std::rc::Rc<[TyId]>, u32) = match *self.raw_kind(t) {
+            TyKind::Tuple(ref es) => (es.as_slice().into(), self.tuple_view_base(t)),
             TyKind::Adt(d, _) if self.is_class(t) => {
                 let mut base = self.obj_field_base(t);
                 // Past the key order record (class_order.rs).
@@ -300,7 +300,7 @@ impl Cx<'_> {
                 (self.fields_of(t), base)
             }
             TyKind::Adt(..) => (self.fields_of(t), 0),
-            k => ice(format_args!("field of {k:?}")),
+            ref k => ice(format_args!("field of {k:?}")),
         };
         // Past the fields: a struct's presence flags (`Cx::part_types`, `Cx::presence_slot`),
         // stored after them in field order.

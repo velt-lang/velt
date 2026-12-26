@@ -2,7 +2,7 @@
 //! (struct, class, enum, function), whether it is a class, a C-like enum, a union or a C pointer,
 //! and whether `T | null` of it is one word with null for none (the null niche, types.rs).
 
-use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
+use velt_sema::hir::{self, AdtKind, DefId, Mentions, TyId, TyKind};
 use velt_sema::Walked;
 
 use super::whole::Whole;
@@ -472,6 +472,12 @@ impl Cx<'_> {
     /// [`subst`](Self::subst) without canonicalizing.
     pub(super) fn subst_raw(&mut self, t: TyId, targs: &[TyId]) -> TyId {
         if targs.is_empty() {
+            return t;
+        }
+        // Most types asked about are the program's own fields', with nothing to replace.
+        let may = |what| self.types.may_mention(t, what);
+        if !may(Mentions::PARAM) && !may(Mentions::OP) {
+            debug_assert_eq!(self.subst_in(t, targs, &mut Walked::default()), t);
             return t;
         }
         self.subst_in(t, targs, &mut Walked::default())
