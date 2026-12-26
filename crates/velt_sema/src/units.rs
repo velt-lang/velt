@@ -74,6 +74,10 @@ pub struct Summaries {
     pub(crate) installers: rustc_hash::FxHashMap<crate::hir::DefId, Vec<usize>>,
     /// The unit's code that reads a `shared` value (`Ctx::frozen_reads`, [`app_reads_shared`]).
     pub(crate) shared_readers: Users,
+    /// The unit's code that calls a property as a method, by its name (`o.f()`), and by a key that
+    /// isn't written (`o[k]()`): `iface_method_values::MethodValues::called` and `called_computed`.
+    pub(crate) called: rustc_hash::FxHashMap<String, Users>,
+    pub(crate) called_computed: Users,
     /// What each of the unit's functions gives a type an error set from (`FnCx::throw_check`: a
     /// `catch` variable, a call's `Promise<T, E>`), with the error type given: the program may
     /// make it throw more (`throws::std_callers`), and the function is then checked again
@@ -274,7 +278,7 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, asked, impls, member_readers, typed_throws,
+        json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, called, called_computed, asked, impls, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised, known,
         converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, value_of_classes, gives_options, places, slots,
         generated_fns, leading_calls, leading_field_calls, host_fns, closures, private_fns, shares_lock, union_uses,
