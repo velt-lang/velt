@@ -460,8 +460,8 @@ fn decide(
     if recursive {
         // A copy of a recursive function adds to its body, which stays: only a small entry
         // called from a loop is worth one (module docs).
-        let ok = site.in_loop && size <= RECURSIVE_COST && site.adds <= site.room;
-        return ok.then_some(Decision::Charged(site.adds));
+        let ok = site.in_loop && size <= RECURSIVE_COST && size <= site.room;
+        return ok.then_some(Decision::Charged(size));
     }
     let limit = if site.in_loop && site.nested && !site.passes_static {
         NESTED_LOOP_COST
@@ -472,7 +472,7 @@ fn decide(
     } else {
         SMALL_COST
     };
-    (size <= limit && site.adds <= site.room).then_some(Decision::Charged(site.adds))
+    (size <= limit && size <= site.room).then_some(Decision::Charged(size))
 }
 
 /// Whether `func` calls nothing but functions that never return (its checks' reports).

@@ -244,8 +244,8 @@ fn translate_once(
 ) -> CodegenResult<Attempt> {
     let frontend_config = module.target_config();
     let triple = module.isa().triple();
-    let far_addresses = matches!(triple.architecture, Architecture::Aarch64(_))
-        && triple.binary_format == BinaryFormat::Coff;
+    let arm64 = matches!(triple.architecture, Architecture::Aarch64(_));
+    let far_addresses = arm64 && triple.binary_format == BinaryFormat::Coff;
     let rounding_instructions = rounding::has_rounding_instructions(module.isa());
     let byte_shuffles = simd::has_byte_shuffles(module.isa());
     let mut builder = FunctionBuilder::new(func, builder_ctx);
@@ -286,6 +286,9 @@ fn translate_once(
     };
     translator.run()?;
     translator.builder.seal_all_blocks();
+    if arm64 {
+        even_out_slots(translator.builder.func);
+    }
     translator.builder.finalize();
     let mut demote = translator.demote;
     demote.sort_unstable();
@@ -369,6 +372,22 @@ fn single_assignments(function: &vir::Function, in_memory: &[bool]) -> Vec<bool>
         .zip(in_memory)
         .map(|(&w, &mem)| w == 1 && !mem)
         .collect()
+}
+
+/// Makes the stack slots of `func` end at a multiple of 16 bytes. Cranelift puts the registers it
+/// spills right after them, and arm64 loads and stores a vector register at an offset only where
+/// it is a multiple of its 16 bytes: past an odd number of words, every spill and reload of one
+/// took an instruction more to make the offset.
+fn even_out_slots(func: &mut ir::Function) {
+    let word = |at: u32| at.next_multiple_of(8);
+    let end = (func.sized_stack_slots.values()).fold(0u32, |at, s| {
+        // As Cranelift lays them out: in order, each at a word or its own alignment.
+        at.next_multiple_of(8.max(1 << s.align_shift)) + s.size
+    });
+    if word(end) % 16 != 0 {
+        let pad = StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3);
+        func.create_sized_stack_slot(pad);
+    }
 }
 
 /// The most bytes the memory locals of a function take: what Cranelift's signed 32-bit frame
