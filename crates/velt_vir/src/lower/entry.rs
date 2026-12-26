@@ -341,12 +341,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.report_uncaught_with(|lw, buf| lw.push_error_text(buf, ep, err));
     }
 
-    /// [`Self::report_uncaught`] of an error whose header and message are `text`
-    /// (`TypeError: …`), written without the error object.
-    pub(super) fn report_uncaught_text(&mut self, text: &str) {
-        self.report_uncaught_with(|lw, buf| lw.push_text(buf, text));
-    }
-
     pub(super) fn report_uncaught_with(&mut self, error_text: impl FnOnce(&mut Self, &Operand)) {
         // Only the first uncaught error is reported: another thread failing at the same time
         // waits for the process to end.

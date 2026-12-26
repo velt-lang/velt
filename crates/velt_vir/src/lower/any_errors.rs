@@ -586,8 +586,7 @@ impl FnLower<'_, '_> {
         }
         if !self.throw_type_error_text(msg) {
             // No `catch` takes it after all (no TypeError class loaded): the program stops.
-            self.panic_msg("TypeError: an element of the array is not of its element type");
-            self.terminate(Terminator::Unreachable);
+            self.uncaught_type_error("an element of the array is not of its element type");
         }
     }
 
@@ -608,16 +607,15 @@ impl FnLower<'_, '_> {
         }
         if !self.routes_type_error() {
             match msg {
-                CastText::One(msg) => self.panic_msg(&format!("TypeError: {msg}")),
+                CastText::One(msg) => self.uncaught_type_error(&msg),
                 CastText::ByTag(tag, msgs) => {
                     let words = |m: &String| super::srcloc::panic_words(&format!("TypeError: {m}"));
                     let msgs = msgs.iter().map(words).collect();
                     let text = self.text_by_tag(tag, msgs);
                     let at = self.operand_addr(text, Ty::Agg(vir::STR_AGG));
-                    self.panic_call(at);
+                    self.uncaught_type_error_at(at);
                 }
             }
-            self.terminate(Terminator::Unreachable);
             return;
         }
         if let Some((slot, at)) = self.cast_error_slot() {
