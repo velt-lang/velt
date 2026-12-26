@@ -212,7 +212,9 @@ pub(super) fn lower_program_kept<'h>(
         // (`Cx::drain`).
         cx.func(Work::Main);
         cx.drain(true);
-        cx.build_iface_glues();
+        while cx.build_iface_glues() {
+            cx.drain(true);
+        }
         cx.build_fn_tables();
         lower_profile::end_pass(pass, pass_start.elapsed());
         cx.shapes_close();

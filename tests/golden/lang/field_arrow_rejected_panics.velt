@@ -1,0 +1,25 @@
+// An arrow in a class field that changes its own object, rejected with while the object is still used
+// here: the task would change a copy.
+async function use(p: Promise<number, any>): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    await (e as any)(1);
+  }
+}
+
+class Counter {
+  n = 0;
+  add = async (x: number): Promise<void> => {
+    this.n += x;
+  };
+}
+
+async function main(): Promise<void> {
+  const counter = new Counter();
+  await spawn(use(Promise.reject<number>(counter.add as any)));
+  await counter.add(1);
+  console.log(counter.n);
+}
+
+await main();
