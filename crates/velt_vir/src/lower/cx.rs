@@ -232,6 +232,8 @@ pub(super) struct Cx<'h> {
     pub(super) untracked: cyclic::Cyclic<DefId>,
     /// HIR nodes of the standard-library functions `tracks_caller` scanned (track_caller.rs).
     pub(super) tracked_size: FxHashMap<DefId, usize>,
+    /// Memoized `keeps_param` answers (kept_params.rs).
+    pub(super) kept_params: FxHashMap<(DefId, u32), bool>,
     /// Memoized `quiet` answers, per level (quiet.rs).
     pub(super) quiet: cyclic::Cyclic<(DefId, quiet::Quiet)>,
     /// The functions that return no promise unstarted (`returns_lazy`, async_fn/lazy_return.rs).
