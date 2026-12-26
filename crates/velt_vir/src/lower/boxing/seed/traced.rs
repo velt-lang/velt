@@ -32,6 +32,8 @@ pub(super) struct TracedSeed {
     pub frames: Vec<(String, Vec<String>)>,
     /// The program has weak maps.
     pub weak: bool,
+    /// Building the trace glue makes some of the closures.
+    pub by_glue: bool,
 }
 
 /// The types `envs` has in it.
@@ -89,7 +91,12 @@ impl Cx<'_> {
         if !weak {
             frames.clear();
         }
-        TracedSeed { envs, frames, weak }
+        TracedSeed {
+            envs,
+            frames,
+            weak,
+            by_glue: false,
+        }
     }
 
     /// The closures of `envs` this program has too, as a pass finds them (`closures_by_key`), by the
