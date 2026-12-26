@@ -1,0 +1,3 @@
+. /home/user/b9/env.sh; export CARGO_BUILD_JOBS=4
+b() { cd $D/bis; git checkout -q --detach $1 || { echo "error: checkout"; exit 1; }; git ls-files 'crates/velt_vir/**/*.rs' | xargs touch; export CARGO_TARGET_DIR=$D/relct; cargo build --release -p veltc --bin velt > $D/rel-$2.log 2>&1 && cargo build --release -p velt_support >> $D/rel-$2.log 2>&1 && mkdir -p $D/$2 && cp $D/relct/release/velt $D/relct/release/libvelt_support* $D/$2/ && echo "$2 $($D/$2/velt --version)" || { echo "error: $2"; grep -E "^error" -A8 $D/rel-$2.log | head -30; exit 1; }; }
+b d82c2d6f9e62ffb0b6b1c4f503bcde962ba44b62 ronce; git checkout -q claude/can-throw-once; echo FINISHED
