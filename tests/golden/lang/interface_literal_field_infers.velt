@@ -1,0 +1,67 @@
+// A type argument that only a property of an object literal gives, where the parameter is an
+// interface with a method (#7462). Another argument that gives it comes first, as in TypeScript.
+
+interface G<T> {
+  n(): number;
+  one: T;
+}
+interface Many<T, U> {
+  n(): number;
+  list: T[];
+  pair?: { a: T; b: U };
+  on?(x: U): void;
+}
+interface Src<T> {
+  next(): Promise<T>;
+  label: string;
+  init: T;
+}
+
+interface Col<T, K extends keyof T> {
+  render(v: T): string;
+  key: K;
+  row: T;
+}
+
+function g<T>(s: G<T>): T {
+  return s.one;
+}
+function or<T>(s: G<T>, other: T | null): T {
+  return other ?? s.one;
+}
+function map<T, U>(s: G<T>, f: (x: T) => U): U {
+  return f(s.one);
+}
+function many<T, U>(s: Many<T, U>): string {
+  return `${s.list.length} ${s.pair === undefined ? "none" : String(s.pair.b)}`;
+}
+function withDefault<T = string>(s: G<T>): T {
+  return s.one;
+}
+function two<T>(a: G<T>, b: G<T>): T[] {
+  return [a.one, b.one];
+}
+function cell<T, K extends keyof T>(c: Col<T, K>): T[K] {
+  return c.row[c.key];
+}
+async function first<T>(s: Src<T>): Promise<T> {
+  return s.init;
+}
+
+const one = "short";
+const row = { id: 3 };
+
+console.log(g({ n: () => 1, one: 5 }) + 1);
+console.log(g({ n: () => 1, one }).toUpperCase());
+console.log(g({ n: () => 1, one: row }).id);
+console.log(g({ n: () => 1, one: [1, 2] }).length);
+console.log(g({ n: () => 1, one: { a: "x" } }).a);
+console.log(or({ n: () => 1, one: 5 }, null), or({ n: () => 1, one: 5 }, 6));
+console.log(or<string | number>({ n: () => 1, one: "a" }, 6));
+console.log(map({ n: () => 1, one: 5 }, (x) => x.toFixed(1)));
+console.log(many({ n: () => 1, list: ["a", "b"], pair: { a: "c", b: true } }));
+console.log(many<number, string>({ n: () => 1, list: [1] }));
+console.log(withDefault({ n: () => 1, one: 7 }) * 2);
+console.log(two({ n: () => 1, one: 1 }, { n: () => 2, one: 2 }).join());
+console.log(cell({ render: (v) => "r", key: "id", row: { id: 7, s: "x" } }) + 1);
+console.log(await first({ next: () => new Promise<never>(() => {}), label: "l", init: 4 }));
