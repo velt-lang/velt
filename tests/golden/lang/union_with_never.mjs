@@ -131,3 +131,6 @@ const slot = new Slot([
 console.log(slot.held.length, slot.text());
 const nothing = null;
 console.log(first(none, nothing) ?? "nothing");
+const orNull = first;
+console.log(orNull(none, "c"), orNull(none, undefined));
+console.log(orNull(none, null), orNull(none, "d"));
