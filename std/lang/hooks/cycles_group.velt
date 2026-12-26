@@ -8,7 +8,7 @@
 // collection frees garbage (cycles_collect.velt): pinned, disposed of, their fields dropped, then
 // their blocks. After disposes the count is made again, with what those attached to the garbage.
 
-import { addressCall3, addressCallWord, fnAddress } from "velt/lang/intrinsics";
+import { addressCall3, addressCallWord, fnAddress, inline } from "velt/lang/intrinsics";
 import { free, ld, st, vat, vecPop, vlen, vpush, vroom, vset, vtruncate } from "./weak_mem";
 import { BLOCK, D_DISPOSE, D_TRACE, descOf } from "./cycles_table";
 import {
@@ -24,15 +24,17 @@ import { noteCollection } from "./cycles_stats";
 import { pin } from "./cycles_walks";
 import {
   NEW,
-  ONE,
+  OWN,
   R_BLOCKS,
   R_FREED,
   R_MEMBERS,
   R_SET,
   R_STACK,
-  lower,
-  note,
+  isOwn,
+  lowerOwn,
   noteOf,
+  noteOwn,
+  ownOf,
 } from "./cycles_notes";
 import * as ts from "./cycles_roots";
 
@@ -44,7 +46,7 @@ export function group(set: usize, r: usize, members: usize): usize {
   const n = vlen(members);
   for (let j: usize = 0; j < n; j++) {
     const s = vat(members, j);
-    note(s, ts.countOf(ts.slotObject(s)));
+    noteOwn(s, ts.countOf(ts.slotObject(s)));
   }
   for (let j: usize = 0; j < n; j++) {
     trace(vat(members, j), fnAddress(visitMember), r);
@@ -89,7 +91,7 @@ export function buryFound(r: usize, dead: usize): void {
 
 /** `dead` with the object in slot `s` (and its descriptor), if it has no reference left. */
 export function collectDead(dead: usize, s: usize): usize {
-  if (ts.slotRefs(s) !== ONE) {
+  if (ts.slotRefs(s) !== OWN) {
     return dead;
   }
   ts.setSlotRefs(s, ts.REFS_DEAD);
@@ -114,13 +116,13 @@ export function trace(s: usize, visit: usize, r: usize): void {
  */
 export function mark(r: usize, members: usize): void {
   blocksHeld(r + R_BLOCKS);
-  traceBlocks(r + R_BLOCKS, fnAddress(visitMark), r);
+  traceBlocks(r + R_BLOCKS, fnAddress(visitOwn), r);
   markStack(r);
   const n = vlen(members);
   for (let j: usize = 0; j < n; j++) {
     const s = vat(members, j);
     const v = ts.slotRefs(s);
-    if (v > ONE && v < ts.REFS_DEAD) {
+    if (v !== OWN && isOwn(v)) {
       ts.setSlotRefs(s, ts.REFS_LIVE);
       st(r + R_STACK, vpush(ld(r + R_STACK), s));
     }
@@ -131,22 +133,32 @@ export function mark(r: usize, members: usize): void {
 
 function markStack(r: usize): void {
   while (vlen(ld(r + R_STACK)) !== 0) {
-    trace(vecPop(r + R_STACK), fnAddress(visitMark), r);
+    trace(vecPop(r + R_STACK), fnAddress(visitOwn), r);
   }
 }
 
 /** `child` is reached from a live object: it is live, and traced in its turn. */
 export function visitMark(ctx: u64, child: u64, t: u64): void {
-  const d = child === 0 ? 0 : descOf(t as usize);
+  reached(ctx as usize, child as usize, t as usize, false);
+}
+
+/** `visitMark` in the check of a group: a member. */
+function visitOwn(ctx: u64, child: u64, t: u64): void {
+  reached(ctx as usize, child as usize, t as usize, true);
+}
+
+@inline("always")
+function reached(r: usize, child: usize, t: usize, members: bool): void {
+  const d = child === 0 ? 0 : descOf(t);
   if (d === 0) {
     return;
   }
-  const r = ctx as usize;
   if (d === BLOCK) {
-    blockLive(r + R_BLOCKS, child as usize, t as usize);
+    blockLive(r + R_BLOCKS, child, t);
     return;
   }
-  const s = noteOf(child as usize, ld(r + R_SET));
+  const set = ld(r + R_SET);
+  const s = members ? ownOf(child, set) : noteOf(child, set);
   if (s !== 0) {
     ts.setSlotRefs(s, ts.REFS_LIVE);
     st(r + R_STACK, vpush(ld(r + R_STACK), s));
@@ -164,7 +176,7 @@ function visitMember(ctx: u64, child: u64, t: u64): void {
     blockLess(r + R_BLOCKS, child as usize, t as usize);
     return;
   }
-  lower(ts.numberOf(child as usize), ld(r + R_SET));
+  lowerOwn(child as usize, ld(r + R_SET));
 }
 
 /** Pins the garbage `dead` (pairs: object, descriptor) from pair `from` on, and runs its disposes. */
@@ -205,7 +217,7 @@ function dispose(set: usize, r: usize, found: usize): usize {
       }
       const s = ts.slotAt(at);
       // Less the pin.
-      note(s, ts.countOf(o) - 1);
+      noteOwn(s, ts.countOf(o) - 1);
       slots = vpush(slots, s);
     }
     st(r + R_MEMBERS, slots);
@@ -273,9 +285,9 @@ function visitDisposed(ctx: u64, child: u64, t: u64): void {
   }
   if (ts.slotRefs(s) === NEW) {
     const k = ts.countOf(o);
-    note(s, k === 0 ? 0 : k - 1);
+    noteOwn(s, k === 0 ? 0 : k - 1);
     st(r + R_MEMBERS, vpush(ld(r + R_MEMBERS), s));
     return;
   }
-  lower(n, set);
+  lowerOwn(o, set);
 }

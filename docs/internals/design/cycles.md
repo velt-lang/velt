@@ -600,14 +600,16 @@ When the first pass over the whole set finds that most of what joined is freed a
 collection isn't made then.
 
 Its first pass looks only at the objects that joined since the last search (`cycles_young.velt`): most
-garbage is among them, and the live ones found before cost nothing but a look at their slots. A step takes
-the next 64 slots and what the new objects in them reach among the new ones, up to 512 objects, counts the
-references to that group from the objects as they are, and frees what has none but from the group's
-garbage: the check of a group that every search makes, so it is as sound. The others are marked live and are new no more.
-Where the pass freed at least half of what it looked at, and what is left of the joins is at most half the
-threshold, the collection ends there. The other passes follow where it did not, and in every eighth
-collection, for the garbage among the older objects. A loop that only makes garbage in small rings beside 100,000
-live objects takes a little less time than with whole collections. A smaller set is collected whole, in at most a few milliseconds.
+garbage is among them. A step takes the next 64 slots, and the new objects those lead to, as one group:
+it counts the references to each from outside the group and frees those with none. Only members of the group are followed (their notes
+have a range of their own, `OWN`), so what a live member leads to makes no step longer. After the pass the
+set holds what is left; where it did not grow by its threshold, the collection ends there: what joined
+was freed, by the pass or by its count. The other passes follow where it grew, which garbage among the older objects makes
+it do. After a pass that freed less than half of what it looked at the next 7 searches begin without it.
+
+The next share comes when another 256 objects of the program's joined. Those that the search itself adds don't count,
+or one search would run within a few allocations. A smaller set is collected whole, in at most a few
+milliseconds.
 
 A search ends early when a collection of the whole set starts, or the set is given up at its task's
 end. The bound is on the search, not on a group: a dead ring of 100,000 objects is counted and freed in one
