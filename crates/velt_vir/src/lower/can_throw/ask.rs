@@ -172,8 +172,13 @@ impl Cx<'_> {
     /// Does velt_sema count what a trap throws (`Program::proxy_field_errors`), or may an accessor
     /// read through a view of its object throw?
     pub(in crate::lower) fn trap_errors(&mut self) -> bool {
-        let views = |cx: &mut Self| record::answer("views_throw", (), |o| cx.can_throw(o).views);
-        self.hir.proxy_field_errors() || self.hir.types().one_error.is_some() && views(self)
+        let one = self.hir.types().one_error.is_some();
+        self.hir.proxy_field_errors() || one && self.views_throw()
+    }
+
+    /// May an accessor read through a view of its object throw?
+    pub(in crate::lower) fn views_throw(&mut self) -> bool {
+        record::answer("views_throw", (), |o| self.can_throw(o).views)
     }
 
     /// The function type of closure `d`, in its own terms.

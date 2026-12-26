@@ -119,7 +119,8 @@ fn a_function_of_exactly_the_type_is_called_without_the_closure() {
         "no closure environment in `main`:\n{body}"
     );
     // The call of the converted function, `f(i)`, in the loop.
-    let calls = has("fn(ptr, f64) -> f64)");
+    // (An `L` may throw: what it gives, or the error, goes out through its last parameter.)
+    let calls = has("fn(ptr, f64, ptr) -> unit)");
     let call = calls
         .iter()
         .find(|b| !envs.contains(*b))

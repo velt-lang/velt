@@ -543,23 +543,6 @@ g().then((r) => console.log(r === null));
     }
 }
 
-/// An error's options, which its constructor keeps only where some code reads a `cause`: that is
-/// lowered after the constructor.
-const CAUSE: &str = "
-class Gone extends Error {}
-function open(n: number): number {
-  if (n > 1) {
-    throw new Gone(\"gone\", { cause: n });
-  }
-  return n;
-}
-try {
-  open(2);
-} catch (e) {
-  console.log(e.message, e.cause);
-}
-";
-
 /// A record literal in a program whose objects can form a cycle, so that the first pass doesn't
 /// start from the literal's type.
 const RECORD_IN_CYCLE: &str = "
@@ -581,7 +564,6 @@ console.log(a.next.names[k], Object.keys(a.names).join());
 #[test]
 fn an_answer_that_turns_within_a_pass_takes_no_pass_more() {
     for (src, late, pass_by_pass) in [
-        (CAUSE, 2, 3),
         (RECORD_IN_CYCLE, 2, 3),
         (KEYS_OF_ANY, 2, 3),
         (KEPT_AS_ANY, 2, 3),

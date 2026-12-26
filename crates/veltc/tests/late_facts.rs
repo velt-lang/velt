@@ -59,14 +59,13 @@ fn same_in_fewer_rounds(a: &str, b: &str) {
 }
 
 #[test]
-fn frozen_types_and_a_stopped_fill() {
-    // The object is frozen in a type of its own: the fill is known to stop without that round.
+fn frozen_types_and_static_members() {
     let frozen = "type Lit = { n: number; k: number };
 const l: Lit = Object.freeze({ n: 1, k: 2 });
 try { l.n = 4; } catch (e) { console.log(\"frozen\"); }
 console.log(l.n);
 ";
-    same_in_fewer_rounds(golden!("any_fill_stops_alone"), frozen);
+    same_in_fewer_rounds(golden!("any_class_statics_shapes"), frozen);
 }
 
 #[test]
