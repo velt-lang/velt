@@ -6,9 +6,9 @@
 
 use velt_sema::hir::{Lit, Pat, PatKind, TyId, TyKind};
 
-use super::operand::{proj, wrap_int};
+use super::operand::wrap_int;
 use super::FnLower;
-use crate::vir::{BlockId, Operand, Place, Proj, Terminator, Ty};
+use crate::vir::{BlockId, Operand, Place, Terminator, Ty};
 
 /// The `Switch` operand, the values selecting each arm, and the catch-all arm (if any).
 pub(super) struct SwitchPlan {
@@ -55,7 +55,7 @@ impl FnLower<'_, '_> {
                 if self.cx.is_c_like_enum(d) {
                     Some((Operand::Copy(place.clone()), vt))
                 } else {
-                    Some((Operand::Copy(proj(place, Proj::Field(0))), Ty::U32))
+                    Some((self.union_tag(place), Ty::U32))
                 }
             }
             TyKind::Int(_) => Some((Operand::Copy(place.clone()), vt)),
