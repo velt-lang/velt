@@ -570,6 +570,12 @@ pub(crate) struct UnitsWalk {
     pub(in crate::body::lazy_std) state: Option<UnitsWalked>,
     /// Bodies the walk doesn't read yet ([`hold_bodies`]).
     pub(super) held: FxHashSet<DefId>,
+    /// The check of a body asked which modules of std the program loads
+    /// (`super::super::exists`, `module_exists`): its answer is another once there are more.
+    pub(crate) loaded_asked: std::cell::Cell<bool>,
+    /// The bodies checked again for the program (`Ctx::unit_glue`) whose checks asked that, or
+    /// what one of these throws.
+    pub(crate) by_loaded: FxHashSet<DefId>,
     /// The unit's definitions of each kind (`units::kind`), each with its module, told once
     /// (`super::super::defs_of`).
     pub(in crate::body::lazy_std) by_kind: std::cell::OnceCell<ByKind>,

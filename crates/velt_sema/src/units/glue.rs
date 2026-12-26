@@ -36,9 +36,10 @@ pub(super) fn check(cx: &mut Ctx, app: u32) {
     check_from(cx, app, true);
 }
 
-/// [`check`]; `again`: a body checked already is checked again when the walk loads more std
-/// modules (the dispatches are over the classes of those), else only the bodies the walk
-/// reaches anew are. Whether any was checked.
+/// [`check`]; `again`: the bodies checked while the program's were are checked again, now that
+/// all of those are known, and one whose check asked which std modules the program loads (a
+/// dispatch over the classes of those) again when the walk loads more; else only the bodies the
+/// walk reaches anew are. Whether any was checked.
 fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
     let asked = super::asked::answered_otherwise(cx);
     let mut glue: Vec<DefId> = (cx.glue_bodies.iter())
@@ -64,12 +65,22 @@ fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
         }
     }
     crate::body::lazy_std::hold_bodies(cx, held);
+    let mut first = true;
     loop {
         let live = crate::body::lazy_std::units_live_set(cx);
-        if again && cx.lazy.units_loaded_memo != loaded {
+        let mut kept = vec![];
+        if again && (first || cx.lazy.units_loaded_memo != loaded) {
             loaded = cx.lazy.units_loaded_memo.clone();
-            cx.unit_glue.clear();
+            if !first && crate::body::lazy_std::kept_check() {
+                kept = kept_bodies(cx, &glue);
+            }
+            if first || !kept.is_empty() {
+                cx.unit_glue.clear();
+            }
+            let by_loaded = std::mem::take(&mut cx.units_walk.by_loaded);
+            cx.unit_glue.retain(|d| !by_loaded.contains(d));
         }
+        first = false;
         let reached: Vec<DefId> = (glue.iter().copied())
             .filter(|d| live.contains(d) && !cx.unit_glue.contains(d))
             .collect();
@@ -81,7 +92,33 @@ fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
         for d in reached {
             check_again(cx, d);
         }
+        for (d, before) in kept {
+            assert!(
+                before == text_of(cx, d),
+                "ICE: `{}` is another once more of std is loaded, which its check didn't ask",
+                cx.try_fn(d).map_or("?", |f| f.name.as_str())
+            );
+        }
     }
+}
+
+/// `VELT_UNITS_KEPT_CHECK`: those of `glue` that are not checked again for the modules loaded
+/// since, as they are now. They are checked again then, and found the same.
+fn kept_bodies(cx: &Ctx, glue: &[DefId]) -> Vec<(DefId, String)> {
+    (glue.iter().copied())
+        .filter(|d| cx.unit_glue.contains(d) && !cx.units_walk.by_loaded.contains(d))
+        .map(|d| (d, text_of(cx, d)))
+        .collect()
+}
+
+/// The checked body of `d` and those of its closures, and what they throw.
+fn text_of(cx: &Ctx, d: DefId) -> String {
+    let of = [vec![d], closures_of(cx, d)].concat();
+    let texts = of.iter().map(|&d| {
+        let throws = cx.fn_throws(d);
+        format!("{d:?} {throws:?} {:?}\n", cx.defs[d.0 as usize])
+    });
+    texts.collect()
 }
 
 /// [`check`] again once the generated phase has bound the instances of generated functions
@@ -120,6 +157,9 @@ fn check_again(cx: &mut Ctx, d: DefId) {
     }
     cx.thaw_def(d);
     cx.unit_glue.insert(d);
+    // Until its check ends a body it calls, which asks what it throws, may hang on what it asks.
+    let outer = cx.units_walk.loaded_asked.replace(false);
+    cx.units_walk.by_loaded.insert(d);
     let old = closures_of(cx, d);
     if !old.is_empty() {
         for &c in &old {
@@ -154,6 +194,12 @@ fn check_again(cx: &mut Ctx, d: DefId) {
     // ([`before_throws`]). One checked a second time has at least what it had: a dispatch is over
     // the classes of more modules.
     let checked = [vec![d], closures_of(cx, d)].concat();
+    if cx.units_walk.loaded_asked.get() {
+        cx.units_walk.by_loaded.extend(checked.iter().copied());
+    } else {
+        cx.units_walk.by_loaded.remove(&d);
+        cx.units_walk.loaded_asked.set(outer);
+    }
     crate::body::lazy_std::walk_bodies_again(cx, checked);
 }
 
@@ -194,6 +240,9 @@ fn closures_of(cx: &Ctx, d: DefId) -> Vec<DefId> {
 /// throws what the program's classes do, so it is checked first (and again, with the rest, in
 /// [`check`]).
 pub(crate) fn before_throws(cx: &mut Ctx, d: DefId) {
+    if cx.units_walk.by_loaded.contains(&d) {
+        cx.units_walk.loaded_asked.set(true);
+    }
     if cx.units_stage == super::Stage::App
         && cx.unit_sums.declared_now
         && d.0 < cx.unit_base

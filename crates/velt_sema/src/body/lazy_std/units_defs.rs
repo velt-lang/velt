@@ -39,10 +39,11 @@ pub(crate) fn walked(cx: &Ctx, n: usize) -> Vec<usize> {
 /// ([`defs_of`]), or a function a prebuilt object defines for it (`entries::take_from_unit`), told
 /// by the unit's summary without reading it; otherwise every definition.
 pub(crate) fn exists(cx: &Ctx, d: DefId) -> bool {
-    if cx.units_stage != crate::units::Stage::App
-        || d.0 >= cx.unit_base
-        || cx.lazy.units_live_memo.is_none()
-    {
+    if cx.units_stage != crate::units::Stage::App || d.0 >= cx.unit_base {
+        return true;
+    }
+    cx.units_walk.loaded_asked.set(true);
+    if cx.lazy.units_live_memo.is_none() {
         return true;
     }
     match cx.unit_sums.places.get(d.0 as usize) {
@@ -58,8 +59,11 @@ pub(crate) fn exists(cx: &Ctx, d: DefId) -> bool {
 /// prepared, one lazy std would have loaded; otherwise every module. Its scope is then read
 /// without decoding the others' (`Ctx::scopes`).
 pub(crate) fn module_exists(cx: &Ctx, m: usize) -> bool {
-    cx.units_stage != crate::units::Stage::App
-        || cx.lazy.units_live_memo.is_none()
+    if cx.units_stage != crate::units::Stage::App {
+        return true;
+    }
+    cx.units_walk.loaded_asked.set(true);
+    cx.lazy.units_live_memo.is_none()
         || cx.lazy.units_loaded_memo.get(m).copied().unwrap_or(true)
 }
 
