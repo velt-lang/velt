@@ -404,8 +404,9 @@ impl FnLower<'_, '_> {
     }
 
     /// `Object.keys` through `any` of the object at `vp` of type `ty`: the array at `have`, its
-    /// type's keys it has, replaced by all its keys where it keeps others (`extraKeyNames`).
-    pub(super) fn extras_list(&mut self, vp: &Place, ty: TyId, have: &Place) {
+    /// type's keys it has, replaced by all its keys where it keeps others (`extraKeyNames`);
+    /// `symbols`: its symbol keys too.
+    pub(super) fn extras_list(&mut self, vp: &Place, ty: TyId, have: &Place, symbols: bool) {
         let Some(ep) = self.extras_place(vp, ty) else {
             return;
         };
@@ -413,7 +414,7 @@ impl FnLower<'_, '_> {
         let done = self.new_block();
         self.extras_source(e.clone(), done, |lw, held, _| {
             let made = lw.source_keys(&held);
-            lw.extras_names(Operand::Copy(made.clone()), ty, have);
+            lw.extras_names(Operand::Copy(made.clone()), ty, have, symbols);
             if let Some(t) = lw.cx.extras_ty() {
                 lw.drop_glue(made, t);
             }
@@ -423,13 +424,13 @@ impl FnLower<'_, '_> {
         let list = self.new_block();
         self.branch(some, list, done);
         self.switch_to(list);
-        self.extras_names(e, ty, have);
+        self.extras_names(e, ty, have, symbols);
         self.goto(done);
         self.switch_to(done);
     }
 
     /// The array at `have` replaced by `extraKeyNames` of it and the `ExtraKeys` `e`.
-    fn extras_names(&mut self, e: Operand, ty: TyId, have: &Place) {
+    fn extras_names(&mut self, e: Operand, ty: TyId, have: &Place, symbols: bool) {
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
         let vt = self.cx.ty(sa);
@@ -446,6 +447,7 @@ impl FnLower<'_, '_> {
             ty::ExtraKeys::arg(e),
             ty::Array::<ty::Str>::arg(names),
             ty::Array::<ty::Str>::arg(had),
+            ty::Bool::arg(cint(i128::from(symbols), Ty::Bool)),
         )
         .emit_to(self, all.clone());
         self.pop_scope();

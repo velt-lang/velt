@@ -16,16 +16,13 @@ import {
   inspectNested,
   isUnique,
   share,
-  strBorrowedWords,
   strByteAt,
   strByteLen,
-  strDataAddress,
-  strLen,
 } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 import { EXTRA_SOURCE } from "velt/lang/hooks/any_object";
 import { namesSymbol, noteSource, sourceGet, sourceHas } from "velt/lang/hooks/extra_source";
-import { ownedText } from "velt/lang/string/owned";
+import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 
 /**
  * The index of `key` in `names`, or -1. A loop of its own: this module's code is checked in every
@@ -171,10 +168,16 @@ function removed(e: ExtraKeys, key: string) {
 
 /**
  * `Object.keys` through `any` of an object that has `e`: the source's keys, in its order, but for
- * those deleted, then the others the object has, but for the symbols. `have`: the keys of its type's fields it has now,
- * `own`: the names of all its type's fields.
+ * those deleted, then the others the object has. `have`: the keys of its type's fields it has now,
+ * `own`: the names of all its type's fields. `symbols`: also the symbol keys added to it, for a copy
+ * of the object; `Object.keys` lists none.
  */
-export function extraKeyNames(e: ExtraKeys, own: string[], have: string[]): string[] {
+export function extraKeyNames(
+  e: ExtraKeys,
+  own: string[],
+  have: string[],
+  symbols: bool,
+): string[] {
   const out: string[] = [];
   if (e.src !== undefined) {
     for (const k of Object.keys(e.src)) {
@@ -186,7 +189,8 @@ export function extraKeyNames(e: ExtraKeys, own: string[], have: string[]): stri
   const order = e.order;
   if (order !== null) {
     for (const k of order) {
-      if (indexIn(have, k) >= 0 || (indexIn(own, k) < 0 && indexIn(e.names, k) >= 0)) {
+      const added = indexIn(own, k) < 0 && indexIn(e.names, k) >= 0 && (symbols || !namesSymbol(k));
+      if (indexIn(have, k) >= 0 || added) {
         out.push(k);
       }
     }
@@ -197,7 +201,7 @@ export function extraKeyNames(e: ExtraKeys, own: string[], have: string[]): stri
     }
   }
   for (const k of e.names) {
-    if (indexIn(out, k) < 0 && !namesSymbol(k)) {
+    if (indexIn(out, k) < 0 && (symbols || !namesSymbol(k))) {
       out.push(k);
     }
   }
@@ -418,11 +422,10 @@ export function extraInspect(
     }
     hookCall("str_append", buf, open);
     open = ", ";
-    hookCall("str_append", buf, "[");
     // Made before the call: `buf` is appended to in place.
     const text = symbolText(k);
-    hookCall("str_append", buf, text);
-    hookCall("str_append", buf, "]: ");
+    hookCall("inspect_symbol_key", buf, text);
+    hookCall("str_append", buf, ": ");
     inspectNested(buf, x[k], depth);
   }
   hookCall("str_append", buf, open === ", " ? " }" : "{}");
@@ -437,21 +440,13 @@ function addSymbols(to: string[], names: string[]) {
   }
 }
 
-/**
- * The text of the symbol that the key `key` names: without its U+FFFF, and without the number of
- * the second one with a description (` #2`). Read with intrinsics, as `panicKeyText` does: `slice`
- * would bring in more code to check.
- */
+/** The description of the symbol whose key is `key`: `d` of `\u{FFFF}Symbol(d)` or `… #2`. */
 function symbolText(key: string): string {
-  let n = strByteLen(key) as u64;
-  let units = strLen(key) as u64;
-  while (n > 3 && strByteAt(key, n - 1) !== 0x29) {
-    n--;
-    units--;
+  let end = strByteLen(key) as u64;
+  while (end > 0 && strByteAt(key, end - 1) !== 0x29) {
+    end--;
   }
-  // The U+FFFF is 3 bytes and 1 UTF-16 unit. A copy, made while `key` is alive.
-  const at = strDataAddress(key) as u64;
-  return ownedText(strBorrowedWords(at + 3, ((units - 1) << 32) | (n - 3)));
+  return byteSlice(key, 10, end - 1, UNCOUNTED);
 }
 
 /** The text of the number `n` used as a key: `x[5]` is `x["5"]`. */

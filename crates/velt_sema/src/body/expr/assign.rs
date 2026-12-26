@@ -67,6 +67,7 @@ impl FnCx<'_, '_> {
                     return Some(AssignTarget::Record(obj));
                 }
                 self.note_field_write(obj.ty, prop);
+                self.replaced_method_check(&obj, prop, target.span);
                 self.frozen_write_check(object, obj.ty, prop, target.span);
                 if prop.name == "length" && self.cx.ty.array_elem(obj.ty).is_some() {
                     self.frozen_array_write_check(object, obj.ty, None, target.span);

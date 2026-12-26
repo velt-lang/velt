@@ -94,6 +94,7 @@ impl FnCx<'_, '_> {
             H::UnwrapSome(base, _) if nothing && self.may_hold_nothing(s.ty) => *base,
             _ => s,
         };
+        let s = self.json_chain_object(s, span);
         let Some(payload) = self.present_payload(s.ty) else {
             if nothing && self.may_hold_nothing(s.ty) {
                 return self.nothing_chain(s, span, f);

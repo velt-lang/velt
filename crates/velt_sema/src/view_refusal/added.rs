@@ -82,7 +82,9 @@ impl Ctx<'_> {
             want = t;
         }
         let keeps = match *self.ty.kind(from) {
-            TyKind::Adt(d, _) => crate::extra_keys::keeps(self, d),
+            TyKind::Adt(d, _) => {
+                crate::extra_keys::keeps(self, d) || crate::extra_keys::class_keeps(self, d)
+            }
             _ => false,
         };
         match keeps && self.view_writes(want) {
