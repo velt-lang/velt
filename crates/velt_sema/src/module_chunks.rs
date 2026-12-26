@@ -200,7 +200,7 @@ fn split_module(module: &SourceModule, out: &mut Split) -> Option<Vec<ast::Item>
         items.push(ast::Item {
             kind: ast::ItemKind::Function(ast::FnDecl {
                 sig,
-                body: ast::Block { stmts: ss, span },
+                body: ast::Block { stmts: ss, span }.into(),
                 overloads: vec![],
             }),
             exported: false,

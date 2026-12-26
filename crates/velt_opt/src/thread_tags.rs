@@ -119,7 +119,7 @@ fn tag_test(func: &Function, usage: &Usage, b: BlockId) -> Option<TagTest> {
                 (a, Operand::Const(Const::Int(k), _)) | (Operand::Const(Const::Int(k), _), a)
                     if is_local(a, x) =>
                 {
-                    *k
+                    k.get()
                 }
                 _ => return None,
             };
@@ -151,7 +151,7 @@ fn stored_constant(aggs: &[AggLayout], func: &Function, p: usize, place: &Place)
         }
         if d == place {
             return match rv {
-                Rvalue::Use(Operand::Const(Const::Int(v), _)) => Some(*v),
+                Rvalue::Use(Operand::Const(Const::Int(v), _)) => Some(v.get()),
                 Rvalue::Use(Operand::Const(Const::Bool(v), _)) => Some(i128::from(*v)),
                 _ => None,
             };

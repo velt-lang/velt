@@ -208,7 +208,7 @@ impl FnLower<'_, '_> {
             Some(None) => false,
             // Out of a function that throws: `route_error` converts it to the function's error
             // type, or reports it as uncaught (`any_error_into`).
-            None => self.throws.is_some(),
+            None => self.may_leave(Some(any)).is_some(),
         }
     }
 

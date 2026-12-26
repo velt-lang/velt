@@ -743,7 +743,7 @@ fn closure_const(s: ast::Stmt, in_group: bool) -> ast::Stmt {
                 .collect(),
             ret: f.sig.ret,
             throws: f.sig.throws,
-            body: ast::ArrowBody::Block(f.body),
+            body: ast::ArrowBody::Block(f.body.into_block()),
             is_async: f.sig.is_async,
         }
     };

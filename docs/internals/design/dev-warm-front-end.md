@@ -222,12 +222,18 @@ positions (`LiteralEdit::apply`) and is lowered again for the edited files, with
 making anew what lowering knows of the whole program.
 
 A literal counts only where its value goes to the running program and nowhere else: an operand, a
-value assigned, returned, stored or printed, an argument of one of the program's own functions.
+value assigned, returned, stored or printed, an argument of one of the program's own functions or
+classes, a member of a union. A text between tags is one like a text in quotes.
 Not a key, an index, a pattern, a format, or an argument of std's functions; and one whose type
 changes with it (a literal type) makes another body. The bodies are compared by their whole text,
 without the free literals and positions, so whatever else differs takes the way above. So does
 an edit in a `@gpu` function or in one it may call: `gpuCode`'s text of them, printed from their
 bodies, is in the finished program.
+
+The value of a constant is such a literal too. That of one made by a function of its own (an object,
+a call) is code of that function. Any other is written into the code that reads it, by the check or
+by lowering; the bodies that name it are checked and lowered again with it (above), and its value
+counts where each of them reads the constant as it would a literal that counts.
 
 What a reload can do before or after someone waits for it is done then: the clone of the kept
 context is made once the host has answered the reload before (`KeptCheck::prepare`), and the used

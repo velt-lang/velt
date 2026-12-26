@@ -1,0 +1,78 @@
+// A `catch` around a call through an interface method named as a trap (`get`), and one around a read
+// through a proxy, each checked before the code that brings std's proxies to life and after it:
+// std's object literals with traps are checked only where they are live, and what a trap throws
+// comes to either.
+class Missing extends Error {
+  readonly key: string;
+  constructor(key: string) {
+    super("no " + key);
+    this.key = key;
+  }
+}
+
+interface Source {
+  get(key: string): number;
+}
+
+function fromSource(s: Source, key: string): string {
+  try {
+    return "got " + s.get(key);
+  } catch (e) {
+    return e instanceof Missing ? "missing " + e.key : "other " + String(e);
+  }
+}
+
+function before(o: { a: number }): string {
+  try {
+    return "read " + o.a;
+  } catch (e) {
+    return e instanceof RangeError ? "range " + e.message : "other " + String(e);
+  }
+}
+
+function guarded(limit: number): { a: number } {
+  return new Proxy({ a: 1 }, {
+    get(target: any, key: string | symbol, _receiver: any): any {
+      if (limit < 1) {
+        throw new RangeError("limit " + limit);
+      }
+      return target[key];
+    },
+  });
+}
+
+function after(o: { a: number }): string {
+  try {
+    return "read " + o.a;
+  } catch (e) {
+    return e instanceof RangeError ? "range " + e.message : "other " + String(e);
+  }
+}
+
+class Table implements Source {
+  get(key: string): number {
+    if (key !== "one") {
+      throw new Missing(key);
+    }
+    return 1;
+  }
+}
+
+const literal: Source = {
+  get(key: string): number {
+    throw new Missing("literal " + key);
+  },
+};
+
+function fromSourceAfter(s: Source, key: string): string {
+  try {
+    return "got " + s.get(key);
+  } catch (e) {
+    return e instanceof Missing ? "missing " + e.key : "other " + String(e);
+  }
+}
+
+console.log(before(guarded(1)), "|", before(guarded(0)));
+console.log(after(guarded(1)), "|", after(guarded(0)));
+console.log(fromSource(new Table(), "one"), "|", fromSource(new Table(), "two"), "|", fromSource(literal, "x"));
+console.log(fromSourceAfter(new Table(), "one"), "|", fromSourceAfter(new Table(), "two"), "|", fromSourceAfter(literal, "x"));

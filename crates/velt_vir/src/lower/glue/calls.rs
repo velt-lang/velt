@@ -75,11 +75,7 @@ impl FnLower<'_, '_> {
         params: Vec<Ty>,
         ret: Ty,
     ) -> Operand {
-        let callee = vir::Callee::Ptr {
-            target: f,
-            params,
-            ret,
-        };
+        let callee = vir::Callee::ptr(f, params, ret);
         match ret {
             Ty::Unit => {
                 self.call(callee, args, None, false);
