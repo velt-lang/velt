@@ -249,7 +249,7 @@ macro_rules! with_any_hooks {
             key_type_error => lang_hooks_class_object, "keyTypeError", sig((&string, &string, &string) -> any throws TypeError), lowered;
             /// Node's `TypeError` of a message known when the program is compiled, thrown (`velt_vir` `any_not_fn.rs`).
             /// The `TypeError` or `RangeError` of a check's whole message, thrown (`velt_vir` `stops.rs`).
-            stop_error => lang_hooks_class_object, "stopError", sig((move string) -> void throws any), lowered;
+            stop_error => lang_hooks_class_object, "stopError", sig((&string) -> void throws any), lowered;
             text_type_error => lang_hooks_class_object, "textTypeError", sig((move string) -> void throws TypeError), lowered;
             /// `v.constructor` of an `any` holding no class instance (`velt_sema` `ctor_objects.rs`).
             any_ctor => lang_hooks_class_object, "anyCtor", sig((&any, move any, move any, move any, move any, move any, move any, move any) -> any);

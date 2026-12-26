@@ -8,13 +8,13 @@
 use velt_sema::hir::{self, ExprKind as E, Lit};
 use velt_sema::thrown_stops::{stays_stop, thrown_stop};
 
-use super::FnLower;
+use crate::lower::FnLower;
 use crate::vir::{Ty, STR_AGG};
 
 impl FnLower<'_, '_> {
     /// `panic(msg)` thrown as the error it names (module docs), ending the block; `false`, with
     /// nothing emitted, where it is a stop.
-    pub(super) fn throw_stop(&mut self, msg: &hir::Expr) -> bool {
+    pub(in crate::lower) fn throw_stop(&mut self, msg: &hir::Expr) -> bool {
         if self.cx.hir.types().one_error.is_none() || self.dead() {
             return false;
         }

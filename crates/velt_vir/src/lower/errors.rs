@@ -5,6 +5,8 @@
 //! (or the function's) error type on the way (widen.rs). `finally` blocks are scopes that run
 //! on every exit edge (drops.rs).
 
+mod stops;
+
 use std::rc::Rc;
 
 use velt_sema::hir::{self, LocalId, TyId, TyKind};
