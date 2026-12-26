@@ -35,6 +35,9 @@ pub(crate) struct RecState {
     /// The key orders of types reduced during the check that runs (`Ctx::note_parts_order`), which
     /// stay whatever of it is undone. In `Ctx::key_orders` once the outermost is done.
     pub(crate) type_orders: Vec<(DefId, Vec<u32>)>,
+    /// Where those are in `Ctx::key_orders`: a try outside every body (of a field's initializer)
+    /// that is undone cuts that list too, and they stay.
+    pub(crate) type_orders_at: Vec<usize>,
     /// How many checks kept their notes apart so far (`recheck::Frame::id`).
     pub(super) frames: u32,
     /// How many tries are being checked whose bodies are kept (`Mark::rollback_keeping_bodies`).

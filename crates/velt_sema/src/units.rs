@@ -474,6 +474,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     (cx.made, cx.checked) = Default::default();
     // The unit has them in `Ctx::key_orders`.
     debug_assert!(cx.rec.type_orders.is_empty());
+    cx.rec.type_orders_at.clear();
     cx.freeze_defs();
     cx.unit_base = cx.defs.len() as u32;
 }

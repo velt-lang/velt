@@ -133,6 +133,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     }
     // What the generated-code demand walked of the bodies (`generated::demand::Walked`) holds
     // these bodies' calls as they were: walked again.
+    cx.rec.type_orders_at.clear(); // No try is on, and the lists' entries move.
     cx.gen.binding.walked = Default::default();
     let own = |f: &dyn Fn(&Lens) -> usize| -> Vec<Own> {
         (records.iter())
@@ -278,6 +279,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
 
 /// The bodies `forget_all` forgot are checked again: what they added stands where it did.
 pub(crate) fn put_back(cx: &mut Ctx) {
+    cx.rec.type_orders_at.clear();
     let mut back = PutBack(std::mem::take(&mut cx.rec.places).into_iter());
     each_list(cx, &mut back);
     back.back(&mut cx.fn_defs);

@@ -160,7 +160,7 @@ impl Ctx<'_> {
     pub(crate) fn note_parts_order(&mut self, parts: &[TyId], into: TyId) {
         let orders = self.parts_order(parts, into);
         match self.rechecks.is_empty() {
-            true => self.key_orders.extend(orders),
+            true => self.add_type_orders(orders),
             false => self.rec.type_orders.extend(orders),
         }
     }

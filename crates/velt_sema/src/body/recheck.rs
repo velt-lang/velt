@@ -230,6 +230,9 @@ fn uncheck(cx: &mut Ctx, n: &Node) {
 /// check, not defined again in the same definitions.
 fn drop_notes(cx: &mut Ctx, at: &Lens, dropped: &[Node], kept: &[Node], all: bool) -> Vec<DefId> {
     let own = Lists::since(cx, at);
+    if cx.rechecks.is_empty() {
+        cx.keep_type_orders(at.key_orders as usize, &own.key_orders);
+    }
     cx.type_level.expanded.types.clear(); // Resolved again, what they note is noted again.
     let (mut made, mut closures) = (Made::default(), vec![]);
     for n in dropped {
@@ -508,8 +511,29 @@ fn done(cx: &mut Ctx, node: Node) {
     node.write_out(cx);
     // What types say stands behind it, in no body's notes.
     let orders = std::mem::take(&mut cx.rec.type_orders);
-    cx.key_orders.extend(orders);
+    cx.add_type_orders(orders);
     cx.places_done();
+}
+
+impl Ctx<'_> {
+    /// Adds what types say of their keys' order, outside every body ([`RecState::type_orders`]).
+    ///
+    /// [`RecState::type_orders`]: super::recursion::RecState::type_orders
+    pub(crate) fn add_type_orders(&mut self, orders: Vec<(DefId, Vec<u32>)>) {
+        let at = self.key_orders.len();
+        self.rec.type_orders_at.extend(at..at + orders.len());
+        self.key_orders.extend(orders);
+    }
+
+    /// `Ctx::key_orders` was cut to `to`, and `cut` is what stood behind: what types say of it is
+    /// added again.
+    fn keep_type_orders(&mut self, to: usize, cut: &[(DefId, Vec<u32>)]) {
+        let at = std::mem::take(&mut self.rec.type_orders_at);
+        let (before, behind): (Vec<_>, Vec<_>) = at.into_iter().partition(|&i| i < to);
+        self.rec.type_orders_at = before;
+        let orders = behind.iter().filter_map(|i| cut.get(i - to).cloned());
+        self.add_type_orders(orders.collect());
+    }
 }
 
 /// The body being checked reads something whose type is not known yet, as it is being checked
