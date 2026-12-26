@@ -12,7 +12,9 @@
 // - a collection of the cycle collector may free what another task made (`FREES_GARBAGE`: what lay
 //   behind a lock), and lets go of the cells the garbage's closures captured. Where only garbage
 //   refers to such a cell it is freed with it, and that release is no second user. The cell notes
-//   it, though: one that something else has too, and uses later, is reported then;
+//   it, though: one that something else has too, and uses later, is reported then. Not where the
+//   collection held the lock: another closure behind the lock may have the cell too, and nothing
+//   says here whether a later use is under the lock (one that isn't goes unseen);
 // - module state (#2830): a use from another task while the user holds the module lock
 //   (sched_module.velt) makes the cell *guarded*; from then on every use must hold the lock, and
 //   one that doesn't stops the program.
@@ -305,8 +307,11 @@ function ownerId(): usize {
 /** This task uses `cell` (changes its count, or calls a closure assigning it). */
 export function schedCellUse(cell: usize): void {
   const me = ownerId();
-  if (FREES_GARBAGE.get() !== 0) {
-    cellLetGo(cell, me);
+  const frees = FREES_GARBAGE.get();
+  if (frees !== 0) {
+    if (frees === 1) {
+      cellLetGo(cell, me);
+    }
     return;
   }
   const owner = cellUse(cell, me, mod.held());
@@ -344,7 +349,8 @@ export function cellLetGo(cell: usize, me: usize): void {
   const h = table();
   lock(h);
   const e = find(h, cell, false);
-  if (e !== 0 && m.ld(e + E_OWNER) !== me) {
+  const owner = e === 0 ? 0 : m.ld(e + E_OWNER);
+  if (owner !== 0 && owner !== me) {
     m.st(e + E_LET_GO, me);
   }
   unlock(h);

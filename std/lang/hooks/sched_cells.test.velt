@@ -78,6 +78,10 @@ describe("cell owners", () => {
     cellNew(c, "last", 7);
     cellLetGo(c, 7);
     expect(cellUse(c, 7, false)).toBe(0);
+    // One that is no task's yet.
+    cellNew(c, "last", 0);
+    cellLetGo(c, 8);
+    expect(cellUse(c, 7, false)).toBe(0);
   });
 
   it("forgets a freed cell", () => {

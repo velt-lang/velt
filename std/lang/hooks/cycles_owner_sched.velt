@@ -11,9 +11,14 @@ import * as t from "./worker_here";
 /** This thread's root set while no task runs on it (0: none). */
 const OUTSIDE = new ThreadLocal<u64>(0);
 
-/** The garbage of a collection is freed from now on (`on`: 1), or was (0). */
-export function freesGarbage(on: u64): void {
+/**
+ * The garbage of a collection is freed from now on (`on`: 1, or 2 under a lock), or was: `on` is what
+ * this gave at its start, as a dispose may end a callback of another lock, which collects too.
+ */
+export function freesGarbage(on: u64): u64 {
+  const before = t.FREES_GARBAGE.get();
   t.FREES_GARBAGE.set(on);
+  return before;
 }
 
 /** The running task, or 0 outside every task. */

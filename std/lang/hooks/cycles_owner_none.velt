@@ -6,7 +6,9 @@
 const OUTSIDE = new ThreadLocal<u64>(0);
 
 /** No task to tell apart here. */
-export function freesGarbage(on: u64): void {}
+export function freesGarbage(on: u64): u64 {
+  return 0;
+}
 
 /** No task block holds a set here. */
 export function ownerTask(): usize {
