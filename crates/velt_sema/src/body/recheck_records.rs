@@ -232,6 +232,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     };
     let inside = |s: &velt_common::Span| within(s, &places) && !within(s, &declared.0);
     cx.offer_converts(inside);
+    cx.offer_views(inside);
     cx.fn_shapes.retain(|s, _| !inside(s));
     cx.frozen_elems.retain(|s| !inside(s));
     cx.loop_roots.retain(|s, _| !inside(s));
