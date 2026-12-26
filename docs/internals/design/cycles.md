@@ -196,7 +196,13 @@ three-word environments (std/lang/hooks/fn_props_env.velt); the glue dispatches 
 function per closure instance (`Work::EnvDrop`). It compares it with the drop entries of the
 closures made at the value's function type (`Boxing::env_traced`, by key) and visits the
 environment with the matching closure's trace; an environment that matches none (made by the
-runtime or std, or a drop entry a function property replaced) is left out, a leak at worst. Inside a
+runtime or std, or a drop entry a function property replaced) is left out, a leak at worst. In a
+program with the collector there is nothing to compare: each such closure is in the program's table
+(below) by its drop entry, and the glue is one call of std's `cycleEnvVisit`, which looks the entry up
+and visits. That call is the same for every function type, so it stands where a value is traced and
+no function type has trace glue of its own. What drops, copies and hands over a function value where
+it lies, or an optional one, is one function for all types too (`one_for_functions.rs`), so a class
+with a function type nobody else has costs its closure's glue and nothing for the type. Inside a
 shape-shared instance the drop entry comes from the dictionary, per concrete type, so it is the
 one the comparison names. Environments and cells on a path back to a weak key get `RC_WEAK`, so
 in a program with such glue their releases take the weak-capable sequence (`Boxing::weak_envs`,

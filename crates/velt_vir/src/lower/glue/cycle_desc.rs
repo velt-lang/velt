@@ -358,7 +358,7 @@ impl super::super::Cx<'_> {
     /// Fills the table `main` registers (`cycle_table`), if it made one, with every descriptor
     /// made: in the order of their types' names, which the first collection sorts by address. Then
     /// the blocks to look through in the same order, each with the word 1 (std's `BLOCK`) for a
-    /// descriptor, and the closures told by their environments' drop entries (`looked_up_envs`).
+    /// descriptor, and the closures told by their environments' drop entries (`table_envs`).
     pub(in crate::lower) fn cycle_table_fill(&mut self) {
         let Some(table) = self.cycle_table else {
             return;
@@ -374,7 +374,7 @@ impl super::super::Cx<'_> {
             relocs.push(((8 + i * 16 + 8) as u32, Const::Static(*d)));
         }
         let blocks = self.cycle_blocks(descs.iter().map(|(t, _)| *t).collect());
-        let envs = self.looked_up_envs();
+        let envs = self.table_envs();
         let n = descs.len() + blocks.len() + envs.len();
         let mut bytes = vec![0u8; 8 + n * 16];
         bytes[..8].copy_from_slice(&(n as u64).to_le_bytes());
