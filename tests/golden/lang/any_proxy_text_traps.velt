@@ -1,0 +1,34 @@
+// The text and the number of a proxy held as `any` are what its `get` trap gives for
+// `[Symbol.toPrimitive]`, `toString` and `valueOf`, also where the target's class has them itself.
+class Named {
+  v = 1;
+  toString(): string {
+    return "named" + this.v;
+  }
+}
+
+class Amount {
+  constructor(public n: number) {}
+  valueOf(): number {
+    return this.n;
+  }
+}
+
+const given = (x: any, key: any, method: any): any => new Proxy(x, {
+  get(_target: any, k: any): any {
+    return k === key ? method : undefined;
+  },
+});
+
+const primitive: any = given(new Named(), Symbol.toPrimitive, (hint: string) => "p-" + hint);
+console.log(`${primitive}`, primitive + "!", primitive * 1);
+const text: any = given(new Named(), "toString", () => "trap");
+console.log(`${text}`, String(text), text + "!");
+const amount: any = given(new Amount(3), "valueOf", () => 40);
+console.log(+amount, amount + 2, amount > 5);
+
+// Without a trap, through proxies of proxies.
+const named: any = new Proxy(new Proxy(new Named(), {}), {});
+console.log(`${named}`, named + "!", [named].join());
+const three: any = new Proxy(new Amount(3), {});
+console.log(+three, three + 1, three * 2);

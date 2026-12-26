@@ -1,0 +1,5 @@
+p-string p-default! NaN
+trap trap trap!
+40 42 true
+named1 named1! named1
+3 4 6
