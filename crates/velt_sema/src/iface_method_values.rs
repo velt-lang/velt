@@ -182,7 +182,7 @@ fn std_calls(cx: &mut Ctx, reads: &[StoredRead]) {
         return;
     }
     crate::body::lazy_std::prepare_walk(cx);
-    let has = |d| crate::body::lazy_std::walks(cx, d);
+    let has = |d| crate::units::has_code(cx, d);
     let sums = &cx.unit_sums;
     let computed = sums.called_computed.any(has);
     let called: Vec<String> = (reads.iter().filter(|r| r.plain))

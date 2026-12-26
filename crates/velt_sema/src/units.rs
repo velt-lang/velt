@@ -218,6 +218,16 @@ impl Users {
     }
 }
 
+/// Has the program the code of the unit's function `d`, as a whole-program check has checked it: std's
+/// where the program reaches it, a package's always?
+pub(crate) fn has_code(cx: &Ctx, d: crate::hir::DefId) -> bool {
+    let std = match cx.unit_sums.places.get(d.0 as usize) {
+        Some((_, m)) if m != NO_MODULE => cx.modules.get(m as usize).is_none_or(|m| m.is_std),
+        _ => true,
+    };
+    !std || crate::body::lazy_std::walks(cx, d)
+}
+
 /// The kinds of [`Summaries::places`].
 pub(crate) mod kind {
     pub(crate) const FN: u8 = 0;
