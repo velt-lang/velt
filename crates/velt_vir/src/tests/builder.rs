@@ -333,11 +333,17 @@ impl PB {
         self.add_fn(f.build(vec![]));
         let u32 = self.types.intern(TyKind::Int(IntTy::U32));
         let write = extern_fn(self, "velt_test_write_str", vec![u32, t.str], t.unit);
-        let mut f = FB::new(velt_common::std_hook!(uncaught_write), t.unit);
-        let text = f.param("text", t.str, PassMode::Borrow);
-        let stream = int(2, u32);
-        let body = vec![se(call(write, vec![stream, f.bw(text)], t.unit))];
-        self.add_fn(f.build(body));
+        let reports = [
+            velt_common::std_hook!(uncaught_write),
+            velt_common::std_hook!(uncaught_fault),
+        ];
+        for hook in reports {
+            let mut f = FB::new(hook, t.unit);
+            let text = f.param("text", t.str, PassMode::Borrow);
+            let stream = int(2, u32);
+            let body = vec![se(call(write, vec![stream, f.bw(text)], t.unit))];
+            self.add_fn(f.build(body));
+        }
     }
 
     /// A string's `==`, key hash and order and a boolean's text (velt_common `std_hooks.rs`

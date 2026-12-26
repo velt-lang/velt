@@ -370,8 +370,7 @@ impl FnLower<'_, '_> {
                     let msg =
                         format!("Cannot set property {key} of #<{name}> which has only a getter");
                     if !self.cx.write_refusals() {
-                        self.panic_msg(&format!("TypeError: {msg}"));
-                        self.terminate(Terminator::Unreachable);
+                        self.uncaught_type_error(&msg);
                         self.switch_to(next);
                         continue;
                     }

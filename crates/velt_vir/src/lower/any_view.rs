@@ -434,8 +434,7 @@ impl FnLower<'_, '_> {
                 false => format!("Cannot read properties of {word} (reading '{key}')"),
             };
             if !routed || !self.throw_type_error(&msg) {
-                self.panic_msg(&format!("TypeError: {msg}"));
-                self.terminate(vir::Terminator::Unreachable);
+                self.uncaught_type_error(&msg);
             }
             self.switch_to(no);
         }

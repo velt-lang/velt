@@ -217,8 +217,7 @@ impl FnLower<'_, '_> {
             match thrown {
                 true => self.not_fn_error(text),
                 false => {
-                    self.panic_msg(&format!("TypeError: {text} is not a function"));
-                    self.terminate(Terminator::Unreachable);
+                    self.uncaught_type_error(&format!("{text} is not a function"));
                 }
             }
             self.switch_to(no);

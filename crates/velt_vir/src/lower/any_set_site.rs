@@ -285,10 +285,9 @@ impl FnLower<'_, '_> {
         self.switch_to(miss);
         let tail = ": an object of a fixed shape gets no new properties through `any` (#924)";
         match k {
-            Some(k) => self.panic_with_key("TypeError: Cannot add property ", k, tail),
-            None => self.panic_msg(&format!("TypeError: Cannot add an element{tail}")),
+            Some(k) => self.type_error_with_key("Cannot add property ", k, tail),
+            None => self.not_added(&format!("Cannot add an element{tail}")),
         }
-        self.terminate(Terminator::Unreachable);
         self.switch_to(other);
         match k {
             Some(k) => {
@@ -306,6 +305,23 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Unreachable);
         self.switch_to(good);
         self.proxy_join(done);
+    }
+
+    /// The `TypeError` with the text `before` + the key at `k` + `after`: thrown to the `catch` of this
+    /// function that takes it, else the end of the program. Ends the block.
+    fn type_error_with_key(&mut self, before: &str, k: &Operand, after: &str) {
+        if self.throw_type_error_key(before, (k, None), after) {
+            return;
+        }
+        let (_, text, _) = self.key_message(&format!("TypeError: {before}"), k, after);
+        self.uncaught_type_error_at(text);
+    }
+
+    /// [`Self::type_error_with_key`] of a known message.
+    fn not_added(&mut self, msg: &str) {
+        if !self.throw_type_error(msg) {
+            self.uncaught_type_error(msg);
+        }
     }
 
     /// Is the answer of a tried write at `w` a `bool`?

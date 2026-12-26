@@ -8,7 +8,7 @@ use velt_sema::hir::{DefId, DynMember, LitValue, Nothing, PassMode, TyId, TyKind
 
 use super::operand::proj;
 use super::{cint, FnLower};
-use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Ty};
 
 /// How deeply the result of a member called from glue may nest types when that is deeper than
 /// its receiver's type ([`FnLower::grows_past_bound`]).
@@ -509,8 +509,7 @@ impl FnLower<'_, '_> {
                 match self.cast_fail.args.is_some() {
                     true => self.cast_failed(&msg),
                     false => {
-                        self.panic_msg(&format!("TypeError: {msg}"));
-                        self.terminate(Terminator::Unreachable);
+                        self.uncaught_type_error(&msg);
                     }
                 }
                 let dead = self.new_block();
