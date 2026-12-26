@@ -57,7 +57,7 @@ use super::worker_nested::nested_installs;
 use super::worker_places::{place, statement_start};
 use super::worker_roots::{app_fn, app_props, app_slot, call_targets, Returns};
 use super::worker_unready::{check_unready, entry_reads};
-use super::worker_uses::{callback_way, program_classes, shared, Code, Use, Uses, Way};
+use super::worker_uses::{callback_way, holds, program_classes, shared, Code, Use, Uses, Way};
 use super::worker_writes::{
     changed, declared, help_notes, isolate_from, slot_changes, slot_name, Isolate, Site,
 };
@@ -245,11 +245,21 @@ pub(super) fn innermost(cx: &Ctx, code: Code, f: &FnDef, at: Span) -> Code {
     }
 }
 
+/// Of a function whose calls aren't followed.
+const KEPT: &str = "this function is used as a value, which may be called at any time";
+
 /// Why a change may be made after the install: the place that is not shown to run before it.
 #[derive(Clone)]
 pub(super) struct Why {
     pub(super) span: Span,
     pub(super) text: String,
+}
+
+impl Why {
+    /// Is it that a function kept somewhere makes the change?
+    pub(super) fn kept(&self) -> bool {
+        self.text == KEPT
+    }
 }
 
 fn why(span: Span, text: &str) -> Why {
@@ -275,6 +285,8 @@ pub(super) struct Before {
     pub(super) entry: Option<DefId>,
     /// The bodies on the line to the install, each with where its part after the install starts.
     pub(super) cuts: FxHashMap<Code, u32>,
+    /// The call of each that leads to the install first ([`Before::first_call`]).
+    pub(super) calls: FxHashMap<Code, Span>,
     /// Is that line known, not just the entry's first part that may lead to an install?
     pub(super) known: bool,
     pub(super) uses: Rc<Uses>,
@@ -300,6 +312,7 @@ impl Before {
             lits: lits.clone(),
             entry,
             cuts,
+            calls: FxHashMap::default(),
             known: true,
             uses: uses.clone(),
             held: FxHashMap::default(),
@@ -313,6 +326,11 @@ impl Before {
 
     pub(super) fn set_cuts(&mut self, cuts: FxHashMap<Code, u32>) {
         self.cuts = cuts;
+    }
+
+    /// Is the place at `span` in `code` among what the call that installs is given?
+    fn given(&self, code: Code, span: Span) -> bool {
+        (self.calls.get(&code)).is_some_and(|&c| c != span && holds(c, span))
     }
 
     /// Where the first of the places `spans` of `code` is.
@@ -340,7 +358,7 @@ impl Before {
             return self.handed(cx, (code, &f), (at, ty), runs).map(Some);
         }
         match self.cuts.get(&code) {
-            Some(&cut) if runs >= cut => return Some(here()),
+            Some(&cut) if runs >= cut && !self.given(code, at) => return Some(here()),
             Some(_) => {}
             None => {
                 if self.entry.map(Code::Fn) == Some(code) {
@@ -449,12 +467,7 @@ impl Before {
         u: &Use,
     ) -> Result<Option<(Code, Option<Mode>)>, Why> {
         let wanted = match (u.way, settle) {
-            (Way::Value, _) => {
-                return Err(why(
-                    u.span,
-                    "this function is used as a value, which may be called at any time",
-                ))
-            }
+            (Way::Value, _) => return Err(why(u.span, KEPT)),
             (Way::Call, m) => m,
             (Way::Now | Way::Mapped, None) => None,
             (Way::Mapped, Some(Mode::Whole)) => Some(Mode::Each),
@@ -463,7 +476,9 @@ impl Before {
         };
         let late = match u.from {
             Code::Slot(g) => self.slot_runs_late(cx, g, u.at),
-            from => self.cuts.get(&from).is_some_and(|&cut| u.at >= cut),
+            from => {
+                (self.cuts.get(&from)).is_some_and(|&cut| u.at >= cut) && !self.given(from, u.span)
+            }
         };
         if late {
             let text = match self.known {

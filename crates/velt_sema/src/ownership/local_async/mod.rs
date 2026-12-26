@@ -95,6 +95,7 @@ mod share_advice;
 mod shares;
 mod spawned;
 pub(in crate::ownership) mod targets;
+mod thrown;
 mod traced;
 mod types;
 mod unknown_callees;

@@ -295,7 +295,7 @@ impl<'a> Holders<'a> {
 
     /// May a value of one of the types be, or hold, a part of one of the other?
     fn related(&mut self, cx: &mut Ctx, a: TyId, b: TyId) -> bool {
-        types::fn_like(cx, a) || types::fn_like(cx, b) || can_hold(cx, a, b, &mut self.memo)
+        types::fn_like(cx, a) || types::fn_like(cx, b) || can_hold(cx, a, b, &self.memo)
     }
 
     fn add(&mut self, cx: &mut Ctx, d: DefId, mut h: Holder) {

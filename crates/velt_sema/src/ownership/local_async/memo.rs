@@ -38,9 +38,6 @@ pub(super) struct Memo {
     pub fed_sites: std::rc::Rc<FxHashMap<super::fed::Field, super::keyed::Site>>,
     /// The site of the field fed by key that the last [`super::reach::reaches`] went through.
     pub via_site: Option<super::keyed::Site>,
-    /// The types of the values one of a type holds that can change (passed.rs `data`, also by its
-    /// `out`); `None`: any.
-    pub data: FxHashMap<(TyId, bool), Option<std::rc::Rc<Vec<TyId>>>>,
     /// Roots of the outermost body whose reads carry no use mode: module-level variables read
     /// as locals (`super::worker_roots`). A call given one is judged by what its callee does to
     /// that parameter, as mutation inference gave no mode at the call.
@@ -58,8 +55,6 @@ pub(super) struct Memo {
     pub closures: u8,
     /// Every change of a root is wanted, not only the first (`super::worker_late`).
     pub every: bool,
-    /// What [`super::passed::handed`] says of a captured value's type and a parameter's.
-    pub handed: FxHashMap<(TyId, TyId), Option<bool>>,
 }
 
 /// The classes below each class, by it ([`super::types::subclass_map`]).

@@ -18,6 +18,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
+use crate::defs::FnKind;
 use crate::hir::{Def, DefId, TyId, TyKind};
 
 use super::changes::Memo;
@@ -35,11 +36,14 @@ pub(super) fn handed(cx: &mut Ctx, root: TyId, param: TyId, memo: &mut Memo) -> 
     if memo.exact {
         return Some(is_part(cx, param, root, memo));
     }
-    if let Some(&known) = memo.handed.get(&(root, param)) {
+    if let Some(&known) = memo.types.handed.borrow().get(&(root, param)) {
         return known;
     }
+    let unknown = memo.types.unknown.get();
     let found = handed_of(cx, root, param, memo);
-    memo.handed.insert((root, param), found);
+    if memo.types.unknown.get() == unknown {
+        (memo.types.handed.borrow_mut()).insert((root, param), found);
+    }
     found
 }
 
@@ -313,6 +317,7 @@ fn dynamic_data(cx: &mut Ctx, out: bool, memo: &mut Memo) -> Vec<TyId> {
     if let Some(t) = known.taken.get() {
         return t.clone();
     }
+    let unknown = memo.types.unknown.get();
     let mut all: Vec<TyId> = vec![];
     for &t in &known.converted {
         match data(cx, t, false, memo) {
@@ -331,7 +336,9 @@ fn dynamic_data(cx: &mut Ctx, out: bool, memo: &mut Memo) -> Vec<TyId> {
     let mut all = out;
     all.sort_unstable_by_key(|t| t.0);
     all.dedup();
-    let _ = known.taken.set(all.clone());
+    if memo.types.unknown.get() == unknown {
+        let _ = known.taken.set(all.clone());
+    }
     all
 }
 
@@ -342,9 +349,10 @@ fn open(cx: &Ctx, t: TyId) -> bool {
 /// The types of the values a value of type `t` may be or hold that can change, or `None`: any.
 /// `out`: of a dynamic value it holds, only what the program converts back ([`dynamic_data`]).
 fn data(cx: &mut Ctx, t: TyId, out: bool, memo: &mut Memo) -> Option<Rc<Vec<TyId>>> {
-    if let Some(d) = memo.data.get(&(t, out)) {
+    if let Some(d) = memo.types.data.borrow().get(&(t, out)) {
         return d.clone();
     }
+    let unknown = memo.types.unknown.get();
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
     let mut work = vec![t];
     let mut any = false;
@@ -352,6 +360,7 @@ fn data(cx: &mut Ctx, t: TyId, out: bool, memo: &mut Memo) -> Option<Rc<Vec<TyId
         if !seen.insert(x) {
             continue;
         }
+        crate::check_work::add_held_part();
         if cx.dynamic(x).is_some() {
             if !std::mem::replace(&mut any, true) {
                 work.extend(dynamic_data(cx, out, memo));
@@ -360,7 +369,7 @@ fn data(cx: &mut Ctx, t: TyId, out: bool, memo: &mut Memo) -> Option<Rc<Vec<TyId
         }
         match cx.ty.kind(x).clone() {
             TyKind::Param(_) => {
-                memo.data.insert((t, out), None);
+                memo.types.data.borrow_mut().insert((t, out), None);
                 return None;
             }
             TyKind::Adt(d, args) => {
@@ -398,7 +407,9 @@ fn data(cx: &mut Ctx, t: TyId, out: bool, memo: &mut Memo) -> Option<Rc<Vec<TyId
     types.retain(|&x| !plain(cx, x) && !open(cx, values::strip(cx, x)));
     types.sort_unstable_by_key(|x| x.0);
     let types = Some(Rc::new(types));
-    memo.data.insert((t, out), types.clone());
+    if memo.types.unknown.get() == unknown {
+        (memo.types.data.borrow_mut()).insert((t, out), types.clone());
+    }
     types
 }
 
@@ -435,8 +446,13 @@ fn captures(cx: &mut Ctx, (want, ret): (&[TyId], TyId), memo: &Memo) -> Vec<TyId
         if !fits || seen.insert(g, ()).is_some() {
             continue;
         }
-        if let Some(Def::Fn(f)) = &cx.defs[g.0 as usize] {
-            out.extend(captured(f));
+        match &cx.defs[g.0 as usize] {
+            Some(Def::Fn(f)) => out.extend(captured(f)),
+            _ if cx.try_fn(g).is_some_and(|i| i.kind == FnKind::Closure) => {
+                let unknown = &memo.types.unknown;
+                unknown.set(unknown.get() + 1);
+            }
+            _ => {}
         }
     }
     out
