@@ -1,6 +1,6 @@
-// http-server (internal): the accept loops of `serveHttp` (serve.velt): one task accepting and
-// serving each connection on a task of its own (`acceptAll`), or on several workers, a loop on
-// each (`acceptEach`) or one task handing the connections out in turn (`acceptOn`).
+// http-server (internal): the accept loops of `serveHttp` (serve.velt): a task that accepts and
+// starts a task of its own for each connection (`acceptOn`), handing them to the workers in turn, or
+// one such loop on each of several workers (`acceptEach`).
 
 import { IoError } from "velt/io";
 import { listen, TcpListener } from "velt/net";
@@ -14,70 +14,7 @@ import { HttpRequest } from "./request";
 import { HttpResponse } from "./response";
 
 /**
- * Accepts connections until `stopped` (`close()`, or `velt dev`'s stop request with `reload`),
- * each served on a task of its own in one task scope, so this settles only once the last of them
- * finished. Only stopping ends the loop: another failure (out of file descriptors, a connection
- * reset before it was accepted) is waited out, 5 ms doubling up to 1 s, as Go's net/http does.
- */
-export async function acceptAll<E, H extends Http2>(
-  listener: TcpListener,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
-  maxHead: i64,
-  maxBody: i64,
-  idle: i64,
-  limits: Limits,
-  stopped: AbortSignal,
-  reload: bool,
-  h2: H2Options | null,
-  http2: H,
-  secure: bool,
-): Promise<void> {
-  await taskScope(
-    async (scope: TaskScope<never>): Promise<void> => {
-      let backoff: i64 = 0;
-      while (!stopped.aborted) {
-        try {
-          const conn = await listener.accept();
-          backoff = 0;
-          const limit = limits.connections;
-          if (limit != null && !admitted(conn, limit)) {
-            continue;
-          }
-          // The scope waits for it: nothing awaits the handle.
-          const served = connection(
-            conn,
-            handler,
-            maxHead,
-            maxBody,
-            idle,
-            limits,
-            stopped,
-            h2,
-            http2,
-            secure,
-          );
-          const task = scope.spawn(guarded(limit == null ? served : counted(served, conn, limit)));
-        } catch (e) {
-          if (stopped.aborted || (e instanceof IoError && e.code == "EBADF")) {
-            break;
-          }
-          backoff = backoff == 0 ? 5 : backoff >= 500 ? 1000 : backoff * 2;
-          await delay(backoff);
-        }
-      }
-    },
-    { cancelOnError: false },
-  );
-  // Every connection has ended: nothing is left for the keep-alive to watch.
-  limits.webSockets?.stop();
-  if (reload) {
-    // Every connection finished: the program may stop for the next version.
-    drained();
-  }
-}
-
-/**
- * `acceptAll` on each of `workers` workers, on a task pinned to it: a connection is accepted by
+ * `acceptOn` on each of `workers` workers, on a task pinned to it: a connection is accepted by
  * the worker that serves it, so its socket is registered with that worker's reactor and its task
  * is born there (no task handed to another worker, no socket moved after it). With `later` (not
  * ""), worker 0 accepts on `listener` alone until its first connection; then every other worker
@@ -219,12 +156,16 @@ export class OwnListeners {
 }
 
 /**
- * `acceptAll` with each connection a task of its own pinned to worker `worker` (`acceptEach`'s
- * loop of that worker, on a task pinned to it), or, with `worker` -1, to the `workers` workers in
- * turn (no listener per worker, or `VELT_SERVE_ACCEPT=one`; #2744), so a connection stays on the
- * worker it was given, as in
- * thread-per-core servers. (A promise of this task, as `acceptAll`'s, would have every wake of a
- * connection poll this task's node of it first: about 250 instructions a request more on four
+ * Accepts connections until `stopped` (`close()`, or `velt dev`'s stop request with `reload`), all
+ * in one task scope, so this settles only once the last of them finished. Only stopping ends the
+ * loop: another failure (out of file descriptors, a connection reset before it was accepted) is
+ * waited out, 5 ms doubling up to 1 s, as Go's net/http does.
+ *
+ * Each connection is a task of its own pinned to worker `worker` (`acceptEach`'s loop of that
+ * worker, on a task pinned to it), or, with `worker` -1, to the `workers` workers in turn (one
+ * worker, no listener per worker, or `VELT_SERVE_ACCEPT=one`; #2744), so a connection stays on the
+ * worker it was given, as in thread-per-core servers. (A promise of this task would have every wake
+ * of a connection poll this task's node of it first: about 250 instructions a request more on four
  * workers. Spawned unpinned, connections would all start on this worker and wait for the runtime
  * to move them: a third less throughput on four workers.)
  */
@@ -337,11 +278,4 @@ export async function listenOwn(addr: string): Promise<TcpListener | null> {
   } catch (e) {
     return null;
   }
-}
-
-/** A connection's task: what it throws ends only that connection. */
-async function guarded(served: Promise<bool>): Promise<void> {
-  try {
-    await served;
-  } catch (e) {}
 }
