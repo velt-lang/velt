@@ -1,5 +1,4 @@
-//! Expression checking (bidirectional: `exp` is the type demanded by context, if any).
-//! One submodule per concern.
+//! Expression checking (bidirectional: `exp` is the type demanded by context, if any), one submodule per concern.
 
 mod abstract_ctor;
 mod access;
@@ -59,6 +58,7 @@ mod raw_memory;
 mod readonly_array_cast;
 pub(crate) mod readonly_nested;
 mod record_widen;
+mod replaced_method;
 mod rethrow;
 mod surrounded_defaults;
 mod thread_local;
@@ -86,6 +86,7 @@ mod cast_member_held;
 mod cast_null;
 mod chain;
 mod class_bound;
+mod class_statics;
 pub(super) mod closure;
 mod closure_captures;
 mod closure_finish;
@@ -117,11 +118,13 @@ mod differing_objects;
 mod discriminated;
 mod discriminated_cast;
 mod dispose_call;
+mod dispose_iface;
 mod division;
 mod dom_globals;
 mod dom_values;
 pub(crate) mod downcast;
 pub(crate) use differing_objects::{is_object_literal, ObjectElems};
+mod any_object_methods;
 mod dynamic;
 mod dynamic_arith;
 mod dynamic_compare;
@@ -173,7 +176,7 @@ mod delete_optional;
 mod dynamic_fn_throws;
 mod dynamic_generator;
 mod error_message;
-mod error_slots;
+pub(crate) mod error_slots;
 mod error_view;
 mod errors;
 mod eval_effects;
@@ -246,6 +249,7 @@ mod json_layout;
 mod json_value;
 pub(crate) mod jsx;
 mod kept_casts;
+pub(crate) mod kept_lists;
 mod key_casts;
 mod key_consts;
 mod key_index;
@@ -320,6 +324,7 @@ mod object_test;
 mod object_text;
 mod object_values;
 mod object_view_cast;
+pub(super) mod open_union_args;
 mod operator_assign;
 mod operator_bigint;
 mod operator_simd;
@@ -351,7 +356,7 @@ mod promise_union;
 mod prop_values;
 pub(crate) mod proxy;
 mod proxy_call;
-mod proxy_field_errors;
+pub(in crate::body) mod proxy_field_errors;
 pub(crate) mod proxy_method_values;
 mod proxy_record_errors;
 mod proxy_refusals;
@@ -416,6 +421,7 @@ mod sync;
 mod system_args;
 pub(crate) mod tasks;
 mod ternary;
+mod tested_uses;
 mod thenable_test;
 mod this_closures;
 mod this_fn_call;
@@ -728,22 +734,9 @@ impl FnCx<'_, '_> {
                 object,
                 prop,
                 optional,
-            } => match self.prototype_read(object, prop, *optional, span) {
-                Some(h) => h,
-                None => match self
-                    .ctor_name_read(object, prop, span)
-                    .or_else(|| self.ctor_value_read(object, prop, *optional, span))
-                {
-                    Some(h) => h,
-                    None if prop.name.starts_with("[Symbol.") => {
-                        match self.symbol_record_member(object, prop, span) {
-                            Some(h) => h,
-                            None => self.member(object, prop, *optional, exp, want, span),
-                        }
-                    }
-                    None => self.member(object, prop, *optional, exp, want, span),
-                },
-            },
+            } => self.field_read_or_not(prop.span, |s| {
+                s.member_expr(object, prop, *optional, exp, want, span)
+            }),
             A::Index {
                 object,
                 index,
@@ -763,10 +756,8 @@ impl FnCx<'_, '_> {
             A::NumArray(n) => self.num_array(n, exp, span),
             A::Object(props) => {
                 self.per_use_spreads(props);
-                match self.reject_cover_inits(props) {
-                    Some(props) => self.object_lit(&props, exp, span),
-                    None => self.object_lit(props, exp, span),
-                }
+                let taken = self.reject_cover_inits(props);
+                self.object_lit(taken.as_deref().unwrap_or(props), exp, span)
             }
             A::StructLit { name, props } => self.struct_lit(name, props, exp, span),
             A::Spread(_) => self.unsupported_expr("spread arguments (`f(...xs)`)", span),
@@ -775,11 +766,9 @@ impl FnCx<'_, '_> {
                 self.await_expr(inner, exp, span)
             }
             A::Yield { arg, delegate } => self.yield_expr(arg.as_deref(), *delegate, span),
-            // `xs as const`: TS narrows the type to literals and `readonly`; the value is the
-            // same (`readonly_arrays::as_const`).
+            // `xs as const`: a narrower type of the same value (`readonly_arrays::as_const`).
             A::Cast { expr, ty } if member::is_as_const(ty) => self.as_const(expr, exp, want),
-            // `o as this` in a method declared `: this`: a plain cast, noted for a `const`
-            // holding it that the method returns (`this_type::asserted_return`).
+            // `o as this` where `this` is returned: noted (`this_type::asserted_return`).
             A::Cast { expr, ty } if self.is_this_assertion(expr, ty) => {
                 let h = self.cast(expr, ty, want, span);
                 self.this_cast_spans.insert(h.span);

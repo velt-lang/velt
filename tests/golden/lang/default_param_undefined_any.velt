@@ -1,0 +1,111 @@
+// check: no leaks
+// An `any` that holds `undefined`, given to a parameter with a default, takes the default, as in
+// Node (#7092): a missing member of parsed JSON, a variable, in functions, methods, constructors
+// and `super(…)`. `null` stays, the argument is evaluated once, the default only where it is used,
+// an object stays the one object. A value of another type is a `TypeError`, where Node goes on.
+let log: string[] = [];
+
+function note<T>(name: string, v: T): T {
+  log.push(name);
+  return v;
+}
+
+function shown(): string {
+  const s = log.join(" ");
+  log = [];
+  return s;
+}
+
+const saved: any = JSON.parse('{"name":"n","fade":null,"level":3,"tags":["a"]}');
+
+function num(x: number = 0.5): number {
+  return x;
+}
+
+function nullable(x: number | null = 0.5): number | null {
+  return x;
+}
+
+function text(x: string = "d", y: boolean = true): string {
+  return x + y;
+}
+
+function either(x: number | string = "none"): number | string {
+  return x;
+}
+
+function list(xs: string[] = ["z", "y"]): number {
+  return xs.length;
+}
+
+function ordered(a: number, b: number = note("default", 7), c: number = a + 1): string {
+  return `${a} ${b} ${c}`;
+}
+
+class Place {
+  constructor(public x: number) {}
+}
+
+function move(p: Place = new Place(10)): number {
+  p.x += 1;
+  return p.x;
+}
+
+async function later(x: number = 4): Promise<number> {
+  await null;
+  return x;
+}
+
+class Settings {
+  constructor(
+    public name: string = "unnamed",
+    public fade: number | null = 0.5,
+    public level: number = 1,
+  ) {}
+  scaled(by: number = 2): number {
+    return this.level * by;
+  }
+  static of(level: number = 9): Settings {
+    return new Settings("of", null, level);
+  }
+}
+
+class Named extends Settings {
+  constructor(v: any) {
+    super(v.name, v.fade, v.missing);
+  }
+}
+
+async function main() {
+  console.log(num(saved.level), num(saved.missing), nullable(saved.fade), nullable(saved.missing));
+  console.log(text(saved.name, saved.missing), text(saved.missing, saved.missing));
+  console.log(either(saved.level), either(saved.name), either(saved.missing));
+  console.log(list(saved.tags), list(saved.missing));
+
+  console.log(ordered(1, note<any>("arg", undefined)), "|", shown());
+  console.log(ordered(1, note<any>("arg", 5), saved.missing), "|", shown());
+
+  const place = new Place(1);
+  const held: any = { place };
+  console.log(move(held.place), move(held.place), place.x, move(held.none), move(held.none));
+  console.log(await later(saved.level), await later(saved.missing));
+
+  const s = new Settings(saved.name, saved.fade, saved.level);
+  const d = new Settings(saved.a, saved.b, saved.c);
+  console.log(s.name, s.fade, s.level, d.name, d.fade, d.level);
+  console.log(s.scaled(saved.missing), s.scaled(saved.level), Settings.of(saved.missing).level);
+  const n = new Named(saved);
+  console.log(n.name, n.fade, n.level);
+
+  let u: any = undefined;
+  console.log(num(u));
+  u = 8;
+  console.log(num(u));
+  try {
+    console.log(num(saved.name));
+  } catch (e) {
+    console.log(e instanceof TypeError || String(e));
+  }
+}
+
+main();

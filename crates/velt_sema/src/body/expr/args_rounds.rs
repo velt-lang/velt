@@ -11,6 +11,7 @@ use super::tuple_rest_lit::{holds_literal, tuple_shaped};
 use super::widen_fresh::is_fresh;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, PassMode, TyId, TyKind};
+use crate::infer::UntoldSlots;
 
 impl FnCx<'_, '_> {
     /// Check `args` (typed ones first, then context-typed literals, then arrows), binding
@@ -21,7 +22,7 @@ impl FnCx<'_, '_> {
         &mut self,
         (c, call): (&Callable, Span),
         slots: &mut [Option<TyId>],
-        context: &[Option<TyId>],
+        (context, open): (&[Option<TyId>], &UntoldSlots),
         args: &[ast::Expr],
         (collect, system, ret_core, c_fn): (bool, bool, Option<(usize, TyId)>, CCall),
     ) -> Vec<hir::Expr> {
@@ -38,8 +39,11 @@ impl FnCx<'_, '_> {
             .collect();
         self.annotations_before_literals(c, args, slots);
         let mut out: Vec<Option<hir::Expr>> = (0..args.len()).map(|_| None).collect();
-        for i in order {
+        let mut order = std::collections::VecDeque::from(order);
+        let mut put_off = vec![];
+        while let Some(i) = order.pop_front() {
             let p = &c.params[i];
+            let errors = self.open_error_slots(p.ty, slots, &given);
             if untyped(&args[i]) {
                 self.number_slot_from_callback(
                     c,
@@ -51,10 +55,32 @@ impl FnCx<'_, '_> {
             }
             self.class_arg_slots((i, args), c, slots, &given);
             // `{ handler: (rq: Ctx, n: number) => … }` for `Options<S, R>` (`object_arg_infer`).
-            self.infer_from_object_members(&args[i], p.ty, (slots, context));
-            let absent = self.infer_from_elements(&args[i], p.ty, slots);
+            // What the expected result gives needs no argument.
+            let given_or_said: Vec<Option<TyId>> =
+                slots.iter().zip(context).map(|(s, c)| s.or(*c)).collect();
+            let later = self.given_later(c, (args, &order), &given_or_said);
+            let last = later.is_none() || put_off.contains(&i);
+            let fields = last.then_some(c.constraints.as_slice());
+            let mut absent =
+                self.infer_from_object_members(&args[i], p.ty, (slots, context), fields);
+            // `f({ next: () => stop() }, 5)`: the other arguments give the slot first.
+            if !absent.is_empty() && !order.is_empty() && !put_off.contains(&i) {
+                put_off.push(i);
+                order.push_back(i);
+                continue;
+            }
+            // `f({ n: () => 1, one: 5 }, x)`: `x` gives the slot before the literal's field does.
+            if let Some(at) = later.filter(|_| !last) {
+                if self.field_gives_slot(&args[i], p.ty, &given_or_said) {
+                    put_off.push(i);
+                    order.insert(at + 1, i);
+                    continue;
+                }
+            }
+            absent.extend(self.infer_from_elements(&args[i], p.ty, slots));
             let mut known: Vec<Option<TyId>> =
                 slots.iter().zip(context).map(|(s, c)| s.or(*c)).collect();
+            self.unsaid_slots(c, (args, i), open, &mut known);
             for k in absent {
                 known[k] = known[k].or(Some(self.cx.ty.never));
             }
@@ -83,6 +109,7 @@ impl FnCx<'_, '_> {
             let open = tuple_shaped(&args[i]) && self.cx.has_tuple_rest_field(p.ty);
             let shut = std::mem::replace(&mut self.cx.type_level.open_rest, open);
             let expected = self.cx.subst_known(p.ty, &known);
+            let expected = self.cx.open_to_context(p.ty, expected, (slots, context));
             self.cx.type_level.open_rest = shut;
             let expected = self.rest_form_target(c, i, expected, &args[i]);
             self.cx.type_level.use_site = outer;
@@ -171,6 +198,7 @@ impl FnCx<'_, '_> {
             // An `undefined` that stands for the parameter's default says nothing of its type.
             let takes = (self.cx.ty.nothing_of(p.ty)).is_some_and(|n| n.has_undefined());
             if p.default.is_some() && !takes && h.ty == self.cx.ty.undefined() {
+                self.join_error_slots(errors, slots);
                 out[i] = Some(h);
                 continue;
             }
@@ -190,6 +218,7 @@ impl FnCx<'_, '_> {
             if !matches!(self.cx.ty.kind(p.ty), TyKind::Param(k) if explicit(*k)) {
                 self.never_fn_slot(p.ty, h.ty, slots);
             }
+            self.join_error_slots(errors, slots);
             out[i] = Some(h);
         }
         for (p, h) in c.params.iter().zip(&out) {
@@ -200,6 +229,23 @@ impl FnCx<'_, '_> {
         out.into_iter()
             .map(|h| h.expect("ICE: arg checked"))
             .collect()
+    }
+
+    /// Where in `order` the last argument still to be checked is that can give one of the open
+    /// `slots`. Not one that takes a type from the context, as an arrow does whose parameters are
+    /// `T`s.
+    fn given_later(
+        &self,
+        c: &Callable,
+        (args, order): (&[ast::Expr], &std::collections::VecDeque<usize>),
+        slots: &[Option<TyId>],
+    ) -> Option<usize> {
+        order.iter().rposition(|&j| {
+            let mut named = vec![];
+            crate::types::collect_params(&self.cx.ty, c.params[j].ty, &mut named);
+            named.iter().any(|&k| slots.get(k as usize) == Some(&None))
+                && !super::arrow_defaults::context_sensitive(&args[j])
+        })
     }
 
     /// Slots the arguments fixed to a type narrower than the expected result's take the expected

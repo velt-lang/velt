@@ -1,0 +1,3 @@
+action: start
+get /: title 170 accent 2 row 7 of 100, made hello new
+get /mark: title 170 accent 2 row 7 of 100, made hello marked

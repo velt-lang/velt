@@ -16,6 +16,8 @@
 //! accessors, but a Velt interface can't hold both.
 //! The types an augmentation's members name are the augmenting module's (`augment_scope`).
 
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap;
 
 use velt_common::{Diagnostic, Span};
@@ -29,31 +31,33 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
     if !modules.iter().any(needs_rewrite) {
         return (None, vec![]);
     }
-    let mut out: Vec<SourceModule> = modules
-        .iter()
-        .map(|m| SourceModule {
-            path: m.path.clone(),
-            is_std: m.is_std,
-            package: m.package.clone(),
-            worker_class: m.worker_class,
-            extra: m.extra,
-            file: m.file,
-            ast: m.ast.clone(),
-            imports: m.imports.clone(),
-            jsx_runtime: m.jsx_runtime.clone(),
-            lazy_bodies: m.lazy_bodies.clone(),
-        })
-        .collect();
+    let mut out = modules.to_vec();
     let mut diags = vec![];
-    for m in out.iter_mut() {
-        merge_repeated(&mut m.ast.items, &mut diags);
-        crate::record_interfaces::rewrite(&mut m.ast.items);
+    let work: Vec<_> = (modules.iter().enumerate())
+        .filter(|(_, m)| needs_rewrite(m))
+        .map(|(i, m)| (i, m, ()))
+        .collect();
+    let merged = crate::kept_scans::map("interface_merge", &work, |(_, m, ())| {
+        let mut diags = vec![];
+        let made = m.changed(|items| {
+            merge_repeated(items, &mut diags);
+            crate::record_interfaces::rewrite(items);
+        });
+        (made, diags)
+    });
+    for ((i, ..), made) in work.iter().zip(merged) {
+        out[*i] = made.0.clone();
+        diags.extend(made.1.iter().cloned());
     }
     let by_path: FxHashMap<String, usize> = out
         .iter()
         .enumerate()
         .map(|(i, m)| (m.path.clone(), i))
         .collect();
+    // What the blocks do to each module, as text: the same done to the same tree gives the tree of
+    // the reload before (`crate::kept_scans`).
+    let before = out.clone();
+    let mut done: std::collections::BTreeMap<usize, String> = Default::default();
     for m in 0..out.len() {
         let blocks: Vec<ast::Augment> = out[m]
             .ast
@@ -64,10 +68,12 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
                 _ => None,
             })
             .collect();
-        out[m]
-            .ast
-            .items
+        if blocks.is_empty() {
+            continue;
+        }
+        (Arc::make_mut(&mut out[m].ast).items)
             .retain(|i| !matches!(i.kind, ast::ItemKind::Augment(_)));
+        done.entry(m).or_default().push_str("without blocks;");
         for block in blocks {
             for item in block.items {
                 let decl = match item.kind {
@@ -93,7 +99,12 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
                     _ => continue, // reported by the parser
                 };
                 match &block.module {
-                    None => augment_global(&mut out[m].ast.items, decl, item.span, &mut diags),
+                    None => {
+                        let what = format!("{decl:?} {:?};", item.span);
+                        done.entry(m).or_default().push_str(&what);
+                        let items = &mut Arc::make_mut(&mut out[m].ast).items;
+                        augment_global(items, decl, item.span, &mut diags)
+                    }
                     Some((spec, _)) => {
                         let target = out[m]
                             .imports
@@ -120,10 +131,18 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
                         let mut decl = decl;
                         let mut imports = crate::augment_scope::Imports::default();
                         crate::augment_scope::scope_into(&out, (m, tm), &mut decl, &mut imports);
-                        out[tm].ast.items.extend(imports.items);
+                        let what =
+                            format!("{ti} {decl:?} {:?} {:?};", imports.items, imports.specs);
+                        done.entry(tm).or_default().push_str(&what);
+                        let what = format!("{:?};", imports.exports);
+                        done.entry(m).or_default().push_str(&what);
+                        let of_target = &mut Arc::make_mut(&mut out[tm].ast).items;
+                        of_target.extend(imports.items);
                         out[tm].imports.extend(imports.specs);
-                        out[m].ast.items.extend(imports.exports);
-                        let ast::ItemKind::Interface(into) = &mut out[tm].ast.items[ti].kind else {
+                        Arc::make_mut(&mut out[m].ast).items.extend(imports.exports);
+                        let ast::ItemKind::Interface(into) =
+                            &mut Arc::make_mut(&mut out[tm].ast).items[ti].kind
+                        else {
                             unreachable!("ICE: `find_interface` found an interface");
                         };
                         merge(into, decl, &mut diags);
@@ -132,17 +151,24 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
             }
         }
     }
+    let work: Vec<_> = (done.into_iter())
+        .map(|(i, what)| (i, &before[i], what))
+        .collect();
+    let made = crate::kept_scans::map("interface_merge: blocks", &work, |(i, ..)| out[*i].clone());
+    for ((i, ..), m) in work.iter().zip(made) {
+        out[*i] = (*m).clone();
+    }
     (Some(out), diags)
 }
 
-/// Does a module of the program add members to an interface of std (`declare module "…"`), named by
-/// the module that has it or by one that exports it again? One that isn't found counts: it is an
-/// error, and nothing is known of it.
-pub(crate) fn augments_std(modules: &[SourceModule]) -> bool {
+/// Does a module that isn't of `unit` (by module) add members to an interface of a module that is
+/// (`declare module "…"`), named by the module that has it or by one that exports it again? One
+/// that isn't found counts: it is an error, and nothing is known of it.
+pub(crate) fn augments(modules: &[SourceModule], unit: &[bool]) -> bool {
     let by_path: FxHashMap<String, usize> = (modules.iter().enumerate())
         .map(|(i, m)| (m.path.clone(), i))
         .collect();
-    let of_program = |m: &SourceModule, spec: &str, item: &ast::Item| {
+    let elsewhere = |m: &SourceModule, spec: &str, item: &ast::Item| {
         let target = m.imports.iter().find(|(s, _)| s == spec);
         let target = target.and_then(|(_, path)| by_path.get(path));
         let ast::ItemKind::Interface(d) = &item.kind else {
@@ -150,12 +176,13 @@ pub(crate) fn augments_std(modules: &[SourceModule]) -> bool {
         };
         target
             .and_then(|&t| find_interface(modules, &by_path, t, &d.name.name))
-            .is_some_and(|(t, _)| !modules[t].is_std)
+            .is_some_and(|(t, _)| !unit[t])
     };
-    (modules.iter().filter(|m| !m.is_std)).any(|m| {
+    let outside = modules.iter().zip(unit).filter(|(_, unit)| !**unit);
+    outside.into_iter().any(|(m, _)| {
         m.ast.items.iter().any(|i| match &i.kind {
             ast::ItemKind::Augment(a) => (a.module.as_ref())
-                .is_some_and(|(spec, _)| !a.items.iter().all(|i| of_program(m, spec, i))),
+                .is_some_and(|(spec, _)| !a.items.iter().all(|i| elsewhere(m, spec, i))),
             _ => false,
         })
     })

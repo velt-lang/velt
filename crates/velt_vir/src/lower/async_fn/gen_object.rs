@@ -55,10 +55,8 @@ impl Cx<'_> {
             true => PRELUDE_ASYNC_GENERATOR,
             false => PRELUDE_GENERATOR,
         };
-        let d = (0..self.hir.all_defs().len() as u32)
-            .map(DefId)
-            .find(|&d| matches!(self.hir.def(d), hir::Def::Adt(a) if a.name == name))
-            .unwrap_or_else(|| ice("the prelude has no generator class"));
+        let d =
+            (self.class_named(name)).unwrap_or_else(|| ice("the prelude has no generator class"));
         let args = match f.is_async {
             true => vec![t, e],
             false => vec![t, e, self.gen_next_arg(f, targs)],
@@ -228,6 +226,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let bx = self.cx.gen_box(def, targs, info);
         let gty = self.cx.gen_class_ty(def, targs);
         self.cx.note_gen_frame(gty, def, targs);
+        self.note_generator(def, false);
         let size = self.cx.aggs[bx.0 as usize].size;
         let obj = match (self.cx.gen_lead(def, targs, info), self.cx.counted(gty)) {
             (None, true) => self.counted_alloc(Ty::Agg(bx)),

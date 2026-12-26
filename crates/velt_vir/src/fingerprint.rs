@@ -72,6 +72,9 @@ pub fn is_state_layout(name: &str) -> bool {
     name.ends_with(" state") || name.ends_with(" promise")
 }
 
+/// The prints of statics by how far down they were reached ([`Canon::static_print`]).
+type Printed = std::collections::HashMap<(StaticId, usize), Fingerprint>;
+
 /// Canonical spellings of one program's aggregates and statics, computed once.
 pub struct Canon<'p> {
     program: &'p Program,
@@ -132,8 +135,9 @@ impl<'p> Canon<'p> {
         canon.names.aggs.extend(new);
         // A static's text names those far below it as ones not spelled yet (`static_print`).
         let mut statics = std::mem::take(&mut canon.names.statics);
+        let mut done = Printed::default();
         for i in statics.len()..program.statics.len() {
-            statics.push(canon.static_print(StaticId(i as u32), &mut vec![]));
+            statics.push(canon.static_print(StaticId(i as u32), &mut vec![], &mut done));
         }
         canon.names.statics = statics;
         canon
@@ -171,21 +175,7 @@ impl<'p> Canon<'p> {
     /// that asks whether two versions' code makes the same values (the module state's, which a
     /// reload keeps when the key holds); whether a function changed is [`Self::function`]'s.
     pub fn function_hooks_as_entries(&self, func: &Function) -> Fingerprint {
-        let text = self.text(func);
-        let entries = hook_entries();
-        // Words are separated by spaces and lines by newlines; a function's name is a word.
-        let lines: Vec<String> = (text.split('\n'))
-            .map(|line| {
-                let words: Vec<std::borrow::Cow<str>> = (line.split(' '))
-                    .map(|w| match w.strip_prefix('F').and_then(|n| entries.get(n)) {
-                        Some(entry) => format!("E{entry}").into(),
-                        None => w.into(),
-                    })
-                    .collect();
-                words.join(" ")
-            })
-            .collect();
-        fingerprint(&lines.join("\n"))
+        hooks_as_entries(&self.text(func))
     }
 
     /// The canonical text [`Self::function`] fingerprints, for a key of its own (the std cache
@@ -276,7 +266,32 @@ impl<'p> Canon<'p> {
     /// reload: statics 8 levels down count by contents only. Link: the whole graph; a static
     /// already on the way to this one (`path`, a cycle such as two vtables naming each other)
     /// counts by its position on the way.
-    fn static_print(&self, id: StaticId, path: &mut Vec<StaticId>) -> Fingerprint {
+    fn static_print(
+        &self,
+        id: StaticId,
+        path: &mut Vec<StaticId>,
+        done: &mut Printed,
+    ) -> Fingerprint {
+        // Hot reload: the same at the same depth, whatever the way there. Tables name each other
+        // many times over (a type's names its fields', each of which names others'), so spelled
+        // anew on each way they took seconds of a large program's start.
+        let at = (self.mode == Mode::HotReload).then_some((id, path.len()));
+        if let Some(print) = at.and_then(|at| done.get(&at)) {
+            return *print;
+        }
+        let print = self.static_print_anew(id, path, done);
+        if let Some(at) = at {
+            done.insert(at, print);
+        }
+        print
+    }
+
+    fn static_print_anew(
+        &self,
+        id: StaticId,
+        path: &mut Vec<StaticId>,
+        done: &mut Printed,
+    ) -> Fingerprint {
         let Some(data) = self.program.statics.get(id.0 as usize) else {
             return 0;
         };
@@ -292,8 +307,9 @@ impl<'p> Canon<'p> {
         }
         let depth = path.len();
         path.push(id);
-        // Its bytes by their own hash: a program's images and fonts are megabytes of them.
-        let mut out = format!("{} {:x}", data.align, hash_twice(&data.bytes));
+        // The bytes by their hash: written out as text they were most of a build's time here.
+        let bytes = fingerprint_of(data.bytes.as_slice());
+        let mut out = format!("{} {} {bytes:x}", data.align, data.bytes.len());
         // Static atomics with the same starting value are different words.
         if let Some(id) = data.mutable {
             let _ = write!(out, " M{id:x}");
@@ -316,7 +332,7 @@ impl<'p> Canon<'p> {
                 // Hot reload: static tables point at each other only shallowly (vtables, string
                 // objects).
                 Const::Static(s) if self.mode == Mode::Link || depth < 8 => {
-                    let _ = write!(out, "S{:x}", self.static_print(*s, path));
+                    let _ = write!(out, "S{:x}", self.static_print(*s, path, done));
                 }
                 other => self.constant(&mut out, other),
             }
@@ -328,9 +344,7 @@ impl<'p> Canon<'p> {
     fn ty(&self, out: &mut String, ty: Ty) {
         match ty {
             Ty::Agg(id) => out.push_str(self.agg_name(id)),
-            scalar => {
-                let _ = write!(out, " {scalar:?}");
-            }
+            scalar => out.push_str(scalar_name(scalar)),
         }
     }
 
@@ -421,11 +435,13 @@ impl<'p> Canon<'p> {
     }
 
     fn place(&self, out: &mut String, place: &Place) {
-        let _ = write!(out, " _{}", place.local.0);
+        out.push_str(" _");
+        number(out, place.local.0);
         for proj in &place.proj {
             match proj {
                 Proj::Field(n) => {
-                    let _ = write!(out, ".{n}");
+                    out.push('.');
+                    number(out, *n);
                 }
                 Proj::Deref(ty) => {
                     out.push_str(".*");
@@ -571,11 +587,8 @@ impl<'p> Canon<'p> {
             Callee::Extern(e) => {
                 self.extern_ref(out, e.0);
             }
-            Callee::Ptr {
-                target,
-                params,
-                ret,
-            } => {
+            Callee::Ptr(through) => {
+                let (target, params, ret) = (&through.target, &through.params, &through.ret);
                 self.operand(out, target);
                 params.iter().for_each(|t| self.ty(out, *t));
                 self.ty(out, *ret);
@@ -640,8 +653,8 @@ pub fn operands(func: &Function) -> Vec<&Operand> {
             | Terminator::Switch { value: a, .. }
             | Terminator::Return(a) => out.push(a),
             Terminator::Call { callee, args, .. } => {
-                if let Callee::Ptr { target, .. } = callee {
-                    out.push(target);
+                if let Callee::Ptr(through) = callee {
+                    out.push(&through.target);
                 }
                 out.extend(args);
             }
@@ -651,6 +664,36 @@ pub fn operands(func: &Function) -> Vec<&Operand> {
     out
 }
 
+/// A space and `ty` as `{:?}` writes it, which every operand of a function's text ends with:
+/// through the formatter they were a third of its time.
+fn scalar_name(ty: Ty) -> &'static str {
+    match ty {
+        Ty::I8 => " I8",
+        Ty::I16 => " I16",
+        Ty::I32 => " I32",
+        Ty::I64 => " I64",
+        Ty::U8 => " U8",
+        Ty::U16 => " U16",
+        Ty::U32 => " U32",
+        Ty::U64 => " U64",
+        Ty::F32 => " F32",
+        Ty::F64 => " F64",
+        Ty::Bool => " Bool",
+        Ty::Ptr => " Ptr",
+        Ty::V128 => " V128",
+        Ty::Unit => " Unit",
+        Ty::Agg(_) => " Agg",
+    }
+}
+
+/// `n` in decimal, without the formatter.
+fn number(out: &mut String, n: u32) {
+    if n >= 10 {
+        number(out, n / 10);
+    }
+    out.push((b'0' + (n % 10) as u8) as char);
+}
+
 /// The static a relocation target names, if it is one (else an id no static has).
 fn target_static(target: &Const) -> &StaticId {
     const NONE: StaticId = StaticId(u32::MAX);
@@ -658,6 +701,29 @@ fn target_static(target: &Const) -> &StaticId {
         Const::Static(s) => s,
         _ => &NONE,
     }
+}
+
+/// [`Canon::function_hooks_as_entries`] of the function whose canonical text is `text`.
+pub fn hooks_as_entries(text: &str) -> Fingerprint {
+    let entries = hook_entries();
+    // Words are separated by spaces and lines by newlines; a function's name is a word.
+    let lines: Vec<String> = (text.split('\n'))
+        .map(|line| {
+            let words: Vec<std::borrow::Cow<str>> = (line.split(' '))
+                .map(|w| match w.strip_prefix('F').and_then(|n| entries.get(n)) {
+                    Some(entry) => format!("E{entry}").into(),
+                    None => w.into(),
+                })
+                .collect();
+            words.join(" ")
+        })
+        .collect();
+    fingerprint(&lines.join("\n"))
+}
+
+/// Is `symbol` a function that [`hooks_as_entries`] spells as its entry point?
+pub fn has_entry(symbol: &str) -> bool {
+    hook_entries().contains_key(symbol)
 }
 
 /// Each prebuilt hook's function (its mangled qualified name) to its entry point's symbol in its
@@ -685,10 +751,11 @@ fn digest(text: &str) -> String {
 /// Two independent 64-bit hashes of `text` (std's SipHash with fixed keys, so the result is the
 /// same for one compiler binary).
 pub fn fingerprint(text: &str) -> Fingerprint {
-    hash_twice(text)
+    fingerprint_of(text)
 }
 
-fn hash_twice(value: &(impl Hash + ?Sized)) -> Fingerprint {
+/// [`fingerprint`] of any value.
+fn fingerprint_of(value: impl Hash) -> Fingerprint {
     let mut a = DefaultHasher::new();
     value.hash(&mut a);
     let mut b = DefaultHasher::new();

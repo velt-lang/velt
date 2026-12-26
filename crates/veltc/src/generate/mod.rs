@@ -17,6 +17,7 @@ mod host;
 mod process;
 mod run;
 mod shipped;
+mod state;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -27,6 +28,8 @@ use velt_sema::{hir, CheckOptions, Checked, SourceModule};
 use velt_syntax::ast::ItemKind;
 
 use crate::driver::{KeptHandover, Served, Session, StdLoad};
+
+use state::{copy_module, without_ast, Rounds};
 
 pub use host::host_main;
 pub(crate) use process::stop_all;
@@ -138,7 +141,8 @@ fn check_without_generators(
 ) -> Option<hir::Program> {
     let t = Instant::now();
     let has_more = more.is_some();
-    let finder = more.as_ref().and_then(|m| m.prebuilt);
+    let of_unit = sess.unit_objects.clone();
+    let finder = (more.as_ref().and_then(|m| m.prebuilt)).or(of_unit.as_deref());
     let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
@@ -156,11 +160,12 @@ fn check_without_generators(
         let guard = shared.lock().ok();
         guard.is_some_and(|mut g| g.1.as_mut().is_some_and(|m| m.is_same(module)))
     };
-    let loads = has_more.then_some(velt_sema::Loads {
+    let loads = (has_more || of_unit.is_some()).then_some(velt_sema::Loads {
         run: &serve,
         kept,
         prebuilt,
         entries,
+        serves: has_more,
         entry_facts,
         known,
         same: Some(&same),
@@ -236,7 +241,8 @@ fn check_offered(
     };
     let t = Instant::now();
     let has_more = more.is_some();
-    let finder = more.as_ref().and_then(|m| m.prebuilt);
+    let of_unit = sess.unit_objects.clone();
+    let finder = (more.as_ref().and_then(|m| m.prebuilt)).or(of_unit.as_deref());
     let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
@@ -254,11 +260,12 @@ fn check_offered(
         let guard = shared.lock().ok();
         guard.is_some_and(|mut g| g.1.as_mut().is_some_and(|m| m.is_same(module)))
     };
-    let loads = has_more.then_some(velt_sema::Loads {
+    let loads = (has_more || of_unit.is_some()).then_some(velt_sema::Loads {
         run: &serve,
         kept,
         prebuilt,
         entries,
+        serves: has_more,
         entry_facts,
         known,
         same: Some(&same),
@@ -297,25 +304,6 @@ fn check_offered(
 /// The driver's loader for what sema demands, and the modules it served so far.
 type MoreStd<'a, 'b, 'c> = (&'a mut Option<&'b mut StdLoad<'c>>, &'a velt_sema::StdLoads);
 
-/// The state of [`rounds`]: what was generated so far.
-#[derive(Default)]
-struct Rounds {
-    input: GenInput,
-    /// The generated modules, parsed (what `input` holds the paths of): those checked as they
-    /// are, and those a check rewrites first, checked as program modules (`needs_rewrite`).
-    sources: Vec<SourceModule>,
-    rewritten: Vec<SourceModule>,
-    /// How many times the generators ran (each run's modules are paths of their own).
-    batches: u32,
-    /// Per generated file: what it holds and the call that needed it, for errors in it.
-    files: Vec<(FileId, Vec<Described>)>,
-    /// What to offer the next build.
-    offer: cache::Offer,
-    /// The kept check of the round that gave the program, with what that round was given, when the
-    /// session asked for one (`Session::kept`).
-    pending: Option<KeptHandover>,
-}
-
 fn rounds(
     sess: &mut Session,
     modules: &[SourceModule],
@@ -325,7 +313,8 @@ fn rounds(
     (more, kept): MoreStd,
 ) -> Option<hir::Program> {
     let has_more = more.is_some();
-    let finder = more.as_ref().and_then(|m| m.prebuilt);
+    let of_unit = sess.unit_objects.clone();
+    let finder = (more.as_ref().and_then(|m| m.prebuilt)).or(of_unit.as_deref());
     let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
@@ -339,6 +328,7 @@ fn rounds(
         let current = owned.as_deref().unwrap_or(modules);
         let t = Instant::now();
         let input = st.input.clone();
+        st.parse_again();
         // The check asks for the code it misses and adds it to itself (one check in all, as a
         // program without generators has), unless that code needs a check of its own.
         let shared = std::sync::Mutex::new((&mut *sess, &mut *st, Duration::ZERO, &mut *more));
@@ -361,11 +351,12 @@ fn rounds(
             let guard = shared.lock().ok();
             guard.is_some_and(|mut g| g.3.as_mut().is_some_and(|m| m.is_same(module)))
         };
-        let loads = has_more.then_some(velt_sema::Loads {
+        let loads = (has_more || of_unit.is_some()).then_some(velt_sema::Loads {
             run: &serve,
             kept,
             prebuilt,
             entries,
+            serves: has_more,
             entry_facts,
             known,
             same: Some(&same),
@@ -404,8 +395,6 @@ fn rounds(
             None => return None,
         };
         // What this round generated, after what it was given, for the next one.
-        let mut sources = sources;
-        sources.append(&mut st.sources);
         st.sources = sources;
         let demand = match demand {
             Some(d) => d,
@@ -561,7 +550,7 @@ fn generate_now(
         };
         match needs_rewrite(&gm.ast) {
             true => st.rewritten.push(copy_module(&gm)),
-            false => st.sources.push(copy_module(&gm)),
+            false => st.unparsed.push(without_ast(&gm)),
         }
         out.sources.push(gm);
         out.input.files.push(file);
@@ -612,8 +601,8 @@ fn generated_module(
         path: path.to_string(),
         is_std: false,
         file,
-        ast,
-        imports: imports.to_vec(),
+        ast: ast.into(),
+        imports: imports.to_vec().into(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
         // The program's, as for a std generator's module (`is_std: false`): lowering builds what a
@@ -640,7 +629,7 @@ fn want_globals(
 ) {
     if !declaring.starts_with(velt_common::std_modules::CANONICAL_PREFIX) {
         let own = modules.modules.iter().find(|m| m.path == declaring);
-        let used = (sess.later_globals).used_by(text, ast, own.map(|m| &m.ast));
+        let used = (sess.later_globals).used_by(text, ast, own.map(|m| &*m.ast));
         sess.globals_wanted.extend(used);
     }
 }
@@ -668,21 +657,6 @@ fn emit(path: &Path, text: &str) {
         let _ = std::fs::create_dir_all(parent);
     }
     let _ = std::fs::write(out, text);
-}
-
-fn copy_module(m: &SourceModule) -> SourceModule {
-    SourceModule {
-        path: m.path.clone(),
-        is_std: m.is_std,
-        file: m.file,
-        ast: m.ast.clone(),
-        imports: m.imports.clone(),
-        jsx_runtime: m.jsx_runtime.clone(),
-        lazy_bodies: m.lazy_bodies.clone(),
-        package: m.package.clone(),
-        worker_class: m.worker_class,
-        extra: m.extra,
-    }
 }
 
 /// What one round generated: a module per declaring module, and the instances in them.

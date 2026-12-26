@@ -12,7 +12,8 @@ pub const ON_DEMAND_FLOAT: &[&str] = &["float_text", "float_push"];
 /// Lowered hooks with a fallback that sema checks where live code has one of their `constructs`,
 /// by their entries' names: the shapes std/lang/hooks/inspect.velt writes for every type, which
 /// lowering writes with its own glue where one is unchecked (the array's only once an array type
-/// is live), and the cycle tracking of std/lang/hooks/inspect_cycles.velt, checked only where a
+/// is live), an error's (std/lang/hooks/inspect_error.velt, checked only where a printed value may
+/// hold one), and the cycle tracking of std/lang/hooks/inspect_cycles.velt, checked only where a
 /// live type can hold itself (velt_sema `lazy_std` `live_constructs.rs`).
 pub const INSPECT_SHAPES: &[&str] = &[
     "open_plain",
@@ -25,8 +26,13 @@ pub const INSPECT_SHAPES: &[&str] = &[
     "inspect_enter",
     "inspect_leave",
     "inspect_circular",
+    "inspect_error_head",
+    "inspect_error_has_cause",
+    "inspect_error_cause",
+    "inspect_error_hidden",
     "inspect_layout",
     "inspect_atom",
+    "inspect_error_atom",
     "inspect_atoms_save",
     "inspect_atoms_restore",
 ];
@@ -83,6 +89,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/unwind",
     "std/lang/hooks/inspect",
     "std/lang/hooks/inspect_cycles",
+    // An error as Node prints it (#4598), where live code prints a value that may hold one.
+    "std/lang/hooks/inspect_error",
     // `console.log`'s line breaking (#3508), where a value that isn't scalar is printed.
     "std/lang/hooks/inspect_layout",
     "std/lang/hooks/inspect_layout_text",
@@ -142,6 +150,11 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The keys an object has that its type lacks (#5360), demanded where the program's code
     // converts an `any` to an object type (`Construct::ExtraKeys`).
     "std/lang/hooks/extra_keys",
+    // Those of an object spread into a record (`Construct::SpreadRecord`).
+    "std/lang/hooks/extra_into",
+    // The static members of a class held as `any` (#5478), demanded where the program uses such a
+    // class as a plain value.
+    "std/lang/hooks/class_statics",
     // The inline `Mutex` lock (#2196), demanded by a `Mutex`'s `with` (`Construct::Mutex`).
     "std/lang/hooks/mutex",
     // Its waiting, which mutex.velt calls by role, and its checked lock.
@@ -162,9 +175,14 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // A program's own symbol as a key of an `any` without `Proxy` (#5353): a record's table of
     // symbol keys, demanded where sema writes such a key.
     "std/lang/hooks/any_sym",
+    // `hasOwnProperty` and the rest of `Object.prototype` called through an `any` (#6581), demanded
+    // by sema for such a call.
+    "std/lang/hooks/any_own",
     // The transfer map (#3584), demanded by a construct that can start a transfer
     // (`Construct::Transfer`).
     "std/lang/hooks/transfer",
+    // The report of closures two tasks would change (#7156), demanded with the transfer map.
+    "std/lang/hooks/transfer_watch",
     // The many-threads walk past its budget (#2438), demanded with the transfer map.
     "std/lang/hooks/many_walk",
     // The table of live views (#2196), demanded by a construct that may make a view

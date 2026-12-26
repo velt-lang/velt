@@ -5,7 +5,7 @@
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::operand::proj;
-use super::{cint, ice, FnLower};
+use super::{cint, ice, FnLower, Glue, Work};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
@@ -32,11 +32,7 @@ impl FnLower<'_, '_> {
         let rty = self.cx.intern(TyKind::Result(ret, err));
         let rv = self.cx.ty(rty);
         let res = self.temp(rv);
-        let callee = vir::Callee::Ptr {
-            target: code,
-            params: vec![Ty::Ptr, Ty::Ptr],
-            ret: Ty::Unit,
-        };
+        let callee = vir::Callee::ptr(code, vec![Ty::Ptr, Ty::Ptr], Ty::Unit);
         let out = self.addr(Place::local(res));
         self.call(callee, vec![env, out], None, false);
         let ut = self.cx.ty(u);
@@ -102,8 +98,17 @@ impl FnLower<'_, '_> {
             return super::unit();
         }
         let fp = self.place_of(fv, fty);
-        let code = Operand::Copy(proj(&fp, Proj::Field(0)));
-        let env = Operand::Copy(proj(&fp, Proj::Field(1)));
+        let (code, env) = match self.cx.kind(fty) {
+            // Its code gives back an error, which who calls it here has no place for.
+            TyKind::FnPtr { throws, .. } if self.cx.error_ty(Some(throws)).is_some() => {
+                let glue = Work::Glue(Glue::CallPlain, fty);
+                (super::cfunc(self.cx.func(glue)), self.addr(fp))
+            }
+            _ => (
+                Operand::Copy(proj(&fp, Proj::Field(0))),
+                Operand::Copy(proj(&fp, Proj::Field(1))),
+            ),
+        };
         let (params, ret) = crate::eh::try_signature();
         let id = self.cx.extern_sym(crate::eh::TRY, params, ret, false);
         let out = self.temp(ret);
@@ -117,6 +122,21 @@ impl FnLower<'_, '_> {
             Ty::U64,
             Rvalue::Cast(Operand::Copy(Place::local(out)), Ty::U64),
         )
+    }
+
+    /// `Glue::CallPlain` of the function value at `f`: an error it throws is uncaught, as where
+    /// its type says it throws nothing.
+    pub(super) fn call_plain_body(&mut self, f: vir::Local, fty: TyId) {
+        let TyKind::FnPtr { ret, throws, .. } = self.cx.kind(fty) else {
+            super::ice("a plain call of what is no function value")
+        };
+        let throws = self.cx.error_ty(Some(throws));
+        let vt = self.cx.ty(fty);
+        let fp = proj(&Place::local(f), Proj::Deref(vt));
+        let [code, env] = [0, 1].map(|i| Operand::Copy(proj(&fp, Proj::Field(i))));
+        self.push_scope(super::ScopeKind::Uncaught);
+        self.call_code(code, vec![env], vec![Ty::Ptr], ret, throws);
+        self.pop_scope();
     }
 
     /// `catchUnwindAt(code, arg)`: `velt_eh_try(code, arg)`, the C function at `code` called

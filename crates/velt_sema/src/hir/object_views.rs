@@ -11,14 +11,19 @@ use super::{DefId, TyId};
 #[derive(Clone, Debug, Default)]
 pub struct ObjectViews {
     pub pairs: Vec<(TyId, TyId)>,
+    /// The fields of those that the program writes a value to which the object's own field may not
+    /// hold: the write stops there, and its `TypeError` names the field and both types.
+    /// And those of literals (a union's tag) that it writes: the object's field takes any value of its
+    /// type, and a union's value that is a view asks it which member it is (velt_vir `live_tags.rs`).
+    pub tested: Vec<(TyId, TyId, String)>,
     /// By the span of the value converted.
     pub casts: Vec<Span>,
     pub getters: Vec<DefId>,
     /// The object types no object of another type is copied to: one that isn't a view is no value
     /// of the type (a `TypeError`), as a write to the copy would be lost.
     pub uncopied: Vec<TyId>,
-    /// The object types of `Program::extra_keys` that a write through a view adds a key to,
-    /// sorted.
+    /// The object types of `Program::extra_keys` that a write through a view adds a key to, or whose
+    /// objects a spread reads or makes, sorted: these keep the keys in a program with proxies too.
     pub extended: Vec<DefId>,
     /// Any conversion of any object may make one, as in a program that makes proxies: an object
     /// literal with accessors is a view at a type known only per instantiation.

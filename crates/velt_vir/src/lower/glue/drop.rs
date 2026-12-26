@@ -114,6 +114,16 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Return(unit()));
     }
 
+    /// What the drop of the struct or tuple `ty` at `place` does before its parts': its
+    /// `[Symbol.dispose]()`, and a lock gives up its set.
+    pub(super) fn before_parts_drop(&mut self, place: &Place, ty: TyId) {
+        let this = self.addr(place.clone());
+        self.call_dispose(this, ty);
+        if self.cx.is_lock(ty) {
+            self.lock_set_gone(place, ty);
+        }
+    }
+
     /// Release the parts of the value at `place` (the structural step behind `Glue::Drop`).
     pub(super) fn drop_expand(&mut self, place: &Place, ty: TyId) {
         if self.cx.boxed(ty) {
@@ -150,8 +160,7 @@ impl FnLower<'_, '_> {
                 });
             }
             TyKind::Adt(..) | TyKind::Tuple(_) => {
-                let this = self.addr(place.clone());
-                self.call_dispose(this, ty);
+                self.before_parts_drop(place, ty);
                 let tys = self.cx.part_types(ty);
                 for (i, t) in tys.into_iter().enumerate() {
                     if self.cx.needs_drop(t) {
@@ -334,7 +343,7 @@ impl FnLower<'_, '_> {
                 // An element's drop that panics (a dispose) leaves the elements after it and the
                 // buffer to the pad (cleanup.rs), as a consumed array's are.
                 let rest = lw.temp(Ty::U64);
-                let len = Operand::Copy(proj(arr, Proj::Field(1)));
+                let len = lw.owned_len(arr, e);
                 lw.count_loop(k, len, |lw, k| {
                     let next = Rvalue::Binary(vir::BinOp::Add, k.clone(), cint(1, Ty::U64));
                     lw.assign(Place::local(rest), next);
@@ -351,6 +360,27 @@ impl FnLower<'_, '_> {
             }
             end(lw);
         });
+    }
+
+    /// How many elements of `arr` its drop drops: all, but none of an array of strings over memory it
+    /// doesn't own (capacity 0). Only a loop over a shaped record's keys makes one
+    /// (`recordShapedLoopKeys`), whose keys are read-only data that a drop would clear.
+    fn owned_len(&mut self, arr: &Place, e: TyId) -> Operand {
+        let len = Operand::Copy(proj(arr, Proj::Field(1)));
+        if !self.cx.has_record_shapes() || !matches!(self.cx.kind(e), TyKind::Str) {
+            return len;
+        }
+        let owned = self.temp(Ty::U64);
+        self.assign(Place::local(owned), Rvalue::Use(cint(0, Ty::U64)));
+        let cap = Operand::Copy(proj(arr, Proj::Field(2)));
+        let owns = Rvalue::Binary(vir::BinOp::Ne, cap, cint(0, Ty::U64));
+        let owns = self.rvalue_temp(Ty::Bool, owns);
+        let done = self.new_block();
+        self.when(owns, done);
+        self.assign(Place::local(owned), Rvalue::Use(len));
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(Place::local(owned))
     }
 
     fn drop_shared(&mut self, place: &Place, e: TyId) {
@@ -434,19 +464,15 @@ impl FnLower<'_, '_> {
 
     fn dispose_hook_call(&mut self, this: Operand, ty: TyId, m: velt_sema::hir::DefId) {
         let targs = self.cx.method_targs(m, ty);
-        let fd = self.cx.fn_def(m);
-        let (ret, throws) = self.cx.call_sig(fd);
+        let (ret, throws) = self.cx.call_sig(m, &targs);
         let f = self.cx.func_for_direct(m, targs.clone(), self.mode);
-        let Some(e) = throws else {
+        if throws.is_none() {
             self.call(vir::Callee::Func(f), vec![this], None, false);
             return;
-        };
+        }
         // A drop has nowhere to throw to: an error out of the hook is uncaught (`Uncaught …`,
         // exit 1), as one out of a module state initializer is. The hook takes its error's
         // out-pointer, so the call is a throwing function's.
-        let ret = self.cx.subst(ret, &targs);
-        let e = self.cx.subst(e, &targs);
-        let throws = self.cx.error_ty(Some(e));
         self.push_scope(ScopeKind::Uncaught);
         let v = self.finish_call(vir::Callee::Func(f), vec![this], ret, throws);
         self.scopes.pop();

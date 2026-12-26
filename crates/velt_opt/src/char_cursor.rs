@@ -56,6 +56,8 @@ use crate::noalias::add_block;
 use crate::str_hooks::{is_clone_symbol, is_drop_symbol, Builds};
 use crate::visit::successors_mut;
 
+use holder::{address_of, holder_of, Holder};
+
 /// std's `charCodeAt` of text that is not ASCII, by its qualified name.
 const WIDE: &str = velt_common::std_hook!(string_char_code_at);
 /// std's `charCodeAt` stepping from a unit it read before.
@@ -341,7 +343,7 @@ pub(crate) fn run(aggs: &[AggLayout], cursor: &Cursor, func: &mut Function) -> b
                 Rvalue::Binary(
                     BinOp::BitAnd,
                     copy(r),
-                    Operand::Const(Const::Int(NO_POS as i128), Ty::U64),
+                    Operand::Const(Const::int(NO_POS as i128), Ty::U64),
                 ),
             ),
             Stmt::Assign(Place::local(signed), Rvalue::Cast(copy(r), Ty::I64)),
@@ -350,7 +352,7 @@ pub(crate) fn run(aggs: &[AggLayout], cursor: &Cursor, func: &mut Function) -> b
                 Rvalue::Binary(
                     BinOp::Shr,
                     copy(signed),
-                    Operand::Const(Const::Int(32), Ty::I64),
+                    Operand::Const(Const::int(32), Ty::I64),
                 ),
             ),
         ];
@@ -381,52 +383,6 @@ fn wide_call<'c>(cursor: &'c Cursor, term: &Terminator) -> Option<(Local, &'c Ta
     match &args[0] {
         Operand::Copy(p) if p.proj.is_empty() => Some((p.local, from)),
         _ => None,
-    }
-}
-
-/// What holds the string `p` points to.
-#[derive(Clone, Copy, PartialEq)]
-enum Holder {
-    /// The local `l`, `p` being `&l` (or a copy of it).
-    Local(Local),
-    /// A part of the local `l`, `p` being `&l.…` without a dereference (or a copy of it): the
-    /// string of a `string | null` local. Kept as `l` is: a write to any part of `l` counts as
-    /// one to the string, and a loop that assigns the pointer again assigns the same address.
-    Field(Local),
-    /// A local whose address escapes ([`escapes`]): something else may write it.
-    Escaped,
-    /// Memory: `p` is (a copy of) the pointer `root`, which the loop must not assign.
-    Memory(Local),
-}
-
-/// What holds the string at pointer `p`: a local when `p` is assigned once, to `&l` or to a copy
-/// of such a pointer (following at most `depth` copies); memory at `p` (or at the pointer it is a
-/// copy of) otherwise.
-fn holder_of(func: &Function, p: Local, depth: u32) -> Holder {
-    // Assignments of the pointer itself (a write through it is a write to the string's
-    // holder, which `keeps` looks for in the loop).
-    let mut defs = vec![];
-    each_def(func, &mut |dest, rv| {
-        if dest.local == p && dest.proj.is_empty() {
-            defs.push(rv.cloned());
-        }
-    });
-    match defs.as_slice() {
-        // A local whose address goes nowhere the loop's checks can't follow; one that escapes
-        // (into a closure's environment, say, whose code, inlined or not, may assign it through
-        // a pointer it loads back) has no cursor.
-        [Some(Rvalue::AddrOf(l))] if l.proj.iter().all(|p| !is_deref(p)) => {
-            match (escapes(func, l.local), l.proj.is_empty()) {
-                (true, _) => Holder::Escaped,
-                (false, true) => Holder::Local(l.local),
-                (false, false) => Holder::Field(l.local),
-            }
-        }
-        // A copy of another pointer (a parameter's, before copy propagation).
-        [Some(Rvalue::Use(Operand::Copy(q)))] if q.proj.is_empty() && q.local != p && depth > 0 => {
-            holder_of(func, q.local, depth - 1)
-        }
-        _ => Holder::Memory(p),
     }
 }
 
@@ -482,7 +438,7 @@ fn escapes(func: &Function, l: Local) -> bool {
             if hands_back {
                 return true;
             }
-            if matches!(callee, Callee::Ptr { .. }) {
+            if matches!(callee, Callee::Ptr(_)) {
                 return true;
             }
         }
@@ -747,11 +703,11 @@ fn in_front(func: &mut Function, body: &[bool], head: usize, ks: &[(Local, Local
     for &(at, pos) in ks {
         starts.push(Stmt::Assign(
             Place::local(at),
-            Rvalue::Use(Operand::Const(Const::Int(NO_UNIT as i128), Ty::I64)),
+            Rvalue::Use(Operand::Const(Const::int(NO_UNIT as i128), Ty::I64)),
         ));
         starts.push(Stmt::Assign(
             Place::local(pos),
-            Rvalue::Use(Operand::Const(Const::Int(NO_POS as i128), Ty::U64)),
+            Rvalue::Use(Operand::Const(Const::int(NO_POS as i128), Ty::U64)),
         ));
     }
     let first = add_block(func, starts, Terminator::Goto(head));
@@ -770,6 +726,8 @@ fn in_front(func: &mut Function, body: &[bool], head: usize, ks: &[(Local, Local
 
 #[path = "char_cursor_ascii.rs"]
 mod ascii;
+#[path = "char_cursor_holder.rs"]
+mod holder;
 
 #[cfg(test)]
 #[path = "char_cursor_tests.rs"]

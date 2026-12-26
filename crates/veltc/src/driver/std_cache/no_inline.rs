@@ -132,13 +132,7 @@ pub(in crate::driver) fn serve(
         .collect();
     let mut served = Served::default();
     for ((i, object), (_, set)) in placed.into_iter().zip(&linked) {
-        let mut calls: Vec<String> = (set.iter())
-            .flat_map(|&j| select::referenced(&program.funcs[j]))
-            .filter(|c| *c != i && taken.contains(c))
-            .map(|c| program.funcs[c].symbol.clone())
-            .collect();
-        calls.sort();
-        calls.dedup();
+        let calls = super::served_callees(program, i, set, &taken);
         let symbol = program.funcs[i].symbol.clone();
         served.entries.push((symbol, calls, object));
     }
@@ -341,7 +335,7 @@ mod tests {
                 Rvalue::Binary(
                     vir::BinOp::Mul,
                     Operand::Copy(Place::local(Local(0))),
-                    Operand::Const(Const::Int(3), vir::Ty::I64),
+                    Operand::Const(Const::int(3), vir::Ty::I64),
                 ),
             )
         };
@@ -381,14 +375,14 @@ mod tests {
         f.locals.push(vir::LocalDecl::new(vir::Ty::I64, None));
         f.blocks[0].stmts.push(vir::Stmt::Assign(
             vir::Place::local(dead),
-            vir::Rvalue::Use(vir::Operand::Const(vir::Const::Int(7), vir::Ty::I64)),
+            vir::Rvalue::Use(vir::Operand::Const(vir::Const::int(7), vir::Ty::I64)),
         ));
     }
 
     /// Whether the function named `name` still has [`dead_store`]'s store, and how many calls.
     fn shape(p: &vir::Program, name: &str) -> (bool, usize) {
         let f = p.funcs.iter().find(|f| f.symbol == name).unwrap();
-        let seven = vir::Rvalue::Use(vir::Operand::Const(vir::Const::Int(7), vir::Ty::I64));
+        let seven = vir::Rvalue::Use(vir::Operand::Const(vir::Const::int(7), vir::Ty::I64));
         let store = (f.blocks.iter().flat_map(|b| &b.stmts))
             .any(|s| matches!(s, vir::Stmt::Assign(_, rv) if *rv == seven));
         let calls = (f.blocks.iter())
@@ -519,7 +513,7 @@ mod tests {
         f.blocks.push(BasicBlock {
             stmts: vec![vir::Stmt::Assign(
                 result(),
-                vir::Rvalue::Use(Operand::Const(Const::Int(0), vir::Ty::I64)),
+                vir::Rvalue::Use(Operand::Const(Const::int(0), vir::Ty::I64)),
             )],
             term: vir::Terminator::Return(Operand::Copy(result())),
         });

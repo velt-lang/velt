@@ -1,8 +1,10 @@
 // velt/lang/hooks (internal): the executor's way to the off-task hub (share_off.velt, #2196 J),
-// which only a program with a function C calls (`@export`) needs: a share on a C library's own
-// thread. `velt_main` arms it in such a program (`shareOffArm`), and the executor's share and
-// identity (sched_share.velt) go through these addresses, so a program without one loads none
-// of the hub. The link block's address is `SHARE_OFF_LINK` (process_statics.velt).
+// which a program with a function C calls (`@export`) needs: a share on a C library's own
+// thread, and one that installs a value on the workers (sched_isolate.velt), whose copies of a
+// promise are taken on several threads. `velt_main` arms it in the first (`shareOffArm`), the
+// install in the second (sched_isolate_arm.velt), and the executor's share and identity (sched_share.velt) go through these
+// addresses, so any other program loads none of the hub. The link block's address is
+// `SHARE_OFF_LINK` (process_statics.velt).
 
 /** `shareOff` taking its arguments as one block `[promise, size, share glue, drop glue]`. */
 export const L_SHARE: usize = 0;
@@ -14,5 +16,10 @@ export const L_HANDLE: usize = 16;
 export const L_ORIG: usize = 24;
 /** `shareOffTransfer` taking its arguments as one block `[holder, transfer glue]`. */
 export const L_TRANSFER: usize = 32;
+/**
+ * `copying` (sched_isolate_pin.velt) in a program with isolates, whose promises go to the workers'
+ * copies through the hub (sched_isolate.velt `snapshot`); else 0.
+ */
+export const L_COPYING: usize = 40;
 /** The block's bytes. */
-export const L_BYTES: usize = 40;
+export const L_BYTES: usize = 48;

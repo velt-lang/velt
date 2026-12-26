@@ -5,7 +5,7 @@ use rustc_hash::FxHashSet;
 use crate::ctx::Ctx;
 use crate::hir::{Conversion, TyId};
 
-/// The types of the object literals (`AdtLit`) in the program's bodies and constants. Generated
+/// The types of the object literals (`AdtLit`) in the program's bodies and initializers. Generated
 /// code is left out: the objects a generator builds (a value `JSON.parse` decodes) are made as
 /// the compiler's own glue made them, which no literal of the program built.
 #[derive(Default)]
@@ -31,24 +31,20 @@ impl Built {
             }
         }
         let mut v = Lits::default();
-        let generated: Vec<bool> = (0..cx.defs.len())
-            .map(|i| match cx.info.get(i) {
-                Some(crate::defs::DefInfo::Fn(f)) => cx.is_generated_module(f.module),
-                _ => false,
-            })
-            .collect();
-        for (i, d) in cx.defs.iter().enumerate() {
-            if let Some(crate::hir::Def::Fn(f)) = d {
-                if !generated[i] {
+        // The code the program has: by units, std's unit has every std function's body.
+        crate::body::lazy_std::prepare_walk(cx);
+        for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+            if let Some(crate::hir::Def::Fn(f)) = &cx.defs[i] {
+                let generated = matches!(cx.info.get(i),
+                    Some(crate::defs::DefInfo::Fn(f)) if cx.is_generated_module(f.module));
+                if !generated {
                     crate::visit_ref::block(&f.body.block, &mut v);
                 }
             }
         }
-        for i in cx.info.iter() {
-            if let crate::defs::DefInfo::Global(g) = i {
-                if let Some(e) = &g.init {
-                    crate::visit_ref::expr(e, &mut v);
-                }
+        for i in crate::body::lazy_std::walked(cx, cx.info.len()) {
+            for e in crate::inst_sites::inits_of(&cx.info[i]) {
+                crate::visit_ref::expr(e, &mut v);
             }
         }
         Built {

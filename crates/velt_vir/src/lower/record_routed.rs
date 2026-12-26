@@ -7,7 +7,7 @@
 //! operation where no trap throws or no `catch` takes the error.
 
 use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
-use velt_sema::record_traps::record_trap_method;
+use velt_sema::record_traps::{record_method, record_trap_method};
 
 use super::any_proxy::ProxyKey;
 use super::operand::proj;
@@ -30,7 +30,7 @@ impl FnLower<'_, '_> {
             return None;
         }
         let name = match self.cx.hir.def(def) {
-            hir::Def::Fn(f) => f.name.rsplit_once("Record.")?.1.to_string(),
+            hir::Def::Fn(f) => record_method(&f.name)?.to_string(),
             _ => return None,
         };
         let trap = record_trap_method(&name)?;
@@ -42,6 +42,7 @@ impl FnLower<'_, '_> {
         // A `set` trap that throws nothing is routed for the `TypeError` of its answering `false`.
         if (r.throws.is_some() || trap != velt_common::std_key!(proxy_set))
             && !self.trap_error_goes(r.throws)
+            && !(trap == velt_common::std_key!(proxy_set) && self.refusal_goes())
         {
             return None;
         }
@@ -156,7 +157,7 @@ impl FnLower<'_, '_> {
             return None;
         };
         let set = velt_common::std_key!(record_set);
-        if f.name.rsplit_once("Record.").is_none_or(|(_, m)| m != set) {
+        if record_method(&f.name) != Some(set) {
             return None;
         }
         let [rec, key, value] = args else {
@@ -170,7 +171,7 @@ impl FnLower<'_, '_> {
         let hook = velt_common::std_hook!(record_set_refusable);
         let h = self.cx.std_hook_if_loaded(hook)?;
         let own: Vec<PassMode> = self.cx.fn_def(h).params.iter().map(|p| p.mode).collect();
-        let throws = self.cx.call_sig(self.cx.fn_def(h)).1;
+        let throws = self.cx.call_sig(h, &[vty]).1;
         if own.len() != modes.len() || own[..2] != modes[..2] || !self.trap_error_goes(throws) {
             return None;
         }
@@ -194,7 +195,7 @@ impl FnLower<'_, '_> {
         let hir::Def::Fn(f) = self.cx.hir.def(def) else {
             return None;
         };
-        let hook = match f.name.rsplit_once("Record.")?.1 {
+        let hook = match record_method(&f.name)? {
             velt_common::std_key!(record_delete) => velt_common::std_hook!(record_delete_caught),
             velt_common::std_key!(record_extend) => velt_common::std_hook!(record_extend_caught),
             _ => return None,
@@ -212,7 +213,7 @@ impl FnLower<'_, '_> {
         if own != modes {
             return None;
         }
-        let throws = self.cx.call_sig(self.cx.fn_def(h)).1;
+        let throws = self.cx.call_sig(h, &[value]).1;
         let fid = self.cx.func_for(h, vec![value]);
         // (Without where the caller is, which std's method takes last.)
         Some((fid, argv.get(..own.len())?.to_vec(), throws))

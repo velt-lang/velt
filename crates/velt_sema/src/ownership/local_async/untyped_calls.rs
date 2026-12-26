@@ -6,6 +6,8 @@
 //! unknown caller passes) may be the method or function field of that name of any value the
 //! program makes dynamic (#4713); a value of a class may be of a class extending it.
 
+use std::collections::hash_map::Entry;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
@@ -13,7 +15,7 @@ use crate::defs::DefInfo;
 use crate::hir::{Def, DefId, Expr, ExprKind as E, TyId, TyKind};
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::graph::{untraced_field, Graph, Node, Why, CROSSES};
+use super::graph::{untraced_field, Graph, Node, CROSSES};
 use super::{instances, types, Propagation};
 
 /// What the calls of an `any` may reach, found once.
@@ -70,11 +72,12 @@ impl Untyped {
         self.seen = Some(p.crossing);
         let made = self.made.get_or_insert_with(|| {
             let mut all = None;
+            let known = &mut Known::default();
             (g.untyped_calls.iter())
                 .map(|c| {
-                    let mut m = made(cx, g, &[c.callee], below);
+                    let mut m = made(cx, g, &[c.callee], below, known);
                     if let (Some(name), true) = (&c.name, untraced(cx, g, c.callee)) {
-                        let all = all.get_or_insert_with(|| made_dynamic(cx, g, below));
+                        let all = all.get_or_insert_with(|| made_dynamic(cx, g, below, known));
                         m.add_named(cx, all, name);
                     }
                     m
@@ -140,7 +143,7 @@ impl Untyped {
                     continue;
                 }
                 let w = match p.why[n] {
-                    Some(w) => match w.step(false, Some((call.span, call.library))) {
+                    Some(w) => match w.step(false, Some((call.span, call.home))) {
                         Some(w) => Some(w),
                         None => continue,
                     },
@@ -215,13 +218,28 @@ fn untraced(cx: &Ctx, g: &Graph, callee: usize) -> bool {
 }
 
 /// What all the values the program makes dynamic hold.
-fn made_dynamic(cx: &mut Ctx, g: &Graph, below: &FxHashMap<DefId, Vec<DefId>>) -> Made {
+fn made_dynamic(
+    cx: &mut Ctx,
+    g: &Graph,
+    below: &FxHashMap<DefId, Vec<DefId>>,
+    known: &mut Known,
+) -> Made {
     let nodes: Vec<usize> = g.dynamic.iter().map(|d| d.node).collect();
-    made(cx, g, &nodes, below)
+    made(cx, g, &nodes, below, known)
 }
 
+/// What values of some types hold, by those types: most calls of an `any` in a program may be of the
+/// same values, as those a parameter of one function is given.
+type Known = FxHashMap<Vec<TyId>, (Vec<TyId>, FxHashSet<DefId>)>;
+
 /// What the values made the `any` in the nodes `of` hold: those the graph's edges lead back to.
-fn made(cx: &mut Ctx, g: &Graph, of: &[usize], below: &FxHashMap<DefId, Vec<DefId>>) -> Made {
+fn made(
+    cx: &mut Ctx,
+    g: &Graph,
+    of: &[usize],
+    below: &FxHashMap<DefId, Vec<DefId>>,
+    known: &mut Known,
+) -> Made {
     let mut seen = FxHashSet::default();
     let mut work = of.to_vec();
     let mut roots = vec![];
@@ -232,9 +250,7 @@ fn made(cx: &mut Ctx, g: &Graph, of: &[usize], below: &FxHashMap<DefId, Vec<DefI
         }
         if let Node::Dyn(k) = g.nodes[n] {
             let c = g.dynamic[k as usize];
-            for t in instances(cx, g, c.owner, c.from) {
-                roots.push((t, Why::at(c.span)));
-            }
+            roots.extend(instances(cx, g, c.owner, c.from));
             // One dynamic type made another (`u as any` of an `unknown`): what was made the first.
             if !types::is_dynamic(cx, c.from) {
                 continue;
@@ -258,13 +274,29 @@ fn made(cx: &mut Ctx, g: &Graph, of: &[usize], below: &FxHashMap<DefId, Vec<DefI
             ..Made::default()
         };
     }
-    let mut seen = FxHashMap::default();
-    let mut fns = FxHashMap::default();
-    let dynamic = &mut types::Dynamic::default();
-    types::crossing_fns(cx, &roots, below, &mut seen, &mut fns, dynamic);
+    roots.sort_unstable_by_key(|t| t.0);
+    roots.dedup();
+    let (fns, adts) = match known.entry(roots) {
+        Entry::Occupied(e) => e.get().clone(),
+        Entry::Vacant(e) => {
+            let held = held_by(cx, e.key(), below);
+            e.insert(held).clone()
+        }
+    };
+    Made { fns, adts, named }
+}
+
+/// The function types values of the types `roots` hold, and the classes and object types whose
+/// methods one of them has.
+fn held_by(
+    cx: &mut Ctx,
+    roots: &[TyId],
+    below: &FxHashMap<DefId, Vec<DefId>>,
+) -> (Vec<TyId>, FxHashSet<DefId>) {
+    let (mut fns, seen) = types::crossing_types(cx, roots, below);
     let mut adts = FxHashSet::default();
-    for t in seen.keys() {
-        let TyKind::Adt(m, _) = cx.ty.kind(*t) else {
+    for t in seen {
+        let TyKind::Adt(m, _) = cx.ty.kind(t) else {
             continue;
         };
         // A value of a class's type may be of a class extending it, whose override is called.
@@ -283,13 +315,12 @@ fn made(cx: &mut Ctx, g: &Graph, of: &[usize], below: &FxHashMap<DefId, Vec<DefI
             }
         }
     }
-    let mut fns: Vec<TyId> = fns.into_keys().collect();
-    fns.sort_by_key(|t| t.0);
-    Made { fns, adts, named }
+    fns.sort_unstable_by_key(|t| t.0);
+    (fns, adts)
 }
 
 /// The functions an initializer names or makes, and the values it makes dynamic.
-struct Init<'a>(&'a mut FxHashSet<DefId>, &'a mut Vec<(TyId, Why)>);
+struct Init<'a>(&'a mut FxHashSet<DefId>, &'a mut Vec<TyId>);
 
 impl Visit for Init<'_> {
     fn expr(&mut self, e: &Expr) {
@@ -297,7 +328,7 @@ impl Visit for Init<'_> {
             E::FnRef(d, _) | E::Closure(d) => {
                 self.0.insert(*d);
             }
-            E::ToDyn { expr, .. } => self.1.push((expr.ty, Why::at(e.span))),
+            E::ToDyn { expr, .. } => self.1.push(expr.ty),
             _ => {}
         }
     }

@@ -20,7 +20,7 @@ fn sample() -> Program {
         fb.local(Agg(pair)),
     );
     let (pv, pw) = (fb.local(Ptr), fb.local(Ptr));
-    let zero = Operand::Const(Const::Int(0), V128);
+    let zero = Operand::Const(Const::int(0), V128);
     let b = fb.block();
     fb.assign(b, v, Rvalue::Aggregate(wide, vec![zero.clone(), zero]));
     fb.assign(

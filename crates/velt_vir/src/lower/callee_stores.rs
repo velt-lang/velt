@@ -10,6 +10,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, PassMode, TyId, TyKind};
 
+use super::kept::About;
 use super::known_calls::Held;
 use super::record::{self, Said, Say};
 use super::replaceable::{CalleeId, Scan};
@@ -111,7 +112,8 @@ impl Stores {
 }
 
 /// A function reached: what it writes so far, and its calls with what each is given.
-struct Node {
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Node {
     stores: Stores,
     calls: Vec<(CalleeId, Vec<Option<Held>>)>,
 }
@@ -125,11 +127,13 @@ impl Cx<'_> {
 
     /// The same with the arguments it calls (`Stores::params`). Memoized.
     pub(super) fn summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
+        self.note_reader(About::Stores(callee.0));
         let of = record::on().then(|| self.callees[callee.0 as usize].clone());
-        record::answer("stores", of, || self.find_summary_of(callee))
+        record::answer("stores", of, |_| self.find_summary_of(callee))
     }
 
-    fn find_summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
+    /// [`Self::summary_of`], asked for no function being built.
+    pub(super) fn find_summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
         if let Some(s) = self.callee_stores.get(&callee.0) {
             return s.clone();
         }
@@ -160,7 +164,7 @@ impl Cx<'_> {
         let first = stmts.first().map(|s| s.span);
         let at = first.or(value.map(|e| e.span));
         // What it calls may be known already: the answer is what the function goes by.
-        record::answer("stores_of_rest", (at, stmts.len(), targs, budget), || {
+        record::answer("stores_of_rest", (at, stmts.len(), targs, budget), |_| {
             self.find_stores_of_rest(stmts, value, targs, budget)
         })
     }
@@ -198,6 +202,10 @@ impl Cx<'_> {
                     let (c, fns) = calls[k].clone();
                     k += 1;
                     if let Entry::Vacant(new) = nodes.entry(c) {
+                        // A body's answer is kept nowhere: whoever asks reads those it is made of.
+                        if root.0 == BODY {
+                            self.note_reader(About::Stores(c.0));
+                        }
                         // Known in full already: its calls are in what it writes.
                         let n = match self.callee_stores.get(&c.0) {
                             Some(s) => Node {
@@ -256,9 +264,42 @@ impl Cx<'_> {
         }
     }
 
-    /// One function's own scan; `None` when it runs code the scan can't see. A generated function
-    /// is what was generated for the instance ([`Self::code_of`]).
+    /// The callees whose own code is one of the definitions `again`, which may do something else
+    /// now, scanned again: does each do the same?
+    pub(super) fn scan_callees_again(&mut self, again: &[hir::DefId]) -> bool {
+        let mut ids: Vec<u32> = self.callee_nodes.keys().copied().collect();
+        ids.retain(|&c| {
+            let (def, targs) = self.callees[c as usize].clone();
+            let code = self.code_of(def, targs).map_or(def, |(code, _)| code);
+            [def, code].iter().any(|d| again.binary_search(d).is_ok())
+        });
+        ids.sort_unstable();
+        let mut same = true;
+        for id in ids {
+            let was = self.callee_nodes.remove(&id);
+            let now = self.scan_callee(CalleeId::of(id));
+            same &= was == Some(now);
+        }
+        same
+    }
+
+    /// Every callee's own scan is what its code does now.
+    #[cfg(debug_assertions)]
+    pub(super) fn assert_callees(&mut self) {
+        let known: Vec<u32> = self.callee_nodes.keys().copied().collect();
+        for id in known {
+            let was = self.callee_nodes.remove(&id);
+            let now = self.scan_callee(CalleeId::of(id));
+            assert!(was == Some(now), "ICE: reread: a callee's own scan");
+        }
+    }
+
+    /// One function's own scan, made once; `None` when it runs code the scan can't see. A generated
+    /// function is what was generated for the instance ([`Self::code_of`]).
     fn scan_callee(&mut self, callee: CalleeId) -> Option<Node> {
+        if let Some(node) = self.callee_nodes.get(&callee.0) {
+            return node.clone();
+        }
         let (def, targs) = self.callees[callee.0 as usize].clone();
         let (def, targs) = self.code_of(def, targs)?;
         // The types made are of that function's code: what may hold both nothings depends on it
@@ -266,6 +307,7 @@ impl Cx<'_> {
         let caller = self.cur_def.replace(def);
         let node = self.scan_def(def, targs);
         self.cur_def = caller;
+        self.callee_nodes.insert(callee.0, node.clone());
         node
     }
 

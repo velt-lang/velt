@@ -1,0 +1,8 @@
+isolate_captured_write_after.velt:14:3: error: cannot assign to `plain` after a stored closure captured it
+isolate_captured_write_after.velt:13:30: captured here
+isolate_captured_write_after.velt:18:3: error: cannot assign to `made` after a stored closure captured it
+isolate_captured_write_after.velt:17:30: captured here
+isolate_captured_write_after.velt:23:3: error: cannot assign to `named` after a stored closure captured it
+isolate_captured_write_after.velt:21:16: captured here
+isolate_captured_write_after.velt:37:1: error: cannot assign to `entry` after a stored closure captured it
+isolate_captured_write_after.velt:36:28: captured here

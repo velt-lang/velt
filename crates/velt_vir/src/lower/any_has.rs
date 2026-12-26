@@ -241,6 +241,7 @@ impl FnLower<'_, '_> {
             self.any_has_record_symbol(data, symbol, ty);
             return self.any_has_record(data, key, ty);
         }
+        self.class_static_in(data, key, ty, HAS_YES);
         if self.fn_props(ty) {
             return self.fn_prop_has(data, key, ty, HAS_YES, HAS_NO);
         }
@@ -259,6 +260,7 @@ impl FnLower<'_, '_> {
                 self.has_index_key(key, n, HAS_YES, HAS_NO);
                 self.has_known(key, ARRAY_PROTO);
                 self.has_known(key, &OBJECT_PROTO);
+                self.has_frozen_asked((data, key), ty);
                 self.ret_status(HAS_NO);
             }
             TyKind::Tuple(es) => {
@@ -388,14 +390,19 @@ impl FnLower<'_, '_> {
             self.added_has(data, key, HAS_YES);
         }
         self.has_known(key, &OBJECT_PROTO);
-        // std's question whether the object is frozen (proxy_delete.velt).
+        self.has_frozen_asked((data, key), ty);
+        self.ret_status(HAS_NO)
+    }
+
+    /// The answer to std's question whether the object or array is frozen (proxy_delete.velt,
+    /// added_props.velt), when `key` is that; on in a new block otherwise.
+    fn has_frozen_asked(&mut self, (data, key): (vir::Local, vir::Local), ty: TyId) {
         let vp = self.any_value_place(data, ty);
         if let Some(frozen) = self.frozen_test(&vp, ty) {
             let next = self.on_key(key, FROZEN_ASKED);
             self.ret_present(frozen, "");
             self.switch_to(next);
         }
-        self.ret_status(HAS_NO)
     }
 
     /// The answer for each of `names` when `key` is it; on in a new block if it is none.

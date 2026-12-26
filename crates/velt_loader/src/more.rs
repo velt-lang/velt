@@ -206,12 +206,13 @@ fn skeleton(m: &SourceModule, imports: bool) -> SourceModule {
         worker_class: m.worker_class,
         extra: m.extra,
         file: m.file,
-        ast: ast::Module {
+        ast: (ast::Module {
             items,
             span: m.ast.span,
             jsx_import_source: m.ast.jsx_import_source.clone(),
             fn_names: m.ast.fn_names.clone(),
-        },
+        })
+        .into(),
         imports: m.imports.clone(),
         jsx_runtime: m.jsx_runtime.clone(),
         lazy_bodies: m.lazy_bodies.clone(),
@@ -306,7 +307,7 @@ pub fn load_more(
     out
 }
 
-/// [`LoadOptions::preload`]: those std modules, after everything else (a std root without one
+/// [`LoadOptions::preload`]: those std modules, after the program's own (a std root without one
 /// leaves it out, as a demand would find it missing).
 pub(crate) fn preload(loader: &mut Loader, queue: &mut VecDeque<usize>) {
     let Some(std) = loader.opts.std_root.clone() else {

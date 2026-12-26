@@ -37,50 +37,25 @@ pub(crate) type Blocked = FxHashMap<Span, (Span, String)>;
 /// The modules with their recursive object type aliases rewritten into interfaces (`None` when
 /// no module has one: the common case, nothing is copied), and why the others were not.
 pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, Blocked) {
-    let mut blocked = Blocked::default();
-    let rewritten: Vec<Option<Vec<ast::Item>>> = modules
-        .iter()
-        .map(|m| {
-            let mut x = Expander::new(&m.ast.items);
-            // The common case: no alias names itself.
-            if !x.cycles {
-                return None;
-            }
-            let new: Vec<_> = m.ast.items.iter().map(|i| x.as_interface(i)).collect();
-            blocked.extend(x.blocked);
-            let changed = new.iter().any(Option::is_some).then(|| {
-                (m.ast.items.iter().zip(new))
-                    .map(|(i, n)| n.unwrap_or_else(|| i.clone()))
-                    .collect::<Vec<_>>()
-            });
-            members::lift(changed.as_deref().unwrap_or(&m.ast.items)).or(changed)
-        })
-        .collect();
-    if rewritten.iter().all(Option::is_none) {
-        return (None, blocked);
-    }
-    let modules = modules
-        .iter()
-        .zip(rewritten)
-        .map(|(m, new)| SourceModule {
-            path: m.path.clone(),
-            is_std: m.is_std,
-            package: m.package.clone(),
-            worker_class: m.worker_class,
-            extra: m.extra,
-            file: m.file,
-            ast: ast::Module {
-                items: new.unwrap_or_else(|| m.ast.items.clone()),
-                span: m.ast.span,
-                jsx_import_source: m.ast.jsx_import_source.clone(),
-                fn_names: m.ast.fn_names.clone(),
-            },
-            imports: m.imports.clone(),
-            jsx_runtime: m.jsx_runtime.clone(),
-            lazy_bodies: m.lazy_bodies.clone(),
-        })
-        .collect();
-    (Some(modules), blocked)
+    let done = crate::kept_scans::each("recursive_aliases", modules, |_, m| {
+        let mut x = Expander::new(&m.ast.items);
+        // The common case: no alias names itself.
+        if !x.cycles {
+            return (None, Blocked::default());
+        }
+        let new: Vec<_> = m.ast.items.iter().map(|i| x.as_interface(i)).collect();
+        let changed = new.iter().any(Option::is_some).then(|| {
+            (m.ast.items.iter().zip(new))
+                .map(|(i, n)| n.unwrap_or_else(|| i.clone()))
+                .collect::<Vec<_>>()
+        });
+        let blocked = std::mem::take(&mut x.blocked);
+        let items = members::lift(changed.as_deref().unwrap_or(&m.ast.items)).or(changed);
+        (items.map(|items| m.with_items(items)), blocked)
+    });
+    let blocked = done.iter().flat_map(|d| d.1.clone()).collect();
+    let made = done.iter().map(|d| d.0.as_ref());
+    (crate::kept_scans::rewritten(modules, made), blocked)
 }
 
 /// The error for a use of alias `name` while it is being expanded: it refers to itself, with

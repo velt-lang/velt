@@ -1,0 +1,20 @@
+5
+before fine
+field RangeError big 5
+x!
+array SyntaxError bad x
+map Error true
+any call RangeError big 7
+any back RangeError big 8
+proxy RangeError big 10
+generic RangeError big 4
+abb
+generic text fine
+slot Error no area
+base
+table TypeError derived
+init RangeError big 9
+sub RangeError big 9
+curried Error made 1
+method value Error empty
+optional Error same

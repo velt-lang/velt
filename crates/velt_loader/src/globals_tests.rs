@@ -224,6 +224,39 @@ fn a_program_that_names_no_json_loads_no_json_modules() {
     assert!(json_modules(csv).contains(&"std/prelude/json/json".to_string()));
 }
 
+/// TypeScript's library names for what Velt has under another name (`ArrayLike`, `NodeJS`, …:
+/// std/lang/lib_types) load for a program that names one, each group on its own, and no other
+/// program loads any of them.
+#[test]
+fn a_program_that_names_no_library_type_loads_none() {
+    let types = |main: &str| std_modules(main, &["std/lang/lib_types/"]);
+    let none = Vec::<String>::new();
+    assert_eq!(types("console.log(\"hello, world\");\n"), none);
+    let says = "// an ArrayLike\nconsole.log(\"NodeJS.Timeout\");\n";
+    assert_eq!(types(says), none);
+    // The program's own declaration is the one it means.
+    let own = "type ArrayLike = i64;\nconst n: ArrayLike = 1;\nconsole.log(n);\n";
+    assert_eq!(types(own), none);
+    for (ty, module) in [
+        ("ArrayLike<number>", "shapes"),
+        ("NoInfer<number>", "shapes"),
+        ("WeakKey", "shapes"),
+        ("PromiseLike<number>", "promises"),
+        ("PromiseFulfilledResult<number>", "promises"),
+        ("PromiseRejectedResult", "promises"),
+        ("BufferEncoding", "buffer_encoding"),
+        ("NodeJS.Timeout", "node_js"),
+        ("RegExpMatchArray", "match_array"),
+    ] {
+        let main = format!("function f(x: {ty}) {{}}\nconsole.log(typeof f);\n");
+        assert_eq!(
+            types(&main),
+            [format!("std/lang/lib_types/{module}")],
+            "{ty}"
+        );
+    }
+}
+
 /// The ports behind `Math.exp`, `Math.sin` and the others (std/lang/math, 1,600 lines) load only
 /// for a program that calls one, and group by group (std/prelude/global/math_*.velt, one
 /// conditional global per group): hello world, and a program that only rounds, load of them only
@@ -407,6 +440,38 @@ fn performance_now_alone_does_not_load_the_performance_global() {
         "std/perf",
     ];
     assert_eq!(paths(&l), want);
+}
+
+/// A module that generated code asks for ([`LoadOptions::preload`]) is the program's, with what it
+/// imports, also where all of std's files are extra roots.
+#[test]
+fn a_preloaded_module_is_the_program_s_among_std_s_files() {
+    let t = bytes_tree();
+    t.write("std/other.velt", "import { b } from \"velt/web_bytes\";\n");
+    t.write("std/prelude/index.velt", "import \"./core\";\n");
+    t.write("std/prelude/core.velt", "export const own = 1;\n");
+    let root = t.write("p/main.velt", "function main() {}\n");
+    let std = ["std/other.velt", "std/web_bytes.velt", "std/web.velt"].map(|f| t.path(f));
+    let preload = ["std/web".to_string()];
+    let extra = |preload: &[String]| {
+        let opts = LoadOptions {
+            std_root: Some(t.path("std")),
+            extra_roots: &std,
+            preload,
+            ..Default::default()
+        };
+        let (mut sm, mut diags) = (SourceMap::new(), vec![]);
+        let loaded = load_program(&mut sm, &root, opts, &mut diags).expect("loads");
+        assert!(diags.is_empty(), "{:?}", messages(&diags));
+        let extra = loaded.modules.into_iter().filter(|m| m.extra);
+        let mut extra: Vec<String> = extra.map(|m| m.path).collect();
+        extra.sort();
+        extra
+    };
+    let (none, asked) = (extra(&[]), extra(&preload));
+    assert!(none.contains(&"std/web".to_string()), "{none:?}");
+    assert!(!asked.contains(&"std/web".to_string()), "{asked:?}");
+    assert!(asked.contains(&"std/other".to_string()), "{asked:?}");
 }
 
 /// With all of std's files as extra roots (a check by units), the modules the program loads are

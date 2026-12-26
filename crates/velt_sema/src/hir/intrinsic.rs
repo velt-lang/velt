@@ -53,7 +53,7 @@ pub enum Intrinsic {
     ArraySwap,
     /// `(xs (modified), i: usize) -> T` remove + shift left, bounds-checked
     ArrayRemove,
-    ArrayTake, // std only: `(xs (modified), i) -> T`, bounds-checked; its slot is left all zeros.
+    ArrayTake, // std only: `(xs (modified), i) -> T`, bounds-checked; its slot is left all zeros (a string's: empty, at address 1).
     ArrayTruncate, // `(xs (modified), len: usize)`: drops the elements past `len`.
     /// std only: `(a: A[] (modified), b: B[] (modified))` both arrays emptied, then the elements
     /// dropped: a `[Symbol.dispose]` run by a drop finds neither of them (`Map`'s keys and values).
@@ -586,7 +586,7 @@ pub enum Intrinsic {
     /// std only: `asyncGeneratorDispose<T, E>(g (modified))`: `AsyncGeneratorReturn` for its drop,
     /// which awaits nothing: cleanup that would `await` is cancelled (hir_encodings.md).
     AsyncGeneratorDispose,
-    /// `generatorClosing(): bool`: does `return()` close it now (hir_encodings.md)? `(true)`: or a drop.
+    /// `generatorClosing(): bool`: does `return()` close it now (hir_encodings.md)? `(true)`: a drop?
     GeneratorClosing,
     /// std only: `generatorDispose<T, E, N>(g (modified)): u32`: `GeneratorReturn` for its drop.
     GeneratorDispose,
@@ -734,11 +734,11 @@ pub enum Intrinsic {
     /// cannot hold one. A test of a bit, so a plain value keeps its own code path.
     IsTypedProxy,
     KeptKey, // `(x: borrow T, k: string, else?: bool) -> bool`: is `k` one of them, else `else`?
-    /// `(x: borrow mut T, i: integer literal...)`, after the fields of the spread literal `x` that are
-    /// set after it, one that takes kept keys (#5360): the object is given them where the literal is
-    /// `SpreadLit::quiet`, and each field `i` that such a key is the value of its value.
+    /// `(x: borrow mut T, i: integer literal...)`, after the fields set after the spread literal `x`,
+    /// which takes kept keys: it gets them where it is `SpreadLit::quiet`, and field `i` its value.
     SpreadClaims,
-    KeepsKeys, // `(x: borrow T) -> bool` (`keepsKeys`): has object `x` keys `T` lacks (#5360)?
+    SpreadExtra, // `(r: borrow Record<string, any>, x: borrow T)`: `r` takes the keys of an `x` that keeps some.
+    KeepsKeys,   // `(x: borrow T) -> bool` (`keepsKeys`): has object `x` keys `T` lacks (#5360)?
     /// `(x: borrow T) -> u64`: the identity of the value `x` (velt/reflect `identity`): the address
     /// of a class object, a boxed value or an array, the data pointer of an `any` that holds an
     /// object, an array or a function; 0 for a value without one (a number, a string, a struct

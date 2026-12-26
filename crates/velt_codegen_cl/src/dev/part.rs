@@ -74,6 +74,7 @@ fn signature(f: &Function) -> Function {
     out.cold = f.cold;
     out.rare = f.rare;
     out.stops_unwind = f.stops_unwind;
+    out.called_by_name = f.called_by_name;
     out.c_abi = f.c_abi.clone();
     out
 }
@@ -123,7 +124,7 @@ impl Builder<'_> {
 
 /// Calls `visit` with every constant of `f`'s code and every function or extern it calls (as the
 /// constant naming it).
-fn for_each_id(f: &mut Function, visit: &mut impl FnMut(&mut Const)) {
+pub(crate) fn for_each_id(f: &mut Function, visit: &mut impl FnMut(&mut Const)) {
     // Call-site hints, which this backend ignores.
     f.inline_calls.clear();
     for block in &mut f.blocks {
@@ -166,7 +167,7 @@ fn for_each_id(f: &mut Function, visit: &mut impl FnMut(&mut Const)) {
                             *e = new;
                         }
                     }
-                    Callee::Ptr { target, .. } => constant(target, visit),
+                    Callee::Ptr(through) => constant(&mut through.target, visit),
                 }
                 args.iter_mut().for_each(|a| constant(a, visit));
             }
@@ -236,7 +237,7 @@ mod tests {
         };
         let mut edited = function(
             "edited",
-            vec![Const::Static(StaticId(2)), Const::Int(5)],
+            vec![Const::Static(StaticId(2)), Const::int(5)],
             call(Callee::Func(FuncId(1))),
         );
         edited.blocks.push(BasicBlock {

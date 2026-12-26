@@ -126,52 +126,43 @@ pub(crate) fn rewrite(
     let names = |m: &SourceModule| !m.is_std && keys::mentions(&m.ast);
     let typed = |m: &SourceModule| m.ast.items.iter().any(|i| declared_type(i).is_some());
     // Each module scanned on its own (`crate::par`).
-    let scanned = crate::par::map(modules, crate::par::module_weight(modules), |m| {
-        names(m) || typed(m)
-    });
-    if !scanned.contains(&true) {
+    let scanned = crate::kept_scans::each("global_this", modules, |_, m| (names(m), typed(m)));
+    if !scanned.iter().any(|s| s.0 || s.1) {
         return (props, diags, None);
     }
-    let consts: Vec<FxHashMap<String, String>> = modules
-        .iter()
-        .map(|m| keys::string_consts(&m.ast))
-        .collect();
-    let mut out: Vec<SourceModule> = modules
-        .iter()
-        .map(|m| SourceModule {
-            path: m.path.clone(),
-            is_std: m.is_std,
-            package: m.package.clone(),
-            worker_class: m.worker_class,
-            extra: m.extra,
-            file: m.file,
-            ast: m.ast.clone(),
-            imports: m.imports.clone(),
-            jsx_runtime: m.jsx_runtime.clone(),
-            lazy_bodies: m.lazy_bodies.clone(),
-        })
-        .collect();
+    let consts = crate::kept_scans::each("global_this: constants", modules, |_, m| {
+        keys::string_consts(&m.ast)
+    });
+    let by_path = keys::by_path(modules);
+    let mut out = modules.to_vec();
     // The types of `declare global { var K: T }`, which the loader gives as type aliases.
     let mut globals: FxHashMap<String, (usize, ast::TypeExpr)> = FxHashMap::default();
-    for (i, m) in out.iter_mut().enumerate() {
-        m.ast.items.retain(|item| match declared_type(item) {
-            Some((k, t)) => {
-                globals.entry(k.to_string()).or_insert((i, t.clone()));
-                false
-            }
-            None => true,
-        });
-    }
-    for (i, m) in out.iter_mut().enumerate() {
-        if m.is_std || !keys::mentions(&m.ast) {
-            continue;
+    for (i, m) in out.iter().enumerate().filter(|&(i, _)| scanned[i].1) {
+        for (k, t) in m.ast.items.iter().filter_map(declared_type) {
+            globals.entry(k.to_string()).or_insert((i, t.clone()));
         }
-        let keys = keys::visible_consts(m, modules, &consts, i);
+    }
+    let told = (0..out.len()).filter(|&i| scanned[i].1).map(|i| (i, ()));
+    crate::kept_scans::change("global_this: types", &mut out, told.collect(), |ast, ()| {
+        ast.items.retain(|i| declared_type(i).is_none());
+    });
+    let work: Vec<_> = (out.iter().enumerate())
+        .filter(|&(i, _)| scanned[i].0)
+        .map(|(i, m)| (i, m, keys::visible_consts(m, &by_path, &consts, i)))
+        .collect();
+    let walked = crate::kept_scans::map("global_this: walk", &work, |(i, m, keys)| {
         let aliases = keys::type_aliases(&m.ast);
-        let mut w = walk::Walk::new(i, &keys, &aliases);
-        w.module_items(&mut m.ast);
-        props.sites.append(&mut w.sites);
-        diags.append(&mut w.diags);
+        let mut w = walk::Walk::new(*i, keys, &aliases);
+        let mut ast = (*m.ast).clone();
+        w.module_items(&mut ast);
+        let (sites, diags) = (std::mem::take(&mut w.sites), std::mem::take(&mut w.diags));
+        (m.with_ast(ast), sites, diags)
+    });
+    let at: Vec<usize> = work.iter().map(|w| w.0).collect();
+    for (i, w) in at.into_iter().zip(&walked) {
+        out[i] = w.0.clone();
+        props.sites.extend(w.1.iter().cloned());
+        diags.extend(w.2.iter().cloned());
     }
     // A property is declared where its type is first asserted; a property no site asserts a
     // type for has none.
@@ -224,9 +215,15 @@ pub(crate) fn rewrite(
             );
         }
     }
+    let mut slots: std::collections::BTreeMap<usize, Vec<_>> = Default::default();
     for (m, key, ty, span) in declared {
-        out[m].ast.items.push(slot_item(&key, ty, span));
+        slots.entry(m).or_default().push((key, ty, span));
     }
+    let told = slots.into_iter().collect();
+    crate::kept_scans::change("global_this: slots", &mut out, told, |ast, slots| {
+        let slots = slots.iter().cloned();
+        (ast.items).extend(slots.map(|(key, ty, span)| slot_item(&key, ty, span)));
+    });
     (props, diags, Some(out))
 }
 

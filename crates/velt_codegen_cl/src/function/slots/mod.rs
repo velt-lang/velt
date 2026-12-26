@@ -234,7 +234,7 @@ impl Ctx<'_> {
         match callee {
             Callee::Func(id) => self.program.funcs.get(id.0 as usize).map(|f| f.ret),
             Callee::Extern(id) => self.program.externs.get(id.0 as usize).map(|e| e.ret),
-            Callee::Ptr { ret, .. } => Some(*ret),
+            Callee::Ptr(through) => Some(through.ret),
         }
     }
 
@@ -248,11 +248,7 @@ impl Ctx<'_> {
         let Some(f) = self.program.funcs.get(id.0 as usize) else {
             return false;
         };
-        nargs > 0
-            && nargs == f.params.len()
-            && f.ret == Ty::Unit
-            && f.params[nargs - 1] == Ty::Ptr
-            && f.locals.get(nargs - 1).and_then(|l| l.name.as_deref()) == Some("ret.out")
+        nargs == f.params.len() && crate::kept::has_out_pointer(f)
     }
 
     /// Whether a register local of this type can carry a pointer.
@@ -603,8 +599,8 @@ fn term_events(
         Terminator::Call {
             callee, args, dest, ..
         } => {
-            if let Callee::Ptr { target, .. } = callee {
-                pointer_operand(ctx, origins, target, out);
+            if let Callee::Ptr(through) = callee {
+                pointer_operand(ctx, origins, &through.target, out);
             }
             let out_call = ctx.out_call(callee, args.len());
             for (i, a) in args.iter().enumerate() {

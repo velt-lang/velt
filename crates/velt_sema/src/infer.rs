@@ -15,6 +15,21 @@ mod walk;
 pub(crate) use ext_exists::ExistsKey;
 pub(crate) use walk::MatchWalk;
 
+/// Is an expected type being matched ([`Ctx::match_context`])?
+#[derive(Clone, Default)]
+pub(crate) enum Matching {
+    #[default]
+    No,
+    /// One, with the members of a union given to its type parameters in their order.
+    Context,
+    /// One, leaving those type parameters open ([`Ctx::untold_slots`]): those left so far.
+    Untold(UntoldSlots),
+}
+
+/// Type parameters (by index) that an expected type doesn't tell apart, each with the types one of
+/// which it is ([`Ctx::untold_slots`]).
+pub(crate) type UntoldSlots = Vec<(u32, Vec<TyId>)>;
+
 /// A found impl: its index, the interface arguments and the type it is for (`Ctx::find_impl`).
 pub(crate) type FoundImpl = (u32, Vec<TyId>, TyId);
 
@@ -25,10 +40,27 @@ impl Ctx<'_> {
     /// `const f: (x: i32) => i32 = id((x) => x + 1)`), so a closure argument of type `T` is
     /// checked against it and infers its own error type, as in TS.
     pub fn match_context(&mut self, pat: TyId, actual: TyId, slots: &mut [Option<TyId>]) {
-        self.matching_context = true;
+        self.matching_context = Matching::Context;
         self.match_ty(pat, actual, slots);
         self.match_through_impl(pat, actual, slots);
-        self.matching_context = false;
+        self.matching_context = Matching::No;
+    }
+
+    /// [`Self::match_context`], but where nothing says which of `A` and `B` in an `A | B` is which
+    /// member of a union they stay open (`leave_open`): those, each with the types one of which it is.
+    pub fn untold_slots(
+        &mut self,
+        pat: TyId,
+        actual: TyId,
+        slots: &mut [Option<TyId>],
+    ) -> UntoldSlots {
+        self.matching_context = Matching::Untold(vec![]);
+        self.match_ty(pat, actual, slots);
+        self.match_through_impl(pat, actual, slots);
+        match std::mem::take(&mut self.matching_context) {
+            Matching::Untold(open) => open,
+            _ => vec![],
+        }
     }
 
     /// A class instance where an interface it implements is expected (`new Set()` as an
@@ -56,7 +88,8 @@ impl Ctx<'_> {
     /// is a tuple by it.
     fn context_slot_ok(&self, actual: TyId) -> bool {
         let shape = || matches!(self.ty.kind(actual), TyKind::Tuple(_));
-        self.matching_context && (shape() || !self.ty.has_error_outside_error_types(actual))
+        !matches!(self.matching_context, Matching::No)
+            && (shape() || !self.ty.has_error_outside_error_types(actual))
     }
 
     /// One pair of a [`match_ty`](Self::match_ty), by the kinds of the two types.
@@ -382,14 +415,28 @@ impl Ctx<'_> {
                     Some(t) => t == actual,
                 }
             }
+            Some(i) if slots.get(i as usize) == Some(&None) && self.only_vars_of(pat, actual) => {
+                slots[i as usize] = Some(self.ty.never);
+                true
+            }
             _ => self.match_ty(pat, actual, slots),
         }
+    }
+
+    /// Is `actual` one of the error-set variables of the error set `pat`, or several of them?
+    /// `E | V` at `E = never` is `V` ([`Self::canon_union`]), so nothing is left for `E`.
+    fn only_vars_of(&mut self, pat: TyId, actual: TyId) -> bool {
+        let Some(of) = self.union_members(pat) else {
+            return false;
+        };
+        let given = self.union_members(actual).unwrap_or_else(|| vec![actual]);
+        (given.into_iter()).all(|m| self.err_var(m).is_some() && of.contains(&m))
     }
 
     /// The type parameter an error type is: `E` itself, or an error set of `E` and error-set
     /// variables, as a function type written without `throws` outside std makes of it
     /// (`(props: P) => Promise<T, E>` in a package's signature, #2259).
-    fn error_param(&mut self, pat: TyId) -> Option<u32> {
+    pub(crate) fn error_param(&mut self, pat: TyId) -> Option<u32> {
         if let TyKind::Param(i) = self.ty.kind(pat) {
             return Some(*i);
         }

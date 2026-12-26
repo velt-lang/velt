@@ -103,7 +103,7 @@ small per-architecture trampoline that jumps through it. In dev builds every ref
 **entry point** resolves to its trampoline: direct calls and function addresses (vtable slots,
 closure code pointers, function values). Each reload JIT-compiles the changed functions into a
 new module and stores the new code pointers into the slots. Old code is never freed during a
-session; after 200 swaps the host restarts to reclaim it.
+session; after 200 swaps, once they keep 128 MB between them, the host restarts to reclaim it.
 
 **What counts as the same type.** A definition both versions have is compared by what the source
 says of it (velt_vir `lower/boxing/shapes.rs`): a class's, `struct`'s or interface's fields with
@@ -139,8 +139,8 @@ code with the old ABI), `main`'s already-executed part changed, a key that live 
 reference disappeared, closures were renumbered, an ambiguous key changed, or a value would be
 represented differently (a class one version counts and the other does not, closures that gain or
 lose an identity). Everything else swaps: function bodies, handler logic, new functions and types,
-string and constant changes, and async bodies (through pinning). Module state is never migrated: it
-is kept as it is, or started over (decision 2).
+string and constant changes, and async bodies (through pinning). Module state is kept, but for the
+values whose initializers changed, which are made again (decision 2).
 
 **Stable function keys.** A function's key does not depend on compilation order: generic
 instances spell out their type arguments (`sum<i64>`), glue is keyed by its type's name, and
@@ -158,16 +158,50 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
 ## Decisions
 
 1. **Stable function keys**: symbols never depend on type-interning order.
-2. **Module state is kept, or starts over; never migrated.** Module-level `let`s live in a
-   process-wide block the runtime keys by the address of the program's module descriptor. A
-   version whose module state has the same key as the running one (the descriptor's contents:
-   size, slot names, init and drop functions, and the fingerprints of those functions, which
-   spell the layout and the initializers) imports the running descriptor, so swapped-in code
-   reads and writes the live values: every edit that leaves the module-level declarations alone
-   keeps the state. An edit that changes an initializer but keeps the block's layout also swaps,
-   into a fresh block: the version gets a descriptor of its own, its code a block initialized by
-   its own initializers, and every function reaching module state is recompiled, changed or not,
-   so all new calls use the new block. An edit that changes the layout (a module-level `let`
+2. **Module state is kept; a value whose initializer changed is made again.** Module-level `let`s
+   live in a process-wide block the runtime keys by the address of the program's module
+   descriptor. A version whose module state has the same key as the running one (the descriptor's
+   contents: size, slot names, init and drop functions, and the fingerprints of those functions,
+   which spell the layout) uses the running block, so swapped-in code reads and writes the live
+   values. In `velt dev` each slot's initializer is a function of its own (`velt_vir::SLOT_INIT`).
+   When some of them changed, the version gets a descriptor of its own, which takes the running
+   block over: at the first access through it, under the module lock, the changed initializers run
+   and store over the old values (std/lang/hooks/module_blocks.velt `takeOver`,
+   `crates/velt_codegen_cl/src/dev/refresh.rs`). With them run the initializers whose values were
+   made of a changed one: that read it, themselves or in a function they called, or ran a function
+   that a constant it uses changed. Not those that only made a closure that will read it (a
+   component stays the one it is when a style changes), and not those that ran a function the save
+   edited: that value was made by the old one, as every other object in the program.
+   - Which values an initializer read and which functions it ran, the program notes itself while
+     the initializer runs (`crates/velt_codegen_cl/src/dev/notes.rs`): every function a session
+     compiles asks one word when it starts, which is 0 when no initializer runs. Only the
+     session's code has this; `velt run` and `velt build` compile without it. Nothing else could
+     say: a search from the initializer through everything it may call reaches, through its calls
+     of function values, most of a large program. An initializer that has not come to its end, and
+     one that started a promise or a task, which may read more later, counts as having read
+     everything, and so do all once the list is full (1.5 million notes).
+   - A function that differs only in how it reaches std's hooks, in the program or in the hook
+     library (veltc `prebuilt_jit.rs`), makes the values it made before and starts nothing again
+     (`FunctionFacts::makes`): the reload that takes the library compiles many of std's again.
+   - What an initializer did outside its value, it does again (a second registration in another
+     module's list, a second connection), when it runs again; the others do nothing. An imported
+     module's top-level statements that would run again restart the program (`top-level statements
+     would run again`).
+   - One that throws is reported (`Uncaught …`) and leaves its slot as it is; the next version
+     runs it again. A fault that no `catch` could take, as an index out of bounds, ends the program,
+     as anywhere.
+   - A constant without a slot, evaluated at each use, is a function of its own in a program for
+     `velt dev` where it makes an object or calls something (`crates/velt_vir/src/lower/constant_fn.rs`):
+     an edit changes that function, and none that uses the constant, so that `main`'s loop
+     shows it too. A literal is written where it is used, and `main` using an edited one restarts.
+   - A module-level `let` whose initializer reads a value that is made again starts again too, also
+     when the program has assigned it since.
+   - A replaced value is not dropped: code that runs since before the save may hold it uncounted,
+     as nothing assigns a module `const`. So that this is bounded, a save that would replace one
+     when the process has grown by 512 MB since the first was replaced restarts it (`reclaiming the
+     memory of replaced module-level values`).
+
+   An edit that changes the layout (a module-level `let`
    added or removed, a slot whose type changes) restarts (`module state gained a slot`, `module
    state lost a slot`, `the type of a module state slot changed`), and so does a renamed slot:
    the descriptor holds the slot names, and `main` reaches the descriptor (`main changed (it
@@ -202,7 +236,8 @@ optionally *code* to define:
   of their slot, so they need no relocation and can be any distance away:
   `movabs r11, slot; jmp [r11]` on x86_64 (13 bytes), `ldr x16, lit; ldr x16, [x16]; br x16`
   plus a literal on aarch64 (24 bytes) (`crates/velt_codegen_cl/src/dev/trampoline.rs`).
-- **Pinned** functions (async `$poll` and `$drop`, the value wrappers' `$value_poll` and
+- **Pinned** functions (async `$poll` and `$drop`, the others a generator's table names, `$return`
+  and `$close` among them, the value wrappers' `$value_poll` and
   `$value_drop`, and the `Promise.all`/`allSettled` glue;
   `crates/velt_codegen_cl/src/dev/roles.rs`): the reference is the code itself; a later version
   that does not recompile one imports the newest address.
@@ -231,14 +266,14 @@ order, each with its message:
 | a signature changed | `the signature of greet changed` |
 | one of `main`'s keys changed | `main changed (it already ran)` |
 | a key whose address was taken disappeared, or is used no more (a warm version keeps it) | `f was removed, but live values may still call it` |
-| the number of closures in a function changed, and an existing one with it | `closures in f were added or reordered` |
+| the number of closures in a function changed, and an existing one with it; or one's code is now what another one's was (two changed places, or the first went and one came after the last) | `closures in f were added or reordered` |
 
 Otherwise the changed and new keys are compiled, plus every function that refers to a recompiled
-pinned function, plus every function reaching module state when its key changed (its layout did
-not: a changed layout restarts, see decision 2).
+pinned function, plus the functions the module state's block is reached through when an
+initializer runs again (decision 2).
 
-Closures of a function that change places, as many as before, can't be told from an edit of each:
-they swap, and a value made before runs what has its closure's number now.
+A closure that moved and was edited in the same save can't be told from an edit, where a function has
+as many closures as before: it swaps, and a value made before runs what has its closure's number now.
 
 **Supervisor and host** ([rt_abi_async.md §13](../contracts/rt_abi_async.md)): after `go`, the
 host keeps its build-report connection; on a change the supervisor sends `reload` there, the host

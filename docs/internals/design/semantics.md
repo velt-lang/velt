@@ -227,6 +227,14 @@ Hashing an object type or an array as a `Map` key counts it, so its pointer is t
 wherever the map moves it. Granularity is per type: one share of `T[]` anywhere counts every
 `T[]` of the program.
 
+An object literal given straight to a function that doesn't keep it is the exception to the heap: its
+box, count and all, is made in the caller's frame (`frame_literals.rs`, #7470), so that an options
+object costs no block because of code far from the call. Whether a function keeps a parameter is asked
+of the checked program (`kept_params.rs`): it may only read and write the object's fields, test it for
+`null`, and give it to functions that don't keep it either. The count starts at 2, so no release in
+the call is the last one; the caller drops the fields at the end of the statement. Not in `velt dev`,
+where an edit may give the caller a version of the function that keeps the object.
+
 **Why the count lives at `-8`:** a pointer to a boxed value is exactly the pointer the borrow
 ABI passes for an inline value (`&T`). Borrowed parameters, `this`, glue functions and externs
 taking `T*` work unchanged; only owning storage (locals, fields, elements, captures, results)
@@ -368,7 +376,10 @@ which goes through the transfer glue (`crates/velt_vir/src/lower/transfer.rs`,
 - `spawn(...)` and `spawn(..., { worker })` (`Intrinsic::Spawn`, `SpawnHandled`), a task scope's
   `spawn`, and a spawn inside a library the program hands a callback to (`serve`'s handler): the
   spawned promise's callee, arguments and result;
-- a channel send, and a value that settles a promise another task awaits (`Intrinsic::Transfer`);
+- a channel send, and a value that settles a promise another task awaits (`Intrinsic::Transfer`):
+  one whose `resolve` or `reject` may run on another task. std makes these of every promise with
+  one closure, so sema tells them apart by the promise's type
+  (`velt_sema/src/ownership/local_async/settles.rs`);
 - `shared(...)`, `new Mutex(...)` and `new RwLock(...)`, whose value every thread may reach, and
   an HTTP handler's environment;
 - a native thread's entry.
@@ -401,17 +412,35 @@ reaches it through one of the places above, never through a runtime hook of its 
   copy without the module lock (`std/lang/hooks/sched_isolate.velt`); `main` and the tasks it
   spawns keep the program's own block, behind the lock. Module code runs once, before the
   snapshot, as in one Node process; the debug cell check counts a worker's isolate as one owner.
+  Each install has its own snapshot once a worker copied the one before it, and a task carries
+  its install's (`T_GEN`), so a server started after another one served sees the state as it is at
+  its own start while the first one's tasks keep theirs; installs before any copy share the last
+  snapshot. An install by a task in an isolate (a request handler that starts a server) takes its
+  snapshot from that worker's copy, and always a new one. `Installed.release` drops the value from
+  the program's block, its snapshot and every worker's copy. A snapshot is counted by its installs
+  and by the tasks in its isolates (`std/lang/hooks/sched_isolate_blocks.velt`): once its installs
+  are released, each worker drops its copy with its last task, and the last of them the snapshot.
+  A task std starts for itself (the timer of an `AbortSignal.timeout`) is in no isolate, so it
+  keeps no copy.
 - **Which closures cross.** A closure passed to an unknown callee (a function value, an interface
   method, an overridden method) crosses when a value that crosses holds its function type
   (`ownership/local_async/types.rs`). A callback that spawns its argument is followed per call
   site (`crossing_params`), and a crossing value whose type mentions a type parameter crosses
   with that parameter's instantiations, so one spawn helper does not make every closure of its
   function type cross. What a thrown or rejected value of a dynamic type holds (`catch (e)`, the
-  error of a `Promise<T, any>`) isn't followed, as it may be anything the program throws: when
+  error of a `Promise<T, any>`) isn't followed, as it may be anything the program throws, nor is
+  a store through a type an object or an array is only seen as (`(e as unknown as Record<string,
+  F>)["data"] = f`, `(xs as F[]).push(f)` of an `unknown[]`): a rule by types there would refuse
+  programs in which nothing crosses. When
   the transfer ends, a closure in it that changes a captured variable, itself or through a
   closure it captured, panics while the task that made it still holds the closure or the variable
   (`Program::closure_changes`, velt_vir `lower/glue/closure_left.rs`). Held is enough, also where
-  the task doesn't use it again. An arrow in a class field is reported for changing `this` only where the value
+  the task doesn't use it again. A variable the closure alone owns lies in its environment: then it is
+  the closure that is asked about. A change is also one a captured object's method makes (`m.set(k, v)`),
+  unless the analysis saw the closure cross. A plain closure in what the program gives its own `spawn`
+  isn't reported at a place whose type says that there is a function, nor is one in what it puts in
+  `shared(...)`: these are copies by design. One reached through an `any` or `unknown` is, whatever
+  else the value holds. An arrow in a class field is reported for changing `this` only where the value
   crosses as an `any` (thrown, rejected with), and not given to the program's own `spawn`: the two
   hold each other, so the counts don't tell whether anything else holds them. Where the analysis does not follow a path, the transfer at the boundary
   still copies what is shared, and the many-threads check (`lower/glue/many.rs`) panics on the
@@ -523,6 +552,11 @@ Valid TypeScript that shares objects, arrays, maps and closures behaves as in No
   task, its arguments, the receiver and the captures, is copied as one, so an object reached twice
   is one object there too (`lower/spawn_args.rs`); a function value or a resource with a `clone()`
   of its own reached twice is two;
+- what `spawn` gives a task is the call written in it. In `spawn(go(c))` with `go` not async, `go`
+  is called first, as in Node, and an async call it returns runs where it was made, on `c` itself:
+  a task of its own runs it in `spawn(async () => go(c))`, or with `go` async. One given nothing but
+  numbers, strings and the like holds nothing of the first task, and the new task runs it
+  (`lower/async_fn/hand.rs`);
 - `Map` and `Set` keys of tuple type compare part by part (JavaScript compares arrays by
   identity).
 

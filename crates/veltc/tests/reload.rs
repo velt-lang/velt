@@ -120,9 +120,8 @@ fn steps(case: &Path) -> Vec<PathBuf> {
 /// Put a step's files (all but `expect`) into the program directory the way an editor saves:
 /// each file is written to a temporary name and renamed into place, so `velt dev` never sees
 /// it half-written, and files new to the directory come first, so a module exists before the
-/// files that import it change. Written now, they get the current time as their mtime (a copy
-/// would keep the source's, and two versions with the same length and checkout time would look
-/// unchanged).
+/// files that import it change. They get the current time as their mtime (a copy keeps the
+/// source's, and two versions with the same length and checkout time would look unchanged).
 /// The project the cases run in: their servers are packages/http-server's, a path dependency.
 fn manifest(dir: &Path) {
     let manifest = dir.join("package.velt");
@@ -236,11 +235,15 @@ fn run_case_with(
     Ok(dev.map(|d| d.transcript()).unwrap_or_default())
 }
 
+/// Without std's prebuilt hook library: the first save after its link is built cold to take it.
+const NO_LIBRARY: (&str, &str) = ("VELT_PREBUILT_HOOKS", "0");
+
 /// A server's body edit is checked from the kept check and swapped in.
 #[test]
 fn a_body_edit_reloads_warm() {
     let case = root().join("tests/reload/hello_server");
-    let log = run_case_with(&case, Mode::Jit, &["-v"], &[]).unwrap_or_else(|e| panic!("{e}"));
+    let log =
+        run_case_with(&case, Mode::Jit, &["-v"], &[NO_LIBRARY]).unwrap_or_else(|e| panic!("{e}"));
     assert!(log.contains("sema (warm)"), "no warm reload:\n{log}");
     // What was lowered again is said with every save: a splice names its functions.
     let lowered = |l: &&str| l.starts_with("velt dev: lowered ");
@@ -257,8 +260,8 @@ fn a_body_edit_reloads_warm() {
 #[test]
 fn the_save_after_a_failed_one_lowers_only_what_changed() {
     let case = root().join("tests/reload/compile_error");
-    let log = run_case_with(&case, Mode::Jit, &["-v"], &[("VELT_DEV_WARM", "1")])
-        .unwrap_or_else(|e| panic!("{e}"));
+    let env = [("VELT_DEV_WARM", "1"), NO_LIBRARY];
+    let log = run_case_with(&case, Mode::Jit, &["-v"], &env).unwrap_or_else(|e| panic!("{e}"));
     let last = (log.lines()).rfind(|l| l.starts_with("velt dev: lowered "));
     assert!(
         last.is_some_and(|l| l.contains(" functions again: ") && !l.contains("lowered all")),
@@ -451,13 +454,20 @@ reload_goldens! {
     awaited_in_loop
     closed_server_exits
     closure_captures
+    closure_moved_async
     closure_removed
     compile_error
+    constant_in_component
+    constant_in_main
+    constant_read_later
     console_program
+    constant_starts_itself
     counted_change
     counted_seed
     fatal_keeps_stdout
+    first_std_module
     fn_identity_change
+    generator_expressions
     generic_edit
     graceful_stop
     hello_server
@@ -479,6 +489,8 @@ reload_goldens! {
     signature_change
     struct_field
     swap_in_a_round
+    text_between_tags
+    throwing_callback
     told_of_swaps
     type_changes
     view_shapes
@@ -696,6 +708,28 @@ fn crash_during_reload_is_reported() {
         assert!(Instant::now() < deadline, "the new host does not serve v2");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// A program that ends while its host takes a change in is reported as ended, not as reloaded: no
+/// process runs the new code until a new host does.
+#[test]
+fn a_program_that_ends_during_a_reload_is_reported_as_ended() {
+    let dir = TestDir::new();
+    let case = root().join("tests/reload/hello_server/1");
+    apply(&case, dir.path());
+    let main = std::fs::read_to_string(case.join("main.velt")).unwrap();
+    let dev = Dev::start_with_env(dir.path(), &[], &[("VELT_DEV_CRASH_ON_RELOAD", "exit")]);
+    let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
+    ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
+    let mark = dev.mark();
+    save(&dir.path().join("main.velt"), main.replace("v1", "v2"));
+    let ended = "the running program exited during the reload (exit code 0); restarted it in ";
+    ok(dev.wait_stderr(mark, ended));
+    let lines = dev.stderr_since(mark);
+    assert!(
+        !lines.iter().any(|l| l.contains("hot-swapped")),
+        "{lines:?}"
+    );
 }
 
 /// A host that faults while it swaps says what it touched, on which thread and in which step of

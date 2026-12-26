@@ -18,7 +18,7 @@ use super::{
 };
 use crate::lower::record::{self, Say as _};
 use crate::lower::weak_object::WeakSlot;
-use crate::lower::{cint, ice, Cx, FnLower, Work};
+use crate::lower::{cint, ice, Cx, FnLower, ThunkKind, Work};
 use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Ty};
 
 /// Number of negative slots in front of slot 0 (std/lang/hooks/fn_props_core.velt counts them too).
@@ -388,6 +388,7 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(cls) else {
             ice("vtable of a non-class type")
         };
+        self.overrides_meet(cls);
         let mut entries = vec![];
         for (slot, &m) in self.adt_def(d).vtable.iter().enumerate() {
             let targs = self.method_targs(m, cls);
@@ -511,15 +512,17 @@ impl Cx<'_> {
 
     /// The most slots the table of an interface has: its methods, and the tables of the
     /// interfaces its values convert to.
-    fn iface_slots(&self) -> i128 {
-        let upcasts = self.hir.upcast_impls();
-        (self.hir.all_impls().iter().enumerate())
-            .map(|(i, imp)| {
-                let to = upcasts.get(&(i as u32)).map_or(0, |js| js.len());
-                (imp.methods.len() + to) as i128
-            })
-            .max()
-            .unwrap_or(0)
+    pub(in crate::lower) fn iface_slots(&self) -> i128 {
+        record::answer("iface_slots", (), |o| {
+            let upcasts = self.hir.upcast_impls();
+            (self.hir.all_impls(o).iter().enumerate())
+                .map(|(i, imp)| {
+                    let to = upcasts.get(&(i as u32)).map_or(0, |js| js.len());
+                    (imp.methods.len() + to) as i128
+                })
+                .max()
+                .unwrap_or(0)
+        })
     }
 
     /// The entries of `VtableKey::Nothing`: the glue of `ty`.
@@ -558,12 +561,22 @@ impl Cx<'_> {
                 }
                 continue;
             }
+            if let Some(e) = self.slot_adds_errors(index, slot as u32, m, ty) {
+                let f = self.func(Work::Thunk(ThunkKind::SelfThrows(e), m, targs));
+                entries.push((slot as i128, f));
+                continue;
+            }
+            self.slot_meets(index, slot as u32, (m, &targs), ty);
             entries.push((slot as i128, self.self_entry(m, targs)));
         }
         entries.push((SLOT_DROP, self.func(Work::Glue(Glue::DynDrop, ty))));
         // Clone, format, share and transfer once something dispatches them (demand.rs).
         for (slot, g) in super::demand::ON_DEMAND {
             if self.iface_glue_now(index, slot) {
+                let g = match self.is_any_impl(index) {
+                    true => self.untold_glue(g, ty),
+                    false => g,
+                };
                 entries.push((slot, self.func(Work::Glue(g, ty))));
             }
         }

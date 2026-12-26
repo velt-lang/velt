@@ -10,17 +10,18 @@
 //! known once the rest of the program is built, so each access calls a small function
 //! (`Work::ModuleAccess`), built last (`Cx::drain`).
 
-use rustc_hash::FxHashSet;
-
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 
+mod reassigned;
+pub(super) use reassigned::Reassigned;
+
 use super::cint;
-use super::flags::FlagScan;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::record::{self, Say as _};
 use super::whole::Whole;
 use super::{Cx, FnLower, ScopeKind, Work};
+use crate::lower::record::Overview;
 use crate::vir::{
     self, Const, Function, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
@@ -46,6 +47,21 @@ pub(super) enum Access {
     WithEnd,
 }
 
+impl Work {
+    /// Is it a module state access's function, in any of the lock modes (`Cx::func_in`)?
+    fn module_access(&self) -> bool {
+        match self {
+            Work::ModuleAccess(_) => true,
+            Work::Checked(w)
+            | Work::Read(w)
+            | Work::ReadOwn(w)
+            | Work::ByMode(w)
+            | Work::Deferred(w) => w.module_access(),
+            _ => false,
+        }
+    }
+}
+
 /// The item of hook `qualified` when it is one of the executor in Velt's task or timer hooks
 /// (std/lang/hooks/sched, its module-state hooks excepted): a program calling one runs on the
 /// executor.
@@ -63,7 +79,7 @@ impl Cx<'_> {
     pub(super) fn drain(&mut self, main: bool) {
         loop {
             while let Some((fid, work)) = self.queue.pop_front() {
-                if let (Work::ModuleAccess(_), Some(held)) = (&work, &mut self.held) {
+                if let (true, Some(held)) = (work.module_access(), &mut self.held) {
                     held.push((fid, work));
                     continue;
                 }
@@ -149,7 +165,8 @@ impl Cx<'_> {
         Some(self.intern(hir::TyKind::Tuple(slots)))
     }
 
-    /// The descriptor `{ size, align, init, drop, names }` of the program's module state.
+    /// The descriptor `{ size, align, init, drop, names, rest, refresh }` of the program's module
+    /// state.
     fn module_desc(&mut self) -> StaticId {
         record::named("module", || ().say());
         if let Some(d) = self.module_desc {
@@ -183,7 +200,7 @@ impl Cx<'_> {
         let init = self.func(Work::ModuleInit(0, deferred));
         let drop = self.module_drop_func();
         let names = self.static_bytes(names, 1);
-        let mut bytes = vec![0u8; 48];
+        let mut bytes = vec![0u8; 56];
         bytes[0..8].copy_from_slice(&(size as u64).to_le_bytes());
         bytes[8..16].copy_from_slice(&(align as u64).to_le_bytes());
         let mut relocs = vec![
@@ -195,6 +212,11 @@ impl Cx<'_> {
         // `main` does not run again: null when `init` does them all.
         if deferred < len {
             relocs.push((40, Const::Func(self.func(Work::ModuleInit(deferred, len)))));
+        }
+        // Where `velt dev` says which initializers a version runs again over the block of the one
+        // before (velt_codegen_cl `dev/refresh.rs`); null in any other program.
+        if self.jit {
+            relocs.push((48, Const::Static(self.refresh_word())));
         }
         let id = StaticId(self.statics.len() as u32);
         self.statics.push(StaticData {
@@ -353,7 +375,10 @@ impl FnLower<'_, '_> {
 
     /// The slot of global `d` when it is a module-level `let`.
     pub(super) fn slot_of(&self, d: hir::DefId) -> Option<u32> {
-        crate::lower::record::answer("slot", d, || self.find_slot_of(d))
+        if !matches!(self.cx.hir.def(d), hir::Def::Global(g) if g.is_slot) {
+            return None;
+        }
+        crate::lower::record::answer("slot", d, |_| self.find_slot_of(d))
     }
 
     fn find_slot_of(&self, d: hir::DefId) -> Option<u32> {
@@ -377,18 +402,14 @@ impl FnLower<'_, '_> {
     /// nothing reassigns (a module `const`, or a `let` only changed in place) keeps its value
     /// while any call runs: only what lies inside it may be replaced.
     pub(super) fn slot_reassigned(&mut self, d: hir::DefId) -> bool {
-        crate::lower::record::answer("slot_reassigned", d, || self.find_slot_reassigned(d))
+        crate::lower::record::answer("slot_reassigned", d, |_| self.find_slot_reassigned(d))
     }
 
     fn find_slot_reassigned(&mut self, d: hir::DefId) -> bool {
         if self.slot_of(d).is_none() {
             return false;
         }
-        let hir = self.cx.hir;
-        self.cx
-            .reassigned_slots
-            .get_or_insert_with(|| reassigned_slots(hir))
-            .contains(&d)
+        self.cx.reassigned().contains(&d)
     }
 
     /// `(state: ptr)`: evaluate the initializers of slots `from..to` in order into their slots
@@ -410,45 +431,22 @@ impl FnLower<'_, '_> {
         let state = lw.new_local(Ty::Ptr, Some("state".into()));
         lw.push_scope(ScopeKind::Block);
         for (i, d) in (from as usize..).zip(slots) {
-            let hir::Def::Global(g) = lw.cx.hir.def(d) else {
-                super::ice("module state slot is not a global")
-            };
-            lw.cx.assert_live(d);
-            lw.push_scope(ScopeKind::Uncaught);
-            lw.push_scope(ScopeKind::Block);
-            // An imported module's top-level statements are a call of a throwing function
-            // (sema `module_scripts`), like any initializer that may throw.
-            lw.init_flagged = match velt_sema::rebase_detached_locals(&g.init, 0) {
-                Some((_, n)) => FlagScan::flagged_in(lw.cx.hir, &g.init, n as usize),
-                None => vec![],
-            };
-            // Each initializer numbers its locals from 0.
-            lw.init_lent.clear();
-            let v = lw.consume(&g.init);
-            // A `weak` module `let`'s slot takes its value's slot (weak_globals.rs); the block
-            // starts zeroed, a null slot.
-            let weak = lw.cx.weak_global(d);
-            let v = match weak {
-                Some(_) => v,
-                None => {
-                    let gty = lw.cx.canon(g.ty);
-                    lw.detach(v, gty)
+            match lw.cx.jit {
+                // For `velt dev`, whose reloads run a changed one alone: a function each.
+                true => {
+                    let f = lw.cx.func(Work::ModuleSlot(i as u32));
+                    let args = vec![Operand::Copy(Place::local(state))];
+                    lw.call(vir::Callee::Func(f), args, None, false);
                 }
-            };
+                false => lw.init_slot(d, i as u32, state),
+            }
             if !lw.dead() {
-                let p = lw.slot_in(Operand::Copy(Place::local(state)), i as u32);
-                match weak {
-                    Some(read) => lw.weak_store(p, v, read),
-                    None => lw.store(p, v),
-                }
                 // Slots up to this one may be read from now on.
                 let n = cint(ready_count(i + 1, len), Ty::U64);
                 let ready = lw.cx.func(Work::ModuleAccess(Access::Ready));
                 let args = vec![Operand::Copy(Place::local(state)), n];
                 lw.call(vir::Callee::Func(ready), args, None, false);
             }
-            lw.pop_scope();
-            lw.pop_scope();
         }
         lw.pop_scope();
         lw.terminate(Terminator::Return(super::unit()));
@@ -540,35 +538,29 @@ fn ready_count(n: usize, len: usize) -> i128 {
     }
 }
 
-/// The globals some function body or global initializer assigns as a whole (one walk over the
-/// program, only for a program with module state).
-pub(super) fn reassigned_slots(hir: Whole<'_>) -> FxHashSet<hir::DefId> {
-    let mut out = FxHashSet::default();
-    if hir.module_state().is_none() {
-        return out;
-    }
-    walk_writes(hir, &mut |_, e| {
-        if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
-            if let E::Global(d) = place.kind {
-                out.insert(d);
-            }
-        }
-    });
-    out
-}
-
 /// Call `f` with every expression of every function body and global initializer that may
 /// write a place (an assignment, a compound assignment, a call, an `await`), and the definition it is in
 /// (each closure's body is a function of its own, walked with the others).
-pub(super) fn walk_writes(hir: Whole<'_>, f: &mut dyn FnMut(hir::DefId, &hir::Expr)) {
-    for (i, def) in hir.all_defs().iter().enumerate() {
-        let d = hir::DefId(i as u32);
-        let mut g = |e: &hir::Expr| f(d, e);
-        match def {
-            hir::Def::Fn(fd) => block(&fd.body.block, &mut g),
-            hir::Def::Global(gd) => expr(&gd.init, &mut g),
-            _ => {}
-        }
+pub(super) fn walk_writes(
+    hir: Whole<'_>,
+    o: Overview<'_>,
+    f: &mut dyn FnMut(hir::DefId, &hir::Expr),
+) {
+    for d in (0..hir.all_defs(o).len() as u32).map(hir::DefId) {
+        walk_writes_of((hir, o), d, &mut |e| f(d, e));
+    }
+}
+
+/// [`walk_writes`] of the code of definition `d` alone.
+pub(super) fn walk_writes_of(
+    (hir, o): (Whole<'_>, Overview<'_>),
+    d: hir::DefId,
+    f: &mut dyn FnMut(&hir::Expr),
+) {
+    match &hir.all_defs(o)[d.0 as usize] {
+        hir::Def::Fn(fd) => block(&fd.body.block, f),
+        hir::Def::Global(gd) => expr(&gd.init, f),
+        _ => {}
     }
 }
 

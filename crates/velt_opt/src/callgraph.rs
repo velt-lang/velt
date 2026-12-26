@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use velt_vir::notes::Noted;
 use velt_vir::vir::{
     Callee, Const, ExternId, FuncId, Function, Linkage, Operand, Program, Terminator, Ty,
 };
@@ -84,28 +85,7 @@ pub fn used_externs(program: &Program, skip: impl Fn(&str) -> bool) -> BTreeSet<
         }
     }
     while let Some(id) = todo.pop() {
-        let func = program.func(id);
-        let mut consts: Vec<Const> = Vec::new();
-        let mut callees: Vec<Const> = Vec::new();
-        let mut collect = |op: &Operand| {
-            if let Operand::Const(c, _) = op {
-                consts.push(c.clone());
-            }
-        };
-        for b in &func.blocks {
-            for s in &b.stmts {
-                stmt_operands(s, &mut collect);
-            }
-            term_operands(&b.term, &mut collect);
-            if let Terminator::Call { callee, .. } = &b.term {
-                match callee {
-                    Callee::Func(f) => callees.push(Const::Func(*f)),
-                    Callee::Extern(e) => callees.push(Const::Extern(*e)),
-                    Callee::Ptr { .. } => {}
-                }
-            }
-        }
-        consts.extend(callees);
+        let mut consts: Vec<Const> = program.funcs[..].notes(id).constants().collect();
         // Statics reached, then the functions and externs they hold (and statics they point to).
         while let Some(c) = consts.pop() {
             match c {

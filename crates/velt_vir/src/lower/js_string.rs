@@ -11,7 +11,8 @@ use velt_sema::hir::{self, TyId, TyKind};
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::hooks::Hook;
 use super::{FnLower, ScopeKind};
-use crate::vir::{Operand, Place, Ty, STR_AGG};
+use crate::lower::record::Overview;
+use crate::vir::{Operand, Place};
 
 impl FnLower<'_, '_> {
     /// Is an option's payload of type `e` written by [`Self::push_js_object`]: an object, a union
@@ -207,9 +208,9 @@ impl FnLower<'_, '_> {
     /// The text of the `any` at `held` (owned, dropped here) with the string hint, or with
     /// `"default"` when `concat`.
     fn push_any_text(&mut self, buf: &Operand, held: Place, concat: bool) {
-        let at = self.text_site();
+        let at = self.site_text();
         let a = ty::Any::arg(self.addr(held.clone()));
-        let at = ty::Str::arg(self.addr(at));
+        let at = ty::Str::arg(at);
         // The result is dropped here, on the one path that has it, not with the statement's
         // temporaries; the scope is the call's own (a glue function has none).
         self.push_scope(ScopeKind::Temps);
@@ -230,17 +231,6 @@ impl FnLower<'_, '_> {
             let str_ = self.cx.str_ty();
             self.drop_glue(s, str_);
         }
-    }
-
-    /// This location as text, for a text hook's stops (known when lowering).
-    fn text_site(&mut self) -> Place {
-        let text = self
-            .panic_loc()
-            .filter(|l| *l != super::srcloc::ARG_LOC)
-            .and_then(|l| self.cx.locs.as_ref().map(|m| m.describe(l)))
-            .unwrap_or_else(|| "an unknown location".into());
-        let at = self.str_lit(&text);
-        Place::local(self.copy_to_temp(at, Ty::Agg(STR_AGG)))
     }
 
     /// `push_js_object` of the object (no nothing) at `place` of the type `ty`. Under a
@@ -271,7 +261,7 @@ impl FnLower<'_, '_> {
 
     /// JS's `Object.prototype.toString` of the object at `place` (of type `ty`):
     /// `[object Object]`, `[object Map]`, ...
-    fn push_object_tag(&mut self, buf: &Operand, place: &Place, ty: TyId) {
+    pub(super) fn push_object_tag(&mut self, buf: &Operand, place: &Place, ty: TyId) {
         let std = match self.cx.kind(ty) {
             TyKind::Adt(d, _) => self
                 .cx
@@ -430,13 +420,13 @@ const PRELUDE_ERROR: &str = velt_common::std_item!(prelude_error, "Error");
 impl super::Cx<'_> {
     /// The prelude's `Error` class, if the program has it.
     pub(super) fn prelude_error(&mut self) -> Option<hir::DefId> {
-        crate::lower::record::answer("prelude_error", (), || self.find_prelude_error())
+        crate::lower::record::answer("prelude_error", (), |o| self.find_prelude_error(o))
     }
 
-    fn find_prelude_error(&mut self) -> Option<hir::DefId> {
+    fn find_prelude_error(&mut self, o: Overview<'_>) -> Option<hir::DefId> {
         let hir = self.hir;
         *self.prelude_error.get_or_insert_with(|| {
-            (0..hir.all_defs().len() as u32)
+            (0..hir.all_defs(o).len() as u32)
                 .map(hir::DefId)
                 .find(|&d| matches!(hir.def(d), hir::Def::Adt(a) if a.name == PRELUDE_ERROR))
         })

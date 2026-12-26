@@ -1,0 +1,105 @@
+// What a resource throws that a generator holds with `using`, when the generator is closed early:
+// it arrives where the loop is left or at the call, as what a `finally` throws does (#7066).
+class Resource {
+  constructor(readonly name: string) {}
+  [Symbol.dispose](): void {
+    console.log("dispose", this.name);
+    if (this.name !== "ok") {
+      throw new RangeError("dispose " + this.name);
+    }
+  }
+}
+
+function* held(name: string): Generator<number> {
+  using a = new Resource(name);
+  yield 1;
+  yield 2;
+}
+
+async function* heldAsync(name: string): AsyncGenerator<number> {
+  using a = new Resource(name);
+  yield 1;
+  yield 2;
+}
+
+function* delegates(name: string): Generator<number> {
+  yield* held(name);
+}
+
+// Takes what the resource throws itself.
+function* catches(): Generator<number> {
+  try {
+    using a = new Resource("caught inside");
+    yield 1;
+  } catch (e) {
+    console.log("in", (e as Error).message);
+  }
+}
+
+async function tell(name: string, run: () => Promise<unknown>): Promise<void> {
+  try {
+    console.log(name, await run());
+  } catch (e) {
+    console.log(name, "caught", (e as Error).name, (e as Error).message);
+  }
+}
+
+await tell("ok", async () => {
+  for (const x of held("ok")) {
+    break;
+  }
+  return "on";
+});
+await tell("break", async () => {
+  for (const x of held("break")) {
+    break;
+  }
+  return "on";
+});
+await tell("return", async () => {
+  for (const x of held("return")) {
+    return x;
+  }
+  return "on";
+});
+await tell("body", async () => {
+  for (const x of held("body")) {
+    throw new TypeError("body " + x);
+  }
+  return "on";
+});
+await tell("delegate", async () => {
+  for (const x of delegates("delegate")) {
+    break;
+  }
+  return "on";
+});
+await tell("call", async () => {
+  const it = held("call");
+  it.next();
+  return it.return(undefined).done;
+});
+await tell("destructured", async () => {
+  const [x] = held("destructured");
+  return x;
+});
+await tell("async break", async () => {
+  for await (const x of heldAsync("async break")) {
+    break;
+  }
+  return "on";
+});
+await tell("caught inside", async () => {
+  for (const x of catches()) {
+    break;
+  }
+  return "on";
+});
+await tell("end", async () => {
+  let s = 0;
+  for (const x of held("end")) {
+    s += x;
+  }
+  return s;
+});
+console.log("end");
