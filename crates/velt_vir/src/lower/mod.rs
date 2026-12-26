@@ -251,6 +251,7 @@ mod key_rows;
 mod keys;
 mod kinds;
 mod layout;
+mod lazy_parts;
 mod leave_levels;
 mod literal_accessors;
 mod literal_method;

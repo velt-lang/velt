@@ -48,6 +48,8 @@ pub(super) const GOES: u8 = 2;
 /// Reads of the local in a region nested deeper than its declaration (a loop) are checked
 /// ([`checked_read`]).
 pub(super) const CHECKED: u8 = 4;
+/// The body names the local after its declaration, or a closure in it does.
+pub(super) const NAMED: u8 = 8;
 
 /// The local that `match (scrutinee) { arms }` reads where it is `null` only by mistake: the arm
 /// for the value, then one that panics (checked_place.rs).
@@ -305,6 +307,9 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             self.yields = true;
         }
         use hir::ExprKind as K;
+        if let K::Local(id, _) = &e.kind {
+            self.fate[id.0 as usize] |= NAMED;
+        }
         match &e.kind {
             K::Local(id, UseMode::Move) => self.move_local(*id),
             K::Field {
@@ -343,7 +348,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
                 match &place.kind {
                     K::Local(id, _) => {
                         let i = id.0 as usize;
-                        self.fate[i] |= GOES;
+                        self.fate[i] |= GOES | NAMED;
                         let cond = self.depth > self.decl[i];
                         self.cond_assign[i] |= cond;
                         self.cond_refill[i] |= cond && self.fate[i] & PARTED != 0;
@@ -355,7 +360,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             K::CompoundAssign { place, value, .. } => {
                 self.expr(value);
                 match place.kind {
-                    K::Local(id, _) => self.fate[id.0 as usize] |= GOES,
+                    K::Local(id, _) => self.fate[id.0 as usize] |= GOES | NAMED,
                     _ => self.expr(place),
                 }
             }
@@ -440,7 +445,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
     fn closure(&mut self, def: hir::DefId) {
         if let hir::Def::Fn(f) = self.hir.def(def) {
             for c in &f.captures {
-                self.fate[c.outer.0 as usize] |= GOES;
+                self.fate[c.outer.0 as usize] |= GOES | NAMED;
                 match c.mode {
                     PassMode::Owned => self.move_local(c.outer),
                     // One that stays in the frame writes through to the variable.

@@ -249,6 +249,7 @@ mod json_layout;
 mod json_value;
 pub(crate) mod jsx;
 mod kept_casts;
+pub(crate) mod kept_lists;
 mod key_casts;
 mod key_consts;
 mod key_index;
