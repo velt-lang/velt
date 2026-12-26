@@ -15,7 +15,7 @@ use crate::hir::{
     AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, PassMode, TyId, TyKind,
 };
 use crate::ownership::local_closures::walk::{self, Visit};
-use crate::ownership::patch::modes_of;
+use crate::ownership::patch::implementation_modes;
 
 use super::values::{fits, ValueIndex};
 
@@ -447,7 +447,7 @@ pub(super) fn may_change(cx: &Ctx, callee: &Callee, recv: Option<TyId>, i: usize
         .filter_map(|im| im.methods.get(slot).copied())
         .chain(default)
         .filter(|&d| cx.of_unit(d) || crate::body::lazy_std::walks(cx, d))
-        .any(|d| modes_of(cx, d).get(i) == Some(&PassMode::BorrowMut))
+        .any(|d| implementation_modes(cx, d).get(i) == Some(&PassMode::BorrowMut))
 }
 
 /// The functions the literals of object type `d` store in field `name`; `None` when they are
