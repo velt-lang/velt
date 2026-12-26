@@ -1,0 +1,61 @@
+// Closures thrown to another task, or on one, that no other task shares a changed variable with.
+async function use(p: Promise<number, any>): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    await (e as any)();
+  }
+}
+
+async function job(): Promise<number, any> {
+  let n = 0;
+  throw (async (): Promise<number> => {
+    n += 1;
+    return n;
+  }) as any;
+}
+
+async function pair(): Promise<number, any> {
+  let n = 0;
+  const add = async (): Promise<void> => {
+    n += 1;
+  };
+  const get = async (): Promise<number> => n;
+  throw { add, get } as any;
+}
+
+async function main(): Promise<void> {
+  // The task that made it is over: its variable goes along.
+  try {
+    await spawn(job());
+  } catch (e) {
+    const next = e as any;
+    console.log(await next(), await next());
+  }
+  // Two closures over one variable share it after crossing together.
+  try {
+    await spawn(pair());
+  } catch (e) {
+    const p = e as any;
+    await p.add();
+    await p.add();
+    console.log(await p.get());
+  }
+  // Changes nothing: a copy reads the same.
+  let seen = 1;
+  const show = async (): Promise<void> => {
+    console.log("seen", seen);
+  };
+  await spawn(use(Promise.reject<number>(show as any)));
+  seen += 1;
+  await show();
+  // Caught on the task that made it.
+  let count = 0;
+  const add = async (): Promise<void> => {
+    count += 1;
+  };
+  await use(Promise.reject<number>(add as any));
+  await add();
+  console.log(count);
+}
+await main();

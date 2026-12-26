@@ -174,7 +174,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 _ => {
                     let op = lw.operand_place(o, Ty::Ptr);
                     lw.panic_if_strict_object(&op, ty);
-                    for (i, t) in lw.cx.adt_field_tys(ty).into_iter().enumerate() {
+                    for (i, t) in lw.cx.part_types(ty).into_iter().enumerate() {
                         let fp = lw.field_place(&op, ty, i as u32);
                         lw.many_check(fp, t);
                     }
@@ -196,8 +196,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.switch_to(shared);
             let keep = self.keep_callers(o.clone(), ty, [done, unique], entered);
             self.find_copy(o.clone(), ty, |lw, copy| {
-                lw.defer_release(o.clone(), ty);
-                lw.assign(Place::local(out), Rvalue::Use(copy));
+                lw.take_found(o.clone(), copy, ty, Place::local(out));
                 lw.goto(done);
             });
             // Settled inside `copy`, before the original's release is deferred: a settle that
@@ -212,6 +211,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.switch_to(unique);
             // Moved out of a `read` callback: no longer the reader's own (locks.rs).
             self.leave_read(o.clone(), ty);
+            // Moved to another task: out of this task's tracked set (std's cycles.velt).
+            if self.cx.tracked_class(ty) {
+                self.untrack(o.clone(), true);
+            }
             self.unless_kept_before(o.clone(), done, entered);
         }
         // A view leaves the table of views before its target may be copied (any_view.rs).
@@ -224,7 +227,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         // A record view arrives as a plain record of its mirror (record_view.rs).
         self.record_view_detach(&Place::local(obj), ty);
-        let tys = self.cx.adt_field_tys(ty);
+        let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
             let fp = self.field_place(&Place::local(obj), ty, i as u32);
             self.transfer_in_place(fp, t);
@@ -284,8 +287,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(shared);
         let keep = self.keep_callers(p.clone(), ty, [done, unique], entered);
         self.find_copy(p.clone(), ty, |lw, copy| {
-            lw.defer_release(p.clone(), ty);
-            lw.assign(place.clone(), Rvalue::Use(copy));
+            lw.take_found(p.clone(), copy, ty, place.clone());
             lw.goto(done);
         });
         // Settled inside `copy`, before the original's release is deferred (see `shared_copy`).
@@ -666,7 +668,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(in crate::lower) fn holds_lock_set(&mut self, ty: TyId) -> bool {
         let parts = match self.cx.kind(ty) {
             TyKind::Array(e) => vec![e],
-            _ if self.cx.is_class(ty) => self.cx.adt_field_tys(ty),
             _ => self.cx.part_types(ty),
         };
         parts.into_iter().any(|t| self.cx.reaches_lock_set(t))
@@ -676,7 +677,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// by a copy, to std's transfer map: it is released when the transfer ends, so the
     /// object stays alive (and keeps its count) while copies are looked up by address. True if
     /// so; outside a transfer the caller releases it.
-    fn defer_release(&mut self, v: Operand, ty: TyId) -> Operand {
+    pub(in crate::lower) fn defer_release(&mut self, v: Operand, ty: TyId) -> Operand {
         // Run when this transfer ends, on this thread: in this function's mode.
         let drop = cfunc(self.cx.func_direct(Work::Glue(Glue::Drop, ty), self.mode));
         self.xfer_defer(v, drop)
@@ -697,6 +698,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let one = self.unique_of(p.clone(), ty);
         self.branch(one, go, look);
         self.switch_to(look);
+        self.xfer_open(go);
         self.xfer_find(p, found.clone());
         let f = Operand::Copy(found);
         let n = self.cast_to(f.clone(), Ty::Ptr, Ty::U64);

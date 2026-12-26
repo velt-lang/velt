@@ -5,6 +5,8 @@
 //! type's field `f`, an array's or string's `length`, `undefined` for a property the value does
 //! not have, and a `TypeError` for `null` or `undefined` (`(u as M)?.f` is `undefined` there).
 //!
+//! `(u as M)["f"]`, or a constant that is `"f"` in the brackets, is such a read too.
+//!
 //! Each member's read is known from its type, so the read is one match on the union with an
 //! arm per member, and the value is never converted to `any` (which would make every array of
 //! the union counted). A member whose property needs a run-time lookup (a class instance, which
@@ -28,6 +30,7 @@ use crate::hir::{self, ExprKind as H, Nothing, PatKind as P, TyId, TyKind, UseMo
 use crate::js_protos::{ARRAY_PROTO, NUMBER_PROTO, OBJECT_PROTO, STRING_PROTO};
 use crate::types::collect_params;
 
+use super::member_keys::literal_key;
 use super::method_value::is_path;
 use super::object_builtins::strip_parens;
 use super::union_coerce::outer_mode;
@@ -61,26 +64,6 @@ enum Read {
     Held,
 }
 
-/// Is `e` (parentheses stripped) a member read of an `as` assertion, `(x as M).f`?
-pub(crate) fn is_cast_member(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Member { object, .. } => {
-            matches!(strip_parens(object).kind, ast::ExprKind::Cast { .. })
-        }
-        _ => false,
-    }
-}
-
-/// The spans of `lhs` and `rhs` (parentheses stripped) that are `(x as M).f` reads.
-pub(super) fn number_operands(lhs: &ast::Expr, rhs: &ast::Expr) -> Vec<Span> {
-    [lhs, rhs]
-        .into_iter()
-        .map(strip_parens)
-        .filter(|e| is_cast_member(e))
-        .map(|e| e.span)
-        .collect()
-}
-
 /// Is `e` made of names, elements, calls and operators only (`xs[i++]`, `m.get("k")`)? Quick to
 /// check twice: no closure, and no assertion, whose own read would check its operand twice again.
 pub(super) fn is_plain_read(e: &ast::Expr) -> bool {
@@ -105,6 +88,58 @@ pub(super) fn is_plain_read(e: &ast::Expr) -> bool {
 }
 
 impl FnCx<'_, '_> {
+    /// Is `e` (parentheses stripped) a member read of an `as` assertion, `(x as M).f` or
+    /// `(x as M)["f"]` with a constant key?
+    pub(crate) fn is_cast_member(&mut self, e: &ast::Expr) -> bool {
+        let cast = |o: &ast::Expr| matches!(strip_parens(o).kind, ast::ExprKind::Cast { .. });
+        match &e.kind {
+            ast::ExprKind::Member { object, .. } => cast(object),
+            ast::ExprKind::Index {
+                object,
+                index,
+                more,
+                ..
+            } => more.is_empty() && cast(object) && self.single_key(index).is_some(),
+            _ => false,
+        }
+    }
+
+    /// The spans of `lhs` and `rhs` (parentheses stripped) that are `(x as M).f` reads.
+    pub(super) fn number_operands(&mut self, lhs: &ast::Expr, rhs: &ast::Expr) -> Vec<Span> {
+        let mut out = vec![];
+        for e in [strip_parens(lhs), strip_parens(rhs)] {
+            if self.is_cast_member(e) {
+                out.push(e.span);
+            }
+        }
+        out
+    }
+
+    /// `(x as M)[index]` (or `?.[index]`) with a constant key, read as
+    /// [`cast_member_read`](Self::cast_member_read) reads the member of that name.
+    pub(super) fn cast_index_read(
+        &mut self,
+        object: &ast::Expr,
+        index: &ast::Expr,
+        optional: bool,
+        want: Want,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        if !matches!(strip_parens(object).kind, ast::ExprKind::Cast { .. }) {
+            return None;
+        }
+        let prop = ast::Ident {
+            name: self.single_key(index)?,
+            span: index.span,
+        };
+        let h = self.cast_member_read(object, &prop, optional, want, span)?;
+        if literal_key(index).is_none() {
+            // The constant counts as used.
+            self.expr(index, None, Want::Borrow);
+        }
+        Some(h)
+    }
+
     /// `(x as M).prop` (or `?.prop`) read where `x` (a variable or a path of fields; an
     /// element or a call's result where a class's field is read) is a union that has the object
     /// type `M`, with a field `prop`, as a member; `None` for any other member read.
@@ -366,10 +401,13 @@ impl FnCx<'_, '_> {
             return None;
         }
         let members = self.cx.union_members(u)?;
-        if !members.contains(&target) || self.adt_of(target).is_none() {
+        if !members.contains(&target) {
             return None;
         }
-        let (_, field) = self.field_of(target, name)?;
+        let field = match self.adt_of(target) {
+            Some(_) => self.field_of(target, name)?.1,
+            None => self.partial_field(target, name)?,
+        };
         let optional = (self.cx.ty.nothing_of(field)).is_some_and(|n| n.has_undefined());
         let reads: Vec<_> = (members.iter())
             .map(|&m| self.typed_read(m, name))
@@ -400,6 +438,15 @@ impl FnCx<'_, '_> {
             .any(|(m, r)| *r == Read::Held || m != target && self.is_class_ty(m))
     }
 
+    /// The type of field `name` of `t`, a `Partial` of an interface that is one itself.
+    fn partial_field(&mut self, t: TyId, name: &str) -> Option<TyId> {
+        match self.cx.ty.kind(t) {
+            TyKind::Dyn(d, _) => self.cx.partial_of(*d)?,
+            _ => return None,
+        };
+        self.iface_field_of(t, name).map(|f| f.ty)
+    }
+
     /// What union member `m` gives for its property `name` by its type alone; `None` when that
     /// needs a run-time lookup (module docs).
     fn typed_read(&mut self, m: TyId, name: &str) -> Option<Read> {
@@ -415,6 +462,10 @@ impl FnCx<'_, '_> {
                 || self.has_getter(m, name)
                 || self.is_method_value(m, name);
             return (!looked_up).then_some(Read::Undefined);
+        }
+        // A `Partial` of an interface that is one (`crate::synth_ifaces::partial`).
+        if self.partial_field(m, name).is_some() {
+            return Some(Read::Field);
         }
         if self.cx.lit_value(m).is_some() {
             let looked_up = named(STRING_PROTO) || named(NUMBER_PROTO) || name == "length" || index;

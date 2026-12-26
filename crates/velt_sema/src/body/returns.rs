@@ -256,7 +256,9 @@ impl FnCx<'_, '_> {
         if self.f.truthy_any && ret == self.cx.ty.bool_ {
             return self.trap_answer(e, ret);
         }
-        if self.f.int_returns_number {
+        let adopts = self.f.is_async && self.f.yield_ty.is_none() && self.adopts_promise(ret);
+        // (An async callback's `return` takes a promise too: `async_returned`.)
+        if self.f.int_returns_number && !adopts {
             // Its own type first: `x.n != y.n ? y.n - x.n : -1` with `n: i64` is an `i64`.
             let h = self.expr(e, None, Want::Move);
             if self.cx.ty.is_int(h.ty) {
@@ -267,7 +269,7 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.undefined_returned(e, ret) {
             return h;
         }
-        if self.f.is_async && self.f.yield_ty.is_none() && self.adopts_promise(ret) {
+        if adopts {
             return self.async_returned(e, ret);
         }
         // In an arrow asserted to a function type, TypeScript compares the result it infers
@@ -289,6 +291,9 @@ impl FnCx<'_, '_> {
         self.null_place(e);
         let h = self.stored_into(site, |s| s.expr_coerce(e, ret, Want::Move));
         self.cx.fn_sites.closure_return = outer;
+        if let Some(at) = at {
+            self.note_closure_return(at, &h);
+        }
         h
     }
 
@@ -456,6 +461,15 @@ impl FnCx<'_, '_> {
             })
             .flatten()
             .or_else(|| self.result_shape(e));
+        if let Some(h) = self.cleared_void_return(e) {
+            self.f.returns.promises = true;
+            self.f.returns.values.push(Value {
+                ty: self.cx.ty.unit,
+                span: h.span,
+                literal: false,
+            });
+            return Some(h);
+        }
         // `return log.push(s)` gives nothing here.
         self.inferred_result(e);
         let outer = std::mem::replace(&mut self.cx.rec.in_return, true);
@@ -766,7 +780,7 @@ impl VisitMut for BareReturns<'_, '_, '_> {
 
 /// `null` (possibly parenthesized).
 /// `null` / `undefined` (possibly parenthesized): which nothing it is.
-fn nothing_of_lit(e: &ast::Expr) -> Option<Nothing> {
+pub(super) fn nothing_of_lit(e: &ast::Expr) -> Option<Nothing> {
     match &e.kind {
         ast::ExprKind::Lit(ast::Lit::Null) => Some(Nothing::Null),
         ast::ExprKind::Lit(ast::Lit::Undefined) => Some(Nothing::Undefined),
