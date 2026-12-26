@@ -714,7 +714,13 @@ impl KeptCheck {
                 };
                 let (mut unit, copy) =
                     copies.take_unit(|| crate::kept_unit::copy(final_cx, done, program));
-                let made = crate::kept_unit::reload(&mut unit, copy, done, kept, &decls, swap);
+                let made = crate::kept_unit::reload(
+                    &mut unit,
+                    (copy, done),
+                    kept,
+                    (&decls, swap),
+                    assumed.clone(),
+                );
                 copies.drop_later(unit);
                 match made {
                     Ok((p, diags)) => {

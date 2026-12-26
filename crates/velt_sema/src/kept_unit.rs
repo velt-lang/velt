@@ -27,17 +27,27 @@ pub(crate) fn copy(
 
 /// `unit` and `program` ([`copy`], of what `done` finished) with the edited functions checked
 /// again alone: the program after the edit and its diagnostics, or why the edit concerns more.
-/// `swap` gives the context the edited modules.
+/// `swap` gives the context the edited modules; `assumed`: what the kept check's last round began
+/// with.
 pub(crate) fn reload(
     unit: &mut Ctx<'static>,
-    program: Program,
-    done: &Ctx<'static>,
+    (program, done): (Program, &Ctx<'static>),
     before: &Ctx<'static>,
-    edited: &[(DefId, Code<'static>)],
-    swap: impl FnOnce(&mut Ctx<'static>),
+    (edited, swap): (&[(DefId, Code<'static>)], impl FnOnce(&mut Ctx<'static>)),
+    mut assumed: crate::body::lazy_std::Assumed,
 ) -> Result<(Program, velt_common::Diagnostics), String> {
+    if done.for_reload.on_workers {
+        return Err("the program installs values on the workers".into());
+    }
     swap(unit);
     let was = check(unit, before, edited)?;
+    // What the whole check would make another round for: an error may be left to that one.
+    if let Some(why) = crate::rounds::unfinished(unit, &mut assumed) {
+        return Err(why.into());
+    }
+    if unit.checked_again(false).is_some() {
+        return Err("another round".into());
+    }
     let out = crate::timings::pass("unit: replace", || replace(unit, done, program, &was))?;
     Ok((out, std::mem::take(&mut unit.diags)))
 }

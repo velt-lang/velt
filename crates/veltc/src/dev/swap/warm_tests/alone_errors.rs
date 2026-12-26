@@ -148,3 +148,42 @@ function main() { hits++; console.log(add(), count()); }
 ";
     assert_eq!(saves(src, "locked"), (1, vec![]));
 }
+
+/// An edit in one file whose error is in another: what the function tells its callers is another
+/// thing, so the check of it alone leaves the save to the check of the whole program, which says
+/// the error with this save and not with a later one.
+#[test]
+fn an_error_in_another_file_than_the_edited_one_is_said_at_once() {
+    // The function as it is, as it is edited, and the code of the other file with the error.
+    let edits = [
+        (
+            "export function f(n: number) { return n; }",
+            "export function f(n: number) { return `${n}`; }",
+            "const x: number = f(1); console.log(x);",
+        ),
+        (
+            "export function f(n: number): number { return n; }",
+            "export function f(n: number): number { if (n > 5) { throw new RangeError(\"big\"); } return n; }",
+            "function g(): number throws TypeError { return f(1); } console.log(g());",
+        ),
+        (
+            "let n = 0; export function f(): number { return 1; } export function h(): void { n++; }",
+            "let n = 0; export function f(): number { return n; } export function h(): void { n++; }",
+            "import { h } from \"./util\"; const m = new Mutex<number[]>([]); h(); console.log(m.with((xs) => f() + xs.length));",
+        ),
+    ];
+    let mut said = vec![];
+    for (was, now, other) in edits {
+        let main = format!("import {{ f }} from \"./util\";\n{other}\n");
+        let files = [("main.velt", main.as_str()), ("util.velt", was)];
+        let mut d = Differential::start_with(&files, "main.velt", true)
+            .unwrap_or_else(|| panic!("it builds before: {was}\n{main}"));
+        // A warm version is compared with the cold build, which fails: that panics.
+        match d.reload(&[("util.velt", now)]) {
+            Reload::Refused(why) => said.push(why),
+            Reload::Warm => said.push(format!("no error: {now}")),
+        }
+    }
+    let error = |why: &String| why.contains("it reports something");
+    assert!(said.iter().all(error), "{said:#?}");
+}

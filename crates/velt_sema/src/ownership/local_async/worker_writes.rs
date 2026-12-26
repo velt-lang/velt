@@ -67,6 +67,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     let Some(&first) = spans.first() else {
         return;
     };
+    cx.for_reload.on_workers = true;
     let lits = std::rc::Rc::new(Literals::scan(cx));
     let mut roots: Vec<DefId> = installed.iter().map(|x| x.closure).collect();
     // A library's own calls run what it installed: the methods of an object it was given.
