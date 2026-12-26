@@ -254,7 +254,12 @@ pub(crate) fn too_late(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
             }
         }
     }
-    let thrown: Vec<TyId> = thrown.into_iter().filter(|&t| !is_param(cx, t)).collect();
+    // The one error type (`TyTable::one_error`) says that a call through a value may throw: whatever
+    // makes the error it throws is live code, which has the error's class.
+    let one = cx.ty.table.one_error;
+    let thrown: Vec<TyId> = (thrown.into_iter())
+        .filter(|&t| !is_param(cx, t) && one != Some(t))
+        .collect();
     let bit = Construct::Format.bit();
     let format = !demanded_for(cx.lazy.live.present) & bit != 0
         && thrown.iter().any(|&t| format_bit(cx, t) != 0);
