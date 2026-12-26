@@ -70,11 +70,15 @@ impl Room {
 
     /// How many of the blanks lie in `from..to`.
     pub fn within(&self, from: u32, to: u32) -> u32 {
-        let first = self.gaps.partition_point(|&(at, len)| at + len <= from);
-        (self.gaps[first..].iter())
-            .take_while(|&&(at, _)| at < to)
-            .map(|&(at, len)| (at + len).min(to) - at.max(from))
+        self.gaps(from, to)
+            .map(|(at, len)| (at + len).min(to) - at.max(from))
             .sum()
+    }
+
+    /// The runs of blanks that reach into `from..to`: the offset and length of each, in order.
+    pub fn gaps(&self, from: u32, to: u32) -> impl Iterator<Item = (u32, u32)> + '_ {
+        let first = self.gaps.partition_point(|&(at, len)| at + len <= from);
+        (self.gaps[first..].iter().copied()).take_while(move |&(at, _)| at < to)
     }
 
     /// `text`, which has this room, as it was written.

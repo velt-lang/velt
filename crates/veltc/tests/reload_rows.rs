@@ -33,7 +33,14 @@ fn save(path: &Path, text: &str) {
 
 fn started(dir: &TestDir) -> Dev {
     save(&dir.path().join("main.velt"), &program(1, "a", "size()"));
-    let env = [("VELT_DEV_VERIFY", "1"), ("VELT_DEV_WARM", "1")];
+    let env = [
+        ("VELT_DEV_VERIFY", "1"),
+        ("VELT_DEV_WARM", "1"),
+        // Std's prebuilt hook library is linked beside the program, and the first save after it is
+        // there is built cold to take it (veltc `prebuilt_jit.rs`): none, or that may be any of the
+        // saves counted here.
+        ("VELT_PREBUILT_HOOKS", "0"),
+    ];
     let dev = Dev::start_with_env(dir.path(), &["-v"], &env);
     dev.wait_stdout(Mark::default(), "a1")
         .unwrap_or_else(|e| panic!("{e}"));

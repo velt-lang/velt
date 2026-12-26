@@ -55,14 +55,16 @@ mod file;
 mod make;
 #[cfg(test)]
 mod tests;
+mod unit;
 
 pub(crate) use apply::{
     gives_new, in_use, install, keeps_this, leave_out, modes, plan, refuse_proxy, skips, unneeded,
     unseen, Applied,
 };
 pub use file::{Made, StdKnown};
-pub(crate) use make::make;
 pub use make::take_made;
+pub(crate) use make::{make, make_unit};
+pub(crate) use unit::{plan_unit, settled, UnitKnown};
 
 /// The key the tests write tables under.
 #[cfg(test)]

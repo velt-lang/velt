@@ -104,7 +104,8 @@ fn lldb_runs() -> bool {
 
 /// Build `source` as `app.velt` with `args` in a fresh work dir: the dir, the executable, and
 /// whether the build reports line information (`velt build --json`'s
-/// `debugInfo`: false on Windows for a Cranelift build that MSVC's `link.exe` links).
+/// `debugInfo`: false on Windows for a Cranelift build that MSVC's `link.exe` links). The variables
+/// of std's functions are described too (`VELT_DEBUG_STD`): a test looks at one of them.
 fn build_reporting(work_name: &str, source: &str, args: &[&str]) -> (PathBuf, PathBuf, bool) {
     let root = root();
     let work = work_dir::work_dir(&root, work_name);
@@ -114,6 +115,7 @@ fn build_reporting(work_name: &str, source: &str, args: &[&str]) -> (PathBuf, Pa
         .args(["build", "app.velt"])
         .args(args)
         .arg("--json")
+        .env("VELT_DEBUG_STD", "1")
         .current_dir(&work)
         .output()
         .expect("velt build");

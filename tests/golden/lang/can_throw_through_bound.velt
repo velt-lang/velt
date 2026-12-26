@@ -1,0 +1,17 @@
+// What a function in a field throws, called through a bound that shows its result as void.
+function log<T extends { log: (s: string) => void }>(t: T, s: string): void {
+  t.log(s);
+}
+
+try {
+  log(
+    {
+      log: (s: string) => {
+        throw new RangeError(s);
+      },
+    },
+    "bad",
+  );
+} catch (e) {
+  console.log(String(e));
+}

@@ -84,7 +84,11 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
         let mut files = super::read_files(&sess);
         let named = super::native::source_files(opts.packages.as_ref());
         files.extend(named.into_iter().map(Into::into));
-        files.extend(driver::prebuilt_library_files().into_iter().map(Into::into));
+        files.extend(
+            driver::prebuilt_library_files(&driver::prebuilt_library_entries())
+                .into_iter()
+                .map(Into::into),
+        );
         let ready = crate::dev::handover::report_build(socket.as_ref(), loaded.is_ok(), &files);
         match ready {
             Ok(Some(channel)) => {

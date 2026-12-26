@@ -60,8 +60,7 @@ impl Cx<'_> {
         };
         let mut classes = vec![d];
         if self.is_class(ty) && self.has_subclasses(d) {
-            let all = (0..self.hir.all_defs().len() as u32).map(DefId);
-            classes.extend(all.filter(|&s| self.extends(s, d)));
+            classes.extend(self.subclasses(d));
         }
         let mut word = 0;
         for d in classes {
@@ -258,12 +257,11 @@ impl FnLower<'_, '_> {
         };
         // A proxy may be its `this`.
         self.cx.facts.proxy_targets.insert(this);
-        let throws = match self.cx.fn_throws(f, targs) {
+        let throws = match self.cx.fn_throws(def, targs) {
             Some(e) => e,
             None => self.cx.intern(TyKind::Never),
         };
-        let (ret, _) = self.cx.call_sig(f);
-        let ret = self.cx.subst(ret, targs);
+        let (ret, _) = self.cx.call_sig(def, targs);
         let params = params.into_iter().map(|t| self.cx.subst(t, targs));
         let params = params.collect();
         let fty = self.cx.intern(TyKind::FnPtr {

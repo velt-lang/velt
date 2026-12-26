@@ -27,6 +27,8 @@ use crate::hir::{self, ExprKind as H, Nothing, TyId, TyKind};
 /// `addedDefine`'s `given` bits for `value` and `get` (std/lang/hooks/fn_props_define.velt).
 const GIVEN_VALUE: u128 = 8;
 const GIVEN_GET: u128 = 16;
+/// `addedDefine`'s answer for a new property of a frozen object (added_props.velt).
+const DEFINE_NOT_EXTENSIBLE: u128 = 4;
 
 impl FnCx<'_, '_> {
     /// `Object.defineProperty(x, key, descriptor)` with `x` of a dynamic or function type
@@ -249,7 +251,8 @@ impl FnCx<'_, '_> {
         let call = self.mk(call, i64_, span);
         let status = format!("<define@{}:{}:status>", span.lo, at.lo);
         self.named_temp(&status, call, lets);
-        // `if (status !== 0) throw new TypeError("Cannot redefine property: <name>")`.
+        // `if (status !== 0) throw new TypeError("Cannot redefine property: <name>")`, in a program
+        // that freezes objects `status === 4 ? "Cannot define property …" : "Cannot redefine …"`.
         let id = |n: &str| {
             synth(
                 ast::ExprKind::Ident(ast::Ident {
@@ -259,21 +262,30 @@ impl FnCx<'_, '_> {
                 span,
             )
         };
-        let cond = synth(
-            ast::ExprKind::Binary {
-                op: ast::BinaryOp::StrictNotEq,
+        let is = |op: ast::BinaryOp, value: u128| {
+            let answer = ast::Lit::Int {
+                value,
+                suffix: None,
+            };
+            let kind = ast::ExprKind::Binary {
+                op,
                 lhs: Box::new(id(&status)),
-                rhs: Box::new(synth(
-                    ast::ExprKind::Lit(ast::Lit::Int {
-                        value: 0,
-                        suffix: None,
-                    }),
-                    span,
-                )),
-            },
-            span,
-        );
-        let msg = format!("Cannot redefine property: {name}");
+                rhs: Box::new(synth(ast::ExprKind::Lit(answer), span)),
+            };
+            synth(kind, span)
+        };
+        let cond = is(ast::BinaryOp::StrictNotEq, 0);
+        let text = |s: String| synth(ast::ExprKind::Lit(ast::Lit::Str(s)), span);
+        let mut msg = text(format!("Cannot redefine property: {name}"));
+        if !self.cx.objects.frozen_keys.is_empty() {
+            let add = format!("Cannot define property {name}, object is not extensible");
+            let kind = ast::ExprKind::Cond {
+                cond: Box::new(is(ast::BinaryOp::StrictEq, DEFINE_NOT_EXTENSIBLE)),
+                then: Box::new(text(add)),
+                els: Box::new(msg),
+            };
+            msg = synth(kind, span);
+        }
         let error = synth(
             ast::ExprKind::New {
                 class: ast::TypeExpr {
@@ -286,7 +298,7 @@ impl FnCx<'_, '_> {
                     },
                     span,
                 },
-                args: vec![synth(ast::ExprKind::Lit(ast::Lit::Str(msg)), span)],
+                args: vec![msg],
             },
             span,
         );
@@ -373,7 +385,7 @@ impl FnCx<'_, '_> {
         let InKey::Str(k) = key else {
             return false;
         };
-        if !self.cx.objects.brands.added.iter().any(|a| a == k) {
+        if !self.cx.adds_prop(k) {
             return false;
         }
         match self.cx.ty.kind(t) {

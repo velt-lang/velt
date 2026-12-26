@@ -18,7 +18,8 @@
 
 use super::any_text::Hint;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, AdtKind, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
+use crate::hir::{self, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
+use crate::units::asked::Question;
 
 impl FnCx<'_, '_> {
     /// Is `t` a class whose `valueOf()` gives a value that may be a primitive or an object, or
@@ -165,22 +166,9 @@ impl FnCx<'_, '_> {
         to_primitive.is_none() && matches!(value_of, Some((ret, 0)) if self.may_be_object(ret))
     }
 
-    /// The classes of the program that declare a `valueOf()` of their own, found again when
-    /// definitions were added since (`Ctx::value_of_classes`).
+    /// The classes of the program that declare a `valueOf()` of their own.
     fn value_of_classes(&mut self) -> Vec<DefId> {
-        let n = self.cx.info.len();
-        if self.cx.value_of_classes.0 != n {
-            let found: Vec<DefId> = (0..n as u32)
-                .map(DefId)
-                .filter(|&d| {
-                    self.cx.adt(d).is_some_and(|a| {
-                        a.kind == AdtKind::Class && a.methods.contains_key("valueOf")
-                    })
-                })
-                .collect();
-            self.cx.value_of_classes = (n, found);
-        }
-        self.cx.value_of_classes.1.clone()
+        self.cx.classes_declaring(Question::ValueOf)
     }
 
     /// Does class `d` (its own methods or inherited ones) convert to a primitive by a hook:

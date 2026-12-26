@@ -1,0 +1,62 @@
+// What async functions held as values throw reaches the `await`, beside sync ones of like types.
+class Layer {
+  load: (key: string) => Promise<string> = async (k) => k;
+  plain: (key: string) => string = (k) => k;
+  async get(key: string): Promise<string> {
+    return await this.load(key);
+  }
+}
+
+async function fails(key: string): Promise<string> {
+  if (key === "x") {
+    throw new RangeError("no " + key);
+  }
+  return key + "!";
+}
+
+async function tell(name: string, run: () => Promise<unknown>): Promise<void> {
+  try {
+    console.log(name, await run());
+  } catch (e) {
+    console.log(name, (e as Error).name, (e as Error).message);
+  }
+}
+
+function syncThrows(k: string): string {
+  if (k === "x") {
+    throw new TypeError("sync " + k);
+  }
+  return k;
+}
+
+async function main(): Promise<void> {
+  const a = new Layer();
+  await tell("default", () => a.get("x"));
+  const b = new Layer();
+  b.load = async (key) => await fails(key);
+  a.load = async (key) => await b.get(key);
+  await tell("chain ok", () => a.get("y"));
+  await tell("chain", () => a.get("x"));
+  a.load = fails;
+  await tell("named", () => a.get("x"));
+  a.plain = syncThrows;
+  await tell("sync in async", async () => a.plain("x"));
+  await tell("all", () => Promise.all(["y", "x"].map((k) => a.load(k))));
+  await tell("map async", () => Promise.all(["y", "x"].map(async (k) => a.plain(k))));
+  await tell("then", () => a.load("y").then((v) => syncThrows(v === "y!" ? "x" : v)));
+  await tell("catch", () => a.load("x").catch((e) => "caught " + (e as Error).message));
+  await tell("race", () => Promise.race([a.load("x")]));
+  await tell("new", () => new Promise<string>((_, no) => no(new Error("rejected"))));
+  await tell("in new", () => new Promise<string>((yes) => yes(syncThrows("x"))));
+  const settled = await Promise.allSettled([a.load("x"), a.load("y")]);
+  console.log(settled.map((s) => s.status).join());
+  await tell("later", async () => {
+    try {
+      return await a.load("x");
+    } finally {
+      console.log("cleanup");
+    }
+  });
+}
+
+await main();

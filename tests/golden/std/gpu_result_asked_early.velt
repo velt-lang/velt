@@ -53,3 +53,18 @@ function text(c: ReturnType<typeof build>, d: ReturnType<typeof buildScaled>): v
 show(blur(0.25, 4));
 again(first);
 text(build(), buildScaled());
+
+// A product and a quotient of a made vector and a number, the result inferred and written out.
+function mean(f: f32, g: f32) {
+  const sum = vec2f(1.0 - f, f) * g;
+  return sum / 4.0;
+}
+
+function written(f: f32, g: f32): Vec2f {
+  return (vec2f(1.0 - f, f) * g) / 4.0;
+}
+
+function both(v: ReturnType<typeof mean>, w: ReturnType<typeof written>): void {
+  console.log(v.x, v.y, w.x, w.y);
+}
+both(mean(0.25, 2.0), written(0.5, 2.0));
