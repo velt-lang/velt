@@ -6,6 +6,10 @@
 // the socket (readable, drained) without holding the connection's lock. A handshake runs the same
 // way, a step each time the socket has something.
 
+// The engine's hooks, demanded in the middle of a check, call the bit methods (the record layer):
+// their module is loaded on use, and an `extend` of the numbers can't be added in the middle of a
+// check, so it is in the first load from here (#4761).
+import "velt/prelude/bits";
 import { IoError } from "velt/io/error";
 import { utf8DecodeLossy } from "velt/encoding/utf8";
 import { addressCopy, hookCall } from "velt/lang/intrinsics";
