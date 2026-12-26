@@ -1,0 +1,10 @@
+5 text [ 1, 'b' ]
+3 4
+l
+7
+true left 1
+true right 1
+[ true, true ] [ 's', 's' ]
+[ 5, 'u' ] [ { k: 2 }, 1 ]
+caught inner
+caught boom 9

@@ -1,4 +1,5 @@
-//! std never makes the check of a program start over. The check runs again when it finds late
+//! std never makes the check of a program start over, nor does a program that asks for nothing found
+//! late. The check runs again when it finds late
 //! what a function throws (`velt_sema`'s `rounds`: "grown throws sets"), which doubles the check
 //! of every program that reaches the function. In std, a function in a recursion through an
 //! interface (a TLS connection over a transport that may be one) says what it throws instead
@@ -61,4 +62,78 @@ fn a_program_with_an_https_client_is_checked_once() {
     for app in ["chat", "hono-ssr"] {
         checked_once(&apps.join(app), &["demo.velt"]);
     }
+}
+
+/// A large program with a function type that `throws` one error of its own, held by functions that
+/// write records: no view of an object is made, so no write counts as refused (velt_sema
+/// `throws::record_views`).
+#[test]
+fn the_velt_command_is_checked_once() {
+    let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
+    checked_once(&packages.join("velt-cli/src"), &["main.velt"]);
+}
+
+/// The same in a small program.
+#[test]
+fn a_program_that_fills_a_record_is_checked_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = r#"
+class Refused extends Error {}
+
+function answer(name: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  headers[name] = "yes";
+  return headers;
+}
+
+function handler(): (name: string) => Record<string, string> throws Refused {
+  return (name) => {
+    if (name === "") throw new Refused("no name");
+    return answer(name);
+  };
+}
+
+console.log(handler()("accept"));
+"#;
+    std::fs::write(dir.path().join("fills.velt"), program).unwrap();
+    checked_once(dir.path(), &["fills.velt"]);
+}
+
+/// The same where a generic function puts a value of its type parameter into an `any`, and the
+/// program gives it no type that reaches a record: a `Proxy` around an object of its state.
+#[test]
+fn a_program_with_a_generic_any_that_fills_a_record_is_checked_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = r#"
+interface State {
+  open: boolean;
+}
+
+function held<T extends object>(target: T): any {
+  return target;
+}
+
+class Keys {
+  private runs: Record<string, () => void> = {};
+  readonly state: State = { open: true };
+
+  constructor() {
+    this.runs["Escape"] = () => {
+      this.state.open = false;
+    };
+  }
+
+  press(name: string): boolean {
+    const run = this.runs[name];
+    if (run === undefined) return false;
+    run();
+    return this.state.open;
+  }
+}
+
+const keys = new Keys();
+console.log(keys.press("Escape"), keys.press("Enter"), held(keys.state).open);
+"#;
+    std::fs::write(dir.path().join("generic.velt"), program).unwrap();
+    checked_once(dir.path(), &["generic.velt"]);
 }

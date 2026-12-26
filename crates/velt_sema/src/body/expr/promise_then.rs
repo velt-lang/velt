@@ -339,6 +339,13 @@ impl FnCx<'_, '_> {
         false
     }
 
+    /// A call of the promise method `name` with `n` arguments: does a handler of the program's own
+    /// take what the promise rejects with (`FnSites::takes_errors`)?
+    pub(super) fn note_rejection_taken(&mut self, name: &str, n: usize) {
+        let taken = name == "catch" || (name == "then" && n == 2);
+        self.cx.fn_sites.takes_errors |= taken && !self.cx.scopes[self.module].is_std;
+    }
+
     /// `recv.<prop>(args)` where `recv` is a promise and `prop` a callback method.
     pub(crate) fn promise_callback_call(
         &mut self,
@@ -365,6 +372,7 @@ impl FnCx<'_, '_> {
             ("then", [f, g]) if absent(g) && !absent(f) => ("then", std::slice::from_ref(f)),
             (m, _) => (m, args),
         };
+        self.note_rejection_taken(method, args.len());
         let max = if method == "then" { 2 } else { 1 };
         if args.is_empty() || args.len() > max {
             self.arg_count_error(&format!("`{method}`"), 1, max, args.len(), span);

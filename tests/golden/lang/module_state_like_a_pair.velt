@@ -1,0 +1,38 @@
+// check: no leaks
+// The variables of a module are kept as a tuple of their types. A pair of the program's with the
+// same types, which is an object of its own once two names share it, is another type (#7028).
+// Node twin: module_state_like_a_pair.mjs.
+class Live {
+  static count = 0;
+}
+
+type P = { at: [number, number]; o?: number };
+
+const held: any = { at: [1, 2] };
+const cast = held as P;
+let n = 0;
+
+function up(): number {
+  return ++n;
+}
+
+function shared(p: [number, number]): [number, number] {
+  p[0] += 10;
+  return p;
+}
+
+function main(): void {
+  const pairs: [number, number][] = [
+    [3, 4],
+    [5, 6],
+  ];
+  const same = shared(pairs[0]);
+  same[1] = 7;
+  const any: any = pairs[1];
+  any[0] = 8;
+  console.log(same === pairs[0], pairs, n);
+}
+
+console.log(up(), cast.at[0]);
+main();
+console.log(up(), n);

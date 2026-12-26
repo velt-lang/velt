@@ -18,13 +18,14 @@ use super::targets::Literals;
 pub(super) struct Memo {
     pub(super) calls: FxHashMap<(DefId, usize, bool, TyId), Option<String>>,
     pub fresh: FxHashMap<DefId, bool>,
-    /// The types a value of a type may hold (itself, its fields, elements, …).
-    pub holds: FxHashMap<TyId, std::rc::Rc<FxHashSet<TyId>>>,
-    /// Whether a value of one type can hold one of another ([`super::reach::can_hold`]).
-    pub can_hold: FxHashMap<(TyId, TyId), bool>,
+    /// What the values of a type may hold, one for all the walks of a pass.
+    pub(super) types: Rc<super::held_types::HeldTypes>,
     /// Answers kept from one callback to the next (`super::settled`), for a check that only asks
     /// whether there is a change; `None`: each callback's walks are its own.
     pub settled: Option<super::settled::Settled>,
+    /// For a walk that makes a message: what was settled before it. Where that is no change, the
+    /// walk needn't look.
+    pub(super) before: Option<super::settled::Settled>,
     /// The fields some code stores a value that is not new in (fed.rs), found once per check;
     /// `None`: any field may be.
     pub fed: std::rc::Rc<Option<FxHashSet<super::fed::Field>>>,

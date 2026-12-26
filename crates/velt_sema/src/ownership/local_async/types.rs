@@ -242,8 +242,8 @@ pub(super) fn union_members(cx: &Ctx, t: TyId) -> Option<Vec<TyId>> {
 /// What a value of class, struct or union `d<args>` holds ([`adt_parts_below`], with every
 /// class that extends `d`).
 pub(super) fn adt_parts(cx: &mut Ctx, d: crate::hir::DefId, args: &[TyId]) -> Vec<TyId> {
-    let below = subclasses(cx, d);
-    adt_parts_below(cx, d, args, &below)
+    let below = cx.local_async.below(cx);
+    adt_parts_below(cx, d, args, below.get(&d).map_or(&[], |b| b))
 }
 
 /// What a value of class, struct or union `d<args>` holds: its fields (with those of every
@@ -356,6 +356,7 @@ fn add_subclasses(
         }),
         _ => None,
     };
+    crate::check_work::add_class_steps(cx.info.len() - from);
     for i in from..cx.info.len() {
         let mut b = base_of(i);
         let mut hops = 0;

@@ -102,6 +102,12 @@ impl FnCx<'_, '_> {
             if Some(*d) == self.cx.prelude_adt("Set") || Some(*d) == self.cx.prelude_adt(SET))
     }
 
+    /// Is `t` std's `Map<K, V>`?
+    pub(super) fn is_std_map(&self, t: TyId) -> bool {
+        matches!(self.cx.ty.kind(t), TyKind::Adt(d, _)
+            if Some(*d) == self.cx.prelude_adt("Map"))
+    }
+
     /// `for (kind pattern of src) body` over the checked iterable `src` (see the module docs).
     pub(super) fn for_of_iterable(
         &mut self,
@@ -321,10 +327,13 @@ impl FnCx<'_, '_> {
             place: false,
         };
         let pat = self.pattern(p.pattern, value.ty, ctx);
+        let mut again = vec![];
+        self.flat_bindings(&pat, Some(p.body), &mut again);
         // Leaving it closes the generator, as a `finally` would.
         self.f.try_depth += 1;
         self.enter_loop(p.label, false);
-        let b = self.block(p.body);
+        let mut b = self.block(p.body);
+        b.stmts.splice(0..0, again);
         self.f.try_depth -= 1;
         let label = self.exit_loop().hir_label();
         self.pop_scope();

@@ -1,0 +1,44 @@
+// A generator given to an iterable type that names no error: an error of its own reaches the `catch`
+// around the loop, beside what a call through `any` throws in it. Node prints the same.
+function boom(n: number): number {
+  if (n > 1) {
+    throw new Error("boom");
+  }
+  return n;
+}
+
+const table: any = { boom };
+const own: any = new Error("own");
+const proxy = new Proxy({ a: 1 }, {});
+
+function* mine(x: number): Generator<number> {
+  yield table.boom(x) as number;
+  if (x > 0) {
+    throw own;
+  }
+}
+
+const all: Iterable<number> = mine(1);
+try {
+  for (const v of all) {
+    console.log(v, proxy.a);
+  }
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+
+function* two(x: number): Generator<number> {
+  yield table.boom(x) as number;
+  if (x > 0) {
+    throw new RangeError("own2");
+  }
+}
+
+const all2: Iterable<number> = two(1);
+try {
+  for (const v of all2) {
+    console.log(v, proxy.a);
+  }
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}

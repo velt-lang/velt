@@ -23,9 +23,10 @@ use crate::ownership::local_closures::walk;
 
 use super::body_parts::{mentions, Mentions};
 use super::changes::Memo;
+use super::held_types::held_types;
 use super::holds::library_fn;
 use super::module_installs::installers;
-use super::reach::{constructor, held_types, open};
+use super::reach::{constructor, open};
 use super::shares::{call_mentions, locals_of, BodyVars, Else};
 use super::targets::{self, Literals, Read};
 use super::types;
@@ -128,7 +129,7 @@ impl Facts {
             return r.clone();
         }
         let held = held_types(cx, t, &mut self.memo);
-        let mut fns: Vec<TyId> = (held.iter().copied())
+        let mut fns: Vec<TyId> = (held.types.iter().copied())
             .filter(|&t| matches!(cx.ty.kind(t), TyKind::FnPtr { .. }))
             .collect();
         fns.sort_unstable_by_key(|t| t.0);

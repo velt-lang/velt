@@ -134,7 +134,8 @@ export function publishHelp(): CommandHelp {
       "target/velt-native/<triple>/ (the host's is built if missing; every target's, for a " +
       "package of C `sources`). With `native.prebuilt` the package's release has the libraries: " +
       "they are downloaded and checked, with --native-artifacts also against those built, and " +
-      "their checksums published.",
+      "their checksums published. The license files beside package.velt (LICENSE, LICENCE, " +
+      "COPYING or NOTICE, also as LICENSE.md, LICENSE-MIT or COPYING.LESSER) are part of the package.",
     options: [
       [
         "--native-artifacts <dir>",

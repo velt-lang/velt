@@ -1,0 +1,17 @@
+interface Cfg { host: string }
+type U = Cfg | Record<string, string>;
+interface Item { cfg: boolean; v: U }
+const items: Item[] = [];
+for (let i = 0; i < 1000; i++) {
+  if (i % 2 === 0) { const c: Cfg = { host: "h" + i }; items.push({ cfg: true, v: c }); }
+  else { const r: Record<string, string> = { host: "r" + i, a: "1", b: "2" }; items.push({ cfg: false, v: r }); }
+}
+let s = 0;
+for (let r = 0; r < 1000; r++) {
+  for (const it of items) {
+    if (it.cfg) { s += (it.v as Cfg).host.length; continue; }
+    const t = it.v as Record<string, string>;
+    s += t["host"].length + t["b"].length;
+  }
+}
+console.log(s);
