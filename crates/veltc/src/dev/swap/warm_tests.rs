@@ -364,6 +364,7 @@ function twice(n: number): number { return n * 2; }
             warm_reloads: 0,
             kept_lowering: None,
             dev_program: None,
+            ahead: Default::default(),
         };
         assert!(carried.kept.is_some(), "a dev build keeps its check");
         write(dir.path(), &[("main.velt", &src.replace("n * 2", "n * 3"))]);
