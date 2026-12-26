@@ -281,7 +281,9 @@ pub(super) fn names_global(
 /// `Proxy` of ([`run_time_accessors`]): it needs what a mention of `Proxy` loads, the global and
 /// the conditional ones.
 fn makes_proxy(words: &Words, module: &ast::Module) -> bool {
-    (words.has("get") || words.has("set")) && run_time_accessors::has_run_time_accessor(module)
+    (words.has("get") || words.has("set"))
+        && run_time_accessors::may_have(words.src)
+        && run_time_accessors::has_run_time_accessor(module)
 }
 
 /// Whether module `module` (its source's `words`) needs global `name` for code the compiler

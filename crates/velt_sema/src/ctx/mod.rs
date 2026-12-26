@@ -162,11 +162,9 @@ pub(crate) struct Ctx<'m> {
     pub erasure: Option<crate::readonly::Erasure>,
     /// The entries of generic methods called through `any` (`crate::any_defaults::method_calls`).
     pub any_generic_entries: FxHashMap<DefId, DefId>,
-    /// The last answer of `key_order_seen::observed`, with the sizes it was computed at.
-    pub(crate) key_order_seen: Option<(
-        (usize, usize, usize, usize),
-        crate::key_order_seen::Observed,
-    )>,
+    /// What `key_order_seen::observed` answered last, and what it read of each body.
+    pub(crate) key_order_seen: crate::key_order_seen::Memo,
+    pub(crate) cause_named: std::cell::RefCell<crate::names_cause::Seen>,
     /// The object types `erased_alike` replaces (`body/expr/readonly_nested.rs`), made from
     /// [`Self::array_twins`], [`Self::readonly_twins`] and `field_only_of` with their lengths
     /// then: the three only gain new keys, so it is made again when a length changes.

@@ -161,7 +161,7 @@ unit_fields! {
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, element_movers, tag_written, cause_written, cause_given, any_reasons, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walk, asking, erase_twins, without_readonly, short_texts,
-        prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
+        prelude_classes, adt_defs, ordered_classes, key_order_seen, cause_named, erasure,
         written_literals,
         // The program's constants are not known while std is checked.
         symbol_members, list_view_holders,

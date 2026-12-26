@@ -2,6 +2,8 @@
 //! std does for one it leaves out of a program that names none: there no code reads an error's
 //! cause unless through an `any`.
 
+use std::sync::Arc;
+
 use crate::units::asked::Question;
 use velt_syntax::ast::{self, Expr, ExprKind as E, ItemKind as I, Lit, ObjectProp as P};
 use velt_syntax::ast::{Pattern, PatternKind, StmtKind as S, TypeExpr, TypeExprKind as T};
@@ -101,6 +103,24 @@ pub(crate) fn field_types(cx: &Ctx, d: DefId) -> Vec<TyId> {
 pub(crate) fn names_cause(cx: &Ctx, from: usize) -> bool {
     named(cx, from, true)
 }
+
+/// [`names_cause`] of the whole program, asked as each round's walk of live code starts: the
+/// modules are read once, and again when a reload replaced one or there are more.
+pub(crate) fn program_names_cause(cx: &Ctx) -> bool {
+    let mut seen = cx.cause_named.borrow_mut();
+    let own = || cx.modules.iter().filter(|m| !m.is_std).map(|m| &m.ast);
+    if let Some((of, names)) = &*seen {
+        if of.len() == own().count() && of.iter().zip(own()).all(|(a, b)| Arc::ptr_eq(a, b)) {
+            return *names;
+        }
+    }
+    let names = names_cause(cx, 0);
+    *seen = Some((own().cloned().collect(), names));
+    names
+}
+
+/// The program's modules [`program_names_cause`] read, and its answer.
+pub(crate) type Seen = Option<(Vec<Arc<ast::Module>>, bool)>;
 
 /// [`names_cause`], `reads`: also where it is only read.
 fn named(cx: &Ctx, from: usize, reads: bool) -> bool {

@@ -31,6 +31,10 @@ pub(crate) struct DefTable<T> {
     thawed: rustc_hash::FxHashSet<u32>,
     /// What was read out of entries and is good until they are written ([`DefTable::kept`]).
     kept: RefCell<Kept>,
+    /// How often each entry was given out to be written, as far as one was, and how often all
+    /// were ([`DefTable::version`]).
+    writes: Vec<u32>,
+    all_writes: u32,
 }
 
 /// What `any_iface_sites` reads out of each body of a table: empty past its end, and for an entry
@@ -41,6 +45,10 @@ struct Kept {
     key: Key,
     scans: Vec<Option<Rc<Scan>>>,
 }
+
+/// What an entry of a [`DefTable`] was when it was read: another once it may have been written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Version(u32, u32);
 
 /// EXPERIMENT (#2943 M2): the encoded entries of a table read from a unit, each decoded on its
 /// first use (`units::codec`, `DefTable`'s codec).
@@ -132,6 +140,8 @@ impl<T> Default for DefTable<T> {
             frozen_below: 0,
             thawed: Default::default(),
             kept: Default::default(),
+            writes: vec![],
+            all_writes: 0,
         }
     }
 }
@@ -146,7 +156,15 @@ impl<T> DefTable<T> {
             frozen_below: 0,
             thawed: Default::default(),
             kept: Default::default(),
+            writes: vec![],
+            all_writes: 0,
         }
+    }
+
+    /// Entry `i` as it is now: what was read of an entry holds while its version is the same.
+    pub(crate) fn version(&self, i: usize) -> Version {
+        let own = self.writes.get(i).copied().unwrap_or(0);
+        Version(self.all_writes, own)
     }
 
     /// Entry `i`, decoded if it wasn't.
@@ -198,9 +216,13 @@ impl<T> DefTable<T> {
         self.items.get_mut(i).expect("ICE: decoded entry")
     }
 
-    /// What was kept of entry `i` is no longer so.
+    /// What was kept of entry `i` is no longer so, and it has another version.
     #[inline]
     fn written(&mut self, i: usize) {
+        if self.writes.len() <= i {
+            self.writes.resize(self.items.len().max(i + 1), 0);
+        }
+        self.writes[i] += 1;
         if let Some(scan) = self.kept.get_mut().scans.get_mut(i) {
             *scan = None;
         }
@@ -268,7 +290,10 @@ impl<T> DefTable<T> {
     #[track_caller]
     pub(crate) fn get_mut(&mut self, i: usize) -> Option<&mut T> {
         self.check(i);
-        (i < self.items.len()).then(|| self.at_mut(i))
+        if i >= self.items.len() {
+            return None;
+        }
+        Some(self.at_mut(i))
     }
 
     /// Every entry, to write: a whole-table write while a prefix is frozen is counted once.
@@ -279,6 +304,7 @@ impl<T> DefTable<T> {
         }
         self.kept.get_mut().scans.clear();
         self.decode_all();
+        self.all_writes += 1;
         self.items.all_mut().iter_mut()
     }
 
@@ -330,6 +356,7 @@ impl DefTable<Option<crate::hir::Def>> {
         if self.lazy.is_none() || self.items.full() {
             return;
         }
+        self.all_writes += 1;
         for i in 0..self.items.len() {
             if self.items.get(i).is_none() {
                 // SAFETY: an empty slot, which nothing refers to; a `Def` holds no borrow.
@@ -341,6 +368,7 @@ impl DefTable<Option<crate::hir::Def>> {
     /// Take the code out of every function, for a check whose program nothing lowers. It is not
     /// freed: the command ends with the check.
     pub(crate) fn leave_out_code(&mut self) {
+        self.all_writes += 1;
         for i in 0..self.items.len() {
             if let Some(Some(crate::hir::Def::Fn(f))) = self.items.get_mut(i) {
                 std::mem::forget(std::mem::take(&mut f.body.block.stmts));
@@ -451,6 +479,8 @@ impl<T> From<Vec<T>> for DefTable<T> {
             frozen_below: 0,
             thawed: Default::default(),
             kept: Default::default(),
+            writes: vec![],
+            all_writes: 0,
         }
     }
 }
@@ -614,6 +644,34 @@ mod tests {
         assert!(at.ends_with(&format!("def_table.rs:{line}")), "{at}");
         assert_eq!(n, 1);
         assert_eq!(t[0], 10, "reported, not refused");
+    }
+
+    #[test]
+    fn an_entry_has_another_version_once_it_may_be_written() {
+        let mut t: DefTable<Option<u32>> = vec![Some(1), Some(2)].into();
+        let of = |t: &DefTable<Option<u32>>| [t.version(0), t.version(1)];
+        let start = of(&t);
+        let _ = (t[0], t.get(1), t.iter().count());
+        t.push(None);
+        assert_eq!(of(&t), start, "read, and one more entry");
+        t[0] = Some(3);
+        let one = of(&t);
+        assert!(one[0] != start[0] && one[1] == start[1], "{one:?}");
+        t.get_mut(1);
+        let two = of(&t);
+        assert!(two[0] == one[0] && two[1] != one[1], "{two:?}");
+        t.put_stub(1, 4);
+        assert_ne!(t.version(1), two[1]);
+        let last = of(&t);
+        let _ = t.iter_mut();
+        assert!(t.version(0) != last[0] && t.version(1) != last[1]);
+        let mut copy = t.clone();
+        copy[0] = None;
+        assert_ne!(copy.version(0), t.version(0), "a copy's own");
+        t.push(Some(5));
+        let new = t.version(3);
+        t[3] = None;
+        assert_ne!(t.version(3), new, "an entry added later");
     }
 
     #[test]

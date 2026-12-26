@@ -27,7 +27,7 @@ use crate::ctx::Ctx;
 use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, PassMode, TyId, TyKind,
 };
-use crate::visit;
+use crate::{visit, visit_ref};
 
 use super::validate::place_text;
 
@@ -67,8 +67,7 @@ fn copies_atomic(cx: &mut Ctx, t: TyId) -> bool {
 /// Report resources copied into spawned tasks (module docs).
 pub(crate) fn check_boundaries(cx: &mut Ctx) {
     let fns: Vec<DefId> = cx.unit_fns();
-    let senders = channel_senders(cx, &fns);
-    let installers = worker_installers(cx, &fns);
+    let (senders, installers) = senders_and_installers(cx, &fns);
     let mut installed: Vec<(Span, TyId)> = vec![];
     for d in fns {
         let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
@@ -150,63 +149,54 @@ fn report_installed(cx: &mut Ctx, span: Span, ty: TyId) {
     cx.error(d);
 }
 
-/// The functions among `fns` that install a parameter on the workers (`Intrinsic::WorkerInstall`,
-/// velt/task `installOnWorkers`), or pass it on to one that does, with those parameters: found
-/// as [`channel_senders`] are, and kept in std's unit summary the same way.
-fn worker_installers(cx: &mut Ctx, fns: &[DefId]) -> FxHashMap<DefId, Vec<usize>> {
-    let known = match cx.units_stage {
-        crate::units::Stage::App => cx.unit_sums.installers.clone(),
-        _ => FxHashMap::default(),
-    };
-    let out = handed_from(cx, fns, known, Sink::Install);
-    if cx.units_stage == crate::units::Stage::Std {
-        cx.unit_sums.installers = out.clone();
-    }
-    out
-}
+/// The functions that hand a parameter to a sink, with the indices of those parameters (`this` is
+/// parameter 0, as in the call's arguments).
+type Handing = FxHashMap<DefId, Vec<usize>>;
 
-/// What a parameter is handed to ([`handed_from`]).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Sink {
-    /// A channel (`Intrinsic::SlotPut`'s value, `Intrinsic::SlotTransfer`'s).
-    Channel,
-    /// The workers (`Intrinsic::WorkerInstall`).
-    Install,
-}
-
-/// The functions among `fns` that hand a parameter to a channel, with the indices of those
-/// parameters (`this` is parameter 0, as in the call's arguments): `Channel.send` and
-/// `Channel.trySend` pass it on to `Intrinsic::SlotTransfer` (`HandOff.give` to
-/// `Intrinsic::SlotPut`), and a function that passes its parameter on to one of those
-/// (`enqueue(ch, x)` calling `ch.send(x)`) hands it over too. A parameter the body assigns (`c = new Conn(…)`) may send another value, so it
+/// The functions among `fns` that hand a parameter to a channel, and those that install one on the
+/// workers.
+///
+/// To a channel: `Channel.send` and `Channel.trySend` pass it on to `Intrinsic::SlotTransfer`
+/// (`HandOff.give` to `Intrinsic::SlotPut`), and a function that passes its parameter on to one of
+/// those (`enqueue(ch, x)` calling `ch.send(x)`) hands it over too. On the workers:
+/// `Intrinsic::WorkerInstall` (velt/task `installOnWorkers`), and what passes one on to it. A
+/// parameter the body assigns (`c = new Conn(…)`) may send another value, so it
 /// is left out (`LocalDef::mutable` would also cover a parameter whose contents change).
 ///
-/// A finished unit's senders come from its summary (`units::Summaries::senders`, which std's
-/// stage keeps): its bodies are not among `fns`, and the program's functions pass on to them.
-fn channel_senders(cx: &mut Ctx, fns: &[DefId]) -> FxHashMap<DefId, Vec<usize>> {
-    let known = match cx.units_stage {
-        crate::units::Stage::App => cx.unit_sums.senders.clone(),
-        _ => FxHashMap::default(),
+/// A finished unit's come from its summary (`units::Summaries::senders` and `installers`, which
+/// std's stage keeps): its bodies are not among `fns`, and the program's functions pass on to them.
+fn senders_and_installers(cx: &mut Ctx, fns: &[DefId]) -> (Handing, Handing) {
+    let (mut senders, mut installers) = match cx.units_stage {
+        crate::units::Stage::App => (
+            cx.unit_sums.senders.clone(),
+            cx.unit_sums.installers.clone(),
+        ),
+        _ => Default::default(),
     };
-    let out = handed_from(cx, fns, known, Sink::Channel);
+    let passes = handed_over(cx, fns, &mut senders, &mut installers);
+    pass_on(&passes, &mut senders);
+    pass_on(&passes, &mut installers);
     if cx.units_stage == crate::units::Stage::Std {
-        cx.unit_sums.senders = out.clone();
+        cx.unit_sums.senders = senders.clone();
+        cx.unit_sums.installers = installers.clone();
     }
-    out
+    (senders, installers)
 }
 
-/// The functions among `fns` that hand a parameter to `sink` (as [`channel_senders`] describes),
-/// on top of those known (`out`).
-fn handed_from(
-    cx: &mut Ctx,
+/// A parameter passed on as is: the function, its callee, the argument's index, the parameter's.
+type Pass = (DefId, DefId, usize, usize);
+
+/// Adds the functions among `fns` that hand a parameter over themselves, and gives the parameters
+/// they pass on.
+fn handed_over(
+    cx: &Ctx,
     fns: &[DefId],
-    mut out: FxHashMap<DefId, Vec<usize>>,
-    sink: Sink,
-) -> FxHashMap<DefId, Vec<usize>> {
-    // (function, callee, argument index, parameter index): the parameter is passed on as is.
-    let mut passes: Vec<(DefId, DefId, usize, usize)> = vec![];
+    senders: &mut Handing,
+    installers: &mut Handing,
+) -> Vec<Pass> {
+    let mut passes: Vec<Pass> = vec![];
     for &d in fns {
-        let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
             continue;
         };
         let n = f.params.len();
@@ -214,25 +204,22 @@ fn handed_from(
             Some(E::Local(l, _)) if (l.0 as usize) < n => Some(l.0 as usize),
             _ => None,
         };
-        let mut sent: Vec<usize> = vec![];
+        let (mut sent, mut installed): (Vec<usize>, Vec<usize>) = Default::default();
         let mut assigned: Vec<usize> = vec![];
         let from = passes.len();
-        visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| match &e.kind {
+        visit_ref::exprs(&f.body.block, &mut |e: &Expr| match &e.kind {
             E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
                 assigned.extend(param(Some(place)));
             }
             E::Call {
-                callee: Callee::Intrinsic(Intrinsic::SlotPut),
+                callee: Callee::Intrinsic(i),
                 args,
-            } if sink == Sink::Channel => sent.extend(param(args.get(1))),
-            E::Call {
-                callee: Callee::Intrinsic(Intrinsic::SlotTransfer),
-                args,
-            } if sink == Sink::Channel => sent.extend(param(args.first())),
-            E::Call {
-                callee: Callee::Intrinsic(Intrinsic::WorkerInstall),
-                args,
-            } if sink == Sink::Install => sent.extend(param(args.first())),
+            } => match i {
+                Intrinsic::SlotPut => sent.extend(param(args.get(1))),
+                Intrinsic::SlotTransfer => sent.extend(param(args.first())),
+                Intrinsic::WorkerInstall => installed.extend(param(args.first())),
+                _ => {}
+            },
             E::Call {
                 callee: Callee::Def(g, _),
                 args,
@@ -245,20 +232,26 @@ fn handed_from(
             }
             _ => {}
         });
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
-        sent.retain(|p| !assigned.contains(p));
         let kept: Vec<_> = passes
             .drain(from..)
             .filter(|x| !assigned.contains(&x.3))
             .collect();
         passes.extend(kept);
-        if !sent.is_empty() {
-            out.insert(d, sent);
+        for (mut own, out) in [(sent, &mut *senders), (installed, &mut *installers)] {
+            own.retain(|p| !assigned.contains(p));
+            if !own.is_empty() {
+                out.insert(d, own);
+            }
         }
     }
+    passes
+}
+
+/// Adds to `out` the functions that pass a parameter on to one of it, through any number of them.
+fn pass_on(passes: &[Pass], out: &mut Handing) {
     loop {
         let mut grew = false;
-        for &(d, g, i, p) in &passes {
+        for &(d, g, i, p) in passes {
             let forwards = out.get(&g).is_some_and(|ps| ps.contains(&i));
             if forwards && !out.get(&d).is_some_and(|ps| ps.contains(&p)) {
                 out.entry(d).or_default().push(p);
@@ -266,7 +259,7 @@ fn handed_from(
             }
         }
         if !grew {
-            return out;
+            return;
         }
     }
 }

@@ -4,6 +4,21 @@
 use velt_syntax::ast;
 use velt_syntax::visit::{self, Visit};
 
+/// May the text `src` have an accessor with its key in brackets: `get` or `set` and a `[` after
+/// it? Asked first, as nearly no module has one and [`has_run_time_accessor`] walks all of it. A
+/// comment or a character beyond ASCII between the two counts as one.
+pub(super) fn may_have(src: &str) -> bool {
+    ["get", "set"].iter().any(|word| {
+        src.match_indices(word).any(|(at, _)| {
+            let after = src[at + word.len()..].bytes();
+            let next = after
+                .into_iter()
+                .find(|b| !b.is_ascii_whitespace() && *b != 0x0b);
+            next.is_some_and(|b| matches!(b, b'[' | b'/') || !b.is_ascii())
+        })
+    })
+}
+
 /// Whether `module` may hold such a literal: an accessor whose key is an expression, or a `[key]`
 /// that names no constant of a known value and no enum the module declares at its top, or whose
 /// name a function of the module declares again. (An imported one may be known to sema: then
@@ -167,6 +182,11 @@ mod tests {
             let words = Words::of(src);
             let global = names_global(&words, &module, "Proxy", || true);
             assert_eq!(global, makes_proxy(&words, &module), "{src}");
+            assert_eq!(
+                global,
+                super::has_run_time_accessor(&module),
+                "the text of {src}"
+            );
             global
         };
         assert!(makes(
@@ -184,6 +204,20 @@ mod tests {
         assert!(makes(
             "const later = String(1);\nconst o = { get [later]() { return 1; } };\n"
         ));
+        // What may stand between the word and its key.
+        for between in [
+            "",
+            "\n\t",
+            " /* c */ ",
+            " // c\n",
+            "\u{a0}",
+            "\u{feff}\r\n",
+            "\u{c}",
+        ] {
+            assert!(makes(&format!(
+                "const f = (k: string) => ({{ set{between}[k](v: any) {{}} }});\n"
+            )));
+        }
         assert!(!makes(
             "const K = \"a\";\nconst S = Symbol(\"s\");\nenum E { A = \"a\" }\nconst o = { get [K]() { return 1; }, get [S]() { return 1; }, get [E.A]() { return 1; }, get b() { return 1; }, [K + 1]: 2 };\n"
         ));

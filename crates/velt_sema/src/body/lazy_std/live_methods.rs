@@ -165,7 +165,7 @@ const CAUSE_NAMED: &str = "causeNamed";
 
 /// Notes whether the program names a `cause`, as the walk's roots are found.
 pub(super) fn note_cause(cx: &mut Ctx) {
-    if crate::names_cause::names_cause(cx, 0) {
+    if crate::names_cause::program_names_cause(cx) {
         cx.lazy.live.std_noted.insert(CAUSE_NAMED.to_string());
     }
 }
