@@ -17,6 +17,7 @@ use super::{lower_src, std_src};
 /// points that reach them.
 const ENTRIES: &[&str] = &[
     ".xfer_begin()",
+    ".xfer_begin_here(",
     ".xfer_keep_begin()",
     ".xfer_share_begin()",
     "Glue::TransferRoot,",
@@ -87,7 +88,7 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     (
         "async_fn/ctor.rs",
         "ctor_state",
-        ".xfer_begin()",
+        ".xfer_begin_here(",
         AsyncClosure,
     ),
     ("async_fn/spawn.rs", "spawn", "Glue::TransferRoot,", SPAWN),
@@ -220,7 +221,7 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     (
         "transfer.rs",
         "clone_keeping_identity",
-        ".xfer_begin()",
+        ".xfer_begin_here(",
         Through(".clone_keeping_identity("),
     ),
     (
@@ -252,6 +253,12 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         "transfer_value",
         "Glue::TransferRoot,",
         Through(".transfer_value("),
+    ),
+    (
+        "transfer_map.rs",
+        "xfer_begin_here",
+        ".xfer_begin()",
+        Through(".xfer_begin_here("),
     ),
 ];
 
