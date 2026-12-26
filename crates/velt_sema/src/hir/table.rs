@@ -4,10 +4,10 @@ use super::{Nothing, TyId, TyKind};
 
 #[derive(Clone, Debug, Default)]
 pub struct TyTable {
-    kinds: Vec<TyKind>,
+    pub(super) kinds: Vec<TyKind>,
     /// Per type, what it may mention ([`Mentions`]).
-    mentions: Vec<Mentions>,
-    map: rustc_hash::FxHashMap<TyKind, TyId>,
+    pub(super) mentions: Vec<Mentions>,
+    pub(super) map: rustc_hash::FxHashMap<TyKind, TyId>,
 }
 
 /// What a type may mention, itself or in a part of it at any depth: found once, when the type is
