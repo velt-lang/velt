@@ -34,11 +34,11 @@ export function asIo(e: Error): IoError {
 }
 
 /** `e` as `fetch` reports it: `fetch failed: …`, the same code. */
-export function failed(e: IoError): IoError {
-  if (e.message.startsWith("fetch failed")) {
+export function failed(e: Error): IoError {
+  if (e instanceof IoError && e.message.startsWith("fetch failed")) {
     return e;
   }
-  return new IoError(e.code, `fetch failed: ${e.message}`);
+  return new IoError(e instanceof IoError ? e.code : "EIO", `fetch failed: ${e.message}`);
 }
 
 /** A connection a request is using. */
@@ -66,7 +66,7 @@ export class Conn {
   }
 
   /** Waits until a read may find something; throws the signal's `AbortError` when aborted. */
-  async wait(): Promise<void, IoError | AbortError> {
+  async wait(): Promise<void> throws IoError | AbortError {
     const signal = this.signal;
     try {
       if (signal == null) {
@@ -92,7 +92,7 @@ export class Conn {
    * Reads what arrives next into `buf[end..]`, moving unused input to the front or growing the
    * buffer to make room: false at the end of the stream.
    */
-  async fill(): Promise<bool, IoError | AbortError> {
+  async fill(): Promise<bool> throws IoError | AbortError {
     if (this.pos == this.end) {
       this.pos = 0;
       this.end = 0;
@@ -135,7 +135,7 @@ export class Conn {
   }
 
   /** Writes `data[start..end]` whole. */
-  async write(data: u8[], start: i64, end: i64): Promise<void, IoError | AbortError> {
+  async write(data: u8[], start: i64, end: i64): Promise<void> throws IoError | AbortError {
     let at = start;
     try {
       // Most requests are sent by the first try.
@@ -165,7 +165,7 @@ export class Conn {
     at: i64,
     end: i64,
     signal: AbortSignal,
-  ): Promise<void, IoError | AbortError> {
+  ): Promise<void> throws IoError | AbortError {
     const stream = this.stream;
     const sent = stream.writeBytes(data, at as number, end as number);
     await Promise.race([sent, signal.whenAborted()]);
@@ -222,7 +222,7 @@ export async function open(
   ca: string,
   signal: AbortSignal | null,
   once: bool,
-): Promise<Conn, IoError | AbortError> {
+): Promise<Conn> throws IoError | AbortError {
   const key = keyOf(t, ca);
   const idle = TcpStream.unpark(key, once);
   if (idle != null) {
@@ -240,7 +240,7 @@ export async function dial(
   ca: string,
   signal: AbortSignal | null,
   alpn: string = "http/1.1",
-): Promise<TcpStream, IoError | AbortError> {
+): Promise<TcpStream> throws IoError | AbortError {
   const addr = `${t.hostname}:${t.port}`;
   // `https:` needs the request's TLS client, checked before a socket is made.
   const tls = t.https ? tlsOf(t, addr) : null;
@@ -282,7 +282,7 @@ async function viaProxy(
   alpn: string,
   tls: TlsOn | null,
   signal: AbortSignal | null,
-): Promise<TcpStream, IoError | AbortError> {
+): Promise<TcpStream> throws IoError | AbortError {
   const start = Date.now() as i64;
   let fd: u64 = 0;
   try {
@@ -335,7 +335,7 @@ async function viaProxy(
 async function rtSocket(
   addr: string,
   signal: AbortSignal | null,
-): Promise<u64, IoError | AbortError> {
+): Promise<u64> throws IoError | AbortError {
   const stop = new AbortController();
   // The connect itself races the limits: when it loses, it is dropped, which stops connecting
   // (a function around it would go on and make a connection nobody closes).

@@ -1,0 +1,91 @@
+// check: no leaks
+// The groups of a match in object and array literals (#6506): one that took no part is `undefined`
+// there too, though other literals of the program are needed as texts (`regex_group_texts.velt`). A
+// group that can't be missing is a `string`.
+const m = /(\d+)(-(\d+))?/.exec("2024")!;
+const w = /(\d+)-(\d+)/.exec("10-20")!;
+const gs = [m[1], m[2], m[3]];
+console.log(gs, gs[1] === undefined, gs.join("|"), JSON.stringify(gs));
+const o = { y: m[1], mo: m[3] };
+console.log(o, JSON.stringify(o), o.mo ?? "x", "mo" in o);
+let last = m[1];
+last = m[3];
+console.log(last ?? "last");
+last = "z";
+console.log(last ?? "never");
+let later;
+later = m[3];
+console.log(later ?? "later");
+const parts = "x=1;y"
+  .split(";")
+  .map((s) => /(\w)(=(\d))?/.exec(s)!)
+  .map((q) => ({ k: q[1], v: q[3] }));
+console.log(parts, JSON.stringify(parts));
+
+function a2(): void {
+  const o = { mo: m[3] };
+  console.log(o.mo.length, o.mo.toUpperCase() === "", o.mo.split("-").length);
+}
+
+function a3(xs: string[]): number {
+  return xs.reduce((t, x) => t + (x ?? "").length, 0);
+}
+
+const hs = [m[1], m[3]];
+console.log(a3(hs));
+
+function a4(): string[] {
+  const l = [m[1], m[2]];
+  return l;
+}
+
+console.log(a4().length);
+
+function a6(): void {
+  const o = { k: w[1], v: w[2] };
+  console.log(o, o.k.length + o.v.length, parseInt(o.k) + Number(o.v), JSON.stringify(o));
+}
+
+a6();
+const all = [..."a=1;b=2;c".matchAll(/(\w)(?:=(\d))?/g)].map((x) => ({ k: x[1], v: x[2] }));
+console.log(all, all.filter((x) => x.v !== undefined).length, all.map((x) => x.v ?? "-").join());
+let re = /(\w)=(\d)?/g;
+const seen: Record<string, string> = {};
+for (let q = re.exec("a=1 b= c=3"); q !== null; q = re.exec("a=1 b= c=3")) {
+  const [, k, v] = q;
+  seen[k] = v;
+  console.log(k, v ?? "none");
+}
+console.log(Object.keys(seen).join());
+
+function parse(s: string): { major: string; minor: string; pre?: string } | null {
+  const r = /^(\d+)\.(\d+)(?:-(\w+))?$/.exec(s);
+  if (!r) {
+    return null;
+  }
+  return { major: r[1], minor: r[2], pre: r[3] };
+}
+
+console.log(
+  parse("1.2"),
+  parse("1.2-rc"),
+  parse("x"),
+  JSON.stringify(parse("1.2")),
+  parse("1.2")?.pre ?? "final",
+);
+
+function kv(l: string): [string, string] {
+  const g = /(\w+)(?:=(.*))?/.exec(l)!;
+  return [g[1], g[2] ?? "true"];
+}
+
+console.log(kv("a"), kv("b=2"));
+
+class R {
+  mo: string;
+  constructor(z: string) {
+    this.mo = /(b)?/.exec(z)![1];
+  }
+}
+
+console.log(typeof new R("b").mo);

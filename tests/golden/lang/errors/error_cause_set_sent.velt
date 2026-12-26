@@ -1,0 +1,19 @@
+// The same as in error_cause_sent.velt where an assignment is the only thing that gives an error a
+// cause: std keeps what its setter is given in the options of the error.
+async function run(e: Error): Promise<void> {
+  const f: any = e.cause;
+  await f();
+}
+
+async function main() {
+  let n = 0;
+  const e = new Error("m");
+  e.cause = async () => {
+    await Promise.resolve();
+    n++;
+  };
+  await spawn(run(e));
+  console.log(n);
+}
+
+main();

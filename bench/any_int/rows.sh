@@ -5,8 +5,8 @@
 #
 #   bench/any_int/rows.sh WORKDIR BASE_VELT BASE_STD HEAD_VELT HEAD_STD [PROGRAM.ts ...]
 #
-# `map_typed_i32.ts`, `push_number.ts`, `new_number.ts` and `write_typed_array.ts` are controls:
-# nothing in them converts an `any` to an integer.
+# `map_typed_i32.ts`, `push_number.ts`, `push_rows.ts`, `new_number.ts` and `write_typed_array.ts`
+# are controls: nothing in them converts an `any` to an integer.
 set -uo pipefail
 [ $# -ge 5 ] || { echo "usage: bench/any_int/rows.sh WORKDIR BASE_VELT BASE_STD HEAD_VELT HEAD_STD [PROGRAM.ts ...]" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)

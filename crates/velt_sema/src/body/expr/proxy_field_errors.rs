@@ -36,12 +36,15 @@ impl FnCx<'_, '_> {
         all & TRAPS.iter().enumerate().map(bit).sum::<u16>() != 0
     }
 
-    /// [`Self::find_traps`], `getter_only` and `json_errors`, once per check.
+    /// [`Self::find_traps`], `getter_only`, `json_errors` and `literal_receiver`, once per check.
     pub(super) fn program_facts(&mut self) -> u16 {
         if let Some(all) = self.cx.object_copies.trap_proxies {
             return all;
         }
-        let all = self.find_traps() | self.find_getter_only() | self.find_json_code();
+        let all = self.find_traps()
+            | self.find_getter_only()
+            | self.find_json_code()
+            | self.find_receivers();
         self.cx.object_copies.trap_proxies = Some(all);
         all
     }

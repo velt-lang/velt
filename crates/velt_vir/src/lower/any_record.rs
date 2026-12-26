@@ -6,6 +6,7 @@ use velt_sema::hir::{self, DynMemberKind, TyId, TyKind};
 
 use super::any_glue::OBJECT_PROTO;
 use super::any_member::{SLOT_APPLY, ST_OK, ST_UNSUPPORTED};
+use super::any_named_get::ST_NAMED;
 use super::any_ready::Ready;
 use super::glue::VtableKey;
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -95,7 +96,7 @@ impl FnLower<'_, '_> {
                 let ta = self.addr(tmp.clone());
                 let key = self.str_lit(name);
                 let ka = self.operand_addr(key, Ty::Agg(crate::vir::STR_AGG));
-                self.any_get_str(&data, &desc, ka.clone(), ta);
+                self.any_get_name(&data, &desc, name, (ka.clone(), ta));
                 self.cx.note_any_has();
                 let st = self.any_slot(
                     desc.clone(),
@@ -424,8 +425,8 @@ impl FnLower<'_, '_> {
 }
 
 impl FnLower<'_, '_> {
-    /// `r[key]` on a `Record<string, V>`: its `[RECORD_GET]` (a missing key is `undefined`). A record
-    /// has no members of its own; `Object.prototype`'s come later.
+    /// `r[key]` on a `Record<string, V>`: its `[RECORD_GET]` (a missing key is `undefined`, but for
+    /// `Object.prototype`'s names, which come later).
     pub(super) fn any_get_record(
         &mut self,
         data: vir::Local,
@@ -436,9 +437,10 @@ impl FnLower<'_, '_> {
         let Some(r) = self.record_get_ready(ty) else {
             return self.ret_status(ST_UNSUPPORTED);
         };
+        self.cx.note_any_named_read();
         for name in OBJECT_PROTO {
             let next = self.on_key(key, name);
-            self.ret_status(ST_UNSUPPORTED);
+            self.ret_status(ST_NAMED);
             self.switch_to(next);
         }
         if let Some((v, plain)) = self.record_defined(data, ty) {
@@ -450,6 +452,16 @@ impl FnLower<'_, '_> {
         }
         self.record_get_into(&r, (data, key), out, ty);
         self.ret_status(ST_OK);
+    }
+
+    /// Goes to `named` where the string `key` is one of `Object.prototype`'s names, else to `other`.
+    fn when_named(&mut self, key: vir::Local, named: vir::BlockId, other: vir::BlockId) {
+        for name in OBJECT_PROTO {
+            let next = self.on_key(key, name);
+            self.goto(named);
+            self.switch_to(next);
+        }
+        self.goto(other);
     }
 
     /// In a program that can define properties on records (std/lang/record/defined_any.velt is
@@ -527,11 +539,12 @@ impl FnLower<'_, '_> {
         };
         // The members every object has (later): one shared exit for all of them.
         let unsupported = self.new_block();
-        for name in OBJECT_PROTO {
-            let next = self.on_key(key, name);
-            self.goto(unsupported);
-            self.switch_to(next);
-        }
+        let own = self.new_block();
+        let named = self.new_block();
+        self.when_named(key, named, own);
+        self.switch_to(named);
+        self.when_inherited((data, key), ty, unsupported, own);
+        self.switch_to(own);
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let held = Place::local(self.temp(avt));

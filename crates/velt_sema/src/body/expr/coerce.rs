@@ -256,6 +256,10 @@ impl FnCx<'_, '_> {
         {
             return Ok(h);
         }
+        let h = match self.adapt_never(h, exp) {
+            Ok(h) => return Ok(h),
+            Err(h) => h,
+        };
         // Types equal but for their error-set variables (`throws::vars`).
         if self.cx.fn_sites.use_vars
             && (self.cx.unify_err_vars(h.ty, exp) || self.cx.unify_ctor_vars(h.ty, exp))
@@ -309,8 +313,8 @@ impl FnCx<'_, '_> {
             return Err(h);
         }
         // A function with properties as one whose call can't be made: the same object
-        // (`never_call`).
-        let h = match self.never_call_upcast(h, exp) {
+        // (`never_call`). So is an object literal with accessors as data (`object_view_cast`).
+        let h = match (self.never_call_upcast(h, exp)).or_else(|h| self.literal_as_data(h, exp)) {
             Ok(v) => return Ok(v),
             Err(h) => h,
         };
@@ -375,7 +379,7 @@ impl FnCx<'_, '_> {
         };
         // Stored into a `Promise<T>` written without an error type: the program is checked
         // again with this promise's errors written there (`throws::promise_sites`).
-        if self.cx.seed_promise_site(h.ty, exp) {
+        if self.cx.join_object_sites(h.ty, exp) || self.cx.seed_promise_site(h.ty, exp) {
             return Err(h);
         }
         if let Some(widens) = self.cx.fn_throws_differ(h.ty, exp) {

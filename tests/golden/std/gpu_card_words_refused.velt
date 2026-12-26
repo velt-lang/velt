@@ -1,0 +1,7 @@
+// velt/gpu's `inverseSqrt` is for a number above 0.
+import { gpu, inverseSqrt } from "velt/gpu";
+
+@gpu
+function none(x: f32): f32 {
+  return x * inverseSqrt(0);
+}
