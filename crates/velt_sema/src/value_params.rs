@@ -23,7 +23,7 @@ use crate::hir::{
 
 /// For each function, the params (bit `i`: `params[i]`, the first 64) that may reach a function
 /// value.
-#[derive(Default, PartialEq, Eq)]
+#[derive(Default)]
 pub struct ValueParams {
     bits: FxHashMap<DefId, u64>,
     params: FxHashMap<DefId, usize>,
@@ -32,6 +32,31 @@ pub struct ValueParams {
     methods: FxHashMap<String, u64>,
     /// The constructor `new` of each class called in a body runs.
     ctors: FxHashMap<DefId, DefId>,
+    /// What each body does with its function's params, of those that do something: what the rest is
+    /// made of.
+    parts: FxHashMap<DefId, Part>,
+}
+
+/// The same answers, whatever bodies they come from.
+impl PartialEq for ValueParams {
+    fn eq(&self, other: &ValueParams) -> bool {
+        self.bits == other.bits
+            && self.params == other.params
+            && self.methods == other.methods
+            && self.ctors == other.ctors
+    }
+}
+
+/// What one body does with its function's params.
+#[derive(Default, PartialEq, Eq)]
+struct Part {
+    /// The params that reach a function value in it.
+    direct: u64,
+    edges: Vec<(DefId, Edge)>,
+    /// Edges to every method of a name.
+    methods: Vec<(String, Edge)>,
+    /// The constructor `new` of each class runs.
+    ctors: Vec<(DefId, DefId)>,
 }
 
 impl ValueParams {
@@ -80,12 +105,14 @@ pub trait Calls<'n> {
 }
 
 /// A param's reach passed on: to `param` of a callee, or argument `from_end` from its end.
+#[derive(PartialEq, Eq)]
 struct Edge {
     caller: DefId,
     bits: u64,
     param: Param,
 }
 
+#[derive(PartialEq, Eq)]
 enum Param {
     At(usize),
     FromEnd(usize),
@@ -110,11 +137,14 @@ struct Scan<'s, 'n> {
 
 /// [`compute`] of a finished program.
 pub fn of_program(hir: &Program) -> ValueParams {
-    let fns = hir.defs.iter().enumerate().filter_map(|(i, d)| match d {
+    compute(fns_of(hir), &Lowered(hir))
+}
+
+fn fns_of(hir: &Program) -> impl Iterator<Item = (DefId, &FnDef)> {
+    hir.defs.iter().enumerate().filter_map(|(i, d)| match d {
         Def::Fn(f) => Some((DefId(i as u32), f)),
         _ => None,
-    });
-    compute(fns, &Lowered(hir))
+    })
 }
 
 /// [`Calls`] of a finished program.
@@ -167,56 +197,130 @@ pub fn compute<'a>(
     fns: impl Iterator<Item = (DefId, &'a FnDef)>,
     calls: &dyn Calls<'a>,
 ) -> ValueParams {
-    let mut out: FxHashMap<DefId, u64> = FxHashMap::default();
-    let mut params: FxHashMap<DefId, usize> = FxHashMap::default();
-    let mut names: FxHashMap<DefId, &str> = FxHashMap::default();
-    let mut callers: FxHashMap<DefId, Vec<Edge>> = FxHashMap::default();
-    let mut method_callers: FxHashMap<&str, Vec<Edge>> = FxHashMap::default();
-    let mut ctors: FxHashMap<DefId, DefId> = FxHashMap::default();
-    let mut work = vec![];
     let fns: Vec<(DefId, &FnDef)> = fns.collect();
-    let captures: FxHashMap<DefId, Vec<LocalId>> = (fns.iter())
-        .filter(|(_, f)| !f.captures.is_empty())
-        .map(|(d, f)| (*d, f.captures.iter().map(|c| c.outer).collect()))
+    let captures = captures(&fns);
+    let parts = (fns.iter())
+        .map(|&(d, f)| (d, part_of(d, f, calls, &captures)))
+        .filter(|(_, part)| *part != Part::default())
         .collect();
-    for (def, f) in fns {
-        params.insert(def, f.params.len());
-        names.insert(def, member(&f.name));
-        let mut s = Scan {
-            def,
-            calls,
-            ctors: FxHashMap::default(),
-            captures: &captures,
-            roots: FxHashMap::default(),
-            direct: 0,
-            grew: false,
-            edges: vec![],
-            methods: vec![],
-        };
-        for (i, p) in f.params.iter().enumerate().take(64) {
-            s.roots.insert(p.local, 1 << i);
-            if p.mode == PassMode::Borrow && f.body.locals[p.local.0 as usize].mutable {
-                s.direct |= 1 << i;
+    of_parts(&fns, parts)
+}
+
+impl ValueParams {
+    /// Of the finished program `hir`, in which only the definitions `again` may do something else
+    /// than in the one these are of: does every function that was there have the same?
+    pub fn read_again(&mut self, hir: &Program, again: &[DefId]) -> bool {
+        let edited: Vec<(DefId, &FnDef)> = (again.iter())
+            .filter_map(|&d| match hir.def(d) {
+                Def::Fn(f) => Some((d, f)),
+                _ => None,
+            })
+            .collect();
+        let captures = captures(&edited);
+        let mut other = false;
+        let mut params = vec![];
+        for &(d, f) in &edited {
+            let part = part_of(d, f, &Lowered(hir), &captures);
+            let was = match part == Part::default() {
+                true => self.parts.remove(&d),
+                false => self.parts.insert(d, part),
+            };
+            other |= was.as_ref().unwrap_or(&Part::default())
+                != self.parts.get(&d).unwrap_or(&Part::default());
+            match self.params.get(&d) {
+                Some(&n) if n != f.params.len() => return false,
+                Some(_) => {}
+                None => params.push((d, f.params.len())),
             }
         }
-        let direct = s.direct;
+        if !other {
+            self.params.extend(params);
+            return true;
+        }
+        let fns: Vec<(DefId, &FnDef)> = fns_of(hir).collect();
+        let now = of_parts(&fns, std::mem::take(&mut self.parts));
+        let same = (self.params.iter())
+            .all(|(d, n)| now.params.get(d) == Some(n) && now.bits.get(d) == self.bits.get(d))
+            && now.methods == self.methods
+            && (self.ctors.iter()).all(|(d, c)| now.ctors.get(d).is_none_or(|n| n == c));
+        *self = now;
+        same
+    }
+}
+
+/// Each closure's captures, in the order of the params that hold them.
+fn captures(fns: &[(DefId, &FnDef)]) -> FxHashMap<DefId, Vec<LocalId>> {
+    (fns.iter())
+        .filter(|(_, f)| !f.captures.is_empty())
+        .map(|(d, f)| (*d, f.captures.iter().map(|c| c.outer).collect()))
+        .collect()
+}
+
+/// What the body of `f`, which is `def`, does with its params.
+fn part_of<'a>(
+    def: DefId,
+    f: &FnDef,
+    calls: &dyn Calls<'a>,
+    captures: &FxHashMap<DefId, Vec<LocalId>>,
+) -> Part {
+    let mut s = Scan {
+        def,
+        calls,
+        ctors: FxHashMap::default(),
+        captures,
+        roots: FxHashMap::default(),
+        direct: 0,
+        grew: false,
+        edges: vec![],
+        methods: vec![],
+    };
+    for (i, p) in f.params.iter().enumerate().take(64) {
+        s.roots.insert(p.local, 1 << i);
+        if p.mode == PassMode::Borrow && f.body.locals[p.local.0 as usize].mutable {
+            s.direct |= 1 << i;
+        }
+    }
+    let direct = s.direct;
+    s.block(&f.body.block);
+    // An assignment reaches uses before it in a loop, and ones scanned before it was.
+    while std::mem::take(&mut s.grew) {
+        s.direct = direct;
+        s.edges.clear();
+        s.methods.clear();
         s.block(&f.body.block);
-        // An assignment reaches uses before it in a loop, and ones scanned before it was.
-        while std::mem::take(&mut s.grew) {
-            s.direct = direct;
-            s.edges.clear();
-            s.methods.clear();
-            s.block(&f.body.block);
+    }
+    let mut ctors: Vec<(DefId, DefId)> = s.ctors.into_iter().collect();
+    ctors.sort_unstable();
+    Part {
+        direct: s.direct,
+        edges: s.edges,
+        methods: (s.methods.into_iter())
+            .map(|(name, e)| (member(name).to_string(), e))
+            .collect(),
+        ctors,
+    }
+}
+
+/// The answers for the functions `fns` from what each body does: a walk up the callers from the
+/// params that reach a function value.
+fn of_parts(fns: &[(DefId, &FnDef)], parts: FxHashMap<DefId, Part>) -> ValueParams {
+    let mut out: FxHashMap<DefId, u64> = FxHashMap::default();
+    let mut callers: FxHashMap<DefId, Vec<&Edge>> = FxHashMap::default();
+    let mut method_callers: FxHashMap<&str, Vec<&Edge>> = FxHashMap::default();
+    let mut ctors: FxHashMap<DefId, DefId> = FxHashMap::default();
+    let mut work = vec![];
+    let params: FxHashMap<DefId, usize> = fns.iter().map(|(d, f)| (*d, f.params.len())).collect();
+    let names: FxHashMap<DefId, &str> = fns.iter().map(|(d, f)| (*d, member(&f.name))).collect();
+    for (&def, part) in &parts {
+        ctors.extend(part.ctors.iter().copied());
+        for (callee, e) in &part.edges {
+            callers.entry(*callee).or_default().push(e);
         }
-        ctors.extend(s.ctors.drain());
-        for (callee, e) in s.edges {
-            callers.entry(callee).or_default().push(e);
+        for (name, e) in &part.methods {
+            method_callers.entry(name).or_default().push(e);
         }
-        for (name, e) in s.methods {
-            method_callers.entry(member(name)).or_default().push(e);
-        }
-        if s.direct != 0 {
-            out.insert(def, s.direct);
+        if part.direct != 0 {
+            out.insert(def, part.direct);
             work.push(def);
         }
     }
@@ -260,6 +364,7 @@ pub fn compute<'a>(
         params,
         methods,
         ctors,
+        parts,
     }
 }
 

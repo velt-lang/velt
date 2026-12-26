@@ -557,8 +557,9 @@ function run(): number {
     let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
     let out = d.reload(&[("main.velt", &src.replace("() => a;", "() => a + b[1];"))]);
     assert!(matches!(out, Reload::Warm), "{out:?}");
+    // (What a closure captures are params of its function too, which are compared first.)
     let whole = d.whole.clone().unwrap_or_default();
-    assert!(whole.contains("captures"), "{whole:?}");
+    assert!(whole.contains("which params"), "{whole:?}");
 }
 
 /// A function that only returns a CPU check is a check the build answers (cpu_checks.rs), and its

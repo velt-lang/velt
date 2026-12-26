@@ -284,6 +284,7 @@ pub(crate) fn erase(
         cache,
         merged,
     });
+    crate::body::lazy_std::types_erased(cx);
     unique_names(named)
 }
 

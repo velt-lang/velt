@@ -1,5 +1,6 @@
 //! The edges of [`super::Flow`]: a walk of the program's own bodies.
 
+use crate::units::asked::Question;
 use std::cell::RefCell;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -37,6 +38,8 @@ pub(super) struct Edges<'a, 'm> {
     /// The object types asked about ([`super::held_written`]), and which of them a value of a type
     /// holds.
     held: &'a [DefId],
+    /// Only what a dynamic value may be is asked ([`super::added_keys`]).
+    origins: bool,
     holding: RefCell<FxHashMap<TyId, Vec<u32>>>,
     names: RefCell<FxHashMap<String, u32>>,
     carries: RefCell<FxHashMap<TyId, bool>>,
@@ -50,10 +53,12 @@ pub(super) fn flow(
     std: &FxHashSet<FileId>,
     (shapes, with_rows): (FxHashSet<Vec<String>>, Vec<TyId>),
     held: &[DefId],
+    origins: bool,
 ) -> Flow {
-    let fns: FxHashMap<DefId, &FnDef> = (cx.defs.iter().enumerate())
-        .filter_map(|(i, d)| match d {
-            Some(Def::Fn(f)) if !std.contains(&f.span.file) => Some((DefId(i as u32), f)),
+    let own: Vec<DefId> = cx.defs_outside_std_unit(Question::Pass).collect();
+    let fns: FxHashMap<DefId, &FnDef> = (own.iter())
+        .filter_map(|&d| match cx.defs.get(d.0 as usize)? {
+            Some(Def::Fn(f)) if !std.contains(&f.span.file) => Some((d, f)),
             _ => None,
         })
         .collect();
@@ -67,15 +72,15 @@ pub(super) fn flow(
         runs: Table::default(),
         followed: FxHashSet::default(),
         held,
+        origins,
         holding: RefCell::default(),
         names: RefCell::default(),
         carries: RefCell::default(),
         flow: Flow::default(),
     };
-    for (i, info) in cx.info.iter().enumerate() {
-        let d = DefId(i as u32);
+    for d in own {
         edges.f = (d, 0);
-        match info {
+        match &cx.info[d.0 as usize] {
             DefInfo::Global(g) => {
                 if let Some(e) = g.init.as_ref().filter(|e| !std.contains(&e.span.file)) {
                     visit::expr(e, &mut edges);
@@ -84,6 +89,11 @@ pub(super) fn flow(
             }
             DefInfo::Adt(a) if !std.contains(&a.span.file) => {
                 for (at, f) in a.fields.iter().enumerate() {
+                    if edges.converted_in_glue(f.ty) {
+                        if let Some(p) = edges.field(d, at) {
+                            edges.flow.link(Place::Converted, p);
+                        }
+                    }
                     if let Some(e) = &f.default {
                         visit::expr(e, &mut edges);
                         if let Some(p) = edges.field(d, at) {
@@ -218,7 +228,7 @@ impl<'a> Edges<'a, '_> {
     }
 
     /// The type `t` is out of its options and shares.
-    fn core(&self, mut t: TyId) -> TyId {
+    pub(super) fn core(&self, mut t: TyId) -> TyId {
         while let TyKind::Option(x, _) | TyKind::Shared(x) = self.cx.ty.kind(t) {
             t = *x;
         }
@@ -233,6 +243,9 @@ impl<'a> Edges<'a, '_> {
 
     /// Where the value of `e`, or what it holds, may come from.
     fn sources(&self, e: &Expr, out: &mut Vec<Place>) {
+        if self.origins {
+            return self.origin(e, out);
+        }
         if !self.carries(e.ty) {
             return;
         }
@@ -375,8 +388,9 @@ impl<'a> Edges<'a, '_> {
                 else {
                     return vec![];
                 };
-                (self.cx.info.iter())
-                    .filter_map(|i| match i {
+                // (A std class's methods are not among the program's.)
+                (self.cx.defs_outside_std_unit(Question::Pass))
+                    .filter_map(|d| match &self.cx.info[d.0 as usize] {
                         DefInfo::Adt(a) => a.methods.get(&m.name).map(|m| m.def),
                         _ => None,
                     })
@@ -417,13 +431,25 @@ impl<'a> Edges<'a, '_> {
     /// The parameters of `f` that a call through `any` may give what it converts.
     fn taken(&mut self, f: &FnDef) {
         for p in &f.params {
-            let t = self.core(p.ty);
-            let rows = self.container(t) || self.with_rows.contains(&t);
-            if rows && self.cx.any_arguments.contains(&t) {
-                let to = Place::Local(self.f, p.local);
+            let to = Place::Local(self.f, p.local);
+            if self.converted_in_glue(p.ty) {
                 self.flow.link(Place::Converted, to);
             }
+            if self.origins {
+                self.flow.params.insert(to);
+                // A method's may be given one by a call the flow doesn't have.
+                if f.self_ty.is_some() && self.cx.fn_sites.any_calls {
+                    self.flow.link(Place::Heap, to);
+                }
+            }
         }
+    }
+
+    /// Does a call or a write through `any` convert values to `t`, which may hold elements?
+    fn converted_in_glue(&self, t: TyId) -> bool {
+        let t = self.core(t);
+        let rows = self.container(t) || self.with_rows.contains(&t);
+        rows && self.cx.any_arguments.contains(&t)
     }
 
     /// Is `t` an array, a tuple or a record, or an optional one?
@@ -522,6 +548,11 @@ impl<'a> Edges<'a, '_> {
     /// Pattern `p` is given a value from `from`.
     fn bind(&mut self, p: &Pat, from: &[Place]) {
         let f = self.f;
+        // A part is no value the origin of the whole tells of.
+        let from = match self.origins {
+            true => &[Place::Heap],
+            false => from,
+        };
         let to = |s: &mut Self, l: LocalId| {
             (from.iter()).for_each(|&p| s.flow.link(p, Place::Local(f, l)))
         };

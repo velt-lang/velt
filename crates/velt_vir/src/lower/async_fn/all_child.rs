@@ -92,7 +92,7 @@ impl FnLower<'_, '_> {
     /// is not needed: a single child, no `await` steps, or calls of async functions alone, which
     /// settle in a step of their own (none in an entry that is its reaction, a credit).
     pub(super) fn settle_mark(&mut self, elems: &[hir::Expr]) -> Option<SettleMark> {
-        if self.dead() || self.cx.no_await_steps || !self.takes_steps() {
+        if self.dead() || self.cx.takes_no_steps() || !self.takes_steps() {
             return None;
         }
         if elems.len() < 2 || elems.iter().all(|e| self.settles_in_own_step(e)) {
@@ -176,8 +176,8 @@ impl FnLower<'_, '_> {
         proj(&base, Proj::Deref(vt))
     }
 
-    /// Is `e` a direct call of a compiled async function that throws nothing by its own type, where
-    /// its promise's type has an error all the same (promise_payloads.rs)?
+    /// Is `e` a direct call of a compiled async function that throws nothing, by its own type or as
+    /// can_throw/ finds, where its promise's type has an error all the same (promise_payloads.rs)?
     pub(super) fn calm_call(&mut self, e: &hir::Expr) -> bool {
         let hir::ExprKind::Call {
             callee: hir::Callee::Def(d, targs),
@@ -193,8 +193,7 @@ impl FnLower<'_, '_> {
             return false;
         }
         let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
-        let f = self.cx.fn_def(*d);
-        self.cx.own_throws(f, &targs).is_none()
+        self.cx.own_throws(*d, &targs).is_none() || !self.cx.body_throws(*d)
     }
 
     /// The finished child `c` of a join of [`calm_call`](Self::calm_call)s: one that threw all the

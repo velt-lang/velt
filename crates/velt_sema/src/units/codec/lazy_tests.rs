@@ -91,6 +91,7 @@ fn lazy_tables_read_as_eager_ones_on_every_path() {
     let (inspect, found) = inspect_once(read_paths);
     let hook = Hook {
         inspect: Some(inspect),
+        program_facts: false,
     };
     let (program, diags) = check_by_units(super::hir_tests::SRC, hook);
     assert!(program.is_some(), "the program checks: {diags:?}");
@@ -159,7 +160,7 @@ fn an_entry_is_decoded_with_the_stack_its_unit_was_opened_with() {
 }
 
 /// An entry whose bytes are damaged inside an intact table is read as a stand-in and marks its
-/// unit damaged; the check goes on. An empty entry is refused with the table.
+/// unit damaged; the check goes on. So does one that ends where it starts.
 #[test]
 fn a_damaged_entry_marks_its_unit_and_does_not_stop_the_check() {
     let t: DefTable<String> = vec!["first".to_string(), "second".to_string()].into();
@@ -186,12 +187,16 @@ fn a_damaged_entry_marks_its_unit_and_does_not_stop_the_check() {
     let two: DefTable<String> = vec![String::new(), String::new()].into();
     let (bytes, files) = encoded(&two);
     let mut empty = (*bytes).clone();
-    let ends = empty.len() - 2;
-    assert_eq!(&empty[ends..], &[1, 2]);
+    let ends = empty.len() - 8;
+    assert_eq!(&empty[ends..], &[1, 0, 0, 0, 2, 0, 0, 0]);
     empty[ends] = 0;
     let empty = Rc::new(empty);
     // SAFETY: as above.
     let mut r = unsafe { Reader::over_unit(&empty, 0, &files, &arena) };
-    let _: DefTable<String> = Codec::dec(&mut r);
-    assert!(!r.done(), "an empty entry is refused");
+    let t: DefTable<String> = Codec::dec(&mut r);
+    assert!(r.done(), "the framing is intact");
+    let src = r.src.clone().expect("a unit's reader");
+    assert!(!src.damaged());
+    let _stand_in = &t[0];
+    assert!(src.damaged(), "an empty entry marks the unit");
 }

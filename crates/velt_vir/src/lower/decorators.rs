@@ -6,7 +6,7 @@
 use velt_common::std_hook;
 use velt_sema::hir::{self, DefId, TyId};
 
-use super::{ice, record, Cx, FnLower};
+use super::{ice, Cx, FnLower};
 use crate::vir::{Inline, Operand, Proj, Rvalue, Ty};
 
 impl Cx<'_> {
@@ -16,12 +16,7 @@ impl Cx<'_> {
     /// every body is while a program is one unit, so it is `Default` until units (#2943) carry
     /// bodies across (docs/internals/design/package-machine-code.md §1).
     pub(super) fn inline_of(&self, def: DefId) -> Inline {
-        record::answer("inline", def, || self.find_inline(def))
-    }
-
-    fn find_inline(&self, def: DefId) -> Inline {
-        let uses = self.hir.decorators().get(&hir::DecoratorTarget::Def(def));
-        for u in uses.map_or(&[][..], Vec::as_slice) {
+        for u in self.hir.decorators_of(def) {
             if let hir::Def::ExternFn(x) = self.hir.def(u.def) {
                 match x.name.as_str() {
                     std_hook!(decorator_inline) => {
@@ -41,11 +36,8 @@ impl Cx<'_> {
     /// `@cold` on function `def` (`Function::rare`): sema has checked it is on a function with a
     /// body that is neither async nor a generator, and not `@inline`.
     pub(super) fn is_rare(&self, def: DefId) -> bool {
-        record::answer("cold", def, || {
-            let uses = self.hir.decorators().get(&hir::DecoratorTarget::Def(def));
-            (uses.map_or(&[][..], Vec::as_slice).iter()).any(|u| {
+        (self.hir.decorators_of(def).iter()).any(|u| {
                 matches!(self.hir.def(u.def), hir::Def::ExternFn(x) if x.name == std_hook!(decorator_cold))
-            })
         })
     }
 }
@@ -63,8 +55,7 @@ impl Cx<'_> {
         if !self.is_class(t) {
             return false;
         }
-        let uses = self.hir.decorators().get(&hir::DecoratorTarget::Def(d));
-        let marked = (uses.map_or(&[][..], Vec::as_slice).iter()).any(|u| {
+        let marked = (self.hir.decorators_of(d).iter()).any(|u| {
             matches!(self.hir.def(u.def), hir::Def::ExternFn(x) if x.name == std_hook!(decorator_acyclic))
         });
         marked && !self.has_subclasses(d)
@@ -75,11 +66,8 @@ impl Cx<'_> {
     /// Whether struct `def` is `@repr("transparent")` (sema checked it is a struct of one field,
     /// neither optional nor `void`).
     pub(in crate::lower) fn transparent(&self, def: DefId) -> bool {
-        record::answer("transparent", def, || {
-            let uses = self.hir.decorators().get(&hir::DecoratorTarget::Def(def));
-            (uses.map_or(&[][..], Vec::as_slice).iter()).any(|u| {
+        (self.hir.decorators_of(def).iter()).any(|u| {
                 matches!(self.hir.def(u.def), hir::Def::ExternFn(x) if x.name == std_hook!(decorator_repr))
-            })
         })
     }
 
@@ -100,20 +88,16 @@ impl Cx<'_> {
     /// `@align(n)` on struct `def`: the alignment its values get (sema checked `n` is a power of
     /// two from 1 to 4096). Layouts raise theirs to it, never lower it (`layout.rs`).
     pub(super) fn align_of(&self, def: DefId) -> Option<u32> {
-        record::answer("align", def, || self.find_align(def))
-    }
-
-    fn find_align(&self, def: DefId) -> Option<u32> {
-        let uses = self.hir.decorators().get(&hir::DecoratorTarget::Def(def))?;
-        uses.iter()
-            .find_map(|u| match (self.hir.def(u.def), u.args.first()) {
+        (self.hir.decorators_of(def).iter()).find_map(|u| {
+            match (self.hir.def(u.def), u.args.first()) {
                 (hir::Def::ExternFn(x), Some(hir::ConstTree::Int(n)))
                     if x.name == std_hook!(decorator_align) =>
                 {
                     u32::try_from(*n).ok()
                 }
                 _ => None,
-            })
+            }
+        })
     }
 }
 

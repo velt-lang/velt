@@ -201,7 +201,7 @@ fn f_fingerprint(v: &Variant, mode: Mode) -> Fingerprint {
             stmts: vec![],
             term: Terminator::Call {
                 callee: Callee::Func(callee),
-                args: vec![Operand::Const(Const::Int(v.constant), Ty::I64)],
+                args: vec![Operand::Const(Const::int(v.constant), Ty::I64)],
                 dest: Some(Place::local(Local(2))),
                 next: BlockId(2),
                 unwind: None,
@@ -662,4 +662,79 @@ fn a_hook_call_through_its_function_or_its_entry_is_the_same_for_the_state_key()
         b.function_hooks_as_entries(fb),
         c.function_hooks_as_entries(fc)
     );
+}
+
+/// A static counts by its bytes, however alike two look written out, by their number and by its
+/// alignment; the same one twice is one.
+#[test]
+fn statics_count_by_their_bytes() {
+    let of = |bytes: &[u8], align: u32| {
+        let data = StaticData {
+            bytes: bytes.to_vec(),
+            align,
+            ..Default::default()
+        };
+        let program = Program {
+            statics: vec![data.clone(), data],
+            ..Program::default()
+        };
+        let canon = Canon::new(&program, Mode::Link);
+        let [one, same] = [0, 1].map(|i| canon.static_fingerprint(StaticId(i)));
+        assert_eq!(one, same, "{bytes:?}");
+        one
+    };
+    let all = [
+        of(&[1, 23], 1),
+        of(&[12, 3], 1),
+        of(&[1, 2, 3], 1),
+        of(b"1, 23", 1),
+        of(&[], 1),
+        of(&[0], 1),
+        of(&[0, 0], 1),
+        of(&[0, 0], 2),
+    ];
+    for (i, a) in all.iter().enumerate() {
+        assert!(!all[i + 1..].contains(a), "static {i}");
+    }
+}
+
+/// The text of a function names types and numbers as the formatter writes them: a type of two
+/// functions that got one name would give them one fingerprint.
+#[test]
+fn a_function_s_text_names_each_type_and_place() {
+    let scalars = [
+        Ty::I8,
+        Ty::I16,
+        Ty::I32,
+        Ty::I64,
+        Ty::U8,
+        Ty::U16,
+        Ty::U32,
+        Ty::U64,
+        Ty::F32,
+        Ty::F64,
+        Ty::Bool,
+        Ty::Ptr,
+        Ty::V128,
+        Ty::Unit,
+    ];
+    let program = Program::default();
+    let canon = Canon::new(&program, Mode::Link);
+    for ty in scalars {
+        let f = Function::new("f".into(), vec![], ty, Linkage::Internal);
+        assert!(canon.text(&f).starts_with(&format!("fn() {ty:?} ")));
+    }
+    let mut f = Function::new("f".into(), vec![], Ty::Unit, Linkage::Internal);
+    for n in [0, 9, 10, 1_203, u32::MAX] {
+        let place = Place {
+            local: Local(n),
+            proj: vec![Proj::Field(n)],
+        };
+        f.blocks = vec![BasicBlock {
+            stmts: vec![],
+            term: Terminator::Return(Operand::Copy(place)),
+        }];
+        let text = canon.text(&f);
+        assert!(text.ends_with(&format!("return _{n}.{n}")), "{text}");
+    }
 }

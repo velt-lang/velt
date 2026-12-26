@@ -91,7 +91,17 @@ pub(super) fn report_generators(cx: &mut Ctx, c: DefId, why: Option<Why>) {
 /// "this `what` modifies captured `x`" for each capture closure `c` modifies, naming the
 /// boundary `why` it reaches.
 pub(super) fn report_mutated(cx: &mut Ctx, c: DefId, why: Option<Why>, what: &str) {
-    let mutated = std::mem::take(&mut cx.fn_info_mut(c).mutated_captures);
+    let mutated = match cx.is_frozen(c) {
+        // A finished unit's closure (`crate::units`): read, with what it changes through others
+        // where `count_through` counts that. `reported_mutations` keeps it one error.
+        true => {
+            let f = cx.fn_info(c);
+            let through = why.is_some_and(|w| !w.in_library);
+            let through = f.mutated_through.iter().filter(|_| through);
+            f.mutated_captures.iter().chain(through).cloned().collect()
+        }
+        false => std::mem::take(&mut cx.fn_info_mut(c).mutated_captures),
+    };
     let closure = cx.def_spans.get(c.0 as usize).copied();
     for (name, at) in mutated {
         // Also through the closures that call `c` (`mutated_captures`): one change, one error.

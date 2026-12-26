@@ -163,7 +163,7 @@ impl Holds {
             below: types::subclass_map(cx),
             impls: FxHashMap::default(),
         };
-        for (k, i) in cx.impls.iter().enumerate() {
+        for (k, i) in (cx.impls.iter().enumerate()).filter(|(_, i)| cx.has_impl(i)) {
             out.impls.entry(i.iface).or_default().push(k);
         }
         for (given, set) in [(handed, Set::Handed), (to_std, Set::HandedStd)] {
