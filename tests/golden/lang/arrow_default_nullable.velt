@@ -5,10 +5,12 @@ function f(k: number | null): (number | null | undefined)[] {
   const a = (x = k) => x;
   return [a(), a(null), a(5), a(undefined)];
 }
+
 console.log(f(null), f(2));
 
 function table(k: string | null): string {
   const t = { show: (x = k) => x ?? "none" };
   return t.show() + " " + t.show("given") + " " + t.show(null);
 }
+
 console.log(table(null), table("k"));

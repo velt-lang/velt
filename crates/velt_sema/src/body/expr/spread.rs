@@ -255,14 +255,7 @@ impl FnCx<'_, '_> {
         lets: &mut Vec<hir::Stmt>,
     ) -> Vec<(String, hir::Expr, bool)> {
         let fields = self.spread_fields(e, None, lets, true);
-        // What runs before the caller reads them is not known here.
-        self.hold_sources(lets);
-        (fields.into_iter())
-            .map(|(n, h, src)| {
-                let optional = src.optional && !(src.presence && self.is_three_state(h.ty));
-                (n, h, optional)
-            })
-            .collect()
+        self.held_fields(fields, lets)
     }
 
     /// [`spread_source`](Self::spread_source), with whether each field is optional;
@@ -280,6 +273,7 @@ impl FnCx<'_, '_> {
         let hint = hint.or_else(|| self.cond_spread_hint(e));
         let h = self.expr(e, hint, Want::Borrow);
         let h = self.held_to_first(h);
+        let h = self.partial_own(h);
         if !record_ok && self.record_args(h.ty).is_some() {
             let tn = self.cx.display(h.ty);
             self.cx.error(

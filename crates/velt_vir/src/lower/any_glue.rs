@@ -167,6 +167,7 @@ impl FnLower<'_, '_> {
         // through `any` throw, and as uncaught in another (any_threw.rs).
         let throws = self.cx.error_ty(Some(throws));
         self.any_fn_code = Some(Operand::Copy(proj(fp, Proj::Field(0))));
+        self.never_code_stop(fp, fty, &params);
         let slots = self.refusing_args((argv, argc), out, |lw| {
             lw.any_method_params(None, rest, (argv, argc), &params)
         });
@@ -361,8 +362,13 @@ impl FnLower<'_, '_> {
                         self.ret_status(ST_OK);
                     }
                     // A method read as a value: in a program with proxies, the unbound method
-                    // (proxy_method.rs); a bound function comes later.
-                    (DynMemberKind::Method, Some(r)) if self.method_value_into(&r, &outp) => {
+                    // (proxy_method.rs); a bound function comes later. Not one of a function held as
+                    // an object, whose `apply` a call of a proxy looks for itself (`proxy_fn_keys`).
+                    (DynMemberKind::Method, Some(r))
+                        if !self.cx.is_this_fn(ty)
+                            && !self.cx.is_array_method(ty)
+                            && self.method_value_into(&r, &outp) =>
+                    {
                         self.ret_status(ST_OK);
                     }
                     _ => self.ret_status(ST_UNSUPPORTED),

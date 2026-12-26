@@ -116,6 +116,12 @@ pub(crate) struct FnTypeSeeds {
     /// So may one hold a promise that rejects (`Ctx::note_held_promises`): the promises in the
     /// types an `any` is converted to take `any`'s errors.
     pub(super) any_rejects: bool,
+    /// The program converts an object to a record of values that are no `any`, or may
+    /// (`Ctx::note_record_views`): a write of such a record may be refused.
+    pub(crate) record_views: bool,
+    /// Where a promise is taken out of a value of a type parameter's type that an instance can
+    /// hold one in (`throws::held_params`): it rejects with an `any`.
+    pub(crate) held_in: FxHashSet<Span>,
     /// The late `const`s (by name span) whose reads before the assignment stop the program, as
     /// an uncaught error does, instead of throwing (`throws::tdz_stops`).
     pub(crate) tdz_stops: FxHashSet<Span>,

@@ -155,7 +155,11 @@ pub(super) fn field_init(
     (e, ty, at, own): (&ast::Expr, TyId, velt_common::Span, velt_common::Span),
 ) -> (hir::Expr, Vec<crate::defs::ThrowSrc>) {
     let names = cx.display_params.clone();
+    let generics = cx
+        .adt(d)
+        .map(|a| (a.generics.bounds.clone(), a.generics.constraints.clone()));
     let mut fcx = detached(cx, module, &names);
+    (fcx.bounds, fcx.constraints) = generics.unwrap_or_default();
     fcx.owner = Some(d);
     fcx.fn_name = fn_name;
     let site = fcx.cx.store_site(at, ty);
@@ -233,6 +237,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     let depth = std::mem::take(&mut cx.fn_value_depth);
     let saved = std::mem::take(&mut cx.display_params);
     let mark = recheck::Mark::here(cx);
+    let closures = (qual.clone(), cx.closure_counts.get(&qual).copied());
     let mut fcx = detached(cx, module, &[]);
     fcx.fn_name = qual;
     fcx.owner = owner;
@@ -392,6 +397,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         g.state = BodyState::Done;
     }
     super::once_errors::global_done(cx, d, mark.lens().diags());
+    recheck::record_global(cx, d, mark.lens(), closures);
 }
 
 fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {

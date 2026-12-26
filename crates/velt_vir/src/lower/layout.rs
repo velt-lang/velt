@@ -110,6 +110,8 @@ pub(super) struct Layouts {
     pub(super) drop_memo: FxHashMap<TyId, bool>,
     /// `Cx::tracked` per type.
     pub(super) tracked_memo: FxHashMap<TyId, bool>,
+    /// Memoized `collected` answers, by hierarchy (boxing/cycles.rs).
+    pub(super) collected: FxHashMap<DefId, bool>,
     /// Foreign (runtime-facing) layouts of types containing boxed values (foreign.rs).
     pub(super) foreign: FxHashMap<TyId, Ty>,
 }
