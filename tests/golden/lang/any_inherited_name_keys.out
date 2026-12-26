@@ -1,0 +1,44 @@
+constructor 1 true true
+toString two true true
+toLocaleString { x: 3 } true true
+valueOf undefined true true
+hasOwnProperty null true true
+isPrototypeOf 1 true true
+propertyIsEnumerable two true true
+__proto__ { x: 3 } true true
+__defineGetter__ undefined true true
+__defineSetter__ null true true
+__lookupGetter__ 1 true true
+__lookupSetter__ two true true
+1 undefined 3
+12 12
+true { x: 3 } two
+1 11 undefined
+{
+  constructor: 1,
+  toString: 'two',
+  toLocaleString: { x: 3 },
+  valueOf: undefined,
+  hasOwnProperty: null,
+  isPrototypeOf: 1,
+  propertyIsEnumerable: 'two',
+  ['__proto__']: { x: 3 },
+  __defineGetter__: undefined,
+  __defineSetter__: null,
+  __lookupGetter__: 1,
+  __lookupSetter__: 'two'
+}
+called 4
+true false true
+true,true,true,true,true,true,true,true,true,true,true,true
+own 5 [ 'constructor', '__proto__' ]
+n false
+a false
+0,1 false
+number,string,undefined number,undefined
+{
+  'first key of the object': 'a text of some length',
+  ['__proto__']: { inner: 'another text of some length' },
+  last: [ 1, 2, 3 ]
+}
+[ { ['__proto__']: 1 } ]

@@ -179,17 +179,33 @@ impl FnCx<'_, '_> {
     }
 
     /// Whether a function returning `ret` fits where one returning `want` is expected only
-    /// through its result: `want` is a union (or `T | null`) with `ret` as a member.
+    /// through its result: `want` is a union (or `T | null`) with `ret` as a member, or with a
+    /// promise that also rejects with more than the promise `ret` does (the errors of other
+    /// functions stored there: `throws::promise_sites`).
     pub(super) fn result_widens(&mut self, ret: TyId, want: TyId) -> bool {
         if ret == want {
             return false;
         }
         let inner = self.cx.ty.core(want).unwrap_or(want);
-        inner == ret
-            || self
-                .cx
-                .union_members(inner)
-                .is_some_and(|ms| ms.contains(&ret))
+        let members = match self.cx.union_members(inner) {
+            Some(ms) => ms,
+            None => vec![inner],
+        };
+        members.contains(&ret)
+            || inner != ret
+                && members
+                    .into_iter()
+                    .any(|m| m != want && self.rejects_more(m, ret))
+    }
+
+    /// Is `m` a promise of what promise `p` settles with that may reject with all `p` does?
+    fn rejects_more(&mut self, m: TyId, p: TyId) -> bool {
+        let (&TyKind::Promise(a, e), &TyKind::Promise(b, f)) =
+            (self.cx.ty.kind(m), self.cx.ty.kind(p))
+        else {
+            return false;
+        };
+        a == b && self.cx.error_outside(Some(e), Some(f)).is_none()
     }
 
     /// The parameters (and with `with_ret` the result type, inferring it from the body if

@@ -74,9 +74,9 @@ pub(crate) struct Frame {
     pub top_level_outer: Vec<Span>,
     /// Body of a generator: the type of the values it yields (`yield` is allowed).
     pub yield_ty: Option<TyId>,
-    /// Body of a generator function expression whose yield type is inferred: the types of the
-    /// values its `yield`s give so far (`yield_infer`).
-    pub infer_yields: Option<Vec<(TyId, Span)>>,
+    /// Body of a generator whose yield type is inferred: what its `yield`s give so far
+    /// (`yield_infer`).
+    pub infer_yields: Option<super::yield_infer::Yields>,
     /// Body of a `Generator<T, E, N>`: `N`, the type of a `yield`'s value (`None`: it has
     /// none).
     pub next_ty: Option<TyId>,
@@ -265,9 +265,12 @@ pub(crate) struct Frame {
     pub member_props: rustc_hash::FxHashMap<LocalId, String>,
     /// Throw sources of the enclosing `try` bodies (innermost last).
     pub tries: Vec<Vec<ThrowSrc>>,
-    /// Each `catch` variable used only as `throw e`, with the throw sources of its `try` body:
-    /// rethrowing it throws what they throw (`expr::errors`).
-    pub caught: Vec<(LocalId, Vec<ThrowSrc>)>,
+    /// Each `catch` variable with the throw sources of its `try` body, and whether it is used only
+    /// as `throw e`: rethrowing it then throws what they throw (`expr::errors`).
+    pub caught: Vec<(LocalId, Vec<ThrowSrc>, bool)>,
+    /// Where the errors that come with the values of `const` locals declared without a type come
+    /// from (`throws::value_origins`).
+    pub origins: Vec<(LocalId, crate::throws::Origins)>,
     /// The `catch` variables that are an `any`, in a program whose calls through `any` throw
     /// (`throws::any_calls`): without those the variable may have a type its uses rely on.
     pub any_caught: Vec<LocalId>,
@@ -351,6 +354,8 @@ pub(crate) struct Frame {
     /// The tokens of array elements that were tested and may be other elements now
     /// (`moved_elements`).
     pub moved_elements: rustc_hash::FxHashSet<LocalId>,
+    /// What may have changed a tested place since its test (`expr::await_cleared`).
+    pub tested: super::expr::await_cleared::Tested,
     /// The tokens of paths tested through an assertion (`x!.kind`): what the test left is only
     /// asked for where that is needed, as a value that `!` gives has the declared type
     /// (`cast_narrowed`).
@@ -372,6 +377,9 @@ pub(crate) struct Frame {
     /// Where variables hold an `s[i]` of a string, `""` where it is past the end
     /// (`expr/str_index.rs`).
     pub index_reads: FxHashMap<LocalId, Vec<super::expr::index_locals::Held>>,
+    /// The compiler's variables that hold a number made of standard library integers, or nothing
+    /// (`expr/std_ints.rs`).
+    pub std_int_temps: FxHashMap<LocalId, super::expr::std_ints::StdInts>,
     /// In a method returning `this`, the names its body assigns something other than `this`
     /// (`assigned::assigned_but_this`): a `let` of `this` not among them holds `this`.
     pub assigned_but_this: Option<rustc_hash::FxHashSet<String>>,
@@ -536,6 +544,7 @@ impl Frame {
             member_props: Default::default(),
             tries: vec![],
             caught: vec![],
+            origins: vec![],
             any_caught: vec![],
             fault_catch: vec![],
             chain_texts: vec![],
@@ -569,6 +578,7 @@ impl Frame {
             literal_binding: None,
             checked_copies: Default::default(),
             moved_elements: Default::default(),
+            tested: Default::default(),
             asserted_paths: Default::default(),
             nullable_paths: Default::default(),
             element_copies: Default::default(),
@@ -576,6 +586,7 @@ impl Frame {
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
             index_reads: Default::default(),
+            std_int_temps: Default::default(),
             assigned_but_this: None,
             destructured_only: Default::default(),
             this_arrays: FxHashMap::default(),

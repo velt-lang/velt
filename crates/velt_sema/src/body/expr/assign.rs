@@ -61,6 +61,7 @@ impl FnCx<'_, '_> {
                     // A class instance brand's fields are its class's (`crate::brands`).
                     Err(obj) => self.unbrand_instance(obj),
                 };
+                let obj = self.record_in_record(obj, &prop.name);
                 if self.record_args(obj.ty).is_some() {
                     return Some(AssignTarget::Record(obj));
                 }
@@ -114,10 +115,10 @@ impl FnCx<'_, '_> {
                     }
                     Err(obj) => self.unbrand_instance(obj),
                 };
+                let obj = self.record_present_index(obj, index, !self.f.update_target);
                 if self.record_args(obj.ty).is_some() {
                     return Some(AssignTarget::Record(obj));
                 }
-                let obj = self.record_present_index(obj, index, !self.f.update_target);
                 if self.indexes_through(obj.ty, index) {
                     return Some(AssignTarget::Indexer(obj));
                 }
@@ -209,7 +210,7 @@ impl FnCx<'_, '_> {
         wanted: bool,
         span: Span,
     ) -> hir::Expr {
-        if let Some(h) = self.super_assign(op, target, value, wanted, span) {
+        if let Some(h) = self.class_accessor_assign(op, target, value, wanted, span) {
             return h;
         }
         if wanted && self.not_read_back(target, value) {
@@ -273,7 +274,7 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.write_never_param(op.is_none(), target, value) {
             return (h, false);
         }
-        if let Some(h) = self.super_assign(op, target, value, as_value, span) {
+        if let Some(h) = self.class_accessor_assign(op, target, value, as_value, span) {
             return (h, as_value);
         }
         if let Some(r) = self.logical_prelude(op, target, value, as_value, span) {
@@ -487,6 +488,7 @@ impl FnCx<'_, '_> {
             };
             self.unnarrow_fields(target);
             if let H::Local(l, _) = place.kind {
+                self.note_let_store(l, &v);
                 self.check_capture_assign(l, target.span);
                 self.unnarrow_assigned(l);
                 self.note_index_assign(l, value, &v, span.hi);
@@ -651,7 +653,8 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         self.note_target_use(target);
-        if let Some(h) = self.super_update(op, target, as_value && !prefix, as_value, span) {
+        if let Some(h) = self.class_accessor_update(op, target, as_value && !prefix, as_value, span)
+        {
             return h;
         }
         if let Some(h) = self.trusted_update(op, prefix, target, as_value, span) {
@@ -699,7 +702,13 @@ impl FnCx<'_, '_> {
                 let rmw = Rmw::Update(op, prefix);
                 return match self.asserted_record_rmw(obj, target, rmw, as_value, span) {
                     Ok(h) => h,
-                    Err(obj) => self.record_update(obj, op, target, as_value, span),
+                    Err(obj) => {
+                        let rmw = DynRmw::Update(op, prefix);
+                        match self.any_record_rmw(obj, target, rmw, as_value, span) {
+                            Ok(h) => h,
+                            Err(obj) => self.record_update(obj, op, target, as_value, span),
+                        }
+                    }
                 };
             }
             Some(AssignTarget::Indexer(obj)) => {

@@ -134,6 +134,20 @@ pub(super) fn is_same(
     bytes_of(&hash).as_ref() == Some(known)
 }
 
+/// Is the file of std module `path`, which the load doesn't have, the one `table` was made from?
+/// A module no file has the plain name of (a target's variant) is not known to be.
+pub(super) fn is_same_file(table: &StdKnown, state: &LoadState, path: &str) -> bool {
+    let (Some(known), Some(std)) = (table.module_hash(path), velt_loader::std_root()) else {
+        return false;
+    };
+    let Some(rel) = path.strip_prefix("std/") else {
+        return false;
+    };
+    let files = [format!("{rel}.velt"), format!("{rel}/index.velt")];
+    let hash = (files.iter()).find_map(|f| state.std_file_hash_unread(&std.join(f)));
+    hash.and_then(|h| bytes_of(&h)).as_ref() == Some(known)
+}
+
 /// The bytes a hash of [`vpm::probe::content_hash`] spells in hexadecimal.
 fn bytes_of(hash: &str) -> Option<[u8; 32]> {
     let digit = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
