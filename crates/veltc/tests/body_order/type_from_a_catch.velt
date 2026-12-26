@@ -1,0 +1,38 @@
+// the error type decides an inferred type, which decides which function value goes where
+class E1 extends Error {
+  code = 7;
+}
+
+const box: { f: () => number } = { f: () => 1 };
+
+function probe() {
+  try {
+    return box.f();
+  } catch (e) {
+    return e;
+  }
+}
+
+const got = probe();
+const out: (() => number)[] = [];
+if (got instanceof E1) {
+  const c = got.code;
+  out.push(() => {
+    if (c > 5) {
+      throw new RangeError("c" + c);
+    }
+    return c;
+  });
+}
+box.f = () => {
+  throw new E1("x");
+};
+const again = probe();
+console.log(again instanceof E1 ? again.code : again);
+for (const f of out) {
+  try {
+    f();
+  } catch (e) {
+    console.log(String(e));
+  }
+}

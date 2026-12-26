@@ -169,17 +169,14 @@ fn warm_inner(
                 return Ok(None);
             }
         };
-        let module_of = |file: &Path| {
-            let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-            (loaded.modules.iter()).find(|m| {
-                let p = &sess.sm.get(m.file).path;
-                std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()) == file
-            })
-        };
+        // An edit names its file as the build does (`dev/edits.rs`).
+        let module_of: FxHashMap<&Path, &velt_sema::SourceModule> = (loaded.modules.iter())
+            .map(|m| (sess.sm.get(m.file).path.as_path(), m))
+            .collect();
         let mut named = vec![];
         let mut edited_files = vec![];
         for (file, name) in edited {
-            let Some(m) = module_of(&file) else {
+            let Some(m) = module_of.get(file.as_path()) else {
                 sess.warm_refused = Some(format!("{} is not a module", file.display()));
                 return Ok(None);
             };
@@ -485,13 +482,15 @@ fn reparsed(
         Ok(found) => found,
         Err(why) => return Fast::Refused(why),
     };
-    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    // An edit names its file as the build does (`dev/edits.rs`).
+    let by_path: FxHashMap<&Path, velt_common::FileId> = (module_of.keys())
+        .map(|&id| (sess.sm.get(id).path.as_path(), id))
+        .collect();
     let mut named = vec![];
     let mut edited_files = vec![];
     for (file, name) in located {
-        let file = canonical(&file);
-        let found = (module_of.iter()).find(|(id, _)| canonical(&sess.sm.get(**id).path) == file);
-        let Some((&id, &m)) = found else {
+        let found = by_path.get(file.as_path());
+        let Some((id, &m)) = found.and_then(|&id| Some((id, module_of.get(&id)?))) else {
             return Fast::Load;
         };
         named.push((paths[m].to_string(), name));

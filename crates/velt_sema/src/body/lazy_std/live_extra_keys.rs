@@ -87,6 +87,18 @@ fn keepers_now(cx: &mut Ctx) -> FxHashSet<DefId> {
     out
 }
 
+/// Does the program's own code make an object of what an `any` holds: does it convert one to an object
+/// type, write through one, or hold a function as one, whose arguments are converted? [`live_keepers`]
+/// counts std's generic conversions as such too, and what its regexes write (`lastIndex`), which
+/// programs without an `any` have.
+pub(crate) fn takes_dynamic(cx: &Ctx) -> bool {
+    let live = &cx.lazy.live;
+    let function = |t: &TyId| matches!(cx.ty.kind(*t), TyKind::FnPtr { .. } | TyKind::Closure(_));
+    !live.extra_targets.is_empty()
+        || (live.any_written.iter()).any(|k| k.as_deref() != Some("lastIndex"))
+        || cx.lazy.dyn_held.iter().any(function)
+}
+
 /// Has live code a record or a map?
 pub(crate) fn has_keyed_types(cx: &Ctx) -> bool {
     let map = kind_bit(&TyKind::Map(TyId(0), TyId(0)));

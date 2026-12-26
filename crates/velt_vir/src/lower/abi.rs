@@ -91,6 +91,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             lent_capture: None,
             scope_ends: FxHashMap::default(),
             asyncx: None,
+            key_chains: vec![],
             lazy_call: false,
             apart_callee: None,
             apart_ret: None,

@@ -16,19 +16,24 @@ use std::path::Path;
 
 mod c_struct_shapes;
 mod no_window;
+mod process_tree;
 #[allow(dead_code)]
 mod reload_support;
 // The wasm32 run's (Unix).
 #[cfg(unix)]
 mod std_copy;
+mod step_output;
 mod test_dir;
+mod timed_output;
 #[allow(dead_code)]
 mod wasm_tools;
 #[cfg(unix)]
 mod work_dir;
 mod zig_env;
+mod zig_home;
 
 use c_struct_shapes::*;
+use step_output::step_output;
 
 /// Is shape `fields` free of floats, so that every target passes its words in integer
 /// registers or memory?
@@ -325,13 +330,13 @@ fn variadic_calls_match_clangs_on_the_other_targets() {
         let err = String::from_utf8_lossy(&o.stderr);
         assert!(o.status.success(), "{target}: {err}");
         let ll = dir.path().join(format!("{zig_target}.ll"));
-        let o = no_window::command(&zig)
-            .args(["cc", "-target", zig_target, "-ffreestanding", "-O1", "-S"])
-            .args(["-emit-llvm", "-o"])
-            .arg(&ll)
-            .arg(&c)
-            .output()
-            .unwrap();
+        let o = step_output(
+            no_window::command(&zig)
+                .args(["cc", "-target", zig_target, "-ffreestanding", "-O1", "-S"])
+                .args(["-emit-llvm", "-o"])
+                .arg(&ll)
+                .arg(&c),
+        );
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         let theirs = std::fs::read_to_string(&ll).unwrap();
         let mut callees: Vec<(String, usize)> = vec![("vfix".into(), 2)];

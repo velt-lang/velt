@@ -39,6 +39,9 @@ pub(crate) fn unfinished(cx: &mut Ctx, a: &mut Assumed) -> Option<&'static str> 
     if cx.fills_stopped(a) {
         return Some("stopped fills");
     }
+    if crate::static_tables::grown(cx, &mut a.static_tables) {
+        return Some("static members");
+    }
     if never_made_grown(cx, a) {
         return Some("made interfaces");
     }

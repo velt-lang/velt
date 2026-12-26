@@ -176,10 +176,11 @@ impl Ctx<'_> {
     /// module demanded where the check can load: `None` where it cannot be had. A check with a
     /// loader that lacks it reports an internal error (#2197: a hook the compiler calls is always
     /// there); only a check without one (the editor's, `velt check --perf`) does without it, and
-    /// the caller then leaves the construct as it was written.
+    /// the caller then leaves the construct as it was written. (A kept check's reload has none
+    /// either: it is refused, `Ctx::std_missed`.)
     pub(crate) fn hook_fn(&mut self, hook: &'static Hook, span: Span) -> Option<DefId> {
         let qualified = hook.qualified();
-        if self.loads.is_some() && self.std_def(&qualified).is_none() {
+        if self.loads_std() && self.std_def(&qualified).is_none() {
             self.demand_std(&hook.module());
         }
         match self.std_def(&qualified) {

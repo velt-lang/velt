@@ -129,11 +129,15 @@ impl Ctx<'_> {
     }
 
     /// Note the function type `t`, which lowering may convert a dynamic value to (module docs),
-    /// for a conversion at `span` in `module`.
+    /// for a conversion at `span` in `module`. Its conversion function calls the value through
+    /// `any`, which makes every method of a live class live (`lazy_std`): known here, while bodies
+    /// are checked. The function is made after them, when that has the program checked again.
     pub(super) fn note_fn_view(&mut self, t: TyId, module: usize, span: Span) {
         if let Entry::Vacant(e) = self.fn_views.made.entry(t) {
             e.insert(None);
             self.fn_views.pending.push((t, module, span));
+            let by = self.checking.last().copied();
+            self.note_dyn_members_in(module, by);
         }
     }
 

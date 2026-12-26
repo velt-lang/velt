@@ -29,9 +29,10 @@ impl LInfo {
             fixed: false,
             weak: None,
             cursor: None,
-            fate: super::flags::GOES,
+            fate: super::flags::GOES | super::flags::NAMED,
             held: false,
             some: None,
+            raw: None,
         }
     }
 }

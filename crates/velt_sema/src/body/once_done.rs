@@ -71,9 +71,10 @@ pub(in crate::body) fn no_orphans(cx: &Ctx, d: DefId, refs: &[DefId]) {
         return;
     }
     if let Some(r) = refs.iter().find(gone) {
-        let name = |d: DefId| match cx.global(d) {
-            Some(g) => &g.name,
-            None => &cx.fn_info(d).name,
+        let name = |d: DefId| match (cx.global(d), cx.adt(d)) {
+            (Some(g), _) => &g.name,
+            (_, Some(a)) => &a.qual_name,
+            _ => &cx.fn_info(d).name,
         };
         panic!(
             "ICE: `{}` uses `{}`, which an undone check made",

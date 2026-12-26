@@ -104,6 +104,12 @@ export function count(obj: usize): u64 {
   return ld64(rcWord(obj)) & RC_COUNT;
 }
 
+/** Has the live counted object `obj` a record in the weak table? */
+@inline("always")
+export function recorded(obj: usize): bool {
+  return (ld64(rcWord(obj)) & RC_WEAK) !== 0;
+}
+
 /**
  * `n` zeroed bytes of the C library's (`#weak-os`). Without them the program stops, as the
  * allocator of generated code does (heap.velt `outOfMemory`) and the Rust core did: not a panic,

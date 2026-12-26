@@ -488,20 +488,6 @@ impl FnLower<'_, '_> {
         self.switch_to(absent);
     }
 
-    /// In the `AnyGet` slot body of object type `ty`, after its members: [`Self::extras_get`],
-    /// then a property `defineProperty` added (any_added_props.rs `added_get`).
-    pub(super) fn extra_or_added_get(
-        &mut self,
-        (data, key): (crate::vir::Local, crate::vir::Local),
-        out: &Place,
-        ty: TyId,
-    ) {
-        self.extras_get((data, key), out, ty);
-        if self.added_props() {
-            self.added_get(data, key, out);
-        }
-    }
-
     /// In the `AnyHas` slot body of object type `ty`, after its members: `yes` when the object
     /// at `data` has the extra key `key`; on in a new block if not.
     pub(super) fn extras_has(
@@ -651,14 +637,7 @@ impl FnLower<'_, '_> {
         self.extras_value(at, key, &held);
         self.goto(call);
         self.switch_to(call);
-        let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
-        self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);
-        let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-        let a = vec![fd, a[0].clone(), a[1].clone(), a[2].clone()];
-        let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-        let st = self.any_slot(fdesc, super::any_member::SLOT_APPLY, a, p);
-        self.drop_glue(held, any);
-        self.terminate(crate::vir::Terminator::Return(st));
+        self.call_held((held, any), (data, argv, argc, out), ty);
         self.switch_to(absent);
     }
 

@@ -5,24 +5,31 @@
 //!   of its fields' types, `(string | number)[]`. The values follow the names `Object.keys(o)`
 //!   gives, which has JavaScript's order and leaves out an absent optional field:
 //!   `Object.keys(o).map((k) => k === "a" ? o.a : o.b)`. So does a literal with accessors or
-//!   methods, whose type is an interface of its own;
+//!   methods, whose type is an interface of its own. An object with keys its type lacks is listed
+//!   as an `any` is (`kept_lists.rs`);
 //! - of a class instance, or a value of an interface, `any[]`: TypeScript gives neither an index
 //!   signature. They are listed as those of an `any` are.
 
 use velt_common::Span;
 use velt_syntax::ast::{self, ExprKind as E};
 
+use super::object_builtins::strip_parens;
 use super::setters::synth;
+use super::spread::has_spread;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, TyId, TyKind};
+use crate::hook_calls::{self as hooks, ty, HookTy};
 
 /// The parameter of the callback: no name a program can have.
 const KEY: &str = "<key>";
 
 impl FnCx<'_, '_> {
-    /// Is `arg`, an object literal, of an object type with fields of several types? Any other
-    /// is read as a record.
+    /// Is `arg`, an object literal, of an object type with fields of several types, or does it spread
+    /// an object, which may have keys its type lacks (`kept_lists.rs`)? Any other is read as a record.
     pub(super) fn mixed_values(&mut self, arg: &ast::Expr) -> bool {
+        if spreads(arg) {
+            return true;
+        }
         let Some(t) = self.trial_type(arg) else {
             return false;
         };
@@ -91,8 +98,49 @@ impl FnCx<'_, '_> {
         let entries = helper == "entries";
         Some(self.operand_once(arg, span, |cx, o| {
             let call = by_key(callee, o, &names, entries, span);
-            cx.expr_coerce(&call, out, Want::Move)
+            let list = cx.expr_coerce(&call, out, Want::Move);
+            cx.kept_list(o, list, entries, span)
         }))
+    }
+
+    /// `Object.values(x)` / `Object.entries(x)` (`helper`) of an `any`, `object` or `Function`
+    /// `x`: the hook `anyValues(x)` / `anyEntries(x)` (an `any[]` / `[string, any][]`,
+    /// as TypeScript types them). `None`: `x` is not dynamic.
+    pub(super) fn any_values(
+        &mut self,
+        helper: &str,
+        arg: &ast::Expr,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        self.any_values_mapped(helper, arg, span, |call| call)
+    }
+
+    /// `map` of [`Self::any_values`]' list.
+    pub(super) fn any_values_mapped(
+        &mut self,
+        helper: &str,
+        arg: &ast::Expr,
+        span: Span,
+        map: impl FnOnce(ast::Expr) -> ast::Expr,
+    ) -> Option<hir::Expr> {
+        let t = self.trial_type(arg)?;
+        let t = self.cx.ty.core(t).unwrap_or(t);
+        let d = self.cx.dynamic(t)?;
+        if d == crate::any::Dynamic::Unknown {
+            self.expr(arg, None, Want::Borrow);
+            self.unknown_use_error(arg.span);
+            return Some(self.error_expr(span));
+        }
+        let x = ty::Any::of(arg.clone());
+        let call = match (helper, self.uses_proxy()) {
+            ("values", false) => hooks::any_values(x).ast(span),
+            ("values", true) => hooks::any_values_proxy(x).ast(span),
+            (_, false) => hooks::any_entries(x).ast(span),
+            (_, true) => hooks::any_entries_proxy(x).ast(span),
+        };
+        // The keys and values are read through the value's descriptor.
+        self.note_dyn_members();
+        Some(self.expr(&map(call), None, Want::Move))
     }
 
     /// The names and types of the members of `arg`, whose type `t` is the interface of an object
@@ -194,10 +242,24 @@ fn by_key(
         true => mk(E::Array(vec![key(), value])),
         false => value,
     };
+    let arrow = arrow(KEY, body, arrow_at);
+    let map = E::Member {
+        object: Box::new(keys),
+        prop: ident("map"),
+        optional: false,
+    };
+    call(synth(map, keys_at), vec![arrow], span)
+}
+
+/// `(param) => body`.
+pub(super) fn arrow(param: &str, body: ast::Expr, span: Span) -> ast::Expr {
     let arrow = E::Arrow {
         type_params: vec![],
         params: vec![ast::ArrowParam {
-            name: ident(KEY),
+            name: ast::Ident {
+                name: param.to_string(),
+                span,
+            },
             pattern: None,
             ty: None,
             default: None,
@@ -209,12 +271,15 @@ fn by_key(
         body: ast::ArrowBody::Expr(Box::new(body)),
         is_async: false,
     };
-    let map = E::Member {
-        object: Box::new(keys),
-        prop: ident("map"),
-        optional: false,
-    };
-    call(synth(map, keys_at), vec![mk(arrow)], span)
+    synth(arrow, span)
+}
+
+/// Is `e` an object literal with a spread?
+fn spreads(e: &ast::Expr) -> bool {
+    match &strip_parens(e).kind {
+        E::Object(props) => has_spread(props),
+        _ => false,
+    }
 }
 
 fn named(name: &str, span: Span) -> ast::TypeExpr {

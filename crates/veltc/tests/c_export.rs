@@ -15,6 +15,7 @@ mod no_window;
 mod reload_support;
 mod test_dir;
 mod zig_env;
+mod zig_home;
 
 const HEADER: &str = "#include <stdint.h>\n\nint32_t cb_apply(int32_t x);\nint32_t cb_apply_big(int32_t x);\nint32_t cb_dirty(int32_t bits, int32_t which);\nint64_t cb_run_thread(int64_t n);\n";
 
@@ -194,17 +195,6 @@ fn text(o: &Output) -> String {
     )
 }
 
-/// A home whose zig cache is shared across tests, as tests/c_sources.rs's.
-fn home(dir: &Path) -> PathBuf {
-    let home = dir.join("home");
-    let shared = std::env::temp_dir().join("velt-test-c-sources-zig-cache");
-    std::fs::create_dir_all(&shared).unwrap();
-    let cache = home.join("cache").join("zig");
-    std::fs::create_dir_all(&cache).unwrap();
-    let _ = std::os::unix::fs::symlink(&shared, cache.join("build-cache"));
-    home
-}
-
 /// The builds each test runs: release links the library's static archive, whose references to
 /// the program's exports the linker resolves. Debug links its shared library, which finds them
 /// in the executable when it loads; that is checked on Linux (macOS debug links of packages
@@ -231,7 +221,7 @@ fn c_calls_exported_functions_by_name_and_starts_a_thread_on_one() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path(), MAIN);
     for args in modes() {
         let o = velt(&app, &home, args);
@@ -256,7 +246,7 @@ fn a_panic_in_an_exported_function_ends_the_process() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let main = "import { apply } from \"cb\";\n\nfunction main() {\n  console.log(apply(1));\n  console.log(apply(-1));\n  console.log(\"after\");\n}\n";
     let app = project(dir.path(), main);
     for args in modes() {
@@ -306,7 +296,7 @@ fn a_panic_does_not_unwind_into_c_even_when_something_would_catch_it() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let mut modes = modes();
     modes.push(&["run", "--release", "-g"]);
     for (call, message) in [
@@ -384,7 +374,7 @@ fn an_export_extends_its_small_integer_parameters_itself() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let main = "import { dirty } from \"cb\";\n\nfunction main() {\n  console.log(dirty(0x1234ff80, 0), dirty(0x7fff0001, 1), dirty(0x100, 2));\n}\n";
     let app = project(dir.path(), main);
     for args in modes() {

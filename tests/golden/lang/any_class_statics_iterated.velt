@@ -1,0 +1,80 @@
+// The classes whose objects a loop or a spread through `any` gives, each there in one way only:
+// their static members are read through the object's `constructor` (#5478).
+class InMap {
+  static c = "map";
+}
+
+class InValues {
+  static c = "values";
+}
+
+class InSet {
+  static c = "set";
+}
+
+class InHelper {
+  static c = "helper";
+}
+
+class InSpread {
+  static c = "spread";
+}
+
+class InGeneric {
+  static c = "generic";
+}
+
+class InBag {
+  static c = "bag";
+}
+
+class InFactory {
+  static c = "factory";
+}
+
+const map: any = new Map<string, InMap>([["a", new InMap()]]);
+for (const [key, value] of map) {
+  const held: any = value;
+  console.log(key, held.constructor.c);
+}
+
+const values: any = new Map<string, InValues>([["a", new InValues()]]);
+for (const value of values.values()) {
+  console.log(value.constructor.c);
+}
+
+const set: any = new Set<InSet>([new InSet()]);
+for (const value of set) {
+  console.log(value.constructor.c);
+}
+
+const helper: any = new Set<InHelper>([new InHelper()]).values().map((v) => v);
+for (const value of helper) {
+  console.log(value.constructor.c);
+}
+
+const spread: any = new Map<string, InSpread>([["a", new InSpread()]]);
+console.log([...spread.values()][0].constructor.c);
+
+function walk<T>(xs: Set<T>): any {
+  return xs.values();
+}
+
+for (const value of walk(new Set<InGeneric>([new InGeneric()]))) {
+  console.log(value.constructor.c);
+}
+
+class Bag<T> {
+  constructor(private xs: Set<T>) {}
+
+  all(): any {
+    return this.xs.values();
+  }
+}
+
+for (const value of new Bag<InBag>(new Set<InBag>([new InBag()])).all()) {
+  console.log(value.constructor.c);
+}
+
+const registry: Record<string, any> = { make: () => new InFactory() };
+console.log(registry.make().constructor.c);

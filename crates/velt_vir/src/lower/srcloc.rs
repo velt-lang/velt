@@ -387,13 +387,13 @@ impl FnLower<'_, '_> {
     /// literal argument); a key known only at run time goes through std's `panicKeyText`
     /// (`panic_with_key`).
     pub(super) fn panic_lit(&mut self, msg: &str) -> Operand {
-        let key = format!("{SYMBOL_KEY_PREFIX}Symbol(");
-        if msg.contains(&key) {
-            self.str_lit(&msg.replace(&key, "Symbol("))
-        } else {
-            self.str_lit(msg)
-        }
+        self.str_lit(&panic_words(msg))
     }
+}
+
+/// What the message `msg` of a panic shows ([`FnLower::panic_lit`]).
+pub(super) fn panic_words(msg: &str) -> String {
+    msg.replace(&format!("{SYMBOL_KEY_PREFIX}Symbol("), "Symbol(")
 }
 
 #[cfg(test)]

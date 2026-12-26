@@ -1,0 +1,38 @@
+// check: no leaks
+// A record given to a callee that only asks it for keys (`k in obj`, `for...in`,
+// `Object.hasOwn`), in a program that later writes the record through `any` (#5389).
+interface Meta {
+  name?: string;
+  [key: string]: string | undefined;
+}
+type Attrs = Record<string, string | boolean | undefined>;
+
+function hasName(obj: Attrs): string {
+  return "name" in obj ? "has" : "not";
+}
+
+function hasKey(obj: Attrs, key: string): boolean {
+  return key in obj;
+}
+
+function keys(obj: Attrs): string {
+  let s = "";
+  for (const k in obj) {
+    if (k in obj && Object.hasOwn(obj, k)) {
+      s += k + ";";
+    }
+  }
+  return s;
+}
+
+const m: Meta = { name: "a", content: "b" };
+const empty: Meta = {};
+const ctx: any = { metas: [m, empty] };
+console.log(hasName(m), hasKey(m, "content"), hasKey(m, "none"), hasKey(m, "toString"), keys(m));
+console.log(hasName(empty), hasKey(empty, "name"), hasKey(empty, "toString"), keys(empty) === "");
+ctx.metas[0].name = "c";
+ctx.metas[0].late = "d";
+delete ctx.metas[0].content;
+ctx.metas[1].name = "e";
+console.log(hasName(m), hasKey(m, "content"), hasKey(m, "late"), keys(m), m.name);
+console.log(hasName(empty), keys(empty), empty.name);
