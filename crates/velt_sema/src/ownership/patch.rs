@@ -350,6 +350,17 @@ pub(super) fn getter_read(cx: &Ctx, e: &Expr) -> Option<(DefId, u32)> {
     }
 }
 
+/// The modes of `method`, an implementation of an interface's method, as the slot counts them:
+/// `this` first. A generic closure implementing a generic function type (`crate::generic_fns`)
+/// has none: its environment stands for `this`.
+pub(in crate::ownership) fn implementation_modes(cx: &Ctx, method: DefId) -> Vec<PassMode> {
+    let mut modes = modes_of(cx, method);
+    if cx.fn_info(method).kind == crate::defs::FnKind::Closure {
+        modes.insert(0, PassMode::Borrow);
+    }
+    modes
+}
+
 /// A function's modes, `this` first.
 pub(in crate::ownership) fn modes_of(cx: &Ctx, d: DefId) -> Vec<PassMode> {
     // A finished unit's function as the app's passes raised it (`units::raised`).
