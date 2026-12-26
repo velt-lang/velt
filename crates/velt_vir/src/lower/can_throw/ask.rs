@@ -238,7 +238,11 @@ impl Cx<'_> {
 
     /// Does a value of the type `t` for `targs` throw? Its canonical type says (types.rs).
     fn made_type_throws(&mut self, t: TyId, targs: &[TyId]) -> bool {
+        // The type is asked about, not used here: what may hold both nothings is for the function to
+        // say whose code uses it, also where one it calls does (`(V | null)[]` of a record's order).
+        let clashes = self.nothing_clashes.len();
         let t = self.subst(t, targs);
+        self.nothing_clashes.truncate(clashes);
         match self.kind(t) {
             TyKind::FnPtr { throws, .. } => self.error_ty(Some(throws)).is_some(),
             TyKind::Adt(_, args) if args.len() > 1 => {
