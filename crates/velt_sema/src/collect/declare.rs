@@ -178,6 +178,8 @@ pub(crate) fn fn_placeholder<'m>(
         modified_captures: 0,
         written_params: 0,
         written_captures: 0,
+        known_params: 0,
+        known_captures: 0,
         lent_fn_params: 0,
         ret_this: false,
         body_facts: None,

@@ -171,6 +171,7 @@ questions! {
         gives_cause: bool,
         c_callbacks: bool,
         void_members_kept: bool,
+        own_object_changes: bool,
     }
     sets {
         unset_fields: (DefId, u32),
@@ -434,6 +435,12 @@ impl<'h, K: Eq + Hash, V> TableOf<'h, K, V> {
         v
     }
 
+    pub(super) fn is_empty(self) -> bool {
+        let yes = self.1.is_empty();
+        record::asked(self.0, || ().say(), || yes.say());
+        yes
+    }
+
     pub(super) fn all(self, _: Overview<'_>) -> std::collections::hash_map::Iter<'h, K, V> {
         self.1.iter()
     }
@@ -513,6 +520,10 @@ impl<'h> Views<'h> {
         ListOf("view_extended", &self.0.extended)
     }
 
+    pub(super) fn tested(self) -> ListOf<'h, (TyId, TyId, String)> {
+        ListOf("view_tested", &self.0.tested)
+    }
+
     pub(super) fn strings(self) -> ListOf<'h, Span> {
         ListOf("view_strings", &self.0.strings)
     }
@@ -531,6 +542,8 @@ impl<'h> Views<'h> {
             "view_uncopied" => self.uncopied().ask(of),
             "view_extended" => self.extended().ask(of),
             "view_strings" => self.strings().ask(of),
+            // (What it has is an answer of its own: any_set_tested.rs.)
+            "view_tested" => <()>::unsay(of).map(|()| self.0.tested.is_empty().say()),
             "views_anywhere" => <()>::unsay(of).map(|()| self.0.anywhere.say()),
             _ => None,
         }

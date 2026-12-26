@@ -1,0 +1,69 @@
+// What a message advises instead of a change another task would make to its own copy can be written:
+// not `const this`, nor a parameter declared anew (lang/changed_capture_advised.velt has each).
+class Counter {
+  n = 0;
+  start(): void {
+    spawn(async () => {
+      this.n += 1;
+    });
+  }
+}
+
+function run(c: Counter, list: number[]): void {
+  spawn(async () => {
+    c.n += 1;
+  });
+  const later = () => {
+    spawn(async () => {
+      list.push(1);
+    });
+  };
+  later();
+}
+
+function count(n: number, text: string): void {
+  spawn(async () => {
+    n += 1;
+    text += "x";
+  });
+  console.log(n, text);
+}
+
+// Given another value as a whole, or of a type no caller can name.
+function replaced<T>(c: Counter, list: T[], one: T): void {
+  spawn(async () => {
+    c = new Counter();
+    list.push(one);
+  });
+  console.log(c.n);
+}
+
+class Box<T> {
+  held: T | null = null;
+  put(v: T): void {
+    spawn(async () => {
+      this.held = v;
+    });
+  }
+}
+
+async function main(): Promise<void> {
+  const c = new Counter();
+  c.start();
+  run(c, []);
+  count(2, "a");
+  let k = 0;
+  let last = "";
+  const own = new Counter();
+  let other = new Counter();
+  spawn(async () => {
+    k += 1;
+    last = "b";
+    own.n = 2;
+    other = new Counter();
+  });
+  replaced(own, [1], 2);
+  new Box<number>().put(1);
+  console.log(k, last, own.n, other.n);
+}
+await main();

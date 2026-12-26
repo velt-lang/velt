@@ -1,0 +1,126 @@
+// check: no leaks
+// A capture and an argument that are one thing by different types: one in the task too (#7291).
+
+type Inc = (x: number) => number;
+
+function counter(): Inc {
+  let c = 0;
+  return (x) => {
+    c += x;
+    return c;
+  };
+}
+
+interface Has {
+  get(): number;
+}
+
+class Base implements Has {
+  n = 0;
+  get(): number {
+    return this.n;
+  }
+}
+
+class Sub extends Base {
+  m = 1;
+}
+
+class Other {
+  k = 0;
+}
+
+class Holds {
+  constructor(public b: Base) {}
+}
+
+async function byAny(): Promise<void> {
+  const a = new Base();
+  const f = async (v: any): Promise<boolean> => v === a;
+  console.log("any", await spawn(f(a)));
+  const w: any = new Base();
+  const g = async (v: Base): Promise<boolean> => v === w;
+  console.log("any captured", await spawn(g(w as Base)));
+}
+
+async function byUnknown(): Promise<void> {
+  const a = new Base();
+  const f = async (v: unknown): Promise<boolean> => v === a;
+  console.log("unknown", await spawn(f(a)));
+}
+
+async function byObject(): Promise<void> {
+  const a = new Base();
+  const f = async (v: object): Promise<boolean> => v === a;
+  console.log("object", await spawn(f(a)));
+}
+
+async function byInterface(): Promise<void> {
+  const a = new Base();
+  const f = async (v: Has): Promise<boolean> => v === a;
+  console.log("interface", await spawn(f(a)));
+  const h: Has = new Base();
+  const g = async (v: Base): Promise<boolean> => v === h;
+  console.log("interface captured", await spawn(g(h as Base)));
+}
+
+async function byBase(): Promise<void> {
+  const a = new Sub();
+  const f = async (v: Base): Promise<boolean> => v === a;
+  console.log("base", await spawn(f(a)));
+  const b: Base = new Sub();
+  const g = async (v: Sub): Promise<boolean> => v === b;
+  console.log("sub", await spawn(g(b as Sub)));
+}
+
+async function byUnion(): Promise<void> {
+  const a = new Base();
+  const f = async (v: Base | Other): Promise<boolean> => v === a;
+  console.log("union", await spawn(f(a)));
+  const g = async (v: Base | null): Promise<boolean> => v === a;
+  console.log("optional", await spawn(g(a)));
+}
+
+async function byLists(): Promise<void> {
+  const a = new Base();
+  const f = async (v: Base[]): Promise<boolean> => v[0] === a;
+  console.log("array", await spawn(f([a])));
+  const g = async (v: Map<string, Has>): Promise<boolean> => v.get("a") === a;
+  console.log("map", await spawn(g(new Map<string, Has>([["a", a]]))));
+  const list = [a];
+  const h = async (v: Base[]): Promise<boolean> => v === list;
+  console.log("array itself", await spawn(h(list)));
+  const i = async (v: Holds): Promise<boolean> => v.b === list[0];
+  console.log("held", await spawn(i(new Holds(a))));
+  const j = async (v: [Base, number]): Promise<boolean> => v[0] === a;
+  console.log("tuple", await spawn(j([a, 1])));
+  const k = async (v: { b: Base }): Promise<boolean> => v.b === a;
+  console.log("record", await spawn(k({ b: a })));
+}
+
+async function byParam<T>(a: T, same: (x: T, y: T) => boolean): Promise<void> {
+  const f = async (v: T): Promise<boolean> => same(v, a);
+  console.log("param", await spawn(f(a)));
+}
+
+async function byFunction(): Promise<void> {
+  const a = new Base();
+  const read = (): Base => a;
+  const f = async (r: () => Base): Promise<boolean> => r() === a;
+  console.log("function that captured", await spawn(f(read)));
+  const g = async (v: Base): Promise<boolean> => read() === v;
+  console.log("captured one that captured", await spawn(g(a)));
+  const inc = counter();
+  const h = async (v: any): Promise<number> => inc(1) * 100 + (v as Inc)(1);
+  console.log("function as any", await spawn(h(inc)));
+}
+
+await byAny();
+await byUnknown();
+await byObject();
+await byInterface();
+await byBase();
+await byUnion();
+await byLists();
+await byParam(new Base(), (x, y) => x === y);
+await byFunction();

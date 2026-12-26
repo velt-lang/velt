@@ -50,7 +50,7 @@ impl Ctx<'_> {
         if let Some(base) = self.brand_base(t) {
             return self.is_copy_depth(base, depth + 1, seen);
         }
-        match self.ty.kind(t).clone() {
+        match self.ty.kind(t) {
             TyKind::Int(_)
             | TyKind::Float(_)
             | TyKind::Bool
@@ -62,17 +62,19 @@ impl Ctx<'_> {
             | TyKind::Unit
             | TyKind::Never
             | TyKind::Error => true,
-            TyKind::Tuple(ts) => self.parts_copy(t, depth, &ts, None, seen),
-            TyKind::Option(x, _) => self.parts_copy(t, depth, &[x], None, seen),
-            TyKind::Result(a, b) => self.parts_copy(t, depth, &[a, b], None, seen),
+            TyKind::Tuple(ts) => {
+                let ts = ts.clone();
+                self.parts_copy(t, depth, &ts, None, seen)
+            }
+            &TyKind::Option(x, _) => self.parts_copy(t, depth, &[x], None, seen),
+            &TyKind::Result(a, b) => self.parts_copy(t, depth, &[a, b], None, seen),
             TyKind::Adt(d, args) => {
+                let d = *d;
                 // Objects are references: never Copy. A declared `struct` is a value (#641):
                 // Copy when every field is (a struct with a `[Symbol.dispose]` is an error); a C
                 // struct (collect/c_struct.rs) always is, its fields all being Copy.
                 let tys: Vec<TyId> = match &self.info[d.0 as usize] {
-                    DefInfo::Adt(a) if a.c_struct => {
-                        a.fields.iter().map(|f| f.ty).collect()
-                    }
+                    DefInfo::Adt(a) if a.c_struct => a.fields.iter().map(|f| f.ty).collect(),
                     DefInfo::Enum(e) => e
                         .variants
                         .iter()
@@ -93,6 +95,7 @@ impl Ctx<'_> {
                     }
                     _ => return false,
                 };
+                let args = args.clone();
                 self.parts_copy(t, depth, &tys, Some(&args), seen)
             }
             _ => false,

@@ -18,6 +18,9 @@ pub(crate) fn unfinished(cx: &mut Ctx, a: &mut Assumed) -> Option<&'static str> 
     if cx.deleted_grown(a) {
         return Some("deleted properties");
     }
+    if crate::extra_keys::named::grown(cx, a) {
+        return Some("added properties");
+    }
     if cx.union_views_grown().is_some() || cx.fn_sites.grown().is_some() {
         return Some("another round");
     }

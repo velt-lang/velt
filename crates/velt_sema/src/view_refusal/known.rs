@@ -22,6 +22,7 @@ pub(super) struct Known {
     /// The arrays and tuples the program holds as `any` ([`Ctx::held_lists`]), once such a field
     /// asked for them.
     pub(super) lists: Option<Vec<TyId>>,
+    pub(super) tested: super::tested::Tested,
     /// [`Ctx::view_fields`] of the types asked about: each is in as many pairs as the program casts
     /// to types.
     pub(super) fields: FxHashMap<TyId, Option<Rc<Fields>>>,

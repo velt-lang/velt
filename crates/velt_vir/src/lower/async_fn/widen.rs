@@ -21,7 +21,8 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::kept::{is_race, STAYS};
+use super::hand::STAYS;
+use super::kept::is_race;
 use crate::lower::hook_calls::{self as hooks, ty, HookTy};
 use crate::lower::job::Job;
 use crate::lower::operand::proj;
@@ -60,6 +61,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn promise_widen(&mut self, p: &hir::Expr, ty: TyId, start: bool) -> Operand {
         let view = std::mem::take(&mut self.view_widen);
         let (from, to) = (self.sub(p.ty), self.sub(ty));
+        if start && from == to && matches!(p.kind, hir::ExprKind::Call { .. }) {
+            // Nothing to convert, and the call's promise is kept: started here only where its
+            // callee left it unstarted, as without the conversion (start.rs).
+            return self.expr(p);
+        }
         let fut = self.held_promise(p);
         if self.dead() {
             return unit();
@@ -85,9 +91,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.start_kept(w.clone(), to);
             return w;
         }
-        // One of a call that didn't start yet awaits nothing here, or what that call's does.
-        let unstarted = (!start && !self.made_here(p))
-            .then(|| (self.awaits_here(p, &fut)).unwrap_or_else(|| Self::cbool(false)));
+        // One of a call that didn't start yet is this task's where the call is.
+        let unstarted = (!start && !self.made_here(p)).then(|| self.call_stays(p, &fut));
         self.widen_fut(fut, from, to, start, unstarted)
     }
 
@@ -116,8 +121,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// The owned promise `fut` of type `from` in a wrapper of promise type `to` (module docs);
     /// `to`'s value type may also be `any` / `unknown`, which the value is boxed into
     /// (`widen_slot`; a promise awaited through `any`, any_await.rs). `unstarted`: `fut` is one a
-    /// call gave that may not run yet, with whether it awaits what this task runs (kept.rs
-    /// `awaits_here`); any other `fut` is this task's.
+    /// call gave that may not run yet, with whether this task is to run it (hand.rs
+    /// `call_stays`); any other `fut` is this task's.
     pub(in crate::lower) fn widen_fut(
         &mut self,
         fut: Operand,

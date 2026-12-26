@@ -109,7 +109,7 @@ impl Cx<'_> {
 
     /// Collect the counted types `v` reaches into `roots` (class hierarchies) and `boxes`;
     /// false when a `read` of a `v` cannot run beside others (module docs).
-    fn lock_reach(
+    pub(super) fn lock_reach(
         &mut self,
         b: &Boxing,
         v: TyId,

@@ -1,0 +1,178 @@
+// velt/lang/hooks (internal): the table of a transfer's block (transfer.velt, #3584): from a
+// source object's address to its copy's. The first `FEW` pairs are a list in the block itself, looked
+// through one by one and forgotten by its count: most transfers copy no more. Past them all are in a
+// table, open addressing in one block of the C library's.
+
+import { addressLoad, addressStore, inline, noInline } from "velt/lang/intrinsics";
+import { release, zeroed } from "#xfer-mem";
+
+/** Entries of the map, and deferred releases, a thread keeps room for between transfers. */
+export const KEEP: usize = 1024;
+
+/** The bytes of a field: a word of 8 on every target (an address is 4 of them on wasm32). */
+export const W: usize = 8;
+
+// The first fields of a transfer's block, one word each.
+/** Entries the map has room for: 0 (no map yet) or a power of two. */
+export const CAP: usize = 0;
+/** Entries in the map. */
+const LEN: usize = 8;
+/** The map: `CAP` pairs of words, a source (0: free) and its copy. */
+export const TABLE: usize = 16;
+/** Pairs in the list; more than `FEW`: the table is used. */
+const LISTED: usize = 24;
+/** The list: `FEW` pairs of words, a source and its copy, in the order they came. */
+const LIST: usize = 32;
+const FEW: usize = 16;
+/** The bytes of these fields. */
+export const HEAD: usize = 288;
+
+/** The word at `a`, a field of a block of this module's. */
+export function ld(a: usize): usize {
+  // SAFETY: `a` is a field of a block `zeroed` made and not yet released.
+  return unsafe { addressLoad<u64>(a) } as usize;
+}
+
+export function st(a: usize, v: usize): void {
+  // SAFETY: as `ld`.
+  unsafe {
+    addressStore<u64>(a, v as u64);
+  }
+}
+
+/** Where `key` (an object address, aligned) starts its search in a map of `cap` entries. */
+function home(key: usize, cap: usize): usize {
+  const h = ((key as u64) >> 3) * 0x9e37_79b9_7f4a_7c15;
+  return ((h >> 32) as usize) & (cap - 1);
+}
+
+/** The copy block `t` has for `key`, or 0; a copy is its own. The last pair noted counts. */
+@inline("always")
+export function lookup(t: usize, key: usize): usize {
+  const n = ld(t + LISTED);
+  if (n > FEW) {
+    return inTable(t, key);
+  }
+  let at = t + LIST + n * 2 * W;
+  while (at > t + LIST) {
+    at -= 2 * W;
+    const copy = ld(at + W);
+    if (ld(at) == key || copy == key) {
+      return copy;
+    }
+  }
+  return 0;
+}
+
+/** Notes that `copy` is the copy of `source` in block `t`, and its own. */
+@inline("always")
+export function note(t: usize, source: usize, copy: usize): void {
+  const n = ld(t + LISTED);
+  if (n >= FEW) {
+    if (n == FEW) {
+      listToTable(t);
+    }
+    insert(t, source, copy);
+    insert(t, copy, copy);
+    return;
+  }
+  const at = t + LIST + n * 2 * W;
+  st(at, source);
+  st(at + W, copy);
+  st(t + LISTED, n + 1);
+}
+
+/** The full list's pairs go into the table. */
+@noInline
+function listToTable(t: usize): void {
+  for (let i: usize = 0; i < FEW; i++) {
+    const at = t + LIST + i * 2 * W;
+    insert(t, ld(at), ld(at + W));
+    insert(t, ld(at + W), ld(at + W));
+  }
+  st(t + LISTED, FEW + 1);
+}
+
+/** The copy the table of block `t` has for `key`, or 0. */
+@inline("always")
+function inTable(t: usize, key: usize): usize {
+  const cap = ld(t + CAP);
+  const table = ld(t + TABLE);
+  let i = home(key, cap);
+  while (true) {
+    const at = table + i * 2 * W;
+    const k = ld(at);
+    if (k == key) {
+      return ld(at + W);
+    }
+    if (k == 0) {
+      return 0;
+    }
+    i = (i + 1) & (cap - 1);
+  }
+}
+
+/** Puts `key` -> `value` into `table` of `cap` entries; whether `key` is new there. */
+function place(table: usize, cap: usize, key: usize, value: usize): bool {
+  let i = home(key, cap);
+  while (true) {
+    const at = table + i * 2 * W;
+    const k = ld(at);
+    if (k == key || k == 0) {
+      st(at, key);
+      st(at + W, value);
+      return k == 0;
+    }
+    i = (i + 1) & (cap - 1);
+  }
+}
+
+/** `key` -> `value` in the map of block `t`, which grows past three quarters full. */
+function insert(t: usize, key: usize, value: usize): void {
+  let cap = ld(t + CAP);
+  const len = ld(t + LEN);
+  if ((len + 1) * 4 > cap * 3) {
+    const bigger = cap == 0 ? 16 : cap * 2;
+    const table = zeroed(bigger * 2 * W);
+    const old = ld(t + TABLE);
+    for (let i: usize = 0; i < cap; i++) {
+      const k = ld(old + i * 2 * W);
+      if (k != 0) {
+        place(table, bigger, k, ld(old + i * 2 * W + W));
+      }
+    }
+    release(old, cap * 2 * W);
+    st(t + TABLE, table);
+    st(t + CAP, bigger);
+    cap = bigger;
+  }
+  if (place(ld(t + TABLE), cap, key, value)) {
+    st(t + LEN, len + 1);
+  }
+}
+
+/** Forgets the copies of block `t`, keeping room for `KEEP` entries. */
+export function clearMap(t: usize): void {
+  if (ld(t + LISTED) <= FEW) {
+    st(t + LISTED, 0);
+    return;
+  }
+  // A transfer that filled no more than the list holds goes back to it; after one that did, the
+  // next starts in the table.
+  if (ld(t + LEN) <= 2 * FEW) {
+    st(t + LISTED, 0);
+  }
+  st(t + LEN, 0);
+  const cap = ld(t + CAP);
+  const table = ld(t + TABLE);
+  if (cap > KEEP) {
+    release(table, cap * 2 * W);
+    st(t + TABLE, 0);
+    st(t + CAP, 0);
+    st(t + LISTED, 0);
+    return;
+  }
+  for (let i: usize = 0; i < cap * 2; i++) {
+    st(table + i * W, 0);
+  }
+}
