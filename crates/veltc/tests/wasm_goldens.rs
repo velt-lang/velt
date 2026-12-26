@@ -70,10 +70,6 @@ const UNSUPPORTED: &[&str] = &[
     // Stops with a `RangeError` near the end of the stack, whose bounds WebAssembly doesn't give
     // (std/lang/hooks/stack.velt): the conversion overflows the stack there and traps (#2422).
     "any_deep_convert",
-    // Waits for the dispose of a cycle that a spawned task left at its end. WebAssembly has one set
-    // of possible cycles for the whole program (std/lang/hooks/cycles_owner_none.velt), collected
-    // when that ends (#7645): the wait never does.
-    "dispose_starts_work_at_task_end",
 ];
 
 fn programs(root: &Path, dirs: &[&str], skip: &[&str], only: Option<&[&str]>) -> Vec<PathBuf> {
