@@ -1,0 +1,1215 @@
+t
+ (fn() => void throws never)[]
+ [string, string][]
+ bool[]
+ http-server/body_ask::BodyAsk[]
+ http-server/h2/stream::H2Stream[]
+ i64[]
+ shared<std/prelude/sync::Mutex<http-server/h2/far_body::FarBody>>[]
+ std/net/tls/x509/trust_anchor::TrustAnchor[]
+ std/net/websocket/keep_alive::Watched[]
+ std/task/controller::AbortController[]
+ string[]
+ u32[]
+ u64[]
+ u64x2[]
+ u8[]
+ u8[][]
+ u8x16[]
+ usize[]
+ { maxConcurrentStreams: i64; streamWindow: i64; connectionWindow: i64; maxHeaderListSize: i64; maxBodySize: i64; idleTimeout: f64; requestTimeout: i64; writeTimeout: f64; webSockets??: OptionNU<http-server/websocket/watch::SocketWatch> }
+t
+ "error" | "follow" | "manual"
+ (fn() => void throws never)[]
+ Option<Promise<void, never>>
+ Option<dyn http-server/http1/client_watch::ClientEnd>
+ Option<dyn http-server/websocket/watch::AcceptedSocket>
+ Option<dyn std/net/byte_stream::ByteStream>
+ Option<dyn std/net/direct_stream::DirectStream>
+ Option<dyn std/net/http/fetch/fetched_body::FetchedBody>
+ Option<dyn std/net/http/fetch/source::RequestSource>
+ Option<dyn std/prelude/iter::AsyncIterator<u8[], std/io/error::IoError | std/task/errors::AbortError>>
+ Option<http-server/h2/far_writer::H2BodySink>
+ Option<http-server/h2/stream::H2Stream>
+ Option<http-server/source_hold::SourceHold>
+ Option<http-server/websocket/watch::SocketWatch>
+ Option<i64[]>
+ Option<shared<std/prelude/sync::Mutex<dyn std/net/tls/fd_session::TlsSession>>>
+ Option<shared<std/prelude/sync::Mutex<http-server/h2/far_body::FarBody>>>
+ Option<shared<std/prelude/sync::Mutex<http-server/http1/open_body::OpenBody>>>
+ Option<shared<std/prelude/sync::Mutex<std/net/tls/fd_table::TlsListen>>>
+ Option<shared<std/prelude/sync::Mutex<std/net/websocket/topics::Topic>>>
+ Option<std/crypto/ghash::Ghash>
+ Option<std/crypto/sha256_hasher::Sha256>
+ Option<std/crypto/sha512::Sha512>
+ Option<std/io/error::IoError>
+ Option<std/net/http/fetch/body::BodyParts>
+ Option<std/net/http/fetch/body_stream::BodyStream>
+ Option<std/net/http/fetch/headers::Headers>
+ Option<std/net/http/fetch/request_extra::Extra>
+ Option<std/net/http/fetch/request_sending::Sending>
+ Option<std/net/http/request_controller::RequestController>
+ Option<std/net/tcp_stream::TcpStream>
+ Option<std/net/tls/alert::TlsFailure>
+ Option<std/net/tls/client_handshake12::ClientHandshake12>
+ Option<std/net/tls/fd_conn::FdTlsConn>
+ Option<std/net/tls/key_schedule12::KeyBlock12>
+ Option<std/net/tls/record_cipher::RecordCipher>
+ Option<std/net/tls/verifier::CertificateVerifier>
+ Option<std/net/tls/x509/certificate::Certificate>
+ Option<std/net/url/pairs::Pairs>
+ Option<std/prelude/errors::ErrorExtras>
+ Option<std/prelude/map::Map<string, string>>
+ Option<std/prelude/timers::Timer>
+ Option<std/task/controller::AbortController>
+ Option<std/task/signal::AbortSignal>
+ Option<std/task/signal::Kept>
+ Option<string>
+ Option<string[]>
+ Option<u8[]>
+ Option<u8[][]>
+ Option<usize>
+ Option<usize[]>
+ Option<{ cause??: dyn std/prelude/dynamic::unknown }>
+ Option<{ name: string; socket: std/net/websocket/socket::WebSocket }>
+ OptionNU<http-server/websocket/watch::SocketWatch>
+ OptionU<string>
+ bool
+ bool[]
+ dyn http-server/serve_info::Peer
+ f64
+ fn(http-server/h2/request::H2Request, http-server/h2/response::H2Response) => Promise<void, never> throws never
+ http-server/h2/closed::ClosedStreams
+ http-server/h2/connection::H2Connection
+ http-server/h2/door::FarDoor
+ http-server/h2/stream::H2Stream
+ http-server/h2/stream::H2Stream[]
+ http-server/h2/validate::RequestFields
+ http-server/http1/body_desk::BodyDesk
+ http-server/http1/body_reader::BodyReader
+ http-server/http1/client_watch::ClientWatch
+ http-server/http1/date_value::DateValue
+ http-server/http1/fields_buf::FieldBuf
+ http-server/http1/head::Head
+ http-server/http1/head_parser::HeadParser
+ http-server/http1/out::Out
+ http-server/http1/parser::Parser
+ http-server/read_deadline::ReadDeadline
+ http-server/request::HttpRequest
+ http-server/response::HttpResponse
+ i32
+ i64
+ i64[]
+ shared<http-server/http1/head_parts::HeadParts>
+ shared<std/prelude/atomic::Atomic<bool>>
+ shared<std/prelude/atomic::Atomic<usize>>
+ shared<std/prelude/sync::Mutex<http-server/h2/bell::Bell>>
+ shared<std/prelude/sync::Mutex<http-server/h2/far_body::FarBody>>
+ shared<std/prelude/sync::Mutex<http-server/h2/far_body::FarBody>>[]
+ shared<std/prelude/sync::Mutex<http-server/websocket/watch::WatchState>>
+ shared<std/prelude/sync::Mutex<never[]>>
+ shared<std/prelude/sync::Mutex<std/net/websocket/keep_alive::Watch>>
+ shared<std/prelude/sync::Mutex<std/net/websocket/queue::SendQueue>>
+ shared<std/prelude/sync::Mutex<std/prelude/timers::TimerState>>
+ shared<std/prelude/sync::Mutex<std/task/scope::GroupObj>>
+ shared<std/prelude/sync::Mutex<std/task/signal::SignalObj>>
+ shared<std/task/group::TaskGroup>
+ shared<u8[]>
+ std/crypto/aes_gcm::AesGcm | std/crypto/chacha20_poly1305::ChaCha20Poly1305
+ std/crypto/poly1305::Poly1305
+ std/net/http/fetch/response_cell::BodyCell
+ std/net/http/h2/field_list::FieldList
+ std/net/http/h2/frame_writer::FrameWriter
+ std/net/http/h2/hpack_decoder::HpackDecoder
+ std/net/http/h2/hpack_encoder::HpackEncoder
+ std/net/http/h2/hpack_table::DynamicTable
+ std/net/http/home_task::HomeTask
+ std/net/http/home_value::HomeValue<http-server/h2/response::H2Response>
+ std/net/tcp_stream::TcpStream
+ std/net/tls/client_hello::HelloInput
+ std/net/tls/handshake_buffer::HandshakeBuffer
+ std/net/tls/record_reader::RecordReader
+ std/net/tls/record_writer::RecordWriter
+ std/net/tls/transcript_hash::TranscriptHash
+ std/net/tls/turns::Turns
+ std/net/tls/x509/tlv::Tlv
+ std/net/tls/x509/trust_anchor::TrustAnchor[]
+ std/net/url/record::UrlRecord
+ std/net/url/search_params::URLSearchParams
+ std/net/websocket/keep_alive::WebSocketKeepAlive
+ std/net/websocket/socket::WebSocket
+ std/prelude/map::Map<i64, http-server/h2/stream::H2Stream>
+ std/prelude/map::Map<string, i64[]>
+ std/prelude/map::Map<string, string>
+ std/sync/channel::Channel<{ piece: Option<u8[]>; fault: Option<std/io/error::IoError | std/net/http/body_too_large::BodyTooLarge | std/prelude/errors::RangeError> }>
+ std/task/errors::AbortError | string
+ std/task/signal::AbortSignal
+ string
+ string[]
+ u32
+ u32[]
+ u64
+ u64[]
+ u64x2[]
+ u8
+ u8[]
+ u8[][]
+ u8x16[]
+ usize
+ usize[]
+ { maxConcurrentStreams: i64; streamWindow: i64; connectionWindow: i64; maxHeaderListSize: i64; maxBodySize: i64; idleTimeout: f64; requestTimeout: i64; writeTimeout: f64; webSockets??: OptionNU<http-server/websocket/watch::SocketWatch> }
+t
+t
+ (fn() => void throws never)[]
+ bool[]
+ http-server/body_ask::BodyAsk
+ http-server/body_ask::BodyAsk[]
+ http-server/closed_sink::ClosedSink
+ http-server/h2/closed::ClosedStreams
+ http-server/h2/connection::H2Connection
+ http-server/h2/door::FarDoor
+ http-server/h2/far_writer::H2BodySink
+ http-server/h2/request::H2Request
+ http-server/h2/response::H2Response
+ http-server/h2/stream::H2Stream
+ http-server/h2/stream::H2Stream[]
+ http-server/http1/bad_request::BadRequest
+ http-server/http1/body_desk::BodyDesk
+ http-server/http1/body_reader::BodyReader
+ http-server/http1/client_watch::ClientWatch
+ http-server/http1/date_value::DateValue
+ http-server/http1/fields_buf::FieldBuf
+ http-server/http1/head::Head
+ http-server/http1/head_parser::HeadParser
+ http-server/http1/out::Out
+ http-server/http1/parser::Parser
+ http-server/http1/request::Http1Request
+ http-server/http1/response::Http1Response
+ http-server/read_deadline::ReadDeadline
+ http-server/received::Received
+ http-server/request::HttpRequest
+ http-server/response::HttpResponse
+ http-server/source_hold::SourceHold
+ http-server/websocket/failed::Accepted
+ http-server/websocket/failed::Keeper
+ http-server/websocket/watch::SocketWatch
+ i64[]
+ protocol::ProtocolError
+ shared<std/prelude/sync::Mutex<http-server/h2/far_body::FarBody>>[]
+ std/cli/errors::CliError
+ std/crypto/aes_gcm::AesGcm
+ std/crypto/chacha20_poly1305::ChaCha20Poly1305
+ std/crypto/errors::CryptoError
+ std/crypto/ghash::Ghash
+ std/crypto/poly1305::Poly1305
+ std/crypto/sha256_hasher::Sha256
+ std/crypto/sha512::Sha512
+ std/encoding/errors::EncodingError
+ std/encoding/json/fail::JsonFail
+ std/io/error::IoError
+ std/lang/typed_array/core::ArrayBuffer
+ std/lang/typed_array/uint8_array::Uint8Array
+ std/net/http/body_too_large::BodyTooLarge
+ std/net/http/client_gone::ClientGoneError
+ std/net/http/fetch/body_stream::BodyStream
+ std/net/http/fetch/response_body::ResponseChunks
+ std/net/http/fetch/response_cell::BodyCell
+ std/net/http/h2/field_list::FieldList
+ std/net/http/h2/frame_writer::FrameWriter
+ std/net/http/h2/hpack_decoder::HpackDecoder
+ std/net/http/h2/hpack_encoder::HpackEncoder
+ std/net/http/h2/hpack_table::DynamicTable
+ std/net/http/home_task::HomeTask
+ std/net/http/home_value::HomeValue<http-server/h2/response::H2Response>
+ std/net/http/request_controller::RequestController
+ std/net/tls/alert::TlsFailure
+ std/net/tls/client_handshake12::ClientHandshake12
+ std/net/tls/client_handshake::ClientHandshake
+ std/net/tls/fd_conn::FdTlsConn
+ std/net/tls/handshake_buffer::HandshakeBuffer
+ std/net/tls/record_cipher::RecordCipher
+ std/net/tls/record_reader::RecordReader
+ std/net/tls/record_writer::RecordWriter
+ std/net/tls/tls_engine::TlsEngine
+ std/net/tls/transcript_hash::TranscriptHash
+ std/net/tls/turns::Turns
+ std/net/tls/verifier::CertificateVerifier
+ std/net/tls/x509/certificate::Certificate
+ std/net/tls/x509/refused::CertificateRefused
+ std/net/tls/x509/trust_anchor::TrustAnchor
+ std/net/tls/x509/trust_anchor::TrustAnchor[]
+ std/net/url/errors::UrlError
+ std/net/websocket/byte_buf::ByteBuf
+ std/net/websocket/frame::Frame
+ std/net/websocket/keep_alive::Watched
+ std/net/websocket/keep_alive::Watched[]
+ std/net/websocket/keep_alive::WebSocketKeepAlive
+ std/prelude/async_generator::AsyncGenerator<u8[], std/io/error::IoError | std/task/errors::AbortError>
+ std/prelude/errors::Error
+ std/prelude/errors::ErrorExtras
+ std/prelude/errors::RangeError
+ std/prelude/errors::TypeError
+ std/prelude/json/json_error::JsonError
+ std/prelude/map::Map<i64, http-server/h2/stream::H2Stream>
+ std/prelude/map::Map<i64, { name: string; socket: std/net/websocket/socket::WebSocket }>
+ std/prelude/map::Map<string, i64[]>
+ std/prelude/map::Map<string, shared<std/prelude/sync::Mutex<std/net/websocket/topics::Topic>>>
+ std/prelude/map::Map<u64, shared<std/prelude/sync::Mutex<dyn std/net/tls/fd_session::TlsSession>>>
+ std/prelude/map::Map<u64, shared<std/prelude/sync::Mutex<std/net/tls/fd_table::TlsListen>>>
+ std/prelude/map::Map<usize, usize>
+ std/prelude/timers::Timer
+ std/task/controller::AbortController
+ std/task/controller::AbortController[]
+ std/task/errors::AbortError
+ std/task/panic::PanicError
+ std/task/signal::AbortSignal
+ std/task/signal::Kept
+ std/task/timeout::TimeoutError
+ string[]
+ u32[]
+ u64[]
+ u64x2[]
+ u8[]
+ u8[][]
+ u8x16[]
+ usize[]
+ { maxConcurrentStreams: i64; streamWindow: i64; connectionWindow: i64; maxHeaderListSize: i64; maxBodySize: i64; idleTimeout: f64; requestTimeout: i64; writeTimeout: f64; webSockets??: OptionNU<http-server/websocket/watch::SocketWatch> }
+t
+t
+t
+t
+t
+t
+t
+t
+ std/prelude/record::Record<string, string>
+t
+t
+ http-server/closed_sink::ClosedSink
+ http-server/h2/far_writer::H2BodySink
+ http-server/h2/request::H2Request
+ http-server/h2/response::H2Response
+ http-server/http1/bad_request::BadRequest
+ http-server/http1/request::Http1Request
+ http-server/http1/response::Http1Response
+ http-server/received::Received
+ http-server/websocket/failed::Accepted
+ http-server/websocket/failed::Keeper
+ protocol::ProtocolError
+ std/cli/errors::CliError
+ std/crypto/errors::CryptoError
+ std/encoding/errors::EncodingError
+ std/encoding/json/fail::JsonFail
+ std/encoding/json/reader::Reader
+ std/io/error::IoError
+ std/net/http/body_too_large::BodyTooLarge
+ std/net/http/client_gone::ClientGoneError
+ std/net/http/fetch/response_body::ResponseChunks
+ std/net/tls/alert::TlsFailure
+ std/net/tls/client_handshake::ClientHandshake
+ std/net/tls/fd_conn::FdTlsConn
+ std/net/tls/x509/refused::CertificateRefused
+ std/net/url/errors::UrlError
+ std/prelude/async_generator::AsyncGenerator<u8[], std/io/error::IoError | std/task/errors::AbortError>
+ std/prelude/errors::Error
+ std/prelude/errors::RangeError
+ std/prelude/errors::TypeError
+ std/prelude/json/json_error::JsonError
+ std/sync/epoch/reclaim::Held<fn(u64) => Promise<std/native/result::IoResult<string>, never> throws never>
+ std/sync/epoch/reclaim::Held<fn(u64) => Promise<std/native/result::IoResult<u64>, never> throws never>
+ std/sync/epoch/reclaim::Held<fn(u64) => Promise<std/native/status::IoStatus, never> throws never>
+ std/sync/epoch/reclaim::Held<fn(u64) => bool throws never>
+ std/sync/epoch/reclaim::Held<fn(u64) => std/native/result::IoResult<u64> throws never>
+ std/sync/epoch/reclaim::Held<fn(u64) => std/native/status::IoStatus throws never>
+ std/sync/epoch/reclaim::Held<fn(u64) => u64 throws never>
+ std/sync/epoch/reclaim::Held<fn(u64) => void throws never>
+ std/sync/epoch/reclaim::Held<fn(u64, u64) => Promise<std/native/result::IoResult<string>, never> throws never>
+ std/sync/epoch/reclaim::Held<fn(u64, u64) => Promise<std/native/result::IoResult<u8[]>, never> throws never>
+ std/sync/epoch/reclaim::Held<fn(u64, u64) => Promise<std/native/status::IoStatus, never> throws never>
+ std/sync/epoch/reclaim::Held<fn(u64, u64, i64) => Promise<std/native/result::IoResult<u8>, never> throws never>
+ std/sync/epoch/reclaim::Held<fn(u64, u8[], u64, u64) => Promise<std/native/status::IoStatus, never> throws never>
+ std/sync/epoch/reclaim::Held<fn(u64, u8[], u64, u64) => std/native/result::IoResult<i64> throws never>
+ std/sync/epoch/reclaim::Held<fn(u64, u8[], u64, u64) => std/native/result::IoResult<u64> throws never>
+ std/sync/epoch/reclaim::Held<fn(u64, u8[], u64, u64) => u64 throws never>
+ std/sync/epoch/reclaim::Held<std/prelude/sync::Mutex<std/prelude/map::Map<string, shared<std/prelude/sync::Mutex<std/net/websocket/topics::Topic>>>>>
+ std/sync/epoch/reclaim::Held<std/prelude/sync::Mutex<std/prelude/map::Map<u64, shared<std/prelude/sync::Mutex<dyn std/net/tls/fd_session::TlsSession>>>>>
+ std/sync/epoch/reclaim::Held<std/prelude/sync::Mutex<std/prelude/map::Map<u64, shared<std/prelude/sync::Mutex<std/net/tls/fd_table::TlsListen>>>>>
+ std/sync/epoch/reclaim::Held<std/prelude/sync::Mutex<std/sync/epoch/reclaim::Garbage>>
+ std/sync/epoch/reclaim::Held<std/sync/epoch/reclaim::Chunk>
+ std/task/errors::AbortError
+ std/task/panic::PanicError
+ std/task/timeout::TimeoutError
+d
+ adt http-server/body_ask::BodyAsk
+ adt http-server/closed_sink::ClosedSink
+ adt http-server/h2/closed::ClosedStreams
+ adt http-server/h2/connection::H2Connection
+ adt http-server/h2/door::FarDoor
+ adt http-server/h2/far_writer::H2BodySink
+ adt http-server/h2/stream::H2Stream
+ adt http-server/http1/body_desk::BodyDesk
+ adt http-server/http1/body_reader::BodyReader
+ adt http-server/http1/client_watch::ClientWatch
+ adt http-server/http1/date_value::DateValue
+ adt http-server/http1/fields_buf::FieldBuf
+ adt http-server/http1/head::Head
+ adt http-server/http1/head_parser::HeadParser
+ adt http-server/http1/out::Out
+ adt http-server/http1/parser::Parser
+ adt http-server/read_deadline::ReadDeadline
+ adt http-server/received::Received
+ adt http-server/request::HttpRequest
+ adt http-server/response::HttpResponse
+ adt http-server/serve_info::ServeInfo
+ adt http-server/source_hold::SourceHold
+ adt http-server/websocket/failed::Accepted
+ adt http-server/websocket/failed::Keeper
+ adt http-server/websocket/watch::SocketWatch
+ adt std/crypto/aes_gcm::AesGcm
+ adt std/crypto/chacha20_poly1305::ChaCha20Poly1305
+ adt std/crypto/ghash::Ghash
+ adt std/crypto/poly1305::Poly1305
+ adt std/crypto/sha256_hasher::Sha256
+ adt std/crypto/sha512::Sha512
+ adt std/io/streams/byte_source::ByteSource
+ adt std/lang/bytes/view_bytes::ViewBytes
+ adt std/lang/hooks/record_shaped::RecordShaped
+ adt std/lang/typed_array/core::ArrayBuffer
+ adt std/net/http/fetch/body_stream::BodyStream
+ adt std/net/http/fetch/headers::Headers
+ adt std/net/http/fetch/request::Request
+ adt std/net/http/fetch/request_extra::Extra
+ adt std/net/http/fetch/request_sending::Sending
+ adt std/net/http/fetch/response_body::ResponseChunks
+ adt std/net/http/fetch/response_cell::BodyCell
+ adt std/net/http/h2/field_list::FieldList
+ adt std/net/http/h2/frame_writer::FrameWriter
+ adt std/net/http/h2/hpack_decoder::HpackDecoder
+ adt std/net/http/h2/hpack_encoder::HpackEncoder
+ adt std/net/http/h2/hpack_table::DynamicTable
+ adt std/net/http/home_task::HomeTask
+ adt std/net/http/home_value::HomeValue
+ adt std/net/http/request_controller::RequestController
+ adt std/net/tls/client_handshake12::ClientHandshake12
+ adt std/net/tls/client_handshake::ClientHandshake
+ adt std/net/tls/fd_client::Attempt
+ adt std/net/tls/fd_conn::FdTlsConn
+ adt std/net/tls/handshake_buffer::HandshakeBuffer
+ adt std/net/tls/record_cipher::RecordCipher
+ adt std/net/tls/record_reader::RecordReader
+ adt std/net/tls/record_writer::RecordWriter
+ adt std/net/tls/tls_engine::TlsEngine
+ adt std/net/tls/transcript_hash::TranscriptHash
+ adt std/net/tls/turns::Turns
+ adt std/net/tls/verifier::CertificateVerifier
+ adt std/net/tls/x509/certificate::Certificate
+ adt std/net/tls/x509/trust_anchor::TrustAnchor
+ adt std/net/url/pairs::Pairs
+ adt std/net/url/record::UrlRecord
+ adt std/net/url/search_params::URLSearchParams
+ adt std/net/url/url::URL
+ adt std/net/websocket/byte_buf::ByteBuf
+ adt std/net/websocket/frame::Frame
+ adt std/net/websocket/keep_alive::Watched
+ adt std/net/websocket/keep_alive::WebSocketKeepAlive
+ adt std/prelude/async_generator::AsyncGenerator
+ adt std/prelude/errors::Error
+ adt std/prelude/errors::ErrorExtras
+ adt std/prelude/map::Map
+ adt std/prelude/record::Record
+ adt std/prelude/timers::Timer
+ adt std/task/controller::AbortController
+ adt std/task/scope::TaskScope
+ adt std/task/signal::AbortSignal
+ adt std/task/signal::Kept
+d
+d
+d
+d
+ adt std/net/http/fetch/body_stream::BodyStream
+ adt std/net/http/fetch/response_body::ResponseChunks
+ adt std/net/http/fetch/response_cell::BodyCell
+d
+c
+ Date
+ errorCause
+ handedRejections
+ inputInPoll
+ nodeTimers
+ reactorTls
+ yields
+w
+u
+u
+v
+v
+v
+mstd/sync/epoch/reclaim::Held<fn(u64) => u64 throws never>
+Cadt std/sync/epoch/reclaim::Held
+pfn(u64) => u64 throws never
+mstd/sync/epoch/reclaim::Held<fn(u64) => void throws never>
+Cadt std/sync/epoch/reclaim::Held
+pfn(u64) => void throws never
+mstd/sync/epoch/reclaim::Held<fn(u64) => Promise<std/native/result::IoResult<u64>, never> throws never>
+Cadt std/sync/epoch/reclaim::Held
+pfn(u64) => Promise<std/native/result::IoResult<u64>, never> throws never
+mstd/sync/epoch/reclaim::Held<fn(u64, u64) => Promise<std/native/result::IoResult<u8[]>, never> throws never>
+Cadt std/sync/epoch/reclaim::Held
+pfn(u64, u64) => Promise<std/native/result::IoResult<u8[]>, never> throws never
+mstd/sync/epoch/reclaim::Held<fn(u64, u64) => Promise<std/native/result::IoResult<string>, never> throws never>
+Cadt std/sync/epoch/reclaim::Held
+pfn(u64, u64) => Promise<std/native/result::IoResult<string>, never> throws never
+mstd/sync/epoch/reclaim::Held<fn(u64, u8[], u64, u64) => std/native/result::IoResult<i64> throws never>
+Cadt std/sync/epoch/reclaim::Held
+pfn(u64, u8[], u64, u64) => std/native/result::IoResult<i64> throws never
+mstd/sync/epoch/reclaim::Held<fn(u64) => std/native/result::IoResult<u64> throws never>
+Cadt std/sync/epoch/reclaim::Held
+pfn(u64) => std/native/result::IoResult<u64> throws never
+mstd/sync/epoch/reclaim::Held<fn(u64) => Promise<std/native/status::IoStatus, never> throws never>
+Cadt std/sync/epoch/reclaim::Held
+pfn(u64) => Promise<std/native/status::IoStatus, never> throws never
+mstd/sync/epoch/reclaim::Held<fn(u64, u8[], u64, u64) => std/native/result::IoResult<u64> throws never>
+Cadt std/sync/epoch/reclaim::Held
+pfn(u64, u8[], u64, u64) => std/native/result::IoResult<u64> throws never
+mstd/sync/epoch/reclaim::Held<fn(u64, u8[], u64, u64) => u64 throws never>
+Cadt std/sync/epoch/reclaim::Held
+pfn(u64, u8[], u64, u64) => u64 throws never
+mstd/sync/epoch/reclaim::Held<fn(u64, u64) => Promise<std/native/status::IoStatus, never> throws never>
+Cadt std/sync/epoch/reclaim::Held
+pfn(u64, u64) => Promise<std/native/status::IoStatus, never> throws never
+mstd/sync/epoch/reclaim::Held<fn(u64, u64, i64) => Promise<std/native/result::IoResult<u8>, never> throws never>
+Cadt std/sync/epoch/reclaim::Held
+pfn(u64, u64, i64) => Promise<std/native/result::IoResult<u8>, never> throws never
+mstd/sync/epoch/reclaim::Held<fn(u64, u8[], u64, u64) => Promise<std/native/status::IoStatus, never> throws never>
+Cadt std/sync/epoch/reclaim::Held
+pfn(u64, u8[], u64, u64) => Promise<std/native/status::IoStatus, never> throws never
+mstd/sync/epoch/reclaim::Held<fn(u64) => std/native/status::IoStatus throws never>
+Cadt std/sync/epoch/reclaim::Held
+pfn(u64) => std/native/status::IoStatus throws never
+mstd/sync/epoch/reclaim::Held<fn(u64) => Promise<std/native/result::IoResult<string>, never> throws never>
+Cadt std/sync/epoch/reclaim::Held
+pfn(u64) => Promise<std/native/result::IoResult<string>, never> throws never
+mstd/sync/epoch/reclaim::Held<fn(u64) => bool throws never>
+Cadt std/sync/epoch/reclaim::Held
+pfn(u64) => bool throws never
+mstd/sync/epoch/reclaim::Held<std/prelude/sync::Mutex<std/prelude/map::Map<u64, shared<std/prelude/sync::Mutex<dyn std/net/tls/fd_session::TlsSession>>>>>
+Cadt std/sync/epoch/reclaim::Held
+pstd/prelude/sync::Mutex<std/prelude/map::Map<u64, shared<std/prelude/sync::Mutex<dyn std/net/tls/fd_session::TlsSession>>>>
+mstd/sync/epoch/reclaim::Held<std/prelude/sync::Mutex<std/prelude/map::Map<string, shared<std/prelude/sync::Mutex<std/net/websocket/topics::Topic>>>>>
+Cadt std/sync/epoch/reclaim::Held
+pstd/prelude/sync::Mutex<std/prelude/map::Map<string, shared<std/prelude/sync::Mutex<std/net/websocket/topics::Topic>>>>
+mstd/sync/epoch/reclaim::Held<std/sync/epoch/reclaim::Chunk>
+Cadt std/sync/epoch/reclaim::Held
+pstd/sync/epoch/reclaim::Chunk
+mstd/sync/epoch/reclaim::Held<std/prelude/sync::Mutex<std/sync/epoch/reclaim::Garbage>>
+Cadt std/sync/epoch/reclaim::Held
+pstd/prelude/sync::Mutex<std/sync/epoch/reclaim::Garbage>
+mstd/sync/epoch/reclaim::Held<std/prelude/sync::Mutex<std/prelude/map::Map<u64, shared<std/prelude/sync::Mutex<std/net/tls/fd_table::TlsListen>>>>>
+Cadt std/sync/epoch/reclaim::Held
+pstd/prelude/sync::Mutex<std/prelude/map::Map<u64, shared<std/prelude/sync::Mutex<std/net/tls/fd_table::TlsListen>>>>
+i62
+Iiface http-server/http1/client_watch::ClientEnd
+Jhttp-server/http1/response::Http1Response
+i61
+Iiface http-server/http_stream::BodySink
+Jhttp-server/http1/response::Http1Response
+i63
+Iiface http-server/http_stream::BodySink
+Jhttp-server/h2/response::H2Response
+i68
+Iiface http-server/http_stream::BodySink
+Jhttp-server/h2/far_writer::H2BodySink
+i69
+Iiface http-server/http_stream::BodySink
+Jhttp-server/closed_sink::ClosedSink
+i53
+Iiface http-server/serve_info::Peer
+Jhttp-server/received::Received
+i55
+Iiface http-server/websocket/watch::AcceptedSocket
+Jhttp-server/websocket/failed::Accepted
+i54
+Iiface http-server/websocket/watch::SocketKeeper
+Jhttp-server/websocket/failed::Keeper
+i100
+Iiface std/net/direct_stream::DirectStream
+Jstd/net/tls/handle_pipe::HandlePipe
+i52
+Iiface std/net/http/fetch/source::RequestSource
+Jhttp-server/received::Received
+i101
+Iiface std/net/tls/client_steps::ClientSteps
+Jstd/net/tls/client_handshake::ClientHandshake
+i99
+Iiface std/net/tls/fd_session::TlsSession
+Jstd/net/tls/fd_conn::FdTlsConn
+i4
+Iiface std/prelude/iter::AsyncIterator
+Jstd/prelude/async_generator::AsyncGenerator<u8[], std/io/error::IoError | std/task/errors::AbortError>
+i66
+Iiface std/prelude/iter::AsyncIterator
+Jstd/net/http/fetch/response_body::ResponseChunks
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<fn(u64) => Promise<std/native/result::IoResult<string>, never> throws never>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<fn(u64) => Promise<std/native/result::IoResult<u64>, never> throws never>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<fn(u64) => Promise<std/native/status::IoStatus, never> throws never>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<fn(u64) => bool throws never>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<fn(u64) => std/native/result::IoResult<u64> throws never>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<fn(u64) => std/native/status::IoStatus throws never>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<fn(u64) => u64 throws never>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<fn(u64) => void throws never>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<fn(u64, u64) => Promise<std/native/result::IoResult<string>, never> throws never>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<fn(u64, u64) => Promise<std/native/result::IoResult<u8[]>, never> throws never>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<fn(u64, u64) => Promise<std/native/status::IoStatus, never> throws never>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<fn(u64, u64, i64) => Promise<std/native/result::IoResult<u8>, never> throws never>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<fn(u64, u8[], u64, u64) => Promise<std/native/status::IoStatus, never> throws never>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<fn(u64, u8[], u64, u64) => std/native/result::IoResult<i64> throws never>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<fn(u64, u8[], u64, u64) => std/native/result::IoResult<u64> throws never>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<fn(u64, u8[], u64, u64) => u64 throws never>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<std/prelude/sync::Mutex<std/prelude/map::Map<string, shared<std/prelude/sync::Mutex<std/net/websocket/topics::Topic>>>>>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<std/prelude/sync::Mutex<std/prelude/map::Map<u64, shared<std/prelude/sync::Mutex<dyn std/net/tls/fd_session::TlsSession>>>>>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<std/prelude/sync::Mutex<std/prelude/map::Map<u64, shared<std/prelude/sync::Mutex<std/net/tls/fd_table::TlsListen>>>>>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<std/prelude/sync::Mutex<std/sync/epoch/reclaim::Garbage>>
+i48
+Iiface std/sync/epoch/reclaim::Retired
+Jstd/sync/epoch/reclaim::Held<std/sync/epoch/reclaim::Chunk>
+z0
+E0
+bPromise<void, never>
+lnever
+nstd/net/websocket/keep_alive::ticks::{closure#1}
+nhttp-server/read_deadline::ReadDeadline.slow::{closure#0}
+E0
+bPromise<void, std/prelude/errors::Error | std/prelude/errors::RangeError | std/prelude/errors::TypeError>
+lnever
+nhttp-server/h2/serve::serveH2::{closure#1}
+qstd/prelude/errors::Error | std/prelude/errors::RangeError | std/prelude/errors::TypeError
+nhttp-server/http1/connection::connection::{closure#0}
+qstd/prelude/errors::Error | std/prelude/errors::RangeError | std/prelude/errors::TypeError
+E0
+bi32
+lnever
+nstd/dev/handover_posix::listener::{closure#0}
+E0
+bstd/native/result::IoResult<usize>
+lnever
+nstd/net/fd_addr::resolve::{closure#0}
+E0
+bstd/process/stdin_buffer::StdinRead
+lnever
+nstd/process/rt_sched::stdinReadLine::{closure#0}
+E0
+bvoid
+lnever
+nstd/lang/hooks/sched_blocking::run::{closure#0}
+qi32
+nstd/lang/hooks/sched_blocking::run::{closure#0}
+qstd/process/stdin_buffer::StdinRead
+nstd/lang/hooks/sched_blocking::run::{closure#0}
+qstd/native/result::IoResult<usize>
+nhttp-server/http1/connection::connection::{closure#1}
+qstd/prelude/errors::Error | std/prelude/errors::RangeError | std/prelude/errors::TypeError
+nhttp-server/serve::serveOn::{closure#0}
+qstd/prelude/errors::Error | std/prelude/errors::RangeError | std/prelude/errors::TypeError
+E0
+adyn std/net/tls/fd_session::TlsSession
+bOption<std/io/error::IoError | u8[]>
+lnever
+nstd/net/tls/fd_ops::read::{closure#0}
+E0
+adyn std/net/tls/fd_session::TlsSession
+bOption<string>
+lnever
+nstd/net/tls/fd_ops::readString::{closure#0}
+E0
+adyn std/net/tls/fd_session::TlsSession
+b[u64, f64]
+lnever
+nstd/net/tls/fd_ops::waitReadable::{closure#0}
+E0
+adyn std/net/tls/fd_session::TlsSession
+bbool
+lnever
+nstd/net/tls/fd_ops::readable::{closure#0}
+nstd/net/tls/fd_ops::idleOpen::{closure#0}
+E0
+adyn std/net/tls/fd_session::TlsSession
+bi32 | std/io/error::IoError
+lnever
+nstd/net/tls/fd_ops::settle::{closure#0}
+E0
+adyn std/net/tls/fd_session::TlsSession
+bi64
+lnever
+nstd/net/tls/fd_ops::tryWriteAt::{closure#0}
+E0
+adyn std/net/tls/fd_session::TlsSession
+bi64 | std/io/error::IoError
+lnever
+nstd/net/tls/fd_ops::tryReadAt::{closure#0}
+nstd/net/tls/fd_ops::writeLaterAt::{closure#0}
+E0
+adyn std/net/tls/fd_session::TlsSession
+bstd/io/error::IoError
+lnever
+nstd/net/tls/fd_ops::waitReadable::{closure#1}
+E0
+adyn std/net/tls/fd_session::TlsSession
+bstring
+lnever
+nstd/net/tls/fd_ops::alpn::{closure#0}
+E0
+adyn std/net/tls/fd_session::TlsSession
+bu64
+lnever
+nstd/net/tls/fd_ops::readyOrFd::{closure#0}
+nstd/net/tls/fd_ops::fdOf::{closure#0}
+nstd/net/tls/fd_ops::drained::{closure#0}
+nstd/net/tls/fd_ops::drainedWithin::{closure#0}
+nstd/net/tls/fd_ops::shutdown::{closure#0}
+nstd/net/tls/fd_ops::close::{closure#0}
+E0
+af64
+bbool
+lnever
+nstd/prelude/sort::string[].sort::{closure#0}
+E0
+ahttp-server/accept::OwnListeners
+bbool
+lnever
+nhttp-server/accept::ownListener::{closure#0}
+E0
+ahttp-server/accept::OwnListeners
+bvoid
+lnever
+nhttp-server/serve::serveOn::{closure#1}
+qstd/prelude/errors::Error | std/prelude/errors::RangeError | std/prelude/errors::TypeError
+E0
+ahttp-server/connection_limit::ConnectionLimit
+bbool
+lnever
+nhttp-server/connection_limit::admitted::{closure#0}
+E0
+ahttp-server/connection_limit::ConnectionLimit
+bvoid
+lnever
+nhttp-server/connection_limit::counted::{closure#0}
+E0
+ahttp-server/h2/bell::Bell
+bOption<std/task/controller::AbortController>
+lnever
+nhttp-server/h2/far_writer::H2BodySink.ring::{closure#0}
+nhttp-server/h2/far_reader::askBody::{closure#0}
+E0
+ahttp-server/h2/bell::Bell
+bbool
+lnever
+nhttp-server/h2/door::attend::{closure#0}
+E0
+ahttp-server/h2/bell::Bell
+bshared<std/prelude/sync::Mutex<http-server/h2/far_body::FarBody>>[]
+lnever
+nhttp-server/h2/far_writer::closeDoor::{closure#0}
+E0
+ahttp-server/h2/bell::Bell
+bvoid
+lnever
+nhttp-server/h2/far_writer::answerBell::{closure#0}
+E0
+ahttp-server/h2/far_body::FarBody
+bbool
+lnever
+nhttp-server/h2/far_writer::takeFar::{closure#0}
+E0
+ahttp-server/h2/far_body::FarBody
+bi64
+lnever
+nhttp-server/h2/far_writer::H2BodySink.piece::{closure#0}
+nhttp-server/h2/far_writer::H2BodySink.room::{closure#0}
+E0
+ahttp-server/h2/far_body::FarBody
+bstd/task/controller::AbortController[]
+lnever
+nhttp-server/h2/far_writer::close::{closure#0}
+E0
+ahttp-server/h2/far_body::FarBody
+bvoid
+lnever
+nhttp-server/h2/far_writer::H2BodySink.finishStream::{closure#0}
+E0
+ahttp-server/h2/request::H2Request
+ahttp-server/h2/response::H2Response
+bPromise<void, never>
+lnever
+nhttp-server/h2/serve::serveH2::{closure#0}
+qstd/prelude/errors::Error | std/prelude/errors::RangeError | std/prelude/errors::TypeError
+E0
+ahttp-server/h2/stream::H2Stream
+ai64
+bbool
+lnever
+nhttp-server/h2/far_reader::readFor::{closure#0}
+nhttp-server/h2/far_reader::readsOver::{closure#0}
+E0
+ahttp-server/http1/body_desk::Asks
+bOption<std/task/controller::AbortController>
+lnever
+nhttp-server/http1/body_desk::BodyDesk.close::{closure#2}
+nhttp-server/http1/body_desk::BodyDesk.ask::{closure#0}
+E0
+ahttp-server/http1/body_desk::Asks
+bbool
+lnever
+nhttp-server/http1/body_desk::BodyDesk.close::{closure#0}
+E0
+ahttp-server/http1/body_desk::Asks
+bhttp-server/body_ask::BodyAsk[]
+lnever
+nhttp-server/http1/body_desk::BodyDesk.serve::{closure#0}
+nhttp-server/http1/body_desk::BodyDesk.close::{closure#1}
+E0
+ahttp-server/http1/body_desk::Asks
+bvoid
+lnever
+nhttp-server/http1/body_desk::BodyDesk.begin::{closure#0}
+E0
+ahttp-server/http1/open_body::OpenBody
+bi64
+lnever
+nhttp-server/http1/open_body::handOut::{closure#0}
+E0
+ahttp-server/http1/open_body::OpenBody
+bvoid
+lnever
+nhttp-server/http1/open_body::bodyGone::{closure#0}
+nhttp-server/http1/open_body::endOpen::{closure#0}
+nhttp-server/http1/open_body::writeOpen::{closure#0}
+E0
+ahttp-server/request::HttpRequest
+ahttp-server/response::HttpResponse
+bPromise<void, std/prelude/errors::Error | std/prelude/errors::RangeError | std/prelude/errors::TypeError>
+lnever
+nhttp-server/standard::servePlain::{closure#0}
+qstd/io/error::IoError | std/net/url/errors::UrlError
+qstd/io/error::IoError | std/net/url/errors::UrlError
+E0
+ahttp-server/websocket/watch::WatchState
+bOption<dyn http-server/websocket/watch::SocketKeeper>
+lnever
+nhttp-server/websocket/watch::SocketWatch.keeper::{closure#0}
+nhttp-server/websocket/watch::SocketWatch.keep::{closure#0}
+nhttp-server/websocket/watch::SocketWatch.stop::{closure#0}
+E0
+ahttp-server/websocket/watch::WatchState
+b[f64, f64]
+lnever
+nhttp-server/websocket/watch::SocketWatch.times::{closure#0}
+E0
+ai64
+bbool
+lnever
+nstd/prelude/sort::usize[].sort::{closure#0}
+E0
+anever[]
+bOptionU<never>
+lnever
+nstd/task/scope::taskScope::{closure#2}
+qvoid
+qnever
+E0
+aroom::Room<std/net/websocket/socket::WebSocket>
+bOption<string>
+lnever
+nserver::say::{closure#0}
+nserver::session::{closure#0}
+E0
+aroom::Room<std/net/websocket/socket::WebSocket>
+bstd/net/websocket/socket::WebSocket[]
+lnever
+nserver::say::{closure#1}
+nserver::session::{closure#1}
+E0
+aroom::Room<std/net/websocket/socket::WebSocket>
+b{ type: "refused"; reason: string } | { type: "welcome"; users: string[]; peers: std/net/websocket/socket::WebSocket[] }
+lnever
+nserver::join::{closure#0}
+E0
+ashared<std/prelude/sync::Mutex<http-server/h2/far_body::FarBody>>
+ai64
+bbool
+lnever
+nhttp-server/h2/far_writer::answerBell::{closure#1}
+E0
+astd/native/result::IoResult<u8>
+bvoid
+lnever
+nstd/net/tcp_sched::tcpReadableWithin::{closure#0}
+E0
+astd/net/http/fetch/request::Request
+ahttp-server/serve_info::ServeInfo
+bPromise<std/net/http/fetch/response::Response, std/io/error::IoError | std/net/url/errors::UrlError>
+lnever
+nserver::startChat::{closure#0}
+E0
+astd/net/http/fetch/request::Request
+ahttp-server/serve_info::ServeInfo
+bPromise<std/net/http/fetch/response::Response, std/io/error::IoError | std/net/url/errors::UrlError> | std/net/http/fetch/response::Response
+lnever
+nserver::startChat::{closure#1}
+E0
+astd/net/tcp_stream::TcpStream
+ai64
+bbool
+lnever
+nhttp-server/connection_limit::ConnectionLimit.enter::{closure#0}
+E0
+astd/net/tls/fd_table::TlsListen
+bdyn std/net/tls/fd_session::TlsSession
+lnever
+nstd/net/tls/fd_ops::accept::{closure#1}
+E0
+astd/net/tls/fd_table::TlsListen
+bu64
+lnever
+nstd/net/tls/fd_ops::listenerFd::{closure#0}
+nstd/net/tls/fd_ops::closeListener::{closure#0}
+nstd/net/tls/fd_ops::accept::{closure#0}
+E0
+astd/net/tls/held_engine::HeldEngine
+bbool
+lnever
+nstd/net/tls/engine_handle::errorIsCut::{closure#0}
+E0
+astd/net/tls/held_engine::HeldEngine
+bi64
+lnever
+nstd/net/tls/engine_handle::run::{closure#0}
+E0
+astd/net/tls/held_engine::HeldEngine
+bi64
+lstd/prelude/errors::Error
+nstd/net/tls/engine_handle::fill::{closure#0}
+nstd/net/tls/engine_handle::step::{closure#0}
+nstd/net/tls/engine_handle::ready::{closure#0}
+nstd/net/tls/engine_handle::seal::{closure#0}
+nstd/net/tls/engine_handle::shut::{closure#0}
+E0
+astd/net/tls/held_engine::HeldEngine
+bstring
+lnever
+nstd/net/tls/engine_handle::errorText::{closure#0}
+nstd/net/tls/engine_handle::errorCode::{closure#0}
+nstd/net/tls/engine_handle::alpn::{closure#0}
+E0
+astd/net/tls/x509/certificate::Certificate
+ai64
+bbool
+lnever
+nstd/net/tls/verify_message::unknownIssuerMessage::{closure#0}
+E0
+astd/net/websocket/keep_alive::Watch
+bbool
+lnever
+nstd/net/websocket/keep_alive::WebSocketKeepAlive.add::{closure#0}
+nstd/net/websocket/keep_alive::tick::{closure#0}
+E0
+astd/net/websocket/keep_alive::Watch
+bi64
+lnever
+nstd/net/websocket/keep_alive::ticks::{closure#0}
+E0
+astd/net/websocket/keep_alive::Watch
+bvoid
+lnever
+nstd/net/websocket/keep_alive::WebSocketKeepAlive.stop::{closure#0}
+E0
+astd/net/websocket/queue::SendQueue
+bOption<std/sync/channel::Channel<bool>>
+lnever
+nstd/net/websocket/writer::untilRoom::{closure#1}
+nstd/net/websocket/receive::other::{closure#0}
+nstd/net/websocket/writer::untilStopped::{closure#0}
+E0
+astd/net/websocket/queue::SendQueue
+bOption<u8[]>
+lnever
+nstd/net/websocket/writer::writeDirect::{closure#0}
+nstd/net/websocket/writer::drain::{closure#3}
+nstd/net/websocket/writer::flush::{closure#0}
+E0
+astd/net/websocket/queue::SendQueue
+bbool
+lnever
+nstd/net/websocket/writer::drain::{closure#2}
+nstd/net/websocket/writer::writeDirect::{closure#1}
+nstd/net/websocket/socket::wasCut::{closure#0}
+nstd/net/websocket/socket::fedStep::{closure#0}
+nstd/net/websocket/writer::finish::{closure#0}
+E0
+astd/net/websocket/queue::SendQueue
+bi64
+lnever
+nstd/net/websocket/socket::pushText::{closure#0}
+nstd/net/websocket/writer::untilRoom::{closure#0}
+nstd/net/websocket/receive::answer::{closure#0}
+nstd/net/websocket/receive::answer::{closure#1}
+nstd/net/websocket/writer::closeDown::{closure#0}
+nstd/net/websocket/keep_alive::tick::{closure#1}
+nstd/net/websocket/keep_alive::tick::{closure#2}
+nstd/net/websocket/keep_alive::goAway::{closure#0}
+E0
+astd/net/websocket/queue::SendQueue
+bstd/net/websocket/step::Step
+lnever
+nstd/net/websocket/socket::firstStep::{closure#0}
+nstd/net/websocket/socket::fedStep::{closure#1}
+nstd/net/websocket/receive::other::{closure#1}
+E0
+astd/net/websocket/queue::SendQueue
+bstring[]
+lnever
+nstd/net/websocket/topics::lose::{closure#0}
+nstd/net/websocket/writer::closeDown::{closure#1}
+E0
+astd/net/websocket/queue::SendQueue
+bvoid
+lnever
+nstd/net/websocket/writer::drain::{closure#0}
+nstd/net/websocket/writer::drain::{closure#1}
+nstd/net/websocket/receive::ReadTurn.[Symbol.dispose]::{closure#0}
+E0
+astd/net/websocket/topics::Topic
+bbool
+lnever
+nstd/net/websocket/topics::leave::{closure#1}
+nstd/net/websocket/topics::leave::{closure#3}
+E0
+astd/prelude/map::Map<string, shared<std/prelude/sync::Mutex<std/net/websocket/topics::Topic>>>
+bOptionU<shared<std/prelude/sync::Mutex<std/net/websocket/topics::Topic>>>
+lnever
+nstd/net/websocket/topics::leave::{closure#0}
+E0
+astd/prelude/map::Map<string, shared<std/prelude/sync::Mutex<std/net/websocket/topics::Topic>>>
+bvoid
+lnever
+nstd/net/websocket/topics::leave::{closure#2}
+E0
+astd/prelude/map::Map<u64, shared<std/prelude/sync::Mutex<dyn std/net/tls/fd_session::TlsSession>>>
+bOption<shared<std/prelude/sync::Mutex<dyn std/net/tls/fd_session::TlsSession>>>
+lnever
+nstd/net/tls/fd_table::findConn::{closure#0}
+nstd/net/tls/fd_table::takeConn::{closure#0}
+E0
+astd/prelude/map::Map<u64, shared<std/prelude/sync::Mutex<dyn std/net/tls/fd_session::TlsSession>>>
+bvoid
+lnever
+nstd/net/tls/fd_table::addConn::{closure#0}
+E0
+astd/prelude/map::Map<u64, shared<std/prelude/sync::Mutex<std/net/tls/fd_table::TlsListen>>>
+bOption<shared<std/prelude/sync::Mutex<std/net/tls/fd_table::TlsListen>>>
+lnever
+nstd/net/tls/fd_table::findListener::{closure#0}
+nstd/net/tls/fd_table::takeListener::{closure#0}
+E0
+astd/prelude/timers::TimerState
+bbool
+lnever
+nstd/prelude/timers::fireEvery::{closure#3}
+qnever
+E0
+astd/prelude/timers::TimerState
+bi32
+lnever
+nstd/prelude/timers::fireEvery::{closure#0}
+qnever
+nstd/prelude/timers::fireEvery::{closure#1}
+qnever
+nstd/prelude/timers::fireOnce::{closure#0}
+qnever
+nstd/prelude/timers::fireOnce::{closure#1}
+qnever
+E0
+astd/prelude/timers::TimerState
+bvoid
+lnever
+nstd/prelude/timers::newState::{closure#0}
+nstd/prelude/timers::fireEvery::{closure#2}
+qnever
+nstd/prelude/timers::Timer.unref::{closure#0}
+nstd/prelude/timers::Timer.clear::{closure#0}
+E0
+astd/sync/epoch/reclaim::Garbage
+bu64
+lnever
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qstd/prelude/sync::Mutex<std/sync/epoch/reclaim::Garbage>
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qstd/sync/epoch/reclaim::Chunk
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qfn(u64) => u64 throws never
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qfn(u64) => void throws never
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qfn(u64) => Promise<std/native/result::IoResult<u64>, never> throws never
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qfn(u64, u64) => Promise<std/native/result::IoResult<u8[]>, never> throws never
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qfn(u64, u64) => Promise<std/native/result::IoResult<string>, never> throws never
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qfn(u64, u8[], u64, u64) => std/native/result::IoResult<i64> throws never
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qfn(u64) => std/native/result::IoResult<u64> throws never
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qfn(u64) => Promise<std/native/status::IoStatus, never> throws never
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qfn(u64, u8[], u64, u64) => std/native/result::IoResult<u64> throws never
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qfn(u64, u8[], u64, u64) => u64 throws never
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qfn(u64, u64) => Promise<std/native/status::IoStatus, never> throws never
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qfn(u64, u64, i64) => Promise<std/native/result::IoResult<u8>, never> throws never
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qfn(u64, u8[], u64, u64) => Promise<std/native/status::IoStatus, never> throws never
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qfn(u64) => std/native/status::IoStatus throws never
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qfn(u64) => Promise<std/native/result::IoResult<string>, never> throws never
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qfn(u64) => bool throws never
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qstd/prelude/sync::Mutex<std/prelude/map::Map<string, shared<std/prelude/sync::Mutex<std/net/websocket/topics::Topic>>>>
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qstd/prelude/sync::Mutex<std/prelude/map::Map<u64, shared<std/prelude/sync::Mutex<dyn std/net/tls/fd_session::TlsSession>>>>
+nstd/sync/epoch/reclaim::retire::{closure#0}
+qstd/prelude/sync::Mutex<std/prelude/map::Map<u64, shared<std/prelude/sync::Mutex<std/net/tls/fd_table::TlsListen>>>>
+nstd/sync/epoch/reclaim::collect::{closure#0}
+E0
+astd/task/scope::GroupObj
+bu64
+lnever
+nstd/task/scope::TaskScope.constructor::{closure#0}
+qnever
+E0
+astd/task/scope::GroupObj
+bvoid
+lnever
+nstd/task/scope::taskScope::{closure#1}
+qvoid
+qnever
+E0
+astd/task/scope::TaskScope<never>
+bPromise<void, never>
+lnever
+nhttp-server/accept::acceptEach::{closure#0}
+qstd/prelude/errors::Error | std/prelude/errors::RangeError | std/prelude/errors::TypeError
+nhttp-server/accept::acceptOn::{closure#0}
+qstd/prelude/errors::Error | std/prelude/errors::RangeError | std/prelude/errors::TypeError
+nhttp-server/accept::acceptAll::{closure#0}
+qstd/prelude/errors::Error | std/prelude/errors::RangeError | std/prelude/errors::TypeError
+E0
+astd/task/signal::SignalObj
+bOption<std/task/signal::Kept>
+lnever
+nstd/task/signal::AbortSignal.abortWith::{closure#0}
+nstd/task/signal::AbortSignal.makeReason::{closure#0}
+nstd/task/signal::AbortSignal.keepFirst::{closure#0}
+E0
+astd/task/signal::SignalObj
+bu64
+lnever
+nstd/task/scope::taskScope::{closure#0}
+qvoid
+qnever
+nstd/task/signal::AbortSignal.constructor::{closure#0}
+E0
+astring
+bbool
+lnever
+nstd/net/websocket/handshake::checkResponse::{closure#2}
+E0
+astring
+ai64
+bbool
+lnever
+nstd/net/websocket/handshake::checkResponse::{closure#0}
+nstd/net/websocket/handshake::checkResponse::{closure#1}
+nstd/net/websocket/handshake::checkResponse::{closure#3}
+nstd/net/websocket/handshake::checkResponse::{closure#4}
+nstd/net/websocket/handshake::checkResponse::{closure#5}
+nstd/net/websocket/handshake::checkResponse::{closure#6}
+E0
+astring
+astring
+bbool
+lnever
+nstd/prelude/sort::string[].sort::{closure#1}
+E0
+astring[]
+bvoid
+lnever
+nstd/cli/arg_parser::ArgRun.addValue::{closure#0}
+E0
+au32
+ai64
+bstring
+lnever
+nstd/net/tls/verify_message::ipText::{closure#0}
+nstd/net/tls/verify_message::ipText::{closure#1}
+nstd/net/tls/verify_message::ipText::{closure#2}
+nstd/net/tls/verify_message::ipText::{closure#3}
+E0
+ausize
+ausize
+bbool
+lnever
+nstd/prelude/sort::usize[].sort::{closure#1}
+E0
+ausize
+ausize
+bi64
+lnever
+nstd/prelude/record_order::Record<K, V>.￿Symbol(recordPerm)::{closure#0}
+qstring
+qstring
+o0000000000000010010000000100000000000001000
+f000000100000000000001001100
