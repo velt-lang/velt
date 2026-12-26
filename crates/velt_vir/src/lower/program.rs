@@ -138,6 +138,7 @@ impl<'h> Cx<'h> {
             value_params: None,
             dispose_types: FxHashMap::default(),
             known_calls: None,
+            callee_nodes: FxHashMap::default(),
             callee_stores: FxHashMap::default(),
             readers: FxHashMap::default(),
             plain_returns: FxHashMap::default(),
