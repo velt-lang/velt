@@ -1,0 +1,106 @@
+plain 0 p
+plain 1 p1
+plain 3 p321
+plain 4 p4321
+plain 90 172
+plain 91 threw true stop 91
+chosen 0 b
+chosen 1 b1
+chosen 3 a321
+chosen 4 four
+chosen 90 172
+chosen 91 threw true stop 91
+rows 0 { name: 'row', n: 1, tags: [ 'first' ] }
+rows 1 { name: 'row', n: 2, tags: [ 'first', 't1' ] }
+rows 3 { name: 'row', n: 4, tags: [ 'first', 't3', 't2', 't1' ] }
+rows 4 { name: 'row', n: 5, tags: [ 'first', 't4', 't3', 't2', 't1' ] }
+rows 90 a row
+rows 91 threw true stop 91
+void 0 undefined
+void 1 undefined
+void 3 undefined
+void 4 undefined
+void 90 undefined
+void 91 threw true stop 91
+option 0 undefined
+option 1 one
+option 3 one
+option 4 one
+option 90 one
+option 91 threw true stop 91
+dropped 0 h0
+dropped 1 h11
+dropped 3 h3321
+dropped 4 h44321
+dropped 90 174
+dropped 91 threw true stop 91
+finally 0
+lasting 0 f
+finally 1
+lasting 1 f1
+finally 3
+lasting 3 f321
+finally 4
+lasting 4 f4321
+finally 90
+lasting 90 172
+finally 91
+lasting 91 threw true stop 91
+y0
+changed 0 x
+y1
+changed 1 x1
+y3
+changed 3 x321
+y4
+changed 4 x4321
+y90
+changed 90 172
+y91
+changed 91 threw true stop 91
+caught 0 c
+caught 1 c1
+caught 3 c321
+caught 4 c4321
+caught 90 172
+caught 91 caught 91
+again 0 g
+again 1 g1
+again 3 g321
+again 4 g4321
+again 90 172
+again 91 after1
+replaced 0 r|
+replaced 1 r1|1
+replaced 3 r321|321
+replaced 4 r4321|4321
+replaced 90 344
+replaced 91 threw true stop 91
+first 0 one
+first 1 one1
+first 3 one321
+first 4 one4321
+first 90 threw true stop 91
+first 91 threw true stop 91
+handed 0 l
+handed 1 l1
+handed 3 l321
+handed 4 l4321
+handed 90 172
+handed 91 threw true stop 91
+each 0 1,2
+each 1 2,3
+each 3 4,5
+each 4 5,6
+each 90 threw true stop 91
+each 91 threw true stop 91
+holder 0 row
+holder 1 row
+holder 3 row
+holder 4 row
+holder 90 row
+holder 91 threw true stop 91
+1 undefined
+a 1
+b undefined
+stop threw stop 7

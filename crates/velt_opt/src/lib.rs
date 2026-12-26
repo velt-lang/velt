@@ -115,8 +115,8 @@
 //! - `shared_exits`: after that, the drop glue of a counted object counts down without saving
 //!   registers: what drops its fields and frees it is a function of its own.
 //! - `return_slots`: right before `null_exits`, a call whose result the function only returns
-//!   writes it to the function's own return slot instead of a temporary, so LLVM can make the
-//!   call a jump.
+//!   writes it to the function's own return slot instead of a temporary, also where the callee may
+//!   throw and its error is only passed on, so LLVM can make the call a jump.
 //!
 //! Every pass keeps `Function::locs` aligned with the statements it edits (`srclocs`).
 //!
@@ -607,12 +607,18 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 if t.time("cold_calls", || cold_calls::run(&no_return, func)) {
                     t.time("simplify_cfg", || simplify_cfg::run(func));
                 }
+                // Before the ways out are shared: a call whose error is only passed on needs none.
+                if t.time("return_slots", || return_slots::run(aggs, func)) {
+                    t.time("dce", || dce::run(aggs, func));
+                    t.time("simplify_cfg", || simplify_cfg::run(func));
+                    if t.time("return_slots", || return_slots::join_returns(func)) {
+                        t.time("dce", || dce::run(aggs, func));
+                        t.time("simplify_cfg", || simplify_cfg::run(func));
+                    }
+                }
                 if fill.is_some_and(|f| t.time("thrown_exits", || thrown_exits::run(aggs, f, func)))
                 {
                     t.time("simplify_cfg", || simplify_cfg::run(func));
-                }
-                if t.time("return_slots", || return_slots::run(func)) {
-                    t.time("dce", || dce::run(aggs, func));
                 }
                 false
             });
