@@ -49,8 +49,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
     }
 
-    /// `(state: ptr)`: drop the module state at exit, slot by slot as the tuple's drop glue
-    /// would, a `weak` module `let`'s slot giving its target's slot up.
+    /// `(state: ptr)`: drop the module state at exit, slot by slot with the drop glue of its type,
+    /// a `weak` module `let`'s slot giving its target's slot up. The last slot goes first, as a
+    /// value's dispose reads variables declared before it more than later ones: those are there
+    /// still, and before a slot whose drop may run a dispose the ones from it on count as not
+    /// initialized any more, so reading one is a `ReferenceError` and never a value that is gone.
     pub(super) fn build_module_drop(cx: &'c mut super::Cx<'h>) -> Function {
         let slots = (cx.hir.module_state()).map(|m| m.slots.clone());
         let (slots, ty) = slots
@@ -64,11 +67,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
             hir::TyKind::Tuple(ts) => ts,
             _ => super::ice("module state is not a tuple"),
         };
-        for (i, (&d, &t)) in slots.iter().zip(&tys).enumerate() {
-            if lw.cx.left_out(i as u32) {
+        for (i, (&d, &t)) in slots.iter().zip(&tys).enumerate().rev() {
+            let i = i as u32;
+            if lw.cx.left_out(i) {
                 continue;
             }
-            let p = lw.field_place(&base, ty, i as u32);
+            if lw.cx.drop_may_dispose(t) {
+                lw.slots_ready(state, i128::from(i));
+            }
+            let p = lw.field_place(&base, ty, i);
             match lw.cx.weak_global(d) {
                 Some(read) => lw.weak_field_drop(p, read),
                 None => lw.drop_glue(p, t),
