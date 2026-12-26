@@ -180,7 +180,13 @@ impl Stored {
                 .collect(),
             seh_rets: seh_rets.clone(),
             unwind: unwind.transpose()?,
-            lines: lines.clone(),
+            lines: lines.clone().map(|mut l| {
+                // The file the function starts in goes without its name, as `start` does.
+                let own = own_file(program, refs);
+                let named = l.files.iter_mut().filter(|f| Some(f.as_str()) == own);
+                named.for_each(String::clear);
+                l
+            }),
             start,
             contained: *contained,
             uses: uses(notes, &number)?,
@@ -258,6 +264,12 @@ impl Stored {
             }
             None => crate::compile::NOWHERE,
         };
+        let mut lines = self.lines;
+        for file in lines.iter_mut().flat_map(|l| &mut l.files) {
+            if file.is_empty() {
+                *file = own_file(program, refs)?.to_string();
+            }
+        }
         let notes = self.uses.notes(refs)?;
         let sites = self.sites.iter().map(|s| Site {
             ret_addr: s.ret_addr,
@@ -274,12 +286,19 @@ impl Stored {
             seh_rets: self.seh_rets,
             hit: true,
             unwind,
-            lines: self.lines,
+            lines,
             start,
             contained: self.contained,
         };
         Some((compiled, notes))
     }
+}
+
+/// The path of the file the function starts in, which the same package has elsewhere on another
+/// machine or in another project.
+fn own_file<'a>(program: &'a Program, refs: &Refs) -> Option<&'a str> {
+    let start = refs.start()?;
+    program.files.get(start.file as usize).map(String::as_str)
 }
 
 /// The first of `refs` that is a call of the `ThreadLocal` extern `of` is one of.

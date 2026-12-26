@@ -212,12 +212,12 @@ impl Parts {
         }
     }
 
-    /// By the file the function starts in, and each from there: the code of a function that only moved is
-    /// as it was. Runs of statements are at one place, which is said once.
+    /// Each from where the function starts: the code of a function that only moved is as it was, also
+    /// one whose package lies elsewhere, so the path of its file is no part. Runs of statements are at one place, which is said once.
     fn lines(&mut self, table: &Table, program: &Program, func: &Function, start: Option<SrcLoc>) {
         self.bytes.push(u8::from(program.files.is_empty()));
         let file = start.and_then(|at| table.files.get(at.file as usize));
-        self.digest(file.unwrap_or(&0));
+        self.bytes.push(u8::from(file.is_some()));
         let mut run: Option<(Option<SrcLoc>, u32)> = None;
         for block in &func.locs {
             self.number(block.len() as u32);
