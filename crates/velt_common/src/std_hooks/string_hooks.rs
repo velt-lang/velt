@@ -147,6 +147,10 @@ macro_rules! with_string_hooks {
             str_hash_by_secret => lang_hooks_str_key, "strHashBySecret",
                 sig((&string, u64) -> u64), lowered, bench("map_get_utf8");
 
+            /// Which of a table's names a key is, for the members of a value held as `any`.
+            str_among => lang_hooks_str_key, "strAmong",
+                sig((&string, usize, usize) -> u64), lowered, bench("string_methods");
+
             // velt/lang/hooks/str_order: the order of strings (#2196), which lowering calls for a
             // comparison (`StrOrder`) and the prelude's `compareTo` by role.
             /// `a < b` and the other orderings of strings, `compareTo`: -1, 0 or 1 in UTF-16

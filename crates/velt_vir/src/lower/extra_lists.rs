@@ -8,6 +8,7 @@ use velt_common::std_hooks::Construct;
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any_reflect::{OP_COUNT, OP_NAME, OP_VALUE};
+use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
@@ -239,23 +240,16 @@ impl FnLower<'_, '_> {
         let Some(has) = self.has_extras(&vp, ty) else {
             return;
         };
-        let Some((d, _)) = self.plain_adt(ty) else {
-            return;
-        };
         let (all, own) = (self.new_block(), self.new_block());
         self.branch(has, all, own);
         self.switch_to(all);
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
-        // As `Object.keys` lists them: of an error, its own properties only.
-        let names = match self.cx.error_keys(d) {
-            Some(keys) => self.error_field_keys(&vp, ty, d, &keys),
-            None => {
-                let of_std = self.std_base_fields(d);
-                self.field_keys(Some(data), &vp, ty, d, of_std)
-            }
-        };
-        self.extras_list(&vp, ty, &names, false);
+        // The names, as `Object.keys` lists them.
+        let svt = self.cx.ty(sa);
+        let names = Place::local(self.temp(svt));
+        let args = vec![Operand::Copy(Place::local(data)), self.addr(names.clone())];
+        self.call_glue(Glue::AnyKeys, ty, args);
         let arr = self.content(&names, sa);
         let len = Operand::Copy(proj(&arr, Proj::Field(1)));
         let len = self.rvalue_temp(Ty::U64, Rvalue::Use(len));
