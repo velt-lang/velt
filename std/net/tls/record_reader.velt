@@ -20,6 +20,7 @@ import {
 import { HEADER, RecordCipher } from "velt/net/tls/record_cipher";
 import { transportError } from "velt/net/tls/transport_error";
 import { arrayMove } from "velt/lang/intrinsics/array";
+import { bytesAt } from "velt/net/tls/bytes_at";
 
 /** The content type change_cipher_spec. */
 export const CHANGE_CIPHER_SPEC: u8 = 20;
@@ -37,8 +38,8 @@ export const MORE: u16 = 256;
 /** The most content a record carries. */
 export const MAX_PLAIN: usize = 16384;
 const MAX_CIPHER: usize = 16384 + 256;
-// Room for two whole records, so one can be completed behind another.
-const BUFFER: usize = 2 * (5 + 16384 + 256);
+/** The size of the buffer: room for two whole records, so one can be completed behind another. */
+export const BUFFER: usize = 2 * (5 + 16384 + 256);
 
 /** Reads and opens the records of one connection. */
 export class RecordReader {
@@ -95,6 +96,27 @@ export class RecordReader {
   /** Copies `n` bytes of application data (at most `available()`) to `out[at..]`. */
   takeInto(out: u8[], at: usize, n: usize) {
     arrayMove(out, at, this.buf, this.pstart, n);
+    this.pstart += n;
+  }
+
+  /** Where the application data not yet handed out is. */
+  dataAt(): usize {
+    return bytesAt(this.buf, this.pstart);
+  }
+
+  /**
+   * Where `tryMore` puts what the transport has next once that data is dropped, or 0 when part of
+   * another record was read behind it.
+   */
+  nextAt(): usize {
+    return this.rstart == this.rend ? bytesAt(this.buf, 0) : 0;
+  }
+
+  /** Drops `n` bytes of it (at most `available()`), which the caller copied from `dataAt()`. */
+  drop(n: usize) {
+    if (n > this.available()) {
+      panic("ICE: TLS: more bytes taken than there are");
+    }
     this.pstart += n;
   }
 
@@ -292,8 +314,8 @@ export class RecordReader {
     throw new TlsFailure(d, `the ${this.peer} sent the alert ${alertName(d)} (${d})`, false);
   }
 
-  // Reads more of the transport behind the unread records: false at its end.
-  private async readMore(): Promise<bool> throws IoError {
+  /** Reads more of the transport behind the unread records: false at its end. */
+  async readMore(): Promise<bool> throws IoError {
     this.makeRoom();
     // `u8View`, not `subarray`, whose `extend` of `Array` can't load in the middle of a check.
     let got: number | null;

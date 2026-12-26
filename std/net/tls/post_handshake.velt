@@ -1,0 +1,29 @@
+// velt/net (internal): which messages after the handshake a TLS connection acts on
+// (std/net/tls/tls_engine.velt).
+
+import { TlsFailure, UNEXPECTED_MESSAGE } from "velt/net/tls/alert";
+import { KEY_UPDATE, NEW_SESSION_TICKET } from "velt/net/tls/client_handshake";
+import { afterHandshake12 } from "velt/net/tls/suites12";
+
+/**
+ * Whether post-handshake message `m` is a KeyUpdate to act on: TLS 1.2's are checked
+ * (`afterHandshake12`, `peerClient`: the peer is a client), a NewSessionTicket is ignored, and
+ * anything else is refused.
+ */
+export function isKeyUpdate(m: u8[], tls12: bool, peerClient: bool): bool {
+  if (tls12) {
+    afterHandshake12(m, peerClient);
+    return false;
+  }
+  const type = m[0];
+  if (type == NEW_SESSION_TICKET) {
+    return false;
+  }
+  if (type != KEY_UPDATE) {
+    throw new TlsFailure(
+      UNEXPECTED_MESSAGE,
+      `unexpected handshake message ${type} after the handshake`,
+    );
+  }
+  return true;
+}
