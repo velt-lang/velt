@@ -10,6 +10,7 @@
 mod users;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use std::collections::{HashMap, HashSet};
 use velt_common::{FileId, Span};
@@ -19,7 +20,7 @@ use velt_syntax::ast;
 /// The program's own files, as [`classify`] compares them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
-    files: HashMap<PathBuf, File>,
+    files: HashMap<PathBuf, Arc<File>>,
     /// Every other file of the build but std's (a fetched package's), by a hash of its text:
     /// any change to one is a change the body-edit fast path does not take.
     others: Vec<(PathBuf, u64)>,
@@ -139,7 +140,7 @@ impl Snapshot {
                 let kept = prev
                     .and_then(|p| p.files.get(path))
                     .filter(|f| f.src == src);
-                let file = kept.cloned().unwrap_or_else(|| File::of(src));
+                let file = kept.cloned().unwrap_or_else(|| Arc::new(File::of(src)));
                 (path.to_path_buf(), file)
             })
             .collect();
@@ -272,6 +273,10 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
         let (Some(a), Some(b)) = (old.files.get(path), new.files.get(path)) else {
             return Err(format!("{} was added or removed", path.display()));
         };
+        // Taken from the snapshot before: the same text.
+        if Arc::ptr_eq(a, b) {
+            continue;
+        }
         if a.rest != b.rest || a.defs.len() != b.defs.len() {
             return Err(format!(
                 "{}: a definition, comment or import outside the functions changed",
