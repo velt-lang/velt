@@ -81,10 +81,10 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
         return;
     }
     // Before any body is taken out of `cx.defs` below, so that every store is seen.
-    let lits = std::rc::Rc::new(super::targets::Literals::scan(cx));
+    let lits = super::WholeProgram::literals(cx);
     let roots: Vec<DefId> = list.iter().map(|x| x.closure).collect();
     let keyed = super::keyed::keyed_fields(cx, &lits, &roots);
-    let fed = std::rc::Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
+    let fed = std::rc::Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied()));
     let fed_sites = std::rc::Rc::new(keyed);
     let mut reported: FxHashSet<(DefId, String)> = FxHashSet::default();
     // Asked of each callback first, with answers kept from one to the next: a program's callbacks

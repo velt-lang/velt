@@ -8,7 +8,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::ctx::Ctx;
 use crate::hir::{DefId, LocalId, TyId};
 
+use super::fed::Field;
 use super::named::Dynamic;
+use super::targets::Literals;
 
 /// What the walks of one callback remember: whether a function changes its parameter (given
 /// whether the argument may be the captured value itself), and whether one returns new values.
@@ -63,6 +65,9 @@ pub(crate) struct WholeProgram {
     /// With how many definitions there were.
     below: RefCell<Option<(usize, Rc<Below>)>>,
     dynamic: OnceCell<Rc<Dynamic>>,
+    lits: OnceCell<Rc<Literals>>,
+    /// The fields some code stores a value that is not new in ([`super::fed::fed_fields`]).
+    fed: OnceCell<Option<Rc<FxHashSet<Field>>>>,
 }
 
 impl WholeProgram {
@@ -76,6 +81,30 @@ impl WholeProgram {
                 below
             }
         }
+    }
+
+    /// The function values and calls of the program ([`Literals::scan`]). Asked before a body is
+    /// taken out of `cx.defs`.
+    pub(super) fn literals(cx: &Ctx) -> Rc<Literals> {
+        (cx.local_async.lits)
+            .get_or_init(|| Rc::new(Literals::scan(cx)))
+            .clone()
+    }
+
+    /// The fields fed by `keyed` or by a store the code writes; `None`: any may be. Asked as
+    /// [`WholeProgram::literals`] is.
+    pub(super) fn fed(
+        cx: &mut Ctx,
+        keyed: impl Iterator<Item = Field>,
+    ) -> Option<FxHashSet<Field>> {
+        if cx.local_async.fed.get().is_none() {
+            let stored = super::fed::fed_fields(cx).map(Rc::new);
+            let _ = cx.local_async.fed.set(stored);
+        }
+        let stored = cx.local_async.fed.get()?.clone()?;
+        let mut fed = FxHashSet::clone(&stored);
+        fed.extend(keyed);
+        Some(fed)
     }
 
     /// What the program converts to dynamic values and back ([`super::named::dynamic`]).

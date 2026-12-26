@@ -69,7 +69,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     let Some(&first) = spans.first() else {
         return;
     };
-    let lits = std::rc::Rc::new(Literals::scan(cx));
+    let lits = super::WholeProgram::literals(cx);
     let of_types: FxHashSet<DefId> = installed.iter().map(|x| x.closure).collect();
     let mut roots: Vec<DefId> = installed.iter().map(|x| x.closure).collect();
     // A library's own calls run what it installed: the methods of an object it was given.
@@ -115,7 +115,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
         .filter(|&d| !cx.modules[cx.fn_info(d).module].is_std)
         .collect();
     let keyed = super::keyed::keyed_fields(cx, &lits, &code);
-    let fed = std::rc::Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
+    let fed = std::rc::Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied()));
     let mut ask = asking(&lits);
     ask.fed = fed.clone();
     let fns = isolate.fns.iter().map(|&d| (d, false));

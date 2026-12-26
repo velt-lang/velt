@@ -107,10 +107,9 @@ pub(super) fn named(cx: &Ctx) -> Named {
     for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
         let d = DefId(i as u32);
         let module = (cx.try_fn(d).map(|f| f.module)).or_else(|| cx.global(d).map(|g| g.module));
-        let types = match module.is_some_and(|m| cx.scopes[m].is_std) {
-            true => &mut std,
-            false => &mut own,
-        };
+        let is_std = module.is_some_and(|m| cx.scopes[m].is_std);
+        let types = if is_std { &mut std } else { &mut own };
+        // What this body adds: std's lists are emptied after each.
         let from = (
             types.extracted.len(),
             types.calls.len(),
@@ -122,40 +121,26 @@ pub(super) fn named(cx: &Ctx) -> Named {
             _ => {}
         }
         // A generic function's callers say what its type parameters are.
-        if own.extracted[from.0.min(own.extracted.len())..]
-            .iter()
-            .any(|&t| types::mentions_param(cx, t))
-        {
+        let open = |t: &TyId| types::mentions_param(cx, *t);
+        if types.extracted[from.0..].iter().any(open) {
             closes.insert(d);
         }
-        let converted = &own.converted.types[from.2.min(own.converted.types.len())..];
-        if converted.iter().any(|&t| types::mentions_param(cx, t)) {
+        if types.converted.types[from.2..].iter().any(open) {
             opens.insert(d);
         }
         let ours = module.is_some_and(|m| !in_library_module(cx, m));
-        for (to, args) in &own.calls[from.1.min(own.calls.len())..] {
+        for (to, args) in &types.calls[from.1..] {
             if ours {
                 app_calls.push((*to, args.clone()));
             }
-            if args.iter().any(|&t| types::mentions_param(cx, t)) {
+            if args.iter().any(open) {
                 passes.push((d, *to));
             }
         }
-        // What this body of std's added.
-        for t in std.converted.types.drain(..) {
-            if types::mentions_param(cx, t) {
-                opens.insert(d);
-            }
-        }
-        for t in std.extracted.drain(..) {
-            if types::mentions_param(cx, t) {
-                closes.insert(d);
-            }
-        }
-        for (to, args) in std.calls.drain(..) {
-            if args.iter().any(|&t| types::mentions_param(cx, t)) {
-                passes.push((d, to));
-            }
+        if is_std {
+            types.converted.types.clear();
+            types.extracted.clear();
+            types.calls.clear();
         }
     }
     let mut grew = true;
@@ -166,20 +151,23 @@ pub(super) fn named(cx: &Ctx) -> Named {
             grew |= closes.contains(to) && closes.insert(*d);
         }
     }
-    let mut found = Converts::new(&texts);
-    code(cx, &|m| !cx.scopes[m].is_std, &mut found);
-    let mut converted = found.types;
-    let mut dynamic = match dynamic_from_packages(cx) {
-        true => converted.clone(),
-        false => {
-            let mut found = Converts::new(&texts);
-            code(cx, &|m| !in_library_module(cx, m), &mut found);
-            for (_, args) in app_calls.iter().filter(|(d, _)| opens.contains(d)) {
-                found.types.extend(args);
-            }
-            found.types
-        }
+    let of = |takes: &dyn Fn(usize) -> bool| {
+        let mut found = Converts::new(&texts);
+        code(cx, takes, &mut found);
+        found.types
     };
+    // The app's own, then its packages'.
+    let mut dynamic = of(&|m| !in_library_module(cx, m));
+    let mut converted = of(&|m| in_library_module(cx, m) && !cx.scopes[m].is_std);
+    converted.extend(&dynamic);
+    match dynamic_from_packages(cx) {
+        true => dynamic.clone_from(&converted),
+        false => {
+            for (_, args) in app_calls.iter().filter(|(d, _)| opens.contains(d)) {
+                dynamic.extend(args);
+            }
+        }
+    }
     for (_, args) in own.calls.iter().filter(|(d, _)| opens.contains(d)) {
         converted.extend(args);
     }
