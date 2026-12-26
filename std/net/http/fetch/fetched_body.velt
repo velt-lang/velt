@@ -1,0 +1,24 @@
+// velt/net/http (internal): what a `Response` (response.velt) asks of the response `fetch` received
+// for it (`Fetched` of `#http-transport`). An interface, so that a program that makes responses and
+// never fetches, as a server is, compiles none of the client: its HTTP/2 and its decoders.
+
+import { IoError } from "velt/io/error";
+import { AbortError } from "velt/task";
+
+/** A received response's head and body (`Fetched`, client/fetched.velt and client/transport/js_fetched.velt). */
+export interface FetchedBody {
+  /** The server's reason phrase, else the standard one for the status. */
+  statusText(): string;
+  /** The headers, `[name, value, …]`, names lowercase. */
+  headers(): string[];
+  /** Whether the body arrives decoded (its `content-encoding` no longer applies). */
+  decoded(): bool;
+  /** The whole body, decoded. */
+  bytes(): Promise<u8[]> throws IoError | AbortError;
+  /** The whole body as text: UTF-8, invalid bytes as U+FFFD, a byte order mark dropped. */
+  text(): Promise<string> throws IoError | AbortError;
+  /** The next decoded piece of the body (at most 64 KiB); `[]` once it is complete. */
+  chunk(): Promise<u8[]> throws IoError | AbortError;
+  /** Closes the connection of a body nobody finished reading. */
+  close(): void;
+}

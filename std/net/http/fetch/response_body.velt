@@ -7,7 +7,7 @@ import { utf8DecodeLossy, utf8Encode } from "velt/encoding";
 import { collect, impliedType } from "velt/net/http/fetch/body";
 import { BodyStream } from "velt/net/http/fetch/body_stream";
 import { Headers } from "velt/net/http/fetch/headers";
-import { Fetched } from "#http-transport";
+import { FetchedBody } from "velt/net/http/fetch/fetched_body";
 import { BodyKind, ResponseParts } from "velt/net/http/fetch/parts";
 import { tee } from "velt/net/http/fetch/tee";
 import { Response } from "velt/net/http/fetch/response";
@@ -304,9 +304,9 @@ function connectionNames(list: string[]): string[] {
  * body nobody finished reading.
  */
 class Held {
-  fetched: Fetched;
+  fetched: FetchedBody;
 
-  constructor(fetched: Fetched) {
+  constructor(fetched: FetchedBody) {
     this.fetched = fetched;
   }
 
