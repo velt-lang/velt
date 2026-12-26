@@ -184,7 +184,7 @@ unit_fields! {
         recursive,
         // The app's alone: empty in std's unit.
         jsx, once_diags, poisoned, added_defs, union_written, decl_spelling,
-        shared_shapes, never_seen,
+        shared_shapes, never_seen, kept_lists,
     ],
 }
 

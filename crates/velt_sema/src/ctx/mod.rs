@@ -675,6 +675,8 @@ pub(crate) struct Ctx<'m> {
     pub delegate_closes: rustc_hash::FxHashMap<velt_common::Span, bool>,
     /// Functions hidden into types listing fewer parameters, and widenings (`crate::fn_hiding`).
     pub fn_hiding: Vec<crate::fn_hiding::Event>,
+    /// The functions listing the values of objects with keys their types lack (`body/expr/kept_lists.rs`).
+    pub(crate) kept_lists: Vec<crate::body::expr::kept_lists::KeptList>,
     /// Objects converted by copying their fields, and telling writes (`crate::object_copies`).
     pub object_copies: crate::object_copies::Copies,
     /// What bodies do that lets a program hold an array method under another name.

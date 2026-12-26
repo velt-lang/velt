@@ -2401,6 +2401,12 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   (`tupleViewAt`, converted unless `tupleViewKeeps` finds the same value). A write writes the
   element, then that element only to the original (`tupleViewSet`, a `TypeError` when the
   original cannot hold the value, as for array views): the mirror's other elements may be stale. Any other access to the contents brings every element up to date.
+  A conversion converts every element at once, but for the pairs `Object.entries` gives of an
+  object with keys its type lacks: `TupleView.read` has a bit for each element the mirror
+  holds, and another is converted where a read reaches it (velt_vir `lazy_parts.rs`). A name
+  that a pattern binds to such an element is an `any` (velt_sema `kept_pairs.rs`): a `Binding` of
+  type `any` in a `Tuple` pattern whose element has another type takes the original's element, and
+  each read of the name is `AnyTo(T, Share(v))`.
   The runtime's table of array views (rt_abi.md "Views") holds tuple views too, keyed by the
   original's data pointer and the view type, so two conversions of one value give one box. A
   view converts to `any` as its `target`. It drops its elements, the view object and its table

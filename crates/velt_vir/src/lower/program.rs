@@ -31,6 +31,7 @@ impl<'h> Cx<'h> {
             fn_views: None,
             std_fns: std::cell::OnceCell::new(),
             keeps_roots: std::cell::OnceCell::new(),
+            lazy_tuples: std::cell::OnceCell::new(),
             link_slots: std::cell::OnceCell::new(),
             prelude_defs: std::cell::OnceCell::new(),
             weak_targets: std::cell::OnceCell::new(),
