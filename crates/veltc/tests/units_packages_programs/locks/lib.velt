@@ -1,0 +1,28 @@
+// Each runs what the program's object does as text or JSON while it holds a lock.
+export type Kept = { n: number };
+export function text(m: Mutex<Kept>, x: unknown): string {
+  return m.with((v) => `${v.n} ${String(x)}`);
+}
+export function json<T>(m: Mutex<Kept>, x: T): string {
+  return m.with((v) => `${v.n} ${JSON.stringify(x)}`);
+}
+export function part<T>(m: Mutex<Kept>, x: T): string {
+  return m.with((v) => `${v.n} ${x}`);
+}
+export class Board {
+  on: RwLock<number> = new RwLock<number>(3);
+  shown<T>(x: T): string {
+    return this.on.read((v) => `${v} ${x}`);
+  }
+  set<T>(x: T): string {
+    return this.on.write((v) => `${v}${x}`);
+  }
+}
+export function named(m: Mutex<Kept>, x: any): string {
+  return m.with((v) => `${v.n} ${x.name}`);
+}
+export function rename(m: Mutex<Kept>, x: any): void {
+  m.with((v) => {
+    x.name = `p${v.n}`;
+  });
+}
