@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "packages": [
+    {
+      "name": "menus",
+      "version": "0.1.0",
+      "source": "path+_menus"
+    },
+    {
+      "name": "tools",
+      "version": "0.1.0",
+      "source": "path+_tools"
+    }
+  ]
+}
