@@ -268,10 +268,15 @@ count of 1 is the last reference; any other is decremented, and an object with n
 that a collection is due and never collects). A due collection starts in `cycleSafepoint()`,
 called before the allocation of each `new` of a tracked class in the program's own code (never
 std's), and before a call copies what its closure captured (cycles.md). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
-is called between `cycleHold()` and `cycleUnhold()`, also when a panic leaves it: no collection
+is called between `cycleHold()` and `cycleUnhold(before)`, which is given the first's result, also when a panic leaves it: no collection
 starts in between. The callback of a `with`, `write` or exclusive `read` whose lock may hold a tracked object
-runs between `cycleLocked()` and `cycleUnlocked()`, also when a panic leaves it: `cycleAdopt` does nothing
-in between, and no collection starts. Its free empties its slot inline: the slot's first word (its object) is set
+runs between `cycleLocked(at, open)` and `cycleUnlocked(before)` (`cycleUnlockedUnwinding(before)` where a panic
+leaves it), and so does that of a shared `read` whose code makes tracked objects around what the lock holds:
+`at` is the address of the lock's `suspects` word, `open` 1 where the callback can reach a tracked object that
+is not behind the lock, and the result of the first goes to the second. In between, `cycleAdopt` adds to the
+set that word leads to or to one of the callback's own (cycles_callback.velt), and no collection of a task's
+set starts. Before the value of a lock with a set drops, `cycleLockGone(at)` gives its set up. A tracked
+object's free empties its slot inline: the slot's first word (its object) is set
 to 0. A transfer that moves it in place to another task calls `cycleUntrack(obj)` for that, which clears its slot
 number too. A
 slot is two words, object and descriptor, whose upper 16 bits are a count used by collections (0 in
