@@ -19,7 +19,7 @@ use crate::driver::{self, BuildOptions, Session};
 
 /// For tests: a host with this set crashes when asked to reload, as one whose swap faults
 /// would: `segv` by a write to an inaccessible page once the build is done, anything else by an
-/// abort at once.
+/// abort at once; with `exit` its program ends while it does.
 pub const CRASH_ON_RELOAD_ENV: &str = "VELT_DEV_CRASH_ON_RELOAD";
 
 /// Answer reload requests on `channel` on a background thread for the life of the program;
@@ -43,6 +43,7 @@ pub fn serve_reloads(
             while let Ok(changed) = wait_reload(&channel) {
                 step(Step::Started);
                 match crash.as_deref() {
+                    Some("exit") => super::host::ending(),
                     Some("segv") => FAULT_IN_SWAP.store(true, Ordering::Relaxed),
                     Some(_) => std::process::abort(),
                     None => {}
@@ -59,6 +60,12 @@ pub fn serve_reloads(
                     reload(&mut session, &opts, flags, &mut carried, &changed)
                 };
                 step(Step::Done);
+                if super::host::is_ending() {
+                    if crash.as_deref() == Some("exit") {
+                        std::process::exit(0);
+                    }
+                    break;
+                }
                 if reply_reload(&channel, &reply).is_err() {
                     break;
                 }
@@ -317,6 +324,7 @@ fn attempt(
     // Values the running code made that the new code would count, free or call differently
     // (a class that is counted in one version only, #2653): only a restart is safe.
     let changed = (next.as_ref()).and_then(|next| running.representation_change(next));
+    let mut edited = vec![];
     if program.is_ok() {
         let own = match snapshot.take().filter(|_| warm) {
             Some(own) => own,
@@ -325,6 +333,9 @@ fn attempt(
             }
         };
         let interfaces = sess.interfaces.take();
+        if let Some(before) = &carried.own {
+            edited = super::edits::functions(before, &own, &opts.input);
+        }
         if let (true, Some(before)) = (verbose, &carried.own) {
             let edit = super::edits::classify(before, &own);
             crate::style::line(format_args!("velt dev: edit: {edit}"));
@@ -396,6 +407,10 @@ fn attempt(
     }
     let start = Instant::now();
     let mut steps = vec![];
+    if let Some(memory) = crate::driver::memory::read() {
+        session.memory_is(memory.rss);
+    }
+    session.edited_are(edited);
     let outcome = match sess.dev_changed.take() {
         Some(changed) => session.reload_changed(&program, &changed, &mut steps),
         None => session.reload_timed(&program, &mut steps),
@@ -407,6 +422,15 @@ fn attempt(
         return None;
     }
     carried.seed = next;
+    if verbose && !session.made_again().is_empty() {
+        let names = session.made_again();
+        let some = names[..names.len().min(5)].join(", ");
+        let more = match names.len() {
+            0..=5 => String::new(),
+            n => format!(" and {} more", n - 5),
+        };
+        crate::style::line(format_args!("velt dev: made again: {some}{more}"));
+    }
     // The hook library's calls out reach the swapped-in version (`calls_out.rs`).
     crate::dev::calls_out::reloaded(session, &outcome);
     // The version taken in is what the next splice changes.

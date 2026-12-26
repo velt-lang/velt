@@ -61,6 +61,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn promise_widen(&mut self, p: &hir::Expr, ty: TyId, start: bool) -> Operand {
         let view = std::mem::take(&mut self.view_widen);
         let (from, to) = (self.sub(p.ty), self.sub(ty));
+        if start && from == to && matches!(p.kind, hir::ExprKind::Call { .. }) {
+            // Nothing to convert, and the call's promise is kept: started here only where its
+            // callee left it unstarted, as without the conversion (start.rs).
+            return self.expr(p);
+        }
         let fut = self.held_promise(p);
         if self.dead() {
             return unit();

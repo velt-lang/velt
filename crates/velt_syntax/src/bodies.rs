@@ -1,6 +1,7 @@
 //! The code of a top-level declaration that can change without changing the declaration: the
-//! bodies of a function, of a type's constructor and methods, and of the function literals in the
-//! initializer of a `const`, a `let` or a static field (`const App = component(() => { … })`).
+//! bodies of a function, of a type's constructor and methods, and of the initializer of a `const`, a
+//! `let` or a static field: all of one that makes its value (`const CARD = { gap: 5 }`,
+//! `const App = component(() => { … })`), of any other the function literals in it.
 //! `velt dev` tells an edit of these from any other, and leaves room for it
 //! (docs/internals/design/dev-warm-front-end.md).
 
@@ -71,8 +72,34 @@ pub fn bodies<'a>(src: &str, item: &'a ast::Item) -> Vec<Body<'a>> {
     out
 }
 
-/// The bodies of the outermost function literals in `e`.
+/// Is the initializer `e` an object or a call, whose value the code that uses the variable doesn't
+/// hold a copy of?
+fn is_made(mut e: &ast::Expr) -> bool {
+    while let ExprKind::Paren(x) | ExprKind::NonNull(x) | ExprKind::Cast { expr: x, .. } = &e.kind {
+        e = x;
+    }
+    matches!(
+        &e.kind,
+        ExprKind::Object(_)
+            | ExprKind::StructLit { .. }
+            | ExprKind::New { .. }
+            | ExprKind::Call { .. }
+    )
+}
+
+/// The body or bodies of the initializer `e` (module docs): it, or the outermost function literals
+/// in it.
 fn literals<'a>(src: &str, of: Owner<'a>, e: &'a ast::Expr, out: &mut Vec<Body<'a>>) {
+    if is_made(e)
+        && (src.get(e.span.lo as usize..e.span.hi as usize)).is_some_and(|t| !t.is_empty())
+    {
+        out.push(Body {
+            of,
+            span: e.span,
+            room_at: e.span.hi,
+        });
+        return;
+    }
     struct Literals(Vec<(Span, bool)>);
     impl<'a> Visit<'a> for Literals {
         fn function(&mut self, _: &'a ast::FnSig, body: &'a ast::Block) {
@@ -125,7 +152,9 @@ class C {
   constructor() { }
   get v(): number { return 2; }
 }
-const a = wrap({ on: (e: number) => e + 1, off: () => { const g = () => { }; g(); } }, () => (2));
+const a = [(e: number) => e + 1, () => { const g = () => { }; g(); }, () => (2)];
+const w = wrap({ on: () => 1 }, 2);
+const o = ({ gap: 1 } as Gap);
 const b = 5;
 let c = function* () { yield 1; };
 ";
@@ -136,7 +165,7 @@ let c = function* () { yield 1; };
             for b in bodies(src, item) {
                 let text = &src[b.span.lo as usize..b.span.hi as usize];
                 let rest = &src[b.room_at as usize..b.span.hi as usize];
-                assert_eq!(rest, if text.starts_with('{') { "}" } else { "" });
+                assert_eq!(rest, if text.starts_with("{ ") { "}" } else { "" });
                 found.push(text);
             }
         }
@@ -148,6 +177,8 @@ let c = function* () { yield 1; };
             "e + 1",
             "{ const g = () => { }; g(); }",
             "(2)",
+            "wrap({ on: () => 1 }, 2)",
+            "({ gap: 1 } as Gap)",
             "{ yield 1; }",
         ];
         assert_eq!(found, all);

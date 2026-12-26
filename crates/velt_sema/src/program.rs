@@ -294,9 +294,9 @@ fn build(
     let c_callbacks = c_callbacks(&cx);
     let string_sites = cx.string_sites();
     let code_written = crate::ownership::code_written(&cx);
-    let extended = crate::extra_keys::extended(&mut cx);
+    let mut extended = crate::extra_keys::extended(&mut cx);
     let (extra_keys, extra_sources) =
-        crate::extra_keys::program_types(&mut cx, &hooks_demanded, &extended);
+        crate::extra_keys::program_types(&mut cx, &hooks_demanded, &mut extended);
     let source_members = match (&dyn_members, extra_keys.is_empty()) {
         (Some(m), false) => crate::extra_keys::source_members(&cx, m, &extra_keys),
         _ => vec![],

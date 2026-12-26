@@ -62,17 +62,17 @@ export async function connection<E>(
   stopped: AbortSignal,
   h2: H2Options | null = null,
   tls: bool = false,
-): Promise<void> {
+): Promise<bool> {
   if (h2 != null && tls) {
     try {
       if ((await conn.alpnProtocol()) == "h2") {
         await serveH2(conn, [], h2, stopped, handler);
-        return;
+        return false;
       }
     } catch (e) {
       // The handshake failed.
       conn.close();
-      return;
+      return false;
     }
   }
   const parser = new Parser(maxHead, maxBody, limits.maxHeaders, limits.classes);
@@ -165,7 +165,7 @@ export async function connection<E>(
           if (parser.buf.utf8Equals("PRI", parser.pos, parser.pos + 3)) {
             waits.close();
             await serveH2(conn, parser.take(parser.available()), h2, stopped, handler);
-            return;
+            return false;
           }
           first = false;
         }
@@ -240,8 +240,7 @@ export async function connection<E>(
               if (failed) {
                 await closeFailedSocket(res);
               }
-              limits.connections?.with((l) => l.take(conn));
-              return;
+              return true;
             }
             if (!res.sent()) {
               res.send("");
@@ -320,4 +319,5 @@ export async function connection<E>(
   }
   await takenOrDropped(conn, limits.writeMs);
   conn.close();
+  return false;
 }
