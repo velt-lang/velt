@@ -777,11 +777,9 @@ impl FnCx<'_, '_> {
                 self.await_expr(inner, exp, span)
             }
             A::Yield { arg, delegate } => self.yield_expr(arg.as_deref(), *delegate, span),
-            // `xs as const`: TS narrows the type to literals and `readonly`; the value is the
-            // same (`readonly_arrays::as_const`).
+            // `xs as const`: a narrower type of the same value (`readonly_arrays::as_const`).
             A::Cast { expr, ty } if member::is_as_const(ty) => self.as_const(expr, exp, want),
-            // `o as this` in a method declared `: this`: a plain cast, noted for a `const`
-            // holding it that the method returns (`this_type::asserted_return`).
+            // `o as this` where `this` is returned: noted (`this_type::asserted_return`).
             A::Cast { expr, ty } if self.is_this_assertion(expr, ty) => {
                 let h = self.cast(expr, ty, want, span);
                 self.this_cast_spans.insert(h.span);
