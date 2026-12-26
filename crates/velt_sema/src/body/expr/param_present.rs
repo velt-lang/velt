@@ -13,7 +13,7 @@ impl FnCx<'_, '_> {
     /// parameter `T`'s, the match keeps its two arms, so an instance whose `T` can't hold the
     /// nothing keeps the code of any other `x!`; where it can ([`Self::holds_nothing`]), a present
     /// value that is a nothing itself is taken by an arm of its own, and a missing one gives `T`'s.
-    pub(super) fn non_null_present(
+    pub(crate) fn non_null_present(
         &mut self,
         h: hir::Expr,
         msg: &str,

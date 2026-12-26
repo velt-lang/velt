@@ -1,0 +1,618 @@
+// Changes made after a `spawn` that lose nothing, each beside a task that has a copy (#6552): what the
+// task reads by then, reads another part of, or gets as it was. Node prints the same.
+import { channel, type Channel } from "velt/sync";
+
+class C {
+  n = 0;
+  id = 1;
+  tag = "t";
+  xs: number[] = [];
+  sub: Sub = new Sub();
+  reset(): void {
+    this.n = 0;
+  }
+}
+
+class Sub {
+  k = 0;
+}
+
+class Cache {
+  n = 0;
+  hits = 0;
+  hit(): void {
+    this.hits += 1;
+  }
+}
+
+class J {
+  done = false;
+  count = 0;
+}
+
+async function orderBeforeCase(): Promise<void> {
+  async function g(): Promise<number> {
+    await sleep(1);
+    return 1;
+  }
+  async function f(c: C): Promise<number> {
+    return c.n + (await g());
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    c.n = 5;
+    const t = spawn(f(c));
+    c.n = 50;
+    console.log(await t, c.n);
+  }
+  await main();
+}
+
+async function localCopyCase(): Promise<void> {
+  async function f(c: C): Promise<number> {
+    const { n } = c;
+    await sleep(1);
+    return n;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const t = spawn(f(c));
+    c.n = 5;
+    console.log(await t, c.n);
+  }
+  await main();
+}
+
+async function restParamCase(): Promise<void> {
+  async function f(...cs: C[]): Promise<number> {
+    const n = cs[0].n;
+    await sleep(1);
+    return n;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const t = spawn(f(c, c));
+    c.n = 5;
+    console.log(await t, c.n);
+  }
+  await main();
+}
+
+async function setInTaskCase(): Promise<void> {
+  async function f(c: C): Promise<number> {
+    await sleep(1);
+    c.n = 2;
+    return c.n;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const t = spawn(f(c));
+    c.n = 5;
+    console.log(await t);
+  }
+  await main();
+}
+
+async function earlyReturnCase(): Promise<void> {
+  async function f(c: C, quick: boolean): Promise<number> {
+    if (quick) {
+      return 0;
+    }
+    await sleep(1);
+    return c.n;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const t = spawn(f(c, true));
+    c.n = 5;
+    console.log(await t, c.n);
+  }
+  await main();
+}
+
+async function tryReadCase(): Promise<void> {
+  async function f(c: C): Promise<number> {
+    try {
+      await sleep(1);
+      throw new Error("x");
+    } catch {
+      return 7;
+    } finally {
+      console.log("f");
+    }
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const t = spawn(f(c));
+    c.n = 5;
+    console.log(await t, c.n);
+  }
+  await main();
+}
+
+async function undoneCase(): Promise<void> {
+  async function f(c: C): Promise<number> {
+    await sleep(1);
+    return c.n;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const t = spawn(f(c));
+    c.n = 5;
+    console.log(c.n);
+    c.n = 0;
+    console.log(await t);
+  }
+  await main();
+}
+
+async function undoneMethodCase(): Promise<void> {
+  async function f(c: C): Promise<number> {
+    await sleep(1);
+    return c.n;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const t = spawn(f(c));
+    c.n = 5;
+    console.log(c.n);
+    c.reset();
+    console.log(await t);
+  }
+  await main();
+}
+
+async function undoneVarCase(): Promise<void> {
+  async function f(c: C): Promise<number> {
+    await sleep(1);
+    return c.n;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const old = c.n;
+    const t = spawn(f(c));
+    c.n++;
+    console.log(c.n);
+    c.n--;
+    console.log(await t);
+  }
+  await main();
+}
+
+async function pollMaxCase(): Promise<void> {
+  async function f(c: C): Promise<number> {
+    let i = 0;
+    while (c.n < 1 && i < 3) {
+      i++;
+      await sleep(1);
+    }
+    return i;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const t = spawn(f(c));
+    console.log(await t);
+    c.n = 5;
+    console.log(c.n);
+  }
+  await main();
+}
+
+async function pollEndedCase(): Promise<void> {
+  async function f(c: C, go: Channel<number>): Promise<number> {
+    while (c.n < 1) {
+      const v = await go.receive();
+      if (v === null) {
+        return 1;
+      }
+    }
+    return 2;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const go = channel<number>(1);
+    const t = spawn(f(c, go));
+    go.close();
+    const r = await t;
+    c.n = 5;
+    console.log(r, c.n);
+  }
+  await main();
+}
+
+async function controllerCase(): Promise<void> {
+  async function f(s: AbortSignal): Promise<string> {
+    while (!s.aborted) {
+      await sleep(1);
+    }
+    return "stopped";
+  }
+  async function main(): Promise<void> {
+    const c = new AbortController();
+    const t = spawn(f(c.signal));
+    await sleep(3);
+    c.abort();
+    console.log(await t);
+  }
+  await main();
+}
+
+async function spawnAwaitedAllCase(): Promise<void> {
+  async function f(c: C): Promise<number> {
+    await sleep(1);
+    return c.n;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const r = await Promise.all([spawn(f(c)), spawn(f(c))]);
+    c.n = 5;
+    console.log(r.join(), c.n);
+  }
+  await main();
+}
+
+async function spawnThenCase(): Promise<void> {
+  async function f(c: C): Promise<number> {
+    await sleep(1);
+    return c.n;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const t = spawn(f(c));
+    const v = await t;
+    c.n = v + 5;
+    console.log(c.n);
+  }
+  await main();
+}
+
+async function spawnOtherWaitCase(): Promise<void> {
+  async function f(c: C, ch: Channel<number>): Promise<number> {
+    const n = c.n;
+    await ch.send(n);
+    await sleep(1);
+    return n;
+  }
+  async function main(): Promise<void> {
+    const ch = channel<number>(1);
+    const c = new C();
+    const t = spawn(f(c, ch));
+    console.log(await ch.receive());
+    c.n = 5;
+    console.log(await t, c.n);
+  }
+  await main();
+}
+
+async function replacedSubCase(): Promise<void> {
+  async function f(s: Sub): Promise<number> {
+    await sleep(1);
+    return s.k;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const t = spawn(f(c.sub));
+    c.sub = new Sub();
+    c.sub.k = 5;
+    console.log(await t, c.sub.k);
+  }
+  await main();
+}
+
+async function xsReplacedCase(): Promise<void> {
+  async function f(xs: number[]): Promise<number> {
+    await sleep(1);
+    return xs.length;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    c.xs.push(1);
+    const t = spawn(f(c.xs));
+    c.xs = [];
+    c.xs.push(2, 3);
+    console.log(await t, c.xs.length);
+  }
+  await main();
+}
+
+async function xsSameLenCase(): Promise<void> {
+  async function f(xs: number[]): Promise<number> {
+    await sleep(1);
+    return xs.length;
+  }
+  async function main(): Promise<void> {
+    const xs = [3, 1];
+    const t = spawn(f(xs));
+    xs.sort();
+    console.log(await t, xs.join());
+  }
+  await main();
+}
+
+async function xsReverseCase(): Promise<void> {
+  async function f(xs: number[]): Promise<number> {
+    await sleep(1);
+    return xs.length;
+  }
+  async function main(): Promise<void> {
+    const xs = [3, 1];
+    const t = spawn(f(xs));
+    xs.reverse();
+    xs[0] = 9;
+    xs.fill(1);
+    console.log(await t, xs.join());
+  }
+  await main();
+}
+
+async function pushPopCase(): Promise<void> {
+  async function f(xs: number[]): Promise<number> {
+    await sleep(1);
+    return xs.length;
+  }
+  async function main(): Promise<void> {
+    const xs = [3, 1];
+    const t = spawn(f(xs));
+    xs.push(2);
+    console.log(xs.length);
+    xs.pop();
+    console.log(await t);
+  }
+  await main();
+}
+
+async function neverReadCase(): Promise<void> {
+  async function f(c: C): Promise<void> {
+    await sleep(1);
+    if (c.n > 100) {
+      console.log("big");
+    }
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const t = spawn(f(c));
+    c.id = 5;
+    await t;
+    console.log(c.id);
+  }
+  await main();
+}
+
+async function sortLen2Case(): Promise<void> {
+  async function f(xs: number[]): Promise<string> {
+    await sleep(1);
+    return "of " + xs.length;
+  }
+  async function main(): Promise<void> {
+    const xs = [3, 1, 2];
+    const t = spawn(f(xs));
+    xs.sort((a, b) => a - b);
+    console.log(xs[0], await t);
+  }
+  await main();
+}
+
+async function reverseLenCase(): Promise<void> {
+  async function f(xs: number[]): Promise<string> {
+    await sleep(1);
+    return "of " + xs.length;
+  }
+  async function main(): Promise<void> {
+    const xs = [3, 1, 2];
+    const t = spawn(f(xs));
+    xs.reverse();
+    console.log(xs[0], await t);
+  }
+  await main();
+}
+
+async function fillLenCase(): Promise<void> {
+  async function f(xs: number[]): Promise<string> {
+    await sleep(1);
+    return "of " + xs.length;
+  }
+  async function main(): Promise<void> {
+    const xs = [3, 1, 2];
+    const t = spawn(f(xs));
+    xs.fill(0);
+    console.log(xs[0], await t);
+  }
+  await main();
+}
+
+async function awaitedByHandCase(): Promise<void> {
+  async function f(c: C, done: Channel<number>): Promise<void> {
+    await sleep(1);
+    await done.send(c.n);
+  }
+  async function main(): Promise<void> {
+    const done = channel<number>(1);
+    const c = new C();
+    const t = spawn(f(c, done));
+    const v = await done.receive();
+    c.n = 5;
+    await t;
+    console.log(v, c.n);
+  }
+  await main();
+}
+
+async function methodSameCase(): Promise<void> {
+  async function f(c: Cache): Promise<number> {
+    await sleep(1);
+    return c.n;
+  }
+  async function main(): Promise<void> {
+    const c = new Cache();
+    const t = spawn(f(c));
+    c.hit();
+    console.log(await t, c.hits);
+  }
+  await main();
+}
+
+async function sameValueCase(): Promise<void> {
+  async function f(c: C): Promise<number> {
+    await sleep(1);
+    return c.id;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const t = spawn(f(c));
+    c.id = 1;
+    console.log(await t, c.id);
+  }
+  await main();
+}
+
+async function taskLogsLenOnlyCase(): Promise<void> {
+  async function f(m: Map<string, number>): Promise<number> {
+    await sleep(1);
+    return m.size;
+  }
+  async function main(): Promise<void> {
+    const m = new Map([["a", 1]]);
+    const t = spawn(f(m));
+    m.set("a", 2);
+    console.log(await t, m.get("a"));
+  }
+  await main();
+}
+
+async function pollTwoCase(): Promise<void> {
+  async function f(c: C): Promise<number> {
+    let i = 0;
+    while (c.n < 1) {
+      i++;
+      await sleep(1);
+      if (i > 2) {
+        break;
+      }
+    }
+    return 1;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const t = spawn(f(c));
+    await sleep(20);
+    c.n = 5;
+    console.log(await t, c.n);
+  }
+  await main();
+}
+
+async function pollDoneFlagCase(): Promise<void> {
+  async function f(j: J): Promise<number> {
+    while (!j.done) {
+      j.count += 1;
+      if (j.count === 2) {
+        j.done = true;
+      }
+      await sleep(1);
+    }
+    return j.count;
+  }
+  async function main(): Promise<void> {
+    const j = new J();
+    const r = await spawn(f(j));
+    j.done = true;
+    console.log(r, j.done);
+  }
+  await main();
+}
+
+async function raceCase(): Promise<void> {
+  async function f(c: C): Promise<number> {
+    await sleep(30);
+    return c.n;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const t = spawn(f(c));
+    const first = await Promise.race([t, sleep(1).then(() => -1)]);
+    console.log(first);
+    console.log(await t);
+    c.n = 4;
+    console.log(c.n);
+  }
+  await main();
+}
+
+async function kTwoTasksSameCase(): Promise<void> {
+  async function f(c: C): Promise<number> {
+    await sleep(1);
+    return c.n;
+  }
+  async function main(): Promise<void> {
+    const c = new C();
+    const t = spawn(f(c));
+    c.n = c.n;
+    console.log(await t);
+  }
+  await main();
+}
+
+console.log("orderBefore:");
+await orderBeforeCase();
+console.log("localCopy:");
+await localCopyCase();
+console.log("restParam:");
+await restParamCase();
+console.log("setInTask:");
+await setInTaskCase();
+console.log("earlyReturn:");
+await earlyReturnCase();
+console.log("tryRead:");
+await tryReadCase();
+console.log("undone:");
+await undoneCase();
+console.log("undoneMethod:");
+await undoneMethodCase();
+console.log("undoneVar:");
+await undoneVarCase();
+console.log("pollMax:");
+await pollMaxCase();
+console.log("pollEnded:");
+await pollEndedCase();
+console.log("controller:");
+await controllerCase();
+console.log("spawnAwaitedAll:");
+await spawnAwaitedAllCase();
+console.log("spawnThen:");
+await spawnThenCase();
+console.log("spawnOtherWait:");
+await spawnOtherWaitCase();
+console.log("replacedSub:");
+await replacedSubCase();
+console.log("xsReplaced:");
+await xsReplacedCase();
+console.log("xsSameLen:");
+await xsSameLenCase();
+console.log("xsReverse:");
+await xsReverseCase();
+console.log("pushPop:");
+await pushPopCase();
+console.log("neverRead:");
+await neverReadCase();
+console.log("sortLen2:");
+await sortLen2Case();
+console.log("reverseLen:");
+await reverseLenCase();
+console.log("fillLen:");
+await fillLenCase();
+console.log("awaitedByHand:");
+await awaitedByHandCase();
+console.log("methodSame:");
+await methodSameCase();
+console.log("sameValue:");
+await sameValueCase();
+console.log("taskLogsLenOnly:");
+await taskLogsLenOnlyCase();
+console.log("pollTwo:");
+await pollTwoCase();
+console.log("pollDoneFlag:");
+await pollDoneFlagCase();
+console.log("race:");
+await raceCase();
+console.log("kTwoTasksSame:");
+await kTwoTasksSameCase();

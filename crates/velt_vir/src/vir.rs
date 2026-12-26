@@ -95,6 +95,7 @@ mod externs;
 mod host;
 mod intrinsic;
 mod print;
+mod trim;
 pub use debug::*;
 pub use externs::{CAbi, CParam, CRet, ExternFn};
 pub use host::{HostImport, HostValue, MANIFEST_SECTION};
@@ -315,6 +316,9 @@ pub struct Function {
     /// carry no extension attribute: the C caller may leave their upper bits unset (AAPCS64
     /// outside Darwin). False for every other function.
     pub stops_unwind: bool,
+    /// An `@export` function C calls by its name (lowering's c_export.rs), not by its address as
+    /// std's `std_*` ones: the backends tell a macOS link, which sees no caller, to keep it.
+    pub called_by_name: bool,
     /// A function C calls taking or returning C structs by value (`@export`, #2187, additive):
     /// how its parameters and result cross, as `ExternFn::c_abi` says for a C function Velt
     /// calls: a struct on the stack is a `Ptr` to the caller's copy (`ByVal`), the result's slot
@@ -391,6 +395,7 @@ impl Function {
             inline: Inline::Default,
             inline_calls: vec![],
             stops_unwind: false,
+            called_by_name: false,
             c_abi: None,
         }
     }
@@ -479,6 +484,12 @@ pub struct StaticData {
     /// `false` (the default): code may compare the address (a type's table, a symbol, the mark
     /// of a method read as a value, the box of `undefined`), so the program has one copy.
     pub address_free: bool,
+    /// A string object (`STR_AGG`) whose text says where in the source something is
+    /// (`main.velt:3:1`, `division by zero at …`): only shown, never compared. Code names it by
+    /// address and holds neither its text nor its length, so an edit that only moves lines leaves
+    /// a function's code as it was (`fingerprint`, hot reload), and `velt dev` writes the new text
+    /// into the running program.
+    pub position: bool,
 }
 
 #[derive(Clone, Debug)]

@@ -15,6 +15,7 @@
 //! such values convert to them (`Ctx::is_object_ty`, `is_function_ty`), so `T extends object`
 //! tells objects from primitives; they convert to `any` / `unknown` as they are.
 
+use crate::any_defaults::iface_methods;
 use crate::ctx::Ctx;
 use rustc_hash::FxHashMap;
 
@@ -36,8 +37,6 @@ pub(crate) struct AnyDefs {
     pub imp: Option<u32>,
     /// A member of an `any` is read or called somewhere (`Program::dyn_members`).
     pub members: bool,
-    /// Checked code does so, not only a hook the program may need (`Ctx::note_hook_members`).
-    pub used: bool,
     /// User code puts a class instance with a text method in an `any`, and calls `concat` on a
     /// string or an `any`: std writes the values that takes as `String(x)` does, calling the
     /// instance's `toString()` through `any`. Both make `members` (`Ctx::note_text_use`).
@@ -92,7 +91,6 @@ pub(crate) fn add_impl(cx: &mut Ctx) {
         function,
         imp: None,
         members: false,
-        used: false,
         held_text: false,
         concat: false,
     });
@@ -373,6 +371,7 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
             a.fields.iter().map(|f| f.name.clone()).collect()
         });
         let (mut cur, mut cur_args) = (d, args);
+        let mut levels = vec![];
         for _ in 0..64 {
             let Some(a) = cx.adt(cur) else { break };
             // A standard-library class's `private` members are not in its `any` table: no
@@ -439,10 +438,14 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
                     rest,
                 });
             }
+            levels.push((cur, owner));
             let Some(base) = base else { break };
             let base = cx.subst(base, &cur_args);
             let Some(next) = cx.class_of(base) else { break };
             (cur, cur_args) = next;
+        }
+        for level in levels.into_iter().rev() {
+            default_methods(cx, level, &fields, &mut members);
         }
         if cx.literal_structs.contains(&d) {
             literal_accessors(cx, d, &mut members);
@@ -473,6 +476,36 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
         }
     }
     Some(out)
+}
+
+/// Adds to `members` the default methods class `d` (its type `owner`, where its members are) takes
+/// over from interfaces: after the methods of all its base classes, those of the class nearest to the
+/// root first, as `collect::lookup_method` finds them.
+fn default_methods(
+    cx: &mut Ctx,
+    (d, owner): (DefId, TyId),
+    fields: &[String],
+    members: &mut Vec<DynMember>,
+) {
+    for m in iface_methods::inherited(cx, d) {
+        if fields.contains(&m.name) || members.iter().any(|o| o.name == m.name) {
+            continue;
+        }
+        let kind = match cx.fn_info(m.def).is_getter {
+            true => DynMemberKind::Getter,
+            false => DynMemberKind::Method,
+        };
+        let rest = cx.fn_info(m.def).rest;
+        if let Some(def) = iface_methods::entry(cx, d, &m) {
+            members.push(DynMember {
+                name: m.name,
+                kind,
+                def,
+                owner,
+                rest,
+            });
+        }
+    }
 }
 
 /// Does the program make object literals with accessors in its own modules (the standard
@@ -622,7 +655,6 @@ impl Ctx<'_> {
     pub(crate) fn note_dyn_members(&mut self, by: Option<DefId>) {
         if let Some(a) = &mut self.any {
             a.members = true;
-            a.used = true;
         }
         // std's bodies in one context too, before std's end is marked (`Ctx::both_std_end`).
         let std_bodies = match self.units_stage {
@@ -632,16 +664,6 @@ impl Ctx<'_> {
         };
         if std_bodies {
             self.unit_sums.member_readers.note(by);
-        }
-    }
-
-    /// As [`Self::note_dyn_members`], for the hooks of records an `any` converts to, which a
-    /// program may need that uses no member itself.
-    pub(crate) fn note_hook_members(&mut self) {
-        let used = self.any.is_some_and(|a| a.used);
-        self.note_dyn_members(None);
-        if let Some(a) = &mut self.any {
-            a.used = used;
         }
     }
 
@@ -661,6 +683,6 @@ impl Ctx<'_> {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     AnyDefs {
-        any, unknown, object, function, imp, members, used, held_text, concat,
+        any, unknown, object, function, imp, members, held_text, concat,
     }
 }

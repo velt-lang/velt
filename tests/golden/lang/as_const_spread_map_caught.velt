@@ -1,0 +1,19 @@
+// a spread of a constant that needs its literal type, in a program whose calls through an `any`
+// throw: a `catch` takes the error from a callback
+type Way = { duration?: number; curve?: "linear" | "ease" };
+function go(how: Way): string {
+  return `${how.duration ?? 1} ${how.curve ?? "none"}`;
+}
+const ROUND = { duration: 1, curve: "linear" as const };
+const o: any = {
+  run: (n: number) => {
+    if (n > 1) throw new TypeError("too many");
+    return n;
+  },
+};
+console.log(go({ ...ROUND, duration: 4 }));
+try {
+  console.log([1, 2].map((n) => o.run(n)));
+} catch (e) {
+  console.log("map", String(e));
+}

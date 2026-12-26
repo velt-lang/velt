@@ -209,8 +209,12 @@ impl Cx<'_> {
                 if self.stores_of(id).is_none_or(|s| s.unknown()) {
                     return true;
                 }
-                if let hir::Def::Fn(f) = self.hir.def(call.def) {
-                    let mut s = ask(call.targs);
+                let Some((def, targs)) = self.code_of(call.def, call.targs) else {
+                    return true;
+                };
+                self.note_reader(super::kept::About::Body(def));
+                if let hir::Def::Fn(f) = self.hir.def(def) {
+                    let mut s = ask(targs);
                     self.scan_block(&f.body.block, &mut s);
                     work.push(s);
                 }

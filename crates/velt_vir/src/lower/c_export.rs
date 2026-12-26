@@ -80,6 +80,13 @@ const ADDRESS_EXPORTS: &[&str] = &["std_rw_thread_end"];
 /// not a module export: not seeded, not reported, built by its `exportedAddress`.
 const WASM_ADDRESS_EXPORTS: &[&str] = &["std_stdout_flush_at_exit"];
 
+/// Is the export `c_name`, of the function `function`, one that std hands to C by its address
+/// alone? That address keeps those a program uses, and the others may go. std's other exports
+/// (velt.h's `velt_complete`) are called by name. A program's own export is too, whatever its name.
+fn handed_by_address(function: &str, c_name: &str) -> bool {
+    velt_common::std_modules::is_std(function) && c_name.starts_with("std_")
+}
+
 impl Cx<'_> {
     /// Queues the C function of every `@export` of the program (on WebAssembly, reports each).
     pub(super) fn seed_c_exports(&mut self) {
@@ -136,7 +143,11 @@ impl Cx<'_> {
     }
 
     /// Queues the executor in Velt's own exports (`seed_c_exports`).
+    /// None in a program that calls std's prebuilt object, which has them for itself.
     pub(super) fn seed_sched_exports(&mut self) {
+        if self.hir.calls_object() {
+            return;
+        }
         for i in 0..self.hir.c_exports().all().len() {
             if self
                 .hir
@@ -292,6 +303,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut func = lw.finish(name, params, ret);
         func.linkage = Linkage::Export;
         func.stops_unwind = true;
+        func.called_by_name = !handed_by_address(&f.name, &e.name);
         func.c_abi = layout.map(|l| l.abi);
         func
     }

@@ -43,6 +43,9 @@ pub(crate) struct Target {
     /// (`function::lanes`). Off on WebAssembly, whose functions have no vector instructions
     /// unless the program uses `velt/simd`; tests turn it off to compare.
     pub lanes: bool,
+    /// The object is one the link takes parts of ([`crate::emit_parts_object`]): a section per
+    /// function and per constant on every system, and code for size.
+    pub parts: bool,
 }
 
 /// Validate `target` (empty / `native` / `host` = the host triple).
@@ -61,6 +64,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
             cpu_features: 0,
             half_ops: crate::clang::HalfOps::default(),
             lanes: false,
+            parts: false,
         });
     }
     let mut parts = triple.split('-');
@@ -85,6 +89,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
             cpu_features: velt_codegen_cl::required_features(&triple, None)?,
             half_ops: default_half_ops(os, arch),
             lanes: true,
+            parts: false,
             triple,
             os,
             cpu: None,
@@ -133,7 +138,7 @@ pub fn calls_outline_atomics(target: &str) -> bool {
 }
 
 impl Target {
-    /// String attributes shared by every defined function:
+    /// Attributes shared by every defined function:
     /// - Apple's arm64/x86_64 ABIs expect frame pointers (clang's darwin default is non-leaf);
     /// - ELF/Mach-O get inline stack probes (no dependency on `__rust_probestack`); Windows
     ///   keeps LLVM's default `__chkstk` probing, which the MSVC CRT provides.
@@ -143,6 +148,10 @@ impl Target {
             return vec!["nounwind"];
         }
         let mut attrs = vec!["uwtable"];
+        if self.parts {
+            // `-Os` gives them to the functions of C, not to those of IR.
+            attrs.extend(["minsize", "optsize"]);
+        }
         if self.os == Os::Darwin {
             attrs.push("\"frame-pointer\"=\"non-leaf\"");
         }
@@ -239,6 +248,9 @@ impl Target {
     /// Whether an optimized object gets a section per function (clang's `-ffunction-sections`):
     /// on Linux, where the release link puts the functions a program runs to start and idle first
     /// (velt_link `startup_order`), which it can do only with a section of each function's own.
+    /// Not on Windows, whose release link folds the identical functions that have one (`/OPT:ICF`):
+    /// the cycle collector tells the types of objects apart by the addresses of their trace glue
+    /// (velt_vir `glue/cycle_desc.rs`), and two types' may be the same code.
     pub fn function_sections(&self) -> bool {
         self.os == Os::Linux
     }

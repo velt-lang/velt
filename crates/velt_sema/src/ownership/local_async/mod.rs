@@ -61,10 +61,12 @@ mod containers;
 mod dyn_fields;
 mod events;
 mod fed;
+mod fn_names;
 mod from_std;
 mod generic_closures;
 mod gives;
 mod graph;
+mod held_types;
 mod holds;
 mod instances;
 mod keyed;
@@ -78,6 +80,7 @@ mod reports;
 mod rest_branches;
 mod settled;
 mod settles;
+mod share_advice;
 mod spawned;
 pub(in crate::ownership) mod targets;
 mod types;
@@ -114,7 +117,7 @@ use why::heap_reaches;
 
 pub(crate) use changes::check_crossing_changes;
 pub(crate) use record::record_changed_captures;
-pub(crate) use spawned::check_spawned_changes;
+pub(crate) use spawned::{check_changes_after_handover, check_spawned_changes};
 pub(crate) use worker_roots::app_props;
 
 /// A callback that a library runs on other threads: the closure, and where (with the label) the

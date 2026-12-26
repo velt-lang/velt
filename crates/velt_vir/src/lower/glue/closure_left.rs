@@ -33,6 +33,8 @@ pub(in crate::lower) enum Watched {
     Cell(u32),
     /// The object in this field, which the captured variable holds.
     Object(u32),
+    /// Nothing to ask: the environment, whose copy took this reference's place.
+    Replaced,
 }
 
 /// The bit marking a watched object among what a transfer releases when it ends (std's
@@ -134,6 +136,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let shared = self.new_block();
             self.branch(one, next, shared);
             self.switch_to(shared);
+            // Made in this transfer, with the environment's copy: not the maker's.
+            let found = self.temp(Ty::Ptr);
+            self.xfer_find(at.clone(), Place::local(found));
+            let copy = Rvalue::Binary(BinOp::Eq, Operand::Copy(Place::local(found)), at.clone());
+            let copy = self.rvalue_temp(Ty::Bool, copy);
+            let makers = self.new_block();
+            self.branch(copy, next, makers);
+            self.switch_to(makers);
             self.watch(def, targs, at, w);
             self.goto(next);
             self.switch_to(next);
@@ -143,11 +153,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// In the transfer entry of async closure `def`, which changes something: the closures it
     /// captured, which its transfer hands over next, may be what changes it.
     pub(super) fn watch_captured(&mut self, def: DefId, caps: &[(u32, PassMode, TyId)]) {
-        let changes = self.cx.hir.closure_changes().get(&def).is_some();
-        if changes && self.cx.fn_def(def).is_async && caps.iter().any(|c| self.cx.reaches_fn(c.2)) {
+        if self.watches_captured(def, caps) {
             let mark = cint(WATCHING, Ty::Ptr);
             self.xfer_record(mark.clone(), mark);
         }
+    }
+
+    /// Does [`Self::watch_captured`] say something for `def`?
+    pub(super) fn watches_captured(&mut self, def: DefId, caps: &[(u32, PassMode, TyId)]) -> bool {
+        let changes = self.cx.hir.closure_changes().get(&def).is_some();
+        changes && self.cx.fn_def(def).is_async && caps.iter().any(|c| self.cx.reaches_fn(c.2))
     }
 
     /// `f`, for a closure `def` that is reported wherever it crosses; for another only where an
@@ -157,8 +172,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let own = self.cx.hir.closure_changes().get(&def);
         if let Some((true, changes)) = own {
             // An arrow in a field of its object: the two hold each other, also where nothing else
-            // holds either (`spawn(run(new C().d))`), which the counts don't tell. So one given to
-            // the program's own `spawn` isn't reported for what it changes of `this`.
+            // holds either (`spawn(run(new C().d))`), which the counts don't tell. So one handed over
+            // as what it is, not thrown, isn't reported for what it changes of `this` (#7219).
             if !self.has_xfer() || changes.iter().any(|(name, _)| name != "this") {
                 return f(self);
             }
@@ -193,7 +208,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     }
                 }
             }
-            Watched::Env | Watched::Cell(_) => self.counted_once(p, false),
+            Watched::Env | Watched::Replaced | Watched::Cell(_) => self.counted_once(p, false),
         }
     }
 
@@ -225,6 +240,20 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.rvalue_temp(Ty::Bool, is)
     }
 
+    /// Gives up a reference to `env`, an environment of closure `def` that was copied, when the
+    /// transfer ends: until then its count and its address stay what the map knows it by.
+    pub(super) fn release_env_later(&mut self, def: DefId, targs: &[TyId], env: Operand) {
+        let left = Work::EnvLeft(def, targs.to_vec(), Watched::Replaced);
+        let left = cfunc(self.cx.func(left));
+        let deferred = self.xfer_defer(env.clone(), left);
+        let (now, done) = (self.new_block(), self.new_block());
+        self.branch(deferred, done, now);
+        self.switch_to(now);
+        self.release_count(env);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
     /// Holds `p` until the transfer ends and asks then, once for each object.
     fn watch(&mut self, def: DefId, targs: &[TyId], p: Operand, w: Watched) {
         let key = self.rvalue_temp(
@@ -244,7 +273,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let ty = self.captured_ty(def, field);
                 self.retain_of(p.clone(), ty);
             }
-            Watched::Env | Watched::Cell(_) => self.retain(p.clone()),
+            Watched::Env | Watched::Replaced | Watched::Cell(_) => self.retain(p.clone()),
         }
         let ask = cfunc(self.cx.func(Work::EnvLeft(def, targs.to_vec(), w)));
         self.xfer_record(key.clone(), key.clone());
@@ -269,6 +298,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut lw = FnLower::bare(cx, targs.to_vec());
         let slot = lw.new_local(Ty::Ptr, Some("slot".into()));
         let place = proj(&Place::local(slot), Proj::Deref(Ty::Ptr));
+        if w == Watched::Replaced {
+            // The entry its header has: one with properties has std's there (`release_count`).
+            let hdr = lw.cx.closure_agg();
+            let env = lw.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
+            let ep = lw.operand_place(env.clone(), Ty::Ptr);
+            let drop = proj(&proj(&ep, Proj::Deref(Ty::Agg(hdr))), Proj::Field(0));
+            let drop = lw.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(drop)));
+            lw.call_entry(drop, vec![env], vec![Ty::Ptr], Ty::Unit);
+            return lw.finish_env_left(def, targs, "replaced".into());
+        }
         let word = lw.rvalue_temp(Ty::U64, Rvalue::Cast(Operand::Copy(place.clone()), Ty::U64));
         let mark = Rvalue::Binary(BinOp::BitAnd, word.clone(), cint(WATCHED, Ty::U64));
         let mark = lw.rvalue_temp(Ty::U64, mark);
@@ -289,7 +328,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.switch_to(alone);
         lw.assign(place.clone(), Rvalue::Use(p.clone()));
         match w {
-            Watched::Env => {
+            Watched::Env | Watched::Replaced => {
                 let drop = cfunc(lw.cx.func(Work::EnvDrop(def, targs.to_vec())));
                 lw.call_entry(drop, vec![p], vec![Ty::Ptr], Ty::Unit);
             }
@@ -305,17 +344,22 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.assign(place, Rvalue::Use(cint(0, Ty::Ptr)));
         lw.goto(done);
         lw.switch_to(done);
-        lw.terminate(Terminator::Return(unit()));
-        let (kind, field) = match w {
-            Watched::Env => ("env", 0),
-            Watched::Cell(f) => ("cell", f),
-            Watched::Object(f) => ("object", f),
+        let kind = match w {
+            Watched::Env | Watched::Replaced => "env0".into(),
+            Watched::Cell(f) => format!("cell{f}"),
+            Watched::Object(f) => format!("object{f}"),
         };
+        lw.finish_env_left(def, targs, kind)
+    }
+
+    fn finish_env_left(mut self, def: DefId, targs: &[TyId], kind: String) -> Function {
+        self.terminate(Terminator::Return(unit()));
         let sym = format!(
-            "_Genv_left_{kind}{field}_{}",
-            lw.cx.instance_symbol(&closure_name(lw.cx.hir, def), targs)
+            "_Genv_left_{kind}_{}",
+            self.cx
+                .instance_symbol(&closure_name(self.cx.hir, def), targs)
         );
-        lw.finish(sym, vec![Ty::Ptr], Ty::Unit)
+        self.finish(sym, vec![Ty::Ptr], Ty::Unit)
     }
 
     /// Reports closure `def`, which is another task's now and still in use where it was made.
@@ -323,7 +367,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let changes = self.cx.hir.closure_changes().get(&def);
         let mut changes = changes.into_iter().flat_map(|(_, all)| all);
         let first = match w {
-            Watched::Env => changes.next(),
+            Watched::Env | Watched::Replaced => changes.next(),
             Watched::Cell(f) | Watched::Object(f) => {
                 let name = self.captured(def, f);
                 changes.find(|(n, _)| *n == name)
@@ -336,7 +380,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .and_then(|locs| Some(format!(" (at {})", locs.describe(locs.loc(*at)?))))
             .unwrap_or_default();
         let still = match w {
-            Watched::Env => "the closure is",
+            Watched::Env | Watched::Replaced => "the closure is",
             Watched::Cell(_) | Watched::Object(_) => "the variable is",
         };
         self.panic_msg(&format!(
