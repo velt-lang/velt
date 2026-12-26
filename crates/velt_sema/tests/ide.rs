@@ -588,3 +588,25 @@ function main() { const a = new A(); console.log(a.add(1), a.twice); }
     let names: Vec<&str> = members.iter().map(|(n, _, _)| n.as_str()).collect();
     assert_eq!(names, ["n", "add", "twice"]);
 }
+
+/// A namespace's types are found as `velt check` finds them, the program's own, a `declare
+/// global` one and std's `NodeJS` (#7031); a private member stays an error.
+#[test]
+fn namespaces_resolve_in_the_editor() {
+    let src = "declare global { namespace NodeJS { interface ProcessEnv { APP: string } } }
+namespace Shape { export type Side = number; type Hidden = string; export interface Box { w: Side } }
+function area(b: Shape.Box, t: NodeJS.Timeout, e: NodeJS.ProcessEnv): Shape.Side { return b.w; }
+function main() { console.log(area.length); }
+";
+    let (a, file) = analyze(src);
+    let errors: Vec<&str> = a.diagnostics().iter().map(|d| d.message.as_str()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let b = at(src, "b.w", 0, 0);
+    assert_eq!(a.type_at(file, b).as_deref(), Some("Shape.Box"));
+    let (a, _) = analyze(&src.replace("t: NodeJS.Timeout", "t: Shape.Hidden"));
+    let errors: Vec<&str> = a.diagnostics().iter().map(|d| d.message.as_str()).collect();
+    assert!(
+        errors.len() == 1 && errors[0].contains("Hidden"),
+        "{errors:?}"
+    );
+}
