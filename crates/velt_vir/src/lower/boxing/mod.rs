@@ -503,6 +503,9 @@ pub(super) struct Facts {
     pub(super) proxy_new: Note,
     /// Concrete targets of `AnyTo` in the program's own code (proxy_typed.rs).
     pub(super) proxy_targets: Notes<TyId>,
+    /// The types a proxy may stand for (proxy_close/origin.rs), and whether any may.
+    pub(super) proxied: Notes<TyId>,
+    pub(super) proxied_any: Note,
     /// `(from, to)` of the `Upcast`s lowered: a proxiable `from` makes `to` proxiable.
     pub(super) proxy_casts: Notes<(TyId, TyId)>,
     /// `(base, field)` types of the field values read in a program that makes proxies: on a
