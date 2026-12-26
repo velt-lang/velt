@@ -59,12 +59,13 @@ pub(crate) const HOOKS: [(&str, &str); 3] = [
 
 /// std's `endProcess` and `heapExit`, where the program has both: a build with std's checking
 /// allocator lowers `heapExit` (`LowerOptions::heap_checks`), and every exit reports and checks
-/// first.
+/// first. An object of std's functions only declares the two (veltc's `std_cache`), and its calls
+/// are to go the same way as those of the program that links it.
 pub(crate) fn exit_pair(program: &Program) -> Option<(FuncId, FuncId)> {
     let find = |hook: &str| {
         let symbol = velt_vir::mangle::mangle(hook);
         (program.funcs.iter())
-            .position(|f| f.symbol == symbol && !f.blocks.is_empty())
+            .position(|f| f.symbol == symbol)
             .map(|i| FuncId(i as u32))
     };
     let check = find(velt_common::std_hook!(heap_exit))?;

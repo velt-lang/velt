@@ -1,0 +1,28 @@
+// The closure crosses inside another: an arrow in a class field holds its object, whose other
+// field is the closure that changes `count`.
+class Caller {
+  constructor(public f: any) {}
+  call: () => Promise<void> = async () => {
+    await this.f();
+  };
+}
+
+async function use(p: Promise<number, any>): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    await (e as any)();
+  }
+}
+
+async function main(): Promise<void> {
+  let count = 0;
+  const add = async (): Promise<void> => {
+    count += 1;
+  };
+  const call = new Caller(add).call;
+  await spawn(use(Promise.reject<number>(call as any)));
+  await add();
+  console.log(count);
+}
+await main();

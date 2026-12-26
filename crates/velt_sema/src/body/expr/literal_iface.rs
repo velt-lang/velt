@@ -6,6 +6,7 @@
 //!
 //! - a value `k: v` (or `{ k }`, or a method that doesn't use `this`) is a field of `v`'s type;
 //! - a method using `this` is a method, with the parameter types written on it;
+//! - so is a `[Symbol.dispose]()` or `[Symbol.asyncDispose]()` (`using x = { … }`);
 //! - `get k()` is a getter method and `set k(v)` a setter method (`v` of the getter's type when
 //!   not written).
 //!
@@ -19,6 +20,7 @@ use velt_syntax::ast;
 use super::iface_object::{written, Written};
 use super::literal_this::takes_this;
 use crate::body::{FnCx, Want};
+use crate::collect::{ASYNC_DISPOSE, DISPOSE};
 use crate::defs::{DefInfo, FieldInfo, Generics, IfaceInfo, IfaceMethod, ParamSig};
 use crate::hir::{self, DefId, PassMode, TyId, TyKind};
 
@@ -39,8 +41,9 @@ impl FnCx<'_, '_> {
     /// (module docs)?
     fn wants_own_iface(&self, props: &[ast::ObjectProp]) -> bool {
         props.iter().any(|p| match p {
-            ast::ObjectProp::KeyValue(_, v) => {
+            ast::ObjectProp::KeyValue(k, v) => {
                 super::literal_this::prop_takes_this(v)
+                    || is_dispose(k, v)
                     || !matches!(written(Some(v)), Written::Value(_))
             }
             _ => false,
@@ -333,10 +336,12 @@ impl FnCx<'_, '_> {
                     return None;
                 }
             };
+            let dispose = value.is_some_and(|v| is_dispose(&key, v));
             let key = self.literal_key_name(key);
             let (value, is_getter, is_setter) = match written(value) {
                 Written::Get(a) => (Some(a), true, false),
                 Written::Set(a) => (Some(a), false, true),
+                Written::Value(Some(v)) if dispose => (Some(v), false, false),
                 Written::Value(Some(v)) if takes_this(v) => (Some(v), false, false),
                 Written::Value(v) => {
                     // A field: its value's type, on a remembered trial (the literal checks it
@@ -770,6 +775,13 @@ fn as_any(e: &ast::Expr) -> ast::Expr {
 }
 
 /// Is `p` a method (not an accessor) that uses `this`?
+/// Is `k: v` a `[Symbol.dispose]()` or `[Symbol.asyncDispose]()` method? It is a method of the
+/// literal's interface also without `this`: no object type has a field of such a name.
+fn is_dispose(k: &ast::Ident, v: &ast::Expr) -> bool {
+    matches!(v.kind, ast::ExprKind::Arrow { .. })
+        && [DISPOSE, ASYNC_DISPOSE].contains(&k.name.as_str())
+}
+
 fn is_this_method(p: &ast::ObjectProp) -> bool {
     matches!(p, ast::ObjectProp::KeyValue(_, v) if matches!(written(Some(v)), Written::Value(Some(v)) if takes_this(v)))
 }

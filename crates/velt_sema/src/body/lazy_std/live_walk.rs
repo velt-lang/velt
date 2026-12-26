@@ -384,6 +384,11 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             callee: Callee::Intrinsic(I::StrCharCodeAt),
             ..
         } => w.constructs |= Construct::CharCode.bit(),
+        // An object spread into JSX props held as a record (velt_vir `extra_spread.rs`).
+        E::Call {
+            callee: Callee::Intrinsic(I::SpreadExtra),
+            ..
+        } => w.constructs |= Construct::SpreadRecord.bit(),
         // A `Mutex`'s `with`: std's inline lock (velt_vir `async_fn/sync.rs`). An `RwLock`'s
         // `write` lowers through the same intrinsic and marks it too, unused. Its callback's
         // result leaves the lock transferred (`leave_lock`).
@@ -519,6 +524,7 @@ pub(super) fn defaults(cx: &mut Ctx, d: DefId) {
             crate::visit_ref::exprs_in(e, &mut |e| walk_expr(ty, e, &mut w));
         }
     }
+    crate::body::recheck::once_done::no_orphans(cx, d, &w.refs);
     cx.lazy.live.texts.extend(&w.texts);
     let boxed = sets::boxed(cx, &w, (0, 0));
     sets::note_held(cx, (&w.formats, &boxed), &w.targs, true);

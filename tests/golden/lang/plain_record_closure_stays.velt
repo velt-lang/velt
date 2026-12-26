@@ -1,0 +1,67 @@
+// A record of closures that change what they captured, no view of an object: it stays on its task, and
+// an object with an `unknown` field of the same name crosses without them.
+import { installOnWorkers } from "velt/task";
+
+const workers = installOnWorkers({ n: 1 });
+
+class Tool {
+  n = 0;
+}
+
+type Undo = { undo: () => number };
+
+class Held {
+  data: unknown = null;
+}
+
+async function held(): Promise<Held> {
+  await null;
+  const e = new Held();
+  e.data = "text";
+  return e;
+}
+
+async function main() {
+  const tool = new Tool();
+  const all: Record<string, Undo> = {};
+  all["data"] = { undo: () => (tool.n += 1) };
+  Object.assign(all, { more: { undo: () => (tool.n += 10) } });
+
+  const pending = held();
+  const got = await workers.spawnOn(0, async (x) => {
+    const e = await pending;
+    return `${e.data as string}!`;
+  });
+  console.log(got, all["data"].undo(), all["more"].undo(), tool.n);
+
+  // Seen as a record of another type, it takes what can't change anything.
+  const seen = new Held();
+  (seen as unknown as Record<string, number>)["data"] = 5;
+  console.log(seen.data);
+}
+
+await main();
+
+// Nor does a record of handlers beside a cast of another object to its type, while an object with an
+// `unknown` field crosses.
+type Handlers = { [k: string]: () => void };
+
+async function taken(e: Held): Promise<string> {
+  return `${e.data === null}`;
+}
+
+async function handled() {
+  const tool = new Tool();
+  const handlers: Handlers = {};
+  handlers["click"] = () => {
+    tool.n += 100;
+  };
+  const event: any = { a: () => console.log("a") };
+  const other = event as Handlers;
+  other["a"]();
+  console.log(await spawn(taken(new Held())));
+  handlers["click"]();
+  console.log(tool.n);
+}
+
+await handled();

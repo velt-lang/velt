@@ -1,0 +1,3 @@
+lib_type_names.velt:8:3: error: index signature in type 'readonly f64[]' only permits reading (TypeScript's TS2542)
+lib_type_names.velt:11:19: error: mismatched types
+lib_type_names.velt:12:27: error: mismatched types

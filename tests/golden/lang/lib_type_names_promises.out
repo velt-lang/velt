@@ -1,0 +1,9 @@
+failed odd 1
+ok 1
+failed odd 3
+ok 2
+[ 1 ] [ 'odd 1' ]
+x
+3
+got 3 | RangeError: odd 7
+6 8

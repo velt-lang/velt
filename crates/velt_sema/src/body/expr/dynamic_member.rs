@@ -576,9 +576,9 @@ impl FnCx<'_, '_> {
         );
         let msg = self.key_lit(&msg, span);
         let never = self.cx.ty.never;
-        let stop = match self.cx.loads_adt(velt_common::std_hook!(this_fn)) {
-            // A program with function expressions taking `this` (std/lang/this_fn/index.velt): the member
-            // call `f.call(thisArg, ...)` through `any`, which such a function answers.
+        let stop = match self.calls_pass_this() {
+            // The member call `f.call(thisArg, ...)` through `any`, which a function expression
+            // taking `this` answers, and an array method (std/lang/proxy/array_apply.velt).
             true => {
                 let key = self.key_lit(&prop.name, prop.span);
                 let text =

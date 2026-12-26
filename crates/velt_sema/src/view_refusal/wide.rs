@@ -124,6 +124,9 @@ impl Ctx<'_> {
         if let Some(parts) = self.element_parts(h, w, known) {
             return Some(parts);
         }
+        if self.only_primitives(h) && self.holds_each(h, w) {
+            return Some(vec![]);
+        }
         if self.objects_only(w) && self.union_members(self.view_core(w)).is_some() {
             return self.wide_fit(h, w, known);
         }
@@ -131,6 +134,15 @@ impl Ctx<'_> {
             Fit::Checked(part) => part.map(|p| vec![p]),
             _ => None,
         }
+    }
+
+    /// Is each value of type `have`, a primitive, one of type `want` (`string` of a `string | null`)?
+    fn holds_each(&mut self, have: TyId, want: TyId) -> bool {
+        let (h, w) = (self.view_core(have), self.view_core(want));
+        let of = self.union_members(h).unwrap_or_else(|| vec![h]);
+        let to = self.union_members(w).unwrap_or_else(|| vec![w]);
+        self.nothings_fit(have, want)
+            && (of.into_iter()).all(|h| to.iter().any(|&w| self.one_type(h, w)))
     }
 
     /// Is each nothing (`null`, `undefined`) a value of type `have` may be one of type `want`?
