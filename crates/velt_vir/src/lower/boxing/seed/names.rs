@@ -2,8 +2,8 @@
 //! the program does, and several can have one name: the object literals that implement one
 //! interface, the interfaces made for literals of one shape, local classes of two functions. For a
 //! build they are numbered ([`Names`]), so that the next build of an unchanged program counts each as
-//! this one did. After an edit a number may be another one's: that is then counted without need, if it
-//! belongs in the set (set_kinds.rs).
+//! this one did. A definition of the name added, removed or moved shifts the numbers: another one is then
+//! counted without need, if it belongs in the set (set_kinds.rs), never too little.
 
 use rustc_hash::FxHashMap;
 use velt_sema::hir::{AdtKind, Def, DefId, TyId, TyKind};
@@ -34,10 +34,8 @@ impl Cx<'_> {
                 Def::Interface(i) => &i.name,
                 _ => continue,
             };
-            // Std's names are paths, and each names one definition.
-            if !name.starts_with("std/") {
-                named.entry(name).or_default().push(DefId(i as u32));
-            }
+            // Std's too: `std/prelude/errors::ErrorOptions` is two.
+            named.entry(name).or_default().push(DefId(i as u32));
         }
         let shared = named.into_values().filter(|all| all.len() > 1);
         Names(shared.flat_map(|all| all.into_iter().zip(0..)).collect())
