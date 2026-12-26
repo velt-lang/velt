@@ -151,9 +151,9 @@ fn a_program_whose_packages_are_left_out_is_checked_twice_once() {
     assert!(!served.err.contains(NOTED), "{}", served.err);
     assert!(notes(dir).is_empty());
 
-    // Errors are of one text of the program: no note.
+    // Errors are of one text of the program: no note, and they are the first check's to tell.
     let wrong = run(WRONG);
-    assert!(!wrong.ok && wrong.err.contains(TRIED), "{}", wrong.err);
+    assert!(!wrong.ok && wrong.checks() == 1, "{}", wrong.err);
     assert!(notes(dir).is_empty());
     // One that can't be read is none.
     run(EXTENDS);
