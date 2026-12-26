@@ -38,13 +38,18 @@ impl Cx<'_> {
         }
     }
 
-    /// TRIAL: what `b` has that this pass's facts don't ask for, by field and by name.
-    pub(in crate::lower) fn surplus(&mut self, b: &Boxing) -> Option<String> {
+    /// TRIAL: what this pass's facts ask for, where `b` has more: the start of a pass that is exact.
+    /// With what `b` has more, by field and by name.
+    pub(in crate::lower) fn surplus(&mut self, b: &Boxing) -> Option<(Boxing, String)> {
         let mut needs = self.needed();
         needs.env_traced.clone_from(&b.env_traced);
         needs.built_classes.clone_from(&b.built_classes);
         needs.iface_traced.clone_from(&b.iface_traced);
-        (needs != *b).then(|| format!("{}: {}", needs.changes(b), self.found_names(&needs, b).join("; ")))
+        (needs != *b).then(|| {
+            let more = self.found_names(&needs, b).join("; ");
+            let more = format!("{}: {more}", needs.changes(b));
+            (needs, more)
+        })
     }
 
     /// What this pass's facts ask for by themselves, with values held as the pass held them.

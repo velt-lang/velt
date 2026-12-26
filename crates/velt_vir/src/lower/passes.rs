@@ -397,10 +397,24 @@ fn lower_passes<'h>(
             };
             eprintln!("velt-lower: pass {pass}: cycle-capable set {cycles}");
         }
-        if next == counted && profile {
+        let exact = pass == 0 && std::env::var_os("VELT_START_EXACT").is_some_and(|v| v != "0");
+        if next == counted && (seeded && exact || profile) {
             match cx.surplus(&next) {
-                Some(s) => eprintln!("velt-lower: pass {pass} SURPLUS {s}"),
-                None => eprintln!("velt-lower: pass {pass} EXACT"),
+                Some((needs, more)) => {
+                    if profile {
+                        eprintln!("velt-lower: pass {pass} SURPLUS {more}");
+                    }
+                    if seeded && exact {
+                        // Today's program, by the pass from the exact types.
+                        handed = Handed::take(&mut cx);
+                        types = cx.types;
+                        counted = needs;
+                        record::stop();
+                        continue;
+                    }
+                }
+                None if profile => eprintln!("velt-lower: pass {pass} EXACT"),
+                None => {}
             }
         }
         if next == counted {

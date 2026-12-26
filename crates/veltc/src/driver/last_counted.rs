@@ -104,7 +104,8 @@ impl LastCounted {
         let last = text.and_then(|t| Entry::from_text(&t)).unwrap_or_default();
         // TRIAL: `VELT_START_SETS=a:b` starts from the union of these sets.
         let mut last = last;
-        if let Ok(files) = std::env::var("VELT_START_SETS") {
+        let own = last.is_fit();
+        if let Some(files) = std::env::var("VELT_START_SETS").ok().filter(|_| !own) {
             let read = |f: &str| CountedSeed::from_text(&std::fs::read_to_string(f).unwrap()).unwrap();
             let mut sets = files.split(':').map(read);
             let first = sets.next().unwrap();

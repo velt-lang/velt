@@ -514,12 +514,19 @@ fn started(
     Option<CountedSeed>,
 ) {
     if opts.counted_seed.is_some() {
+        let told = |why: &str| {
+            if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
+                eprintln!("velt-lower: TRIAL without the set: {why}");
+            }
+        };
         let seeded = || refusing::refusing(|| lower::passes::lower_program_started(program, opts));
         match velt_common::ice::caught(seeded) {
             Ok(Ok(done)) if done.1.is_empty() => return done,
             // A debug compiler's proof that the seed's types were enough: not to be passed over.
             Ok(Err(refusal)) if lower::not_counted(&refusal) => refusing::ice(refusal.0),
-            _ => {}
+            Ok(Ok(done)) => told(&format!("{} errors, {:?}", done.1.len(), done.1.first())),
+            Ok(Err(e)) => told(&format!("refused {e:?}")),
+            Err(_) => told("an internal error"),
         }
     }
     let cold = LowerOptions {
