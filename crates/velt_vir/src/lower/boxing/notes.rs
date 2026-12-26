@@ -139,6 +139,11 @@ impl Cx<'_> {
         self.facts.any_keys.set();
     }
 
+    /// A record is read by a key through `any` (`Boxing::any_named_reads`).
+    pub(in crate::lower) fn note_any_named_read(&mut self) {
+        self.facts.any_named_reads.set();
+    }
+
     /// Record that an `any` is reflected on (velt/reflect).
     pub(in crate::lower) fn note_any_reflect(&mut self) {
         self.facts.any_reflect.set();

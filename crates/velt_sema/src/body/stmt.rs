@@ -509,9 +509,10 @@ impl FnCx<'_, '_> {
         let split = self.split_nested(&v.pattern, init.ty);
         let pattern = split.as_ref().map_or(&v.pattern, |(p, _)| p);
         let pat = self.pattern(pattern, init.ty, ctx);
-        let numbers = self.std_number_bindings(&pat, &init, false);
+        let mut again = self.std_number_bindings(&pat, &init, false);
+        self.flat_bindings(&pat, None, &mut again);
         Self::push(out, S::LetPat { pat, init }, span);
-        out.extend(numbers);
+        out.extend(again);
         if let Some((_, nested)) = split {
             self.nested_decls(v.kind, nested, out);
         }
@@ -525,6 +526,8 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
+        // `let x: OneOrMore<string | null>` as if written out (`hidden_nothings.rs`).
+        let ann = ann.map(|t| self.flat_type(t, span).unwrap_or(t));
         let constant = ann.is_none() && v.kind == ast::VarKind::Const;
         if (constant && self.group_member_decl(v, name, span, out))
             || self.cast_null_let(v, name, ann, span, out)
@@ -684,6 +687,9 @@ impl FnCx<'_, '_> {
                 self.f.built_locals.insert(local);
             }
         }
+        if let (LocalKind::Const, Some(e)) = (kind, &v.init) {
+            self.note_misses(name.span, e);
+        }
         if let (LocalKind::Const, Some(e), Some(h)) = (kind, &v.init, &init) {
             if let Some(shape) = self.regex_const_shape(e, h.ty) {
                 self.f.regex_consts.insert(local, shape);
@@ -724,6 +730,7 @@ impl FnCx<'_, '_> {
         }
         self.note_checked_copy(local, v.ty.is_none(), v.init.as_ref());
         let init = init.map(|h| self.held_in_cases(local, h, out));
+        let init = init.map(|h| self.group_local(local, v, h, out));
         Self::push(out, S::Let { local, init }, span);
     }
 }

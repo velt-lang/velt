@@ -456,11 +456,13 @@ reload_goldens! {
     os_random
     panic_restarts
     proxy_dropped
+    returned_pair
     root_script_state
     shared_counter
     signature_change
     struct_field
     swap_in_a_round
+    told_of_swaps
     type_changes
     view_shapes
     views_beside_literals

@@ -61,6 +61,9 @@ impl Cx<'_> {
         if let Some(&t) = self.tracked.get(&def) {
             return t;
         }
+        if let Some(sites) = self.hir.entry_of(def) {
+            return sites;
+        }
         // Provisionally false: breaks recursion cycles.
         self.tracked.insert(def, false);
         let hir_prog = self.hir;
@@ -106,7 +109,10 @@ impl Cx<'_> {
 
     fn find_tracks_by_arg(&mut self, def: DefId) -> bool {
         self.tracks_caller(def)
-            && (self.shapes.wanted || self.tracked_size.get(&def).is_some_and(|&n| n > COPY_LIMIT))
+            && (self.hir.entry_of(def).is_some()
+                || self.shapes.wanted
+                || self.entries
+                || self.tracked_size.get(&def).is_some_and(|&n| n > COPY_LIMIT))
     }
 }
 

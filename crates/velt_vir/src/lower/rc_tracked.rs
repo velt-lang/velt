@@ -7,12 +7,13 @@ use super::operand::proj;
 use super::{cint, FnLower};
 use crate::atomic::{AtomicCall, Order};
 use crate::vir::{BinOp, Const, Operand, Proj, Rvalue, Ty};
+use velt_sema::hir::TyId;
 
 /// A tracked object's count word has its count in the low bits, and above them the number of its
 /// slot in its owner's tracked set, 0 in none (std's cycles_slots.velt), 28 bits. One mark may be
 /// above those: `RC_WEAK`, the sign bit, of an object `WeakRef`s or `weak` references refer to.
 const SLOT_SHIFT: u32 = 34;
-const TRACKED_COUNT: i128 = (1 << SLOT_SHIFT) - 1;
+pub(super) const TRACKED_COUNT: i128 = (1 << SLOT_SHIFT) - 1;
 /// `RC_WEAK` (std's weak_mem.velt).
 const WEAK: i128 = 1 << 63;
 /// A slot's bytes, as a shift.
@@ -49,7 +50,7 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::Bool, zero)
     }
 
-    /// The release of a tracked cycle-capable object (#3119), `desc` its descriptor's address: a
+    /// The release of a tracked cycle-capable object (#3119) of class `ty`: a
     /// count of 1 is the last reference (`last`); any other is decremented, and an object in no
     /// tracked set (no slot number in its count word: never released while shared, or sent from
     /// another task) joins the running task's (std's `cycleAdopt`, cold). `weak`: weak references
@@ -57,7 +58,7 @@ impl FnLower<'_, '_> {
     pub(super) fn release_tracked(
         &mut self,
         p: Operand,
-        desc: Operand,
+        ty: TyId,
         weak: bool,
         last: impl FnOnce(&mut Self),
     ) {
@@ -79,6 +80,7 @@ impl FnLower<'_, '_> {
         let adopt = self.new_block();
         self.branch(none, adopt, join);
         self.switch_to(adopt);
+        let desc = self.cycle_desc_of(p.clone(), ty);
         let obj = ty::USize::arg(self.as_usize(p.clone()));
         let desc = ty::USize::arg(self.as_usize(desc));
         hooks::cycle_adopt(self, Construct::Cycles, obj, desc).emit(self);
