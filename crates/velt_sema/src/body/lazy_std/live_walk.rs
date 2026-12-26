@@ -41,7 +41,11 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
                 // Thrown and not caught, it is reported as `console.log` prints it: lowering
                 // builds that from the signature, whatever the body throws. (`hir::FnDef::throws`
                 // is filled in later, by `finalize::build_defs`.)
-                let thrown = fi.declared_throws.as_ref().and_then(|d| d.ty);
+                // A closure without a clause has the one error type (`TyTable::one_error`), which
+                // says nothing of what it throws: its body does.
+                let one = cx.ty.table.one_error;
+                let said = |d: &&crate::defs::DeclaredThrows| d.written.is_some() || d.ty != one;
+                let thrown = fi.declared_throws.as_ref().filter(said).and_then(|d| d.ty);
                 w.thrown.extend(thrown);
                 w.formats.extend(thrown);
             }

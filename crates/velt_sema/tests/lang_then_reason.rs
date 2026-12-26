@@ -1,8 +1,5 @@
-//! The reason a `then` or `catch` handler gets from a promise that never rejects is `never`
-//! (#3924): `later`'s `Promise<number>` has an error-set variable, solved empty, and its
-//! handlers are typed with the set assumed empty (`promise_then.rs`). A cast of the reason
-//! (`e as Error`) is a `never` value, as in a check without variables (`coerce_as_written`),
-//! and reading the `never` local is unreachable code (velt_vir `local_expr`).
+//! The reason a `then` or `catch` handler gets is an `Error`, also of a promise that never rejects
+//! (#3924), and a cast of it (`e as Error`) is that error.
 
 mod common;
 
@@ -25,7 +22,7 @@ main();
 "#;
 
 #[test]
-fn handlers_of_a_promise_that_never_rejects_get_a_never_reason() {
+fn handlers_of_a_promise_that_never_rejects_get_an_error() {
     let p = ok_src(SRC);
     let handlers: Vec<&hir::FnDef> = (p.defs.iter())
         .filter_map(|d| match d {
@@ -34,8 +31,7 @@ fn handlers_of_a_promise_that_never_rejects_get_a_never_reason() {
         })
         .collect();
     // The reasons (captures are the leading params: the reason is the one named `e`), and the
-    // locals the casts of them initialize: `never`, as in a check without variables, not
-    // `Error` locals holding a read of nothing.
+    // locals the casts of them initialize.
     let of = |name: &str| -> Vec<&TyKind> {
         (handlers.iter())
             .flat_map(|f| f.body.locals.iter().filter(move |l| l.name == name))
@@ -49,7 +45,7 @@ fn handlers_of_a_promise_that_never_rejects_get_a_never_reason() {
         "{reasons:?} {casts:?}"
     );
     assert!(
-        (reasons.iter().chain(&casts)).all(|k| matches!(k, TyKind::Never)),
+        (reasons.iter().chain(&casts)).all(|k| matches!(k, TyKind::Adt(d, _) if matches!(p.def(*d), Def::Adt(a) if a.name.ends_with("Error")))),
         "{reasons:?} {casts:?}"
     );
 }

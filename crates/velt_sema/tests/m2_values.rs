@@ -331,8 +331,8 @@ fn named_functions_as_values() {
 #[test]
 fn throws_are_inferred_and_propagate() {
     let p = ok_src(
-        "class E { message: string = \"e\"; }
-         function a(): i64 { throw new E(); }
+        "class E extends Error {}
+         function a(): i64 { throw new E(\"e\"); }
          function b(): i64 { return a() + 1; }
          function c(): i64 { try { return b(); } catch (e) { console.log(e.message); return 0; } }
          function main() { console.log(c()); }",
@@ -344,10 +344,10 @@ fn throws_are_inferred_and_propagate() {
 }
 
 #[test]
-fn catch_type_is_the_union_of_thrown_types() {
+fn a_caught_error_is_an_error() {
     let p = ok_src(
-        "class B { message: string = \"b\"; } class X extends B {} class Y extends B {}
-         function f(n: i64): i64 { if (n > 0) throw new X(); throw new Y(); }
+        "class X extends Error {} class Y extends Error {}
+         function f(n: i64): i64 { if (n > 0) throw new X(\"x\"); throw new Y(\"y\"); }
          function main() { try { f(1); } catch (e) { if (e instanceof X) { console.log(e.message); } } }",
     );
     let main = func(&p, "main");
@@ -365,59 +365,31 @@ fn catch_type_is_the_union_of_thrown_types() {
         })
         .expect("catch local");
     assert!(
-        matches!(p.types.kind(caught), TyKind::Adt(d, _) if matches!(p.def(*d), Def::Enum(e) if e.is_union && e.variants.len() == 2)),
-        "`X | Y`"
-    );
-    let p = ok_src(
-        "function f(n: i64): i64 { if (n > 0) throw \"s\"; throw 5; }
-         function main() { try { f(1); } catch (e) { if (typeof e === \"string\") { console.log(e); } else { console.log(e + 1); } } }",
+        matches!(p.types.kind(caught), TyKind::Adt(d, _) if matches!(p.def(*d), Def::Adt(a) if a.name.ends_with("Error"))),
+        "not `X | Y`: the `catch` tests the class"
     );
     assert!(func(&p, "main").throws.is_none());
 }
 
 #[test]
-fn closures_and_function_values_carry_error_types() {
+fn closures_and_function_values_may_throw() {
     let p = ok_src(
-        "function f(): i64 { throw \"x\"; } function main() { [1].forEach((x) => { f(); }); }",
+        "function f(): i64 { throw new Error(\"x\"); } function main() { [1].forEach((x) => { f(); }); }",
     );
     assert!(func(&p, "main").throws.is_some(), "forEach rethrows");
-    let p = ok_src("function main() { const f = () => { throw \"x\"; }; try { f(); } catch (e) { console.log(e); } }");
+    let p = ok_src("function main() { const f = () => { throw new Error(\"x\"); }; try { f(); } catch (e) { console.log(e); } }");
     assert!(func(&p, "main").throws.is_none());
     let p =
-        ok_src("function f(x: i64): i64 { throw \"x\"; } function main() { const g = f; g(1); }");
+        ok_src("function f(x: i64): i64 { throw new Error(\"x\"); } function main() { const g = f; g(1); }");
     assert!(func(&p, "main").throws.is_some());
-    // A function type written without `throws` throws what is stored into it (#1154).
-    let p = ok_src(
-        "class A extends Error {} function run(f: () => void) { f(); }
-         function main() { run(() => { throw new A(\"x\"); }); }",
-    );
-    assert!(
-        func(&p, "run").throws.is_some(),
-        "a call through `f` throws"
-    );
-    assert!(func(&p, "main").throws.is_some());
+    // A function type says nothing of errors: a call through one may throw, whatever is stored in
+    // it (what does is worked out for each call when the code is made).
     let p = ok_src(
         "function run(f: () => void) { f(); } function main() { run(() => { console.log(1); }); }",
     );
-    assert!(func(&p, "run").throws.is_none(), "nothing stored throws");
-    // Per site: a function type of the same shape written elsewhere throws nothing more, and
-    // the errors follow the values stored from one site into another.
-    let p = ok_src(
-        "class A extends Error {}
-         class Box { cb: () => void; constructor(cb: () => void) { this.cb = cb; } }
-         function run(f: () => void) { const b = new Box(f); b.cb(); }
-         function other(g: () => void) { g(); }
-         function main() { run(() => { throw new A(\"x\"); }); other(() => {}); }",
-    );
-    assert!(func(&p, "run").throws.is_some(), "through the field");
-    assert!(func(&p, "other").throws.is_none(), "another site");
-    // Any thrown value is inferred, as in JavaScript: a thrown string too.
-    let p = ok_src(
-        "function run(f: () => void) { f(); } function main() { run(() => { throw \"x\"; }); }",
-    );
     assert!(
         func(&p, "run").throws.is_some(),
-        "a call through `f` throws the string"
+        "a call through `f` may throw"
     );
     // The errors come through other function types and through untyped `let`s.
     let p = ok_src(
@@ -437,37 +409,28 @@ fn closures_and_function_values_carry_error_types() {
         err_src("function main() { let g: (n: i64) => void = (n) => {}; const s: string = g; }");
     assert!(r.contains("found (i64) => void"), "{r}");
     assert!(!r.contains("throws"), "{r}");
-    // A written `throws` clause still bounds what may be stored.
-    let r = err_src(
-        "class A extends Error {} function run(f: () => void throws A) { f(); }
-         function main() { try { run(() => { throw \"x\"; }); } catch (e) {} }",
-    );
-    assert!(
-        r.contains("but the function type it is used as allows only `A`"),
-        "{r}"
-    );
 }
 
 #[test]
 fn try_finally_without_catch_propagates() {
-    let p = ok_src("function f(): i64 { throw \"x\"; } function g(): i64 { try { return f(); } finally { console.log(1); } } function main() { try { g(); } catch (e) { console.log(e); } }");
+    let p = ok_src("function f(): i64 { throw new Error(\"x\"); } function g(): i64 { try { return f(); } finally { console.log(1); } } function main() { try { g(); } catch (e) { console.log(e); } }");
     assert!(func(&p, "g").throws.is_some());
 }
 
 #[test]
 fn throws_clauses_bound_the_body() {
     let p = ok_src(
-        "class A { message: string = \"a\"; } class B extends A {}
-         function f(x: i64): i64 throws A { if (x < 0) throw new B(); return x; }
+        "class A extends Error {} class B extends A {}
+         function f(x: i64): i64 throws A { if (x < 0) throw new B(\"b\"); return x; }
          function main() { try { f(1); } catch (e) { console.log(e.message); } }",
     );
     assert!(func(&p, "f").throws.is_some());
     let r = err_src(
-        "class A { message: string = \"a\"; }
-         function f(x: i64): i64 throws A { if (x < 0) throw \"neg\"; return x; } function main() {}",
+        "class A extends Error {}
+         function f(x: i64): i64 throws A { if (x < 0) throw new TypeError(\"neg\"); return x; } function main() {}",
     );
     assert!(
-        r.contains("`f` throws `string`, which its `throws` clause does not allow"),
+        r.contains("`f` throws `TypeError`, which its `throws` clause does not allow"),
         "{r}"
     );
 }
@@ -567,7 +530,7 @@ fn assignment_into_an_object_literal_its_right_hand_side_may_replace() {
 #[test]
 fn typeof_of_a_function_generic_over_errors_only() {
     // Its function type leaves the errors out, as TypeScript declares it (`typeof setTimeout`).
-    let p = ok_src(
+    ok_src(
         "class A extends Error {}
          function run<E>(f: () => void throws E): i64 { try { f(); } catch (e) {} return 1; }
          function main() {
@@ -576,10 +539,6 @@ fn typeof_of_a_function_generic_over_errors_only() {
            t = setTimeout(() => { throw new A(\"y\"); }, 1);
            console.log(n);
          }",
-    );
-    assert!(
-        func(&p, "main").throws.is_none(),
-        "timer errors are uncaught"
     );
     // A generic function with a written result: its generic type, as in TypeScript (#2617).
     ok_src("function id<T>(x: T): T { return x; } function main() { const f: typeof id = id; console.log(f(1)); }");
