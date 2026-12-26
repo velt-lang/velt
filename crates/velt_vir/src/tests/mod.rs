@@ -68,6 +68,7 @@ mod pattern_parts;
 mod proxy_field_routes;
 mod rc_inline;
 mod read_own_called;
+mod reads_built;
 mod rest_pads;
 mod shape_dicts;
 mod shape_guard;

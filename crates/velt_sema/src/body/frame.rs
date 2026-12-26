@@ -287,6 +287,9 @@ pub(crate) struct Frame {
     /// The temporaries of optional chains on an `any` (`o.m?.()`), with how a `TypeError`
     /// names the value each holds (`o.m`; dynamic_member.rs `callee_text`).
     pub chain_texts: Vec<(LocalId, String)>,
+    /// The chains `v?.m()` of a `v` of type `JsonValue` itself, which is `null` for `?.` where it
+    /// holds JSON's (`FnCx::json_chain_error`).
+    pub json_chains: Vec<Span>,
     /// How many calls through `any` this function's user code has made so far (a `try` whose
     /// body makes one may catch Node's `TypeError`, `expr::catch_any`).
     pub any_calls: u32,
@@ -564,6 +567,7 @@ impl Frame {
             any_caught: vec![],
             fault_catch: vec![],
             chain_texts: vec![],
+            json_chains: vec![],
             any_calls: 0,
             frozen_faults: 0,
             json_calls: 0,
