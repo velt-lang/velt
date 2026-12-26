@@ -313,6 +313,7 @@ whether it is implemented, partly implemented, accepted or proposed.
   separate compilation.
 - [Fast dev loop and hot reload](design/hot-reload.md) and
   [a warm front end for `velt dev`](design/dev-warm-front-end.md).
+- [Functions kept from the last build](design/kept-lowering.md).
 - [Variables in the debugger](design/debug-variables.md).
 - [Lint profiles and performance findings](design/lint-profiles.md).
 
