@@ -138,7 +138,7 @@ fn an_edit_that_needs_another_round_refuses() {
     for (from, to, why) in [
         (
             "console.log(o.a);",
-            "const p = o as { a: number; b?: string }; p.a = 2; console.log(o.a, p.b);",
+            "const p = o as { a: number; b?: string }; p.a = 2; console.log(o.a);",
             "other views of objects",
         ),
         (

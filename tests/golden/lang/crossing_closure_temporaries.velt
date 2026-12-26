@@ -2,6 +2,7 @@
 // is made of, or the one `slice` is called on, holds a closure no longer then, so a closure that is
 // only in what the task gets isn't reported. A direct call and one through a function value or an
 // interface, for a variable the closure alone has (#7373) and one that two closures change (#7156).
+// requires: unwinding
 import { catchPanic } from "velt/task";
 
 type Next = () => number;
