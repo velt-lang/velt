@@ -451,6 +451,12 @@ impl FnLower<'_, '_> {
                 None
             }
         };
+        // Objects behind an `RwLock` that its readers share are tracked by no collector; what a
+        // reader builds around them is not to be found after the read (boxing/reads_built.rs).
+        let no_joins = (!shared_read || self.cx.read_builds(vty)) && self.lock_keeps_tracked(vty);
+        if no_joins {
+            hooks::cycle_locked(self, Construct::Cycles).emit(self);
+        }
         // A panic in the callback, or in the walk after it, unwinds through this frame with the
         // lock held: a program that catches it would wait for the lock at its next `with` for
         // good (#2438). Its cleanup pads unlock, as the end of the `with` does.
@@ -458,6 +464,9 @@ impl FnLower<'_, '_> {
             let key = self.temp(Ty::U8);
             let (lock, how, took) = (lock.clone(), how.clone(), module_took.clone());
             let unlock: Awaited = Rc::new(move |lw| {
+                if no_joins {
+                    hooks::cycle_unlocked(lw, Construct::Cycles).emit(lw);
+                }
                 if !rw {
                     lw.count_held(false);
                 }
@@ -536,6 +545,9 @@ impl FnLower<'_, '_> {
         if let Some(key) = unlock_key {
             self.take_run(key);
         }
+        if no_joins && !self.dead() {
+            hooks::cycle_unlocked(self, Construct::Cycles).emit(self);
+        }
         if !rw {
             self.count_held(false);
         }
@@ -546,6 +558,13 @@ impl FnLower<'_, '_> {
             self.module_lock(Access::WithEnd, vec![Operand::Copy(took)], None);
         }
         r
+    }
+
+    /// May an object the cycle collector tracks be behind a lock of a `vty`: in a program with such
+    /// classes, a value with a counted part? Its `with` is then between std's `cycleLocked` and
+    /// `cycleUnlocked`, so that no object that another task may change next is in a set.
+    fn lock_keeps_tracked(&mut self, vty: TyId) -> bool {
+        self.cx.collects_cycles() && self.has_cycle_roots() && self.cx.holds_counted(vty)
     }
 
     /// Under `velt dev` (`LowerOptions::jit`): the `Mutex` a `with` holds counted for the

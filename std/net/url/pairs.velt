@@ -1,0 +1,47 @@
+// velt/net/url (internal): a query's name/value pairs, read from its text and written back.
+
+import { noInline } from "velt/lang/intrinsics";
+import { FORM, bytesOf, decodeRun, encodeSet } from "velt/net/url/encode";
+
+const AMPERSAND: u8 = 0x26;
+const EQUALS: u8 = 0x3d;
+
+/** Name/value pairs in order: pair `i` is `names[i]` and `vals[i]`. */
+export class Pairs {
+  names: string[] = [];
+  vals: string[] = [];
+}
+
+/** The pairs of `query` from byte `start` on (`+` means space; bad escapes stay literal). */
+@noInline
+export function parsePairs(query: string, start: usize): Pairs {
+  const pairs = new Pairs();
+  const b = bytesOf(query);
+  let from = start;
+  while (from < b.length) {
+    let eq = from;
+    while (eq < b.length && b[eq] != EQUALS && b[eq] != AMPERSAND) {
+      eq++;
+    }
+    let end = eq;
+    while (end < b.length && b[end] != AMPERSAND) {
+      end++;
+    }
+    if (end > from) {
+      pairs.names.push(decodeRun(b, from, eq, true));
+      pairs.vals.push(eq < end ? decodeRun(b, eq + 1, end, true) : "");
+    }
+    from = end + 1;
+  }
+  return pairs;
+}
+
+/** `a=1&b=x+y`: the pairs in form encoding. */
+@noInline
+export function pairsText(pairs: Pairs): string {
+  const parts: string[] = [];
+  for (let i: usize = 0; i < pairs.names.length; i++) {
+    parts.push(`${encodeSet(pairs.names[i], FORM)}=${encodeSet(pairs.vals[i], FORM)}`);
+  }
+  return parts.join("&");
+}

@@ -299,10 +299,15 @@ impl FnLower<'_, '_> {
             // which tells a live entry of the key `""` holding `undefined` from a deleted one (both
             // list as `""`; std/lang/equal/collections.velt and by_name.velt).
             let other = self.on_key(text, SIZE_KEY);
-            let (mp, map) = self.reflect_map(data, ty, *record, *map);
+            let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
+            let (mp, map) = self.reflect_map(data, ty, (*record, *map), |lw| {
+                let n = Rvalue::Cast(cint(0, Ty::U64), Ty::F64);
+                let n = lw.rvalue_temp(Ty::F64, n);
+                lw.reflect_box(n, f64_, &vp, false);
+                lw.ret_u64(0);
+            });
             let n = Operand::Copy(self.field_place(&mp, map, MAP_SIZE));
             let n = self.rvalue_temp(Ty::F64, Rvalue::Cast(n, Ty::F64));
-            let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
             self.reflect_box(n, f64_, &vp, false);
             self.ret_u64(0);
             self.switch_to(other);
@@ -347,7 +352,12 @@ impl FnLower<'_, '_> {
             if !matches!(self.cx.kind(k), TyKind::Str) || !self.reflect_boxable(v) {
                 return Entries::Unlisted;
             }
-            let map = self.cx.adt_field_tys(ty)[0];
+            // Field 0 is `Map<string, V> | null` (`record_map`).
+            let field = self.cx.adt_field_tys(ty)[0];
+            let map = match self.cx.kind(field) {
+                TyKind::Option(m, _) => m,
+                _ => crate::lower::ice("Record field 0 is not a `Map | null`"),
+            };
             return Entries::Map {
                 record: true,
                 map,
@@ -412,7 +422,7 @@ impl FnLower<'_, '_> {
                 self.terminate(Terminator::Return(len));
             }
             Entries::Map { record, map, .. } => {
-                let (mp, map) = self.reflect_map(data, ty, *record, *map);
+                let (mp, map) = self.reflect_map(data, ty, (*record, *map), |lw| lw.ret_u64(0));
                 let tys = self.cx.adt_field_tys(map);
                 let keys = self.field_place(&mp, map, MAP_KEYS);
                 let keys = self.content(&keys, tys[MAP_KEYS as usize]);
@@ -422,23 +432,28 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The `Map` of a map or record value: its place and type.
+    /// The `Map` of a map or record value: its place and type. A record with no map yet answers
+    /// what `none` returns from the function.
     fn reflect_map(
         &mut self,
         data: vir::Local,
         ty: TyId,
-        record: bool,
-        map: TyId,
+        (record, map): (bool, TyId),
+        none: impl FnOnce(&mut Self),
     ) -> (Place, TyId) {
         let vp = self.any_value_place(data, ty);
-        if record {
-            // A record view's mirror up to date first (record_view.rs).
-            self.record_view_sync_glue(&vp, ty);
+        if !record {
+            return (vp, map);
         }
-        match record {
-            true => (self.field_place(&vp, ty, 0), map),
-            false => (vp, map),
-        }
+        // A record view's mirror up to date first (record_view.rs).
+        self.record_view_sync_glue(&vp, ty);
+        let (some, mp, map) = self.record_map(&vp, ty);
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(some, yes, no);
+        self.switch_to(no);
+        none(self);
+        self.switch_to(yes);
+        (mp, map)
     }
 
     /// Answers `OP_NAME` (into `text`) or `OP_VALUE` (into `value`) for entry `index`.
@@ -563,7 +578,9 @@ impl FnLower<'_, '_> {
                 self.ret_u64(0);
             }
             Entries::Map { record, map, v } => {
-                let (mp, map) = self.reflect_map(data, ty, *record, *map);
+                let (mp, map) = self.reflect_map(data, ty, (*record, *map), |lw| {
+                    lw.reflect_nothing(text, value)
+                });
                 let tys = self.cx.adt_field_tys(map);
                 let keys = self.field_place(&mp, map, MAP_KEYS);
                 let keys = self.content(&keys, tys[MAP_KEYS as usize]);

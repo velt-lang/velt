@@ -60,6 +60,30 @@ pub enum Change {
     Fact(&'static str),
 }
 
+impl Change {
+    /// Is it the interface of a closure of one of `fns` (`main`, `User.greet`, without their module)?
+    pub fn is_in_closure_of(&self, fns: &[&str]) -> bool {
+        let Change::Fn(name) = self else {
+            return false;
+        };
+        name.find("::{closure#")
+            .is_some_and(|at| fns.iter().any(|f| is_named(&name[..at], f)))
+    }
+
+    /// Is it the interface of one of `fns` or of a closure of one?
+    pub fn is_in(&self, fns: &[&str]) -> bool {
+        let own = |name: &str| fns.iter().any(|f| is_named(name, f));
+        self.is_in_closure_of(fns) || matches!(self, Change::Fn(name) if own(name))
+    }
+}
+
+/// Is `f` the name of `name` (`main`, `std/fs::readFile`) without its module? A variable's
+/// initializer is edited as `const x`.
+fn is_named(name: &str, f: &str) -> bool {
+    let f = f.strip_prefix("const ").unwrap_or(f);
+    name == f || name.strip_suffix(f).is_some_and(|m| m.ends_with("::"))
+}
+
 impl std::fmt::Display for Change {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

@@ -1,0 +1,5 @@
+?q=1&from=1 5 a=1&b=2
+1 false 1 http://h/?a=1
+http://h/?a=2 http://h/?a=3 a=3
+1
+http://h/?a=1 http://h/?a=2 http://h/?a=1&copy=1 http://h/?a=2&copy=1

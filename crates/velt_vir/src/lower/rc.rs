@@ -243,9 +243,7 @@ impl FnLower<'_, '_> {
         // among the objects it tracks from their allocation (`object_alloc`); an object in no
         // set (sent from another task) joins this task's when it stays shared.
         if self.cx.tracked_class(ty) {
-            let desc = self.cx.cycle_desc(ty);
-            let desc = super::glue::static_addr(desc);
-            return self.release_tracked(p, desc, weak, last);
+            return self.release_tracked(p, ty, weak, last);
         }
         if self.cx.freezable(ty) {
             // Never lock-set (boxing/locks.rs): the count compared without the frozen bit.

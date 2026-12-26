@@ -18,9 +18,16 @@ use crate::defs::{BodyState, RetSource};
 use crate::hir::{Def, DefId};
 use velt_common::Diagnostic;
 
+#[path = "once_done.rs"]
+pub(in crate::body) mod once_done;
+#[path = "recheck_places.rs"]
+mod places;
 #[path = "recheck_records.rs"]
 mod records;
-pub(crate) use records::{forget_all, record, recorded_at, BodyRecord};
+pub(in crate::body) use places::ListPlaces;
+pub(crate) use records::{
+    forget_all, made_otherwise, put_back, record, record_global, recorded_at, BodyRecord,
+};
 
 /// One body being checked (`Ctx::rechecks`, innermost last).
 #[derive(Clone, Default)]
@@ -249,7 +256,9 @@ fn drop_since(cx: &mut Ctx, m: &Lens, keep: &[(Lens, Lens)]) -> Dropped {
     // The records of the kept bodies follow their additions down the lists.
     if let Some(records) = &mut cx.body_records {
         for (start, end) in keep {
-            for (d, _) in &cx.rec.completed[start.completed..end.completed] {
+            let bodies = &cx.rec.completed[start.completed..end.completed];
+            let globals = &cx.rec.globals_done[start.globals_done..end.globals_done];
+            for d in bodies.iter().map(|(d, _)| d).chain(globals) {
                 if let Some(r) = records.get_mut(d) {
                     r.start = r.start.moved(m, keep);
                     r.end = r.end.moved(m, keep);
@@ -305,6 +314,8 @@ fn drop_since(cx: &mut Ctx, m: &Lens, keep: &[(Lens, Lens)]) -> Dropped {
     (cx.generator_values).retain(|_, (c, _)| !closures.contains(c));
     let values = drop_from!(cx.objects.class_values, |l: &Lens| l.class_values);
     cx.drop_class_values(values);
+    let once = drop_from!(cx.rec.once_done, |l: &Lens| l.once_done);
+    once_done::undone(cx, once);
     // A constant the undone check kept in the module state isn't listed again by a kept body
     // that relies on it.
     if keep.is_empty() {
@@ -345,7 +356,9 @@ fn keep_impl_fns(cx: &mut Ctx, fns: Vec<DefId>) -> Vec<DefId> {
 fn drop_orphan(cx: &mut Ctx, d: DefId) {
     // A function's value entry made in the rolled-back check is made again at its next use.
     cx.value_entries.retain(|_, e| *e != d);
+    // (Not the declaration of a hook in a linked object: it never has one.)
     if let Some(Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
+        cx.rec.orphans.insert(d);
         f.body.block.stmts.clear();
         f.body.block.value = None;
         f.captures.clear();

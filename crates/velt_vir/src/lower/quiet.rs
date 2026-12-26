@@ -11,8 +11,9 @@
 //! code and are handed no place to modify or move. Anything else (`new`, closures, `await`,
 //! `try`, `throw`, `for…of`, patterns, indirect, virtual and interface calls, module state,
 //! though a named literal is no state) makes it not quiet, and so does a field read or write
-//! on a type that may hold a typed proxy
-//! (proxy_typed.rs): it may run a `get` or `set` trap, which is user code. Std's byte readers
+//! on a type that may hold a typed proxy, and an element read or written, or the length asked, of an
+//! array, tuple or record that may stand for one (proxy_typed.rs): it may run a `get` or `set` trap,
+//! which is user code. Std's byte readers
 //! and writers (`loadF64(this.buf.bytes, o)` in a typed array's element access) are quiet, so
 //! the access counts no reference per element.
 //!
@@ -160,11 +161,13 @@ impl Cx<'_> {
                 *mode != hir::UseMode::Move
                     && !self.needs_drop(e.ty)
                     && !self.proxiable(base.ty)
+                    && !self.trapped_elements(base.ty)
                     && self.quiet_expr(base, level)
             }
             H::Index { base, index, mode } => {
                 *mode != hir::UseMode::Move
                     && !self.needs_drop(e.ty)
+                    && !self.trapped_elements(base.ty)
                     && self.quiet_expr(base, level)
                     && self.quiet_expr(index, level)
             }
@@ -203,7 +206,10 @@ impl Cx<'_> {
                         };
                     }
                     hir::Callee::Intrinsic(i) => {
-                        pure_intrinsic(*i) && !args.iter().any(velt_sema::effects::writes_place)
+                        pure_intrinsic(*i)
+                            && !args.iter().any(|a| {
+                                self.trapped_elements(a.ty) || velt_sema::effects::writes_place(a)
+                            })
                     }
                     _ => false,
                 };
@@ -217,9 +223,15 @@ impl Cx<'_> {
     fn quiet_place(&mut self, p: &hir::Expr, level: Quiet) -> bool {
         match &p.kind {
             H::Local(..) => true,
-            H::Field { base, .. } => !self.proxiable(base.ty) && self.quiet_place(base, level),
+            H::Field { base, .. } => {
+                !self.proxiable(base.ty)
+                    && !self.trapped_elements(base.ty)
+                    && self.quiet_place(base, level)
+            }
             H::Index { base, index, .. } => {
-                self.quiet_place(base, level) && self.quiet_expr(index, level)
+                !self.trapped_elements(base.ty)
+                    && self.quiet_place(base, level)
+                    && self.quiet_expr(index, level)
             }
             _ => false,
         }

@@ -7,7 +7,6 @@
 
 use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, Nothing, TyId, TyKind};
 
-use super::any_awaited::Awaits;
 use super::any_member::{ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
@@ -28,16 +27,6 @@ impl FnLower<'_, '_> {
         let lit = self.str_lit(name);
         let la = self.operand_addr(lit, Ty::Agg(STR_AGG));
         self.str_eq(Operand::Copy(Place::local(key)), la)
-    }
-
-    /// Branch on `key == name`: the current block becomes the matching one; returns the block
-    /// to continue in when it does not match.
-    pub(super) fn on_key(&mut self, key: vir::Local, name: &str) -> vir::BlockId {
-        let m = self.key_is(key, name);
-        let (yes, no) = (self.new_block(), self.new_block());
-        self.branch(m, yes, no);
-        self.switch_to(yes);
-        no
     }
 
     /// A struct / class / object type (not an enum or union).
@@ -79,7 +68,7 @@ impl FnLower<'_, '_> {
     /// own symbol keys and such a call names (`std/lang/hooks/any_walk.velt`'s `[MAP_WALK]()` of a
     /// `Map`, or `[SET_WALK]()` of a class that extends `Set`). No
     /// program can name those keys (std-layout.md §10b), and the methods are live with their class.
-    fn call_members_of(&mut self, d: DefId) -> Vec<DynMember> {
+    pub(super) fn call_members_of(&mut self, d: DefId) -> Vec<DynMember> {
         if self.cx.hir.dyn_members().is_some() {
             return self.dyn_members_of(d);
         }
@@ -167,7 +156,10 @@ impl FnLower<'_, '_> {
         // through `any` throw, and as uncaught in another (any_threw.rs).
         let throws = self.cx.error_ty(Some(throws));
         self.any_fn_code = Some(Operand::Copy(proj(fp, Proj::Field(0))));
-        let slots = self.any_method_params(None, rest, (argv, argc), &params);
+        self.never_code_stop(fp, fty, &params);
+        let slots = self.refusing_args((argv, argc), out, |lw| {
+            lw.any_method_params(None, rest, (argv, argc), &params)
+        });
         self.any_fn_code = None;
         let held = field.then(|| {
             let v = self.share_value(Operand::Copy(fp.clone()), fty);
@@ -337,6 +329,7 @@ impl FnLower<'_, '_> {
                 }
                 self.switch_to(next);
             }
+            self.collection_method(key, &outp, d);
             for m in self.dyn_members_of(d) {
                 if m.kind.is_setter() || hidden_field(&m) || fields.contains(&m.name) {
                     continue;
@@ -359,8 +352,13 @@ impl FnLower<'_, '_> {
                         self.ret_status(ST_OK);
                     }
                     // A method read as a value: in a program with proxies, the unbound method
-                    // (proxy_method.rs); a bound function comes later.
-                    (DynMemberKind::Method, Some(r)) if self.method_value_into(&r, &outp) => {
+                    // (proxy_method.rs); a bound function comes later. Not one of a function held as
+                    // an object, whose `apply` a call of a proxy looks for itself (`proxy_fn_keys`).
+                    (DynMemberKind::Method, Some(r))
+                        if !self.cx.is_this_fn(ty)
+                            && !self.cx.is_array_method(ty)
+                            && self.method_value_into(&r, &outp) =>
+                    {
                         self.ret_status(ST_OK);
                     }
                     _ => self.ret_status(ST_UNSUPPORTED),
@@ -369,9 +367,9 @@ impl FnLower<'_, '_> {
             }
             // `Array.prototype`'s methods (any_array_proto.rs).
             self.array_prototype_member(data, key, &outp, ty);
-            // A key its type lacks, a property `defineProperty` added (extra_keys.rs).
-            self.extra_or_added_get((data, key), &outp, ty);
-            return self.any_get_fallback(key, &outp);
+            // A key its type lacks (extra_keys.rs).
+            self.extras_get((data, key), &outp, ty);
+            return self.get_rest(data, key, out);
         }
         match self.cx.kind(ty) {
             TyKind::Tuple(es) => self.any_tuple_get(key, &outp, es.len()),
@@ -418,17 +416,6 @@ impl FnLower<'_, '_> {
         self.any_nothing_into(Nothing::Undefined, out);
         self.ret_status(ST_OK);
         self.switch_to(no);
-    }
-
-    /// A key the fixed shape does not have: `undefined`, unless every object has it.
-    fn any_get_fallback(&mut self, key: vir::Local, out: &Place) {
-        for name in OBJECT_PROTO {
-            let next = self.on_key(key, name);
-            self.ret_status(ST_UNSUPPORTED);
-            self.switch_to(next);
-        }
-        self.any_nothing_into(Nothing::Undefined, out);
-        self.ret_status(ST_OK);
     }
 
     fn any_index_body(&mut self, data: vir::Local, i: vir::Local, out: vir::Local, ty: TyId) {
@@ -492,8 +479,6 @@ impl FnLower<'_, '_> {
                 self.any_nothing_into(Nothing::Undefined, &outp);
                 self.ret_status(ST_OK);
             }
-            // A record's key "0" comes later.
-            TyKind::Adt(..) if self.prelude_record(ty).is_some() => self.ret_status(ST_UNSUPPORTED),
             TyKind::Adt(..) if self.plain_adt(ty).is_some() => {
                 self.any_index_as_key(Glue::AnyGet, (data, i, out), ty);
                 self.any_nothing_into(Nothing::Undefined, &outp);
@@ -572,12 +557,7 @@ impl FnLower<'_, '_> {
                 let v = self.share_value(Operand::Copy(fp), fty);
                 let vt = self.cx.ty(fty);
                 let held = Place::local(self.copy_to_temp(v, vt));
-                let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), fty);
-                self.this_fn_method_call((&held, fty, &fd, &fdesc), (data, argv, argc, out), ty);
-                let [v, c, o] = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-                let st = self.any_call_slot((fd, fdesc, None), (v, c, o), Awaits::AsCalled);
-                self.drop_glue(held, fty);
-                self.terminate(Terminator::Return(st));
+                self.call_held((held, fty), (data, argv, argc, out), ty);
             } else if self.may_hold_fn(fty) {
                 self.any_call_held(&vp, (ty, d, i), fty, (argv, argc, out));
             } else {
@@ -616,7 +596,9 @@ impl FnLower<'_, '_> {
                         .map(|t| self.cx.subst(t, &r.targs))
                         .collect();
                     let miss = self.any_lookup(r.def, &params);
-                    let args = self.any_method_params(Some(r.def), m.rest, (argv, argc), &params);
+                    let args = self.refusing_args((argv, argc), &outp, |lw| {
+                        lw.any_method_params(Some(r.def), m.rest, (argv, argc), &params)
+                    });
                     self.cast_fail.miss = None;
                     let this = self.any_this(data, ty);
                     match self.slot_catches(r.throws) {
@@ -643,19 +625,19 @@ impl FnLower<'_, '_> {
         }
         // A key the object has that its type lacks (extra_keys.rs).
         self.extras_call((data, key, argv, argc, out), ty);
-        // A property `defineProperty` added, before `Object.prototype`'s (any_added_props.rs).
-        self.added_call((data, key, argv, argc, out), ty);
-        for name in OBJECT_PROTO {
-            if !self.cx.any_called(name) {
-                continue;
-            }
+        // The methods of `Object.prototype` answered for an object of this type, which a property
+        // `defineProperty` added comes before.
+        for name in self.record_protos() {
             let next = self.on_key(key, name);
-            self.any_drop_args(argv, 0, argc);
-            self.ret_status(ST_UNSUPPORTED);
+            let desc = self.type_desc(ty);
+            self.added_call((data, desc), (key, argv, argc, out));
+            if !self.object_proto_call(name, (data, argv, argc), &outp, ty) {
+                self.any_drop_args(argv, 0, argc);
+                self.ret_status(ST_UNSUPPORTED);
+            }
             self.switch_to(next);
         }
-        self.any_drop_args(argv, 0, argc);
-        self.ret_status(ST_NOT_FN);
+        self.call_rest((data, key), (argv, argc, out), ty);
     }
 
     fn any_apply_body(

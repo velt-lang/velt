@@ -51,9 +51,36 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/any_method_named_record.velt",
         Kind::Vir("Result<void, dyn std/prelude/dynamic::any>::Ok"),
     ),
+    // The one layout of an object with an `Undo` is named by what the alias stands for, or by
+    // the alias: only that name differs.
+    (
+        "golden/lang/crossing_closure_reported.velt",
+        Kind::Vir("{ data: { undo: () => f64 } }"),
+    ),
+    // A layout is named by the function type of one of the equal types: only the names of three
+    // layouts differ.
+    (
+        "golden/lang/narrow_function_or_partial.velt",
+        Kind::Vir("(T) => { n?: f64; w?: string } | { n?: f64; w?: string }::(T) => { n?: f64; w?: string }"),
+    ),
+    // With variables a method giving a `Promise<never>` may reject, so it gets a wrapper that
+    // gives the interface's promise; without them it can't, and stays as it is. The output is the
+    // same.
+    (
+        "golden/lang/never_promise_in_interface.velt",
+        Kind::Vir("VeltFut"),
+    ),
+    // Without variables the sets take two rounds more, and std's line breaking for an uncaught
+    // object comes along; with them it doesn't. The output is the same.
+    (
+        "golden/lang/rejected_closure_arrow_panics.velt",
+        Kind::Vir("Atomic"),
+    ),
+    // The same VIR, found a round later.
+    ("golden/std/catch_panic_then.velt", Kind::Rounds),
     (
         "golden/lang/ctor_value_identity.velt",
-        Kind::Vir(" new (f64) => A }"),
+        Kind::Vir("{ c: new (f64) => A }"),
     ),
     ("golden/lang/ctor_values.velt", Kind::Vir("T[]")),
     (
@@ -172,7 +199,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // `review_u1.velt`; the output is the same).
     (
         "golden/lang/generic_callback_fields_reject.velt",
-        Kind::Vir(" () => f64 }"),
+        Kind::Vir("{ f: () => f64 }"),
     ),
     // `passed()` calls `total(rows: (() => number)[][])` outside a `try` with arrows that throw
     // nothing, after a call inside one with a row that throws `E2` (#4944): with variables,
@@ -206,7 +233,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // is the same).
     (
         "golden/lang/any_to_iface_generic_method.velt",
-        Kind::Vir(" unknown }"),
+        Kind::Vir("{ cause?: unknown }"),
     ),
     // A class field `f: (() => Promise<i64>) | null` written without `throws`, given async
     // closures (#2438): with variables, what they reject with is solved in a second check, as
@@ -218,15 +245,6 @@ const KNOWN: &[(&str, Kind)] = &[
     // closure throws is solved in one more check (#2602). One round however many such callbacks
     // there are (4 against 3 with 1, 5, 20 and 40 of them). The VIR is the same.
     ("golden/lang/any_callback_params.velt", Kind::Rounds),
-    // An `async` closure held as `any` becomes an overload set of signatures that return promises:
-    // with variables these may reject with anything, without them with nothing (#2602, as
-    // `any_method_named_record.velt`; the output is the same).
-    (
-        "golden/lang/overload_set_casts_async.velt",
-        Kind::Vir(
-            "Result<Promise<f64, dyn std/prelude/dynamic::any>, dyn std/prelude/dynamic::any>::Ok",
-        ),
-    ),
     // Promises held as `any` that a program stores as a `Promise<number>` where no site is known
     // (#5489): without variables a promise that rejects with `unknown` is made too, so there are
     // more layouts (#2602; every rejection is caught, the output is the same).
@@ -266,7 +284,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // `Q = () => Promise<number, E1>`: with variables `P`'s promise is known to reject with `E1`.
     (
         "site_vars_identity/review_rv5_c2.velt",
-        Kind::Vir(" () => Promise<f64, E1> }"),
+        Kind::Vir("{ g: () => Promise<f64, E1> }"),
     ),
     // A `const` read before it is set, in a closure called in a `try`, as in
     // `const_read_before_initialization_caught.velt` above: without variables the `catch` misses
@@ -298,7 +316,7 @@ const KNOWN: &[(&str, Kind)] = &[
     ),
     (
         "golden/lang/proxy_record_throws_plain.velt",
-        Kind::Vir(" unknown }"),
+        Kind::Vir("{ cause?: unknown }"),
     ),
     (
         "golden/std/http_server/handler_mutex_closure_returns.velt",
@@ -312,6 +330,13 @@ const KNOWN: &[(&str, Kind)] = &[
         "site_vars_identity/review_sp10.velt",
         Kind::Vir("Result<void, E1>::Ok"),
     ),
+    // One round more with variables, to the same VIR (#7271).
+    ("golden/lang/bounds_met_by_wider_bounds.velt", Kind::Rounds),
+    ("golden/lang/generator_expr_fewer_params.velt", Kind::Rounds),
+    ("golden/lang/module_arrow_fewer_fields.velt", Kind::Rounds),
+    ("golden/lang/nested_fn_before_local.velt", Kind::Rounds),
+    ("golden/lang/object_type_generic_alias_rejects.velt", Kind::Rounds),
+    ("golden/lang/object_type_two_places_rejects.velt", Kind::Rounds),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.

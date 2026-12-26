@@ -8,29 +8,35 @@
 
 use std::path::Path;
 
+use executor_ways::{Way, WAYS};
 use no_window::command;
 
+mod executor_ways;
 mod no_window;
 mod rc_stats;
 mod test_dir;
 
-/// `src` built and run, which must exit with `code`: its stdout, and
-/// its binary.
-fn build_and_run(dir: &Path, name: &str, src: &str, code: i32) -> (String, Vec<u8>) {
+/// `src` built (with the executor `way`, or as the environment says) and run, which must exit with
+/// `code`: its stdout, and its binary.
+fn build_and_run(
+    dir: &Path,
+    name: &str,
+    src: &str,
+    code: i32,
+    way: Option<Way>,
+) -> (String, Vec<u8>) {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
     let exe = dir.join(format!(
         "{name}_std{}",
         if cfg!(windows) { ".exe" } else { "" }
     ));
-    let o = command(env!("CARGO_BIN_EXE_velt"))
-        .arg("build")
-        .arg(&file)
-        .arg("-o")
-        .arg(&exe)
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    let mut velt = command(env!("CARGO_BIN_EXE_velt"));
+    velt.arg("build").arg(&file).arg("-o").arg(&exe);
+    if let Some(way) = way {
+        way.set(&mut velt);
+    }
+    let o = velt.current_dir(dir).output().unwrap();
     assert!(
         o.status.success(),
         "{name}: {}",
@@ -48,28 +54,13 @@ fn build_and_run(dir: &Path, name: &str, src: &str, code: i32) -> (String, Vec<u
     (out, std::fs::read(&exe).unwrap())
 }
 
-/// What marks std function `function` in a built program: its name, or on Windows, where a PE
-/// file names no functions and a debug build's PDB only the exported ones, the panic locations
-/// its file's code carries (`std/lang/hooks/sched.velt:line:col`).
-fn marker(function: &str) -> String {
-    if cfg!(windows) {
-        "std/lang/hooks/sched.velt:".to_string()
-    } else {
-        function.to_string()
-    }
-}
-
-fn contains(hay: &[u8], needle: &[u8]) -> bool {
-    hay.windows(needle.len()).any(|w| w == needle)
-}
-
 /// Whether a program builds here: the executor in Velt waits in an epoll,
 /// kqueue or (Windows) AFD reactor; other OSes have none.
 fn std_builds_here() -> bool {
     cfg!(any(unix, windows))
 }
 
-/// Builds and runs `src`: it prints `want`, and has the executor in Velt.
+/// Builds and runs `src` in both [`WAYS`]: it prints `want`, and has the executor in Velt.
 fn prints(name: &str, src: &str, want: &str) {
     prints_exiting(name, src, want, 0);
 }
@@ -154,12 +145,15 @@ fn checked(dir: &Path, name: &str, src: &str, want: &str, code: i32) {
     if !std_builds_here() {
         return;
     }
-    let (out, bin) = build_and_run(dir, name, src, code);
-    assert_eq!(out, want, "{name}");
-    assert!(
-        contains(&bin, marker("schedBlockOn").as_bytes()),
-        "{name}: no executor in Velt"
-    );
+    for way in WAYS {
+        let (out, bin) = build_and_run(dir, name, src, code, Some(way));
+        assert_eq!(out, want, "{name} ({way:?})");
+        assert_ne!(
+            way.has(&bin, "schedBlockOn"),
+            Some(false),
+            "{name} ({way:?}): no executor in Velt"
+        );
+    }
 }
 
 /// Spawned tasks run to their `yieldNow` in turn, resume in turn, and are joined: Node's order.
@@ -623,7 +617,7 @@ fn a_rejection_finishing_while_woken_keeps_the_woken_stack_whole() {
     let dir = test_dir::TestDir::new();
     let src = include_str!("../../../tests/golden/lang/promise_combinators_kept_array.velt");
     let want = include_str!("../../../tests/golden/lang/promise_combinators_kept_array.out");
-    let (out, _) = build_and_run(dir.path(), "kept_array", src, 0);
+    let (out, _) = build_and_run(dir.path(), "kept_array", src, 0, None);
     assert_eq!(out, want);
     let exe = dir.path().join(format!(
         "kept_array_std{}",
@@ -803,7 +797,7 @@ fn a_long_poll_on_the_only_worker_starts_no_spare() {
         return;
     }
     let dir = test_dir::TestDir::new();
-    let (out, _) = build_and_run(dir.path(), "no_spare", NO_SPARE, 0);
+    let (out, _) = build_and_run(dir.path(), "no_spare", NO_SPARE, 0, None);
     assert_eq!(out, "sum 299995, off worker 0 0\n", "the default");
     if !cfg!(any(target_os = "macos", target_os = "linux")) {
         return;

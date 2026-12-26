@@ -83,10 +83,11 @@ impl Cx<'_> {
     }
 
     /// Record an `AnyTo` to the type `t` (not counted in the standard library): a record type
-    /// with string keys may become a view type.
+    /// with string keys may become a view type, and so may the records its values hold, which
+    /// the view converts in std (`r["a"]["b"] = 5` through a cast reaches the object).
     pub(super) fn note_record_view(&mut self, t: TyId) {
-        if !self.lowering_std() && self.view_record_value(t).is_some() {
-            self.facts.record_view_targets.insert(t);
+        if self.view_record_value(t).is_some() {
+            self.note_inner_records(t);
         }
     }
 
@@ -595,6 +596,8 @@ impl FnLower<'_, '_> {
     /// The mirror (field 0, at `mirror`) of the view of type `ty` whose source is `src` replaced by
     /// a new one built from the source (`recordViewSyncAll`), the old one dropped.
     pub(super) fn view_resync(&mut self, src: Operand, mirror: Place, ty: TyId) {
+        // Field 0 is `Map | null` (a record has no map before its first write), a pointer either
+        // way: dropped as that, then the new map stored.
         let map_ty = self.cx.adt_field_tys(ty)[0];
         let fresh = Place::local(self.temp(Ty::Ptr));
         let vt = self
@@ -688,7 +691,7 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(r)));
         self.goto(made);
         self.switch_to(made);
-        if self.cast_error_caught() && self.cx.view_record_value(ty).is_some() {
+        if self.checks_views() && self.cx.view_record_value(ty).is_some() {
             self.record_view_checked(out, p, ty);
         }
         self.goto(done);

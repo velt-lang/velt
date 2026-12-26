@@ -291,7 +291,18 @@ fn array_algorithms_only_when_a_method_can_be_called() {
     assert!(!ir.contains("proxySplice"), "`p.sort()` isn't `splice`");
     // Read as a value and run by `call`, the method isn't named by a call.
     let ir = release_ir("const p = new Proxy([2, 1] as any, {});\nconst f = p.sort;\nf.call(p);\n");
-    assert!(ir.contains("proxySort"), "`f.call(p)` can run any method");
+    assert!(ir.contains("proxySort"), "`f.call(p)` runs `sort`");
+    assert!(!ir.contains("proxySplice"), "`p.sort` read isn't `splice`");
+    // The same of `Array.prototype`, in a program that makes no proxy.
+    let ir = release_ir(
+        "const f = (Array.prototype as any)[\"sort\"];\nconst xs = [2, 1];\nf.call(xs);\n",
+    );
+    assert!(ir.contains("proxySort"), "`f.call(xs)` runs `sort`");
+    assert!(!ir.contains("proxySplice"), "`sort` alone was read");
+    let ir = release_ir(
+        "const p = Array.prototype as any;\nfunction g(k: string, xs: number[]) { p[k].call(xs); }\ng(\"sort\", [2, 1]);\n",
+    );
+    assert!(ir.contains("proxySplice"), "`p[k]` can be any method");
 }
 
 /// The names of the array methods `anyMethodCalled("…")` asks about in `text`.
@@ -405,13 +416,14 @@ fn a_slot_compares_only_the_names_called() {
         one, 1,
         "only `m`: no other member or `Object.prototype` name"
     );
-    // Each of a field, a method and an `Object.prototype` name is compared once it is called.
+    // Each of a field and a method is compared once it is called. An `Object.prototype` name is
+    // compared in the function all types share.
     let field = call_compares(&format!("{class}c.m();\nc.f();\n"));
     assert_eq!(field, 2);
     let method = call_compares(&format!("{class}c.m();\nc.n();\n"));
     assert_eq!(method, 2);
     let proto = call_compares(&format!("{class}c.m();\nc.hasOwnProperty(\"m\");\n"));
-    assert_eq!(proto, 2);
+    assert_eq!(proto, 1);
 }
 
 #[test]
@@ -556,4 +568,22 @@ fn a_generator_that_ends_the_program_brings_no_executor() {
     // The same name in a program with one: the test looks for the right one.
     let task = format!("{ENDS}async function later() {{ await sleep(1); }}\nlater();\n");
     assert!(release_ir(&task).contains(run), "no executor for a task");
+}
+
+/// `Object.keys` of an object that a variable of another type sees too: the list a record gives
+/// for it is std's, made for the call, so no `string[]` of the program may be a view of an array held
+/// as `any`. It was, and each use of one had the code for a view: 873 functions where it takes 771.
+#[test]
+fn a_list_of_keys_is_no_array_view() {
+    let two = "type P = { a: number; b: string; c?: number };
+const pr: P = new Proxy<P>({ a: 5, b: \"p\" }, {});
+const one: P = { a: 1, b: \"x\" };
+const seen: { a?: number } = one;
+console.log(pr.a, seen.a ?? 0, Object.keys(one).length);
+";
+    let views = "hooksP11array__viewN13arrayViewSync_T6string";
+    assert_eq!(functions_of(two, views), 0);
+    // What the test looks for is there in a program that has such a view.
+    let view = format!("{two}const xs: any = [\"a\", 1];\nconst ys = xs as string[];\nys.push(\"b\");\nconsole.log(xs.length);\n");
+    assert!(functions_of(&view, views) > 0);
 }

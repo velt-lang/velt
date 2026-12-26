@@ -2,7 +2,6 @@
 //! functions to build ([`Work`] → [`FuncId`], each built exactly once, in request order).
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::VecDeque;
 
 use velt_sema::hir::{self, DefId};
 
@@ -13,8 +12,10 @@ use super::rt::Rt;
 use super::whole::Whole;
 use super::work_defs::work_def;
 use super::{ice, Cx, Work};
-use crate::vir::Ty;
-use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId};
+use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId, Ty};
+
+/// Before a position's text in `Cx::str_objects`, apart from an ordinary string of that text.
+const POSITION: char = '\u{0}';
 
 impl<'h> Cx<'h> {
     /// A pass over `hir` with the type table `types` (the HIR's, plus what earlier passes
@@ -38,6 +39,8 @@ impl<'h> Cx<'h> {
             any_call_unions: std::cell::OnceCell::new(),
             never_taken: std::cell::OnceCell::new(),
             cell_checks: false,
+            executor_object: false,
+            entries: false,
             heap_hooks: false,
             heap_checks: false,
             target: String::new(),
@@ -61,6 +64,7 @@ impl<'h> Cx<'h> {
             may_sketch: false,
             sketched: 0,
             cycle_facts: false,
+            proxy_loaded: false,
             deferred: FxHashMap::default(),
             deferred_new: vec![],
             versioned: 0,
@@ -100,16 +104,18 @@ impl<'h> Cx<'h> {
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
             assigned_fields: None,
+            captured_types: None,
             key_orders: None,
             fn_writes: None,
             prelude_error: None,
             prelude_type_error: None,
             tla_mark: None,
             static_map: FxHashMap::default(),
+            undefined_unions: None,
             tables: FxHashMap::default(),
             funcs: vec![],
             work_map: FxHashMap::default(),
-            queue: VecDeque::new(),
+            queue: Default::default(),
             iface_glues: vec![],
             fn_tables: vec![],
             unique_params: vec![],
@@ -126,23 +132,32 @@ impl<'h> Cx<'h> {
             tracked_size: FxHashMap::default(),
             quiet: FxHashMap::default(),
             lazy_returns: FxHashMap::default(),
+            lazy_hands: FxHashMap::default(),
             field_writes: None,
             value_params: None,
             dispose_types: FxHashMap::default(),
             known_calls: None,
             callee_stores: FxHashMap::default(),
+            readers: FxHashMap::default(),
             plain_returns: FxHashMap::default(),
+            literal_returns: FxHashMap::default(),
             callees: vec![],
             callee_ids: FxHashMap::default(),
             str_objects: FxHashMap::default(),
             shapes_made: FxHashMap::default(),
+            watch_descs: FxHashMap::default(),
             str_box_words: FxHashMap::default(),
+            finds_keys_in_tables: false,
+            key_tables: FxHashMap::default(),
+            text_tables: FxHashMap::default(),
             symbol_records: Default::default(),
             boxing,
             facts: Default::default(),
             dyn_call_lookup: false,
             shapes: Default::default(),
             iface_impls: None,
+            impl_indexes: Default::default(),
+            held_types: Default::default(),
             ext_memo: Default::default(),
             exists_memo: Default::default(),
             own_clones: None,
@@ -150,6 +165,7 @@ impl<'h> Cx<'h> {
             reaches_fn_memo: FxHashMap::default(),
             program_disposes: None,
             reaches_dispose_memo: FxHashMap::default(),
+            new_tags: FxHashMap::default(),
             fn_replaceable_memo: FxHashMap::default(),
             reenters_memo: FxHashMap::default(),
             dyn_modes_memo: FxHashMap::default(),
@@ -162,6 +178,7 @@ impl<'h> Cx<'h> {
             cur_own: false,
             cur_own_deep: false,
             by_mode_target: None,
+            asks_mode: FxHashSet::default(),
             closure_parents: FxHashMap::default(),
             nothing_clashes: vec![],
             too_large: vec![],
@@ -181,22 +198,26 @@ impl<'h> Cx<'h> {
     /// `lower_program`). Everything else (callees, generic instances, glue, thunks, vtables) is
     /// queued on demand by `func`, so unused functions are never lowered.
     pub(super) fn seed_functions(&mut self) {
+        for fact in self.hir.entry_facts() {
+            self.note_std_use(fact);
+        }
         // An async main is reached through its poll function (entry.rs), not its constructor.
         match self.hir.entry() {
             Some(e) if self.is_async_fn(e) => self.func(Work::Poll(e, vec![])),
-            Some(e) => self.func(Work::Fn(e, vec![])),
+            // In the version its entry calls (entry.rs `call_main`).
+            Some(e) => self.func_direct(Work::Fn(e, vec![]), super::LkMode::Plain),
             None => return,
         };
+        if self.entries {
+            self.seed_entries();
+        }
     }
 
     pub(super) fn finish(mut self) -> vir::Program {
         self.fill_registry();
         self.prune_glue_slots();
-        let mut funcs: Vec<Function> = self
-            .funcs
-            .into_iter()
-            .map(|f| f.unwrap_or_else(|| ice("function never lowered")))
-            .collect();
+        self.assert_all_built();
+        let mut funcs: Vec<Function> = self.funcs.into_iter().flatten().collect();
         super::keys::disambiguate(&mut funcs);
         vir::Program {
             aggs: self.aggs,
@@ -212,9 +233,8 @@ impl<'h> Cx<'h> {
     pub(super) fn finish_copy(&mut self) -> vir::Program {
         self.fill_registry();
         self.prune_glue_slots();
-        let mut funcs: Vec<Function> = (self.funcs.iter())
-            .map(|f| f.clone().unwrap_or_else(|| ice("function never lowered")))
-            .collect();
+        self.assert_all_built();
+        let mut funcs: Vec<Function> = self.funcs.iter().flatten().cloned().collect();
         super::keys::disambiguate(&mut funcs);
         vir::Program {
             aggs: self.aggs.clone(),
@@ -232,6 +252,24 @@ impl<'h> Cx<'h> {
                 .map(|d| d.types.clone())
                 .unwrap_or_default(),
         }
+    }
+
+    /// Every function asked for is built: one asked for after the queue was empty for good is an
+    /// internal error, which says what it is.
+    fn assert_all_built(&self) {
+        let Some(i) = self.funcs.iter().position(Option::is_none) else {
+            return;
+        };
+        let work = (self.work_map.iter()).find(|(_, id)| id.0 as usize == i);
+        let name = work
+            .and_then(|(w, _)| work_def(w))
+            .map(|d| &self.fn_def(d).name);
+        ice(format_args!(
+            "function never lowered: {} {:?}, asked for by {:?}",
+            name.map_or("", |n| n.as_str()),
+            work.map(|(w, _)| w),
+            self.fn_sites.get(&FuncId(i as u32)),
+        ));
     }
 
     /// The function for `work` (queued for building on first request), whose address may be taken: it may run in any mode.
@@ -289,6 +327,8 @@ impl<'h> Cx<'h> {
                 | Work::Deferred(_)
                 | Work::Main
                 | Work::ModuleInit(..)
+                | Work::ModuleSlot(_)
+                | Work::Constant(_)
                 | Work::ModuleDrop
                 | Work::ModuleCopy
                 | Work::StaticsDrop
@@ -319,6 +359,18 @@ impl<'h> Cx<'h> {
         let id = FuncId(self.funcs.len() as u32);
         self.funcs.push(None);
         self.work_map.insert(work.clone(), id);
+        if let Work::Checked(w) = &work {
+            // A program's function is called in its caller's mode; one of std's that asks calls
+            // the program's code through a pointer. Glue runs a dispose at most.
+            let runs = match **w {
+                Work::Fn(..) => false,
+                Work::Glue(_, ty) => self.drops_dispose(ty),
+                _ => true,
+            };
+            if runs {
+                self.asks_mode.insert(id);
+            }
+        }
         if self.user_site != velt_common::Span::DUMMY {
             self.fn_sites.insert(id, self.user_site);
             self.inst.outer_sites.insert(id, self.inst.site);
@@ -668,6 +720,29 @@ impl<'h> Cx<'h> {
             ..Default::default()
         });
         self.str_objects.insert(s.to_string(), id);
+        id
+    }
+
+    /// The string object of `s`, a text that says where in the source something is
+    /// (`StaticData::position`). Memoized apart from other strings of that text.
+    pub(super) fn position_object(&mut self, s: &str) -> StaticId {
+        let key = format!("{POSITION}{s}");
+        if let Some(&id) = self.str_objects.get(&key) {
+            return id;
+        }
+        let text = self.static_bytes(s.as_bytes().to_vec(), 1);
+        let mut object = vec![0u8; 24];
+        object[8..16].copy_from_slice(&super::strings::str_w1(s).to_le_bytes());
+        let id = StaticId(self.statics.len() as u32);
+        self.statics.push(StaticData {
+            bytes: object,
+            align: 8,
+            relocs: vec![(0, vir::Const::Static(text))],
+            address_free: true,
+            position: true,
+            ..Default::default()
+        });
+        self.str_objects.insert(key, id);
         id
     }
 }

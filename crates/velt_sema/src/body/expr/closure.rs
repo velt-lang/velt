@@ -67,6 +67,8 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         escaping: bool,
     ) -> hir::Expr {
+        let typed = self.left_out_typed(e, exp);
+        let e = typed.as_ref().unwrap_or(e);
         if let Some(h) = self.instantiated_arrow(e, exp, escaping) {
             return h;
         }
@@ -342,6 +344,11 @@ impl FnCx<'_, '_> {
                     n_params
                 })
                 .map(|(p, ty)| (&p.name, p.default.as_ref(), p.optional, p.ty.as_ref(), *ty)),
+            &mut locals,
+        );
+        self.flat_names(
+            params.iter().map(|p| p.name.name.as_str()),
+            &|u| u.of_arrow(params, body),
             &mut locals,
         );
         self.destructure_params(

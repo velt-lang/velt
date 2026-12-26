@@ -31,12 +31,14 @@ mod any_builtin;
 mod any_call_field;
 mod any_cast_lacks;
 mod any_checks;
+mod any_collection_methods;
 mod any_delete;
 mod any_enum;
 mod any_eq;
 mod any_eq_unboxed;
 mod any_errors;
 mod any_exact;
+mod any_field;
 mod any_fits;
 mod any_fn_props;
 mod any_generator;
@@ -55,12 +57,15 @@ mod any_known_source;
 mod any_length;
 mod any_literal;
 mod any_member;
+mod any_named_get;
 mod any_not_fn;
 mod any_nullish;
 mod any_number;
 mod any_object_fill;
+mod any_object_proto;
 mod any_own;
 mod any_promise_cast;
+mod any_proto_key;
 mod any_proxy;
 mod any_ready;
 mod any_receiver;
@@ -71,6 +76,7 @@ mod any_rest;
 mod any_same_fn;
 mod any_set;
 mod any_set_site;
+mod any_set_tested;
 mod any_subclass;
 mod any_symbol_fields;
 mod any_threw;
@@ -78,8 +84,10 @@ mod any_to_record;
 mod any_try_set;
 mod any_tuple;
 mod any_unbox_slow;
+mod any_unbox_union;
 mod any_union_object;
 mod any_view;
+mod apart_returns;
 mod app_fn_values;
 mod append;
 mod array;
@@ -106,8 +114,10 @@ mod field_absent;
 mod frozen_mark;
 mod kept;
 mod passes;
+mod view_record;
 pub use boxing::CountedSeed;
-pub use kept::{Delta, KeptLowering, Refused};
+pub use kept::{other_types, Delta, KeptLowering, Refused};
+pub use module_slot::{REFRESH, SLOT_INIT};
 use passes::lower_program_kept;
 pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
 pub use record::{AskedProgram, FnAsked, RECORDS as RECORDS_ASKED};
@@ -123,6 +133,7 @@ mod c_struct_call;
 mod c_struct_wasm;
 mod c_thunk;
 mod call;
+mod changed_params;
 mod consts;
 use consts::{cfunc, cint, ice, unit};
 mod callee;
@@ -138,11 +149,13 @@ mod class_ids;
 mod class_order;
 mod class_test;
 mod cleanup;
+mod clone_ring;
 mod closure;
 mod closure_assigns;
 mod code_cache;
 mod console;
 mod console_format;
+mod constant_fn;
 mod copied_args;
 mod cpu_checks;
 mod ctor_init;
@@ -156,6 +169,7 @@ mod dispatch;
 mod disposes;
 mod drops;
 mod drops_dispose;
+pub(crate) mod entries;
 mod entry;
 mod entry_foreign;
 mod epoch_sections;
@@ -186,6 +200,7 @@ mod native_threads;
 mod never_args;
 mod never_operand;
 mod never_receiver;
+mod never_seen;
 mod ptr_memory;
 mod raw_memory;
 mod scan_intrinsics;
@@ -212,14 +227,18 @@ mod glue;
 mod half;
 mod hand_result;
 mod held_order;
+mod held_types;
+mod hidden_writes;
 pub(crate) mod hook_calls;
 mod hooks;
 mod host;
+mod impl_index;
 mod impl_lookup;
 mod index_order;
 mod instance_unions;
 mod intrinsic_parts;
 mod intrinsics;
+mod item_views;
 mod job;
 mod js_string;
 mod json;
@@ -228,6 +247,7 @@ mod key_any;
 mod key_order;
 mod key_order_names;
 mod key_order_word;
+mod key_rows;
 mod keys;
 mod kinds;
 mod layout;
@@ -240,6 +260,7 @@ mod matching;
 mod math;
 mod module_copy;
 mod module_lock;
+mod module_slot;
 mod module_state;
 mod narrowed_paths;
 mod numbering;
@@ -295,6 +316,7 @@ mod set_identity;
 mod shape;
 mod share;
 mod simd;
+mod slot_rest;
 mod spawn_args;
 mod spawn_reach;
 mod spread_object;
@@ -337,6 +359,7 @@ mod type_spelling;
 mod type_tests;
 mod types;
 mod undefined_array;
+mod undefined_union;
 mod unset_reads;
 mod upcast;
 mod view_options;
@@ -380,9 +403,11 @@ use glue::VtableKey;
 #[cfg(test)]
 pub(crate) use glue::{inspect_key, inspect_quote};
 #[cfg(test)]
+pub(crate) use impl_index::IFACE_WORK;
+#[cfg(test)]
 pub(crate) use lower_profile::PASSES;
 #[cfg(test)]
-pub(crate) use lower_profile::WALK_ANSWERS;
+pub(crate) use lower_profile::{CYCLE_EDGES, WALK_ANSWERS};
 
 /// Per-function lowering state.
 struct FnLower<'c, 'h> {
@@ -459,6 +484,8 @@ struct FnLower<'c, 'h> {
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,
     /// While binding a pattern into a frozen value: bindings take no shares (frozen.rs).
     frozen_binds: bool,
+    /// The value just read is a variable's own, which lends it (checked_place.rs).
+    checked_lent: bool,
     /// While evaluating a place only to read it (`FieldPresent`): no write barrier.
     read_target: bool,
     /// The field read lowered next is about to be changed in place, reached by running code
@@ -516,6 +543,9 @@ struct FnLower<'c, 'h> {
     /// The closure literal a `with`, `write` or `read` is about to call, and the read mode its
     /// code runs in.
     lock_callback: Option<(DefId, LkMode)>,
+    /// The function value of the adapter being made for a borrowed argument, which the adapter's
+    /// environment refers to and doesn't own (closure/lent_adapter.rs).
+    lent_capture: Option<crate::vir::Operand>,
     /// The owned arguments being lowered go into the caller's containers in a `read` callback
     /// (call.rs `call_def`, caller_stores.rs `keep_for_caller`).
     args_to_caller: bool,
@@ -537,16 +567,27 @@ struct FnLower<'c, 'h> {
     scope_ends: FxHashMap<LocalId, SrcLoc>,
     /// Set while lowering the body of an async function (a poll function).
     asyncx: Option<async_fn::AsyncCx>,
+    /// Tests of a key against names, written when the function is finished (key_rows.rs).
+    key_chains: Vec<key_rows::Chain>,
     /// The next call lowered is awaited or spawned right away: its promise is not started
     /// (async_fn/start.rs).
     lazy_call: bool,
+    /// The function called next for a tuple that is taken apart at once, and what the instance being
+    /// lowered returns when it is one of those (apart_returns.rs).
+    apart_callee: Option<DefId>,
+    apart_ret: Option<TyId>,
     /// The next call of the executor's own promises leaves its plain result (`awaited_leaf`).
     raw_leaf: bool,
     /// The error routed is what an awaited promise rejected with (any_promise_cast.rs
     /// `mistyped_reason`).
     awaited_error: bool,
+    /// The function is `Glue::AnyErrorInto`, whose tests are its code (widen.rs).
+    in_any_error_glue: bool,
     /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
     lazy_returns: Vec<*const hir::Expr>,
+    /// The parameters and captures of a function that only returns a call's promise so: nothing
+    /// else is stored in them (async_fn/hand.rs).
+    own_params: Vec<LocalId>,
     /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call
     /// is (any_awaited.rs).
     awaited_call: bool,
@@ -621,8 +662,13 @@ struct FnLower<'c, 'h> {
     /// from this index on (`consume_detached`). Those locals (the temporaries of a `Record`
     /// literal, ...) belong to no function body: declared at their `let` (`declare_init_local`).
     init_locals: Option<u32>,
+    /// The function is one module state slot's initializer (`Work::ModuleSlot`).
+    in_module_slot: bool,
     /// By local, those of that expression that need a drop flag (`FlagScan::flagged_in`).
     init_flagged: Vec<bool>,
+    /// Those of that expression a pattern binds without owning them (matching.rs
+    /// `borrow_bindings`), from the `match` until they are declared.
+    init_lent: FxHashSet<LocalId>,
     /// While lowering a class's constructor: the (concrete) class type, whose field
     /// initializers the constructor runs (ctor_init.rs).
     ctor_self: Option<TyId>,
@@ -691,6 +737,9 @@ struct FnLower<'c, 'h> {
     /// through `any` on its caller's behalf (`ANY_CALL_MODULES`): its calls through `any` throw
     /// what the callee throws, as velt_sema counts them (any_threw.rs).
     any_call_routes: bool,
+    /// Lowering a read through `any` by a name of the source that no object inherits
+    /// (any_named_get.rs `any_get_name`).
+    other_key: bool,
     /// The body of a function of a standard library module whose `catch` takes a conversion's
     /// `TypeError` (`CAST_CATCH_MODULES`), routed as in a user body (any_not_fn.rs).
     cast_routes: bool,
@@ -710,6 +759,8 @@ struct FnLower<'c, 'h> {
     held_targets: Vec<(usize, Operand)>,
     /// The `for (let …)` loops around the code (loop_cells.rs).
     for_heads: Vec<velt_sema::for_head::ForHead>,
+    /// How many loop conditions the code is in (async_fn/suspend.rs `awaits_anew`).
+    loop_conds: u32,
     /// The object the target being formed again lies in, read before the right-hand side, by the
     /// address of its HIR expression (assign_target.rs `place_after`).
     pinned_base: Option<(usize, Place)>,

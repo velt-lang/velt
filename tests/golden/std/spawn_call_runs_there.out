@@ -1,0 +1,6 @@
+call ran before: 0 result: 8
+through a function ran before: 0 result: 8
+closure ran before: 0 result: 8
+async closure ran before: 0 result: 8
+method ran before: 0 result: 8
+method ran before: 0 result: 8

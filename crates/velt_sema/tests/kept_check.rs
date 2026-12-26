@@ -70,6 +70,36 @@ fn a_kept_check_owns_the_rewritten_modules_it_borrows() {
     assert!(kept.items() > 0);
 }
 
+/// Whichever rewrite copied the modules last, the check is kept: one that is not makes every
+/// save of the program cold.
+#[test]
+fn a_check_is_kept_after_each_source_rewrite() {
+    for (rewrite, src) in [
+        ("module_destructure", "const { a, b } = { a: 1, b: 2 };\nfunction main() { console.log(a + b); }"),
+        ("namespaces", "namespace N { export type A = number; }\nfunction main() { const a: N.A = 1; console.log(a); }"),
+        (
+            "interface_merge",
+            "interface I { a: number }\ninterface I { b: number }\nfunction main() { const i: I = { a: 1, b: 2 }; console.log(i.b); }",
+        ),
+        ("generic_arrows", "const id = <T>(x: T): T => x;\nfunction main() { console.log(id(1)); }"),
+        (
+            "overloads",
+            "function f(x: number): number;\nfunction f(x: string): string;\nfunction f(x: number | string): number | string { return x; }\nfunction main() { console.log(f(1)); }",
+        ),
+        ("init_this", "class C { a = 1; b = this.a + 1; }\nfunction main() { console.log(new C().b); }"),
+        (
+            "param_copies",
+            "function main() { const next = (n: number) => { n = n + 1; return n; }; console.log(next(1)); }",
+        ),
+        (
+            "nested_closures",
+            "function main() { const f = (n: number) => { const g = (k: number) => k + n; return g(1); }; console.log(f(2)); }",
+        ),
+    ] {
+        assert!(pending(src).0.is_some(), "{rewrite}");
+    }
+}
+
 #[test]
 fn a_kept_check_takes_over_only_the_modules_it_borrows() {
     let (pending, modules) = pending("function main() { console.log(1); }");
@@ -259,6 +289,35 @@ fn assert_warm_reload_matches_spans(edited: &str, functions: &[&str], spans: boo
     assert_warm_reload_from(BODIES, edited, functions, spans);
 }
 
+/// The copy made ahead for the next reload (`KeptCheck::prepare`) is the kept context: reloads
+/// from it give what one from a copy made then gives, and each uses its own.
+#[test]
+fn a_reload_from_the_copy_made_ahead_gives_the_same_program() {
+    let edits = [
+        ("bad ${text}", "BAD ${text}"),
+        ("sum + m.size", "sum - m.size"),
+    ];
+    let (_, kept) = program_and_kept(BODIES);
+    assert!(!kept.is_prepared());
+    for ((from, to), name) in edits.into_iter().zip(["parse", "total"]) {
+        let l = load_src(&BODIES.replace(from, to));
+        let names = [("main".to_string(), name.to_string())];
+        let reload = || {
+            let r = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+            canonical(r.unwrap_or_else(|e| panic!("{e}")).0)
+        };
+        let copied_then = reload();
+        kept.prepare();
+        assert!(kept.is_prepared());
+        assert!(reload() == copied_then, "{to}: from the copy made ahead");
+        assert!(!kept.is_prepared(), "used once");
+    }
+    // The kept context itself is as it was.
+    kept.prepare();
+    assert!(kept.borrows_only_what_it_owns());
+    drop(kept);
+}
+
 /// [`assert_warm_reload_matches_spans`] from the kept check of `base`.
 fn assert_warm_reload_from(base: &str, edited: &str, functions: &[&str], spans: bool) {
     let (_, kept) = program_and_kept(base);
@@ -384,7 +443,7 @@ fn a_reload_of_a_longer_edit_moving_later_definitions_is_refused() {
     let names = [("main".to_string(), "parse".to_string())];
     let why =
         (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
-    assert!(why.contains("moves definitions"), "{why}");
+    assert!(why.contains("moves other definitions"), "{why}");
 }
 
 #[test]
@@ -511,6 +570,21 @@ fn without_positions(text: &str) -> String {
 fn a_reload_of_an_edit_adding_a_wrapper_s_cast_is_refused() {
     let base = "function main(): void {\n  console.log(same((n: number) => n)(1));\n}\nfunction same<T extends (...a: any[]) => any>(f: T): T {\n  const g: any = (...a: any[]) => f(...a);\n  return f     ;\n}\n";
     let edited = base.replace("return f     ;", "return g as T;");
+    assert_eq!(base.len(), edited.len());
+    let (_, kept) = program_and_kept(base);
+    let l = load_src(&edited);
+    let names = vec![("main".to_string(), "same".to_string())];
+    let e =
+        (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
+    assert!(e.contains("returns or throws"), "{e}");
+}
+
+/// So does giving back a value of type `any` as that type, which only the types tell
+/// (`throws::wrappers::found`).
+#[test]
+fn a_reload_of_an_edit_giving_back_an_any_as_a_wrapper_is_refused() {
+    let base = "const held = new Map<string, any>();\nfunction main(): void {\n  console.log(same((n: number) => n)(1));\n}\nfunction same<T extends (...a: any[]) => any>(f: T): T {\n  return f            ;\n}\n";
+    let edited = base.replace("return f            ;", "return held.get(\"x\");");
     assert_eq!(base.len(), edited.len());
     let (_, kept) = program_and_kept(base);
     let l = load_src(&edited);

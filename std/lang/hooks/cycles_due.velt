@@ -15,6 +15,8 @@ import { hookCall, inline } from "velt/lang/intrinsics";
 export const STATE = new ThreadLocal<u64>(0);
 export const DUE: u64 = 1;
 const HELD: u64 = 2;
+/** One lock held: above every count of `HELD`. */
+const LOCKED: u64 = 1 << 32;
 
 /**
  * Before a `new` of a tracked class in the program's own code, or a call's copy of its captures:
@@ -35,4 +37,26 @@ export function cycleHold(): void {
 /** That code returned, or a panic is leaving it. */
 export function cycleUnhold(): void {
   STATE.set(STATE.get() - HELD);
+}
+
+/**
+ * This thread took a lock whose value may hold a tracked object (a `Mutex`'s `with`, an `RwLock`'s
+ * `write` or exclusive `read`), whose callback never awaits. Until `cycleUnlocked` no object joins a
+ * set (`isLocked`) and no collection starts. What the lock holds is changed by whichever task has it, so no task's
+ * collection may look at it: an object made here, and one stored here, is in no set (what a callback takes
+ * along left its set as it does when it goes to another task), and stays in none while the lock
+ * holds it, as it is only released under the lock. What leaves the lock is a copy.
+ */
+export function cycleLocked(): void {
+  STATE.set(STATE.get() + LOCKED);
+}
+
+/** The lock is about to be released, or a panic is leaving the callback. */
+export function cycleUnlocked(): void {
+  STATE.set(STATE.get() - LOCKED);
+}
+
+/** Does this thread hold such a lock? */
+export function isLocked(): bool {
+  return STATE.get() >= LOCKED;
 }

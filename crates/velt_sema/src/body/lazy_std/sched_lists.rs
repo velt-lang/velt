@@ -15,6 +15,8 @@ pub(crate) const SCHED_HOOKS: &[&str] = &[
     velt_common::std_hook!(sched_yield_drop),
     velt_common::std_hook!(sched_finish),
     velt_common::std_hook!(sched_box),
+    velt_common::std_hook!(sched_stays),
+    velt_common::std_hook!(sched_call_stays),
     velt_common::std_hook!(sched_start),
     velt_common::std_hook!(sched_detach),
     velt_common::std_hook!(sched_transfer),
@@ -69,6 +71,7 @@ pub(super) const SCHED_CELL_HOOKS: &[&str] = &[
     velt_common::std_hook!(sched_cell_give),
     velt_common::std_hook!(sched_cell_copy),
     velt_common::std_hook!(sched_cell_free),
+    velt_common::std_hook!(sched_cell_handing),
 ];
 
 /// A JS host's turns on the executor in Velt (sched_host.velt), checked with [`SCHED_HOOKS`] on

@@ -31,13 +31,14 @@ mod props;
 mod provider;
 mod sole_child;
 mod text_run;
+mod whole_spread;
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H};
-pub(crate) use provider::Provider;
+pub(crate) use provider::{Provider, Runtimes};
 
 impl FnCx<'_, '_> {
     /// A JSX element or fragment expression.

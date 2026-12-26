@@ -9,6 +9,8 @@
 // instead: one that can't be added there (velt_loader `std_index/rule.rs`) would start the check
 // over, with more to check in every round.
 export { PropertyDescriptor, Proxy, ProxyHandler, Reflect } from "velt/lang/proxy";
+import "velt/lang/hooks/any_own_proxy";
 import "velt/lang/hooks/proxy";
 import "velt/lang/hooks/proxy_delete";
+import "velt/lang/hooks/proxy_walk";
 import "velt/lang/hooks/proxy_spread";

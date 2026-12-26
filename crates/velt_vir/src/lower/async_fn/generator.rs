@@ -26,7 +26,7 @@ use velt_sema::hir::{self, DefId, FnDef, Intrinsic, PassMode, TyId, TyKind};
 
 use super::{AsyncInfo, Unstarted, CLOSE_BIT, DONE, DROP_BIT};
 use crate::lower::operand::proj;
-use crate::lower::{cint, unit, Cx, FnLower, Work};
+use crate::lower::{cint, unit, Cx, FnLower, LkMode, Work};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Resume results.
@@ -252,11 +252,14 @@ impl FnLower<'_, '_> {
         self.set_tag(GEN_RUNNING);
         let before = self.actx().next_tag;
         self.actx().closing = true;
-        self.emit_drops_from(0);
-        self.actx().closing = false;
-        if !self.dead() {
-            self.finish_poll();
+        // An async generator's cleanup may await, which a shared one would hide from here.
+        if self.actx().async_gen || !self.close_exit() {
+            self.emit_drops_from(0);
+            if !self.dead() {
+                self.finish_close();
+            }
         }
+        self.actx().closing = false;
         let awaits = self.actx().next_tag != before;
         self.switch_to(saved);
         if !self.actx().async_gen {
@@ -269,8 +272,7 @@ impl FnLower<'_, '_> {
         let c = self.new_block();
         self.live[c.0 as usize] = true;
         self.switch_to(c);
-        self.emit_cancel_drops();
-        self.finish_cancel();
+        self.cancel_exit();
         self.switch_to(saved);
         self.actx().cases.push((DROP_BIT | k, c));
     }
@@ -702,6 +704,7 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return true;
         }
+        self.note_generator(def, self.mode == LkMode::Plain);
         let f = self.cx.fn_def(def);
         let modes: Vec<PassMode> = f.params.iter().map(|p| p.mode).collect();
         self.push_scope(crate::lower::ScopeKind::Temps);

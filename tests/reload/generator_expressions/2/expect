@@ -1,0 +1,4 @@
+action: swap
+get /: each 2, later 2, declared 2
+jit get /next: next each 1 again
+jit get /end: ended closed 1

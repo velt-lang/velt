@@ -1,13 +1,16 @@
 //! Types as diagnostics write them: `Ctx::display` and `Ctx::display_in`.
 
+use std::rc::Rc;
+
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, TyId, TyKind};
 use crate::recursive_aliases::member_of;
 use crate::types::{display_key, int_name};
 
-/// The most types [`Ctx::display_short`] writes out.
-const LONG: u32 = 400;
+/// The most types [`Ctx::display_short`] writes out. Object types made for conversions and
+/// instantiations get a name each, so a large one costs its text many times over (#7066).
+const LONG: u32 = 40;
 
 /// The arguments of an object type being written out, and those they are written with.
 struct Bound<'a> {
@@ -21,16 +24,33 @@ impl Ctx<'_> {
         self.display_in(t, &self.display_params)
     }
 
-    /// [`Self::display`], or `…` for a type whose text has more parts than anyone reads
-    /// ([`LONG`]): object types that each mention the one before twice double it at every step
-    /// (#5969). For the names of definitions, which no diagnostic needs in full.
-    pub(crate) fn display_short(&self, t: TyId) -> String {
-        let mut left = LONG;
-        self.count_shown(t, None, &mut left);
-        match left {
-            0 => "…".into(),
-            _ => self.display(t),
+    /// [`Self::display`], or `…` and a digest of what is left out ([`Self::canon_digest`]) for a type
+    /// whose text has more parts than anyone reads ([`LONG`]): object types that each mention the one
+    /// before twice double it at every step (#5969). For the names of definitions, which no diagnostic
+    /// needs in full, but by which types are told apart: an interface's hash and lowering's symbols
+    /// have only the name of an object type (#7285).
+    ///
+    /// Remembered for a type that says all itself: the same one is in many definitions, and
+    /// substitution makes thousands of them.
+    pub(crate) fn display_short(&self, t: TyId) -> Rc<str> {
+        let written = || {
+            let mut left = LONG;
+            self.count_shown(t, None, &mut left);
+            match left {
+                0 => format!("…{:016x}", self.canon_digest(t)).into(),
+                _ => self.display(t).into(),
+            }
+        };
+        if self.ty.mentions_param(t) {
+            return written();
         }
+        // An alias declared since may name a part of it.
+        let aliases = self.alias_names.len();
+        let mut kept = self.short_texts.borrow_mut();
+        if kept.0 != aliases {
+            *kept = (aliases, Default::default());
+        }
+        (kept.1.entry(t).or_insert_with(written)).clone()
     }
 
     /// Takes one from `left` for each type writing `t` out takes, down to 0; `bound`: the

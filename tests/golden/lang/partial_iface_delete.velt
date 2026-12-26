@@ -1,0 +1,29 @@
+// check: no leaks
+// `delete` of an optional member through an interface, in a program that converts one to a `Partial`:
+// a class instance has the member set to `undefined`, an object literal lets the key go.
+interface Ctx { n: number; name?: string; status(code: number): number }
+class K implements Ctx { n = 4; name?: string = "k"; status(c: number): number { return c; } }
+class Sub extends K { extra = 1; }
+let made = 0;
+function next(): Ctx { made++; return made === 1 ? new Sub() : { n: 9, name: "f" + made, status: (x) => x }; }
+const l: Ctx = { n: 1, status: (x) => x };
+const p: Partial<Ctx> = l;
+console.log(p.n);
+const c: Ctx = new K();
+console.log(delete c.name, c.name, c.n, c.status(3));
+const k = new K();
+const kp: Partial<Ctx> = k as Ctx;
+console.log(delete kp.name, k.name, kp.name);
+kp.name = "again";
+console.log(k.name);
+const s: Ctx = new Sub();
+delete s.name;
+console.log(s.name, (s as Sub).extra);
+const t: Ctx = { n: 2, name: "t", status(x) { return x + this.n; } };
+delete t.name;
+console.log("name" in t, t.name, t.status(1));
+console.log(delete next().name, made, delete next().name, made);
+for (const x of [new K(), { n: 3, name: "o", status: (y: number) => y } as Ctx, new Sub()] as Ctx[]) {
+  delete x.name;
+  console.log(x.name, x.n);
+}

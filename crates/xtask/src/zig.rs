@@ -28,7 +28,8 @@ const DEPENDENTS: &[&str] = &["examples/apps/counter-window/"];
 
 /// The `veltc` test binaries that build C sources with zig: each package's `velt test`
 /// (`packages`) and the example apps' (`example_apps`), and the tests whose C helpers call into
-/// Velt (`c_callbacks`, `c_completion`, `c_export_async`, `c_export_start`, `foreign_loop`), which aren't the `c-headers` job's (crates/xtask/src/
+/// Velt (`c_callbacks`, `c_completion`, `c_export_async`, `c_export_loaded`, `c_export_start`,
+/// `foreign_loop`), which aren't the `c-headers` job's (crates/xtask/src/
 /// c_headers.rs `TESTS`). Without zig those skip (tests/zig_env), so in CI a test run whose plan
 /// selects one and has no `VELT_ZIG` fails instead ([`provide`]).
 pub const BINARIES: &[&str] = &[
@@ -37,6 +38,7 @@ pub const BINARIES: &[&str] = &[
     "c_callbacks",
     "c_completion",
     "c_export_async",
+    "c_export_loaded",
     "c_export_start",
     "foreign_loop",
 ];

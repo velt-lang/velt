@@ -14,6 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 use velt_syntax::{ast, visit};
 
+use crate::body::frame::Frame;
 use crate::body::narrow::Fact;
 use crate::body::switch::cases::source_text;
 use crate::body::{FnCx, LocalKind, Want};
@@ -29,11 +30,77 @@ pub(crate) struct Tested {
     at: FxHashMap<LocalId, (u32, usize)>,
     /// Places that may have changed in a branch whose facts hold after it.
     stale: FxHashSet<LocalId>,
-    /// The `await` that an untyped `const` or `let` is initialized with, and whether it gave a
-    /// value that may be a nothing.
+    /// The `await`, or the tested place, that an untyped `const` or `let` is initialized with, and
+    /// whether it gave a value that may be a nothing.
     copy: Option<(Span, bool)>,
     /// The variables that hold such a value, and copies of them.
     copies: FxHashSet<LocalId>,
+    /// The names [`FnCx::loses_facts`] is true for, once asked.
+    losing: Option<FxHashSet<String>>,
+    /// The names whose value goes on through another expression (`tested_uses`), once asked.
+    pub(super) goes_on: Option<FxHashSet<String>>,
+}
+
+/// Finds the names a body assigns, those it assigns by a pattern, and those its closures use.
+#[derive(Default)]
+struct Losing {
+    assigned: FxHashSet<String>,
+    lost: FxHashSet<String>,
+    captured: FxHashSet<String>,
+    /// Where the closures seen so far end.
+    closures_to: u32,
+}
+
+/// The names in the pattern that assignment target `t` is.
+fn pattern_names(t: &ast::Expr, out: &mut FxHashSet<String>) {
+    struct Names<'o>(&'o mut FxHashSet<String>);
+    impl<'a> visit::Visit<'a> for Names<'_> {
+        fn expr(&mut self, e: &'a ast::Expr) {
+            match &e.kind {
+                ast::ExprKind::Ident(i) => _ = self.0.insert(i.name.clone()),
+                ast::ExprKind::Object(props) => {
+                    for p in props {
+                        if let ast::ObjectProp::Shorthand(i) = p {
+                            self.0.insert(i.name.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    visit::walk_expr(t, &mut Names(out));
+}
+
+impl<'a> visit::Visit<'a> for Losing {
+    fn function(&mut self, _: &'a ast::FnSig, body: &'a ast::Block) {
+        self.closures_to = self.closures_to.max(body.span.hi);
+    }
+
+    fn expr(&mut self, e: &'a ast::Expr) {
+        use ast::ExprKind as E;
+        match &e.kind {
+            E::Arrow { .. } | E::Function(_) => {
+                self.closures_to = self.closures_to.max(e.span.hi);
+            }
+            E::Ident(i) if e.span.lo < self.closures_to => {
+                self.captured.insert(i.name.clone());
+            }
+            E::Object(props) if e.span.lo < self.closures_to => {
+                for p in props {
+                    if let ast::ObjectProp::Shorthand(i) = p {
+                        self.captured.insert(i.name.clone());
+                    }
+                }
+            }
+            E::Assign { target, .. } | E::Update { target, .. } => match &target.kind {
+                E::Ident(i) => _ = self.assigned.insert(i.name.clone()),
+                E::Array(_) | E::Object(_) => pattern_names(target, &mut self.lost),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
 }
 
 /// Finds code that may change a tested place.
@@ -44,7 +111,12 @@ impl<'a> visit::Visit<'a> for Effects {
         use ast::ExprKind as E;
         self.0 |= matches!(
             e.kind,
-            E::Call { .. } | E::New { .. } | E::Assign { .. } | E::Update { .. } | E::Await(_)
+            E::Call { .. }
+                | E::New { .. }
+                | E::Assign { .. }
+                | E::Update { .. }
+                | E::Await(_)
+                | E::Yield { .. }
         );
     }
 }
@@ -78,6 +150,11 @@ impl FnCx<'_, '_> {
         if effects.0 {
             (self.f.tested.stale).extend(facts.iter().map(Fact::local));
         }
+    }
+
+    /// [`Self::may_have_changed`], where that is asked at all.
+    pub(crate) fn changed_since_test(&self, l: LocalId) -> bool {
+        self.has_breakable_narrowing() && self.token_path(l).is_some() && self.may_have_changed(l)
     }
 
     /// May tested place `l` have changed since its test? Also in a loop the test is outside of,
@@ -316,8 +393,33 @@ impl FnCx<'_, '_> {
         Some(self.expr(e, None, want))
     }
 
+    /// Would variable `name` of this function lose what is known of it: one that is assigned again
+    /// and used in a closure, or assigned by a pattern?
+    pub(crate) fn loses_facts(&mut self, name: &str) -> bool {
+        // Once for a function and the closures in it.
+        let known = |f: &Frame| f.tested.losing.as_ref().map(|l| l.contains(name));
+        if let Some(lost) = known(self.outer.first().unwrap_or(&self.f)) {
+            return lost;
+        }
+        let mut found = Losing::default();
+        if !self.walk_body(&mut found) {
+            return true;
+        }
+        let mut lost = found.lost;
+        lost.extend(found.assigned.intersection(&found.captured).cloned());
+        let loses = lost.contains(name);
+        self.outer.first_mut().unwrap_or(&mut self.f).tested.losing = Some(lost);
+        loses
+    }
+
+    /// The initializer at `span` of an untyped variable is a tested place that may have been
+    /// cleared since, read as it is (`checked_copies::copy_init`).
+    pub(crate) fn note_cleared_copy(&mut self, span: Span) {
+        self.f.tested.copy = Some((span, true));
+    }
+
     /// Did `e`, which untyped `local` was just initialized with, give a value beside a nothing
-    /// (`awaited_copy`)? Noted for that variable, one holding what a `Promise<void>` or a nothing
+    /// (`awaited_copy`, `note_cleared_copy`)? Noted for that variable, one holding what a `Promise<void>` or a nothing
     /// gives, and a copy of either.
     pub(crate) fn note_awaited_copy(&mut self, local: LocalId, e: &ast::Expr) -> bool {
         let awaited = self.f.tested.copy == Some((e.span, true));
@@ -345,6 +447,15 @@ impl FnCx<'_, '_> {
         (self.named_local(e)).is_some_and(|l| self.is_awaited_local(l))
     }
 
+    /// Is `h` a read of such a variable, or of its value beside the nothing?
+    pub(crate) fn reads_tested_copy(&self, h: &hir::Expr) -> bool {
+        match &h.kind {
+            H::Local(l, _) => self.is_awaited_local(*l),
+            H::UnwrapSome(x, _) | H::Downcast(x) => self.reads_tested_copy(x),
+            _ => false,
+        }
+    }
+
     pub(crate) fn is_awaited_local(&self, l: LocalId) -> bool {
         let mut l = l;
         for f in std::iter::once(&self.f).chain(self.outer.iter().rev()) {
@@ -359,11 +470,24 @@ impl FnCx<'_, '_> {
         false
     }
 
-    /// The type of the visible local `name` in a `typeof name` type: of one that holds
-    /// what an `await` of a place that may have been cleared gave (`awaited_copy`), without the nothing,
-    /// as TypeScript has it.
-    pub(crate) fn queried_local_ty(&self, name: &str) -> Option<TyId> {
+    /// The type of the visible local `name` in a `typeof name` type: of a copy of a place that may
+    /// have been cleared since its test, what the test left, as TypeScript has it.
+    pub(crate) fn queried_local_ty(&mut self, name: &str) -> Option<TyId> {
         let ty = self.peek_local_ty(name)?;
+        let (at, l) = self.peek_local(name)?;
+        if std::ptr::eq(at, &self.f) && self.f.tested.copies.contains(&l) {
+            if let Some(vs) = self.left_members(l) {
+                let all = self.cx.union_members(self.cx.ty.core(ty).unwrap_or(ty))?;
+                let left: Vec<TyId> = vs.iter().map(|v| all[*v as usize]).collect();
+                return Some(match left.as_slice() {
+                    [one] => *one,
+                    _ => {
+                        let span = self.f.locals[l.0 as usize].span;
+                        self.cx.union_of(&left, false, span)
+                    }
+                });
+            }
+        }
         let (at, mut l) = self.peek_local(name)?;
         // From the frame that has it, through its captures, to the one that declares it.
         let frames = std::iter::once(&self.f).chain(self.outer.iter().rev());

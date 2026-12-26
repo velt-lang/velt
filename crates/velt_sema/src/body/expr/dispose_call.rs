@@ -4,8 +4,8 @@
 //! was the last, else the object lives on with the table whose drop runs no hook
 //! (`dispose_at_call`, `hir::Program::disposed_explicitly`).
 //!
-//! Through an interface or a type parameter the call is rejected: the value's own drop would
-//! run the hook a second time.
+//! Through an interface: `dispose_iface.rs`. Through a type parameter the call is rejected: the
+//! value's own drop would run the hook a second time.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -23,6 +23,9 @@ impl FnCx<'_, '_> {
         args: &[ast::Expr],
         span: Span,
     ) -> hir::Expr {
+        if let TyKind::Dyn(iface, _) = *self.cx.ty.kind(recv.ty) {
+            return self.iface_dispose(recv, iface, args, span);
+        }
         if !self.has_drop_hook(recv.ty) {
             let found = self.cx.display(recv.ty);
             self.cx.error(
@@ -39,6 +42,9 @@ impl FnCx<'_, '_> {
             self.cx.err("`[Symbol.dispose]()` takes no arguments", span);
             self.check_args_loose(args);
         }
+        if self.f.iface_drops.contains(&span) {
+            return self.drop_disposed(recv, span);
+        }
         let cleanup = self.f.using_disposes.iter().find(|(s, _)| *s == span);
         if let Some(&(_, l)) = cleanup {
             return self.using_cleanup(recv, l, span);
@@ -54,20 +60,62 @@ impl FnCx<'_, '_> {
             };
             return self.mk(drop, self.cx.ty.unit, span);
         }
-        if let H::Local(l, _) = recv.kind {
-            if self.local_kind(l) == LocalKind::Using {
-                let name = self.f.locals[l.0 as usize].name.clone();
-                self.cx.error(
-                    Diagnostic::error(
-                        format!("`{name}` is disposed at the end of its block: it is declared with `using`"),
-                        span,
-                    )
-                    .with_note("declare it with `const` to dispose of it earlier"),
-                );
-                return self.error_expr(span);
-            }
+        if self.disposed_by_using(&recv, span) {
+            return self.error_expr(span);
         }
         self.dispose_at_call(recv, span)
+    }
+
+    /// The reference in local `recv` to a class object let go of without the hook, whoever else
+    /// holds the object (`Intrinsic::DropDisposed`).
+    fn drop_disposed(&mut self, mut recv: hir::Expr, span: Span) -> hir::Expr {
+        if let TyKind::Adt(d, _) = self.cx.ty.kind(recv.ty) {
+            self.cx.disposed_explicitly.insert(*d);
+        }
+        set_place_mode(&mut recv, UseMode::Move);
+        if !self.f.soft_moves.contains(&recv.span) {
+            self.f.soft_moves.push(recv.span);
+        }
+        let tmp = self.new_local("<disposed>", recv.ty, false, span, LocalKind::Temp);
+        let t = self.mk(H::Local(tmp, UseMode::Borrow), recv.ty, span);
+        let drop = H::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::DropDisposed),
+            args: vec![t],
+        };
+        let unit = self.cx.ty.unit;
+        let drop = self.mk(drop, unit, span);
+        let stmt = |kind| hir::Stmt { kind, span };
+        let held = S::Let {
+            local: tmp,
+            init: Some(recv),
+        };
+        let block = hir::Block {
+            stmts: vec![stmt(held), stmt(S::Expr(drop))],
+            value: None,
+            span,
+        };
+        self.mk(H::Block(block), unit, span)
+    }
+
+    /// Reports an explicit dispose at `span` of `recv`, a `using` local.
+    pub(super) fn disposed_by_using(&mut self, recv: &hir::Expr, span: Span) -> bool {
+        let H::Local(l, _) = recv.kind else {
+            return false;
+        };
+        if self.local_kind(l) != LocalKind::Using {
+            return false;
+        }
+        let name = self.f.locals[l.0 as usize].name.clone();
+        self.cx.error(
+            Diagnostic::error(
+                format!(
+                    "`{name}` is disposed at the end of its block: it is declared with `using`"
+                ),
+                span,
+            )
+            .with_note("declare it with `const` to dispose of it earlier"),
+        );
+        true
     }
 
     /// `x[Symbol.dispose]()` of class object `recv` outside a `using` cleanup: the hook called as

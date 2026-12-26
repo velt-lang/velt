@@ -64,7 +64,7 @@ pub use interface_enum::{EnumDef, InterfaceDef, InterfaceMethodDef, VariantDef};
 pub use intrinsic::Intrinsic;
 pub use local_def::LocalDef;
 pub use modes::{failed_conversion, Conversion, PassMode, ThisUse, UseMode};
-pub use module_state::{CConst, CGlobal, CValue, GlobalDef, ModuleState};
+pub use module_state::{is_made, CConst, CGlobal, CValue, GlobalDef, ModuleState};
 pub use nothing::Nothing;
 pub use numeric::{
     arch_check, cpu_check, cpu_check_call, CpuTarget, CpuTargets, FloatTy, IntTy, SimdTy,
@@ -208,10 +208,14 @@ pub struct Program {
     /// Closures that change what they captured, each with the variables it changes and the first
     /// place it does (none, for one that only calls a closure that does). The check keeps such a
     /// closure on the task that made it wherever it sees it cross; on a way it doesn't follow (a
-    /// value thrown out of a task), the transfer to the other task reports one that is still held
-    /// there, or whose variable is (velt_vir glue/closure_left.rs). `false`: a plain closure, only
-    /// reported with an async one that changes something through it.
+    /// value thrown out of a task, a store through a type an object is seen as), the transfer to the
+    /// other task reports one that is still held there, or whose variable is (velt_vir
+    /// glue/closure_left.rs). `false`: a plain closure of a library, or of a program in which
+    /// nothing leaves its task, only reported with an async one that changes something through it.
     pub closure_changes: HashMap<DefId, (bool, Vec<(String, Span)>)>,
+    /// One of those reported by itself changes `this` alone: an arrow in a field of its object. The
+    /// two hold each other, so the transfer says how it is handed over (velt_vir transfer_map.rs).
+    pub own_object_changes: bool,
     /// The functions that may run code of the program not known where they are called (a
     /// conversion of a value that may be an object, an operation on an `any`, a call of a
     /// function value, an `await`, or a call of such a function), and the classes and structs
@@ -282,7 +286,7 @@ pub struct Program {
     pub array_methods_open: bool,
     /// The literal names the program's own code calls through `any`, where lowering starts, and,
     /// after U+0001 as lowering keeps them, the `stdUsed` names the check alone decides
-    /// (`lazy_std::own_json_used`).
+    /// (`lazy_std::program_notes`).
     pub any_call_names: Vec<String>,
     /// The program may call a generator's `throw()` (hir_encodings.md "Generators"): a
     /// generator's resume function then also handles an error thrown in at each `yield`;
@@ -296,6 +300,9 @@ pub struct Program {
     /// converts to `any` a function that throws (hir_encodings.md "Member reads and calls").
     /// The member slots then return status 4 with the function's error, boxed, in `*out`.
     pub any_calls_throw: bool,
+    /// The program writes or calls through `any` in a `try` with a `catch`: a value or an argument
+    /// of the wrong type is refused with its `TypeError` there (velt_vir `any_errors.rs`, #6622).
+    pub refusals_caught: bool,
     /// A user body counts a typed proxy's field read or write as throwing what its trap throws
     /// (#4396, velt_sema `FnCx::proxy_field_src`): velt_vir then routes those reads' and writes'
     /// errors (`lower/proxy_routed.rs`). Never in a program whose proxies all have an empty
@@ -377,10 +384,18 @@ pub struct Program {
     /// lowering takes the module lock before the lock of every other such call in a program
     /// whose functions may have properties. Additive.
     pub lock_free_callbacks: HashSet<DefId>,
+    /// The files with a function or a module constant that a shader's text was put in (`gpuCode`,
+    /// `crate::gpu::fill`), each with a hash of the texts it got: `velt dev` lowers such a file
+    /// again when a function of another one changed them. Additive.
+    pub gpu_code: Vec<(velt_common::FileId, u64)>,
     /// Standard-library functions and module constants that no checked code reaches, left
     /// unchecked (hir_encodings.md "Unchecked definitions"): each has a stub definition (an
     /// empty body, a `void` constant) that lowering never builds or reads. Additive.
     pub unchecked: HashSet<DefId>,
+    /// Std's functions the build calls in its prebuilt object, and whether each takes its caller's
+    /// site (hir_encodings.md "Entries"), and the facts that object notes. Additive.
+    pub entries: HashMap<DefId, bool>,
+    pub entry_facts: Vec<String>,
     /// The hooks lowering may call (velt_common `hook_demand.rs`): those the constructs of live
     /// code demand, and those no construct lists (hir_encodings.md "Unchecked definitions").
     /// Additive.

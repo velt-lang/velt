@@ -105,7 +105,8 @@ pub(in crate::lower) fn int_literal_text(it: IntTy, n: i128) -> String {
 }
 
 /// An object key as `console.log` shows it: bare when it is an identifier of ASCII letters,
-/// digits and `_` (node quotes `$` and non-ASCII keys), else quoted (std's `inspectKey`,
+/// digits and `_` (node quotes `$` and non-ASCII keys), else quoted, and `__proto__` as
+/// `['__proto__']`, a key and not the prototype (std's `inspectKey`,
 /// std/lang/hooks/inspect.velt, does the same at run time).
 pub(crate) fn inspect_key(s: &str) -> String {
     let b = s.as_bytes();
@@ -113,7 +114,9 @@ pub(crate) fn inspect_key(s: &str) -> String {
         .first()
         .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
         && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_');
-    if ident {
+    if s == "__proto__" {
+        "['__proto__']".to_string()
+    } else if ident {
         s.to_string()
     } else {
         inspect_quote(s)
@@ -202,5 +205,7 @@ mod tests {
         }
         assert_eq!(inspect_key("a b"), "'a b'");
         assert_eq!(inspect_key(""), "''");
+        assert_eq!(inspect_key("__proto__"), "['__proto__']");
+        assert_eq!(inspect_key("__proto"), "__proto");
     }
 }

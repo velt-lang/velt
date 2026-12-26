@@ -36,7 +36,7 @@ mod held_params;
 pub(crate) mod key_sources;
 mod made_classes;
 pub(crate) mod taken;
-pub(crate) use casts::{held_outside_casts, instantiated_casts};
+pub(crate) use casts::{held_outside_casts, instantiated_casts, instantiated_types};
 pub(crate) use held_params::instantiated_at;
 pub(crate) use key_sources::{conversions_and_keys, KeySources};
 
@@ -410,7 +410,12 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
             callee: Callee::Intrinsic(Intrinsic::AnyTo),
             args,
         } => {
-            u.convs.push((e.ty, e.span));
+            // A `null` alone (`x!` of a `T | null`, for a `T` that holds one) is converted to no
+            // interface and no function (#6916).
+            let null = |a: &Expr| matches!(unwrap_to_dyn(a).kind, E::Lit(crate::hir::Lit::Null));
+            if !args.first().is_some_and(null) {
+                u.convs.push((e.ty, e.span));
+            }
             // Its value is in `held` too (the arm below).
             if let [a @ Expr {
                 kind: E::ToDyn { expr, .. },
@@ -422,7 +427,9 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
                 }
             }
         }
-        E::ToDyn { expr, .. } if to_dynamic(tys.kind(e.ty)) => u.held.push(expr.ty),
+        E::ToDyn { expr, .. } if to_dynamic(tys.kind(e.ty)) && !held_params::installed(expr) => {
+            u.held.push(expr.ty);
+        }
         E::Call {
             callee:
                 Callee::Dyn {

@@ -1,0 +1,26 @@
+// A view of a proxy of a record: the proxy's traps answer (#6114), beside one of a record.
+type Texts = { a: string; b?: string };
+
+class Box {
+  r: Record<string, string>;
+  o: Texts;
+  constructor(r: Record<string, string>) {
+    this.r = r;
+    this.o = r as unknown as Texts;
+  }
+  put(k: string, v: string): void {
+    this.r[k] = v;
+  }
+}
+
+const traps = new Proxy({ a: "own" } as Record<string, string>, {
+  get(t, k) {
+    return "trap " + String(k) + " " + t["a"];
+  },
+});
+const boxed = new Box(traps);
+boxed.put("a", "set");
+console.log(boxed.o.a, boxed.o.b);
+const own = new Box({ a: "one" });
+own.put("a", "two");
+console.log(own.o.a, own.o.b);

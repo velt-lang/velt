@@ -138,7 +138,11 @@ impl<'h> Cx<'h> {
         let TyKind::Adt(d, _) = self.raw_kind(t) else {
             return false;
         };
-        let d = *d;
+        self.never_made_def(*d)
+    }
+
+    /// [`Self::never_made`] of the type `d` declares.
+    pub(super) fn never_made_def(&self, d: DefId) -> bool {
         crate::lower::record::answer("never_made", d, || {
             let holders = self.std_defs().no_cause;
             holders.is_some_and(|(_, options)| options == Some(d))
@@ -213,7 +217,9 @@ impl<'h> Cx<'h> {
     /// Does `work` have no version for the lock's read mode: the program has no lock set, or it is
     /// found by its symbol?
     pub(super) fn has_one_version(&self, work: &super::Work) -> bool {
-        !self.has_lock_set() || self.found_by_symbol(work)
+        let declared = matches!(work, super::Work::Fn(d, _) | super::Work::Tracked(d, ..)
+            if self.hir.entry_of(*d).is_some());
+        !self.has_lock_set() || declared || self.found_by_symbol(work)
     }
 
     /// Is `work` one of the hooks the optimizer finds by their plain symbol (velt_opt

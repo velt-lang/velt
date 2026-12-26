@@ -275,8 +275,8 @@ class Holder<T> {{
 
 /// A function that calls one leading to a generated function at type arguments of which some are
 /// concrete and some its own (`rows<T>` calling `pair<T, Rows>`) has an instance of its own and
-/// leads to more through its callers, as a driver's `Statement.all<T>` reading its rows with
-/// velt/db's `readRows<T, S>`.
+/// leads to more through its callers, as a driver's `Statement.all<T>` reading its rows with a
+/// generated reader.
 #[test]
 fn demand_follows_a_call_with_concrete_and_generic_type_arguments() {
     let src = r#"
@@ -434,7 +434,7 @@ fn code_that_names_a_type_of_an_instance_gone_is_asked_for_again() {
             path: path.clone(),
             is_std: false,
             file,
-            ast,
+            ast: ast.into(),
             imports: l.modules[l.root].imports.clone(),
             jsx_runtime: None,
             lazy_bodies: Default::default(),

@@ -1,0 +1,26 @@
+// A cookie's `Expires` is GMT wherever the program runs, also without a zone (RFC 6265 §5.1.1). A
+// file of its own: the zone is read once per process, so it is set before the first date.
+import { getSetCookies } from "velt/net/http";
+import { setEnv } from "velt/process";
+import { describe, expect, it } from "velt/test";
+
+setEnv("TZ", "Etc/GMT+5");
+
+describe("getSetCookies away from GMT", () => {
+  it("reads an Expires without a zone as GMT", () => {
+    const at = Date.UTC(2015, 9, 21, 7, 28, 0);
+    // The zone is set: a date without one is local time.
+    expect(Date.parse("Wed Oct 21 07:28:00 2015")).toBe(at + 5 * 3600 * 1000);
+    for (const text of [
+      "Wed, 21 Oct 2015 07:28:00 GMT",
+      "Wed, 21-Oct-2015 07:28:00 GMT",
+      "Wed Oct 21 07:28:00 2015",
+      "Wed, 21 Oct 2015 07:28:00",
+      "Wed, 21 Oct 2015 09:28:00 +0200",
+    ]) {
+      const headers = new Headers();
+      headers.append("set-cookie", `a=1; Expires=${text}`);
+      expect((getSetCookies(headers)[0].expires as Date).getTime()).toBe(at);
+    }
+  });
+});

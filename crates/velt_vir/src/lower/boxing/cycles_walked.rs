@@ -2,24 +2,74 @@
 //! (docs/internals/design/cycles.md "The collector").
 //!
 //! The cycle-capable set (cycles.rs) follows every strong reference. The collector follows what the
-//! trace glue reports, which is less: nothing behind an `any`, an interface value or a function
-//! value, and nothing of a class with a table. A class whose every cycle has such a link is never
-//! freed by a collection, so tracking its objects would only cost (the map behind a
-//! `Record<string, any>`, which may hold itself).
+//! trace glue reports, which is less: nothing behind a function value, and
+//! nothing of a class of a hierarchy it leaves out ([`Cx::collected`]). A class whose every cycle has such a link is never
+//! freed by a collection, so tracking its objects would only cost.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use velt_sema::hir::{DefId, TyId, TyKind};
+use velt_sema::hir::{AdtKind, Def, DefId, TyId, TyKind};
 
-use super::cycles::{Graph, Node};
+use super::cycles::{ClosedCycles, CycleCapable, Graph, Node};
 use super::cycles_scc::cyclic_components;
 use super::refs::Node as RefNode;
 use crate::lower::Cx;
 
+impl PartialEq for ClosedCycles {
+    fn eq(&self, other: &Self) -> bool {
+        // Every field, so that a new one is compared or said not to be.
+        let read = |c: &Self| {
+            c.0.as_ref().map(|c| {
+                let CycleCapable {
+                    walked,
+                    runs_code,
+                    any_walked,
+                    seeded: _,
+                    // No code reads these (`ClosedCycles`).
+                    roots: _,
+                    tys: _,
+                    closures: _,
+                    ifaces: _,
+                    dynamics: _,
+                } = c;
+                (walked.clone(), *runs_code, *any_walked)
+            })
+        };
+        read(self) == read(other)
+    }
+}
+
+impl Eq for ClosedCycles {}
+
 impl Cx<'_> {
+    /// Of the cycle-capable blocks `out`, the classes the collector tracks, with those the version
+    /// before had, and whether dropping one may run code of the program.
+    pub(super) fn close_walked(&mut self, g: &Graph, out: &mut CycleCapable) {
+        (out.walked, out.any_walked) = self.walked_roots(g, &out.roots);
+        if let Some(c) = &self.boxing.cycles.0 {
+            out.seeded = c.seeded.clone();
+        }
+        out.walked.extend(out.seeded.0.iter().copied());
+        out.any_walked |= out.seeded.1;
+        out.runs_code = g.nodes.iter().any(|n| match n {
+            Node::Ty(t) => match self.kind(*t) {
+                TyKind::Adt(d, _) if self.is_class(*t) => {
+                    out.walked.contains(&self.class_root(d)) && self.drops_dispose(*t)
+                }
+                _ => false,
+            },
+            _ => false,
+        });
+    }
+
     /// The class hierarchies of `roots` (the cycle-capable ones, their types in `g`) with a class
-    /// on a cycle of the references its objects' trace glue reports.
-    pub(super) fn walked_roots(&mut self, g: &Graph, roots: &FxHashSet<DefId>) -> FxHashSet<DefId> {
+    /// on a cycle of the references its objects' trace glue reports, and whether one of those cycles
+    /// goes through a dynamic value.
+    pub(super) fn walked_roots(
+        &mut self,
+        g: &Graph,
+        roots: &FxHashSet<DefId>,
+    ) -> (FxHashSet<DefId>, bool) {
         let mut starts: Vec<TyId> = vec![];
         for n in &g.nodes {
             if let Node::Ty(t) = *n {
@@ -28,7 +78,7 @@ impl Cx<'_> {
                 }
             }
         }
-        let links = self.ref_links(starts, Self::walks);
+        let links = self.ref_links(starts, Self::walks, false);
         let mut nodes: Vec<RefNode> = vec![];
         let mut index: FxHashMap<RefNode, usize> = FxHashMap::default();
         let mut edges: Vec<Vec<usize>> = vec![];
@@ -45,18 +95,57 @@ impl Cx<'_> {
         }
         let starts: Vec<usize> = (0..nodes.len()).collect();
         let (comps, _) = cyclic_components(&starts, &mut |v| std::mem::take(&mut edges[v]));
-        (comps.into_iter().flatten())
-            .filter_map(|i| match nodes[i] {
-                RefNode::Ty(t) if self.counted(t) => self.root_in(t, roots),
-                _ => None,
-            })
-            .collect()
+        let mut walked = FxHashSet::default();
+        let mut any = false;
+        for comp in comps {
+            // A cycle has an object given a reference after it was made.
+            let closes = (comp.iter()).any(|&i| match nodes[i] {
+                RefNode::Ty(t) => self.counted(t) && !self.holds_older(t),
+                RefNode::Held | RefNode::Below(..) => false,
+            });
+            for i in comp.into_iter().filter(|_| closes) {
+                match nodes[i] {
+                    RefNode::Ty(t) if self.counted(t) => walked.extend(self.root_in(t, roots)),
+                    RefNode::Ty(_) | RefNode::Below(..) => {}
+                    RefNode::Held => any = true,
+                }
+            }
+        }
+        (walked, any)
     }
 
-    /// Does a collection trace the objects of the counted type `t`: no class with a table, whose
-    /// objects are not tracked, nor a generator; and a class marked `@acyclic()` leads to no cycle.
+    /// Does a collection trace the objects of the counted type `t`: no class of a hierarchy it leaves
+    /// out (`Cx::collected`), nor a generator; and a class marked `@acyclic()` leads to no cycle.
     fn walks(&mut self, t: TyId) -> bool {
-        self.traceable(t) && !self.is_generator_obj(t) && !self.acyclic_class(t)
+        self.collected(t) && !self.is_generator_obj(t) && !self.acyclic_class(t)
+    }
+
+    /// Can a collection take the objects of the counted type `ty`: the fields of one of a class with
+    /// a table are its own class's, which its table says (glue/trace_dyn.rs). Asked of the whole
+    /// hierarchy, as a release through a base class may release an object of any class of it. Not
+    /// yet one with a class whose dispose may keep `this` (its object then has another table,
+    /// glue/dispose_keeps.rs), nor one with a freezable class.
+    pub(in crate::lower) fn collected(&mut self, ty: TyId) -> bool {
+        if self.traceable(ty) {
+            return true;
+        }
+        let TyKind::Adt(d, _) = self.kind(ty) else {
+            return true;
+        };
+        let root = self.class_root(d);
+        crate::lower::record::answer("collected", root, || {
+            if let Some(&known) = self.lay.collected.get(&root) {
+                return known;
+            }
+            let all = (0..self.hir.all_defs().len() as u32).map(DefId);
+            let mut left_out = all.filter(|&c| {
+                matches!(self.hir.def(c), Def::Adt(a) if a.kind == AdtKind::Class)
+                    && (self.keeps_this(c) || self.hir.freezable().contains(&c))
+            });
+            let collected = !left_out.any(|c| self.class_root(c) == root);
+            self.lay.collected.insert(root, collected);
+            collected
+        })
     }
 
     /// The root of class type `t`'s hierarchy, when it is one of `roots`.

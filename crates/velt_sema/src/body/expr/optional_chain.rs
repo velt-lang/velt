@@ -51,7 +51,8 @@ impl FnCx<'_, '_> {
     /// test left, checked, where the chain's reader takes no `undefined` (`takes`): TypeScript
     /// gives the chain no `undefined` there.
     pub(super) fn chain_operand_of(&mut self, object: &ast::Expr, takes: bool) -> hir::Expr {
-        if !takes && self.names_element_copy(object) && self.narrowed_copy(object) {
+        let copy = self.names_element_copy(object) || self.is_awaited_copy(object);
+        if !takes && copy && self.narrowed_copy(object) {
             return self.payload_expr(object, None, Want::Borrow);
         }
         self.test_operand(object, None, Want::Borrow)
@@ -93,6 +94,7 @@ impl FnCx<'_, '_> {
             H::UnwrapSome(base, _) if nothing && self.may_hold_nothing(s.ty) => *base,
             _ => s,
         };
+        let s = self.json_chain_object(s, span);
         let Some(payload) = self.present_payload(s.ty) else {
             if nothing && self.may_hold_nothing(s.ty) {
                 return self.nothing_chain(s, span, f);

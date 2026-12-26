@@ -1,12 +1,21 @@
 //! Generated functions (docs/internals/design/source-generators.md): an instance of one is built
 //! from the definition a source generator wrote for its type arguments.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId};
 
 use super::record::{self, Say};
 use super::work_defs::work_target;
 use super::{ice, Cx, Work};
+
+/// The definitions generated for the instances of generated functions (`hir::Program::generated`).
+#[derive(Default)]
+pub(super) struct Generated {
+    /// By canonical instance ([`canonical_generated`]).
+    bodies: FxHashMap<(DefId, Vec<TyId>), DefId>,
+    /// The functions with an instance: asked first, of every callee.
+    fns: FxHashSet<DefId>,
+}
 
 impl Cx<'_> {
     /// `work` for an instance of a generated function built from its generated definition
@@ -19,7 +28,7 @@ impl Cx<'_> {
             if let Some(body) = self.generated_body(*d, targs) {
                 *d = body;
                 targs.clear();
-            } else if self.generated_bodies().keys().any(|(g, _)| g == d) {
+            } else if self.generated().fns.contains(d) {
                 let name = &self.fn_def(*d).name;
                 ice(format_args!(
                     "no generated code for an instance of `{name}`"
@@ -31,13 +40,30 @@ impl Cx<'_> {
 
     /// The generated definition that stands for generated function `d` at `targs`.
     pub(super) fn generated_body(&mut self, d: DefId, targs: &[TyId]) -> Option<DefId> {
-        let body = self.generated_bodies().get(&(d, targs.to_vec())).copied()?;
+        let of = self.generated();
+        if !of.fns.contains(&d) {
+            return None;
+        }
+        let body = of.bodies.get(&(d, targs.to_vec())).copied()?;
         // For any other function there is none in any program.
         record::asked("generated_body", || (d, targs).say(), || Some(body).say());
         Some(body)
     }
 
-    fn generated_bodies(&mut self) -> &FxHashMap<(DefId, Vec<TyId>), DefId> {
+    /// The code a call of `d` with `targs` runs, for a scan of what it does: of a generated function
+    /// the definition generated for the instance, as its own body is empty. `None` where no
+    /// definition is found for a generated function's instance: it may do anything. Sema generates
+    /// one for every instance the program's code calls, so a function with none at all is called by
+    /// no code that runs.
+    pub(super) fn code_of(&mut self, d: DefId, targs: Vec<TyId>) -> Option<(DefId, Vec<TyId>)> {
+        if self.hir.generated().is_empty() || !self.generated().fns.contains(&d) {
+            return Some((d, targs));
+        }
+        let canon: Vec<TyId> = targs.iter().map(|t| self.canon(*t)).collect();
+        self.generated_body(d, &canon).map(|body| (body, vec![]))
+    }
+
+    fn generated(&mut self) -> &Generated {
         if self.generated_canon.is_none() {
             // Work items carry canonical type arguments (one type per anonymous shape), which
             // the instances' own may not be (a generic object type at its arguments).
@@ -49,7 +75,10 @@ impl Cx<'_> {
                     ((*g, targs), *body)
                 })
                 .collect();
-            self.generated_canon = Some(canonical_generated(entries));
+            self.generated_canon = Some(Generated {
+                fns: entries.iter().map(|((g, _), _)| *g).collect(),
+                bodies: canonical_generated(entries),
+            });
         }
         self.generated_canon.get_or_insert_default()
     }

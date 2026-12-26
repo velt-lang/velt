@@ -1,0 +1,51 @@
+// what a proxy's trap throws in a closure made in a method that may not throw: a `catch` around
+// the closure's call takes it, in the method or elsewhere
+class Tagged {
+  constructor(readonly name: string, readonly tags: string[]) {}
+  toString(): string {
+    try {
+      return this.tags.map((t) => t + this.name).join();
+    } catch (e) {
+      return "caught " + (e as Error).message;
+    }
+  }
+}
+const kept: (() => string)[] = [];
+class Keeper {
+  constructor(readonly of: Tagged) {}
+  toString(): string {
+    kept.push(() => "kept " + this.of.name);
+    return "keeper";
+  }
+}
+class Fault extends Error {
+  constructor(readonly of: Tagged) { super(); }
+  get message(): string {
+    try {
+      return ["in "].map((t) => t + this.of.name).join();
+    } catch (e) {
+      return "caught in message: " + (e as Error).message;
+    }
+  }
+}
+function live<T extends object>(o: T, bad: string): T {
+  return new Proxy(o, {
+    get(t: any, k: string | symbol): any {
+      if (k === bad) throw new RangeError("no " + String(k));
+      return t[k];
+    },
+  });
+}
+const plain = new Tagged("ann", ["x", "y"]);
+console.log(String(plain), String(live(plain, "gone")));
+console.log(String(live(plain, "name")));
+console.log(String(live(plain, "tags")));
+console.log(String(new Keeper(live(plain, "name"))), String(new Keeper(plain)));
+for (const f of kept) {
+  try {
+    console.log(f());
+  } catch (e) {
+    console.log(e instanceof RangeError, (e as Error).message);
+  }
+}
+console.log(new Fault(live(plain, "name")).message, new Fault(plain).message);

@@ -25,7 +25,7 @@ impl FnCx<'_, '_> {
             return None;
         };
         self.is_namespace(&ns.name).then(|| {
-            let name = format!("{}.{}", ns.name, prop.name);
+            let name = [&ns.name, ".", &prop.name].concat();
             let aliases = &self.cx.scopes[self.module].namespace_aliases;
             ast::Ident {
                 name: aliases.get(&name).cloned().unwrap_or(name),

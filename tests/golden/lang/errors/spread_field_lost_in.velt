@@ -1,0 +1,12 @@
+// A function that tests what it is given for a field, or lists its keys, sees what a spread's
+// object literal lost for its type (#6344).
+interface Options {
+  host: string;
+}
+const defaults = { host: "h", verbose: true, level: 2 };
+const verbose = (o: Options): boolean => "verbose" in o;
+console.log(verbose({ ...defaults }));
+function keys(o: Options): string[] {
+  return Object.keys(o);
+}
+console.log(keys({ ...defaults }));

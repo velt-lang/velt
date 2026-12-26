@@ -227,14 +227,39 @@ fn await_steps_nothing_observes_take_no_pass_of_their_own() {
     assert!(steps(&vir), "the program takes no steps");
 }
 
+/// A class whose `clone()` starts a promise, in an object handed to a task.
+const STARTS_IN_CLONE: &str = "
+async function one(): Promise<number> {
+  return 1;
+}
+class K {
+  n: number = 0;
+  clone(): K {
+    const k = new K();
+    const started = one();
+    return k;
+  }
+  [Symbol.dispose]() {}
+}
+class N {
+  v: number = 1;
+  k: K = new K();
+}
+async function look(n: N): Promise<number> {
+  return n.v;
+}
+async function main() {
+  const a = new N();
+  const keep = a;
+  console.log(await spawn(look(a)), keep.v);
+}
+";
+
 /// A promise only a class's `clone()` starts, which is lowered once a pass has found that its
 /// objects are copied: the steps left out until then are back in the program.
 #[test]
 fn a_promise_found_in_the_last_pass_brings_the_await_steps_back() {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/std/");
-    let golden = format!("{root}catch_panic_in_clone_cycle.velt");
-    let src = std::fs::read_to_string(golden).unwrap();
-    let (vir, err) = lower(&src, &[("VELT_LOWER_PROFILE", "1")]);
+    let (vir, err) = lower(STARTS_IN_CLONE, &[("VELT_LOWER_PROFILE", "1")]);
     assert_eq!(
         again(&err),
         ["something observes the await steps left out"],
@@ -516,4 +541,43 @@ g().then((r) => console.log(r === null));
 ";
         lower(&src, &[]);
     }
+}
+
+/// An error passing on into a union of more classes changes its tag, in as much code for forty
+/// classes as for eight: member by member, a program whose functions throw many classes grew with
+/// the square of their number.
+#[test]
+fn an_error_of_many_classes_passes_on_in_code_of_one_size() {
+    let blocks = |classes: usize| {
+        let mut src = "class Last extends Error {}\n".to_string();
+        for i in 0..classes {
+            src += &format!("class E{i} extends Error {{}}\n");
+        }
+        src += "function first(n: number): number {\n";
+        for i in 0..classes {
+            src += &format!("  if (n === {i}) {{\n    throw new E{i}(\"e\");\n  }}\n");
+        }
+        src += "  return n;
+}
+function passesOn(n: number): number {
+  if (n < 0) {
+    throw new Last(\"last\");
+  }
+  return first(n) + first(n + 1) + first(n + 2);
+}
+try {
+  console.log(passesOn(process.argv.length));
+} catch (e) {
+  console.log(e.message);
+}
+";
+        let (vir, _) = lower(&src, &[]);
+        let body = (vir.split("\nfn#").skip(1))
+            .find(|f| (f.lines().next()).is_some_and(|l| l.contains("8passesOn(")))
+            .unwrap_or_else(|| panic!("no `passesOn` in\n{vir}"));
+        body.matches("\n  bb").count()
+    };
+    let (few, many) = (blocks(8), blocks(40));
+    assert!(few > 5, "{few} blocks");
+    assert_eq!(few, many);
 }

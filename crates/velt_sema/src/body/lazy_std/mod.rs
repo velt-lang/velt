@@ -52,12 +52,14 @@ mod stubs;
 mod tuple_conversions;
 mod units_defs;
 
-use record_conversions::holds_string_record_once;
 pub(crate) use record_conversions::record_args;
+pub(crate) use record_conversions::{
+    converts_to_record, holds_string_record_once, params_reach_record,
+};
 use sched_lists::SCHED_CELL_HOOKS;
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
-pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
+pub(crate) use hook_stubs::{declared as declared_hook, entries_linked, stub as hook_stub};
 pub(crate) use stubs::{fn_stub, stub_unreached};
 
 /// The hook (its index in `HOOKS`) whose stub is `d` ([`hook_stubs`]).
@@ -65,17 +67,18 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
     cx.lazy.stubs.hook_of(d)
 }
 
-pub(crate) use live::{own_json_used, OWN_JSON_MODULE};
-pub use live::{ANY_BIGINT, ANY_COLLECTIONS, OWN_TO_JSON};
+pub(crate) use live::{note_facts, program_notes, walk_again, OWN_JSON_MODULE};
+pub use live::{ANY_BIGINT, ANY_COLLECTIONS, FN_METHODS, OWN_TO_JSON};
 pub(crate) use units_defs::{
-    defs_of, defs_of_modules, exists, module_exists, units_stubs, units_unreached_hooks, walked,
+    defs_of, defs_of_modules, exists, module_exists, unasked_tag_text, units_stubs,
+    units_unreached_hooks, walked,
 };
 
 pub(crate) use live::{
-    assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
-    has_keyed_types, live_defs, live_keepers, mark_hook, methods_by_owner, prepare_walk,
-    program_walk, reach_again, std_then_program, too_late, units_live_set, walk_base, walk_throws,
-    walks, Assumed, UnitsWalked,
+    ask_hook, assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
+    has_keyed_types, live_defs, live_keepers, methods_by_owner, prepare_walk, program_walk,
+    reach_again, std_then_program, too_late, units_live_set, walk_base, walk_throws, walks,
+    Assumed, UnitsWalk,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
@@ -145,6 +148,7 @@ pub(crate) const HELPER_NAMES: &[&str] = &[
     velt_common::std_key!(proxy_keys),
     velt_common::std_key!(map_live_at),
     velt_common::std_key!(proxy_plain),
+    velt_common::std_key!(record_map),
     velt_common::std_key!(record_positions),
     velt_common::std_key!(record_set),
     velt_common::std_key!(proxy_target),
@@ -175,6 +179,7 @@ pub(crate) fn is_helper(qualified: &str) -> bool {
                 && !HOST_HOOKS.contains(&qualified)
                 && !MODULE_HOOKS.contains(&qualified)
                 && !share_off::SHARE_OFF_HOOKS.contains(&qualified)
+                && !velt_common::std_hooks::OWN_MODULE_ENTRIES.contains(&h.module_entry)
         }))
         || HELPER_NAMES.contains(&name)
         || velt_common::std_hooks::any_methods::is_any_method(name)
@@ -243,9 +248,14 @@ pub(crate) struct Lazy {
     modules: Vec<Mode>,
     /// Per class: the classes that extend it directly.
     subclasses: FxHashMap<DefId, Vec<DefId>>,
+    /// The hooks the bodies checked asked for ([`ask_hook`]), by their index in the table.
+    asked_hooks: Vec<usize>,
     /// Does checked code of a non-std module give a type parameter a type holding a record with
     /// string keys (`record_conversions::gives_record`)?
     user_record: bool,
+    /// Does it give one of the program's own generic functions or classes such a type
+    /// (`record_conversions::note_given`)?
+    own_record: bool,
     /// Does checked code of a non-std module convert a value of a type parameter to or from an
     /// `any` (`<T>(x: any): T`), which may be a record at run time?
     generic_any: bool,
@@ -253,10 +263,6 @@ pub(crate) struct Lazy {
     /// or a non-std module put a value whose members, elements or values hold one into an `any`
     /// (where a member written through the `any` converts to it)?
     record_conversion: bool,
-    /// [`Self::generic_any`] and [`Self::record_conversion`], by the conversions the code names
-    /// alone: those of a member written through an `any` need code that does (`AnyDefs::used`).
-    generic_to: bool,
-    record_to: bool,
     /// Types found to hold no record with string keys (`record_conversions::holds_string_record`):
     /// asked again for every definition whose code has them.
     no_string_record: FxHashSet<TyId>,
@@ -319,6 +325,11 @@ impl Lazy {
         self.live.finishing
     }
 
+    /// Forgets the hooks the bodies checked so far asked for ([`ask_hook`]): a finished unit's.
+    pub(crate) fn forget_asked(&mut self) {
+        self.asked_hooks.clear();
+    }
+
     /// On, unless `VELT_CHECK_ALL_STD` is set; the editor's analysis turns it off.
     pub(crate) fn new() -> Lazy {
         Lazy {
@@ -327,12 +338,12 @@ impl Lazy {
             jit: false,
             check_only: false,
             modules: vec![],
+            asked_hooks: vec![],
             subclasses: FxHashMap::default(),
             user_record: false,
+            own_record: false,
             generic_any: false,
             record_conversion: false,
-            generic_to: false,
-            record_to: false,
             no_string_record: FxHashSet::default(),
             record_hooks: false,
             sched_hooks: false,
@@ -500,6 +511,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         if cx.load_refused() {
             return;
         }
+        super::recheck::once_done::check_left(cx);
         let defs_before = cx.info.len();
         let texts = live::step(cx);
         let mut found = vec![];
@@ -519,7 +531,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
                 found.extend(hooks);
                 // They read the members of the object through `any` (std's own dynamic reads
                 // don't add the member slots, `FnCx::note_dyn_members`).
-                cx.note_hook_members();
+                cx.note_dyn_members(None);
             }
         }
         if lowers {
@@ -527,11 +539,14 @@ pub(crate) fn reach(cx: &mut Ctx) {
         }
         // A std function C calls (`@export`) is live though no checked code refers to it; in a
         // walk of std's unit, only once its module is loaded, as in lazy std (`loaded_for`).
-        found.extend(
-            (cx.c_exports.iter())
-                .map(|e| e.def)
-                .filter(|&d| live::loaded_for(cx, d, None) && !crate::std_known::unseen(cx, d)),
-        );
+        let mut exported: FxHashSet<DefId> = (cx.c_exports.iter())
+            .map(|e| e.def)
+            .filter(|&d| live::loaded_for(cx, d, None) && !crate::std_known::unseen(cx, d))
+            .collect();
+        crate::entries::leave_exports(cx, &mut exported);
+        let from = found.len();
+        found.extend(exported);
+        found[from..].sort_unstable();
         if lowers {
             sched_hooks(cx, &mut found);
             module_hooks(cx, &mut found);
@@ -545,7 +560,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
             checked |= check_found(cx, d);
         }
         // Modules added just now have their roots still to walk.
-        if !checked && cx.info.len() == defs_before {
+        if !checked && cx.info.len() == defs_before && super::recheck::once_done::none_left(cx) {
             break;
         }
     }
@@ -713,21 +728,6 @@ fn record_hooks_needed(cx: &Ctx) -> bool {
     cx.lazy.record_conversion || (cx.lazy.generic_any && cx.lazy.user_record)
 }
 
-/// May a record of the program be a view of an object: as [`record_hooks_needed`], but a value
-/// only held as `any` (one that is printed) makes none without code that uses members of an
-/// `any`. By units the walk of the program's code, whose state is its own, tells.
-pub(crate) fn makes_record_views(cx: &Ctx) -> bool {
-    let walked = cx.units_walked.as_ref().map(|w| &*w.lazy);
-    let used = cx.any.is_some_and(|a| a.used);
-    (walked.into_iter().chain([&cx.lazy])).any(|l| {
-        let (record, generic) = match used {
-            true => (l.record_conversion, l.generic_any),
-            false => (l.record_to, l.generic_to),
-        };
-        record || (generic && l.user_record)
-    })
-}
-
 #[cfg(test)]
 #[path = "lazy_std_tests.rs"]
 mod tests;
@@ -735,8 +735,8 @@ mod tests;
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Lazy {
-        on, check_all, jit, check_only, modules, subclasses, user_record, generic_any,
-        record_conversion, generic_to, record_to, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
+        on, check_all, jit, check_only, modules, asked_hooks, subclasses, user_record, own_record, generic_any,
+        record_conversion, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
         literal_generic_box, literal_scan_from,

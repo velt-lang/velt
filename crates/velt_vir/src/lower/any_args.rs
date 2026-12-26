@@ -1,6 +1,7 @@
 //! The argument buffer of a call through `any`: the place of one argument, and dropping the
 //! arguments a callee does not take (any_glue.rs converts them to parameters).
 
+use super::glue::Glue;
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
@@ -23,9 +24,21 @@ impl FnLower<'_, '_> {
 
     /// Drop the arguments `from..argc` of `argv`.
     pub(super) fn any_drop_args(&mut self, argv: vir::Local, from: u64, argc: vir::Local) {
+        self.any_drop_args_from(argv, cint(from as i128, Ty::U64), argc);
+    }
+
+    /// [`Self::any_drop_args`] from an index known only when the program runs: a call of the one
+    /// function that does it.
+    pub(super) fn any_drop_args_from(&mut self, argv: vir::Local, from: Operand, argc: vir::Local) {
         let any = self.cx.any_ty();
-        let i = Place::local(self.temp(Ty::U64));
-        self.assign(i.clone(), Rvalue::Use(cint(from as i128, Ty::U64)));
+        let [argv, argc] = [argv, argc].map(|l| Operand::Copy(Place::local(l)));
+        self.call_glue(Glue::AnyDropArgs, any, vec![argv, from, argc]);
+    }
+
+    /// The body of `Glue::AnyDropArgs`: the arguments `i..argc` of `argv` dropped.
+    pub(super) fn drop_args_body(&mut self, argv: vir::Local, i: vir::Local, argc: vir::Local) {
+        let any = self.cx.any_ty();
+        let i = Place::local(i);
         let (head, body, exit) = (self.new_block(), self.new_block(), self.new_block());
         self.goto(head);
         self.switch_to(head);
@@ -45,5 +58,6 @@ impl FnLower<'_, '_> {
         self.assign(i, Rvalue::Use(next));
         self.goto(head);
         self.switch_to(exit);
+        self.terminate(vir::Terminator::Return(super::unit()));
     }
 }

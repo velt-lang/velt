@@ -156,10 +156,14 @@ pub(crate) const VELT_GLOBALS: &[VeltOnly] = &[
         "StringBuilder",
         "collect the parts in a `string[]` and `join(\"\")` them, or append with `+=`",
     ),
-    // TypeScript's has one type argument; Velt's two.
+    // TypeScript's has one type argument, which is no finding (`globals::ty`); Velt's may have two.
     (
         "PromiseSettledResult",
-        "keep `Promise.allSettled` results out of shared types",
+        "write `PromiseSettledResult<T>`: TypeScript's has no type for the reason, an `any`",
+    ),
+    (
+        "BufferEncoding",
+        "keep it out of shared code: it is Node's (the baseline has no Node types)",
     ),
     (
         "PromiseWithResolvers",

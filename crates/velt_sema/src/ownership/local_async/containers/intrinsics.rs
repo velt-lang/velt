@@ -1,0 +1,306 @@
+//! What each intrinsic does with a container of dynamic values it is given ([`super::flow`]): a
+//! match that lists every intrinsic, so a new one must be classified. One that reads a container,
+//! or puts something in one, and is left in [`OnContainer::Unknown`] makes every closure the
+//! program holds as an `any` cross with such a container, and valid programs are refused.
+
+use crate::hir::Intrinsic;
+
+/// What an intrinsic does with a container it is given.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OnContainer {
+    /// It has a rule of its own (`Flow::intrinsic`).
+    Follows,
+    /// It reads it, or takes from it: nothing is put in, and what it gives has the same elements.
+    Reads,
+    /// It is given none, or one that goes where the walk doesn't follow: anything may be in it.
+    Unknown,
+}
+
+pub(super) fn on_container(i: Intrinsic) -> OnContainer {
+    use Intrinsic as I;
+    match i {
+        I::ArrayPush
+        | I::Share
+        | I::Clone
+        | I::ArrayWithCapacity
+        | I::ArrayZeroed
+        | I::KeyRead
+        | I::KeyWrite
+        | I::SpreadObject
+        | I::SpreadExtra => OnContainer::Follows,
+        I::ArrayLen
+        | I::SpreadLen
+        | I::ArrayPop
+        | I::ArrayRemove
+        | I::ArrayTake
+        | I::ArrayTruncate
+        | I::ArrayClearPair
+        | I::ArraySwap
+        | I::ArrayReserve
+        | I::Print
+        | I::PrintErr
+        | I::IsNull
+        | I::IsNullish
+        | I::Truthy
+        | I::LooseEq
+        | I::Same => OnContainer::Reads,
+        I::ToString
+        | I::ErrorText
+        | I::Uncaught
+        | I::Inspect
+        | I::TemplateToString
+        | I::ConcatToString
+        | I::Transfer
+        | I::Spawn
+        | I::SpawnHandled
+        | I::SharedNew
+        | I::SharedSet
+        | I::MutexNew
+        | I::MutexWith
+        | I::RwLockNew
+        | I::LockRead
+        | I::PromiseAll
+        | I::PromiseRace
+        | I::PromiseAny
+        | I::AnyGet
+        | I::AnyIndex
+        | I::AnyCall
+        | I::AnyApply
+        | I::AnyApplyThis
+        | I::AnySet
+        | I::AnySetIndex
+        | I::SpreadClaims
+        | I::AnyHas
+        | I::AnyDelete
+        | I::AnyReflectValue
+        | I::AnyReflectHook
+        | I::FutPoll
+        | I::FutDrop
+        | I::StatePoll
+        | I::StateDrop
+        | I::AddressCall
+        | I::CatchUnwindAt
+        | I::AddressCallWord
+        | I::AddressCall3
+        | I::SlotPut
+        | I::SlotTake
+        | I::SlotTransfer
+        | I::FnAddress
+        | I::FrameAddress
+        | I::SlotSize
+        | I::SlotStore
+        | I::PromiseAt
+        | I::RawAlloc
+        | I::SlotForget
+        | I::SymbolAddress
+        | I::SymbolAt
+        | I::RawFree
+        | I::RawRealloc
+        | I::AnyPromise
+        | I::AnyIsPromise
+        | I::StrConcat
+        | I::NativeThreads
+        | I::ThrowLoc
+        | I::AnyTo
+        | I::AnyToExact
+        | I::AnyTypeof
+        | I::AnyIsArray
+        | I::AnyKeys
+        | I::KeysInOrder(_)
+        | I::KeyOrderWord
+        | I::KeyOrderSet
+        | I::AnyTruthy
+        | I::AnyTag
+        | I::AnyUnboundMethod
+        | I::Identity
+        | I::ToAny
+        | I::SpreadParam
+        | I::AnyReflectInfo
+        | I::AnyReflectCount
+        | I::AnyReflectName
+        | I::AnyReflectOptional
+        | I::AnyToNumber
+        | I::AnyStrictEq
+        | I::AnyLooseEq
+        | I::StrLen
+        | I::StrByteLen
+        | I::AddressLoad
+        | I::AddressArray
+        | I::AddressArrayOwned
+        | I::AddressStore
+        | I::AddressCopy
+        | I::AtomicAddress
+        | I::AddressAtomicLoad
+        | I::AddressAtomicStore
+        | I::AddressAtomicRmw
+        | I::AddressAtomicCas
+        | I::AddressAtomicCasWeak
+        | I::PtrFromAddress
+        | I::PtrToAddress
+        | I::PtrRead
+        | I::PtrWrite
+        | I::CArrived
+        | I::ExportedAddress
+        | I::CFunctionOf
+        | I::CFunctionCall
+        | I::NativeCallbackTrampoline
+        | I::NativeCallbackDrain
+        | I::Exit
+        | I::Panic
+        | I::MayBeUndefined
+        | I::ArrayMove
+        | I::ArrayCopyBytes
+        | I::ArrayDataAddress
+        | I::ArrayReadAddress
+        | I::ArrayBytesWritten
+        | I::ArrayByteLength
+        | I::ArraySetLen
+        | I::ArrayPrefetch
+        | I::AtomicLoad
+        | I::AtomicStore
+        | I::AtomicRmw
+        | I::AtomicCas
+        | I::AtomicCasWeak
+        | I::AtomicFence
+        | I::AtomicSpinHint
+        | I::ThreadLocalGet
+        | I::ThreadLocalSet
+        | I::ContextFrame
+        | I::ContextEnter
+        | I::ContextLeave
+        | I::ArrayRotateRight
+        | I::ArrayRotateLeft
+        | I::ArraySwapNested
+        | I::Subarray
+        | I::ParamOrdering
+        | I::WorkerInstall
+        | I::Hash
+        | I::HashBySecret
+        | I::KeyEq
+        | I::KeyOf
+        | I::IncludesEq
+        | I::SameValue
+        | I::FieldAbsent
+        | I::FieldPresent
+        | I::NeedsTransfer
+        | I::NeedsDrop
+        | I::DropMayDispose
+        | I::GeneratorClosing
+        | I::ModuleStateUsed
+        | I::MayAlias
+        | I::IsUnique
+        | I::DropDisposed
+        | I::WeakRead
+        | I::Freeze
+        | I::IsFrozen
+        | I::IsRestWrapper
+        | I::RestOf
+        | I::HoldsNull
+        | I::IsExactClass
+        | I::NullAs
+        | I::MayHoldPrimitive
+        | I::AnyMethodCalled
+        | I::AnyIsList
+        | I::AnyRecordSymbols
+        | I::AnySymbolField
+        | I::AnyProxyTarget
+        | I::AnyAccessor
+        | I::AnyHasAccessor
+        | I::AnyZeroSign
+        | I::NoteStdUse
+        | I::StdUsed
+        | I::HoldsDynamic
+        | I::HoldsString
+        | I::HoldsDynamicOrClass
+        | I::FnCapturesNothing
+        | I::FieldUnset
+        | I::FieldLeftUnset
+        | I::FnLength
+        | I::FnName
+        | I::ClosureSibling(_)
+        | I::InitSlots(..)
+        | I::SimdShuffle(..)
+        | I::Sqrt
+        | I::Floor
+        | I::Ceil
+        | I::Round
+        | I::Trunc
+        | I::FAbs
+        | I::Sleep
+        | I::YieldNow
+        | I::SourceLocation
+        | I::PromiseWiden
+        | I::PromiseSame
+        | I::PromiseLazy
+        | I::PromisesHandled
+        | I::PerfNow
+        | I::IsTypedProxy
+        | I::KeepsKeys
+        | I::KeptKey
+        | I::DateNow
+        | I::SharedAdd
+        | I::SharedGet
+        | I::SharedRead
+        | I::StrCharCodeAt
+        | I::StrByteAt
+        | I::StrAsciiWords
+        | I::StrBorrowedWords
+        | I::StrFromWords
+        | I::StrbufPushAsciiWords
+        | I::StrbufPushAsciiWord
+        | I::StrStoreWords
+        | I::StrLoadU8x16
+        | I::StrLoadPartialU8x16
+        | I::ArrayDataPtr
+        | I::Attempt
+        | I::CatchUnwind
+        | I::Yield
+        | I::GeneratorResume
+        | I::GeneratorValue
+        | I::GeneratorReturn
+        | I::GeneratorResumeWith
+        | I::GeneratorThrow
+        | I::YieldDelegate
+        | I::GeneratorEmbed
+        | I::AsyncGeneratorResume
+        | I::AsyncGeneratorValue
+        | I::AsyncGeneratorReturn
+        | I::AsyncGeneratorDispose
+        | I::GeneratorDispose
+        | I::SymbolStatic
+        | I::SymbolRegistry
+        | I::WeakMapSet
+        | I::WeakMapGet
+        | I::WeakMapHas
+        | I::WeakMapDelete
+        | I::WeakMapValue
+        | I::WeakRefNew
+        | I::InspectNested
+        | I::WeakRefDeref
+        | I::WeakMapDrop
+        | I::WeakRefDrop
+        | I::RecordViewSync
+        | I::RecordViewIs
+        | I::RecordViewGet
+        | I::RecordViewHas
+        | I::RecordViewIn
+        | I::RecordViewSet
+        | I::RecordViewDelete
+        | I::RecordViewKeys
+        | I::RecordViewProxy
+        | I::RecordShapeOf
+        | I::RecordShapeLen
+        | I::RecordShapeKey
+        | I::RecordShapeTag
+        | I::RecordShapeKeyStr
+        | I::RecordShapedIs
+        | I::RecordShapedOf
+        | I::RecordShapedPut
+        | I::RecordShapedClear
+        | I::StrWord0
+        | I::StrWord1
+        | I::StrWord2
+        | I::StrDataAddress
+        | I::StrAt => OnContainer::Unknown,
+    }
+}

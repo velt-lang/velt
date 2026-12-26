@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x95";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xad";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -113,23 +113,23 @@ unit_fields! {
     special: [sigq, type_level, gen],
     skip: [
         // The program's own functions.
-        literal_unions, tag_tests, catches_as_written,
+        literal_unions, flat_bodies, tag_tests, catches_as_written, for_fns,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
         modules, root, units, wasm32, import_targets, unit_imports, loads, std_known,
-        make_std_known,
+        make_std_known, entry_world, entries, entry_facts, kept_entries,
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
-        loads_added, unit_base, both_std_end, program_walk, copies_checked, members_asked, takes_never, unit_glue, units_stage,
-        stack_base, stack_budget, held_borrows, ide, any_called_methods, dynamic_orders, body_records, source_facts, std_missed,
+        loads_added, unit_base, both_std_end, program_walk, copies_checked, members_asked, added_keys, takes_never, unit_glue, units_stage,
+        stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, std_missed,
         // std has none.
         protected_names,
         never_call_memo, open_unions,
         missing_hooks,
         // The syntax of defaults, which a unit's functions don't keep.
         generic_defaults, defaults_open, adding,
-        kept_demand, write_refusals,
+        write_refusals, refusals_caught,
         // Made after the bodies of every check of a program (`any_defaults::arrows`).
-        arrow_defaults,
+        arrow_defaults, any_arguments,
         // What the source rewrites found, installed again by every check.
         promoted_consts, asserted_rmw, read_bases, wider_bases, global_props, generic_arrow_fns, generic_arrow_all,
         unsafe_arrow_fns, c_async_fns, alias_blocked, kept_nested, closure_groups, group_names,
@@ -157,8 +157,8 @@ unit_fields! {
     memo: [
         throwing_to_json, marked_aliases, wrapped_params, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
-        shared_memo, pure_fns, subclasses, native_libraries, element_movers, cause_given, any_reasons, value_of_classes, to_primitive_classes,
-        decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins, without_readonly,
+        shared_memo, pure_fns, subclasses, native_libraries, element_movers, cause_written, cause_given, any_reasons, value_of_classes, to_primitive_classes,
+        decorator_scopes, export_memo, crossing_seen, units_walk, erase_twins, without_readonly, short_texts,
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
         written_literals,
         // The program's constants are not known while std is checked.
@@ -183,8 +183,8 @@ unit_fields! {
         literal_found, number_joins, any_uses, any_uses_found, late_returns, key_bodies, late_consts, group_defs, readonly_widening,
         recursive,
         // The app's alone: empty in std's unit.
-        jsx_providers, jsx_refusals, once_diags, poisoned, added_defs, union_written, decl_spelling,
-        shared_shapes,
+        jsx, once_diags, poisoned, added_defs, union_written, decl_spelling,
+        shared_shapes, never_seen,
     ],
 }
 
@@ -234,6 +234,17 @@ mod fresh {
     impl Fresh for crate::throws::recursive_types::Recursive {
         fn shape(&self) -> String {
             format!("{} {}", self.same.len(), self.wrapping.len())
+        }
+    }
+    impl Fresh for crate::body::expr::jsx::Runtimes {
+        fn shape(&self) -> String {
+            format!("{} {}", self.providers.shape(), self.refusals.shape())
+        }
+    }
+
+    impl Fresh for crate::infer::Matching {
+        fn shape(&self) -> String {
+            matches!(self, crate::infer::Matching::No).to_string()
         }
     }
     impl Fresh for crate::infer::MatchWalk {
@@ -337,6 +348,7 @@ mod special {
                 op_modules,
                 intersection_parts,
                 converts,
+                converts_made,
                 spread_into,
                 reduced,
                 kept,
@@ -350,6 +362,7 @@ mod special {
             op_modules.enc(w);
             intersection_parts.enc(w);
             converts.enc(w);
+            converts_made.enc(w);
             spread_into.enc(w);
             reduced.enc(w);
             // Where each kept error was placed is this check's: not saved.
@@ -368,6 +381,7 @@ mod special {
             self.op_modules = Codec::dec(r);
             self.intersection_parts = Codec::dec(r);
             self.converts = Codec::dec(r);
+            self.converts_made = Codec::dec(r);
             self.spread_into = Codec::dec(r);
             self.reduced = Codec::dec(r);
             let of = Codec::dec(r);

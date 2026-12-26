@@ -103,7 +103,8 @@ impl Cx<'_> {
     /// (#508). An interface value is followed into each type that implements it, and `any`,
     /// `unknown` and `object` may hold anything. Function values are not followed: a value that
     /// may hold one pays nothing for it (a scope per `clone()` cost a small object holding a
-    /// function 29%), and a cycle only through a closure's captures is not kept (#5090).
+    /// function 29%), and a cycle through a closure's captures is
+    /// `clone_rings`' to tell (clone_ring.rs).
     pub(super) fn may_cycle(&mut self, t: TyId) -> bool {
         self.may_cycle_in(t, &mut Vec::new(), &mut FxHashSet::default())
     }
@@ -119,6 +120,8 @@ impl Cx<'_> {
         let parts = match self.kind(t) {
             TyKind::Dyn(d, _) if self.hir.function() == Some(d) => vec![],
             TyKind::Closure(_) | TyKind::FnPtr { .. } => vec![],
+            // What an error keeps of a `cause`, in a program that gives none.
+            TyKind::Adt(d, _) if self.no_cause(d) => vec![],
             // `any`, `unknown` and `object` may hold any value.
             _ if self.is_dynamic(t) => return true,
             TyKind::Dyn(d, _) => {
@@ -216,6 +219,8 @@ impl Cx<'_> {
         let parts = match self.kind(t) {
             TyKind::Dyn(..) | TyKind::Closure(_) | TyKind::FnPtr { .. } => return true,
             TyKind::Shared(_) | TyKind::Promise(..) => return false,
+            // What an error keeps of a `cause`, in a program that gives none.
+            TyKind::Adt(d, _) if self.no_cause(d) => return false,
             TyKind::Array(e) => vec![e],
             TyKind::Adt(..) if self.is_class(t) => match self.class_family_fields(t) {
                 Some(parts) => parts,
@@ -224,6 +229,28 @@ impl Cx<'_> {
             _ => self.part_types(t),
         };
         parts.into_iter().any(|p| self.reaches_fn_in(p, seen))
+    }
+
+    /// Is a dynamic value (`any`, `unknown`, `object`) written in `t`, or in what its fields and
+    /// elements are? A function's type says nothing of what it captured.
+    pub(super) fn holds_any(&mut self, t: TyId) -> bool {
+        let mut seen = FxHashSet::default();
+        let mut work = vec![t];
+        while let Some(t) = work.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            if self.is_dynamic(t) {
+                return true;
+            }
+            match self.kind(t) {
+                TyKind::Dyn(..) | TyKind::Closure(_) | TyKind::FnPtr { .. } => {}
+                TyKind::Array(e) | TyKind::Shared(e) => work.push(e),
+                TyKind::Promise(r, e) => work.extend([r, e]),
+                _ => work.extend(self.part_types(t)),
+            }
+        }
+        false
     }
 
     /// Can the many-threads walk of an object of `t` (a class or a boxed type) lead back to an
@@ -608,7 +635,8 @@ impl FnLower<'_, '_> {
         if !self.cx.root_holds_counted(ty) {
             return self.clone_value(v, ty);
         }
-        self.xfer_begin();
+        let fns = self.cx.reaches_fn(ty);
+        self.xfer_begin_here(fns);
         let copy = self.clone_value(v, ty);
         self.xfer_end();
         copy

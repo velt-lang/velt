@@ -1,0 +1,75 @@
+// The hook of a subclass alone, where the code sees the base class: whoever drops such a value runs
+// it, and a function that returns a promise has started it before that. In a program where nothing
+// else asks for the classes below one.
+// check: no leaks
+class Base {
+  n = 1;
+}
+
+class Loud extends Base {
+  constructor(private name: string) {
+    super();
+  }
+  [Symbol.dispose](): void {
+    console.log("dispose", this.name);
+  }
+}
+
+class Box {
+  constructor(public held: Base) {}
+}
+
+function make(name: string): Base {
+  return name === "" ? new Base() : new Loud(name);
+}
+
+async function work(at: string, k: number): Promise<number> {
+  console.log("start", at);
+  return k;
+}
+
+function ofLocal(b: Base): Promise<number> {
+  const held = b;
+  return work("local", held.n);
+}
+
+function ofField(b: Base): Promise<number> {
+  const box = new Box(b);
+  return work("field", box.held.n);
+}
+
+function ofArray(b: Base): Promise<number> {
+  const all = [b];
+  return work("array", all.length);
+}
+
+function ofNullable(b: Base | null): Promise<number> {
+  const held = b;
+  return work("nullable", held === null ? 0 : held.n);
+}
+
+function ofGeneric<T extends Base>(b: T): Promise<number> {
+  const all: T[] = [b];
+  return work("generic", all[0].n);
+}
+
+async function ofFrame(b: Base): Promise<number> {
+  const held = b;
+  const n = await work("frame", held.n);
+  return n + held.n;
+}
+
+async function main(): Promise<void> {
+  let sum = 0;
+  sum += await ofLocal(make("local"));
+  sum += await ofField(make("field"));
+  sum += await ofArray(make("array"));
+  sum += await ofNullable(make("nullable"));
+  sum += await ofGeneric(make("generic"));
+  sum += await ofFrame(make("frame"));
+  sum += await spawn(ofFrame(make("spawned")));
+  sum += await ofLocal(make(""));
+  console.log(sum);
+}
+
+await main();

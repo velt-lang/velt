@@ -4,7 +4,7 @@
 use velt_sema::hir::{AdtKind, Def, DefId, LitValue, TyId, TyKind};
 
 use super::any::{FOUND, TAG_FUNCTION, TAG_OBJECT};
-use super::{cint, FnLower};
+use super::{cint, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Terminator, Ty};
 
 /// Where a conversion out of `any` that fails goes (`cast_failed`, #4712).
@@ -14,6 +14,14 @@ pub(super) struct CastFail {
     pub drop: Option<(Place, TyId)>,
     /// In `Glue::AnyUnboxTry`: where its message goes (any_unbox_slow.rs).
     pub msg: Option<Place>,
+    /// In a slot of a write through `any` (any_set.rs): the status it returns with the message at
+    /// `msg`, instead of `Glue::AnyUnboxTry`'s `false`.
+    pub status: Option<i128>,
+    /// In such a slot, or `Glue::AnyUnboxTryWritten`: a view the conversion makes converts its
+    /// values when they are read, as without a `catch` (#5849), not all of them now.
+    pub written: bool,
+    /// While a call slot converts its arguments: what it owes where one doesn't convert.
+    pub args: Option<ArgsLeft>,
     /// While the key of a lookup is converted (any_ready.rs `any_lookup`): the depth of its
     /// scopes and the block a key that doesn't convert goes to, with no error.
     pub miss: Option<(usize, vir::BlockId)>,
@@ -33,7 +41,60 @@ pub(super) struct CastFail {
 impl CastFail {
     /// Is no conversion being lowered that owes something when it fails?
     pub(super) fn idle(&self) -> bool {
-        self.drop.is_none() && self.msg.is_none() && self.miss.is_none() && self.site.is_none()
+        self.drop.is_none()
+            && self.msg.is_none()
+            && self.args.is_none()
+            && self.miss.is_none()
+            && self.site.is_none()
+    }
+}
+
+/// The arguments of a call slot (any_ready.rs `any_method_params`) while one is converted.
+#[derive(Clone)]
+pub(super) struct ArgsLeft {
+    pub argv: vir::Local,
+    pub argc: vir::Local,
+    /// The first one not taken yet.
+    pub next: Operand,
+    /// Those converted, with their types.
+    pub done: Vec<(Place, TyId)>,
+    /// The array of a rest parameter being filled, its element type and how many it has.
+    pub rest: Option<(Place, TyId, Operand)>,
+}
+
+/// The message of a conversion that fails.
+enum CastText {
+    One(String),
+    /// One for each tag (`FOUND`), and the tag of the value that doesn't convert.
+    ByTag(Operand, Vec<String>),
+}
+
+/// The size of a string.
+const TEXT: usize = 24;
+
+impl Cx<'_> {
+    /// The strings `texts`, one after the other.
+    fn text_table(&mut self, texts: Vec<String>) -> vir::StaticId {
+        if let Some(&id) = self.text_tables.get(&texts) {
+            return id;
+        }
+        let mut bytes = vec![0u8; TEXT * texts.len()];
+        let mut relocs = vec![];
+        for (i, text) in texts.iter().enumerate() {
+            let w1 = super::strings::str_w1(text).to_le_bytes();
+            bytes[TEXT * i + 8..TEXT * i + 16].copy_from_slice(&w1);
+            let text = self.static_bytes(text.as_bytes().to_vec(), 1);
+            relocs.push(((TEXT * i) as u32, vir::Const::Static(text)));
+        }
+        let id = vir::StaticId(self.statics.len() as u32);
+        self.statics.push(vir::StaticData {
+            bytes,
+            align: 8,
+            relocs,
+            ..Default::default()
+        });
+        self.text_tables.insert(texts, id);
+        id
     }
 }
 
@@ -290,6 +351,32 @@ impl FnLower<'_, '_> {
             _ => (None, String::new()),
         };
         let tag = self.any_tag_of(desc.clone());
+        let table = self.texts_from_table();
+        if let (Some(id), true) = (same_id, table) {
+            let object = cint(TAG_OBJECT as i128, Ty::U64);
+            let is = Rvalue::Binary(BinOp::Eq, tag.clone(), object);
+            let is = self.rvalue_temp(Ty::Bool, is);
+            let (object, other) = (self.new_block(), self.new_block());
+            self.branch(is, object, other);
+            self.switch_to(object);
+            let yes = self.new_block();
+            let have = self.vtable_class_id(desc.clone());
+            let want_id = cint(id as i128, Ty::U64);
+            let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, have, want_id));
+            self.branch(same, yes, other);
+            self.switch_to(yes);
+            let words = self.any_context_words();
+            self.cast_failed(&format!(
+                "{words}the value is not {an} {want} (it is {same_name})"
+            ));
+            self.switch_to(other);
+        }
+        if table {
+            let msgs = (0..FOUND.len())
+                .map(|k| self.misfit_text(k, ty, &want))
+                .collect();
+            return self.cast_failed_text(CastText::ByTag(tag, msgs));
+        }
         let blocks: Vec<_> = (0..FOUND.len()).map(|_| self.new_block()).collect();
         let cases = blocks
             .iter()
@@ -316,24 +403,32 @@ impl FnLower<'_, '_> {
                 ));
                 self.switch_to(no);
             }
-            let mut msg = format!(
-                "{}the value is not {an} {want} (it is {})",
-                self.any_context_words(),
-                FOUND[k]
-            );
-            if let (true, Some(e)) = (k == TAG_FUNCTION as usize, self.fn_errors_name(ty)) {
-                // The two may differ in what they throw alone, which neither name says.
-                msg = format!(
-                    "{}the value is not {an} {want} throws {e} (it is a function of other parameter or result types, or one that throws something else)",
-                    self.any_context_words(),
-                );
-            }
-            if k == TAG_OBJECT as usize && self.prelude_record(ty).is_some() {
-                // Node reads any object as a record; Velt's objects of a fixed shape are not one.
-                msg.push_str(": only a Record converts to a Record (an object of a fixed shape does not yet, #1219)");
-            }
+            let msg = self.misfit_text(k, ty, &want);
             self.cast_failed(&msg);
         }
+    }
+
+    /// What the `TypeError` of a value with tag `k` says, which is no `ty` (named `want`).
+    fn misfit_text(&mut self, k: usize, ty: TyId, want: &str) -> String {
+        let (words, an) = (self.any_context_words(), article_of(want));
+        if let (true, Some(e)) = (k == TAG_FUNCTION as usize, self.fn_errors_name(ty)) {
+            // The two may differ in what they throw alone, which neither name says.
+            return format!("{words}the value is not {an} {want} throws {e} (it is a function of other parameter or result types, or one that throws something else)");
+        }
+        let mut msg = format!("{words}the value is not {an} {want} (it is {})", FOUND[k]);
+        if k == TAG_OBJECT as usize && self.prelude_record(ty).is_some() {
+            // Node reads any object as a record; Velt's objects of a fixed shape are not one.
+            msg.push_str(": only a Record converts to a Record (an object of a fixed shape does not yet, #1219)");
+        }
+        msg
+    }
+
+    /// Is the message of a conversion that fails here a text that [`Self::cast_failed_text`] can
+    /// read from a table: given back, put in the function's one message, or the program's last?
+    fn texts_from_table(&mut self) -> bool {
+        self.cast_fail.msg.is_some()
+            || !self.routes_type_error()
+            || self.cast_error_slot().is_some()
     }
 
     /// What the function type `ty` throws, as its `throws` clause names it (`never`: nothing).
@@ -348,6 +443,12 @@ impl FnLower<'_, '_> {
     /// of this function, or (in `Glue::AnyUnboxTry`) the caller, which throws it to its own?
     pub(super) fn cast_error_caught(&mut self) -> bool {
         self.cast_fail.miss.is_some() || self.cast_fail.msg.is_some() || self.routes_type_error()
+    }
+
+    /// Does a conversion here convert every value of a view it makes, for whoever takes its
+    /// `TypeError` (`cast_error_caught`)?
+    pub(super) fn checks_views(&mut self) -> bool {
+        !self.cast_fail.written && self.cast_error_caught()
     }
 
     /// A failed conversion of a lookup's key (`cast_fail.miss`): what the conversion owes goes,
@@ -365,6 +466,77 @@ impl FnLower<'_, '_> {
         true
     }
 
+    /// The return of a failed conversion whose message is at `cast_fail.msg`: the status of the
+    /// slot it is in, or `Glue::AnyUnboxTry`'s `false`. Ends the block.
+    pub(super) fn cast_returned(&mut self) {
+        match self.cast_fail.status {
+            Some(s) => {
+                if let Some(a) = self.cast_fail.args.clone() {
+                    self.drop_args_left(a);
+                }
+                self.emit_drops_from(0);
+                self.ret_status(s);
+            }
+            None => self.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool))),
+        }
+    }
+
+    /// The arguments of a call slot that goes back uncalled: those converted and those not taken.
+    fn drop_args_left(&mut self, a: ArgsLeft) {
+        for (p, t) in a.done {
+            self.drop_glue(p, t);
+        }
+        if let Some((arr, elem, filled)) = a.rest {
+            let len = super::operand::proj(&arr, vir::Proj::Field(1));
+            self.assign(len, Rvalue::Use(filled));
+            self.drop_array(&arr, elem);
+        }
+        self.any_drop_args_from(a.argv, a.next, a.argc);
+    }
+
+    /// `convert`, a call slot's conversion of the arguments `argv..argc` (any_ready.rs). In a
+    /// program that takes refused writes, one that doesn't convert leaves the slot as
+    /// `ST_REFUSED`, the message of its `TypeError` in the `any` at `out` (#6622).
+    pub(super) fn refusing_args<T>(
+        &mut self,
+        (argv, argc): (vir::Local, vir::Local),
+        out: &Place,
+        convert: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        // A lookup's key that doesn't convert is one that isn't there (`any_lookup`).
+        if !self.cx.hir.refusals_caught() || self.cast_fail.miss.is_some() {
+            return convert(self);
+        }
+        let fail = CastFail {
+            msg: Some(out.clone()),
+            status: Some(super::any_set::ST_REFUSED),
+            written: true,
+            args: Some(ArgsLeft {
+                argv,
+                argc,
+                next: cint(0, Ty::U64),
+                done: vec![],
+                rest: None,
+            }),
+            ..Default::default()
+        };
+        let outer = std::mem::replace(&mut self.cast_fail, fail);
+        let args = convert(self);
+        self.cast_fail = outer;
+        args
+    }
+
+    /// The argument before `next` is converted now: what is owed where it doesn't convert is as
+    /// `left` changes it, and its failures share their end.
+    pub(super) fn converting_arg(&mut self, next: Operand, left: impl FnOnce(&mut ArgsLeft)) {
+        let site = (self.scopes.len(), None, None);
+        if let Some(a) = &mut self.cast_fail.args {
+            a.next = next;
+            left(a);
+            self.cast_fail.site = Some(site);
+        }
+    }
+
     /// [`cast_failed`](Self::cast_failed) where [`cast_error_caught`](Self::cast_error_caught),
     /// with a message made at run time, held as a string in the `any` at `msg` (owned, moved
     /// here): given back by `Glue::AnyUnboxTry`, or thrown to the `catch`. Ends the block.
@@ -380,8 +552,7 @@ impl FnLower<'_, '_> {
         }
         if let Some(out) = self.cast_fail.msg.clone() {
             self.assign(out, Rvalue::Use(Operand::Copy(msg)));
-            self.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool)));
-            return;
+            return self.cast_returned();
         }
         if !self.throw_type_error_text(msg) {
             // No `catch` takes it after all (no TypeError class loaded): the program stops.
@@ -394,6 +565,10 @@ impl FnLower<'_, '_> {
     /// function that takes it (any_not_fn.rs `throw_type_error`; sema counts the conversion as a
     /// fault of its `try`, #4712), else the program stops with it as before. Ends the block.
     pub(super) fn cast_failed(&mut self, msg: &str) {
+        self.cast_failed_text(CastText::One(msg.to_string()));
+    }
+
+    fn cast_failed_text(&mut self, msg: CastText) {
         if self.cast_missed() {
             return;
         }
@@ -402,7 +577,16 @@ impl FnLower<'_, '_> {
             return self.cast_failed_shared(msg, out, None);
         }
         if !self.routes_type_error() {
-            self.panic_msg(&format!("TypeError: {msg}"));
+            match msg {
+                CastText::One(msg) => self.panic_msg(&format!("TypeError: {msg}")),
+                CastText::ByTag(tag, msgs) => {
+                    let words = |m: &String| super::srcloc::panic_words(&format!("TypeError: {m}"));
+                    let msgs = msgs.iter().map(words).collect();
+                    let text = self.text_by_tag(tag, msgs);
+                    let at = self.operand_addr(text, Ty::Agg(vir::STR_AGG));
+                    self.panic_call(at);
+                }
+            }
             self.terminate(Terminator::Unreachable);
             return;
         }
@@ -413,14 +597,34 @@ impl FnLower<'_, '_> {
         if let Some((p, t)) = self.cast_fail.drop.clone() {
             self.drop_glue(p, t);
         }
-        self.throw_type_error(msg);
+        let CastText::One(msg) = msg else {
+            super::ice("a table of messages where each is thrown on its own")
+        };
+        self.throw_type_error(&msg);
+    }
+
+    /// The text of `msgs` for the tag `tag` of a value.
+    fn text_by_tag(&mut self, tag: Operand, msgs: Vec<String>) -> Operand {
+        let table = Operand::Const(vir::Const::Static(self.cx.text_table(msgs)), Ty::Ptr);
+        let size = cint(TEXT as i128, Ty::U64);
+        let at = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Mul, tag, size));
+        let at = self.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, table, at));
+        let text = Ty::Agg(vir::STR_AGG);
+        let place = self.operand_place(at, Ty::Ptr);
+        let place = super::operand::proj(&place, vir::Proj::Deref(text));
+        self.rvalue_temp(text, Rvalue::Use(Operand::Copy(place)))
     }
 
     /// `cast_failed` where its end is shared: the message is set here, and the conversion's one
     /// failure block drops its `any`, boxes the message at `slot` and goes on to the throw of the
     /// `try` at `at` (`cast_error_slot`), or in `Glue::AnyUnboxTry` (no `at`) back to the caller:
     /// one such end per conversion, not one per kind of value it refuses. Ends the block.
-    fn cast_failed_shared(&mut self, msg: &str, slot: Place, at: Option<(usize, vir::BlockId)>) {
+    fn cast_failed_shared(
+        &mut self,
+        msg: CastText,
+        slot: Place,
+        at: Option<(usize, vir::BlockId)>,
+    ) {
         let str_ty = self.cx.intern(TyKind::Str);
         let text = match self.cast_fail.text {
             Some(l) => l,
@@ -431,7 +635,10 @@ impl FnLower<'_, '_> {
                 l
             }
         };
-        let lit = self.str_lit(msg);
+        let lit = match msg {
+            CastText::One(msg) => self.str_lit(&msg),
+            CastText::ByTag(tag, msgs) => self.text_by_tag(tag, msgs),
+        };
         self.assign(Place::local(text), Rvalue::Use(lit));
         let fail = |lw: &mut Self| {
             if let Some((p, t)) = lw.cast_fail.drop.clone() {
@@ -440,7 +647,7 @@ impl FnLower<'_, '_> {
             lw.any_box_into(Operand::Copy(Place::local(text)), str_ty, &slot);
             match at {
                 Some(at) => lw.cast_failed_boxed(slot.clone(), at),
-                None => lw.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool))),
+                None => lw.cast_returned(),
             }
         };
         let Some((base, known, boxed)) = self.cast_fail.site else {

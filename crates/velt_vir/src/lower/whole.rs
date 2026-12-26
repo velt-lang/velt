@@ -115,6 +115,7 @@ questions! {
         generator_throw: bool,
         nothing_slots: bool,
         any_calls_throw: bool,
+        refusals_caught: bool,
         proxy_field_errors: bool,
         any_generators: bool,
         any_generator_casts: bool,
@@ -122,6 +123,7 @@ questions! {
         gives_cause: bool,
         c_callbacks: bool,
         void_members_kept: bool,
+        own_object_changes: bool,
     }
     sets {
         assigned_objects: DefId,
@@ -279,6 +281,27 @@ impl<'h> Whole<'h> {
         &self.0.defs
     }
 
+    /// Can definition `d` be an entry of std's prebuilt object (`velt_sema::entries`)?
+    pub(super) fn is_object_entry(self, d: DefId) -> bool {
+        velt_sema::entries::is_entry(self.0, d)
+    }
+
+    /// Does the program call functions of std's prebuilt object (`Program::entries`)?
+    pub(super) fn calls_object(self) -> bool {
+        !self.0.entries.is_empty()
+    }
+
+    /// The facts of a program std's prebuilt object notes, where the program calls it.
+    pub(super) fn entry_facts(self) -> &'h [String] {
+        &self.0.entry_facts
+    }
+
+    /// Is definition `d` a function of std the program calls in std's prebuilt object
+    /// (`Program::entries`), and is it passed its caller's call site?
+    pub(super) fn entry_of(self, d: DefId) -> Option<bool> {
+        self.0.entries.get(&d).copied()
+    }
+
     /// Every implementation, by index.
     #[track_caller]
     pub(super) fn all_impls(self) -> &'h [ImplDef] {
@@ -395,7 +418,12 @@ impl<T: Ord + Say> ListOf<'_, T> {
     }
 }
 
-impl Hooks<'_> {
+impl<'h> Hooks<'h> {
+    /// The set itself, for what no function asks (boxing/seed.rs).
+    pub(in crate::lower) fn set(self) -> &'h HookSet {
+        self.0
+    }
+
     #[inline]
     pub(super) fn contains(self, index: usize) -> bool {
         let yes = self.0.contains(index);

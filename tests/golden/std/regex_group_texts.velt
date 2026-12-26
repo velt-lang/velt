@@ -1,0 +1,50 @@
+// check: no leaks
+// Where the program needs a text, a group that took no part is the `""` it always was (#6506): given
+// to a written type, in a literal that is, or read by a method. TypeScript types a group `string`, so
+// it accepts all of these; Node has `undefined` in them, and stops at the methods.
+const m = /(\d+)(-(\d+))?/.exec("2024")!;
+
+interface Parts {
+  y: string;
+  mo: string;
+}
+
+function take(p: Parts): string {
+  return `[${p.y}|${p.mo}]`;
+}
+
+const written: string = m[3];
+console.log(JSON.stringify(written), written.length, m[3].length);
+const passed = { y: m[1], mo: m[3] };
+console.log(take(passed), JSON.stringify(passed));
+const read = { mo: m[3] };
+console.log(read.mo.length, read.mo.toUpperCase() === "");
+
+function parts(): Parts {
+  const p = { y: m[1], mo: m[3] };
+  return p;
+}
+
+console.log(JSON.stringify(parts()));
+
+function lengths(xs: string[]): number {
+  return xs.reduce((t, x) => t + x.length, 0);
+}
+
+const list = [m[1], m[3]];
+console.log(lengths(list), list);
+let later;
+later = m[3];
+console.log(later.length);
+
+class Month {
+  mo: string;
+  constructor() {
+    this.mo = m[3];
+  }
+}
+
+console.log(new Month());
+// Another literal of the program keeps its own.
+const kept = { mo: m[3] };
+console.log(kept);

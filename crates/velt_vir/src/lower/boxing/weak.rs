@@ -47,6 +47,20 @@ impl Cx<'_> {
         self.facts.dyn_types.insert(t);
     }
 
+    /// Fill `Boxing::any_held` from the `any` tables this pass built.
+    pub(super) fn close_any_held(&self, next: &mut Boxing) {
+        if next.any_writes.get() || next.any_try_writes.get() {
+            let roots = (self.facts.dyn_types.iter()).filter_map(|t| self.class_root_of(*t));
+            next.any_held.extend(roots);
+        }
+    }
+
+    /// Record that a dynamic value may hold one of the concrete type `t`: its `any` table is used, not
+    /// only compared with.
+    pub(in crate::lower) fn note_dyn_held(&mut self, t: TyId) {
+        self.facts.dyn_held.insert(t);
+    }
+
     /// Record that values of the concrete type `t` convert to `object` (`None`: an `any`,
     /// `unknown` or interface value does, which may hold any type).
     pub(in crate::lower) fn note_to_object(&mut self, t: Option<TyId>) {
@@ -197,12 +211,18 @@ impl Cx<'_> {
             next.env_traced.set(self.closures_by_key());
             let envs = !next.env_traced.whole().is_empty();
             next.weak_envs.set(envs);
+        }
+        // What the trace glue asks of an object whose static type doesn't say its class, also in a
+        // program with the cycle collector.
+        if next.weak_graph.get() || self.collects_cycles() {
             let mut classes: Vec<TyId> = (self.facts.vtable_types.iter().copied())
                 .filter(|&t| self.is_class(t))
                 .collect();
             classes.sort_by_key(|t| t.0);
             next.built_classes.set(classes);
             next.iface_traced.set(self.iface_tables());
+        }
+        if next.weak_graph.get() {
             next.gen_types.set(self.gen_frame_types());
         }
         let mut seeds: Vec<TyId> = self.facts.weak_seeds.iter().copied().collect();

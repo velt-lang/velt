@@ -1,0 +1,36 @@
+// check: no leaks
+// A function held as `any` is called with an object where it takes a record: the record is a view of
+// the object, though the source converts nothing to a record. What the object refuses is caught in
+// the caller of the function that writes (record_refusal_without_a_cast.velt).
+let kept: Record<string, string> = {};
+
+class Box {
+  constructor(public name: string) {}
+  get id(): string {
+    return "#" + this.name;
+  }
+}
+
+function write(r: Record<string, string>, k: string): number {
+  r[k] = "x";
+  return 1;
+}
+
+function keep(r: Record<string, string>): void {
+  kept = r;
+}
+
+function tried(f: () => number): void {
+  try {
+    console.log(f());
+  } catch (e) {
+    console.log("caught", e instanceof TypeError);
+  }
+}
+
+const f: any = keep;
+const box = new Box("b");
+f(box);
+tried(() => write(kept, "id"));
+tried(() => write(kept, "name"));
+console.log(box.name, box.id);

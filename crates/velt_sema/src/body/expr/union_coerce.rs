@@ -236,9 +236,9 @@ impl FnCx<'_, '_> {
         self.share_if_place(h)
     }
 
-    /// Union value `h`, narrowed by `instanceof` to subclass `target` of every member it can
-    /// still hold (`Error | MyErr` tested for `MyErr`), as a `target`: each member is it or
-    /// downcast to it.
+    /// Union value `h`, narrowed by `instanceof` to class `target`, of the members it can
+    /// still hold (`Error | MyErr` tested for `MyErr`), as a `target`: each member is it, one of
+    /// its subclasses, or downcast to it.
     pub(crate) fn union_downcast(
         &mut self,
         h: hir::Expr,
@@ -247,6 +247,10 @@ impl FnCx<'_, '_> {
         self.map_members(h, target, &mut |s, value| {
             if value.ty == target {
                 return Some(value);
+            }
+            // A subclass of it (`Gone` of `Error | Io | Gone`, tested for `Io`): always one.
+            if s.downcast_applies(target, value.ty) && s.cx.class_of(target).is_some() {
+                return Some(s.coerce(value, target));
             }
             let span = value.span;
             s.downcast_applies(value.ty, target)
@@ -313,13 +317,17 @@ impl FnCx<'_, '_> {
             f(s, v).or_else(|| s.view_retag(again, exp, span))
         }));
         if live.len() < src.len() {
+            let retag = self.field_retag || self.reads_tested_copy(&h);
+            let outer = std::mem::replace(&mut self.field_retag, retag);
             arms.push(self.unreachable_arm(h.ty, span));
+            self.field_retag = outer;
         }
         let kind = H::Match {
             scrutinee: Box::new(h),
             arms,
         };
-        Ok(self.mk(kind, exp, span))
+        let e = self.mk(kind, exp, span);
+        Ok(self.undefined_converted(e))
     }
 
     /// The payload pattern and value of a union member of type `m` in a re-tagging arm.

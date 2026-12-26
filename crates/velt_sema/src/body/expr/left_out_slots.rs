@@ -29,8 +29,8 @@ impl FnCx<'_, '_> {
         open.fix
     }
 
-    /// The slots only the parameters that arrow members of `props` leave out of the methods of
-    /// interface `core` name (not those of the parameters they declare or of the result).
+    /// The slots only the parameters that arrow or generator members of `props` leave out of the
+    /// methods of interface `core` name (not those of the parameters they declare or of the result).
     pub(super) fn left_out_method_slots(
         &mut self,
         core: TyId,
@@ -60,25 +60,22 @@ impl FnCx<'_, '_> {
             let ast::ObjectProp::KeyValue(key, value) = prop else {
                 continue;
             };
-            let ast::ExprKind::Arrow { params, .. } = &strip_parens(value).kind else {
+            let Some(taken) = params_taken(value) else {
                 continue;
             };
-            if params.iter().any(|p| p.rest) {
-                continue;
-            }
             let Some((_, ps, ret)) = methods.iter().find(|(n, ..)| *n == key.name) else {
                 continue;
             };
-            if params.len() >= ps.len() {
+            if taken >= ps.len() {
                 continue;
             }
             let mut kept = vec![];
-            for t in ps[..params.len()].iter().chain([ret]) {
+            for t in ps[..taken].iter().chain([ret]) {
                 let t = self.cx.subst(*t, &args);
                 crate::types::collect_params(&self.cx.ty, t, &mut kept);
             }
             let mut left = vec![];
-            for t in &ps[params.len()..] {
+            for t in &ps[taken..] {
                 let t = self.cx.subst(*t, &args);
                 crate::types::collect_params(&self.cx.ty, t, &mut left);
             }
@@ -87,15 +84,12 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Is `value` an arrow (without a rest parameter) that declares fewer parameters than the
-    /// function type of `core`'s field `key`?
+    /// Is `value` an arrow or a generator function expression (without a rest parameter) that
+    /// declares fewer parameters than the function type of `core`'s field `key`?
     pub(super) fn leaves_out(&mut self, core: TyId, key: &ast::Ident, value: &ast::Expr) -> bool {
-        let ast::ExprKind::Arrow { params, .. } = &strip_parens(value).kind else {
+        let Some(taken) = params_taken(value) else {
             return false;
         };
-        if params.iter().any(|p| p.rest) {
-            return false;
-        }
         let Some((_, t)) = self.field_of(core, &key.name) else {
             return false;
         };
@@ -103,9 +97,33 @@ impl FnCx<'_, '_> {
         match self.cx.ty.kind(t) {
             TyKind::FnPtr {
                 params: ptys, rest, ..
-            } => !rest && params.len() < ptys.len(),
+            } => !rest && taken < ptys.len(),
             _ => false,
         }
+    }
+
+    /// The slots only the parameters that generator function expression `arg` leaves out of
+    /// function type `core` name.
+    pub(super) fn generator_open_slots(
+        &mut self,
+        arg: &ast::Expr,
+        core: TyId,
+        open: &mut OpenSlots,
+    ) {
+        let (Some(n), TyKind::FnPtr { params, ret, .. }) =
+            (params_taken(arg), self.cx.ty.kind(core).clone())
+        else {
+            return;
+        };
+        let (mut kept, mut left) = (vec![], vec![]);
+        for t in params.iter().take(n).chain([&ret]) {
+            crate::types::collect_params(&self.cx.ty, *t, &mut kept);
+        }
+        for t in params.iter().skip(n) {
+            crate::types::collect_params(&self.cx.ty, *t, &mut left);
+        }
+        open.fix
+            .extend(left.into_iter().filter(|s| !kept.contains(s)));
     }
 
     /// What an arrow is where `t` is expected: the one function type of a union (`string | ((p: P)
@@ -119,5 +137,20 @@ impl FnCx<'_, '_> {
             (Some(f), None) => f,
             _ => core,
         }
+    }
+}
+
+/// How many parameters the arrow or generator function expression `e` declares; `None` for one
+/// with a rest parameter, and for any other expression.
+pub(super) fn params_taken(e: &ast::Expr) -> Option<usize> {
+    match &strip_parens(e).kind {
+        ast::ExprKind::Arrow { params, .. } => {
+            (!params.iter().any(|p| p.rest)).then_some(params.len())
+        }
+        ast::ExprKind::Function(d) if d.sig.is_generator => {
+            let own = (d.sig.params.iter()).filter(|p| !ast::is_method_this(&p.name));
+            (!d.sig.params.iter().any(|p| p.rest)).then_some(own.count())
+        }
+        _ => None,
     }
 }

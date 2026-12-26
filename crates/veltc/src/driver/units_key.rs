@@ -5,10 +5,12 @@ use super::{loader, CheckScope, Session};
 /// With std checked as a unit of its own (`VELT_UNITS=2`) and kept on disk (`VELT_UNITS_DISK`),
 /// the key of this compiler, the build's conditions and std's sources that std's unit and the
 /// facts with it are kept under (velt_sema `units::disk`): a build for another target has other
-/// modules of std (the conditions select each `#name`'s variant), so a unit of its own. Every file of the standard library ([`super::all_std::std_files`], each
-/// `#name` variant too) by its path below the std root and the hash of its contents, whatever
-/// the load has of std, so a check that loads all of std and one with stubs of what the program
-/// does not reach ([`CheckScope::std_stubs`]) give the same key. Found once per session.
+/// modules of std (the conditions select each `#name`'s variant), so a unit of its own. The key
+/// has every file of the standard library ([`super::all_std::std_files`], each `#name` variant
+/// too) by its path below the std root and the hash of its contents, and std's import map, which
+/// says which file each `#name` is; whatever the load has of std, so a check that loads all of std
+/// and one with stubs of what the program does not reach ([`CheckScope::std_stubs`]) give the
+/// same key. Found once per session.
 pub(super) fn units_std_key(
     sess: &mut Session,
     scope: &CheckScope,
@@ -58,6 +60,8 @@ pub(super) fn units_std_key(
             eprintln!("velt-units: key part {rel} {hash}");
         }
     }
+    // The map says which file each `#name` is under these conditions; it is no module of `files`.
+    h.part(&std::fs::read(std.join(vpm::imports::STD_IMPORTS_FILE)).ok()?);
     if trace {
         eprintln!("velt-units: key read {} std files", memo.read);
     }

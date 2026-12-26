@@ -2,75 +2,170 @@
 //! made it still uses the closure or the variable. The other task gets a copy (transfer_env.rs),
 //! so a change made on one side is not seen on the other, where in JavaScript both change one
 //! variable. The check refuses that where it sees the closure cross (velt_sema
-//! `ownership/local_async`); what a task throws or rejects with it leaves to this report: a value
-//! of a dynamic type, which would else stand for everything the program throws anywhere.
+//! `ownership/local_async`); what it can't follow without refusing programs in which nothing crosses
+//! it leaves to this report: a value of a dynamic type a task throws or rejects with, which would
+//! stand for everything the program throws anywhere, and a function stored in an object or an array
+//! through another type it is seen as (#6990, #7121).
 //!
 //! The question is asked when the transfer ends. The transfer holds the closure's environment and
-//! the variables it changes ([`FnLower::watch_changed`]), and once it has released what it copied,
+//! the variables it changes ([`FnLower::watch`]), and once it has released what it copied,
 //! one that something else still holds is in use where it was made. Two closures over one variable
 //! that cross together, their maker done, share one variable there too, and a closure nothing else
-//! holds moves: neither is reported.
+//! holds moves: neither is reported. Nor is an arrow in a field of its object that changes only that
+//! object, where it is handed over as what it is (`FnLower::xfer_handed`): the two hold each other, also
+//! where nothing else holds either, which the counts don't tell (#7219). Nor is a plain closure in what the program gives its own `spawn`,
+//! where the type of its place tells of it (`FnLower::xfer_given`), not one reached through an `any`
+//! or `unknown` (`Glue::UntoldTransfer`): the task works on a copy, as documented.
 //!
-//! All of it is in the closure's own transfer entry, which only such a closure has: nothing else
-//! that crosses pays for it.
+//! The closure's transfer and clone entries say so to std's map with one call each (`xferWatch`),
+//! with a static descriptor: which captured variables the closure changes, how a reference to each
+//! is given back, and the text of the report. All the rest is std's (std/lang/hooks/transfer_watch.velt),
+//! once for the program: a program pays some 200 bytes for each closure that changes something, and
+//! one in which nothing leaves its task nothing.
 
-use velt_sema::hir::{DefId, PassMode, TyId};
+use velt_sema::hir::{DefId, PassMode, TyId, TyKind};
 
-use super::transfer::NO_TRANSFER;
-use crate::lower::closure::closure_name;
-use crate::lower::frozen_mark::FROZEN;
+use super::Glue;
 use crate::lower::operand::proj;
-use crate::lower::rc_tracked::TRACKED_COUNT;
 use crate::lower::{cfunc, cint, unit, Cx, FnLower, Work};
-use crate::vir::{AggId, BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::vir::{
+    BinOp, Const, Local, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
+};
 
-/// What the transfer holds until it ends, of a closure's environment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(in crate::lower) enum Watched {
-    /// The environment itself.
-    Env,
-    /// The cell of the captured variable in this field.
-    Cell(u32),
-    /// The object in this field, which the captured variable holds.
-    Object(u32),
+// The descriptor (std's transfer_watch.velt `D_*` and `V_*`).
+const ASYNC: u64 = 1;
+const ALONE: u64 = 2;
+const CARRIES: u64 = 4;
+const OWN: u64 = 8;
+const RING: u64 = 16;
+const SELF: u64 = 32;
+const COUNT: u64 = 64;
+const VARS: usize = 24;
+const VAR_SIZE: usize = 24;
+const TRACKED: u64 = 1 << 32;
+const LOCKED: u64 = 1 << 33;
+const CELL: u64 = 1 << 34;
+const FROM: u32 = 40;
+
+/// The longest name or place in a report: its length has 16 bits.
+const LONGEST: usize = 0xffff;
+
+/// What `Glue::WatchLocked` is asked (std's `HOLD`, `ALONE`, `GIVE`).
+const HOLD: i128 = 0;
+const ALONE_ASKED: i128 = 1;
+
+/// A captured variable the closure changes itself.
+struct Changed {
+    field: u32,
+    /// The name of the variable, and where the closure changes it first (`line:column`).
+    name: String,
+    at: String,
+    release: Work,
+    flags: u64,
 }
 
-/// The bit marking a watched object among what a transfer releases when it ends (std's
-/// transfer.velt `WATCHED`): objects are aligned to 8.
-const WATCHED: i128 = 1;
-
-/// The key in the transfer map that says an async closure changing something through a closure it
-/// captured is among what crosses: no object's address, nor one with [`WATCHED`].
-const WATCHING: i128 = 3;
-
-/// The key that says the transfer makes copies by design: the snapshot an install takes of module
-/// state, and each worker's copy of it (std's sched_isolate.velt `COPIED`).
-const COPIED: i128 = 5;
-
 impl<'c, 'h> FnLower<'c, 'h> {
-    /// The captured variables closure `def` changes itself (`Program::closure_changes`);
+    /// The descriptor of closure `def`, if a transfer watches it: it changes something, by itself or
+    /// (an async one) perhaps through a closure it captured. `ring`: for a copy of one that may lead
+    /// back to itself, of which only the variables' cells are asked about: the object it captured and
+    /// the environment hold each other, so they always look held.
+    pub(super) fn watched(
+        &mut self,
+        def: DefId,
+        targs: &[TyId],
+        caps: &[(u32, PassMode, TyId)],
+        cells: &[(u32, TyId)],
+        ring: bool,
+    ) -> Option<StaticId> {
+        let (alone, changes) = self.cx.hir.closure_changes().get(&def).cloned()?;
+        if !self.has_xfer() {
+            return None;
+        }
+        // All are in the closure, so in one file.
+        let mut file = String::new();
+        let texts: Vec<(String, String)> = (changes.into_iter())
+            .map(|(name, at)| {
+                let locs = self.cx.locs.as_ref();
+                let place = locs.and_then(|m| Some(m.describe(m.loc(at)?)));
+                let at = match place.as_deref().and_then(split_place) {
+                    Some((f, at)) => {
+                        file = f.to_string();
+                        at.to_string()
+                    }
+                    None => String::new(),
+                };
+                (name, at)
+            })
+            .collect();
+        let changed = self.changed_captures(def, caps, cells, &texts);
+        let is_async = self.cx.fn_def(def).is_async;
+        let carries = is_async && caps.iter().any(|c| self.cx.reaches_fn(c.2));
+        // One that changes something changes itself where the variable is its alone, in its
+        // environment (#7373): whether that is still held is asked then too.
+        let itself = !texts.is_empty();
+        if !itself && !carries {
+            return None;
+        }
+        let mut head = changed.len() as u64 * COUNT;
+        // An arrow in a field of its object: the two hold each other (#7219).
+        let own = alone && !texts.is_empty() && texts.iter().all(|(name, _)| name == "this");
+        let flags = [
+            (is_async, ASYNC),
+            (alone, ALONE),
+            (carries, CARRIES),
+            (own, OWN),
+            (ring, RING),
+            (itself, SELF),
+        ];
+        head |= (flags.iter().filter(|f| f.0)).fold(0, |all, f| all | f.1);
+        let env = self.cx.env_agg(def, targs);
+        Some(self.cx.watch_desc(head, env, (&file, &texts), &changed))
+    }
+
+    /// The captured variables closure `def` changes itself (`Program::closure_changes`, `texts`);
     /// one it changes through another closure it captured is that closure's to report.
-    pub(super) fn changed_captures(
+    fn changed_captures(
         &mut self,
         def: DefId,
         caps: &[(u32, PassMode, TyId)],
         cells: &[(u32, TyId)],
-    ) -> Vec<Watched> {
-        let Some((_, changes)) = self.cx.hir.closure_changes().get(&def) else {
-            return vec![];
+        texts: &[(String, String)],
+    ) -> Vec<Changed> {
+        let text = |lw: &Self, field: u32| {
+            let name = lw.captured(def, field);
+            texts.iter().find(|(n, _)| *n == name).cloned()
         };
         let mut out = vec![];
         for &(field, _) in cells {
-            if changes.iter().any(|(n, _)| *n == self.captured(def, field)) {
-                out.push(Watched::Cell(field));
+            if let Some((name, at)) = text(self, field) {
+                let ty = self.captured_ty(def, field);
+                out.push(Changed {
+                    field,
+                    name,
+                    at,
+                    release: Work::Glue(Glue::CellRelease, ty),
+                    flags: CELL,
+                });
             }
         }
         for &(field, mode, ty) in caps {
-            if mode == PassMode::Owned
-                && self.cx.counted(ty)
-                && changes.iter().any(|(n, _)| *n == self.captured(def, field))
-            {
-                out.push(Watched::Object(field));
+            if mode != PassMode::Owned || !self.cx.counted(ty) {
+                continue;
+            }
+            if let Some((name, at)) = text(self, field) {
+                let ty = self.captured_ty(def, field);
+                let (glue, flags) = match self.cx.lock_counted(ty) {
+                    true => (Glue::WatchLocked, LOCKED),
+                    false if self.cx.tracked_class(ty) => (Glue::Drop, TRACKED),
+                    false => (Glue::Drop, 0),
+                };
+                out.push(Changed {
+                    field,
+                    name,
+                    at,
+                    release: Work::Glue(glue, ty),
+                    flags,
+                });
             }
         }
         out
@@ -83,264 +178,173 @@ impl<'c, 'h> FnLower<'c, 'h> {
         f.body.locals[c.inner.0 as usize].name.clone()
     }
 
-    /// In the transfer entry of closure `def`: the environment `env`, which something else holds
-    /// too, is copied. Whether what holds it stays here is known when the transfer ends.
-    pub(super) fn watch_env(&mut self, def: DefId, targs: &[TyId], env: Local, any: bool) {
-        if any {
-            self.when_watching(def, |lw| {
-                lw.watch(def, targs, Operand::Copy(Place::local(env)), Watched::Env);
-            });
-        }
-    }
-
-    /// In the transfer entry: the same for the variables in `left`, of the environment `env` as
-    /// the maker has it. A copy of it holds copies of the objects.
-    pub(super) fn watch_changed(
-        &mut self,
-        def: DefId,
-        targs: &[TyId],
-        env: Local,
-        agg: AggId,
-        left: &[Watched],
-    ) {
-        if left.is_empty() {
-            return;
-        }
-        // A transfer that keeps what a `read` callback's caller holds stays on this thread.
-        self.unless_kept(|lw| {
-            lw.when_watching(def, |lw| lw.watch_fields(def, targs, env, agg, left))
-        });
-    }
-
-    fn watch_fields(
-        &mut self,
-        def: DefId,
-        targs: &[TyId],
-        env: Local,
-        agg: AggId,
-        left: &[Watched],
-    ) {
-        let base = proj(&Place::local(env), Proj::Deref(Ty::Agg(agg)));
-        for &w in left {
-            let (Watched::Cell(field) | Watched::Object(field)) = w else {
-                continue;
-            };
-            let slot = proj(&base, Proj::Field(field));
-            let at = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(slot)));
-            let next = self.new_block();
-            let some = self.non_null(at.clone());
-            self.when(some, next);
-            let one = self.watched_alone(def, at.clone(), w);
-            let shared = self.new_block();
-            self.branch(one, next, shared);
-            self.switch_to(shared);
-            self.watch(def, targs, at, w);
-            self.goto(next);
-            self.switch_to(next);
-        }
-    }
-
-    /// In the transfer entry of async closure `def`, which changes something: the closures it
-    /// captured, which its transfer hands over next, may be what changes it.
-    pub(super) fn watch_captured(&mut self, def: DefId, caps: &[(u32, PassMode, TyId)]) {
-        let changes = self.cx.hir.closure_changes().get(&def).is_some();
-        if changes && self.cx.fn_def(def).is_async && caps.iter().any(|c| self.cx.reaches_fn(c.2)) {
-            let mark = cint(WATCHING, Ty::Ptr);
-            self.xfer_record(mark.clone(), mark);
-        }
-    }
-
-    /// `f`, for a closure `def` that is reported wherever it crosses; for another only where an
-    /// async closure that changes something through it crosses ([`Self::watch_captured`]): by
-    /// itself it runs on a copy.
-    fn when_watching(&mut self, def: DefId, f: impl FnOnce(&mut Self)) {
-        let own = self.cx.hir.closure_changes().get(&def);
-        if let Some((true, changes)) = own {
-            // An arrow in a field of its object: the two hold each other, also where nothing else
-            // holds either (`spawn(run(new C().d))`), which the counts don't tell. So one given to
-            // the program's own `spawn` isn't reported for what it changes of `this`.
-            if !self.has_xfer() || changes.iter().any(|(name, _)| name != "this") {
-                return f(self);
-            }
-            let given = self.xfer_is_given();
-            let (report, done) = (self.new_block(), self.new_block());
-            self.branch(given, done, report);
-            self.switch_to(report);
-            f(self);
-            self.goto(done);
-            self.switch_to(done);
-            return;
-        }
-        let marked = self.recorded(cint(WATCHING, Ty::Ptr));
-        let (yes, done) = (self.new_block(), self.new_block());
-        self.branch(marked, yes, done);
-        self.switch_to(yes);
-        f(self);
-        self.goto(done);
-        self.switch_to(done);
-    }
-
-    /// Is `p` held once?
-    fn watched_alone(&mut self, def: DefId, p: Operand, w: Watched) -> Operand {
-        match w {
-            Watched::Object(field) => {
-                let ty = self.captured_ty(def, field);
-                match self.cx.lock_counted(ty) {
-                    true => self.unique_of(p, ty),
-                    false => {
-                        let tracked = self.cx.tracked_class(ty);
-                        self.counted_once(p, tracked)
-                    }
-                }
-            }
-            Watched::Env | Watched::Cell(_) => self.counted_once(p, false),
-        }
-    }
-
-    /// Is the count of `p` 1, whatever else its count word says: weak references to it, a frozen
-    /// mark, its place in a tracked set?
-    fn counted_once(&mut self, p: Operand, tracked: bool) -> Operand {
-        let c = Operand::Copy(self.count_place(p));
-        let mask = match tracked {
-            true => TRACKED_COUNT,
-            false => FROZEN - 1,
-        };
-        let k = Rvalue::Binary(BinOp::BitAnd, c, cint(mask, Ty::U64));
-        let k = self.rvalue_temp(Ty::U64, k);
-        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, k, cint(1, Ty::U64)))
-    }
-
     fn captured_ty(&mut self, def: DefId, field: u32) -> TyId {
         let f = self.cx.fn_def(def);
         let c = &f.captures[(field - self.cx.env_header(def)) as usize];
         self.sub(f.body.locals[c.inner.0 as usize].ty)
     }
 
-    /// Is `key` in the map of the transfer under way?
-    fn recorded(&mut self, key: Operand) -> Operand {
-        let found = self.temp(Ty::Ptr);
-        self.xfer_find(key, Place::local(found));
-        let n = self.cast_to(Operand::Copy(Place::local(found)), Ty::Ptr, Ty::U64);
-        let is = Rvalue::Binary(BinOp::Gt, n, cint(NO_TRANSFER, Ty::U64));
-        self.rvalue_temp(Ty::Bool, is)
+    /// In the transfer entry of a closure, or (`copied`) in its clone entry: says to std's map that
+    /// the closure of environment `env`, as the maker has it, is handed over (`xferWatch`).
+    pub(super) fn watch(&mut self, env: Local, watched: Option<StaticId>, copied: bool) {
+        let Some(d) = watched else { return };
+        let d = Operand::Const(Const::Static(d), Ty::Ptr);
+        let mut env = Operand::Copy(Place::local(env));
+        if copied {
+            let marked = Rvalue::Binary(BinOp::PtrAdd, env, cint(1, Ty::I64));
+            env = self.rvalue_temp(Ty::Ptr, marked);
+        }
+        self.xfer_watch(env, d);
     }
 
-    /// Holds `p` until the transfer ends and asks then, once for each object.
-    fn watch(&mut self, def: DefId, targs: &[TyId], p: Operand, w: Watched) {
-        let key = self.rvalue_temp(
-            Ty::Ptr,
-            Rvalue::Binary(BinOp::PtrAdd, p.clone(), cint(WATCHED, Ty::I64)),
-        );
-        let (first, done, now) = (self.new_block(), self.new_block(), self.new_block());
-        let ask = self.new_block();
-        let copied = self.recorded(cint(COPIED, Ty::Ptr));
-        self.branch(copied, done, ask);
-        self.switch_to(ask);
-        let seen = self.recorded(key.clone());
-        self.branch(seen, done, first);
-        self.switch_to(first);
-        match w {
-            Watched::Object(field) => {
-                let ty = self.captured_ty(def, field);
-                self.retain_of(p.clone(), ty);
-            }
-            Watched::Env | Watched::Cell(_) => self.retain(p.clone()),
-        }
-        let ask = cfunc(self.cx.func(Work::EnvLeft(def, targs.to_vec(), w)));
-        self.xfer_record(key.clone(), key.clone());
-        let deferred = self.xfer_defer(key, ask);
+    /// Gives up a reference to `env`, a closure's environment that was copied, when the transfer
+    /// ends: until then its count and its address stay what the map knows it by.
+    pub(super) fn release_env_later(&mut self, env: Operand) {
+        let any = self.cx.intern(TyKind::Unit);
+        let drop = cfunc(self.cx.func(Work::Glue(Glue::EnvReplaced, any)));
+        let deferred = self.xfer_defer(env.clone(), drop);
+        let (now, done) = (self.new_block(), self.new_block());
         self.branch(deferred, done, now);
-        // Outside a transfer nothing is released later.
         self.switch_to(now);
-        self.report_left(def, w);
+        self.release_count(env);
         self.goto(done);
         self.switch_to(done);
     }
 
-    /// `(slot: ptr)`: the transfer that held the object in `slot` is over. Gives it back when
-    /// nothing else holds it, and clears `slot`; else reports closure `def`, or leaves it be while
-    /// `slot` has the mark ([`WATCHED`]): another watched object may hold it.
-    pub(in crate::lower) fn build_env_left(
-        cx: &'c mut Cx<'h>,
-        def: DefId,
-        targs: &[TyId],
-        w: Watched,
-    ) -> Function {
-        let mut lw = FnLower::bare(cx, targs.to_vec());
-        let slot = lw.new_local(Ty::Ptr, Some("slot".into()));
+    /// `Glue::EnvReplaced` at `slot`: releases the environment there by the entry its header has
+    /// (one with properties has std's there, `release_count`).
+    pub(super) fn env_replaced_body(&mut self, slot: Local) {
         let place = proj(&Place::local(slot), Proj::Deref(Ty::Ptr));
-        let word = lw.rvalue_temp(Ty::U64, Rvalue::Cast(Operand::Copy(place.clone()), Ty::U64));
-        let mark = Rvalue::Binary(BinOp::BitAnd, word.clone(), cint(WATCHED, Ty::U64));
-        let mark = lw.rvalue_temp(Ty::U64, mark);
-        let p = Rvalue::Binary(BinOp::Sub, word, mark.clone());
-        let p = lw.rvalue_temp(Ty::U64, p);
-        let p = lw.rvalue_temp(Ty::Ptr, Rvalue::Cast(p, Ty::Ptr));
-        let one = lw.watched_alone(def, p.clone(), w);
-        let (alone, held) = (lw.new_block(), lw.new_block());
-        let (last, done) = (lw.new_block(), lw.new_block());
-        lw.branch(one, alone, held);
-        lw.switch_to(held);
-        let zero = Rvalue::Binary(BinOp::Eq, mark, cint(0, Ty::U64));
-        let zero = lw.rvalue_temp(Ty::Bool, zero);
-        lw.branch(zero, last, done);
-        lw.switch_to(last);
-        lw.report_left(def, w);
-        lw.goto(done);
-        lw.switch_to(alone);
-        lw.assign(place.clone(), Rvalue::Use(p.clone()));
-        match w {
-            Watched::Env => {
-                let drop = cfunc(lw.cx.func(Work::EnvDrop(def, targs.to_vec())));
-                lw.call_entry(drop, vec![p], vec![Ty::Ptr], Ty::Unit);
-            }
-            Watched::Cell(field) => {
-                let ty = lw.captured_ty(def, field);
-                lw.release_cell_ptr(p, ty);
-            }
-            Watched::Object(field) => {
-                let ty = lw.captured_ty(def, field);
-                lw.drop_glue(place.clone(), ty);
-            }
-        }
-        lw.assign(place, Rvalue::Use(cint(0, Ty::Ptr)));
-        lw.goto(done);
-        lw.switch_to(done);
-        lw.terminate(Terminator::Return(unit()));
-        let (kind, field) = match w {
-            Watched::Env => ("env", 0),
-            Watched::Cell(f) => ("cell", f),
-            Watched::Object(f) => ("object", f),
-        };
-        let sym = format!(
-            "_Genv_left_{kind}{field}_{}",
-            lw.cx.instance_symbol(&closure_name(lw.cx.hir, def), targs)
-        );
-        lw.finish(sym, vec![Ty::Ptr], Ty::Unit)
+        let hdr = self.cx.closure_agg();
+        let env = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
+        let ep = self.operand_place(env.clone(), Ty::Ptr);
+        let drop = proj(&proj(&ep, Proj::Deref(Ty::Agg(hdr))), Proj::Field(0));
+        let drop = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(drop)));
+        self.call_entry(drop, vec![env], vec![Ty::Ptr], Ty::Unit);
+        self.terminate(Terminator::Return(unit()));
     }
 
-    /// Reports closure `def`, which is another task's now and still in use where it was made.
-    fn report_left(&mut self, def: DefId, w: Watched) {
-        let changes = self.cx.hir.closure_changes().get(&def);
-        let mut changes = changes.into_iter().flat_map(|(_, all)| all);
-        let first = match w {
-            Watched::Env => changes.next(),
-            Watched::Cell(f) | Watched::Object(f) => {
-                let name = self.captured(def, f);
-                changes.find(|(n, _)| *n == name)
-            }
+    /// `Glue::WatchLocked` at `ask`: the words `{ object, what }` (std's `locked`), of an object of
+    /// type `ty` that a lock counts. Counts one reference more, or says in the second word whether
+    /// there is one alone, or gives one back.
+    pub(super) fn watch_locked_body(&mut self, ask: Local, ty: TyId) {
+        let base = Place::local(ask);
+        let slot = proj(&base, Proj::Deref(Ty::Ptr));
+        let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(slot.clone())));
+        let at = Operand::Copy(base);
+        let at = self.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, at, cint(8, Ty::I64)));
+        let what = self.operand_place(at, Ty::Ptr);
+        let what = proj(&what, Proj::Deref(Ty::U64));
+        let asked = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(what.clone())));
+        let is = |lw: &mut Self, v: i128| {
+            let is = Rvalue::Binary(BinOp::Eq, asked.clone(), cint(v, Ty::U64));
+            lw.rvalue_temp(Ty::Bool, is)
         };
-        let Some((name, at)) = first else {
-            return;
-        };
-        let at = (self.cx.locs.as_ref())
-            .and_then(|locs| Some(format!(" (at {})", locs.describe(locs.loc(*at)?))))
-            .unwrap_or_default();
-        let still = match w {
-            Watched::Env => "the closure is",
-            Watched::Cell(_) | Watched::Object(_) => "the variable is",
-        };
-        self.panic_msg(&format!(
-            "a closure that changes captured `{name}`{at} went to another task, and {still} still held by the task that made it: each would change a copy of its own; let go of it before, or share `{name}` with `shared(...)`"
-        ));
+        let (hold, other) = (self.new_block(), self.new_block());
+        let (alone, give, done) = (self.new_block(), self.new_block(), self.new_block());
+        let first = is(self, HOLD);
+        self.branch(first, hold, other);
+        self.switch_to(hold);
+        self.retain_of(p.clone(), ty);
+        self.goto(done);
+        self.switch_to(other);
+        let second = is(self, ALONE_ASKED);
+        self.branch(second, alone, give);
+        self.switch_to(alone);
+        let one = self.unique_of(p, ty);
+        self.assign(what, Rvalue::Cast(one, Ty::U64));
+        self.goto(done);
+        self.switch_to(give);
+        self.drop_glue(slot, ty);
+        self.goto(done);
+        self.switch_to(done);
+        self.terminate(Terminator::Return(unit()));
     }
+}
+
+impl Cx<'_> {
+    /// The static descriptor of a closure with environment `env` (std's `D_*`): its flags, the text
+    /// of its first change, the file it is in, and the variables it changes.
+    fn watch_desc(
+        &mut self,
+        head: u64,
+        env: crate::vir::AggId,
+        (file, texts): (&str, &[(String, String)]),
+        changed: &[Changed],
+    ) -> StaticId {
+        let mut bytes = vec![0u8; VARS + VAR_SIZE * changed.len()];
+        let mut made: Vec<(String, usize)> = vec![];
+        // The word of a text, for the entry at `from`; each text is there once.
+        let mut text = |bytes: &mut Vec<u8>, name: &str, at: &str, from: usize| {
+            let (name, at) = (cut(name), cut(at));
+            let all = format!("{name}{at}");
+            let start = match made.iter().find(|(t, _)| *t == all) {
+                Some(&(_, start)) => start,
+                None => {
+                    let start = bytes.len();
+                    bytes.extend_from_slice(all.as_bytes());
+                    made.push((all, start));
+                    start
+                }
+            };
+            (start - from) as u64 | (name.len() as u64) << 32 | (at.len() as u64) << 48
+        };
+        put(&mut bytes, 0, head);
+        if let Some((name, at)) = texts.first() {
+            let word = text(&mut bytes, name, at, 0);
+            put(&mut bytes, 8, word);
+        }
+        let word = text(&mut bytes, file, "", 0);
+        put(&mut bytes, 16, word);
+        let mut fns = vec![];
+        for (i, c) in changed.iter().enumerate() {
+            let from = VARS + VAR_SIZE * i;
+            let offset = self.aggs[env.0 as usize].fields[c.field as usize].1;
+            put(
+                &mut bytes,
+                from + 8,
+                u64::from(offset) | c.flags | (from as u64) << FROM,
+            );
+            let word = text(&mut bytes, &c.name, &c.at, from);
+            put(&mut bytes, from + 16, word);
+            fns.push(self.func(c.release.clone()));
+        }
+        let key = (bytes, fns);
+        if let Some(&id) = self.watch_descs.get(&key) {
+            return id;
+        }
+        let relocs = (key.1.iter().enumerate())
+            .map(|(i, f)| ((VARS + VAR_SIZE * i) as u32, Const::Func(*f)))
+            .collect();
+        let id = StaticId(self.statics.len() as u32);
+        self.statics.push(StaticData {
+            bytes: key.0.clone(),
+            align: 8,
+            relocs,
+            ..Default::default()
+        });
+        self.watch_descs.insert(key, id);
+        id
+    }
+}
+
+/// `path:line:column` as the path and `line:column`.
+fn split_place(place: &str) -> Option<(&str, &str)> {
+    let (rest, _) = place.rsplit_once(':')?;
+    let (file, _) = rest.rsplit_once(':')?;
+    Some((file, &place[file.len() + 1..]))
+}
+
+/// `v` as the word at `at`.
+fn put(bytes: &mut [u8], at: usize, v: u64) {
+    bytes[at..at + 8].copy_from_slice(&v.to_le_bytes());
+}
+
+/// The start of `s` that a report has room for.
+fn cut(s: &str) -> &str {
+    let mut n = s.len().min(LONGEST);
+    while !s.is_char_boundary(n) {
+        n -= 1;
+    }
+    &s[..n]
 }

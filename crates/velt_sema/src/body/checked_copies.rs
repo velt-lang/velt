@@ -22,7 +22,6 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
-use super::frame::Frame;
 use super::narrow::Fact;
 use super::switch::cases::strip_parens;
 use super::{FnCx, Want};
@@ -479,13 +478,35 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.awaited_copy(e, want) {
             return h;
         }
-        // A field path of a local stays its payload, as before (`as_is_source`).
+        // A field path of a local stays its payload (`as_is_source`).
         let moves = (path.then(|| self.existing_field_token(inner)).flatten())
             .is_some_and(|t| self.element_may_move(t, inner.span));
         let narrowed =
             self.narrowed_source(inner).is_some() || moves && self.member_source(inner).is_some();
-        if !path || !narrowed || !(moves || self.is_awaited_copy(inner) || self.as_is_source(inner))
-        {
+        // One that a test narrowed further (`instanceof`, a literal, a kind) stays that.
+        let token = (self.existing_field_token(inner)).or_else(|| self.named_local(inner));
+        let further = token.is_some_and(|t| {
+            super::narrow::literal_facts::scope_known(&self.f.scopes, t).is_some()
+                || self.allowed_members(t).is_some()
+        });
+        // Or one that a test narrowed to some members of its union (`typeof`, a literal).
+        // A `switch` asserts what it leaves only where that is needed (`asked_guards`).
+        let members = further
+            && token.is_some_and(|t| !self.is_asserted(t) && self.left_members(t).is_some())
+            && self.only_shown_or_asked(&name.name);
+        let copy = self.is_awaited_copy(inner);
+        let whole = moves || copy && (!further || members) || self.as_is_source(inner);
+        // But where something ran since the test that may have cleared it (`this.user = "ann";
+        // this.logout(); const u = this.user`, #6847).
+        let cleared = !whole
+            && !copy
+            && (!further || members)
+            && path
+            && (narrowed || members)
+            && token.is_some_and(|t| self.changed_since_test(t))
+            && !token.is_some_and(|t| self.stays_as_tested(t, members))
+            && !self.loses_facts(&name.name);
+        if !path || !(narrowed || members) || !(whole || cleared) {
             if !path && self.only_shown(inner, name) {
                 let mark = self.as_is_spans.len();
                 self.mark_shown(inner);
@@ -511,6 +532,9 @@ impl FnCx<'_, '_> {
         let outer = self.raw_read.replace(inner.span);
         let h = self.expr(e, None, want);
         self.raw_read = outer;
+        if cleared && (members || self.cx.ty.opt_payload(h.ty).is_some()) {
+            self.note_cleared_copy(inner.span);
+        }
         h
     }
 
@@ -529,10 +553,17 @@ impl FnCx<'_, '_> {
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
         }
-        // `const r = await this.q` where `q` was cleared after its test.
+        // `const r = await this.q`, or `const r = this.q`, where `q` was cleared after its test.
         if self.note_awaited_copy(local, inner) {
             self.f.checked_copies.insert(local);
-            return self.narrow(&Fact::NonNull(local));
+            let token = (self.existing_field_token(inner)).or_else(|| self.named_local(inner));
+            if let Some(vs) = token.and_then(|t| self.left_members(t)) {
+                self.narrow(&Fact::Members(local, vs));
+            }
+            if token.is_none_or(|t| self.is_narrowed(t)) {
+                self.narrow(&Fact::NonNull(local));
+            }
+            return;
         }
         // `const c = xs[0]!` after a test of `xs[0]!.kind`.
         if let ast::ExprKind::NonNull(x) = &inner.kind {
@@ -562,9 +593,12 @@ impl FnCx<'_, '_> {
         if !nullable {
             return;
         }
-        let token = self.narrowed_source(inner);
-        if token.is_some() {
+        if let Some(token) = self.narrowed_source(inner) {
             self.f.checked_copies.insert(local);
+            let copied = self.is_awaited_local(token);
+            if let Some(vs) = copied.then(|| self.left_members(token)).flatten() {
+                self.narrow(&Fact::Members(local, vs));
+            }
             self.narrow(&Fact::NonNull(local));
         }
     }
@@ -642,90 +676,36 @@ impl FnCx<'_, '_> {
         self.narrowed_source(inner).is_some() || self.member_source(inner).is_some()
     }
 
-    /// Is `e` a narrowed value read as it is where no type is expected (a module variable, a
-    /// field path of one, an `r[k]`, a checked copy, a variable a closure assigns; not a field
-    /// path of a local, which an untyped element reads as its payload)?
-    pub(crate) fn as_is_source(&mut self, e: &ast::Expr) -> bool {
-        let mut inner = e;
-        while let ast::ExprKind::Paren(x) = &inner.kind {
-            inner = x;
-        }
-        if self.is_awaited_copy(inner) || !self.may_read_cleared(inner) {
-            return false;
-        }
-        let Some(token) = self.existing_field_token(inner) else {
-            return true;
+    /// The members a test left in the place or copy `l`, where they are some of its union's.
+    pub(crate) fn left_members(&mut self, l: LocalId) -> Option<Vec<u32>> {
+        let ty = match self.token_path(l) {
+            Some(_) => self.token_path_ty(l)?,
+            None => match self.token_global_ty(l) {
+                Some(t) => t,
+                None => self.local_ty(l),
+            },
         };
-        if self.cast_narrowed(token) {
-            return true;
-        }
-        match self.token_path(token) {
-            Some((root, path)) => {
-                path.iter().any(|p| p.starts_with('\0')) || self.token_global_ty(root).is_some()
-            }
-            None => true,
-        }
+        let all = self.cx.union_members(self.cx.ty.core(ty).unwrap_or(ty))?;
+        (self.allowed_members(l)).filter(|vs| !vs.is_empty() && vs.len() < all.len())
     }
 
-    /// Is `value` a checked copy that a null test narrowed (`const b = st.b` after `if
-    /// (st.b)`)? Its reads where the payload is needed are checked.
-    pub(crate) fn narrowed_copy(&mut self, value: &ast::Expr) -> bool {
-        let mut inner = value;
-        while let ast::ExprKind::Paren(x) = &inner.kind {
-            inner = x;
-        }
-        if !matches!(inner.kind, ast::ExprKind::Ident(_)) {
-            return false;
-        }
-        match self.named_local(inner) {
-            Some(l) => self.is_checked_copy(l) && self.is_narrowed(l),
-            None => false,
-        }
-    }
-
-    /// Is local `l` (of this frame, or the variable it captures) a checked copy?
-    pub(crate) fn is_checked_copy(&self, l: LocalId) -> bool {
-        self.captured_from(l, |f, l| f.checked_copies.contains(&l))
-    }
-
-    /// Is it a copy of an element (`moved_elements`)?
-    fn is_element_copy(&self, l: LocalId) -> bool {
-        self.captured_from(l, |f, l| f.element_copies.contains(&l))
-    }
-
-    /// Does `is` hold for local `l` of this frame, or for a variable it captures, in its frame?
-    fn captured_from(&self, l: LocalId, is: impl Fn(&Frame, LocalId) -> bool) -> bool {
-        let mut l = l;
-        for f in std::iter::once(&self.f).chain(self.outer.iter().rev()) {
-            if is(f, l) {
-                return true;
-            }
-            match f.captures.iter().find(|c| c.inner == l) {
-                Some(c) => l = c.outer,
-                None => return false,
-            }
-        }
-        false
-    }
-
-    /// The member `m` (variant `variant`) of checked copy `l` that a `typeof` test narrowed it
+    /// The member `m` (variant `variant`) of `scrutinee`, the value of checked copy `l`, that a `typeof` test narrowed it
     /// to, checked: `match (l) { M(v) => v, _ => panic }` (a call may have changed the field
     /// it was copied from before the copy).
     pub(crate) fn checked_member_read(
         &mut self,
         l: LocalId,
-        variant: u32,
-        m: TyId,
+        scrutinee: hir::Expr,
+        (variant, m): (u32, TyId),
         span: Span,
     ) -> hir::Expr {
         use hir::PatKind as P;
-        let ty = self.local_ty(l);
+        let ty = scrutinee.ty;
         let def = self
             .cx
             .union_def(ty)
             .map(|(d, _)| d)
             .expect("ICE: a checked copy narrowed to a member is a union");
-        let scrutinee = self.mk(H::Local(l, hir::UseMode::Borrow), ty, span);
         let (sub, value) = if self.cx.lit_value(m).is_some() {
             (self.pat(P::Wildcard, m, span), self.lit_const(m, span))
         } else {

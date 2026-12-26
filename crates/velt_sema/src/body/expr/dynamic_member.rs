@@ -274,7 +274,7 @@ impl FnCx<'_, '_> {
         };
         let (obj, any) = self.dynamic_receiver(obj, Some(key))?;
         // A symbol constant (`o[KEY]`, `o[Symbol.iterator]`) names the member it keys.
-        if let Some(name) = self.symbol_key_of(index) {
+        if let Some(name) = self.symbol_const_of(index) {
             let Some(any) = any else {
                 return Ok(self.error_expr(span));
             };
@@ -292,7 +292,7 @@ impl FnCx<'_, '_> {
             let sym = self.expr(index, None, Want::Borrow);
             return Ok(self.any_symbol_get((obj, key, sym), any, span));
         }
-        let k = self.expr(index, None, Want::Borrow);
+        let k = self.dynamic_key(index);
         let Some(any) = any else {
             return Ok(self.error_expr(span));
         };
@@ -380,8 +380,7 @@ impl FnCx<'_, '_> {
                         let sep = ty::Any::of(sep.clone());
                         hooks::any_join_method(ty::Any::of(v.clone()), sep, site)
                     }
-                    // No argument written is not `undefined` written: another value's own
-                    // `join` gets none (#3812).
+                    // None written is not `undefined`: another value's own `join` gets none (#3812).
                     None => hooks::any_join_none(ty::Any::of(v.clone()), site),
                 };
                 lw.text_helper_call(call, span)
@@ -398,14 +397,14 @@ impl FnCx<'_, '_> {
         if user && prop.name == "apply" && self.apply_reads_list(args) {
             return Ok(self.any_apply_method(recv, key, text, args, any, span));
         }
-        let outer = self.any_callback;
-        let was = std::mem::replace(&mut self.overload_any.callbacks, overloaded);
+        let (outer, was) = (self.any_callback, self.overload_any.callbacks);
+        self.overload_any.callbacks = overloaded;
         let boxed = self.dynamic_args(args, any, typed_callbacks);
-        self.overload_any.callbacks = was;
-        self.any_callback = outer;
+        (self.any_callback, self.overload_any.callbacks) = (outer, was);
         let Some(boxed) = boxed else {
             return Ok(self.error_expr(span));
         };
+        let (recv, boxed, stmts) = self.range_checked(recv, (&prop.name, args), boxed, span);
         self.note_any_call();
         let call = move |s: &mut Self, recv, boxed: Vec<hir::Expr>| {
             let mut all = vec![recv, key, text];
@@ -415,7 +414,8 @@ impl FnCx<'_, '_> {
         if promise_member {
             return Ok(self.promise_member_call(recv, &prop.name, boxed, any, span, call));
         }
-        Ok(call(self, recv, boxed))
+        let h = call(self, recv, boxed);
+        Ok(self.with_temps_value(stmts, h))
     }
 
     /// Is `recv` read out of a `catch` variable that calls through `any` may have made an `any`
@@ -576,9 +576,9 @@ impl FnCx<'_, '_> {
         );
         let msg = self.key_lit(&msg, span);
         let never = self.cx.ty.never;
-        let stop = match self.cx.loads_adt(velt_common::std_hook!(this_fn)) {
-            // A program with function expressions taking `this` (std/lang/this_fn/index.velt): the member
-            // call `f.call(thisArg, ...)` through `any`, which such a function answers.
+        let stop = match self.calls_pass_this() {
+            // The member call `f.call(thisArg, ...)` through `any`, which a function expression
+            // taking `this` answers, and an array method (std/lang/proxy/array_apply.velt).
             true => {
                 let key = self.key_lit(&prop.name, prop.span);
                 let text =

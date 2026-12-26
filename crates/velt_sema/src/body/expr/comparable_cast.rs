@@ -72,6 +72,45 @@ impl FnCx<'_, '_> {
         Ok(view)
     }
 
+    /// `x as Marked` of an object type `Marked` with a field `x`'s type lacks, one that is required or
+    /// in a generic function: the view `x as unknown as Marked` makes, to which a write adds the
+    /// field (`crate::view_refusal`, #5159). In a program without views the cast is what it was.
+    pub(super) fn adding_object_cast(
+        &mut self,
+        h: hir::Expr,
+        target: TyId,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let (from, to) = (h.ty, self.cx.ty.core(target).unwrap_or(target));
+        let object = |s: &Self, t: TyId| {
+            matches!(s.cx.ty.kind(t), TyKind::Adt(..))
+                && s.cx.is_object_type(t)
+                && !s.struct_value(t)
+        };
+        if !object(self, from) || !object(self, to) || self.cx.ty.has_error(from) {
+            return Err(h);
+        }
+        let (Some(have), Some(want)) = (self.object_members(from), self.object_members(to)) else {
+            return Err(h);
+        };
+        let mut lacks = want.iter().filter(|w| !have.iter().any(|h| h.0 == w.0));
+        let required = lacks.clone().any(|m| !m.2);
+        let generic = self.cx.has_type_params(from) || self.cx.has_type_params(to);
+        let proxies = self.constructs_proxies();
+        let views = proxies || !self.cx.object_impls.views.refused;
+        if lacks.next().is_none()
+            || !(generic || required && !proxies)
+            || !views
+            || !self.objects_overlap(from, to, span, 0)
+        {
+            return Err(h);
+        }
+        let view = self.through_any(h, target)?;
+        self.cx.added_keys.hoped_view |= required && !proxies;
+        self.note_view(from, to, span);
+        Ok(view)
+    }
+
     /// Is `t` a generator? It is an `Iterator` of its own element and error types only, by the
     /// implementation its class has, so a view of one as another is none: one that throws isn't
     /// an `Iterator<T>`, also in a program with proxies.
@@ -149,6 +188,7 @@ impl FnCx<'_, '_> {
             generic: false,
             record: true,
             assign: false,
+            literal: false,
             callees: vec![],
         });
     }

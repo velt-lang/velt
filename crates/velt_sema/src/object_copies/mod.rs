@@ -46,8 +46,6 @@ mod codec;
 mod copy;
 pub(crate) use copy::Copy;
 
-use std::cell::RefCell;
-
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Span;
@@ -62,6 +60,7 @@ mod built;
 mod call_local;
 mod call_results;
 mod kin;
+mod literal_flow;
 mod sees;
 mod verdict;
 mod view_spreads;
@@ -72,6 +71,8 @@ pub(crate) use view_spreads::ViewCast;
 mod added_hidden;
 mod alike;
 mod derived;
+mod dynamic;
+use dynamic::{dynamic_holds, dynamic_reaches, Dynamic};
 pub(crate) mod holders;
 pub(crate) mod left_out;
 pub(crate) mod record_views;
@@ -176,8 +177,6 @@ pub(crate) struct Copies {
     /// Whether one of those has a handler that is not an empty object literal
     /// (`FnCx::program_has_traps`), once asked.
     pub trap_proxies: Option<u16>,
-    /// Whether the program's own code names the type `any` (`FnCx::names_any`), once asked.
-    pub names_any: Option<bool>,
     /// The program's own code converts a dynamic value to a record with `string` keys: a record
     /// may be a view, and a write through one reaches an object (`Write::view`).
     pub dynamic_records: bool,
@@ -329,6 +328,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
         cx.note_looked(&seen);
+        cx.note_written_records(&record_writes, &writes);
         cx.note_uncopied();
         if !cx.object_impls.views.elements.is_empty()
             || !crate::element_flow::rows_targets(cx).is_empty()
@@ -390,7 +390,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         flow: &flow,
         held: Default::default(),
         dynamic: Default::default(),
-        generic: Default::default(),
+        reaches: Default::default(),
     };
     left_out::find_shown(cx, &mut left_out, (&seen, &in_keys), (&spreads, &looks));
     cx.object_copies.left_out = left_out;
@@ -398,7 +398,12 @@ pub(crate) fn check(cx: &mut Ctx) {
     // Conversions that keep the one object, as views (module docs); a type with its own
     // methods (a class) has no view, nor has a copy with no conversion in the source to rewrite.
     let views = |cx: &Ctx, c: &Copy| {
-        proxies && !c.generic && !c.record && c.span != Span::DUMMY && cx.class_of(c.to).is_none()
+        proxies
+            && !c.generic
+            && !c.record
+            && !c.literal
+            && c.span != Span::DUMMY
+            && cx.class_of(c.to).is_none()
     };
     let built = match proxies {
         true => Built::of(cx),
@@ -411,6 +416,7 @@ pub(crate) fn check(cx: &mut Ctx) {
     let mut strict = vec![];
     // The record copies that only live during a call (`call_local`), found once one is needed.
     let mut call_local: Option<call_local::CallLocal> = None;
+    let read = literal_flow::read_only(cx, &copies, &seen);
     let facts = verdict::Facts {
         record_writes: &record_writes,
         writes: &writes,
@@ -419,6 +425,10 @@ pub(crate) fn check(cx: &mut Ctx) {
         looks: &looks,
     };
     for (ci, c) in copies.iter().enumerate() {
+        // Of a literal nothing but fields may be read.
+        if c.literal && read.contains(&c.span) {
+            continue;
+        }
         let mut found = verdict::verdict(cx, (c, ci), &facts, None);
         // A record copy passed straight to a call that only reads it: only what runs during
         // the call can tell it (`call_local`).
@@ -438,7 +448,10 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
             continue;
         }
-        let proxy_only = proxies && !c.record && !built.all.iter().any(|&t| related(cx, t, c.from));
+        let proxy_only = proxies
+            && !c.record
+            && !c.literal
+            && !built.all.iter().any(|&t| related(cx, t, c.from));
         match found {
             None => {}
             Some(Verdict::RecordWrite(at)) => record_widen::report_write(cx, c, at),
@@ -586,7 +599,7 @@ fn mark_proxy_only(cx: &mut Ctx, strict: &[(Span, TyId)]) {
     each_body(cx, strict.iter().map(|s| s.0), &mut Mark(strict));
 }
 
-/// Visit the function bodies and constants' initializers that may hold the conversions at
+/// Visit the function bodies and the constants' and fields' initializers that may hold the conversions at
 /// `spans` ([`Ctx::defs_holding`]).
 pub(crate) fn each_body(
     cx: &mut Ctx,
@@ -601,13 +614,21 @@ pub(crate) fn each_body(
         }
     }
     for i in infos {
-        if !matches!(cx.info[i], crate::defs::DefInfo::Global(_)) {
+        // Read first: what is written of a finished unit is no longer shared.
+        if crate::inst_sites::inits_of(&cx.info[i]).is_empty() {
             continue;
         }
-        if let crate::defs::DefInfo::Global(g) = &mut cx.info[i] {
-            if let Some(e) = &mut g.init {
-                crate::visit::expr(e, v);
+        match &mut cx.info[i] {
+            crate::defs::DefInfo::Global(g) => {
+                g.init.iter_mut().for_each(|e| crate::visit::expr(e, v))
             }
+            // A field's initializer is in the class that declares it and in those that extend it.
+            crate::defs::DefInfo::Adt(a) => {
+                let fields = a.fields.iter_mut().filter_map(|f| f.default.as_mut());
+                let redefined = a.redefined.iter_mut().filter_map(|r| r.init.as_mut());
+                (fields.chain(redefined)).for_each(|e| crate::visit::expr(e, v));
+            }
+            _ => {}
         }
     }
 }
@@ -643,81 +664,6 @@ fn assigned<'w>(
     found
 }
 
-/// The dynamic conversions of a program and where their values come from.
-struct Dynamic<'a> {
-    seen: &'a [(TyId, Span, Seen)],
-    /// The types of the object literals copies were spread into ([`derived_targets`]): a value of
-    /// one may lack fields Node's object has.
-    derived: Vec<TyId>,
-    sources: &'a [Vec<Store>],
-    /// `Copies::dyn_looks`.
-    at: &'a [(Span, u32)],
-    flow: &'a CopyFlow,
-    /// What the type walks below found, as each copy asks them of each look at a type:
-    /// [`holds`] of a type and a copy's type, whether a type can hold a dynamic value, and
-    /// [`dynamic_holds`] of a generic copy, which depends only on its type.
-    held: RefCell<FxHashMap<(TyId, TyId), bool>>,
-    dynamic: RefCell<holders::Holders>,
-    generic: RefCell<FxHashMap<TyId, bool>>,
-}
-
-impl Dynamic<'_> {
-    /// May the look at `span` see copy `ci`? Only when the dynamic value it looks at may be the
-    /// copy, if it is such a look (`Copies::dyn_looks`).
-    fn may_see(&self, ci: usize, span: Span) -> bool {
-        let mut at = (self.at.iter()).filter(|(s, _)| *s == span).peekable();
-        at.peek().is_none() || at.any(|&(_, i)| self.flow.carries(ci, &self.sources[i as usize]))
-    }
-
-    /// [`holds`], remembered.
-    fn holds(&self, cx: &mut Ctx, t: TyId, target: TyId) -> bool {
-        if let Some(&h) = self.held.borrow().get(&(t, target)) {
-            return h;
-        }
-        let h = holds(cx, t, target, &mut FxHashSet::default());
-        self.held.borrow_mut().insert((t, target), h);
-        h
-    }
-
-    /// Can a value of type `t` hold a dynamic value (`any`, `unknown`, `object`)? Remembered.
-    fn holds_dynamic(&self, cx: &mut Ctx, t: TyId) -> bool {
-        let is = &mut |cx: &mut Ctx, x| cx.dynamic(x).is_some();
-        self.dynamic.borrow_mut().holds(cx, t, is)
-    }
-}
-
-/// Does the program convert a value that may be (or hold) the copy `c` (number `ci`) made to a
-/// dynamic type?
-fn dynamic_holds(cx: &mut Ctx, c: &Copy, ci: usize, looks: &Dynamic) -> bool {
-    if c.generic {
-        if let Some(&h) = looks.generic.borrow().get(&c.to) {
-            return h;
-        }
-    }
-    let h = looks.seen.iter().any(|&(t, _, how)| match how {
-        Seen::Dynamic(i) => {
-            (c.generic || looks.flow.carries(ci, &looks.sources[i as usize]))
-                && looks.holds(cx, t, c.to)
-        }
-        _ => false,
-    });
-    if c.generic {
-        looks.generic.borrow_mut().insert(c.to, h);
-    }
-    h
-}
-
-/// Does the program convert the copy `c` (number `ci`), or a value that may hold its source, to
-/// a dynamic type, or a dynamic value to a type that may hold its source? Only then can a write
-/// through `any` reach either object.
-fn dynamic_reaches(cx: &mut Ctx, (c, ci): (&Copy, usize), looks: &Dynamic) -> bool {
-    dynamic_holds(cx, c, ci, looks)
-        || looks.seen.iter().any(|&(t, _, how)| {
-            matches!(how, Seen::Dynamic(_) | Seen::FromDynamic)
-                && holds(cx, t, c.from, &mut FxHashSet::default())
-        })
-}
-
 /// Are `a` and `b` one object type, as conversions see it?
 pub(crate) fn related(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
     crate::check_work::add_related();
@@ -747,11 +693,6 @@ fn compared(cx: &mut Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> Vec<TyId> {
         .collect()
 }
 
-/// Can a value of type `t` hold a `target` (itself, an element, a field, …)?
-fn holds(cx: &mut Ctx, t: TyId, target: TyId, seen: &mut FxHashSet<TyId>) -> bool {
-    holds_by(cx, t, &mut |cx, x| related(cx, x, target), seen)
-}
-
 /// Can a value of type `t` hold a value of a type `is` accepts (itself, an element, a field, …)?
 pub(crate) fn holds_by(
     cx: &mut Ctx,
@@ -765,31 +706,9 @@ pub(crate) fn holds_by(
     if is(cx, t) {
         return true;
     }
-    held_parts(cx, t)
+    holders::held_parts(cx, t)
         .into_iter()
         .any(|p| holds_by(cx, p, is, seen))
-}
-
-/// The types of what a value of type `t` holds itself: its elements, members or fields.
-fn held_parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
-    crate::check_work::add_held_type();
-    // A brand (a record view, `crate::index_signatures`) holds what its base holds.
-    if let Some(base) = cx.brand_base(t) {
-        return vec![base];
-    }
-    let kind = cx.ty.kind(t).clone();
-    let mut parts = crate::types::contents(&kind);
-    if let Some(members) = cx.union_members(t) {
-        parts.extend(members);
-    }
-    if let TyKind::Adt(d, args) = kind {
-        let fields: Vec<TyId> = cx
-            .adt(d)
-            .map(|a| a.fields.iter().map(|f| f.ty).collect())
-            .unwrap_or_default();
-        parts.extend(fields.into_iter().map(|f| cx.subst(f, &args)));
-    }
-    parts
 }
 
 /// Is `t` an anonymous object type?

@@ -155,8 +155,8 @@ pub(super) struct Passed(How, Mode);
 
 impl Cx<'_> {
     /// Did sema demand every hook formatting glue may call? Only then can a class's table hold
-    /// that glue: lowering builds it with the table, before it knows that a slot is read
-    /// (`glue/slot_uses.rs`). A program where this is false formats no object: live code that does
+    /// that glue: lowering builds it once some function reads the slot, before it knows whether the
+    /// program runs that function (`glue/slot_uses.rs`). A program where this is false formats no object: live code that does
     /// has `Construct::Format`.
     pub(super) fn format_demanded(&self) -> bool {
         use velt_common::std_hooks::hook_index::{int_push, uint_push};
@@ -351,6 +351,13 @@ impl Target {
     }
 }
 
+/// Does std infer that the hook changes a param the table has as borrowed, because the program does:
+/// `e.name` in `uncaughtHeader` is a getter of a class of the program that changes its object? An
+/// object is passed as its address either way, and what holds it here sees the change.
+fn changed_by_program(cx: &mut Cx<'_>, mode: Mode, p: &hir::Param) -> bool {
+    mode == Mode::Borrow && p.mode == PassMode::BorrowMut && cx.is_class(p.ty)
+}
+
 impl<R> Call<R> {
     /// The call of hook `name` (a fallback hook): `None` when the program doesn't load its module
     /// or sema left it unchecked; its module loaded without it is an ICE (std_defs.rs). A
@@ -488,7 +495,7 @@ impl<R> Call<R> {
                         | (Mode::Borrow, PassMode::Borrow)
                         | (Mode::BorrowMut, PassMode::BorrowMut)
                         | (Mode::Owned, PassMode::Owned)
-                ),
+                ) || changed_by_program(lw.cx, mode, p),
                 "ICE: a hook's passing mode differs from its table entry (`{}`: {mode:?}, std \
                  infers {:?})",
                 lw.cx.fn_def(def).name,

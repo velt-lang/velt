@@ -1,0 +1,64 @@
+// check: no leaks
+// An argument of the wrong type of a call through `any`: a `catch` around the call takes its
+// `TypeError`, and nothing was changed (#6622).
+class Acc {
+  total = 0;
+  names: string[] = [];
+  add(n: number, name: string, ...more: string[]): number {
+    this.total += n;
+    this.names.push(name, ...more);
+    return this.total;
+  }
+}
+
+function attempt(name: string, o: any, args: any[]): string {
+  try {
+    const r: any =
+      name === "push"
+        ? o.push(...args)
+        : name === "unshift"
+          ? o.unshift(...args)
+          : name === "splice"
+            ? o.splice(0, 1, ...args)
+            : name === "set" ? o.set(...args) : name === "add" ? o.add(...args) : o(...args);
+    return name + " ok " + (typeof r);
+  } catch (e) {
+    return name + " caught " + (e instanceof TypeError) + " " + (e as Error).message;
+  }
+}
+
+const long = "a string that is on the heap, not in place";
+const xs = [1, 2];
+const ss = ["a"];
+const m = new Map<string, number>([["k", 1]]);
+const s = new Set<number>([1]);
+const acc = new Acc();
+const f = (a: string, b: number): string => a + b;
+console.log(
+  attempt("push", xs, ["x"]),
+  attempt("push", xs, [3, long, 4]),
+  attempt("push", xs, [3]),
+  xs,
+);
+console.log(attempt("push", ss, [long, 5, long]), attempt("push", ss, [long]), ss.length);
+console.log(attempt("unshift", xs, [long]), attempt("splice", xs, [7, long]), xs);
+console.log(
+  attempt("set", m, [long, long]),
+  attempt("set", m, [1, 2]),
+  attempt("set", m, ["z", 2]),
+  m,
+);
+console.log(attempt("add", s, [long]), attempt("add", s, [2]), s);
+console.log(
+  attempt("add", acc, [1, 2, long]),
+  attempt("add", acc, [1, long, long, 3, long]),
+  attempt("add", acc, [long, long]),
+  attempt("add", acc, [1, "n", "m"]),
+  acc,
+);
+console.log(
+  attempt("f", f, [long, long]),
+  attempt("f", f, [1, 2]),
+  attempt("f", f, [long]),
+  attempt("f", f, ["a", 1]),
+);

@@ -17,6 +17,7 @@
 //! what its defaults throw, as a typed call placing them does.
 
 pub(crate) mod arrows;
+pub(crate) mod iface_methods;
 pub(crate) mod method_calls;
 
 use crate::collect::forwarders::{synth_method, Host, Target};
@@ -295,7 +296,7 @@ fn entry_params(
 /// Does a parameter of type `t` take `undefined` as it is (`any`, `unknown`, `T | undefined`,
 /// `T | null | undefined`), so that its callers pass `undefined` for a default the function
 /// applies itself? A `T | null` doesn't: its `undefined` would be `null`.
-fn takes_undefined(cx: &Ctx, t: TyId) -> bool {
+pub(crate) fn takes_undefined(cx: &Ctx, t: TyId) -> bool {
     cx.dynamic(t).is_some() || cx.ty.nothing_of(t).is_some_and(Nothing::has_undefined)
 }
 

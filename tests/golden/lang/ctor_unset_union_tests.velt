@@ -1,0 +1,96 @@
+// check: no leaks
+// A union field that code reads before the constructor assigns it is `undefined` (#4191), and a
+// test of it answers for `undefined`, as in JavaScript: the read itself stops nothing, also where
+// the value went through a variable, a call, an object or another field first.
+class Box {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+class R {
+  u: Box | string;
+  copy: Box | string;
+
+  constructor() {
+    this.look("before");
+    this.u = "s";
+    this.look("string");
+    this.u = new Box(3);
+    this.look("box");
+    this.u = "";
+    this.look("empty");
+    this.copy = this.u;
+  }
+
+  get(): Box | string {
+    return this.u;
+  }
+
+  look(at: string): void {
+    const u = this.u;
+    console.log(at, this.u ? "set" : "unset", !this.u, u ? 1 : 0, typeof this.get());
+    console.log(this.u instanceof Box, u instanceof Box, this.u === "s", this.u === u);
+    console.log(typeof this.u, typeof u, typeof this.u === "object", typeof u !== "string");
+    console.log(this.u === undefined, u !== undefined, u == null, typeof u === "undefined");
+    const d = this.u ?? "none";
+    const e = this.u || "or";
+    console.log(typeof d, d === "none", typeof e, e === "or");
+    if (this.u && at !== "") {
+      console.log("and");
+    }
+    switch (typeof this.u) {
+      case "string":
+        console.log("a string of", this.u.length);
+        break;
+      case "object":
+        console.log("an object");
+        break;
+      default:
+        console.log("neither");
+    }
+    this.copy = this.u;
+    const any: any = this.u;
+    const list = [this.u, u];
+    const maybe: Box | string | null = u;
+    console.log(any === undefined, any, this.copy === this.u, typeof this.copy, maybe === null);
+    console.log(this.u, `${typeof list[1]}`, list, { held: this.u }, this);
+  }
+}
+new R();
+
+// The base's constructor runs before the subclass's field is assigned.
+class Base {
+  constructor() {
+    this.hook();
+  }
+  hook(): void {}
+}
+class Sub extends Base {
+  g: Map<string, number> | string | (() => number) = "g";
+  override hook(): void {
+    console.log(this.g ? "set" : "unset", typeof this.g, this.g instanceof Map);
+  }
+}
+const sub = new Sub();
+sub.hook();
+sub.g = () => 2;
+sub.hook();
+sub.g = new Map<string, number>();
+sub.hook();
+
+// A field of a type parameter that is such a union.
+class Slot<T> {
+  held: T;
+  constructor(x: T) {
+    this.look();
+    this.held = x;
+    this.look();
+  }
+  look(): void {
+    console.log(this.held ? "set" : "unset", typeof this.held, this.held === undefined);
+  }
+}
+new Slot<Box | string>("a");
+new Slot<Box | string>(new Box(1));

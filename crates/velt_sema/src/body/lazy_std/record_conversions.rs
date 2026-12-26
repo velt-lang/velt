@@ -4,7 +4,7 @@
 use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
-use crate::defs::Bound;
+use crate::defs::{Bound, DefInfo};
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
 
 /// What one definition of a non-std module tells `record_hooks_needed`: the types in its
@@ -24,22 +24,57 @@ pub(super) fn note_user_conversions(
     if !cx.lazy.user_record {
         cx.lazy.user_record = gives_record(cx, types, targs, asked);
     }
-    if !cx.lazy.generic_to {
-        cx.lazy.generic_to = to.iter().any(|&t| cx.ty.mentions_param(t));
-    }
-    if !cx.lazy.record_to {
-        cx.lazy.record_to =
-            (to.iter()).any(|&t| matches!(record_args(cx, t), Some((k, _)) if k == cx.ty.str_));
-    }
     if !cx.lazy.generic_any {
         cx.lazy.generic_any = to.iter().chain(&held).any(|&t| cx.ty.mentions_param(t));
     }
     if !cx.lazy.record_conversion {
         // An `any` converted to a record with string keys (a copy, or a view of the object:
         // velt_vir record_view.rs) needs the hooks too.
-        cx.lazy.record_conversion =
-            cx.lazy.record_to || held.iter().any(|&t| holds_record_inside(cx, t, asked));
+        cx.lazy.record_conversion = held.iter().any(|&t| holds_record_inside(cx, t, asked))
+            || to
+                .iter()
+                .any(|&t| matches!(record_args(cx, t), Some((k, _)) if k == cx.ty.str_));
     }
+}
+
+/// May a use of a value of type `t` held in an `any` convert what it is given to a record with string
+/// keys: a member or an element written, a method called, or the value itself, a function? Not asked
+/// of a type parameter in it ([`params_reach_record`]). `asked`:
+/// as for [`reaches_record`].
+pub(crate) fn converts_to_record(cx: &mut Ctx, t: TyId, asked: &mut FxHashSet<TyId>) -> bool {
+    matches!(cx.ty.kind(t), TyKind::Closure(d) if takes_record(cx, *d))
+        || holds_record_inside(cx, t, asked)
+}
+
+/// What one definition of a non-std module tells [`params_reach_record`]: the types in its code and
+/// the type arguments it gives (`Walk::given`).
+pub(super) fn note_given(
+    cx: &mut Ctx,
+    types: &[TyId],
+    given: &[(Option<DefId>, TyId)],
+    asked: &mut FxHashSet<TyId>,
+) {
+    if cx.lazy.own_record {
+        return;
+    }
+    let std = |cx: &Ctx, d: DefId| match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => cx.modules[f.module].is_std,
+        DefInfo::Adt(a) => cx.modules[a.module].is_std,
+        _ => false,
+    };
+    let own: Vec<TyId> = (given.iter())
+        .filter(|(to, _)| to.is_none_or(|d| !std(cx, d)))
+        .map(|&(_, t)| t)
+        .collect();
+    cx.lazy.own_record = gives_record(cx, types, &own, asked);
+}
+
+/// Does the program's own code give one of its own generic functions or classes a type whose
+/// values reach a record with string keys ([`gives_record`]), as far as the bodies checked say? A
+/// type given to std's (`xs.map(…)`) converts nothing in the program's code. Yes where nothing
+/// asked, as std isn't checked lazily.
+pub(crate) fn params_reach_record(cx: &Ctx) -> bool {
+    !cx.lazy.on || cx.lazy.own_record
 }
 
 /// May a type parameter of the program's own code be a type whose values reach a record with
@@ -183,7 +218,7 @@ pub(crate) fn record_args(cx: &Ctx, t: TyId) -> Option<(TyId, TyId)> {
 
 /// [`holds_string_record`] of `t`, keeping the types a "no" looked at: none of them holds one
 /// either, and the walk asks again about the same types for every definition that has them.
-pub(super) fn holds_string_record_once(cx: &mut Ctx, t: TyId) -> bool {
+pub(crate) fn holds_string_record_once(cx: &mut Ctx, t: TyId) -> bool {
     let mut seen = FxHashSet::default();
     let holds = holds_string_record(cx, t, &mut seen);
     if !holds {

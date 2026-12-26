@@ -122,6 +122,8 @@ fn locks_on_workers_keep_running_through_std_edits_and_libraries() {
         ("VELT_STD", std_s.as_str()),
         ("VELT_BUILD_CACHE", cache.as_str()),
         ("VELT_STD_OBJECT_STATS", "1"),
+        // What `fill` stores meanwhile, only a cold check looks for.
+        ("VELT_DEV_WARM", "off"),
     ];
     let dev = reload_support::Dev::start_with_env(dir, &["-v"], &env);
     let edit = |tag: &str| {
@@ -248,8 +250,16 @@ fn counts_on_through_the_reload_that_takes_the_library(src: &str, module: &str) 
         "B {after} after A {before}:\n{}",
         dev.transcript()
     );
+    // The edit after it is checked warm again.
+    let mark = dev.mark();
+    std::fs::write(dir.join("main.velt"), src.replace("`A ", "`C ")).unwrap();
+    dev.wait_stderr(mark, "velt dev: hot-swapped").unwrap();
     let said = dev.stderr_since(Default::default());
     assert!(!said.iter().any(|l| l.contains("restarted")), "{said:?}");
+    let cold = |l: &&String| l.contains("velt dev: the cold front end");
+    let why: Vec<&String> = said.iter().filter(cold).collect();
+    let ready = |l: &&String| l.contains("std's prebuilt hook library is there now");
+    assert!(why.len() == 1 && why.iter().all(ready), "{why:?}");
 }
 
 /// The reload that takes the library keeps the program's module state. The root file's

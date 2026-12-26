@@ -1,3 +1,12 @@
-action: restart
-reason: class Box is no longer a possible proxy
-get /read: read2 0:
+action: swap
+jit get /read: read2 1:1b, true
+exe get /read: read2 0: false
+jit get /make: made 2
+exe get /make: made 1
+jit get /bump: v+tagtruetrue{"v":4,"tag":"b!"}v+tagtruetrue{"v":4,"tag":"b!"}
+exe get /bump: v+tagtruetrue{"v":4,"tag":"b!"}
+jit get /read: read2 2:4b!,4b!, true
+exe get /read: read2 1:4b!, false
+get /other: other 7
+get /drop: dropped
+get /read: read2 0: true

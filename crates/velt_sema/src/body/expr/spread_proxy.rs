@@ -22,7 +22,7 @@
 //! the entries' order (`key_order::PLAN_PROXY`).
 //!
 //! `const { id, ...rest } = x` is such a spread too (`object_rest.rs`), of the keys the pattern
-//! didn't take: as in JavaScript, no trap runs for a key it took (`FnCx::rest_taken`).
+//! didn't take: as in JavaScript, no trap runs for a key it took (`SpreadRead::taken`).
 
 use velt_common::Span;
 
@@ -119,6 +119,23 @@ impl FnCx<'_, '_> {
             source = self.mk(H::UnwrapSome(Box::new(source), UseMode::Borrow), x.ty, span);
         }
         Some(ProxyRead::Object(source, order))
+    }
+
+    /// The `fields` of a spread source, whose variables are in `lets`, for a caller that reads them
+    /// later, each with whether it is optional.
+    pub(super) fn held_fields(
+        &mut self,
+        fields: Vec<(String, hir::Expr, Src)>,
+        lets: &mut [hir::Stmt],
+    ) -> Vec<(String, hir::Expr, bool)> {
+        // What runs before the caller reads them is not known here.
+        self.hold_sources(lets);
+        (fields.into_iter())
+            .map(|(n, h, src)| {
+                let optional = src.optional && !(src.presence && self.is_three_state(h.ty));
+                (n, h, optional)
+            })
+            .collect()
     }
 
     /// Give the sources `lets` declares a reference of their own (`crate::spread_sources`).
@@ -226,7 +243,7 @@ impl FnCx<'_, '_> {
         let boxed = self.box_value_dynamic(held, any, crate::any::Dynamic::Any);
         self.typed_proxy_branch = outer;
         let boxed = ty::Any::of(boxed.ok()?);
-        let taken = std::mem::take(&mut self.rest_taken);
+        let taken = std::mem::take(&mut self.spread_read.taken);
         let taken = ty::Str::of(self.keys_lit(&taken, span));
         let names = names.map(|names| ty::Str::of(self.keys_lit(names, span)));
         // A trap's error is never a compile error (`FnCx::proxy_field_src`).

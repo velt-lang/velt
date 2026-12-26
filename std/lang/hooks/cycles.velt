@@ -42,12 +42,12 @@ import { dropSet, isEmpty, untrackAll } from "./cycles_walks";
 import * as ts from "./cycles_roots";
 import { numberOf, setWord } from "./cycles_slots";
 import { setTable } from "./cycles_table";
-import { DUE, STATE } from "./cycles_due";
+import { DUE, isLocked, STATE } from "./cycles_due";
 import { xferActive } from "./transfer";
 import { ownerSet, setTaskEnd, takeTaskSet, taskSet } from "#cycles-owner";
 
 export { cycleCollections, cycleFreed } from "./cycles_stats";
-export { cycleHold, cycleSafepoint, cycleUnhold } from "./cycles_due";
+export { cycleHold, cycleLocked, cycleSafepoint, cycleUnhold, cycleUnlocked } from "./cycles_due";
 
 /**
  * Sets the program's table of cycle-capable types: `n` pairs `(trace, descriptor)` at `src`.
@@ -87,11 +87,12 @@ export function cycleCollectDue(): void {
  * it joins the running owner's set. Every cyclic garbage group has such a member (the release
  * of its last reference from outside left it shared), so the set holds one of each; a
  * collection adds what they reach (`visit`). It never collects: the release may be one of a drop
- * or of a container's change, whose objects cannot be traced.
+ * or of a container's change, whose objects cannot be traced. Under a lock nothing joins
+ * (`cycleLocked`).
  */
 @noInline
 export function cycleAdopt(obj: usize, desc: usize): void {
-  if (xferActive()) {
+  if (xferActive() || isLocked()) {
     return;
   }
   const set = ownerSet();

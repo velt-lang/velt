@@ -10,37 +10,38 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use executor_ways::{Way, WAYS};
 use no_window::command;
 
+mod executor_ways;
 mod no_window;
 mod test_dir;
 
-/// `src` built and run with `VELT_THREADS=1`, which must exit with
-/// `code`: its stdout, and its binary.
-fn build_and_run(dir: &Path, name: &str, src: &str, code: i32) -> (String, Vec<u8>) {
-    build_and_run_on(dir, name, src, code, "1")
+/// `src` built with the executor `way` and run with `VELT_THREADS=1`, which must exit with `code`:
+/// its stdout, and its binary.
+fn build_and_run(dir: &Path, name: &str, src: &str, code: i32, way: Way) -> (String, Vec<u8>) {
+    build_and_run_on(dir, name, src, code, "1", Some(way))
 }
 
-/// [`build_and_run`] with `VELT_THREADS=threads`.
+/// [`build_and_run`] with `VELT_THREADS=threads`; without a `way`, as the environment says.
 fn build_and_run_on(
     dir: &Path,
     name: &str,
     src: &str,
     code: i32,
     threads: &str,
+    way: Option<Way>,
 ) -> (String, Vec<u8>) {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
     let suffix = if cfg!(windows) { ".exe" } else { "" };
     let exe = dir.join(format!("{name}_std{suffix}"));
-    let o = command(env!("CARGO_BIN_EXE_velt"))
-        .arg("build")
-        .arg(&file)
-        .arg("-o")
-        .arg(&exe)
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    let mut velt = command(env!("CARGO_BIN_EXE_velt"));
+    velt.arg("build").arg(&file).arg("-o").arg(&exe);
+    if let Some(way) = way {
+        way.set(&mut velt);
+    }
+    let o = velt.current_dir(dir).output().unwrap();
     let stderr = String::from_utf8_lossy(&o.stderr);
     assert!(o.status.success(), "{name}: {stderr}");
     let out = run_exe(&exe, threads, code, name);
@@ -77,38 +78,26 @@ fn std_builds_here() -> bool {
     cfg!(any(unix, windows))
 }
 
-/// What marks std function `function` in a built program: its name, or on Windows, where a PE
-/// file names no functions and a debug build's PDB only the exported ones, the panic locations
-/// its file's code carries (`std/lang/hooks/sched.velt:line:col`).
-fn marker(function: &str) -> String {
-    if cfg!(windows) {
-        "std/lang/hooks/sched.velt:".to_string()
-    } else {
-        function.to_string()
-    }
-}
-
-fn contains(hay: &[u8], needle: &[u8]) -> bool {
-    hay.windows(needle.len()).any(|w| w == needle)
-}
-
 /// Builds and runs `src`, exiting with `code`: it prints `want`, and has the executor's timers.
 fn prints(name: &str, src: &str, want: &str, code: i32) {
     if !std_builds_here() {
         return;
     }
     let dir = test_dir::TestDir::new();
-    let (std, std_bin) = build_and_run(dir.path(), name, src, code);
-    assert_eq!(std, want, "{name}");
     let hook = if src.contains("sleep(") {
         "schedSleep"
     } else {
         "schedTimerTurn"
     };
-    assert!(
-        contains(&std_bin, marker(hook).as_bytes()),
-        "{name}: no {hook}"
-    );
+    for way in WAYS {
+        let (std, std_bin) = build_and_run(dir.path(), name, src, code, way);
+        assert_eq!(std, want, "{name} ({way:?})");
+        assert_ne!(
+            way.has(&std_bin, hook),
+            Some(false),
+            "{name} ({way:?}): no {hook}"
+        );
+    }
 }
 
 const BUSY: &str = "function busy(ms: number) {
@@ -373,12 +362,14 @@ async function main() {{
 }}
 "
     );
-    let (std, std_bin) = build_and_run(dir.path(), "sleep_timer", &src, 0);
-    assert_eq!(
-        std, "sleep 2\ntimeout 10\ntimeout 8\nspawned sleep 2\n",
-        "the executor in Velt"
-    );
-    assert!(contains(&std_bin, marker("schedSleep").as_bytes()));
+    for way in WAYS {
+        let (std, std_bin) = build_and_run(dir.path(), "sleep_timer", &src, 0, way);
+        assert_eq!(
+            std, "sleep 2\ntimeout 10\ntimeout 8\nspawned sleep 2\n",
+            "the executor in Velt ({way:?})"
+        );
+        assert_ne!(way.has(&std_bin, "schedSleep"), Some(false), "{way:?}");
+    }
 }
 
 /// A task pinned to a worker of the runtime runs its timers there: the callback that resolves its
@@ -428,7 +419,7 @@ async function main() {
 ";
     let want =
         "pinned timeout fired\npinned fire-and-forget\nworker timeout 400\npinned slept 2000\n2\n";
-    let (out, _) = build_and_run_on(dir.path(), "pinned_timer", src, 0, "2");
+    let (out, _) = build_and_run_on(dir.path(), "pinned_timer", src, 0, "2", None);
     assert_eq!(out, want);
     let suffix = if cfg!(windows) { ".exe" } else { "" };
     let exe = dir.path().join(format!("pinned_timer_std{suffix}"));
@@ -510,7 +501,7 @@ fn timer_goldens_run_in_node_order_on_several_workers() {
         let want = std::fs::read_to_string(dir_of.join(format!("{name}.out")))
             .unwrap()
             .replace("\r\n", "\n");
-        let (out, _) = build_and_run_on(dir.path(), name, &src, 0, "4");
+        let (out, _) = build_and_run_on(dir.path(), name, &src, 0, "4", None);
         assert_eq!(out, want, "{name}, 4 workers");
         let exe = dir.path().join(format!("{name}_std"));
         for threads in ["4", "2"] {
@@ -562,7 +553,7 @@ async function main() {
 }
 ";
     let want = "fired during the spin\n";
-    let (out, _) = build_and_run_on(dir.path(), "busy_end", src, 0, "4");
+    let (out, _) = build_and_run_on(dir.path(), "busy_end", src, 0, "4", None);
     assert_eq!(out, want);
     let exe = dir.path().join("busy_end_std");
     for threads in ["4", "2"] {
@@ -634,7 +625,7 @@ fn a_sleep_due_after_a_held_turn_waits_for_it() {
         ("held_queued", true, "blocked done\nt40\n0 of 9 early\n"),
         ("held_alone", false, "blocked done\n0 of 9 early\n"),
     ] {
-        let (out, _) = build_and_run_on(dir.path(), name, &held_turn_src(t40), 0, "4");
+        let (out, _) = build_and_run_on(dir.path(), name, &held_turn_src(t40), 0, "4", None);
         assert_eq!(out, want, "{name}");
         let exe = dir.path().join(format!("{name}_std{suffix}"));
         for threads in ["4", "8"] {

@@ -287,7 +287,8 @@ pub struct LowerOptions<'a> {
     /// `None`: the host's.
     pub target: Option<&'a str>,
     /// Share generic instances by shape (docs/internals/design/shape-sharing.md): debug builds.
-    /// `VELT_SHAPES=off` / `all` overrides it.
+    /// `VELT_SHAPES=off` / `all` overrides it. The members of a value held as `any` are found in a
+    /// table of names then too, whatever that says (lower/key_rows.rs).
     pub shapes: bool,
     /// The code generator has no CPU extension's instructions (Cranelift): every
     /// `velt_simd_has_<ext>` is false in this build, so what only such a check reaches is not
@@ -327,6 +328,16 @@ pub struct LowerOptions<'a> {
     /// `VELT_DEBUG_PROXY` set, it prints its counted, weak-capable, cycle-capable and proxiable
     /// types. Off, nothing is printed, so those lines are always the program's own (#3633).
     pub debug_report: bool,
+    /// A native build that may link the executor's prebuilt object (velt_common
+    /// `prebuilt::executor_object`), or the object's own world: the executor's hooks are entry
+    /// points, which track no caller (lower/track_caller.rs), and the process statics it shares
+    /// go by their symbols (lower/static_atomic.rs), whether or not the build finds the object.
+    /// WebAssembly's programs always are.
+    pub executor_object: bool,
+    /// The program is the world of std's prebuilt object: the functions that can be its entries
+    /// (`velt_sema::entries::is_entry`) are lowered whether or not anything calls them, one that
+    /// tracks its caller also as the instance that takes the call site as its last argument.
+    pub entries: bool,
     /// What each function asked about the whole program (lower/record.rs), given here.
     pub asked: Option<&'a std::cell::RefCell<AskedProgram>>,
 }
@@ -413,7 +424,11 @@ pub fn lower_with_cycle_sites(
     }
 }
 
-pub use lower::{AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED};
+pub use lower::entries::PREFIX as ENTRY_PREFIX;
+pub use lower::{
+    other_types, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED,
+    REFRESH, SLOT_INIT,
+};
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted
 /// (internal bugs may panic with a clear "ICE:" message).

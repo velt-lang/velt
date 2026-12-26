@@ -7,7 +7,7 @@
 //! sema's), so a lookup's answer does not depend on which lookups are running and is
 //! remembered (`Cx::ext_memo`).
 
-use velt_sema::hir::{DefId, TyId, TyKind};
+use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::ice;
 
@@ -26,13 +26,51 @@ pub(super) struct Fit {
 impl super::Cx<'_> {
     /// The impl of `iface<iargs>` for concrete `ty` (or a base class of it): its index.
     pub(super) fn find_impl(&mut self, iface: DefId, iargs: &[TyId], ty: TyId) -> u32 {
-        match self.impl_for(iface, Some(iargs), ty) {
-            Some(f) => f.index,
+        let found = self.impl_for(iface, Some(iargs), ty);
+        match found
+            .map(|f| f.index)
+            .or_else(|| self.impl_by_fields(iface, iargs, ty))
+        {
+            Some(index) => index,
             None => ice(format_args!(
                 "no impl of interface for type `{}`",
                 self.type_name(ty)
             )),
         }
+    }
+
+    /// The impl of `iface` for `ty` at arguments that differ from `iargs` only where no field
+    /// mentions them (`X` of `interface Tag<X> { n: number }`): it reads and writes the same
+    /// fields, and sema makes only one (synth_ifaces/implied.rs).
+    fn impl_by_fields(&mut self, iface: DefId, iargs: &[TyId], ty: TyId) -> Option<u32> {
+        let hir::Def::Interface(def) = self.hir.def(iface) else {
+            return None;
+        };
+        // Methods come before the fields' getters and setters (`<n>`, `<set n>`).
+        if (def.methods.first()).is_some_and(|m| !m.name.starts_with('<')) {
+            return None;
+        }
+        let used: Vec<usize> = (0..iargs.len())
+            .filter(|&k| (def.fields.iter()).any(|f| self.mentions_param(f.ty, k as u32)))
+            .collect();
+        let impls = self.impls_of(iface);
+        for cand in self.self_and_bases(ty) {
+            for &i in impls.iter() {
+                let Some(mut binds) = self.impl_shape(i, None, cand) else {
+                    continue;
+                };
+                let have = &self.hir.imp(i).iface_args;
+                let fits = |k: usize, binds: &mut _| {
+                    (have.get(k)).is_some_and(|&h| self.match_ty(h, iargs[k], binds))
+                };
+                if !self.hir.extension_impls().contains_key(&i)
+                    && used.iter().all(|&k| fits(k, &mut binds))
+                {
+                    return Some(i);
+                }
+            }
+        }
+        None
     }
 
     /// Does interface value type `ty` have an impl of `iface<iargs>` of its own: one that
@@ -143,11 +181,82 @@ impl super::Cx<'_> {
     ) -> Option<Vec<Option<TyId>>> {
         let imp = self.hir.imp(i);
         let mut binds = vec![None; imp.generics as usize];
-        let fits = self.match_ty(imp.ty, ty, &mut binds)
+        let fits = self.fits(imp.ty, ty, &mut binds)
             && iargs.is_none_or(|a| {
-                imp.iface_args.len() == a.len() && self.match_all(&imp.iface_args, a, &mut binds)
+                imp.iface_args.len() == a.len()
+                    && (imp.iface_args.iter().zip(a)).all(|(&x, &y)| self.fits(x, y, &mut binds))
             });
         fits.then_some(binds)
+    }
+
+    /// Is the value's type `ty` what is written as `pat`, whose type parameters it binds? A
+    /// value's type is canonical: `pat` may name another definition of the same shape (`Job<T>`
+    /// beside `Job<number>`), and is that type then too.
+    fn fits(&mut self, pat: TyId, ty: TyId, binds: &mut Vec<Option<TyId>>) -> bool {
+        let before = binds.clone();
+        if self.match_ty(pat, ty, binds) {
+            return true;
+        }
+        *binds = before;
+        if binds.is_empty() || !self.mentions_params(pat) {
+            return self.canon(pat) == ty;
+        }
+        // What its parameters stand for, bound before (by the type an implementation is for) or
+        // here, whatever else differs: with them it is the type, or not.
+        self.bind_params(pat, ty, binds);
+        if binds.iter().all(Option::is_none) {
+            return false;
+        }
+        let unknown = self.intern(TyKind::Error);
+        let known: Vec<TyId> = binds.iter().map(|b| b.unwrap_or(unknown)).collect();
+        self.subst(pat, &known) == ty
+    }
+
+    /// Binds the parameters of `pat` not yet bound to the parts of `ty` in their places.
+    fn bind_params(&self, pat: TyId, ty: TyId, binds: &mut Vec<Option<TyId>>) {
+        let mut all = |xs: &[TyId], ys: &[TyId]| {
+            for (&x, &y) in xs.iter().zip(ys) {
+                self.bind_params(x, y, binds);
+            }
+        };
+        match (self.raw_kind(pat), self.raw_kind(ty)) {
+            (TyKind::Param(n), _) => {
+                if let Some(b) = binds.get_mut(*n as usize) {
+                    b.get_or_insert(ty);
+                }
+            }
+            (TyKind::Adt(a, xs), TyKind::Adt(b, ys)) | (TyKind::Dyn(a, xs), TyKind::Dyn(b, ys))
+                if a == b =>
+            {
+                all(xs, ys);
+            }
+            (TyKind::Tuple(xs), TyKind::Tuple(ys)) => all(xs, ys),
+            (TyKind::Array(x), TyKind::Array(y))
+            | (TyKind::Option(x, _), TyKind::Option(y, _))
+            | (TyKind::Shared(x), TyKind::Shared(y))
+            | (TyKind::Ptr(x), TyKind::Ptr(y)) => all(&[*x], &[*y]),
+            (TyKind::Result(a, b), TyKind::Result(c, d))
+            | (TyKind::Map(a, b), TyKind::Map(c, d))
+            | (TyKind::Promise(a, b), TyKind::Promise(c, d)) => all(&[*a, *b], &[*c, *d]),
+            (
+                TyKind::FnPtr {
+                    params,
+                    ret,
+                    throws,
+                    ..
+                },
+                TyKind::FnPtr {
+                    params: ps,
+                    ret: r,
+                    throws: t,
+                    ..
+                },
+            ) => {
+                all(params, ps);
+                all(&[*ret, *throws], &[*r, *t]);
+            }
+            _ => {}
+        }
     }
 
     /// The bounds of `extend` impl `i` with its type parameters bound to `binds`: per bound,

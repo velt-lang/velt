@@ -265,8 +265,8 @@ pub(crate) const GOLDEN_FAMILIES: &[&str] = &[
 /// modules (`from "velt/fs"`), or when it declares C functions (`declare c`) or has a
 /// `// requires:` line (an OS, symbolic links).
 pub(crate) const OS_MODULES: &[&str] = &[
-    "db", "dev", "ffi", "fs", "host", "io", "native", "net", "os", "process", "simd", "sync",
-    "task", "test", "time",
+    "dev", "ffi", "fs", "host", "io", "native", "net", "os", "process", "simd", "sync", "task",
+    "test", "time",
 ];
 
 /// Whether a golden's source makes it OS-sensitive ([`OS_MODULES`], `declare c`, `// requires:`).

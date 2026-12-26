@@ -144,21 +144,45 @@ impl FnLower<'_, '_> {
         self.counted_free(p, payload);
     }
 
-    /// `Intrinsic::MayBeUndefined` of the path `e`: whether it is the `undefined` box, `false`
-    /// for a type that never holds it (`never_undefined`).
+    /// `Intrinsic::MayBeUndefined` of the path `e`: whether it is the `undefined` box, or the
+    /// `undefined` of a union (undefined_union.rs), also of the one `e` is a member of. `false`
+    /// for a type that never holds either (`never_undefined`).
     pub(super) fn maybe_undefined(&mut self, e: &hir::Expr) -> Operand {
         if self.never_undefined(e) {
             return Operand::Const(Const::Bool(false), Ty::Bool);
         }
-        let p = self.place_expr(e);
-        self.is_undefined_array(Operand::Copy(p))
+        if self.undefined_union_of(e).is_none() {
+            let (p, t) = (self.place_expr(e), self.sub(e.ty));
+            return self.slot_empty(p, t);
+        }
+        let out = Place::local(self.temp(Ty::Bool));
+        let no = || Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool));
+        let mut after = None;
+        if let Some((union, t)) = self.undefined_union_of(e) {
+            let p = self.place_expr(union);
+            after = Some(self.when_slot_empty(&p, t, |lw| {
+                let yes = Operand::Const(Const::Bool(true), Ty::Bool);
+                lw.assign(out.clone(), Rvalue::Use(yes));
+            }));
+        }
+        let t = self.sub(e.ty);
+        let is = match self.may_be_undefined(t) {
+            true => {
+                let p = self.place_expr(e);
+                Rvalue::Use(self.slot_empty(p, t))
+            }
+            false => no(),
+        };
+        self.assign(out.clone(), is);
+        self.unset_join(after);
+        Operand::Copy(out)
     }
 
     /// Whether `e`'s type never holds the `undefined` box: `MayBeUndefined(e)` is `false`, and
     /// sema's `If` on it lowers only its other branch, the code of a program without the box.
     pub(super) fn never_undefined(&mut self, e: &hir::Expr) -> bool {
         let t = self.sub(e.ty);
-        !self.cx.may_be_undefined_array(t)
+        !self.may_be_undefined(t) && self.undefined_union_of(e).is_none()
     }
 
     /// Whether the array pointer `p` is the `undefined` box.

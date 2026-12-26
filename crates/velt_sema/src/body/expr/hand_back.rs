@@ -394,7 +394,7 @@ fn runs_nothing(e: &mut hir::Expr) -> bool {
 }
 
 /// Does one of `args` assign local `l` itself (`s.add(s = other)`)?
-fn assigns(args: &mut [hir::Expr], l: LocalId) -> bool {
+pub(super) fn assigns(args: &mut [hir::Expr], l: LocalId) -> bool {
     let mut found = false;
     for a in args {
         visit::exprs_in(a, &mut |e| {

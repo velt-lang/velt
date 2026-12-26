@@ -1,0 +1,16 @@
+// `main`, which runs already, takes a pair apart that a function in another file returns. The function
+// returns a literal, then a variable (step 2), then a literal again (step 3): each time only it is
+// swapped, and the program goes on. The cast makes every such pair an object.
+import { pair } from "./pair";
+
+type Box = { at: [number, string[]]; name?: string };
+
+async function main() {
+  const held: any = { at: [1, ["a"]], z: 1 };
+  const box = held as Box;
+  for (let i = 0; i < 100000; i++) {
+    const [size, names] = pair(box.at[0]);
+    console.log(`${size} ${names.join(" ")}`);
+    await sleep(50);
+  }
+}

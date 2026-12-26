@@ -1,0 +1,36 @@
+// @jsxImportSource ./_jsx_props
+// The props object of an element whose names are known is a shaped record, as an object literal's
+// is: the factory sees the names in the order written, each value is evaluated in its place, also
+// around a `key`, and a spread, a name written twice, an index, or many names are as before
+// (#379).
+function log<T>(name: string, v: T): T {
+  order.push(name);
+  return v;
+}
+const order: string[] = [];
+function Comp(props: { a?: number; b?: string; c?: unknown; title?: string; children?: any }): string {
+  return "never called by this runtime";
+}
+const some = { a: 1, title: "t" };
+const maybe: { a: number; title?: string } = { a: 2 };
+const record: Record<string, any> = { x: 1, y: [2] };
+
+function main() {
+  console.log(<div />);
+  console.log(<div id="one" />);
+  console.log(<div id="one" class="two" data-x={3} aria-label="l">text</div>);
+  console.log(<Comp a={log("a", 1)} key={log("key", "k")} b={log("b", "x")}>{log("child", 5)}</Comp>);
+  console.log(order.join());
+  console.log(<Comp key="first" a={1} />, <Comp a={1} key="last" />);
+  console.log(<Comp c={undefined} a={0}><i /><b title="in" /></Comp>);
+  console.log(<div {...some} class={log("class", "after")} />, <div {...some} title="after" />);
+  console.log(<div {...maybe} z={1} />, <div {...record} z={1} />);
+  console.log(<div a={1} b={2} c={3} d={4} e={5} f={6} g={7} h={8} />);
+  console.log(<div a={1} b={2} c={3} d={4} e={5} f={6} g={7} h={8} i={9} />);
+  console.log(<div style={{ color: "red", top: 1 }} on={() => 1} list={[1, { n: 2 }]} />);
+  let kept = "";
+  for (let i = 0; i < 3; i++) kept += <Comp a={i} b={`n${i}`} key={`${i}`} />;
+  console.log(kept, order.join());
+}
+
+main();

@@ -12,6 +12,7 @@ mod changes;
 mod cycles;
 mod cycles_keys;
 mod cycles_lint;
+mod cycles_names;
 mod cycles_parts;
 mod cycles_scc;
 mod cycles_sites;
@@ -22,9 +23,11 @@ mod kinds;
 mod locks;
 mod module_reach;
 mod notes;
+mod reads_built;
 pub(in crate::lower) mod refs;
 mod replay;
 mod seed;
+mod set_kinds;
 mod shapes;
 mod told;
 mod transfers;
@@ -126,6 +129,9 @@ pub(super) struct Boxing {
     /// The program reflects on `any` values (velt/reflect): the `any` tables have the
     /// reflection slot (any_reflect.rs).
     pub(super) any_reflect: Known<bool>,
+    /// A record's read through `any` may answer that the key is named as a member every object
+    /// inherits (`ST_NAMED`): the place that reads asks again (any_named_get.rs).
+    pub(super) any_named_reads: Known<bool>,
     /// The program converts an `any` to a number (`Intrinsic::AnyToNumber`, an operator on
     /// `any`): every `any` table has the `ToNumber` slot, not only those of primitives
     /// (any_number.rs).
@@ -184,6 +190,10 @@ pub(super) struct Boxing {
     /// The program has weak maps (or a weak `object`): the weak core walks trace glue.
     pub(super) weak_graph: Known<bool>,
     pub(super) dyn_types: Set<TyId>,
+    /// The class hierarchies (by root class) with an object some dynamic value holds, in a program
+    /// that writes fields by names its run knows: such a write can reach no other class's
+    /// (replaceable.rs `written_by_name`). Empty in every other program.
+    pub(super) any_held: Set<DefId>,
     /// The function types values held as `any` have, of those a closure calling one of them looks
     /// for (any_same_fn.rs). Empty in a program where none is held.
     pub(super) direct_fns: Set<TyId>,
@@ -241,12 +251,20 @@ pub(super) struct Boxing {
     /// of, counted, whose count word may carry the frozen mark. Empty in a program that freezes
     /// no array.
     pub(super) frozen_arrays: Set<TyId>,
+    /// The function types with a parameter at `never` that a function may be held as which takes
+    /// another type there (never_seen.rs): a call through one asks the function's code.
+    pub(super) never_fns: Set<TyId>,
     /// The value types of the program's `RwLock`s, the lock set they reach (class hierarchies
     /// by root, other counted types), and those whose `read` is exclusive (locks.rs).
     pub(super) lock_values: Set<TyId>,
     pub(super) lock_roots: Set<DefId>,
     pub(super) lock_boxes: Set<TyId>,
     pub(super) lock_exclusive: Set<TyId>,
+    /// Those of `lock_values` whose readers build tracked objects around what the lock holds
+    /// (reads_built.rs).
+    pub(super) lock_builds: Set<TyId>,
+    /// The generators a `read` may run (reads_built.rs `note_generator`).
+    pub(super) gens_ask: Set<DefId>,
     /// Code that runs in a `read` callback calls a function value (or another function through
     /// a pointer): every type a shared read reaches is counted (locks.rs `count_reached`).
     pub(super) read_indirect: Known<bool>,
@@ -254,7 +272,7 @@ pub(super) struct Boxing {
 
 impl Boxing {
     /// The sets of types (not of class hierarchies) the counted types are made of (shape/).
-    pub(super) fn ty_sets(&self) -> [&Set<TyId>; 15] {
+    pub(super) fn ty_sets(&self) -> [&Set<TyId>; 16] {
         [
             &self.boxes,
             &self.interior,
@@ -271,6 +289,7 @@ impl Boxing {
             &self.lock_values,
             &self.lock_boxes,
             &self.lock_exclusive,
+            &self.lock_builds,
         ]
     }
 
@@ -453,6 +472,7 @@ pub(super) struct Facts {
     any_keys: Note,
     /// An `any` is reflected on.
     any_reflect: Note,
+    any_named_reads: Note,
     /// An `any` is converted to a number.
     any_number: Note,
     /// An async context is entered.
@@ -481,6 +501,8 @@ pub(super) struct Facts {
     pub(super) weak_object: Note,
     /// Concrete types an `any` table was built for: the types dynamic values hold.
     pub(super) dyn_types: Notes<TyId>,
+    /// Those of them a value is held at, not only compared with (`Cx::vtable_compared`).
+    pub(super) dyn_held: Notes<TyId>,
     /// The function types looked for in values held as `any` (`Boxing::direct_fns`).
     fns_asked: Notes<TyId>,
     /// Concrete types converted to `object` straight from a typed value.
@@ -501,6 +523,9 @@ pub(super) struct Facts {
     pub(super) proxy_reads: Notes<(TyId, TyId)>,
     /// Array types an `any` is converted to in the program's own code (array_view.rs).
     pub(super) array_view_targets: Notes<TyId>,
+    /// Array and tuple types of the items passed to `push` and the like of an array held as `any`
+    /// (item_views.rs).
+    pub(super) item_views: Notes<TyId>,
     /// Record types an `any` is converted to with `any` values in the program's own code
     /// (record_view.rs).
     pub(super) record_view_targets: Notes<TyId>,
@@ -517,6 +542,14 @@ pub(super) struct Facts {
     pub(super) lock_values: Notes<TyId>,
     /// Code in read mode called a function through a pointer (`Boxing::read_indirect`).
     pub(super) read_indirect: Note,
+    /// The classes code in read mode makes objects of, and those code that asks its mode does
+    /// (reads_built.rs).
+    pub(super) made_in_read: Notes<TyId>,
+    pub(super) made_asked: Notes<TyId>,
+    /// Code in read mode called a function that asks its mode, or one through a pointer.
+    pub(super) read_asks: Note,
+    /// The generators of `Boxing::gens_ask`.
+    pub(super) gens_ask: Notes<DefId>,
     /// Closure environments built, `(key, closure, type arguments)`: the key is the function
     /// type the closure was made at (cycles_keys.rs; `None`: a generic closure's own type).
     pub(super) closure_envs: Notes<(Option<CycleKey>, DefId, Vec<TyId>)>,
@@ -532,6 +565,8 @@ pub(super) struct Facts {
     pub(super) gen_frames: Notes<(TyId, DefId, Vec<TyId>)>,
     /// The array types `Intrinsic::Freeze` was given (`Boxing::frozen_arrays`).
     pub(super) frozen_arrays: Notes<TyId>,
+    /// The function types of `Boxing::never_fns`.
+    pub(super) never_fns: Notes<TyId>,
 }
 
 impl Cx<'_> {
@@ -556,6 +591,7 @@ impl Cx<'_> {
         next.any_identity |= self.facts.any_identity.get();
         next.any_writes |= self.facts.any_set.get();
         next.any_try_writes |= self.facts.any_try_set.get();
+        self.close_any_held(&mut next);
         next.any_members |= self.facts.any_member_call.get();
         next.any_has |= self.facts.any_has.get();
         next.shared_fns |= self.facts.shared_fns.get();
@@ -564,6 +600,7 @@ impl Cx<'_> {
         next.array_owners |= self.facts.array_owners.get();
         next.any_keys |= self.facts.any_keys.get();
         next.any_reflect |= self.facts.any_reflect.get();
+        next.any_named_reads |= self.facts.any_named_reads.get();
         next.any_number |= self.facts.any_number.get();
         next.contexts
             .set((next.contexts.get()).or_else(|| self.facts.contexts.iter().min().copied()));
@@ -606,6 +643,7 @@ impl Cx<'_> {
         next.boxes
             .extend(self.facts.identity_borrows.iter().copied());
         self.close_tuples(&mut next);
+        self.close_item_views();
         // Before the proxies: a record view's type is not proxiable (`proxiable_in`).
         self.close_record_views(&mut next);
         self.close_record_shaped(&mut next);
@@ -617,6 +655,8 @@ impl Cx<'_> {
         next.frozen_arrays
             .extend(self.facts.frozen_arrays.iter().copied());
         work.extend(self.facts.frozen_arrays.iter().copied());
+        next.gens_ask.extend(self.facts.gens_ask.iter().copied());
+        next.never_fns.extend(self.facts.never_fns.iter().copied());
         // The array type of a field a constructor may leave unset is counted: only a boxed
         // array's slot holds the `undefined` box, which the program's tests of it find
         // (undefined_array.rs), whether or not the program shares such an array.
@@ -672,11 +712,13 @@ impl Cx<'_> {
                     // that reads it (`Cx::tracked_class`) costs no pass of its own.
                     let started = std::mem::replace(&mut self.boxing, next);
                     let (cycles, _, disposed) = self.cycle_analysis(false);
+                    let builds = self.reads_built(&cycles);
                     next = std::mem::replace(&mut self.boxing, started);
                     work.extend(disposed.into_iter().filter(|t| !seen.contains(t)));
                     if !work.is_empty() {
                         continue;
                     }
+                    next.lock_builds.extend(builds);
                     next.cycles = cycles::ClosedCycles(Some(cycles));
                     return next;
                 }

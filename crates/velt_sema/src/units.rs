@@ -64,9 +64,10 @@ pub struct Summaries {
     /// The unit's code that reads a `shared` value (`Ctx::frozen_reads`, [`app_reads_shared`]).
     pub(crate) shared_readers: Users,
     /// What each of the unit's functions gives a type an error set from (`FnCx::throw_check`: a
-    /// `catch` variable, a call's `Promise<T, E>`): the program may make it throw more
-    /// (`throws::std_callers`), and the function is then checked again ([`glue`]).
-    pub(crate) typed_throws: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::defs::ThrowSrc>>,
+    /// `catch` variable, a call's `Promise<T, E>`), with the error type given: the program may
+    /// make it throw more (`throws::std_callers`), and the function is then checked again
+    /// ([`glue`]).
+    pub(crate) typed_throws: rustc_hash::FxHashMap<crate::hir::DefId, Vec<TypedThrow>>,
     /// The unit's functions whose bodies asked whether the program has `Proxy`: std's stage
     /// checks most as a program that doesn't load it has them (`FnCx::uses_proxy`), and a
     /// program whose answer differs checks them again ([`glue`]).
@@ -150,6 +151,9 @@ pub struct Summaries {
     /// member, by union: those a view made of the union concerns (`union_views::finish`).
     pub(crate) union_uses: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>>,
 }
+
+/// A source of what a function throws, and the error type its body gave something from it.
+pub(crate) type TypedThrow = (crate::defs::ThrowSrc, Option<crate::hir::TyId>);
 
 /// The code of a unit that uses something a program pays for when its own code, or std code it
 /// has, uses it. std's stage checks all of std, so that std uses it says nothing of a program.
@@ -239,6 +243,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
             // What a hint may name (`throws::hints`): the definitions collected, before the
             // bodies make closures.
             cx.collected_defs = cx.defs.len();
+            crate::body::iface_defaults(cx, 0);
             crate::decorators::check(cx, 0);
             crate::body::expr::virtual_defaults::build_fill_bodies(cx, 0);
             crate::body::check_bodies(cx);
@@ -278,6 +283,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         let from = crate::collect::collect_app(cx, &app);
         cx.collected_defs = cx.defs.len();
         cx.move_hints(from.defs as usize);
+        crate::body::iface_defaults(cx, from.defs);
         crate::decorators::check(cx, from.defs);
         crate::global_this::declare(cx);
         // What a check that expects views demands, as a whole-program check does before its
@@ -288,8 +294,14 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
             return;
         }
         crate::body::check_added(cx, from);
+        // Before std's glue is looked for, a walk over what the program reaches.
+        crate::expansive_types::check_early(cx);
+        if cx.objects.endless {
+            return;
+        }
         glue::check(cx, from.defs);
         crate::body::finish_bodies(cx, from.defs);
+        crate::field_inference::converted_partials(cx);
     });
     cx.unit_sums.declared_now = false;
     if cx.units_stage == Stage::Both {
@@ -337,20 +349,23 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // program's question: its std code's, not all of std's (`app_reads_shared`).
     cx.frozen_reads = false;
     cx.fn_sites.any_calls = false;
+    cx.fn_sites.fn_methods = false;
+    cx.fn_sites.takes_errors = false;
     cx.fn_sites.any_promises = false;
     if let Some(a) = &mut cx.any {
-        (a.members, a.used) = (false, false);
+        a.members = false;
     }
     // The declared modes of what std's inference raised, for the app's bodies (`modes`).
     modes::keep_declared(cx);
     cx.unit_sums.trap_sites = cx.std_trap_sites();
+    // The hooks std's own bodies asked for: a program has those of the std code it reaches.
+    cx.lazy.forget_asked();
     // What std's stage found of the program's own code (none of it) is asked again by the app's.
     cx.object_copies = std::mem::take(&mut cx.unit_sums.copies);
     cx.unit_sums.copies_lens = crate::object_copies::units_reached::lens(&cx.object_copies);
     cx.unit_sums.body_spans = crate::object_copies::units_reached::body_spans(cx);
     cx.object_copies.makes_proxies = None;
     cx.object_copies.trap_proxies = None;
-    cx.object_copies.names_any = None;
     cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);
     cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
