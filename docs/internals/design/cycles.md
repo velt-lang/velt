@@ -686,7 +686,7 @@ type or array type on it, once one of those was released while shared. These cyc
 | a generator object (`a.g = gen(a)`) | not tracked |
 | a large cycle behind a lock, dropped by a callback that may reach tracked objects outside the lock, or by one a panic leaves | the search of that callback's own set is bounded, and after a panic there is none |
 | a cycle behind a lock with an object whose drop may run code of the program | no such code runs in a search under a lock |
-| a lock-set or freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too | its count word carries other marks |
+| a lock-set or freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too; an object type or an array type that the value of an `RwLock` holds | its count word carries other marks |
 
 **In std.** The collector is written in std next to the weak core it generalizes
 (`std/lang/hooks/weak*.velt`), not in `velt_rt`. Lowering reaches it through std hooks, as it
