@@ -107,11 +107,11 @@ pub(crate) fn has_keyed_types(cx: &Ctx) -> bool {
     live.kinds & map != 0 || record.is_some_and(|r| live.adts.contains(&r))
 }
 
-/// Notes what `d`, walked into `w` (its values held as `any` from `into_any` on), writes through
-/// `any`, and whether it is the program's own code and makes a proxy. std's code may hold one in
+/// Notes what `d`, walked into `w` (its values held as `any` from `into_any` on), captures and
+/// writes through `any`, and whether it is the program's own code and makes a proxy. std's code may hold one in
 /// a program that makes none (a promise, `JSON.parse`), whose conversions make no views then.
 pub(super) fn note_dynamic(cx: &mut Ctx, d: DefId, w: &mut Walk, into_any: usize) {
-    super::counted::note_captures(cx, d);
+    cx.lazy.live.captured.extend(w.captured.drain(..));
     let own = program_code(cx, d);
     let mut written = std::mem::take(&mut w.any_written);
     if !own {

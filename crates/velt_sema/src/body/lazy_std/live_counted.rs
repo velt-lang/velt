@@ -6,22 +6,11 @@ use velt_common::std_hooks::Construct;
 
 use super::constructs::{def_name, PROXY_CLASS};
 use crate::ctx::Ctx;
-use crate::hir::{AdtKind, Def, DefId, TyId, TyKind};
+use crate::hir::{AdtKind, DefId, TyId, TyKind};
 
 /// The node of the walk that stands for all closures' environments: a function value's type does
 /// not say which closure it is.
 const CLOSURES: DefId = DefId(u32::MAX);
-
-/// Notes the types that `d` captures, if it is a closure.
-pub(super) fn note_captures(cx: &mut Ctx, d: DefId) {
-    if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
-        let captured = f.captures.iter();
-        let locals = captured.map(|c| &f.body.locals[c.inner.0 as usize]);
-        let live = &mut cx.lazy.live;
-        live.captured
-            .extend(locals.filter(|l| !l.weak).map(|l| l.ty));
-    }
-}
 
 /// Notes the constructs that the fields of the live type `d` demand.
 pub(super) fn note_class(cx: &mut Ctx, d: DefId) {

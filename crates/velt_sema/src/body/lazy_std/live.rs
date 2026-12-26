@@ -209,6 +209,8 @@ pub(crate) struct Walk {
     into_any: Vec<(TyId, TyId)>,
     /// The keys it writes through `any`, `None` for one computed at run time.
     any_written: Vec<Option<String>>,
+    /// The types a closure captures, without those of `weak` captures ([`Live::captured`]).
+    captured: Vec<TyId>,
     /// Values formatted as `console.log` prints them.
     formats: Vec<TyId>,
     /// `console.log` or `console.error` of a float.

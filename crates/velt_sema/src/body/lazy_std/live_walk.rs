@@ -97,6 +97,11 @@ pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> boo
                 w.constructs |= Construct::Transfer.bit();
             }
             w.tasks |= f.is_async;
+            let captured = f
+                .captures
+                .iter()
+                .map(|c| &f.body.locals[c.inner.0 as usize]);
+            (w.captured).extend(captured.filter(|l| !l.weak).map(|l| l.ty));
             let mut v = Guarded {
                 ty,
                 sets,

@@ -84,6 +84,7 @@ impl Walk {
             conversions,
             into_any,
             any_written,
+            captured,
             formats,
             prints_float,
             hidden,
@@ -118,6 +119,7 @@ impl Walk {
         self.conversions.extend(conversions);
         self.into_any.extend(into_any);
         self.any_written.extend(any_written.iter().cloned());
+        self.captured.extend(captured);
         self.formats.extend(formats);
         self.prints_float |= prints_float;
         self.hidden |= hidden;
