@@ -1,0 +1,17 @@
+// check: no leaks
+// A record or a map of `unknown`s, or an object of a generic class, that holds itself is freed, where
+// no class of the program is on a cycle: the type argument alone says that it may hold itself.
+class Box<T> {
+  v: T | null = null;
+}
+
+for (let i = 0; i < 1500; i++) {
+  const r: Record<string, unknown> = { name: "r" + i };
+  r["self"] = r;
+  const m = new Map<string, unknown>();
+  m.set("name", "m" + i);
+  m.set("self", m);
+  const b = new Box<unknown>();
+  b.v = b;
+}
+console.log("done");
