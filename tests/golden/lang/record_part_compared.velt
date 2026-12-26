@@ -1,0 +1,7 @@
+// check: no leaks
+// A part of a record held as `unknown` is the one object also where the program compares the part
+// and never the whole.
+const raw: unknown = JSON.parse('{"id":{"b":1},"rows":[{"n":1}]}');
+const c = raw as { id: { b: number }; rows: { n: number }[] };
+console.log((c.id as unknown) === (raw as any).id, c.rows[0] === (raw as any).rows[0]);
+console.log(new Set<unknown>([(raw as any).id]).has(c.id));

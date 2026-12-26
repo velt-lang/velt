@@ -1,0 +1,4 @@
+interface L { at: { x: number }; n: number }
+const v: any = JSON.parse('{"at":{"x":1},"n":2}');
+const s = v as L; const t = v as L;
+console.log(s === t, s.at === t.at);

@@ -1,0 +1,24 @@
+// check: no leaks
+// A record held as `unknown` or `any` (the objects `JSON.parse` gives without a type are such) is
+// read at an object type that says less than it holds, in a program that writes to none.
+type Flat = { name: string; n: number };
+
+function load(s: string): Flat {
+  const v: unknown = JSON.parse(s);
+  if (typeof v !== "object" || v === null) {
+    throw new Error("no object");
+  }
+  return v as Flat;
+}
+
+const flat = load('{"name":"a","n":1,"more":{"x":[1]}}');
+console.log(flat.name, flat.n);
+
+type Doc = { title: string; owner: { name: string } };
+const raw: unknown = JSON.parse('{"title":"t","owner":{"name":"o","z":1},"rows":[1,2]}');
+const doc = raw as Doc;
+console.log(doc.title, doc.owner.name);
+
+const counts: Record<string, number> = { p: 1, q: 2 };
+const held: unknown = counts;
+console.log((held as { p: number }).p);

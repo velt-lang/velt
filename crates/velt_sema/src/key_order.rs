@@ -280,6 +280,7 @@ pub(crate) fn note_parsed(cx: &mut crate::ctx::Ctx, instances: &[(DefId, Vec<cra
         if !seen.insert(t) {
             continue;
         }
+        cx.object_impls.views.parsed |= cx.dynamic(t).is_some();
         use crate::hir::TyKind as K;
         match cx.ty.kind(t).clone() {
             K::Adt(d, args) => {

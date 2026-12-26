@@ -1,0 +1,8 @@
+// check: no leaks
+// A record held as `unknown` is the one object at an object type also where the program only
+// compares the two.
+type Cfg = { name: string; opts?: { deep: boolean }; by?: string | null };
+const raw: unknown = JSON.parse('{"name":"n","opts":{"deep":false,"q":1},"w":2}');
+const cfg = raw as Cfg;
+console.log(cfg === raw, cfg.name, cfg.opts?.deep, cfg.by === undefined);
+console.log(new Set<unknown>([raw]).has(cfg), JSON.stringify(cfg));

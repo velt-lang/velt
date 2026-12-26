@@ -33,15 +33,22 @@ impl Ctx<'_> {
                 return Some(vec![]);
             }
             // An object it may hold is a view too, where each object type of the program that has
-            // the type's fields is one (`next: null` in the last object of a list).
-            if !self.view_object(core) {
-                return None;
-            }
+            // the type's fields is one (`next: null` in the last object of a list), at each object
+            // type of a union.
+            let members = self.union_members(core).unwrap_or_else(|| vec![core]);
             let mut parts: Vec<(TyId, TyId)> = vec![];
-            let sources = (known.sources).get_or_insert_with(|| self.view_sources());
-            for &s in &*sources {
-                if s != core && self.may_be(s, core) && !parts.contains(&(s, core)) {
-                    parts.push((s, core));
+            for m in members {
+                if self.only_primitives(m) || matches!(self.ty.kind(m), TyKind::Array(_)) {
+                    continue;
+                }
+                if !self.view_object(m) {
+                    return None;
+                }
+                let sources = (known.sources).get_or_insert_with(|| self.view_sources());
+                for &s in &*sources {
+                    if s != m && self.may_be(s, m) && !parts.contains(&(s, m)) {
+                        parts.push((s, m));
+                    }
                 }
             }
             parts.extend(self.open_lists(have, want, known).unwrap_or_default());
@@ -170,7 +177,7 @@ impl Ctx<'_> {
     }
 
     /// Is each value of type `t` a string, a number, a boolean, `null` or `undefined`?
-    fn only_primitives(&mut self, t: TyId) -> bool {
+    pub(super) fn only_primitives(&mut self, t: TyId) -> bool {
         let core = self.view_core(t);
         match self.union_members(core) {
             Some(members) => members.into_iter().all(|m| self.only_primitives(m)),
@@ -229,6 +236,43 @@ impl Ctx<'_> {
     pub(crate) fn note_looked(&mut self, seen: &[(TyId, Span, Seen)]) {
         let targets = self.told_targets();
         self.object_impls.views.looked = self.looked_at(targets, seen);
+        self.object_impls.views.compared = self.compared_among(seen);
+    }
+
+    /// The object types dynamic values are converted to whose values, or one within them, the
+    /// program compares by identity (`Views::compared`).
+    fn compared_among(&mut self, seen: &[(TyId, Span, Seen)]) -> Vec<TyId> {
+        let by = |s: &&(TyId, Span, Seen)| matches!(s.2, Seen::Identity | Seen::Key);
+        let mut types: FxHashSet<TyId> = seen.iter().filter(by).map(|s| s.0).collect();
+        // Beside a value that is dynamic already, any value made one anywhere may be the other.
+        if types.iter().any(|&t| self.dynamic(t).is_some()) {
+            let boxed = seen.iter().filter(|s| matches!(s.2, Seen::Dynamic(_)));
+            types.extend(boxed.map(|s| s.0));
+        }
+        let mut parts = FxHashSet::default();
+        for t in types {
+            parts.extend(self.compared_parts(t, &mut FxHashSet::default()));
+        }
+        parts.retain(|&t| self.is_object_type(t));
+        if parts.is_empty() {
+            return vec![];
+        }
+        let views = &self.object_impls.views;
+        let mut out = views.targets.clone();
+        out.extend(views.members.iter().chain(&views.elements));
+        out.extend(views.given.iter().map(|g| g.0));
+        out.extend(self.instantiated_view_targets());
+        out.sort_unstable();
+        out.dedup();
+        let mut is =
+            |cx: &mut Ctx, x: TyId| parts.contains(&x) || parts.iter().any(|&p| cx.one_type(p, x));
+        let mut known = Holders::default();
+        out.retain(|&t| known.holds(self, t, &mut is));
+        // The parts themselves: what else is seen at one (`Ctx::unkept`).
+        out.extend(parts);
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// Has object type `t`, or one within it, a field of a type that holds others: a union, a

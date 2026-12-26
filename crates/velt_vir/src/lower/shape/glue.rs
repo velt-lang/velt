@@ -121,7 +121,10 @@ impl FnLower<'_, '_> {
         let r = match glue {
             Glue::FromAnyView => self.any_unbox_view(&p, any, ty),
             Glue::FromAnyKept => self.any_unbox_written(&p, ty),
-            Glue::FromAnyViewKept => self.any_unbox_view_kept(&p, ty),
+            Glue::FromAnyViewKept => {
+                self.part_unkept(&p, ty);
+                self.any_unbox_view_kept(&p, ty)
+            }
             _ => self.any_unbox(&p, any, ty),
         };
         if !self.dead() {

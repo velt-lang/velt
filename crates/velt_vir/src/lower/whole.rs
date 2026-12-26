@@ -516,6 +516,10 @@ impl<'h> Views<'h> {
         ListOf("view_uncopied", &self.0.uncopied)
     }
 
+    pub(super) fn unkept(self) -> ListOf<'h, (TyId, TyId)> {
+        ListOf("view_unkept", &self.0.unkept)
+    }
+
     pub(super) fn extended(self) -> ListOf<'h, DefId> {
         ListOf("view_extended", &self.0.extended)
     }
@@ -540,6 +544,7 @@ impl<'h> Views<'h> {
             "view_casts" => self.casts().ask(of),
             "view_getters" => self.getters().ask(of),
             "view_uncopied" => self.uncopied().ask(of),
+            "view_unkept" => self.unkept().ask(of),
             "view_extended" => self.extended().ask(of),
             "view_strings" => self.strings().ask(of),
             // (What it has is an answer of its own: any_set_tested.rs.)

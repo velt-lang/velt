@@ -1,0 +1,90 @@
+// check: no leaks
+// A record held as `unknown` or `any` is the one object at an object type it is seen as: what is
+// written to either shows in the other. The objects `JSON.parse` gives without a type are records.
+type Item = { id: number; label?: string; next?: Item };
+type Doc = { name: string; items: Item[]; meta: { by: string | null; n?: number } };
+
+const raw: unknown = JSON.parse(
+  '{"name":"d","items":[{"id":1,"next":{"id":2}},{"id":3,"x":1}],"meta":{"by":null},"more":true}',
+);
+const doc = raw as Doc;
+doc.name += "!";
+doc.items[0].id = 10;
+doc.items[0].next!.label = "deep";
+doc.items.push({ id: 5 });
+doc.meta.n = 4;
+doc.meta.by = "me";
+console.log(JSON.stringify(raw), (raw as Doc) === doc);
+for (const it of doc.items) {
+  it.id++;
+}
+delete doc.meta.n;
+console.log(JSON.stringify(doc), Object.keys(doc).join(), "more" in doc);
+console.log(doc.items.map((i) => i.id).join(), doc.items[1].next === undefined);
+const copy = { ...doc.meta, z: 1 };
+copy.by = "other";
+console.log(doc.meta.by, JSON.stringify(copy));
+
+// A type with fewer members than the text, and a record written in the program.
+(raw as { name: string }).name = "again";
+console.log(doc.name);
+const counts: Record<string, number> = { a: 1, b: 2 };
+const seen = counts as unknown as { a: number; b?: number; z?: number };
+seen.a = 7;
+seen.z = 3;
+delete seen.b;
+counts.a++;
+console.log(JSON.stringify(counts), seen.a);
+
+// A member of a union, told apart by its literal field, also within an array.
+type Shape =
+  | { kind: "circle"; center: { x: number }; r: number }
+  | { kind: "poly"; points: { x: number }[] };
+const drawn: unknown = JSON.parse(
+  '[{"kind":"circle","center":{"x":1},"r":3},{"kind":"poly","points":[{"x":0},{"x":1}]}]',
+);
+const shapes = drawn as Shape[];
+
+function move(s: Shape): void {
+  switch (s.kind) {
+    case "circle":
+      s.center.x += 10;
+      break;
+    case "poly":
+      for (const p of s.points) {
+        p.x -= 1;
+      }
+      s.points.push({ x: 5 });
+  }
+}
+
+shapes.forEach(move);
+console.log(JSON.stringify(drawn));
+
+// Given without a cast, in a generic function, and in a record, a tuple and a union of a member.
+const given: any = JSON.parse('{"id":1,"q":0}');
+const item: Item = given;
+item.id = 7;
+
+function as<T>(x: unknown): T {
+  return x as T;
+}
+
+as<Item>(given).label = "l";
+console.log(JSON.stringify(given));
+type Held = { by: Record<string, Item>; pair: [number, Item]; u: string | Item };
+const held: unknown = JSON.parse('{"by":{"a":{"id":1}},"pair":[1,{"id":2}],"u":{"id":4}}');
+const h = held as Held;
+h.by.a.id = 10;
+h.pair[1].id = 20;
+if (typeof h.u !== "string") {
+  h.u.id = 40;
+}
+console.log(JSON.stringify(held));
+
+// Members no JSON text has.
+type Hooks = { n: number; done?: () => number; at?: Date };
+const hooks = JSON.parse('{"n":1}') as unknown;
+const k = hooks as Hooks;
+k.n = 5;
+console.log(JSON.stringify(hooks), k.done === undefined);
