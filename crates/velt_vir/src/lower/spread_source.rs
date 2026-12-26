@@ -196,7 +196,7 @@ impl FnLower<'_, '_> {
         }
     }
 
-    fn set_made(&mut self, flag: vir::Local, to: bool) {
+    pub(super) fn set_made(&mut self, flag: vir::Local, to: bool) {
         let v = Operand::Const(vir::Const::Bool(to), Ty::Bool);
         self.assign(Place::local(flag), Rvalue::Use(v));
     }
@@ -379,7 +379,17 @@ impl FnLower<'_, '_> {
             self.switch_to(some);
             let unread = cint(UNREAD.into(), Ty::U8);
             let unread = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, byte, unread));
-            self.branch(unread, next, read);
+            // A function that copies all fields of the object may take it (spread_run.rs).
+            let empty = match self.copies_field(ty, i) {
+                true => self.new_block(),
+                false => next,
+            };
+            self.branch(unread, empty, read);
+            if empty != next {
+                self.switch_to(empty);
+                self.absent_into(fty, &val);
+                self.goto(next);
+            }
             self.switch_to(read);
             let v = self.share_value(Operand::Copy(value), any);
             let tmp = Place::local(self.copy_to_temp(v, avt));
