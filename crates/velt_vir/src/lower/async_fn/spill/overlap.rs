@@ -22,17 +22,19 @@
 use rustc_hash::FxHashMap;
 
 use super::flow::{
-    components, ends_value, has_deref, maybe_written, semantic_edges, stmt_acc, term_acc, Acc,
-    Bits, Susp, Universe,
+    components, ends_value, has_deref, maybe_written, semantic_edges, Acc, Accesses, Bits, Susp,
+    Universe,
 };
 use super::pts::{reach, Set};
 use crate::lower::successors;
-use crate::vir::{Function, Stmt};
+use crate::vir::Function;
 
 #[cfg(test)]
 thread_local! {
     /// Interference rows grown by [`interference`], which tests bound.
     pub(super) static ROW_UNIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Units made, by [`interference`] and its reference.
+    pub(super) static UNITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Blocks visited by [`live_out`].
     pub(super) static LIVE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -64,6 +66,7 @@ impl Interference {
 
 pub(super) fn interference(
     f: &Function,
+    accs: &Accesses,
     pts: &[Set],
     spilled: &Bits,
     s: &Susp,
@@ -77,10 +80,10 @@ pub(super) fn interference(
         memo: FxHashMap::default(),
     };
     let units: Vec<Vec<Unit>> = (0..f.blocks.len())
-        .map(|b| block_units(f, b, &mut reach, starts))
+        .map(|b| touching_units(accs, b, &mut reach, starts))
         .collect();
     let live_out = live_out(f, &units, &s.extra, n);
-    let written_in = written_in(f, s, &u);
+    let written_in = written_in(f, accs, s, &u);
     let mut interf = vec![Bits::new(n); n];
     for (b, us) in units.iter().enumerate() {
         // What is live after each unit, the last first (one set per unit, kept), with `live`
@@ -178,55 +181,63 @@ impl Reach<'_> {
         });
         into.union(r);
     }
+
+    /// May the access `a` change a [`Unit`]: is its local spilled, or can it hold an address?
+    fn touches(&self, a: &Acc) -> bool {
+        let (Acc::Read(p) | Acc::Addr(p) | Acc::Write(p)) = a;
+        let q = p.local.0 as usize;
+        self.u.index(q).is_some() || !self.pts[q].is_empty()
+    }
 }
 
-/// The units of block `b` in order: each statement, then the terminator.
-fn block_units(f: &Function, b: usize, reach: &mut Reach, starts: &Bits) -> Vec<Unit> {
-    let (u, n) = (reach.u, reach.u.len());
-    let blk = &f.blocks[b];
+/// The units of block `b` in order that touch a spilled local, and the last one (the terminator)
+/// always. The others change nothing: none is occupied at one that is not at the unit after it.
+/// What lives through it is live before the next, which either uses it or has it live after too,
+/// and nothing is written in between. Most statements touch no spilled local.
+fn touching_units(accs: &Accesses, b: usize, reach: &mut Reach, starts: &Bits) -> Vec<Unit> {
+    let units = accs.units(b);
+    let last = units.len() - 1;
     let mut out = vec![];
-    let mut add = |accs: Vec<Acc>| {
-        let mut unit = Unit {
-            uses: Bits::new(n),
-            kills: Bits::new(n),
-            writes: Bits::new(n),
-            addrs: Bits::new(n),
-        };
-        for a in accs {
-            match a {
-                Acc::Read(p) => reach.add(p.local.0 as usize, &mut unit.uses),
-                Acc::Addr(p) => {
-                    reach.add(p.local.0 as usize, &mut unit.uses);
-                    if let Some(i) = u.index(p.local.0 as usize).filter(|_| !has_deref(p)) {
-                        unit.addrs.set(i);
-                    }
+    for (i, accs) in units.enumerate() {
+        if i == last || accs.iter().any(|a| reach.touches(a)) {
+            out.push(unit(accs, reach, starts));
+        }
+    }
+    out
+}
+
+/// What the accesses `accs` of a statement or terminator do to the spilled locals.
+fn unit(accs: &[Acc], reach: &mut Reach, starts: &Bits) -> Unit {
+    let (u, n) = (reach.u, reach.u.len());
+    #[cfg(test)]
+    UNITS.with(|c| c.set(c.get() + 1));
+    let mut unit = Unit {
+        uses: Bits::new(n),
+        kills: Bits::new(n),
+        writes: Bits::new(n),
+        addrs: Bits::new(n),
+    };
+    for a in accs {
+        match a {
+            Acc::Read(p) => reach.add(p.local.0 as usize, &mut unit.uses),
+            Acc::Addr(p) => {
+                reach.add(p.local.0 as usize, &mut unit.uses);
+                if let Some(i) = u.index(p.local.0 as usize).filter(|_| !has_deref(p)) {
+                    unit.addrs.set(i);
                 }
-                Acc::Write(p) if has_deref(p) => reach.add(p.local.0 as usize, &mut unit.uses),
-                Acc::Write(p) => {
-                    if let Some(i) = u.index(p.local.0 as usize) {
-                        unit.writes.set(i);
-                        if ends_value(p, starts) {
-                            unit.kills.set(i);
-                        }
+            }
+            Acc::Write(p) if has_deref(p) => reach.add(p.local.0 as usize, &mut unit.uses),
+            Acc::Write(p) => {
+                if let Some(i) = u.index(p.local.0 as usize) {
+                    unit.writes.set(i);
+                    if ends_value(p, starts) {
+                        unit.kills.set(i);
                     }
                 }
             }
         }
-        out.push(unit);
-    };
-    for s in &blk.stmts {
-        add(stmt_accs(s));
     }
-    let mut t = vec![];
-    term_acc(&blk.term, &mut t);
-    add(t);
-    out
-}
-
-fn stmt_accs(s: &Stmt) -> Vec<Acc<'_>> {
-    let mut v = vec![];
-    stmt_acc(s, &mut v);
-    v
+    unit
 }
 
 /// Extended live-out set of every block over the CFG plus the suspension edges.
@@ -284,8 +295,8 @@ fn live_out(f: &Function, units: &[Vec<Unit>], extra: &[(usize, usize)], n: usiz
 }
 
 /// Maybe-written set at the start of every block (semantic CFG, seeded with the inputs).
-fn written_in(f: &Function, s: &Susp, u: &Universe) -> Vec<Bits> {
-    let out = maybe_written(f, s, u);
+fn written_in(f: &Function, accs: &Accesses, s: &Susp, u: &Universe) -> Vec<Bits> {
+    let out = maybe_written(f, accs, s, u);
     let mut ins = vec![Bits::new(u.len()); f.blocks.len()];
     let inputs = u.project(&s.inputs);
     for &b in &s.starts {
@@ -303,6 +314,7 @@ fn written_in(f: &Function, s: &Susp, u: &Universe) -> Vec<Bits> {
 #[cfg(test)]
 pub(super) fn interference_reference(
     f: &Function,
+    accs: &Accesses,
     pts: &[Set],
     spilled: &Bits,
     s: &Susp,
@@ -316,7 +328,10 @@ pub(super) fn interference_reference(
         memo: FxHashMap::default(),
     };
     let units: Vec<Vec<Unit>> = (0..f.blocks.len())
-        .map(|b| block_units(f, b, &mut reach, starts))
+        .map(|b| {
+            let units = accs.units(b);
+            units.map(|a| unit(a, &mut reach, starts)).collect()
+        })
         .collect();
     let nb = f.blocks.len();
     let mut succs: Vec<Vec<usize>> = (f.blocks.iter())
@@ -346,7 +361,7 @@ pub(super) fn interference_reference(
             }
         }
     }
-    let written_in = written_in(f, s, &u);
+    let written_in = written_in(f, accs, s, &u);
     let mut interf = vec![Bits::new(n); n];
     for (b, us) in units.iter().enumerate() {
         let mut after = vec![Bits::new(n); us.len()];
