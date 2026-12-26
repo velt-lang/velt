@@ -71,12 +71,12 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceMod
     let mut adds: Vec<(String, ast::Ident, ast::TypeExpr)> = vec![];
     // (module, key) of each symbol member an asserted literal adds.
     let mut cast_keys: Vec<(usize, String)> = vec![];
-    // Each module scanned on its own (`crate::par`), its findings appended in module order.
+    // Each module scanned on its own, its findings appended in module order.
     let own: Vec<(usize, &SourceModule)> = (modules.iter().enumerate())
         .filter(|(_, m)| !m.is_std)
         .collect();
-    let weight = crate::par::module_weight(own.iter().map(|&(_, m)| m));
-    let scanned = crate::par::map(&own, weight, |&(i, m)| {
+    let work: Vec<_> = own.iter().map(|&(i, m)| (i, m, ())).collect();
+    let scanned = crate::kept_scans::map("defined_props", &work, |&(i, m, ())| {
         let (mut brands, mut adds) = (Brands::default(), vec![]);
         let mut scan = Scan {
             module: i,
@@ -90,12 +90,13 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceMod
         let (strings, asserted) = (scan.strings, scan.asserted);
         (brands, adds, strings, asserted, module_consts(&m.ast))
     });
-    for ((i, _), (found, added, strings, asserted, consts)) in own.iter().zip(scanned) {
+    for ((i, _), scanned) in own.iter().zip(&scanned) {
         let i = *i;
-        brands.sites.extend(found.sites);
-        brands.direct.extend(found.direct);
-        brands.added.extend(found.added);
-        adds.extend(added);
+        let (found, added, strings, asserted, consts) = scanned.as_ref();
+        brands.sites.extend_from_slice(&found.sites);
+        brands.direct.extend_from_slice(&found.direct);
+        brands.added.extend_from_slice(&found.added);
+        adds.extend_from_slice(added);
         // A string constant's key names a string field, which the type declares or not; a key
         // that is not a module constant is reported where the literal is.
         for a in asserted {
@@ -112,7 +113,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceMod
                 }
                 continue;
             }
-            adds.push(a);
+            adds.push(a.clone());
         }
     }
     if adds.is_empty() {

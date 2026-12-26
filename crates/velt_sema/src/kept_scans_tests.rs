@@ -150,3 +150,49 @@ export class Sub extends Base {
     assert_eq!(same(&first, &before), [false; 4]);
     assert_eq!(same(&before, &rewrite(&modules)), [true; 4]);
 }
+
+/// The constants of enums used as values are made once for a module, until it or what is used
+/// elsewhere of its enums changes.
+#[test]
+fn the_rewrite_of_enums_hands_on_the_trees_it_made_before() {
+    let imports = |mut m: SourceModule| {
+        m.imports = vec![("./m0".to_string(), "m0".to_string())].into();
+        m
+    };
+    let user = |used: &str| {
+        imports(module(
+            1,
+            &format!("import {{ A, B }} from \"./m0\"; {used}"),
+        ))
+    };
+    let mut modules = vec![
+        module(0, "export enum A { X, Y } export enum B { Z }"),
+        user("const o = Object.keys(A);"),
+        module(2, "let c = 1;"),
+    ];
+    let mut scans = Scans::default();
+    let mut rewrite = |modules: &[SourceModule]| {
+        let made = with(&mut scans, || crate::enum_keys::rewrite(modules)).expect("it uses one");
+        let fresh = crate::enum_keys::rewrite(modules).expect("the same");
+        for (a, b) in made.iter().zip(&fresh) {
+            assert_eq!(format!("{:?}", a.ast), format!("{:?}", b.ast));
+        }
+        made
+    };
+    let same = |a: &[SourceModule], b: &[SourceModule]| -> Vec<bool> {
+        (a.iter().zip(b))
+            .map(|(a, b)| Arc::ptr_eq(&a.ast, &b.ast))
+            .collect()
+    };
+    let first = rewrite(&modules);
+    assert!(
+        !Arc::ptr_eq(&first[0].ast, &modules[0].ast),
+        "A's constants"
+    );
+    assert_eq!(same(&first, &rewrite(&modules)), [true; 3]);
+    modules[2] = module(2, "let c = 2;");
+    assert_eq!(same(&first, &rewrite(&modules)), [true, true, false]);
+    // The module of the enums is told that the other one is used now, too.
+    modules[1] = user("const o = [Object.keys(A), Object.keys(B)];");
+    assert_eq!(same(&first, &rewrite(&modules)), [false; 3]);
+}

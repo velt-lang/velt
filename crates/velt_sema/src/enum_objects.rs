@@ -37,8 +37,18 @@ const NAMES: &str = "<names ";
 /// The program with the constants of the enums it uses as values (`None`: it uses none so).
 pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Vec<SourceModule>> {
     let own = || modules.iter().filter(|m| !m.is_std);
-    let mut enums = Enums::default();
-    own().for_each(|m| visit::walk_module(&m.ast, &mut enums));
+    let declared = crate::kept_scans::each("enums", modules, |_, m| {
+        let mut declared = Declared::default();
+        if !m.is_std {
+            visit::walk_module(&m.ast, &mut declared);
+        }
+        declared.names
+    });
+    let enums = Enums {
+        names: (declared.iter().flat_map(|names| names.iter()))
+            .map(String::as_str)
+            .collect(),
+    };
     if enums.names.is_empty() {
         return None;
     }
@@ -56,16 +66,17 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Vec<SourceModule>> {
     // The enums each module uses, by the names it has for them.
     let mut used: FxHashSet<String> = FxHashSet::default();
     let mut read: Vec<FxHashSet<String>> = vec![];
-    for m in modules {
+    let values = crate::kept_scans::each("enums: values", modules, |_, m| {
         let mut u = Uses::default();
         if !m.is_std {
             visit::walk_module(&m.ast, &mut u);
         }
+        let values = u.named.into_iter().filter(|(_, (n, members))| n > members);
+        values.map(|(name, _)| name).collect::<Vec<String>>()
+    });
+    for (m, values) in modules.iter().zip(&values) {
         let mut here = FxHashSet::default();
-        for (name, (as_value, members)) in &u.named {
-            if as_value <= members {
-                continue;
-            }
+        for name in values.iter() {
             let sources = enums.named_by(&m.ast, name, &renamed);
             if !sources.is_empty() {
                 here.insert(name.clone());
@@ -77,49 +88,73 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Vec<SourceModule>> {
     if used.is_empty() {
         return None;
     }
+    let used = Arc::new(used);
+    let work: Vec<_> = (modules.iter().zip(read).enumerate())
+        .filter(|(_, (m, _))| !m.is_std)
+        .map(|(i, (m, read))| (i, m, (read, used.clone())))
+        .collect();
+    let made = crate::kept_scans::map("enums: made", &work, |(_, m, (read, used))| {
+        with_constants(m, read, used)
+    });
     let mut out = modules.to_vec();
-    for (m, read) in out.iter_mut().zip(read).filter(|(m, _)| !m.is_std) {
-        // Those of enums in functions first: a function may run before the items after it.
-        let mut inner = Inner {
-            used: &used,
-            made: vec![],
-        };
-        visit::walk_module(&m.ast, &mut inner);
-        let made = inner.made;
-        let is_used = |i: &ast::Item| matches!(&i.kind, I::Enum(e) if used.contains(&e.name.name));
-        if read.is_empty() && made.is_empty() && !m.ast.items.iter().any(is_used) {
-            continue;
+    for ((i, ..), made) in work.iter().zip(&made) {
+        if let Some(made) = made.as_ref() {
+            out[*i] = made.clone();
         }
-        let ast = Arc::make_mut(&mut m.ast);
-        if !read.is_empty() {
-            ast.items.iter_mut().for_each(|i| Rw(&read).item(i));
-        }
-        let mut items = made;
-        for i in std::mem::take(&mut ast.items) {
-            let made = match &i.kind {
-                I::Enum(e) if used.contains(&e.name.name) => constants(e, i.span, false),
-                _ => vec![],
-            };
-            items.push(i);
-            items.extend(made);
-        }
-        ast.items = items;
     }
     Some(out)
 }
 
-/// The names of the program's enums, also of those in functions.
-#[derive(Default)]
-struct Enums<'a> {
-    names: FxHashSet<&'a str>,
+/// `m`, which has the names `read` for enums it uses as values, with the constants of those of its
+/// own enums that are `used` so somewhere (`None`: nothing changes).
+fn with_constants(
+    m: &SourceModule,
+    read: &FxHashSet<String>,
+    used: &FxHashSet<String>,
+) -> Option<SourceModule> {
+    // Those of enums in functions first: a function may run before the items after it.
+    let mut inner = Inner { used, made: vec![] };
+    visit::walk_module(&m.ast, &mut inner);
+    let made = inner.made;
+    let is_used = |i: &ast::Item| matches!(&i.kind, I::Enum(e) if used.contains(&e.name.name));
+    if read.is_empty() && made.is_empty() && !m.ast.items.iter().any(is_used) {
+        return None;
+    }
+    let mut m = m.clone();
+    let ast = Arc::make_mut(&mut m.ast);
+    if !read.is_empty() {
+        ast.items.iter_mut().for_each(|i| Rw(read).item(i));
+    }
+    let mut items = made;
+    for i in std::mem::take(&mut ast.items) {
+        let made = match &i.kind {
+            I::Enum(e) if used.contains(&e.name.name) => constants(e, i.span, false),
+            _ => vec![],
+        };
+        items.push(i);
+        items.extend(made);
+    }
+    ast.items = items;
+    Some(m)
 }
 
-impl<'a> Visit<'a> for Enums<'a> {
+/// The names of a module's enums, also of those in functions.
+#[derive(Default)]
+struct Declared {
+    names: Vec<String>,
+}
+
+impl<'a> Visit<'a> for Declared {
     fn item(&mut self, item: &'a ast::Item) {
         if let I::Enum(e) = &item.kind {
-            self.names.insert(&e.name.name);
+            self.names.push(e.name.name.clone());
         }
     }
+}
+
+/// The names of the program's enums.
+struct Enums<'a> {
+    names: FxHashSet<&'a str>,
 }
 
 impl<'a> Enums<'a> {
