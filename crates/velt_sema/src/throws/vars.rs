@@ -62,6 +62,8 @@ pub(crate) struct VarSets {
     /// A function value of a known error type stored as a site's, or a promise or a rejected
     /// value retyped as one with a variable (`promise_vars`): the set must be that type.
     pub(super) exact: Vec<(u32, TyId)>,
+    /// Those of `exact` whose set is another type, for `VELT_SEMA_TIMINGS` (`given_up`).
+    inexact: Vec<u32>,
     /// Error types with variables a value passed between both ways, of the same written
     /// members, that the variables' sets can't make one type alone (`V | W` and `never`, or
     /// `X`): their solved forms must be equal (`Ctx::unify_parts`).
@@ -414,6 +416,7 @@ impl Ctx<'_> {
             (Some(x), None) | (None, Some(x)) => {
                 let other = if self.err_var(a).is_some() { b } else { a };
                 self.fn_sites.var_sets.ensure(x);
+                self.note_exact(x);
                 self.fn_sites.var_sets.exact.push((x, other));
                 return;
             }
@@ -434,7 +437,7 @@ impl Ctx<'_> {
                 return self.unify_members(a, b, depth);
             }
             if self.plain_type(a) != self.plain_type(b) {
-                self.fn_sites.var_sets.unsupported = true;
+                self.vars_cant_say();
                 return;
             }
             if let ([x], [y]) = (va.as_slice(), vb.as_slice()) {
@@ -523,7 +526,7 @@ impl Ctx<'_> {
             return;
         }
         if let Some(v) = self.err_var(t) {
-            self.fn_sites.var_sets.assumed.push((v, self.ty.never));
+            self.assume_var(v, self.ty.never);
             return;
         }
         let mut parts = crate::types::children(self.ty.kind(t));
@@ -580,7 +583,7 @@ impl Ctx<'_> {
         for m in self.error_members(t) {
             match self.err_var(m) {
                 Some(v) if self.fn_sites.trap_vars.contains(&v) => {
-                    self.fn_sites.var_sets.assumed.push((v, self.ty.never))
+                    self.assume_var(v, self.ty.never)
                 }
                 _ => keep.push(m),
             }
@@ -597,7 +600,7 @@ impl Ctx<'_> {
         let mut keep = vec![];
         for m in self.error_members(t) {
             match self.err_var(m) {
-                Some(v) => self.fn_sites.var_sets.assumed.push((v, self.ty.never)),
+                Some(v) => self.assume_var(v, self.ty.never),
                 None => keep.push(m),
             }
         }
@@ -649,7 +652,10 @@ impl Ctx<'_> {
         for (v, t) in std::mem::take(&mut self.fn_sites.var_sets.exact) {
             let want = self.solved_type(t);
             let have = self.error_union(&sets[reps[v as usize] as usize]);
-            ok &= self.canon_error(Some(want)) == have;
+            if self.canon_error(Some(want)) != have {
+                ok = false;
+                self.fn_sites.var_sets.inexact.push(v);
+            }
         }
         // A check that reported errors, which the pairs taken as one type may have caused (a
         // type argument inferred from one), is checked again, as such a pair was before.
@@ -662,14 +668,26 @@ impl Ctx<'_> {
         ok
     }
 
-    /// Do the variables have the sets a check assumed (empty, or what was known then)?
-    pub(crate) fn assumptions_hold(&mut self) -> bool {
+    /// Do the variables have the sets a check assumed (empty, or what was known then)? `solved`: what
+    /// [`Self::solve_err_vars`] said. `vars`: the check has some.
+    pub(crate) fn assumptions_hold(&mut self, solved: bool, vars: bool) -> bool {
         let assumed = std::mem::take(&mut self.fn_sites.var_sets.assumed);
-        assumed.into_iter().all(|(v, t)| {
+        let mut failed = vec![];
+        for (v, t) in assumed {
             let var = self.ty.intern(TyKind::Op(TyOp::ErrSite(v), vec![]));
             let s = self.fn_sites.solved.get(&var).copied();
-            s.unwrap_or(self.ty.never) == t
-        })
+            if s.unwrap_or(self.ty.never) != t {
+                failed.push(v);
+                if !crate::timings::on() {
+                    break;
+                }
+            }
+        }
+        let inexact = std::mem::take(&mut self.fn_sites.var_sets.inexact);
+        if vars && self.fn_sites.user_vars {
+            self.say_given_up(&failed, &inexact);
+        }
+        solved && failed.is_empty()
     }
 
     /// `t` with its variables replaced by their solved types.
@@ -784,7 +802,7 @@ impl Ctx<'_> {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     VarSets {
-        parent, members, edges, closures, assumed, exact, joins, plain, first, plain_defs, mentions,
+        parent, members, edges, closures, assumed, exact, inexact, joins, plain, first, plain_defs, mentions,
         unsupported,
     }
 }

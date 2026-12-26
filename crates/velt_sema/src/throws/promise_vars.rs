@@ -129,6 +129,7 @@ impl Ctx<'_> {
     /// one of `v`).
     fn require_set(&mut self, v: u32, t: TyId) {
         self.fn_sites.var_sets.ensure(v);
+        self.note_exact(v);
         self.fn_sites.var_sets.exact.push((v, t));
     }
 

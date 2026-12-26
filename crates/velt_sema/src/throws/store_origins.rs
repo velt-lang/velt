@@ -84,6 +84,11 @@ impl StoreOrigins {
         std::mem::replace(&mut self.own_sites, on)
     }
 
+    /// Where the member added last to site `s` was stored, as far as that is known.
+    pub(super) fn last_store(&self, s: Span) -> Option<Span> {
+        self.by_site.get(&s)?.last().map(|m| m.1)
+    }
+
     /// `members` were added to site `s`: record them at the store being checked.
     pub(super) fn added(&mut self, s: Span, members: &[Portable]) {
         let Some(at) = self.current else {

@@ -69,7 +69,9 @@ impl Ctx<'_> {
         }
         let grew = self.fn_sites.added != before;
         // As for the result of an overriding method (`Ctx::unify_promise_results`).
-        self.fn_sites.var_sets.unsupported |= grew;
+        if grew {
+            self.vars_cant_say();
+        }
         grew
     }
 

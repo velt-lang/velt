@@ -305,7 +305,7 @@ impl Ctx<'_> {
         // An error-set variable (a promise from a call through a function value) is only solved
         // after the bodies: check again with the sets written in, where it is a set.
         if self.mentions_err_var(e) {
-            self.fn_sites.var_sets.unsupported = true;
+            self.vars_cant_say();
             self.fn_sites.fallback();
             return true;
         }
@@ -319,7 +319,7 @@ impl Ctx<'_> {
         self.add_seed(site, members);
         // A check with error-set variables writes their solved sets into the seeds of the next
         // one only when it can't use them (`throws::vars`): this growth needs the next check.
-        self.fn_sites.var_sets.unsupported = true;
+        self.vars_cant_say();
         true
     }
 
@@ -384,7 +384,7 @@ impl Ctx<'_> {
         // The sets as found so far (classes are not portable yet while signatures are collected).
         self.site_flow(hs, ws);
         self.site_flow(ws, hs);
-        self.fn_sites.var_sets.unsupported = true;
+        self.vars_cant_say();
         self.fn_sites.grew
     }
 

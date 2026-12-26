@@ -75,7 +75,7 @@ impl Ctx<'_> {
             };
             let known = self.var_known(v);
             let set = self.error_union(&known).unwrap_or(self.ty.never);
-            self.fn_sites.var_sets.assumed.push((v, set));
+            self.assume_var(v, set);
             for k in known {
                 if !keep.contains(&k) {
                     keep.push(k);
@@ -227,9 +227,9 @@ impl Ctx<'_> {
         }
         for v in vars {
             if self.var_known(v).is_empty() {
-                self.fn_sites.var_sets.assumed.push((v, self.ty.never));
+                self.assume_var(v, self.ty.never);
             } else {
-                self.fn_sites.var_sets.unsupported = true;
+                self.vars_cant_say();
             }
         }
     }

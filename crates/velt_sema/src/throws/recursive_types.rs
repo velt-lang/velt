@@ -89,7 +89,7 @@ impl Ctx<'_> {
             vars |= self.mentions_err_var(a) || self.mentions_err_var(b);
         }
         if vars {
-            self.fn_sites.var_sets.unsupported = true;
+            self.vars_cant_say();
             return true;
         }
         if !self.fn_sites.is_last() {

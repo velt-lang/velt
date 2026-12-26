@@ -190,6 +190,7 @@ impl FnSites {
     /// The sites of a check with `seeds`; `last`: the program is not checked again whatever
     /// this check finds.
     pub fn new(seeds: FnTypeSeeds, last: bool) -> Self {
+        crate::throws::given_up::forget();
         let allowed = std::env::var_os("VELT_NO_SITE_VARS").is_none_or(|v| v.is_empty());
         let c = crate::throws::common::common();
         let user_vars = seeds.sites.is_empty()
