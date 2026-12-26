@@ -114,7 +114,7 @@ mod field_absent;
 mod frozen_mark;
 mod kept;
 mod kept_params;
-mod passes;
+pub(crate) mod passes;
 mod view_record;
 pub use boxing::CountedSeed;
 pub use kept::{other_types, Delta, KeptLowering, Refused};
@@ -143,6 +143,7 @@ mod caller_aliases;
 mod caller_stores;
 mod callers_own;
 mod can_throw;
+pub(crate) use boxing::not_counted;
 #[cfg(test)]
 pub(crate) use can_throw::ignoring_errors_of;
 mod cell_fields;
@@ -420,7 +421,7 @@ pub(crate) use glue::{inspect_key, inspect_quote};
 #[cfg(test)]
 pub(crate) use impl_index::IFACE_WORK;
 #[cfg(test)]
-pub(crate) use lower_profile::{CYCLE_EDGES, PASSES, WALK_ANSWERS};
+pub(crate) use lower_profile::{CYCLE_EDGES, LEFT_OUT, PASSES, WALK_ANSWERS};
 
 /// Per-function lowering state.
 struct FnLower<'c, 'h> {
