@@ -186,7 +186,7 @@ impl FnLower<'_, '_> {
             _ => self.field_keys(Some(data), &vp, ty, d, std_prefix),
         };
         // Those its type lacks too, when it keeps them (extra_keys.rs).
-        self.extras_list(&vp, ty, &ap);
+        self.extras_list(&vp, ty, &ap, false);
         self.store(out.clone(), Operand::Copy(ap));
         self.ret_status(ST_OK);
     }
@@ -223,7 +223,7 @@ impl FnLower<'_, '_> {
         // `extras_list` drops what the list is made of, as in glue: the scope has no drops to emit.
         self.push_scope(super::ScopeKind::Block);
         let keys = self.field_keys(None, &xp, ty, d, 0);
-        self.extras_list(&xp, ty, &keys);
+        self.extras_list(&xp, ty, &keys, false);
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(keys)));
         self.scopes.pop();
         self.goto(done);
@@ -410,7 +410,13 @@ impl FnLower<'_, '_> {
 
     /// The keys of the error at `vp` (of type `ty`, class `d`): `keys` ([`Cx::error_keys`]), its
     /// own `name` only once it is set.
-    fn error_field_keys(&mut self, vp: &Place, ty: TyId, d: hir::DefId, keys: &[u32]) -> Place {
+    pub(super) fn error_field_keys(
+        &mut self,
+        vp: &Place,
+        ty: TyId,
+        d: hir::DefId,
+        keys: &[u32],
+    ) -> Place {
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
         let v = self.array_lit(&[], sa);

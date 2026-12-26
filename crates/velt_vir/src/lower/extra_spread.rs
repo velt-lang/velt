@@ -574,7 +574,7 @@ impl FnLower<'_, '_> {
             self.goto(done);
             return self.switch_to(done);
         };
-        self.extras_list(at, t, &keys);
+        self.extras_list(at, t, &keys, true);
         self.extras_boxed(&slot);
         let from = Operand::Copy(Place::local(
             self.copy_to_temp(Operand::Copy(slot), Ty::Ptr),

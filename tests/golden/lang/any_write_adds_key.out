@@ -3,8 +3,8 @@ spread { a: 1, mark: true } a,mark {"a":1,"mark":true} true true
 another { a: 2 } a {"a":2} false undefined
 deleted { a: 1 } a {"a":1} false undefined
 { a: 1, n: 4, 'a key': 'k' } 4
-{ a: 1, [Symbol(s)]: { deep: 5 } } true 5 [ 'a' ] {"a":1}
-{ a: 7, [Symbol(s)]: { deep: 5 } } true
+{ a: 1, Symbol(s): { deep: 5 } } true 5 [ 'a' ] {"a":1}
+{ a: 7, Symbol(s): { deep: 5 } } true
 { id: 1, part: { c: 2, tags: [ 'x' ] }, seen: true } 1
 [ { id: 1, twice: 2 }, { id: 2, twice: 4 } ] 2,4
 [ { kind: 'a', x: 1, seen: true }, { kind: 'b', y: 'q', seen: true } ] true

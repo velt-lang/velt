@@ -371,6 +371,7 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
             a.fields.iter().map(|f| f.name.clone()).collect()
         });
         let (mut cur, mut cur_args) = (d, args);
+        let mut levels = vec![];
         for _ in 0..64 {
             let Some(a) = cx.adt(cur) else { break };
             // A standard-library class's `private` members are not in its `any` table: no
@@ -437,11 +438,14 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
                     rest,
                 });
             }
-            default_methods(cx, (cur, owner), &fields, &mut members);
+            levels.push((cur, owner));
             let Some(base) = base else { break };
             let base = cx.subst(base, &cur_args);
             let Some(next) = cx.class_of(base) else { break };
             (cur, cur_args) = next;
+        }
+        for level in levels.into_iter().rev() {
+            default_methods(cx, level, &fields, &mut members);
         }
         if cx.literal_structs.contains(&d) {
             literal_accessors(cx, d, &mut members);
@@ -475,8 +479,8 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
 }
 
 /// Adds to `members` the default methods class `d` (its type `owner`, where its members are) takes
-/// over from interfaces: after its own methods and before its base class's, as
-/// `collect::lookup_method` finds them.
+/// over from interfaces: after the methods of all its base classes, those of the class nearest to the
+/// root first, as `collect::lookup_method` finds them.
 fn default_methods(
     cx: &mut Ctx,
     (d, owner): (DefId, TyId),

@@ -169,8 +169,7 @@ pub(crate) mod tag_tests;
 mod this_patterns;
 mod tuple_cast_reads;
 mod tuple_length;
-pub(crate) use readonly_arrays::is_readonly_array;
-pub(crate) use readonly_arrays::{is_readonly_type, NUMBER_RECORD};
+pub(crate) use readonly_arrays::{is_readonly_array, is_readonly_type, NUMBER_RECORD};
 pub(crate) use stmt_shapes::closure_def;
 pub(crate) mod switch;
 mod unsafe_code;
@@ -182,8 +181,7 @@ mod want;
 mod written_type;
 mod yield_infer;
 
-use self::expr::open_union_args::UntoldCall;
-use self::expr::trial_memo::NamedLocal;
+use self::expr::{open_union_args::UntoldCall, trial_memo::NamedLocal};
 use rustc_hash::FxHashMap;
 
 use velt_common::Span;
@@ -194,11 +192,9 @@ use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
 pub(crate) use added_bodies::check_added;
-pub(crate) use defaults::iface_defaults;
-pub(crate) use defaults::{gives_nothing, param_defaults};
+pub(crate) use defaults::{gives_nothing, iface_defaults, param_defaults};
 pub(crate) use driver::{check_bodies, ensure_body, ensure_global, finish_bodies, printable};
-pub(crate) use expr::arrays_written_again;
-pub(crate) use expr::REPORTED;
+pub(crate) use expr::{arrays_written_again, REPORTED};
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
 pub(crate) use local_kind::LocalKind;
@@ -605,8 +601,7 @@ pub(crate) struct FnCx<'a, 'm> {
     /// inferred result, a branch of a `?:`, an element or value of a literal, an optional one
     /// where `void` is expected, an awaited one (`expr/push_rule.rs`).
     pub void_pushes: rustc_hash::FxHashSet<Span>,
-    /// The member of a recursive closure group whose arrow is about to be checked: group,
-    /// member and its definition.
+    /// The recursive closure group, the member and the definition of the arrow checked next.
     pub pending_member: Option<(usize, usize, DefId)>,
     /// Checking the body of an interface adapter's method (`expr/iface_adapt.rs`): an `unknown`
     /// converts to a typed value checked at run time, and a function value to another function
@@ -614,8 +609,7 @@ pub(crate) struct FnCx<'a, 'm> {
     pub adapting: bool,
     /// The spans of the arrays `pack_rest` builds of a call's rest arguments (`expr/spread_param.rs`).
     pub rest_packs: rustc_hash::FxHashSet<Span>,
-    /// The late `const`s (by name span) whose reads in this body throw their `ReferenceError`
-    /// (`throws::tdz_stops`).
+    /// The late `const`s (by name span) whose reads in this body throw (`throws::tdz_stops`).
     pub tdz_thrown: rustc_hash::FxHashSet<Span>,
     /// The span of the argument `console.log` is checking (`printed_expr`): an `l ?? d` that is
     /// all of it may give `d` of another type than `l` (`never_null::other_default`).

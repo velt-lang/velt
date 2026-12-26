@@ -1,0 +1,8 @@
+// `v?.m()` of a `JsonValue` is `undefined` where it holds JSON's `null` (#7383): a type that has no
+// `undefined` doesn't take it, and the message says why.
+const v = JSON.parseValue("1");
+const plain: boolean = v?.isBool();
+const orNull: JsonValue | null = v?.get("a");
+const given: boolean = v.isBool();
+const other: boolean = v?.isBool() ?? false;
+console.log(plain, orNull, given, other);
