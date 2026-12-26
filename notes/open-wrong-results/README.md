@@ -66,7 +66,7 @@ In order of how ordinary the code is.
 | #6860 | `{ ...instance }` leaves out `private` fields; a rest leaves out a subclass's | sometimes | #6907 | M |
 | #7252 | `Object.values` and `Object.entries` give an extra key **another field's value**, or leave it out (`g7252_num`: 1 for 6) | sometimes | #7314 | S |
 | #7091 | a write into a record in a record seen through a cast is lost (`cfg[k]["port"] += 100`) | sometimes | #7416 | M |
-| #6958 | **`velt fmt` changes the program**: `return (` + comment + JSX returns nothing | sometimes (JSX) | none | S |
+| #6958 | **`velt fmt` changes the program**: `return (` + comment + JSX returns nothing | sometimes (JSX) | #7467 | S |
 | #6973 | `<p {...record}>` loses **every** key, `<p {...at}>` those the type lacks; components are right now | sometimes (JSX) | none for the rest | M |
 | #7310 | `{ ...(JSON.parse(s) as D) }` loses the keys `D` lacks; its other two forms are fixed | sometimes | none | S |
 | #7376 | a worker's copy keeps the old value after a change through an alias, a callback, a loop or an `any`. New: also `cfg.v = 2` itself where `cfg` has a method (`k7376_method`) | sometimes (servers) | in work with #7343 | M |
