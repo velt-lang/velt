@@ -1,0 +1,4 @@
+interface Opt { a: number; b?: string }
+const v: any = JSON.parse('{"a":1}');
+const o = v as Opt;
+console.log(o.a, o.b);

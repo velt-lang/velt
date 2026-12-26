@@ -1,0 +1,4 @@
+interface List { items: { id: number; tags: string[] }[]; total: number }
+const v: any = JSON.parse('{"items":[{"id":1,"tags":["a","b"]},{"id":2,"tags":[]}],"total":2}');
+const l = v as List;
+console.log(l.items[0].tags.length, l.total);

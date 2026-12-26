@@ -1,7 +1,8 @@
 //! Records the program holds as `any` (`JSON.parse`'s among them) and casts to an object type
 //! (#7056, #6606): which type's record it is shows only at run time, so every record type held as
 //! `any` is a source of a view at each type the program writes to that such a value is cast to,
-//! given as, or an element of an array is (`const y = a as { m: number }; y.m = 9`).
+//! given as, or an element of an array is (`const y = a as { m: number }; y.m = 9`), and at each
+//! whose values it compares by identity (`y === a`, a key of a `Map`).
 //!
 //! What `JSON.parse` returns and nothing but the cast ever sees stays a copy
 //! (`JSON.parse(s) as Config`, `const v: unknown = JSON.parse(s); return v as Config`): no one can
@@ -284,7 +285,7 @@ impl Visit for Sites<'_, '_> {
 
 impl Ctx<'_> {
     /// The pairs of a record type held as `any` and an object type such a value is converted to,
-    /// where the program writes to one of the latter (module docs).
+    /// where the program writes to one of the latter or compares its values (module docs).
     pub(super) fn held_record_casts(&mut self) -> Vec<(TyId, TyId)> {
         let views = &self.object_impls.views;
         let mut to: Vec<TyId> = views.targets.clone();
@@ -297,7 +298,8 @@ impl Ctx<'_> {
             .map(|(at, name, _)| (*at, name.clone()))
             .chain(views.element_writes.iter().cloned())
             .collect();
-        let records = match writes.is_empty() {
+        let compared = views.compared.clone();
+        let records = match writes.is_empty() && compared.is_empty() {
             true => vec![],
             false => self.held_records(),
         };
@@ -330,8 +332,13 @@ impl Ctx<'_> {
         to.dedup();
         let (mut out, mut told) = (vec![], Holders::default());
         for t in to {
-            if self.declared_by_std(t) || !self.holds_written(t, &writes, &mut told) {
+            let is = compared.contains(&t);
+            if self.declared_by_std(t) || !is && !self.holds_written(t, &writes, &mut told) {
                 continue;
+            }
+            // Where no view works for it, its conversion stops (`Ctx::cast_told`).
+            if is && !self.object_impls.views.looked.contains(&t) {
+                self.object_impls.views.looked.push(t);
             }
             out.extend(records.iter().map(|&r| (r, t)));
             // Where one is given as `t` without a cast becomes a place of a view too.

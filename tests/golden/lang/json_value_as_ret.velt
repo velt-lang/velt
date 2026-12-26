@@ -1,0 +1,3 @@
+interface Size { w: number; h: number }
+function size(v: any): Size { return v as Size; }
+console.log(size(JSON.parse('{"w":1,"h":2}')).w);

@@ -1,0 +1,4 @@
+type Size = { w: number; h: number };
+const v: any = JSON.parse('{"w":1,"h":2}');
+const s = v as Size;
+console.log(s.w, s.h);

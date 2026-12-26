@@ -1,0 +1,4 @@
+type A = { a: number }; type B = { b: string };
+const v: any = JSON.parse('{"a":1,"b":"x"}');
+const s = v as A & B;
+console.log(s.a, s.b);

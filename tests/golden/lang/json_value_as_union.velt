@@ -1,0 +1,5 @@
+interface A { kind: "a"; n: number }
+interface B { kind: "b"; s: string }
+const v: any = JSON.parse('{"kind":"b","s":"x"}');
+const u = v as A | B;
+console.log(u.kind === "b" ? u.s : "?");

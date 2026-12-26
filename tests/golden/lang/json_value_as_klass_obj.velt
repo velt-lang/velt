@@ -1,0 +1,5 @@
+interface Size { w: number; h: number }
+class P { constructor(public w: number, public h: number) {} }
+const v: any = new P(2, 3);
+const p = v as Size;
+console.log(p.w);

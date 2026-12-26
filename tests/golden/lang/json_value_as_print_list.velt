@@ -1,0 +1,4 @@
+interface Size { w: number; tags: string[]; at: { x: number }[] }
+const v: any = JSON.parse('{"w":1,"tags":["a"],"at":[{"x":1}]}');
+const s = v as Size;
+console.log(s, JSON.stringify(s), Object.keys(s).join(), { ...s });

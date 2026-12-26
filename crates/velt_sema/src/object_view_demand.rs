@@ -60,6 +60,9 @@ pub(crate) struct Views {
     /// Those of `members` and the `targets` with fields of wider types that the program looks at
     /// as a whole (`Ctx::note_looked`), once its bodies are checked.
     pub looked: Vec<TyId>,
+    /// The object types dynamic values are converted to whose values the program compares by
+    /// identity: at one of them a record held as `any` is a view (`Ctx::held_record_casts`).
+    pub compared: Vec<TyId>,
     /// The object types the elements of an array, a tuple or a record are converted to. Reading
     /// one through a view costs more than its copy, so a pair is a view only where a write may
     /// reach such an element (`Ctx::element_pairs`).
@@ -225,7 +228,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, uncopied, extended, extends, added_classes, classes, ifaces, frozen, spreads, assigned, records, lost, late, built, record_stopped }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, compared, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, uncopied, extended, extends, added_classes, classes, ifaces, frozen, spreads, assigned, records, lost, late, built, record_stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -630,7 +633,10 @@ impl FnCx<'_, '_> {
         // What the value holds shows only at run time: a record `JSON.parse` made among them, which
         // no view need be of, is copied entry by entry.
         if made_dynamic(value).is_none() {
-            self.note_given_fill(h.ty);
+            match param {
+                true => self.cx.note_dyn_members(self.body_def),
+                false => self.note_given_fill(h.ty),
+            }
         }
         let record = made_dynamic(value).is_some_and(|from| {
             let from = self.cx.ty.opt_payload(from).unwrap_or(from);

@@ -1,0 +1,5 @@
+enum K { A, B }
+interface E1 { k: K; m?: "x" | "y"; u: string | number }
+const v: any = JSON.parse('{"k":1,"m":"y","u":3}');
+const e = v as E1;
+console.log(e.k === K.B, e.m, e.u);

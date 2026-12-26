@@ -1,0 +1,3 @@
+interface Size { w: number; h: number }
+class Box { data: any = JSON.parse('{"w":1,"h":2}'); size(): Size { return this.data as Size; } }
+console.log(new Box().size().h);

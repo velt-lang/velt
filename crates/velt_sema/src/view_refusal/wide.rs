@@ -229,6 +229,28 @@ impl Ctx<'_> {
     pub(crate) fn note_looked(&mut self, seen: &[(TyId, Span, Seen)]) {
         let targets = self.told_targets();
         self.object_impls.views.looked = self.looked_at(targets, seen);
+        self.object_impls.views.compared = self.compared_among(seen);
+    }
+
+    /// The object types dynamic values are converted to whose values the program compares by
+    /// identity (`Views::compared`).
+    fn compared_among(&mut self, seen: &[(TyId, Span, Seen)]) -> Vec<TyId> {
+        let types: FxHashSet<TyId> = (seen.iter())
+            .filter(|s| matches!(s.2, Seen::Identity | Seen::Key))
+            .map(|s| s.0)
+            .collect();
+        let mut parts = FxHashSet::default();
+        for t in types {
+            parts.extend(self.compared_parts(t, &mut FxHashSet::default()));
+        }
+        let views = &self.object_impls.views;
+        let mut out = views.targets.clone();
+        out.extend(views.members.iter().chain(&views.elements));
+        out.extend(views.given.iter().map(|g| g.0));
+        out.sort_unstable();
+        out.dedup();
+        out.retain(|&t| parts.contains(&t) || parts.iter().any(|&p| self.one_type(p, t)));
+        out
     }
 
     /// Has object type `t`, or one within it, a field of a type that holds others: a union, a

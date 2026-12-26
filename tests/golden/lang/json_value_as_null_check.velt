@@ -1,0 +1,4 @@
+interface Size { w: number; h: number; tags: string[] }
+const v: any = JSON.parse('{"w":1,"h":2,"tags":["a"]}');
+const s = v as Size | null;
+if (s === null) console.log("null"); else console.log(s.w, s.tags.length);

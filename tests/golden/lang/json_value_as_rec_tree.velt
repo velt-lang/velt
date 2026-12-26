@@ -1,0 +1,5 @@
+interface Tree { v: number; kids: Tree[]; next?: Tree }
+const v: any = JSON.parse('{"v":1,"kids":[{"v":2,"kids":[]}],"next":{"v":3,"kids":[]}}');
+const t = v as Tree;
+const sum = (t: Tree): number => t.v + t.kids.reduce((a, k) => a + sum(k), 0) + (t.next ? sum(t.next) : 0);
+console.log(sum(t));

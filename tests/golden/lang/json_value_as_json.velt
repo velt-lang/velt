@@ -1,0 +1,3 @@
+interface Size { w: number; h: number }
+const v: any = JSON.parse('{"w":1,"h":2,"d":3}');
+console.log(JSON.stringify(v as Size));

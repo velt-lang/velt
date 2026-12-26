@@ -1,0 +1,4 @@
+interface Node1 { name: string; at: { x: number; y: { z: number } } }
+const v: any = JSON.parse('{"name":"n","at":{"x":1,"y":{"z":5}}}');
+const n = v as Node1;
+console.log(n.at.y.z);
