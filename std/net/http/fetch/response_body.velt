@@ -179,6 +179,8 @@ class ResponseChunks implements AsyncIterator<u8[], IoError | AbortError> {
     if (opened != null) {
       await opened.return();
       this.body.drained = true;
+      // As in Node, at once: also while the response lives, which still has its head.
+      this.body.fetched?.close();
     }
     return iteratorDone();
   }
