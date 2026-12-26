@@ -1,0 +1,20 @@
+// check: no leaks
+// @jsxImportSource ./_jsx_any_values
+// A provider whose attributes hold any value gets every key of a spread but `key`, as it is (#6973).
+interface At {
+  id: string;
+}
+
+function show(e: JSX.Element): void {
+  for (let i = 0; i < e.names.length; i++) {
+    const v = e.values[i];
+    console.log(e.names[i], typeof v === "function" ? v() : v);
+  }
+  console.log("-");
+}
+
+const at = { onFocus: () => 7, id: "a", data: { deep: [1] }, key: "k", none: null } as any as At;
+show(<p {...at} />);
+show(<p id="x" onClick={() => 1} {...at} />);
+const record: Record<string, any> = { "a b": 1, onClick: () => 2 };
+show(<p onClick={() => 3} {...record} id="last" />);

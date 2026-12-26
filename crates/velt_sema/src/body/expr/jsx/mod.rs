@@ -26,6 +26,7 @@ mod invoke;
 mod key;
 mod list_fold;
 mod messages;
+pub(crate) mod open_spread;
 mod precompile;
 mod props;
 mod provider;
@@ -38,6 +39,7 @@ use velt_syntax::ast;
 
 use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H};
+use open_spread::Open;
 pub(crate) use provider::{Provider, Runtimes};
 
 impl FnCx<'_, '_> {
@@ -150,8 +152,9 @@ impl FnCx<'_, '_> {
         {
             return self.jsx_template(p, pc, el, tag, tag_span);
         }
-        let mut lets = vec![];
-        let Some(attrs) = self.intrinsic_attrs(p, el, tag, tag_span, &mut lets) else {
+        let (mut lets, mut open) = (vec![], Open::default());
+        let to = (&mut lets, &mut open);
+        let Some(attrs) = self.intrinsic_attrs(p, el, tag, tag_span, to) else {
             self.jsx_loose(p, el);
             return self.error_expr(el.span);
         };
@@ -165,6 +168,7 @@ impl FnCx<'_, '_> {
         let names = self.mk(H::ArrayLit(names), names_ty, el.span);
         let values_ty = self.cx.ty.array(p.attr_value);
         let values = self.mk(H::ArrayLit(values), values_ty, el.span);
+        let [names, values] = self.open_attrs(p, [names, values], open, &mut lets);
         let children = self.child_array(p, &el.children, el.span);
         let tag = self.str_lit(tag, tag_span);
         let args = vec![tag, names, values, children, key];

@@ -22,7 +22,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xc0";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xc6";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -233,6 +233,11 @@ mod fresh {
         }
     }
 
+    impl Fresh for crate::body::expr::kept_lists::KeptLists {
+        fn shape(&self) -> String {
+            self.len().to_string()
+        }
+    }
     impl Fresh for crate::throws::recursive_types::Recursive {
         fn shape(&self) -> String {
             format!("{} {}", self.same.len(), self.wrapping.len())

@@ -1,0 +1,37 @@
+// A provider with `jsx(tag, names, values, …)` whose attributes hold any value.
+export type AttrValue = any;
+export type Child = Element | string;
+export type ElementChildrenAttribute = { children: {} };
+export type IntrinsicElements = { p: { id?: string; onClick?: () => number } };
+
+export class Element {
+  names: string[];
+  values: any[];
+  constructor(names: string[], values: any[]) {
+    this.names = names;
+    this.values = values;
+  }
+}
+
+export function Fragment(children: Child[], key: string | null): Element {
+  return new Element([], []);
+}
+
+export function jsx(
+  tag: string,
+  names: string[],
+  values: AttrValue[],
+  children: Child[],
+  key: string | null,
+): Element {
+  return new Element(names, values);
+}
+
+export function jsxComponent<P>(
+  component: (props: P) => Element,
+  props: P,
+  key: string | null,
+  name: string,
+): Element {
+  return component(props);
+}
