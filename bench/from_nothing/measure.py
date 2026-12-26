@@ -11,7 +11,8 @@ plan: <state>:<runs>:<program>+<program>[:<tool>+<tool>],...
   edit    a build after a build and one more line in `main`
   warm    check and build in a copy of the tool's `warm` cache
 keys of a tool:
-  sources=<dir>    its own release's examples and packages: an older compiler may refuse newer ones
+  sources=<dir>    its own release's packages: an older compiler may refuse newer ones. The PROGRAM
+                   has to be the same one for every tool: compare the files
   seed=<dir>       copied into the empty VELT_HOME (what a download brings); {program} is the program
   warm=<dir>       a VELT_HOME after `velt cache warm`
   env.<NAME>=<v>   set for its commands, e.g. env.VELT_UNITS=auto
@@ -24,6 +25,8 @@ Mistakes this script was written around:
   main is not called: a nearly empty program is built. The line goes into main.
 - a git checkout changed within the last 3 s is hashed whole at every check
   (crates/vpm/src/tree_stamp.rs): the copy is left to age first.
+- 0.6.0 makes its generator program again when a warmed cache is used at another path (0.35 s):
+  warm each cache at --home, keep it elsewhere, and every run gets a copy at --home;
 - a cache copied with an old gc-stamp is walked whole by the next command: the copy's is new.
 - a run cut off in the middle of an edit (a time limit's signal) leaves the edit in the sources:
   compare them with their release before the next run (`edited` refuses a second main, not a
@@ -86,6 +89,8 @@ class Tool:
 
 def edited(text, i):
     at = "function main() {\n"
+    if "function main" not in text:  # a script
+        return text + f'console.log("edit {i}", {i} + 1);\n'
     assert text.count(at) == 1, "the program has one main"
     return text.replace(at, at + f'  console.log("edit {i}", {i} + 1);\n')
 
@@ -188,6 +193,7 @@ def main():
     p.add_argument("plan")
     p.add_argument("--tool", action="append", type=Tool, required=True)
     p.add_argument("--program", action="append", required=True)
+    p.add_argument("--home", help="where the VELT_HOME of every run is: the path the `warm` caches were made at")
     a = p.parse_args()
     programs = {}
     for text in a.program:
@@ -195,6 +201,7 @@ def main():
         file, *marks = rest.split(",")
         programs[name] = (file, "fetches" in marks)
     b = Bench(os.path.abspath(a.work), programs)
+    b.home = a.home or b.home
     plan = [(s.split(":") + [""])[:4] for s in a.plan.split(",")]
     for name in dict.fromkeys(n for part in plan for n in part[2].split("+")):
         for tool in a.tool:
