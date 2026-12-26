@@ -1,0 +1,39 @@
+// velt/net/http (tests): `LentValue`: more references while a function still has the object, as many
+// as before once it let go.
+// timing: a function that keeps the object holds it across a timer; the test awaits what it does
+import { LentValue } from "velt/net/http";
+import { describe, expect, it } from "velt/test";
+
+class Thing {
+  n = 1;
+}
+
+let seen = 0;
+
+async function returnsIt(t: Thing): Promise<void> {
+  await yieldNow();
+  seen += t.n;
+}
+
+async function keepsIt(t: Thing): Promise<void> {
+  await sleep(5);
+  seen += t.n;
+}
+
+describe("LentValue", () => {
+  it("counts who still has the object", async () => {
+    const t = new Thing();
+    const lent = new LentValue<Thing>(t);
+    const before = lent.references();
+    await returnsIt(t);
+    expect(lent.references()).toBe(before);
+    const kept = keepsIt(t);
+    expect(lent.references() > before).toBe(true);
+    await kept;
+    const list = [t, t];
+    expect(lent.references()).toBe(before + 2);
+    list.length = 0;
+    expect(lent.references()).toBe(before);
+    expect(seen + t.n).toBe(3);
+  });
+});

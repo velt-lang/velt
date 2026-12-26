@@ -96,7 +96,10 @@ impl Printer<'_> {
         let params: Vec<String> = generics
             .iter()
             .map(|g| {
-                let mut out = g.name.name.clone();
+                let mut out = match g.constant {
+                    true => format!("const {}", g.name.name),
+                    false => g.name.name.clone(),
+                };
                 if !g.bounds.is_empty() {
                     let bounds: Vec<String> =
                         g.bounds.iter().map(|b| self.ty_no_union(b)).collect();
@@ -133,6 +136,9 @@ impl Printer<'_> {
     /// A field: `[static ][readonly ]name[?]: T[ = default]`.
     pub(crate) fn field(&self, f: &ast::Field) -> String {
         let mut out = self.decorators(&f.decorators);
+        if f.is_protected {
+            out.push_str("protected ");
+        }
         if f.is_static {
             out.push_str("static ");
         }
@@ -418,5 +424,18 @@ mod tests {
             ]
         );
         assert_eq!(m.items[3].members[0].signature, "next(): T | null");
+    }
+
+    /// A `const` type parameter is part of what a caller sees.
+    #[test]
+    fn keeps_const_type_parameters() {
+        let m = extract(
+            "demo",
+            "export function key<const K extends string[], T>(k: K): void {}\n",
+        );
+        assert_eq!(
+            m.items[0].signature,
+            "function key<const K extends string[], T>(k: K): void"
+        );
     }
 }

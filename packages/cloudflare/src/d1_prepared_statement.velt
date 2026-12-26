@@ -1,7 +1,6 @@
 // cloudflare (internal): a D1 statement and its parameters (`bind`), run with `first`, `all` or
-// `run`, and what they give. Rows become typed values as velt/db reads a `RowSource`
-// (src/d1_rows.velt, src/d1_decode.velt): each column fills the field of its name (rename with
-// `AS`).
+// `run`, and what they give. Rows become typed values (src/d1_rows.velt, src/d1_decode.velt): each
+// column fills the field of its name (rename with `AS`).
 
 import { d1Query } from "./host";
 import { FrameReader } from "./frame_reader";

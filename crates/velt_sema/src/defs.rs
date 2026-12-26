@@ -23,6 +23,9 @@ pub(crate) struct Generics {
     /// a type argument must be assignable to it (`crate::constraints`). Empty when no parameter
     /// has one.
     pub constraints: Vec<Option<TyId>>,
+    /// Per parameter, whether it is a `const` one (`function f<const T>(x: T)`): up to the last
+    /// that is, so empty when none is.
+    pub consts: Vec<bool>,
 }
 
 impl Generics {
@@ -33,6 +36,15 @@ impl Generics {
     pub fn push(&mut self, name: &str) {
         self.names.push(name.to_string());
         self.bounds.push(vec![]);
+    }
+
+    /// [`Self::push`] of the written parameter `p`.
+    pub fn push_param(&mut self, p: &velt_syntax::ast::GenericParam) {
+        self.push(&p.name.name);
+        if p.constant {
+            self.consts.resize(self.names.len() - 1, false);
+            self.consts.push(true);
+        }
     }
 }
 

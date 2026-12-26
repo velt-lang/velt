@@ -61,7 +61,7 @@ describe("publishing and adding", () => {
       "has no `native.targets` in package.velt",
     );
     expect(await s.ok("fast", ["publish"])).toContain(
-      "sources only: who installs it builds them with VELT_NATIVE_FROM_SOURCE=1",
+      "sources only: whoever installs it builds them",
     );
     expect(s.has("home/registry/fast/1.0.0/native/fast.c")).toBe(true);
   });

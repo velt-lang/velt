@@ -15,6 +15,16 @@ pub struct Key {
     pub registered: bool,
 }
 
+/// Is the member name `name` the key of a registered symbol (`Symbol.for(key)`), which programs
+/// reach too? Any other symbol of std's is one only std can say.
+pub fn is_registered(name: &str) -> bool {
+    (KEYS.iter().filter(|k| k.registered)).any(|k| {
+        name.strip_prefix("\u{FFFF}Symbol(")
+            .and_then(|n| n.strip_suffix(')'))
+            .is_some_and(|n| n == k.description)
+    })
+}
+
 macro_rules! keys {
     (@registered) => { false };
     (@registered registered) => { true };
@@ -60,6 +70,12 @@ keys! {
     json_inspect => "JSON_INSPECT", "jsonInspect";
     json_write => "JSON_WRITE", "jsonWrite";
     json_from_reader => "JSON_FROM_READER", "jsonFromReader";
+    // JsonValue: what kind of value one holds, a number's (or boolean's) and a string's, and one
+    // of such a value, for conversions to and from `any` (`velt_vir` `any_json_value.rs`).
+    json_kind => "JSON_KIND", "jsonKind";
+    json_number => "JSON_NUMBER", "jsonNumber";
+    json_text => "JSON_TEXT", "jsonText";
+    json_of_primitive => "JSON_OF_PRIMITIVE", "jsonOfPrimitive";
     // Map: what a `for...of` over a map reads (`velt_sema` `for_map.rs`, `velt_vir` `frozen.rs`),
     // what `console.log` calls (`velt_vir` `glue/format_map.rs`).
     map_cursor => "MAP_CURSOR", "mapCursor";
@@ -70,7 +86,12 @@ keys! {
     map_live_at => "MAP_LIVE_AT", "mapLiveAt";
     // MapIterator, SetIterator: a step of a loop over a held iterator that walks its map
     // directly (`velt_sema` `for_map.rs`).
+    map_load => "MAP_LOAD", "mapLoad";
     map_step => "MAP_STEP", "mapStep";
+    map_store => "MAP_STORE", "mapStore";
+    // A step of a loop through `any` over an iterator (std/lang/hooks/any_walk.velt).
+    any_next => "ANY_NEXT", "anyNext";
+    any_value => "ANY_VALUE", "anyValue";
     // Generator, AsyncGenerator: `return(value)` called through `any`, which finishes with
     // `value` (`velt_vir` `any_generator.rs`).
     generator_return_value => "GENERATOR_RETURN_VALUE", "generatorReturnValue";
@@ -130,8 +151,6 @@ keys! {
     record_descriptor => "RECORD_DESCRIPTOR", "recordDescriptor";
     record_put_sym => "RECORD_PUT_SYM", "recordPutSym";
     // Proxy: what an operation on `any` asks a proxy (`velt_vir` `any_proxy.rs` & co.).
-    proxy_get_getter => "PROXY_GET_GETTER", "proxyGetGetter";
-    proxy_reads_getter => "PROXY_READS_GETTER", "proxyReadsGetter";
     proxy_view => "PROXY_VIEW", "proxyView";
     proxy_is_view => "PROXY_IS_VIEW", "proxyIsView";
     proxy_plain => "PROXY_PLAIN", "proxyPlain";
