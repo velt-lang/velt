@@ -177,6 +177,13 @@ impl Ctx<'_> {
         }
     }
 
+    /// Is `span` in the program's own source: no std module, no dependency and no generated code?
+    pub(crate) fn of_program(&self, span: Span) -> bool {
+        let own = |m: &crate::SourceModule| !m.is_std && !m.is_dependency();
+        let module = self.modules.iter().position(|m| m.file == span.file);
+        module.is_some_and(|m| own(self.modules[m]) && !self.is_generated_module(m))
+    }
+
     /// Is `d` a finished unit's definition (`crate::units`), which nothing writes any more?
     pub(crate) fn is_frozen(&self, d: DefId) -> bool {
         self.info.is_frozen(d.0 as usize)

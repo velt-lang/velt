@@ -22,8 +22,8 @@ use crate::{
 mod unfinished;
 pub(crate) use unfinished::unfinished;
 
-use errors::{errors_of, have, lasting_errors, of_threads};
-pub(crate) use errors::{plain_errors, Error};
+pub(crate) use errors::{errors_of, plain_errors, Error};
+use errors::{have, lasting_errors, of_threads};
 
 /// How many times at most a program is checked again for the error types of function types
 /// written without `throws`. The sets are propagated within one check's inference, so one more
@@ -325,7 +325,8 @@ fn run_from<'m>(
         // Errors that are the same in every round: reported from this one.
         if !recovered && first.is_none() && before_kept.is_none() && cx.only_settled_errors() {
             let refused = script_locals::refused(&cx, cx.root);
-            return Some(Err(Box::new(((None, cx.diags), refused))));
+            let out = errors::refused(&cx, &cx.diags);
+            return Some(Err(Box::new(((out, cx.diags), refused))));
         }
         // Without the constants kept in the module state for a function that is a part of them.
         if crate::kept_consts::retry(&cx, &mut assumed.borrow_mut().no_fn_keeps) {
@@ -503,7 +504,8 @@ fn run_from<'m>(
                 continue 'check;
             }
             let (diags, refused) = before_kept.unwrap_or_default();
-            return Some(Err(Box::new(((None, diags), refused))));
+            let out = errors::refused(&cx, &diags);
+            return Some(Err(Box::new(((out, diags), refused))));
         }
         if let Some(out) = generating::stopped(generator) {
             return Some(Err(Box::new(((out, cx.diags), Default::default()))));
