@@ -20,6 +20,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::body_parts::{mentions, Parts};
 use super::changes::Memo;
+use super::confined::{Confined, Leaves};
 use super::module_installs::initializer;
 use super::reach::{can_hold, constructor, plain, refers, sharing};
 use super::shares::locals_of;
@@ -35,6 +36,9 @@ pub(super) struct Holder {
     pub(super) local: LocalId,
     /// It may be what they copied, or a part of it; else it was put in it.
     pub(super) itself: bool,
+    /// What they copied of it leaves the body only as what a call of that returns: a caller that
+    /// keeps the result to itself (`const h = app.handler(); await h(request)`) installed none.
+    pub(super) returned: bool,
 }
 
 type Body = Rc<(FnDef, Parts)>;
@@ -52,13 +56,15 @@ struct Kept {
 pub(super) struct Holders<'a> {
     lits: &'a Rc<Literals>,
     uses: &'a Uses,
-    /// The function whose body makes each closure.
-    parents: &'a FxHashMap<DefId, DefId>,
+    /// Where the functions of the program get.
+    confined: &'a Confined,
+    /// How what a call gives leaves the body of the call.
+    results: FxHashMap<(DefId, Span), Leaves>,
     installs: FxHashSet<Span>,
     /// The calls through a function value that may run each function, with the body of each.
     by_value: FxHashMap<DefId, Vec<(DefId, Expr)>>,
     bodies: FxHashMap<DefId, Option<Body>>,
-    found: FxHashMap<(DefId, LocalId), bool>,
+    found: FxHashMap<(DefId, LocalId), Holder>,
     work: Vec<(DefId, Holder)>,
     kept: FxHashMap<(DefId, LocalId), Rc<Kept>>,
     memo: Memo,
@@ -103,13 +109,14 @@ impl<'a> Holders<'a> {
     pub(super) fn find(
         cx: &mut Ctx,
         (lits, uses): (&'a Rc<Literals>, &'a Uses),
-        (copied, parents): (&[DefId], &'a FxHashMap<DefId, DefId>),
+        (copied, confined): (&[DefId], &'a Confined),
         (values, spans): (&[ValueInstall], &[Span]),
     ) -> Holders<'a> {
         let mut h = Holders {
             lits,
             uses,
-            parents,
+            confined,
+            results: FxHashMap::default(),
             installs: spans.iter().copied().collect(),
             by_value: FxHashMap::default(),
             bodies: FxHashMap::default(),
@@ -124,15 +131,29 @@ impl<'a> Holders<'a> {
             slots: FxHashSet::default(),
         };
         for &k in copied {
-            let (Some(&p), Some(Def::Fn(f))) = (parents.get(&k), &cx.defs[k.0 as usize]) else {
+            let made = (confined.parents.get(&k), &cx.defs[k.0 as usize]);
+            let (Some(&p), Some(Def::Fn(f))) = made else {
                 continue;
             };
-            for l in f.captures.iter().map(|c| c.outer).collect::<Vec<_>>() {
-                h.add(cx, p, l, true);
+            let captured: Vec<LocalId> = f.captures.iter().map(|c| c.outer).collect();
+            if captured.is_empty() {
+                continue;
+            }
+            let returned = confined.leaves(cx, k) == Leaves::Returned;
+            for local in captured {
+                h.add(
+                    cx,
+                    p,
+                    Holder {
+                        local,
+                        itself: true,
+                        returned,
+                    },
+                );
             }
         }
         for (d, e) in values.iter().flat_map(|v| &v.given) {
-            h.made_from(cx, *d, e, e.ty);
+            h.made_from(cx, *d, e, (e.ty, false));
         }
         if !h.work.is_empty() {
             h.find_by_value(cx);
@@ -145,9 +166,8 @@ impl<'a> Holders<'a> {
 
     /// The bodies that have some, each with its own.
     pub(super) fn by_body(&self) -> Vec<(DefId, Vec<Holder>)> {
-        let mut all: Vec<(DefId, Holder)> = (self.found.iter())
-            .map(|(&(d, local), &itself)| (d, Holder { local, itself }))
-            .collect();
+        let mut all: Vec<(DefId, Holder)> =
+            (self.found.iter()).map(|(&(d, _), &h)| (d, h)).collect();
         all.sort_unstable_by_key(|(d, h)| (d.0, h.local.0));
         let mut out: Vec<(DefId, Vec<Holder>)> = vec![];
         for (d, h) in all {
@@ -256,19 +276,24 @@ impl<'a> Holders<'a> {
         types::fn_like(cx, a) || types::fn_like(cx, b) || can_hold(cx, a, b, &mut self.memo)
     }
 
-    fn add(&mut self, cx: &mut Ctx, d: DefId, l: LocalId, itself: bool) {
+    fn add(&mut self, cx: &mut Ctx, d: DefId, mut h: Holder) {
         if is_std(cx, d) {
             return;
         }
-        if self.found.get(&(d, l)).is_some_and(|&i| i || !itself) {
-            return;
+        let l = h.local;
+        if let Some(known) = self.found.get(&(d, l)) {
+            if (known.itself || !h.itself) && (!known.returned || h.returned) {
+                return;
+            }
+            h.itself |= known.itself;
+            h.returned &= known.returned;
         }
         let Some(b) = self.body(cx, d) else { return };
         if !self.changeable(cx, b.0.body.locals[l.0 as usize].ty) {
             return;
         }
-        self.found.insert((d, l), itself);
-        self.work.push((d, Holder { local: l, itself }));
+        self.found.insert((d, l), h);
+        self.work.push((d, h));
     }
 
     fn add_slot(&mut self, cx: &Ctx, g: DefId) {
@@ -278,8 +303,14 @@ impl<'a> Holders<'a> {
     }
 
     /// `e`, an expression of body `d` (none: of a module variable's initializer), makes a value of
-    /// type `to` that is a holder: so is what it names.
-    fn made_from(&mut self, cx: &mut Ctx, d: Option<DefId>, e: &Expr, to: TyId) {
+    /// type `to` that is a holder, `returned` or not: so is what it names.
+    fn made_from(
+        &mut self,
+        cx: &mut Ctx,
+        d: Option<DefId>,
+        e: &Expr,
+        (to, returned): (TyId, bool),
+    ) {
         if !self.changeable(cx, e.ty) {
             return;
         }
@@ -294,7 +325,15 @@ impl<'a> Holders<'a> {
         for l in locals_of(cx, &mentions(e)) {
             let t = b.0.body.locals[l.0 as usize].ty;
             if self.changeable(cx, t) && self.related(cx, to, t) {
-                self.add(cx, d, l, true);
+                self.add(
+                    cx,
+                    d,
+                    Holder {
+                        local: l,
+                        itself: true,
+                        returned,
+                    },
+                );
             }
         }
     }
@@ -316,16 +355,17 @@ impl<'a> Holders<'a> {
         let Some(b) = self.body(cx, d) else { return };
         let (f, parts) = &*b;
         let ty = f.body.locals[x.local.0 as usize].ty;
+        let of = (ty, x.returned);
         if x.itself {
             for (ls, e) in &parts.binds {
                 if ls.contains(&x.local) && !self.installs_in(e) {
-                    self.made_from(cx, Some(d), e, ty);
+                    self.made_from(cx, Some(d), e, of);
                 }
             }
             for (place, value) in &parts.assigns {
                 let here = matches!(base(place), Some(Base::Local(l)) if l == x.local);
                 if here && !self.installs_in(value) {
-                    self.made_from(cx, Some(d), value, ty);
+                    self.made_from(cx, Some(d), value, of);
                 }
             }
             for c in &parts.calls {
@@ -333,32 +373,64 @@ impl<'a> Holders<'a> {
                     continue;
                 }
                 for a in self.put_in(cx, c, x.local) {
-                    self.made_from(cx, Some(d), &a, ty);
+                    self.made_from(cx, Some(d), &a, of);
                 }
             }
         }
         // What a function is put in says nothing of what it captured.
         if !types::fn_like(cx, ty) {
             let kept = self.kept(cx, d, x.local);
-            for &l in &kept.locals {
-                self.add(cx, d, l, false);
+            for &local in &kept.locals {
+                self.add(
+                    cx,
+                    d,
+                    Holder {
+                        local,
+                        itself: false,
+                        ..x
+                    },
+                );
             }
             for &g in &kept.slots {
                 self.add_slot(cx, g);
             }
         }
         if let Some(c) = f.captures.iter().find(|c| c.inner == x.local) {
-            if let Some(&p) = self.parents.get(&d) {
-                self.add(cx, p, c.outer, x.itself);
+            if let Some(&p) = self.confined.parents.get(&d) {
+                self.add(
+                    cx,
+                    p,
+                    Holder {
+                        local: c.outer,
+                        returned: false,
+                        ..x
+                    },
+                );
             }
             return;
         }
         let own = f.params.iter().skip(f.captures.len());
         if let Some(i) = own.clone().position(|p| p.local == x.local) {
-            for (caller, a) in self.given(cx, d, i) {
+            for (caller, at, a) in self.given(cx, d, i) {
+                let leaves = match (x.returned, caller) {
+                    (true, Some(c)) => self.result_leaves(cx, c, at),
+                    _ => Leaves::Otherwise,
+                };
+                if leaves == Leaves::Not {
+                    continue;
+                }
+                let returned = leaves == Leaves::Returned;
                 match (x.itself, base(&a), caller) {
-                    (true, ..) => self.made_from(cx, caller, &a, ty),
-                    (_, Some(Base::Local(l)), Some(c)) => self.add(cx, c, l, false),
+                    (true, ..) => self.made_from(cx, caller, &a, (ty, returned)),
+                    (_, Some(Base::Local(local)), Some(c)) => self.add(
+                        cx,
+                        c,
+                        Holder {
+                            local,
+                            itself: false,
+                            returned,
+                        },
+                    ),
                     (_, Some(Base::Slot(g)), _) => self.add_slot(cx, g),
                     _ => {}
                 }
@@ -366,9 +438,19 @@ impl<'a> Holders<'a> {
         }
     }
 
+    /// How what the call at `at` in body `c` gives leaves that body.
+    fn result_leaves(&mut self, cx: &mut Ctx, c: DefId, at: Span) -> Leaves {
+        if let Some(&r) = self.results.get(&(c, at)) {
+            return r;
+        }
+        let r = self.confined.result_leaves(cx, c, at);
+        self.results.insert((c, at), r);
+        r
+    }
+
     /// What the calls of function `d` give its parameter `i`, each with the body of the call (none:
-    /// a module variable's initializer).
-    fn given(&mut self, cx: &Ctx, d: DefId, i: usize) -> Vec<(Option<DefId>, Expr)> {
+    /// a module variable's initializer) and its place.
+    fn given(&mut self, cx: &Ctx, d: DefId, i: usize) -> Vec<(Option<DefId>, Span, Expr)> {
         let mut out = vec![];
         for u in self.uses.of(Code::Fn(d)) {
             if u.way == Way::Value {
@@ -393,16 +475,16 @@ impl<'a> Holders<'a> {
             for e in v.1 {
                 match (e.kind, u.way) {
                     (E::Call { args, .. }, Way::Call) => {
-                        out.extend(args.into_iter().nth(i).map(|a| (caller, a)))
+                        out.extend(args.into_iter().nth(i).map(|a| (caller, e.span, a)))
                     }
                     // The object made comes first.
                     (E::New { args, .. }, Way::Call) => {
                         let a = i.checked_sub(1).and_then(|i| args.into_iter().nth(i));
-                        out.extend(a.map(|a| (caller, a)));
+                        out.extend(a.map(|a| (caller, e.span, a)));
                     }
                     // What a collection or a promise holds.
                     (E::Call { args, .. }, _) => {
-                        out.extend(args.into_iter().next().map(|a| (caller, a)))
+                        out.extend(args.into_iter().next().map(|a| (caller, e.span, a)))
                     }
                     _ => {}
                 }
@@ -410,7 +492,7 @@ impl<'a> Holders<'a> {
         }
         for (c, e) in self.by_value.get(&d).into_iter().flatten() {
             if let E::Call { args, .. } = &e.kind {
-                out.extend(args.get(i).map(|a| (Some(*c), a.clone())));
+                out.extend(args.get(i).map(|a| (Some(*c), e.span, a.clone())));
             }
         }
         out
@@ -447,6 +529,7 @@ impl<'a> Holders<'a> {
                             Holder {
                                 local,
                                 itself: true,
+                                returned: false,
                             },
                         ));
                     }

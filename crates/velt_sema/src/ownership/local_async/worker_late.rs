@@ -41,6 +41,7 @@ use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, TyId};
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::changes::Memo;
+use super::confined::Confined;
 use super::module_installs::initializer;
 use super::reach::constructor;
 use super::settled::Asking;
@@ -69,8 +70,8 @@ pub(super) struct Installed<'a> {
     pub(super) isolate: &'a Isolate,
     /// Those of its functions that an install copied, or may have.
     pub(super) copied: &'a [DefId],
-    /// The function whose body makes each closure.
-    pub(super) parents: &'a FxHashMap<DefId, DefId>,
+    /// Where the functions of the program get.
+    pub(super) confined: &'a Confined,
     /// What the workers start with.
     pub(super) roots: &'a [DefId],
     /// The functions the program runs itself, when they were asked for.
@@ -94,7 +95,7 @@ pub(super) fn check_late_writes(
     let mut holders = Holders::find(
         cx,
         (lits, &uses),
-        (installed.copied, installed.parents),
+        (installed.copied, installed.confined),
         (installed.values, spans),
     );
     read.extend(&holders.slots);

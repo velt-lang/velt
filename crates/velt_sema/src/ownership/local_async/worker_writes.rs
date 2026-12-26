@@ -189,7 +189,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
         .collect();
     let installed = super::worker_late::Installed {
         copied: &copied,
-        parents: holds.parents(),
+        confined: holds.confined(),
         isolate: &isolate,
         app: app.as_ref(),
         roots: &roots,

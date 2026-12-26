@@ -144,6 +144,9 @@ fn a_change_after_the_install_is_refused() {
         "const c = new C(); installOnWorkers(async (n: number) => \"\" + c.get()); c.set(2);",
         "const s = new Server(); s.start(); s.change(2);",
         "const app = new App(); installOnWorkers(app.handler()); app.use({ v: 1 });",
+        "const make = (a: App): Handler => { const k = a.handler(); return k; }; const app = new App(); installOnWorkers(make(app)); app.use({ v: 1 });",
+        "const app = new App(); const all: Handler[] = []; all.push(app.handler()); installOnWorkers(all[0]); app.use({ v: 1 });",
+        "const app = new App(); const k = app.handler(); const pass = (h: Handler) => { installOnWorkers(h); }; pass(k); app.use({ v: 1 });",
         "const app = new App(); const c: Cfg = { v: 1 }; app.use(c); const h = app.handler(); installOnWorkers(h); c.v = 2;",
         "start(shared1); shared1.v = 2;",
         "const startFirst = (c: Cfg): void => { start(c); c.v = 5; }; const c: Cfg = { v: 1 }; startFirst(c);",
@@ -188,6 +191,8 @@ fn a_change_before_the_install_or_a_read_after_it_is_accepted() {
         "installOnWorkers(connection(async (r) => { r.sent = true; }));",
         "const h = connection(async (r) => { r.sent = true; }); console.log(await h(1)); installOnWorkers(h);",
         "const app = new App(); app.use({ v: 1 }); installOnWorkers(app.handler()); console.log(app.cfgs.length);",
+        "const app = new App(); installOnWorkers(app.handler()); const other = new App(); other.use({ v: 1 }); const k = other.handler(); console.log(await k(1)); other.use({ v: 2 });",
+        "const make = (a: App): Handler => a.handler(); const app = new App(); installOnWorkers(make(app)); const other = new App(); const k = make(other); console.log(await k(1)); other.use({ v: 2 });",
         "const app = new Items(); installOnWorkers(async (n: number) => { let s = 0; for (const x of app.all()) s += x.v; app.weak((c) => { s += c.deref()!.list.length; }); return \"\" + s; });",
         "installOnWorkers(async (n: number) => { const own = new Items(); for (const x of own.each()) x.v++; own.weak((c) => { c.deref()!.add(); }); return \"\" + own.list.length; });",
     ];
