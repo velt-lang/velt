@@ -20,7 +20,6 @@ mod reloc_kind;
 mod shape;
 
 pub use shape::call_shape;
-pub(crate) use shape::has_out_pointer;
 
 /// Where a build finds the functions compiled before and leaves those it compiles. The caller
 /// answers for the code being right for the program: the same target, settings and compiler, and

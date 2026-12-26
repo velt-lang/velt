@@ -504,6 +504,7 @@ mod field25519;
 mod funclets;
 mod half;
 mod inlining;
+mod lifetimes;
 mod math_f32;
 mod placement;
 mod static_symbols;
