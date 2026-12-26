@@ -554,7 +554,7 @@ fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
 }
 
 /// Module state and what the program put into it while it ran.
-const STATE_WATCHED: &str = r#"import { greetings, word } from "./words";
+const STATE_WATCHED: &str = r#"import { greetings, names, word } from "./words";
 
 const kept: string[] = [];
 const seen = new Map<string, number>();
@@ -564,13 +564,15 @@ let turns = 0;
 
 setInterval(() => {
   turns++;
-  console.log(`${word()} ${greetings[0]} ${kept.length} ${seen.size} ${turns > 1}`);
+  console.log(`${word()} ${greetings[0]} ${names[0]} ${kept.length} ${seen.size} ${turns > 1}`);
 }, 50);
 "#;
 
-/// The module of it that is edited: a function, and a value made of a constant.
+/// The module of it that is edited: a function, a value made of a constant, and one whose own
+/// initializer changes.
 const STATE_WORDS: &str = r#"const SUFFIX = "-1";
 export const greetings = ["hello"].map((word) => word + SUFFIX);
+export const names = ["one"].slice();
 
 export function word(): string {
   return "v1";
@@ -600,19 +602,21 @@ fn a_reload_that_takes_the_library_keeps_module_state() {
             ("VELT_DEV_WARM", warm),
         ];
         let dev = reload_support::Dev::start_with_env(dir, &["-v"], &env);
-        dev.wait_stdout(Default::default(), "v1 hello-1 1 1 true")
+        dev.wait_stdout(Default::default(), "v1 hello-1 one 1 1 true")
             .unwrap();
         dev.wait_stderr(Default::default(), "hook library is linked and open")
             .unwrap();
         let mark = dev.mark();
-        let edited = (STATE_WORDS.replace("v1", "v22")).replace("-1", "-2");
+        let edited = (STATE_WORDS.replace("v1", "v22"))
+            .replace("-1", "-2")
+            .replace("one", "two");
         std::fs::write(dir.join("words.velt"), edited).unwrap();
         // The reload that takes the library.
         dev.wait_stderr(mark, "std/lang/string/trim: object found")
             .unwrap();
         let first = dev.stdout_after("v22 ").unwrap();
         assert!(
-            first.ends_with("hello-2 1 1 true"),
+            first.ends_with("hello-2 two 1 1 true"),
             "VELT_DEV_WARM={warm}: {first}"
         );
     }
