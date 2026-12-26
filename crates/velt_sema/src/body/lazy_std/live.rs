@@ -747,7 +747,7 @@ mod extra_keys;
 mod impls;
 #[path = "live_kept.rs"]
 pub(crate) mod kept;
-pub(crate) use again::reach_again;
+pub(crate) use again::{mark_live, reach_again};
 pub(crate) use class_methods::by_owner as methods_by_owner;
 pub(crate) use defs::live_defs;
 #[path = "live_methods.rs"]
