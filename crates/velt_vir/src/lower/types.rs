@@ -551,7 +551,7 @@ impl<'h> Cx<'h> {
             t,
             |_| {
                 if let Some(known) = self.lay.fields_of.get(&t).cloned() {
-                    // Another answer by now, as of `boxing.set_fns`, would be a wrong layout.
+                    // Another answer by now would be a wrong layout.
                     debug_assert!(
                         *known == *self.find_fields_of(t),
                         "ICE: the field types of a type changed in a pass"
@@ -562,10 +562,13 @@ impl<'h> Cx<'h> {
                 let tys: std::rc::Rc<[TyId]> = self.find_fields_of(t).into();
                 // Whoever asks for a type whose nothings clash has the error noted, but the
                 // prelude's maps, which keep them apart: neither answers for the others. What a
-                // placeholder stands for is noted by who asks, too.
+                // placeholder stands for is noted by who asks, too. An overload set's go by which
+                // sets' functions are read (`Boxing::set_fns`): `close_boxing` asks under the next
+                // pass's answers. Nothing else here goes by `boxing`.
                 if self.nothing_clashes.len() == clashes
                     && !self.keeps_nothings_apart()
                     && !self.mentions_ph(t)
+                    && !self.is_overload_set(t)
                 {
                     self.lay.fields_of.insert(t, tys.clone());
                 }
