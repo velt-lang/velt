@@ -294,16 +294,52 @@ impl FnLower<'_, '_> {
         self.build_agg(t, vec![live, v])
     }
 
-    /// The trace glue's step into a dynamic value at `place`: visit its data pointer when its
-    /// weak word says it is a counted object. An interface value (`iface`) finds the word in
-    /// the `any` table its interface table keeps.
-    pub(super) fn trace_dyn(
+    /// The trace glue's step into the interface value at `place`, whose table keeps an `any` table: as
+    /// the `any` of its object ([`Self::trace_as_any`]).
+    pub(super) fn trace_iface_as_any(
         &mut self,
         place: Place,
         tv: (crate::vir::Local, crate::vir::Local),
-        iface: bool,
     ) {
-        let mut desc = Operand::Copy(proj(&place, Proj::Field(1)));
+        let table = Operand::Copy(proj(&place, Proj::Field(1)));
+        let done = self.new_block();
+        let has = self.non_null(table.clone());
+        self.when(has, done);
+        let desc = self.dispatch(table, super::glue::SLOT_NAME);
+        let has = self.non_null(desc.clone());
+        self.when(has, done);
+        let any = self.cx.any_ty();
+        let any = self.cx.ty(any);
+        let value = Place::local(self.temp(any));
+        let data = Operand::Copy(proj(&place, Proj::Field(0)));
+        self.assign(proj(&value, Proj::Field(0)), Rvalue::Use(data));
+        self.assign(proj(&value, Proj::Field(1)), Rvalue::Use(desc));
+        self.trace_as_any(value, tv);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// The trace glue's step into the dynamic value at `place`, by the glue of an `any`
+    /// ([`Self::trace_dyn`]): the types it may hold are listed there alone. In the glue of each
+    /// interface type they were most of the code of a program with many of them.
+    pub(super) fn trace_as_any(
+        &mut self,
+        place: Place,
+        tv: (crate::vir::Local, crate::vir::Local),
+    ) {
+        let any = self.cx.any_ty();
+        let args = vec![
+            self.addr(place),
+            Operand::Copy(Place::local(tv.0)),
+            Operand::Copy(Place::local(tv.1)),
+        ];
+        self.call_glue(super::Glue::TraceIn, any, args);
+    }
+
+    /// Body of the trace glue of an `any` at `place`: visit its data pointer when its weak word
+    /// says it is a counted object.
+    pub(super) fn trace_dyn(&mut self, place: Place, tv: (crate::vir::Local, crate::vir::Local)) {
+        let desc = Operand::Copy(proj(&place, Proj::Field(1)));
         let data = Operand::Copy(proj(&place, Proj::Field(0)));
         let done = self.new_block();
         let has_desc = self.rvalue_temp(
@@ -311,14 +347,6 @@ impl FnLower<'_, '_> {
             Rvalue::Binary(BinOp::Ne, desc.clone(), cint(0, Ty::Ptr)),
         );
         self.when(has_desc, done);
-        if iface {
-            desc = self.dispatch(desc, super::glue::SLOT_NAME);
-            let has = self.rvalue_temp(
-                Ty::Bool,
-                Rvalue::Binary(BinOp::Ne, desc.clone(), cint(0, Ty::Ptr)),
-            );
-            self.when(has, done);
-        }
         let word = self.dispatch(desc.clone(), SLOT_WEAK);
         let held = self.rvalue_temp(
             Ty::Bool,

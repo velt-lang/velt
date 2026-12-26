@@ -1,0 +1,105 @@
+// A class has one method of a name, whichever type it is called through and whatever other classes
+// there are: its own, else its base class's, else an interface's default (#7173).
+interface A {
+  go(): string {
+    return "A";
+  }
+  get size(): number {
+    return 1;
+  }
+}
+
+class Base {
+  go(): string {
+    return "base";
+  }
+  get size(): number {
+    return 2;
+  }
+}
+
+class Taken extends Base implements A {}
+
+class Below extends Taken {}
+
+class Plain implements A {}
+
+function through<T extends A>(x: T): string {
+  return `${x.go()} ${x.size}`;
+}
+
+function show(name: string, t: Taken): void {
+  const b: Base = t;
+  const a: any = t;
+  const i: A = t;
+  console.log(name, t.go(), b.go(), a.go(), i.go(), through(t), t.size, b.size, a.size, i.size);
+}
+
+show("taken", new Taken());
+show("below", new Below());
+const plain = new Plain();
+const asA: A = plain;
+console.log("plain", plain.go(), asA.go(), through(plain));
+
+// The same with a class that overrides the base's method.
+class Word {
+  say(): string {
+    return "word";
+  }
+}
+
+class Loud extends Word {
+  override say(): string {
+    return "loud";
+  }
+}
+
+interface Says {
+  say(): string {
+    return "default";
+  }
+}
+
+class Quiet extends Word implements Says {}
+
+class Own extends Word implements Says {
+  override say(): string {
+    return `own, ${super.say()}`;
+  }
+}
+
+const words: Word[] = [new Word(), new Loud(), new Quiet(), new Own()];
+console.log(words.map((w) => w.say()).join("; "));
+const says: Says[] = [new Quiet(), new Own()];
+console.log(says.map((w) => w.say()).join("; "), "|", new Quiet().say());
+
+// A default a base class has is its method too, which another interface of a class below leaves.
+interface First<T> {
+  at(x: T): string {
+    return `first ${x}`;
+  }
+}
+
+interface Second {
+  at(x: number): string {
+    return `second ${x}`;
+  }
+}
+
+class Root<T> implements First<T> {}
+
+class Mid extends Root<number> {}
+
+class Low extends Mid implements Second {}
+
+class Over extends Low {
+  override at(x: number): string {
+    return `over, ${super.at(x)}`;
+  }
+}
+
+const low = new Low();
+const second: Second = low;
+const over: Second = new Over();
+const root: Root<number> = new Over();
+console.log(low.at(1), second.at(2), over.at(3), root.at(4));

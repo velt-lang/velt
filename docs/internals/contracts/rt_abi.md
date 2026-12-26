@@ -269,7 +269,9 @@ that a collection is due and never collects). A due collection starts in `cycleS
 called before the allocation of each `new` of a tracked class in the program's own code (never
 std's), and before a call copies what its closure captured (cycles.md). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
 is called between `cycleHold()` and `cycleUnhold()`, also when a panic leaves it: no collection
-starts in between. Its free, and a transfer that moves it in place to another task, empties its slot
+starts in between. The callback of a `with`, `write` or exclusive `read` whose lock may hold a tracked object
+runs between `cycleLocked()` and `cycleUnlocked()`, also when a panic leaves it: `cycleAdopt` does nothing
+in between, and no collection starts. Its free, and a transfer that moves it in place to another task, empties its slot
 inline: the slot's first word (its object) is set to 0, and a moved object's slot number too. A
 slot is two words, object and descriptor, whose upper 16 bits are a count used by collections (0 in
 an emptied one's first word). Slot `n` is at
@@ -1390,9 +1392,6 @@ Where no value of the literal runs code of the program (`SpreadLit::quiet`), the
 without kept keys, and the sources' hidden fields are looked at last, or-ed in one test: an object
 that gets none costs that test. In a literal whose optional fields are set after it
 (`SpreadLit::finished_later`), `Intrinsic::SpreadClaims(x, fields...)` is the end of the object.
-An element of an automatic JSX runtime has a record for its props: `Intrinsic::SpreadExtra(r, x)`, before
-the fields of a spread `x` are set in `r`, gives it the keys of an `x` that keeps some, in their order
-(`extraInto(r, e, own, have)`), where the type's fields then have their places.
 The drop of the hidden field is out of line (`Glue::ExtrasDrop`) and counts its own depth, so the drop
 of an object without kept keys is that of a type that keeps none, and a test.
 

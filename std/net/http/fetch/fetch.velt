@@ -58,7 +58,7 @@ function redirectMode(r: RequestRedirect): i64 {
 export async function fetch(
   input: string | URL | Request,
   init: RequestInit = {},
-): Promise<Response, IoError | AbortError> {
+): Promise<Response> throws IoError | AbortError {
   return await fetchWith(input, init, tlsOn);
 }
 
@@ -71,7 +71,7 @@ export async function fetch(
 async function fetchPlain(
   input: string | URL | Request,
   init: RequestInit = {},
-): Promise<Response, IoError | AbortError> {
+): Promise<Response> throws IoError | AbortError {
   return await fetchWith(input, init, null);
 }
 
@@ -80,7 +80,7 @@ async function fetchWith(
   input: string | URL | Request,
   init: RequestInit,
   tls: TlsOn | null,
-): Promise<Response, IoError | AbortError> {
+): Promise<Response> throws IoError | AbortError {
   const o = outgoing(input, init);
   let text = o.text;
   let bytes = o.bytes;

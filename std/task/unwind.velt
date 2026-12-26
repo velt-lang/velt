@@ -12,7 +12,7 @@ import {
   takePanic,
 } from "velt/lang/hooks/unwind";
 import { dropRecover, dropState } from "velt/lang/hooks/drop_queue";
-import { xferEnd, xferResume, xferSuspend } from "velt/lang/hooks/transfer";
+import { xferEnd, xferResume, xferSpawned, xferSuspend } from "velt/lang/hooks/transfer";
 
 /**
  * Whether `catchVeltPanic` catches here: false where generated code doesn't catch (WebAssembly,
@@ -99,6 +99,7 @@ function caught(drops: u32) {
   // `suspend` reads the depth (and sets the open transfer aside), `resume` takes it back, and each
   // `end` closes one level; the last clears its copies and releases the references it deferred,
   // which belonged to the transfer, not to the abandoned frames.
+  xferSpawned(0);
   const depth = xferSuspend();
   if (depth > 0) {
     xferResume(depth);

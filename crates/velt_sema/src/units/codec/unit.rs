@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x94";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x9d";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -119,7 +119,7 @@ unit_fields! {
         make_std_known, entry_world, entries, entry_facts, kept_entries,
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
-        loads_added, unit_base, both_std_end, program_walk, copies_checked, takes_never, unit_glue, units_stage,
+        loads_added, unit_base, both_std_end, program_walk, copies_checked, members_asked, added_keys, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, std_missed,
         // std has none.
         protected_names,
@@ -157,8 +157,8 @@ unit_fields! {
     memo: [
         throwing_to_json, marked_aliases, wrapped_params, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
-        shared_memo, pure_fns, subclasses, native_libraries, element_movers, cause_given, any_reasons, value_of_classes, to_primitive_classes,
-        decorator_scopes, export_memo, crossing_seen, units_walk, erase_twins, without_readonly,
+        shared_memo, pure_fns, subclasses, native_libraries, element_movers, cause_written, cause_given, any_reasons, value_of_classes, to_primitive_classes,
+        decorator_scopes, export_memo, crossing_seen, units_walk, erase_twins, without_readonly, short_texts,
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
         written_literals,
         // The program's constants are not known while std is checked.

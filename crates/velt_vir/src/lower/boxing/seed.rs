@@ -140,12 +140,15 @@ const TYPE_SETS: [Option<&str>; 8] = [
 const CYCLE_CAPABLE: usize = 4;
 
 /// Likewise for [`CountedSeed::defs`].
-const DEF_SETS: [&str; 5] = [
+const DEF_SETS: [&str; 6] = [
     "counted",
     "counted (recursive)",
     "carrying its `any` table",
     "counted under an `RwLock`",
     "cycle-capable (released through the cycle collector)",
+    // What its fields hold may be replaced through one: code that lends them without a count, in a
+    // function of the old version that waits, would use what the new one's write frees.
+    "held as an `any`, in a program that writes through one",
 ];
 
 /// Likewise for [`CountedSeed::unseeded_types`] and [`CountedSeed::unseeded_defs`] (the last has
@@ -350,7 +353,6 @@ impl Cx<'_> {
             class_instances: _,
             gen_types: _,
             dyn_types: _,
-            // Seeded, but not compared: it decides counts, no representation.
             any_held,
             direct_fns,
             dyn_to_any,

@@ -473,3 +473,84 @@ export const pkg: Package = { name: \"kit\", version: \"0.1.0\", native: { c: {}
     let raw = main.replace("return 2;", "return unsafe { 3 };");
     refused(&[start().reload(&[("app/main.velt", &raw)])], "unsafe code");
 }
+
+/// What a call's function is known to be is asked of the edited program: a call that now names
+/// another closure, one that writes the field a local was read from, at the place of the old one.
+#[test]
+fn a_call_that_names_another_closure_is_known_as_that_one() {
+    let src = "class Box { s: string = \"a\"; n: number = 0; }
+function go(b: Box): string {
+  const quiet = (n: number): void => { b.n += n; };
+  const noisy = (n: number): void => { b.s = `z${n}`; };
+  const s = b.s;
+  quiet(1);
+  noisy(2);
+  return s + b.s;
+}
+function main() {
+  const b = new Box();
+  console.log(go(b), go(b), b.n);
+}
+";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let swapped = src.replace("quiet(1);\n  noisy(2);", "noisy(1);\n  quiet(2);");
+    let once = src.replace("quiet(1);\n  noisy(2);", "quiet(1);\n  quiet(2);");
+    for text in [&once, &swapped, &src.to_string(), &swapped] {
+        let out = d.reload(&[("main.velt", text)]);
+        assert!(matches!(out, Reload::Warm), "{out:?}");
+    }
+}
+
+/// An edited body that calls functions nothing called before: they get numbers of their own, and
+/// not those of the functions the optimizer added after the lowering's (the allocator's wrappers),
+/// which the kept functions call by number.
+#[test]
+fn a_function_first_called_by_an_edit_gets_a_number_of_its_own() {
+    let main = "function id<T>(x: T): T { return x; }
+function yes(): boolean { return true; }
+function a(): { n: number; s: string; b: boolean } { return { n: id(1), s: \"a\", b: true }; }
+function main() { const l = a(); console.log(l.n, l.s, l.b); }
+";
+    let mut d = Differential::start(&[("main.velt", main)]).expect("the program builds");
+    let mut now = main.to_string();
+    for (from, to) in [
+        ("s: \"a\"", "s: id(\"b\")"),
+        ("b: true", "b: yes()"),
+        ("b: yes()", "b: false"),
+    ] {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let out = d.reload(&[("main.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        assert_eq!(d.whole, None, "{to}: only what changed is lowered again");
+    }
+}
+
+/// The same where what the edit first needs is std's: a field's text, then a text given as an `any`.
+/// The program's arrays grow, so a kept function calls the allocator's second wrapper, too.
+#[test]
+fn std_code_an_edit_first_needs_gets_numbers_of_its_own() {
+    let main = "class C { a: number = 2; b: number = 3; at(x: any): any { return x; } }
+function cls(n: number): string { const c = new C(); return c.a + \":\" + c.b + c.at(1); }
+function grown(): string { const l: number[] = []; for (let i = 0; i < 9; i++) l.push(i); return l.join(); }
+function main() {
+  console.log(cls(1), grown(), [1, 2].map((x) => x * 2).join());
+}
+";
+    let edits = [
+        (
+            "return c.a + \":\" + c.b + c.at(1);",
+            "return String(c.b * 10) + c.at(\"s\");",
+        ),
+        ("c.b * 10", "c.b * 100"),
+    ];
+    let mut d = Differential::start(&[("main.velt", main)]).expect("the program builds");
+    let mut now = main.to_string();
+    for (from, to) in edits {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let out = d.reload(&[("main.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        assert_eq!(d.whole, None, "{to}: only what changed is lowered again");
+    }
+}

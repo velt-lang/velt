@@ -86,9 +86,13 @@ impl Cx<'_> {
                 }
                 (true, None) if self.statics_drop() => {}
                 (true, None) => {
-                    // Every function is built: every descriptor a release site needed is made.
+                    // Every function is built: every descriptor a release site needed is made. The
+                    // table names trace glue that no function asked for (of what a class refers to
+                    // that nothing constructs), and that glue may ask for more.
                     self.cycle_table_fill();
-                    return;
+                    if self.queue.is_empty() {
+                        return;
+                    }
                 }
                 (false, held) => {
                     self.held = held;
@@ -261,7 +265,8 @@ impl FnLower<'_, '_> {
         };
         let name = name.map_or_else(|| format!("init.{i}"), str::to_string);
         let vir = (t != Ty::Unit).then(|| self.new_local(t, Some(name)));
-        let droppable = vir.is_some() && !by_ref && self.cx.tracked(ty);
+        let lent = self.init_lent.remove(&local);
+        let droppable = vir.is_some() && !by_ref && !lent && self.cx.tracked(ty);
         let li = super::LInfo::new(vir, ty, indirect, droppable, super::LState::Uninit);
         if self.info.len() <= i {
             self.info.resize_with(i + 1, || {
@@ -417,6 +422,8 @@ impl FnLower<'_, '_> {
                 Some((_, n)) => FlagScan::flagged_in(lw.cx.hir, &g.init, n as usize),
                 None => vec![],
             };
+            // Each initializer numbers its locals from 0.
+            lw.init_lent.clear();
             let v = lw.consume(&g.init);
             // A `weak` module `let`'s slot takes its value's slot (weak_globals.rs); the block
             // starts zeroed, a null slot.
