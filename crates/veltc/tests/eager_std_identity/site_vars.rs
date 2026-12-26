@@ -82,7 +82,10 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/ctor_value_identity.velt",
         Kind::Vir("{ c: new (f64) => A }"),
     ),
-    ("golden/lang/ctor_values.velt", Kind::Vir("T[]")),
+    // The module's state holds a class value once per constructor type it is used at. Without
+    // variables one such type throws `Fails`' `RangeError`, so a class is held a second time; with
+    // them it throws nothing and is the first one (#2602). The output is the same.
+    ("golden/lang/ctor_values.velt", Kind::Vir("tuple")),
     (
         "golden/lang/generator_expression_captures.velt",
         Kind::Rounds,
