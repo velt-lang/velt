@@ -48,17 +48,6 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `f` transfers a value of type `ty` given to a `spawn`. The transfer itself marks one whose
-    /// type holds no `any` ([`FnLower::xfer_given`]); the program's own `spawn` hands over the
-    /// others as what they are too.
-    pub(super) fn given_any(&mut self, ty: TyId, f: impl FnOnce(&mut Self)) {
-        let own = self.sub(ty);
-        match !self.in_std() && self.cx.holds_any(own) {
-            true => self.xfer_given(ty, f),
-            false => f(self),
-        }
-    }
-
     /// Transfers `vals`, the values the state of a spawned call or async closure takes, as one;
     /// `owned` has the type of each the state owns (`None`: borrowed or a plain copy).
     pub(super) fn transfer_given(&mut self, vals: &mut [Option<Operand>], owned: &[Option<TyId>]) {
@@ -77,7 +66,7 @@ impl FnLower<'_, '_> {
         }
         if let [(i, v, ty)] = given.as_slice() {
             let (i, v, ty) = (*i, v.clone(), *ty);
-            self.given_any(ty, |lw| vals[i] = Some(lw.transfer_value(v, ty)));
+            vals[i] = Some(self.transfer_spawned(v, ty));
             return;
         }
         // Owned by these temporaries while the transfers run, as in `transfer_value`.
@@ -93,7 +82,7 @@ impl FnLower<'_, '_> {
         }
         self.xfer_begin();
         for (_, t, ty) in &temps {
-            self.given_any(*ty, |lw| lw.transfer_root_in_place(t.clone(), *ty));
+            self.xfer_given(*ty, |lw| lw.transfer_root_in_place(t.clone(), *ty));
         }
         self.xfer_end();
         for (i, t, _) in temps {
@@ -135,13 +124,13 @@ impl FnLower<'_, '_> {
             TyKind::Closure(_) | TyKind::FnPtr { .. } => {
                 let at = self.place_of(on.value.clone(), on.ty);
                 let ty = on.ty;
-                self.given_any(ty, |lw| lw.transfer_root_in_place(at, ty));
+                self.xfer_given(ty, |lw| lw.transfer_root_in_place(at, ty));
             }
             _ => on.value = self.transfer_copy(on.value.clone(), on.ty),
         }
         for (v, ty) in args {
             let (from, ty) = (v.clone(), *ty);
-            self.given_any(ty, |lw| *v = lw.transfer_copy(from, ty));
+            self.xfer_given(ty, |lw| *v = lw.transfer_copy(from, ty));
         }
         match self.cx.kind(on.ty) {
             TyKind::Closure(_) | TyKind::FnPtr { .. } => on.open = one,

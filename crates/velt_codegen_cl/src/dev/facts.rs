@@ -11,7 +11,9 @@ use velt_vir::vir::{
 };
 
 use super::roles;
-use velt_vir::fingerprint::{fingerprint, is_state_layout, Canon, Fingerprint, Mode};
+use velt_vir::fingerprint::{
+    fingerprint, has_entry, hooks_as_entries, is_state_layout, Canon, Fingerprint, Mode,
+};
 
 /// Facts about one function of a version.
 #[derive(Clone, PartialEq)]
@@ -21,6 +23,10 @@ pub(crate) struct FunctionFacts {
     /// Parameter and return types (scalars only, VIR invariant 2).
     pub signature: (Vec<Ty>, Ty),
     pub fingerprint: Fingerprint,
+    /// The same with a call of a std hook spelled alike through its function and through its entry in
+    /// the hook library (`Canon::function_hooks_as_entries`): what tells whether it makes the
+    /// values it made before.
+    pub makes: Fingerprint,
     /// Of a closure: the print of its code without its own number, which another closure of the
     /// function has whose place it takes.
     pub unnumbered: Option<Fingerprint>,
@@ -242,10 +248,18 @@ pub(crate) fn function_facts(
     let text = canon.text(func);
     let unnumbered = roles::closure_code(&func.symbol)
         .map(|closure| unnumbered(program, canon, func, &text, closure));
+    let print = fingerprint(&text);
+    let calls_hook = refs
+        .iter()
+        .any(|&(f, _)| has_entry(&program.funcs[f as usize].symbol));
     let fn_facts = FunctionFacts {
         index,
         signature: (func.params.clone(), func.ret),
-        fingerprint: fingerprint(&text),
+        fingerprint: print,
+        makes: match calls_hook {
+            true => hooks_as_entries(&text),
+            false => print,
+        },
         unnumbered,
         pinned_refs,
         address_refs,

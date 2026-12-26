@@ -221,6 +221,7 @@ table! {
     lang_hooks_string_number => "lang/hooks/string_number",
     lang_hooks_syntax => "lang/hooks/syntax",
     lang_hooks_transfer => "lang/hooks/transfer",
+    lang_hooks_transfer_watch => "lang/hooks/transfer_watch",
     lang_hooks_tuple_elements => "lang/hooks/tuple_elements",
     lang_hooks_tuple_view => "lang/hooks/tuple_view",
     lang_hooks_uncaught => "lang/hooks/uncaught",
