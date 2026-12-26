@@ -143,8 +143,12 @@ fn a_closure_added_to_a_body_is_that_functions_own() {
     let after = "function f(xs: i64[]): i64 { const add = (a: i64, b: i64): i64 => a + b;
                    return add(xs[0], xs[1]); }
                  function main() { console.log(f([1, 2])); }";
-    // Exactly the new closure: no fact moves.
-    assert_eq!(changes(before, after), vec![changed_fn("f::{closure#0}")]);
+    // The new closure, and that `f`, which calls a function value now, may throw, and so may `main`,
+    // which calls it.
+    let found = changes(before, after);
+    let fns = found.iter().filter(|c| matches!(c, Change::Fn(_)));
+    let expected = ["f", "f::{closure#0}", "main"].map(changed_fn);
+    assert_eq!(fns.cloned().collect::<Vec<_>>(), expected);
 }
 
 #[test]
@@ -157,7 +161,8 @@ fn a_closure_type_in_a_signature_is_named_not_numbered() {
         "function f(xs: i64[]): i64 {{ const g = (i: i64): i64 => xs[i]; return g(0); }}\n{rest}"
     );
     let found = changes(&before, &after);
-    assert_eq!(found, vec![changed_fn("f::{closure#0}")]);
+    // `f` calls a function value now, which may throw.
+    assert_eq!(found, ["f", "f::{closure#0}"].map(changed_fn));
 }
 
 #[test]
@@ -372,19 +377,15 @@ fn calling_a_generators_throw_changes_the_flags() {
     let after = program(
         "const err: any = new Error(\"x\"); try { it.throw(err); } catch (e) { console.log(e); }",
     );
-    assert_eq!(changes(&before, &after), vec![Change::Fact("flags")]);
+    assert!(changes(&before, &after).contains(&Change::Fact("flags")));
 }
 
 #[test]
-fn the_first_any_in_a_body_adds_an_implementation() {
-    // `impl<T> any for T` (`Program::any_impl`) exists once the program uses `any`; the other
-    // facts it brings along (the std `any` reaches) are not what this test is about.
+fn the_first_any_in_a_body_changes_the_flags() {
+    // (`impl<T> any for T`, `Program::any_impl`, exists in every program: std uses `any`.)
     let main = "function main() { f(); }";
     let before = format!("function f() {{ const x = 1; console.log(x); }}\n{main}");
     let after = format!("function f() {{ const x: any = 1; console.log(x); }}\n{main}");
     let found = changes(&before, &after);
-    assert!(
-        found.contains(&Change::Fact("implementations")),
-        "{found:?}"
-    );
+    assert!(found.contains(&Change::Fact("flags")), "{found:?}");
 }

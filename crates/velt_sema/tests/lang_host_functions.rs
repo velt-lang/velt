@@ -187,8 +187,9 @@ async function main() {
     const text: string = await load("a", [0]);
     console.log(text);
   } catch (e) {
-    const err: IoError = e;
-    console.log(err.code, err.message);
+    if (e instanceof IoError) {
+      console.log(e.code, e.message);
+    }
   }
   const r = await open();
   console.log(r == null);

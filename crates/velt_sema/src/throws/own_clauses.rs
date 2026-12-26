@@ -21,7 +21,7 @@ pub(super) fn check(cx: &mut Ctx, fns: &[DefId]) {
         if let Some(clause) = by_c {
             // C takes no error: one of a call through a value ends the program there.
             if let Some((Out::Error(m), at)) = lets_out(cx, d, true) {
-                report_never(cx, d, clause.span, Out::Error(m), at);
+                report_to_c(cx, d, clause.span, m, at);
             }
             continue;
         }
@@ -66,6 +66,27 @@ fn check_never(cx: &mut Ctx, d: DefId, clause: Span) {
     if let Some((what, at)) = lets_out(cx, d, false) {
         report_never(cx, d, clause, what, at);
     }
+}
+
+/// `d`, which C calls (an `@export` function, or one whose address `span` takes), throws `m` at `at`.
+fn report_to_c(cx: &mut Ctx, d: DefId, span: Span, m: TyId, at: Span) {
+    let export = cx.c_exports.iter().find(|e| e.def == d);
+    let what = match export {
+        Some(e) => format!("the `@export` function `{}`", e.name),
+        None => {
+            let name = super::checks::short_name(&cx.fn_info(d).name).to_string();
+            format!("`{name}`, whose address is given to C,")
+        }
+    };
+    let shown = cx.display(m);
+    cx.error(
+        Diagnostic::error(
+            format!("{what} may throw `{shown}`, which can't reach C"),
+            span,
+        )
+        .with_label(at, "thrown here")
+        .with_note(crate::decorators::export::NO_EXCEPTIONS),
+    );
 }
 
 fn report_never(cx: &mut Ctx, d: DefId, clause: Span, what: Out, at: Span) {
