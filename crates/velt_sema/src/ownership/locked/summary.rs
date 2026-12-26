@@ -22,7 +22,7 @@ use velt_common::Span;
 
 use super::dispatch::{dispatched, Dispatch};
 use super::facts::{Facts, Remembered, TypeFacts};
-use super::gives::{thrown, Sums};
+use super::gives::{passed_fns, thrown, Sums};
 use super::links::{given, link_of, sources, Link, Links};
 use super::of_unit::Holding;
 use super::regions::{pat_locals, reach};
@@ -268,18 +268,6 @@ impl Summaries {
     pub(super) fn captured(&self, n: DefId) -> Vec<LocalId> {
         self.captures.get(&n).cloned().unwrap_or_default()
     }
-}
-
-/// The named functions argument `a` passes as values: itself (`f`), or held inside it (`[f]`,
-/// `{ cb: f }`, `k ? f : g`). A function a closure there calls is the closure's, not passed.
-pub(super) fn passed_fns(a: &Expr) -> Vec<DefId> {
-    let mut out = vec![];
-    visit::exprs_in(a, &mut |e| {
-        if let E::FnRef(g, _) = &e.kind {
-            out.push(*g);
-        }
-    });
-    out
 }
 
 /// The parameter bit of the parameter at `i` (parameters past 63 share the last bit).
