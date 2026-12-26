@@ -341,10 +341,40 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.report_uncaught_with(|lw, buf| lw.push_error_text(buf, ep, err));
     }
 
-    /// [`Self::report_uncaught`] of an error whose header and message are `text`
-    /// (`TypeError: …`), written without the error object.
-    pub(super) fn report_uncaught_text(&mut self, text: &str) {
-        self.report_uncaught_with(|lw, buf| lw.push_text(buf, text));
+    /// Ends the process for the `TypeError` whose message is `before`, the string at address `key`
+    /// (`None`: nothing) and `after`, which nothing catches: Node's `Uncaught TypeError: …`, written
+    /// without the error object by one function of the program (`Glue::UncaughtTypeError`). Ends the
+    /// block.
+    pub(super) fn uncaught_type_error(&mut self, before: &str, key: Option<&Operand>, after: &str) {
+        let mut lit = |text: &str| {
+            let s = self.str_lit(text);
+            self.operand_addr(s, Ty::Agg(crate::vir::STR_AGG))
+        };
+        let (before, none, after) = (lit(before), lit(""), lit(after));
+        let args = vec![before, key.cloned().unwrap_or(none), after];
+        let str_ty = self.cx.intern(TyKind::Str);
+        let f = self.cx.func(super::Work::Glue(
+            super::glue::Glue::UncaughtTypeError,
+            str_ty,
+        ));
+        self.call(crate::vir::Callee::Func(f), args, None, true);
+        if !self.dead() {
+            self.terminate(crate::vir::Terminator::Unreachable);
+        }
+    }
+
+    /// The body of `Glue::UncaughtTypeError`: the three strings at `parts` are the message.
+    pub(super) fn uncaught_type_error_body(&mut self, parts: [crate::vir::Local; 3]) {
+        self.report_uncaught_with(|lw, buf| {
+            lw.push_text(buf, "TypeError: ");
+            for p in parts {
+                lw.push_str(buf, Operand::Copy(Place::local(p)));
+            }
+        });
+        self.exit_uncaught();
+        if !self.dead() {
+            self.terminate(crate::vir::Terminator::Unreachable);
+        }
     }
 
     pub(super) fn report_uncaught_with(&mut self, error_text: impl FnOnce(&mut Self, &Operand)) {

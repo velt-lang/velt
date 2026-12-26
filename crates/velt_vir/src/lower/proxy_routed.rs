@@ -2,7 +2,8 @@
 //! body, when the `Proxy` method behind it throws ([`FnLower::proxy_route`]), the cold arm of a
 //! field read or write of a proxiable type calls `[PROXY_SET]` directly, as an
 //! operation on `any` does (proxy_throws.rs), or `[PROXY_GET]` through glue that gives back its
-//! error (`Glue::ProxyGetTry`), instead of the glue that can return no error. The
+//! error (`Glue::ProxyGetTry`; a write too with one error type for all, `Glue::ProxySetTry`), instead
+//! of the glue that can return no error. The
 //! trap's error then goes to the innermost `catch` or leaves the function, whose type velt_sema
 //! grew with it (`proxy_field_src`). Elsewhere (no trap throws, the standard library, glue) the
 //! glue runs as before, and a trap's error ends the process as uncaught.
@@ -90,13 +91,19 @@ impl FnLower<'_, '_> {
     /// `args[1]`, into the `fty` at `args[2]`: a call of `Glue::ProxyGetTry`, and the way on of
     /// the trap's error of type `e`. `false`, with nothing emitted: the error has no value.
     pub(super) fn proxy_get_try(&mut self, e: TyId, args: [Operand; 3], fty: TyId) -> bool {
+        self.proxy_try(Glue::ProxyGetTry, e, args, fty)
+    }
+
+    /// The call of `glue` (`Glue::ProxyGetTry` or `Glue::ProxySetTry`) for the field type `fty`, as
+    /// [`Self::proxy_get_try`] says.
+    fn proxy_try(&mut self, glue: Glue, e: TyId, args: [Operand; 3], fty: TyId) -> bool {
         let evt = self.cx.ty(e);
         if evt == Ty::Unit {
             return false;
         }
         let err = Place::local(self.temp(evt));
         let ea = self.addr(err.clone());
-        let f = self.cx.func(Work::Glue(Glue::ProxyGetTry, fty));
+        let f = self.cx.func(Work::Glue(glue, fty));
         let ok = Place::local(self.temp(Ty::Bool));
         let args = args.into_iter().chain([ea]).collect();
         self.call(Callee::Func(f), args, Some(ok.clone()), false);
@@ -164,6 +171,47 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Return(cbool(false)));
     }
 
+    /// `Glue::ProxySetTry` of the field type `fty`: `(proxy, key: *string, v: *F, err: *E) -> bool`
+    /// (owns `*v`), the `set` trap, or `false` with what it threw, or the `TypeError` of a write it
+    /// refused, at `*err`.
+    pub(super) fn proxy_set_try_glue(&mut self, [data, key, v, err]: [vir::Local; 4], fty: TyId) {
+        let name = velt_common::std_key!(proxy_set);
+        let ready = self.proxy_method_ready(name);
+        let Some((pty, r, e)) = ready.and_then(|(p, r)| r.throws.map(|e| (p, r, e))) else {
+            super::ice("a routed write of a proxy whose `set` throws nothing")
+        };
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        // Some values become an `any` through temporaries of their own, dropped on both ways out.
+        let depth = self.scopes.len();
+        self.push_scope(ScopeKind::Block);
+        let val = self.deref_param(v, fty);
+        let boxed = Place::local(self.temp(avt));
+        self.any_box_into(Operand::Copy(val), fty, &boxed);
+        let vp = self.addr(boxed);
+        let evt = self.cx.ty(e);
+        let caught = self.new_local(evt, Some("threw".into()));
+        let handler = self.new_block();
+        self.push_scope(ScopeKind::Try {
+            handler,
+            slot: caught,
+            ty: e,
+        });
+        // The refusal's `TypeError` goes to that handler too.
+        self.cast_routes = true;
+        self.proxy_set_direct((data, pty, &r), ProxyKey::Str(key), vp);
+        self.scopes.pop();
+        if !self.dead() {
+            self.emit_drops_from(depth);
+            self.terminate(Terminator::Return(cbool(true)));
+        }
+        self.switch_to(handler);
+        let to = self.deref_param(err, e);
+        self.store(to, Operand::Copy(Place::local(caught)));
+        self.pop_scope();
+        self.terminate(Terminator::Return(cbool(false)));
+    }
+
     /// Field `name` of the proxy `u` set to the owned value at `value` (of type `vty`) through
     /// its `set` trap, called directly. `false`: this body routes neither the trap's errors nor
     /// the `TypeError` of its answering `false` (nothing done).
@@ -180,6 +228,16 @@ impl FnLower<'_, '_> {
         // No trap's error: routed for the `TypeError` of a trap answering `false` alone.
         if r.throws.is_some() && !self.trap_error_goes(r.throws) && !self.refusal_goes() {
             return false;
+        }
+        // Out of line as a read is, one function per type of the value: written out, a write was the
+        // largest part of a program's code whose `Map`s may be proxies. The `TypeError` of a refused
+        // write is of the one error type too, so it goes where the trap's errors do.
+        if let Some(e) = r.throws.filter(|_| self.cx.hir.types().one_error.is_some()) {
+            let ka = self.proxy_key_addr(name);
+            let vp = self.addr(value.clone());
+            if self.proxy_try(Glue::ProxySetTry, e, [u.clone(), ka, vp], vty) {
+                return true;
+            }
         }
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);

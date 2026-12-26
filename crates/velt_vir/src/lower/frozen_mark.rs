@@ -14,7 +14,6 @@
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, ice, FnLower, ScopeKind};
-use crate::vir::Terminator;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 use velt_sema::hir::{self, TyId, TyKind};
 
@@ -472,17 +471,7 @@ impl FnLower<'_, '_> {
             return;
         }
         self.record_throw_loc();
-        let key = key.clone();
-        self.report_uncaught_with(|lw, buf| {
-            lw.push_text(buf, "TypeError: ");
-            lw.push_text(buf, before);
-            lw.push_str(buf, key);
-            lw.push_text(buf, after);
-        });
-        self.exit_uncaught();
-        if !self.dead() {
-            self.terminate(Terminator::Unreachable);
-        }
+        self.uncaught_type_error(before, Some(key), after);
     }
 
     /// Release one reference to the counted object `p` of a freezable type: `last` runs when it

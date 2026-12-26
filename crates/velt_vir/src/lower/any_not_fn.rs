@@ -195,11 +195,7 @@ impl FnLower<'_, '_> {
             return;
         }
         self.record_throw_loc();
-        self.report_uncaught_text(&format!("TypeError: {msg}"));
-        self.exit_uncaught();
-        if !self.dead() {
-            self.terminate(Terminator::Unreachable);
-        }
+        self.uncaught_type_error(msg, None, "");
     }
 
     /// The prelude's `TypeError` class and type, when the innermost `catch` of this function

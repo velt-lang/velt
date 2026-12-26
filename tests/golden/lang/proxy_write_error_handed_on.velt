@@ -1,0 +1,147 @@
+// A write of a field through a proxy whose `set` trap throws or refuses, in functions that hand the error on:
+// the trap runs in one function per type of the value (velt_vir `proxy_routed.rs`), which gives the error back.
+class Box {
+  n = 0;
+  s = "a";
+  list: number[] = [];
+}
+
+function fill(b: Box, n: number): void {
+  b.n = n;
+  b.n = n + 1;
+  b.s = "x" + n;
+  b.list = [n];
+}
+
+function plain(b: Box): string {
+  b.s = "y";
+  return b.s;
+}
+
+// An object of functions, a union and an object that may be absent become an `any` through temporaries.
+interface Hooks {
+  made?(el: string, n: number): void;
+  gone?(el: string): void;
+}
+
+class Node2 {
+  hooks: Hooks = {};
+  both: string | number[] = "";
+  sub: { a: number } | null = null;
+}
+
+function hook(x: Node2, name: string): void {
+  x.hooks = {
+    made(el, n) {
+      console.log("made", name + el, n);
+    },
+  };
+  x.both = [1, 2];
+  x.both = name + "!";
+  x.sub = { a: 7 };
+}
+
+const log: string[] = [];
+const throwing = new Proxy(new Box(), {
+  set(t, k, v) {
+    log.push(String(k));
+    if (k === "s") {
+      throw new RangeError("no " + String(k));
+    }
+    (t as any)[k] = v;
+    return true;
+  },
+});
+const refusing = new Proxy(new Box(), {
+  set(t, k, v) {
+    return k !== "list";
+  },
+});
+for (const b of [new Box(), throwing, refusing]) {
+  try {
+    fill(b, 3);
+    console.log("filled", b.n);
+  } catch (e) {
+    console.log(e instanceof RangeError, e instanceof TypeError, (e as Error).message);
+  }
+  try {
+    console.log(plain(b));
+  } catch (e) {
+    console.log((e as Error).name, (e as Error).message);
+  }
+}
+console.log(log.join());
+const kept = new Proxy(new Node2(), {
+  set(t, k, v) {
+    log.push(String(k));
+    return Reflect.set(t, k, v);
+  },
+});
+const stops = new Proxy(new Node2(), {
+  set(t, k, v) {
+    if (k === "hooks" || k === "sub") {
+      throw new RangeError("not " + String(k) + " " + typeof v);
+    }
+    (t as any)[k] = v;
+    return true;
+  },
+});
+for (const x of [kept, stops, new Node2()]) {
+  try {
+    hook(x, "a");
+  } catch (e) {
+    console.log((e as Error).name, (e as Error).message);
+  }
+  try {
+    x.both = [3];
+    x.sub = null;
+  } catch (e) {
+    console.log((e as Error).name, (e as Error).message);
+  }
+  x.hooks.made?.("b", 2);
+  console.log(JSON.stringify(x.both), JSON.stringify(x.sub));
+}
+// An interface with a method that takes the parameters' `any` is boxed through a view of its own.
+const KEY: unique symbol = Symbol.for("k");
+
+interface Ext<T = any> {}
+
+interface Bind<T> {
+  value: T;
+}
+
+interface Def<T = any, El = any> extends Ext<T> {
+  made?(el: El, b: Bind<T>): void;
+  props?(b: Bind<T>): Record<string, any> | void;
+  [KEY]?: true;
+}
+
+class Holder {
+  d: Def = {};
+  n = 0;
+}
+
+function put(h: Holder, d: Def): void {
+  h.d = d;
+  h.n = 2;
+}
+
+const defs = new Proxy(new Holder(), {
+  set(t, k, v) {
+    if (k === "n") {
+      throw new RangeError("no n");
+    }
+    return Reflect.set(t, k, v);
+  },
+});
+try {
+  put(defs, {
+    made(el, b) {
+      console.log("made", el, b.value);
+    },
+  });
+} catch (e) {
+  console.log((e as Error).message);
+}
+defs.d.made?.("x", { value: 3 });
+put(new Holder(), {});

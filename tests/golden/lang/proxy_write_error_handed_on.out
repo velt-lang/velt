@@ -1,0 +1,16 @@
+filled 4
+y
+true false no s
+RangeError no s
+false true 'set' on proxy: trap returned falsish for property 'list'
+a
+n,n,s,s
+made ab 2
+[3] null
+RangeError not hooks object
+RangeError not sub object
+[3] null
+made ab 2
+[3] null
+no n
+made x 3

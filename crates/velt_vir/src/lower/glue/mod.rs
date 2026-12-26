@@ -36,7 +36,8 @@
 //! | WeakRetain / WeakRelease | `(word: u64)`       | retain / release a weak map value word   |
 //! | WeakBoxTrace | `(box: ptr, visit: ptr, ctx: ptr)` | Trace of a boxed weak map value       |
 //! | ProxyGet / ProxySet | `(proxy: ptr, key: ptr, v: ptr)` | a field of type `ty` through a typed proxy's `get` / `set` trap (proxy_typed.rs) |
-//! | ProxyGetTry | `(proxy: ptr, key: ptr, v: ptr, err: ptr) -> bool` | ProxyGet, or `false` with what the trap threw at `err` (proxy_routed.rs) |
+//! | ProxyGetTry / ProxySetTry | `(proxy: ptr, key: ptr, v: ptr, err: ptr) -> bool` | ProxyGet / ProxySet, or `false` with what the trap threw (or a refused write's `TypeError`) at `err` (proxy_routed.rs) |
+//! | UncaughtTypeError | `(before: ptr, key: ptr, after: ptr)` | the report of a `TypeError` nothing catches whose message is the three strings joined, and the end of the process; of the type `string` (entry.rs) |
 //! | SpreadCopy | `(fields: ptr, uses: ptr, order: ptr, lacks: ptr, kept: bool) -> ptr` | the object of type `ty` a spread of a typed proxy reads (spread_source.rs) |
 //! | SpreadFields, SpreadKeep, SpreadTake | `(to: ptr, from: ptr)` | the optional fields a spread copies from an object of type `ty` (spread_run.rs) |
 //! | KeptCopy | `(obj: ptr) -> ptr` | another object with its fields and the keys it keeps that its type lacks (held_order.rs) |
@@ -249,6 +250,12 @@ pub(crate) enum Glue {
     /// `(made, from)`: the fields of such an object moved to `made` (spread_run.rs).
     SpreadTake,
     ProxySet,
+    /// `ProxySet` that gives back what the trap throws, or the `TypeError` of a write it refuses
+    /// (proxy_routed.rs).
+    ProxySetTry,
+    /// `Uncaught TypeError: <message>` and the end of the process (entry.rs
+    /// `uncaught_type_error`).
+    UncaughtTypeError,
     /// `(data, desc, out) -> bool`: an `any` as the interface type (any_iface.rs).
     AnyIface,
     /// [`Glue::AnyIface`] as a member of a union told apart by literals: not from an object whose
@@ -431,6 +438,8 @@ impl Glue {
             Glue::SpreadKeep => "spreadkeep",
             Glue::SpreadTake => "spreadtake",
             Glue::ProxySet => "proxyset",
+            Glue::ProxySetTry => "proxysettry",
+            Glue::UncaughtTypeError => "uncaughttypeerror",
             Glue::AnyIface => "anyiface",
             Glue::AnyIfaceMember => "anyifacemember",
             Glue::FnTakesValue => "fntakesvalue",
@@ -551,8 +560,10 @@ impl Glue {
             }
             Glue::AnyAccessor => (vec![Ptr, Ptr, Ty::Bool, Ptr], U8),
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
-            Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
-            Glue::ProxyGetTry => (vec![Ptr, Ptr, Ptr, Ptr], Bool),
+            Glue::ProxyGet | Glue::ProxySet | Glue::UncaughtTypeError => {
+                (vec![Ptr, Ptr, Ptr], Unit)
+            }
+            Glue::ProxyGetTry | Glue::ProxySetTry => (vec![Ptr, Ptr, Ptr, Ptr], Bool),
             Glue::SpreadTaken => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::SpreadFields | Glue::SpreadKeep | Glue::SpreadTake => (vec![Ptr, Ptr], Unit),
             Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr, Bool], Ptr),
@@ -688,6 +699,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.spread_copy_glue([args[0], args[1], args[2], args[3], args[4]], ty)
             }
             Glue::ProxySet => lw.proxy_set_glue(args[0], args[1], args[2], ty),
+            Glue::ProxySetTry => lw.proxy_set_try_glue([args[0], args[1], args[2], args[3]], ty),
+            Glue::UncaughtTypeError => lw.uncaught_type_error_body([args[0], args[1], args[2]]),
             Glue::AnyIface => lw.any_iface_body(args[0], args[1], args[2], ty, false),
             Glue::AnyIfaceMember => lw.any_iface_body(args[0], args[1], args[2], ty, true),
             Glue::AnyNeverCall => lw.any_never_call_body(args[0], args[1], args[2], ty),
@@ -781,6 +794,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 | Glue::KeptCopy
                 | Glue::AnyGetNamed
                 | Glue::Uncaught
+                | Glue::UncaughtTypeError
         ) {
             f.inline = vir::Inline::Never;
             f.rare = true;
