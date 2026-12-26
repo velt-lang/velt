@@ -171,6 +171,31 @@ fn check_again(cx: &mut Ctx, d: DefId) {
     }
 }
 
+/// A function of the unit being checked makes closure `d`, of whose captures the move check knows
+/// nothing. It is one the unit doesn't list ([`Ctx::of_unit`]) or one whose body has an error; the
+/// first is a fault of the compiler: a variable that two such closures take over would be let go of
+/// twice. A debug compiler stops; a released one checks the program again whole.
+pub(crate) fn check_listed(cx: &Ctx, d: DefId) {
+    if cx.of_unit(d) {
+        return;
+    }
+    let name = cx.try_fn(d).map_or("?", |f| f.name.as_str());
+    let what = format!("closure `{name}` is made by the program's unit, which doesn't list it");
+    if cfg!(debug_assertions) && !unlisted_planted() {
+        panic!("ICE: {what}");
+    }
+    super::refuse_stubs(&what);
+}
+
+/// A fault to plant in a debug compiler, which then goes on as a released one does
+/// (`veltc/tests/units_unlisted.rs`): with `VELT_UNITS_UNLISTED` the closures made again after a
+/// check was rolled back are not listed.
+pub(crate) fn unlisted_planted() -> bool {
+    static PLANTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(debug_assertions)
+        && *PLANTED.get_or_init(|| std::env::var_os("VELT_UNITS_UNLISTED").is_some())
+}
+
 /// [`closures_of`], for the self-check of the walk alone, which reads no body otherwise.
 fn closures_of_read(cx: &Ctx, d: DefId) -> Vec<DefId> {
     match crate::body::lazy_std::walk_check() {
