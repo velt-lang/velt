@@ -129,6 +129,10 @@ pub(crate) struct Finder {
     /// How the objects allocate: as the program does, through std's hooks or its checking
     /// allocator (`driver::heap_hooks::prebuilt_heap`).
     heap: ObjectHeap,
+    /// A release build.
+    release: bool,
+    /// The entries of the executor's object beside its hooks ([`Finder::entry`]).
+    entries: std::sync::OnceLock<std::collections::HashSet<String>>,
 }
 
 impl Finder {
@@ -166,7 +170,7 @@ impl Finder {
         let std_root = velt_loader::std_root()?;
         let cache = crate::build_cache::cache();
         let manifests = (crate::build_cache::root())
-            .map(|root| root.join("warm").join("hooks"))
+            .map(|root| velt_build_cache::hooks_dir(&root))
             .unwrap_or_default();
         let debug_runtime = crate::driver::debug_runtime();
         let heap = crate::driver::heap_hooks::prebuilt_heap(&target);
@@ -205,6 +209,8 @@ impl Finder {
             jit: None,
             debug_runtime,
             heap,
+            release: opts.release,
+            entries: Default::default(),
         })
     }
 
@@ -221,6 +227,11 @@ impl Finder {
         let host_only = prebuilt::HOST_MODULES.contains(&h.module_entry);
         let js_host = super::prebuilt_object::js_host(&self.target);
         if !prebuilt::for_target(object, wasm, js_host) || host_only && !js_host {
+            return false;
+        }
+        if object == prebuilt::EXECUTOR
+            && (self.jit.is_some() || !prebuilt::executor_object(wasm, self.release))
+        {
             return false;
         }
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
@@ -251,7 +262,7 @@ impl Finder {
     }
 
     fn manifest_path(&self, key: &Key) -> PathBuf {
-        self.manifests.join(key.hex())
+        velt_build_cache::hook_manifest(&self.manifests, key)
     }
 
     /// The object of module `module_entry`: the cache's ([`Finder::cached`]), else the
@@ -324,7 +335,7 @@ impl Finder {
         }
         let cached =
             (cache.path_of(KIND, &object_key)).ok_or("the cache lost it, or it was damaged")?;
-        let swept = self.manifests.join(SWEPT);
+        let swept = velt_build_cache::hooks_swept(&self.manifests);
         let (object, pinned) = match self.linking {
             true => pin(&cached, &swept)
                 .map(|(dir, object)| (object, Some(Arc::new(dir))))
@@ -453,9 +464,6 @@ const PIN_PREFIX: &str = "velt-hook-";
 /// How old a pin directory has to be to be taken as left by a build that was killed: older than
 /// any build runs.
 const STALE_PIN: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
-
-/// The marker beside the manifests whose time is the last sweep of stale pin directories.
-const SWEPT: &str = "swept";
 
 /// How often the stale pin directories are swept: listing the temporary directory, which can
 /// hold thousands of entries, costs a build more than the rest of its prebuilt lookups.
@@ -607,8 +615,24 @@ pub(crate) fn linked_objects(
     wasm: bool,
 ) -> Result<Linked, String> {
     let mut linked = Linked::default();
+    let calls = |object: &str| {
+        let entry = |f: &vir::Function| f.symbol.starts_with(entries::PREFIX);
+        if object == prebuilt::EXECUTOR && program.funcs.iter().any(entry) {
+            return true;
+        }
+        (prebuilt::of_object(object, wasm, true)).any(|(_, h)| {
+            let symbol = prebuilt::symbol(h);
+            program.externs.iter().any(|e| e.symbol == symbol)
+        })
+    };
+    // The objects those called call themselves.
+    let theirs: Vec<&str> = (found.iter())
+        .filter(|(object, _)| calls(object))
+        .flat_map(|(object, _)| prebuilt::calls_objects(object, wasm))
+        .copied()
+        .collect();
     for (module_entry, f) in found {
-        let mut called = false;
+        let mut called = theirs.contains(module_entry) || calls(module_entry);
         // A JS host's turns too: a program calls them only on one (`prebuilt::HOST_MODULES`).
         for (_, h) in prebuilt::of_object(module_entry, wasm, true) {
             let symbol = prebuilt::symbol(h);
@@ -676,6 +700,15 @@ pub(in crate::driver) fn link(
             "ICE: the prebuilt objects call `{missing}`, which the program does not export"
         )));
     }
+    // The start-up check runs before anything knows the CPU, which the object needs.
+    if let Some(f) =
+        (program.funcs.iter()).find(|f| f.baseline && f.symbol.starts_with(entries::PREFIX))
+    {
+        return Err(BuildError::Ice(format!(
+            "ICE: the start-up check of the CPU calls `{}` of a prebuilt object",
+            f.symbol
+        )));
+    }
     define_statics(program, &linked.statics);
     define_tls(program, &linked.tls);
     let place =
@@ -687,7 +720,9 @@ pub(in crate::driver) fn link(
     if sess.std_objects.is_empty() {
         place.clear();
     }
-    let placed = put(&place, &objects).map_err(BuildError::Failed)?;
+    let catches = super::prebuilt_pair::catches(program);
+    let placed =
+        super::prebuilt_pair::put(&place, &objects, catches).map_err(BuildError::Failed)?;
     sess.std_objects.extend(placed);
     if super::stats() {
         crate::style::line(format_args!(
@@ -696,14 +731,6 @@ pub(in crate::driver) fn link(
         ));
     }
     Ok(())
-}
-
-/// Place `objects` (pinned when found) in `place` for the link, as `hook<n>`. An `Err` is this
-/// build's own output directory failing, not the cache.
-fn put(place: &super::Place, objects: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
-    (objects.iter().enumerate())
-        .map(|(n, from)| place.put_named(&format!("hook{n}"), from))
-        .collect()
 }
 
 /// `velt cache warm`: compile and store the object of every module with a `prebuilt` hook that
@@ -722,6 +749,9 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
         .filter(|h| h.prebuilt)
         .map(|h| prebuilt::object_of(h.module_entry, wasm))
         .filter(|&object| prebuilt::for_target(object, wasm, host))
+        .filter(|&object| {
+            object != prebuilt::EXECUTOR || prebuilt::executor_object(wasm, finder.release)
+        })
         .collect();
     modules.sort_unstable();
     modules.dedup();
@@ -735,11 +765,14 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
         .collect()
 }
 
-pub(crate) use jit::{library_files, link_library, say_link, SAY};
+pub(crate) use jit::{library_files, link_library, say_link, waits as library_waits, SAY};
 
 #[path = "prebuilt_defines.rs"]
 mod defines;
 use defines::{define_statics, define_tls, shares_thread_locals};
+
+#[path = "prebuilt_entries.rs"]
+pub(super) mod entries;
 
 #[path = "prebuilt_manifest.rs"]
 mod manifest;

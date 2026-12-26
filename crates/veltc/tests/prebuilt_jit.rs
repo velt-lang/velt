@@ -499,6 +499,8 @@ fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
         ("VELT_STD", std_s.as_str()),
         ("VELT_BUILD_CACHE", cache.as_str()),
         ("VELT_STD_OBJECT_STATS", "1"),
+        // What `fill` stores meanwhile, only a cold check looks for.
+        ("VELT_DEV_WARM", "off"),
     ];
     let dev = reload_support::Dev::start_with_env(dir, &["-v"], &env);
     // A program edit, tagging the lines `tag` (each a size of its own, so each edit is seen).
@@ -591,6 +593,8 @@ fn a_stale_link_ending_during_a_check_changes_nothing_it_calls() {
         ("VELT_BUILD_CACHE", cache.as_str()),
         ("VELT_STD_OBJECT_STATS", "1"),
         ("VELT_LINKER", linker_s.as_str()),
+        // What `fill` stores meanwhile, only a cold check looks for.
+        ("VELT_DEV_WARM", "off"),
     ];
     let dev = reload_support::Dev::start_with_env(dir, &["-v"], &env);
     let edit = |tag: &str| {
