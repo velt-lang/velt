@@ -2,10 +2,21 @@
 //! them (velt_sema `units::at`): official ones, each in the version that was tested.
 //!
 //! What a package calls itself is not enough: another repository may have one of the name and version,
-//! and a commit between two releases says the version of the one before. So only a package of the
-//! registry we publish to counts, or one from our repository at a tag, which a release sets.
+//! and a commit between two releases says the version of the one before, as may the next release itself.
+//! So only a package of the registry we publish to counts, where a version is one content for good, or
+//! one from our repository at the tag of the running velt's own release: the tests ran on that commit's.
+//! A velt that is no release has none from the repository.
+
+use std::sync::OnceLock;
 
 use crate::locations::DEFAULT_REGISTRY;
+
+static RELEASE: OnceLock<String> = OnceLock::new();
+
+/// The running velt is the release of `tag` (`v1.2.3`), or none (empty).
+pub fn set_release(tag: &str) {
+    let _ = RELEASE.set(tag.to_string());
+}
 
 /// A package that was tested so.
 struct Tested {
@@ -47,15 +58,16 @@ pub enum WithStd {
 /// Is the package `name` in `version` one of them, which the lock has from `source` (velt.lock.json:
 /// `registry`, `git+<url>?tag=…#<commit>`; `None` for a path) and `registry` is the one in use?
 pub(crate) fn tested(name: &str, version: &str, source: Option<&str>, registry: &str) -> WithStd {
-    tested_in(TESTED, name, version, source, registry)
+    let release = RELEASE.get().map_or("", String::as_str);
+    tested_in(TESTED, (name, version), source, registry, release)
 }
 
 fn tested_in(
     list: &[Tested],
-    name: &str,
-    version: &str,
+    (name, version): (&str, &str),
     source: Option<&str>,
     registry: &str,
+    release: &str,
 ) -> WithStd {
     let of_name: Vec<&Tested> = list.iter().filter(|t| t.name == name).collect();
     if of_name.is_empty() {
@@ -82,9 +94,11 @@ fn tested_in(
     if plain(url) != plain(tested.repository) {
         return WithStd::Refused("it is from another repository");
     }
-    match how.split('&').any(|p| p.starts_with("tag=")) {
-        true => WithStd::Tested,
-        false => WithStd::Refused("it is not at a release's tag"),
+    match how.split('&').find_map(|p| p.strip_prefix("tag=")) {
+        None => WithStd::Refused("it is not at a release's tag"),
+        Some(_) if release.is_empty() => WithStd::Refused("this velt is no release itself"),
+        Some(tag) if tag == release => WithStd::Tested,
+        Some(_) => WithStd::Refused("it is of another release than this velt"),
     }
 }
 
@@ -99,7 +113,29 @@ mod tests {
     }];
 
     fn is(name: &str, version: &str, source: &str) -> WithStd {
-        tested_in(LIST, name, version, Some(source), DEFAULT_REGISTRY)
+        let package = (name, version);
+        tested_in(LIST, package, Some(source), DEFAULT_REGISTRY, "v0.7.0")
+    }
+
+    /// Two releases may have a package under one version with other code.
+    #[test]
+    fn of_the_repository_only_this_velt_s_release_counts() {
+        let at = |tag: &str, release: &str| {
+            let source = format!("git+https://github.com/velt-lang/velt?tag={tag}&path=p#abc");
+            let package = ("velt/server", "0.1.0");
+            tested_in(LIST, package, Some(&source), DEFAULT_REGISTRY, release)
+        };
+        assert_eq!(at("v0.7.0", "v0.7.0"), WithStd::Tested);
+        for tag in ["v0.6.0", "v0.7.0-rc.1", "v0.7", "v0.7.01"] {
+            let other = WithStd::Refused("it is of another release than this velt");
+            assert_eq!(at(tag, "v0.7.0"), other, "{tag}");
+        }
+        let none = WithStd::Refused("this velt is no release itself");
+        assert_eq!(at("v0.7.0", ""), none);
+        // The registry has one content for a version.
+        let package = ("velt/server", "0.1.0");
+        let registry = tested_in(LIST, package, Some("registry"), DEFAULT_REGISTRY, "");
+        assert_eq!(registry, WithStd::Tested);
     }
 
     /// Of a registry the published one, of a repository a release's tag.
@@ -173,17 +209,17 @@ mod tests {
         assert_eq!(is("server", "0.1.0", "registry"), WithStd::Unlisted);
         assert!(refused(tested_in(
             LIST,
-            "velt/server",
-            "0.1.0",
+            ("velt/server", "0.1.0"),
             None,
-            DEFAULT_REGISTRY
+            DEFAULT_REGISTRY,
+            "v0.7.0"
         )));
         let own = tested_in(
             LIST,
-            "velt/server",
-            "0.1.0",
+            ("velt/server", "0.1.0"),
             Some("registry"),
             "/srv/registry",
+            "v0.7.0",
         );
         assert_eq!(own, WithStd::Refused("it is from another registry"));
     }
