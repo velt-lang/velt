@@ -86,11 +86,8 @@ export class Reflect {
       }
     }
     if (symbol) {
-      if (target instanceof Record) {
-        // A record's symbol table (std/lang/record/reflect.velt).
-        return target[RECORD_SYM_GET](key);
-      }
-      return target[plainKey(key)];
+      // A record's symbol table (std/lang/record/reflect.velt).
+      return target instanceof Record ? target[RECORD_SYM_GET](key) : target[plainKey(key)];
     }
     const inherited = key === "toString" || key === "valueOf" ? inheritedMethod(target, key) : null;
     if (inherited != null) {
