@@ -33,3 +33,21 @@ fn a_repeated_round_ends_without_the_checks_that_only_report() {
     let (program, _) = loaded.check();
     assert!(program.is_none(), "the write of `n` on another thread");
 }
+
+/// What the look finds stays unknown to the round's own check, which finds it again: with the
+/// instances of a generic type known by then, it left out what lays out as they do.
+#[test]
+fn an_early_look_leaves_generic_frozen_types_to_be_found() {
+    let ended = || [check_work().ended_rounds];
+    let _serial = serial();
+    let src = "interface Cell<T> { value: T; ready: boolean }\n\
+               function make<T>(v: T): Cell<T> {\n  const cell = { value: v, ready: true };\n  \
+               return Object.freeze(cell);\n}\n\
+               function write(o: any, v: unknown): void {\n  try {\n    o.value = v;\n  } \
+               catch (e) {\n    console.log(\"frozen\");\n  }\n}\n\
+               function main() {\n  const c = make<number>(3);\n  write(c, 4);\n  \
+               const plain = { value: 1, ready: false };\n  plain.value = 2;\n  \
+               console.log(c.value, plain.value);\n}\n";
+    let rounds = counted_work(&load_src(src), &ended)[0];
+    assert_eq!(rounds, 1, "the round that finds `Cell`");
+}
