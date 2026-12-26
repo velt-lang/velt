@@ -338,6 +338,8 @@ pub(super) struct Cx<'h> {
     pub(super) generated_canon: Option<super::generated_bodies::Generated>,
     /// The function whose instance is being built (for `nothing_clashes`).
     pub(super) cur_def: Option<DefId>,
+    /// The function being built.
+    pub(super) cur_func: Option<FuncId>,
     /// The read mode of the function being built (`Work::Checked`, `Work::Read`).
     pub(super) cur_mode: LkMode,
     /// Whether the function being built is a `Work::ReadOwn`, and one in a `Work::Deferred`.

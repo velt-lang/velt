@@ -99,6 +99,7 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         ".xfer_begin_here(",
         AsyncClosure,
     ),
+    ("async_fn/ask.rs", "ask_call", ".transfer_copies(", SPAWN),
     (
         "async_fn/hand.rs",
         "build_async_hand",
@@ -132,7 +133,6 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         ".transfer_root_in_place(",
         WITH,
     ),
-    ("call.rs", "borrow_args", ".transfer_copies(", SPAWN),
     ("caller_stores.rs", "copy_mut_arg", ".reader_copy(", READS),
     (
         "caller_stores.rs",

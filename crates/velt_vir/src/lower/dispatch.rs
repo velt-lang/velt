@@ -117,7 +117,7 @@ impl FnLower<'_, '_> {
     /// can change memory or write a local leave the receiver as it was read.
     pub(super) fn hold_receiver(&mut self, rv: Operand, args: &[hir::Expr]) -> Operand {
         // A frozen receiver changes for nobody, and is not counted (frozen.rs).
-        if self.frozen_root(&args[0]) {
+        if self.ask.passes || self.frozen_root(&args[0]) {
             return rv;
         }
         let later = self.later_each(args).first().copied().unwrap_or_default();
@@ -161,7 +161,9 @@ impl FnLower<'_, '_> {
         // through a counted object, a cell or module state is shared for the call, then held
         // against the arguments.
         let rv = self.given_on((transfer, cls), |lw| {
+            let passed = lw.passed_on(recv);
             let rv = match !super::moved_args::is_moved(recv) {
+                _ if passed.is_some() => passed.unwrap_or_else(super::unit),
                 true => {
                     let reach = lw.dispatched_recv_reach(args);
                     lw.stable_borrow_in(recv, &args[1..], true, reach)
@@ -301,7 +303,9 @@ impl FnLower<'_, '_> {
         let rv = self.given_on((transfer, dty), |lw| {
             let beside =
                 !super::moved_args::is_moved(recv) && lw.dispatched_recv_reach(args).sibling;
+            let passed = lw.passed_on(recv);
             let rv = match beside || lw.replaceable_receiver(recv) {
+                _ if passed.is_some() => passed.unwrap_or_else(super::unit),
                 true => lw.held_receiver(recv),
                 false => lw.receiver(recv),
             };

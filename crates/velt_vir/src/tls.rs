@@ -120,6 +120,10 @@ pub const XFER_PARKED_SLOT: &str = "std/lang/hooks/transfer::PARKED:U64";
 /// std/lang/hooks/cell_handing.velt, named the same way (lower/cells.rs `call_handing`).
 pub const CALL_HANDING_SLOT: &str = "std/lang/hooks/cell_handing::HANDING:U32";
 
+/// The entry a `spawn` of a call of unknown code asks whether it is an async function's
+/// (lower/async_fn/ask.rs; 0: none, or it answered). No word of std's.
+pub const ASKED_WORD: &str = "velt.lower.asked";
+
 /// A constant's id: the 64-bit FNV-1a hash of its qualified name (`module::name`), stable across
 /// versions of a program, unlike its `DefId`.
 pub fn stable_id(qualified_name: &str) -> u64 {

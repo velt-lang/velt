@@ -568,7 +568,9 @@ Valid TypeScript that shares objects, arrays, maps and closures behaves as in No
   is called first, as in Node, and an async call it returns runs where it was made, on `c` itself:
   a task of its own runs it in `spawn(async () => go(c))`, or with `go` async. One given nothing but
   numbers, strings and the like holds nothing of the first task, and the new task runs it
-  (`lower/async_fn/hand.rs`);
+  (`lower/async_fn/hand.rs`). It is the same where `go` is called through a function value, an
+  interface or a class with subclasses: whether the function called is async is asked as the
+  program runs, before anything is copied (`lower/async_fn/ask.rs`);
 - `Map` and `Set` keys of tuple type compare part by part (JavaScript compares arrays by
   identity).
 

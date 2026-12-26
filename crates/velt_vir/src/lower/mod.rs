@@ -603,9 +603,8 @@ struct FnLower<'c, 'h> {
     in_any_error_glue: bool,
     /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
     lazy_returns: Vec<*const hir::Expr>,
-    /// The parameters and captures of a function that only returns a call's promise so: nothing
-    /// else is stored in them (async_fn/hand.rs).
-    own_params: Vec<LocalId>,
+    /// A `spawn`'s question whether a function is async (async_fn/ask.rs).
+    ask: async_fn::Ask,
     /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call
     /// is (any_awaited.rs).
     awaited_call: bool,

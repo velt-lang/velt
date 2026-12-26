@@ -1,6 +1,7 @@
-// A function called for a task (`spawn(start(box, job))`) gives a closure to a `spawn` of its own
-// while the transfer of what it was called with is open: at a typed place the closure is a copy by
-// design there too, and one in an `unknown` is reported (#7121, #7291).
+// A function that is not async, called for a task (`spawn(start(box, job))`), gives a closure to a
+// `spawn` of its own: at a typed place the closure is a copy by design there too, and one in an
+// `unknown` is reported (#7121, #7291). The function itself runs here, so the change its own call
+// of the closure makes is kept (#7362).
 // requires: unwinding
 import { catchPanic } from "velt/task";
 
