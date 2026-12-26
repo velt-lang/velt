@@ -3,6 +3,8 @@
 // with static members that a program uses as a plain value.
 
 import { classCall, ClassMarker } from "./class_object";
+import { CLASS_INHERITED } from "./keys";
+import { noteStdUse } from "velt/lang/intrinsics";
 
 /**
  * `classObject` for a class whose static members are methods, or its base class's: it prints as a
@@ -14,6 +16,7 @@ export function classObjectMethods(
   name: string,
   ask: any,
 ): (...m: ClassMarker<string[]>[]) => any {
+  noteStdUse("classStatics");
   return (...m: ClassMarker<string[]>[]): any => classCall(
     printed.length < 0 ? printed : msg.length < 0 || name.length < 0 || ask === null ? name : msg,
   );
@@ -39,6 +42,27 @@ export function classStaticNames(ask: any): string[] {
   const names = (ask("", 3, undefined) as string).split("\0");
   names.pop();
   return names;
+}
+
+/**
+ * The keys `for (const k in o)` visits, in a program where a class has static fields of a base
+ * class: such a class's own, then those.
+ */
+export function classForInKeys(o: any): string[] {
+  const keys = Object.keys(o);
+  if (typeof o === "function") {
+    const more = o[CLASS_INHERITED];
+    if (typeof more === "string") {
+      const names = (more as string).split("\0");
+      names.pop();
+      for (const k of names) {
+        if (!keys.includes(k)) {
+          keys.push(k);
+        }
+      }
+    }
+  }
+  return keys;
 }
 
 /** After a write `v` of a static member: `true`, that it was one. */

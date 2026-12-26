@@ -7,7 +7,7 @@
 import { anyDelete, anyIsPromise, anyReflectInfo, share, stdUsed } from "velt/lang/intrinsics";
 import { arrayIndex, objectPrototypeKey, OWN_ASKED } from "./record";
 import { cold } from "velt/lang/intrinsics/decorators";
-import { RECORD_SET } from "velt/lang/hooks/keys";
+import { CLASS_METHODS, RECORD_SET } from "velt/lang/hooks/keys";
 
 /**
  * `{ ...o }` of an `any` (or `object`) `o` in an object literal: the record `r` the literal
@@ -111,6 +111,10 @@ export function anyHasOwn(o: any, key: string | symbol): boolean {
     if (k === "length" || k === "name") {
       return true;
     }
+    // A class's own static methods and accessors, which are not enumerable.
+    if (stdUsed("classStatics") && ownStatic(share(o), k)) {
+      return true;
+    }
     // Node answers true for a function declaration and false for an arrow function or a method,
     // and the value held doesn't tell them apart (sema refuses a key it knows is "prototype").
     if (k === "prototype") {
@@ -137,6 +141,13 @@ export function anyOwnEnumerable(o: any, key: string | symbol): boolean {
 // Apart from `anyHasOwn`, each called with a copy (`share`) and none listing the keys: so the
 // compiler still knows what the value of a caller's constant is, and inlines the one search of the
 // list, which an object of a few members is asked with.
+
+/** Is `k` a static method or accessor of the class `f` holds (velt_sema `class_statics.rs`)? */
+@cold
+function ownStatic(f: any, k: string): boolean {
+  const names = f[CLASS_METHODS];
+  return typeof names === "string" && k !== "" && `\0${names}`.includes(`\0${k}\0`);
+}
 
 /** Does the string or array `o` have the index `k`, or is `k` its `length`? */
 @cold
