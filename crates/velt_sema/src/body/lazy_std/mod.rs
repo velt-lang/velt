@@ -70,7 +70,8 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
 pub(crate) use live::{note_facts, program_notes, walk_again, OWN_JSON_MODULE};
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS, FN_METHODS, OWN_TO_JSON};
 pub(crate) use units_defs::{
-    defs_of, defs_of_modules, exists, module_exists, units_stubs, units_unreached_hooks, walked,
+    defs_of, defs_of_modules, exists, module_exists, one_context_unloaded, units_stubs,
+    units_unreached_hooks, walked,
 };
 
 pub(crate) use live::{

@@ -1,0 +1,40 @@
+// A `Map` subclass whose `get` throws, printed, stringified and iterated: std's keyed getter of
+// `Record`, which the program never reaches, is not lowered with the override's error types in a
+// check of both units in one context (#5128). Node prints the same.
+class Missing extends Error {
+  key: string;
+  constructor(k: string) {
+    super("no " + k);
+    this.key = k;
+  }
+}
+
+class Strict extends Map<string, number> {
+  override get(k: string): number | undefined {
+    if (!this.has(k)) {
+      throw new Missing(k);
+    }
+    return super.get(k);
+  }
+}
+
+function look(m: Map<string, number>, k: string): number {
+  return m.get(k) ?? -1;
+}
+
+const m = new Strict();
+m.set("b", 2);
+console.log(JSON.stringify({ v: 1, m: m }));
+console.log(m);
+const plain = new Map<string, number>();
+console.log(look(plain, "z"));
+try {
+  console.log(look(m, "b"));
+  console.log(look(m, "q"));
+} catch (e) {
+  if (e instanceof Missing) {
+    console.log("missing " + e.key);
+  }
+}
+const all = [...m.entries()].map(([k, v]) => k + "=" + v);
+console.log(all.join(","));

@@ -1,0 +1,8 @@
+// Members of an `Error` read through `any`: the `any` tables read the accessors of every class
+// with values, `DOMException`'s included, which the program never makes. A check of both units
+// in one context keeps those checked (#5128). Valid TypeScript; prints what Node prints.
+const x: any = new Error("a");
+console.log(x.message);
+console.log(x.name, x.code);
+const y: any = new RangeError("r");
+console.log(y.message, y.name);

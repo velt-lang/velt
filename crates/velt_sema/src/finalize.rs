@@ -91,7 +91,9 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
             DefInfo::Fn(_) | DefInfo::Global(_) => fixed_def(cx, i),
             DefInfo::Adt(_) => {
                 let mut a = adt_def(cx, d, &mut memo);
-                if a.kind == hir::AdtKind::Class && !crate::body::lazy_std::exists(cx, d) {
+                let gone = !crate::body::lazy_std::exists(cx, d)
+                    || crate::body::lazy_std::one_context_unloaded(cx, d);
+                if a.kind == hir::AdtKind::Class && gone {
                     without_values(&mut a);
                 }
                 Some(Def::Adt(a))
