@@ -68,6 +68,9 @@ pub(crate) struct Ctx<'m> {
     /// (`analysis::analyze_after_phase`), so the program's writes are known: a round it left early
     /// (its throws sets grew) decides nothing about views (`Ctx::views_changed`).
     pub copies_checked: bool,
+    /// Something other than a conversion that may stop gives this round's program the member slots
+    /// (`AnyDefs::members`): code of its own, or the views it expects (`Ctx::fills_stopped`).
+    pub members_asked: bool,
     /// A function checked so far takes the arguments kept for its `never` parameters
     /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
     /// all of std is.
@@ -256,6 +259,7 @@ pub(crate) struct Ctx<'m> {
     /// The method calls on `this` constructors make with fields not yet assigned (ctor_reads.rs).
     pub ctor_this_calls: Vec<crate::ctor_reads::ThisCall>,
     pub changes_held: FxHashSet<DefId>, // `hir::Program::changes_held` (local_async/record.rs)
+    pub closure_changes: FxHashMap<DefId, (bool, Vec<(String, Span)>)>, // `hir::Program::closure_changes`
     /// The classes that declare a `valueOf()` of their own, found when there were this many
     /// definitions (body/expr/concat_sub_value_of.rs).
     pub value_of_classes: (usize, Vec<DefId>),
@@ -449,6 +453,8 @@ pub(crate) struct Ctx<'m> {
         crate::body::expr::iface_adapt::AdapterKey,
         crate::body::expr::iface_adapt::Adapter,
     >,
+    /// The object types that may be seen at `never` as the same object (`iface_adapt_never`).
+    pub never_seen: FxHashSet<DefId>,
     /// Checked conversions of dynamic values to generic interfaces (`iface_adapt_dynamic`).
     pub(crate) dyn_iface_targets: Vec<crate::body::expr::iface_adapt_dynamic::DynIfaceTarget>,
     pub(crate) fn_views: crate::body::expr::dynamic_fn_views::FnViews, // dynamic_fn_views.rs
@@ -760,6 +766,7 @@ pub(crate) struct Ctx<'m> {
     pub any_uses_found: FxHashMap<DefId, Vec<Span>>,
     /// The `catch`es of the bodies checked again for a later `return` (`body::late_returns`).
     pub late_returns: crate::body::late_returns::Decided,
+    pub(crate) flat_bodies: crate::body::flat_uses::Flat,
     /// The bodies whose reads by an asserted key are their fields' type (`expr::key_tests`).
     pub key_bodies: crate::body::expr::KeyBodies,
     /// Modules whose parse reported errors (`velt check` goes on with the recovered syntax

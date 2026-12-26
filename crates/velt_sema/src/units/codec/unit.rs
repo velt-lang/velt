@@ -92,7 +92,7 @@ unit_fields! {
         array_twins, any_fields, any_generic_entries,
         any_unknown_views, literal_this_ifaces, objects, brands, brand_keys, generic_brands, unique_symbols,
         record_views, field_only, field_only_of, primitive_guards, writes_undefined,
-        nothing_slots, shaped, laid_out, counted_objects, disposed_explicitly, changes_held, weak_crossed,
+        nothing_slots, shaped, laid_out, counted_objects, disposed_explicitly, changes_held, closure_changes, weak_crossed,
         lock_free_callbacks,
         module_scripts, state_refused, lazy, unions, recursive_unions, generic_recursive,
         recursive_union_insts, alias_names, generic_overrides, getter_only_setters,
@@ -113,7 +113,7 @@ unit_fields! {
     special: [sigq, type_level, gen],
     skip: [
         // The program's own functions.
-        literal_unions, tag_tests, catches_as_written,
+        literal_unions, flat_bodies, tag_tests, catches_as_written,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
         modules, root, units, wasm32, import_targets, unit_imports, loads, std_known,
         make_std_known,
@@ -184,7 +184,7 @@ unit_fields! {
         recursive,
         // The app's alone: empty in std's unit.
         jsx_providers, jsx_refusals, once_diags, poisoned, added_defs, union_written, decl_spelling,
-        shared_shapes,
+        shared_shapes, never_seen,
     ],
 }
 

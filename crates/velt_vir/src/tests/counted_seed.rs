@@ -629,3 +629,73 @@ fn the_first_pass_finds_the_types_the_fields_of_a_proxy_hold() {
     // One more where only the second pass wrote down what is read; the rest find std's own.
     assert!(passes <= 4, "{passes} passes");
 }
+
+/// A list whose nodes hold a dynamic value: a number.
+const HELD_NUMBER: &str =
+    "class Node { v: number = 0; next: Node | null = null; held: any = null; }
+function main() {
+  const a = new Node();
+  const b = a;
+  const other: any = new Node();
+  a.next = b;
+  a.held = 1;
+  console.log(a.v, b.v, other.v);
+}
+";
+
+/// Where a cycle comes to go through a dynamic value, collections look into them, and read a word of
+/// the `any` tables that the values made before don't have: no swap. The version after it starts
+/// from what this one found.
+#[test]
+fn a_cycle_through_an_any_changes_the_tables_and_is_seeded() {
+    let plain = HELD_NUMBER.replace("const other: any = new Node();", "const other: any = 2;");
+    let plain = plain.replace("other.v", "other");
+    let (_, seed, _) = lower(HELD_NUMBER, None);
+    let (_, plain_seed, _) = lower(&plain, None);
+    assert_eq!(
+        plain_seed.representation_change(&seed).as_deref(),
+        Some("the `any` tables' trace slot changed")
+    );
+    let (cold, _, _) = lower(HELD_NUMBER, None);
+    let (warm, again, passes) = lower(HELD_NUMBER, Some(&seed));
+    assert_eq!((passes, &again), (1, &seed));
+    assert!(warm == cold, "the same program with and without the seed");
+}
+
+/// A `Holder` whose `any` may hold a `Holder`: cycle-capable, as `Tree` is by its fields.
+const HOLDER_V1: &str = "class Tree { parent: Tree | null = null; kids: Tree[] = []; }
+class Holder { held: any = null; n: number = 1; }
+function hold(h: Holder): number { h.held = h; return h.n; }
+function main() {
+  const t = new Tree();
+  const kid = new Tree();
+  kid.parent = t;
+  t.kids.push(kid);
+  const h = new Holder();
+  const g = h;
+  console.log(t.kids.length, hold(h), g.n);
+}
+";
+
+/// A class stays cycle-capable where the edit takes its last cycle away, so the version swaps: the
+/// collector may have the running program's objects on its lists, and the new code releases them
+/// as the old did.
+#[test]
+fn a_class_that_was_cycle_capable_stays_so() {
+    let edited = HOLDER_V1.replace("h.held = h;", "h.held = 1;");
+    let holder = |src: &str| {
+        let (_, seed, _) = lower(src, None);
+        seed.names("adt Holder") && seed.cycle_capable("adt Holder")
+    };
+    assert!(
+        holder(HOLDER_V1) && !holder(&edited),
+        "the edit takes the cycle away"
+    );
+    assert_eq!(change(HOLDER_V1, &edited), None);
+    // Not the other way: the running program's objects aren't known to the collector.
+    let now = change(&edited, HOLDER_V1).unwrap_or_default();
+    assert!(
+        now.starts_with("class Holder is now cycle-capable"),
+        "{now}"
+    );
+}

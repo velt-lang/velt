@@ -64,9 +64,10 @@ pub struct Summaries {
     /// The unit's code that reads a `shared` value (`Ctx::frozen_reads`, [`app_reads_shared`]).
     pub(crate) shared_readers: Users,
     /// What each of the unit's functions gives a type an error set from (`FnCx::throw_check`: a
-    /// `catch` variable, a call's `Promise<T, E>`): the program may make it throw more
-    /// (`throws::std_callers`), and the function is then checked again ([`glue`]).
-    pub(crate) typed_throws: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::defs::ThrowSrc>>,
+    /// `catch` variable, a call's `Promise<T, E>`), with the error type given: the program may
+    /// make it throw more (`throws::std_callers`), and the function is then checked again
+    /// ([`glue`]).
+    pub(crate) typed_throws: rustc_hash::FxHashMap<crate::hir::DefId, Vec<TypedThrow>>,
     /// The unit's functions whose bodies asked whether the program has `Proxy`: std's stage
     /// checks most as a program that doesn't load it has them (`FnCx::uses_proxy`), and a
     /// program whose answer differs checks them again ([`glue`]).
@@ -150,6 +151,9 @@ pub struct Summaries {
     /// member, by union: those a view made of the union concerns (`union_views::finish`).
     pub(crate) union_uses: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>>,
 }
+
+/// A source of what a function throws, and the error type its body gave something from it.
+pub(crate) type TypedThrow = (crate::defs::ThrowSrc, Option<crate::hir::TyId>);
 
 /// The code of a unit that uses something a program pays for when its own code, or std code it
 /// has, uses it. std's stage checks all of std, so that std uses it says nothing of a program.

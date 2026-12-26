@@ -82,7 +82,7 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let user = !self.cx.scopes[self.module].is_std;
         let path = self.cx.modules[self.module].path.as_str();
-        if user || ANY_CALL_MODULES.contains(&path) {
+        if user || calls_any_for_caller(path) || calls_any_for_caller(&self.fn_name) {
             // Such a module's calls are the program's own (a program that loads `ThisFn`
             // calls through `any` with its helpers).
             self.cx.fn_sites.any_calls = true;
@@ -169,6 +169,11 @@ impl Ctx<'_> {
     pub(crate) fn any_calls_flagged(&self) -> bool {
         let s = &self.fn_sites;
         s.seeds.any_calls_throw || s.any_now.flagged
+    }
+
+    /// Does this check leave out what the calls through `any` throw (its seeds say so)?
+    pub(crate) fn any_calls_off(&self) -> bool {
+        self.fn_sites.seeds.any_calls_off
     }
 
     /// Do the calls through `any` throw `any` for a type committed now, while bodies are
@@ -676,7 +681,9 @@ fn program_subclasses(cx: &Ctx) -> Vec<(hir::DefId, hir::DefId)> {
         _ => None,
     };
     let mut out = vec![];
-    for s in (0..cx.info.len() as u32).map(hir::DefId) {
+    // Std's unit, whose definitions come first, has none of them: reading one decodes it.
+    let first = crate::body::lazy_std::walk_base(cx).unwrap_or(0);
+    for s in (first..cx.info.len() as u32).map(hir::DefId) {
         if base_of(s).is_none() || crate::any_iface_sites::std_def(cx, s) {
             continue;
         }
