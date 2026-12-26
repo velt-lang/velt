@@ -436,7 +436,7 @@ impl Ctx<'_> {
     /// The type parameter an error type is: `E` itself, or an error set of `E` and error-set
     /// variables, as a function type written without `throws` outside std makes of it
     /// (`(props: P) => Promise<T, E>` in a package's signature, #2259).
-    fn error_param(&mut self, pat: TyId) -> Option<u32> {
+    pub(crate) fn error_param(&mut self, pat: TyId) -> Option<u32> {
         if let TyKind::Param(i) = self.ty.kind(pat) {
             return Some(*i);
         }
