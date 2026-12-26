@@ -1,0 +1,6 @@
+<p id="b" title="a long hidden text for the heap">x</p>
+<p id="b" class="c" title="a long hidden text for the heap"></p>
+<b title="a long hidden text for the heap">b</b>
+<p id="b" title="a long hidden text for the heap" lang="sv">x</p>
+<p id="b" class="c" title="a long hidden text for the heap" lang="sv"></p>
+<b title="a long hidden text for the heap" lang="sv">b</b>
