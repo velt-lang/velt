@@ -499,7 +499,7 @@ impl FnCx<'_, '_> {
         }
         if closure.is_none() {
             self.throw_through(f.ty, span);
-            let known = self.called_closure(&f).filter(|&c| {
+            let known = self.called_closure(f).filter(|&c| {
                 let f = self.cx.fn_info(c);
                 crate::throws::common::common().rules && !f.is_async && !f.is_generator
             });

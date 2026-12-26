@@ -10,6 +10,7 @@ pub(super) use super::copied_args::transferred;
 use super::operand::proj;
 use super::spawn_args::SpawnedOn;
 use super::stabilize::ArgReach;
+pub(super) use super::stabilize::Stabilize;
 use super::view_unswitch::plain::FLOAT_INDEX;
 use super::{ice, unit, FnLower, LkMode, Work};
 use crate::vir::{self, Operand, Place, Proj, Rvalue, Ty};
@@ -787,19 +788,4 @@ impl FnLower<'_, '_> {
         ));
         self.own_value(v, ret)
     }
-}
-
-/// How a direct call's borrowed arguments are kept alive (stabilize.rs).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Stabilize {
-    /// A function value or a method chosen at run time, which may run any user code: borrows
-    /// through counted objects are shared or retained.
-    Share,
-    /// A direct call of a function: `Share`, with what the function can write known
-    /// (replaceable.rs).
-    Direct(super::replaceable::CalleeId),
-    /// A quiet callee (quiet.rs): the same facts recorded, no shares.
-    Facts,
-    /// A runtime extern: plain borrows.
-    No,
 }

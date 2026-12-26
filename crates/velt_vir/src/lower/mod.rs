@@ -768,8 +768,7 @@ struct FnLower<'c, 'h> {
     for_heads: Vec<velt_sema::for_head::ForHead>,
     /// How many loop conditions the code is in (async_fn/suspend.rs `awaits_anew`).
     loop_conds: u32,
-    /// The object the target being formed again lies in, read before the right-hand side, by the
-    /// address of its HIR expression (assign_target.rs `place_after`).
+    /// The object the target formed again lies in, by its HIR expression (assign_target.rs).
     pinned_base: Option<(usize, Place)>,
     /// The body of a function of a user module (not the standard library's).
     user_body: bool,
@@ -780,13 +779,11 @@ struct FnLower<'c, 'h> {
     record_fill: u32,
     /// In `any_object_fill`: no value is a union of number literals' (`any_holds_literal_member`).
     copied_members: bool,
-    /// The conversion being made takes a string as an object with its `length`
-    /// (`ObjectViews::strings`), until `any_string_fill` asks.
+    /// The conversion takes a string as an object with its `length`, until `any_string_fill` asks.
     string_site: bool,
     /// The object `any_object_fill` makes is of a string.
     string_fill: bool,
-    /// The element of the innermost loop over a shared array its conversion may take
-    /// (loop_element.rs).
+    /// The innermost loop's element of a shared array, if taken (loop_element.rs).
     element: Option<loop_element::Element>,
     /// In `Glue::AnyUnbox`, the address of its memo's word (any_memo.velt), shared with callees.
     any_memo: Option<vir::Local>,

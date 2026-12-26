@@ -17,12 +17,26 @@
 use velt_sema::hir::{self, PassMode, TyId, TyKind};
 
 use super::boxing::ShareKind;
-use super::call::Stabilize;
 use super::lent_read::Writes;
 use super::operand::proj;
 use super::sequence::root_local;
 use super::FnLower;
 use crate::vir::{Const, Operand, Place, Proj, Rvalue, Ty};
+
+/// How a direct call's borrowed arguments are kept alive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Stabilize {
+    /// A function value or a method chosen at run time, which may run any user code: borrows
+    /// through counted objects are shared or retained.
+    Share,
+    /// A direct call of a function: `Share`, with what the function can write known
+    /// (replaceable.rs).
+    Direct(super::replaceable::CalleeId),
+    /// A quiet callee (quiet.rs): the same facts recorded, no shares.
+    Facts,
+    /// A runtime extern: plain borrows.
+    No,
+}
 
 impl FnLower<'_, '_> {
     /// A borrowed argument (or receiver) of a call that may run user code (see the module docs).
