@@ -5,13 +5,22 @@ use std::time::Duration;
 use super::{memory, Session};
 
 impl Session {
+    /// An empty session of a `velt dev` reload: its timings count from here, not from the start of
+    /// the process, which has built other versions before.
+    pub fn of_reload() -> Self {
+        Session {
+            before: memory::Before::now(),
+            ..Self::default()
+        }
+    }
+
     /// Per-stage timing report for `--verbose` (with each stage's breakdown for `--timings`).
     pub fn render_timings(&self) -> String {
         let total: Duration = self.timings.iter().map(|(_, d)| *d).sum();
         let mut s = String::new();
         let mut readings = self.memory.iter().peekable();
-        // The CPU time at the end of the stage before (from the process's start for the first).
-        let mut cpu_before = std::time::Duration::ZERO;
+        // The CPU time at the end of the stage before (from the session's start for the first).
+        let mut cpu_before = self.before.cpu;
         for (name, d) in self
             .timings
             .iter()
@@ -25,8 +34,9 @@ impl Session {
             ));
             let cpu_now = reading.and_then(|r| r.cpu);
             let cpu = match name {
-                // The whole process's, to the last stage's end.
-                "total" => self.memory.last().and_then(|(_, r)| r.cpu),
+                // The whole session's, to the last stage's end.
+                "total" => (self.memory.last().and_then(|(_, r)| r.cpu))
+                    .map(|c| c.saturating_sub(self.before.cpu)),
                 _ => cpu_now.map(|c| c.saturating_sub(cpu_before)),
             };
             cpu_before = cpu_now.unwrap_or(cpu_before);
@@ -71,7 +81,7 @@ impl Session {
             ));
             s.push_str(&format!(
                 "velt: {} sema rounds\n",
-                velt_sema::check_rounds()
+                velt_sema::check_rounds().saturating_sub(self.before.rounds)
             ));
         }
         s

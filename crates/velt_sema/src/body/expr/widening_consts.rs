@@ -135,7 +135,8 @@ impl FnCx<'_, '_> {
         })
     }
 
-    fn widening_arm(&mut self, e: &ast::Expr) -> bool {
+    /// A literal, or an expression that gives a value of widening literals.
+    pub(super) fn widening_arm(&mut self, e: &ast::Expr) -> bool {
         plain_lit(strip_parens(e)) || self.widening_expr(e)
     }
 

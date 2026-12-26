@@ -149,6 +149,10 @@ impl FnCx<'_, '_> {
             Some(d) => self.cx.iface_declared_presence(d, name),
             None => self.cx.declared_presence(t, name),
         };
+        // The object may lack an optional member, or hold `undefined` in it.
+        if matches!(declared, Some(Presence::Optional(_))) && self.keys_of_object(t) {
+            return Some(Presence::Entry);
+        }
         if declared.is_none() && report {
             self.cx.error(
                 Diagnostic::error(
@@ -159,6 +163,15 @@ impl FnCx<'_, '_> {
             );
         }
         declared
+    }
+
+    /// Is `t` an interface whose optional members the object is asked for
+    /// (`field_inference::any_partial_converted`)?
+    pub(super) fn keys_of_object(&mut self, t: TyId) -> bool {
+        matches!(self.cx.ty.kind(t), TyKind::Dyn(..))
+            && self.cx.dynamic(t).is_none()
+            && crate::field_inference::any_partial_converted(self.cx)
+            && self.any_ty().is_some()
     }
 
     /// Facts of `KEY in x` / `"k" in x` on a union local: the members that may have the member
@@ -173,6 +186,11 @@ impl FnCx<'_, '_> {
         Vec<crate::body::narrow::Fact>,
     ) {
         use crate::symbols::Presence;
+        if let Some(k) = self.constant_key(lhs) {
+            if let Some(fact) = self.object_key_fact(&k, rhs) {
+                return (vec![fact], vec![]);
+            }
+        }
         let Some(key) = self.in_key_of(lhs) else {
             return (vec![], vec![]);
         };

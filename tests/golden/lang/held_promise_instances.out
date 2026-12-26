@@ -1,0 +1,16 @@
+t
+any RangeError no
+unknown RangeError no
+through RangeError no
+class RangeError no
+base RangeError no
+class as any RangeError no
+method RangeError no
+method as any RangeError no
+value RangeError no
+value as any RangeError no
+argument RangeError no
+closure RangeError no
+generator RangeError no
+callback RangeError no
+number none

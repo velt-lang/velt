@@ -1,12 +1,13 @@
-// A call through `any` that holds no function, inside a `try` whose `catch` keeps its `never`
-// variable (its body makes a closure, which nothing checks with a variable of another type), stops the program with Node's message (#1422): the `TypeError` does not skip that `catch` for
-// the outer one, whose body Node does not run here (Node prints `inner f is not a function`).
+// A call through `any` that holds no function, inside a `try` whose `catch` makes a function that
+// uses the error: that `catch` takes the `TypeError` (#1422, #6599), and the outer one doesn't run.
 const f: any = undefined;
+
 function check(ok: boolean): void {
   if (!ok) {
     throw new Error("not ok");
   }
 }
+
 function run(): void {
   try {
     check(true);
@@ -20,5 +21,6 @@ function run(): void {
     console.log("outer", e2.message);
   }
 }
+
 console.log("before");
 run();

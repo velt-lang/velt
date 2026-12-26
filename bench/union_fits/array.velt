@@ -1,0 +1,17 @@
+type Pair = [number, string];
+type Wide = readonly (number | string)[];
+interface Item { pair: boolean; v: Pair | Wide }
+const items: Item[] = [];
+for (let i = 0; i < 1000; i++) {
+  if (i % 2 === 0) { const p: Pair = [i, "p"]; items.push({ pair: true, v: p }); }
+  else { const w: (number | string)[] = [i, "a", i + 1, "b"]; items.push({ pair: false, v: w }); }
+}
+let s = 0;
+for (let r = 0; r < 1000; r++) {
+  for (const it of items) {
+    if (it.pair) { s += (it.v as Pair)[0]; continue; }
+    const w = it.v as Wide;
+    for (let k = 0; k < w.length; k++) { const x = w[k]; if (typeof x === "number") s += x; }
+  }
+}
+console.log(s);

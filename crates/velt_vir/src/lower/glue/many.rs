@@ -417,7 +417,7 @@ impl FnLower<'_, '_> {
         self.goto(head);
         self.switch_to(head);
         let op = self.operand_place(Operand::Copy(Place::local(cur)), Ty::Ptr);
-        for (i, t) in self.cx.adt_field_tys(ty).into_iter().enumerate() {
+        for (i, t) in self.cx.part_types(ty).into_iter().enumerate() {
             if i as u32 != tail {
                 let fp = self.field_place(&op, ty, i as u32);
                 self.many_check(fp, t);

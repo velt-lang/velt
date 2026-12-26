@@ -84,6 +84,9 @@ impl Walk<'_, '_> {
         // the `transfer` may run off its task (`super::settles`, #379).
         if let (Some(Boundary::Settle), Some(why)) = (boundary, self.why(e.span, Boundary::Settle))
         {
+            // std rejects a promise in one function (std/lang/promise/settle.velt).
+            let of = self.cx.try_fn(self.d);
+            let rejects = of.is_some_and(|f| f.name.ends_with("::rejectFrom"));
             for a in args {
                 let k = self.g.settles.len() as u32;
                 let node = self.g.node(Node::Settle(k), a.ty);
@@ -92,6 +95,7 @@ impl Walk<'_, '_> {
                     node,
                     owner: self.d,
                     why,
+                    rejects,
                 });
             }
             return self.unknown(e, to);
