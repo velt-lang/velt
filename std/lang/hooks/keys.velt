@@ -178,6 +178,8 @@ export const RECORD_IN_ANY = Symbol("recordInAny");
 export const RECORD_IS_NULL_PROTO = Symbol("recordIsNullProto");
 /** `Record`: what `keyNames` does for the compiler. */
 export const RECORD_KEY_NAMES = Symbol("recordKeyNames");
+/** `Record`: the keys a `for (k in r)` loop goes over, a list only the loop holds. */
+export const RECORD_LOOP_KEYS = Symbol("recordLoopKeys");
 /** `Record`: a view of a proxy as JSON writes it (std/lang/hooks/proxy_record.velt). */
 export const RECORD_JSON = Symbol("recordJson");
 /** `Record`: the keys JSON writes for such a view, and the value of one, read when written. */
