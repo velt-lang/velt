@@ -1,0 +1,16 @@
+<p lang="en, a long text for the heap" id="a" dir="ltr">x</p>
+<p id="a" class="c" lang="en, a long text for the heap" dir="ltr"></p>
+<p lang="sv" id="after" dir="ltr"></p>
+<my-tag lang="en, a long text for the heap" id="a" dir="ltr" n="1"></my-tag>
+<b class="a" lang="en, a long text for the heap" dir="ltr">a</b>
+<b class="only" title="t">only</b>
+<i class="m" lang="en, a long text for the heap" id="a" dir="ltr"></i>
+<i class="m"></i>
+<ul><li id="a" hidden>a</li><li id="b">b</li><li id="c" tabindex="3" x="1.5">c</li></ul>
+<p id="r" title="of a record, a long text for the heap" class="c">y</p>
+<p id="a" title="of a record, a long text for the heap" lang="en, a long text for the heap" dir="ltr"></p>
+<p id="x" title="t">y</p>
+<p id="j" n="4" on style="color:red" o="[object Object]" l="1,2"></p>
+<p></p>
+<p data-ok="&quot;&gt;&lt;script&gt;"></p>
+<p id="kept">own</p>

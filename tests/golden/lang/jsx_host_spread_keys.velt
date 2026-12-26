@@ -1,0 +1,86 @@
+// check: no leaks
+// A host element has the attributes of a spread that no type names, as in `jsx("p", { ...o })`: the
+// keys an object has that its type lacks, and those of a `Record`, each where JavaScript puts it
+// (#6973).
+import { renderToStringSync } from "velt/jsx";
+
+interface At {
+  id: string;
+  title?: string;
+}
+
+function show(e: JSX.Element): void {
+  console.log(renderToStringSync(e));
+}
+
+const at = { lang: "en, a long text for the heap", id: "a", dir: "ltr" } as any as At;
+show(<p {...at}>x</p>);
+show(<p id="before" class="c" {...at} />);
+show(<p {...at} id="after" lang="sv" />);
+show(<my-tag {...at} n={1} />);
+
+/** Passes on what it doesn't know. */
+function Wrap(p: At): JSX.Element {
+  const { id, ...rest } = p;
+  return (
+    <b class={id} {...rest}>
+      {id}
+    </b>
+  );
+}
+
+show(<Wrap {...at} />);
+show(<Wrap id="only" title="t" />);
+
+// One that may be missing.
+function maybe(o: At | undefined): JSX.Element {
+  return <i class="m" {...o} />;
+}
+
+show(maybe(at));
+show(maybe(undefined));
+
+const list =
+  [{ id: "a", hidden: true }, { id: "b" }, { id: "c", tabindex: 3, x: 1.5 }] as any as At[];
+show(
+  <ul>
+    {list.map((a) => (
+      <li {...a}>{a.id}</li>
+    ))}
+  </ul>,
+);
+
+const record: Record<string, string> = { title: "of a record, a long text for the heap", id: "r" };
+show(
+  <p id="x" {...record} class="c">
+    y
+  </p>,
+);
+show(<p id="x" {...record} {...at} />);
+const none: Record<string, string> = {};
+show(
+  <p id="x" {...none} title="t">
+    y
+  </p>,
+);
+
+// Any value: a nothing takes the attribute away, a function is none.
+const parsed = JSON.parse(
+  '{"id":"j","n":4,"on":true,"off":false,"title":null,"style":{"color":"red"}}',
+);
+const props: Record<string, any> = { ...parsed, go: () => 1, o: { a: 1 }, l: [1, 2] };
+show(<p title="g" {...props} />);
+show(<p id="x" title="t" {...({ id: null, title: undefined } as Record<string, any>)} />);
+
+// What can't be an attribute's name is left out: a key may be a user's text.
+const hostile: Record<string, string> = {
+  'a"b': "1",
+  "x><script>": "2",
+  "a b": "3",
+  "a=b": "4",
+  "": "5",
+  onclick: "steal()",
+  "data-ok": '"><script>',
+};
+show(<p {...hostile} />);
+show(<p {...({ key: "k", ref: "r", children: "c", id: "kept" } as Record<string, string>)}>own</p>);
