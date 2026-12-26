@@ -97,6 +97,7 @@ impl FnLower<'_, '_> {
                 self.cx.note_item_views(targs[0]);
             }
             let next = self.on_key(key, name);
+            self.refuse_frozen_call(data, ty, name, (argv, argc), out);
             let this = match self.cx.kind(ty) {
                 // A number held at another width (`size` read through `any`) is a `number`.
                 TyKind::Int(_) | TyKind::Float(_) if ty != f64_ => {

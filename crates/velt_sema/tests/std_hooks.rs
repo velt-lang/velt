@@ -532,6 +532,8 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "any_own_listed_proxy",
             "any_own_shadowed",
             "any_tag_text",
+            // A write of a frozen array through `any`.
+            "frozen_array_refusal",
             "rw_read",
             "rw_read_unlock",
             "rw_write",

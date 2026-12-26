@@ -186,7 +186,9 @@ pub(crate) fn check_frozen_dynamic(
     writes: &[Write],
     view_casts: &[ViewCast],
 ) {
-    if cx.objects.frozen_defs.is_empty() || writes.is_empty() {
+    // `Object.defineProperty` of an `any` writes a field too, and asks std whether it may.
+    let defines = cx.added_props;
+    if cx.objects.frozen_defs.is_empty() || (writes.is_empty() && !defines) {
         return;
     }
     let frozen: Vec<crate::hir::DefId> = cx.objects.frozen_defs.iter().copied().collect();
@@ -251,9 +253,10 @@ pub(crate) fn check_frozen_dynamic(
         // its storage, `close_over_views`) becomes freezable.
         if let (None, Some(ft)) = (hit, marked) {
             // One through `any` may add a key the type lacks, which a frozen object refuses too.
-            if writes.iter().any(|w| {
+            let written = writes.iter().any(|w| {
                 w.dynamic || (w.checkable && (w.name.is_empty() || names.contains(&w.name)))
-            }) {
+            });
+            if defines || written {
                 freezable.push(ft);
             }
         }
