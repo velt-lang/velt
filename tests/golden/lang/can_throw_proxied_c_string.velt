@@ -1,0 +1,27 @@
+// A `CString` read through a proxy: what a trap throws while its text is made reaches the `catch`.
+import { CString } from "velt/ffi";
+
+function reactive<T extends object>(t: T): T {
+  return new Proxy(t, {
+    get(o: any, k: string | symbol, r: any): any {
+      if (k === "bytes") {
+        throw new Error("no " + String(k));
+      }
+      return Reflect.get(o, k, r);
+    },
+  });
+}
+
+function text(c: CString): string {
+  return c.toString();
+}
+
+const n = reactive({ n: 1 }).n;
+const own = reactive(new CString("direct" + n));
+for (const c of [new CString("plain"), own]) {
+  try {
+    console.log(text(c));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
