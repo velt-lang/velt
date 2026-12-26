@@ -10,7 +10,7 @@ import { WebSocketKeepAlive } from "velt/net/websocket";
 import { ConnectionLimit } from "./connection_limit";
 import { H2Options, h2Options, Http2, NoHttp2 } from "./h2/options";
 import { SpeaksH2 } from "./h2/serve";
-import { acceptAll, acceptEach, acceptOn, OwnListeners } from "./accept";
+import { acceptEach, acceptOn, OwnListeners } from "./accept";
 import { HEADERS_MS, IDLE_MS, Limits, REQUEST_MS } from "./http1/connection";
 import { byteClasses } from "./http1/head_parser";
 import { HeadParts } from "./http1/head_parts";
@@ -201,8 +201,7 @@ async function serveOn<E, H extends Http2>(
   // Spread over the workers when there are several, in a program with module state too (its
   // handlers that touch it take the module lock for each poll): each accepts the connections it
   // serves on a listener of its own (`acceptEach`, or on the one with `VELT_SERVE_ACCEPT=shared`),
-  // or else one task hands them out in turn (`acceptOn`). With one, every connection is a promise
-  // of one task (`acceptAll`).
+  // or else, and with one worker, one task hands them out in turn (`acceptOn`).
   let done: Promise<void>;
   const workers = listener.workers() as i64;
   // The other workers' listeners (`later`), which `close()` closes with the first.
@@ -226,7 +225,7 @@ async function serveOn<E, H extends Http2>(
         workers,
       ),
     );
-  } else if (workers > 1) {
+  } else {
     done = spawn(
       acceptOn(
         listener,
@@ -244,22 +243,6 @@ async function serveOn<E, H extends Http2>(
         secure,
         null,
         shared(0),
-      ),
-    );
-  } else {
-    done = spawn(
-      acceptAll(
-        listener,
-        handler,
-        maxHead,
-        maxBody,
-        idle,
-        limits,
-        stopped,
-        reload,
-        h2,
-        http2,
-        secure,
       ),
     );
   }
