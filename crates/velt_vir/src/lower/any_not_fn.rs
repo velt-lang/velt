@@ -260,6 +260,23 @@ impl FnLower<'_, '_> {
         if self.dead() || self.throw_type_error(msg) {
             return;
         }
+        self.uncaught_type_error(msg);
+    }
+
+    /// The `TypeError` of a value that has no text ([`Self::fault_type_error`]). Whether one of a type
+    /// parameter's has is known for the instance alone, not when what throws is found: an instance
+    /// that throws is no fault of that, and a pass more finds its callers.
+    pub(super) fn no_text_error(&mut self, msg: &str) {
+        let missed = self.user_body && !self.targs.is_empty() && self.never_throws.is_some();
+        if missed && !self.dead() && !self.in_try() {
+            self.cx.miss_instance();
+            return self.uncaught_type_error(msg);
+        }
+        self.fault_type_error(msg);
+    }
+
+    /// Node's `Uncaught TypeError: …` report, and the end of the process and the block.
+    fn uncaught_type_error(&mut self, msg: &str) {
         self.record_throw_loc();
         self.report_uncaught_text(&format!("TypeError: {msg}"));
         self.exit_uncaught();

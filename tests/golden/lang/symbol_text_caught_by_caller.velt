@@ -1,0 +1,20 @@
+// The `TypeError` of a symbol that is given a text, in a function that catches nothing: it leaves the
+// function to its caller's `catch`, also of a type parameter's value, which only some instances have
+// (#7066).
+function joined(xs: (string | symbol)[]): string {
+  return xs.join("-");
+}
+
+function wrapped<T>(xs: T[]): string {
+  return `[${xs}]`;
+}
+
+const mixed: (string | symbol)[] = ["a", Symbol("s")];
+console.log(joined(["a", "b"]), wrapped([1, 2]), wrapped(["a"]));
+for (const f of [joined, (xs: (string | symbol)[]) => wrapped(xs)]) {
+  try {
+    console.log(f(mixed));
+  } catch (e) {
+    console.log(e instanceof TypeError, e.message);
+  }
+}

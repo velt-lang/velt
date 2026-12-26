@@ -314,7 +314,7 @@ impl<'p> Scan<'p, '_> {
             E::Call { callee, args } => self.call(callee, args, e.ty),
             E::Match { scrutinee, arms } => {
                 if self.asks_tag(scrutinee.ty) {
-                    self.source(Source::Getter);
+                    self.source(Source::Always);
                 }
                 arms.iter().for_each(|a| self.pattern(&a.pat));
             }
@@ -340,7 +340,7 @@ impl<'p> Scan<'p, '_> {
     }
 
     /// Does a `match` on a value of type `t` read the tag of the object it is a view of
-    /// (live_tags.rs)? A field of another object, which may be an accessor.
+    /// (live_tags.rs)? A field of another object, which may be an accessor, or hold what is no tag.
     fn asks_tag(&self, t: TyId) -> bool {
         let types = &self.p.types;
         let t = match types.kind(t) {
@@ -469,7 +469,10 @@ impl<'p> Scan<'p, '_> {
             Callee::Intrinsic(I::ToString | I::ConcatToString | I::TemplateToString)
                 if args.iter().any(|a| self.object(a.ty)) =>
             {
-                self.source(Source::Text);
+                match args.iter().any(|a| self.refuses_text(a.ty, 0)) {
+                    true => self.source(Source::Always),
+                    false => self.source(Source::Text),
+                }
             }
             // Of a type parameter's object, which may be a record or an `any`, whose own access may
             // run an accessor or refuse.
@@ -544,6 +547,27 @@ impl<'p> Scan<'p, '_> {
             self.p.types.kind(t),
             TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) | TyKind::Literal(_)
         )
+    }
+
+    /// Has a value of type `t` no text, or one of its parts: a symbol, or a record made by
+    /// `Object.create(null)`? A `TypeError` (template/symbol_text.rs, js_string.rs).
+    fn refuses_text(&self, t: TyId, depth: u32) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        match self.p.types.kind(t) {
+            TyKind::Symbol => true,
+            TyKind::Option(x, _) | TyKind::Array(x) => self.refuses_text(*x, depth + 1),
+            TyKind::Adt(d, xs) => match self.p.def(*d) {
+                Def::Enum(e) if e.is_union => {
+                    let mut parts = e.variants.iter().flat_map(|v| &v.payload).chain(xs);
+                    parts.any(|&t| self.refuses_text(t, depth + 1))
+                }
+                Def::Adt(a) => self.p.null_proto_records && a.name.ends_with("::Record"),
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     fn any(&self, t: TyId) -> bool {

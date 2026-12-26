@@ -1,7 +1,7 @@
 //! JS's `ToString` of a value that may be a symbol, where it throws (`TemplateToString`, a
 //! template literal part whose type parameter is `symbol` or a union holding one; elements of
 //! an array being joined use [`SYMBOL_TO_STRING`] too): JS's `TypeError`, a runtime fault (any_not_fn.rs
-//! `fault_type_error`, #4376).
+//! `no_text_error`, #4376).
 
 use velt_sema::hir::{TyId, TyKind};
 
@@ -51,7 +51,7 @@ impl FnLower<'_, '_> {
     /// member.
     fn push_implicit_text(&mut self, buf: &Operand, place: &Place, ty: TyId) {
         match self.cx.kind(ty) {
-            TyKind::Symbol => self.fault_type_error(SYMBOL_TO_STRING),
+            TyKind::Symbol => self.no_text_error(SYMBOL_TO_STRING),
             TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool => {
                 self.push_scalar(buf, Operand::Copy(place.clone()), ty)
             }

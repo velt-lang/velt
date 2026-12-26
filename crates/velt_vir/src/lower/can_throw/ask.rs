@@ -42,6 +42,12 @@ impl Cx<'_> {
         self.missed.insert(d);
     }
 
+    /// [`Self::miss`] of an error only this instance of a generic function has, by the type it is
+    /// lowered for: none can_throw/ could have found.
+    pub(in crate::lower) fn miss_instance(&mut self) {
+        self.missed.extend(self.cur_def);
+    }
+
     /// Counts what the pass that ends missed, for the next one: were there any?
     pub(in crate::lower) fn count_missed(&mut self) -> bool {
         if self.missed.is_empty() {

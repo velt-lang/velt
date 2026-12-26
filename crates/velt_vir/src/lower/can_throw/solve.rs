@@ -226,6 +226,10 @@ impl<'p, 't> Solver<'p, 't> {
                         if f.name == STABLE_SORT {
                             found.extend(self.view_sort());
                         }
+                        // (It asks for the text of a `K` where that is a string alone.)
+                        if f.name == IS_GONE {
+                            found.clear();
+                        }
                         // velt_sema says of some of std's functions that what they do with an
                         // `any` throws nothing: it throws what code of the program throws that
                         // it runs. (Not of one an earlier pass found to throw.)
@@ -578,7 +582,7 @@ impl<'p, 't> Solver<'p, 't> {
                                 )
                             })
                             .collect();
-                        eprintln!("can_throw: {} has {of:?}", f.name);
+                        eprintln!("can_throw: {} ({d:?}) has {of:?}", f.name);
                     }
                 }
             }
@@ -719,6 +723,9 @@ impl<'p, 't> Solver<'p, 't> {
         self.out
     }
 }
+
+/// Whether a key in a map is a deleted one's (std/lang/map/gone.velt).
+const IS_GONE: &str = velt_common::std_item!(lang_map_gone, "isGone");
 
 /// The functions of std that lowering calls at places of its own choosing (a function's start and
 /// its ways out, a loop's version), where no error can go anywhere; and the bytes C is given of a

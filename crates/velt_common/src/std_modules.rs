@@ -250,6 +250,7 @@ table! {
     lang_suppressed_error => "lang/suppressed_error",
     /// The prelude `Map`'s internals (std/lang/map/*.velt).
     lang_map => "lang/map",
+    lang_map_gone => "lang/map/gone",
     lang_map_iterator_helper => "lang/map/iterator_helper",
     lang_map_iterator_helpers => "lang/map/iterator_helpers",
     lang_map_iterator_slices => "lang/map/iterator_slices",

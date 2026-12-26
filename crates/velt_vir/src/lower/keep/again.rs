@@ -240,6 +240,7 @@ impl<'h> Cx<'h> {
             traces_any: |()| () => cx.traces_any();
             never_taken: |()| () => cx.lw().never_taken();
             views_throw: |()| () => cx.views_throw();
+            proxy_traps: |()| () => cx.proxy_traps();
             texts_throw: |()| () => cx.texts_throw();
             held_throws: |()| () => cx.held_throws();
             cpu_check: |d| DefId => cx.cpu_check(d);
