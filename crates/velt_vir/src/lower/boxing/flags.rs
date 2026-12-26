@@ -2,6 +2,7 @@
 
 use velt_sema::hir::{TyId, TyKind};
 
+use super::seed::flags;
 use super::Boxing;
 use crate::lower::Cx;
 
@@ -46,4 +47,49 @@ impl Cx<'_> {
         (self.facts.dyn_types.iter())
             .any(|t| matches!(self.kind(*t), TyKind::FnPtr { .. } | TyKind::Closure(_)))
     }
+
+    /// What this pass asked for of the things that bring a part of std with them, for the program's
+    /// next build ([`outgrown`]): what the program's own code did, which can't be there for a seed
+    /// alone, as what std's code and glue do can; the flags that anything asked for; and whether there
+    /// is an `RwLock`, for which functions are built a second time (read mode).
+    pub(in crate::lower) fn asks(&mut self) -> Vec<bool> {
+        let mut own = Boxing::initial(self.hir);
+        self.close_flags(&mut own);
+        let f = &self.facts;
+        let asks = [
+            f.any_set,
+            f.any_try_set,
+            f.any_member_call,
+            f.any_has,
+            f.any_delete,
+            f.any_keys,
+            f.any_reflect,
+            f.any_named_reads,
+            f.any_number,
+            f.any_applies,
+            f.any_identity,
+            f.generic_any,
+            f.fn_held,
+            f.fn_compared,
+            f.fn_wrapper,
+            f.rest_unwrap,
+            f.shared_fns,
+            f.cycle_walks,
+            f.array_owners,
+        ];
+        (asks.iter().map(|a| a.by_own_code()))
+            .chain(flags(&own))
+            .chain([!self.facts.lock_values.is_empty()])
+            .collect()
+    }
+}
+
+/// Whether the program doesn't do any more what brought a part of std into a build that started from
+/// another one: 1 MB of code for functions held as `any`, in a program that has none now. `was`: what
+/// the last build asked for ([`Cx::asks`]), `is`: this one. The next build then starts from nothing,
+/// so that part stays for one build.
+///
+/// A class that lost its only sharing isn't told by it, and stays longer (`crate::lower_started`).
+pub(in crate::lower) fn outgrown(was: &[bool], is: &[bool]) -> bool {
+    was.iter().zip(is).any(|(was, is)| *was && !is)
 }
