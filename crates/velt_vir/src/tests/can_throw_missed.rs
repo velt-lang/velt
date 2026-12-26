@@ -5,7 +5,7 @@
 use super::*;
 use crate::lower::ignoring_errors_of;
 
-const PROGRAM: &str = "class Box { constructor(public n: number) {} get twice(): number { return over(this.n) * 2; } }\n\
+pub(super) const PROGRAM: &str = "class Box { constructor(public n: number) {} get twice(): number { return over(this.n) * 2; } }\n\
     function over(n: number): number { if (n > 3) { throw new Error(\"big\"); } return n; }\n\
     function next(n: number): number { return over(n) + 1; }\n\
     const each = (f: (n: number) => number, n: number): number => f(n);\n\

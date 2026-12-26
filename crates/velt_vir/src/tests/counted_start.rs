@@ -1,9 +1,10 @@
 //! A debug build starts from the counted types its last one left (`lower_started`): one pass, and
 //! the program a first build gives.
 
-use crate::lower::PASSES;
+use crate::lower::{ignoring_errors_of, PASSES};
 use crate::{lower_started, CountedSeed, LowerOptions};
 
+use super::can_throw_missed::PROGRAM as THROWS;
 use super::counted_seed::{
     lower, reads, writes, COLLECTED, TWIN, V1, V3, V3_FN_COMPARED, WALK_V1, WALK_V2, WEAKREF_V1,
     WEAK_V1, WEAK_V2,
@@ -68,6 +69,20 @@ fn a_build_starts_from_the_last_ones_counted_types() {
             false => assert_eq!(passes, 1, "the last build's types are the program's: {src}"),
         }
     }
+}
+
+/// A pass that finds an error to leave a function said to throw nothing (can_throw_missed.rs) leaves no
+/// start, and one from a start is lowered again as any other: the start says nothing of it.
+#[test]
+fn a_build_whose_first_pass_missed_an_error_gives_the_same_program() {
+    let (right, ..) = build(THROWS, None);
+    let ((first, left, _), missed) = ignoring_errors_of("over", || build(THROWS, None));
+    assert!(missed > 0 && first == right);
+    let ((second, again, passes), missed) =
+        ignoring_errors_of("over", || build(THROWS, Some(&left)));
+    assert!(missed > 0 && second == right);
+    assert_eq!(again, left);
+    assert_eq!(passes, missed + 1);
 }
 
 /// `P` is counted in the first version, which links two of them. In the second one nothing
