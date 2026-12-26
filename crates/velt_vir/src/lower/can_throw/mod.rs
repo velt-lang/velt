@@ -88,7 +88,7 @@ pub(super) struct CanThrow {
     plain: FxHashSet<DefId>,
     /// May an accessor of an object the program has a view of throw?
     views: bool,
-    /// May a function of the program throw that an `any` can hold, or a member of what one holds?
+    /// May a function throw that an `any` can hold, or a member of what one holds?
     held: bool,
     /// May what writes an object's text throw?
     texts: bool,

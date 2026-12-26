@@ -621,14 +621,28 @@ impl<'p, 't> Solver<'p, 't> {
         }
     }
 
-    /// [`CanThrow::held`]. What std holds as `any` itself throws where its callers look for it.
-    fn held(&self) -> bool {
-        let own = |d: DefId| {
-            matches!(self.p.def(d), Def::Fn(f) if !velt_common::std_modules::is_std(&f.name))
-                && self.yes.contains(&Node::Fn(d))
+    /// [`CanThrow::held`], by the types an `any` can hold (`Program::any_held`). Of a proxy it can be
+    /// any trap. Asked once `out` has its other answers.
+    fn held(&mut self) -> bool {
+        let p = self.p;
+        let Some(held) = &p.any_held else {
+            return true;
         };
-        let members = self.p.dyn_members.iter().flat_map(|m| m.values().flatten());
-        members.map(|m| m.def).any(own) || self.out.made.iter().any(|m| own(m.of))
+        if self.proxies {
+            return true;
+        }
+        let found = held.iter().copied().find(|&t| match *self.types.kind(t) {
+            TyKind::Closure(d) => self.out.throws(d) || self.out.by.contains_key(&d),
+            TyKind::Adt(d, _) => (p.dyn_members.iter())
+                .flat_map(|m| m.get(&d).into_iter().flatten())
+                .any(|m| self.yes.contains(&Node::Fn(m.def)) || self.out.by.contains_key(&m.def)),
+            _ => self.out.value(p, self.types, t),
+        });
+        if super::ask::explains() {
+            let ty = found.map(|t| self.types.kind(t));
+            eprintln!("can_throw: an `any` can hold what throws: {ty:?}");
+        }
+        found.is_some()
     }
 
     fn finish(mut self) -> CanThrow {
@@ -643,7 +657,6 @@ impl<'p, 't> Solver<'p, 't> {
                 self.out.views, self.views
             );
         }
-        self.out.held = self.held();
         self.out.texts = self.yes.contains(&Node::Text);
         for d in self.out.plain.clone() {
             self.yes.remove(&Node::Fn(d));
@@ -658,7 +671,7 @@ impl<'p, 't> Solver<'p, 't> {
                 _ => {}
             }
         }
-        for (n, by) in self.by {
+        for (n, by) in std::mem::take(&mut self.by) {
             if let Node::Fn(d) = n {
                 self.out.by.insert(d, by);
             }
@@ -678,6 +691,7 @@ impl<'p, 't> Solver<'p, 't> {
         }
         made.retain(|m| m.throws || !m.by.is_empty());
         self.out.made = made;
+        self.out.held = self.held();
         self.out
     }
 }
