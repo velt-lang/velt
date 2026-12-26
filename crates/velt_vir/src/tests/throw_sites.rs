@@ -412,12 +412,6 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     ("js_string.rs", "push_to_string", ".call_hook(", TEXT),
     ("json.rs", "json_std_call", ".call_def(", Handed),
     (
-        "module_state.rs",
-        "build_module_init",
-        "push_scope(ScopeKind::Uncaught)",
-        Ends("a module's state is made before anybody can catch"),
-    ),
-    (
         "proxy_call.rs",
         "proxy_field_call",
         ".finish_call(",
