@@ -95,6 +95,16 @@ impl TyTable {
         }
     }
 
+    /// The type arguments of `d<args>` but the one error type of an iterator's or a generator's.
+    pub(crate) fn args_but_errors(&self, d: super::DefId, args: Vec<TyId>) -> Vec<TyId> {
+        let errors = |i: usize, t: TyId| i == 1 && self.one_error == Some(t);
+        let iterator = self.iterators.contains(&d);
+        (args.into_iter().enumerate())
+            .filter(|&(i, t)| !(iterator && errors(i, t)))
+            .map(|(_, t)| t)
+            .collect()
+    }
+
     /// Gives `kind` the one error type where it has one (`one_error`).
     fn one_error_of(&self, kind: &mut TyKind) {
         let Some(e) = self.one_error else {

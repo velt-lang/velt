@@ -114,16 +114,16 @@ impl HeldTypes {
     /// The types a value of `t` is made of: one step.
     fn parts(&self, cx: &mut Ctx, t: TyId) -> Vec<TyId> {
         match cx.ty.kind(t).clone() {
-            TyKind::Adt(d, args) => {
+            TyKind::Adt(d, _) => {
                 let below = self.below.get_or_init(|| types::subclass_map(cx));
                 let below = below.get(&d).map_or(&[][..], |b| b);
-                types::adt_parts_below(cx, d, &args, below)
+                types::held_parts(cx, t, below)
             }
             TyKind::Dyn(iface, _) => {
                 let impls = self.impls.get_or_init(|| implementations(cx));
                 impls.get(&iface).cloned().unwrap_or_default()
             }
-            k => crate::types::contents(&k),
+            _ => types::held_parts(cx, t, &[]),
         }
     }
 }
