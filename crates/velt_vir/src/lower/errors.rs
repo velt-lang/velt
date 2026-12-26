@@ -166,6 +166,9 @@ impl FnLower<'_, '_> {
     /// An error that leaves a module state initializer (`ScopeKind::Uncaught`): print
     /// `Uncaught …` and end the process with 1.
     pub(super) fn uncaught_error(&mut self, err: Operand, from: TyId) {
+        if self.throws.is_none() {
+            self.say_lost("an error reported as uncaught");
+        }
         let vt = self.cx.ty(from);
         let p = match vt {
             Ty::Unit => Place::local(self.temp(Ty::U8)),
