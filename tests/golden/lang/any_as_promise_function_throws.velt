@@ -1,0 +1,33 @@
+// A function held as an `any` taken as a function type that returns a promise and says what it throws,
+// as one that returns a plain value is: what it throws, at the call or by its promise, reaches the `catch`.
+type Fetch = (k: string) => Promise<number> throws TypeError;
+
+async function load(k: string): Promise<number> {
+  if (k == "") {
+    throw new TypeError("empty");
+  }
+  return k.length;
+}
+
+function atCall(k: string): Promise<number> {
+  throw new TypeError("sync " + k);
+}
+
+async function use(f: Fetch, k: string): Promise<number> {
+  try {
+    return await f(k);
+  } catch (e) {
+    console.log(e.message, e instanceof TypeError);
+    return -1;
+  }
+}
+
+async function main() {
+  const held: any = load;
+  const f = held as Fetch;
+  console.log(await f("abc"), await use(f, ""));
+  const other: any = atCall;
+  console.log(await use(other, "k"), await use(other as Fetch, "l"));
+}
+
+main();

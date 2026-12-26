@@ -60,6 +60,9 @@ impl FnCx<'_, '_> {
             return;
         }
         let promise = matches!(self.cx.ty.kind(ret), TyKind::Promise(..));
+        // With one error type for all, a call of any function value may throw, one that returns a promise
+        // too.
+        let promise = promise && !crate::throws::common::common().types;
         if !promise && !self.allows_no_any(throws) {
             return;
         }
