@@ -186,7 +186,10 @@ impl FnLower<'_, '_> {
     fn of_own_collection(&mut self, from: TyId, to: Option<TyId>) -> bool {
         let std = matches!(self.cx.cur_def.map(|d| self.cx.hir.def(d)), Some(hir::Def::Fn(f))
             if f.name.starts_with("std/"));
-        std && !to.is_some_and(|t| self.takes_error(t, from))
+        // The one error type of all is every function's: it doesn't tell an override's error.
+        let one = self.cx.hir.types().one_error == Some(from);
+        std && !one
+            && !to.is_some_and(|t| self.takes_error(t, from))
             && self.cx.collection_method_throws(from)
     }
 
