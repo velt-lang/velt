@@ -15,6 +15,7 @@ use crate::anon::ShapeField;
 use crate::body::{FnCx, Want};
 use crate::callables::is_hidden_field;
 use crate::hir::{self, TyId, TyKind};
+use crate::units::asked::Question;
 
 impl FnCx<'_, '_> {
     /// Is `t` a function type (or a closure's own type)?
@@ -27,6 +28,7 @@ impl FnCx<'_, '_> {
 
     /// The properties of callable object type `t` that the program tests functions for with `in`.
     pub(super) fn tested_properties(&mut self, t: TyId) -> Vec<ShapeField> {
+        self.cx.ask(Question::InKeys);
         if self.cx.in_keys.is_empty() || self.any_ty().is_none() {
             return vec![];
         }

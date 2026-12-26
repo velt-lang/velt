@@ -1,0 +1,235 @@
+// check: no leaks
+// A spread of a type with many optional fields, which a function of the type copies (#6744): every
+// kind of field, with properties and other sources before, between and after, in a program with
+// proxies.
+
+type Point = { x?: number; y?: number };
+type Style = {
+  a0?: string;
+  a1?: number;
+  a2?: boolean;
+  a3?: Point;
+  a4?: number | string;
+  a5?: string[];
+  a6?: () => string;
+  a7?: any;
+  a8?: Style;
+  a9?: string | null;
+  b0?: string;
+  b1?: number;
+  b2?: boolean;
+  b3?: Point;
+  b4?: number | string;
+  b5?: string[];
+  b6?: Map<string, number>;
+  b7?: "on" | "off";
+  b8?: Date;
+  b9?: number | null;
+  c0?: string;
+  c1?: number;
+  c2?: boolean;
+  c3?: Point;
+  c4?: number | string;
+  c5?: string[];
+  d0?: string;
+  d1?: number;
+  d2?: boolean;
+  d3?: Point;
+  d4?: number | string;
+  d5?: string;
+  d6?: number;
+  d7?: boolean;
+  d8?: Point;
+  d9?: number | string;
+  d10?: string;
+  d11?: number;
+  d12?: boolean;
+  d13?: Point;
+  d14?: number | string;
+  d15?: string;
+  d16?: number;
+  d17?: boolean;
+  d18?: Point;
+  d19?: number | string;
+  d20?: string;
+  d21?: number;
+  d22?: boolean;
+  d23?: Point;
+  d24?: number | string;
+  d25?: string;
+  d26?: number;
+  d27?: boolean;
+  d28?: Point;
+  d29?: number | string;
+  e0?: string;
+  e1?: number;
+  e2?: boolean;
+  e3?: Point;
+  e4?: number | string;
+  e5?: string;
+  e6?: number;
+  e7?: boolean;
+  e8?: Point;
+  e9?: number | string;
+  e10?: string;
+  e11?: number;
+  e12?: boolean;
+  e13?: Point;
+  e14?: number | string;
+  e15?: string;
+  e16?: number;
+  e17?: boolean;
+  e18?: Point;
+  e19?: number | string;
+  e20?: string;
+  e21?: number;
+  e22?: boolean;
+  e23?: Point;
+};
+
+const long = (s: string): string => `${s}: a text too long to be kept in line`;
+const point: Point = { x: 1 };
+const list = ["l"];
+
+function first(): Style {
+  return {
+    a0: long("a0"),
+    a1: 1,
+    a3: point,
+    a4: long("a4"),
+    a5: list,
+    a6: () => "first",
+    a7: { k: 1 },
+    a8: { a0: long("inner") },
+    a9: null,
+    b1: undefined,
+    b4: 4,
+    b6: new Map([["m", 1]]),
+    b7: "on",
+    c0: long("c0"),
+    c4: "c4",
+    d0: long("d0"),
+    d1: 1,
+    d3: { x: 3 },
+    d9: long("d9"),
+    d29: "d29",
+    e0: long("e0"),
+    e4: 4,
+  };
+}
+
+function second(): Style {
+  return {
+    a0: long("other"),
+    a2: true,
+    a4: 44,
+    a7: "any",
+    a9: "nine",
+    b3: { y: 3 },
+    b7: "off",
+    c4: 5,
+    d0: long("other d0"),
+    d2: true,
+    d9: 9,
+    d28: point,
+    e0: "other e0",
+    e3: point,
+    c5: [],
+  };
+}
+
+function two(a: Style, b: Style): Style {
+  return { ...a, ...b };
+}
+
+function three(a: Style, b: Style, c: Style): Style {
+  return { ...a, ...b, ...c };
+}
+
+function between(a: Style, b: Style): Style {
+  return { b0: "before", ...a, a0: "set", c1: 11, ...b, a4: "last", c2: false };
+}
+
+function again(a: Style, b: Style): Style {
+  return { ...a, ...b, ...a };
+}
+
+function some(a: Style | undefined, b: Style): Style {
+  return { ...a, ...b };
+}
+
+let calls = 0;
+
+function next(s: Style): Style {
+  calls++;
+  s.a0 = "changed";
+  delete s.a4;
+  return second();
+}
+
+function changed(a: Style): Style {
+  return { ...a, a1: calls, ...next(a) };
+}
+
+function fails(): Style {
+  throw new RangeError("fails");
+}
+
+function stopped(a: Style): Style {
+  return { ...a, ...fails() };
+}
+
+async function later(a: Style): Promise<Style> {
+  return { ...a, ...(await Promise.resolve(second())) };
+}
+
+function show(name: string, s: Style): void {
+  const values = Object.entries(s).map(
+    ([k, v]) => `${k}=${v === undefined || k === "a6" ? "-" : JSON.stringify(v)}`,
+  );
+  console.log(name, values.sort().join(" "));
+  console.log(s.a6?.(), s.b6?.get("m"), s.a3 === point, s.a5 === list);
+}
+
+function run(kind: string, a: () => Style, b: () => Style): void {
+  console.log(`-- ${kind}`);
+  show("two", two(a(), b()));
+  show("three", three(a(), b(), { a1: 3, a0: undefined }));
+  show("between", between(a(), b()));
+  show("again", again(a(), b()));
+  show("some", some(a(), b()));
+  show("none", some(undefined, b()));
+  show("changed", changed(a()));
+  try {
+    stopped(a());
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+run("objects", first, second);
+let reads = 0;
+const behind = (s: Style): Style => new Proxy<Style>(s, {
+  get(o, k, r) {
+    reads++;
+    return Reflect.get(o, k, r);
+  },
+});
+run("proxies", () => behind(first()), () => behind(second()));
+run("one", first, () => behind(second()));
+console.log(reads > 0);
+const strict = new Proxy<Style>(second(), {
+  get(o, k, r) {
+    if (k === "c4") {
+      throw new TypeError("not c4");
+    }
+    return Reflect.get(o, k, r);
+  },
+});
+try {
+  two(first(), strict);
+} catch (e) {
+  console.log((e as Error).message);
+}
+const l = await later(first());
+show("later", l);

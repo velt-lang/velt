@@ -115,9 +115,7 @@ impl Translator<'_, '_> {
                 Inlined::Value(self.builder.ins().iconst(types::I32, 0))
             }
             // On x86-64 a call of the function the module defines (cpuid.rs), elsewhere zeros.
-            SimdCall::Cpuid | SimdCall::Xgetbv
-                if matches!(self.decls.externs.get(id.0 as usize), Some(Some(_))) =>
-            {
+            SimdCall::Cpuid | SimdCall::Xgetbv if self.module.extern_(*id).is_some() => {
                 return None
             }
             SimdCall::Inst(_) | SimdCall::Cpuid => Inlined::Value(self.zero_vector()),
@@ -557,8 +555,8 @@ impl Translator<'_, '_> {
 /// The lane index `index` when it is a constant in range.
 fn constant_lane(index: &Operand, lanes: Lanes) -> Option<u8> {
     match index {
-        Operand::Const(Const::Int(i), _) if (0..i128::from(lanes.count())).contains(i) => {
-            u8::try_from(*i).ok()
+        Operand::Const(Const::Int(i), _) if (0..i128::from(lanes.count())).contains(&i.get()) => {
+            u8::try_from(i.get()).ok()
         }
         _ => None,
     }

@@ -1,0 +1,24 @@
+// The module of `isolate_installs_imported`: installs its values in constants, before the program's
+// root file runs.
+import { installOnWorkers, workerCount } from "velt/task";
+
+const shared = { name: "tools" };
+const first = installOnWorkers({ scale: 8 });
+const late = ["late"];
+const second = installOnWorkers({ scale: 9, name: shared.name });
+
+/** What both installs answer, on every worker. */
+export async function everywhere(n: number): Promise<number[]> {
+  const out: number[] = [];
+  for (let w = 0; w < workerCount(); w++) {
+    out.push(await first.spawnOn(w, async (v) => v.scale * n + late.length));
+    out.push(await second.spawnOn(w, async (v) => v.scale * n + v.name.length));
+  }
+  return [...new Set(out)];
+}
+
+/** The second install after the first one is given back. */
+export async function rest(): Promise<number> {
+  await first.release();
+  return await second.spawnOn(0, async (v) => v.scale + shared.name.length);
+}

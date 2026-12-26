@@ -1,0 +1,28 @@
+/** @jsxImportSource ./_jsx_value_factory */
+// check: no leaks
+// A factory that is a constant holding a function may throw: an element is a call of it, in the module's
+// own code, in a function and in a `try`, with props and without.
+import type { Node } from "./_jsx_value_factory/jsx-runtime";
+
+const none = <box />;
+console.log(none.type, JSON.stringify(none.props));
+console.log(JSON.stringify(<box a="1" />));
+console.log(JSON.stringify(<box>{"a"}{"b"}</box>));
+
+function bad(many: boolean): Node {
+  return many ? <bad>{"a"}{"b"}</bad> : <bad />;
+}
+
+for (const many of [false, true]) {
+  try {
+    console.log(bad(many).type);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+
+try {
+  console.log((<bad />).type);
+} catch (e) {
+  console.log("caught here", (e as Error).message);
+}

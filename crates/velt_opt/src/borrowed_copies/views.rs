@@ -109,7 +109,7 @@ pub(super) fn demote(func: &mut Function, bi: usize, m: Local, src: Local) {
         })
     };
     let reg = |l: Local| Operand::Copy(Place::local(l));
-    let int = |v: u64| Operand::Const(Const::Int(i128::from(v)), Ty::U64);
+    let int = |v: u64| Operand::Const(Const::int(i128::from(v)), Ty::U64);
     let set = |l: Local, rv| Stmt::Assign(Place::local(l), rv);
     // The view, in a block of its own: `m = {w0, w1, 0}`.
     let view = BlockId(func.blocks.len() as u32);
@@ -152,7 +152,7 @@ pub(super) fn demote(func: &mut Function, bi: usize, m: Local, src: Local) {
             Rvalue::Binary(
                 BinOp::Gt,
                 reg(signed),
-                Operand::Const(Const::Int(0), Ty::I64),
+                Operand::Const(Const::int(0), Ty::I64),
             ),
         ),
         set(units, Rvalue::Binary(BinOp::UShr, reg(w1), int(32))),

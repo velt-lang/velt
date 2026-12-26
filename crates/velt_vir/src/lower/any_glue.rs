@@ -7,7 +7,6 @@
 
 use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, Nothing, TyId, TyKind};
 
-use super::any_awaited::Awaits;
 use super::any_member::{ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
@@ -17,6 +16,18 @@ use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
 
 pub(super) use velt_sema::js_protos::OBJECT_PROTO;
+
+impl super::Cx<'_> {
+    /// The names of std's own that the program calls through `any`.
+    pub(super) fn hook_call_keys(&self) -> Vec<String> {
+        super::record::answer("hook_call_keys", (), |o| {
+            (self.boxing.any_call_keys.all(o))
+                .filter(|k| k.starts_with('\u{FFFF}'))
+                .cloned()
+                .collect()
+        })
+    }
+}
 
 impl FnLower<'_, '_> {
     pub(super) fn ret_status(&mut self, s: i128) {
@@ -28,16 +39,6 @@ impl FnLower<'_, '_> {
         let lit = self.str_lit(name);
         let la = self.operand_addr(lit, Ty::Agg(STR_AGG));
         self.str_eq(Operand::Copy(Place::local(key)), la)
-    }
-
-    /// Branch on `key == name`: the current block becomes the matching one; returns the block
-    /// to continue in when it does not match.
-    pub(super) fn on_key(&mut self, key: vir::Local, name: &str) -> vir::BlockId {
-        let m = self.key_is(key, name);
-        let (yes, no) = (self.new_block(), self.new_block());
-        self.branch(m, yes, no);
-        self.switch_to(yes);
-        no
     }
 
     /// A struct / class / object type (not an enum or union).
@@ -61,7 +62,7 @@ impl FnLower<'_, '_> {
 
     /// The members of `d` by name (`Program::dyn_members`).
     pub(super) fn dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
-        crate::lower::record::answer("dyn_members_of", d, || self.find_dyn_members_of(d))
+        crate::lower::record::answer("dyn_members_of", d, |_| self.find_dyn_members_of(d))
     }
 
     fn find_dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
@@ -84,10 +85,7 @@ impl FnLower<'_, '_> {
             return self.dyn_members_of(d);
         }
         let generics = self.cx.adt_def(d).generics;
-        let keys: Vec<String> = (self.cx.boxing.any_call_keys.all())
-            .filter(|k| k.starts_with('\u{FFFF}'))
-            .cloned()
-            .collect();
+        let keys = self.cx.hook_call_keys();
         if keys.is_empty() {
             return vec![];
         }
@@ -109,15 +107,11 @@ impl FnLower<'_, '_> {
                     continue;
                 }
                 let full = format!("{class}.{key}");
-                let found = self.cx.hir.all_defs().iter().position(|f| match f {
-                    hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
-                    _ => false,
-                });
-                if let Some(i) = found {
+                if let Some(def) = self.cx.method_named(&full) {
                     out.push(DynMember {
                         name: key.clone(),
                         kind: DynMemberKind::Method,
-                        def: DefId(i as u32),
+                        def,
                         owner,
                         rest: false,
                     });
@@ -204,11 +198,7 @@ impl FnLower<'_, '_> {
         if abi.out.is_some() {
             pt.push(Ty::Ptr);
         }
-        let callee = Callee::Ptr {
-            target: code,
-            params: pt,
-            ret: abi.ret,
-        };
+        let callee = Callee::ptr(code, pt, abi.ret);
         let v = match self.slot_catches(throws) {
             Some(e) => {
                 let mut borrowed = slots;
@@ -378,9 +368,9 @@ impl FnLower<'_, '_> {
             }
             // `Array.prototype`'s methods (any_array_proto.rs).
             self.array_prototype_member(data, key, &outp, ty);
-            // A key its type lacks, a property `defineProperty` added (extra_keys.rs).
-            self.extra_or_added_get((data, key), &outp, ty);
-            return self.any_get_fallback(key, &outp);
+            // A key its type lacks (extra_keys.rs).
+            self.extras_get((data, key), &outp, ty);
+            return self.get_rest(data, key, out);
         }
         match self.cx.kind(ty) {
             TyKind::Tuple(es) => self.any_tuple_get(key, &outp, es.len()),
@@ -427,17 +417,6 @@ impl FnLower<'_, '_> {
         self.any_nothing_into(Nothing::Undefined, out);
         self.ret_status(ST_OK);
         self.switch_to(no);
-    }
-
-    /// A key the fixed shape does not have: `undefined`, unless every object has it.
-    fn any_get_fallback(&mut self, key: vir::Local, out: &Place) {
-        for name in OBJECT_PROTO {
-            let next = self.on_key(key, name);
-            self.ret_status(ST_UNSUPPORTED);
-            self.switch_to(next);
-        }
-        self.any_nothing_into(Nothing::Undefined, out);
-        self.ret_status(ST_OK);
     }
 
     fn any_index_body(&mut self, data: vir::Local, i: vir::Local, out: vir::Local, ty: TyId) {
@@ -521,6 +500,7 @@ impl FnLower<'_, '_> {
         if self.fn_props(ty) {
             self.fn_prop_call((data, key, argv, argc, out), ty);
         }
+        self.class_static_call((data, key, argv, argc, out), ty);
         if let Some(r) = self.builtin_receiver(ty) {
             return self.any_builtin_call(r, (data, key, argv, argc, out), ty);
         }
@@ -579,12 +559,7 @@ impl FnLower<'_, '_> {
                 let v = self.share_value(Operand::Copy(fp), fty);
                 let vt = self.cx.ty(fty);
                 let held = Place::local(self.copy_to_temp(v, vt));
-                let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), fty);
-                self.this_fn_method_call((&held, fty, &fd, &fdesc), (data, argv, argc, out), ty);
-                let [v, c, o] = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-                let st = self.any_call_slot((fd, fdesc, None), (v, c, o), Awaits::AsCalled);
-                self.drop_glue(held, fty);
-                self.terminate(Terminator::Return(st));
+                self.call_held((held, fty), (data, argv, argc, out), ty);
             } else if self.may_hold_fn(fty) {
                 self.any_call_held(&vp, (ty, d, i), fty, (argv, argc, out));
             } else {
@@ -652,21 +627,19 @@ impl FnLower<'_, '_> {
         }
         // A key the object has that its type lacks (extra_keys.rs).
         self.extras_call((data, key, argv, argc, out), ty);
-        // A property `defineProperty` added, before `Object.prototype`'s (any_added_props.rs).
-        self.added_call((data, key, argv, argc, out), ty);
-        for name in OBJECT_PROTO {
-            if !self.cx.any_called(name) {
-                continue;
-            }
+        // The methods of `Object.prototype` answered for an object of this type, which a property
+        // `defineProperty` added comes before.
+        for name in self.record_protos() {
             let next = self.on_key(key, name);
+            let desc = self.type_desc(ty);
+            self.added_call((data, desc), (key, argv, argc, out));
             if !self.object_proto_call(name, (data, argv, argc), &outp, ty) {
                 self.any_drop_args(argv, 0, argc);
                 self.ret_status(ST_UNSUPPORTED);
             }
             self.switch_to(next);
         }
-        self.any_drop_args(argv, 0, argc);
-        self.ret_status(ST_NOT_FN);
+        self.call_rest((data, key), (argv, argc, out), ty);
     }
 
     fn any_apply_body(
@@ -727,8 +700,8 @@ impl FnLower<'_, '_> {
     }
 
     /// In the apply slot of the function value at `fp` (of type `fty`): when it is a class's
-    /// object (`classObject` / `classObjectStatics`; not the `Number` kind's, which converts),
-    /// the arguments dropped, its message (the closure's second capture) into `*out` and
+    /// object (`class_maker`; not the `Number` kind's, which converts),
+    /// the arguments dropped, its message (the closure's capture `msg`) into `*out` and
     /// `ST_CLASS_CALL`. `false` for any other function.
     fn class_call_body(
         &mut self,
@@ -740,19 +713,19 @@ impl FnLower<'_, '_> {
         let Some(tag) = self.cx.class_object_tag(fty) else {
             return false;
         };
-        let hook = match self.cx.kind(tag) {
-            TyKind::Bool => velt_common::std_hook!(class_object_statics),
-            TyKind::Str => velt_common::std_hook!(class_object),
-            _ => return false,
+        let Some(hook) = self.class_maker(tag) else {
+            return false;
         };
         let Some(def) = self.prelude_closure(hook) else {
+            return false;
+        };
+        let Some(msg) = self.capture_field(def, "msg") else {
             return false;
         };
         self.any_drop_args(argv, 0, argc);
         let ea = self.cx.env_agg(def, &[]);
         let env = proj(fp, Proj::Field(1));
-        let second = self.cx.env_header(def) + 1;
-        let msg = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(second));
+        let msg = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(msg));
         let str_ty = self.cx.intern(TyKind::Str);
         let v = self.share_value(Operand::Copy(msg), str_ty);
         self.any_box_into(v, str_ty, out);

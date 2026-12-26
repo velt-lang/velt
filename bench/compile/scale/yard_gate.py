@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """yard_gate.py --base DIR --head DIR: a pull request's yardstick, its head against its base.
 
-DIR is a `yardstick.py --out` directory of each (`app-<size>/<mode>/result.json`), measured by
+DIR is a `yardstick.py --out` directory of each (`{app,ui}-<size>/<mode>/result.json`), measured by
 one yardstick with each side's velt and std. Per mode, size and stage, the instructions per
 source line of the head against the base:
 
@@ -9,6 +9,10 @@ source line of the head against the base:
   to merge without the owner (#5337);
 - more than `--warn` percent (0.5) over it is a warning: callgrind counts exactly, so a small
   growth is real, and the review decides on it;
+- one more round of the check than the base fails: a round of a large program costs what its
+  whole check cost before, and a small program's instructions hardly show it;
+- more functions lowered than the base by `--code` percent (1) fail;
+- the largest process's peak memory more than `--memory` percent (10) over the base's fails;
 - the head over the nightly's budgets (budgets.tsv, with their tolerance) fails as the nightly
   would, unless the base is over that budget too: then main is, the nightly's issue says so,
   and the pull request only warns (a growth against the base is judged by the bars above).
@@ -35,7 +39,8 @@ import yardstick  # noqa: E402
 def results(out):
     """{(mode, size): result} of the measurements in a `yardstick.py --out` directory."""
     found = {}
-    for path in glob.glob(os.path.join(out, "app-*", "*", "result.json")):
+    paths = [glob.glob(os.path.join(out, name, "*", "result.json")) for name in ("app-*", "ui-*")]
+    for path in sum(paths, []):
         with open(path) as f:
             r = json.load(f)
         found[(r["mode"], r["size"])] = r
@@ -65,12 +70,25 @@ def compare(base, head, warn, fail):
     return rows
 
 
+def compare_whole(base, head, memory, code):
+    """What a run has one of, its rounds, functions and peak memory, of the measurements both sides have: rows as
+    of [`compare`]. The rounds are exact, so one more fails."""
+    rows = []
+    for key in sorted(set(base) & set(head), key=lambda k: (k[0], k[1])):
+        for metric, bar in (("rounds", 0.0), ("functions", code), ("peak_mb", memory)):
+            b, h = base[key].get(metric), head[key].get(metric)
+            if b and h:
+                pct = (h - b) / b * 100
+                rows.append((key[0], key[1], metric, b, h, pct, "fail" if pct > bar else ""))
+    return rows
+
+
 def over_budget(runs, budgets):
     """{(mode, size, metric): message} of the rows of `runs` over the nightly's budgets
     (yardstick.py `check`)."""
     _, rows, _ = yardstick.check(list(runs.values()), budgets)
     tol, _, _ = yardstick.read_budgets(budgets)
-    return {(m, s, k): f"{m} {s} {k}: {per:.0f} over budget {b:.0f} "
+    return {(m, s, k): f"{m} {s}: {yardstick.what(k)} {per:.0f} over budget {b:.0f} "
                        f"(+{tol[yardstick.kind(k)]:.0%})"
             for m, s, k, per, b, over in rows if over}
 
@@ -87,7 +105,7 @@ def table(rows):
     out = ["| mode | size | stage | base | head | change | |", "|---|---|---|---:|---:|---:|---|"]
     for mode, size, metric, b, h, pct, verdict in rows:
         mark = {"fail": "**over the bar**", "warn": "grew"}.get(verdict, "")
-        out.append(f"| {mode} | {size // 1000}k | {metric} | {b:,.0f} | {h:,.0f} | "
+        out.append(f"| {mode} | {yardstick.size_name(mode, size)} | {metric} | {b:,.0f} | {h:,.0f} | "
                    f"{pct:+.2f}% | {mark} |")
     return "\n".join(out) + "\n"
 
@@ -99,6 +117,8 @@ def main():
     ap.add_argument("--budgets", default=os.path.join(HERE, "budgets.tsv"))
     ap.add_argument("--warn", type=float, default=0.5)
     ap.add_argument("--fail", type=float, default=3.0)
+    ap.add_argument("--memory", type=float, default=10.0)
+    ap.add_argument("--code", type=float, default=1.0)
     ap.add_argument("--accepted", action="store_true")
     ap.add_argument("--md")
     ap.add_argument("--github", action="store_true")
@@ -113,16 +133,26 @@ def main():
     over_bar = [r for r in rows if r[6] == "fail"]
     grew = [r for r in rows if r[6] == "warn"]
     budgets, mains = budget_failures(base, head, a.budgets)
-    errors = [f"{m} {s // 1000}k {k}: {p:+.2f}% against the base (the bar is +{a.fail:g}%)"
-              for m, s, k, _, _, p, _ in over_bar]
-    warnings = [f"{m} {s // 1000}k {k}: {p:+.2f}% against the base"
+    name = yardstick.size_name
+    errors = [f"{m} {name(m, s)}: {yardstick.what(k)} rose {p:+.2f}% against the base "
+              f"(the bar is +{a.fail:g}%)" for m, s, k, _, _, p, _ in over_bar]
+    whole = compare_whole(base, head, a.memory, a.code)
+    grown = [r for r in whole if r[6]]
+    # Accepted as the budgets are: up to `--fail` percent.
+    more = [r for r in grown if not a.accepted or r[5] > a.fail]
+    errors += [f"{m} {name(m, s)}: {yardstick.what(k)} rose from {b:,.0f} to {h:,.0f}"
+               for m, s, k, b, h, _, _ in more]
+    warnings = [f"{m} {name(m, s)}: {yardstick.what(k)} rose {p:+.2f}% against the base"
                 for m, s, k, _, _, p, _ in grew]
+    warnings += [f"{m} {name(m, s)}: {yardstick.what(k)} rose from {b:,.0f} to {h:,.0f} "
+                 "(accepted: ci:yardstick-accepted)" for m, s, k, b, h, _, _ in grown
+                 if a.accepted and not any(r[:3] == (m, s, k) for r in more)]
     warnings += [f"{f} (main is over it too: the nightly's)" for f in mains]
-    if a.accepted and not over_bar:
+    if a.accepted and not over_bar and not more:
         warnings += [f"{f} (accepted: ci:yardstick-accepted)" for f in budgets]
     else:
         errors += budgets
-    text = "#### Yardstick, head against base (instructions per source line)\n\n" + table(rows)
+    text = "#### Yardstick, head against base (instructions per source line)\n\n" + table(rows + whole)
     if errors or warnings:
         text += "\n" + "".join(f"- **{e}**\n" for e in errors) + "".join(f"- {w}\n" for w in warnings)
     print(text)
