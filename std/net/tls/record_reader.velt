@@ -8,7 +8,8 @@
 import { CryptoError } from "velt/crypto/errors";
 import { u8View } from "velt/lang/typed_array/u8_view";
 import { IoError } from "velt/io/error";
-import { ByteStream, TryStream } from "velt/net/byte_stream";
+import { ByteStream } from "velt/net/byte_stream";
+import { DirectStream } from "velt/net/direct_stream";
 import {
   alertName,
   CLOSE_NOTIFY,
@@ -43,7 +44,8 @@ export const BUFFER: usize = 2 * (5 + 16384 + 256);
 
 /** Reads and opens the records of one connection. */
 export class RecordReader {
-  private t: ByteStream;
+  // The transport, for the reads that wait: null behind a handle, which has none.
+  private t: ByteStream | null;
   /** The buffer; the last record's content is `buf[cstart..cend]`. */
   buf: u8[];
   cstart: usize;
@@ -64,7 +66,7 @@ export class RecordReader {
   // The first failure: nothing is read past it, and `next` throws it again.
   private failure: TlsFailure | null;
 
-  constructor(t: ByteStream) {
+  constructor(t: ByteStream | null) {
     this.t = t;
     // Not zeroed: only bytes read from the stream are ever looked at, and the pages a
     // handshake-only connection never fills are never touched.
@@ -225,7 +227,7 @@ export class RecordReader {
    * Reads what the transport has now behind the unread records: the number of bytes, or null at
    * its end.
    */
-  tryMore(t: TryStream): number | null {
+  tryMore(t: DirectStream): number | null {
     this.makeRoom();
     const got = t.tryRead(this.buf, this.rend as number, BUFFER as number);
     if (got != null) {
@@ -320,7 +322,7 @@ export class RecordReader {
     // `u8View`, not `subarray`, whose `extend` of `Array` can't load in the middle of a check.
     let got: number | null;
     try {
-      got = await this.t.readInto(u8View(this.buf, this.rend, BUFFER - this.rend));
+      got = await this.t!.readInto(u8View(this.buf, this.rend, BUFFER - this.rend));
     } catch (e: unknown) {
       throw transportError(e);
     }
