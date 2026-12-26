@@ -465,8 +465,10 @@ impl Moves<'_> {
     fn assigned(&mut self, l: LocalId, span: Span, st: &mut Flow) {
         let Some(s) = st else { return };
         let i = l.0 as usize;
-        // Only a field of the object it refers to is set, which the closure refers to as well.
-        if !self.written.contains(&l) {
+        // Only a field of the object it refers to is set, which the closure refers to as well. A `using`
+        // keeps its cell: a share of its own in the closure would leave the end of the block one
+        // reference of two, which disposes nothing (`FnCx::using_cleanup`).
+        if !self.written.contains(&l) && !self.using.get(i).is_some_and(|u| *u) {
             return;
         }
         let Some(at) = s.captured(i).map(|c| c.at) else {
