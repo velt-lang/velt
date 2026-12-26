@@ -108,22 +108,21 @@ fn inline_helpers_with_llvm() {
     );
 }
 
-/// A small program with tasks is one codegen unit (velt_codegen_llvm/src/units/mod.rs
-/// `ONE_UNIT_BELOW`): the executor is std code, so such a program is mostly std. Split, its own
-/// code sat alone in a unit and its hot loop lost a few percent (bench/async/await_chain.velt's
-/// awaits, one instruction each). bench/async/await_chain.velt is about 49 000 statements on
-/// Linux and 51 000 on Windows, well under the bound of 64 000. (This was race_select.velt,
-/// which std's growth took to about 64 100 on Windows; a larger bound slows the builds of the
-/// programs it moves to one unit, #2943.) If std grows this program past the bound, look at what
-/// grew before the bound.
+/// A small program with tasks is several codegen units (velt_codegen_llvm/src/units/mod.rs
+/// `ONE_UNIT_BELOW`, `BY_CONTENT_FROM`): the executor is std code, about 31 000 statements, on which
+/// one clang took 4 to 5 s. They are contiguous: by content, its own code sat alone in a unit
+/// and its hot loop lost a few percent (bench/async/await_chain.velt's awaits, one instruction
+/// each). bench/async/await_chain.velt is about 49 000 statements on Linux and 51 000 on Windows,
+/// under the 80 000 from which programs are split by content. If std grows this program past that
+/// bound, look at what grew before the bound.
 #[test]
-fn a_small_program_with_tasks_is_one_codegen_unit() {
+fn a_small_program_with_tasks_is_several_codegen_units() {
     if !velt_codegen_llvm::available() {
-        eprintln!("note: clang not available; skipping the one-unit check");
+        eprintln!("note: clang not available; skipping the unit count check");
         return;
     }
     let root = root();
-    let work = work_dir::work_dir(&root, "golden-work-llvm-one-unit");
+    let work = work_dir::work_dir(&root, "golden-work-llvm-several-units");
     std::fs::create_dir_all(&work).expect("work dir");
     let exe = work.join(format!(
         "await_chain{}",
@@ -152,13 +151,14 @@ fn a_small_program_with_tasks_is_one_codegen_unit() {
         .expect("run velt");
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let more = more_units();
-    if !more.is_empty() {
-        let weight = vir_weight(&root.join("bench/async/await_chain.velt"), &work);
-        panic!(
-            "bench/async/await_chain.velt was split: unit objects {more:?} beside the first \
-             (its weight: {weight} statements; the bound is velt_codegen_llvm's ONE_UNIT_BELOW)"
-        );
-    }
+    let program = root.join("bench/async/await_chain.velt");
+    let weight = vir_weight(&program, &work);
+    assert!(
+        !more.is_empty() && weight < 80_000,
+        "bench/async/await_chain.velt has the unit objects {more:?} beside the first \
+         (its weight: {weight} statements; the bounds are velt_codegen_llvm's ONE_UNIT_BELOW and \
+         BY_CONTENT_FROM)"
+    );
 }
 
 /// The planner's weight of program `f` (velt_codegen_llvm/src/units/mod.rs `weight`: each

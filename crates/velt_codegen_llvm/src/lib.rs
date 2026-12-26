@@ -201,9 +201,9 @@ pub fn emit_objects_cached(
     cache: Option<&dyn CodeCache>,
 ) -> Result<(Vec<Vec<u8>>, CacheStats), String> {
     let triple = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
-    // A program past one unit is split by content (`units::plan_groups`), into units by its size;
-    // `VELT_CODEGEN_GROUPS` names another count, or `0` for the contiguous split of
-    // `units::plan_apart` (for comparisons).
+    // A large program is split by content (`units::plan_groups`), into units by its size
+    // (`VELT_CODEGEN_GROUPS` names another count, or `0` for the contiguous split of
+    // `units::plan_apart`, for comparisons); a small one contiguously (`units::plan`) or not at all.
     let groups = match std::env::var("VELT_CODEGEN_GROUPS").as_deref() {
         Ok("size") | Err(_) => Some(units::GroupCount::BySize),
         Ok(n) => n
@@ -213,8 +213,7 @@ pub fn emit_objects_cached(
             .map(units::GroupCount::Fixed),
     }
     .filter(|_| units.is_none() && !triple.is_wasm())
-    // A program small enough for one unit stays one.
-    .filter(|_| units::unit_count(program, None) > 1);
+    .filter(|_| units::by_content(program));
     let count = if triple.is_wasm() {
         1
     } else if groups.is_some() {
@@ -234,7 +233,8 @@ pub fn emit_objects_cached(
     let plan = match (units, groups) {
         (_, Some(g)) => units::plan_groups(program, g),
         (Some(_), None) => units::plan(program, count),
-        (None, None) => units::plan_apart(program, count),
+        (None, None) if units::by_content(program) => units::plan_apart(program, count),
+        (None, None) => units::plan(program, count),
     };
     let caps = inlining::Caps::of_units(program, &plan.shared.funcs);
     timings.push(("units", start.elapsed()));
