@@ -19,16 +19,5 @@ pub(super) enum Told {
     Known,
 }
 
-impl Told {
-    /// Is it about the function's code alone (`linked::OBJECTS_OWN`)?
-    pub(super) fn is_object_s(&self) -> bool {
-        match self {
-            Told::Call(_) | Told::Name(_) | Told::Static(_) => true,
-            Told::Fact(of) => super::linked::OBJECTS_OWN.contains(&of.0.as_str()),
-            Told::Known => false,
-        }
-    }
-}
-
 /// The facts whose teller counts, or that a later one may overwrite: each function tells them.
 pub(super) const EACH: [&str; 3] = ["class_glue", "unique_param", "closure_parent"];

@@ -3,7 +3,7 @@
 //! an interface may have hundreds of impls, few of them for the type asked about.
 //!
 //! An index is made once, so what it asks to be made is in the record of its first asker alone
-//! (record.rs): a function whose code is kept must not use it.
+//! (record.rs): a function that uses it is lowered in every build.
 
 use std::rc::Rc;
 
@@ -59,6 +59,7 @@ impl Head {
 impl Cx<'_> {
     /// The [`ImplIndex`] of `iface`, made once.
     pub(super) fn impl_index(&mut self, iface: DefId) -> Rc<ImplIndex> {
+        super::record::own("the impls of an interface by their types");
         let impls = self.impls_of(iface);
         if let Some(index) = self.impl_indexes.get(&iface) {
             return index.clone();

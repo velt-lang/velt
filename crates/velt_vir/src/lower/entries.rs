@@ -14,11 +14,6 @@ use crate::vir::{
 /// What the symbol of an entry starts with, before the function's own.
 pub const PREFIX: &str = "velt_obj_";
 
-/// What the symbol of a function in an object of std's own code starts with (keep/linked.rs),
-/// before the function's own: a program that lowers its own copy of one, because an answer
-/// differs, has both.
-pub const LINKED_PREFIX: &str = "velt_std_";
-
 impl Cx<'_> {
     /// Queues every function that can be an entry (`LowerOptions::entries`).
     pub(super) fn seed_entries(&mut self) {

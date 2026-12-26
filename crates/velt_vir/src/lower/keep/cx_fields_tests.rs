@@ -201,6 +201,10 @@ fields! {
     shared_locks: Pass("found when the counted types are closed, from facts told"),
     share_from: Pass("found when the counted types are closed, from facts told"),
     map_fields: Pass("of the type being laid out"),
+    missed: Pass("a function that throws unfound is lowered again in another pass: no version is of one"),
+    counted_missed: Pass("the answers of can_throw go by it"),
+    held_types: Pass("who reads it is lowered in every build (`record::own`)"),
+    impl_indexes: Pass("who reads it is lowered in every build (`record::own`)"),
     unwinding: Asked("unwind_pads"),
 }
 

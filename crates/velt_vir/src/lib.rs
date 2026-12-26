@@ -441,10 +441,11 @@ pub fn lower_with_cycle_sites(
     }
 }
 
-pub use lower::entries::{LINKED_PREFIX, PREFIX as ENTRY_PREFIX};
+pub use lower::entries::PREFIX as ENTRY_PREFIX;
 pub use lower::{
-    other_types, AskedProgram, CountedSeed, Delta, FnAsked, Found, KeptAndMade, KeptFunctions,
-    KeptLowering, KeptVersion, MadeFunction, NeverKept, PassEnd, Refused, RECORDS_ASKED,
+    declare_linked, other_types, AskedProgram, CountedSeed, Delta, FnAsked, Found, KeptAndMade,
+    KeptFunctions, KeptLowering, KeptVersion, MadeFunction, NeverKept, PassEnd, Refused,
+    RECORDS_ASKED,
 };
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted
