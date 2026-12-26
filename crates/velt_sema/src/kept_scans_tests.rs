@@ -133,3 +133,30 @@ function count() {{ (globalThis as {{ n?: {ty} }}).n = {value}; }}"
     modules[1] = of("3", "number");
     assert!(!Arc::ptr_eq(&first, &slots(&modules)));
 }
+
+/// And a module whose interface another one augments.
+#[test]
+fn a_tree_another_module_augments_is_handed_on_while_that_stays() {
+    let of = |field: &str| {
+        let src = format!("declare module \"./m0\" {{ interface Cell {{ {field}: string; }} }}");
+        let mut m = module(1, &src);
+        m.imports = vec![("./m0".to_string(), "m0".to_string())].into();
+        m
+    };
+    let mut modules = [module(0, "export interface Cell { a: number; }"), of("b")];
+    let mut scans = Scans::default();
+    let mut merged = |ms: &[SourceModule]| {
+        let (out, diags) = with(&mut scans, || crate::interface_merge::rewrite(ms));
+        assert!(diags.is_empty(), "{diags:?}");
+        let out = out.expect("`Cell` gets a member");
+        [out[0].ast.clone(), out[1].ast.clone()]
+    };
+    let first = merged(&modules);
+    assert!(format!("{:?}", first[0]).contains("\"b\""));
+    let again = merged(&modules);
+    assert!(Arc::ptr_eq(&first[0], &again[0]) && Arc::ptr_eq(&first[1], &again[1]));
+    modules[1] = of("c");
+    let now = merged(&modules);
+    assert!(format!("{:?}", now[0]).contains("\"c\""), "{now:?}");
+    assert!(!format!("{:?}", now[0]).contains("\"b\""), "{now:?}");
+}

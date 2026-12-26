@@ -54,6 +54,10 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
         .enumerate()
         .map(|(i, m)| (m.path.clone(), i))
         .collect();
+    // What the blocks do to each module, as text: the same done to the same tree gives the tree of
+    // the reload before (`crate::kept_scans`).
+    let before = out.clone();
+    let mut done: std::collections::BTreeMap<usize, String> = Default::default();
     for m in 0..out.len() {
         let blocks: Vec<ast::Augment> = out[m]
             .ast
@@ -69,6 +73,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
         }
         (Arc::make_mut(&mut out[m].ast).items)
             .retain(|i| !matches!(i.kind, ast::ItemKind::Augment(_)));
+        done.entry(m).or_default().push_str("without blocks;");
         for block in blocks {
             for item in block.items {
                 let decl = match item.kind {
@@ -95,6 +100,8 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
                 };
                 match &block.module {
                     None => {
+                        let what = format!("{decl:?} {:?};", item.span);
+                        done.entry(m).or_default().push_str(&what);
                         let items = &mut Arc::make_mut(&mut out[m].ast).items;
                         augment_global(items, decl, item.span, &mut diags)
                     }
@@ -124,6 +131,11 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
                         let mut decl = decl;
                         let mut imports = crate::augment_scope::Imports::default();
                         crate::augment_scope::scope_into(&out, (m, tm), &mut decl, &mut imports);
+                        let what =
+                            format!("{ti} {decl:?} {:?} {:?};", imports.items, imports.specs);
+                        done.entry(tm).or_default().push_str(&what);
+                        let what = format!("{:?};", imports.exports);
+                        done.entry(m).or_default().push_str(&what);
                         let of_target = &mut Arc::make_mut(&mut out[tm].ast).items;
                         of_target.extend(imports.items);
                         out[tm].imports.extend(imports.specs);
@@ -138,6 +150,13 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
                 }
             }
         }
+    }
+    let work: Vec<_> = (done.into_iter())
+        .map(|(i, what)| (i, &before[i], what))
+        .collect();
+    let made = crate::kept_scans::map("interface_merge: blocks", &work, |(i, ..)| out[*i].clone());
+    for ((i, ..), m) in work.iter().zip(made) {
+        out[*i] = (*m).clone();
     }
     (Some(out), diags)
 }
