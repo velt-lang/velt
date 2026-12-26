@@ -115,12 +115,11 @@ mod kept;
 mod passes;
 mod view_record;
 pub use boxing::CountedSeed;
-pub use keep::{Found, KeptAndMade, KeptFunctions, KeptVersion, MadeFunction, NeverKept, PassEnd};
+pub use keep::*;
 pub use kept::{other_types, Delta, KeptLowering, Refused};
 pub use module_slot::{REFRESH, SLOT_INIT};
 use passes::lower_program_kept;
 pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
-pub use record::RECORDS as RECORDS_ASKED;
 pub use record_text::{AskedProgram, FnAsked};
 mod c_call;
 mod c_callback;
@@ -414,8 +413,8 @@ use crate::LowerOptions;
 
 pub(crate) use cfg::successors;
 pub(crate) use glue::Glue;
-// The VIR interpreter (tests) formats like the runtime.
 use glue::VtableKey;
+// The VIR interpreter (tests) formats like the runtime.
 #[cfg(test)]
 pub(crate) use glue::{inspect_key, inspect_quote};
 #[cfg(test)]

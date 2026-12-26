@@ -14,6 +14,8 @@ mod facts;
 mod frame;
 mod heads;
 mod linked;
+#[cfg(test)]
+mod linked_tests;
 mod names;
 #[cfg(test)]
 mod names_tests;
@@ -25,8 +27,10 @@ mod unsay;
 mod versions;
 mod works;
 
+pub use crate::lower::record::RECORDS as RECORDS_ASKED;
 pub(super) use again::report;
 pub(super) use beside::Beside;
+pub use linked::declare_linked;
 pub(super) use unsay::Unsay;
 pub(super) use versions::Keeper;
 pub use versions::{

@@ -14,13 +14,13 @@ use std::time::{Duration, Instant};
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{FileId, Span};
 
+use super::facts::{Told, EACH};
 use super::heads::{read_head, write_head};
 use super::names::{get_text, put_bytes, Names};
-use super::facts::{Told, EACH};
 use super::places::files_named;
 use crate::lower::marks::Mark;
 use crate::lower::record::{self, Records, Said, Say as _};
-use crate::lower::{ice, work_defs::work_def, Cx, FuncId, Work};
+use crate::lower::{work_defs::work_def, Cx, FuncId, Work};
 use crate::notes::FnNotes;
 use crate::vir::{
     BasicBlock, Const, Extent, ExternFn, ExternId, Function, Local, LocalDecl, Operand, Place,
@@ -74,8 +74,7 @@ pub struct KeptVersion<'k> {
     pub statics: Vec<&'k [u8]>,
     /// [`MadeFunction::externs`].
     pub externs: Vec<ExternFn>,
-    /// An object the build links defines it (linked.rs): `told` is then what it and all it calls
-    /// tell, and `frame`, `statics` and `externs` are empty.
+    /// An object the build links defines it (linked.rs).
     pub linked: bool,
 }
 
@@ -84,7 +83,7 @@ pub struct KeptVersion<'k> {
 pub struct KeptAndMade {
     /// The functions taken, by symbol, with the store's number of their version.
     pub taken: Vec<(String, u32)>,
-    /// The functions declared, which the build's object defines, by their symbols in it.
+    /// Those of `taken` that an object the build links defines, by symbol ([`crate::declare_linked`]).
     pub linked: Vec<String>,
     /// Where the definitions of the functions taken and made are, by symbol.
     pub extents: Vec<(String, Extent)>,
@@ -140,14 +139,13 @@ pub(in crate::lower) struct Keeper {
     symbols: RefCell<Vec<String>>,
     pub(super) taken: RefCell<FxHashMap<FuncId, Taken>>,
     statics: RefCell<FxHashMap<Vec<u8>, StaticId>>,
-    /// The functions declared (linked.rs).
-    linked: RefCell<FxHashSet<FuncId>>,
     pub(super) times: RefCell<Times>,
 }
 
 /// A function taken: the store's number of its version, and what its code calls (by number).
 pub(super) struct Taken {
     pub(super) id: u32,
+    linked: bool,
     calls: Vec<u32>,
     externs: Vec<ExternFn>,
 }
@@ -185,7 +183,6 @@ impl Keeper {
             symbols: RefCell::default(),
             taken: RefCell::default(),
             statics: RefCell::default(),
-            linked: RefCell::default(),
             times: RefCell::new(times),
         }
     }
@@ -231,7 +228,7 @@ impl Keeper {
         let start = Instant::now();
         let mut code = self.or_note(read_head(found.head), "head", "")?;
         if found.linked {
-            if let Err(why) = found.callable(cx, work, &code) {
+            if let Err(why) = super::linked::callable(cx, work, &code) {
                 return self.or_note(None, "linked", &why);
             }
         }
@@ -246,11 +243,7 @@ impl Keeper {
                 fact
             });
             let kind = || String::from_utf8_lossy(&text[..text.len().min(24)]).into_owned();
-            let fact = self.or_note(fact, "told", &kind())?;
-            if found.linked && fact.is_object_s() {
-                ice(format_args!("`{}` is linked and tells what its code names: {}", code.symbol, kind()));
-            }
-            told.push((at, fact));
+            told.push((at, self.or_note(fact, "told", &kind())?));
         }
         let mut statics = Vec::with_capacity(found.statics.len());
         for &name in &found.statics {
@@ -304,11 +297,6 @@ impl Keeper {
         if let Some((key, info)) = state {
             cx.asyncs.insert(key, info);
         }
-        if found.linked {
-            self.linked.borrow_mut().insert(fid);
-            self.times.borrow_mut().telling += start.elapsed();
-            return Some(super::linked::declaration(code));
-        }
         lowered.extend(statics);
         lowered.sort_unstable();
         lowered.dedup();
@@ -318,6 +306,7 @@ impl Keeper {
         }
         let taken = Taken {
             id: found.id,
+            linked: found.linked,
             calls,
             externs: found.externs,
         };
@@ -464,17 +453,17 @@ impl Keeper {
     pub(in crate::lower) fn finish(&self, cx: &mut Cx, records: &Records) -> KeptAndMade {
         let mut out = KeptAndMade::default();
         let is_taken = self.taken.borrow();
-        let mut taken: Vec<_> = is_taken.iter().map(|(f, t)| (*f, t.id)).collect();
+        let mut taken: Vec<_> = is_taken.iter().map(|(f, t)| (*f, t)).collect();
         taken.sort_unstable_by_key(|(f, _)| f.0);
-        for (f, id) in taken {
-            let func = cx.funcs[f.0 as usize].as_ref();
-            out.taken.extend(func.map(|f| (f.symbol.clone(), id)));
+        for (f, t) in taken {
+            let Some(func) = &cx.funcs[f.0 as usize] else {
+                continue;
+            };
+            out.taken.push((func.symbol.clone(), t.id));
+            if t.linked {
+                out.linked.push(func.symbol.clone());
+            }
         }
-        let linked = self.linked.borrow();
-        out.linked = (linked.iter())
-            .filter_map(|f| Some(cx.funcs[f.0 as usize].as_ref()?.symbol.clone()))
-            .collect();
-        out.linked.sort_unstable();
         let start = Instant::now();
         let mut texts = Texts::default();
         let frames = super::frame::Frames::of(cx, records);
@@ -495,7 +484,7 @@ impl Keeper {
         }
         cx.works = Some(works);
         for (f, own, questions, facts) in records.functions() {
-            if is_taken.contains_key(&f) || linked.contains(&f) {
+            if is_taken.contains_key(&f) {
                 continue;
             }
             let made = match own {
@@ -732,10 +721,10 @@ impl Texts {
 
 /// A fact beside those a function told: it calls, or takes the address of, the function of this
 /// symbol.
-pub(super) const CALLS: &str = "calls";
+const CALLS: &str = "calls";
 
 /// Another: it names the static of this kind and key, which the finished code may not do any more.
-pub(super) const NAMES: &str = "names";
+const NAMES: &str = "names";
 
 /// What a function of these `notes`, as it is lowered, calls or takes the address of: the functions by symbol, and the
 /// externs. Also through its constants; `kinds` are the statics that are no function's own, the
