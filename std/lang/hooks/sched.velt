@@ -173,7 +173,8 @@ export function schedCurrentWorker(): u64 {
  * library's thread's start hands it to worker 0, sched_foreign.velt). Inlined: it is every async
  * call's entry point, and a program split into codegen units keeps it inlined into a large `main`
  * only so (#3097). `align`: the state's alignment, which every allocation has; the bits from 32 on
- * are 1 where the promise awaits others that the task making it runs (`schedPromiseStays`).
+ * are 1 where the promise awaits others that the task making it runs
+ * (sched_node_transfer.velt `schedPromiseStays`).
  */
 @inline("always")
 export function schedBox(poll: usize, drop: usize, state: usize, size: u64, align: u64): usize {
@@ -188,23 +189,6 @@ export function schedBox(poll: usize, drop: usize, state: usize, size: u64, alig
     fnAddress(node.nodePoll),
     fnAddress(node.nodeDrop),
   );
-}
-
-/**
- * Whether promise `f`, which a call gave for `spawn`, is a lazy one that awaits what the task that
- * made it runs: a `Promise.all` a function returned, a converted promise. It is started there
- * then, as any promise handed over is: its result is transferred where the promises it awaits
- * finish, and not on the new task while the first one may still change the objects (velt_vir
- * `async_fn/kept.rs` `start_staying`). An async call that didn't run yet awaits nothing: the new
- * task runs it from its start.
- */
-export function schedPromiseStays(f: usize): bool {
-  if (m.ld(f) !== fnAddress(node.nodePoll)) {
-    return false;
-  }
-  const n = node.nodeOf(f);
-  const unstarted = (m.load32(n + node.N_FLAGS) & (node.STARTED | node.FINISHED)) === 0;
-  return unstarted && m.ld(n + node.N_CX) === node.STAYS;
 }
 
 /** `velt_sched_task_id`: the id of the task being polled, 0 outside a task (sched_id.velt). */

@@ -133,6 +133,9 @@ fn analyze(
     loads: Option<crate::Loads>,
     stack_budget: usize,
 ) -> (Analysis, bool, crate::script_locals::Refused) {
+    let global_ns = crate::namespaces::global_namespaces(modules);
+    let (flat, ns_private, ns_diags) = crate::namespaces::flatten(modules);
+    let modules = flat.as_deref().unwrap_or(modules);
     let lifted = crate::generic_arrows::lift(modules);
     let modules = lifted.as_ref().map_or(modules, |l| &l.modules[..]);
     let overloaded = crate::overloads::rewrite(modules);
@@ -157,6 +160,9 @@ fn analyze(
         cx.lazy.on = loads.is_some() && cx.lazy.on;
         cx.lazy.check_all = true;
         cx.loads = loads;
+        cx.global_namespaces = global_ns.clone();
+        cx.ns_private = ns_private.clone();
+        cx.diags.extend(ns_diags.iter().cloned());
         if let Some(l) = &lifted {
             cx.generic_arrow_fns = l.local_fns.clone();
             cx.generic_arrow_all = l.all_fns.clone();
@@ -467,8 +473,8 @@ mod tests {
             worker_class: Default::default(),
             extra: false,
             file: FileId(0),
-            ast,
-            imports: vec![],
+            ast: ast.into(),
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies: Default::default(),
         };

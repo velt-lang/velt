@@ -1,0 +1,48 @@
+// A panic in a `clone()` of an object whose function captured what can't be copied is caught at
+// once, and what the copy left open is closed: a clone and a task after it work as before.
+import { catchPanic } from "velt/task";
+
+class File1 {
+  constructor(public n: number) {}
+  [Symbol.dispose](): void {}
+}
+
+class Holder {
+  f: () => number;
+  constructor(f: () => number) {
+    this.f = f;
+  }
+}
+
+function make(): Holder {
+  const file = new File1(1);
+  return new Holder(() => file.n);
+}
+
+class Counter {
+  n = 0;
+  add: (x: number) => number = (x) => {
+    this.n += x;
+    return this.n;
+  };
+}
+
+const holder = make();
+// timing: a bound on its end, far above what it takes (closing what was open must not count the
+// begins one by one)
+const from = Date.now();
+for (let i = 0; i < 3; i++) {
+  try {
+    await catchPanic(async () => {
+      console.log(holder.clone().f());
+    });
+  } catch (e) {
+    console.log("caught");
+  }
+}
+console.log(Date.now() - from < 5000);
+
+const counter = new Counter();
+const copy = counter.clone();
+console.log(copy.add(2), counter.n);
+console.log(await spawn(async () => new Counter().add(3)), holder.f());

@@ -1,0 +1,121 @@
+// check: unfreed blocks at most 13
+// A key written through an `any` made of the object right there (`(o as any).mark = true`, #5159): the
+// object keeps it, as in Node, though its type has no such field.
+// The blocks are those of the functions made by `component`, which hold themselves (#3119).
+const S = Symbol("s");
+
+function show(name: string, o: { a: number }): void {
+  const u: any = o;
+  console.log(name, o, Object.keys(o).join(), JSON.stringify(o), "mark" in o, u.mark);
+}
+
+const plain = { a: 1 };
+(plain as any).mark = true;
+show("plain", plain);
+show("spread", { ...plain });
+show("another", { a: 2 });
+delete (plain as any).mark;
+show("deleted", plain);
+
+const counted = { a: 1 };
+(counted as any).n ??= 1;
+(counted as any).n += 2;
+(counted as any).n++;
+((counted as unknown) as any)["a key"] ||= "k";
+console.log(counted, (counted as any).n);
+
+function symbols(o: { a: number }): void {
+  (o as any)[S] = { deep: 5 };
+}
+const keyed = { a: 1 };
+symbols(keyed);
+console.log(keyed, S in keyed, (keyed as any)[S].deep, Object.keys(keyed), JSON.stringify(keyed));
+const copied = { ...keyed, a: 7 };
+console.log(copied, S in copied);
+
+// An object of another one's field, one that may be absent, elements and the members of a union.
+interface Holder {
+  id: number;
+  part?: { c: number };
+}
+const h: Holder = { id: 1, part: { c: 2 } };
+(h.part as any).tags = ["x"];
+const mark = (x: Holder | null): void => {
+  (x as any).seen = true;
+};
+mark(h);
+console.log(h, (h.part as any).tags.length);
+const list = [{ id: 1 }, { id: 2 }];
+for (const x of list) {
+  (x as any).twice = x.id * 2;
+}
+console.log(list, list.map((x) => (x as any).twice).join());
+type Shape = { kind: "a"; x: number } | { kind: "b"; y: string };
+const shapes: Shape[] = [{ kind: "a", x: 1 }, { kind: "b", y: "q" }];
+for (const e of shapes) {
+  (e as any).seen = true;
+}
+console.log(shapes, shapes.every((e) => (e as any).seen));
+
+// In generic code, and through a class of it.
+function tag<T>(x: T, v: string): T {
+  const set = (): void => {
+    (x as any).__tag = v;
+  };
+  set();
+  return x;
+}
+function both<U extends { id: number }>(u: U): U {
+  return tag(u, `t${u.id}`);
+}
+console.log(both({ id: 1 }), both({ id: 2, q: "q" }));
+class Box<T> {
+  constructor(public v: T) {}
+  mark(): T {
+    (this.v as any).boxed = 1;
+    return this.v;
+  }
+}
+console.log(new Box({ p: 1 }).mark());
+
+// Objects of an interface with methods.
+interface Shown {
+  a: number;
+  go(): number;
+}
+const own: Shown = {
+  a: 1,
+  go() {
+    return this.a;
+  },
+};
+const arrow: Shown = { a: 2, go: () => 7 };
+(own as any).mark = true;
+(arrow as any).mark = false;
+console.log((own as any).mark, (arrow as any).mark, own.go(), arrow.go(), "mark" in arrow);
+const getter = {
+  a: 1,
+  get b() {
+    return this.a + 1;
+  },
+};
+(getter as any).c = 3;
+console.log(getter, getter.b, Object.keys(getter).join(), JSON.stringify(getter), "c" in getter);
+
+// Functions with properties.
+interface Factory {
+  (props: any): { type: any; props: any };
+  __name: string;
+}
+function component(name: string): Factory {
+  const factory: Factory = function (props: any) {
+    return { type: factory, props };
+  } as unknown as Factory;
+  factory.__name = name;
+  return factory;
+}
+const Defer = component("Defer");
+(Defer as any).__defer = true;
+const isDefer = (f: any): boolean => (f.__defer ? true : false);
+console.log(Defer.__name, isDefer(Defer), isDefer(component("Other")), "__defer" in Defer);
+console.log(Object.keys(Defer).join(), Defer(1).type === Defer);

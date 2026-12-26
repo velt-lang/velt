@@ -1,0 +1,28 @@
+// The requests of a worker that wait for the same answer share one promise, kept by key while it is
+// under way (each worker its own: `workers.perWorker`).
+const underWay = new Map<string, Promise<string>>();
+let made = 0;
+
+async function make(key: string): Promise<string> {
+  made++;
+  await Promise.resolve();
+  return `${key}!`;
+}
+
+export async function ask(key: string): Promise<string> {
+  const seen = underWay.get(key);
+  if (seen != null) {
+    return await seen;
+  }
+  const p = make(key);
+  underWay.set(key, p);
+  return await p;
+}
+
+export function forget(key: string): boolean {
+  return underWay.delete(key);
+}
+
+export function counts(): string {
+  return `${made} ${underWay.size}`;
+}

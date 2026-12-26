@@ -1,0 +1,47 @@
+// velt/task (tests): a released install gives its copies of module state back (install.velt,
+// #5224), run by `velt test std/`.
+// timing: nothing tells when a task has ended after its promise settled: the tests ask until then.
+import { newest } from "velt/lang/hooks/sched_isolate_blocks";
+import { AbortSignal, installOnWorkers, workerCount } from "velt/task";
+import { describe, expect, it } from "velt/test";
+
+describe("installOnWorkers", () => {
+  it("keeps no snapshot once its install is released and its tasks ended", async () => {
+    for (let round = 0; round < 5; round++) {
+      const inst = installOnWorkers((n: number): number => n + round);
+      const copied: Promise<number>[] = [];
+      for (let w: i64 = 0; w < workerCount(); w++) {
+        copied.push(inst.spawnOn(w, async (f: (n: number) => number): Promise<number> => f(1)));
+      }
+      expect((await Promise.all(copied)).every((n) => n === 1 + round)).toBe(true);
+      expect(newest() !== 0).toBe(true);
+      await inst.release();
+      // The tasks end a moment after their promises settle.
+      for (let i = 0; i < 1000 && newest() !== 0; i++) {
+        await sleep(1);
+      }
+      expect(newest()).toBe(0);
+    }
+  });
+
+  it("keeps the timer of a signal from holding a worker's copy", async () => {
+    const inst = installOnWorkers((): bool => AbortSignal.timeout(60000).aborted);
+    expect(await inst.spawnOn(0, async (f: () => bool): Promise<bool> => f())).toBe(false);
+    await inst.release();
+    for (let i = 0; i < 1000 && newest() !== 0; i++) {
+      await sleep(1);
+    }
+    expect(newest()).toBe(0);
+  });
+
+  it("is released once, and starts no task after that", async () => {
+    const inst = installOnWorkers((): number => 1);
+    await inst.release();
+    await inst.release();
+    const next = installOnWorkers((): number => 2);
+    expect(await next.spawnOn(0, async (f: () => number): Promise<number> => f())).toBe(2);
+    await inst.release();
+    expect(await next.spawnOn(0, async (f: () => number): Promise<number> => f())).toBe(2);
+    await next.release();
+  });
+});

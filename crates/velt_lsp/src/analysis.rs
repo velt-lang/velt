@@ -265,8 +265,8 @@ fn standalone(path: &Path, overlay: &HashMap<PathBuf, String>, msg: String) -> A
         worker_class: Default::default(),
         extra: false,
         file,
-        ast,
-        imports: vec![],
+        ast: ast.into(),
+        imports: Default::default(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
     };

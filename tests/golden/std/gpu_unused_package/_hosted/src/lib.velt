@@ -1,0 +1,18 @@
+import { gpu, index } from "velt/gpu";
+
+declare function cosf(x: f32): f32;
+
+@gpu
+export function native(y: f32[], @index i: u32): void {
+  y[i] = cosf(y[i]);
+}
+
+@gpu
+export function lacking(y: f32[], @index i: u32): void {
+  y[i] = Math.expm1(y[i]);
+  y[i] += Math.log10(y[i]);
+}
+
+export function name(): string {
+  return "hosted";
+}

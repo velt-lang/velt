@@ -1,0 +1,195 @@
+// check: no leaks
+// A state replaced by a spread of itself keeps the keys its type lacks. The copy and the original
+// have them together until one of the two is written to through `any`: a write, a new key or a
+// delete shows in that one alone (#7311).
+type State = { count: number; name: string };
+
+function state(from: any): State {
+  return from as State;
+}
+
+let s = state({ count: 0, extra: [1, 2], name: "n", more: "m" });
+for (let i = 0; i < 5; i++) {
+  s = { ...s, count: s.count + 1 };
+}
+console.log(s, Object.keys(s).join(), JSON.stringify(s));
+
+// Written, added and deleted on one side, then on the other.
+const a = { ...s, name: "a" };
+const b = { ...a, name: "b" };
+const c = { ...b, name: "c" };
+(b as any).extra = "b's own";
+(c as any).late = true;
+delete (a as any).more;
+console.log(a, b, c, s);
+(s as any).more = "changed";
+delete (c as any).extra;
+console.log(a, b, c, s);
+console.log(Object.keys(a).join(), Object.keys(b).join(), Object.keys(c).join());
+
+// What a key holds is the same object in all of them, as in Node.
+const d = { ...s, count: 100 };
+(d as any).extra.push(3);
+console.log((s as any).extra, (s as any).extra === (d as any).extra);
+
+// A write between two spreads, and one of the first after the second.
+let t = state({ name: "t", count: 1, x: 1 });
+const kept: State[] = [];
+for (let i = 0; i < 4; i++) {
+  (t as any).x = i;
+  if (i === 2) {
+    (t as any).y = "two";
+  }
+  t = { ...t, count: i };
+  kept.push(t);
+}
+console.log(kept);
+
+// More than one source, keys the type has as its own later, and one that may be missing.
+type Maybe = { count: number; name?: string };
+const m: Maybe = { ...({ count: 1, z: 26 } as any as Maybe), count: 2 };
+const n = { ...m, name: "now" };
+const o: Maybe = { ...n, count: 3 };
+delete o.name;
+const p = { ...o, name: "again" };
+console.log(m, n, o, p, { ...s, ...t }, { ...t, ...m });
+
+// A source object that changes after it was converted.
+const source: any = { count: 1, name: "source", open: 1 };
+const view = state(source);
+const first = { ...view, count: 2 };
+source.open = 2;
+const second = { ...view, count: 3 };
+console.log(first, second, { ...first, count: 4 });
+
+// The same for one that was written to before the spread.
+const origin: any = JSON.parse('{ "count": 1, "name": "origin", "open": 1 }');
+const written = state(origin);
+(written as any).late = "l";
+const third = { ...written, count: 2 };
+origin.open = 2;
+const fourth = { ...third, count: 3 };
+origin.open = 3;
+console.log(third, fourth);
+
+// Frozen.
+const frozen = Object.freeze({ ...s, count: 7 });
+const thawed = { ...frozen, count: 8 };
+(thawed as any).more = "free";
+console.log(frozen, thawed);
+
+// A key deleted and written again is the last one, of the copy and of the original, whether a
+// spread stands between the two or not.
+type Lists = { count: number; name?: string };
+
+function keys(...all: Lists[]): string {
+  return all.map((x) => [...Object.keys(x), JSON.stringify(x)].join(" ")).join(" | ");
+}
+
+const base = { count: 1, name: "a", z: 26, w: 1 } as any as Lists;
+const whole: Lists = { ...base, count: 2 };
+{
+  // One of the type's own.
+  const old: Lists = { ...whole, count: 3 };
+  delete old.name;
+  const to: Lists = { ...old, count: 4 };
+  const third: Lists = { ...to, count: 5 };
+  console.log(keys(old, to, third));
+  to.name = "b";
+  console.log(keys(old, to, third));
+  old.name = "c";
+  console.log(keys(old, to, third, { ...to, count: 6 }, { ...old, count: 7 }));
+}
+{
+  // One it lacks, through `any`.
+  const old: Lists = { ...whole, count: 3 };
+  delete (old as any).z;
+  const to: Lists = { ...old, count: 4 };
+  (to as any).z = 9;
+  console.log(keys(old, to));
+  (old as any).z = 10;
+  console.log(keys(old, to, { ...to, count: 5 }, { ...old, count: 6 }));
+}
+{
+  // Deleted from the copy, or from the original, after the spread.
+  const old: Lists = { ...whole, count: 3 };
+  const to: Lists = { ...old, count: 4 };
+  delete to.name;
+  delete (old as any).z;
+  console.log(keys(old, to));
+  to.name = "to";
+  (old as any).z = "old";
+  console.log(keys(old, to, whole));
+}
+{
+  // The type's own through `any`, and by a name only known at run time.
+  const old: Lists = { ...whole, count: 3 };
+  for (const k of ["name", "w"]) {
+    delete (old as any)[k];
+  }
+  const to: Lists = { ...old, count: 4 };
+  (to as any).name = "n";
+  (to as any).w = 1;
+  (old as any)["name"] = "f";
+  console.log(keys(old, to));
+}
+{
+  // Of an object that was converted, not spread.
+  const old: Lists = { name: "a", count: 1, z: 26 } as any as Lists;
+  delete old.name;
+  const to: Lists = { ...old, count: 4 };
+  old.name = "b";
+  to.name = "c";
+  console.log(keys(old, to));
+}
+{
+  // An optional key that comes after one the type lacks, or before it, the last spread's or not.
+  const none: Lists = { ...({ count: 1, z: 1 } as any as Lists), count: 2 };
+  (none as any).late = 1;
+  const to: Lists = { ...none, count: 3 };
+  to.name = "n";
+  console.log(keys(none, to, { ...to, count: 4 }));
+  const other: Lists = { ...none, count: 5 };
+  other.name = "o";
+  delete (other as any).late;
+  const more: Lists = { ...other, count: 6 };
+  (more as any).late = 2;
+  console.log(keys(other, more));
+}
+{
+  // Keys like numbers come first, in their order, whenever they are written.
+  type Counted = { count: number; 7?: string };
+  const old: Counted = {
+    ...({ count: 1, 7: "seven", 10: "ten", b: 1, 2: "two" } as any as Counted),
+    count: 2,
+  };
+  delete (old as any)[7];
+  delete (old as any)[10];
+  delete (old as any).b;
+  const to: Counted = { ...old, count: 3 };
+  (to as any)[10] = "10";
+  (to as any).a = 1;
+  (to as any).b = 2;
+  (to as any)[7] = "7";
+  (old as any).b = 3;
+  (old as any)[7] = "7 again";
+  console.log(
+    Object.keys(old).join(),
+    Object.keys(to).join(),
+    JSON.stringify(old),
+    JSON.stringify(to),
+  );
+}
+{
+  // Of an object that is the view of another one, which has the key too.
+  const parsed: any = JSON.parse('{"name":"a","count":1,"z":1}');
+  const old = parsed as Lists;
+  delete old.name;
+  old.name = "b";
+  const other = JSON.parse('{"name":"a","count":1,"z":1}') as any as Lists;
+  delete (other as any).name;
+  const to: Lists = { ...other, count: 2 };
+  (other as any).name = "c";
+  to.name = "d";
+  console.log(keys(old, other, to));
+}

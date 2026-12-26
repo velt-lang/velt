@@ -154,7 +154,7 @@ impl Walk<'_, '_> {
                 args: vec![n],
                 spread: false,
                 span: e.span,
-                library: self.library,
+                home: self.home,
             });
             self.g.any_stores.push(AnyStore {
                 key,
@@ -363,6 +363,23 @@ impl Walk<'_, '_> {
             || untyped && !self.plain_call(f, args) && types::carries_fn(self.cx, e.ty)
         {
             self.unknown(e, to);
+        }
+    }
+
+    /// Is `e` an object literal without a spread, or a constant made of one that [`Self::global`]
+    /// follows?
+    pub(super) fn literal(&self, e: &Expr) -> bool {
+        match &e.kind {
+            E::AdtLit { spread, .. } => spread.is_none(),
+            &E::Global(d) => {
+                let cx = self.cx;
+                (cx.global(d)).is_some_and(|g| !g.mutable && !cx.scopes[g.module].is_std)
+                    && initializer(cx, d).is_some_and(|i| match &i.kind {
+                        E::AdtLit { spread, .. } => spread.is_none(),
+                        _ => false,
+                    })
+            }
+            _ => false,
         }
     }
 

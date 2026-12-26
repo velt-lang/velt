@@ -67,8 +67,16 @@ pub(super) fn apply(
         let params = (f.params[ncap..].iter().enumerate().take(64))
             .filter(|(_, p)| ev.written.contains(&p.local) || ev.mutated.contains(&p.local))
             .fold(0u64, |b, (i, _)| b | 1 << i);
+        let known_captures = (f.captures.iter().enumerate().take(64))
+            .filter(|(_, c)| ev.known.contains(&c.inner))
+            .fold(0u64, |b, (i, _)| b | 1 << i);
+        let known_params = (f.params[ncap..].iter().enumerate().take(64))
+            .filter(|(_, p)| ev.known.contains(&p.local))
+            .fold(0u64, |b, (i, _)| b | 1 << i);
         let info = cx.fn_info_mut(d);
         for (to, bits) in [
+            (&mut info.known_captures, known_captures),
+            (&mut info.known_params, known_params),
             (&mut info.modified_captures, bits),
             (&mut info.written_captures, writes),
             (&mut info.written_params, params),

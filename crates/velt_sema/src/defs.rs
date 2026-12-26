@@ -334,6 +334,12 @@ pub(crate) struct FnInfo<'m> {
     pub written_params: u64,
     /// As `written_params`, of `modified_captures`.
     pub written_captures: u64,
+    /// The bits of `modified_params` the body is seen to write: an assignment, or a call of a
+    /// function or method with this bit. Nothing a function value it doesn't know may do counts
+    /// (`ownership::evidence`, `Evidence::known`).
+    pub known_params: u64,
+    /// As `known_params`, of `modified_captures`.
+    pub known_captures: u64,
     /// Bit `i`: parameter `i` is a function value lent to the body (std's `@lent`): called only
     /// with values the body makes, never with its other arguments or what they hold, and never
     /// kept. The callback rule (`crate::ownership::patch`, `evidence`) passes it by at its
