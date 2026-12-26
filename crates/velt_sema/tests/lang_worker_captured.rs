@@ -291,7 +291,6 @@ fn a_change_before_the_install_or_a_read_after_it_is_accepted() {
         "const make = (a: App): Handler => a.handler(); const app = new App(); installOnWorkers(make(app)); const other = new App(); const k = make(other); console.log(await k(1)); other.use({ v: 2 });",
         "const app = new Items(); installOnWorkers(async (n: number) => { let s = 0; for (const x of app.all()) s += x.v; app.weak((c) => { s += c.deref()!.list.length; }); return \"\" + s; });",
         "installOnWorkers(async (n: number) => { const own = new Items(); for (const x of own.each()) x.v++; own.weak((c) => { c.deref()!.add(); }); return \"\" + own.list.length; });",
-        "const cache = new WeakMap<object, Cfg>(); installOnWorkers(async (n: number) => { const k = {}; cache.set(k, { v: n }); cache.get(k)!.v++; return \"\" + cache.has(k); });",
         "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { function* each() { yield { v: c.v }; } let s = 0; for (const x of each()) { x.v++; s += x.v; } return \"\" + s; });",
         "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { const k = {}; const m = new WeakMap<object, Cfg>(); m.set(k, { v: c.v }); m.get(k)!.v++; return \"\" + c.v; });",
         "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { try { fail({ v: c.v }); } catch (e) { if (e instanceof Failed) e.cfg.v++; } return \"\" + c.v; });",

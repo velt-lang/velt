@@ -201,16 +201,18 @@ pub(super) fn installs(cx: &mut Ctx, spans: &[Span]) -> Vec<(Code, Span)> {
     installs
 }
 
+/// Does `velt test` run function `d`?
+fn is_test(cx: &Ctx, d: DefId) -> bool {
+    let i = cx.fn_info(d);
+    let name = i.name.rsplit(['.', ':']).next().unwrap_or_default();
+    i.module == cx.root && i.kind == FnKind::Free && name.starts_with("test_")
+}
+
 /// Those of the installs at `spans` that are never made: each is in a function of another module
 /// than the root's that nothing the program runs names. A root without an entry or tests is a
 /// library's, whose functions its users call.
 pub(super) fn never_made(cx: &mut Ctx, uses: &Uses, spans: &[Span]) -> FxHashSet<Span> {
-    let test = |d: &DefId| {
-        let i = cx.fn_info(*d);
-        let name = i.name.rsplit(['.', ':']).next().unwrap_or_default();
-        i.module == cx.root && i.kind == FnKind::Free && name.starts_with("test_")
-    };
-    if entry(cx).is_none() && !cx.unit_fns().iter().any(test) {
+    if entry(cx).is_none() && !cx.unit_fns().iter().any(|&d| is_test(cx, d)) {
         return FxHashSet::default();
     }
     let mut out = FxHashSet::default();
@@ -264,31 +266,40 @@ fn unused(cx: &Ctx, uses: &Uses, code: Code) -> bool {
     true
 }
 
-/// Is closure `k` made only by a function of the program that nothing calls (a class's method that
-/// gives a callback, which this program has no use for)? `parents`: what makes each closure.
-pub(super) fn never_run(
+/// The program's closures that only a function nothing calls makes (a class's method that gives a
+/// callback, which this program has no use for). `parents`: what makes each closure.
+pub(super) fn unmade(
     cx: &mut Ctx,
     uses: &Uses,
     parents: &FxHashMap<DefId, DefId>,
-    k: DefId,
-) -> bool {
-    let Some(entry) = entry(cx) else { return false };
-    let mut d = k;
-    for _ in 0..64 {
-        let Some(&p) = parents.get(&d) else {
-            return false;
-        };
-        let Some(i) = cx.try_fn(p) else { return false };
-        if i.kind != FnKind::Closure {
-            let hidden = i.is_getter
+) -> FxHashSet<DefId> {
+    let Some(entry) = entry(cx) else {
+        return FxHashSet::default();
+    };
+    let mut idle: FxHashMap<DefId, bool> = FxHashMap::default();
+    let mut out = FxHashSet::default();
+    for &k in parents.keys() {
+        // The function it is written in, through the closures around it.
+        let mut p = k;
+        while let Some(&outer) = parents.get(&p) {
+            p = outer;
+        }
+        let of = |cx: &Ctx| {
+            let Some(i) = cx.try_fn(p).filter(|i| i.kind != FnKind::Closure) else {
+                return false;
+            };
+            let hidden = is_test(cx, p)
+                || i.is_getter
                 || method_key(cx, p).is_some_and(|(_, key)| crate::defs::is_setter_key(key))
                 || called_by_std(cx, p)
                 || cx.c_exports.iter().any(|e| e.def == p);
-            return p != entry && !hidden && uses.of(Code::Fn(p)).is_empty();
+            p != entry && !hidden && uses.of(Code::Fn(p)).is_empty()
+        };
+        if *idle.entry(p).or_insert_with(|| of(cx)) {
+            out.insert(k);
         }
-        d = p;
     }
-    false
+    out
 }
 
 /// The expressions at the spans given.

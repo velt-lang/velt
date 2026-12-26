@@ -44,7 +44,7 @@ use super::worker_implicit::{
     any_member, any_targets, classes_in, hook_fields, hook_methods, initializers, with_bases,
     Member,
 };
-use super::worker_line::{never_made, never_run};
+use super::worker_line::{never_made, unmade};
 use super::worker_roots::{app_fn, app_props, app_slot, rooted, Returns};
 use super::worker_uses::{made, Uses};
 use super::Crossing;
@@ -124,7 +124,8 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     };
     let fns = traced.as_deref().unwrap_or_default();
     let confined = Confined::new(cx, lits.clone(), &spans);
-    let mut holds = Holds::new(cx, &lits, (&at, fns), confined);
+    let unmade = unmade(cx, &uses, &confined.parents);
+    let mut holds = Holds::new(cx, &lits, (&at, fns), (confined, unmade));
     for x in &values {
         if traced.is_some() && x.package.is_none() {
             continue;
@@ -142,8 +143,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     }
     // What the flow finds by a function's type alone may never get there.
     roots.retain(|f| !of_types.contains(f) || holds.may_get_there(cx, *f));
-    // A value whose functions aren't known one by one may be any of its type that gets there, and
-    // that code the program runs makes.
+    // A value whose functions aren't known one by one may be any of its type that gets there.
     if traced_none {
         for &t in values
             .iter()
@@ -154,9 +154,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
                 continue;
             };
             for f in targets::program_values(cx, &lits, &params, Read::Typed) {
-                let may_be = targets::returns_as(cx, f, ret)
-                    && holds.on_worker(cx, f)
-                    && !never_run(cx, &uses, holds.parents(), f);
+                let may_be = targets::returns_as(cx, f, ret) && holds.on_worker(cx, f);
                 if may_be && !roots.contains(&f) && !library_fn(cx, f) {
                     roots.push(f);
                     // The flow didn't find it: what it assigns is checked with the closures kept.
