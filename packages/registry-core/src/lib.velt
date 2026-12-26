@@ -40,6 +40,7 @@ export {
   readArchive,
   SRC_DIR,
 } from "./archive";
+export { beginsAsLicense, isLicenseFile } from "./license_names";
 export { isValidRequirement, Requirement } from "./semver/requirement";
 export { AllowNative } from "./manifest/allow_native";
 export { C_SOURCES_DIR } from "./manifest/c_checks";

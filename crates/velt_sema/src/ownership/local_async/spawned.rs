@@ -37,6 +37,7 @@ use super::targets::{self, Read, Target};
 
 mod body;
 mod flow;
+mod handed_over;
 mod report;
 mod touched;
 mod uses;
@@ -46,6 +47,12 @@ use flow::Spawned;
 use report::report;
 use touched::{container, element, Changed, Touched, ELEMENT};
 use uses::Uses;
+
+pub(crate) use handed_over::check_changes_after_handover;
+
+/// Of so many calls in one body it is asked what is lost: each goes through the whole body. Only
+/// generated code has more.
+const MAX_CALLS: usize = 400;
 
 /// What a function does with a parameter it hands to a task.
 #[derive(Clone, PartialEq)]
@@ -98,6 +105,7 @@ pub(crate) fn check_spawned_changes(cx: &mut Ctx) {
         if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
             let mut found = vec![];
             walk::block(&f.body.block, &mut Spawns(&mut found));
+            found.truncate(MAX_CALLS);
             sites.extend(found.into_iter().map(|(e, at)| (d, e, at)));
         }
     }
@@ -105,14 +113,14 @@ pub(crate) fn check_spawned_changes(cx: &mut Ctx) {
         return;
     }
     crate::body::lazy_std::prepare_walk(cx);
-    let lits = Rc::new(targets::Literals::scan(cx));
+    let lits = super::WholeProgram::literals(cx);
     // First as if any field might hold what is stored nowhere: that finds every change there is
     // and more, and the fields' scan reads the whole program (`fed.rs`).
     if !check_sites(cx, &fns, &sites, &lits, None) {
         return;
     }
     let keyed = super::keyed::keyed_fields(cx, &lits, &[]);
-    let fed = super::fed::fed_fields(cx, keyed.keys().copied().collect());
+    let fed = super::WholeProgram::fed(cx, keyed.keys().copied());
     check_sites(cx, &fns, &sites, &lits, Some((keyed, fed)));
 }
 
@@ -297,6 +305,9 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
                 if by || moved(x.root) || uses.is_set(x.root, &changed.fields) {
                     continue;
                 }
+            }
+            if uses.replaced_within(x.root, at, &changed.fields) {
+                continue;
             }
             let s = Spawned {
                 at,

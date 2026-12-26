@@ -21,9 +21,10 @@ pub(super) type Field = (DefId, u32);
 
 /// The fields some code stores a value that is not new in (module docs); `None` when the
 /// program stores into a field of a type not followed here (a type parameter), which may be any.
-pub(super) fn fed_fields(cx: &mut Ctx, keyed: FxHashSet<Field>) -> Option<FxHashSet<Field>> {
-    // Fields fed by key (`self.out = v` through an `any`, a helper's `o[k] = v`): super::keyed.
-    let mut fed = keyed;
+/// Those fed by key (`self.out = v` through an `any`, a helper's `o[k] = v`) are found by
+/// [`super::keyed`]: `WholeProgram::fed` has both.
+pub(super) fn fed_fields(cx: &mut Ctx) -> Option<FxHashSet<Field>> {
+    let mut fed = FxHashSet::default();
     let mut memo = Memo::default();
     // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
     // definition is read (reading decodes it): the rest never runs for the program.

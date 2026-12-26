@@ -20,8 +20,9 @@ use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, TyId, TyKind};
 
 use super::changes::Memo;
+use super::held_types::held_types;
 use super::holds::captured;
-use super::reach::{held_types, is_part, plain};
+use super::reach::{is_part, plain};
 use super::types;
 use super::values;
 
@@ -49,7 +50,7 @@ pub(super) fn handed(cx: &mut Ctx, root: TyId, param: TyId, memo: &mut Memo) -> 
 /// Does a value of type `t` hold a dynamic one?
 fn has_dynamic(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> bool {
     let held = held_types(cx, t, memo);
-    held.iter().any(|&t| cx.dynamic(t).is_some())
+    held.types.iter().any(|&t| cx.dynamic(t).is_some())
 }
 
 /// The types of what a dynamic value may hold that can change; with `out`, of what the program

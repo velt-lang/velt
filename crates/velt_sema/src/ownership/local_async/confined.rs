@@ -23,13 +23,13 @@ use crate::ownership::local_closures::walk;
 
 use super::body_parts::{mentions, Mentions};
 use super::changes::Memo;
+use super::held_types::held_types;
 use super::holds::library_fn;
 use super::module_installs::installers;
-use super::reach::{constructor, held_types, open};
+use super::reach::{constructor, open};
 use super::shares::{call_mentions, locals_of, BodyVars, Else};
 use super::targets::{self, Literals, Read};
 use super::types;
-use super::worker_held::parents;
 
 /// How many times a body is read for one function: more, and it is not known to be confined.
 const MAX_READS: usize = 400;
@@ -118,7 +118,7 @@ impl Facts {
             return r.clone();
         }
         let held = held_types(cx, t, &mut self.memo);
-        let mut fns: Vec<TyId> = (held.iter().copied())
+        let mut fns: Vec<TyId> = (held.types.iter().copied())
             .filter(|&t| matches!(cx.ty.kind(t), TyKind::FnPtr { .. }))
             .collect();
         fns.sort_unstable_by_key(|t| t.0);
@@ -149,7 +149,7 @@ impl Confined {
             (installers.iter().filter_map(|&d| cx.try_fn(d)))
                 .any(|f| cx.modules[f.module].package == *p)
         });
-        let parents = parents(cx);
+        let parents = lits.made_in.clone();
         let mut std_closures = FxHashSet::default();
         for d in parents.keys() {
             if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
@@ -545,6 +545,10 @@ impl Flow<'_> {
         if !followed {
             self.beside(cx, args, &at);
         }
+        let written = match callee {
+            Some(Callee::Indirect(f)) => self.written(cx, d, f),
+            _ => None,
+        };
         match callee {
             None => {
                 if let E::New { def, .. } = c.kind {
@@ -558,6 +562,12 @@ impl Flow<'_> {
             Some(Callee::Def(k, _)) => self.runs(cx, *k, true, Some(&at)),
             Some(Callee::Intrinsic(i)) => {
                 self.escapes |= matches!(i, I::AnyCall | I::AnyApply | I::AnyApplyThis)
+            }
+            // What `compress()` returns, in `compress()(handler)`, and no other of its type.
+            Some(Callee::Indirect(_)) if written.is_some() => {
+                for k in written.into_iter().flatten() {
+                    self.runs(cx, k, false, Some(&at));
+                }
             }
             Some(Callee::Indirect(f)) => match cx.ty.kind(f.ty).clone() {
                 TyKind::FnPtr { params, .. } => {
@@ -586,6 +596,12 @@ impl Flow<'_> {
             }
         }
         !followed && !matches!(callee, Some(Callee::Indirect(_)))
+    }
+
+    /// The functions that `f`, called in body `d`, may be, when the code says them.
+    fn written(&mut self, cx: &mut Ctx, d: DefId, f: &Expr) -> Option<Vec<DefId>> {
+        let b = self.body(cx, d)?;
+        super::traced::fns_of(cx, f, &b.f.body.block)
     }
 
     /// A call this doesn't follow into is given `g` as the arguments `at` of `args`: it may give it

@@ -1,0 +1,31 @@
+// An interface value at `never` is one at any other argument (lang/never_object_at_any_argument),
+// except where a method gives a promise of the argument, or one that rejects with it: a promise is
+// laid out by both.
+class Oops extends Error {}
+
+interface Source<T> {
+  get(): Promise<T>;
+}
+
+interface Maybe<T> {
+  get(): Promise<T | null>;
+}
+
+const FAILS: Source<never> = {
+  async get() {
+    throw new Oops("no");
+  },
+};
+const NONE: Maybe<never> = {
+  async get() {
+    return null;
+  },
+};
+
+async function main() {
+  const a: Source<number> = FAILS;
+  const b: Maybe<number> = NONE;
+  console.log(await a.get(), await b.get());
+}
+
+main();

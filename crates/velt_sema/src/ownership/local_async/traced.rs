@@ -73,7 +73,7 @@ pub(super) fn traced_installs<'a>(
             values_of(cx, calls.1, None, &mut found, &mut out)?;
         }
     }
-    for d in cx.unit_fns() {
+    for d in fns_with(cx, &at) {
         if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
             let mut calls = CallsAt(&at, vec![]);
             walk::block(&f.body.block, &mut calls);
@@ -81,6 +81,14 @@ pub(super) fn traced_installs<'a>(
         }
     }
     (found.len() == at.len()).then_some(out)
+}
+
+/// The functions of the modules that calls at one of `at` are in.
+pub(super) fn fns_with<'s>(cx: &Ctx, at: impl IntoIterator<Item = &'s Span>) -> Vec<DefId> {
+    let files: FxHashSet<_> = at.into_iter().map(|s| s.file).collect();
+    let mut fns = cx.unit_fns();
+    fns.retain(|&d| files.contains(&cx.modules[cx.fn_info(d).module].file));
+    fns
 }
 
 /// Adds what the functions given to `calls`, of body `body`, hold.
@@ -141,6 +149,13 @@ fn traced(cx: &Ctx, e: &Expr, body: Option<&Block>) -> Option<Traced> {
     out.types.sort_unstable_by_key(|t| t.0);
     out.types.dedup();
     Some(out)
+}
+
+/// The functions the value `e`, an expression of `body`, may be, if they are known.
+pub(super) fn fns_of(cx: &Ctx, e: &Expr, body: &Block) -> Option<Vec<DefId>> {
+    let mut trace = Trace { cx, values: 0 };
+    let vals = trace.eval(e, Some(body), &Bound::default(), 0)?;
+    Some(vals.into_iter().map(|v| v.def).collect())
 }
 
 struct Trace<'a, 'm> {
@@ -212,8 +227,7 @@ impl Trace<'_, '_> {
         if let Some(v) = known.get(&l) {
             return v.clone();
         }
-        let mut lets = Lets::default();
-        walk::block(b?, &mut lets);
+        let lets = Lets::of(self.cx, b?);
         let init = lets.only(l)?;
         self.eval(init, b, known, depth + 1)
     }

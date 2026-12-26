@@ -5,7 +5,7 @@
 // how they render the fortunes page: `startApp(render)`.
 
 import { serve } from "http-server";
-import { Pool } from "postgres";
+import { Pool } from "velt/db/postgres";
 import { args } from "velt/process";
 import {
   Fortune,

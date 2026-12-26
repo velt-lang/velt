@@ -98,6 +98,15 @@ pub(crate) struct Ctx<'m> {
     /// of all of std that finds it (`crate::std_known`).
     pub(crate) std_known: crate::std_known::Applied,
     pub(crate) make_std_known: bool,
+    /// The functions taken from std's prebuilt object (`crate::entries`,
+    /// `hir::Program::entries`).
+    pub(crate) entries: rustc_hash::FxHashMap<crate::hir::DefId, bool>,
+    /// The functions that are no entries in this program (`crate::entries::keep`).
+    pub(crate) kept_entries: rustc_hash::FxHashSet<crate::hir::DefId>,
+    /// `hir::Program::entry_facts`.
+    pub(crate) entry_facts: Vec<String>,
+    /// `CheckOptions::entry_world`.
+    pub(crate) entry_world: bool,
     /// Method lookup through `extend` blocks (`extension_lookup.rs`).
     pub(crate) ext_lookup: extension_lookup::ExtensionLookup,
     pub impls: Vec<ImplDef>,
@@ -453,6 +462,8 @@ pub(crate) struct Ctx<'m> {
         crate::body::expr::iface_adapt::AdapterKey,
         crate::body::expr::iface_adapt::Adapter,
     >,
+    /// The object types that may be seen at `never` as the same object (`iface_adapt_never`).
+    pub never_seen: FxHashSet<DefId>,
     /// Checked conversions of dynamic values to generic interfaces (`iface_adapt_dynamic`).
     pub(crate) dyn_iface_targets: Vec<crate::body::expr::iface_adapt_dynamic::DynIfaceTarget>,
     pub(crate) fn_views: crate::body::expr::dynamic_fn_views::FnViews, // dynamic_fn_views.rs
@@ -567,11 +578,8 @@ pub(crate) struct Ctx<'m> {
     pub in_keys: std::collections::BTreeSet<String>,
     /// Names of overloaded methods (`crate::overloads::Rewritten::methods`).
     pub overloaded_methods: FxHashSet<String>,
-    /// Each JSX module's runtime, resolved on first use (`None` after its errors).
-    pub jsx_providers: FxHashMap<usize, Option<std::rc::Rc<crate::body::expr::jsx::Provider>>>,
-    /// The first error behind each `None` in `jsx_providers`: a trial's rollback can take it away,
-    /// and then the `None` no longer stands (`FnCx::jsx_provider`).
-    pub jsx_refusals: FxHashMap<usize, (String, Span)>,
+    /// The JSX modules' runtimes.
+    pub(crate) jsx: crate::body::expr::jsx::Runtimes,
     /// Sync wrappers of async closures (`body/expr/callback.rs`) and the type of the async
     /// closure each one calls: the thread analysis (`ownership::local_async`) matches a wrapper
     /// stored on the heap by that type, the function the user wrote.
@@ -598,9 +606,9 @@ pub(crate) struct Ctx<'m> {
     pub kept_fns: crate::ownership::KeptFns,
     /// Memoized purity of functions that initialize module constants (`body::pure_init`).
     pub pure_fns: crate::body::pure_init::PurityMemo,
-    /// Module constants kept in the module state because of how the program uses them, in the
-    /// order `crate::kept_consts::keep` kept them (a rolled-back check undoes its own).
+    /// The constants `crate::kept_consts::keep` kept, in order (a rolled-back check undoes its own).
     pub kept_consts: Vec<DefId>,
+    pub(crate) for_fns: crate::kept_consts::ForFns,
     /// The classes extending each class, directly or not (`ownership::locked::regions`), built
     /// on first use once every class is known.
     pub subclasses: Option<FxHashMap<DefId, Vec<DefId>>>,
@@ -639,6 +647,8 @@ pub(crate) struct Ctx<'m> {
     /// sharing (`crate::ownership::demote_local_closures`, `body::const_borrow`). Off for the
     /// second check of a program the borrowing version rejects (`crate::check_with`).
     pub held_borrows: bool,
+    /// The errors that no round takes away.
+    pub settled_errors: crate::settled_errors::Settled,
     /// Per module: namespace members visible only inside their namespace (`crate::namespaces`).
     pub ns_private: Vec<crate::namespaces::Private>,
     /// The namespaces of `declare global` blocks and their modules (`crate::namespaces`).
@@ -682,17 +692,11 @@ pub(crate) struct Ctx<'m> {
     /// Per body being checked (innermost last): what the bodies it checked meanwhile added,
     /// and closures to create again (`body::recheck`).
     pub rechecks: Vec<crate::body::recheck::Frame>,
-    /// What the check found before generated code (`analysis::before_generated`), which a reload
-    /// compares: the generic methods called through `any`, by their type, and the types whose
-    /// objects carry their own key order for a write by another way than their type.
-    pub any_called_methods: Vec<(DefId, DefId)>,
-    pub dynamic_orders: Vec<DefId>,
+    /// What a reload from this check compares its own with (crate `kept`).
+    pub for_reload: crate::kept_reload::ForReload,
     /// Each body's check, recorded for a kept check to check it again (`recheck::record`); `None`
     /// unless the check keeps itself (crate `kept`).
     pub body_records: Option<FxHashMap<DefId, crate::body::recheck::BodyRecord>>,
-    /// What the source rewrites and scans found, for a kept check's reload to compare the
-    /// edited program's with (`kept_reload::Facts`); `None` unless the check keeps itself.
-    pub source_facts: Option<std::sync::Arc<crate::kept_reload::Facts>>,
     /// A std module was demanded that the check could not load (it loads none: a kept check's
     /// clone, `kept`).
     pub std_missed: bool,
@@ -700,15 +704,14 @@ pub(crate) struct Ctx<'m> {
     pub missing_hooks: Vec<&'static str>,
     /// A write through `any` may be refused: live code has `Construct::Refusals`.
     pub write_refusals: bool,
+    /// One in a `try` with a `catch`, or a call through `any` (`hir::Program::refusals_caught`).
+    pub refusals_caught: bool,
     /// A body calls std's `addedDefine` (`body::expr::added_props`): live code has
     /// `Construct::AddedProps`.
     pub added_props: bool,
     /// The keys it gives such a call that makes the property non-enumerable: a value whose type
     /// declares one may show it where Node wouldn't (`object_copies::added_hidden`).
     pub added_hidden: Vec<String>,
-    /// A kept check's generated-code demand when it was kept (`crate::kept::stash`), which a
-    /// reload's must equal.
-    pub kept_demand: Option<Vec<(DefId, Vec<crate::hir::TyId>)>>,
     /// Closures created by body checks, in order (`body::recheck`).
     pub closure_defs: Vec<DefId>,
     /// Closures that capture no `this` (local 0 of the function that makes them): one made in a
@@ -730,6 +733,8 @@ pub(crate) struct Ctx<'m> {
     pub js_api_modules: std::cell::OnceCell<FxHashMap<usize, Option<FxHashSet<String>>>>,
     /// Where the native libraries' modules are (`json::handles`): computed when first asked.
     pub native_libraries: std::cell::OnceCell<crate::json::handles::NativeLibraries>,
+    /// Does the program's text give a `cause` (`names_cause.rs` `writes_cause`)?
+    pub cause_written: std::cell::OnceCell<bool>,
     /// May the program give an error a `cause` (`names_cause.rs` `gives_cause`)?
     pub cause_given: std::cell::OnceCell<bool>,
     /// What the program's `Promise.any` calls may be rejected with (`names_errors.rs`).
@@ -763,6 +768,7 @@ pub(crate) struct Ctx<'m> {
     pub any_uses_found: FxHashMap<DefId, Vec<Span>>,
     /// The `catch`es of the bodies checked again for a later `return` (`body::late_returns`).
     pub late_returns: crate::body::late_returns::Decided,
+    pub(crate) flat_bodies: crate::body::flat_uses::Flat,
     /// The bodies whose reads by an asserted key are their fields' type (`expr::key_tests`).
     pub key_bodies: crate::body::expr::KeyBodies,
     /// Modules whose parse reported errors (`velt check` goes on with the recovered syntax
@@ -774,14 +780,8 @@ pub(crate) struct Ctx<'m> {
     pub poisoned: FxHashSet<(velt_common::FileId, String)>,
     /// What each module exports, computed once (`crate::collect::exports`).
     pub export_memo: std::cell::RefCell<crate::collect::exports::Memo>,
-    /// In the app's stage of a check by units, the state of the last units walk
-    /// (`body::lazy_std::units_live_set`): the next walk goes on from it over the definitions
-    /// added since, instead of walking again from the roots.
-    pub units_walked: Option<crate::body::lazy_std::UnitsWalked>,
-    /// The std definitions of the last units walk's set (`Lazy::units_live_memo`), in order, with
-    /// that memo's sizes and set length: the passes over every definition that ask
-    /// `lazy_std::walked` read this list instead of asking the set of each definition.
-    pub units_walked_defs: Option<((usize, usize, usize), Vec<usize>)>,
+    /// The last units walk in the app's stage of a check by units.
+    pub units_walk: crate::body::lazy_std::UnitsWalk,
     /// For each module, the module each of its import specifiers resolved to
     /// (`exports::import_target`).
     pub import_targets: Vec<FxHashMap<&'m str, usize>>,

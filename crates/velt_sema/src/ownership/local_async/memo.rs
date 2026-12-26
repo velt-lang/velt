@@ -8,7 +8,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::ctx::Ctx;
 use crate::hir::{DefId, LocalId, TyId};
 
-use super::holds::Dynamic;
+use super::fed::Field;
+use super::named::Dynamic;
+use super::targets::Literals;
 
 /// What the walks of one callback remember: whether a function changes its parameter (given
 /// whether the argument may be the captured value itself), and whether one returns new values.
@@ -16,16 +18,20 @@ use super::holds::Dynamic;
 pub(super) struct Memo {
     pub(super) calls: FxHashMap<(DefId, usize, bool, TyId), Option<String>>,
     pub fresh: FxHashMap<DefId, bool>,
-    /// The types a value of a type may hold (itself, its fields, elements, …).
-    pub holds: FxHashMap<TyId, std::rc::Rc<FxHashSet<TyId>>>,
-    /// Whether a value of one type can hold one of another ([`super::reach::can_hold`]).
-    pub can_hold: FxHashMap<(TyId, TyId), bool>,
+    /// What the values of a type may hold, one for all the walks of a pass.
+    pub(super) types: Rc<super::held_types::HeldTypes>,
     /// Answers kept from one callback to the next (`super::settled`), for a check that only asks
     /// whether there is a change; `None`: each callback's walks are its own.
     pub settled: Option<super::settled::Settled>,
+    /// For a walk that makes a message: what was settled before it. Where that is no change, the
+    /// walk needn't look.
+    pub(super) before: Option<super::settled::Settled>,
     /// The fields some code stores a value that is not new in (fed.rs), found once per check;
     /// `None`: any field may be.
     pub fed: std::rc::Rc<Option<FxHashSet<super::fed::Field>>>,
+    /// Every field is taken to be one of `fed`, which isn't known yet: what is found is all that is
+    /// with it, and more.
+    pub any_field: bool,
     /// The functions object literals store in their fields (targets.rs), found once per check.
     pub lits: std::rc::Rc<super::targets::Literals>,
     /// Where each field fed by key was first fed (keyed.rs), for the error.
@@ -63,6 +69,9 @@ pub(crate) struct WholeProgram {
     /// With how many definitions there were.
     below: RefCell<Option<(usize, Rc<Below>)>>,
     dynamic: OnceCell<Rc<Dynamic>>,
+    lits: OnceCell<Rc<Literals>>,
+    /// The fields some code stores a value that is not new in ([`super::fed::fed_fields`]).
+    fed: OnceCell<Option<Rc<FxHashSet<Field>>>>,
 }
 
 impl WholeProgram {
@@ -78,10 +87,34 @@ impl WholeProgram {
         }
     }
 
-    /// What the program converts to dynamic values and back ([`super::holds::dynamic`]).
+    /// The function values and calls of the program ([`Literals::scan`]). Asked before a body is
+    /// taken out of `cx.defs`.
+    pub(super) fn literals(cx: &Ctx) -> Rc<Literals> {
+        (cx.local_async.lits)
+            .get_or_init(|| Rc::new(Literals::scan(cx)))
+            .clone()
+    }
+
+    /// The fields fed by `keyed` or by a store the code writes; `None`: any may be. Asked as
+    /// [`WholeProgram::literals`] is.
+    pub(super) fn fed(
+        cx: &mut Ctx,
+        keyed: impl Iterator<Item = Field>,
+    ) -> Option<FxHashSet<Field>> {
+        if cx.local_async.fed.get().is_none() {
+            let stored = super::fed::fed_fields(cx).map(Rc::new);
+            let _ = cx.local_async.fed.set(stored);
+        }
+        let stored = cx.local_async.fed.get()?.clone()?;
+        let mut fed = FxHashSet::clone(&stored);
+        fed.extend(keyed);
+        Some(fed)
+    }
+
+    /// What the program converts to dynamic values and back ([`super::named::dynamic`]).
     pub(super) fn dynamic(&self, cx: &Ctx) -> Rc<Dynamic> {
         self.dynamic
-            .get_or_init(|| Rc::new(super::holds::dynamic(cx)))
+            .get_or_init(|| Rc::new(super::named::dynamic(cx)))
             .clone()
     }
 
