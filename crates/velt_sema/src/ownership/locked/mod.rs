@@ -28,6 +28,7 @@ mod candidates;
 mod dispatch;
 mod gives;
 mod handles;
+pub(crate) mod hidden;
 mod kept;
 mod later;
 mod links;
@@ -726,6 +727,10 @@ fn promise_error(cx: &mut Ctx, m: promises::Made) {
             cx.error(Diagnostic::error(msg, span).with_note(note));
             return;
         }
+        promises::Made::ByCall(span, name) if name.is_empty() => (
+            "this starts a promise with the locked value, which would run after `with` releases the lock".to_string(),
+            span,
+        ),
         promises::Made::ByCall(span, name) => (
             format!("`{name}` starts a promise with the locked value, which would run after `with` releases the lock"),
             span,
