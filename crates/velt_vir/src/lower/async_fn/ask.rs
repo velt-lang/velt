@@ -206,7 +206,9 @@ impl FnLower<'_, '_> {
         let open = Self::open_of(&mut on);
         // Until the spawn released the rest of what it was given (spawn.rs). A function that is not
         // async is given nothing for another task.
-        self.cell_check_handing(true);
+        let given: Vec<TyId> = args.iter().map(|a| a.ty).collect();
+        let promises = self.promise_given(on.ty(), &given);
+        self.call_handing(promises);
         let first = self.spawned_first(on);
         // The new task starts from the empty async context (context.rs).
         let context = self.cx.context_frame_ty().is_some();

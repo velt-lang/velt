@@ -42,6 +42,7 @@ impl<'h> Cx<'h> {
             weak_targets: std::cell::OnceCell::new(),
             refs: Default::default(),
             to_primitive_classes: std::cell::OnceCell::new(),
+            promise_captured: None,
             any_call_unions: std::cell::OnceCell::new(),
             never_taken: std::cell::OnceCell::new(),
             cell_checks: false,

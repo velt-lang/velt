@@ -18,6 +18,11 @@ function alone(): () => number {
   };
 }
 
+function pair(): [() => number, () => number] {
+  let count = 0;
+  return [() => ++count, () => count];
+}
+
 interface Runs {
   run(n: number): Promise<number>;
 }
@@ -131,6 +136,10 @@ async function moved(): Promise<void> {
     const run = async (n: number): Promise<number> => a.inc() * 100 + b.inc() * 10 + f() + n;
     return await spawn(run(1));
   });
+  await tried("the object of a method", async () => {
+    const o = new One(counter());
+    return await spawn(o.run(1));
+  });
   await tried("only read", async () => {
     const c = counter();
     c.inc();
@@ -138,6 +147,65 @@ async function moved(): Promise<void> {
     const run = async (n: number): Promise<number> => get() + n;
     return (await spawn(run(1))) + c.inc();
   });
+}
+
+// Names for a part of an object or array that nothing names: it is let go of when they are taken out.
+async function parts(): Promise<void> {
+  await tried("one of an object", async () => {
+    const { inc } = counter();
+    const run = async (n: number): Promise<number> => inc() + n;
+    return await spawn(run(1));
+  });
+  await tried("renamed", async () => {
+    const { inc: up } = counter();
+    const run = async (n: number): Promise<number> => up() + n;
+    return await spawn(run(1));
+  });
+  await tried("the first of an array", async () => {
+    const [inc] = pair();
+    const run = async (n: number): Promise<number> => inc() + n;
+    return await spawn(run(1));
+  });
+  await tried("nested", async () => {
+    const { c: { inc } } = new One(counter());
+    const run = async (n: number): Promise<number> => inc() + n;
+    return await spawn(run(1));
+  });
+  await tried("a field", async () => {
+    const c = new One(counter()).c;
+    const run = async (n: number): Promise<number> => c.inc() + n;
+    return await spawn(run(1));
+  });
+  await tried("a parameter", async () => {
+    const f = async ({ inc }: Counter): Promise<number> => {
+      const run = async (n: number): Promise<number> => inc() + n;
+      return await spawn(run(1));
+    };
+    return await f(counter());
+  });
+  await tried("a parameter by name", async () => {
+    const f = async (c: Counter): Promise<number> => {
+      const run = async (n: number): Promise<number> => c.inc() + n;
+      return await spawn(run(1));
+    };
+    const p = f(counter());
+    return (await f(counter())) * 10 + (await p);
+  });
+  await tried("a parameter of a function", async () => await parted(counter()));
+  await tried("a literal", async () => {
+    const { inc } = counter();
+    return await spawn(async () => inc());
+  });
+  await tried("a default", async () => {
+    const { inc, by = 5 }: { inc: () => number; by?: number } = { inc: counter().inc };
+    const run = async (n: number): Promise<number> => inc() + by + n;
+    return await spawn(run(1));
+  });
+}
+
+async function parted({ inc }: Counter): Promise<number> {
+  const run = async (n: number): Promise<number> => inc() + n;
+  return await spawn(run(1));
 }
 
 async function temporaries(): Promise<void> {
@@ -152,6 +220,8 @@ async function temporaries(): Promise<void> {
 
 async function main() {
   await moved();
+  console.log("parts");
+  await parts();
   console.log("temporaries");
   await temporaries();
 }
