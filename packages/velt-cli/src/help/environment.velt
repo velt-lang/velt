@@ -39,7 +39,7 @@ export const ENVIRONMENT: HelpRow[] = [
   [
     "VELT_UNITS",
     "`off`: checks and debug builds check all of std they use themselves, instead of starting " +
-      "from what `velt cache warm` checked",
+      "from the check of std that comes with velt",
   ],
   [
     "VELT_STD_OBJECT",
