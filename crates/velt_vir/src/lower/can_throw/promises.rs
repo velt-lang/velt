@@ -39,6 +39,8 @@ pub(super) struct Walked {
     pub values: Vec<TyId>,
     /// It may make one of any (settlers.rs).
     pub any: bool,
+    /// The value types of those it makes with an executor that takes no `reject`, each with that.
+    pub executors: Vec<(TyId, Option<DefId>)>,
     pub makers: Makers,
 }
 
@@ -287,54 +289,17 @@ impl Solver<'_, '_> {
         self.out.promises = Some(all);
     }
 
-    /// The value types of the promises `w` makes with an executor that takes no `reject` and may throw.
-    fn executors_that_throw(&mut self, w: &Walked) -> Vec<TyId> {
-        let Some(resolving) = self.makers.resolving else {
-            return vec![];
+    /// The value types of the promises `w` makes with an executor that takes no `reject` and may
+    /// throw (one that throws by its type parameters may).
+    fn executors_that_throw(&self, w: &Walked) -> Vec<TyId> {
+        let throws = |d: DefId| {
+            let n = Node::Fn(d);
+            self.yes.contains(&n) || self.by.get(&n).is_some_and(|by| !by.is_empty())
         };
-        let made: Vec<Vec<TyId>> = (w.calls.iter())
-            .filter_map(|s| match s {
-                Source::Fn(d, targs) if *d == resolving => Some(targs.clone()),
-                _ => None,
-            })
-            .collect();
-        let mut out = vec![];
-        for targs in made {
-            let t = self.executor(resolving, &targs);
-            if t.is_none_or(|t| self.yes.contains(&Node::Value(t))) {
-                out.extend(targs.first().map(|&t| held_in_the_end(self.types, t)));
-            }
-        }
-        out
-    }
-
-    /// The type of the executor `resolving` takes for `targs`.
-    fn executor(&mut self, resolving: DefId, targs: &[TyId]) -> Option<TyId> {
-        let Def::Fn(f) = self.p.def(resolving) else {
-            return None;
-        };
-        let binds: Binds = targs.iter().map(|&t| Some(t)).collect();
-        let t = fill(self.types, f.params.first()?.ty, &binds);
-        Some(fill(self.types, t, &vec![]))
-    }
-
-    /// Asks of each such executor whether it throws, once.
-    pub(super) fn ask_executors(&mut self) {
-        let Some(resolving) = self.makers.resolving else {
-            return;
-        };
-        let calls = self.walked.iter().flat_map(|(_, w)| &w.calls);
-        let made: Vec<Vec<TyId>> = calls
-            .filter_map(|s| match s {
-                Source::Fn(d, targs) if *d == resolving => Some(targs.clone()),
-                _ => None,
-            })
-            .collect();
-        for targs in made {
-            if let Some(t) = self.executor(resolving, &targs) {
-                self.value(t, 0);
-            }
-        }
+        (w.executors.iter())
+            .filter(|(_, d)| d.is_none_or(throws))
+            .map(|&(t, _)| held_in_the_end(self.types, t))
+            .collect()
     }
 
     /// Is `n` called from where no body says it: through a table, or by lowering?

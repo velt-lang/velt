@@ -46,7 +46,7 @@ pub(super) struct Solver<'p, 't> {
     /// The functions whose answer is for any type arguments: members of a slot, async functions.
     fixed: FxHashSet<DefId>,
     /// The function types a generic function or class throws by, in its own parameters.
-    by: FxHashMap<Node, Vec<TyId>>,
+    pub(super) by: FxHashMap<Node, Vec<TyId>>,
     /// The functions made values, those named with their type arguments.
     made: Vec<(TyId, DefId, Option<Vec<TyId>>)>,
     /// The generator functions, with the type of what each gives.
@@ -109,7 +109,6 @@ impl<'p, 't> Solver<'p, 't> {
         self.find_by();
         self.find_made();
         self.edges();
-        self.ask_executors();
         self.spread();
         // A body that awaits a promise of some type throws where those reject, which another body
         // that throws may be the first to do.

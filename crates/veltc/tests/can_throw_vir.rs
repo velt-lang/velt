@@ -85,6 +85,13 @@ fn a_promise_has_a_slot_for_an_error_only_where_one_of_its_type_rejects() {
         "class B { b = 1; }
 async function bad(n: number): Promise<B> { if (n > 1) { throw new Error(\"no\"); } return new B(); }
 async function more() { try { await bad(2); } catch (e) { console.log(\"caught\"); } }",
+        // Settled by hand, where nobody has a `reject` and the executor throws nothing.
+        "async function more() { console.log((await new Promise<A>((ok) => ok(new A(4)))).n); }",
+        "async function more() {
+  const r = Promise.withResolvers<A>();
+  r.resolve(new A(4));
+  console.log((await r.promise).n);
+}",
     ];
     for more in plain {
         assert!(!promise_may_reject(more), "{more}");
@@ -101,6 +108,15 @@ async function more() {
         "async function more() {
   try { await new Promise<A>((_, reject) => reject(new Error(\"no\"))); }
   catch (e) { console.log(\"caught\"); }
+}",
+        "function low(n: number): number { if (n > 1) { throw new Error(\"no\"); } return n; }
+async function more() {
+  try { await new Promise<A>((ok) => ok(new A(low(2)))); } catch (e) { console.log(\"caught\"); }
+}",
+        "async function more() {
+  const { promise, reject } = Promise.withResolvers<A>();
+  reject(new Error(\"no\"));
+  try { await promise; } catch (e) { console.log(\"caught\"); }
 }",
         // Taken out of an `any`, which may hold one of another type that rejects.
         "async function more() { const x: any = plain(3); console.log((await (x as Promise<A>)).n); }",

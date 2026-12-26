@@ -190,7 +190,8 @@ async function fulfilled<T>(ref: BlockRef<T>): Promise<T> {
   panic("internal error: a promise nobody settles settled");
 }
 
-type Nobody = { nobody: bool };
+// (A class: an object type may be one with another of the program's.)
+class Nobody {}
 
 // Waits for the block of `ref` to be settled (holding only its reference, not the executor).
 async function settled<T>(ref: BlockRef<T>): Promise<T> {

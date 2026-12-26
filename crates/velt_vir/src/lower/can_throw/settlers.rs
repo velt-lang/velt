@@ -20,7 +20,7 @@ use super::promises::Walked;
 pub(super) struct Makers {
     /// `new Promise` with an executor that takes a `reject`, and with one that doesn't.
     new: Option<DefId>,
-    pub resolving: Option<DefId>,
+    resolving: Option<DefId>,
     with_resolvers: Option<DefId>,
     /// The promise of a block that somebody may reject: its value type is found here, not by who
     /// calls it.
@@ -75,11 +75,14 @@ impl Walked {
         let m = self.makers;
         if let E::Call {
             callee: Callee::Def(d, targs),
-            ..
+            args,
         } = &e.kind
         {
             if let (true, Some(&t)) = (m.new == Some(*d), targs.first()) {
                 self.value(&p.types, t);
+            }
+            if let (true, Some(&t)) = (m.resolving == Some(*d), targs.first()) {
+                self.executors.push((t, args.first().and_then(literal)));
             }
         }
         if m.with_resolvers.is_none() {
@@ -197,6 +200,14 @@ impl Walked {
             }
             _ => {}
         }
+    }
+}
+
+/// The function of the arrow literal `e`, as an executor is written.
+fn literal(e: &Expr) -> Option<DefId> {
+    match &e.kind {
+        E::Closure(d) => Some(*d),
+        _ => None,
     }
 }
 

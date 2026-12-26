@@ -71,7 +71,8 @@ export struct Channel<T> implements AsyncIterable<T> {
         return;
       }
       unlock(b);
-      await wait(b, SEND);
+      // SAFETY: a heap future of block `b`, awaited here: what nobody rejects needs no test.
+      await unsafe { promiseAt<void>(waitFor(b, SEND)) };
     }
   }
 
@@ -106,7 +107,8 @@ export struct Channel<T> implements AsyncIterable<T> {
         return null;
       }
       unlock(b);
-      await wait(b, RECV);
+      // SAFETY: as in `send`.
+      await unsafe { promiseAt<void>(waitFor(b, RECV)) };
     }
   }
 
@@ -195,10 +197,12 @@ function freeRoom(b: usize): usize {
   return wakeFirst(b, SEND);
 }
 
-/** A wait in block `b`'s line of `kind` until what it waits for is there. */
-function wait(b: usize, kind: usize): Promise<void> {
-  // SAFETY: `newCell` makes a heap future of this block, given up to the promise.
-  return unsafe { promiseAt<void>(newCell(b, kind, pollAddress(), dropAddress())) };
+/**
+ * A heap future, for `promiseAt<void>`, of a wait in block `b`'s line of `kind` until what it waits
+ * for is there.
+ */
+function waitFor(b: usize, kind: usize): usize {
+  return newCell(b, kind, pollAddress(), dropAddress());
 }
 
 /** The block of `ch` (channel_block.velt), for std's tests of its waits. */
