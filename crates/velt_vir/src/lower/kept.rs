@@ -261,7 +261,11 @@ impl KeptLowering {
         let again =
             (self.hir.as_deref()).map_or(vec![], |old| reread::others(old, &program, files));
         self.replaced = self.hir.replace(program);
-        cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root).into());
+        cx.locs = opts.source_map.map(|sm| {
+            let had = cx.locs.take().and_then(std::rc::Rc::into_inner);
+            let new = || super::srcloc::LocMap::new(sm, opts.std_root);
+            had.map_or_else(new, |l| l.again(sm, opts.std_root)).into()
+        });
         let holds = self.places.of(files);
         match cx.relower(files, &again, &holds, literals) {
             Ok(built) => {
