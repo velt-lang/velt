@@ -1,0 +1,26 @@
+operand before 102
+array before 1 2
+object before 1 2
+receiver before r21
+string before a long string on the heap2x
+loop, next round 135
+while condition 3
+finally 21
+catch e11
+labelled continue 211
+closure made before 21
+closure kept outside 21
+alias 21
+getter 21
+any 21
+assigned after 22
+for of a local 6
+others in scope 5
+switch 21
+nullish 1
+two spawns, last use between 12
+not awaited, then used 12
+conditional spawn 2
+last use before 2
+spawned call in a call 2,3
+async generator 02
