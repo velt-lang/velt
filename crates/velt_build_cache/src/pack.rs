@@ -26,13 +26,15 @@
 //! using the shard would wait for the file lock behind them. Within a `Packs`, the mutex also means
 //! two threads never wait on each other for the file lock.
 
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
+use std::hash::BuildHasherDefault;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
-use crate::index::{self, encode, read_index, Entries, Index};
+use crate::index::{self, encode, read_index, Entries, Index, KeyHasher};
 use crate::{checksum, Key, LARGE, TOUCH_EVERY};
 
 /// Shards per kind.
@@ -62,7 +64,7 @@ struct Shard {
     pack: Option<File>,
     /// Values stored during a batch ([`crate::Cache::batch`]), not written yet: [`Packs::flush`]
     /// appends them under one lock, with one write to the pack and one to the index.
-    pending: Vec<([u8; 32], Vec<u8>)>,
+    pending: HashMap<[u8; 32], Vec<u8>, BuildHasherDefault<KeyHasher>>,
 }
 
 /// The packed entries of one kind.
@@ -87,7 +89,7 @@ impl Packs {
         let mut shard = self.shards[n]
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, value)) = shard.pending.iter().find(|(k, _)| *k == key.0) {
+        if let Some(value) = shard.pending.get(&key.0) {
             return Some(value.clone());
         }
         let index = shard.index.get_or_insert_with(|| Index::open(&self.idx(n)));
@@ -143,12 +145,12 @@ impl Packs {
             self.flush_shard(n, &mut shard);
         }
         let index = shard.index.get_or_insert_with(|| Index::open(&self.idx(n)));
-        let seen = index.get(&key.0).is_some() || shard.pending.iter().any(|(k, _)| *k == key.0);
+        let seen = index.get(&key.0).is_some() || shard.pending.contains_key(&key.0);
         if !replace && seen {
             return true;
         }
         if defer {
-            shard.pending.push((key.0, value.to_vec()));
+            shard.pending.insert(key.0, value.to_vec());
             return true;
         }
         let entry = Entry {

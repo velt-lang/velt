@@ -3,8 +3,8 @@
 //! so compiled code that says "the third" is right in both without any name.
 
 use rustc_hash::FxHashMap;
-use velt_vir::fingerprint::operands;
-use velt_vir::vir::{Callee, Const, FuncId, Function, Operand, SrcLoc, Terminator};
+use velt_vir::notes::each_const;
+use velt_vir::vir::{Callee, Const, FuncId, Function, SrcLoc, Terminator};
 
 /// The functions, externs and statics a function's code can name.
 #[derive(Clone, Debug, Default)]
@@ -59,11 +59,7 @@ impl Refs {
             }
         };
         add(Const::Func(id), false);
-        for op in operands(func) {
-            if let Operand::Const(c, _) = op {
-                add(c.clone(), true);
-            }
-        }
+        each_const(func, &mut |c| add(c.clone(), true));
         for b in &func.blocks {
             match &b.term {
                 Terminator::Call {

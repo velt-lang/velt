@@ -93,8 +93,13 @@ impl Parts {
         self.ends.push(self.bytes.len());
     }
 
-    fn number(&mut self, n: u32) {
-        self.bytes.extend_from_slice(&n.to_le_bytes());
+    /// LEB128.
+    fn number(&mut self, mut n: u32) {
+        while n >= 0x80 {
+            self.bytes.push(n as u8 | 0x80);
+            n >>= 7;
+        }
+        self.bytes.push(n as u8);
     }
 
     fn numbers(&mut self, list: &[u32]) {
@@ -242,7 +247,8 @@ impl Parts {
         match start.filter(|s| s.file == file) {
             Some(start) => {
                 self.bytes.push(2);
-                self.number(line.wrapping_sub(start.line));
+                let below = line.wrapping_sub(start.line) as i32;
+                self.number(((below << 1) ^ (below >> 31)) as u32);
             }
             None => {
                 self.bytes.push(1);

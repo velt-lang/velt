@@ -170,25 +170,40 @@ pub fn compile_functions(
     // A group's functions through each step, up to the first one with an error.
     let compile = |builder_ctx: &mut FunctionBuilderContext, g: usize| {
         let mut funcs = Vec::with_capacity(size);
-        let mut made = Vec::with_capacity(size);
-        let mut keys = Vec::with_capacity(size);
         for (k, &at) in groups[g].iter().enumerate() {
-            let Some(mut func) = bodies.take(g * size + k) else {
+            let Some(func) = bodies.take(g * size + k) else {
                 return Err(format!("ICE: the code of function #{} is gone", at.0));
             };
-            let key = before.and_then(|b| b.key(program, at, &func));
-            if let (Some(before), Some((key, refs))) = (before, &key) {
-                let found = before.get(key).and_then(|b| Stored::from_bytes(&b));
+            funcs.push((at, func));
+        }
+        // Those an earlier build compiled leave here.
+        let mut made = Vec::with_capacity(size);
+        let mut keys = vec![];
+        if let Some(before) = before {
+            let of = |(at, func): &(vir::FuncId, vir::Function)| before.key(program, *at, func);
+            keys = funcs.iter().map(of).collect();
+            let found = keys.iter().map(|key| before.get(&key.as_ref()?.0));
+            let found: Vec<Option<Vec<u8>>> = found.collect();
+            let mut left = (Vec::with_capacity(size), Vec::with_capacity(size));
+            for (((at, func), key), bytes) in funcs.into_iter().zip(keys).zip(found) {
+                let refs = key.as_ref().map(|(_, refs)| refs);
+                let stored = bytes.and_then(|b| Stored::from_bytes(&b)).zip(refs);
                 let target = target_of(&func);
-                let found = found.and_then(|s| s.into_compiled(at, program, refs, target, &file));
-                if let Some((compiled, notes)) = found {
-                    made.push((at, Box::new(compiled), notes));
-                    continue;
+                let whole = stored.and_then(|(stored, refs)| {
+                    stored.into_compiled(at, program, refs, target, &file)
+                });
+                match whole {
+                    Some((compiled, notes)) => made.push((at, Box::new(compiled), notes)),
+                    None => {
+                        left.0.push((at, func));
+                        left.1.push(key);
+                    }
                 }
             }
-            keys.push(key);
-            prepare.change(program, at, &mut func);
-            funcs.push((at, func));
+            (funcs, keys) = left;
+        }
+        for (at, func) in &mut funcs {
+            prepare.change(program, *at, func);
         }
         let mut refused = None;
         for (k, (at, func)) in funcs.iter().enumerate() {
@@ -198,32 +213,36 @@ pub fn compile_functions(
             }
         }
         let fine = refused.as_ref().map_or(funcs.len(), |(k, _)| *k);
-        let mut keys = keys.into_iter();
-        for (at, func) in funcs.into_iter().take(fine) {
+        let taken = made.len();
+        for (k, (at, func)) in funcs.into_iter().take(fine).enumerate() {
             let target = target_of(&func);
-            let key = keys.next().flatten();
             // One stored under the key of its lowered code isn't stored by its IR too.
             let with = Compiling {
-                twins: key.is_some().then_some(&twins),
+                twins: keys.get(k).and_then(Option::as_ref).map(|_| &twins),
                 ..with
             };
             let compiled = compile_function(target, &with, at, None, &func, builder_ctx)?;
             let notes = FnNotes::of(&func);
-            let finished = Finished {
+            prepare.finished(&Finished {
                 program,
                 target,
                 id: at,
                 compiled: &compiled,
                 notes: &notes,
-            };
-            prepare.finished(&finished);
-            if let (Some(before), Some((key, refs))) = (before, key) {
+            });
+            made.push((at, Box::new(compiled), notes));
+        }
+        if let Some(before) = before {
+            for ((_, compiled, notes), key) in made[taken..].iter().zip(&keys) {
+                let Some((key, refs)) = key else {
+                    continue;
+                };
                 // One that can't be stored is compiled in every build.
-                if let Some(bytes) = finished.stored(&refs).ok().and_then(|s| s.to_bytes()) {
-                    before.put(&key, &bytes);
+                let stored = Stored::of(program, refs, compiled, notes);
+                if let Some(bytes) = stored.ok().and_then(|s| s.to_bytes()) {
+                    before.put(key, &bytes);
                 }
             }
-            made.push((at, Box::new(compiled), notes));
         }
         match refused {
             Some((_, e)) => Err(e),

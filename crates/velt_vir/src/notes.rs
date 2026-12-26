@@ -95,7 +95,7 @@ impl Noted for [FnNotes] {
 
 /// Every constant among the operands of `func`, a call through a pointer's target included; not the
 /// callee of a direct call.
-fn each_const(func: &Function, each: &mut dyn FnMut(&Const)) {
+pub fn each_const(func: &Function, each: &mut dyn FnMut(&Const)) {
     let mut op = |o: &Operand| {
         if let Operand::Const(c, _) = o {
             each(c);

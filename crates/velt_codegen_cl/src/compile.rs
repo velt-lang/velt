@@ -126,7 +126,7 @@ pub(crate) fn compile_function(
         .map_err(|e| format!("codegen: in function `{}`: {e}", func.symbol))?;
     let (code, hit) = match (twins, cache) {
         (Some(twins), _) => {
-            let isa = (target.isa(), u8::from(func.baseline));
+            let isa = (target.isa(), func.baseline);
             twins.compile(isa, &mut ctx, &func.symbol)?
         }
         (None, Some(cache)) => {

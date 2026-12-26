@@ -106,8 +106,19 @@ impl Writer<'_> {
     fn constant(&mut self, c: &Const) {
         match c {
             Const::Int(v) => {
-                self.byte(1);
-                self.out.extend_from_slice(&v.get().to_le_bytes());
+                // Most are small: their sign in the lowest bit.
+                let v = v.get();
+                let folded = ((v << 1) ^ (v >> 127)) as u128;
+                match u64::try_from(folded) {
+                    Ok(small) => {
+                        self.byte(1);
+                        self.number(small);
+                    }
+                    Err(_) => {
+                        self.byte(9);
+                        self.out.extend_from_slice(&v.to_le_bytes());
+                    }
+                }
             }
             Const::Float(v) => {
                 self.byte(2);
