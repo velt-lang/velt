@@ -211,8 +211,10 @@ impl FnCx<'_, '_> {
         let local = match pat.map(|p| (&p.kind, p.span)) {
             Some((ast::PatternKind::Ident(n), _)) => {
                 let l = self.declare_local(n, ety, LocalKind::Const);
-                if only_rethrown(blk, &n.name) {
-                    self.f.caught.push((l, srcs));
+                let rethrown = only_rethrown(blk, &n.name);
+                let std = self.cx.scopes[self.module].is_std;
+                if rethrown || !std && !self.cx.fn_sites.user_vars {
+                    self.f.caught.push((l, srcs, rethrown));
                 }
                 if self.cx.any_type() == Some(ety)
                     && (self.cx.any_calls_flagged() || self.cx.fn_sites.any_now.live)
@@ -251,8 +253,8 @@ impl FnCx<'_, '_> {
         let H::Local(l, _) = &h.kind else {
             return;
         };
-        let found = (self.f.caught.iter()).find(|(c, _)| c == l);
-        let Some((_, srcs)) = found.cloned() else {
+        let found = (self.f.caught.iter()).find(|(c, _, only)| c == l && *only);
+        let Some((_, srcs, _)) = found.cloned() else {
             return;
         };
         srcs.into_iter().for_each(|s| self.throw_src(s));
@@ -273,10 +275,11 @@ impl FnCx<'_, '_> {
         if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
             let mut srcs = (check.srcs.iter())
                 .filter(|s| !matches!(s, ThrowSrc::Direct(..)))
+                .map(|s| (s.clone(), check.observed))
                 .peekable();
             if srcs.peek().is_some() {
                 let typed = &mut self.cx.unit_sums.typed_throws;
-                typed.entry(d).or_default().extend(srcs.cloned());
+                typed.entry(d).or_default().extend(srcs);
             }
         }
         self.cx.throw_checks.push(check);

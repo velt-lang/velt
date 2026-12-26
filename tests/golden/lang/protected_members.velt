@@ -1,0 +1,192 @@
+// `protected` members (#1685): fields, methods, accessors, statics, parameter properties and
+// abstract members, used in the class and its subclasses. TypeScript erases the word, so the
+// values print, copy and serialize as if they were public.
+abstract class Shape {
+  protected abstract area(): number;
+  protected abstract readonly unit: string;
+  protected name = "shape";
+  describe(): string {
+    return `${this.name}: ${this.area()}${this.unit}`;
+  }
+  bigger(o: Shape): boolean {
+    return this.area() > o.area();
+  }
+}
+class Square extends Shape {
+  protected readonly unit = "m2";
+  constructor(protected readonly side: number) {
+    super();
+    this.name = "square";
+  }
+  protected area(): number {
+    return this.side * this.side;
+  }
+  same(o: Square): boolean {
+    return this.side === o.side && this.area() === o.area();
+  }
+}
+class Cube extends Square {
+  // Made public by the override.
+  override area(): number {
+    return 6 * super.area();
+  }
+  get edge(): number {
+    const f = () => this.side;
+    return f();
+  }
+}
+console.log(new Square(2).describe(), new Cube(2).describe(), new Cube(3).area(), new Cube(4).edge);
+console.log(new Square(2).bigger(new Cube(1)), new Square(2).same(new Cube(2)), new Square(2).same(new Square(2)));
+console.log(new Square(2), JSON.stringify(new Square(3)), Object.keys(new Square(3)).join());
+
+class Counter {
+  protected static made = 0;
+  protected static next(): number {
+    return ++Counter.made;
+  }
+  static get total(): number {
+    return this.made;
+  }
+  #id = Counter.next();
+  protected get id(): number {
+    return this.#id;
+  }
+  protected set id(v: number) {
+    this.#id = v;
+  }
+  public get label(): string {
+    return "#" + this.id;
+  }
+  protected set label(v: string) {
+    this.#id = v.length;
+  }
+}
+class Named extends Counter {
+  constructor(protected name: string, protected count?: number) {
+    super();
+    this.id += 100;
+  }
+  static fresh(): number {
+    return super.next() + this.next();
+  }
+  rename(n: string): this {
+    this.label = n;
+    this.name = n;
+    return this;
+  }
+  take(o: Named): string {
+    const { name, count } = o;
+    return `${this.id} ${name} ${count ?? "none"} ${o["name"]}`;
+  }
+}
+const n = new Named("a", 3);
+console.log(n.label, n.take(new Named("b")), Named.fresh(), Counter.total, n.rename("four").label);
+
+// A generic base, and an async method and a generator.
+class Box<T> {
+  protected items: T[] = [];
+  protected async load(x: T): Promise<number> {
+    return this.items.push(x);
+  }
+  protected *each(): Generator<T> {
+    yield* this.items;
+  }
+}
+class Boxes<T> extends Box<T> {
+  async all(...xs: T[]): Promise<string> {
+    for (const x of xs) await this.load(x);
+    return [...this.each()].join("+") + this.items.length;
+  }
+}
+console.log(await new Boxes<number>().all(4, 5));
+
+// A class nested in a method is in the body around it.
+class Text {
+  protected words = ["x", "y"];
+}
+class Page extends Text {
+  reader(): string {
+    class Reader {
+      constructor(private from: Page) {}
+      last(): string {
+        return this.from.words[1];
+      }
+    }
+    return new Reader(this).last();
+  }
+}
+console.log(new Page().reader());
+
+// Overloads share the word.
+class Parser {
+  protected read(x: string): string;
+  protected read(x: number): number;
+  protected read(x: string | number): string | number {
+    return typeof x === "string" ? x + "!" : x + 1;
+  }
+}
+class Deep extends Parser {
+  go(): string {
+    return this.read("a") + this.read(1);
+  }
+}
+console.log(new Deep().go());
+
+// Optional reads, generic bounds, `instanceof`, a method as a callback, a function's `this`.
+class Range2 {
+  protected lo = 1;
+  protected hits: number[] = [];
+  protected twice(n: number): number {
+    return n * 2;
+  }
+}
+class Reads extends Range2 {
+  opt(o?: Reads): string {
+    return `${o?.lo} ${o?.twice(3)}`;
+  }
+  gen<T extends Reads>(o: T): number {
+    return o.lo + o.twice(4);
+  }
+  narrow(o: Range2): number {
+    return o instanceof Reads ? o.lo : -1;
+  }
+  writes(): string {
+    this.lo++;
+    this.lo += 2;
+    this.hits.push(5, 6);
+    this.hits[0] = 7;
+    const { lo, hits: [first] } = this;
+    return [lo, first, ...this.hits.map((n) => this.twice(n))].join();
+  }
+}
+const rd = new Reads();
+console.log(rd.opt(), rd.opt(rd), rd.gen(rd), rd.narrow(new Range2()), rd.narrow(rd), rd.writes());
+function half(this: Square): number {
+  return this.side / 2;
+}
+console.log(half.call(new Square(8)));
+
+class AppError extends Error {
+  protected code = 5;
+  constructor(message: string, protected detail = "none") {
+    super(message);
+  }
+  show(): string {
+    return `${this.code} ${this.detail} ${this.message}`;
+  }
+}
+class FileError extends AppError {
+  protected override code = 6;
+}
+console.log(new FileError("gone").show(), new AppError("bad", "why").show());
+
+// Outside the class, a copy has the field too, as in JavaScript.
+class Point {
+  y = 2;
+  protected z = [3];
+  constructor(protected q: string = "q") {}
+}
+const p = new Point();
+const { y, ...rest } = p;
+console.log({ ...p }, JSON.stringify({ ...p, y: 5 }), Object.assign({}, p), y, rest);
+console.log(Object.assign({ w: 1 }, p), Object.keys({ ...p }), Object.keys(rest).length);

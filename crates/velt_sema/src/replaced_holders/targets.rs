@@ -49,6 +49,8 @@ pub(super) fn candidate(
         return None;
     }
     holders(scan, parent, &mut path, false);
+    // A constructor gives a `readonly` field its object.
+    path.iter_mut().for_each(|l| l.readonly &= !scan.ctor);
     let names = scan.names;
     Some(Candidate {
         span,
@@ -163,6 +165,7 @@ fn elements(cx: &Ctx, mut e: &Expr) -> Vec<Layer> {
                     local: None,
                     counted: false,
                     moved_only: true,
+                    readonly: false,
                 });
                 e = base;
             }
@@ -201,6 +204,18 @@ fn holders(scan: &Scan<'_, '_>, mut e: &Expr, path: &mut Vec<Layer>, arrays: boo
     }
 }
 
+/// Is field `index` of `base` a `readonly` field of a class?
+fn is_readonly(cx: &Ctx, base: &Expr, index: u32) -> bool {
+    let TyKind::Adt(d, _) = cx.ty.kind(base.ty) else {
+        return false;
+    };
+    is_class(cx, base.ty)
+        && cx
+            .adt(*d)
+            .and_then(|a| a.fields.get(index as usize))
+            .is_some_and(|f| f.readonly)
+}
+
 /// `e` without the narrowing around it (`o.inner!`).
 pub(super) fn unnarrowed(mut e: &Expr) -> &Expr {
     while let E::UnwrapSome(x, _) | E::Downcast(x) | E::UnwrapVariant { expr: x, .. } = &e.kind {
@@ -221,6 +236,7 @@ fn peel<'e>(cx: &Ctx, mut e: &'e Expr, path: &mut Vec<Layer>) -> &'e Expr {
             local: None,
             counted: false,
             moved_only: false,
+            readonly: false,
         });
         match &e.kind {
             E::UnwrapSome(x, _) | E::Downcast(x) | E::UnwrapVariant { expr: x, .. } => e = x,
@@ -231,8 +247,9 @@ fn peel<'e>(cx: &Ctx, mut e: &'e Expr, path: &mut Vec<Layer>) -> &'e Expr {
         let k = (!has_params(cx, base.ty))
             .then(|| field_keys(cx, base.ty, *index, e.ty))
             .flatten();
+        let readonly = is_readonly(cx, base, *index);
         for l in &mut path[start..] {
-            l.field = k;
+            (l.field, l.readonly) = (k, readonly);
         }
     }
     e

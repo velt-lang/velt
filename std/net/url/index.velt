@@ -9,8 +9,8 @@
 // `/x` keeps the base's drive letter, `..` never removes it, a first segment `C|` is `C:`, and a
 // relative path or a host that starts with a drive letter switches to it.
 //
-// Mutation: `searchParams` returns a copy; to change the query, edit the copy and assign it
-// back (`const p = u.searchParams; p.set("a", "1"); u.searchParams = p;`). Setters follow JS:
+// Mutation: `searchParams` is one object, as in JS: `u.searchParams.set("a", "1")` changes the
+// URL. It can be assigned too, which JS doesn't have: the pairs are the query. Setters follow JS:
 // invalid values are ignored, except `href`, which throws like JS. Like the WHATWG setters, the
 // ones that run the URL parser drop tabs and newlines from the value first.
 

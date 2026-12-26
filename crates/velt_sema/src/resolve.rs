@@ -119,7 +119,7 @@ impl Ctx<'_> {
                 Some(v) => self.lit_type(v),
                 None => self.ty.error,
             },
-            ast::TypeExprKind::Object(fields) => self.resolve_object(fields, env),
+            ast::TypeExprKind::Object(fields) => self.resolve_object_place(fields, env),
             ast::TypeExprKind::IndexSig {
                 fields, key, value, ..
             } => self.resolve_index_sig(fields, &key.ty, value, env),
@@ -265,12 +265,8 @@ impl Ctx<'_> {
             }
             // A namespace declaration's member that is missing or not exported (TS2694).
             let (ns, member) = name.rsplit_once('.').unwrap_or_default();
-            let prefix = format!("{ns}.");
             let is_namespace = !self.scopes[env.module].namespaces.contains_key(ns)
-                && self.scopes[env.module]
-                    .items
-                    .keys()
-                    .any(|k| k.starts_with(&prefix));
+                && self.scopes[env.module].items.has_members(ns);
             match is_namespace {
                 true => self.err(
                     format!("namespace `{ns}` has no exported member `{member}`"),

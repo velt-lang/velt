@@ -1,0 +1,17 @@
+// A program with a `Proxy` whose trap throws: its generators through `Iterable` parameters are as in
+// one without (#5864).
+// Node twin: proxy_throws_generators_chain.mjs.
+// check: no leaks
+function* nums(): Generator<number> { yield 1; yield 2; }
+function* map<T, U>(it: Iterable<T>, f: (x: T) => U): Generator<U> { for (const x of it) yield f(x); }
+function* take<T>(n: number, it: Iterable<T>): Generator<T> { for (const x of it) if (n-- > 0) yield x; }
+function* filter<T>(it: Iterable<T>, f: (x: T) => boolean): Generator<T> { for (const x of it) if (f(x)) yield x; }
+const arr = Array.from(take(3, filter(map([1, 2, 3], (x) => x * 2), (x) => x > 2))); console.log(arr); for (const [a, b] of take(1, map(new Map([["k", 1]]), (e) => e))) console.log(a, b); class Q<T> { it: Iterable<T>; constructor(it: Iterable<T>) { this.it = it; } *all(): Generator<T> { yield* this.it; } } console.log([...new Q(map(nums(), (x) => x + 1)).all()].join());
+
+const p = new Proxy({ o: 1 } as Record<string, number>, {
+  get(t, k) {
+    if (k === "bad") throw new Error("bad");
+    return t[k as string];
+  },
+});
+console.log(p["o"]);
