@@ -107,7 +107,7 @@ impl Visit for Mentions {
     }
 }
 
-/// Is what intrinsic `i` returns new, one of its arguments, or a part of one?
+/// Is what intrinsic `i` returns new, one of its arguments, a part of one, or no value?
 fn of_args(i: &I) -> bool {
     matches!(
         i,
@@ -130,6 +130,7 @@ fn of_args(i: &I) -> bool {
             | I::PromiseAny
             | I::PromiseWiden
             | I::WorkerInstall
+            | I::FieldAbsent
     )
 }
 

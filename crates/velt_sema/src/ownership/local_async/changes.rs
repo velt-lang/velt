@@ -568,6 +568,18 @@ fn call_changes(
                 memo,
             )
         }
+        // One that only reads by its mode may run a function that a literal stores, which is given
+        // the object as a value of the interface: what that does isn't in the mode
+        // (`{ v: 1, set(n) { this.v = n; } }`).
+        Callee::Dyn { .. } | Callee::ParamMethod { .. } if i == 0 => {
+            let lits = memo.lits.clone();
+            let targets: Vec<_> = (super::targets::method_targets(cx, &lits, callee, args)?)
+                .into_iter()
+                .filter(|&(_, skip)| skip == 0)
+                .collect();
+            let via = format!("{base}.…(…)");
+            follow(cx, &targets, (i, direct, root_ty), (base, via), depth, memo)
+        }
         _ => None,
     }
 }

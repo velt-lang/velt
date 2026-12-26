@@ -28,7 +28,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, FnDef, LocalId};
+use crate::hir::{Def, DefId, FnDef, LocalId, TyId, TyKind};
 
 use super::changes::{changes, Root, Roots};
 use super::labels::share_fix;
@@ -81,7 +81,10 @@ pub(super) fn check_captured(
     let workers: FxHashSet<DefId> = (isolate.fns.iter().copied())
         .filter(|d| !app.contains(d))
         .collect();
-    let leads: Vec<_> = (installs.iter()).map(|&i| holders.leads(uses, i)).collect();
+    let none = FxHashSet::default();
+    let all: Vec<_> = (installs.iter())
+        .map(|&i| holders.leads(uses, i, &none))
+        .collect();
     bodies.reverse();
     let mut seen: FxHashSet<(DefId, LocalId)> = (bodies.iter())
         .flat_map(|(d, l)| l.iter().map(|h| (*d, h.local)))
@@ -94,12 +97,42 @@ pub(super) fn check_captured(
             continue;
         };
         let f = f.clone();
+        // What a function that has none of these variables installs is none of theirs: another call
+        // of this one, too, has variables of its own. A module variable may hold them for it.
+        let mut apart: FxHashSet<DefId> = FxHashSet::default();
+        if holders.slots.is_empty() {
+            let held: Vec<TyId> = (list.iter())
+                .map(|h| f.body.locals[h.local.0 as usize].ty)
+                .collect();
+            let mut memo = ask.memo(false);
+            for code in all.iter().flat_map(|l| l.keys()).chain([&Code::Fn(d)]) {
+                if let Code::Fn(k) = *code {
+                    if !apart.contains(&k)
+                        && held
+                            .iter()
+                            .all(|&t| super::passed::apart(cx, k, t, &mut memo))
+                    {
+                        apart.insert(k);
+                    }
+                }
+            }
+        }
+        let leads: Vec<_> = match apart.is_empty() {
+            true => all.clone(),
+            false => (installs.iter())
+                .map(|&i| holders.leads(uses, i, &apart))
+                .collect(),
+        };
         let through: Vec<usize> = (0..installs.len())
             .filter(|&i| leads[i].contains_key(&Code::Fn(d)))
             .collect();
         let spans: Vec<Span> = (through.iter())
             .flat_map(|&i| leads[i][&Code::Fn(d)].iter().copied())
             .collect();
+        if spans.is_empty() && apart.contains(&d) && nothing(cx, f.ret) {
+            // Nothing gets out of it.
+            continue;
+        }
         // The variables by where their part after the install starts.
         let mut parts: BTreeMap<u32, Vec<Holder>> = BTreeMap::new();
         for h in list {
@@ -204,6 +237,11 @@ pub(super) fn check_captured(
             }
         }
     }
+}
+
+/// Does a function that returns a `t` give its caller nothing?
+fn nothing(cx: &Ctx, t: TyId) -> bool {
+    matches!(cx.ty.kind(super::confined::settled(cx, t)), TyKind::Unit)
 }
 
 /// Is variable `l` of function `d` one that is written in the program and holds data?
