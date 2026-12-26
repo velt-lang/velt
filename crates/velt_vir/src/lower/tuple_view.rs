@@ -47,7 +47,7 @@ const VIEWS_LIVE: &str = velt_common::std_hook!(tuple_views_live);
 impl Cx<'_> {
     /// May a value of the tuple type `t` be a view?
     pub(super) fn tuple_view(&self, t: TyId) -> bool {
-        !self.boxing.tuple_views.is_empty() && self.boxing.tuple_views.contains(&self.ph_rep(t))
+        self.boxing.tuple_views.has(|| self.ph_rep(t))
     }
 
     /// Record an `AnyTo` to the tuple type `t` (not counted in the standard library).
@@ -363,7 +363,7 @@ impl FnLower<'_, '_> {
             ViewSync::Slots(at) => at
                 .iter()
                 .filter_map(|o| match o {
-                    Operand::Const(Const::Int(i), _) => Some(*i as usize),
+                    Operand::Const(Const::Int(i), _) => Some(i.get() as usize),
                     _ => None,
                 })
                 .filter(|&i| i < n)
@@ -442,7 +442,7 @@ impl FnLower<'_, '_> {
             ViewFlush::Slots(at) | ViewFlush::Stored(at) => at
                 .iter()
                 .filter_map(|o| match o {
-                    Operand::Const(Const::Int(i), _) => Some(*i as usize),
+                    Operand::Const(Const::Int(i), _) => Some(i.get() as usize),
                     _ => None,
                 })
                 .filter(|&i| i < n)

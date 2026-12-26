@@ -1,0 +1,18 @@
+Error: boom { [stack]: [Getter/Setter], [message]: 'boom' }
+Coded [Error]: boom {
+  [stack]: [Getter/Setter],
+  [message]: 'boom',
+  code: 7
+}
+Error: out {
+  [stack]: [Getter/Setter],
+  [message]: 'out',
+  [cause]: 'c'
+}
+Error: boom|Coded [Error]: boom { code: 7 }
+Error: boom|Coded [Error]: boom { code: 7 }
+MyError: boom|1
+{"code":7}
+rest Coded [Error]: boom { code: 7 }
+{ e: [Coded] }
+Error: text Error: s TypeError: t

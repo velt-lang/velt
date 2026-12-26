@@ -11,6 +11,7 @@ use super::locked_props;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
+use crate::ownership::locked::hidden::{is_held, Hidden, Made};
 
 /// What one body does with module state: its own first use, and the code it may run (calls,
 /// closures it makes, functions it takes as values, the methods a dynamic call may pick, the
@@ -84,16 +85,23 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
     let fns: Vec<DefId> = cx.unit_fns();
     let mut withs: Vec<(hir::Expr, velt_common::Span, &'static str)> = vec![];
     let mut proxies = locked_props::Proxies::default();
+    let hidden = Hidden::default();
+    // The bodies that reach into an `any`, with what each may run there, and what the
+    // program makes one of.
+    let mut members: Vec<(DefId, Vec<DefId>)> = vec![];
+    let mut made = Made::default();
     for &d in &fns {
         let std = cx.modules[cx.fn_info(d).module].is_std;
         let Some(hir::Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
             continue;
         };
-        let mut v = FactsOf::new(cx, std);
+        let mut v = FactsOf::new(cx, std, &hidden);
         if !std {
             v.facts.tys.extend(f.body.locals.iter().map(|l| l.ty));
         }
         crate::visit::block(&mut f.body.block, &mut v);
+        members.push((d, v.members));
+        made.add(v.made);
         let (fd, ws) = (v.facts, v.withs);
         callbacks.extend(v.callbacks);
         proxies.add(v.proxies);
@@ -124,16 +132,28 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
             continue;
         }
         let std = cx.modules.get(module).is_some_and(|m| m.is_std);
-        let mut v = FactsOf::new(cx, std);
+        let mut v = FactsOf::new(cx, std, &hidden);
         for mut x in inits {
             crate::visit::expr(&mut x, &mut v);
         }
+        members.push((DefId(i as u32), v.members));
+        made.add(v.made);
         let (fd, ws) = (v.facts, v.withs);
         init_callbacks.extend(v.callbacks);
         if !std {
             withs.extend(ws);
         }
         facts.insert(DefId(i as u32), fd);
+    }
+    members.retain(|(_, runs)| !runs.is_empty());
+    if !members.is_empty() {
+        let held = made.classes(cx);
+        for (d, runs) in members {
+            if let Some(f) = facts.get_mut(&d) {
+                let runs = runs.into_iter().filter(|&m| is_held(cx, &held, m));
+                f.written.extend(runs.map(Edge::Def));
+            }
+        }
     }
     if cx.units_stage == Stage::Std {
         cx.unit_sums.state_facts = crate::units::codec::lazy_value::LazyValue::ready(StateFacts {
@@ -186,6 +206,11 @@ fn written_fn(e: &hir::Expr) -> bool {
 struct FactsOf<'a, 'm> {
     cx: &'a Ctx<'m>,
     std: bool,
+    hidden: &'a Hidden,
+    /// The methods its reads, writes and calls through an `any` may run, by their names.
+    members: Vec<DefId>,
+    /// What it makes an `any` or an interface value of.
+    made: Made,
     facts: Facts,
     withs: Vec<(hir::Expr, velt_common::Span, &'static str)>,
     /// The callbacks of every `with`, `read` and `write` written as a closure or a named
@@ -195,10 +220,13 @@ struct FactsOf<'a, 'm> {
 }
 
 impl<'a, 'm> FactsOf<'a, 'm> {
-    fn new(cx: &'a Ctx<'m>, std: bool) -> Self {
+    fn new(cx: &'a Ctx<'m>, std: bool, hidden: &'a Hidden) -> Self {
         FactsOf {
             cx,
             std,
+            hidden,
+            members: vec![],
+            made: Made::default(),
             facts: Facts {
                 direct: None,
                 vars: vec![],
@@ -299,6 +327,7 @@ impl crate::visit::VisitMut for FactsOf<'_, '_> {
         if !self.std {
             self.facts.tys.insert(e.ty);
             self.proxies.note(e);
+            self.made.note(self.cx, e);
         }
         match &e.kind {
             E::Global(d) => match self.cx.global(*d) {
@@ -391,6 +420,10 @@ impl crate::visit::VisitMut for FactsOf<'_, '_> {
                 }
                 hir::Callee::Intrinsic(i) => {
                     self.facts.resumes |= crate::replaced_holders::implicit::resumes(*i);
+                    if !self.std {
+                        // A getter, a setter or a method through an `any`.
+                        self.members.extend(self.hidden.members(self.cx, *i, args));
+                    }
                     self.passed(args);
                     self.dynamic_args(args);
                 }
@@ -502,7 +535,7 @@ mod tests {
             Edge::Virtual(a, 0),
             Edge::Iface(iface, 0),
         ];
-        let mut f = FactsOf::new(&cx, true).facts;
+        let mut f = FactsOf::new(&cx, true, &Hidden::default()).facts;
         f.written = written.clone();
         let dispatch = locked_props::Dispatch::new(&cx);
         assert_eq!(dispatch.virtual_methods(b, 0), vec![b_m]);
@@ -510,7 +543,7 @@ mod tests {
         assert_eq!(f.edges, vec![callee, a_m, b_m]);
         assert!(f.written.is_empty());
 
-        let mut f = FactsOf::new(&cx, true).facts;
+        let mut f = FactsOf::new(&cx, true, &Hidden::default()).facts;
         f.written = written;
         expand(&cx, &dispatch, true, &mut f);
         assert_eq!(f.edges, vec![callee, a_m, b_m, impl_m]);

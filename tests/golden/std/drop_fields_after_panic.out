@@ -1,0 +1,10 @@
+none a b m c ended
+first a b m c caught no a
+middle a b m c caught no b
+optional a b m c caught no m
+no optional a b c caught no b
+last a b m c caught no c
+derived, base's a b m c d caught no b
+derived, own a b m c d caught no d
+own hook loud p q caught loud
+array a b m c a b m c a b c caught no b

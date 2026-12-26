@@ -74,7 +74,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // object comes along; with them it doesn't. The output is the same.
     (
         "golden/lang/rejected_closure_arrow_panics.velt",
-        Kind::Vir("Atomic"),
+        Kind::Vir("option"),
     ),
     // The same VIR, found a round later.
     ("golden/std/catch_panic_then.velt", Kind::Rounds),
@@ -82,7 +82,10 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/ctor_value_identity.velt",
         Kind::Vir("{ c: new (f64) => A }"),
     ),
-    ("golden/lang/ctor_values.velt", Kind::Vir("T[]")),
+    // The module's state holds a class value once per constructor type it is used at. Without
+    // variables one such type throws `Fails`' `RangeError`, so a class is held a second time; with
+    // them it throws nothing and is the first one (#2602). The output is the same.
+    ("golden/lang/ctor_values.velt", Kind::Vir("tuple")),
     (
         "golden/lang/generator_expression_captures.velt",
         Kind::Rounds,
@@ -156,7 +159,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // Layouts come in another order with variables (#2602).
     (
         "golden/lang/any_to_iface_literal_union.velt",
-        Kind::Vir("option"),
+        Kind::Vir("<any as () => any>::{closure#0} env"),
     ),
     // Record operations of a proxy with a `get` trap that throws an `Error` and an `ownKeys` trap
     // that throws a `TypeError`, in functions stored as types written without `throws`, which take
@@ -293,9 +296,13 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/any_held_promises_kept.velt",
         Kind::Vir("Result<f64, std/prelude/errors::ReferenceError>::Ok"),
     ),
+    // The same for a `let` (#7461).
+    (
+        "golden/lang/let_in_own_initializer.velt",
+        Kind::Vir("Result<string, std/prelude/errors::ReferenceError>::Ok"),
+    ),
     // The same VIR, a round later.
     ("golden/lang/any_held_promises_forms.velt", Kind::Rounds),
-    ("golden/lang/field_init_rejects.velt", Kind::Rounds),
     // The same VIR and output, a round later.
     (
         "golden/bugs/lower_adapted_closure_kept.velt",
@@ -337,6 +344,27 @@ const KNOWN: &[(&str, Kind)] = &[
     ("golden/lang/nested_fn_before_local.velt", Kind::Rounds),
     ("golden/lang/object_type_generic_alias_rejects.velt", Kind::Rounds),
     ("golden/lang/object_type_two_places_rejects.velt", Kind::Rounds),
+    // `atOnce` throws a `RangeError` at the call, which no promise rejects with: with variables the
+    // promise of a `Job` doesn't hold it, without them it does (#2602; the output and the blocks
+    // are the same).
+    (
+        "golden/lang/can_throw_async_beside_sync.velt",
+        Kind::Vir("Error | SyntaxError | TypeError::Error"),
+    ),
+    // `run` is given a function that throws an `Error` at the call: with variables `all`'s array of
+    // `() => Promise<T>` holds it too, so the async closures given to `all` are wrapped; without
+    // them its type throws nothing (#2602; the output and the blocks are the same).
+    (
+        "golden/lang/can_throw_sync_promise.velt",
+        Kind::Vir("main::{closure#7} env"),
+    ),
+    // A generator's `finally` calls a function kept in a field: with variables that call may throw,
+    // so the loop over it closes it through its return function, which hands an error on; without
+    // them it is dropped (#7481; the output and the blocks are the same, also where it throws).
+    (
+        "golden/lang/iface_generator_calls_field.velt",
+        Kind::Vir("_V7_23main"),
+    ),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.
