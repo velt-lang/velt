@@ -6,6 +6,7 @@
 use rustc_hash::FxHashSet;
 use velt_common::{Diagnostic, Span};
 
+use super::given_fns;
 use super::groups::GroupBound;
 use crate::ctx::Ctx;
 use crate::defs::{FnKind, ThrowSrc};
@@ -136,8 +137,9 @@ fn lets_out(cx: &mut Ctx, d: DefId, certain: bool) -> Option<(Out, Span)> {
     let never = cx.ty.never;
     let (mut seen, mut classes) = (FxHashSet::default(), FxHashSet::default());
     seen.insert(d);
-    let mut todo: Vec<(Vec<ThrowSrc>, Option<Span>)> = vec![(shown_srcs(cx, d), None)];
-    while let Some((srcs, from)) = todo.pop() {
+    // Each with the function whose body they are of.
+    let mut todo: Vec<(Vec<ThrowSrc>, Option<Span>, DefId)> = vec![(shown_srcs(cx, d), None, d)];
+    while let Some((srcs, from, of)) = todo.pop() {
         let own = own_errors(&srcs, never);
         // A call of a function whose body is known (a `const` that holds it) is that function's.
         let named: FxHashSet<Span> = (srcs.iter())
@@ -172,7 +174,7 @@ fn lets_out(cx: &mut Ctx, d: DefId, certain: bool) -> Option<(Out, Span)> {
                 ThrowSrc::Defaults(c, args, span) => {
                     if classes.insert(*c) {
                         let srcs = super::defaults_srcs(cx, *c, args, *span);
-                        todo.push((srcs, Some(at)));
+                        todo.push((srcs, Some(at), of));
                     }
                     continue;
                 }
@@ -184,14 +186,19 @@ fn lets_out(cx: &mut Ctx, d: DefId, certain: bool) -> Option<(Out, Span)> {
                         Some(w) => Some(cx.subst(w, targs)),
                         None if cx.scopes[f.module].is_std => {
                             let t = cx.fn_throws(*g);
-                            if !certain && t.is_some_and(|t| !cx.ty.is_bottom(t)) {
-                                return Some((Out::Call, at));
+                            let may = t.is_some_and(|t| !cx.ty.is_bottom(t));
+                            if !certain && may && !given_fns::awaits_value(cx, of, s.span()) {
+                                // Only through a function it is given: what that throws.
+                                match given_fns::given_at(cx, of, *g, s.span()) {
+                                    Some(given) => todo.push((given, Some(at), of)),
+                                    None => return Some((Out::Call, at)),
+                                }
                             }
                             continue;
                         }
                         None => {
                             if seen.insert(*g) {
-                                todo.push((shown_srcs(cx, *g), Some(at)));
+                                todo.push((shown_srcs(cx, *g), Some(at), *g));
                             }
                             continue;
                         }
@@ -204,7 +211,7 @@ fn lets_out(cx: &mut Ctx, d: DefId, certain: bool) -> Option<(Out, Span)> {
                     continue;
                 }
                 let known = own.contains(&s.span()) || !cx.hides_thrown(m);
-                if certain && !known {
+                if !known && (certain || given_fns::awaits_value(cx, of, s.span())) {
                     continue;
                 }
                 return Some((if known { Out::Error(m) } else { Out::Call }, at));
@@ -355,7 +362,7 @@ fn outside(cx: &mut Ctx, d: DefId, clause: Option<TyId>) -> Option<(TyId, Span)>
 /// What `d` throws, without what no clause has to name: the errors of a plain field's write, where
 /// some proxy of the program may refuse one, and the like (`Ctx::hidden_throws`). They reach the
 /// caller's `catch` all the same.
-fn shown_srcs(cx: &Ctx, d: DefId) -> Vec<ThrowSrc> {
+pub(super) fn shown_srcs(cx: &Ctx, d: DefId) -> Vec<ThrowSrc> {
     let srcs = cx.fn_info(d).throw_srcs.iter();
     srcs.filter(|s| !cx.hidden_throws.contains(&s.span()))
         .cloned()

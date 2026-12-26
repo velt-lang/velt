@@ -1,0 +1,118 @@
+// `throws never` counts what a std function throws through the functions it is given as what those
+// throw: an arrow, or a function by name. `await Promise.resolve()` never rejects.
+function sorted(xs: number[]): void throws never {
+  xs.sort((a, b) => a - b);
+}
+
+function sum(xs: number[]): number throws never {
+  let n = 0;
+  xs.forEach((x) => {
+    n += x;
+  });
+  return n;
+}
+
+async function waits(): Promise<number> throws never {
+  await Promise.resolve();
+  return 1;
+}
+
+async function waitsFor(): Promise<number> throws never {
+  return await waits();
+}
+
+function double(x: number): number {
+  return x * 2;
+}
+
+function named(xs: number[]): number[] throws never {
+  return xs.map(double);
+}
+
+function found(xs: number[]): number | undefined throws never {
+  return xs.find((x) => x > 1);
+}
+
+function total(xs: number[]): number throws never {
+  return xs.reduce((a, b) => a + b, 0);
+}
+
+function nested(xs: number[][]): number[] throws never {
+  return xs.map((ys) => {
+    let n = 0;
+    ys.forEach((y) => {
+      n += y;
+    });
+    return n;
+  });
+}
+
+function parse(s: string): number {
+  if (s == "") {
+    throw new Error("empty");
+  }
+  return s.length;
+}
+
+function tried(xs: string[]): number[] throws never {
+  return xs.map((x) => {
+    try {
+      return parse(x);
+    } catch {
+      return 0;
+    }
+  });
+}
+
+function filtered(xs: number[]): boolean throws never {
+  return xs.filter((x) => x > 1).some((x) => x > 2) && xs.every((x) => x > 0);
+}
+
+class Sorter {
+  xs: number[] = [3, 1];
+  run(): void throws never {
+    this.xs.sort((a, b) => a - b);
+  }
+}
+
+interface Runs {
+  run(): void throws never;
+}
+
+class Other implements Runs {
+  xs: number[] = [2, 1];
+  run() {
+    this.xs.sort((a, b) => a - b);
+  }
+}
+
+function eachEntry(m: Map<string, number>): number throws never {
+  let n = 0;
+  m.forEach((v) => {
+    n += v;
+  });
+  return n;
+}
+
+async function main() {
+  const xs = [3, 1, 2];
+  sorted(xs);
+  console.log(
+    xs,
+    sum(xs),
+    named(xs),
+    found(xs),
+    total(xs),
+    nested([xs, [1]]),
+    tried(["", "ab"]),
+    filtered(xs),
+  );
+  const s = new Sorter();
+  s.run();
+  const o: Runs = new Other();
+  o.run();
+  console.log(s.xs, eachEntry(new Map([["a", 1]])));
+  console.log(await waits(), await waitsFor());
+}
+
+main();

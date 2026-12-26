@@ -1,0 +1,20 @@
+throws_never_given_functions_refused.velt:10:3: error: `a1` throws `Error`, which its `throws` clause does not allow
+throws_never_given_functions_refused.velt:16:10: error: `a2` throws `Error`, which its `throws` clause does not allow
+throws_never_given_functions_refused.velt:20:10: error: `a3` throws `Error`, which its `throws` clause does not allow
+throws_never_given_functions_refused.velt:24:3: error: `a4` is written `throws never`, but what this calls may throw
+throws_never_given_functions_refused.velt:28:10: error: `a5` is written `throws never`, but what this calls may throw
+throws_never_given_functions_refused.velt:32:3: error: `a6` is written `throws never`, but what this calls may throw
+throws_never_given_functions_refused.velt:44:3: error: `a7` is written `throws never`, but what this calls may throw
+throws_never_given_functions_refused.velt:48:3: error: `a8` is written `throws never`, but what this calls may throw
+throws_never_given_functions_refused.velt:66:3: error: `a9` is written `throws never`, but what this calls may throw
+throws_never_given_functions_refused.velt:70:16: error: `b1` is written `throws never`, but what this calls may throw
+throws_never_given_functions_refused.velt:78:16: error: `b2` throws `Error`, which its `throws` clause does not allow
+throws_never_given_functions_refused.velt:82:32: error: `b3` is written `throws never`, but what this calls may throw
+throws_never_given_functions_refused.velt:86:16: error: `b4` is written `throws never`, but what this calls may throw
+throws_never_given_functions_refused.velt:90:9: error: `b5` is written `throws never`, but what this calls may throw
+throws_never_given_functions_refused.velt:94:3: error: `c1` throws `TypeError`, which its `throws` clause does not allow
+throws_never_given_functions_refused.velt:116:10: error: `c2` is written `throws never`, but what this calls may throw
+throws_never_given_functions_refused.velt:120:10: error: `c3` throws `Error`, which its `throws` clause does not allow
+throws_never_given_functions_refused.velt:38:5: error: `Holder.run` is written `throws never`, but what this calls may throw
+throws_never_given_functions_refused.velt:59:5: error: `M.run` throws `Error`, which its `throws` clause does not allow
+throws_never_given_functions_refused.velt:109:5: error: `Impl.run` throws `Error`, which its `throws` clause does not allow

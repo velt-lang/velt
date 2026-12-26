@@ -1,0 +1,121 @@
+// What a function written `throws never` gives a std function to call may throw: refused.
+function parse(s: string): number {
+  if (s == "") {
+    throw new Error("empty");
+  }
+  return s.length;
+}
+
+function a1(xs: number[]): void throws never {
+  xs.forEach((x) => {
+    throw new Error("x");
+  });
+}
+
+function a2(xs: string[]): number[] throws never {
+  return xs.map((x) => parse(x));
+}
+
+function a3(xs: string[]): number[] throws never {
+  return xs.map(parse);
+}
+
+function a4(xs: number[], f: (x: number) => void): void throws never {
+  xs.forEach(f);
+}
+
+function a5(xs: number[], f: (x: number) => number): number[] throws never {
+  return xs.map((x) => f(x));
+}
+
+function a6(xs: number[], f: any): void throws never {
+  xs.forEach(f);
+}
+
+class Holder {
+  f: (x: number) => void = (x) => {};
+  run(xs: number[]): void throws never {
+    xs.forEach(this.f);
+  }
+}
+
+function a7(xs: number[]): void throws never {
+  let f = (x: number) => {};
+  xs.forEach(f);
+}
+
+function a8(xs: number[], cmp?: (a: number, b: number) => number): void throws never {
+  xs.sort(cmp);
+}
+
+class M {
+  cmp(a: number, b: number): number {
+    if (a == 9) {
+      throw new Error("9");
+    }
+    return a - b;
+  }
+  run(xs: number[]): void throws never {
+    xs.sort((a, b) => this.cmp(a, b));
+  }
+}
+
+const o = { cmp: (a: number, b: number): number => a - b };
+
+function a9(xs: number[]): void throws never {
+  xs.sort(o.cmp);
+}
+
+async function b1(p: Promise<number>): Promise<number> throws never {
+  return await p;
+}
+
+async function own(): Promise<number> {
+  throw new Error("own");
+}
+
+async function b2(): Promise<number> throws never {
+  return await own();
+}
+
+async function b3(p: Promise<number>): Promise<number> throws never {
+  return await Promise.resolve(p);
+}
+
+async function b4(p: any): Promise<number> throws never {
+  return await Promise.resolve(p);
+}
+
+async function b5(): Promise<void> throws never {
+  await Promise.reject(new Error("r"));
+}
+
+function c1(xs: number[][]): void throws never {
+  xs.forEach(
+    (ys) => ys.forEach((y) => {
+      if (y > 1) {
+        throw new TypeError("deep");
+      }
+    }),
+  );
+}
+
+interface Runs {
+  run(xs: number[]): void throws never;
+}
+
+class Impl implements Runs {
+  run(xs: number[]) {
+    xs.forEach((x) => {
+      throw new Error("i");
+    });
+  }
+}
+
+function c2(s: string): any throws never {
+  return JSON.parse(s);
+}
+
+function c3(xs: number[]): number throws never {
+  return xs.reduce((a, b) => a + parse(""), 0);
+}
