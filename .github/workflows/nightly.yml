@@ -616,7 +616,8 @@ jobs:
           VELT_DEBUG_ALLOC: "1"
           VELT_GOLDEN_SHARD: ${{ matrix.shard }}
         run: |
-          set -o pipefail
+          # Filled slots share no places, so a program that goes deep needs more than 8 MB.
+          ulimit -s 65536
           VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden
 
   # One issue per golden that failed by units on main (scripts/golden-units-failures.py reads the
