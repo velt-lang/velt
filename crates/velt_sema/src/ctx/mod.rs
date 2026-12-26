@@ -519,7 +519,7 @@ pub(crate) struct Ctx<'m> {
     pub literal_orders: Vec<(velt_common::Span, Vec<u32>)>,
     /// `hir::Program::arrow_defaults`, made after the bodies (`any_defaults::arrows`).
     pub arrow_defaults: Vec<(velt_common::Span, u32, DefId)>,
-    /// What calls through `any` convert arguments to, without options (`dynamic_write_views`).
+    /// What calls and writes through `any` convert values to, without options (`dynamic_write_views`).
     pub(crate) any_arguments: FxHashSet<TyId>,
     /// For each item nested in a method (or constructor) of a class or struct: that type. Its
     /// body is inside the type's body, for `private` and `#x` (TypeScript).
