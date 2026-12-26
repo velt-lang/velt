@@ -1,0 +1,2 @@
+S=$1; d=/tmp/c868/v/$S; export VELT_STD=$d/std VELT_HOME=/tmp/c868/rev/home NO_COLOR=1 VELT_ZIG=$(cat /tmp/c868/zigpath) VELT_BUILD_CACHE=/tmp/c868/rev/cache-$S
+timeout 100 $d/velt build many.velt -o many-$S.exe 2>&1 | head -5; for w in fine gone plain args boom; do for n in 50 550; do VELT_RC_STATS=1 VELT_DEBUG_ALLOC=1 VELT_THREADS=4 timeout 60 ./many-$S.exe $n $w > m-$S.out 2> m-$S.err; echo "$w $n exit $? [$(tr '\n' ' ' < m-$S.out)] $(grep -oE 'blocks=[0-9]+/[0-9]+' m-$S.err | tail -1 | awk -F'[=/]' '{print "left " $2-$3}') $(grep -m1 debug-alloc m-$S.err)"; done; done

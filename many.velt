@@ -1,0 +1,38 @@
+import { catchPanic } from "velt/task";
+type Counter = { inc: () => number; get: () => number };
+function counter(): Counter { let count = 0; return { inc: () => ++count, get: () => count }; }
+type Big = { names: string[]; first: Counter; second: Counter; tail: Map<string, number> };
+const keep: Counter[] = [];
+async function make(hold: bool): Promise<Big> {
+  const a = counter(); const b = counter();
+  if (hold) { keep.push(b); }
+  const names: string[] = []; for (let i = 0; i < 20; i++) { names.push("name number " + i); }
+  const tail = new Map<string, number>(); tail.set("a long key for the heap", 1);
+  await null;
+  return { names, first: a, second: b, tail };
+}
+async function gone(hold: bool): Promise<string> {
+  try {
+    const n = await catchPanic(async () => { const r = await spawn(make(hold)); r.second.inc(); return r.names.length + r.first.inc() + r.tail.size; });
+    return "" + n;
+  } catch (e) { const k = keep.pop()!; k.inc(); return "reported " + k.get(); }
+}
+async function args(hold: bool): Promise<string> {
+  const c = counter(); const list = ["one string on the heap", "another string on the heap"];
+  try {
+    const n = await catchPanic(async () => { const run = async (l: string[], n: number): Promise<number> => c.inc() + l.length + n; return await spawn(run(list, 1)); });
+    return "" + n;
+  } catch (e) { return `reported ${c.get()} ${list.join("+").length}`; }
+}
+async function plain(): Promise<string> {
+  const c = counter();
+  try { const n = await catchPanic(async () => { const run = async (n: number): Promise<number> => c.inc() + n; return await spawn(run(1)); }); return "" + n; } catch (e) { return `reported ${c.get()}`; }
+}
+async function boom(): Promise<string> {
+  try { const n = await catchPanic(async () => { const run = async (l: string[]): Promise<number> => { const e: number[] = []; return e[l.length]! + 1; }; return await spawn(run(["x on the heap, long enough"])); }); return "" + n; } catch (e) { return "boom"; }
+}
+async function main() {
+  const n = parseInt(process.argv[2]); const which = process.argv[3]; const said = new Map<string, number>();
+  for (let i = 0; i < n; i++) { const s = which === "gone" ? await gone(true) : which === "fine" ? await gone(false) : which === "plain" ? await plain() : which === "boom" ? await boom() : await args(true); said.set(s, (said.get(s) ?? 0) + 1); }
+  for (const [k, v] of said) { console.log(k, v); }
+}
