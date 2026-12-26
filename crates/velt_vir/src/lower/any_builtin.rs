@@ -133,8 +133,8 @@ impl FnLower<'_, '_> {
             }
             self.switch_to(next);
         }
-        for name in missing {
-            let next = self.on_key(key, name);
+        if !missing.is_empty() {
+            let next = self.on_keys(key, missing);
             self.any_drop_args(argv, 0, argc);
             self.ret_status(ST_UNSUPPORTED);
             self.switch_to(next);

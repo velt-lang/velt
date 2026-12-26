@@ -384,20 +384,25 @@ impl FnLower<'_, '_> {
             }
             self.switch_to(next);
         }
+        if frozen.is_none() && self.cx.extras_slot(ty).is_none() {
+            return self.set_rest(data, key, v, ty);
+        }
         // A property `defineProperty` added (any_added_props.rs).
         if self.added_props() {
-            self.added_set(data, key, v, ty);
+            let after = self.read_only_end(ty);
+            let after = self.str_lit(&after);
+            let after = self.operand_addr(after, Ty::Agg(crate::vir::STR_AGG));
+            self.added_set((data, key, v), after);
         }
         // Nor is a key added to a frozen object.
         if self.cx.extras_slot(ty).is_none() {
             self.unless_frozen(&frozen, |s| s.any_set_refuse(v, ST_FROZEN_ADD));
         }
         self.any_set_proto(key, v);
-        for name in OBJECT_PROTO.into_iter().filter(|n| *n != "__proto__") {
-            let next = self.on_key(key, name);
-            self.any_set_refuse(v, ST_UNSUPPORTED);
-            self.switch_to(next);
-        }
+        let proto = OBJECT_PROTO.into_iter().filter(|n| *n != "__proto__");
+        let next = self.on_keys(key, proto);
+        self.any_set_refuse(v, ST_UNSUPPORTED);
+        self.switch_to(next);
         // A key the object has that its type lacks, or a new one, when its type keeps them
         // (extra_keys.rs); where it keeps none, the fixed shape's `TypeError` (#924).
         if self.cx.extras_slot(ty).is_some() {
