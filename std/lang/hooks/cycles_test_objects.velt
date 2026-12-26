@@ -223,8 +223,19 @@ export function release(o: usize): void {
   }
 }
 
+/** How many times a collection traced an object or a block that was freed already. */
+const TRACED_FREED = new Atomic<u64>(0);
+
+export function tracedFreed(): u64 {
+  return TRACED_FREED.load();
+}
+
 /** The plain type's trace glue. */
 export function traceObj(obj: usize, visit: usize, ctx: usize): void {
+  if (isFreed(obj)) {
+    TRACED_FREED.add(1);
+    return;
+  }
   for (let i: usize = 0; i < 3; i++) {
     const f = field(obj, i);
     if (f !== 0) {

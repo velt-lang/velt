@@ -1,0 +1,261 @@
+// velt/lang/hooks (internal): what a collection in steps (cycles_steps.velt) takes for garbage. Most
+// garbage is in small groups: such a group is counted and freed when its first object is met. The other
+// objects are candidates, joined into groups of those that refer to each other and freed group by group
+// (cycles_group.velt), so that each is checked as a whole.
+
+import { addressCall3, fnAddress } from "velt/lang/intrinsics";
+import { ld, st, vat, vfits, vlen, vpush, vroom, vset, vtruncate } from "./weak_mem";
+import { BLOCK, D_TRACE, descOf } from "./cycles_table";
+import { blockGroup, dropBlocks } from "./cycles_blocks";
+import { buryFound, group, trace } from "./cycles_group";
+import { noteCollection } from "./cycles_stats";
+import {
+  GROUPED,
+  ONE,
+  R_AT,
+  R_BLOCKS,
+  R_CANDIDATES,
+  R_DEAD,
+  R_FREED,
+  R_HELD,
+  R_LINKS,
+  R_OPEN,
+  R_SET,
+  R_SMALL,
+  SLICE,
+} from "./cycles_notes";
+import * as ts from "./cycles_roots";
+
+/** The members a group may have that is checked when its first one is met (`small`). */
+const SMALL: usize = 64;
+
+/** The note of a member of a small group: this, and the references to it not found in the group. */
+const MEMBER: usize = ONE + 1;
+
+/**
+ * PICK: the objects in these slots that are neither live nor new. The garbage in small groups is freed
+ * at once (`small`), the others are candidates.
+ */
+export function pick(r: usize, from: usize, stop: usize): void {
+  for (let s = from; s !== stop; s += ts.SLOT) {
+    if (ts.slotRefs(s) === ONE && ts.slotObject(s) !== 0) {
+      small(r, s);
+    }
+  }
+  const dead = ld(r + R_DEAD);
+  if (vlen(dead) !== 0) {
+    st(r + R_DEAD, 0);
+    buryFound(r, dead);
+  }
+}
+
+/**
+ * The object in slot `s` and all it reaches of what may be garbage: when every reference to them is from
+ * one of them, they are, whatever the search thought, as the program does not run meanwhile. If not
+ * (something else refers to one, a block is among them, they are many), they are candidates.
+ */
+function small(r: usize, s: usize): void {
+  if (ld(r + R_SMALL) === 0) {
+    st(r + R_SMALL, vroom(SMALL * 2));
+  }
+  const members = ld(r + R_SMALL);
+  vtruncate(members, 0);
+  join(r, s, 0);
+  let closed = true;
+  for (let j: usize = 0; closed && j < vlen(ld(r + R_SMALL)); j++) {
+    const m = vat(ld(r + R_SMALL), j);
+    const t = ld(ts.slotDesc(m) + D_TRACE);
+    if (t !== 0) {
+      // SAFETY: the trace glue of a live object, which calls `visitSmall` with the search `r`.
+      unsafe {
+        addressCall3(t, ts.slotObject(m), fnAddress(visitSmall), r);
+      }
+    }
+    closed = ld(r + R_OPEN) === 0 && vlen(ld(r + R_SMALL)) <= SMALL;
+  }
+  const all = ld(r + R_SMALL);
+  const n = vlen(all);
+  for (let j: usize = 0; closed && j < n; j++) {
+    closed = ts.slotRefs(vat(all, j)) === MEMBER;
+  }
+  if (!closed) {
+    st(r + R_OPEN, 0);
+    for (let j: usize = 0; j < n; j++) {
+      candidate(r, vat(all, j));
+    }
+    return;
+  }
+  let dead = ld(r + R_DEAD);
+  for (let j: usize = 0; j < n; j++) {
+    const m = vat(all, j);
+    ts.setSlotRefs(m, ts.REFS_DEAD);
+    dead = vpush(vpush(dead, ts.slotObject(m)), ts.slotDesc(m));
+  }
+  st(r + R_DEAD, dead);
+}
+
+/** The object in slot `s` is a member of the small group, `found` of the references to it known. */
+function join(r: usize, s: usize, found: usize): void {
+  const k = ts.countOf(ts.slotObject(s));
+  ts.setSlotRefs(s, k < found || k - found >= GROUPED - MEMBER ? GROUPED - 1 : MEMBER + k - found);
+  st(r + R_SMALL, vpush(ld(r + R_SMALL), s));
+}
+
+/** One reference to `child` is from a member of the small group. */
+function visitSmall(ctx: u64, child: u64, t: u64): void {
+  const d = child === 0 ? 0 : descOf(t as usize);
+  if (d === 0) {
+    return;
+  }
+  const r = ctx as usize;
+  if (d === BLOCK) {
+    // Looked through by the check of a group (cycles_group.velt).
+    st(r + R_OPEN, 1);
+    return;
+  }
+  const n = ts.numberOf(child as usize);
+  if (n === 0) {
+    return;
+  }
+  const s = ts.slotAt(n);
+  if (ts.setOfSlot(s, n) !== ld(r + R_SET)) {
+    return;
+  }
+  const v = ts.slotRefs(s);
+  if (v === ONE) {
+    join(r, s, 1);
+  } else if (v > MEMBER && v < GROUPED) {
+    ts.setSlotRefs(s, v - 1);
+  }
+}
+
+/** The candidates after which a search has many. */
+const MANY: usize = 0x8000;
+
+/** The object in slot `s` is a candidate. */
+function candidate(r: usize, s: usize): void {
+  const i = vlen(ld(r + R_CANDIDATES));
+  if (i === MANY) {
+    // Lists that go on doubling are copied in one go: from here they have room for what the set grew by.
+    const set = ld(r + R_SET);
+    const held = ld(r + R_HELD);
+    const left = ld(set + ts.TS_LEFT);
+    const room = held > left ? held - left : 0;
+    st(r + R_CANDIDATES, vfits(ld(r + R_CANDIDATES), room));
+    st(r + R_LINKS, vfits(ld(r + R_LINKS), room * 2));
+  }
+  st(r + R_CANDIDATES, vpush(ld(r + R_CANDIDATES), s));
+  // A group of its own: its own parent, and next in its ring of members.
+  st(r + R_LINKS, vpush(vpush(ld(r + R_LINKS), i), i));
+  ts.setSlotRefs(s, GROUPED + i);
+}
+
+// A candidate's words in `R_LINKS`: its parent in the tree of its group at twice its index, and
+// after it the next one in the ring of the group's members.
+
+/** The first candidate of the group of `i`, the path to it halved. */
+function rootOf(links: usize, from: usize): usize {
+  let i = from;
+  while (true) {
+    const p = vat(links, i * 2);
+    if (p === i) {
+      return i;
+    }
+    const q = vat(links, p * 2);
+    vset(links, i * 2, q);
+    i = q;
+  }
+}
+
+/**
+ * LINK: the candidates that the next ones refer to are of their groups; true once all were looked at.
+ */
+export function link(r: usize): bool {
+  const all = ld(r + R_CANDIDATES);
+  const n = vlen(all);
+  const most = SLICE.load() as usize;
+  for (let k: usize = 0; k < most; k++) {
+    const i = ld(r + R_AT);
+    if (i === n) {
+      dropBlocks(r + R_BLOCKS);
+      return true;
+    }
+    const s = vat(all, i);
+    if (ts.slotObject(s) !== 0) {
+      trace(s, fnAddress(visitLink), r);
+    }
+    st(r + R_AT, i + 1);
+  }
+  return false;
+}
+
+function visitLink(ctx: u64, child: u64, t: u64): void {
+  const d = child === 0 ? 0 : descOf(t as usize);
+  if (d === 0) {
+    return;
+  }
+  const r = ctx as usize;
+  if (d === BLOCK) {
+    unite(r, blockGroup(r + R_BLOCKS, child as usize, t as usize, ld(r + R_AT)));
+    return;
+  }
+  const n = ts.numberOf(child as usize);
+  if (n === 0) {
+    return;
+  }
+  const s = ts.slotAt(n);
+  if (ts.setOfSlot(s, n) !== ld(r + R_SET)) {
+    return;
+  }
+  const v = ts.slotRefs(s);
+  if (v < GROUPED || v >= ts.REFS_DEAD) {
+    return;
+  }
+  unite(r, v - GROUPED);
+}
+
+/** The groups of the candidate at the cursor and of candidate `i` are one. */
+function unite(r: usize, i: usize): void {
+  const links = ld(r + R_LINKS);
+  const a = rootOf(links, ld(r + R_AT));
+  const b = rootOf(links, i);
+  if (a !== b) {
+    // Two rings with their first members' next ones exchanged are one ring.
+    const after = vat(links, a * 2 + 1);
+    vset(links, a * 2 + 1, vat(links, b * 2 + 1));
+    vset(links, b * 2 + 1, after);
+    vset(links, b * 2, a);
+  }
+}
+
+/**
+ * GROUPS: the next groups are checked and freed together, until they have as many members as a step looks at
+ * (cycles_group.velt); false when there is none.
+ */
+export function groups(set: usize, r: usize): bool {
+  const all = ld(r + R_CANDIDATES);
+  const links = ld(r + R_LINKS);
+  const n = vlen(all);
+  let i = ld(r + R_AT);
+  const most = SLICE.load() as usize;
+  let members = vroom(2 * most);
+  for (let k: usize = 0; k < 2 * most && i !== n && vlen(members) < most; k++) {
+    if (vat(all, i) !== 0) {
+      let j = i;
+      do {
+        const s = vat(all, j);
+        vset(all, j, 0);
+        if (ts.slotObject(s) !== 0) {
+          members = vpush(members, s);
+        }
+        j = vat(links, j * 2 + 1);
+      } while (j !== i);
+    }
+    i++;
+  }
+  st(r + R_AT, i);
+  const freed = group(set, r, members);
+  st(r + R_FREED, ld(r + R_FREED) + freed);
+  noteCollection(0, freed);
+  return i !== n;
+}

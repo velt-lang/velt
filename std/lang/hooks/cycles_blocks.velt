@@ -105,20 +105,20 @@ export function blockLess(word: usize, o: usize, t: usize): void {
   }
 }
 
-/** Block `o` is reached from a live object: it is live, and traced if it wasn't. */
-export function blockLive(word: usize, o: usize): void {
+/** Block `o`, with trace glue `t`, is reached from a live object: it is live, and traced if it wasn't. */
+export function blockLive(word: usize, o: usize, t: usize): void {
   const e = ld(word) === 0 ? 0 : entryOf(ld(word), o);
   if (e !== 0 && ld(e + E_REFS) !== LIVE) {
     st(e + E_REFS, LIVE);
-    toTrace(ld(word), e);
+    again(ld(word), e, t);
   }
 }
 
 /** `blockLive` of block `o` if it is referenced from outside. */
-export function blockHeld(word: usize, o: usize): void {
+export function blockHeld(word: usize, o: usize, t: usize): void {
   const e = ld(word) === 0 ? 0 : entryOf(ld(word), o);
   if (e !== 0 && ld(e + E_REFS) !== 0) {
-    blockLive(word, o);
+    blockLive(word, o, t);
   }
 }
 
@@ -145,10 +145,10 @@ export function blocksHeld(word: usize): void {
 }
 
 /**
- * Block `o`, no live one, is of the group of candidate `i`: the candidate whose group it is in
+ * Block `o`, with trace glue `t`, no live one, is of the group of candidate `i`: the candidate whose group it is in
  * already, or `i`, and then it is traced.
  */
-export function blockGroup(word: usize, o: usize, i: usize): usize {
+export function blockGroup(word: usize, o: usize, t: usize, i: usize): usize {
   const e = ld(word) === 0 ? 0 : entryOf(ld(word), o);
   if (e === 0 || ld(e + E_REFS) === LIVE) {
     return i;
@@ -158,7 +158,7 @@ export function blockGroup(word: usize, o: usize, i: usize): usize {
     return g - 1;
   }
   st(e + E_GROUP, i + 1);
-  toTrace(ld(word), e);
+  again(ld(word), e, t);
   return i;
 }
 
@@ -206,6 +206,15 @@ function newTable(): usize {
   st(b + B_CAP, FIRST_CAP);
   st(b + B_USED, PER_CHUNK);
   return b;
+}
+
+/**
+ * `toTrace` of an entry made in an earlier step: the program may have freed its block since, and the one
+ * met now, at the same address, be of another type, with trace glue `t`.
+ */
+function again(b: usize, e: usize, t: usize): void {
+  st(e + E_TRACE, t);
+  toTrace(b, e);
 }
 
 function toTrace(b: usize, e: usize): void {

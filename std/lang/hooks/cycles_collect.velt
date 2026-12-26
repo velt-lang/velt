@@ -135,7 +135,7 @@ function visitBlock(c: usize, o: usize, t: usize): void {
   if (ld(c + C_MODE) === SUBTRACT) {
     blockLess(c + C_BLOCKS, o, t);
   } else {
-    blockLive(c + C_BLOCKS, o);
+    blockLive(c + C_BLOCKS, o, t as usize);
   }
 }
 

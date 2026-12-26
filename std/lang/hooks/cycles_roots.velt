@@ -34,7 +34,7 @@ import {
   takeChunk,
 } from "./cycles_slots";
 import { dropBlocks } from "./cycles_blocks";
-import { R_BLOCKS, R_CANDIDATES, R_LINKS, R_STACK } from "./cycles_notes";
+import { R_BLOCKS, R_CANDIDATES, R_DEAD, R_LINKS, R_SMALL, R_STACK } from "./cycles_notes";
 import { DUE, STATE } from "./cycles_due";
 import { inline, noInline } from "velt/lang/intrinsics";
 import { ownerSet, setOwnerSet } from "#cycles-owner";
@@ -86,7 +86,9 @@ export const TS_HOLDS: usize = 80;
 export const TS_LOCK: usize = 88;
 /** The least threshold. */
 export const TS_LEAST: usize = 96;
-const TS: usize = 104;
+/** The collections of the set, large, since one looked at all of it (cycles_steps.velt `youngEnds`). */
+export const TS_YOUNG: usize = 104;
+const TS: usize = 112;
 
 /** The bound of a search that follows whatever it meets (cycles_collect.velt). */
 export const NO_BOUND: usize = 0xffff_ffff_ffff_ffff;
@@ -124,6 +126,7 @@ export function newSet(): usize {
   st(ts + TS_HOLDS, 0);
   st(ts + TS_LOCK, 0);
   st(ts + TS_LEAST, FIRST_THRESHOLD);
+  st(ts + TS_YOUNG, 0);
   return ts;
 }
 
@@ -380,6 +383,8 @@ export function dropRun(ts: usize): void {
   freeVec(ld(r + R_STACK));
   freeVec(ld(r + R_CANDIDATES));
   freeVec(ld(r + R_LINKS));
+  freeVec(ld(r + R_SMALL));
+  freeVec(ld(r + R_DEAD));
   dropBlocks(r + R_BLOCKS);
   free(r);
   st(ts + TS_RUN, 0);
