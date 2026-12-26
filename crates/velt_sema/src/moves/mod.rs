@@ -55,6 +55,8 @@ struct Moves<'a> {
     /// Per local of the function: is its value shared (`Ctx::is_shared_value`) rather than
     /// moved when an escaping closure captures it and it is used again?
     shared: Vec<bool>,
+    /// Per local of the function: is its value copied (`Ctx::is_copy`)?
+    copy: Vec<bool>,
     /// Per local of the function: does it hold a promise (one consumer: a note on its moves)?
     promise: Vec<bool>,
     report: bool,

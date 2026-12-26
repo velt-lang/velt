@@ -292,7 +292,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
 ## Async closures, locks and JSON
 - An async fn's `FnDef::ret` is the body's return type `T` (the call's type is `Promise<T>`).
 - `spawn` accepts a promise value or an async closure. Promise errors: see "Errors" below.
-- `Mutex<T>` is the prelude struct `{ lock: u64; value: T }` (std/prelude/sync.velt);
+- `Mutex<T>` is the prelude struct `{ lock: u64; value: T; suspects: u64 }` (std/prelude/sync.velt);
   `m.with(f)` is `Intrinsic::MutexWith`, which calls `f` with the value by reference.
 - `JsonError` and `JsonValue` are the prelude's classes, found by qualified name. Optional fields
   are `T | undefined` fields (`T | null | undefined` for `a?: T | null`) with an `undefined`
@@ -696,7 +696,9 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
 ## Discriminated unions
 - No encoding of their own: a union of object types sharing a literal-typed field is an ordinary
   union enum (see "Union types"); the discriminant field is a zero-sized literal field of each
-  member, so the member's variant index *is* the tag. Object types `{ a: T }` written in types
+  member, so the member's variant index *is* the tag. (A value that is a view of an object whose tag
+  the program may write through another name asks that object at each `Match`: `ObjectViews::tested`,
+  velt_vir `live_tags.rs`.) Object types `{ a: T }` written in types
   are the same `AdtKind::Anon` defs as object literals of that shape.
 - `x.kind == "lit"` is a bool `Match` on `x` with `Variant { args: [Wildcard] }` arms for the
   members with that discriminant; `x.kind` as a value (and any field all members have) is a
@@ -1074,7 +1076,9 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   freezes (an element store, `length =`, and `push`, `pop`, `shift`, `unshift`, `splice`,
   `fill`, `copyWithin`, `sort`, `reverse`) and calls `frozenArrayWrite` / `frozenArrayFail`
   (std/lang/hooks/frozen.velt), which throw the `TypeError` of the first write Node's algorithm
-  makes. No `Program` field: which array types are frozen is a lowering fact.
+  makes. A write through `any` tests the mark in the array's slot, which gives back the message
+  `frozenArrayRefusal` has for it as `ST_REFUSED` (`any_frozen_array.rs`). No `Program` field: which array
+  types are frozen is a lowering fact.
 - `FieldDef::private` (additive): the field is declared `private` (in the type or the base class
   that declares it; interface fields never are). `console.log` / `inspect` leave out private
   fields of zero size (std's `runtime` markers); other `private` fields show, as in Node; `#x`
@@ -2043,6 +2047,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   record that may be a view of a proxy counts the same way ("Record views", below). A function
   whose written `throws` clause doesn't allow such an error loses those of its own reads only
   (`throws/proxy_field_fns.rs`).
+- **Members by name**: the slots of a type's `any` table that take a key (`AnyGet`, `AnySet`, `AnyCall`,
+  `AnyHas`, `AnyDelete`, …) are functions of the type. Its members' names, in the order they are
+  tried, are in a debug build a static table that one call searches (std's `strAmong`; velt_vir
+  `lower/key_rows.rs`). A release build compares them one by one, as does a debug build up to three
+  names. What follows the members is the same for every type and
+  is one function a slot (`lower/slot_rest.rs`), as is the call of a member that holds a function
+  (`Glue::AnyCallHeld`).
 - Member writes: `x.f = v` / `x["f"] = v` / `x[k] = v` with a `string` or
   `any` key is `AnySet(x, key, v)`, with a number key `AnySetIndex(x, i as f64, v)`, of type
   `void`; `x` is borrowed and `v` boxed and moved in. Used as a value, the assignment is a block
@@ -2135,7 +2146,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   uncaught. A class object called through `any` (`AnyApply` of a `classObject` closure, also
   through a proxy) answers status 3 with Node's message in `*out`, which the call site throws
   as a `TypeError` where a `catch` of the function takes one (std's `classCallError`; velt_vir
-  `any_not_fn.rs`), else stops with it. `delete o.k` / `delete o[k]` of an `any` or `object` is a
+  `any_not_fn.rs`), else stops with it. The object of a class with static members of its own or
+  of a base class (`classObjectStatics`, `classObjectMethods`) keeps a function sema writes for
+  them as its capture `ask`, `(key: string, op: number, v: any) => any`: `op` 0 gives the member's
+  value, 1 whether there is one, 2 writes it (false for one that isn't a field `any` can write), 3
+  gives the names of its own static fields, each ended by a NUL. The member slots of those two function types ask it
+  (std/lang/hooks/class_statics.velt; sema `body/expr/class_statics.rs`, velt_vir
+  `lower/class_statics.rs`, #5478). `delete o.k` / `delete o[k]` of an `any` or `object` is a
   call of the hook `anyDeleteMember(o, k)` (`anyDeleteProxy` once `Proxy` is loaded: a proxy's
   `deleteProperty` trap; another value's `Intrinsic::AnyDelete`, std only, through slot 15
   `AnyDelete (data, key: *string) -> u8` of its table, velt_vir `lower/any_delete.rs`), and the
@@ -2394,6 +2411,12 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   (`tupleViewAt`, converted unless `tupleViewKeeps` finds the same value). A write writes the
   element, then that element only to the original (`tupleViewSet`, a `TypeError` when the
   original cannot hold the value, as for array views): the mirror's other elements may be stale. Any other access to the contents brings every element up to date.
+  A conversion converts every element at once, but for the pairs `Object.entries` gives of an
+  object with keys its type lacks: `TupleView.read` has a bit for each element the mirror
+  holds, and another is converted where a read reaches it (velt_vir `lazy_parts.rs`). A name
+  that a pattern binds to such an element is an `any` (velt_sema `kept_pairs.rs`): a `Binding` of
+  type `any` in a `Tuple` pattern whose element has another type takes the original's element, and
+  each read of the name is `AnyTo(T, Share(v))`.
   The runtime's table of array views (rt_abi.md "Views") holds tuple views too, keyed by the
   original's data pointer and the view type, so two conversions of one value give one box. A
   view converts to `any` as its `target`. It drops its elements, the view object and its table
@@ -2774,10 +2797,10 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
   threw. For a generator that passes on another's values, which may be held elsewhere: `return()`
   closes that one too, a drop doesn't. Also the condition of an `if` that is the body's first
   statement, which an explicit close then runs for a generator that has not started.
-  Compiler-internal with an operand, `GeneratorClosing(true)`: also true where the generator is
-  dropped at a `yield`. The `finally` of a `using` is `[If { cond: GeneratorClosing(true), then: [],
-  els: dispose }]`: it may throw where the body goes on; where the generator stops, the value's
-  drop disposes of it.
+  Compiler-internal with an operand, `GeneratorClosing(true)`: true where the generator is dropped
+  at a `yield`, and nowhere else. The `finally` of a `using` is `[If { cond: GeneratorClosing(true),
+  then: [], els: dispose }]`: it may throw where the body goes on or the generator is closed; where
+  that is dropped, the value's drop disposes of it.
 - `AsyncGeneratorReturn`: std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)):
   Promise<bool>` (`Promise<void>` where sema builds it, `for await`), only as the operand of `await`
   — close it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if

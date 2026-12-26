@@ -1,5 +1,4 @@
-//! Expression checking (bidirectional: `exp` is the type demanded by context, if any).
-//! One submodule per concern.
+//! Expression checking (bidirectional: `exp` is the type demanded by context, if any), one submodule per concern.
 
 mod abstract_ctor;
 mod access;
@@ -87,6 +86,7 @@ mod cast_member_held;
 mod cast_null;
 mod chain;
 mod class_bound;
+mod class_statics;
 pub(super) mod closure;
 mod closure_captures;
 mod closure_finish;
@@ -176,7 +176,7 @@ mod delete_optional;
 mod dynamic_fn_throws;
 mod dynamic_generator;
 mod error_message;
-mod error_slots;
+pub(crate) mod error_slots;
 mod error_view;
 mod errors;
 mod eval_effects;
@@ -249,6 +249,7 @@ mod json_layout;
 mod json_value;
 pub(crate) mod jsx;
 mod kept_casts;
+pub(crate) mod kept_lists;
 mod key_casts;
 mod key_consts;
 mod key_index;
@@ -341,6 +342,7 @@ mod param_present;
 mod param_promise;
 mod partial_own;
 mod past_end;
+pub(crate) mod path_clears;
 mod per_use;
 mod primitive_statics;
 mod printable;
@@ -355,7 +357,7 @@ mod promise_union;
 mod prop_values;
 pub(crate) mod proxy;
 mod proxy_call;
-mod proxy_field_errors;
+pub(in crate::body) mod proxy_field_errors;
 pub(crate) mod proxy_method_values;
 mod proxy_record_errors;
 mod proxy_refusals;
@@ -505,6 +507,7 @@ impl FnCx<'_, '_> {
             (!self.any_uses.off).then(|| self.any_node(e.span, any_fallback::always_converted(e)));
         let h = self.with_json_value(e, |s| s.expr_kind(e, exp, want));
         self.note_typeof(e);
+        self.note_cleared_by(e, &h);
         let h = self.missing_in_call(e, h);
         let h = self.missing_json(e, h);
         let made = node.map(|node| self.any_node_end(e.span, node));
@@ -583,6 +586,7 @@ impl FnCx<'_, '_> {
         if matches!(e.kind, A::Call { .. } | A::New { .. } | A::Assign { .. }) {
             self.note_effect();
         }
+        self.note_assigning(e);
         if let Some(h) = self.short_circuit(e, exp, want) {
             return h;
         }
@@ -733,22 +737,9 @@ impl FnCx<'_, '_> {
                 object,
                 prop,
                 optional,
-            } => match self.prototype_read(object, prop, *optional, span) {
-                Some(h) => h,
-                None => match self
-                    .ctor_name_read(object, prop, span)
-                    .or_else(|| self.ctor_value_read(object, prop, *optional, span))
-                {
-                    Some(h) => h,
-                    None if prop.name.starts_with("[Symbol.") => {
-                        match self.symbol_record_member(object, prop, span) {
-                            Some(h) => h,
-                            None => self.member(object, prop, *optional, exp, want, span),
-                        }
-                    }
-                    None => self.member(object, prop, *optional, exp, want, span),
-                },
-            },
+            } => self.field_read_or_not(prop.span, |s| {
+                s.member_expr(object, prop, *optional, exp, want, span)
+            }),
             A::Index {
                 object,
                 index,

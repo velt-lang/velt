@@ -17,7 +17,6 @@
 //! | CycleDispose | `(obj: ptr)`                    | a cycle-capable class object's `[Symbol.dispose]()` hook, alone (a collection's second pass, cycle_desc.rs) |
 //! | CycleFields | `(obj: ptr)`                     | its fields dropped, the block kept (the third pass) |
 //! | CycleGone | `(obj: ptr)`                       | the weak references to it cleared, for a class they may refer to |
-//! | CycleFree | `(obj: ptr)`                       | its block freed, the fields gone |
 //! | QueuedDrop | `(b: ptr)`                        | drop the value in heap box `b` and free it, or the boxed value `b` (drop_depth.rs) |
 //! | AnyArrayLoop | `(b: ptr)`                      | drop the `any[]` box `b` (its last reference) and the ones it holds, in a loop (any_array_drop.rs) |
 //! | ObjClone  | `(obj: ptr) -> ptr`                | deep copy of a class object              |
@@ -38,6 +37,7 @@
 //! | ProxyGet / ProxySet | `(proxy: ptr, key: ptr, v: ptr)` | a field of type `ty` through a typed proxy's `get` / `set` trap (proxy_typed.rs) |
 //! | ProxyGetTry | `(proxy: ptr, key: ptr, v: ptr, err: ptr) -> bool` | ProxyGet, or `false` with what the trap threw at `err` (proxy_routed.rs) |
 //! | SpreadCopy | `(fields: ptr, uses: ptr, order: ptr, lacks: ptr, kept: bool) -> ptr` | the object of type `ty` a spread of a typed proxy reads (spread_source.rs) |
+//! | SpreadFields, SpreadKeep, SpreadTake | `(to: ptr, from: ptr)` | the optional fields a spread copies from an object of type `ty` (spread_run.rs) |
 //! | KeptCopy | `(obj: ptr) -> ptr` | another object with its fields and the keys it keeps that its type lacks (held_order.rs) |
 //! | SpreadTaken | `(e: ptr, at: ptr, fields: ptr)` | the keys of the object at `at`, spread next, to those kept in `e` (extra_spread.rs) |
 //! | JsText    | `(p: ptr, buf: ptr)`               | append `String(*p)` of an array that may hold itself (template/js_list.rs) |
@@ -60,6 +60,7 @@ mod demand;
 mod dispose_keeps;
 mod drop;
 mod drop_chain;
+mod drop_code;
 mod drop_depth;
 mod eq;
 mod eq_cycles;
@@ -68,6 +69,7 @@ mod eq_objects;
 mod eq_strings;
 mod format;
 mod format_array;
+mod format_error;
 mod format_inspect;
 mod format_iterator;
 mod format_map;
@@ -147,8 +149,6 @@ pub(crate) enum Glue {
     CycleDispose,
     /// `(obj)`: its fields dropped, the block kept, for its descriptor.
     CycleFields,
-    /// `(obj)`: its block freed, for its descriptor.
-    CycleFree,
     /// `(obj)`: the weak references to it cleared, for its descriptor.
     CycleGone,
     QueuedDrop,
@@ -207,6 +207,18 @@ pub(crate) enum Glue {
     /// `(data, desc, this: *any, argv, argc, out) -> u8`: `AnyApply` passing `this` to a function
     /// expression taking it (`ThisFn`), once per program, for its type (this_fn.rs).
     AnyApplyThis,
+    /// `(held: *any, this: *any, argv, argc, out) -> u8`: `AnyApply` of a member of `this` read into
+    /// `*held`, which it drops, once for each dynamic type (`FnLower::call_held_body`).
+    AnyCallHeld,
+    /// What a slot does with a key that is no member of its type, once for all types
+    /// (slot_rest.rs): `(data, key: *string, out: *any) -> u8`,
+    AnyGetRest,
+    /// `(data, key: *string, v: *any, after: *string) -> u8`,
+    AnySetRest,
+    /// `(data, desc, key: *string, argv, argc, out) -> u8`.
+    AnyCallRest,
+    /// `(argv, from: u64, argc)`: drops the arguments of a call from `from` on, once for all types.
+    AnyDropArgs,
     AnySet,
     AnySetIndex,
     /// `(data, key: *string, v: *any) -> u8`: `AnySet` of a value the member takes as it is, or
@@ -229,6 +241,12 @@ pub(crate) enum Glue {
     ProxyGetTry,
     /// The object a spread of a proxy reads (spread_source.rs `spread_copy_glue`).
     SpreadCopy,
+    /// `(made, from)`: the optional fields the object `from` has, to `made` (spread_run.rs).
+    SpreadFields,
+    /// `(out, from)`: an object with those alone, at `out` (spread_run.rs).
+    SpreadKeep,
+    /// `(made, from)`: the fields of such an object moved to `made` (spread_run.rs).
+    SpreadTake,
     ProxySet,
     /// `(data, desc, out) -> bool`: an `any` as the interface type (any_iface.rs).
     AnyIface,
@@ -251,6 +269,9 @@ pub(crate) enum Glue {
     /// `err`, then the process's end with 1: one copy per error type for the frozen writes
     /// outside a `catch` that takes their error (frozen_mark.rs `frozen_fault`).
     Uncaught,
+    /// `(f: *fn)`: calls the function value `*f`, which takes and gives nothing, for a caller that
+    /// takes no error (attempt.rs `catch_unwind`).
+    CallPlain,
     /// `(src, out)`: the `any` error at `src` (taken), of a call through `any`, as the error type at
     /// `out`, or reported as uncaught (widen.rs `any_error_into`).
     AnyErrorInto,
@@ -347,7 +368,6 @@ impl Glue {
             Glue::ObjDropDisposed => "objdropdisposed",
             Glue::CycleDispose => "cycledispose",
             Glue::CycleFields => "cyclefields",
-            Glue::CycleFree => "cyclefree",
             Glue::CycleGone => "cyclegone",
             Glue::QueuedDrop => "queueddrop",
             Glue::AnyArrayLoop => "anyarrayloop",
@@ -387,6 +407,11 @@ impl Glue {
             Glue::AnyCall => "anycall",
             Glue::AnyApply => "anyapply",
             Glue::AnyApplyThis => "anyapplythis",
+            Glue::AnyCallHeld => "anycallheld",
+            Glue::AnyGetRest => "anygetrest",
+            Glue::AnySetRest => "anysetrest",
+            Glue::AnyCallRest => "anycallrest",
+            Glue::AnyDropArgs => "anydropargs",
             Glue::AnySet => "anyset",
             Glue::AnySetIndex => "anysetindex",
             Glue::AnyTrySet => "anytryset",
@@ -400,6 +425,9 @@ impl Glue {
             Glue::ProxyGet => "proxyget",
             Glue::ProxyGetTry => "proxygettry",
             Glue::SpreadCopy => "spreadcopy",
+            Glue::SpreadFields => "spreadfields",
+            Glue::SpreadKeep => "spreadkeep",
+            Glue::SpreadTake => "spreadtake",
             Glue::ProxySet => "proxyset",
             Glue::AnyIface => "anyiface",
             Glue::AnyIfaceMember => "anyifacemember",
@@ -413,6 +441,7 @@ impl Glue {
             Glue::AnyNumericOrError => "anynumericorerror",
             Glue::AnyNumberError => "anynumbererror",
             Glue::Uncaught => "uncaught",
+            Glue::CallPlain => "callplain",
             Glue::AnyErrorInto => "anyerrorinto",
             Glue::AnyNumericExact => "anynumericexact",
             Glue::AnyNumericFits => "anynumericfits",
@@ -494,9 +523,7 @@ impl Glue {
             }
             // Called at their address by std with the object as one 64-bit word on every target
             // (cycles_collect.velt), as wasm32 checks an indirect call's signature.
-            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree | Glue::CycleGone => {
-                (vec![U64], Unit)
-            }
+            Glue::CycleDispose | Glue::CycleFields | Glue::CycleGone => (vec![U64], Unit),
             Glue::WeakRetain | Glue::WeakRelease => (vec![U64], Unit),
             Glue::AnyTruthy => (vec![Ptr], Bool),
             Glue::AnySame => (vec![Ptr, Ptr, U8], Bool),
@@ -507,6 +534,11 @@ impl Glue {
             Glue::AnyCall => (vec![Ptr, Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyApply => (vec![Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyApplyThis => (vec![Ptr, Ptr, Ptr, Ptr, U64, Ptr], U8),
+            Glue::AnyCallHeld => (vec![Ptr, Ptr, Ptr, U64, Ptr], U8),
+            Glue::AnyGetRest => (vec![Ptr, Ptr, Ptr], U8),
+            Glue::AnySetRest => (vec![Ptr, Ptr, Ptr, Ptr], U8),
+            Glue::AnyCallRest => (vec![Ptr, Ptr, Ptr, Ptr, U64, Ptr], U8),
+            Glue::AnyDropArgs => (vec![Ptr, U64, U64], Unit),
             Glue::AnySet | Glue::AnyTrySet => (vec![Ptr, Ptr, Ptr], U8),
             Glue::AnySetIndex => (vec![Ptr, F64, Ptr], U8),
             Glue::AnyHas => (vec![Ptr, Ptr, Ptr], U8),
@@ -518,6 +550,7 @@ impl Glue {
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::ProxyGetTry => (vec![Ptr, Ptr, Ptr, Ptr], Bool),
             Glue::SpreadTaken => (vec![Ptr, Ptr, Ptr], Unit),
+            Glue::SpreadFields | Glue::SpreadKeep | Glue::SpreadTake => (vec![Ptr, Ptr], Unit),
             Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr, Bool], Ptr),
             Glue::AnyIface
             | Glue::AnyIfaceMember
@@ -540,7 +573,7 @@ impl Glue {
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
             Glue::AnyMembersFit => (vec![Ptr, U64], Bool),
             Glue::AnyElements => (vec![Ptr, U64, U64, Ptr], U8),
-            Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
+            Glue::AnyNumberError | Glue::Uncaught | Glue::CallPlain => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
             Glue::ObjToString => (vec![Ptr, Ptr, Bool], Bool),
         }
@@ -571,7 +604,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::DataBitsHash => lw.data_bits_hash_body(args[0], ty),
             Glue::ObjDrop => lw.obj_drop_body(args[0], ty),
             Glue::ObjDropDisposed => lw.obj_drop_disposed_body(args[0], ty),
-            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree | Glue::CycleGone => {
+            Glue::CycleDispose | Glue::CycleFields | Glue::CycleGone => {
                 lw.cycle_part_body(g, args[0], ty);
             }
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
@@ -616,6 +649,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.any_member_glue(g, &args, ty)
             }
             Glue::AnyGetNamed => lw.any_get_named_body(args[0], args[1], args[2], ty),
+            Glue::AnyCallHeld => {
+                lw.take_awaited(g, &args);
+                lw.push_scope(super::ScopeKind::Block);
+                lw.call_held_body(&args, ty);
+                lw.scopes.pop();
+            }
+            Glue::AnyDropArgs => lw.drop_args_body(args[0], args[1], args[2]),
+            Glue::AnyGetRest | Glue::AnySetRest | Glue::AnyCallRest => {
+                lw.push_scope(super::ScopeKind::Block);
+                lw.rest_body(g, &args);
+                lw.scopes.pop();
+            }
             Glue::AnyApplyThis => {
                 lw.push_scope(super::ScopeKind::Block);
                 lw.any_apply_this_body(&args, ty);
@@ -631,6 +676,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyReflect => lw.any_reflect_glue(&args, ty),
             Glue::ProxyGet => lw.proxy_get_glue(args[0], args[1], args[2], ty),
             Glue::ProxyGetTry => lw.proxy_get_try_glue([args[0], args[1], args[2], args[3]], ty),
+            Glue::SpreadFields | Glue::SpreadTake => {
+                lw.spread_fields_glue((args[0], args[1]), g == Glue::SpreadTake, ty);
+            }
+            Glue::SpreadKeep => lw.spread_keep_glue((args[0], args[1]), ty),
             Glue::SpreadCopy => {
                 lw.spread_copy_glue([args[0], args[1], args[2], args[3], args[4]], ty)
             }
@@ -656,6 +705,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
             Glue::Uncaught => lw.uncaught_body(args[0], ty),
+            Glue::CallPlain => lw.call_plain_body(args[0], ty),
             Glue::AnyErrorInto => lw.any_error_into_body(args[0], args[1], ty),
             Glue::AnyUnbox | Glue::AnyUnboxKept => {
                 lw.keeps_members = g == Glue::AnyUnboxKept;

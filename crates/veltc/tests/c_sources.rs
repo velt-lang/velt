@@ -16,6 +16,7 @@ mod reload_support;
 mod test_dir;
 mod velt_cli;
 mod zig_env;
+mod zig_home;
 
 const HEADER: &str = "#include <stddef.h>\n\nint tiny_answer(void);\nsize_t tiny_len(const char *s);\ndouble tiny_root(double x);\nconst char *tiny_built(void);\n";
 
@@ -110,18 +111,6 @@ fn zig() -> Option<PathBuf> {
     zig_env::zig("build C sources")
 }
 
-/// A shared cache for zig across tests: each target's C library stubs take it a while once.
-fn home_with_zig_cache(dir: &Path) -> PathBuf {
-    let home = dir.join("home");
-    let shared = std::env::temp_dir().join("velt-test-c-sources-zig-cache");
-    std::fs::create_dir_all(&shared).unwrap();
-    let cache = home.join("cache").join("zig");
-    std::fs::create_dir_all(&cache).unwrap();
-    #[cfg(unix)]
-    let _ = std::os::unix::fs::symlink(&shared, cache.join("build-cache"));
-    home
-}
-
 fn run_host(app: &Path, home: &Path, envs: &[(&str, &str)], release: bool) -> String {
     let mut args = vec!["run"];
     if release {
@@ -136,7 +125,7 @@ fn run_host(app: &Path, home: &Path, envs: &[(&str, &str)], release: bool) -> St
 fn a_package_s_c_sources_build_and_link_in_every_mode() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path());
     // A check needs no library built, and lists where this one comes from.
     let o = ok(velt(&app, &home, &[], &["check"]));
@@ -261,7 +250,7 @@ fn host_triple(bundles: &Path) -> String {
 fn a_changed_source_rebuilds_and_an_unchanged_one_does_not() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path());
     let tiny = dir.path().join("tiny");
     for release in [false, true] {
@@ -309,7 +298,7 @@ fn a_changed_source_rebuilds_and_an_unchanged_one_does_not() {
 fn a_source_that_does_not_compile_says_so() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path());
     let tiny = dir.path().join("tiny");
     std::fs::write(
@@ -336,7 +325,7 @@ fn a_source_that_does_not_compile_says_so() {
 fn declarations_are_checked_against_the_package_s_headers() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path());
     let tiny = dir.path().join("tiny");
     let wrong = LIB
@@ -376,7 +365,7 @@ fn declarations_are_checked_against_the_package_s_headers() {
 fn changed_defines_are_refused_from_a_git_dependency() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
+    let home = zig_home::home(dir.path());
     let tiny = dir.path().join("tiny");
     package(&tiny, &native(""));
     let header = HEADER.replace(
@@ -431,7 +420,7 @@ fn changed_defines_are_refused_from_a_git_dependency() {
 fn a_define_changes_a_constant_s_value() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path());
     let tiny = dir.path().join("tiny");
     std::fs::write(
@@ -469,7 +458,7 @@ fn a_define_changes_a_constant_s_value() {
 fn includes_find_headers_under_native() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path());
     let tiny = dir.path().join("tiny");
     for d in ["native/inc/limits", "native/vendor/extra"] {
@@ -529,7 +518,7 @@ fn includes_find_headers_under_native() {
 fn an_include_outside_native_is_refused() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path());
     let tiny = dir.path().join("tiny");
     std::fs::create_dir_all(tiny.join("inc")).unwrap();
@@ -606,7 +595,7 @@ fn every_target_cross_builds_reproducibly() {
         zig.parent().and_then(Path::to_str).unwrap(),
         "velt-native",
     ];
-    let home = home_with_zig_cache(dir.path());
+    let home = zig_home::home(dir.path());
     let targets = [
         ("x86_64-unknown-linux-gnu", "elf"),
         ("aarch64-unknown-linux-gnu", "elf"),
@@ -671,7 +660,7 @@ fn every_target_cross_builds_reproducibly() {
 fn a_published_package_needs_no_zig() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
+    let home = zig_home::home(dir.path());
     let tiny = dir.path().join("tiny");
     package(&tiny, &native(&format!("{TARGETS}, ")));
     let o = ok(velt(&tiny, &home, &[], &["publish"]));
@@ -784,7 +773,7 @@ fn globals_project(dir: &Path) -> PathBuf {
 fn a_package_reads_and_writes_its_c_library_s_variables() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
+    let home = zig_home::home(dir.path());
     let app = globals_project(dir.path());
     let o = ok(velt(&app, &home, &[], &["check"]));
     assert!(text(&o).contains("headers checked"), "{}", text(&o));
@@ -799,7 +788,7 @@ fn a_package_reads_and_writes_its_c_library_s_variables() {
 fn c_variables_are_checked_against_the_package_s_headers() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
+    let home = zig_home::home(dir.path());
     let app = globals_project(dir.path());
     let tiny = dir.path().join("tiny");
     let header =

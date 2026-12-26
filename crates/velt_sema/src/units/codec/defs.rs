@@ -17,7 +17,7 @@ structs! {
     Bound { iface, args }
     ParamSig { name, span, ty, mode, default }
     ThisSig { ty, mode }
-    DeclaredThrows { ty, span, from_body }
+    DeclaredThrows { ty, span, from_body, written, by_c }
     FnInfo<'_> {
         name, name_span, span, module, kind, generics, this, params, ret, ret_span, ret_source,
         fixed_modes, source, state, throw_srcs, declared_throws, throws, local_kinds, owner,
@@ -25,7 +25,7 @@ structs! {
         extern_sig, is_generator, is_async_gen, soft_moves, is_private, is_getter, inline_marker, variant,
         inherits_this, escaping, keeps_fn_params, soft_params, modified_params,
         modified_captures, written_params, written_captures, known_params, known_captures, lent_fn_params, mutated_captures,
-        mutated_through, assigns_capture, ret_this,
+        mutated_through, assigns_capture, ret_this, body_facts,
     }
     GeneratorSpec { spec, span }
     MethodRef { def, is_static }
@@ -89,6 +89,7 @@ enums! {
         3 => Defaults(a, b, c),
         4 => Indirect(a, b, c),
         5 => AnyCall(a),
+        6 => Through(a, b),
     }
     LocalKind {
         0 => Let,

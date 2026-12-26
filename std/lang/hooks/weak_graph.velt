@@ -46,7 +46,9 @@ const G_FIRST: usize = G_WORK + ROOM * W;
 export const G_LIVE: usize = G_FIRST + (ROOM + 1) * W;
 export const G_TO_KEY: usize = G_LIVE + ROOM * W;
 const G_INDEX: usize = G_TO_KEY + ROOM * W;
-const GRAPH: usize = G_INDEX + INDEX * W;
+/** The index slot of each object, once there are more than `SMALL`: those are all to clear. */
+const G_SLOTS: usize = G_INDEX + INDEX * W;
+const GRAPH: usize = G_SLOTS + ROOM * W;
 
 /** The process's graph (lock held), emptied, with `stop` (an object recorded, not traced). */
 export function graph(h: usize, stop: usize): usize {
@@ -57,8 +59,8 @@ export function graph(h: usize, stop: usize): usize {
   }
   const n = ld(g + G_N);
   if (n > SMALL) {
-    for (let i: usize = 0; i < INDEX; i++) {
-      st(g + G_INDEX + i * W, 0);
+    for (let i: usize = 0; i < n; i++) {
+      st(g + G_INDEX + ld(g + G_SLOTS + i * W) * W, 0);
     }
   }
   st(g + G_STOP, stop);
@@ -129,6 +131,7 @@ function indexPut(g: usize, o: usize, i: usize): void {
     s = (s + 1) & (INDEX - 1);
   }
   st(g + G_INDEX + s * W, i + 1);
+  st(g + G_SLOTS + i * W, s);
 }
 
 /** The index of `o` (its trace `t` kept if it had none), added when new; `ROOM` past the limit. */
@@ -267,6 +270,14 @@ export function reach(g: usize, reverse: bool, out: usize): void {
         root(g, vat(adj, x));
       }
     }
+  }
+}
+
+/** Marks no object in the result array `out`: what `reach` finds without roots. */
+export function reachNone(g: usize, out: usize): void {
+  const n = ld(g + G_N);
+  for (let i: usize = 0; i < n; i++) {
+    st(g + out + i * W, 0);
   }
 }
 

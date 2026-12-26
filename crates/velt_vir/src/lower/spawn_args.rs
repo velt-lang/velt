@@ -8,7 +8,7 @@ use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 use super::boxing::ShareKind;
 use super::operand::proj;
 use super::spawn_reach::{Meets, Reach};
-use super::FnLower;
+use super::{DropEntry, FnLower, ScopeKind};
 use crate::vir::{BinOp, Const, Local, Operand, Place, Proj, Rvalue, Ty};
 
 /// The receiver of a spawned call through a vtable or an interface, or the function value called,
@@ -91,11 +91,74 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Hands over what a spawned call of unknown code gets: a copy of `on`'s receiver and of each of
-    /// `args` (values of the given types, still the caller's), which
-    /// [`transfer_copy`](Self::transfer_copy) makes, and the function value `on` is, moved when
-    /// this was its last use. As one transfer where two of them may reach one object
-    /// (spawn_reach.rs).
+    /// Begins the arguments of a spawned call. The temporaries made while they are worked out go
+    /// before the transfer ([`Self::end_given`]): `new Map([["f", f]])` holds `f` only as long as
+    /// the array is needed, and a closure still held when the transfer asks is reported (#7373).
+    pub(super) fn start_given(&mut self) {
+        self.push_scope(ScopeKind::Temps);
+    }
+
+    /// How many temporaries the innermost scope owns.
+    pub(super) fn temps_owned(&self) -> usize {
+        self.scopes.last().map_or(0, |s| s.drops.len())
+    }
+
+    /// Is `v` a temporary a scope owns?
+    fn owned_temp(&self, v: &Operand) -> bool {
+        let Operand::Copy(p) = v else { return false };
+        (self.scopes.iter())
+            .any(|s| (s.drops.iter()).any(|d| matches!(d, DropEntry::Temp(t, _) if t == p)))
+    }
+
+    /// Argument `v` of type `ty`, as [`Self::end_given`] may leave it, evaluated when the scope
+    /// owned `before` temporaries; `None`: it may lie in one of those made for it since (`mk().b`).
+    /// A plain value is read out of them here.
+    pub(super) fn given_apart(&mut self, v: &Operand, ty: TyId, before: usize) -> Option<Operand> {
+        let ty = self.sub(ty);
+        if self.dead() || self.temps_owned() <= before || self.owned_temp(v) {
+            return Some(v.clone());
+        }
+        if self.cx.needs_drop(ty) {
+            return None;
+        }
+        Some(self.read_given(v, ty))
+    }
+
+    /// `v`, of type `ty`, read where it is part of something.
+    pub(super) fn read_given(&mut self, v: &Operand, ty: TyId) -> Operand {
+        let vt = self.cx.ty(ty);
+        match v {
+            Operand::Copy(p) if vt != Ty::Unit && !p.proj.is_empty() => {
+                Operand::Copy(Place::local(self.copy_to_temp(v.clone(), vt)))
+            }
+            _ => v.clone(),
+        }
+    }
+
+    /// Ends what [`Self::start_given`] began, with the arguments `given` evaluated: releases the
+    /// temporaries but those that are an argument, which the scope around has now. `tied`: an
+    /// argument may lie in one of them, so all stay until the statement ends.
+    /// `never`: what the arguments keep for the callee's parameters (never_args.rs).
+    pub(super) fn end_given(&mut self, given: &[(Operand, TyId)], never: &[Place], tied: bool) {
+        let given =
+            |t: &Place| (given.iter()).any(|(v, _)| matches!(v, Operand::Copy(p) if p == t));
+        let keeps = |d: &DropEntry| match d {
+            DropEntry::Temp(t, _) => given(t) || never.contains(t),
+            _ => false,
+        };
+        let n = self.scopes.len();
+        let drops = std::mem::take(&mut self.scopes[n - 1].drops);
+        let (stay, go): (Vec<_>, Vec<_>) = drops.into_iter().partition(|d| tied || keeps(d));
+        self.scopes[n - 1].drops = go;
+        self.scopes[n - 2].drops.extend(stay);
+        self.pop_scope();
+    }
+
+    /// Hands over what a spawned call of unknown code gets: `on`'s receiver and each of `args`
+    /// (values of the given types, still the caller's), moved where it is a temporary the caller
+    /// owns, else a copy, which [`transfer_copy`](Self::transfer_copy) makes, and the function
+    /// value `on` is, moved when this was its last use. As one transfer where two of them may
+    /// reach one object (spawn_reach.rs).
     pub(super) fn transfer_copies(&mut self, on: &mut SpawnedOn, args: &mut [(Operand, TyId)]) {
         if self.dead() {
             return;
@@ -110,7 +173,11 @@ impl FnLower<'_, '_> {
                 lw.xfer_begin();
                 // An object two of them are has one reference counted where its last use is one of
                 // them: the copy glue looks up what others hold too.
+                // One the caller owns by itself is a reference more already.
                 for (v, ty) in &one.meeting {
+                    if lw.owned_temp(v) {
+                        continue;
+                    }
                     lw.hold_share(v.clone(), *ty, one.when);
                 }
             });
@@ -126,11 +193,11 @@ impl FnLower<'_, '_> {
                 let ty = on.ty;
                 self.xfer_given(ty, |lw| lw.transfer_root_in_place(at, ty));
             }
-            _ => on.value = self.transfer_copy(on.value.clone(), on.ty),
+            _ => on.value = self.transfer_arg(on.value.clone(), on.ty),
         }
         for (v, ty) in args {
             let (from, ty) = (v.clone(), *ty);
-            self.xfer_given(ty, |lw| *v = lw.transfer_copy(from, ty));
+            self.xfer_given(ty, |lw| *v = lw.transfer_arg(from, ty));
         }
         match self.cx.kind(on.ty) {
             TyKind::Closure(_) | TyKind::FnPtr { .. } => on.open = one,
@@ -139,6 +206,25 @@ impl FnLower<'_, '_> {
                     self.when_one(one, |lw| lw.xfer_end());
                 }
             }
+        }
+    }
+
+    /// Hands over `v`, of type `ty`, for a spawned call that borrows it: the temporary the caller
+    /// owns itself, or a copy. A copy too where the value has a promise in it: the call takes a share
+    /// of each part for the task's state, and one of a promise already handed over would belong to
+    /// this task.
+    fn transfer_arg(&mut self, v: Operand, ty: TyId) -> Operand {
+        let ty = self.sub(ty);
+        match &v {
+            Operand::Copy(p)
+                if self.owned_temp(&v) && !self.dead() && !self.cx.has_promise_part(ty) =>
+            {
+                if self.cx.root_transfers(ty) {
+                    self.transfer_root_in_place(p.clone(), ty);
+                }
+                v
+            }
+            _ => self.transfer_copy(v, ty),
         }
     }
 

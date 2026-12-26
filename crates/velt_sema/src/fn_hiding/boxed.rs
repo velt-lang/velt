@@ -43,6 +43,11 @@ pub(super) fn boxed_fns(cx: &mut Ctx, sites: &mut Sites) -> Vec<TyId> {
     // The types first, then what they hold: a `T` holds the functions its instantiations are.
     let mut items: Vec<(TyId, Option<DefId>)> = boxed.into_iter().collect();
     items.sort_unstable_by_key(|(t, d)| (t.0, d.map(|d| d.0)));
+    let mut items: Vec<(TyId, Option<DefId>)> = (items.into_iter())
+        .flat_map(|(t, d)| open_parts(cx, t).into_iter().map(move |p| (p, d)))
+        .collect();
+    items.sort_unstable_by_key(|(t, d)| (t.0, d.map(|d| d.0)));
+    items.dedup();
     let (mut tys, unknown) = instances::of_all(cx, sites, &items);
     // One whose instantiations can't all be followed may hold what any type parameter stands for.
     if unknown {
@@ -51,6 +56,65 @@ pub(super) fn boxed_fns(cx: &mut Ctx, sites: &mut Sites) -> Vec<TyId> {
     let mut out = held_fns(cx, tys);
     out.sort_unstable_by_key(|t| t.0);
     out
+}
+
+/// What of type `t` an instantiation has to be followed for: of one that mentions type parameters
+/// the functions it holds and the parameters themselves (`{ list: T[]; run: () => T }`: `T` and
+/// `() => T`), as nothing else in what it is made there is a function. Making every such type anew
+/// at each instantiation was most of this list's cost (#7066).
+fn open_parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
+    if !instances::has_param(cx, t) {
+        return vec![t];
+    }
+    let mut out = vec![];
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut work = vec![t];
+    while let Some(p) = work.pop() {
+        if !seen.insert(p) {
+            continue;
+        }
+        // One that holds ever larger ones: as it is.
+        if seen.len() == 512 {
+            return vec![t];
+        }
+        if matches!(cx.ty.kind(p), TyKind::Param(_)) || is_fn(cx, p) {
+            out.push(p);
+        }
+        held_parts(cx, p, &mut work);
+    }
+    out
+}
+
+/// Is `t` a function's type itself, or may it be where its type parameters are known?
+fn is_fn(cx: &mut Ctx, t: TyId) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::FnPtr { .. } => true,
+        TyKind::Op(..) => cx.has_type_params(t),
+        _ => cx.is_overload_set(t) || cx.is_generic_fn(t),
+    }
+}
+
+/// Adds to `work` the types of what a value of type `t` holds: members, elements, the type
+/// arguments and fields of a class.
+fn held_parts(cx: &mut Ctx, t: TyId, work: &mut Vec<TyId>) {
+    match cx.ty.kind(t).clone() {
+        TyKind::Adt(d, args) => {
+            work.extend(args.iter().copied());
+            let fields = cx.adt(d).map(|a| {
+                let own = a.fields.iter().map(|f| f.ty);
+                own.collect::<Vec<_>>()
+            });
+            for f in fields.unwrap_or_default() {
+                work.push(cx.subst(f, &args));
+            }
+            work.extend(cx.union_members(t).unwrap_or_default());
+        }
+        TyKind::Array(x) | TyKind::Option(x, _) => work.push(x),
+        TyKind::Tuple(xs) => work.extend(xs),
+        // What a promise resolves and rejects with.
+        TyKind::Map(k, v) | TyKind::Promise(k, v) => work.extend([k, v]),
+        _ => {}
+    }
 }
 
 /// The function types values of the types `tys` hold: those types themselves, or those of their
@@ -74,33 +138,10 @@ fn held_fns(cx: &mut Ctx, tys: impl IntoIterator<Item = TyId>) -> Vec<TyId> {
                 continue;
             }
             crate::check_work::add_boxed_type();
-            let kind = cx.ty.kind(t).clone();
-            let itself = match &kind {
-                TyKind::FnPtr { .. } => true,
-                TyKind::Op(..) => cx.has_type_params(t),
-                _ => cx.is_overload_set(t) || cx.is_generic_fn(t),
-            };
-            if itself && arity(cx, t).is_some() {
+            if is_fn(cx, t) && arity(cx, t).is_some() {
                 out.insert(t);
             }
-            match kind {
-                TyKind::Adt(d, args) => {
-                    work.extend(args.iter().copied());
-                    let fields = cx.adt(d).map(|a| {
-                        let own = a.fields.iter().map(|f| f.ty);
-                        own.collect::<Vec<_>>()
-                    });
-                    for f in fields.unwrap_or_default() {
-                        work.push(cx.subst(f, &args));
-                    }
-                    work.extend(cx.union_members(t).unwrap_or_default());
-                }
-                TyKind::Array(x) | TyKind::Option(x, _) => work.push(x),
-                TyKind::Tuple(xs) => work.extend(xs),
-                // What a promise resolves and rejects with.
-                TyKind::Map(k, v) | TyKind::Promise(k, v) => work.extend([k, v]),
-                _ => {}
-            }
+            held_parts(cx, t, &mut work);
         }
         done.extend(seen);
     }

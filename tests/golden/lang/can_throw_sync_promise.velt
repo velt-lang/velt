@@ -1,0 +1,45 @@
+// A function returning a promise that throws at the call, and an async closure of its type.
+function run(f: () => Promise<number>): Promise<number> {
+  return f();
+}
+
+const bad = (): Promise<number> => {
+  throw new Error("sync");
+};
+
+async function f(n: number): Promise<number> {
+  if (n === 3) {
+    throw new RangeError("three");
+  }
+  return n;
+}
+
+function all<T>(fns: (() => Promise<T>)[]): Promise<T>[] {
+  return fns.map((g: () => Promise<T>) => g());
+}
+
+async function main() {
+  try {
+    console.log(await run(bad));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  console.log(await run(async () => 7));
+  console.log((await Promise.all(all([async () => 1, async () => 2]))).join());
+  console.log(await f(1).then((x) => x + 1));
+  console.log(await f(3).catch((e) => -1));
+  console.log(await f(1).finally(() => {}));
+  console.log(
+    await new Promise<number>((resolve, reject) => {
+      resolve(4);
+    }),
+  );
+  try {
+    await f(3).then((x) => x + 1);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  setTimeout(() => console.log("timer"), 1);
+}
+
+await main();

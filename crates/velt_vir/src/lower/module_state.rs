@@ -10,9 +10,10 @@
 //! known once the rest of the program is built, so each access calls a small function
 //! (`Work::ModuleAccess`), built last (`Cx::drain`).
 
-use rustc_hash::FxHashSet;
-
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
+
+mod reassigned;
+pub(super) use reassigned::Reassigned;
 
 use super::cint;
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -20,6 +21,7 @@ use super::operand::proj;
 use super::record::{self, Say as _};
 use super::whole::Whole;
 use super::{Cx, FnLower, ScopeKind, Work};
+use crate::lower::record::Overview;
 use crate::vir::{
     self, Const, Function, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
@@ -373,7 +375,10 @@ impl FnLower<'_, '_> {
 
     /// The slot of global `d` when it is a module-level `let`.
     pub(super) fn slot_of(&self, d: hir::DefId) -> Option<u32> {
-        crate::lower::record::answer("slot", d, || self.find_slot_of(d))
+        if !matches!(self.cx.hir.def(d), hir::Def::Global(g) if g.is_slot) {
+            return None;
+        }
+        crate::lower::record::answer("slot", d, |_| self.find_slot_of(d))
     }
 
     fn find_slot_of(&self, d: hir::DefId) -> Option<u32> {
@@ -397,18 +402,14 @@ impl FnLower<'_, '_> {
     /// nothing reassigns (a module `const`, or a `let` only changed in place) keeps its value
     /// while any call runs: only what lies inside it may be replaced.
     pub(super) fn slot_reassigned(&mut self, d: hir::DefId) -> bool {
-        crate::lower::record::answer("slot_reassigned", d, || self.find_slot_reassigned(d))
+        crate::lower::record::answer("slot_reassigned", d, |_| self.find_slot_reassigned(d))
     }
 
     fn find_slot_reassigned(&mut self, d: hir::DefId) -> bool {
         if self.slot_of(d).is_none() {
             return false;
         }
-        let hir = self.cx.hir;
-        self.cx
-            .reassigned_slots
-            .get_or_insert_with(|| reassigned_slots(hir))
-            .contains(&d)
+        self.cx.reassigned().contains(&d)
     }
 
     /// `(state: ptr)`: evaluate the initializers of slots `from..to` in order into their slots
@@ -537,35 +538,29 @@ fn ready_count(n: usize, len: usize) -> i128 {
     }
 }
 
-/// The globals some function body or global initializer assigns as a whole (one walk over the
-/// program, only for a program with module state).
-pub(super) fn reassigned_slots(hir: Whole<'_>) -> FxHashSet<hir::DefId> {
-    let mut out = FxHashSet::default();
-    if hir.module_state().is_none() {
-        return out;
-    }
-    walk_writes(hir, &mut |_, e| {
-        if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
-            if let E::Global(d) = place.kind {
-                out.insert(d);
-            }
-        }
-    });
-    out
-}
-
 /// Call `f` with every expression of every function body and global initializer that may
 /// write a place (an assignment, a compound assignment, a call, an `await`), and the definition it is in
 /// (each closure's body is a function of its own, walked with the others).
-pub(super) fn walk_writes(hir: Whole<'_>, f: &mut dyn FnMut(hir::DefId, &hir::Expr)) {
-    for (i, def) in hir.all_defs().iter().enumerate() {
-        let d = hir::DefId(i as u32);
-        let mut g = |e: &hir::Expr| f(d, e);
-        match def {
-            hir::Def::Fn(fd) => block(&fd.body.block, &mut g),
-            hir::Def::Global(gd) => expr(&gd.init, &mut g),
-            _ => {}
-        }
+pub(super) fn walk_writes(
+    hir: Whole<'_>,
+    o: Overview<'_>,
+    f: &mut dyn FnMut(hir::DefId, &hir::Expr),
+) {
+    for d in (0..hir.all_defs(o).len() as u32).map(hir::DefId) {
+        walk_writes_of((hir, o), d, &mut |e| f(d, e));
+    }
+}
+
+/// [`walk_writes`] of the code of definition `d` alone.
+pub(super) fn walk_writes_of(
+    (hir, o): (Whole<'_>, Overview<'_>),
+    d: hir::DefId,
+    f: &mut dyn FnMut(&hir::Expr),
+) {
+    match &hir.all_defs(o)[d.0 as usize] {
+        hir::Def::Fn(fd) => block(&fd.body.block, f),
+        hir::Def::Global(gd) => expr(&gd.init, f),
+        _ => {}
     }
 }
 

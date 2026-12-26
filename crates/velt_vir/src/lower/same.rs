@@ -571,10 +571,10 @@ impl super::Cx<'_> {
         let TyKind::Dyn(iface, _) = self.raw_kind(t) else {
             return false;
         };
-        self.hir
-            .all_impls()
-            .iter()
-            .any(|imp| imp.iface == *iface && self.value_struct(imp.ty))
+        super::record::answer("holds_values", t, |o| {
+            (self.hir.all_impls(o).iter())
+                .any(|imp| imp.iface == *iface && self.value_struct(imp.ty))
+        })
     }
 
     /// Is `t` a value type declared with `struct` (#641): no identity, compared and hashed by

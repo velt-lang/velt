@@ -8,6 +8,7 @@ use velt_common::std_hooks::Construct;
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any_reflect::{OP_COUNT, OP_NAME, OP_VALUE};
+use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
@@ -239,23 +240,16 @@ impl FnLower<'_, '_> {
         let Some(has) = self.has_extras(&vp, ty) else {
             return;
         };
-        let Some((d, _)) = self.plain_adt(ty) else {
-            return;
-        };
         let (all, own) = (self.new_block(), self.new_block());
         self.branch(has, all, own);
         self.switch_to(all);
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
-        // As `Object.keys` lists them: of an error, its own properties only.
-        let names = match self.cx.error_keys(d) {
-            Some(keys) => self.error_field_keys(&vp, ty, d, &keys),
-            None => {
-                let of_std = self.std_base_fields(d);
-                self.field_keys(Some(data), &vp, ty, d, of_std)
-            }
-        };
-        self.extras_list(&vp, ty, &names, false);
+        // The names, as `Object.keys` lists them.
+        let svt = self.cx.ty(sa);
+        let names = Place::local(self.temp(svt));
+        let args = vec![Operand::Copy(Place::local(data)), self.addr(names.clone())];
+        self.call_glue(Glue::AnyKeys, ty, args);
         let arr = self.content(&names, sa);
         let len = Operand::Copy(proj(&arr, Proj::Field(1)));
         let len = self.rvalue_temp(Ty::U64, Rvalue::Use(len));
@@ -298,5 +292,79 @@ impl FnLower<'_, '_> {
             self.terminate(Terminator::Return(zero));
         }
         self.switch_to(own);
+    }
+}
+
+// The place of an optional field that becomes present among the keys its object has and its type
+// lacks. The type's own order (key_order_word.rs) says nothing of those, which are listed after the
+// fields: `extraLate` (std/lang/hooks/extra_keys.velt) notes among them that the field came after the
+// ones there are.
+
+/// What [`FnLower::late_written`] needs after a write of an optional field: the object's extra
+/// keys, whether the field was present before the write, and its name.
+pub(super) struct LateWrite {
+    ep: Place,
+    was: Operand,
+    name: String,
+}
+
+impl FnLower<'_, '_> {
+    /// Before a write of field `index` (at `fp`) of a value of `ty`: `None` where it is always
+    /// present, or where the object keeps no keys its type lacks.
+    pub(super) fn late_before_write(
+        &mut self,
+        fp: &Place,
+        ty: TyId,
+        index: u32,
+    ) -> Option<LateWrite> {
+        let slot = self.cx.extras_slot(ty)?;
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return None;
+        };
+        let f = self.cx.adt_def(d).fields.get(index as usize)?;
+        // `Object.keys` lists no symbol key.
+        if !f.optional || f.cell || f.name.starts_with('\u{FFFF}') {
+            return None;
+        }
+        let name = f.name.clone();
+        let mut ep = fp.clone();
+        match ep.proj.last_mut() {
+            Some(Proj::Field(x)) => *x = slot,
+            _ => return None,
+        }
+        let present = match self.cx.is_class(ty) {
+            true => self.class_present(fp, ty, index)?,
+            false => {
+                let t = self.cx.member_ty(ty, index);
+                self.field_present(fp, ty, index, t)
+            }
+        };
+        let was = self.rvalue_temp(Ty::Bool, Rvalue::Use(present));
+        Some(LateWrite { ep, was, name })
+    }
+
+    /// After that write: a field that was absent comes after the keys the object has that its type
+    /// lacks. Those a source object it was converted from holds come before every such field.
+    pub(super) fn late_written(&mut self, LateWrite { ep, was, name }: LateWrite) {
+        let (late, some, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(was, done, late);
+        self.switch_to(late);
+        let e = Operand::Copy(ep.clone());
+        let e = Operand::Copy(Place::local(self.copy_to_temp(e, Ty::Ptr)));
+        let has = Rvalue::Binary(BinOp::Ne, e.clone(), cint(0, Ty::Ptr));
+        let has = self.rvalue_temp(Ty::Bool, has);
+        self.branch(has, some, done);
+        self.switch_to(some);
+        self.extras_source(e, done, |_, _, _| {});
+        self.extras_own(&ep);
+        let e = Operand::Copy(Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr)));
+        self.push_scope(ScopeKind::Block);
+        let name = self.str_lit(&name);
+        let name = Place::local(self.copy_to_temp(name, Ty::Agg(STR_AGG)));
+        let name = ty::Str::shared(name);
+        hooks::extra_late(self, Construct::ExtraKeys, ty::ExtraKeys::arg(e), name).emit(self);
+        self.pop_scope();
+        self.goto(done);
+        self.switch_to(done);
     }
 }

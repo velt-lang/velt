@@ -43,6 +43,7 @@ fn reload_both(before: &str, after: &str) -> Vec<Reloaded> {
             warm_reloads: 0,
             kept_lowering: None,
             dev_program: None,
+            ahead: Default::default(),
         };
         write(&main, after);
         let flags = super::Report {

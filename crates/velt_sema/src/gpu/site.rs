@@ -109,7 +109,9 @@ impl FnCx<'_, '_> {
                 _ => None,
             }
         });
-        if def.is_some_and(|d| self.cx.gpu.marked.contains(&d)) {
+        if def.is_some_and(|d| {
+            self.cx.gpu.marked.contains(&d) || super::mark::written_before_check(self.cx, d)
+        }) {
             return def;
         }
         let d = match def {

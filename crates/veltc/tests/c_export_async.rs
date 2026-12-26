@@ -19,6 +19,7 @@ mod no_window;
 mod reload_support;
 mod test_dir;
 mod zig_env;
+mod zig_home;
 
 const HEADER: &str = "#include <stdint.h>\n\nint64_t cbasync_run(int64_t n);\nvoid cbasync_detached(void);\nvoid cbasync_mark(void);\nint64_t cbasync_marks(void);\nint64_t cbasync_done(void);\n";
 
@@ -215,17 +216,6 @@ fn project(dir: &Path) -> PathBuf {
     app
 }
 
-/// A home whose zig cache is shared across tests, as tests/c_sources.rs's.
-fn home(dir: &Path) -> PathBuf {
-    let home = dir.join("home");
-    let shared = std::env::temp_dir().join("velt-test-c-sources-zig-cache");
-    std::fs::create_dir_all(&shared).unwrap();
-    let cache = home.join("cache").join("zig");
-    std::fs::create_dir_all(&cache).unwrap();
-    let _ = std::os::unix::fs::symlink(&shared, cache.join("build-cache"));
-    home
-}
-
 /// Runs `velt args` in `dir`, killed after a minute (a hang fails the test instead of the run),
 /// ten for a `build` (a release build of std with an empty cache took up to a minute on a loaded
 /// machine): its exit code (`None` when killed) and output.
@@ -275,7 +265,7 @@ fn async_code_on_c_threads_runs_on_the_executor() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path());
     // Every worker, one worker, and a lazy worker 0 the monitor may rescue.
     let modes: [&[(&str, &str)]; 3] = [

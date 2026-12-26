@@ -53,8 +53,7 @@ impl Ctx<'_> {
             }
         };
         let reported = self
-            .diags
-            .iter()
+            .all_diags()
             .any(|d| d.message == msg && d.labels.first().is_some_and(|l| l.span == at));
         if !reported {
             let note = match via_export {

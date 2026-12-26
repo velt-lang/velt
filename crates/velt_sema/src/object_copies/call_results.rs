@@ -66,6 +66,7 @@ fn writes_fit(cx: &mut Ctx, c: &Copy, writes: &[(TyId, Span)]) -> bool {
     let Some(&room) = args.get(1) else {
         return false;
     };
+    crate::body::lazy_std::prepare_walk(cx);
     let values = values_written(cx, &at);
     at.iter().all(|s| match values.get(s) {
         Some(Written::Value(v)) => fits(cx, *v, room),
@@ -107,7 +108,9 @@ fn values_written(cx: &Ctx, at: &FxHashSet<Span>) -> FxHashMap<Span, Written> {
         };
         out.insert(e.span, w);
     };
-    for d in cx.defs.iter().flatten() {
+    // Of std's unit, the code the program has (`lazy_std::prepare_walk`).
+    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        let Some(d) = &cx.defs[i] else { continue };
         match d {
             Def::Fn(f) => visit_ref::exprs(&f.body.block, &mut look),
             Def::Global(g) => visit_ref::exprs_in(&g.init, &mut look),

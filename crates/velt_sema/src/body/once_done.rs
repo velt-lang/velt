@@ -16,7 +16,7 @@ use super::made_once;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 
-/// A check that ended (`RecState::once_done`, in order), and whether it made functions, an arrow above
+/// A check that ended (`notes::Made::once`, in order), and whether it made functions, an arrow above
 /// all: nothing else in a default needs the check that made it.
 #[derive(Clone, Copy)]
 pub(crate) struct OnceDone {
@@ -40,7 +40,7 @@ pub(in crate::body) fn check(cx: &mut Ctx, what: Once, check: impl FnOnce(&mut C
         check(cx);
         // (A std module's functions, loaded meanwhile, stay whatever is undone.)
         let made = cx.fn_defs[before..].iter().any(|d| !cx.collected(*d));
-        cx.rec.once_done.push(OnceDone { what, made });
+        cx.made.once.push(OnceDone { what, made });
     });
 }
 
@@ -71,9 +71,10 @@ pub(in crate::body) fn no_orphans(cx: &Ctx, d: DefId, refs: &[DefId]) {
         return;
     }
     if let Some(r) = refs.iter().find(gone) {
-        let name = |d: DefId| match cx.global(d) {
-            Some(g) => &g.name,
-            None => &cx.fn_info(d).name,
+        let name = |d: DefId| match (cx.global(d), cx.adt(d)) {
+            (Some(g), _) => &g.name,
+            (_, Some(a)) => &a.qual_name,
+            _ => &cx.fn_info(d).name,
         };
         panic!(
             "ICE: `{}` uses `{}`, which an undone check made",

@@ -67,7 +67,8 @@ fn kept(kind: &ItemKind, exported: bool) -> Option<ItemKind> {
                 body: ast::Block {
                     stmts: vec![],
                     span: f.body.span,
-                },
+                }
+                .into(),
                 overloads: f.overloads.clone(),
             })
         }

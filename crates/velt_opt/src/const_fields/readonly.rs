@@ -214,8 +214,8 @@ impl Scan {
                 }
             }
         }
-        if let Callee::Ptr { target, .. } = callee {
-            self.read(target);
+        if let Callee::Ptr(through) = callee {
+            self.read(&through.target);
         }
     }
 }

@@ -50,7 +50,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Span;
 
-use crate::copy_flow::{CopyFlow, Store};
+use crate::copy_flow::Store;
 use crate::ctx::Ctx;
 pub(crate) use crate::fresh_returns::Holder;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
@@ -79,7 +79,11 @@ pub(crate) mod record_views;
 mod record_widen;
 mod report;
 pub(crate) mod units_reached;
+mod view_uses;
+pub(crate) mod whole_copies;
 use report::{look_words, report_seen, report_write, with_notes};
+use view_uses::note_uses_of;
+pub(crate) use view_uses::{note_own_view_uses, note_view_uses};
 
 /// An assignment to field `name` of a value of type `ty` (`None`: a type parameter's, which may
 /// be any object type, or one written through `any`; an empty `name`: a key known only at run
@@ -317,34 +321,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         units_reached::drop_unreached(cx, &mut c);
         c
     };
-    // Which writes there are decides which objects may be views (`Ctx::views_changed`).
-    let views = &cx.object_impls.views;
-    if views.asked() || !views.generator_holders.is_empty() {
-        let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
-            .map(|m| m.file)
-            .collect();
-        cx.object_impls.views.writes = (writes.iter())
-            .filter(|w| !std.contains(&w.span.file))
-            .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
-            .collect();
-        if !cx.object_impls.views.given.is_empty() {
-            let dynamic: Vec<&Write> = (writes.iter())
-                .filter(|w| (w.dynamic || w.view) && !std.contains(&w.span.file))
-                .collect();
-            if !dynamic.is_empty() {
-                cx.object_impls.views.added_keys =
-                    crate::element_flow::added_keys(cx, &dynamic, dynamic_records);
-            }
-        }
-        cx.note_looked(&seen);
-        cx.note_written_records(&record_writes, &writes);
-        cx.note_uncopied();
-        if !cx.object_impls.views.elements.is_empty()
-            || !crate::element_flow::rows_targets(cx).is_empty()
-        {
-            cx.object_impls.views.element_writes = crate::element_flow::element_writes(cx, &writes);
-        }
-    }
+    note_uses_of(cx, (&writes, &record_writes), &seen, dynamic_records);
     // Writes through record views count for the freeze checks only (`Write::view`): in the
     // copy checks each would cost a walk of every value seen as `any`. And only where a record
     // can be a view at all: the program converts a dynamic value to one.
@@ -385,8 +362,12 @@ pub(crate) fn check(cx: &mut Ctx) {
     );
     let spans: Vec<(Span, TyId)> = copies.iter().map(|c| (c.span, c.to)).collect();
     let flow = match seen.iter().any(|s| matches!(s.2, Seen::Dynamic(_))) {
-        true => CopyFlow::new(cx, &spans),
-        false => CopyFlow::none(),
+        true => {
+            // Of std's unit, [`CopyFlow::new`] reads only the code the program has.
+            crate::body::lazy_std::prepare_walk(cx);
+            dynamic::Flow::of(spans)
+        }
+        false => dynamic::Flow::none(),
     };
     let lost = derived::lost_of(cx, &copies);
     let (spread_into, derived, spread_over) =
@@ -510,6 +491,8 @@ pub(crate) fn check(cx: &mut Ctx) {
         }
     }
     if !viewed.is_empty() {
+        // Read before the copies are written as views: the reports below still ask it.
+        flow.get(cx);
         let done = crate::object_views::convert_to_views(cx, &viewed);
         view_casts.extend(view_spreads::made(cx, &viewed, &done));
         // A conversion left a copy (no literal found for it) stays the error it was.
@@ -673,14 +656,54 @@ fn assigned<'w>(
     found
 }
 
-/// Are `a` and `b` one object type, as conversions see it?
+/// Are `a` and `b` one object type, as conversions see it? Also where they are only once laid out:
+/// an interface with a `readonly number[]` field is two steps from the type its objects have, its
+/// anonymous object type and that one's twin with a `number[]` (`Ctx::array_twins`).
 pub(crate) fn related(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
     crate::check_work::add_related();
-    a == b
-        || !alike::other_names(cx, a, b)
-            && (cx.canon(a) == cx.canon(b)
-                || cx.same_layout(a, b)
-                || alike::one_but_throws(cx, a, b))
+    if a == b || one_type(cx, a, b) {
+        return true;
+    }
+    let (x, y) = (laid_out(cx, a), laid_out(cx, b));
+    x == y || (x, y) != (a, b) && one_type(cx, x, y)
+}
+
+/// [`related`] of `a` and `b`, which are laid out as `x` and `y` ([`laid_out`]): for a caller that
+/// asks many pairs.
+pub(crate) fn related_as(cx: &mut Ctx, (a, x): (TyId, TyId), (b, y): (TyId, TyId)) -> bool {
+    crate::check_work::add_related();
+    a == b || x == y || one_type(cx, a, b) || (x, y) != (a, b) && one_type(cx, x, y)
+}
+
+fn one_type(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
+    !alike::other_names(cx, a, b)
+        && (cx.canon(a) == cx.canon(b) || cx.same_layout(a, b) || alike::one_but_throws(cx, a, b))
+}
+
+/// The type lowering sees for object type `t` (`crate::readonly`): an interface's is its anonymous
+/// object type, and read-only arrays are mutable ones.
+pub(crate) fn laid_out(cx: &mut Ctx, t: TyId) -> TyId {
+    // Without one, `one_type` already sees every pair.
+    if cx.array_twins.is_empty() {
+        return t;
+    }
+    let TyKind::Adt(d, args) = cx.ty.kind(t) else {
+        return t;
+    };
+    let (d, args) = (*d, args.clone());
+    let (plain, template) = match cx.readonly_twins.get(&d) {
+        Some((twin, template)) => (*twin, template.clone()),
+        None => (d, None),
+    };
+    let last = cx.array_twins.get(&plain).copied().unwrap_or(plain);
+    if last == d {
+        return t;
+    }
+    let args = match template {
+        Some(of) => of.into_iter().map(|x| cx.subst(x, &args)).collect(),
+        None => args,
+    };
+    cx.ty.intern(TyKind::Adt(last, args))
 }
 
 /// The object types a `===` operand of type `t` may be: `t` itself, the payload of `T | null`
