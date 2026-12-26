@@ -7,7 +7,7 @@
 import { Set } from "velt/collections/set";
 import { anyCallbackText, anyComparatorError, anyNoRegExpError } from "velt/lang/hooks/any_methods";
 import { anyIsRegExp, anyNeedsGlobalError } from "velt/lang/hooks/any_string_patterns";
-import { share } from "velt/lang/intrinsics";
+import { noInline, share } from "velt/lang/intrinsics";
 
 /** The check of [`anyArgOrThrow`] where no `catch` takes its error. */
 export function anyArgPass(v: any, name: string, given: bool, a: any): void {}
@@ -15,8 +15,9 @@ export function anyArgPass(v: any, name: string, given: bool, a: any): void {}
 /**
  * Throws the `TypeError` of `v.name(a)` for a first argument that an array's, a map's or a set's
  * method doesn't call, or a string's doesn't search for. Without an argument (`given`) `a` is any
- * value.
+ * value. Kept out of its callers: in one, it would keep the call it goes before from being compiled in.
  */
+@noInline
 export function anyArgOrThrow(v: any, name: string, given: bool, a: any): void {
   // A share of the value, which its text takes (`a` is borrowed, as `anyArgPass` borrows it).
   const arg: any = given ? share(a) : undefined;
