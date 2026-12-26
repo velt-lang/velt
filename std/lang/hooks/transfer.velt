@@ -28,23 +28,23 @@
 
 import { noInline, stateDrop } from "velt/lang/intrinsics";
 import { release, zeroed } from "#xfer-mem";
-import { CAP, clearMap, insert, KEEP, ld, lookup, st, TABLE, W } from "./transfer_table";
+import { CAP, clearMap, HEAD, KEEP, ld, lookup, note, st, TABLE, W } from "./transfer_table";
 
 /** What `xferFind` returns outside a transfer (never an object address: objects are aligned). */
 const NO_TRANSFER: usize = 1;
 
-// A transfer's block: its fields, one word each, after the table's three (transfer_table.velt).
+// A transfer's block: its fields, one word each, after the map's (transfer_table.velt).
 /** The deferred releases: `DEF_CAP` pairs of words, an object and its drop glue. */
-const DEF: usize = 24;
-const DEF_CAP: usize = 32;
-const DEF_LEN: usize = 40;
+const DEF: usize = HEAD;
+const DEF_CAP: usize = HEAD + 8;
+const DEF_LEN: usize = HEAD + 16;
 /** What the outermost begin asked for: 0, `KEEPS_CALLERS` or `KEEPS_MADE` (`xferKeeps`). */
-const MODE: usize = 48;
+const MODE: usize = HEAD + 24;
 /** The transfer suspended before this one (`SUSPENDED`), or 0. */
-const NEXT: usize = 56;
+const NEXT: usize = HEAD + 32;
 /** Not 0: a watched object is among the deferred (`WATCHED`). */
-const WATCHES: usize = 64;
-const BLOCK: usize = 72;
+const WATCHES: usize = HEAD + 40;
+const BLOCK: usize = HEAD + 48;
 
 /** Started by `xferKeepBegin`. */
 const KEEPS_CALLERS: usize = 1;
@@ -58,6 +58,12 @@ const KEEPS_MADE: usize = 2;
 const DEPTH = new ThreadLocal<u32>(0);
 /** In `DEPTH`: the copy under way stays on this thread. */
 const HERE: u32 = 0x8000_0000;
+/**
+ * The environment of the function value that is all the outermost begin transfers, or 0. A function
+ * that captured nothing that may lead to a function is reached once then, and is not looked up:
+ * compiled code reads this in line, as `DEPTH`.
+ */
+export const FN = new ThreadLocal<u64>(0);
 /** This thread's transfer block, made on first use and kept, or 0. */
 const CURRENT = new ThreadLocal<u64>(0);
 /** The transfers suspended while user code runs: the innermost's block, or 0. */
@@ -251,6 +257,19 @@ export function xferHereBegin(): void {
   DEPTH.set((outer == 0 ? HERE : outer) + 1);
 }
 
+/**
+ * Starts transferring one function value, whose environment is `env`: as `xferBegin`, and when it is
+ * the outermost one, `env` is known as all there is (`FN`).
+ */
+@noInline
+export function xferBeginFn(env: usize): void {
+  const outer = DEPTH.get();
+  DEPTH.set(outer + 1);
+  if (outer == 0) {
+    FN.set(env as u64);
+  }
+}
+
 /** 1 inside a transfer `xferKeepBegin` started, 2 inside one `xferShareBegin` started, else 0. */
 @noInline
 export function xferKeeps(): u8 {
@@ -273,6 +292,7 @@ export function xferEnd(): void {
     return;
   }
   DEPTH.set(0);
+  FN.set(0);
   const t = CURRENT.get() as usize;
   if (t != 0) {
     finish(t);
@@ -289,6 +309,7 @@ export function xferEndAll(): void {
     return;
   }
   DEPTH.set(0);
+  FN.set(0);
   const t = CURRENT.get() as usize;
   if (t != 0) {
     finish(t);
@@ -315,8 +336,7 @@ export function xferRecord(object: usize, copy: usize): void {
     return;
   }
   const t = current();
-  insert(t, object, copy);
-  insert(t, copy, copy);
+  note(t, object, copy);
 }
 
 /**
@@ -365,6 +385,7 @@ export function xferSuspend(): u32 {
     return 0;
   }
   DEPTH.set(0);
+  FN.set(0);
   const t = current();
   st(t + NEXT, SUSPENDED.get() as usize);
   SUSPENDED.set(t as u64);
