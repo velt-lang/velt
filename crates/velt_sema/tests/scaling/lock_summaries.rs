@@ -58,6 +58,9 @@ fn what_functions_store_is_found_in_steps_that_grow_with_the_program() {
         if let Err(e) = slopes_within(&sizes, &found, 1.1) {
             panic!("{name}: {e}");
         }
+        // A few a line: a look at every function (std has thousands) for each call is even, too.
+        let more = (found[3] - found[0]) / 140;
+        assert!(more < 10, "{name}: {more} steps for one more");
     }
     // A store of what no argument reaches tells nothing, and more code has no more types.
     let own = [20, 160].map(|n| steps(&stores(n, "new Row()")));
