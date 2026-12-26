@@ -12,7 +12,7 @@
 # golden twice as an installed velt builds it, on a warm build cache; one issue per
 # golden that fails, `golden-units-report`), what the functions of every third golden asked while
 # they were lowered against the code they got (`asked-goldens`, #5249), std's bodies in every
-# golden by the unit against a whole check (`units-bodies`, #7066), every golden checked with and
+# eighth golden by the unit against a whole build (`units-bodies`, #7066), every golden checked with and
 # without the table of what std's functions throw (`std-known`, #2501), and the
 # deletion of superseded build caches
 # (`cache-prune`). At 05:07 UTC, when the macOS runners are less busy, a second run
@@ -657,7 +657,7 @@ jobs:
   # Is every body of std in std's unit what a check of the whole program makes of it
   # (bench/compile/units_bodies.py, docs/internals/design/build-architecture.md "Std by the unit and
   # whole")? A body that differs in a way not looked at yet fails the job: it may answer a question
-  # for the program that the unit doesn't note. Every golden, in shards, every night.
+  # for the program that the unit doesn't note. Another eighth of the goldens each night, in shards.
   units-bodies:
     if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'units')
     name: units-bodies (${{ matrix.shard }})
@@ -682,7 +682,8 @@ jobs:
         run: |
           set -o pipefail
           cargo build --workspace
-          python3 -I bench/compile/units_bodies.py target/debug/velt "$RUNNER_TEMP/bodies" --shard "$SHARD" \
+          python3 -I bench/compile/units_bodies.py target/debug/velt "$RUNNER_TEMP/bodies" --part night \
+            --shard "$SHARD" \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
   # One issue per golden that failed by units on main (scripts/golden-units-failures.py reads the

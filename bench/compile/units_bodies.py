@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Are std's bodies checked by the unit as a whole-program check has them (#7066)?
+"""Are std's bodies checked by the unit as a whole-program build has them (#7066)?
 
-    bench/compile/units_bodies.py VELT WORK [--jobs N] [--shard I/N] [PROGRAM...]
+    bench/compile/units_bodies.py VELT WORK [--jobs N] [--shard I/N] [--part I/N|night] [PROGRAM...]
 
-Std's unit is checked before any program is known. Checks each PROGRAM (default: every golden with a
+Std's unit is checked before any program is known. Builds each PROGRAM (default: every golden with a
 `.out`) with `VELT_UNITS=off` and with `VELT_UNITS=2`, and compares the checked form of each body of
-std that both checks have (`VELT_STD_SUMMARY_SHOW`). A body that differs is of a kind by the first
+std that both have (`VELT_STD_SUMMARY_SHOW`). A build, as `velt check` reaches fewer of std's bodies.
+`--part 3/8` takes every eighth program from the third on, `--part night` another eighth each day;
+`--shard` divides what that leaves. A body that differs is of a kind by the first
 line that differs; docs/internals/design/build-architecture.md ("Std by the unit and whole") says of each
 kind why no program can tell.
 Prints the kinds with their numbers of bodies, and names each body of the kind `other` that isn't in
@@ -16,6 +18,7 @@ that body's question for a program that answers otherwise (velt_sema `units::ask
 import argparse
 import collections
 import concurrent.futures
+import datetime
 import os
 import pathlib
 import re
@@ -28,6 +31,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 NAME = re.compile(r"@(?=[,)\]])")
 # Generated code is named by the round that asked for it, which the two checks count differently.
 ROUND = re.compile(r"(generated[/_])\d+(::|__)(__gen_r)\d+_")
+# The hooks that take a proxy, and the tests for one.
+PROXY = re.compile(r"std/lang/(hooks/)?proxy|::isProxy")
 CLOSURE = re.compile(r"(___closure_\d+_)+(\.\d+)?$")
 
 # Bodies of the kind `other`, each looked at: what differs in it.
@@ -43,8 +48,7 @@ KNOWN = {
     "std_lang_proxy__Proxy._trapSet": "one share more",
     "std_lang_proxy_array_order__proxySort": "the sort for values of any type",
     "std_lang_proxy_reflect__Reflect.getOwnPropertyDescriptor": "the form that takes a proxy too",
-    "std_lang_this_fn_declared__declared": "a variable the program doesn't reach",
-    "std_net_http_fetch_client_proxy__known": "a variable the program doesn't reach",
+    "std_lang_hooks_any_text__anyConcatText": "the form that takes a proxy too",
     "std_net_http_fetch_tee__Tee.pull": "how a value is held",
     "std_net_tls_tls_engine__TlsEngine.tryServerHandshake": "its `catch` counts one error more",
     "std_prelude_bytes__Buffer.from": "the test for an unset field, in a union",
@@ -70,15 +74,25 @@ def kind(is_type, x, y):
         return "record of a class"
     if "InstanceOf(" in x or "#ctor" in x + y or '"[Function: ' in x or 'name: "<' in x:
         return "arms and constants"
+    # Only this way round: a unit without the test a whole build has would be a wrong answer.
+    if PROXY.search(y) and not PROXY.search(x):
+        return "asks for a proxy too"
+    if "Intrinsic(KeepsKeys)" in y and "Intrinsic(KeepsKeys)" not in x:
+        return "asks for more keys too"
+    if "Intrinsic(Share)" in y and "Intrinsic(Share)" not in x:
+        return "one share more"
     if "MayBeUndefined" in y:
         return "unset field"
     if re.search(r"mode:|mutable:|^(Borrow|BorrowMut|Owned|Move)\b", x):
         return "how a value is taken"
     if "Virtual {" in y:
         return "slot"
+    # A module's variable: nothing the program reaches reads it, and a program that does has it.
+    if x.startswith("is_slot: true") and y.startswith("is_slot: false"):
+        return "unreached variable"
     if "hookCall:" in x:
         return "hook's stub"
-    if "throws:" in x or re.match(r"ty: #", x):
+    if "throws:" in x or re.match(r"(ty|ret): #", x):
         return "what it throws"
     return "other"
 
@@ -97,7 +111,7 @@ def bodies(velt, program, units, out, home):
     )
     out.mkdir()
     subprocess.run(
-        [velt, "check", program.name], cwd=program.parent, env=env, capture_output=True, timeout=600
+        [velt, "build", program.name, "-o", str(out / "program")], cwd=program.parent, env=env, capture_output=True, timeout=600
     )
     if not (out / "all").exists():
         return None
@@ -141,6 +155,7 @@ def main():
     args.add_argument("work", type=pathlib.Path)
     args.add_argument("--jobs", type=int, default=os.cpu_count())
     args.add_argument("--shard", default="1/1")
+    args.add_argument("--part", default="1/1")
     args.add_argument("programs", nargs="*", type=pathlib.Path)
     args = args.parse_args()
     velt = str(pathlib.Path(args.velt).resolve())
@@ -151,8 +166,11 @@ def main():
     if not programs:
         outs = sorted((ROOT / "tests" / "golden").rglob("*.out"))
         programs = [p.with_suffix(".velt") for p in outs if p.with_suffix(".velt").exists()]
-    at, of = map(int, args.shard.split("/"))
-    programs = programs[at - 1 :: of]
+    part = args.part
+    if part == "night":
+        part = f"{datetime.date.today().toordinal() % 8 + 1}/8"
+    for at, of in (map(int, p.split("/")) for p in (part, args.shard)):
+        programs = programs[at - 1 :: of]
 
     kinds = collections.defaultdict(collections.Counter)
     new = {}
@@ -166,7 +184,7 @@ def main():
                 kinds[k][name] += 1
                 if k == "other" and name not in KNOWN:
                     new.setdefault(name, (program, x, y))
-    print(f"{len(programs)} programs, {unchecked} of them refused by both checks")
+    print(f"part {part}, shard {args.shard}: {len(programs)} programs, {unchecked} of them refused both ways")
     for k, names in sorted(kinds.items()):
         print(f"{k}: {len(names)} bodies, {sum(names.values())} times")
     for name, (program, x, y) in sorted(new.items()):

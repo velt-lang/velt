@@ -340,7 +340,7 @@ are, whether a value may be a proxy), the unit notes the question with the body
 (`crates/velt_sema/src/units/asked.rs`), and the body is checked again for a program that answers
 otherwise.
 
-`bench/compile/units_bodies.py` looks for a question nothing notes. It checks programs both ways and
+`bench/compile/units_bodies.py` looks for a question nothing notes. It builds programs both ways and
 compares the checked form of every body of std that both have. Those that differ are of these kinds,
 told by the first line that differs:
 
@@ -351,6 +351,10 @@ told by the first line that differs:
 | record of a class | the hooks and the table of a class | They name the same functions, some through such a slot. |
 | how a value is taken | a parameter borrowed, borrowed to change it, or owned; a value held as one that changes | The unit takes a parameter as declared, which allows at least what a whole check infers. It may cost a share. |
 | unset field | a test whether an array or a union is the `undefined` of a field not set | The unit always asks. Lowering takes the test out where the program has no such field. |
+| asks for a proxy too | the form of a hook that takes a proxy, or a test for one, which a whole build lacks | It costs the test. The other way round is `other`: a proxy would go unasked. |
+| asks for more keys too | a test whether an object keeps keys its type lacks, which a whole build lacks | It costs the test. |
+| one share more | a value shared where a whole build borrows or moves it | It costs the count. |
+| unreached variable | a module's variable that is a slot of the module state, or not yet | The program reaches no code that reads it. |
 | hook's stub | a call of a hook by its stub, or of the hook | Both are the same function. |
 | what it throws | the errors a body or a closure throws, and types with them | The unit counts at least those the program's own classes add; a body that gave a type to such errors is checked again. |
 | other | anything else | Each body is looked at and listed in the script. A new one fails the run. |
@@ -361,7 +365,8 @@ the program's code and lowering answer.
 
 It compares what std's generators wrote for the program too, such as the writer of a type's JSON. It
 sees only bodies its programs reach both ways, tells a body by its first difference alone, and has no
-packages. The nightly run takes every end-to-end test.
+packages. The nightly run takes another eighth of the end-to-end tests each night. A question
+that is noted and compared wrongly has its own test, crates/veltc/tests/units_questions.rs.
 
 ### Caches that exist
 
