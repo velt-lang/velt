@@ -475,8 +475,8 @@ impl FnLower<'_, '_> {
             self.any_exact_args = exact.get(k) == Some(&true);
             self.converting_arg(cint(k as i128 + 1, Ty::U64), |a| a.done.clone_from(&out));
             let v = match self.any_exact_args {
-                true => self.any_unbox_written(&ap, p),
-                false => self.any_unbox(&ap, any, p),
+                true => self.any_unbox_view_kept(&ap, p),
+                false => self.any_unbox_view(&ap, any, p),
             };
             self.any_exact_args = false;
             if !unit {

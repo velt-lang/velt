@@ -1,0 +1,25 @@
+// A property `Object.defineProperty` added to an object held as `any` is found after the type's own
+// members and before what every object has, whichever type the object is of.
+type Pair = { x: number; y: { z: number } };
+type Words = { one: string; two: string; three: string; four: string; five: string };
+
+function show(what: string, o: any): void {
+  console.log(what, o.added, o.twice(4), "added" in o, "gone" in o, o.gone, "toString" in o);
+  o.added = 6;
+  console.log(what, o.added, Object.keys(o).join());
+}
+
+const pair: any = { x: 1, y: { z: 2 } } as Pair;
+const words: any = { one: "1", two: "2", three: "3", four: "4", five: "5" } as Words;
+for (const o of [pair, words]) {
+  Object.defineProperty(o, "added", { value: 5, enumerable: false, writable: true });
+  Object.defineProperty(o, "twice", { value: (n: number) => n * 2 });
+}
+show("pair", pair);
+show("words", words);
+console.log(pair.y.z, words.three, words.x);
+try {
+  pair.nothing();
+} catch (e) {
+  console.log(e instanceof TypeError);
+}

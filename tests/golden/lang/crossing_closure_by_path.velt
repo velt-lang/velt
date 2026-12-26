@@ -1,0 +1,64 @@
+// A closure that changes a variable, in what the program gives its own `spawn` (#7121): at a place
+// whose type says that it is a function it is a copy, as documented, whatever else the value holds;
+// one reached through an `any` or `unknown` is reported while the maker still has the variable, as
+// JavaScript would show each change on both sides.
+// requires: unwinding
+import { catchPanic } from "velt/task";
+
+type Tagged = { f: () => number; tag: unknown };
+
+async function call(o: Tagged): Promise<number> {
+  return o.f();
+}
+
+async function callTag(o: Tagged): Promise<number> {
+  return (o.tag as () => number)();
+}
+
+async function callAny(f: any): Promise<number> {
+  return f();
+}
+
+async function first(o: { [k: string]: any }): Promise<number> {
+  return o.f();
+}
+
+async function size(m: Map<string, unknown>): Promise<number> {
+  return m.size;
+}
+
+async function both(o: { list: unknown[]; f: () => number }): Promise<number> {
+  return o.list.length + o.f();
+}
+
+function told(p: unknown): string {
+  return (p as Error).message.replace(/ \(at [^)]*\)/, "").replace(/: each.*/, "");
+}
+
+async function main() {
+  let n = 0;
+  const f = () => {
+    n += 1;
+    return n;
+  };
+  const ways: [string, () => Promise<number>][] = [
+    ["typed", async () => await spawn(call({ f, tag: 1 }))],
+    ["typed, a list", async () => await spawn(call({ f, tag: [1, "two"] }))],
+    // The part after an `unknown` is told of by its type again.
+    ["typed, after", async () => await spawn(both({ list: [1, "two", { a: 1 }], f }))],
+    ["tag", async () => await spawn(callTag({ f: () => 0, tag: f }))],
+    ["any", async () => await spawn(callAny(f))],
+    ["object in any", async () => await spawn(callAny(Object.assign(() => 0, { f })))],
+    ["record", async () => await spawn(first({ f }))],
+    ["map", async () => await spawn(size(new Map<string, unknown>([["f", f]])))],
+    ["typed, in a list", async () => await spawn(both({ list: [{ f }], f: () => 0 }))],
+  ];
+  for (const [name, way] of ways) {
+    try {
+      const got = await catchPanic(way);
+      console.log(name, "|", got, n);
+    } catch (p) {
+      console.log(name, "|", told(p), n);
+    }
+  }
+}

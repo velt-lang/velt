@@ -1,0 +1,15 @@
+ id="x" class="row" title="5"
+nothing a,b,c,d a,b,c,d
+delete ahead a,b,d a,b,d
+delete itself a,b,c,d 
+delete behind a,b,c,d b,c,d
+add a,b,c,d a,b,c,d,a!,b!,c!,d!
+delete and add ahead a,b,c,d a,c,d,b
+delete, add, delete a,b,c a,b,c
+array index a,b,c,d 7,a,b,c,d
+many keys a,b,c,d a,b,c,d,n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11,n12,n13,n14,n15,n16,n17,n18,n19
+all gone a a
+ b="2" c="3"  c="3" z="2" 
+aa6,ab6,ba6,bb6 a10,bundefined,c3 ac
+p p="1"q q="undefined"
+x ="1"y ="1"a key too long to be held inline ="32"a a="1"c c="1"

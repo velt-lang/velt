@@ -329,7 +329,7 @@ fn fill_body(cx: &mut Ctx, def: DefId, m: DefId, positions: &[usize], trailing: 
         let arg = match (positions.contains(&k), defaults.get(k).cloned().flatten()) {
             (true, Some(d)) => {
                 let target = own_tys.get(k).copied().unwrap_or(p.ty);
-                let e = match g.default_where_undefined(read, target, &d, &self_args) {
+                let e = match g.default_where_undefined(read, (target, p.mode), &d, &self_args) {
                     Ok(e) | Err(e) => e,
                 };
                 hoisted(&mut g, e, own_modes.get(k).copied(), &mut stmts)

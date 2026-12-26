@@ -1,0 +1,49 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// check: also with VELT_THREADS=1
+// A value installed after a worker copied an earlier install's state (#5224), as a second server
+// started after the first one served: it gets a snapshot of its own, of module state as it is at
+// its install, and its tasks reach the workers' copies of that one, with the same box its value
+// captured. The first install's tasks keep their copies, also on a worker that runs both, and so
+// do the tasks they spawn. package.velt lists this file in `workers.perWorker`.
+import { installOnWorkers, workerCount } from "velt/task";
+
+class Box {
+  n: number = 0;
+}
+
+let label = "first";
+const box = new Box();
+
+async function childLabel(): Promise<string> {
+  await yieldNow();
+  return label;
+}
+
+/** What a task of an install sees: module state, and whether its value's box is module state's. */
+async function look(f: () => Box): Promise<string> {
+  const b = f();
+  b.n += 1;
+  return `${label} ${box.n} ${b === box} ${await spawn(childLabel())}`;
+}
+
+async function main() {
+  box.n = 10;
+  const held = box;
+  const a = installOnWorkers((): Box => held);
+  const last = workerCount() - 1;
+  console.log(await a.spawnOn(last, look));
+  label = "second";
+  box.n = 20;
+  const b = installOnWorkers((): Box => held);
+  console.log(await b.spawnOn(last, look));
+  console.log(await a.spawnOn(last, look));
+  // Installs before any task of the last one ran share its snapshot.
+  label = "third";
+  const c = installOnWorkers((): Box => held);
+  const d = installOnWorkers((): Box => held);
+  console.log(await c.spawnOn(last, look), "|", await d.spawnOn(last, look));
+  console.log("main:", label, box.n);
+}
+
+await main();

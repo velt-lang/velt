@@ -231,26 +231,9 @@ fn with_moved(
     items[at].span = span;
     Some(
         (modules.iter().enumerate())
-            .map(|(k, s)| SourceModule {
-                path: s.path.clone(),
-                is_std: s.is_std,
-                package: s.package.clone(),
-                worker_class: s.worker_class,
-                extra: s.extra,
-                file: s.file,
-                ast: ast::Module {
-                    items: if k == root {
-                        items.clone()
-                    } else {
-                        s.ast.items.clone()
-                    },
-                    span: s.ast.span,
-                    jsx_import_source: s.ast.jsx_import_source.clone(),
-                    fn_names: s.ast.fn_names.clone(),
-                },
-                imports: s.imports.clone(),
-                jsx_runtime: s.jsx_runtime.clone(),
-                lazy_bodies: s.lazy_bodies.clone(),
+            .map(|(k, s)| match k == root {
+                true => s.with_items(items.clone()),
+                false => s.clone(),
             })
             .collect(),
     )
@@ -279,8 +262,8 @@ mod tests {
             worker_class: Default::default(),
             extra: false,
             file: FileId(0),
-            ast,
-            imports: vec![],
+            ast: ast.into(),
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies: Default::default(),
         };

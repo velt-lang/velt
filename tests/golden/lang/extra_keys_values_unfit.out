@@ -1,0 +1,41 @@
+y
+z
+s
+n
+6
+4 [ [ 'y', 1 ], [ 'z', 'zz' ], [ 's', [ 1, 2 ] ], [ 'n', 5 ] ]
+[ [ 'y', 1 ], [ 'z', 'zz' ], [ 'n', 5 ] ]
+y,z,s,n true
+y 1 changed
+z zz changed
+n 5 changed
+[
+  [ 'y', 'changed' ],
+  [ 'z', 'changed' ],
+  [ 's', 'changed' ],
+  [ 'n', 'changed' ]
+]
+y 1 n 5 y,z
+later y 1
+later z zz
+later n 5
+{ a: { x: 11 }, b: { x: 12 }, c: 'no' }
+y=1,z=zz,n=5
+a,11,b,c
+held y 1
+held z zz
+held n 5
+11,12,0
+yobject1,2
+wnumber2
+s
+y object
+w number
+{ y: [ 1, 2, 3 ], w: 2, s: 'str' }
+y 5
+y 2
+s new
+n 6
+y 2
+14
+2

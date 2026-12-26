@@ -445,13 +445,22 @@ impl<'h> Cx<'h> {
         if a.kind == AdtKind::Class || !a.fields.get(i as usize)?.presence {
             return None;
         }
-        let rank = a.fields[..i as usize].iter().filter(|f| f.presence).count() as u32;
+        if let Some(slots) = self.lay.presence.get(&t) {
+            return slots.get(i as usize).copied().flatten();
+        }
+        // All of the type's at once: a literal asks for each field.
         let stored = self
             .adt_field_tys(t)
             .into_iter()
             .filter(|&f| !self.is_unit(f))
             .count() as u32;
-        Some(stored + rank)
+        let flags = stored..;
+        let slots = a.fields.iter().scan(flags, |flags, f| {
+            Some(f.presence.then(|| flags.next()).flatten())
+        });
+        let slots: std::rc::Rc<[Option<u32>]> = slots.collect();
+        self.lay.presence.insert(t, slots.clone());
+        slots.get(i as usize).copied().flatten()
     }
 
     /// The VIR field index of the flag every store of field `i` of a `t` sets: the presence flag of an

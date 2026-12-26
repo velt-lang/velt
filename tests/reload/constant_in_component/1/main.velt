@@ -1,0 +1,29 @@
+// A component made at the start, whose setup ran once and gave the function that draws it: an edit
+// of a constant it draws with leaves it and what it holds as they are, as it leaves a table another
+// module filled at the start. (`--exe` mode restarts.)
+import { serve } from "http-server";
+import { look, note } from "./table";
+import { ACCENT, TITLE } from "./theme";
+
+type View = { name: string; draw: (mark: bool) => string };
+
+function component(name: string, setup: () => (mark: bool) => string): View {
+  note(name);
+  return { name, draw: setup() };
+}
+
+const Hello = component("hello", () => {
+  let marked = false;
+  return (mark) => {
+    marked ||= mark;
+    return `title ${TITLE.r} accent ${ACCENT.g} ${look(7)} ${marked ? "marked" : "new"}`;
+  };
+});
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    return new Response(Hello.draw(req.url.endsWith("/mark")));
+  });
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}

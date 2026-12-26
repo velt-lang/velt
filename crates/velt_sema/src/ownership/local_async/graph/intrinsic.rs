@@ -29,6 +29,7 @@ impl Walk<'_, '_> {
             }
             return self.unknown(e, to);
         }
+        self.g.spreads_extra |= matches!(i, Intrinsic::SpreadExtra);
         if matches!(i, Intrinsic::KeyWrite) {
             self.key_write(args);
         }

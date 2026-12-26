@@ -1,0 +1,12 @@
+<div a=1 title=a title of its own extra=1 list=[1,2]|a,title,extra,list|5|none|false true|->
+<div title=a title of its own extra=1 list=[1,2] z=2|title,extra,list,z|5|none|false true|->
+<div a=1 title=a title of its own extra=1 list=[1,2] z=2|a,title,extra,list,z|6|none|false true|->
+<div extra=1 title=a title of its own list=[1,2]|extra,title,list|4|none|false true|->
+<div title=after extra=after list=[1,2]|title,extra,list|4|none|false true|->
+<component a=7 title=a title of its own b=8 z=3|a,title,b,z,children|5|string|true true|k>
+a,at,z
+<div title=a title of its own extra=3 list=[1,2] between=0 more=4|title,extra,list,between,more|6|none|false true|->
+<div a=1 title=plain z=2|a,title,z|4|none|false true|-> <div title=a title of its own z=2|title,z|3|none|false true|->
+<div n=0 title=a title of its own even=0 z=0|n,title,even,z|5|none|false true|->
+<div n=1 title=a title of its own odd=1 z=1|n,title,odd,z|5|none|false true|->
+<div n=2 title=a title of its own even=2 z=2|n,title,even,z|5|none|false true|->

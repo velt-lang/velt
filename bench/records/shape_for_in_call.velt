@@ -1,0 +1,22 @@
+// Row for #379: `for...in` over a 4-key `Record<string, any>` literal whose body calls a function of
+// the program, as a renderer writes attributes. Count instructions (cachegrind), base and head
+// compiler with their std.
+function attribute(key: string, value: any): number {
+  return key.length + (typeof value === "string" ? value.length : 1);
+}
+
+function main() {
+  let t = 0;
+  for (let i = 0; i < 100000; i++) {
+    const props: Record<string, any> = { id: i, cls: "row", title: "t", on: true };
+    for (const k in props) {
+      if (k === "children") {
+        continue;
+      }
+      t += attribute(k, props[k]);
+    }
+  }
+  console.log(t);
+}
+
+main();

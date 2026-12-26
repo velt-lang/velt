@@ -1,0 +1,19 @@
+// A write that the object can't hold stops, not the conversion before it, and names the field (#6632).
+type Small = { a: { n: number }; b: number };
+class Inner {
+  n = 1;
+  k = 2;
+}
+class Outer {
+  a = new Inner();
+  b = 1;
+  z = 1;
+}
+function put(x: any): void {
+  const s: Small = x;
+  s.b = 4;
+  s.a.n = 3;
+  console.log(JSON.stringify(x));
+  s.a = { n: 5 };
+}
+put(new Outer());

@@ -72,3 +72,15 @@ pub(crate) fn instantiated_at(
     found.extend(noted.difference(&met));
     found
 }
+
+/// Is `e` a value std installs on the workers? It is kept as `unknown` in std's own list only
+/// (std/task/install.velt) and taken out as its own type: nothing is done with it through `any`.
+pub(super) fn installed(e: &crate::hir::Expr) -> bool {
+    let crate::hir::ExprKind::Call { callee, .. } = &e.kind else {
+        return false;
+    };
+    matches!(
+        callee,
+        crate::hir::Callee::Intrinsic(crate::hir::Intrinsic::WorkerInstall)
+    )
+}

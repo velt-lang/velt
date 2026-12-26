@@ -1,0 +1,3 @@
+action: start
+get /: card 5 170 new
+get /mark: card 5 170 marked
