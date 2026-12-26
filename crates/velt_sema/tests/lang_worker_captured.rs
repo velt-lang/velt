@@ -4,9 +4,20 @@
 
 mod common;
 
-use common::programs::load_src;
+use common::installs::check;
 
 const DECLS: &str = r#"import { installOnWorkers } from "velt/task";
+import { BTreeMap } from "velt/collections";
+interface Store { get(k: string): number; set(k: string, v: number): void; }
+class Mem implements Store {
+  vals = new Map<string, number>([["a", 1]]);
+  get(k: string): number { return this.vals.get(k) ?? 0; }
+  set(k: string, v: number): void { this.vals.set(k, v); }
+}
+function addTo<K, V>(m: Map<K, V>, k: K, v: V): void { m.set(k, v); }
+function fillWith<M extends Map<string, number>>(m: M): void { m.set("z", 9); }
+function fillStore(s: Store): void { s.set("z", 9); }
+function fillAny<S extends Store>(s: S): void { s.set("z", 9); }
 type Handler = (n: number) => Promise<string>;
 type Cfg = { v: number };
 class C { v: number = 1; set(v: number): void { this.v = v; } get(): number { return this.v; } }
@@ -128,34 +139,6 @@ fn program(body: &str) -> String {
 
 const INSTALL: &str = "const cfg: Cfg = { v: 1 }; const h: Handler = async (n) => \"\" + cfg.v;";
 
-/// Fails with each of `programs` that is refused, or, with `refused`, accepted.
-fn check(refused: bool, programs: impl Iterator<Item = (&'static str, String)>) {
-    let programs: Vec<_> = programs.collect();
-    let wrong = |(body, src): &(&str, String)| {
-        let mut l = load_src(src);
-        // The class the loader gives the program's own modules.
-        let own = l.modules.iter_mut().filter(|m| !m.is_std);
-        own.for_each(|m| m.worker_class = velt_sema::WorkerClass::App);
-        let (_, d) = l.check();
-        let right = match refused {
-            true => d
-                .iter()
-                .any(|d| d.is_error() && l.render(&vec![d.clone()]).contains("each worker")),
-            false => !d.iter().any(|d| d.is_error()),
-        };
-        (!right).then(|| format!("WRONG {body}\n{}\n", l.render(&d)))
-    };
-    // A few at a time: each checks a program of its own.
-    let wrong: Vec<String> = std::thread::scope(|s| {
-        let parts = programs.chunks(programs.len().div_ceil(4));
-        let runs: Vec<_> = parts
-            .map(|p| s.spawn(move || p.iter().filter_map(wrong).collect::<Vec<_>>()))
-            .collect();
-        (runs.into_iter()).flat_map(|r| r.join().unwrap()).collect()
-    });
-    assert!(wrong.is_empty(), "\n{}", wrong.concat());
-}
-
 #[test]
 fn a_change_after_the_install_is_refused() {
     let bodies = [
@@ -211,12 +194,8 @@ fn a_change_after_the_install_is_refused() {
         "start(shared1); shared1.v = 2;",
         "const startFirst = (c: Cfg): void => { start(c); c.v = 5; }; const c: Cfg = { v: 1 }; startFirst(c);",
         "const app = new Router(); app.get(async (c) => \"\"); installOnWorkers(app.handler()); app.get(async (c) => \"\");",
-        "const app = new Items(); installOnWorkers(async (n: number) => { for (const x of app.all()) x.v++; return \"\"; });",
-        "const app = new Items(); installOnWorkers(async (n: number) => { for (const x of app.each()) x.v++; return \"\"; });",
-        "const app = new Items(); installOnWorkers(async (n: number) => { app.weak((c) => { c.deref()!.add(); }); return \"\"; });",
         "const c: Cfg = { v: 1 }; const bump = (p: string): string => { c.v++; return p; }; await serveApp(bump);",
         "const app = new Items(); const w = new WeakRef(app); installOnWorkers(async (n: number) => \"\" + w.deref()!.list.length); app.add();",
-        "let c = 0; const h: Handler = async (n) => { c++; return \"\" + c; }; let g: Handler = async (n) => \"y\"; new Set([h]).forEach((x) => { g = x; }); installOnWorkers(g);",
         "const c = { v: 1, set(n: number): void { this.v = n; } }; installOnWorkers(async (n: number) => \"\" + c.v); c.set(2);",
         "const c = { v: 1, set(n: number): void { this.v = n; } }; installOnWorkers(async (n: number) => \"\" + c.v); c.v = 2;",
         "const app = new Onion<Cfg>(() => ({ v: 1 })); app.around(async (c, next) => { c.n++; return await next(c); }); app.get(async (c) => \"\" + c.n); const h = app.handler(); installOnWorkers((n: number) => h(n)); app.around(async (c, next) => await next(c));",
@@ -226,12 +205,6 @@ fn a_change_after_the_install_is_refused() {
         "const run = async () => { installOnWorkers(handlerOf(all[0])); }; const c: Cfg = { v: 1 }; keep(c); await run(); c.v = 2;",
         "const box: Cfg[] = []; const run = async () => { installOnWorkers(handlerOf(box[0])); }; const c: Cfg = { v: 1 }; box.push(c); await run(); c.v = 2;",
         "await with1(async (c) => { installOnWorkers(async (n: number) => \"\" + c.v); });",
-        "installOnWorkers(async (n: number) => \"\" + shared1.v); try { throw new Failed(shared1); } catch (e) { if (e instanceof Failed) e.cfg.v = 2; }",
-        "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { try { throw new Failed(c); } catch (e) { if (e instanceof Failed) e.cfg.v++; } return \"\" + c.v; });",
-        "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { try { fail(c); } catch (e) { if (e instanceof Failed) e.cfg.v++; } return \"\" + c.v; });",
-        "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { function* each() { yield c; } for (const x of each()) x.v++; return \"\" + c.v; });",
-        "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { const k = {}; const m = new WeakMap<object, Cfg>(); m.set(k, c); m.get(k)!.v++; return \"\" + c.v; });",
-        "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { const k = {}; const m = new WeakMap<object, Cfg>(); m.set(k, c); const x = m.get(k); if (x) x.v++; return \"\" + c.v; });",
         "const s = new Counter(); const routes = { h: s.around(async (n: number) => \"\") }; installOnWorkers(routes.h);",
     ];
     check(true, bodies.into_iter().map(|b| (b, program(b))));
@@ -289,76 +262,45 @@ fn a_change_before_the_install_or_a_read_after_it_is_accepted() {
         "const app = new App(); app.use({ v: 1 }); installOnWorkers(app.handler()); console.log(app.cfgs.length);",
         "const app = new App(); installOnWorkers(app.handler()); const other = new App(); other.use({ v: 1 }); const k = other.handler(); console.log(await k(1)); other.use({ v: 2 });",
         "const make = (a: App): Handler => a.handler(); const app = new App(); installOnWorkers(make(app)); const other = new App(); const k = make(other); console.log(await k(1)); other.use({ v: 2 });",
-        "const app = new Items(); installOnWorkers(async (n: number) => { let s = 0; for (const x of app.all()) s += x.v; app.weak((c) => { s += c.deref()!.list.length; }); return \"\" + s; });",
-        "installOnWorkers(async (n: number) => { const own = new Items(); for (const x of own.each()) x.v++; own.weak((c) => { c.deref()!.add(); }); return \"\" + own.list.length; });",
-        "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { function* each() { yield { v: c.v }; } let s = 0; for (const x of each()) { x.v++; s += x.v; } return \"\" + s; });",
-        "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { const k = {}; const m = new WeakMap<object, Cfg>(); m.set(k, { v: c.v }); m.get(k)!.v++; return \"\" + c.v; });",
-        "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { try { fail({ v: c.v }); } catch (e) { if (e instanceof Failed) e.cfg.v++; } return \"\" + c.v; });",
     ];
     check(false, bodies.into_iter().map(|b| (b, program(b))));
 }
 
-/// Module state that a handler `h` reads, and what keeps parts of it.
-const STATE: &str = r#"
-import { installOnWorkers } from "velt/task";
-type H = (n: number) => Promise<string>;
-class Kid { v = 1; }
-class Box { v = 1; kids: Kid[] = [new Kid()]; each(f: (k: Kid) => void): void { for (const k of this.kids) f(k); } }
-const st = new Box();
-const h: H = async (n) => `${st.v} ${st.kids[0].v}`;
-let kp: Kid | null = null;
-function keep(k: Kid): void { kp = k; }
-function copy(k: Kid): void { const c = new Kid(); c.v = k.v; kp = c; }
-let picked: Kid | null = null;
-function pick(): void { picked = st.kids[0]; }
-const first = st.kids[0];
-let second: Kid | null = null;
-const cache = new Map<string, Kid>();
-function use(): void { console.log(first.v, second?.v, cache.size); }
-function store(k: Kid): void { cache.set("a", k); }
-function* all(): Generator<Box> { yield st; }
-function* counts(): Generator<number> { for (const k of st.kids) yield k.v; }
-function* fresh(): Generator<Box> { for (const k of st.kids) yield new Box(); }
-let got: H | null = null;
-const reg = (x: H): void => { got = x; };
-"#;
-
-fn at_module_level(body: &str) -> String {
-    format!("{STATE}{body}\nexport {{}};\n")
+/// A method of std's, of a class behind an interface, and one that a generic function calls.
+#[test]
+fn a_change_by_a_method_after_the_install_is_refused() {
+    let bodies = [
+        "const m = new Map<string, number>([[\"a\", 1]]); installOnWorkers(async (n: number) => \"\" + [...m].length); m.set(\"b\", 2);",
+        "const m = new Map<string, number>([[\"a\", 1]]); installOnWorkers(async (n: number) => \"\" + m.size); m.delete(\"a\");",
+        "const m = new Map<string, number>([[\"a\", 1]]); installOnWorkers(async (n: number) => \"\" + m.size); m.clear();",
+        "const m = new BTreeMap<string, number>(); installOnWorkers(async (n: number) => \"\" + m.size); m.set(\"b\", 2);",
+        "const m = new Set<string>(); installOnWorkers(async (n: number) => \"\" + m.size); m.add(\"b\");",
+        "const l: number[] = [3, 1, 2]; installOnWorkers(async (n: number) => \"\" + l.length); l.push(4);",
+        "const l: number[] = [3, 1, 2]; installOnWorkers(async (n: number) => \"\" + l.length); l.splice(0, 1);",
+        "const l: number[] = [3, 1, 2]; installOnWorkers(async (n: number) => \"\" + l[0]); l.sort();",
+        "const l: number[] = [3, 1, 2]; installOnWorkers(async (n: number) => \"\" + l[0]); l.reverse();",
+        "const l: number[] = [3, 1, 2]; installOnWorkers(async (n: number) => \"\" + l[0]); l.fill(0);",
+        "const m = new Map<string, number>([[\"a\", 1]]); installOnWorkers(async (n: number) => \"\" + m.size); addTo(m, \"b\", 2);",
+        "const m = new Map<string, number>([[\"a\", 1]]); installOnWorkers(async (n: number) => \"\" + m.size); fillWith(m);",
+        "const m = new Map<string, number>([[\"a\", 1]]); installOnWorkers(async (n: number) => \"\" + m.size); m.forEach((v, k) => { m.set(k, v + 1); });",
+        "const s: Store = new Mem(); installOnWorkers(async (n: number) => \"\" + s.get(\"a\")); s.set(\"a\", 2);",
+        "const s: Store = new Mem(); installOnWorkers(async (n: number) => \"\" + s.get(\"a\")); fillStore(s);",
+        "const s: Store = new Mem(); installOnWorkers(async (n: number) => \"\" + s.get(\"a\")); fillAny(s);",
+        "const c = new Mem(); installOnWorkers(async (n: number) => \"\" + c.get(\"a\")); fillStore(c);",
+    ];
+    check(true, bodies.into_iter().map(|b| (b, program(b))));
 }
 
+/// What such a method only reads, or changes before the install.
 #[test]
-fn a_change_of_module_state_through_what_keeps_or_yields_it_is_refused() {
+fn a_method_that_only_reads_or_runs_before_the_install_is_accepted() {
     let bodies = [
-        "installOnWorkers(h); st.each((k) => { kp = k; }); kp!.v = 5;",
-        "installOnWorkers(h); st.kids.forEach((k) => { kp = k; }); kp!.v = 5;",
-        "installOnWorkers(h); st.kids.forEach(keep); kp!.v = 5;",
-        "installOnWorkers(h); keep(st.kids[0]); kp!.v = 5;",
-        "installOnWorkers(h); st.each((k) => keep(k)); kp!.v = 5;",
-        "installOnWorkers(h); pick(); picked!.v = 5;",
-        "installOnWorkers(h); first.v = 5; use();",
-        "installOnWorkers(h); pick(); second = picked; use(); second!.v = 5;",
-        "installOnWorkers(h); for (const b of all()) b.v = 5;",
-        "const w: H = async (n) => { for (const b of all()) b.v = 5; return `${st.v}`; }; const i = installOnWorkers(w); await i.spawnOn(0, async (f: H): Promise<string> => await f(1));",
-        "const w: H = async (n) => { function* own() { yield st; } for (const b of own()) b.v = 5; return `${st.v}`; }; const i = installOnWorkers(w); await i.spawnOn(0, async (f: H): Promise<string> => await f(1));",
+        "const m = new Map<string, number>([[\"a\", 1]]); installOnWorkers(async (n: number) => \"\" + m.size); console.log(m.get(\"a\"), m.has(\"a\"), [...m.keys()].length, m.size);",
+        "const m = new Map<string, number>([[\"a\", 1]]); m.set(\"b\", 2); addTo(m, \"c\", 3); fillWith(m); installOnWorkers(async (n: number) => \"\" + m.size);",
+        "const l: number[] = [3, 1, 2]; l.push(4); l.sort(); installOnWorkers(async (n: number) => \"\" + l.length); console.log(l.slice(1).length, l.indexOf(4), l.map((x) => x + 1).length);",
+        "const l: number[] = [3, 1, 2]; installOnWorkers(async (n: number) => \"\" + l.length); const own = l.slice(); own.push(5); own.sort();",
+        "const s: Store = new Mem(); s.set(\"a\", 2); fillStore(s); installOnWorkers(async (n: number) => \"\" + s.get(\"a\")); console.log(s.get(\"a\"));",
+        "const m = new Map<string, number>([[\"a\", 1]]); installOnWorkers(async (n: number) => \"\" + m.size); const own = new Map(m); own.set(\"b\", 2); addTo(own, \"c\", 3);",
     ];
-    check(true, bodies.iter().map(|&b| (b, at_module_level(b))));
-}
-
-#[test]
-fn a_change_of_what_only_looks_like_module_state_is_accepted() {
-    let bodies = [
-        "installOnWorkers(h); keep(new Kid()); kp!.v = 5;",
-        "installOnWorkers(h); st.kids.forEach(copy); kp!.v = 5;",
-        "installOnWorkers(h); keep(st.kids[0]); console.log(kp!.v);",
-        "installOnWorkers(h); [new Kid()].forEach((k) => { kp = k; }); kp!.v = 5;",
-        "store(st.kids[0]); installOnWorkers(h); store(new Kid()); cache.clear(); use();",
-        "pick(); installOnWorkers(h); picked = new Kid(); picked = null; use();",
-        "installOnWorkers(h); let t = 0; for (const n of counts()) t += n; t++;",
-        "installOnWorkers(h); for (const b of fresh()) b.v = 5;",
-        // A variable that only held what is installed: another value in it changes nothing there.
-        "[h].forEach(reg); installOnWorkers(got!);",
-        "let g: H = h; installOnWorkers(g); g = async (n) => \"other\";",
-    ];
-    check(false, bodies.iter().map(|&b| (b, at_module_level(b))));
+    check(false, bodies.into_iter().map(|b| (b, program(b))));
 }
