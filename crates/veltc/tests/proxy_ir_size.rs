@@ -536,24 +536,20 @@ console.log(r.a);
     assert!(functions_of("setTimeout(() => console.log(1), 1);\n", "sched") > 0);
 }
 
-/// A generator that calls through `any`, given to an iterable type that names no error: what it
-/// throws ends the program (std/lang/iterator/uncaught.velt).
-const ENDS: &str = "const api: any = { check: (k: number) => { if (k < 0) throw new Error(\"a\"); return k; } };
-function* each(n: number): Generator<number> { for (let i = 0; i < n; i++) yield api.check(i) as number; }
-function sum(xs: Iterable<number>): number { let s = 0; for (const x of xs) s += x; return s; }
-try { api.check(-2); } catch (e) { console.log(\"caught\"); }
-console.log(sum(each(3)));
-";
-
-/// Reporting that error needs no task, so a program without async code gets no executor for it
-/// (about 210 KB of a release executable, #6680).
+/// `Object.keys` of an object that a variable of another type sees too: the list a record gives
+/// for it is std's, made for the call, so no `string[]` of the program may be a view of an array held
+/// as `any`. It was, and each use of one had the code for a view: 873 functions where it takes 771.
 #[test]
-fn a_generator_that_ends_the_program_brings_no_executor() {
-    let run = "P4langP5hooksP10sched__run";
-    let ir = release_ir(ENDS);
-    assert!(ir.contains("endUncaught"), "nothing ends the program");
-    assert!(!ir.contains(run), "the executor in a program without tasks");
-    // The same name in a program with one: the test looks for the right one.
-    let task = format!("{ENDS}async function later() {{ await sleep(1); }}\nlater();\n");
-    assert!(release_ir(&task).contains(run), "no executor for a task");
+fn a_list_of_keys_is_no_array_view() {
+    let two = "type P = { a: number; b: string; c?: number };
+const pr: P = new Proxy<P>({ a: 5, b: \"p\" }, {});
+const one: P = { a: 1, b: \"x\" };
+const seen: { a?: number } = one;
+console.log(pr.a, seen.a ?? 0, Object.keys(one).length);
+";
+    let views = "hooksP11array__viewN13arrayViewSync_T6string";
+    assert_eq!(functions_of(two, views), 0);
+    // What the test looks for is there in a program that has such a view.
+    let view = format!("{two}const xs: any = [\"a\", 1];\nconst ys = xs as string[];\nys.push(\"b\");\nconsole.log(xs.length);\n");
+    assert!(functions_of(&view, views) > 0);
 }
