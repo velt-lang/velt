@@ -333,7 +333,9 @@ impl Ctx<'_> {
         if (sources.iter()).any(|s| !matches!(self.ty.kind(*s), TyKind::Adt(..))) {
             return true;
         }
-        (0..self.info.len()).any(|i| {
+        // The interfaces of the modules the program has: by units, std's unit holds every module.
+        let ifaces = crate::body::lazy_std::defs_of(self, crate::units::kind::IFACE);
+        ifaces.into_iter().any(|i| {
             let iface = DefId(i as u32);
             self.iface(iface).is_some_and(|x| !x.methods.is_empty())
                 && (sources.iter()).any(|s| match self.ty.kind(*s) {

@@ -236,7 +236,7 @@ impl Cx<'_> {
     /// The layout of a hidden wrapper's environment (`KIND_HIDDEN_WRAP`): the header, the wrapped
     /// value and the entry.
     pub(in crate::lower) fn hidden_wrapper_env_agg(&mut self) -> AggId {
-        crate::lower::record::answer("hidden_wrapper_env", (), || {
+        crate::lower::record::answer("hidden_wrapper_env", (), |_| {
             self.find_hidden_wrapper_env_agg()
         })
     }
@@ -255,7 +255,7 @@ impl Cx<'_> {
     /// The layout every wrapper's environment starts with: the header and the wrapped value (a
     /// function value or an `any`, two words either way).
     pub(in crate::lower) fn wrapper_env_agg(&mut self) -> AggId {
-        crate::lower::record::answer("wrapper_env", (), || self.find_wrapper_env_agg())
+        crate::lower::record::answer("wrapper_env", (), |_| self.find_wrapper_env_agg())
     }
 
     fn find_wrapper_env_agg(&mut self) -> AggId {
@@ -396,7 +396,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// With one error type for all, rest entry `e` is called as a value of its own type
     /// (`any_apply_rest`, `Intrinsic::RestOf`): both must say the same of whether it throws.
     fn entry_meets_type(&mut self, e: DefId) {
-        let Some(ty) = self.cx.can_throw().closure_type(e) else {
+        let Some(ty) = self.cx.closure_type(e) else {
             return;
         };
         let ty = self.sub(ty);

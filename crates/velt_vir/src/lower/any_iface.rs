@@ -6,12 +6,12 @@
 //! sema made for `I<B>` (velt_sema `iface_adapt_dynamic.rs`) at `A`, as Node keeps the object.
 //!
 //! The conversion is the glue `AnyIface` of `I<B>`, `(data, desc, out) -> bool`: one comparison
-//! of the `any`'s descriptor per type converting to `I<B>`, each with that type's own
-//! implementation and arguments. A value of another type converts through none of them (the
-//! caller then reports a `TypeError`). The types are those the program's `any` values may hold
-//! (`facts.dyn_types`), and, for a class that doesn't implement the interface, its subclasses that
-//! do, whose objects it may be holding (told by their own table, any_subclass.rs, #5673). They are known only once everything else is lowered: the glue is
-//! built last and again whenever more such types appeared ([`Cx::build_iface_glues`]).
+//! of the `any`'s descriptor per type converting to `I<B>`, each with that type's implementation
+//! and arguments. A value of another type converts through none (the caller reports a `TypeError`).
+//! The types are those the program's `any` values may hold (`facts.dyn_types`), and, for a class
+//! that doesn't implement the interface, its subclasses that do (told by their own table,
+//! any_subclass.rs, #5673). They are known once all else is lowered: the glue is built last and
+//! again whenever more such types appeared ([`Cx::build_iface_glues`]).
 
 use velt_sema::hir::{DefId, TyId, TyKind};
 
@@ -21,12 +21,10 @@ use super::record::Say;
 use super::{Cx, FnLower, ScopeKind, VtableKey, Work};
 use crate::vir::{self, BinOp, Callee, Const, Operand, Place, Rvalue, Terminator, Ty};
 
-/// The most types converting without an adapter that each get code of their own.
-const SHARED_FROM: usize = 8;
+const SHARED_FROM: usize = 8; // The most types without an adapter that get code of their own.
 
-/// How a value of one concrete type converts to the target: its implementation and the type
-/// (it or a base class) the implementation is for, and the adapter to the target's arguments
-/// (its implementation, its instance, the wrapped interface type).
+/// How a value of one type converts to the target: its implementation and the type (it or a base)
+/// that is for, and the adapter to the target's arguments (implementation, instance, wrapped type).
 struct Source {
     desc_ty: TyId,
     /// The subclass of `desc_ty` the object must be of, where `desc_ty` itself doesn't convert.
@@ -57,7 +55,7 @@ impl Cx<'_> {
         let fit = self.ext_impl_for(iface, None, t)?;
         let unknown = self.intern(TyKind::Error);
         let xs: Vec<TyId> = fit.binds.iter().map(|b| b.unwrap_or(unknown)).collect();
-        let args = self.hir.all_impls()[fit.index as usize].iface_args.clone();
+        let args = self.hir.imp(fit.index).iface_args.clone();
         let from: Vec<TyId> = args.iter().map(|a| self.subst(*a, &xs)).collect();
         from.iter()
             .all(|a| self.closed(*a, 0))
@@ -81,8 +79,7 @@ impl Cx<'_> {
                 if self.hir.extension_impls().contains_key(&j) {
                     continue;
                 }
-                let j = j as usize;
-                let imp = &self.hir.all_impls()[j];
+                let imp = self.hir.imp(j);
                 if imp.iface != iface || self.is_adapter(imp.ty) || self.is_dynamic(imp.ty) {
                     continue;
                 }
@@ -91,10 +88,10 @@ impl Cx<'_> {
                     let ty = self.canon(ty); // As the value's is (can_throw/).
                     let args: Vec<TyId> = args.iter().map(|a| self.canon(*a)).collect();
                     if ty == cur && args.as_slice() == to {
-                        return Some((j as u32, cur, args));
+                        return Some((j, cur, args));
                     }
                     if ty == cur && first.is_none() {
-                        first = Some((j as u32, cur, args));
+                        first = Some((j, cur, args));
                     }
                     continue;
                 }
@@ -104,7 +101,7 @@ impl Cx<'_> {
                 if let Some(xs) = self.identity_instance(ty, n, cur) {
                     let from: Vec<TyId> = args.iter().map(|a| self.subst(*a, &xs)).collect();
                     if from.iter().all(|a| self.closed(*a, 0)) {
-                        return Some((j as u32, cur, from));
+                        return Some((j, cur, from));
                     }
                 }
             }

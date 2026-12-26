@@ -259,6 +259,7 @@ fn build(
     body::lazy_std::walk_throws(&mut cx);
     let mut unchecked = finalize::build_defs(&mut cx);
     unchecked.extend(body::lazy_std::units_unreached_hooks(&mut cx));
+    unchecked.retain(|d| !cx.entries.contains_key(d));
     let built = cx.info.len();
     let hooks_demanded = body::lazy_std::hooks_demanded(&mut cx);
     finalize::build_late_adts(&mut cx, built);
@@ -266,6 +267,13 @@ fn build(
     // Nothing lowers a check's program: the std definitions it never read stay unread.
     if cx.lazy.check_only && cx.units_stage == crate::units::Stage::App {
         cx.defs.absent_unread();
+    }
+    // Nor does anything read its functions' code from here on: what a check asks of the program
+    // (its C declarations and libraries) is in the declarations. Without it the passes below,
+    // which write down what lowering reads of the code, have nothing to go through.
+    let declared_only = cx.lazy.check_only && std::env::var_os("VELT_STD_SUMMARY").is_none();
+    if declared_only {
+        cx.defs.leave_out_code();
     }
     cx.pair_literal_views();
     let instances: Vec<_> = generated.keys().cloned().collect();
@@ -276,7 +284,10 @@ fn build(
     let instances = crate::key_order_shapes::shape_orders(&cx, &cx.key_orders);
     cx.key_orders.extend(instances);
     cx.debug_distinct_variants();
-    let module_state = module_state::build(&mut cx, entry);
+    let module_state = match declared_only {
+        true => None,
+        false => module_state::build(&mut cx, entry),
+    };
     let type_ops = type_level::lowered_ops(&mut cx);
     let anon_shapes = anon::concrete_shapes(&cx);
     let union_shapes = anon::concrete_unions(&cx);
@@ -287,7 +298,10 @@ fn build(
     let (upcasts, upcast_impls) = cx.upcast_tables();
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
-    let live = body::lazy_std::live_defs(&mut cx, &unchecked);
+    let live = match declared_only {
+        true => None,
+        false => body::lazy_std::live_defs(&mut cx, &unchecked),
+    };
     let mut any_call_names = any_call_names;
     any_call_names.extend(body::lazy_std::program_notes(&cx));
     let any_calls_throw = cx.any_calls_flagged();
@@ -324,6 +338,9 @@ fn build(
     let ends_uncaught = crate::throws::common::ends_uncaught(&cx);
     let ctx::Ctx {
         ty,
+        info,
+        scopes,
+        unit_sums,
         defs,
         diags,
         impls,
@@ -351,6 +368,9 @@ fn build(
         object_impls,
         ..
     } = cx;
+    if declared_only {
+        std::mem::forget((info, scopes, unit_sums));
+    }
     let any_fn_views = fn_views.into_program();
     let object_views = (object_impls.views).into_program(extended, string_sites);
     let mut program = hir::Program {
@@ -416,7 +436,7 @@ fn build(
         unchecked: unchecked.into_iter().collect(),
         named_errors: named_errors.into_iter().collect(),
         entries: std::mem::take(&mut cx.entries).into_iter().collect(),
-        entry_facts: std::mem::take(&mut cx.entry_facts),
+        entry_facts: std::mem::take(&mut cx.entry.facts),
         hooks_demanded,
         live: live.map(|l| l.into_iter().collect()),
         any_fn_views,

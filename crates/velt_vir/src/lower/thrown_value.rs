@@ -3,7 +3,7 @@
 
 use super::FnLower;
 use crate::vir::{Operand, Place};
-use velt_sema::hir::{self, DefId, TyId, TyKind};
+use velt_sema::hir::{DefId, TyId, TyKind};
 
 /// The class's name, and the name its module notes where a program can make one.
 const CLASS: &str = "std/lang/hooks/thrown::ThrownValue";
@@ -44,9 +44,7 @@ impl FnLower<'_, '_> {
         if !is_root || !self.cx.std_used(USED) {
             return None;
         }
-        let defs = self.cx.hir.all_defs();
-        let named = |d: &hir::Def| matches!(d, hir::Def::Adt(a) if a.name == CLASS);
-        let class = DefId(defs.iter().position(named)? as u32);
+        let class = self.cx.class_named(CLASS)?;
         let fields = &self.cx.adt_def(class).fields;
         let index = fields.iter().position(|f| f.name == "value")?;
         Some((class, index as u32, fields[index].ty))

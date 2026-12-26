@@ -40,6 +40,7 @@ use crate::body::{FnCx, LocalKind, Want};
 use crate::ctx::{Ctx, Item};
 use crate::hir::{self, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
+use crate::units::asked::Question;
 
 /// The functions of JavaScript's `Object` that Velt doesn't have yet (`keys`, `values`,
 /// `entries` and the ones here are handled).
@@ -559,7 +560,9 @@ impl FnCx<'_, '_> {
         let TyKind::Dyn(i, _) = *self.cx.ty.kind(t) else {
             return false;
         };
-        let impls: Vec<(TyId, DefId)> = self.cx.impls.iter().map(|m| (m.ty, m.iface)).collect();
+        let impls: Vec<(TyId, DefId)> = (self.cx.impls_asked(Question::Implementers(i)).iter())
+            .map(|m| (m.ty, m.iface))
+            .collect();
         let mut any = false;
         for (m, j) in impls {
             if !(j == i || self.cx.iface_extends_def(j, i, 0)) {

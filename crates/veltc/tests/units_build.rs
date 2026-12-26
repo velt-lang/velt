@@ -152,7 +152,7 @@ fn a_build_by_units_has_the_functions_of_one_checked_whole() {
         cmd.args(["build", file, "--emit", "vir"])
             .current_dir(dir.path())
             .env("VELT_BUILD_CACHE", "off")
-            .env_remove("VELT_UNITS");
+            .env("VELT_UNITS", "off");
         if units {
             cmd.env("VELT_UNITS", "2");
         }
@@ -651,7 +651,7 @@ fn a_check_by_units_generates_the_code_of_earlier_rounds_once() {
         if units {
             cmd.env("VELT_UNITS", "2");
         } else {
-            cmd.env_remove("VELT_UNITS");
+            cmd.env("VELT_UNITS", "off");
         }
         let out = cmd.output().unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);

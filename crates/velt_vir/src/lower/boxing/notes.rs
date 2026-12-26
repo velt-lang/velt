@@ -3,7 +3,15 @@
 
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
+use crate::lower::ask::{Known, Set, Sorted};
+use crate::lower::late_answers::No;
 use crate::lower::{record, Cx};
+
+/// What says whether a value converted to a dynamic type keeps its identity
+/// (`Cx::note_dyn_identity`): `identity_dyns`, `any_identity` and `any_write_keys` of a [`Boxing`].
+///
+/// [`Boxing`]: super::Boxing
+type IdentityAnswers = (Set<TyId>, Known<bool>, Sorted<String>);
 
 impl Cx<'_> {
     /// Record that the program makes or calls a function in `shared(...)`.
@@ -254,11 +262,48 @@ impl Cx<'_> {
             || (self.is_dynamic(dyn_ty)
                 && (self.boxing.any_identity.get()
                     || self.narrow_identity()
-                    || record::answer("written_as_any", t, || self.written_as_any(t))));
-        if identity && self.copied_object(t) {
-            self.facts.identity.insert(t);
-            self.facts.shares.insert(t);
+                    || record::answer("written_as_any", t, |_| self.written_as_any(t))));
+        if !self.copied_object(t) {
+            return;
         }
+        match identity {
+            true => {
+                self.facts.identity.insert(t);
+                self.facts.shares.insert(t);
+            }
+            false => self.late.note_identity(dyn_ty, t),
+        }
+    }
+
+    /// Notes the conversions again that found no identity ([`Self::note_dyn_identity`]) and find
+    /// one by `next`, what the pass closed with (late_answers.rs). Were there any?
+    pub(in crate::lower) fn late_identities(
+        &mut self,
+        asked: &std::collections::BTreeSet<(TyId, TyId)>,
+        next: &super::Boxing,
+    ) -> bool {
+        // The answers it asks for, of this question alone: how values are held stays.
+        let mut then = (
+            next.identity_dyns.clone(),
+            next.any_identity,
+            next.any_write_keys.clone(),
+        );
+        self.swap_identity_answers(&mut then);
+        let mut turned = false;
+        for &(dyn_ty, t) in asked {
+            if !self.facts.identity.contains(&t) {
+                self.note_dyn_identity(dyn_ty, t);
+                turned |= self.facts.identity.contains(&t);
+            }
+        }
+        self.swap_identity_answers(&mut then);
+        turned
+    }
+
+    fn swap_identity_answers(&mut self, then: &mut IdentityAnswers) {
+        std::mem::swap(&mut self.boxing.identity_dyns, &mut then.0);
+        std::mem::swap(&mut self.boxing.any_identity, &mut then.1);
+        std::mem::swap(&mut self.boxing.any_write_keys, &mut then.2);
     }
 
     /// May a write through `any` (`Boxing::any_write_keys`) change a value of the object type `t`
@@ -290,8 +335,8 @@ impl Cx<'_> {
 
     /// Do values convert to `object` or `Function`?
     pub(in crate::lower) fn narrow_identity(&self) -> bool {
-        record::answer("narrow_identity", (), || {
-            (self.boxing.identity_dyns.all()).any(|d| self.is_narrow_dynamic(*d))
+        record::answer("narrow_identity", (), |o| {
+            (self.boxing.identity_dyns.all(o)).any(|d| self.is_narrow_dynamic(*d))
         })
     }
 
@@ -324,7 +369,11 @@ impl Cx<'_> {
     /// Only then may a param of type `t` be `noalias` (vir.rs invariant 9).
     pub(in crate::lower) fn unique_refs(&self, t: TyId) -> bool {
         let t = self.ph_rep(t);
-        !self.counted(t) && !self.boxing.interior.contains(&t)
+        let unique = !self.counted(t) && !self.boxing.interior.contains(&t);
+        if unique {
+            self.late.note(|| No::Interior(t));
+        }
+        unique
     }
 
     /// Errors for the `Atomic<T>` types something shares: generic code instantiated with one
@@ -334,7 +383,7 @@ impl Cx<'_> {
     /// the user code that first shared it, or the value holding it (`note_share_site`): the
     /// call of the generic code, never the standard library's code itself.
     pub(in crate::lower) fn counted_atomic_diagnostics(&self) -> Vec<velt_common::Diagnostic> {
-        let mut found: Vec<(velt_common::Span, String)> = (self.boxing.boxes.all())
+        let mut found: Vec<(velt_common::Span, String)> = (self.boxing.boxes.all(record::between()))
             .filter(|&&t| matches!(self.kind(t), TyKind::Adt(d, _) if crate::lower::atomic::is_atomic(self, d)))
             .map(|&t| {
                 let from = self.share_from.get(&t).copied().unwrap_or(t);
@@ -445,6 +494,7 @@ impl Cx<'_> {
     /// The counted types of `boxing`, those borrowed inside one, those a transfer copies and the
     /// members' names called and written through `any`, by name.
     fn names_of(&self, boxing: &super::Boxing) -> [(&'static str, Vec<String>); 7] {
+        let o = record::between();
         let class = |d: &DefId| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => a.name.to_string(),
             _ => "?".into(),
@@ -452,26 +502,26 @@ impl Cx<'_> {
         // With U+0001 in front: used in std (`Cx::std_used`).
         let name = |n: &String| n.replace('\u{1}', "std ");
         [
-            ("classes", boxing.roots.all().map(class).collect()),
+            ("classes", boxing.roots.all(o).map(class).collect()),
             (
                 "types",
-                (boxing.boxes.all()).map(|&t| self.type_name(t)).collect(),
+                (boxing.boxes.all(o)).map(|&t| self.type_name(t)).collect(),
             ),
-            ("recursive", boxing.recursive.all().map(class).collect()),
+            ("recursive", boxing.recursive.all(o).map(class).collect()),
             (
                 "inside",
-                (boxing.interior.all())
+                (boxing.interior.all(o))
                     .map(|&t| self.type_name(t))
                     .collect(),
             ),
             (
                 "moved",
-                (boxing.transferred.all())
+                (boxing.transferred.all(o))
                     .map(|&t| self.type_name(t))
                     .collect(),
             ),
-            ("called", boxing.any_call_keys.all().map(name).collect()),
-            ("written", boxing.any_write_keys.all().map(name).collect()),
+            ("called", boxing.any_call_keys.all(o).map(name).collect()),
+            ("written", boxing.any_write_keys.all(o).map(name).collect()),
         ]
     }
 }

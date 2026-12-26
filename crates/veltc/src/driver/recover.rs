@@ -16,7 +16,12 @@ pub(super) fn check_recovering(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(), BuildError> {
-    check_recovering_loaded(sess, opts, scope).and_then(|(_, checked)| checked)
+    check_recovering_loaded(sess, opts, scope).and_then(|(loaded, checked)| {
+        // The command ends here, and with it the process: freeing the syntax trees and the checked
+        // program (`check_recovering_once`) node by node was 2% of a large package's check.
+        std::mem::forget(loaded);
+        checked
+    })
 }
 
 /// [`check_recovering`] that also returns the loaded modules, for a lint of them (`velt check
@@ -69,7 +74,7 @@ fn check_recovering_once(
     }
     if !sess.has_errors() {
         // `sema_stage` checks again itself.
-        let checked = sema_stage(sess, opts, scope, &mut loaded).map(drop);
+        let checked = sema_stage(sess, opts, scope, &mut loaded).map(std::mem::forget);
         return Ok((loaded, checked, vec![]));
     }
     let t = Instant::now();
@@ -130,6 +135,7 @@ fn check_recovering_once(
         kept: &kept,
         prebuilt,
         entries,
+        serves: true,
         entry_facts,
         known: None,
         same: None,

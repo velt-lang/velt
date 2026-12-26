@@ -226,9 +226,11 @@ impl FnCx<'_, '_> {
         let reads = self.program_facts() & GETTER_THROWS != 0;
         let (seen, mut found) = std::mem::take(&mut self.cx.throwing_to_json);
         let end = self.cx.info.len();
-        // (A check by units: the app's definitions follow std's.)
-        let from = seen.max(self.cx.unit_base as usize);
-        for i in from..end {
+        let new: Vec<usize> = match seen {
+            0 => (self.cx.own_types().iter()).map(|d| d.0 as usize).collect(),
+            _ => (seen..end).collect(),
+        };
+        for i in new {
             let Some(m) = self.own_to_json(i) else {
                 continue;
             };

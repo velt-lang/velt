@@ -202,7 +202,7 @@ fn check_renaming(
     let found = [null_proto, record_accessors, ctor_reads, gen_throw, voids];
     // Where std's unit is kept on disk (`units::disk`), unless the program shapes std's stage.
     let disk = (order.as_ref())
-        .and_then(|_| units::disk::path(opts, found))
+        .and_then(|_| units::disk::path(opts, found, modules))
         .filter(|_| {
             !units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref())
         });
@@ -308,6 +308,8 @@ fn check_renaming(
         }
     };
     let rounds = timings::Rounds::default();
+    // What the first round that asked found out about views (`view_refusal/early.rs`).
+    let found_views = std::cell::Cell::new(None);
     let new_cx = |round: &'static str,
                   held_borrows: bool,
                   seeds: &throws::FnTypeSeeds,
@@ -381,7 +383,9 @@ fn check_renaming(
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
         }
         let cx_root = cx.root;
+        cx.views_early = view_refusal::early::Early::after(found_views.get());
         let entry = timings::pass(round, || analyze(&mut cx, cx_root, root_mod, opts));
+        found_views.set(cx.views_early.found());
         global_this::drop_site_errors(&mut cx);
         if let Some(o) = &overloaded {
             overloads::report_misfits(&mut cx.diags, &o.sig_spans, &o.generic_sigs);

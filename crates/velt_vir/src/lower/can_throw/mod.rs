@@ -113,11 +113,6 @@ impl CanThrow {
         solve::Solver::new(p, types).solve()
     }
 
-    /// The function type of closure `d`, in its own terms.
-    pub(super) fn closure_type(&self, d: DefId) -> Option<TyId> {
-        self.closures.get(&d).copied()
-    }
-
     fn throws(&self, d: DefId) -> bool {
         self.fns.get(d.0 as usize).copied().unwrap_or(true)
     }

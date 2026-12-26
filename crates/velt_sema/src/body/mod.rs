@@ -17,8 +17,7 @@
 //!   receiver uses the `this` pass mode (`Borrow`/`BorrowMut`, also for Copy types; `Owned` →
 //!   `Move`/`Copy`). `type_args` = the owner's generics (class / extend block / interface +
 //!   implementor) followed by the method's own.
-//! - **Closures** capture into leading params (see `expr/closure.rs`); function values are
-//!   `TyKind::FnPtr` and not Copy (they may own their captured state).
+//! - **Closures** capture into leading params (`expr/closure.rs`); a `TyKind::FnPtr` is not Copy.
 //! - **Ownership / mutation inference** runs after all bodies (`crate::ownership`): params start
 //!   `Copy` / `Borrow` and may become `BorrowMut` or `Owned`; call sites are patched.
 //! - **Strings**: `a + b` → `Call(Intrinsic::StrConcat, [a, b])`; `s += e` →
@@ -136,6 +135,7 @@ mod narrow_generic;
 mod narrow_join;
 mod nested_pattern;
 pub(crate) mod never_params;
+mod notes;
 mod object_rest;
 mod once_errors;
 mod param_patterns;
@@ -153,8 +153,8 @@ pub(crate) mod pure_hooks;
 pub(crate) mod pure_identity;
 pub(crate) mod pure_init;
 mod readonly_arrays;
+pub(crate) use notes::{Made, Node, Place};
 pub(crate) mod recheck;
-mod recheck_parts;
 mod record_writes;
 pub(crate) mod recursion;
 mod redefined_inits;
@@ -235,8 +235,6 @@ pub(crate) struct FnCx<'a, 'm> {
     fractions: std::cell::OnceCell<rustc_hash::FxHashSet<String>>,
     /// Its `s[i]` known to be inside the string (`inside`). Found when it is asked.
     inside: std::cell::OnceCell<rustc_hash::FxHashSet<velt_common::Span>>,
-    /// What the body is checked as depended on the program having `Proxy` ([`Self::uses_proxy`]).
-    pub asked_proxy: std::cell::Cell<bool>,
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
     /// is, and the class declaring the method (whose base `super` is).
     pub static_this: Option<(DefId, DefId)>,
@@ -331,6 +329,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// How many remembered trials (`expr/trial_memo.rs`) are running, what each answered, and the
     /// types of the arrows checked inside them.
     pub memo_trials: u32,
+    /// In a trial of a call's object, how many functions that is in (`expr/this_fn_call.rs`).
+    pub object_trial: Option<usize>,
     /// The variables whose hidden one the assignment being checked sets (`expr/cast_null.rs`).
     null_set: Vec<String>,
     /// Has a variable of this function (or one it is in) a hidden one?
@@ -645,7 +645,6 @@ impl<'a, 'm> FnCx<'a, 'm> {
             handed_over: Default::default(),
             fractions: Default::default(),
             inside: Default::default(),
-            asked_proxy: Default::default(),
             static_this: None,
             this_primitive: None,
             enclosing_locals: vec![],
@@ -700,6 +699,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             wrapper_calls: FxHashMap::default(),
             dropped_promise: None,
             memo_trials: 0,
+            object_trial: None,
             null_set: vec![],
             null_flags: false,
             null_ok: vec![],

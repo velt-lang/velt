@@ -13,7 +13,7 @@ use velt_sema::hir::{self, DefId, Intrinsic, TyId, TyKind};
 use super::generator::{GenRef, GEN_RETURNED, GEN_RUNNING, GEN_THREW};
 use super::generator::{RETURN_CLOSED, RETURN_RETURNED, RETURN_RUNNING};
 use super::{DONE, DROP_BIT};
-use crate::lower::{can_throw, cint, Cx, FnLower, ScopeKind};
+use crate::lower::{cint, Cx, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// The generator's return function's result where its `finally` threw: the error is in the state.
@@ -24,9 +24,7 @@ impl FnLower<'_, '_> {
     /// itself or hands it on?
     fn close_throws(&mut self, def: DefId) -> bool {
         let f = self.cx.fn_def(def);
-        !f.is_async
-            && f.is_generator
-            && can_throw::finally_may_throw(self.cx.hir.program(), &f.body.block)
+        !f.is_async && f.is_generator && self.cx.finally_may_throw(def)
     }
 
     /// Lowers the loop `lower` with the condition `cond`: where that resumes a generator held in
@@ -133,7 +131,7 @@ impl FnLower<'_, '_> {
     /// its `finally` threw goes, as nobody waits for it.
     pub(super) fn drop_close_error(&mut self, def: DefId, state: vir::Local, r: vir::Local) {
         let f = self.cx.fn_def(def);
-        if !f.is_generator || !can_throw::finally_may_throw(self.cx.hir.program(), &f.body.block) {
+        if !f.is_generator || !self.cx.finally_may_throw(def) {
             return;
         }
         let code = GEN_THREW + i128::from(f.is_async);

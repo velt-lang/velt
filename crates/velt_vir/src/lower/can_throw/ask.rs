@@ -2,11 +2,12 @@
 
 use std::rc::Rc;
 
+use velt_common::Span;
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::CanThrow;
 use crate::lower::glue::SlotKey;
-use crate::lower::record;
+use crate::lower::record::{self, Overview};
 use crate::lower::{ice, Cx, FnLower, ThunkKind, Work};
 use crate::vir::FuncId;
 
@@ -23,12 +24,12 @@ pub(super) fn explains() -> bool {
 }
 
 impl Cx<'_> {
-    pub(in crate::lower) fn can_throw(&mut self) -> Rc<CanThrow> {
+    pub(in crate::lower) fn can_throw(&mut self, o: Overview<'_>) -> Rc<CanThrow> {
         if let Some(c) = &self.can_throw {
             return c.clone();
         }
         let start = std::time::Instant::now();
-        let c = Rc::new(CanThrow::of(self.hir.program(), &mut self.types));
+        let c = Rc::new(CanThrow::of(self.hir.program(o), &mut self.types));
         if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
             eprintln!("velt-lower: what can throw: {:?}, {c}", start.elapsed());
         }
@@ -42,12 +43,12 @@ impl Cx<'_> {
         if off() {
             return true;
         }
-        record::answer("value_throws", t, || {
-            let c = self.can_throw();
+        record::answer("value_throws", t, |o| {
+            let c = self.can_throw(o);
             let known = c.values.borrow().get(&t).copied();
-            let yes = c.value(self.hir.program(), &mut self.types, t);
+            let yes = c.value(self.hir.program(o), &mut self.types, t);
             if explains() {
-                let of = c.explain(self.hir.program(), &mut self.types, t);
+                let of = c.explain(self.hir.program(o), &mut self.types, t);
                 eprintln!(
                     "can_throw: {t:?} {:?}: {yes} (solved: {known:?}): {of}",
                     self.kind(t)
@@ -62,12 +63,22 @@ impl Cx<'_> {
         if off() {
             return true;
         }
-        if let Some(&yes) = self.instances_throw.get(&(d, targs.to_vec())) {
-            return yes;
-        }
-        let yes = self.find_instance_throws(d, targs);
+        // Whoever asks says so (record.rs), also of what is found already.
+        record::answer("instance_throws", (d, targs), |o| {
+            if let Some(&yes) = self.instances_throw.get(&(d, targs.to_vec())) {
+                return yes;
+            }
+            let yes = self.find_instance_throws(o, d, targs);
+            self.explain_instance(o, d, targs, yes);
+            self.instances_throw.insert((d, targs.to_vec()), yes);
+            yes
+        })
+    }
+
+    /// Prints the answer of an instance for `VELT_CAN_THROW=why`.
+    fn explain_instance(&mut self, o: Overview<'_>, d: DefId, targs: &[TyId], yes: bool) {
         if explains() {
-            let c = self.can_throw();
+            let c = self.can_throw(o);
             let by: Vec<_> = c.by.get(&d).into_iter().flatten().copied().collect();
             let types = |ts: &[TyId]| {
                 ts.iter()
@@ -83,14 +94,12 @@ impl Cx<'_> {
                 c.closures.contains_key(&d),
             );
         }
-        self.instances_throw.insert((d, targs.to_vec()), yes);
-        yes
     }
 
     /// May the body of the async function `d` throw? Its promise's type says so of every one's in
     /// a program with one error type for all (promise_payloads.rs), and its layout goes by that.
     pub(in crate::lower) fn body_throws(&mut self, d: DefId) -> bool {
-        off() || record::answer("body_throws", d, || self.can_throw().bodies.contains(&d))
+        off() || record::answer("body_throws", d, |o| self.can_throw(o).bodies.contains(&d))
     }
 
     /// Do the slots of an `any` carry the error of a function they call back to who asked
@@ -101,12 +110,12 @@ impl Cx<'_> {
 
     /// May a function of the program throw that an `any` can hold, or a member of what one holds?
     pub(in crate::lower) fn held_throws(&mut self) -> bool {
-        record::answer("held_throws", (), || self.can_throw().held)
+        record::answer("held_throws", (), |o| self.can_throw(o).held)
     }
 
     /// May what writes an object's text (`toString()`, `valueOf()`, ...) throw?
     pub(in crate::lower) fn texts_throw(&mut self) -> bool {
-        record::answer("texts_throw", (), || self.can_throw().texts)
+        record::answer("texts_throw", (), |o| self.can_throw(o).texts)
     }
 
     /// Is `d` one of the functions called as ones that throw nothing, by their address or their
@@ -116,18 +125,39 @@ impl Cx<'_> {
             return false;
         }
         self.hir.entry_of(d).is_some()
-            || record::answer("plain_fn", d, || self.can_throw().plain.contains(&d))
+            || record::answer("plain_fn", d, |o| self.can_throw(o).plain.contains(&d))
     }
 
     /// Does velt_sema count what a trap throws (`Program::proxy_field_errors`), or may an accessor
     /// read through a view of its object throw?
     pub(in crate::lower) fn trap_errors(&mut self) -> bool {
-        let views = |cx: &mut Self| record::answer("views_throw", (), || cx.can_throw().views);
+        let views = |cx: &mut Self| record::answer("views_throw", (), |o| cx.can_throw(o).views);
         self.hir.proxy_field_errors() || self.hir.types().one_error.is_some() && views(self)
     }
 
-    fn find_instance_throws(&mut self, d: DefId, targs: &[TyId]) -> bool {
-        let c = self.can_throw();
+    /// The function type of closure `d`, in its own terms.
+    pub(in crate::lower) fn closure_type(&mut self, d: DefId) -> Option<TyId> {
+        record::answer("closure_type", d, |o| {
+            self.can_throw(o).closures.get(&d).copied()
+        })
+    }
+
+    /// Did velt_sema count the operation at `at` as one that throws by itself?
+    pub(in crate::lower) fn counted_throwing(&mut self, at: Span) -> bool {
+        record::answer("counted_throwing", at, |o| {
+            self.hir.program(o).throwing_ops.contains(&at)
+        })
+    }
+
+    /// Has the generator function `d` a `finally` that may throw ([`scan::finally_may_throw`])?
+    pub(in crate::lower) fn finally_may_throw(&mut self, d: DefId) -> bool {
+        record::answer("finally_may_throw", d, |o| {
+            super::finally_may_throw(self.hir.program(o), &self.fn_def(d).body.block)
+        })
+    }
+
+    fn find_instance_throws(&mut self, o: Overview<'_>, d: DefId, targs: &[TyId]) -> bool {
+        let c = self.can_throw(o);
         if let Some(&t) = c.closures.get(&d) {
             return self.made_type_throws(t, targs);
         }
@@ -153,8 +183,8 @@ impl Cx<'_> {
         if off() {
             return true;
         }
-        record::answer("slot_can_throw", (iface, slot), || {
-            self.can_throw().slots.contains(&(iface, slot))
+        record::answer("slot_can_throw", (iface, slot), |o| {
+            self.can_throw(o).slots.contains(&(iface, slot))
         })
     }
 

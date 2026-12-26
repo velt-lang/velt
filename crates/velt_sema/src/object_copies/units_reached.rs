@@ -127,15 +127,15 @@ fn reached(cx: &mut Ctx) -> Option<Reached> {
     }
     // Lengths of another layout of the lists (a unit summary of an older compiler) are not
     // read; the count follows [`lens`], so a list added to `Copies::mark` keeps this working.
-    if cx.unit_sums.body_spans.is_empty()
+    if cx.unit_sums.body_spans.get().is_empty()
         || cx.unit_sums.copies_lens.len() != lens(&Copies::default()).len()
     {
         return None;
     }
     let live = crate::body::lazy_std::units_live_set(cx);
-    let all = Merged::new(cx.unit_sums.body_spans.iter().map(|&(_, s)| s));
+    let all = Merged::new(cx.unit_sums.body_spans.get().iter().map(|&(_, s)| s));
     let reached = Merged::new(
-        (cx.unit_sums.body_spans.iter())
+        (cx.unit_sums.body_spans.get().iter())
             .filter(|(d, _)| live.contains(d))
             .map(|&(_, s)| s),
     );

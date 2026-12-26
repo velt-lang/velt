@@ -286,6 +286,10 @@ handlers (a panic is not an error: user code never sees it), then the resume of 
 `VELT_UNWIND_PADS=0` turns the edges off in lowering. It exists for measuring (the same program
 with and without pads); a program built with it leaks what unwound frames own.
 
+A program that catches nothing has no edges: a panic ends the process where it is raised.
+`LowerOptions::pads`, and `VELT_UNWIND_PADS=1` for measuring, give it the edges too, so that a
+function's code is the same in both kinds of program and can be kept for either (#5249).
+
 #### VIR
 
 - `Terminator::Call` has `unwind: Option<BlockId>` (`vir.rs` invariant 14). `Some(pad)`: when the

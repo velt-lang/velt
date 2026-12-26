@@ -27,6 +27,19 @@ impl Ctx<'_> {
         (first..self.info.len() as u32).map(DefId)
     }
 
+    /// The definitions of the program and its packages, and in a check of a whole program std's too:
+    /// of std's unit those of a package checked with it, told by the unit's summary, so that none of
+    /// std's is decoded.
+    pub(crate) fn defs_outside_std_unit(&self) -> impl Iterator<Item = DefId> + '_ {
+        let of_package = |i: &u32| {
+            let place = self.unit_sums.places.get(*i as usize);
+            place.is_none_or(|(_, m)| self.modules.get(m as usize).is_some_and(|m| !m.is_std))
+        };
+        let first = self.defs_past_std_unit().next().map_or(0, |d| d.0);
+        let packages = (0..first).filter(of_package).map(DefId);
+        packages.chain(self.defs_past_std_unit())
+    }
+
     /// The classes that declare a method `name` themselves, in definition order. `of_unit`: those
     /// of std's unit, as its summary lists them (`units::Summaries`), taken in a check by units
     /// instead of reading each of the unit's definitions, which decodes it.
@@ -55,12 +68,12 @@ impl Ctx<'_> {
             let AdtDefs { scanned, adts } = &mut *memo;
             // By units, std's as its unit's summary lists them: reading a definition decodes it.
             let places = match self.units_stage {
-                crate::units::Stage::App => &self.unit_sums.places[..],
-                _ => &[],
+                crate::units::Stage::App => Some(&self.unit_sums.places),
+                _ => None,
             };
             for i in *scanned..self.info.len() {
-                let adt = match places.get(i) {
-                    Some((kind, _)) => *kind == crate::units::kind::ADT,
+                let adt = match places.and_then(|p| p.get(i)) {
+                    Some((kind, _)) => kind == crate::units::kind::ADT,
                     None => matches!(self.info[i], crate::defs::DefInfo::Adt(_)),
                 };
                 if adt {

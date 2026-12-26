@@ -70,6 +70,7 @@ use crate::object_copies::holders::{Held, Holders};
 use crate::visit_ref as visit;
 
 mod added;
+pub(crate) mod early;
 mod frozen;
 mod known;
 mod lists;

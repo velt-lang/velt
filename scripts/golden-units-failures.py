@@ -4,7 +4,7 @@
   scripts/golden-units-failures.py LOGDIR
 
 LOGDIR holds one log per failed shard, `units-<shard>.log` (the shard `1/8` as `1of8`, `one
-context` as `one-context`): the output of `cargo test --test golden` there. The harness
+context` as `one-context`, `auto 1/2` as `auto-1of2`): the output of `cargo test --test golden` there. The harness
 (crates/veltc/tests/golden.rs) starts each failure of a golden on a line of its own,
 `tests/golden/<path>.velt [mode]: ...` or `tests/golden/<path>.velt: ...`, and a golden listed
 `units` in golden_known_failing.txt that passes as `tests/golden/<path>.velt passes: take it off
@@ -35,9 +35,7 @@ FAILURE = re.compile(r"^(tests[\\/]golden[\\/]\S+?\.velt)(?: \[[^\]\n]*\])?(:| p
 
 def shard_name(file_name):
     stem = file_name[len("units-"):-len(".log")]
-    if re.fullmatch(r"\d+of\d+", stem):
-        return stem.replace("of", "/")
-    return stem.replace("-", " ")
+    return re.sub(r"\b(\d+)of(\d+)$", r"\1/\2", stem.replace("-", " "))
 
 
 def failures(text):

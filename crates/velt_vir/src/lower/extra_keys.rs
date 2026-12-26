@@ -63,7 +63,7 @@ impl Cx<'_> {
         // In a program with proxies an object converted to a proxiable type is a view of it
         // (any_view.rs), which has every key: only a record's fill (any_record.rs) builds one,
         // and a view adds keys to the object it is of (#5791).
-        let extended = self.hir.object_views().extended.binary_search(&d).is_ok();
+        let extended = self.hir.object_views().extended().sorted_has(&d);
         let proxies = self.boxing.proxies_anywhere.get() && self.proxiable(t);
         if proxies && !self.hir.record_fills() && !extended {
             return None;
@@ -75,11 +75,22 @@ impl Cx<'_> {
     /// `names`, tells by their table, and whether one can have a key `ty` lacks, now or later: a
     /// record, an object that keeps extra keys itself, or one whose type has another field.
     pub(super) fn extra_sources(&mut self, ty: TyId, names: &[String]) -> Vec<(TyId, bool)> {
+        super::record::answer("extra_sources", (ty, names), |o| {
+            self.find_extra_sources(ty, names, o)
+        })
+    }
+
+    fn find_extra_sources(
+        &mut self,
+        ty: TyId,
+        names: &[String],
+        o: super::record::Overview<'_>,
+    ) -> Vec<(TyId, bool)> {
         const MOST: usize = 8;
         let to = self.canon(ty);
         let hir = self.hir;
         let mut out: Vec<(TyId, bool)> = vec![];
-        for &s in hir.extra_sources().all() {
+        for &s in hir.extra_sources().all(o) {
             let s = self.canon(s);
             if s == to || out.iter().any(|(o, _)| *o == s) {
                 continue;

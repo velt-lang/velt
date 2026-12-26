@@ -157,6 +157,7 @@ mod ctor_init;
 mod ctor_writes;
 mod cursor_locals;
 mod cx;
+mod cyclic;
 mod debug_vars;
 mod decorators;
 mod deferred_versions;
@@ -254,6 +255,7 @@ mod math;
 mod module_copy;
 mod module_lock;
 mod module_state;
+mod names;
 mod narrowed_paths;
 mod numbering;
 mod operand;
@@ -478,6 +480,8 @@ struct FnLower<'c, 'h> {
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,
     /// While binding a pattern into a frozen value: bindings take no shares (frozen.rs).
     frozen_binds: bool,
+    /// The value just read is a variable's own, which lends it (checked_place.rs).
+    checked_lent: bool,
     /// While evaluating a place only to read it (`FieldPresent`): no write barrier.
     read_target: bool,
     /// The field read lowered next is about to be changed in place, reached by running code
@@ -651,6 +655,9 @@ struct FnLower<'c, 'h> {
     init_locals: Option<u32>,
     /// By local, those of that expression that need a drop flag (`FlagScan::flagged_in`).
     init_flagged: Vec<bool>,
+    /// Those of that expression a pattern binds without owning them (matching.rs
+    /// `borrow_bindings`), from the `match` until they are declared.
+    init_lent: FxHashSet<LocalId>,
     /// While lowering a class's constructor: the (concrete) class type, whose field
     /// initializers the constructor runs (ctor_init.rs).
     ctor_self: Option<TyId>,

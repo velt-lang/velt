@@ -134,7 +134,7 @@ impl Cx<'_> {
     /// collector can walk)?
     pub(in crate::lower) fn traces_any(&self) -> bool {
         self.collects_cycles()
-            && crate::lower::record::answer("traces_any", (), || {
+            && crate::lower::record::answer("traces_any", (), |_| {
                 (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.any_walked)
             })
     }
@@ -142,10 +142,14 @@ impl Cx<'_> {
     /// May a `new` of `ty` run code of the program before its constructor: a collection that is
     /// due starts there (`FnLower::cycle_safepoint`) and drops what it finds?
     pub(in crate::lower) fn new_may_run_code(&mut self, ty: TyId) -> bool {
-        self.tracked_class(ty)
-            && crate::lower::record::answer("collections_run_code", (), || {
-                (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.runs_code)
-            })
+        self.tracked_class(ty) && self.collections_run_code()
+    }
+
+    /// May what a collection drops run code of the program?
+    pub(in crate::lower) fn collections_run_code(&self) -> bool {
+        crate::lower::record::answer("collections_run_code", (), |_| {
+            (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.runs_code)
+        })
     }
 
     /// Does the class `ty` reach a class of its own hierarchy through the static types of its
@@ -178,19 +182,18 @@ impl Cx<'_> {
     /// (cycles_walked.rs)? Its release then goes through the cycle collector's sequence, in a
     /// program that has it.
     pub(in crate::lower) fn cycle_class(&self, ty: TyId) -> bool {
-        if !self.collects_cycles() {
-            return false;
-        }
         match self.kind(ty) {
             TyKind::Adt(d, _) if self.is_class(ty) => self.cycle_root(self.class_root(d)),
             _ => false,
         }
     }
 
-    /// [`Self::cycle_class`] of the hierarchy whose root is `root`.
+    /// [`Self::cycle_class`] of the hierarchy whose root is `root`. Whether the program collects at
+    /// all is part of the answer: a function of a class on no cycle is the same in both.
     pub(in crate::lower) fn cycle_root(&self, root: DefId) -> bool {
-        crate::lower::record::answer("cycle_class", root, || {
-            (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
+        crate::lower::record::answer("cycle_class", root, |_| {
+            self.collects_cycles()
+                && (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
         })
     }
 }

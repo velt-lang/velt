@@ -29,11 +29,8 @@ impl super::Cx<'_> {
 impl FnLower<'_, '_> {
     /// The type of `ThisFn`, when the program has it.
     fn this_fn_ty(&mut self) -> Option<TyId> {
-        let d =
-            self.cx.hir.all_defs().iter().position(
-                |d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == STD_THIS_FN),
-            )?;
-        Some(self.cx.intern(TyKind::Adt(hir::DefId(d as u32), vec![])))
+        let d = self.cx.class_loaded(STD_THIS_FN)?;
+        Some(self.cx.intern(TyKind::Adt(d, vec![])))
     }
 
     /// The `argc` arguments at `argv` (owned `any`s, one after the other) moved into an owned

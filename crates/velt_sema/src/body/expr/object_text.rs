@@ -13,6 +13,7 @@
 use super::any_text::Hint;
 use crate::body::FnCx;
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind};
+use crate::units::asked::Question;
 
 impl FnCx<'_, '_> {
     /// The text of `h`, which [`Self::printable`] refused (`what` names the site in errors):
@@ -98,7 +99,8 @@ impl FnCx<'_, '_> {
     /// with the hint `"default"` (`valueOf()` first, #4795), any other object as `ToString` does.
     pub(super) fn concat_object_text(&mut self, h: hir::Expr) -> hir::Expr {
         let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
-        let view = self.cx.object_impls.views.expected && self.cx.view_object(core);
+        let view = self.cx.view_object(core)
+            && crate::view_refusal::early::expected(self.cx, "mark: views asked: text");
         // A union's instance with a `[Symbol.toPrimitive]` takes the hint `"default"` too.
         let hint = view || self.note_primitive_elements(h.ty);
         let mut text = self.js_text(h, "a string concatenation");
@@ -198,7 +200,7 @@ impl FnCx<'_, '_> {
         }
         let parts: Vec<TyId> = match self.cx.ty.kind(t).clone() {
             // Not by a class of std's that the program doesn't load: by units they are all there.
-            TyKind::Dyn(d, _) => (self.cx.impls.iter())
+            TyKind::Dyn(d, _) => (self.cx.impls_asked(Question::Implementers(d)).iter())
                 .filter(|i| i.iface == d || self.cx.iface_extends_def(i.iface, d, 0))
                 .filter(|i| match self.cx.ty.kind(i.ty) {
                     TyKind::Adt(c, _) => self.cx.loads_def(*c),

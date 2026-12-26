@@ -105,11 +105,13 @@ pub(super) struct Cx<'h> {
     pub(super) sketched: usize,
     /// Who got an answer in this pass that turned since (late_answers.rs).
     pub(super) late: super::late_answers::Late,
-    /// Record where the values of each type are made (boxing/cycles_sites.rs), for the cycle
-    /// report of `VELT_DEBUG_COUNTED` and the `perf/cycle-capable` lint. The other facts the
-    /// cycle analysis reads (closure environments by key, interface tables, generator states)
+    /// The pass works the cycle-capable set out (boxing/cycles.rs). The facts the
+    /// analysis reads (closure environments by key, interface tables, generator states)
     /// are recorded in every pass (`Boxing::cycles`).
     pub(super) cycle_facts: bool,
+    /// Record where the values of each type are made (boxing/cycles_sites.rs): the cycle report of
+    /// `VELT_DEBUG_COUNTED` or the `perf/cycle-capable` lint is asked for.
+    pub(super) report_sites: bool,
     /// The program has loaded the prelude's `Proxy`: it may make proxies.
     pub(super) proxy_loaded: bool,
     /// The functions of this facts-only pass whose view loops are left to version once the
@@ -211,19 +213,19 @@ pub(super) struct Cx<'h> {
     /// Class tables and the glue slots code dispatches (glue/slot_uses.rs).
     pub(super) glue_slots: glue::GlueSlots,
     /// Line tables when lowering with a source map (`lower_with`).
-    pub(super) locs: Option<srcloc::LocMap>,
+    pub(super) locs: Option<std::rc::Rc<srcloc::LocMap>>,
     /// Debug types of source variables (`LowerOptions::debug_info`, debug_vars.rs).
     pub(super) debug: Option<debug_vars::DebugTypes>,
     /// `LowerOptions::debug_std`.
     pub(super) debug_std: bool,
-    /// Memoized `tracks_caller` answers.
-    pub(super) tracked: FxHashMap<DefId, bool>,
+    /// The functions whose calls don't report their call site (`tracks_caller`).
+    pub(super) untracked: cyclic::Cyclic<DefId>,
     /// HIR nodes of the standard-library functions `tracks_caller` scanned (track_caller.rs).
     pub(super) tracked_size: FxHashMap<DefId, usize>,
     /// Memoized `quiet` answers, per level (quiet.rs).
-    pub(super) quiet: FxHashMap<(DefId, quiet::Quiet), bool>,
-    /// Memoized `returns_lazy` answers (async_fn/lazy_return.rs).
-    pub(super) lazy_returns: FxHashMap<DefId, bool>,
+    pub(super) quiet: cyclic::Cyclic<(DefId, quiet::Quiet)>,
+    /// The functions that return no promise unstarted (`returns_lazy`, async_fn/lazy_return.rs).
+    pub(super) started_returns: cyclic::Cyclic<DefId>,
     /// The fields written after their object was made, once asked (replaceable.rs).
     pub(super) field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
     /// The params that may reach a function value, once asked: the HIR doesn't change between
@@ -236,7 +238,7 @@ pub(super) struct Cx<'h> {
     /// What direct callees write, once asked (callee_stores.rs).
     pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::callee_stores::Stores>>>,
     /// Whether each tuple a function returns is one it just made, once asked (plain_tuples.rs).
-    pub(super) plain_returns: FxHashMap<DefId, bool>,
+    pub(super) plain_returns: cyclic::Cyclic<DefId>,
     /// Whether a function returns nothing but tuple literals, once asked (apart_returns.rs).
     pub(super) literal_returns: FxHashMap<DefId, bool>,
     /// Direct callees asked about, by `replaceable::CalleeId`.
@@ -294,10 +296,12 @@ pub(super) struct Cx<'h> {
     pub(super) anon: types::AnonShapes,
     /// The value types whose promises all reject with `any` (promise_payloads.rs).
     pub(super) rejecting: super::promise_payloads::Rejecting,
+    /// What things are called when functions ask about them, once asked for (names.rs).
+    pub(super) names: std::cell::OnceCell<names::Names<'h>>,
     /// The types spelled for symbols (type_spelling.rs).
     pub(super) spellings: super::type_spelling::Spellings,
     /// `hir::Program::generated` by work items' canonical type arguments (made on first use).
-    pub(super) generated_canon: Option<FxHashMap<(DefId, Vec<TyId>), DefId>>,
+    pub(super) generated_canon: Option<super::generated_bodies::Generated>,
     /// The function whose instance is being built (for `nothing_clashes`).
     pub(super) cur_def: Option<DefId>,
     /// The read mode of the function being built (`Work::Checked`, `Work::Read`).

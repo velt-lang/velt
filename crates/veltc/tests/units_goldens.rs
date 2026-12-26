@@ -409,7 +409,7 @@ fn errors_by_units(goldens: &[&str]) {
             cmd.arg("check")
                 .arg(file.file_name().unwrap())
                 .current_dir(file.parent().unwrap())
-                .env_remove("VELT_UNITS")
+                .env("VELT_UNITS", "off")
                 .env("VELT_BUILD_CACHE", "off");
             if units {
                 cmd.env("VELT_UNITS", "2")
@@ -570,5 +570,48 @@ fn a_catch_takes_the_range_errors_of_std() {
         "lang/range_error_lengths",
         "lang/range_error_shapes",
         "lang/range_error_wider_catch",
+        "lang/any_catch_generic_generator",
     ]);
+}
+
+/// An object type that std's code has too is the program's as soon as the program has it, also as an
+/// instance of a generic one of its own (`velt_sema` `shared_shapes`): what its objects keep beside
+/// their type is not lost.
+#[test]
+fn an_object_type_that_std_has_too_is_the_program_s() {
+    run_by_units(&["lang/generic_spread_extra_keys", "lang/shared_shape_of_std"]);
+}
+
+/// `velt build` by units of `file`, whose types grow without end: how often it says so.
+fn refused_as_endless(file: &std::path::Path) -> usize {
+    let ran = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "--emit", "vir"])
+        .arg(file)
+        .current_dir(root())
+        .stdin(std::process::Stdio::null())
+        .env("VELT_UNITS", "2")
+        .env_remove("VELT_UNITS_DISK")
+        .env("VELT_BUILD_CACHE", "off")
+        .bounded("a type without end");
+    let err = String::from_utf8_lossy(&ran.stderr);
+    err.matches("refers to itself at a growing type argument")
+        .count()
+}
+
+/// A type that grows without end is refused by units too before anything follows it: the walk for
+/// the std code the program's build reaches did, until the memory was gone.
+#[test]
+fn a_type_without_end_is_refused_before_it_is_followed() {
+    let golden = root().join("tests/golden/lang/errors/growing_union_or_class.velt");
+    assert_eq!(refused_as_endless(&golden), 4);
+    // Held as `any` by an object with a method that gives it, beside a `Proxy`.
+    let dir = test_dir::TestDir::new();
+    let file = dir.path().join("main.velt");
+    let src = "interface Either<X> { v: X; next: Either<X | { k: X }> | null; }\n\
+               class Holds<X> { e: Either<X> | null = null; own(): Either<X> | null { return this.e; } }\n\
+               const held: any = new Holds<string>();\n\
+               const p = new Proxy({ a: 1 }, { get(t: any, k: any): any { return held; } });\n\
+               console.log(Object.keys(held).length, p.a);\n";
+    std::fs::write(&file, src).unwrap();
+    assert_eq!(refused_as_endless(&file), 1);
 }
