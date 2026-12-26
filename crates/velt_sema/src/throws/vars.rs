@@ -606,7 +606,7 @@ impl Ctx<'_> {
 
     /// The error types each variable's set has, by the variable standing for those joined with it:
     /// what is stored into each, and into those that flow to it.
-    fn err_var_sets(&mut self) -> (Vec<u32>, Vec<Vec<TyId>>) {
+    pub(super) fn err_var_sets(&mut self) -> (Vec<u32>, Vec<Vec<TyId>>) {
         let n = self.fn_sites.vars.len();
         self.fn_sites.var_sets.ensure(n.saturating_sub(1) as u32);
         let reps: Vec<u32> = (0..n as u32)
@@ -636,27 +636,12 @@ impl Ctx<'_> {
         (reps, sets)
     }
 
-    /// Before the program is checked over a unit with packages in it: how much each variable's set
-    /// has from them, which [`Self::solve_err_vars`] compares.
-    pub(crate) fn note_package_vars(&mut self) {
-        let (reps, sets) = self.err_var_sets();
-        self.package_var_sets = reps.iter().map(|&r| sets[r as usize].len()).collect();
-    }
-
     /// Solve the variables (a fixpoint over `i ⊇ j`), fill `FnSites::solved`, and check the
     /// function values stored as sites' types. False when the program must be checked again
     /// with the solved sets.
     pub(crate) fn solve_err_vars(&mut self) -> bool {
         let (reps, mut sets) = self.err_var_sets();
-        // A package's function type the program stores more into than its unit knew.
-        for (v, &known) in std::mem::take(&mut self.package_var_sets)
-            .iter()
-            .enumerate()
-        {
-            if sets[reps[v] as usize].len() > known {
-                self.note_package_site(self.fn_sites.vars[v]);
-            }
-        }
+        self.compare_package_vars(&reps, &sets);
         if let Some(common) = self.common_error().filter(|_| super::common::common().sets) {
             for s in sets.iter_mut().filter(|s| !s.is_empty()) {
                 *s = vec![common];
