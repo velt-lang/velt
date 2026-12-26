@@ -175,7 +175,10 @@ impl Cx<'_> {
         let info = crate::lower::record::answer("frame", (def, targs), |_| {
             self.find_async_info(def, targs)
         });
-        if info.is_none() {
+        if let Some(info) = &info {
+            // The answer gives the poll function, which is there for whoever is given it.
+            crate::lower::record::called(info.poll);
+        } else {
             // It is being built: one that calls itself through others, begun at any of them.
             crate::lower::record::own("a frame that is being built");
         }
@@ -267,7 +270,7 @@ impl Cx<'_> {
         };
         // Whoever creates it goes by this. The state of a body thrown away is another.
         let sketches = self.sketches();
-        record::asked("sketches", || ().say(), || sketches.say());
+        record::asked_now("sketches", || ().say(), || sketches.say());
         record::named("frame_is", || (def, targs, &info).say());
         self.asyncs.insert((def, targs.to_vec()), info);
         func

@@ -16,10 +16,11 @@
 //!    have it, then the tables' entries, then its decorators.
 //!
 //! A definition behind a name or a type is named, not described: who looks into it asks for its
-//! digest too. An object type without a name is its fields. There is no digest of a definition
-//! that mentions one whose name is another's too ([`ModuleNames::tells`]), or a type whose number is
-//! sema's alone (`TyOp::Alias`, `Convert`, `Inline`,
-//! `ErrSite`): the same number means something else in another program.
+//! digest too. An object type without a name is its fields, and a type alias put off until its
+//! arguments are known (`TyOp::Alias`) its name: what it comes to is an entry of
+//! `Program::type_ops`, which lowering asks for. There is no digest of a definition that mentions
+//! one whose name is another's too ([`ModuleNames::tells`]), or a type whose number is sema's alone
+//! (`TyOp::Convert`, `Inline`, `ErrSite`): the same number means something else in another program.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -227,10 +228,11 @@ impl<'p> Digests<'p> {
         let kind = self.p.types.kind(t);
         let own = match kind {
             TyKind::Adt(d, _) | TyKind::Dyn(d, _) | TyKind::Closure(d) => self.def(*d)?,
-            TyKind::Op(
-                TyOp::Alias(_) | TyOp::Convert(_) | TyOp::Inline(_) | TyOp::ErrSite(_),
-                _,
-            ) => return None,
+            TyKind::Op(TyOp::Alias(a), _) => {
+                let name = self.p.alias_names.get(*a as usize);
+                Ty::closed(hashed(name.filter(|n| !n.is_empty())?))
+            }
+            TyKind::Op(TyOp::Convert(_) | TyOp::Inline(_) | TyOp::ErrSite(_), _) => return None,
             TyKind::Option(_, n) => Ty::closed(hashed(n)),
             TyKind::FnPtr { params, rest, .. } => Ty::closed(hashed((params.len(), rest))),
             TyKind::Op(op, _) => Ty::closed(hashed(op)),

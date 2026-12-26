@@ -72,7 +72,7 @@ fn find(kept: &Kept, function: &str, answer: &str) -> (Option<Vec<u8>>, Vec<Stri
     for (pass, counted) in ["no", answer].into_iter().enumerate() {
         let mut answers = Answers::new(kept);
         ids.retain(|&id| {
-            answers.fits(id, pass, |q| {
+            answers.fits(kept, id, pass, |q| {
                 let q = String::from_utf8_lossy(q).into_owned();
                 let a = if q == "size of A" { "8" } else { counted };
                 asked.push(q);
@@ -141,14 +141,14 @@ fn nothing_is_asked_after_a_difference() {
     let id = kept.versions(b"f").next().unwrap();
     for answer in [Some(b"16".to_vec()), None] {
         let mut asked = vec![];
-        let fits = Answers::new(&kept).fits(id, 0, |q| {
+        let fits = Answers::new(&kept).fits(&kept, id, 0, |q| {
             asked.push(q.to_vec());
             answer.clone()
         });
         assert!(!fits);
         assert_eq!(asked, [b"size of A"]);
     }
-    assert!(!Answers::new(&kept).fits(id, 2, |_| panic!("asked of a pass there isn't")));
+    assert!(!Answers::new(&kept).fits(&kept, id, 2, |_| panic!("asked of a pass there isn't")));
 }
 
 /// Every cut and every changed byte of a file: no version that differs from what was written, and
@@ -227,7 +227,7 @@ fn numbers_out_of_range_fit_nothing() {
                 kept.version(id);
                 kept.told(id, 1);
                 for pass in 0..3 {
-                    Answers::new(&kept).fits(id, pass, |_| Some(b"8".to_vec()));
+                    Answers::new(&kept).fits(&kept, id, pass, |_| Some(b"8".to_vec()));
                 }
             }
             for name in ["f", "g", "h"] {
@@ -327,9 +327,9 @@ fn a_question_without_an_answer_is_asked_again() {
     let kept = cache.versions(&[SCOPE]);
     let id = |name: &'static str| kept.versions(name.as_bytes()).next().unwrap();
     let mut answers = Answers::new(&kept);
-    assert!(!answers.fits(id("f"), 0, |_| None));
+    assert!(!answers.fits(&kept, id("f"), 0, |_| None));
     let ask = |q: &[u8]| Some(if q == b"size of A" { "8" } else { "no" }.into());
-    assert!(answers.fits(id("g"), 0, ask));
+    assert!(answers.fits(&kept, id("g"), 0, ask));
 }
 
 /// A merge leaves out a version whose code is damaged, unless another file has it whole.
@@ -458,7 +458,7 @@ fn a_merge_keeps_what_was_used_last() {
     let a = kept
         .all()
         .find(|v| code_of(&kept, *v).as_deref() == Some(b"a"));
-    cache.note_uses(&kept, &[a.unwrap()]);
+    cache.note_uses(&kept, &[a.unwrap()], 0);
     drop(kept);
     let files = version_files(&dir_of(&cache)).len();
     assert_eq!(files, 2);
@@ -472,6 +472,7 @@ fn a_merge_keeps_what_was_used_last() {
                 .find(|v| code_of(&kept, **v).as_deref() == Some(b"a"))
                 .unwrap()
         }),
+        0,
     );
     drop(kept);
     assert_eq!(version_files(&dir_of(&cache)).len(), files);
@@ -531,4 +532,19 @@ fn a_cache_that_cannot_be_written_keeps_nothing() {
     let cache = cache(&file);
     assert!(!cache.keep_versions(&SCOPE, &writer(&[version("f", "no", b"code")])));
     assert!(cache.versions(&[SCOPE]).is_empty());
+}
+
+/// Each build is told how many came before it; what can't be read counts from 0 again.
+#[test]
+fn builds_are_counted_by_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = cache(tmp.path());
+    let counts: Vec<u64> = (0..3).map(|_| cache.count_build(&SCOPE)).collect();
+    assert_eq!(counts, [0, 1, 2]);
+    assert_eq!(cache.count_build(&Key([9; 32])), 0);
+    std::fs::write(dir_of(&cache).join("builds"), "x").unwrap();
+    assert_eq!(
+        [cache.count_build(&SCOPE), cache.count_build(&SCOPE)],
+        [0, 1]
+    );
 }

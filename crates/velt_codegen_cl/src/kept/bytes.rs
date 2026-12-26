@@ -29,6 +29,22 @@ impl Code {
     }
 }
 
+/// Externs as bytes, for a store on disk; `None`: one is of a kind no native program has.
+pub fn externs_to_bytes(externs: &[ExternFn]) -> Option<Vec<u8>> {
+    let mut out = vec![];
+    externs.iter().try_for_each(|e| e.put(&mut out))?;
+    Some(out)
+}
+
+/// The externs of [`externs_to_bytes`]' bytes, all of them.
+pub fn externs_from_bytes(mut from: &[u8]) -> Option<Vec<ExternFn>> {
+    let mut out = vec![];
+    while !from.is_empty() {
+        out.push(ExternFn::get(&mut from)?);
+    }
+    Some(out)
+}
+
 trait Item: Sized {
     /// `None`: it has no bytes.
     fn put(&self, out: &mut Vec<u8>) -> Option<()>;

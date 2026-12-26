@@ -186,9 +186,7 @@ impl FnLower<'_, '_> {
         else {
             return false;
         };
-        if self.cx.rejecting.is_empty()
-            || !self.cx.is_async_fn(*d)
-            || self.proxiable_receiver(*d, args)
+        if !self.cx.has_rejecting() || !self.cx.is_async_fn(*d) || self.proxiable_receiver(*d, args)
         {
             return false;
         }

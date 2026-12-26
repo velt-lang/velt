@@ -184,7 +184,7 @@ impl Cx<'_> {
             std::mem::take(&mut self.deferred).into_iter().collect();
         all.sort_by_key(|(f, _)| f.0);
         for (fid, d) in all {
-            super::record::enter();
+            super::record::enter(!self.unnoted.contains(&fid));
             let mut lw = FnLower::bare(self, d.targs);
             lw.mode = d.mode;
             lw.ref_loads = d.ref_loads;

@@ -132,11 +132,15 @@ pub(super) fn build_on_current_thread(
     } else {
         codegen_units()
     };
-    let emitted = match sess.ready.take() {
+    program_text::write_parts(&program);
+    program_text::write_vir(&program);
+    let kept = kept_fns::emit(sess, &mut program, &cg, &mut steps);
+    let emitted = match (kept, sess.ready.take()) {
+        (Some(done), _) => done.map(|(object, stats)| (vec![object], Some(stats))),
         // Compiled function by function already.
-        Some(ready) => velt_codegen_cl::emit_ready(&mut program, &cg, ready, &mut steps)
+        (None, Some(ready)) => velt_codegen_cl::emit_ready(&mut program, &cg, ready, &mut steps)
             .map(|(object, stats)| (vec![object], crate::build_cache::cache().map(|_| stats))),
-        None => backend.emit_objects(&mut program, &cg, units, &mut steps),
+        (None, None) => backend.emit_objects(&mut program, &cg, units, &mut steps),
     };
     let (objects, cached) =
         emitted.map_err(|e| BuildError::Failed(format!("code generation failed: {e}")))?;

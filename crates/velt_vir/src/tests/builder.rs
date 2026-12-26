@@ -600,6 +600,7 @@ impl PB {
             any_rejecting: Default::default(),
             source_members: Default::default(),
             symbol_members: Default::default(),
+            alias_names: Default::default(),
         }
     }
 }

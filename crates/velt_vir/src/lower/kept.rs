@@ -226,7 +226,7 @@ impl KeptLowering {
         cx.known_calls = None;
         cx.hook_externs = std::cell::OnceCell::new();
         drop(self.hir.replace(program));
-        cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root).into());
+        cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root, false).into());
         let holds = self.places.of(files);
         match cx.relower(files, &holds, literals) {
             Ok(built) => {

@@ -134,7 +134,7 @@ impl Cx<'_> {
 
     /// Something dispatches `slot` on objects of class `class`: its tables built so far, and those
     /// of the classes extending it, get the entry, and so does every one built from now on.
-    pub(super) fn demand_class_glue(&mut self, slot: i128, class: DefId) {
+    pub(in crate::lower) fn demand_class_glue(&mut self, slot: i128, class: DefId) {
         let Some(&(_, glue)) = CLASS_ON_DEMAND.iter().find(|e| e.0 == slot) else {
             return;
         };

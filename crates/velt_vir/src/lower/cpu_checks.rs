@@ -103,7 +103,7 @@ impl Cx<'_> {
     /// `any` (any_fn_props.rs); either takes the module lock. Known like a CPU check, so a
     /// branch it rules out is never built (velt/net's `spreadsConnections`, #2744).
     pub(super) fn module_state_used(&self) -> bool {
-        self.hir.module_state().is_some() || self.boxing.any_writes.get()
+        self.hir.has_module_state() || self.boxing.any_writes.get()
     }
 
     /// Whether `symbol` is the check of a feature this build cannot have, or the guard of an

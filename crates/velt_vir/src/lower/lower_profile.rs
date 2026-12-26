@@ -95,10 +95,12 @@ pub(super) fn end_pass(n: usize, d: Duration) {
     };
     let blocks: usize = p.fns.iter().map(|f| f.2).sum();
     let stmts: usize = p.fns.iter().map(|f| f.3).sum();
+    let own: Duration = p.fns.iter().map(|f| f.1).sum();
     let mut out = format!(
-        "velt-lower: pass {n}: {:.1} ms, {} functions, {blocks} blocks, {stmts} statements\n",
+        "velt-lower: pass {n}: {:.1} ms, {} functions, {blocks} blocks, {stmts} statements, {:.1} ms lowering them\n",
         d.as_secs_f64() * 1e3,
-        p.fns.len()
+        p.fns.len(),
+        own.as_secs_f64() * 1e3,
     );
     p.fns.sort_by_key(|f| std::cmp::Reverse(f.1));
     for (sym, own, b, s) in p.fns.iter().take(25) {
@@ -110,6 +112,26 @@ pub(super) fn end_pass(n: usize, d: Duration) {
         ));
     }
     eprint!("{out}");
+}
+
+/// The time of a pass by part, for `VELT_LOWER_PROFILE`.
+pub(super) struct Parts(Instant, Vec<String>);
+
+impl Parts {
+    pub(super) fn start() -> Parts {
+        Parts(Instant::now(), vec![])
+    }
+
+    /// The time since the last part was `what`.
+    pub(super) fn done(&mut self, what: &str) {
+        let took = std::mem::replace(&mut self.0, Instant::now()).elapsed();
+        self.1
+            .push(format!("{what} {:.1}", took.as_secs_f64() * 1e3));
+    }
+
+    pub(super) fn print(&self, pass: usize) {
+        eprintln!("velt-lower: pass {pass} by part, ms: {}", self.1.join(", "));
+    }
 }
 
 /// The process's peak memory so far in MB, where the system says it (`VmHWM`, on Linux).

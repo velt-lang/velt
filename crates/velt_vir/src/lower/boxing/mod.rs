@@ -30,6 +30,7 @@ mod replay;
 mod seed;
 mod set_kinds;
 mod shapes;
+mod stored;
 mod told;
 mod transfers;
 mod tuples;
@@ -391,6 +392,11 @@ pub(super) struct Facts {
     /// Value types a callee may change in place while it borrows them out of an array other
     /// references reach (stabilize.rs): counted, so the borrow can share the value itself.
     identity_borrows: Notes<TyId>,
+    /// Object types whose fields the program assigns, and those it compares by identity, one
+    /// without an identity too (a C struct): what tells a cast built by copy from its value
+    /// (any_cast_lacks.rs). The counted types don't go by them.
+    pub(in crate::lower) object_writes: Notes<TyId>,
+    pub(in crate::lower) object_compares: Notes<TyId>,
     /// Tuple types written in place (`t[0] = v`; tuples.rs).
     tuple_writes: Notes<TyId>,
     /// Types of values copied out of a place that keeps its own (tuples.rs).
@@ -737,33 +743,6 @@ impl Cx<'_> {
                 work.extend(self.part_types(t));
             }
             _ => {}
-        }
-    }
-
-    /// `counted` against a candidate set.
-    pub(super) fn counted_in(&self, b: &Boxing, t: TyId) -> bool {
-        let t = self.ph_rep(t);
-        match self.raw_kind(t) {
-            TyKind::Adt(d, _) if self.is_class(t) => b.roots.contains(&self.class_root(*d)),
-            TyKind::Adt(d, _) if b.recursive.contains(d) => true,
-            _ => b.boxes.contains(&t),
-        }
-    }
-
-    /// Is `t` an array or object type stored as a counted box (a `Ptr` to its inline value)?
-    pub(super) fn boxed(&self, t: TyId) -> bool {
-        let t = self.ph_rep(t);
-        match self.raw_kind(t) {
-            TyKind::Adt(d, _) if self.boxing.recursive.contains(d) => true,
-            _ => self.boxing.boxes.contains(&t),
-        }
-    }
-
-    /// The inline layout of a boxed type's value (what the box holds).
-    pub(super) fn payload_ty(&mut self, t: TyId) -> crate::vir::Ty {
-        match self.kind(t) {
-            TyKind::Array(_) => crate::vir::Ty::Agg(self.array_agg()),
-            _ => crate::vir::Ty::Agg(self.value_agg(t)),
         }
     }
 }

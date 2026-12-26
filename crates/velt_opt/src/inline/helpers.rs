@@ -5,6 +5,7 @@ use velt_vir::vir::{Callee, Function, Inline, Program, Terminator};
 
 use super::{cost, never_returns, splice, TRIVIAL_COST};
 use crate::callgraph::direct_calls;
+use crate::KeptCalls;
 
 /// Inline every direct call to a function marked in `helpers` (debug builds: the compiler's
 /// small helpers only, so user code keeps its calls and stays debuggable). Helpers must not
@@ -78,8 +79,9 @@ pub(crate) fn run_helpers_where(
     }
 }
 
-pub(crate) fn run_helpers(program: &mut Program, helpers: &[bool]) -> bool {
-    let mut changed = false;
+/// [`run_helpers_into`] for every function that is no helper: which were inlined into which.
+pub(crate) fn run_helpers(program: &mut Program, helpers: &[bool]) -> Inlined {
+    let mut inlined = Inlined::default();
     for fi in 0..program.funcs.len() {
         if helpers[fi] {
             continue;
@@ -105,10 +107,35 @@ pub(crate) fn run_helpers(program: &mut Program, helpers: &[bool]) -> bool {
             let body = program.funcs[ci].clone();
             let resume = splice::resume_extern(&program.externs);
             splice::inline_call(&program.aggs, &mut program.funcs[fi], bi, &body, resume);
-            changed = true;
+            inlined.note(fi, ci);
         }
     }
-    changed
+    inlined
+}
+
+/// Which functions a debug build inlined into which, by index, in the order it did, each pair once.
+#[derive(Debug, Default)]
+pub(crate) struct Inlined(Vec<(usize, Vec<usize>)>);
+
+impl Inlined {
+    pub(crate) fn note(&mut self, caller: usize, callee: usize) {
+        if self.0.last().is_none_or(|(c, _)| *c != caller) {
+            self.0.push((caller, vec![]));
+        }
+        if let Some((_, callees)) = self.0.last_mut() {
+            if !callees.contains(&callee) {
+                callees.push(callee);
+            }
+        }
+    }
+
+    /// By symbol: a caller comes twice where two passes inlined into it.
+    pub(crate) fn named(&self, funcs: &[Function]) -> Vec<(String, Vec<String>)> {
+        let name = |i: usize| funcs[i].symbol.clone();
+        (self.0.iter())
+            .map(|(f, callees)| (name(*f), callees.iter().map(|&c| name(c)).collect()))
+            .collect()
+    }
 }
 
 /// Add to `helpers` (debug builds, [`run_helpers`]) the standard library's trivial functions
@@ -117,14 +144,24 @@ pub(crate) fn run_helpers(program: &mut Program, helpers: &[bool]) -> bool {
 /// backend would compile, for a call that stepping through user code never enters. Those that
 /// call a helper stay functions (helpers do not call each other), and so do std/lang's (the
 /// compiler's hooks and the language's runtime code).
-pub(crate) fn std_forwarders(funcs: &[Function], helpers: &mut [bool]) {
-    let candidate: Vec<bool> = (funcs.iter().zip(&*helpers))
-        .map(|(f, &helper)| !helper && may_forward(f))
+///
+/// Of a function kept from an earlier build only its stand-in is here: whether it is trivial is
+/// what `kept` says. One that is stays a function, or it would not have been kept.
+pub(crate) fn std_forwarders(funcs: &[Function], kept: &KeptCalls, helpers: &mut [bool]) {
+    let is_kept = |f: &Function| !kept.calls.is_empty() && kept.calls.contains_key(&f.symbol);
+    let candidate: Vec<bool> = (funcs.iter().enumerate())
+        .map(|(i, f)| !helpers[i] && !is_kept(f) && trivial_std(f))
         .collect();
     for (i, f) in funcs.iter().enumerate() {
         let calls_helper = direct_calls(f).any(|c| {
             let c = c.0 as usize;
-            c == i || candidate.get(c) == Some(&true) || helpers.get(c) == Some(&true)
+            c == i
+                || candidate.get(c) == Some(&true)
+                || helpers.get(c) == Some(&true)
+                || (!kept.trivial.is_empty()
+                    && funcs
+                        .get(c)
+                        .is_some_and(|f| kept.trivial.contains(&f.symbol)))
         });
         if candidate[i] && !calls_helper {
             helpers[i] = true;
@@ -143,26 +180,25 @@ pub(crate) fn is_std_forwarder(
         let c = c.0 as usize;
         // One that calls none itself becomes one, and one that does stays a call: no difference
         // here, as either makes the caller no forwarder.
-        c == i || helper(c) || funcs.get(c).is_some_and(may_forward)
+        c == i || helper(c) || funcs.get(c).is_some_and(trivial_std)
     };
-    !helper(i) && may_forward(&funcs[i]) && !direct_calls(&funcs[i]).any(calls_helper)
+    !helper(i) && trivial_std(&funcs[i]) && !direct_calls(&funcs[i]).any(calls_helper)
 }
 
-/// May `f` be a [`std_forwarders`] helper, by itself?
-fn may_forward(f: &Function) -> bool {
-    // Not std/lang: the compiler's hooks and the language's runtime code, whose calls
-    // stay visible in a debug build's code. Except the helpers of the code generated
-    // for `deepEqual` and `toEqual` (std/lang/equal), which only that code calls.
+/// Is `f` one of the standard library's trivial functions ([`std_forwarders`])?
+pub fn trivial_std(f: &Function) -> bool {
+    // Not std/lang: the compiler's hooks and the language's runtime code, whose calls stay visible
+    // in a debug build's code. Except the helpers of the code generated for `deepEqual` and
+    // `toEqual` (std/lang/equal), which only that code calls.
     let lang = f.symbol.starts_with("_V3stdP4lang") && !f.symbol.starts_with(STD_EQUAL);
     let std = (f.symbol.starts_with("_V3std") && !lang) || f.symbol.starts_with(GENERATED_STD);
-    std
-                && !f.blocks.is_empty()
-                // Exported too: the std cache's objects may call it (its body stays).
-                && f.linkage != velt_vir::vir::Linkage::Import
-                && !never_returns(f)
-                && f.target.is_empty()
-                && f.inline != Inline::Never
-                && cost(f) <= TRIVIAL_COST
+    std && !f.blocks.is_empty()
+        // Exported too: the std cache's objects may call it (its body stays).
+        && f.linkage != velt_vir::vir::Linkage::Import
+        && !never_returns(f)
+        && f.target.is_empty()
+        && f.inline != Inline::Never
+        && cost(f) <= TRIVIAL_COST
 }
 
 /// The symbol prefix of std/lang/equal: `generated.velt`'s helpers (`identity`, `beginPair`, …).

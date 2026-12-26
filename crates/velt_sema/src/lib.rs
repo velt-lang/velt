@@ -281,8 +281,9 @@ pub use std_load::{EntryFn, LoadFn, Loads, PrebuiltFn, SameFn, StdBatch, StdLoad
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use type_walk::Walked;
+pub use types::map_children;
 pub use units::at::{units_auto, units_on_disk, units_say};
-pub use units::codec::content::{Aside, Contents, Near};
+pub use units::codec::content::{kind_from_bytes, kind_to_bytes, Aside, Contents, Near};
 pub use units::{
     left_out_read, set_program_load, take_stubs_refused, units_kept_any, units_std_modules,
 };

@@ -10,7 +10,7 @@ use std::time::Instant;
 use velt_codegen_cl::{CodeCache, Ready};
 use velt_vir::vir;
 
-use super::{cpu_check, memory, vir_key, BuildError, BuildOptions, Emit, Session};
+use super::{cpu_check, memory, program_text, vir_key, BuildError, BuildOptions, Emit, Session};
 use crate::backend::Backend;
 
 /// Whether a build goes this way: one with Cranelift whose optimized program nobody else reads.
@@ -19,6 +19,7 @@ pub(super) fn applies(sess: &Session, opts: &BuildOptions) -> bool {
         && !opts.report_numbers
         && !sess.generator_build
         && !vir_key::wanted()
+        && !program_text::wanted()
         && matches!(opts.emit, Emit::Exe | Emit::Obj)
         && Backend::of_build(opts) == Backend::Cranelift
         && !velt_codegen_llvm::is_wasm(&opts.target())

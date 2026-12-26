@@ -12,7 +12,7 @@ use crate::vir::{Function, Ty};
 
 /// The parameters and the result of a function's code.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::lower) struct Header {
+pub(super) struct Header {
     pub params: Vec<Ty>,
     pub ret: Ty,
 }
@@ -21,7 +21,7 @@ impl Cx<'_> {
     /// The header of the function `work` asks for. `None` for one whose parameters depend on more
     /// than its signature: an instance of a generic function, one made for its call sites, an async
     /// function or a generator, and a closure that takes a rest parameter apart.
-    pub(in crate::lower) fn header(&mut self, work: &Work) -> Option<Header> {
+    pub(super) fn header(&mut self, work: &Work) -> Option<Header> {
         let (def, sites) = match work {
             Work::Fn(def, targs) if targs.is_empty() => (*def, false),
             Work::Tracked(def, targs, at) if targs.is_empty() && *at == ARG_LOC => (*def, true),
@@ -72,7 +72,7 @@ impl Cx<'_> {
     }
 
     /// Stops the compiler where the header of `work` isn't that of `f`, its lowered function.
-    pub(in crate::lower) fn same_header(&mut self, work: &Work, f: &Function) {
+    pub(super) fn same_header(&mut self, work: &Work, f: &Function) {
         // The questions are this check's, not the function's.
         let _pause = super::record::pause();
         let Some(h) = self.header(work) else {

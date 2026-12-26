@@ -106,6 +106,91 @@ type Kept<'h> = (
     Option<Cx<'h>>,
 );
 
+/// What a pass is lowered with besides the counted types.
+#[derive(Clone, Copy)]
+struct PassOptions {
+    no_await_steps: bool,
+    entry_no_steps: bool,
+    facts_only: bool,
+    may_sketch: bool,
+    want_seed: bool,
+    /// What the functions ask is recorded.
+    records: bool,
+    /// Of every pass, not of the last alone.
+    records_all: bool,
+    /// Another context lowers a part of the program for this one (keep/beside.rs).
+    beside: bool,
+}
+
+/// The context of a pass that starts with the types `types` and the counted types `counted`.
+fn start_cx<'h>(
+    hir: &'h hir::Program,
+    types: hir::TyTable,
+    counted: &boxing::Boxing,
+    opts: &LowerOptions,
+    of: PassOptions,
+    handed: Handed,
+) -> Cx<'h> {
+    let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
+    cx.find_rejecting();
+    cx.find_answered_shapes();
+    cx.proxy_loaded = cx.find_proxy_class().is_some();
+    let locs = handed.give(&mut cx);
+    cx.cell_checks = opts.cell_checks;
+    cx.heap_hooks = opts.heap_hooks;
+    cx.heap_checks = opts.heap_hooks && opts.heap_checks;
+    cx.target = opts
+        .target
+        .map_or_else(crate::c_abi::host_triple, str::to_string);
+    cx.executor_object = opts.executor_object || super::c_call::wasm32(&cx.target);
+    cx.entries = opts.entries;
+    cx.cpu_checks.no_extensions = opts.no_cpu_extensions;
+    cx.native_threads = opts.native_threads.to_vec();
+    cx.jit = opts.jit;
+    cx.unwinding.always = opts.pads;
+    cx.no_await_steps = of.no_await_steps;
+    cx.entry_no_steps = of.entry_no_steps;
+    cx.facts_only = of.facts_only;
+    cx.may_sketch = of.facts_only && of.may_sketch;
+    // Not where another context lowers a part of the program: it doesn't have the later answers.
+    cx.late.on = of.facts_only && !of.beside;
+    // The collector's lowering reads the cycle-capable set (`Cx::tracked_class`): a program
+    // that has it computes the set on every pass (`ClosedCycles`).
+    cx.report_sites = opts.cycle_sites || (opts.debug_report && debug_counted());
+    cx.cycle_facts = cx.report_sites || cx.collects_cycles();
+    cx.glue_slots.keep_all = of.want_seed || glue::demand_off();
+    cx.shapes.wanted = shape::wanted(opts.shapes);
+    cx.finds_keys_in_tables = opts.shapes;
+    cx.shapes.on = cx.shapes.wanted;
+    cx.locs = locs.or_else(|| {
+        opts.source_map
+            .map(|sm| srcloc::LocMap::new(sm, opts.std_root, of.records).into())
+    });
+    cx.debug = (opts.debug_info && cx.locs.is_some()).then(Default::default);
+    cx.debug_std = opts.debug_std;
+    cx
+}
+
+impl Cx<'_> {
+    /// Lowers the program: every function the entry reaches.
+    fn lower_all(&mut self) {
+        self.seed_functions();
+        self.drain(false);
+        self.build_iface_glues();
+        self.seed_c_exports();
+        self.seed_calls_out();
+        // `velt_main` last: what it sets up depends on everything else, module state's slots,
+        // whether the program reaches tasks (`reaches_tasks`) and the static atomics' release
+        // (`Cx::drain`).
+        self.func(Work::Main);
+        self.drain(true);
+        while self.build_iface_glues() {
+            self.drain(true);
+        }
+        self.build_fn_tables();
+    }
+}
+
 /// [`lower_program`], starting from `opts.counted_seed` and returning the final counted types
 /// as a seed when `want_seed` (boxing/seed.rs).
 pub(crate) fn lower_program_seeded(
@@ -142,6 +227,10 @@ pub(super) fn lower_program_kept<'h>(
     // `VELT_LOWER_WHOLE`: every pass whole, as before facts-only passes (tests compare both).
     let facts_only = std::env::var_os("VELT_LOWER_WHOLE").is_none();
     let profile = std::env::var_os("VELT_LOWER_PROFILE").is_some();
+    // `VELT_LOWER_BESIDE`: every pass by two contexts, the second taking over what the first one
+    // lowered (keep/beside.rs), where the compiler records.
+    let beside =
+        record::RECORDS && opts.asked.is_none() && std::env::var_os("VELT_LOWER_BESIDE").is_some();
     // `VELT_LOWER_LATE_INTERIOR`: no pass is told what the one before learned to be borrowed inside
     // counted objects, so the last one learns all of it itself (`Cx::kept_but_interior`; tests
     // compare the program).
@@ -165,42 +254,20 @@ pub(super) fn lower_program_kept<'h>(
         next_pass += 1;
         lower_profile::start_pass();
         let pass_start = std::time::Instant::now();
-        let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
-        cx.find_rejecting();
-        cx.find_answered_shapes();
-        cx.proxy_loaded = cx.find_proxy_class().is_some();
-        let locs = std::mem::take(&mut handed).give(&mut cx);
-        cx.cell_checks = opts.cell_checks;
-        cx.heap_hooks = opts.heap_hooks;
-        cx.heap_checks = opts.heap_hooks && opts.heap_checks;
-        cx.target = opts
-            .target
-            .map_or_else(crate::c_abi::host_triple, str::to_string);
-        cx.executor_object = opts.executor_object || super::c_call::wasm32(&cx.target);
-        cx.entries = opts.entries;
-        cx.cpu_checks.no_extensions = opts.no_cpu_extensions;
-        cx.native_threads = opts.native_threads.to_vec();
-        cx.jit = opts.jit;
-        cx.unwinding.always = opts.pads;
-        cx.no_await_steps = no_await_steps;
-        cx.entry_no_steps = entry_no_steps;
-        cx.facts_only = facts_only;
-        cx.may_sketch = facts_only && may_sketch;
-        cx.late.on = facts_only;
-        // The collector's lowering reads the cycle-capable set (`Cx::tracked_class`): a program
-        // that has it computes the set on every pass (`ClosedCycles`).
-        cx.report_sites = opts.cycle_sites || (opts.debug_report && debug_counted());
-        cx.cycle_facts = cx.report_sites || cx.collects_cycles();
-        cx.glue_slots.keep_all = want_seed || glue::demand_off();
-        cx.shapes.wanted = shape::wanted(opts.shapes);
-        cx.finds_keys_in_tables = opts.shapes;
-        cx.shapes.on = cx.shapes.wanted;
-        cx.locs = locs.or_else(|| {
-            opts.source_map
-                .map(|sm| srcloc::LocMap::new(sm, opts.std_root).into())
-        });
-        cx.debug = (opts.debug_info && cx.locs.is_some()).then(Default::default);
-        cx.debug_std = opts.debug_std;
+        let mut parts = lower_profile::Parts::start();
+        let locs = std::mem::take(&mut handed);
+        let common = beside.then(|| types.clone());
+        let of_pass = PassOptions {
+            no_await_steps,
+            entry_no_steps,
+            facts_only,
+            may_sketch,
+            want_seed,
+            records: opts.asked.is_some() || opts.kept.is_some() || beside,
+            records_all: opts.asked.is_some() || beside,
+            beside,
+        };
+        let mut cx = start_cx(hir, types, &counted, opts, of_pass, locs);
         if let (0, Some(seed)) = (pass, opts.counted_seed) {
             seeded = !seed.is_empty();
             counted = cx.with_seed(counted, seed);
@@ -217,26 +284,44 @@ pub(super) fn lower_program_kept<'h>(
             counted.record_shaped.extend(shaped.iter().copied());
             cx.boxing = counted.clone();
         }
-        match opts.asked {
-            Some(_) => record::start((cx.boxing.fields().into_iter()).chain(cx.facts.fields())),
+        match of_pass.records {
+            true => record::start(
+                (cx.boxing.fields().into_iter()).chain(cx.facts.fields()),
+                opts.kept.is_some() && !of_pass.records_all,
+            ),
             // One before this that was given up in the middle (`crate::refusing`) may still note.
-            None => record::off(),
+            false => drop(record::off()),
         }
-        cx.seed_functions();
-        cx.drain(false);
-        cx.build_iface_glues();
-        cx.seed_c_exports();
-        cx.seed_calls_out();
-        // `velt_main` last: what it sets up depends on everything else, module state's slots,
-        // whether the program reaches tasks (`reaches_tasks`) and the static atomics' release
-        // (`Cx::drain`).
-        cx.func(Work::Main);
-        cx.drain(true);
-        while cx.build_iface_glues() {
-            cx.drain(true);
+        if let Some(kept) = opts.kept {
+            cx.works = Some(Default::default());
+            cx.keeper = Some(std::rc::Rc::new(keep::Keeper::new(&cx, kept.from.clone())));
         }
-        cx.build_fn_tables();
+        parts.done("start");
+        cx.lower_all();
+        parts.done("functions");
+        let keeper = cx.keeper.take();
+        if let Some(k) = keeper.as_ref().filter(|_| !cx.sketches()) {
+            k.lower_unfit(&mut cx);
+        }
+        if let (Some(k), true) = (&keeper, profile) {
+            k.report(pass, cx.funcs.len());
+        }
         lower_profile::end_pass(pass, pass_start.elapsed());
+        if let Some(common) = common {
+            // The same pass by a second context, from what the first one's functions asked and told.
+            let asked = record::stop().by_function();
+            let handed = Handed::take(&mut cx);
+            let len = common.len();
+            let mut again = start_cx(hir, common, &counted, opts, of_pass, handed);
+            again.boxing = cx.boxing.clone();
+            again.beside = Some(Box::new(keep::Beside::new(cx, len, asked)));
+            let start = std::time::Instant::now();
+            again.lower_all();
+            if let (Some(b), true) = (again.beside.take(), profile) {
+                b.report(pass, start.elapsed());
+            }
+            cx = again;
+        }
         cx.shapes_close();
         if !cx.shaped_found(&shaped) {
             // Nothing the pass found of the types it started from is the program's.
@@ -247,9 +332,12 @@ pub(super) fn lower_program_kept<'h>(
             types = cx.types;
             continue;
         }
+        parts.done("functions taken wrongly");
         let mut next = cx.close_boxing();
-        // Not where the pass's context or its types are kept for a later version.
-        if next != counted && !keep && !want_seed && !seeded {
+        parts.done("closing the counted types");
+        // Not where the pass's context or its types are kept for a later version, nor where functions
+        // of earlier builds are taken: those don't say what they asked (`Late::noes`).
+        if next != counted && !keep && !want_seed && !seeded && opts.kept.is_none() {
             if let Some(complete) = cx.kept_but_interior(&next) {
                 if profile {
                     let n = cx.late.again;
@@ -271,10 +359,14 @@ pub(super) fn lower_program_kept<'h>(
             }
         }
         if next == counted && seeded && cx.seed_outlived(&next) {
+            again(
+                pass,
+                "without the seed: a lock or the proxies may follow it",
+            );
             return lower_program_kept(hir, &boxing::without_seed(opts), want_seed, keep);
         }
         if opts.asked.is_some() && (next != counted || cx.sketches()) {
-            let asked = record::stop();
+            let asked = record::stop().by_function();
             keep::report(&mut cx, &asked);
             asked_before.push(cx.said_by_functions(asked));
         }
@@ -362,10 +454,21 @@ pub(super) fn lower_program_kept<'h>(
                 eprintln!("velt: proxiable types: {}", cx.proxiable_names().join(", "));
             }
             if let Some(asked) = opts.asked {
-                let all = record::stop();
+                let all = record::stop().by_function();
                 keep::report(&mut cx, &all);
                 *asked.borrow_mut() = cx.said(all, std::mem::take(&mut asked_before));
             }
+            if let (Some(kept), Some(keeper)) = (opts.kept, keeper) {
+                let records = record::stop();
+                if profile {
+                    eprintln!("velt-lower: pass {pass} recorded: {}", records.sizes());
+                }
+                parts.done("versions of loops");
+                keeper.name_calls(&mut cx);
+                parts.done("what stand-ins call");
+                *kept.out.borrow_mut() = keeper.finish(&mut cx, &records);
+            }
+            parts.done("names for the store");
             let mut diags = cx.nothing_clash_diagnostics();
             diags.extend(cx.too_large_diagnostics());
             diags.extend(cx.fresh_fn_diagnostics());
@@ -392,6 +495,10 @@ pub(super) fn lower_program_kept<'h>(
                 true => (cx.finish_copy(), Some(cx)),
                 false => (cx.finish(), None),
             };
+            parts.done("diagnostics, seed, program");
+            if profile {
+                parts.print(pass);
+            }
             if wrong_guess {
                 again(pass, "something observes the await steps left out");
                 (no_await_steps, steps_guessed, may_guess_steps) = (false, false, false);

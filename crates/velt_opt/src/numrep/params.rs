@@ -16,15 +16,15 @@ pub(crate) type ParamFacts = FxHashMap<String, Vec<Option<Fact>>>;
 /// The parameter facts of `funcs`' internal functions whose every call passes constants.
 pub(crate) fn of(funcs: &[Function], statics: &[StaticData]) -> ParamFacts {
     let parts: Vec<Calls> = funcs.iter().map(calls_of).collect();
-    merge(funcs, statics, &parts)
+    merge(funcs, statics, parts.iter())
 }
 
 /// One function's part of [`of`]: the functions whose address it takes, and per function it
 /// calls the join of its calls' argument facts (`None`: a non-constant), in the order met.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Calls {
-    taken: Vec<u32>,
-    calls: Vec<(u32, Vec<Option<Fact>>)>,
+    pub(crate) taken: Vec<u32>,
+    pub(crate) calls: Vec<(u32, Vec<Option<Fact>>)>,
 }
 
 /// The join of two calls' argument facts.
@@ -69,7 +69,11 @@ pub(crate) fn calls_of(f: &Function) -> Calls {
 }
 
 /// [`of`] from each function's [`calls_of`].
-pub(crate) fn merge(funcs: &[Function], statics: &[StaticData], parts: &[Calls]) -> ParamFacts {
+pub(crate) fn merge<'c, F: std::borrow::Borrow<Function>>(
+    funcs: &[F],
+    statics: &[StaticData],
+    parts: impl Iterator<Item = &'c Calls>,
+) -> ParamFacts {
     let n = funcs.len();
     let mut taken = vec![false; n];
     let mut take = |id: u32| {
@@ -100,6 +104,7 @@ pub(crate) fn merge(funcs: &[Function], statics: &[StaticData], parts: &[Calls])
     }
     let mut out = ParamFacts::default();
     for (i, f) in funcs.iter().enumerate() {
+        let f = f.borrow();
         let internal = matches!(f.linkage, Linkage::Internal);
         if let (true, false, Some(facts)) = (internal, taken[i], calls[i].take()) {
             if facts.iter().any(Option::is_some) && facts.len() == f.params.len() {
@@ -119,7 +124,7 @@ pub(crate) fn merge_rounded(
     statics: &[StaticData],
     parts: &[Calls],
 ) -> ParamFacts {
-    let mut out = merge(funcs, statics, parts);
+    let mut out = merge(funcs, statics, parts.iter());
     for f in funcs {
         if let Some(facts) = out.get_mut(&f.symbol) {
             for (fact, ty) in facts.iter_mut().zip(&f.params) {

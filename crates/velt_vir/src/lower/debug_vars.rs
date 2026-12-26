@@ -25,6 +25,13 @@ pub(super) struct DebugTypes {
     naming: FxHashSet<TyId>,
 }
 
+impl DebugTypes {
+    /// The type each describes.
+    pub(super) fn keys(&self) -> FxHashMap<DebugTyId, TyId> {
+        self.memo.iter().map(|(t, id)| (*id, *t)).collect()
+    }
+}
+
 impl Cx<'_> {
     /// The debug type of the concrete type `t`, described on first use.
     pub(super) fn debug_ty(&mut self, t: TyId) -> DebugTyId {

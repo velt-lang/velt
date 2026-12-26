@@ -2,9 +2,9 @@
 //! lowering code outside `boxing/` and `shape/` reads a counted-types set of types only through
 //! `Cx::ph_rep`, so a type built from a placeholder is answered for its representative and
 //! checked at the end of the pass, never silently as "not in the set". Sets of class
-//! hierarchies and interfaces (by `DefId`) and of member names need no mapping.
+//! hierarchies and interfaces (by `DefId`), and sets of members' names, need no mapping.
 
-/// The sets keyed by `DefId` or by a member's name: no placeholder can be in one.
+/// The sets keyed by `DefId` or by name: no placeholder can be in one.
 const NOT_BY_TYPE: &[&str] = &[
     "roots",
     "recursive",

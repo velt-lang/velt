@@ -121,6 +121,8 @@ fn calls_observer(p: &vir::Program) -> bool {
     }
     (0..p.funcs.len() as u32).any(|i| {
         let notes = p.funcs[..].notes(vir::FuncId(i));
-        notes.extern_calls.iter().any(|e| ids.contains(e))
+        // A function kept from an earlier build has a block that names them (keep/versions.rs).
+        let named = notes.extern_calls.iter().chain(&notes.extern_addresses);
+        named.into_iter().any(|e| ids.contains(e))
     })
 }

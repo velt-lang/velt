@@ -341,7 +341,9 @@ impl Cx<'_> {
                     .iter()
                     .any(|(k, &p)| p == t && k.1 == i as u32)
         });
-        (self.shares(*d) && canonical).then(|| (*d, targs.clone()))
+        // Its types first: what the definition is, is a question then, which no other function is
+        // asked only because the pass has made a placeholder.
+        (!targs.is_empty() && canonical && self.shares(*d)).then(|| (*d, targs.clone()))
     }
 
     /// Whether `work` is a shared instance (`register_inst` then records it).

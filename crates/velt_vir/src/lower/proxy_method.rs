@@ -128,25 +128,33 @@ impl FnLower<'_, '_> {
     /// its own, not `static_bytes`' (its address is the mark), memoized under a key no content
     /// has (alignment 0).
     fn unbound_env(&mut self) -> Operand {
+        Operand::Const(Const::Static(self.cx.unbound_env()), Ty::Ptr)
+    }
+}
+
+impl Cx<'_> {
+    /// [`FnLower::unbound_env`]'s static.
+    pub(super) fn unbound_env(&mut self) -> StaticId {
         let mut bytes = vec![0u8; 16];
         bytes.extend_from_slice(b"unbound\0");
         let key = (bytes, 0);
-        let id = match self.cx.static_map.get(&key) {
+        match self.static_map.get(&key) {
             Some(&id) => id,
             None => {
-                let id = StaticId(self.cx.statics.len() as u32);
-                self.cx.statics.push(StaticData {
+                let id = StaticId(self.statics.len() as u32);
+                self.statics.push(StaticData {
                     bytes: key.0.clone(),
                     align: 8,
                     ..Default::default()
                 });
-                self.cx.static_map.insert(key, id);
+                self.static_map.insert(key, id);
                 id
             }
-        };
-        Operand::Const(Const::Static(id), Ty::Ptr)
+        }
     }
+}
 
+impl FnLower<'_, '_> {
     /// `AnyUnboundMethod(a)`.
     pub(super) fn any_unbound_method(&mut self, a: &hir::Expr) -> Operand {
         let t = self.sub(a.ty);

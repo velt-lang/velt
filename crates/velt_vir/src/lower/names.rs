@@ -61,15 +61,21 @@ impl<'h> super::Cx<'h> {
     /// Where `d`'s definition is: code all of whose lines in that file are within it holds wherever
     /// the definition moves to (`Own::place`). `None` without a source map, and for a definition
     /// that is in no file.
-    #[allow(dead_code)] // For the reader of kept code (#5249).
     pub(super) fn extent(&self, d: DefId) -> Option<crate::vir::Extent> {
-        let near = self.names().digests.borrow_mut().place(d)?;
+        let known = self.digest(d).and_then(|own| own.place);
+        let near = known.or_else(|| self.names().digests.borrow_mut().place(d))?;
         let locs = self.locs.as_deref()?;
         let last = near.last.saturating_sub(1).max(near.start.lo);
         Some(crate::vir::Extent {
             start: locs.loc(near.start)?,
             last: locs.loc(Span::new(near.start.file, last, last))?.line,
         })
+    }
+
+    /// The file `d` is in.
+    pub(super) fn def_file(&self, d: DefId) -> Option<FileId> {
+        let near = self.names().digests.borrow_mut().place(d)?;
+        Some(near.start.file)
     }
 
     /// Where `span` starts, and whether that is one place of the program.

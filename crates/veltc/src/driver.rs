@@ -20,6 +20,11 @@ mod debug_runtime;
 mod executable;
 mod heap_hooks;
 mod host_modules;
+mod kept_check;
+mod kept_fns;
+mod kept_marks;
+mod kept_passed;
+mod kept_scope;
 pub(crate) mod memory;
 mod one_go;
 mod optimize;
@@ -27,6 +32,7 @@ mod options;
 mod output;
 pub(crate) mod outside;
 mod pipeline;
+mod program_text;
 mod recover;
 mod sema_stage;
 pub(crate) mod std_known;
@@ -126,6 +132,18 @@ pub struct Session {
     pub std_files: Vec<velt_common::FileId>,
     /// The key std's unit is kept on disk under, found once (`units_key::units_std_key`).
     pub units_key: Option<u64>,
+    /// The functions earlier builds compiled (`kept_fns`).
+    pub kept_fns: Option<kept_fns::Build>,
+    /// Where they are.
+    pub kept_scope: Option<(&'static velt_build_cache::Cache, velt_build_cache::Key)>,
+    /// Why a build can't go on with what it took of them ([`build`] starts over).
+    pub kept_failed: Option<String>,
+    /// Lowering found errors in a program that took some of them ([`build`] looks again).
+    pub kept_errors: bool,
+    /// This build neither takes nor leaves any.
+    pub kept_off: bool,
+    /// The thread that leaves this build's for the next ones.
+    pub kept_writing: Option<std::thread::JoinHandle<std::time::Duration>>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
     pub std_file_list: Option<(PathBuf, Vec<PathBuf>)>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
@@ -388,6 +406,7 @@ fn compile_to_vir_linking(
     // What a check again starts from: the files and diagnostics from before this one.
     let before = (sess.sm.files().count(), sess.diagnostics.len());
     let loaded = units_lowering::load(sess, opts, &mut scope)?;
+    kept_fns::begin(sess, &loaded);
     let units = scope.units;
     let rounds = units_pay::Rounds::count(sess, opts, &scope, &loaded);
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
@@ -426,7 +445,7 @@ fn lower_checked(
     let seed_in = sess.counted_seed.take();
     let native_threads = sess.native_threads.clone();
     let asked = std::cell::RefCell::default();
-    let lower_opts = velt_vir::LowerOptions {
+    let mut lower_opts = velt_vir::LowerOptions {
         source_map: Some(&sm),
         std_root: std_root.as_deref(),
         // A debug compiler links the debug runtime, which checks that no two tasks use one
@@ -463,7 +482,15 @@ fn lower_checked(
             ),
         entries: false,
         asked: std_cache::asked::wanted().then_some(&asked),
+        kept: None,
     };
+    let store = (dest == VirFor::Link).then(|| kept_fns::open(sess, opts, &lower_opts));
+    let store = store.flatten();
+    let kept = store.as_ref().map(|s| velt_vir::Kept {
+        from: s.0.clone(),
+        out: Default::default(),
+    });
+    lower_opts.kept = kept.as_ref();
     let mut dev_opt = None;
     let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {
         let sites_of = match (sess.want_cycle_sites, hir.as_deref()) {
@@ -499,6 +526,9 @@ fn lower_checked(
     drop(located);
     sess.sm = sm;
     let lowered = units_lowering::refused(lowered, refused)?;
+    if let (Some(store), Some(kept)) = (store, kept) {
+        kept_fns::lowered(sess, store, kept.out.into_inner());
+    }
     // A lowering that gives no counted types (a splice) keeps them.
     if sess.counted_seed.is_none() {
         sess.counted_seed = seed_in;
@@ -507,6 +537,7 @@ fn lower_checked(
         Ok(p) => p,
         Err(diags) => {
             sess.diagnostics.extend(diags);
+            sess.kept_errors = kept_fns::took(sess);
             all_std::settled(sess)?;
             return Err(BuildError::Ice("lowering reported no errors".into()));
         }
@@ -547,6 +578,9 @@ fn lower_checked(
     // takes away; and before the std cache, whose declarations hide what their functions reach.
     // Set either way: an earlier compile on this session must not leave its answer for this one.
     sess.reaches = (dest == VirFor::Link).then(|| outside::reaches(&program));
+    if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
+        eprintln!("velt: reaches {}", sess.reaches.as_deref().unwrap_or("?"));
+    }
     // The std cache (#1728), around the optimizer. A generator host stays whole:
     // `check_generator_host` looks through its code.
     let std_use = match dest == VirFor::Link && !sess.generator_build {
@@ -586,7 +620,14 @@ fn lower_checked(
 /// Full build per `opts.emit`, run on a large-stack thread.
 pub fn build(sess: &mut Session, opts: &BuildOptions) -> Result<Artifact, BuildError> {
     on_pipeline_thread(sess, |sess| {
-        let built = build_on_current_thread(sess, opts);
+        let before = (sess.sm.files().count(), sess.diagnostics.len());
+        let mut built = build_on_current_thread(sess, opts);
+        kept_fns::finish(sess);
+        if let (Err(_), Some(why)) = (&built, sess.kept_failed.take()) {
+            built = kept_fns::start_over(sess, opts, before, &why);
+        } else if std::mem::take(&mut sess.kept_errors) {
+            built = kept_fns::errors_again(sess, opts, before);
+        }
         // `velt run` goes on to the program, which holds up no build.
         sess.turn = None;
         built
