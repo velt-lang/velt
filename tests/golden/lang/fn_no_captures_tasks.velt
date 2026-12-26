@@ -1,0 +1,78 @@
+// check: no leaks
+// A function without captures given to several tasks is counted right: as it is, as a static method, a
+// module function, in a record, in an array and as a task's result.
+class Maths {
+  static twice(x: number): number {
+    return x * 2;
+  }
+}
+
+function half(x: number): number {
+  return x / 2;
+}
+
+type Fn = (x: number) => number;
+
+async function mixed(f: Fn, g: Fn): Promise<boolean> {
+  let kept = [f, g];
+  for (let i = 0; i < 2000; i++) {
+    kept = [kept[1], kept[0]];
+  }
+  return kept[0] === kept[1] && kept[0](2) === g(2);
+}
+
+async function inRecord(r: Record<string, Fn>): Promise<boolean> {
+  let k = r["a"];
+  for (let i = 0; i < 2000; i++) {
+    k = i % 2 === 0 ? r["b"] : r["a"];
+  }
+  return k === r["b"] && k(2) === r["a"](2);
+}
+
+async function inArray(fs: Fn[]): Promise<boolean> {
+  let all = fs;
+  for (let i = 0; i < 500; i++) {
+    all = [...all.slice(1), all[0]];
+  }
+  return all.every((f) => f === fs[0]) && new Set(all).size === 1;
+}
+
+async function back(f: Fn): Promise<Fn[]> {
+  return [f, f];
+}
+
+async function run(f: Fn): Promise<number> {
+  let right = 0;
+  for (let r = 0; r < 20; r++) {
+    const tasks = [
+      spawn(mixed(f, f)),
+      spawn(inRecord({ a: f, b: f })),
+      spawn(inArray([f, f, f])),
+      spawn(mixed(f, f)),
+      spawn(inRecord({ a: f, b: f })),
+      spawn(inArray([f, f, f])),
+    ];
+    const made = [spawn(back(f)), spawn(back(f))];
+    for (const t of tasks) {
+      right += (await t) ? 1 : 0;
+    }
+    for (const m of made) {
+      const [a, b] = await m;
+      right += a === b && a(2) === f(2) ? 1 : 0;
+    }
+  }
+  return right;
+}
+
+const arrow = (x: number): number => x + 1;
+const k = { by: 3 };
+const holds = (x: number): number => x + k.by;
+console.log(await run(arrow), await run(Maths.twice), await run(half), await run(holds));
+
+async function inside(): Promise<void> {
+  const own = (x: number): number => x + 5;
+  const other = (x: number): number => x + 5;
+  console.log(await run(own), await run(other), own === other);
+}
+
+await inside();
