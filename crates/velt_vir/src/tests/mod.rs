@@ -16,6 +16,7 @@ mod c_struct_layouts;
 mod c_struct_target;
 mod c_thunks;
 mod c_wasi;
+mod can_throw_missed;
 mod catch_unwind_at;
 mod clear_keeps_buffer;
 mod closure_group_code;
