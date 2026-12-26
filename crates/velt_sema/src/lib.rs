@@ -287,8 +287,7 @@ pub use type_walk::Walked;
 pub use units::at::{units_auto, units_on_disk, units_say, units_shipped};
 pub use units::codec::content::{Aside, Contents, Near};
 pub use units::{
-    late_error_planted, left_out_read, set_program_load, take_late_errors, take_stubs_refused,
-    units_kept_any, units_std_modules,
+    left_out_read, set_program_load, take_stubs_refused, units_kept_any, units_std_modules,
 };
 pub use visit::{init_this_of, is_init_method, rebase_detached_locals};
 
