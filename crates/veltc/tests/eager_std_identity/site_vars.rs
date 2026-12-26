@@ -74,7 +74,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // object comes along; with them it doesn't. The output is the same.
     (
         "golden/lang/rejected_closure_arrow_panics.velt",
-        Kind::Vir("Atomic"),
+        Kind::Vir("option"),
     ),
     // The same VIR, found a round later.
     ("golden/std/catch_panic_then.velt", Kind::Rounds),
