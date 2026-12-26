@@ -64,7 +64,10 @@ pub(crate) fn exit_pair(program: &Program) -> Option<(FuncId, FuncId)> {
     let find = |hook: &str| {
         let symbol = velt_vir::mangle::mangle(hook);
         (program.funcs.iter())
-            .position(|f| f.symbol == symbol && !f.blocks.is_empty())
+            // One linked from the build cache has no body here.
+            .position(|f| {
+                f.symbol == symbol && (!f.blocks.is_empty() || f.linkage == Linkage::Import)
+            })
             .map(|i| FuncId(i as u32))
     };
     let check = find(velt_common::std_hook!(heap_exit))?;

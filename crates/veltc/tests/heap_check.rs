@@ -445,3 +445,56 @@ fn served_std_functions_allocate_from_the_programs_heap() {
     assert_eq!(a, f, "{stderr}");
     assert!(a.parse::<u64>().unwrap() > 0, "{stderr}");
 }
+
+/// A program reports what is left of its heap however it ends, also where the exit and the report
+/// are linked from the build cache: `process.exit` and a panic, as the end of `main`.
+#[test]
+fn every_end_reports_the_heap_with_linked_std_functions() {
+    if std::process::Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: no clang to fill the build cache with");
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let ends = [
+        ("exits", "process.exit(0);"),
+        ("stops", "panic(\"stop\");"),
+        ("returns", ""),
+    ];
+    for (name, end) in ends {
+        let file = format!("{name}.velt");
+        let main = format!("function main() {{\n  console.log(\"hi\");\n  {end}\n}}\n");
+        std::fs::write(dir.path().join(&file), main).unwrap();
+        let build = |vars: &[(&str, &str)]| {
+            let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+                .args(["build", &file, "-o", name])
+                .env("VELT_STD", &std)
+                .env("VELT_BUILD_CACHE", dir.path().join("cache"))
+                .envs(vars.iter().copied())
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(out.status.success(), "{said}");
+            said
+        };
+        build(&[("VELT_STD_OBJECT_FILL", "1")]);
+        let said = build(&[("VELT_STD_OBJECT_STATS", "1"), ("VELT_BUILD_STAMP", "off")]);
+        assert!(said.contains("heapExit"), "not linked: {said}");
+        let exe = dir.path().join(name);
+        let out = no_window::command(exe.with_extension(std::env::consts::EXE_EXTENSION))
+            .env("VELT_RC_STATS", "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            said.matches("rc stats: retain=").count(),
+            1,
+            "{name}: {said}"
+        );
+    }
+}
