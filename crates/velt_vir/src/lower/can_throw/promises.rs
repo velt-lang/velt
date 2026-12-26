@@ -205,30 +205,33 @@ impl Solver<'_, '_> {
             .collect();
         // An async function of std's that nothing the program runs calls and no table has makes none:
         // a reload keeps the code of std that only the version before used. (Should lowering call one
-        // after all, the error it is found not to have asks for another pass, `missed`.)
-        let std_fn = |n: &Node, a: bool| {
+        // after all, the error it is found not to have asks for another pass, `missed`.) What a method
+        // calls counts: one called through an `any` has no caller here.
+        let std_fn = |n: &Node, of: fn(&hir::FnDef) -> bool| {
             matches!(n, Node::Fn(d) if matches!(p.def(*d), Def::Fn(f)
-                if (f.is_async || !a) && super::solve::is_std(&f.name)))
+                if of(f) && super::solve::is_std(&f.name)))
         };
-        let mut reached: FxHashSet<Node> = (walked.iter().map(|(n, _)| *n))
-            .filter(|n| !std_fn(n, false) || self.elsewhere(*n, &mut hooks))
+        let mut open: Vec<Node> = (walked.iter().map(|(n, _)| *n))
+            .filter(|n| !std_fn(n, |f| f.self_ty.is_none()) || self.elsewhere(*n, &mut hooks))
             .collect();
+        let mut read: FxHashSet<Node> = open.iter().copied().collect();
         let mut bodies: FxHashMap<Node, Vec<&Walked>> = FxHashMap::default();
         for (n, w) in &walked {
             bodies.entry(*n).or_default().push(w);
         }
-        let mut open: Vec<Node> = reached.iter().copied().collect();
+        let mut called: FxHashSet<Node> = FxHashSet::default();
         while let Some(n) = open.pop() {
-            for w in bodies.get(&n).into_iter().flatten() {
-                for (to, _) in w.calls.iter().filter_map(callee) {
-                    if reached.insert(to) {
-                        open.push(to);
-                    }
+            let calls = (bodies.get(&n).into_iter().flatten()).flat_map(|w| &w.calls);
+            for (to, _) in calls.filter_map(callee) {
+                called.insert(to);
+                if read.insert(to) {
+                    open.push(to);
                 }
             }
         }
         let uncalled: FxHashSet<Node> = (walked.iter().map(|(n, _)| *n))
-            .filter(|n| std_fn(n, true) && !reached.contains(n))
+            .filter(|n| std_fn(n, |f| f.is_async) && !called.contains(n))
+            .filter(|n| !self.elsewhere(*n, &mut hooks))
             .collect();
         let mut own: FxHashMap<Node, Vec<TyId>> = FxHashMap::default();
         for (n, w) in &walked {

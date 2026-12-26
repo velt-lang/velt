@@ -172,3 +172,24 @@ function main() {
     assert!(!throws("PointM11constructor"), "its `this` is new");
     assert!(throws("PointM5twice"), "its `this` may be a proxy");
 }
+
+/// A method of std's called through an `any` alone has no caller in any body: what it calls makes
+/// promises that reject all the same (`Response.text` reads the body by an async function). Strict
+/// lowering stops at an error it was told doesn't come.
+#[test]
+fn what_a_method_called_through_an_any_calls_may_reject() {
+    let dir = test_dir::TestDir::new();
+    let src = "const r: any = new Response(\"a\");
+console.log(await r.text());
+try { await r.text(); console.log(\"no\"); } catch (e) { console.log(\"caught\"); }
+";
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["run", "main.velt"])
+        .current_dir(dir.path())
+        .env("VELT_CAN_THROW", "strict")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "a\ncaught\n", "{err}");
+}
