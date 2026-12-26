@@ -30,6 +30,14 @@ fn claims(s: &SpreadLit, n: usize) -> Vec<u32> {
     }
 }
 
+/// A spread literal whose kept keys are taken later: its span, itself, and its sources' hidden
+/// fields or-ed where those were read before (`FnLower::spreads_late`).
+pub(super) type LateSpread = (
+    velt_common::Span,
+    velt_sema::hir::spread_lit::SpreadLit,
+    Option<Operand>,
+);
+
 impl FnLower<'_, '_> {
     /// The parts of the literal with `s`, each with its source's place and type (`None` for a key);
     /// `None` when no source's type keeps keys.

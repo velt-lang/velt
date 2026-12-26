@@ -732,11 +732,7 @@ struct FnLower<'c, 'h> {
     spread_reads: Option<velt_sema::spread_sources::Reads>,
     /// The spread literals whose kept keys an `Intrinsic::SpreadClaims` of the same span takes
     /// (extra_spread.rs), each with its sources' hidden fields or-ed where those were read before.
-    spreads_late: Vec<(
-        velt_common::Span,
-        velt_sema::hir::spread_lit::SpreadLit,
-        Option<Operand>,
-    )>,
+    spreads_late: Vec<extra_spread::LateSpread>,
     /// The spreads' source variables declared so far.
     spread_vars: Vec<spread_source::SourceVar>,
     /// The body of a function of a user module or of a standard library module that calls
