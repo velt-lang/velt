@@ -3,7 +3,7 @@
 //! throwing functions (convention in lib.rs). Calls through function values, vtables and
 //! interface values use the borrow ABI (callee.rs).
 
-use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
+use velt_sema::hir::{self, DefId, PassMode, TyId};
 
 use super::arg_moves::PartOp;
 pub(super) use super::copied_args::transferred;
@@ -239,7 +239,8 @@ impl FnLower<'_, '_> {
         };
         let routed = self.record_view_caught(routed, def, &modes, args, &argv, ret);
         let thrown = refusable.or_else(|| self.caught_write(def, &modes, args, &argv));
-        let fault = thrown.is_none() && self.fault_call(&f.name);
+        let swapped = thrown.is_some();
+        let fault = !swapped && self.fault_call(&f.name);
         let (fid, argv, throws) = thrown.unwrap_or((fid, argv, throws));
         let callee = vir::Callee::Func(fid);
         // A frozen write's error, `ToString`'s or `JSON.stringify`'s, outside typed throw sets
@@ -248,7 +249,12 @@ impl FnLower<'_, '_> {
         let r = match fault {
             true if json => self.json_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             true => self.frozen_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
-            false => self.finish_call(callee, argv, ret, throws),
+            false => {
+                // A function of the program recorded the place of what it throws itself, or
+                // filled in its own call's.
+                let placed = !swapped && !f.is_async && !f.is_generator && !self.cx.in_std(f);
+                self.placed_call(placed, |lw| lw.finish_call(callee, argv, ret, throws))
+            }
         };
         let r = self.record_routed_join(routed, r, ret);
         if let Some(join) = view_sort {
@@ -734,51 +740,12 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `test`, a temporary, is hardly ever true (`LocalDecl::rare`).
-    pub(super) fn rarely(&mut self, test: &Operand) {
-        if let Operand::Copy(p) = test {
-            self.locals[p.local.0 as usize].rare = true;
-        }
-    }
-
-    /// After a call to a throwing function: route an error to the handler, else yield the Ok
-    /// payload as an owned temporary.
-    pub(super) fn check_result(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
-        let rty = self.cx.intern(TyKind::Result(ret, err));
-        let rp = Place::local(res);
-        let tag = self.rvalue_temp(
-            Ty::U8,
-            Rvalue::Use(Operand::Copy(proj(&rp, Proj::Field(0)))),
-        );
-        let is_err = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(vir::BinOp::Ne, tag, super::cint(0, Ty::U8)),
-        );
-        self.rarely(&is_err);
-        let err_bb = self.new_block();
-        let ok_bb = self.new_block();
-        self.branch(is_err, err_bb, ok_bb);
-        self.switch_to(err_bb);
-        let ev = self.cx.view(rty, 1);
-        let payload = Operand::Copy(proj(&proj(&rp, Proj::Cast(ev)), Proj::Field(1)));
-        self.fill_throw_loc();
-        self.route_error(payload, err);
-        self.switch_to(ok_bb);
-        if self.cx.is_never(ret) {
-            // A `never` callee returns only its error (`Function::cold`): no Ok follows, and
-            // nothing after the call runs on this path.
-            self.terminate(vir::Terminator::Unreachable);
-            return unit();
-        }
-        self.ok_result(res, ret, err)
-    }
-
     /// The value of the `Result<ret, err>` in `res`, which has no error.
     pub(super) fn ok_result(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
         if self.cx.is_unit(ret) {
             return unit();
         }
-        let rty = self.cx.intern(TyKind::Result(ret, err));
+        let rty = self.cx.intern(hir::TyKind::Result(ret, err));
         let ov = self.cx.view(rty, 0);
         let v = Operand::Copy(proj(
             &proj(&Place::local(res), Proj::Cast(ov)),

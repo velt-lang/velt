@@ -10,9 +10,9 @@ use crate::vir::{self, Operand, Proj, Ty};
 impl FnLower<'_, '_> {
     /// `check_result` of what an `await` gives.
     pub(super) fn check_awaited(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
-        self.awaited_error = true;
+        self.error_from = crate::lower::errors::ErrorFrom::Awaited;
         let v = self.check_result(res, ret, err);
-        self.awaited_error = false;
+        self.error_from = crate::lower::errors::ErrorFrom::Call;
         v
     }
 

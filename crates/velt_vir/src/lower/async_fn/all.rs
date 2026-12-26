@@ -413,9 +413,9 @@ impl FnLower<'_, '_> {
         // The child's own throw, saved right after its poll (a sibling polled after it may
         // have thrown since); else the one held when the rejection was found; else this site's.
         self.raise_held_loc(loc.or(held));
-        self.awaited_error = true;
+        self.error_from = crate::lower::errors::ErrorFrom::Awaited;
         self.route_error(e, err);
-        self.awaited_error = false;
+        self.error_from = crate::lower::errors::ErrorFrom::Call;
         self.switch_to(next);
     }
 

@@ -10,6 +10,7 @@ use std::rc::Rc;
 use rustc_hash::FxHashMap;
 use velt_sema::hir::{DefId, TyId, TyKind};
 
+use super::errors::ErrorFrom;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower};
 use crate::vir::{self, BinOp, BlockId, Const, Operand, Place, Proj, Rvalue, Ty};
@@ -372,7 +373,7 @@ impl FnLower<'_, '_> {
     /// a program whose calls through `any` throw nothing. velt_sema `any_error_sorted` names the
     /// types told apart here.
     pub(super) fn any_error_into(&mut self, v: Operand, to: TyId) -> Operand {
-        if self.awaited_error {
+        if self.error_from == ErrorFrom::Awaited {
             if let Some(w) = self.nullable_reason(&v, to) {
                 return w;
             }
@@ -381,7 +382,7 @@ impl FnLower<'_, '_> {
         let (mut classes, mut values) = (vec![], vec![]);
         self.error_classes(to, &mut classes);
         self.error_values(to, &mut values);
-        if self.awaited_error {
+        if self.error_from == ErrorFrom::Awaited {
             self.other_reasons(to, &mut values);
         }
         if classes.is_empty() && values.is_empty() {
@@ -397,7 +398,7 @@ impl FnLower<'_, '_> {
         // Many tests are a function of their own, which every place such an error leaves calls: a
         // function that calls through `any` often throws most classes of its program.
         if !self.in_any_error_glue
-            && !self.awaited_error
+            && self.error_from != ErrorFrom::Awaited
             && classes.len() + values.len() > MAX_TESTS
         {
             let args = vec![self.addr(Place::local(src)), self.addr(Place::local(dst))];
@@ -422,7 +423,7 @@ impl FnLower<'_, '_> {
             self.switch_to(no);
         }
         for t in values {
-            let own = match self.awaited_error {
+            let own = match self.error_from == ErrorFrom::Awaited {
                 true => self.own_reason(&Place::local(src), t),
                 false => None,
             };
@@ -435,7 +436,9 @@ impl FnLower<'_, '_> {
             self.goto(join);
             self.switch_to(no);
         }
-        if !(self.awaited_error && self.mistyped_reason(&Place::local(src), any, (dst, to), join)) {
+        if !(self.error_from == ErrorFrom::Awaited
+            && self.mistyped_reason(&Place::local(src), any, (dst, to), join))
+        {
             match self.as_thrown(&Place::local(src), to) {
                 Some(w) => {
                     self.assign(Place::local(dst), Rvalue::Use(w));

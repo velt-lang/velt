@@ -16,6 +16,19 @@ use super::operand::proj;
 use super::{cint, ice, unit, FnLower, ScopeKind};
 use crate::vir::{self, Operand, Place, Proj, Rvalue, Ty};
 
+/// Where the error comes from that is routed next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ErrorFrom {
+    /// A call.
+    Call,
+    /// A direct call of a function of the program, which leaves the place its error was thrown
+    /// recorded: it was thrown there, or a call of that function's filled it in
+    /// ([`FnLower::fill_throw_loc`]).
+    Placed,
+    /// An awaited promise, which rejected with it (any_promise_cast.rs `mistyped_reason`).
+    Awaited,
+}
+
 impl FnLower<'_, '_> {
     /// Send an owned error value of concrete type `from` to the innermost handler or return it.
     pub(super) fn route_error(&mut self, err: Operand, from: TyId) {
@@ -439,9 +452,73 @@ impl FnLower<'_, '_> {
         self.switch_to(done);
     }
 
+    /// `call`, a direct one, whose callee left the place of its error recorded where `placed`.
+    pub(super) fn placed_call(
+        &mut self,
+        placed: bool,
+        call: impl FnOnce(&mut Self) -> Operand,
+    ) -> Operand {
+        if placed {
+            self.error_from = ErrorFrom::Placed;
+        }
+        let v = call(self);
+        if placed {
+            self.error_from = ErrorFrom::Call;
+        }
+        v
+    }
+
+    /// `test`, a temporary, is hardly ever true (`LocalDecl::rare`).
+    pub(super) fn rarely(&mut self, test: &Operand) {
+        if let Operand::Copy(p) = test {
+            self.locals[p.local.0 as usize].rare = true;
+        }
+    }
+
+    /// After a call to a throwing function: route an error to the handler, else yield the Ok
+    /// payload as an owned temporary.
+    pub(super) fn check_result(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
+        let placed = self.error_from == ErrorFrom::Placed;
+        if placed {
+            self.error_from = ErrorFrom::Call;
+        }
+        let rty = self.cx.intern(TyKind::Result(ret, err));
+        let rp = Place::local(res);
+        let tag = self.rvalue_temp(
+            Ty::U8,
+            Rvalue::Use(Operand::Copy(proj(&rp, Proj::Field(0)))),
+        );
+        let is_err = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(vir::BinOp::Ne, tag, cint(0, Ty::U8)),
+        );
+        self.rarely(&is_err);
+        let err_bb = self.new_block();
+        let ok_bb = self.new_block();
+        self.branch(is_err, err_bb, ok_bb);
+        self.switch_to(err_bb);
+        let ev = self.cx.view(rty, 1);
+        let payload = Operand::Copy(proj(&proj(&rp, Proj::Cast(ev)), Proj::Field(1)));
+        if !placed {
+            self.fill_throw_loc();
+        }
+        self.route_error(payload, err);
+        self.switch_to(ok_bb);
+        if self.cx.is_never(ret) {
+            // A `never` callee returns only its error (`Function::cold`): no Ok follows, and
+            // nothing after the call runs on this path.
+            self.terminate(vir::Terminator::Unreachable);
+            return unit();
+        }
+        self.ok_result(res, ret, err)
+    }
+
     /// On the error path of a call in user code: if the error came out of the standard library
-    /// (no location recorded), report this call site as where it was thrown.
+    /// (no location recorded), report this call site as where it was thrown (std's `fillThrownAt`,
+    /// which tests that: the call's own operand, as in [`FnLower::set_thrown_at`]). Not after a
+    /// direct call of a function of the program ([`ErrorFrom::Placed`]).
     pub(super) fn fill_throw_loc(&mut self) {
+        use super::hook_calls::{self as hooks, ty, HookTy};
         if self.cx.locs.is_none() || self.dead() || self.in_std() {
             return;
         }
@@ -449,22 +526,8 @@ impl FnLower<'_, '_> {
         if !tracked && self.panic_suffix().is_empty() {
             return;
         }
-        let p = self.thrown_at();
-        let unset = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(
-                vir::BinOp::Eq,
-                Operand::Copy(Place::local(p)),
-                cint(0, Ty::Ptr),
-            ),
-        );
-        let (set_bb, done) = (self.new_block(), self.new_block());
-        self.branch(unset, set_bb, done);
-        self.switch_to(set_bb);
         let at = self.panic_at();
-        self.set_thrown_at(at);
-        self.goto(done);
-        self.switch_to(done);
+        hooks::fill_thrown_at(self, ty::OrNull::<ty::Ptr>::arg(at)).emit(self);
     }
 
     pub(super) fn try_stmt(

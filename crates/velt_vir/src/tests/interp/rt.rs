@@ -223,6 +223,8 @@ impl Interp<'_> {
                 return Ok(at);
             }
             "velt_test_set_thrown_at" => self.throw_loc = a[0],
+            "velt_test_fill_thrown_at" if self.throw_loc != 0 => {}
+            "velt_test_fill_thrown_at" => self.throw_loc = a[0],
             "velt_test_thrown_at" => return Ok(self.throw_loc),
             "velt_heap_alloc" => {
                 assert!(
