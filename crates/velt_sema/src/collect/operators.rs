@@ -361,9 +361,13 @@ fn ops_iface(cx: &Ctx, name: &str) -> Option<DefId> {
 
 /// The `velt/ops` interface (its position in [`IFACES`]) and its arguments that operator
 /// method `m` (named `name`) implements: `Add<R, O>` for `[Symbol.add](other: R): O`, `Neg<O>`,
-/// `AddAssign<R>`, `Index<K, V>` and `SetIndex<K, V>` (one index).
+/// `AddAssign<R>`, `Index<K, V>` and `SetIndex<K, V>` (one index). One refused for its kind
+/// ([`shape_error`]) implements none, so no second error is about a call through the interface.
 fn implemented(cx: &Ctx, name: &str, m: &MethodRef) -> Option<(usize, Vec<TyId>)> {
     let f = cx.fn_info(m.def);
+    if f.is_async || f.is_generator || f.is_getter {
+        return None;
+    }
     let p = |i: usize| f.params.get(i).map(|p| p.ty);
     let k = name.strip_prefix("[Symbol.")?.strip_suffix(']')?;
     let at = IFACES.iter().position(|(kk, _)| *kk == k)?;

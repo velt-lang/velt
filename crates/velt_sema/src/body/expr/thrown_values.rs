@@ -77,11 +77,11 @@ impl FnCx<'_, '_> {
 
     /// The note of a member `name` that `Error` (`t`) doesn't have: a caught error is an `Error`, whose
     /// class a test tells.
-    pub(super) fn error_member_note(&mut self, t: TyId, name: &str) -> Option<String> {
+    pub(super) fn error_member_note(&mut self, t: TyId, name: &str, at: Span) -> Option<String> {
         if !self.error_rules() || Some(t) != self.error_ty() {
             return None;
         }
-        let classes = self.error_classes_with(name);
+        let classes = self.error_classes_with(name, at);
         let test = |class: &str| {
             format!("a caught error is an `Error`: test its class before reading more, `if (e instanceof {class}) {{ e.{name} }}`")
         };
@@ -96,17 +96,21 @@ impl FnCx<'_, '_> {
         })
     }
 
-    /// The error classes of the program that have a field `name`, three at most: its own before std's.
-    fn error_classes_with(&mut self, name: &str) -> Vec<String> {
+    /// The error classes of the program that have a field `name`, three at most: its own before std's,
+    /// and of those the ones this file can name, not all that are loaded.
+    fn error_classes_with(&mut self, name: &str, at: Span) -> Vec<String> {
         let has = |a: &crate::defs::AdtInfo| a.fields.iter().any(|f| f.name == name);
         let mut found: Vec<(bool, DefId)> = (self.cx.adt_defs().iter().copied())
             .filter(|&d| self.cx.adt(d).is_some_and(has) && self.extends_error(d))
             .map(|d| (self.cx.declared_in_std(d), d))
             .collect();
         found.sort();
-        let class = |(_, d): (bool, DefId)| {
+        let class = |(std, d): (bool, DefId)| {
             let name = &self.cx.adt(d)?.name;
-            Some(name.rsplit("::").next().unwrap_or(name).to_string())
+            let name = name.rsplit("::").next().unwrap_or(name);
+            let named = |i| matches!(i, crate::ctx::Item::Def(x) if x == d);
+            let named = || (self.cx.lookup_type_item_at(self.module, name, at)).is_some_and(named);
+            (!std || named()).then(|| name.to_string())
         };
         found.into_iter().filter_map(class).take(3).collect()
     }

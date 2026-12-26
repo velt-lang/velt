@@ -28,7 +28,7 @@ impl FnCx<'_, '_> {
             ),
             prop.span,
         );
-        if let Some(note) = self.error_member_note(t, &prop.name) {
+        if let Some(note) = self.error_member_note(t, &prop.name, prop.span) {
             d = d.with_note(note);
         } else if self.adt_of(t).is_some() {
             d = d.with_note(
