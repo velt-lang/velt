@@ -56,7 +56,7 @@ pub struct Summaries {
     pub(crate) json_needs: crate::json::JsonNeeds,
     /// What each body and initializer of the unit does with module state
     /// (`module_state::check_locked_access`).
-    pub(crate) state_facts: codec::lazy_value::LazyValue<crate::module_state::StateFacts>,
+    pub(crate) state_facts: crate::module_state::StateFacts,
     /// What the `with` checks find of the unit's functions alone (`ownership::locked::of_unit`).
     pub(crate) locked: codec::lazy_value::LazyValue<crate::ownership::LockedOfUnit>,
     /// Which of the unit's functions call what (`ownership::std_callers`).
