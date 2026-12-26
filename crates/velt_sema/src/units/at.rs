@@ -131,6 +131,18 @@ pub(crate) fn check_again(why: std::fmt::Arguments) {
     }
 }
 
+/// A package in the unit being made has what only a check with the program can settle: the check is
+/// made again with the packages out of the unit ([`check_again`]), and no unit with them is kept.
+/// Says why.
+pub(crate) fn refuse_packages(why: std::fmt::Arguments) {
+    check_again(why);
+}
+
+/// Is this check to be made again with the packages out of the unit?
+pub(crate) fn again() -> bool {
+    which().again
+}
+
 /// Does this check make a unit that is not on disk (`VELT_UNITS_MAKE`)? No other one waits for a
 /// unit to be made.
 pub(crate) fn making() -> bool {
@@ -179,6 +191,20 @@ pub fn units_on_disk() -> bool {
 /// Where file `name` is kept; `None` when std's unit is not kept on disk.
 pub(crate) fn path(name: &str) -> Option<PathBuf> {
     Some(dir()?.join(name))
+}
+
+/// With `VELT_UNITS_LISTS`, say which fields of the context a unit does not save hold something
+/// (`codec::unit::left_out`): once the bodies of the unit being made are checked, before a pass
+/// takes what they noted. What a package's code notes there is lost to the program's check, unless
+/// it is known not to matter (veltc `tests/units_packages_lists.rs`).
+pub(crate) fn say_lists(cx: &crate::ctx::Ctx) {
+    if cx.units_stage != super::Stage::Std || std::env::var_os("VELT_UNITS_LISTS").is_none() {
+        return;
+    }
+    for (field, shape) in super::codec::unit::left_out(cx) {
+        let shape = shape.unwrap_or_else(|| "unknown".into());
+        units_say(format_args!("list {field}: {shape}"));
+    }
 }
 
 /// Does a check by units say nothing about them?

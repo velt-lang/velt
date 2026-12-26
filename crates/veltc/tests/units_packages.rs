@@ -9,6 +9,9 @@ mod test_dir;
 
 use std::path::Path;
 
+// What a package's code says is tested over a unit made and over one loaded from disk: the second has
+// only what was saved of it (`check_programs`).
+
 const LIB: &str = r#"import { helper } from "./helper";
 
 export class Box {
@@ -305,7 +308,7 @@ const PROGRAMS: &[(&str, Option<&str>)] = &[
     ("freeze", Some("it freezes a type")),
     ("genthrow", None),
     ("getset", Some("it has a literal with accessors as data")),
-    ("overrides", None),
+    ("overrides", EXTENDS),
     ("proxies", Some("it makes proxies")),
     ("shape", None),
     ("sink", None),
@@ -324,6 +327,9 @@ const PROGRAMS: &[(&str, Option<&str>)] = &[
     ("task", None),
 ];
 
+const CONVERTS: Option<&str> =
+    Some("one of them converts a function to a type with other parameters");
+const EXTENDS: Option<&str> = Some("it extends a package's class");
 const STORES: Option<&str> = Some("it stores what throws in a function type of one");
 
 /// Runs the programs of `folder` whole and by units: the same output, errors and exit, and the
@@ -343,13 +349,20 @@ fn check_programs(folder: &str, programs: &[(&str, Option<&str>)]) {
     for (name, why) in programs {
         let program = from.join(format!("{name}.velt"));
         std::fs::copy(program, dir.join("app/main.velt")).unwrap();
-        let ran = same(dir, ALL);
-        assert!(!ran.out.is_empty() || !ran.ok, "{name}: {}", ran.said);
-        let left_out: Vec<&str> = (ran.said.lines())
-            .filter_map(|l| l.split_once("are checked with the program: "))
-            .map(|(_, why)| why)
-            .collect();
-        assert_eq!(left_out, Vec::from_iter(*why), "{name}: {}", ran.said);
+        for from in ["made", "loaded"] {
+            let ran = same(dir, ALL);
+            assert!(!ran.out.is_empty() || !ran.ok, "{name}: {}", ran.said);
+            let left_out: Vec<&str> = (ran.said.lines())
+                .filter_map(|l| l.split_once("are checked with the program: "))
+                .map(|(_, why)| why)
+                .collect();
+            assert_eq!(
+                left_out,
+                Vec::from_iter(*why),
+                "{name}, {from}: {}",
+                ran.said
+            );
+        }
     }
 }
 
@@ -366,12 +379,70 @@ fn an_object_that_refuses_a_package_s_write_does_by_units_too() {
 }
 
 /// Subclasses of a package's classes: the package's code calls the program's methods, setters and
-/// defaults, what they throw leaves it, and what they change of its arguments it sees changed. The
-/// packages stay in the unit.
+/// defaults, what they throw leaves it, and what they change of its arguments it sees changed.
 #[test]
 fn a_package_s_code_calls_what_a_program_s_subclasses_override() {
     let names = ["defaults", "generic", "throws", "writes"];
-    check_programs("classes", &names.map(|n| (n, None)));
+    check_programs("classes", &names.map(|n| (n, EXTENDS)));
+}
+
+/// A package's call whose argument may be `undefined` takes the default of the method that runs. The
+/// call holds the package's own, so a program that gives another has its packages checked with it.
+#[test]
+fn a_package_s_argument_that_may_be_undefined_takes_the_override_s_default() {
+    let programs = [
+        ("other", Some("it gives a method of one another default")),
+        ("same", EXTENDS),
+        // Refused whole: the package calls the method that is overridden.
+        ("generic", EXTENDS),
+    ];
+    check_programs("maybe", &programs);
+}
+
+/// Packages that make functions of an `any`, or give a function a type with other parameters: what
+/// that takes is known of the whole program, so they are never in std's unit.
+#[test]
+fn packages_that_convert_functions_are_checked_with_the_program() {
+    refuse_programs("converts", &["functions", "iterables", "objects"]);
+    refuse_programs("fnany", &["main"]);
+}
+
+/// Runs the programs of `folder` whole and by units, whose package is refused in std's unit: it does
+/// what it does whole.
+fn refuse_programs(folder: &str, programs: &[&str]) {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/units_packages_programs")
+        .join(folder);
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    write(dir, "a", "n", "");
+    std::fs::copy(from.join("lib.velt"), dir.join("lib/src/lib.velt")).unwrap();
+    for name in programs {
+        let program = from.join(format!("{name}.velt"));
+        std::fs::copy(program, dir.join("app/main.velt")).unwrap();
+        let ran = same(dir, ALL);
+        let refused = "are checked with the program: one of them";
+        assert!(ran.ok && ran.said.contains(refused), "{name}: {}", ran.said);
+        assert!(
+            units(dir).iter().all(|(u, _)| !u.contains('-')),
+            "a unit is kept"
+        );
+    }
+}
+
+/// What a package's code says is matched with what the program's does: a constructor that calls a
+/// method the program overrides, a member that is protected, a field written through a type
+/// parameter the program gives a struct for. The last two are errors, whole and by units.
+#[test]
+fn what_a_package_s_code_notes_counts_for_the_program() {
+    let programs = [
+        ("filled", None),
+        ("protected", Some("it has errors")),
+        ("stored", Some("it has errors")),
+        ("struct", Some("it has errors")),
+        ("unset", EXTENDS),
+    ];
+    check_programs("notes", &programs);
 }
 
 /// A package's function reads a field on both sides of a call through an interface, which the
@@ -392,6 +463,23 @@ fn a_method_through_a_package_s_interface_may_change_its_object() {
     }
 }
 
+/// What the unit's own passes use up or its passes over all of the program number: how a package
+/// spells a union, which a message lists in the first spelling's order, and code for the
+/// graphics card.
+#[test]
+fn what_a_package_s_check_numbers_and_spells_is_the_program_s() {
+    let why = Some("one of them has functions for the graphics card");
+    check_programs("unions", &[("inline", None), ("declared", None)]);
+    check_programs("gpu", &[("two", why)]);
+}
+
+/// A field whose type is found from its initializer, in a class of a package.
+#[test]
+fn a_package_s_field_without_a_written_type_has_the_one_it_is_given() {
+    let why = Some("one of them has fields without a written type");
+    check_programs("fields", &[("read", why), ("given", why)]);
+}
+
 /// Object types that a package and the program both have, where the program's objects have more
 /// properties: none is lost, and what is refused whole is refused by units.
 #[test]
@@ -400,6 +488,8 @@ fn objects_of_a_type_a_package_has_too_keep_their_properties() {
         ("any", Some("it sees objects as other types")),
         ("generic", Some("it leaves out a spread's field")),
         ("refused", Some("it has errors")),
+        ("extended", Some("it has errors")),
+        ("listed", Some("it extends a package's object type")),
     ];
     check_programs("shapes", &programs);
 }
@@ -409,7 +499,7 @@ fn objects_of_a_type_a_package_has_too_keep_their_properties() {
 fn programs_that_differed_by_units_do_what_they_do_whole() {
     let proxies = Some("it makes proxies");
     for (folder, why) in [
-        ("e3", STORES),
+        ("e3", CONVERTS),
         ("r10", STORES),
         ("r11", STORES),
         ("r12", STORES),
@@ -417,18 +507,18 @@ fn programs_that_differed_by_units_do_what_they_do_whole() {
         ("r8", STORES),
         ("r9", STORES),
         ("s2", proxies),
-        ("s4", None),
-        ("t1", None),
+        ("s4", EXTENDS),
+        ("t1", EXTENDS),
         ("t10", proxies),
         ("t11", None),
         ("t12", None),
-        ("t2", None),
-        ("t3", None),
-        ("t4", None),
-        ("t5", None),
-        ("t6", None),
-        ("t7", None),
-        ("t8", None),
+        ("t2", EXTENDS),
+        ("t3", EXTENDS),
+        ("t4", EXTENDS),
+        ("t5", EXTENDS),
+        ("t6", EXTENDS),
+        ("t7", EXTENDS),
+        ("t8", EXTENDS),
         ("t9", proxies),
     ] {
         check_programs(&format!("review/{folder}"), &[("main", why)]);

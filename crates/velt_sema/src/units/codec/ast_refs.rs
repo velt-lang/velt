@@ -3,10 +3,11 @@
 //! library. Each node is stored once as a fragment ([`velt_syntax::encode_fragment`]) with its
 //! spans in its own file (an index into the unit's file table, like a [`velt_common::Span`]'s),
 //! and every later reference to the same node (the same address and type: a static method's
-//! copies share their method's declaration) as its number. A function's body is left out
-//! ([`ast::Body::left_out`]): no later unit's stage reads a finished unit's bodies from source
-//! (their checked HIR is kept, and what a check asks of them besides, `units::body_facts`), so a
-//! unit keeps only what its declarations' signatures need ([`AstNode::kept`]).
+//! copies share their method's declaration) as its number. A function's body of std's is left out
+//! ([`ast::Body::left_out`]): no later unit's stage reads one from source (their checked HIR is
+//! kept, and what a check asks of them besides, `units::body_facts`), so a unit keeps only what its
+//! declarations' signatures need ([`AstNode::kept`]). A package's is kept whole ([`keep_bodies`]):
+//! some passes over the program's own code, a package's too, look at what is written in a body.
 //!
 //! Decoded nodes live in an [`Arena`] the caller owns, under the contract on [`Arena`].
 
@@ -116,7 +117,7 @@ fn placeholder<'x, T: AstNode>(r: &Reader) -> &'x T {
 }
 
 thread_local! {
-    /// The function declarations (by address) whose bodies an encoding keeps whole
+    /// The declarations (by address) whose bodies an encoding keeps whole
     /// ([`keep_bodies`]).
     static KEEP_BODIES: RefCell<rustc_hash::FxHashSet<usize>> = RefCell::default();
 }
@@ -124,6 +125,11 @@ thread_local! {
 /// Keep the bodies of the declarations at `addresses` in what is encoded until the next call.
 pub(crate) fn keep_bodies(addresses: rustc_hash::FxHashSet<usize>) {
     KEEP_BODIES.with(|k| *k.borrow_mut() = addresses);
+}
+
+/// Does the encoding keep `node` whole ([`keep_bodies`])?
+fn whole<T>(node: &T) -> bool {
+    KEEP_BODIES.with(|k| k.borrow().contains(&(std::ptr::from_ref(node).addr())))
 }
 
 /// The body `b` of function `name` as a unit keeps it: left out, unless it is empty.
@@ -173,7 +179,7 @@ impl AstNode for ast::FnDecl {
     }
     fn kept(&self) -> Cow<'_, Self> {
         // A body the encoding was asked to keep ([`keep_bodies`]) stays whole.
-        match KEEP_BODIES.with(|k| k.borrow().contains(&(self as *const _ as usize))) {
+        match whole(self) {
             true => Cow::Borrowed(self),
             false => Cow::Owned(kept_fn(self)),
         }
@@ -198,7 +204,7 @@ impl AstNode for ast::Body {
     }
     fn kept(&self) -> Cow<'_, Self> {
         // As a function's ([`keep_bodies`]).
-        match KEEP_BODIES.with(|k| k.borrow().contains(&(self as *const _ as usize))) {
+        match whole(self) {
             true => Cow::Borrowed(self),
             false => Cow::Owned(no_body(self, "an interface's method")),
         }
@@ -213,6 +219,9 @@ impl AstNode for ast::TypeDecl {
         self.name.span.file
     }
     fn kept(&self) -> Cow<'_, Self> {
+        if whole(self) {
+            return Cow::Borrowed(self);
+        }
         let mut d = self.clone();
         if let Some(c) = &mut d.constructor {
             c.body = no_body(&c.body, &format!("{}.constructor", d.name.name));
@@ -233,6 +242,9 @@ impl AstNode for ast::InterfaceDecl {
         self.name.span.file
     }
     fn kept(&self) -> Cow<'_, Self> {
+        if whole(self) {
+            return Cow::Borrowed(self);
+        }
         let mut d = self.clone();
         for m in &mut d.methods {
             if let Some(b) = &mut m.body {

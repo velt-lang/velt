@@ -1,0 +1,24 @@
+import { apply, either, Item, Registry, settle, useHooks } from "lib";
+
+const seen: string[] = [];
+console.log(
+  useHooks({
+    before: (x: Item) => {
+      seen.push(x.tag);
+    },
+    map: (x: Item) => ({ id: x.id + 1, tag: x.tag + "!" }),
+    names: { a: (n: number) => "a" + n, b: () => "b" },
+  }),
+  seen,
+);
+console.log(useHooks({ map: (x: any): any => x, names: {} }));
+console.log(
+  apply<number, string>((n: number) => "n" + n, 4),
+  apply<string, number>((s: any): any => s.length, "four"),
+);
+console.log(either("text"), either((n: number, by: number = 2) => "f" + n * by));
+const r = new Registry();
+r.put("twice", (n: number) => n * 2);
+r.put("tag", (x: Item) => x.tag);
+console.log(r.run("twice", 21), r.run("tag", { id: 1, tag: "any" }), r.run("none", 1));
+console.log(await settle({ load: async (n: number) => "loaded " + n }));

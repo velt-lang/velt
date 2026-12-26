@@ -1,0 +1,9 @@
+import { all, D } from "lib";
+
+class Same extends D {
+  override f(a: number, b: number = 2, c: string = "c"): string {
+    return "S" + super.f(a, b, c);
+  }
+}
+
+console.log(all([new Same(), new D()]));

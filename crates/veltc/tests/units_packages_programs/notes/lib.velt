@@ -1,0 +1,53 @@
+// What a package's code says that a check matches with the program's.
+export class Part {
+  constructor(public v: number) {}
+}
+
+/** Calls a method of `this` before a subclass's own fields are assigned. */
+export class Early {
+  constructor() {
+    this.hello();
+  }
+  hello(): void {
+    console.log("early");
+  }
+}
+
+/** Writes a field of what it is given, which a struct refuses. */
+export function bump<T extends { x: number }>(v: T): number {
+  v.x = v.x + 1;
+  return v.x;
+}
+
+export class Guarded {
+  protected secret = 1;
+  protected inside(): number {
+    return this.secret;
+  }
+  open(): number {
+    return this.inside();
+  }
+}
+
+/** A method where the interface has a field with a function. */
+export interface Runner {
+  run: (n: number) => number;
+}
+
+export class Doubles {
+  by = 2;
+  run(n: number): number {
+    return n * this.by;
+  }
+}
+
+export function runs(r: Runner): number {
+  return r.run(4);
+}
+
+export class Label {
+  name = "k";
+  text(a: number): string {
+    return this.name + a;
+  }
+}

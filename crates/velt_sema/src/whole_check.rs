@@ -447,7 +447,9 @@ fn check_renaming(
                 if order.as_ref().is_some_and(|o| o.has_packages(modules)) {
                     let found = units::fit::unknown_to_packages(&std_cx, &assumed.borrow());
                     if let Some(what) = found {
-                        units::at::check_again(format_args!("one of them {what}"));
+                        units::at::refuse_packages(format_args!("one of them {what}"));
+                    }
+                    if units::at::again() {
                         return ((None, vec![]), Default::default());
                     }
                 }

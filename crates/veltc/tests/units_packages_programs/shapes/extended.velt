@@ -1,0 +1,11 @@
+import { node, Node, same } from "lib";
+
+// The same object, seen as the program's type: what is written there is there in the package's.
+interface Inner extends Node {
+  mark?: number;
+}
+const n = node("a");
+const i = n as Inner;
+i.mark = 5;
+i.dom = "d";
+console.log(n.dom, (same(n) as Inner).mark, (n as Inner).mark);

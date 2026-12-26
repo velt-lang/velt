@@ -278,6 +278,11 @@ pub(crate) fn field_type<'m>(
     cx.ty.error
 }
 
+/// Is there a field whose type is still to be found ([`infer`])?
+pub(crate) fn any_pending(cx: &Ctx) -> bool {
+    !cx.field_inference.pending.is_empty()
+}
+
 /// Once the program is collected: finds the types of the fields still unknown. When some were
 /// found the check is to start over ([`starts_over`]); the others are reported otherwise.
 pub(crate) fn infer(cx: &mut Ctx) {

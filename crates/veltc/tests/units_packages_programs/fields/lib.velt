@@ -1,0 +1,11 @@
+export class Item {
+  constructor(readonly id: number) {}
+}
+export function items(n: number): Item[] {
+  return [new Item(n)];
+}
+
+/** Its field has no written type. */
+export class Held {
+  list = items(9);
+}

@@ -189,6 +189,21 @@ impl Ctx<'_> {
         }
     }
 
+    /// The `notes` of bodies in packages that are checked in std's unit, by the module `of` gives:
+    /// what a pass matches with other bodies' notes has to be matched with the program's too, whose
+    /// check starts from the unit. None in any other check, and none of std's.
+    pub(crate) fn keep_of_packages<T: Clone>(
+        &self,
+        notes: &[T],
+        of: impl Fn(&Self, &T) -> Option<usize>,
+    ) -> Vec<T> {
+        if self.units_stage != crate::units::Stage::Std {
+            return vec![];
+        }
+        let package = |n: &&T| of(self, n).is_some_and(|m| !self.modules[m].is_std);
+        notes.iter().filter(package).cloned().collect()
+    }
+
     /// Is `d` a finished unit's definition (`crate::units`), which nothing writes any more?
     pub(crate) fn is_frozen(&self, d: DefId) -> bool {
         self.info.is_frozen(d.0 as usize)

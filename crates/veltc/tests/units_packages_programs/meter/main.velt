@@ -6,5 +6,6 @@ class Real implements Meter {
     this.count += by;
   }
 }
+
 const r = new Real();
 console.log(twice(r, 2), r.count, through(r), r.count);

@@ -267,6 +267,11 @@ pub(crate) fn apply(cx: &mut Ctx) {
         a.vtable = entries;
         a.vslots = slots;
     }
+    // A package's call whose argument may be `undefined` holds the default of the method it was
+    // checked with (std has no such call).
+    if !raised.added_fills.is_empty() && !cx.unit_sums.left_out_general.is_empty() {
+        super::at::check_again(format_args!("it gives a method of one another default"));
+    }
     super::std_calls::redispatch(cx, &raised.added, &raised.added_fills);
     for (d, modes) in fns {
         write_modes(cx, d, &modes);

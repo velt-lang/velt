@@ -1,0 +1,7 @@
+import { Node } from "lib";
+
+interface Inner extends Node {
+  mark?: boolean;
+}
+const n = JSON.parse("{\"type\":\"a\",\"dom\":null,\"mark\":true}") as Node;
+console.log((n as Inner).mark, Object.keys(n).join());
