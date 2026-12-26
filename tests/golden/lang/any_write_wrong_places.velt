@@ -1,0 +1,71 @@
+// check: no leaks
+// Elements, record keys, integers, `finally`, `await` and a loop: the `TypeError` of a write of the
+// wrong type through `any` goes to the `catch` around it (#6622).
+function add(xs: any, i: number, v: any): string {
+  try {
+    xs[i] = v;
+    return "written";
+  } catch (e) {
+    return "caught " + String(e);
+  } finally {
+    console.log("finally");
+  }
+}
+
+const xs = [1, 2];
+console.log(add(xs, 0, "x"), add(xs, 2, "x"), add(xs, 2, 3), xs);
+const names = ["a"];
+console.log(add(names, 0, 1), add(names, 0, "b"), names);
+const rec: Record<string, number> = { a: 1 };
+
+function put(r: any, k: string, v: any): string {
+  try {
+    r[k] = v;
+    return "written";
+  } catch {
+    return "caught";
+  }
+}
+
+console.log(put(rec, "b", "x"), put(rec, "b", 2), put(rec, "a", {}), rec);
+
+async function later(o: any): Promise<string> {
+  await null;
+  try {
+    o.n = "x".repeat(40);
+    return "written";
+  } catch (e) {
+    await null;
+    return (e as Error).message;
+  }
+}
+
+const o = { n: 1 };
+console.log(await later(o), o);
+let loops = 0;
+for (let i = 0; i < 1000; i++) {
+  try {
+    (o as any).n = i % 2 === 0 ? i : "odd" + i;
+  } catch {
+    loops++;
+  }
+}
+console.log(loops, o.n);
+
+interface T {
+  i: i32;
+  u: u8;
+}
+
+const t: T = { i: 1, u: 2 };
+
+function narrow(o: any, v: any): string {
+  try {
+    o.i = v;
+    return "written";
+  } catch (e) {
+    return "caught " + String(e);
+  }
+}
+
+console.log(narrow(t, "x"), narrow(t, 2.5), narrow(t, 7), t.i);

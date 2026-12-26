@@ -188,7 +188,7 @@ impl FnCx<'_, '_> {
 
     /// Does a value of `t` reach a `Mutex` or `RwLock`, also through an interface value, by
     /// what the program's implementations of the interface hold? An `any` can't hold one.
-    fn may_hold_lock(&mut self, t: TyId, seen: &mut Vec<TyId>) -> bool {
+    pub(super) fn may_hold_lock(&mut self, t: TyId, seen: &mut Vec<TyId>) -> bool {
         if seen.contains(&t) || seen.len() > 64 || self.cx.dynamic(t).is_some() {
             return false;
         }

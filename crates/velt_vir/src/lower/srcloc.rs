@@ -12,7 +12,7 @@
 //! per direct call site (`Work::Tracked`) whose panics report the call site, a larger one takes
 //! it as a parameter (`ARG_LOC`; see track_caller.rs).
 
-use velt_common::{SourceFile, SourceMap, Span};
+use velt_common::{Room, SourceFile, SourceMap, Span};
 use velt_sema::property_order::SYMBOL_KEY_PREFIX;
 
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -47,6 +47,8 @@ pub(super) struct LocMap {
     line_starts: Vec<std::sync::OnceLock<Vec<u32>>>,
     /// The files whose texts are read on their first use and were not when the tables were made.
     unread: Vec<Option<SourceFile>>,
+    /// The spare blanks of each file's text, which its columns leave out.
+    rooms: Vec<Room>,
     /// Paths (per `FileId`) that belong to the standard library.
     std_files: Vec<bool>,
 }
@@ -69,6 +71,7 @@ impl LocMap {
         let mut files = vec![];
         let mut line_starts = vec![];
         let mut unread = vec![];
+        let mut rooms = vec![];
         let mut std_files = vec![];
         let mut shown = vec![];
         // The loader names a file a conditional import picks (`#name`, std/imports.velt) by its
@@ -108,6 +111,7 @@ impl LocMap {
                 unread.push(None);
             }
             line_starts.push(starts);
+            rooms.push(f.room().clone());
             // Code a std generator wrote for a std module (`<generated>/std/…`, veltc's
             // generated modules) is std's too: an error it throws is reported at the user's
             // call, as one thrown in std is.
@@ -118,6 +122,7 @@ impl LocMap {
             shown,
             line_starts,
             unread,
+            rooms,
             std_files,
         }
     }
@@ -130,7 +135,8 @@ impl LocMap {
             file.map_or_else(|| vec![0], |f| line_starts_of(f.text()))
         });
         let line = starts.partition_point(|&s| s <= span.lo).max(1);
-        let col = span.lo - starts[line - 1] + 1;
+        let start = starts[line - 1];
+        let col = span.lo - start - self.rooms[i].within(start, span.lo) + 1;
         Some(SrcLoc {
             file: span.file.0,
             line: line as u32,
@@ -202,7 +208,19 @@ impl FnLower<'_, '_> {
             .as_ref()
             .and_then(|m| m.loc(span).map(|l| m.describe(l)))
             .unwrap_or_else(|| "an unknown location".into());
-        self.str_lit(&text)
+        // Read from its object, so that the code holds neither the text nor its length.
+        let id = self.cx.position_object(&text);
+        let p = self.rvalue_temp(
+            Ty::Ptr,
+            vir::Rvalue::Use(Operand::Const(vir::Const::Static(id), Ty::Ptr)),
+        );
+        match p {
+            Operand::Copy(p) => Operand::Copy(super::operand::proj(
+                &p,
+                vir::Proj::Deref(Ty::Agg(vir::STR_AGG)),
+            )),
+            _ => super::ice("a temporary that is not a place"),
+        }
     }
 
     /// Make `span` the location of the statements emitted from now on; returns the previous
@@ -268,7 +286,7 @@ impl FnLower<'_, '_> {
             return Operand::Copy(vir::Place::local(p));
         }
         let suffix = self.panic_suffix();
-        let id = self.cx.static_str_object(&suffix);
+        let id = self.cx.position_object(&suffix);
         Operand::Const(vir::Const::Static(id), Ty::Ptr)
     }
 
@@ -278,8 +296,14 @@ impl FnLower<'_, '_> {
     pub(super) fn panic_text(&mut self, msg: &str) -> Operand {
         let str_agg = Ty::Agg(vir::STR_AGG);
         if self.panic_loc() != Some(ARG_LOC) {
-            let text = format!("{msg}{}", self.panic_suffix());
-            let lit = self.panic_lit(&text);
+            let suffix = self.panic_suffix();
+            if !suffix.is_empty() {
+                let key = format!("{SYMBOL_KEY_PREFIX}Symbol(");
+                let text = format!("{}{suffix}", msg.replace(&key, "Symbol("));
+                let id = self.cx.position_object(&text);
+                return Operand::Const(vir::Const::Static(id), Ty::Ptr);
+            }
+            let lit = self.panic_lit(msg);
             return self.operand_addr(lit, str_agg);
         }
         let lit = self.panic_lit(msg);

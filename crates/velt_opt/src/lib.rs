@@ -88,6 +88,8 @@
 //!   is provably non-negative or a multiple of the divisor become shifts, masks or unsigned ops.
 //! - `frame_slots`: at the same point, scalar fields of an async frame that a poll function
 //!   uses inside a loop are kept in locals (loaded on entry, stored back at every suspension).
+//! - `whole_copies`: then, a struct built from every field of one that nothing changes (`strClone`)
+//!   is copied whole, so that a wider read of the copy needn't wait for its stores.
 //! - `dead_fills`: at the same point, the zero fill of a new object is dropped when every
 //!   field is written after it before anything can read the object.
 //! - `invariant_reads`: then, a read through object and array header pointers (a typed
@@ -180,6 +182,7 @@ mod thread_tags;
 mod timings;
 mod visit;
 mod vtable_loads;
+mod whole_copies;
 
 pub use callgraph::used_externs;
 pub use debug_kept::{
@@ -399,6 +402,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             t.time("dead_funcs", || dead_funcs::run(program));
             // The loops around appends, once inlining has put them there, copied (module doc).
             let appends = append_versions::appends(&program.funcs);
+            // The functions whose arrays are split again below: also one whose every append the next
+            // pass finds unneeded, as its arrays' addresses are gone only then.
+            let calling = append_versions::callers(&appends, &program.funcs, served);
             // First the element writes whose index is proven below the length, in the functions
             // that append: they keep no append path, so no loop is copied for them.
             let aggs = &program.aggs;
@@ -424,7 +430,6 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             // Then the appends to an array held in a local, now on the copies' paths only, inlined
             // as the push they are, so that the array is split into locals again (`sroa`) for
             // `numrep` and the rest. An array behind a pointer keeps the call.
-            let calling = append_versions::callers(&appends, &program.funcs, served);
             if calling.contains(&true) {
                 let bodies = append_versions::bodies(&appends, &program.funcs);
                 for (fi, _) in calling.iter().enumerate().filter(|(_, c)| **c) {
@@ -544,6 +549,13 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 false
             });
             promote_memory(program, served, t);
+            let aggs = &program.aggs;
+            each_function(served.bodies(&mut program.funcs), t, |t, func| {
+                if t.time("whole_copies", || whole_copies::run(aggs, func)) {
+                    t.time("dce", || dce::run(aggs, func));
+                }
+                false
+            });
             // A loop's `charCodeAt` of text that is not ASCII steps a cursor (`char_cursor`).
             if let Some(cursor) = char_cursor::Cursor::find(program) {
                 let aggs = &program.aggs;

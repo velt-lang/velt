@@ -1,0 +1,64 @@
+// check: no leaks
+// check: heap blocks at most 60
+// A pair that is written out, or returned by a function that only makes them, and taken apart at once
+// is no object, in debug too, where the program gives another pair of the type a second name, which
+// makes that type's pairs objects. What Node prints.
+type Pair = [number, number];
+type Named = [string, number[]];
+
+const kept: Pair = [1, 2];
+const same = kept;
+same[0] = 5;
+const named: Named = ["kept", [1]];
+const again = named;
+again[1].push(2);
+
+function step(i: number): number {
+  let [a, b]: Pair = [i, i + 1];
+  if (i % 2 === 0) {
+    [a, b] = [b, a];
+  }
+  const [c, d]: Pair = [b, a];
+  const [, last]: Pair = [i, 3];
+  const [first]: Pair = [i, 4];
+  return a * 2 + b - c * d + last - first;
+}
+
+function ends(i: number): Pair {
+  if (i > 500) {
+    return [i, 0];
+  }
+  return i % 2 === 0 ? [i, 1] : [1, i];
+}
+
+function fails(at: number): Named {
+  const text = "text too long to be kept in the value itself " + at;
+  const [name, list]: Named = [text, [at, checked(at)]];
+  const [, only]: Named = [text + "!", [at]];
+  list.push(only[0]);
+  return [name, list];
+}
+
+function checked(n: number): number {
+  if (n > 2) {
+    throw new Error("above 2: " + n);
+  }
+  return n;
+}
+
+let sum = 0;
+for (let i = 0; i < 1000; i++) {
+  sum += step(i);
+  const [x, y] = ends(i);
+  sum += x - y;
+}
+console.log(sum, kept, named);
+
+for (let i = 1; i < 4; i++) {
+  try {
+    const [name, list] = fails(i);
+    console.log(name, list);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
