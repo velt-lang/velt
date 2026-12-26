@@ -372,6 +372,7 @@ fn a_program_with_a_message_getter_of_an_error_does_not_read_the_unit() {
     let exported = format!("export class E extends Error {{\n{getter}}}\n");
     let say = [("VELT_UNITS_SAY", "1")];
     let auto = [("VELT_UNITS_SAY", "1"), ("VELT_UNITS", "auto")];
+    let always = [("VELT_UNITS_SAY", "1"), ("VELT_UNITS", "always")];
     let whole = [("VELT_UNITS", "off")];
     for (main, other) in [
         (&own, base),
@@ -400,7 +401,8 @@ fn a_program_with_a_message_getter_of_an_error_does_not_read_the_unit() {
     );
     for (main, prints) in [(plain, " Error\n"), (message, "got\n")] {
         std::fs::write(dir.join("main.velt"), &main).unwrap();
-        let (out, said) = run("run", &say);
+        // Programs this small are built whole where the build may choose.
+        let (out, said) = run("run", &always);
         assert_eq!(out, prints, "{main}");
         assert!(said.contains(LOADED), "{main}\n{said}");
         assert_eq!(run("run", &whole).0, out, "{main}");
