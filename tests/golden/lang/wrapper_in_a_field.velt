@@ -1,0 +1,90 @@
+// A wrapper kept in a class field without a written type has its own errors there too, as in a
+// `const`: the `catch` around a call of it takes them.
+function inc(n: number): number {
+  if (n === 3) {
+    throw new TypeError("three");
+  }
+  return n + 1;
+}
+
+function limited<T>(f: T): T {
+  return ((n: number) => {
+    if (n > 5) {
+      throw new RangeError("big");
+    }
+    return (f as any)(n);
+  }) as T;
+}
+
+const kept = limited(inc);
+
+class Runner {
+  run = kept;
+  readonly made = limited(inc);
+  #own = limited(limited(inc));
+  arrow = (n: number) => kept(n);
+  all = [kept, limited(inc)];
+  plain = inc;
+
+  own(n: number): number {
+    return this.#own(n);
+  }
+}
+
+class Below extends Runner {
+  twice(n: number): number {
+    return this.run(n) * 2;
+  }
+}
+
+function show(name: string, f: (n: number) => number): void {
+  for (const n of [1, 3, 9]) {
+    try {
+      console.log(name, f(n));
+    } catch (e) {
+      console.log(name, e instanceof RangeError, String(e));
+    }
+  }
+}
+
+const r = new Runner();
+const b = new Below();
+show("run", (n) => r.run(n));
+show("made", (n) => r.made(n));
+show("own", (n) => r.own(n));
+show("arrow", (n) => r.arrow(n));
+show("all", (n) => r.all[1](n));
+show("plain", (n) => r.plain(n));
+show("below", (n) => b.twice(n));
+for (const n of [3, 9]) {
+  try {
+    console.log(b.run(n));
+  } catch (e) {
+    console.log("direct", String(e));
+  }
+}
+
+class Loader {
+  load = limitedAsync(async (n: number): Promise<number> => {
+    await null;
+    return n * 2;
+  });
+}
+
+function limitedAsync<T extends (...a: any[]) => any>(f: T): T {
+  return (async (...a: any[]) => {
+    const got = await f(...a);
+    if (got > 5) {
+      throw new RangeError("late");
+    }
+    return got;
+  }) as T;
+}
+
+for (const n of [1, 9]) {
+  try {
+    console.log(await new Loader().load(n));
+  } catch (e) {
+    console.log("async", String(e));
+  }
+}

@@ -11,18 +11,17 @@
 //! Otherwise they return an operand like JS: `a || b` is `a` when `a` is truthy, else `b`; `a &&
 //! b` is `b` when `a` is truthy, else `a`. The type is TypeScript's: the left side's (without
 //! `null` for `||`) joined with the right side's, a union when they differ. On a nullable object
-//! `a || b` is `a ?? b`, and `a && b` is `b` when `a` is there, else the `null` or `undefined`
-//! that `a` is.
+//! `a || b` is `a ?? b`, and `a && b` is `b` when `a` is there, else `a`.
 
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::and_value::{lit_truthy, renullable_object};
 use super::never_null::is_nullish;
-use crate::body::narrow::{nothing_word, Fact};
+use crate::body::narrow::Fact;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{
-    self, BinOp, DefId, ExprKind as H, Intrinsic, LitValue, LogicOp, PatKind as P, TyId, TyKind,
-    UseMode,
+    self, BinOp, DefId, ExprKind as H, Intrinsic, LogicOp, PatKind as P, TyId, TyKind, UseMode,
 };
 
 /// How a value of some type is tested.
@@ -96,7 +95,10 @@ impl FnCx<'_, '_> {
                 .expect("ICE: truthiness of a union value"),
             Test::Enum(d) => self.enum_truthy(h, d),
             Test::Const(c) => self.then_const(h, c),
-            Test::Object if self.may_hold_nothing(h.ty) => self.generic_truthy(h),
+            Test::Object if self.may_hold_nothing(h.ty) => {
+                let (held, test) = (h.clone(), self.generic_truthy(h));
+                self.bool_if_undefined(&held, false, test)
+            }
             Test::Object => self.object_truthy(h),
             Test::Generic => self.generic_truthy(h),
             Test::Dynamic => self.intrinsic(Intrinsic::AnyTruthy, vec![h], b, span),
@@ -373,7 +375,9 @@ impl FnCx<'_, '_> {
             rhs: m,
         } = &super::object_builtins::strip_parens(lhs).kind
         {
-            if *inner == op && exp.is_some_and(|e| e != b) {
+            // An `xs[i]` in the middle is tested where it is read (`past_end`).
+            let middle = super::past_end::is_element(m);
+            if *inner == op && (exp.is_some_and(|e| e != b) || exp.is_none() && middle && !is_and) {
                 let right = ast::Expr {
                     kind: ast::ExprKind::Binary {
                         op,
@@ -395,11 +399,16 @@ impl FnCx<'_, '_> {
         // The right side runs when the left one is truthy (`&&`) / falsy (`||`).
         let facts = if is_and { when_true } else { when_false };
         // No `bool` hint unless one is expected: `a && a.b && a.b.c` chains values.
-        let hint = exp.filter(|t| *t == b);
+        let hint = (exp.filter(|t| *t == b)).or_else(|| self.bool_element(is_and, lhs, exp));
         // `v && x` is `v`'s own `null` in Node (`cast_null.rs`).
         self.null_kept_by_and = is_and && hint.is_none();
-        let l = self.only_tested(lhs, |s| {
-            s.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow))
+        self.left_asks(is_and, lhs, exp, span);
+        // `u && u.length` with `u` a copy of a place that may have been cleared since its test
+        // is what the test left (`await_cleared`), as `u?.length` is.
+        let left = is_and && exp.is_none() && self.is_awaited_copy(lhs) && self.narrowed_copy(lhs);
+        let l = self.only_tested(lhs, |s| match left {
+            true => s.payload_expr(lhs, None, Want::Borrow),
+            false => s.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow)),
         });
         self.null_kept_by_and = false;
         if self.rejected(l.ty) {
@@ -413,7 +422,10 @@ impl FnCx<'_, '_> {
             let r = self.scoped(&facts, |s| s.cond(rhs));
             return self.logic_op(is_and, l, r, span);
         }
-        let l = renullable_object(self, l);
+        let l = match left {
+            true => l,
+            false => renullable_object(self, l),
+        };
         if self.cx.ty.core(l.ty) == Some(self.cx.ty.never) {
             // `r` is always `null` or `undefined` (a variable holding a `void` result): `r || x`
             // is `x`, after `r`, and `r && x` is `r`.
@@ -516,8 +528,10 @@ impl FnCx<'_, '_> {
         } else {
             let mut l = l;
             self.force_move(&mut l);
-            let missing = self.only_missing(&l);
+            let missing = self.only_missing(&l) && !self.holds_group(&l);
             let t = self.new_local("<operand>", lty, false, lspan, LocalKind::Temp);
+            let l = self.group_temp(t, l, &mut stmts);
+            self.note_std_ints(t, &l);
             if missing {
                 (self.f.index_reads).insert(t, vec![super::index_locals::Held::ALWAYS]);
             }
@@ -720,78 +734,5 @@ impl FnCx<'_, '_> {
         let r = f(self);
         self.pop_scope();
         r
-    }
-
-    /// `a && b` on a nullable object `a`: `b` (narrowed by `a`), or the nothing `a` is. The type
-    /// is `b`'s with the nothings of `a`, so `null` and `undefined` stay apart.
-    fn and_value(
-        &mut self,
-        s: hir::Expr,
-        rhs: &ast::Expr,
-        exp: Option<TyId>,
-        when_true: &[Fact],
-        span: Span,
-    ) -> hir::Expr {
-        // `a && null`: a `null` alone, whose type nothing else gives.
-        let hint = match nothing_word(rhs) {
-            Some("null") => Some(self.cx.ty.null_alone()),
-            Some(_) => None,
-            None => exp.filter(|e| self.cx.ty.core(*e).is_some()),
-        };
-        let r = self.scoped(when_true, |f| f.expr(rhs, hint, Want::Move));
-        if r.ty == self.cx.ty.error {
-            return r;
-        }
-        let sty = s.ty;
-        let missing = (self.cx.ty.nothing_of(sty)).expect("ICE: nullable `&&` operand");
-        let ty = self.type_or_nothing(r.ty, missing);
-        let body = self.beside_nothing(r, ty);
-        let payload = self
-            .present_payload(sty)
-            .expect("ICE: nullable `&&` operand");
-        let any = self.pat(P::Wildcard, payload, span);
-        let mut arms = vec![hir::Arm {
-            pat: self.present_pat(any, sty, span),
-            guard: None,
-            body,
-        }];
-        for n in missing.each() {
-            arms.push(hir::Arm {
-                pat: self.one_nothing_pat(n, sty, span),
-                guard: None,
-                body: self.nothing_beside(n, ty, span),
-            });
-        }
-        let kind = H::Match {
-            scrutinee: Box::new(s),
-            arms,
-        };
-        self.mk(kind, ty, span)
-    }
-}
-
-/// Is the one value of a literal type truthy?
-fn lit_truthy(v: &LitValue) -> bool {
-    match v {
-        LitValue::Str(s) => !s.is_empty(),
-        LitValue::Int(_, n) => *n != 0,
-        LitValue::Float(_, bits) => {
-            let f = f64::from_bits(*bits);
-            f != 0.0 && !f.is_nan()
-        }
-        LitValue::Bool(b) => *b,
-    }
-}
-
-/// A narrowed nullable object (read as its payload) is used as the nullable value itself by
-/// `&&` / `||`, so `user && user.name` keeps the type `string | null` it has without the
-/// narrowing.
-fn renullable_object(cx: &mut FnCx<'_, '_>, h: hir::Expr) -> hir::Expr {
-    if !matches!(h.kind, H::UnwrapSome(..)) || cx.test_of(h.ty) != Test::Object {
-        return h;
-    }
-    match h.kind {
-        H::UnwrapSome(base, _) => *base,
-        _ => unreachable!("ICE: checked above"),
     }
 }

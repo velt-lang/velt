@@ -1,0 +1,589 @@
+// A value changed after it was sent on a channel is no error (#6553): the send waits, so the receiver
+// may have read it by then. Node prints the same.
+import { channel, type Channel } from "velt/sync";
+
+class C {
+  n = 0;
+  id = 1;
+  tag = "t";
+  xs: number[] = [];
+  sub: Sub = new Sub();
+  reset(): void {
+    this.n = 0;
+  }
+}
+
+class Sub {
+  k = 0;
+}
+
+const log: string[] = [];
+
+class Req {
+  n = 0;
+  state = "new";
+}
+
+class Msg {
+  id = 1;
+  sent = false;
+}
+
+async function twoChannelsCase(): Promise<void> {
+  async function recvN(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.n;
+    }
+    return -1;
+  }
+  async function recvId(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.id;
+    }
+    return -1;
+  }
+  async function main(): Promise<void> {
+    const a = channel<C>(4);
+    const b = channel<C>(4);
+    const x = new C();
+    await a.send(x);
+    const y = new C();
+    await b.send(y);
+    y.n = 5;
+    console.log(y.n);
+    console.log(await recvN(a), await recvId(b));
+  }
+  await main();
+}
+
+async function ackCase(): Promise<void> {
+  async function recvN(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.n;
+    }
+    return -1;
+  }
+  async function recvId(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.id;
+    }
+    return -1;
+  }
+  async function main(): Promise<void> {
+    const a = channel<C>(4);
+    const x = new C();
+    x.n = 3;
+    await a.send(x);
+    console.log(await recvN(a));
+    x.n = 0;
+    console.log(x.n);
+  }
+  await main();
+}
+
+async function ackTaskCase(): Promise<void> {
+  async function recvN(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.n;
+    }
+    return -1;
+  }
+  async function recvId(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.id;
+    }
+    return -1;
+  }
+  async function main(): Promise<void> {
+    const a = channel<C>(4);
+    const w = spawn(recvN(a));
+    const x = new C();
+    x.n = 3;
+    await a.send(x);
+    console.log(await w);
+    x.n = 7;
+    console.log(x.n);
+  }
+  await main();
+}
+
+async function ackChannelCase(): Promise<void> {
+  async function recvN(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.n;
+    }
+    return -1;
+  }
+  async function recvId(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.id;
+    }
+    return -1;
+  }
+  async function work(a: Channel<C>, d: Channel<number>): Promise<void> {
+    const g = await a.receive();
+    if (g !== null) {
+      await d.send(g.n * 2);
+    }
+  }
+  async function main(): Promise<void> {
+    const a = channel<C>(1);
+    const d = channel<number>(1);
+    const w = spawn(work(a, d));
+    const x = new C();
+    x.n = 3;
+    await a.send(x);
+    console.log(await d.receive());
+    x.n = 9;
+    console.log("local", x.n);
+    await w;
+  }
+  await main();
+}
+
+async function closeThenCase(): Promise<void> {
+  async function recvN(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.n;
+    }
+    return -1;
+  }
+  async function recvId(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.id;
+    }
+    return -1;
+  }
+  async function drain(a: Channel<C>): Promise<number> {
+    let t = 0;
+    while (true) {
+      const g = await a.receive();
+      if (g === null) {
+        return t;
+      }
+      t += g.n;
+    }
+  }
+  async function main(): Promise<void> {
+    const a = channel<C>(4);
+    const w = spawn(drain(a));
+    const x = new C();
+    x.n = 3;
+    await a.send(x);
+    a.close();
+    console.log(await w);
+    x.n += 1;
+    console.log(x.n);
+  }
+  await main();
+}
+
+async function returnedChannelCase(): Promise<void> {
+  async function recvN(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.n;
+    }
+    return -1;
+  }
+  async function recvId(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.id;
+    }
+    return -1;
+  }
+  async function main(): Promise<void> {
+    const a = channel<C>(4);
+    const back = channel<C>(4);
+    const x = new C();
+    x.n = 1;
+    await a.send(x);
+    const g = await a.receive();
+    if (g !== null) {
+      g.n += 1;
+      await back.send(g);
+    }
+    const r = await back.receive();
+    console.log(r === null ? -1 : r.n);
+    x.id = 4;
+    console.log(x.id);
+  }
+  await main();
+}
+
+async function sendOtherFieldCase(): Promise<void> {
+  async function recvN(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.n;
+    }
+    return -1;
+  }
+  async function recvId(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.id;
+    }
+    return -1;
+  }
+  async function main(): Promise<void> {
+    const a = channel<C>(4);
+    const x = new C();
+    await a.send(x);
+    x.tag = "sent";
+    console.log(x.tag, await recvN(a));
+  }
+  await main();
+}
+
+async function sendLogRecvCase(): Promise<void> {
+  async function r(a: Channel<C>): Promise<void> {
+    const g = await a.receive();
+    if (g !== null) {
+      log.push(g.tag);
+    }
+  }
+  async function main(): Promise<void> {
+    const a = channel<C>(0);
+    const w = spawn(r(a));
+    const x = new C();
+    await a.send(x);
+    await w;
+    x.tag = "done";
+    console.log(x.tag);
+  }
+  await main();
+}
+
+async function sendInBranchCase(): Promise<void> {
+  async function recvN(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.n;
+    }
+    return -1;
+  }
+  async function recvId(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.id;
+    }
+    return -1;
+  }
+  async function main(): Promise<void> {
+    const a = channel<C>(4);
+    const x = new C();
+    if (x.id === 2) {
+      await a.send(x);
+    }
+    x.n = 5;
+    console.log(x.n);
+    a.close();
+    console.log(await recvN(a));
+  }
+  await main();
+}
+
+async function poolCase(): Promise<void> {
+  async function recvN(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.n;
+    }
+    return -1;
+  }
+  async function recvId(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.id;
+    }
+    return -1;
+  }
+  async function w(a: Channel<C>, free: Channel<C>): Promise<void> {
+    while (true) {
+      const g = await a.receive();
+      if (g === null) {
+        return;
+      }
+      console.log("got", g.n);
+      g.n = 0;
+      await free.send(g);
+    }
+  }
+  async function main(): Promise<void> {
+    const a = channel<C>(1);
+    const free = channel<C>(1);
+    const t = spawn(w(a, free));
+    await free.send(new C());
+    for (let i = 1; i < 4; i++) {
+      const g = await free.receive();
+      if (g === null) {
+        break;
+      }
+      g.n = i;
+      await a.send(g);
+    }
+    a.close();
+    await t;
+  }
+  await main();
+}
+
+async function sendConstFieldsCase(): Promise<void> {
+  async function recvN(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.n;
+    }
+    return -1;
+  }
+  async function recvId(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.id;
+    }
+    return -1;
+  }
+  function next(c: C): C {
+    const d = new C();
+    d.n = c.n + 1;
+    return d;
+  }
+  async function main(): Promise<void> {
+    const a = channel<C>(4);
+    let x = new C();
+    await a.send(x);
+    x = next(x);
+    x.n = 8;
+    console.log(x.n, await recvN(a));
+  }
+  await main();
+}
+
+async function sendReceivedFirstCase(): Promise<void> {
+  async function recvN(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.n;
+    }
+    return -1;
+  }
+  async function recvId(ch: Channel<C>): Promise<number> {
+    const g = await ch.receive();
+    if (g !== null) {
+      return g.id;
+    }
+    return -1;
+  }
+  async function main(): Promise<void> {
+    const a = channel<C>(4);
+    const x = new C();
+    await a.send(x);
+    const g = await a.receive();
+    const seen = g === null ? -1 : g.n;
+    x.n = 5;
+    console.log(seen, x.n);
+  }
+  await main();
+}
+
+async function reqReplyCase(): Promise<void> {
+  async function srv(a: Channel<Req>, d: Channel<string>): Promise<void> {
+    while (true) {
+      const g = await a.receive();
+      if (g === null) {
+        return;
+      }
+      await d.send(g.state + g.n);
+    }
+  }
+  async function main(): Promise<void> {
+    const a = channel<Req>(1);
+    const d = channel<string>(1);
+    const w = spawn(srv(a, d));
+    const x = new Req();
+    await a.send(x);
+    const ans = await d.receive();
+    x.state = "answered";
+    console.log(ans, x.state);
+    a.close();
+    await w;
+  }
+  await main();
+}
+
+async function producerDoneCase(): Promise<void> {
+  async function drain(a: Channel<C>): Promise<void> {
+    while (true) {
+      const g = await a.receive();
+      if (g === null) {
+        return;
+      }
+      console.log(g.n, g.tag);
+    }
+  }
+  async function main(): Promise<void> {
+    const a = channel<C>(4);
+    const w = spawn(drain(a));
+    const last = new C();
+    last.n = 3;
+    await a.send(last);
+    a.close();
+    await w;
+    last.tag = "finished";
+    console.log(last.tag);
+  }
+  await main();
+}
+
+async function twoMsgsCase(): Promise<void> {
+  async function r(a: Channel<C>): Promise<void> {
+    const g = await a.receive();
+    if (g !== null) {
+      console.log("id", g.id);
+    }
+  }
+  async function q(a: Channel<C>): Promise<void> {
+    const g = await a.receive();
+    if (g !== null) {
+      console.log("n", g.n);
+    }
+  }
+  async function main(): Promise<void> {
+    const ids = channel<C>(2);
+    const ns = channel<C>(2);
+    const x = new C();
+    const y = new C();
+    await ns.send(y);
+    await q(ns);
+    await ids.send(x);
+    x.n = 8;
+    console.log(x.n);
+    await r(ids);
+  }
+  await main();
+}
+
+async function kReplyCase(): Promise<void> {
+  async function srv(a: Channel<C>, d: Channel<string>): Promise<void> {
+    const g = (await a.receive())!;
+    await d.send(g.tag + g.n);
+  }
+  async function main(): Promise<void> {
+    const a = channel<C>(1);
+    const d = channel<string>(1);
+    const w = spawn(srv(a, d));
+    const x = new C();
+    await a.send(x);
+    const ans = await d.receive();
+    x.tag = "answered";
+    console.log(ans, x.tag);
+    await w;
+  }
+  await main();
+}
+
+async function kJoinCase(): Promise<void> {
+  async function r(a: Channel<C>): Promise<string> {
+    const g = (await a.receive())!;
+    return g.tag;
+  }
+  async function main(): Promise<void> {
+    const a = channel<C>(1);
+    const w = spawn(r(a));
+    const x = new C();
+    await a.send(x);
+    console.log(await w);
+    x.tag = "done";
+    console.log(x.tag);
+  }
+  await main();
+}
+
+async function kChannelsCase(): Promise<void> {
+  async function r1(a: Channel<C>): Promise<string> {
+    const g = (await a.receive())!;
+    return g.tag;
+  }
+  async function r2(a: Channel<C>): Promise<number> {
+    const g = (await a.receive())!;
+    return g.id;
+  }
+  async function main(): Promise<void> {
+    const names = channel<C>(1);
+    const ids = channel<C>(1);
+    await names.send(new C());
+    const x = new C();
+    await ids.send(x);
+    x.tag = "queued";
+    console.log(x.tag, await r1(names), await r2(ids));
+  }
+  await main();
+}
+
+async function kMarkSentCase(): Promise<void> {
+  async function r(a: Channel<Msg>): Promise<number> {
+    const g = (await a.receive())!;
+    return g.sent ? -1 : g.id;
+  }
+  async function main(): Promise<void> {
+    const a = channel<Msg>(1);
+    const m = new Msg();
+    const w = spawn(r(a));
+    await a.send(m);
+    await w;
+    m.sent = true;
+    console.log(m.sent);
+  }
+  await main();
+}
+
+console.log("twoChannels:");
+await twoChannelsCase();
+console.log("ack:");
+await ackCase();
+console.log("ackTask:");
+await ackTaskCase();
+console.log("ackChannel:");
+await ackChannelCase();
+console.log("closeThen:");
+await closeThenCase();
+console.log("returnedChannel:");
+await returnedChannelCase();
+console.log("sendOtherField:");
+await sendOtherFieldCase();
+console.log("sendLogRecv:");
+await sendLogRecvCase();
+console.log("sendInBranch:");
+await sendInBranchCase();
+console.log("pool:");
+await poolCase();
+console.log("sendConstFields:");
+await sendConstFieldsCase();
+console.log("sendReceivedFirst:");
+await sendReceivedFirstCase();
+console.log("reqReply:");
+await reqReplyCase();
+console.log("producerDone:");
+await producerDoneCase();
+console.log("twoMsgs:");
+await twoMsgsCase();
+console.log("kReply:");
+await kReplyCase();
+console.log("kJoin:");
+await kJoinCase();
+console.log("kChannels:");
+await kChannelsCase();
+console.log("kMarkSent:");
+await kMarkSentCase();

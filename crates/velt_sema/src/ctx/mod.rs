@@ -16,26 +16,18 @@ mod classes;
 pub(crate) mod def_table;
 mod extension_lookup;
 mod new;
+mod protected;
 mod scope;
+mod scope_items;
 mod slots;
 
+pub(crate) use classes::ClassesBelow;
 pub(crate) use def_table::DefTable;
 pub(crate) use scope::{Item, ModuleScope};
+pub(crate) use scope_items::ScopeItems;
 
-/// The classes below a class, deepest first, each with the method its vtable calls at a slot
-/// (`Ctx::classes_below`).
-pub(crate) type ClassesBelow = std::rc::Rc<[(DefId, DefId)]>;
-
-/// The state of a check. `Clone` for the dev host's kept checking context
-/// (docs/internals/design/dev-warm-front-end.md step 3, "C"): what it holds by value is copied,
-/// `RefCell`s and `OnceCell`s included, and the `Rc`s it holds point to data that doesn't change
-/// (`gen.input` is copied on write). A clone shares with the original what it borrows for `'m`:
-/// - the modules and their syntax trees, which nothing changes;
-/// - `loads`, the std modules loaded on demand (`StdLoads`): sound to share, since it only grows
-///   and each `Ctx` replays the batches it added by index, as the driver's rounds already do;
-/// - `gen.generate`, the driver's generator, whose state (`GenState`, the generated modules)
-///   keeping adds to: a clone that generates code writes into the original check's generator.
-///   A kept clone that checks bodies again must have no generator, or one of its own.
+/// The state of a check. `Clone` for the dev host's kept checking context: what a clone shares with
+/// the original is in `ctx/new.rs`.
 #[derive(Clone)]
 pub(crate) struct Ctx<'m> {
     /// The program's modules, then the generated ones added during the check (`add_module`).
@@ -76,6 +68,9 @@ pub(crate) struct Ctx<'m> {
     /// (`analysis::analyze_after_phase`), so the program's writes are known: a round it left early
     /// (its throws sets grew) decides nothing about views (`Ctx::views_changed`).
     pub copies_checked: bool,
+    /// Something other than a conversion that may stop gives this round's program the member slots
+    /// (`AnyDefs::members`): code of its own, or the views it expects (`Ctx::fills_stopped`).
+    pub members_asked: bool,
     /// A function checked so far takes the arguments kept for its `never` parameters
     /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
     /// all of std is.
@@ -103,6 +98,15 @@ pub(crate) struct Ctx<'m> {
     /// of all of std that finds it (`crate::std_known`).
     pub(crate) std_known: crate::std_known::Applied,
     pub(crate) make_std_known: bool,
+    /// The functions taken from std's prebuilt object (`crate::entries`,
+    /// `hir::Program::entries`).
+    pub(crate) entries: rustc_hash::FxHashMap<crate::hir::DefId, bool>,
+    /// The functions that are no entries in this program (`crate::entries::keep`).
+    pub(crate) kept_entries: rustc_hash::FxHashSet<crate::hir::DefId>,
+    /// `hir::Program::entry_facts`.
+    pub(crate) entry_facts: Vec<String>,
+    /// `CheckOptions::entry_world`.
+    pub(crate) entry_world: bool,
     /// Method lookup through `extend` blocks (`extension_lookup.rs`).
     pub(crate) ext_lookup: extension_lookup::ExtensionLookup,
     pub impls: Vec<ImplDef>,
@@ -264,6 +268,7 @@ pub(crate) struct Ctx<'m> {
     /// The method calls on `this` constructors make with fields not yet assigned (ctor_reads.rs).
     pub ctor_this_calls: Vec<crate::ctor_reads::ThisCall>,
     pub changes_held: FxHashSet<DefId>, // `hir::Program::changes_held` (local_async/record.rs)
+    pub closure_changes: FxHashMap<DefId, (bool, Vec<(String, Span)>)>, // `hir::Program::closure_changes`
     /// The classes that declare a `valueOf()` of their own, found when there were this many
     /// definitions (body/expr/concat_sub_value_of.rs).
     pub value_of_classes: (usize, Vec<DefId>),
@@ -300,6 +305,9 @@ pub(crate) struct Ctx<'m> {
     /// checked inside the module constant being checked: a read of the constant there runs
     /// later, once it is initialized (`body::driver::ensure_global`).
     pub fn_value_depth: u32,
+    /// The program converts an `any` to a type that is or holds a generator type
+    /// (`body::expr::dynamic_generator`).
+    pub any_generator_casts: bool,
     /// The type written in the assertion being checked, whose value is converted from `any`
     /// (`crate::throws` `promise_sites.rs`).
     pub cast_range: Option<velt_common::Span>,
@@ -430,6 +438,8 @@ pub(crate) struct Ctx<'m> {
     /// The closures with a call through `any` whose error their function type can't take
     /// (`Frame::any_calls_kept`), which ends the program there (`throws::any_missed`).
     pub any_kept_fns: FxHashSet<DefId>,
+    /// The functions of the program that may give back a wrapper (`throws::wrappers`).
+    pub wrapped_params: Option<std::rc::Rc<crate::throws::Wrapped>>,
     /// The generators whose errors end the program, and where a promise held in a type parameter's
     /// value may throw (`throws::any_endings`).
     pub any_endings: Vec<crate::throws::any_endings::AnyEnding>,
@@ -443,7 +453,7 @@ pub(crate) struct Ctx<'m> {
     pub literal_display: std::cell::RefCell<Vec<DefId>>,
     /// By module: the array literals whose elements the program may write through `any`
     /// (`body::expr::written_literals`), found on first use.
-    pub(crate) written_literals: FxHashMap<usize, FxHashSet<Span>>,
+    pub(crate) written_literals: FxHashMap<usize, crate::body::expr::written_literals::Written>,
     /// How many types the message being written shows so far (`display.rs`).
     pub types_shown: std::cell::Cell<u32>,
     /// The adapters converting generic interface values to `unknown` type arguments
@@ -452,6 +462,8 @@ pub(crate) struct Ctx<'m> {
         crate::body::expr::iface_adapt::AdapterKey,
         crate::body::expr::iface_adapt::Adapter,
     >,
+    /// The object types that may be seen at `never` as the same object (`iface_adapt_never`).
+    pub never_seen: FxHashSet<DefId>,
     /// Checked conversions of dynamic values to generic interfaces (`iface_adapt_dynamic`).
     pub(crate) dyn_iface_targets: Vec<crate::body::expr::iface_adapt_dynamic::DynIfaceTarget>,
     pub(crate) fn_views: crate::body::expr::dynamic_fn_views::FnViews, // dynamic_fn_views.rs
@@ -597,9 +609,9 @@ pub(crate) struct Ctx<'m> {
     pub kept_fns: crate::ownership::KeptFns,
     /// Memoized purity of functions that initialize module constants (`body::pure_init`).
     pub pure_fns: crate::body::pure_init::PurityMemo,
-    /// Module constants kept in the module state because of how the program uses them, in the
-    /// order `crate::kept_consts::keep` kept them (a rolled-back check undoes its own).
+    /// The constants `crate::kept_consts::keep` kept, in order (a rolled-back check undoes its own).
     pub kept_consts: Vec<DefId>,
+    pub(crate) for_fns: crate::kept_consts::ForFns,
     /// The classes extending each class, directly or not (`ownership::locked::regions`), built
     /// on first use once every class is known.
     pub subclasses: Option<FxHashMap<DefId, Vec<DefId>>>,
@@ -625,6 +637,8 @@ pub(crate) struct Ctx<'m> {
     /// Methods some subclass overrides (`collect::ret_infer`): a result inferred from JS-number
     /// integers is a `number` (`f64`) there, which an override may return a fraction in.
     pub overridden: FxHashSet<DefId>,
+    /// The names of the program's `protected` members (`ctx/protected.rs`).
+    pub protected_names: FxHashSet<String>,
     /// The address of a local near the bottom of the checking thread's stack, and how much of
     /// the stack inferring return types may use above it (`body::returns::ret_of`).
     pub stack_base: usize,
@@ -633,6 +647,8 @@ pub(crate) struct Ctx<'m> {
     /// sharing (`crate::ownership::demote_local_closures`, `body::const_borrow`). Off for the
     /// second check of a program the borrowing version rejects (`crate::check_with`).
     pub held_borrows: bool,
+    /// The errors that no round takes away.
+    pub settled_errors: crate::settled_errors::Settled,
     /// Per module: namespace members visible only inside their namespace (`crate::namespaces`).
     pub ns_private: Vec<crate::namespaces::Private>,
     /// The namespaces of `declare global` blocks and their modules (`crate::namespaces`).
@@ -676,12 +692,11 @@ pub(crate) struct Ctx<'m> {
     /// Per body being checked (innermost last): what the bodies it checked meanwhile added,
     /// and closures to create again (`body::recheck`).
     pub rechecks: Vec<crate::body::recheck::Frame>,
+    /// What a reload from this check compares its own with (crate `kept`).
+    pub for_reload: crate::kept_reload::ForReload,
     /// Each body's check, recorded for a kept check to check it again (`recheck::record`); `None`
     /// unless the check keeps itself (crate `kept`).
     pub body_records: Option<FxHashMap<DefId, crate::body::recheck::BodyRecord>>,
-    /// What the source rewrites and scans found, for a kept check's reload to compare the
-    /// edited program's with (`kept_reload::Facts`); `None` unless the check keeps itself.
-    pub source_facts: Option<std::sync::Arc<crate::kept_reload::Facts>>,
     /// A std module was demanded that the check could not load (it loads none: a kept check's
     /// clone, `kept`).
     pub std_missed: bool,
@@ -689,15 +704,14 @@ pub(crate) struct Ctx<'m> {
     pub missing_hooks: Vec<&'static str>,
     /// A write through `any` may be refused: live code has `Construct::Refusals`.
     pub write_refusals: bool,
+    /// One in a `try` with a `catch`, or a call through `any` (`hir::Program::refusals_caught`).
+    pub refusals_caught: bool,
     /// A body calls std's `addedDefine` (`body::expr::added_props`): live code has
     /// `Construct::AddedProps`.
     pub added_props: bool,
     /// The keys it gives such a call that makes the property non-enumerable: a value whose type
     /// declares one may show it where Node wouldn't (`object_copies::added_hidden`).
     pub added_hidden: Vec<String>,
-    /// A kept check's generated-code demand when it was kept (`crate::kept::stash`), which a
-    /// reload's must equal.
-    pub kept_demand: Option<Vec<(DefId, Vec<crate::hir::TyId>)>>,
     /// Closures created by body checks, in order (`body::recheck`).
     pub closure_defs: Vec<DefId>,
     /// Closures that capture no `this` (local 0 of the function that makes them): one made in a
@@ -719,6 +733,10 @@ pub(crate) struct Ctx<'m> {
     pub js_api_modules: std::cell::OnceCell<FxHashMap<usize, Option<FxHashSet<String>>>>,
     /// Where the native libraries' modules are (`json::handles`): computed when first asked.
     pub native_libraries: std::cell::OnceCell<crate::json::handles::NativeLibraries>,
+    /// May the program give an error a `cause` (`names_cause.rs` `gives_cause`)?
+    pub cause_given: std::cell::OnceCell<bool>,
+    /// What the program's `Promise.any` calls may be rejected with (`names_errors.rs`).
+    pub any_reasons: std::cell::OnceCell<Option<Vec<TyId>>>,
     /// The program's functions that may move elements (`body::element_movers`): found when first
     /// asked.
     pub(crate) element_movers: std::cell::OnceCell<crate::body::element_movers::Movers>,
@@ -731,6 +749,10 @@ pub(crate) struct Ctx<'m> {
     /// The unions of the object literals a function of the program returns, in which a field one of
     /// them leaves out reads as `undefined`.
     pub(crate) literal_unions: crate::body::literal_unions::LiteralUnions,
+    /// The `catch`es that take a check's error as the program is written.
+    pub(crate) catches_as_written: crate::body::expr::catch_as_written::AsWritten,
+    /// The tests of members that may be tags of a union (`body::tag_tests`).
+    pub(crate) tag_tests: crate::body::tag_tests::TagTests,
     /// The `f32`s joined with numbers (`body::number_reads`).
     pub number_joins: crate::body::number_reads::NumberJoins,
     /// What the last check of a body found about those locals.
@@ -744,6 +766,7 @@ pub(crate) struct Ctx<'m> {
     pub any_uses_found: FxHashMap<DefId, Vec<Span>>,
     /// The `catch`es of the bodies checked again for a later `return` (`body::late_returns`).
     pub late_returns: crate::body::late_returns::Decided,
+    pub(crate) flat_bodies: crate::body::flat_uses::Flat,
     /// The bodies whose reads by an asserted key are their fields' type (`expr::key_tests`).
     pub key_bodies: crate::body::expr::KeyBodies,
     /// Modules whose parse reported errors (`velt check` goes on with the recovered syntax
@@ -772,8 +795,8 @@ pub(crate) struct Ctx<'m> {
     pub unit_imports: Vec<Vec<(&'m str, &'m str, bool)>>,
     /// The driver's load callback and what it served in this check (`std_load`).
     pub loads: Option<crate::std_load::Loads<'m>>,
-    /// How many of those batches this `Ctx` holds.
-    pub loads_added: usize,
+    /// The batches of those this `Ctx` holds, in the order it added them.
+    pub loads_added: Vec<usize>,
     /// How many instances of generic recursive unions have a definition (`recursive_unions`).
     pub recursive_union_instances: usize,
     /// The ranges of definitions added with them, which count as collected (`Ctx::collected`).

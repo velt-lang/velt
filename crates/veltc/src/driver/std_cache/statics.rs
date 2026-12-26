@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 use velt_vir::fingerprint::Canon;
 use velt_vir::vir::{self, Const, Linkage, Operand};
 
+use super::prebuilt::entries;
 use super::select;
 
 /// The symbol each nameable static of a program would get.
@@ -26,7 +27,9 @@ pub(super) struct Names {
 impl Names {
     /// Names for `program`'s statics, from their contents (`canon`, `Mode::Link`). A static that
     /// has a symbol already (a process static's word, which every program exports: velt_common
-    /// `prebuilt::static_symbol`; a C library's variable) is named by it.
+    /// `prebuilt::static_symbol`; a C library's variable) is named by it. A static atomic's word
+    /// goes by its id, as std's prebuilt objects import it (`prebuilt_entries.rs`): a program
+    /// that links those and cached functions has one word under one name.
     pub fn new(program: &vir::Program, canon: &Canon) -> Names {
         let prints: Vec<_> = (0..program.statics.len())
             .map(|i| canon.static_fingerprint(vir::StaticId(i as u32)))
@@ -36,9 +39,10 @@ impl Names {
             *count.entry(*p).or_default() += 1;
         }
         let names = (prints.iter().zip(&program.statics))
-            .map(|(p, s)| match &s.symbol {
-                Some(symbol) => Some(symbol.clone()),
-                None => (count[p] == 1).then(|| format!("_Vs{p:032x}")),
+            .map(|(p, s)| match (&s.symbol, s.mutable) {
+                (Some(symbol), _) => Some(symbol.clone()),
+                (None, Some(id)) => Some(entries::word_symbol(id)),
+                (None, None) => (count[p] == 1).then(|| format!("_Vs{p:032x}")),
             })
             .collect();
         Names { names }

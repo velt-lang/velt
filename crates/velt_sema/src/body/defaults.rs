@@ -14,10 +14,11 @@ use velt_syntax::ast;
 
 use super::detached_closures::make_apart;
 use super::driver::detached;
+use super::narrow::Fact;
 use super::{LocalKind, Want};
 use crate::ctx::Ctx;
 use crate::defs::FnSource;
-use crate::hir::{DefId, TyId};
+use crate::hir::{DefId, Nothing, TyId};
 
 pub(crate) fn fn_sig_ast<'m>(src: FnSource<'m>) -> &'m ast::FnSig {
     match src {
@@ -183,21 +184,31 @@ fn check_default(
 /// Does the function apply default `e` of a parameter of type `ty` itself (see the module
 /// doc)? For a dynamic type, unless the default is `undefined`, which a call passes anyway.
 pub(crate) fn in_callee(cx: &mut Ctx, e: &ast::Expr, ty: TyId) -> bool {
-    (cx.dynamic(ty).is_some() || undefined_only(cx, ty).is_some()) && !is_undefined(e)
+    (cx.dynamic(ty).is_some() || takes_undefined(cx, ty)) && !is_undefined(e)
 }
 
-/// The `T` of a parameter type `T | undefined` (not `T | null | undefined`, whose `!` would
-/// drop the `null` too): a default of such a parameter is applied by the function itself, to a
-/// passed `undefined` too (`default_prologue`), and the parameter is a `T` in the body.
-pub(crate) fn undefined_only(cx: &Ctx, ty: TyId) -> Option<TyId> {
+/// Does parameter type `ty` allow `undefined` ([`without_undefined`])?
+pub(crate) fn takes_undefined(cx: &Ctx, ty: TyId) -> bool {
     match cx.ty.kind(ty) {
-        crate::hir::TyKind::Option(inner, crate::hir::Nothing::Undefined)
-            if cx.ty.nothing_of(*inner).is_none() && cx.dynamic(ty).is_none() =>
-        {
-            Some(*inner)
+        crate::hir::TyKind::Option(inner, n) => {
+            n.has_undefined() && cx.ty.nothing_of(*inner).is_none() && cx.dynamic(ty).is_none()
         }
-        _ => None,
+        _ => false,
     }
+}
+
+/// The `T` of a parameter type `T | undefined`, or the `T | null` of a `T | null | undefined`: a
+/// default of such a parameter is applied by the function itself, to a passed `undefined` too
+/// (`default_prologue`), and the parameter is a `T` in the body.
+pub(crate) fn without_undefined(cx: &mut Ctx, ty: TyId) -> Option<TyId> {
+    if !takes_undefined(cx, ty) {
+        return None;
+    }
+    let inner = cx.ty.opt_payload(ty)?;
+    Some(match cx.ty.nothing_of(ty) {
+        Some(Nothing::Both) => cx.ty.option_of(inner, Nothing::Null),
+        _ => inner,
+    })
 }
 
 /// The value of an optional parameter (`p?: T`) a call leaves out: `undefined`, as in
@@ -216,7 +227,7 @@ fn optional_default(
     let mut fcx = detached(cx, module, names);
     let h = if fcx.cx.dynamic(ty).is_some() {
         fcx.dynamic_nothing(crate::hir::Nothing::Undefined, ty, e.span)
-    } else if undefined_only(fcx.cx, ty).is_some() {
+    } else if takes_undefined(fcx.cx, ty) {
         let u = ast::Expr {
             id: ast::NodeId(u32::MAX),
             kind: ast::ExprKind::Lit(ast::Lit::Undefined),
@@ -390,15 +401,13 @@ impl super::FnCx<'_, '_> {
             // default may itself be `undefined` (`config: C | undefined = current()`): then it
             // stays a `T | undefined`, as in TypeScript.
             let mut trusted = None;
-            let (ty, then, value) = match undefined_only(self.cx, ty) {
+            let param_ty = ty;
+            let (ty, then, value) = match without_undefined(self.cx, ty) {
                 Some(inner) => {
                     let default = self.own_default(e, ty, inner, written);
                     let dynamic = |d: &crate::hir::Expr| self.cx.dynamic(d.ty).is_some();
                     match default {
-                        Ok(then) => {
-                            let value = synth(ast::ExprKind::NonNull(Box::new(param())));
-                            (inner, then, value)
-                        }
+                        Ok(then) => (inner, then, param()),
                         Err(d) => {
                             // An `any` default may hold `undefined` too (#2666): TypeScript types the
                             // parameter `T`, so it stays a `T | undefined` read as a `T` where it
@@ -410,7 +419,27 @@ impl super::FnCx<'_, '_> {
                 }
                 None => (ty, self.expr_coerce(e, ty, Want::Move), param()),
             };
-            let els = self.expr_coerce(&value, ty, Want::Move);
+            let els = match self.present_param(name, ty) {
+                Some(h) => h,
+                None => {
+                    // No `undefined` is left where the default isn't taken.
+                    self.push_scope();
+                    if let Some(l) = self.named_local(&value) {
+                        match self.cx.ty.nothing_of(param_ty) {
+                            Some(Nothing::Both) => {
+                                self.narrow(&Fact::Excludes(l, Nothing::Undefined))
+                            }
+                            Some(Nothing::Undefined) if ty != param_ty => {
+                                self.narrow(&Fact::NonNull(l))
+                            }
+                            _ => {}
+                        }
+                    }
+                    let h = self.expr_coerce(&value, ty, Want::Move);
+                    self.pop_scope();
+                    h
+                }
+            };
             let pick = crate::hir::ExprKind::If {
                 cond: Box::new(cond),
                 then: Box::new(then),
@@ -436,6 +465,30 @@ impl super::FnCx<'_, '_> {
 }
 
 impl super::FnCx<'_, '_> {
+    /// The parameter `name`, a `T | undefined`, as the `T` `ty` where a `T` may hold a `null` in a
+    /// member of its union (`x: OneOrMore<string | null> = "a"`): its own `undefined` is ruled
+    /// out, the `null` is a value, which a `!` of the type written out would refuse. `None` for
+    /// any other.
+    fn present_param(&mut self, name: &ast::Ident, ty: TyId) -> Option<crate::hir::Expr> {
+        self.flat_type(ty, name.span)?;
+        let l = *self.f.scopes.last()?.names.get(&name.name)?;
+        let own = self.local_ty(l);
+        // (Of a `T | null | undefined` the `null` stays, which this would drop too.)
+        let only = self.cx.ty.nothing_of(own) == Some(Nothing::Undefined);
+        if !only || without_undefined(self.cx, own) != Some(ty) {
+            return None;
+        }
+        let read = crate::hir::ExprKind::Local(l, crate::hir::UseMode::Move);
+        let read = self.mk(read, own, name.span);
+        Some(self.non_null_present(
+            read,
+            "a passed parameter is present",
+            None,
+            false,
+            name.span,
+        ))
+    }
+
     /// Is default `e` a choice (`a ? 1 : 2`) whose value is never `undefined`? Checked against a
     /// `T | undefined` it has that type whatever its branches are.
     fn present_choice(&mut self, e: &ast::Expr) -> bool {
@@ -611,7 +664,7 @@ fn inherited_iface_defaults(cx: &mut Ctx, d: DefId) {
 /// `T | undefined`, `applied_in_callee`), which callers see as a `T | undefined` where the
 /// other signature has something else. Adapting between the two is not supported yet.
 pub(crate) fn applied_default_note(
-    cx: &Ctx,
+    cx: &mut Ctx,
     sigs: [(DefId, &[TyId], &[TyId]); 2],
 ) -> Option<String> {
     let (def, i) = sigs.into_iter().find_map(|(d, own, other)| {
@@ -620,9 +673,9 @@ pub(crate) fn applied_default_note(
             .find(|&i| applied_in_callee(&sig.params[i]) && own.get(i) != other.get(i))?;
         Some((d, i))
     })?;
+    let ty = cx.fn_info(def).params.get(i)?.ty;
+    let inner = without_undefined(cx, ty)?;
     let f = cx.fn_info(def);
-    let ty = f.params.get(i)?.ty;
-    let inner = undefined_only(cx, ty)?;
     let name = &fn_sig_ast(f.source.get()?).params[i].name.name;
     let name = if name.starts_with('#') {
         "this parameter"

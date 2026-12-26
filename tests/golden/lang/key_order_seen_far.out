@@ -1,0 +1,11 @@
+56
+{ id: 1, pad: 9, font: 'mono', fill: 'red' }
+{ id: 2, pad: 9, font: 'sans', fill: 'blue' }
+pad,font,fill pad,font,fill
+Holder { style: { pad: 4, font: 'sans', fill: 'in a class' } }
+{ tag: 'w', value: { pad: 4, font: 'sans', fill: 'in a generic' } }
+p right
+p left
+q left
+q right
+{"pad":4,"font":"sans"} {"pad":4,"font":"sans","fill":"a"}

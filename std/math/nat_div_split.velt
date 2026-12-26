@@ -1,0 +1,106 @@
+// velt/math (internal): long division of magnitudes by halves (Burnikel and Ziegler, "Fast recursive
+// division", 1998; nat_add.velt says what a magnitude is). A quotient of `n` limbs comes from two of
+// half as many, each corrected by a product, so dividing takes about as long as multiplying
+// (nat_mul.velt) and not the square of the length. `B` is 2^64.
+
+import { arrayTruncate, noInline } from "velt/lang/intrinsics";
+import {
+  natAddAt,
+  natAddInto,
+  natAssign,
+  natCmp,
+  natSlice,
+  natSubInto,
+  natSubWordInto,
+  natTrim,
+  natZeros,
+} from "velt/math/nat_add";
+import { natShl, natShr } from "velt/math/nat_bits";
+import { natDivRem } from "velt/math/nat_div";
+import { natMul } from "velt/math/nat_mul";
+
+/** Up to how many limbs a half is not halved again. */
+const DIV_SPLIT_LIMBS: usize = 160;
+
+/** `natDivRem` for a `b` of more than `DIV_LONG_LIMBS` limbs (nat_div.velt): `a / b`, with `a % b` in `rem`. */
+@noInline
+export function natDivRemSplit(a: u64[], b: u64[], rem: u64[]): u64[] {
+  // The divisor gets `n` limbs, a small number times a power of two, and a top bit that is set.
+  let small = b.length;
+  let n: usize = 1;
+  while (small > DIV_SPLIT_LIMBS) {
+    small = (small + 1) / 2;
+    n *= 2;
+  }
+  n *= small;
+  const top = b[b.length - 1].leadingZeros() as u64;
+  const s = ((n - b.length) as u64) * 64 + top;
+  const v = natShl(b, s);
+  const u = natShl(a, s);
+  // `u` in blocks of `n` limbs from the top: each with the remainder before it is one division.
+  let at = ((u.length - 1) / n) * n;
+  const r = natSlice(u, at, u.length);
+  const q = natZeros(at + n);
+  if (natCmp(r, v) >= 0) {
+    natSubInto(r, v);
+    q[at] = 1;
+  }
+  while (at > 0) {
+    at -= n;
+    natAddAt(q, at, twoByOne(joined(r, u, at, n), v, n, r));
+  }
+  natTrim(q);
+  natAssign(rem, natShr(r, s));
+  return q;
+}
+
+// `high B^n + x[at..at + n]`.
+function joined(high: u64[], x: u64[], at: usize, n: usize): u64[] {
+  const out = natZeros(n + high.length);
+  natAddAt(out, 0, natSlice(x, at, at + n));
+  natAddAt(out, n, high);
+  natTrim(out);
+  return out;
+}
+
+// `a / b`, with `a % b` in `rem`, for `b` of `n` limbs, its top bit set, and `a` below `b B^n`.
+function twoByOne(a: u64[], b: u64[], n: usize, rem: u64[]): u64[] {
+  arrayTruncate(rem, 0);
+  if (n % 2 != 0 || n <= DIV_SPLIT_LIMBS) {
+    return natDivRem(a, b, rem, true);
+  }
+  const h = n / 2;
+  const q = natZeros(n);
+  natAddAt(q, h, threeByTwo(natSlice(a, h, a.length), b, h, rem));
+  natAddAt(q, 0, threeByTwo(joined(rem, a, 0, h), b, h, rem));
+  natTrim(q);
+  return q;
+}
+
+// The same for `b` of `2 h` limbs and `a` below `b B^h`.
+function threeByTwo(a: u64[], b: u64[], h: usize, rem: u64[]): u64[] {
+  const b1 = natSlice(b, h, 2 * h);
+  let q: u64[];
+  if (natCmp(natSlice(a, 2 * h, a.length), b1) < 0) {
+    q = twoByOne(natSlice(a, h, a.length), b1, h, rem);
+  } else {
+    // The quotient's estimate doesn't fit `h` limbs: the largest that does, `B^h - 1`. What is left
+    // of `a`'s high part is that part + b1 - b1 B^h.
+    q = natZeros(h + 1);
+    q[h] = 1;
+    natSubWordInto(q, 1);
+    natAssign(rem, natSlice(a, h, a.length));
+    natAddInto(rem, b1);
+    natSubInto(rem, joined(b1, [], 0, h));
+  }
+  // The estimate is at most two too large (`b1` is all of `b` but its low half).
+  const r = joined(rem, a, 0, h);
+  const d = natMul(q, natSlice(b, 0, h));
+  while (natCmp(r, d) < 0) {
+    natSubWordInto(q, 1);
+    natAddInto(r, b);
+  }
+  natSubInto(r, d);
+  natAssign(rem, r);
+  return q;
+}

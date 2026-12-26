@@ -192,11 +192,9 @@ impl Ctx<'_> {
         }
         let mut found = vec![];
         for (name, ty) in &want {
-            let (index, f) = a
-                .fields
-                .iter()
-                .enumerate()
-                .find(|(_, f)| f.name == *name && f.private_to.is_none())?;
+            let (index, f) = a.fields.iter().enumerate().find(|(_, f)| {
+                f.name == *name && f.private_to.is_none() && self.protected_field(d, name).is_none()
+            })?;
             if f.ty != *ty {
                 return None;
             }
@@ -212,6 +210,7 @@ impl Ctx<'_> {
                 ty: found[k].1,
             })
             .collect();
+        let mark = self.impl_fns_mark();
         let methods = found
             .into_iter()
             .map(|(index, ty)| super::getters::field_getter(self, d, t, index, ty))
@@ -225,6 +224,7 @@ impl Ctx<'_> {
         });
         let index = (self.impls.len() - 1) as u32;
         self.note_setters(index, setters);
+        self.keep_impl_fns_since(mark);
         Some((index, vec![], t))
     }
 }

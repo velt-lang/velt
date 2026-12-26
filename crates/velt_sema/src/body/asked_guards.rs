@@ -55,6 +55,11 @@ impl GuardCalls {
         }
     }
 
+    /// Could a call narrow in another round what it doesn't in this one?
+    pub(crate) fn may_narrow(&self) -> bool {
+        !self.candidates.is_empty() || !self.several.is_empty()
+    }
+
     fn narrows(&self, call: &Span) -> bool {
         (self.narrowed.binary_search_by_key(&order(call), order)).is_ok()
     }

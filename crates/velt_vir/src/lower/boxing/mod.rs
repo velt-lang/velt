@@ -12,6 +12,7 @@ mod changes;
 mod cycles;
 mod cycles_keys;
 mod cycles_lint;
+mod cycles_names;
 mod cycles_parts;
 mod cycles_scc;
 mod cycles_sites;
@@ -126,6 +127,9 @@ pub(super) struct Boxing {
     /// The program reflects on `any` values (velt/reflect): the `any` tables have the
     /// reflection slot (any_reflect.rs).
     pub(super) any_reflect: Known<bool>,
+    /// A record's read through `any` may answer that the key is named as a member every object
+    /// inherits (`ST_NAMED`): the place that reads asks again (any_named_get.rs).
+    pub(super) any_named_reads: Known<bool>,
     /// The program converts an `any` to a number (`Intrinsic::AnyToNumber`, an operator on
     /// `any`): every `any` table has the `ToNumber` slot, not only those of primitives
     /// (any_number.rs).
@@ -241,6 +245,9 @@ pub(super) struct Boxing {
     /// of, counted, whose count word may carry the frozen mark. Empty in a program that freezes
     /// no array.
     pub(super) frozen_arrays: Set<TyId>,
+    /// The function types with a parameter at `never` that a function may be held as which takes
+    /// another type there (never_seen.rs): a call through one asks the function's code.
+    pub(super) never_fns: Set<TyId>,
     /// The value types of the program's `RwLock`s, the lock set they reach (class hierarchies
     /// by root, other counted types), and those whose `read` is exclusive (locks.rs).
     pub(super) lock_values: Set<TyId>,
@@ -453,6 +460,7 @@ pub(super) struct Facts {
     any_keys: Note,
     /// An `any` is reflected on.
     any_reflect: Note,
+    any_named_reads: Note,
     /// An `any` is converted to a number.
     any_number: Note,
     /// An async context is entered.
@@ -481,6 +489,8 @@ pub(super) struct Facts {
     pub(super) weak_object: Note,
     /// Concrete types an `any` table was built for: the types dynamic values hold.
     pub(super) dyn_types: Notes<TyId>,
+    /// Those of them a value is held at, not only compared with (`Cx::vtable_compared`).
+    pub(super) dyn_held: Notes<TyId>,
     /// The function types looked for in values held as `any` (`Boxing::direct_fns`).
     fns_asked: Notes<TyId>,
     /// Concrete types converted to `object` straight from a typed value.
@@ -501,6 +511,9 @@ pub(super) struct Facts {
     pub(super) proxy_reads: Notes<(TyId, TyId)>,
     /// Array types an `any` is converted to in the program's own code (array_view.rs).
     pub(super) array_view_targets: Notes<TyId>,
+    /// Array and tuple types of the items passed to `push` and the like of an array held as `any`
+    /// (item_views.rs).
+    pub(super) item_views: Notes<TyId>,
     /// Record types an `any` is converted to with `any` values in the program's own code
     /// (record_view.rs).
     pub(super) record_view_targets: Notes<TyId>,
@@ -532,6 +545,8 @@ pub(super) struct Facts {
     pub(super) gen_frames: Notes<(TyId, DefId, Vec<TyId>)>,
     /// The array types `Intrinsic::Freeze` was given (`Boxing::frozen_arrays`).
     pub(super) frozen_arrays: Notes<TyId>,
+    /// The function types of `Boxing::never_fns`.
+    pub(super) never_fns: Notes<TyId>,
 }
 
 impl Cx<'_> {
@@ -564,6 +579,7 @@ impl Cx<'_> {
         next.array_owners |= self.facts.array_owners.get();
         next.any_keys |= self.facts.any_keys.get();
         next.any_reflect |= self.facts.any_reflect.get();
+        next.any_named_reads |= self.facts.any_named_reads.get();
         next.any_number |= self.facts.any_number.get();
         next.contexts
             .set((next.contexts.get()).or_else(|| self.facts.contexts.iter().min().copied()));
@@ -606,6 +622,7 @@ impl Cx<'_> {
         next.boxes
             .extend(self.facts.identity_borrows.iter().copied());
         self.close_tuples(&mut next);
+        self.close_item_views();
         // Before the proxies: a record view's type is not proxiable (`proxiable_in`).
         self.close_record_views(&mut next);
         self.close_record_shaped(&mut next);
@@ -617,6 +634,7 @@ impl Cx<'_> {
         next.frozen_arrays
             .extend(self.facts.frozen_arrays.iter().copied());
         work.extend(self.facts.frozen_arrays.iter().copied());
+        next.never_fns.extend(self.facts.never_fns.iter().copied());
         // The array type of a field a constructor may leave unset is counted: only a boxed
         // array's slot holds the `undefined` box, which the program's tests of it find
         // (undefined_array.rs), whether or not the program shares such an array.

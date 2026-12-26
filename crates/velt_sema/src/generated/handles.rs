@@ -8,7 +8,7 @@
 //! inside a function, a union whose layout was merged after the check), as the very type the
 //! instance was demanded with.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::model::Model;
 use crate::ctx::Ctx;
@@ -28,6 +28,30 @@ pub fn parse(text: &str) -> Option<(String, u32)> {
     let (fp, rest) = rest.split_once('"')?;
     let index = rest.strip_prefix(", ")?.strip_suffix('>')?;
     Some((fp.to_string(), index.parse().ok()?))
+}
+
+/// The instances (their fingerprints) whose types the code of generated module `m` names.
+pub(crate) fn named(m: &velt_syntax::ast::Module) -> FxHashSet<String> {
+    use velt_syntax::ast::{Lit, TypeExpr, TypeExprKind};
+    struct Names(FxHashSet<String>);
+    impl<'a> velt_syntax::visit::Visit<'a> for Names {
+        fn ty(&mut self, t: &'a TypeExpr) {
+            let TypeExprKind::Named { path, args } = &t.kind else {
+                return;
+            };
+            let first = args.first().map(|a| &a.kind);
+            if let (true, Some(TypeExprKind::Literal(l))) = (path[0].name == TYPE, first) {
+                if let Lit::Str(fp) = &l.lit {
+                    if !self.0.contains(fp) {
+                        self.0.insert(fp.clone());
+                    }
+                }
+            }
+        }
+    }
+    let mut names = Names(FxHashSet::default());
+    velt_syntax::visit::walk_module(m, &mut names);
+    names.0
 }
 
 /// The types handles name in this check: per instance fingerprint, its walk's types.
