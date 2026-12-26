@@ -228,6 +228,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     ownership::sync_hidden_entries(cx);
     cx.borrow_pass_errors = error_count(cx) > before + cx.throws_errors;
     kept_consts::keep_readers(cx);
+    body::lazy_std::finish_kept(cx);
     // After `ownership_passes`: the JSON pass records the types `JSON.stringify` writes.
     // Conversions are all made: a check below widens no layout (`collect::extended_layouts`).
     cx.objects.layouts.sealed = true;
