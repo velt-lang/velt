@@ -26,6 +26,7 @@ impl<'h> Cx<'h> {
             numbered: Default::default(),
             hir,
             can_throw: None,
+            reach: Default::default(),
             missed: Default::default(),
             standing: Default::default(),
             counted_missed: Default::default(),
@@ -513,6 +514,7 @@ impl<'h> Cx<'h> {
     /// construct that demands a hook (velt_common `hook_demand.rs`).
     #[inline]
     pub(super) fn assert_live(&self, d: DefId) {
+        self.reach.met(d);
         if self
             .hir
             .live()

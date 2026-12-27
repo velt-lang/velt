@@ -390,7 +390,10 @@ impl FnLower<'_, '_> {
             self.never_fn_stop(&code, fty);
             let ret = self.sub(ty);
             self.spread_last = spread;
-            return self.call_ptr(code, env, args, None, (ret, throws, None));
+            self.cx.reach.by(super::can_throw::By::Value(fty));
+            let r = self.call_ptr(code, env, args, None, (ret, throws, None));
+            self.cx.reach.done();
+            return r;
         }
         let ret_ty = self.sub(ty);
         let waits = matches!(self.kind(ret_ty), TyKind::Promise(..));
@@ -426,7 +429,10 @@ impl FnLower<'_, '_> {
         self.never_fn_stop(&code, fty);
         // The callee is unknown: every non-Copy argument is a plain borrow.
         self.spread_last = spread;
-        self.call_ptr(code, env, args, None, (ret, throws, on))
+        self.cx.reach.by(super::can_throw::By::Value(fty));
+        let r = self.call_ptr(code, env, args, None, (ret, throws, on));
+        self.cx.reach.done();
+        r
     }
 
     /// The code and environment for a call of the function in a `shared` box at `fp`. Every thread

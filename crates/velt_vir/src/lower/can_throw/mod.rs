@@ -26,6 +26,7 @@ mod held;
 #[cfg(test)]
 mod missing;
 mod promises;
+mod reach_count;
 mod scan;
 mod settlers;
 mod shapes;
@@ -45,6 +46,7 @@ use velt_sema::hir::{DefId, Program, TyId, TyKind, TyTable};
 use types::{alike, fill, may_be_view};
 
 pub(super) use ask::explains;
+pub(super) use reach_count::{By, Reach};
 #[cfg(test)]
 pub(crate) use missing::{ignoring_errors_of, lost_misses};
 pub(super) use scan::finally_may_throw;
@@ -140,6 +142,8 @@ pub(super) struct CanThrow {
     arrays: Vec<TyId>,
     /// The function types asked about so far, and the array types.
     values: RefCell<FxHashMap<TyId, bool>>,
+    /// What each node throws by, the first found (reach_count.rs).
+    why: FxHashMap<solve::Node, solve::Node>,
 }
 
 impl CanThrow {
@@ -166,6 +170,7 @@ impl CanThrow {
             runs_traps,
             arrays,
             values: _,
+            why: _,
         } = self;
         let made = |m: &[Made]| m.iter().map(|m| format!("{m:?}")).collect::<BTreeSet<_>>();
         let types = |t: &[TyId]| t.iter().copied().collect::<FxHashSet<_>>();

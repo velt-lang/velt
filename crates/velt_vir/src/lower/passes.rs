@@ -481,6 +481,7 @@ fn lower_passes<'h>(
                     }
                 }
             };
+            cx.count_reach();
             let types_now = cx.types.clone();
             let (missed, thrown) = (cx.counted_missed.clone(), cx.can_throw.clone());
             let sched = (cx.sched_steps, !cx.sched_observers.is_empty());

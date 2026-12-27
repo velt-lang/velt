@@ -82,6 +82,8 @@ pub(super) struct Solver<'p, 't> {
     values: FxHashSet<TyId>,
     pub(super) yes: FxHashSet<Node>,
     work: Vec<Node>,
+    /// The bodies to read; `None`: all (reach_count.rs).
+    pub(super) only: Option<FxHashSet<DefId>>,
 }
 
 impl<'p, 't> Solver<'p, 't> {
@@ -123,6 +125,7 @@ impl<'p, 't> Solver<'p, 't> {
             values: FxHashSet::default(),
             yes: FxHashSet::default(),
             work: vec![],
+            only: None,
         }
     }
 
@@ -162,7 +165,10 @@ impl<'p, 't> Solver<'p, 't> {
         if traps {
             // (As array_view.rs `note_array_view`: std's own conversions make none.)
             let mut w = scan::Scan::new(p);
-            for def in &p.defs {
+            for (i, def) in p.defs.iter().enumerate() {
+                if self.leaves_out(DefId(i as u32)) {
+                    continue;
+                }
                 match def {
                     Def::Fn(f) if !is_std(&f.name) => w.block(&f.body.block),
                     // A module's variables and constants, and what fields begin with.
@@ -179,6 +185,7 @@ impl<'p, 't> Solver<'p, 't> {
         for (i, def) in p.defs.iter().enumerate() {
             let d = DefId(i as u32);
             match def {
+                Def::Fn(_) | Def::Global(_) if self.leaves_out(d) => {}
                 Def::Fn(f) => {
                     // (An entry of std's prebuilt object is one function in every program.)
                     if p.types.one_error.is_some()
@@ -263,7 +270,12 @@ impl<'p, 't> Solver<'p, 't> {
                     }
                 }
                 Def::Adt(a) => {
-                    let found = self.body(Node::Inits(d), |w| firsts(a).for_each(|e| w.value(e)));
+                    let found = match self.leaves_out(d) {
+                        true => vec![],
+                        false => {
+                            self.body(Node::Inits(d), |w| firsts(a).for_each(|e| w.value(e)))
+                        }
+                    };
                     if !found.is_empty() {
                         self.sources.push((Node::Inits(d), found));
                     }
@@ -675,9 +687,17 @@ impl<'p, 't> Solver<'p, 't> {
         }
     }
 
+    /// Is what `d` has not to be read: has nothing reached it?
+    fn leaves_out(&self, d: DefId) -> bool {
+        self.only.as_ref().is_some_and(|o| !o.contains(&d))
+    }
+
     fn spread(&mut self) {
         while let Some(n) = self.work.pop() {
             for next in self.then.remove(&n).unwrap_or_default() {
+                if !self.yes.contains(&next) {
+                    self.out.why.insert(next, n);
+                }
                 self.yes(next);
             }
         }

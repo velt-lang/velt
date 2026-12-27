@@ -210,7 +210,10 @@ impl FnLower<'_, '_> {
             }
         };
         let ret = self.sub(ty);
-        self.call_ptr(entry, obj, &args[1..], Some(&modes), (ret, throws, on))
+        self.cx.reach.by(super::can_throw::By::Method((d, slot), method, targs));
+        let r = self.call_ptr(entry, obj, &args[1..], Some(&modes), (ret, throws, on));
+        self.cx.reach.done();
+        r
     }
 
     /// The slot of method `slot` of interface `iface` in the table of the interface value type
@@ -336,7 +339,12 @@ impl FnLower<'_, '_> {
             None => self.dispatch(vt, slot as i128),
         };
         let ret = self.sub(ty);
-        self.call_ptr(entry, data, &args[1..], modes.as_deref(), (ret, throws, on))
+        if let TyKind::Dyn(iface, _) = self.cx.kind(dty) {
+            self.cx.reach.by(super::can_throw::By::Slot(iface, slot));
+        }
+        let r = self.call_ptr(entry, data, &args[1..], modes.as_deref(), (ret, throws, on));
+        self.cx.reach.done();
+        r
     }
 
     /// The member the slot `slot` of the interface type `t` reads, and whether it sets it.

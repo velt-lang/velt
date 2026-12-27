@@ -714,6 +714,10 @@ impl FnLower<'_, '_> {
         throws: Option<TyId>,
     ) -> Operand {
         let never = self.cx.is_never(ret) && throws.is_none();
+        let fid = match &callee {
+            vir::Callee::Func(f) => Some(*f),
+            _ => None,
+        };
         let abi = match callee {
             vir::Callee::Extern(_) => self.cx.extern_ret_abi(ret),
             _ => self.cx.ret_abi(ret, throws),
@@ -728,6 +732,9 @@ impl FnLower<'_, '_> {
             let tmp = self.temp(out);
             argv.push(self.addr(Place::local(tmp)));
             self.call(callee, argv, None, never);
+            if throws.is_some() {
+                self.cx.reach.call(fid);
+            }
             return match throws {
                 Some(e) => self.check_result(tmp, ret, e),
                 None => self.owned_result(Some(tmp), ret),

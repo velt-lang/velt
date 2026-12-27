@@ -251,7 +251,7 @@ impl Cx<'_> {
         })
     }
 
-    fn find_instance_throws(&mut self, o: Overview<'_>, d: DefId, targs: &[TyId]) -> bool {
+    pub(super) fn find_instance_throws(&mut self, o: Overview<'_>, d: DefId, targs: &[TyId]) -> bool {
         let c = self.can_throw(o);
         if let Some(&t) = c.closures.get(&d) {
             return self.made_type_throws(t, targs);
@@ -354,7 +354,7 @@ impl Cx<'_> {
         f.is_generator || f.is_async
     }
 
-    fn slot_class(&mut self, d: DefId, slot: u32) -> DefId {
+    pub(super) fn slot_class(&mut self, d: DefId, slot: u32) -> DefId {
         let mut at = d;
         while let Some(base) = self.adt_def(at).base {
             let TyKind::Adt(b, _) = self.kind(base) else {

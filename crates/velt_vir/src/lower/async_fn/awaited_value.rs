@@ -11,6 +11,7 @@ impl FnLower<'_, '_> {
     /// `check_result` of what an `await` gives.
     pub(super) fn check_awaited(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
         self.awaited_error = true;
+        self.cx.reach.awaited(ret);
         let v = self.check_result(res, ret, err);
         self.awaited_error = false;
         v
