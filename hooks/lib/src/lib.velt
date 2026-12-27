@@ -1,0 +1,29 @@
+// A store whose code borrows what it holds.
+export class Cell { constructor(public t: string) {} }
+export function text(i: number): string { return "cell".repeat(6) + String(i); }
+export function churn(): void { const k: string[] = []; for (let i = 0; i < 40; i++) { k.push(text(i + 100)); } if (k.length === 1) { console.log(k[0]); } }
+export class Store {
+  cell: Cell = new Cell(text(1));
+  items: Cell[] = [new Cell(text(2)), new Cell(text(3))];
+  name: string = text(4);
+  reset(): void { this.cell = new Cell(text(9)); this.items = []; this.name = text(8); churn(); }
+}
+export const store = new Store();
+export function again(): void { store.cell = new Cell(text(1)); store.items = [new Cell(text(2)), new Cell(text(3))]; store.name = text(4); }
+export function shown<T>(x: T): string { const c = store.cell; const i = store.items[0]; const n = store.name; const s = String(x); return c.t + i.t + n + s; }
+export function tpl<T>(x: T): string { const c = store.cell; const s = `${x}`; return c.t + s; }
+export function json<T>(x: T): string { const c = store.cell; const i = store.items[1]; const s = JSON.stringify(x); return c.t + i.t + s; }
+export function anyShown(x: any): string { const c = store.cell; const i = store.items[0]; const s = String(x) + (x + 1); return c.t + i.t + s; }
+export function anyField(x: any): string { const c = store.cell; const i = store.items[0]; const v = x.value; return c.t + i.t + v; }
+export function printed(x: any): string { const c = store.cell; console.log(x); return c.t; }
+export function eq(x: any, y: any): string { const c = store.cell; const r = x == y; const l = x < y; return c.t + r + l; }
+export function dropped<T>(make: () => T): string { const c = store.cell; const i = store.items[0]; { const x = make(); if (x === undefined) { return ""; } } return c.t + i.t; }
+export function walked<T>(xs: T[]): string { let out = ""; for (const i of store.items) { for (const x of xs) { out += i.t + String(x); } } return out; }
+export function sortedBy<T>(xs: T[]): string { const i = store.items[0]; const ys = [...xs].sort((a, b) => String(a) < String(b) ? -1 : 1); return i.t + ys.length; }
+export function joined<T>(xs: T[]): string { const i = store.items[0]; const s = xs.join("-"); return i.t + s; }
+export function keyed<T>(x: T): string { const i = store.items[0]; const m = new Map<T, string>(); m.set(x, "v"); return i.t + m.size; }
+export function iter<T>(it: Iterable<T>): string { const i = store.items[0]; let n = 0; for (const x of it) { n++; } return i.t + n; }
+export function num(x: any): string { const i = store.items[0]; const n = Number(x) + Math.max(x, 1); return i.t + n; }
+export async function waits<T>(p: Promise<T>): Promise<string> { const c = store.cell; const i = store.items[0]; await p; return c.t + i.t; }
+export function cb(f: (c: Cell) => void): string { const i = store.items[0]; f(store.cell); return i.t; }
+export function set<T>(o: { v: T }, x: T): string { const i = store.items[0]; o.v = x; return i.t; }

@@ -1,0 +1,4 @@
+import { iter, again, store } from "lib";
+class I implements Iterable<number> { *[Symbol.iterator](): Generator<number> { yield 1; store.reset(); yield 2; } }
+function* g(): Generator<number> { store.reset(); yield 1; }
+console.log(iter(new I()), (again(), iter(g())));

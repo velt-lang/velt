@@ -1,0 +1,4 @@
+import { anyField, again, store } from "lib";
+class H { n = 1; toString(): string { store.reset(); return "H"; } valueOf(): number { store.reset(); return 3; } toJSON(): any { store.reset(); return { h: 1 }; } get value(): string { store.reset(); return "got"; } }
+console.log(anyField(new H()));
+again();

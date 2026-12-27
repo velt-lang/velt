@@ -1,0 +1,6 @@
+import { waits, cb, again, store } from "lib";
+const p = waits(sleep(1));
+store.reset();
+console.log(await p);
+again();
+console.log(cb((c) => { store.reset(); console.log(c.t); }));

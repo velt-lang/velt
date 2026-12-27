@@ -1,0 +1,4 @@
+import { dropped, again, store } from "lib";
+class D { n = 1; [Symbol.dispose](): void { store.reset(); console.log("gone"); } }
+console.log(dropped(() => new D()));
+again();

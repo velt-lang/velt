@@ -1,0 +1,4 @@
+import { printed, again, store } from "lib";
+class S { [Symbol.for("nodejs.util.inspect.custom")](): string { store.reset(); return "S!"; } }
+console.log(printed(new S()));
+again();

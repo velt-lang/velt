@@ -1,0 +1,5 @@
+import { set, again, store } from "lib";
+class O { v = 1; }
+const o = new O();
+console.log(set(o, 5));
+again();
