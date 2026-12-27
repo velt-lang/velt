@@ -7,7 +7,10 @@ import { Problems } from "./problems";
 /** The most threads a C library's pool may be given (crates/vpm/src/manifest/c_library.rs). */
 const MAX_POOL_THREADS = 4096;
 
-/** `v` as a whole number of `min` to `max`, however the integer is written (`1`, `0x1`, `1_0`). */
+/**
+ * `v` as a whole number of `min` to `max`, however the integer is written (`1`, `0x1`, `1_0`), but
+ * without a type suffix (`4n`, `4i32`).
+ */
 export function wholeNumber(
   p: Problems,
   v: Data,
