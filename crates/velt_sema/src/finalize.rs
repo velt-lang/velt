@@ -193,37 +193,20 @@ pub(crate) fn fixed_def(cx: &Ctx, i: usize) -> Option<Def> {
 /// The `hir::InterfaceDef` of interface `d` (fields become getter slots after the methods, and
 /// setter slots after those when the program writes through `d`, `crate::iface_writes`).
 fn iface_def(cx: &mut Ctx, d: DefId) -> InterfaceDef {
-    let n = cx.iface(d).map_or(0, |i| i.methods.len());
-    // The dispatch group's flag, not the method's own return type: one implementation may
-    // serve slots of several interfaces, which then share an error convention.
-    let promise: Vec<bool> = (0..n as u32)
-        .map(|s| {
-            let g = cx.throw_groups();
-            g.slot_group(d, s).is_some_and(|g2| g.list[g2].promise)
-        })
-        .collect();
-    let throws: Vec<Option<hir::TyId>> = (0..n as u32)
-        .zip(&promise)
-        .map(|(s, p)| if *p { None } else { slot_throws(cx, d, s) })
-        .collect();
+    let Slots {
+        promise,
+        methods: throws,
+        setters,
+        accessors,
+    } = slots(cx, d);
     let hidden = cx.hidden_keys();
-    let setters = match cx.iface_written(d) {
-        true => cx.setter_fields(d),
-        false => vec![],
-    };
     // A method written as a property: one setter per method, after the field setters, which
     // are placeholders (`<unset f>`, never called) while no field is written
     // (`iface_method_writes`).
     let method_setters = cx.methods_written(d);
     let placeholders = method_setters && setters.is_empty();
-    // A field's getter and setter slots throw what their implementations' accessors throw, as
-    // a method's slot does (`get v() { throw … }`, `set v(x) { throw … }`): a write or read
-    // through the interface then takes the error (#4000).
     let nf = cx.iface(d).map_or(0, |i| i.fields.len());
-    let accessor_throws: Vec<Option<hir::TyId>> = (n..n + nf + setters.len())
-        .map(|s| slot_throws(cx, d, s as u32))
-        .collect();
-    let (getter_throws, setter_throws) = accessor_throws.split_at(nf);
+    let (getter_throws, setter_throws) = accessors.split_at(nf);
     let i = cx.iface(d).expect("ICE: interface info");
     InterfaceDef {
         name: i.qual_name.clone(),
@@ -295,6 +278,100 @@ fn iface_def(cx: &mut Ctx, d: DefId) -> InterfaceDef {
             )
             .collect(),
         span: i.span,
+    }
+}
+
+/// Reports what [`build_defs`] would report of the program's interfaces, making no definition: the
+/// slots whose implementations disagree about their errors ([`slot_throws`]). In its order.
+pub(crate) fn check_slots(cx: &mut Ctx) {
+    // The groups report too, where they are first asked for.
+    cx.throw_groups();
+    // Of the unit's by its list: reading a definition decodes it.
+    let other = |cx: &Ctx, i: usize| {
+        let place = (i < cx.unit_base as usize).then(|| cx.unit_sums.places.get(i));
+        (place.flatten()).is_some_and(|(kind, _)| kind != crate::units::kind::IFACE)
+    };
+    for i in 0..cx.info.len() {
+        let d = DefId(i as u32);
+        let skipped = other(cx, i) || cx.defs.holds(i) || !crate::body::lazy_std::exists(cx, d);
+        if !skipped && cx.iface(d).is_some() {
+            slots(cx, d);
+        }
+    }
+}
+
+/// How many errors making a program reported in the places a check that makes none looks at too
+/// ([`check_slots`]). A debug compiler compares them with all that making it reported
+/// (`program::build_checked`).
+pub(crate) mod known_reports {
+    use crate::ctx::Ctx;
+
+    thread_local! {
+        static COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    pub(crate) fn begin() {
+        COUNT.set(0);
+    }
+
+    pub(crate) fn count() -> usize {
+        COUNT.get()
+    }
+
+    /// Runs `f`, one of those places, and counts what it reports.
+    pub(crate) fn counted<'m, T>(cx: &mut Ctx<'m>, f: impl FnOnce(&mut Ctx<'m>) -> T) -> T {
+        let before = cx.diags.len();
+        let out = f(cx);
+        COUNT.set(COUNT.get() + cx.diags.len() - before);
+        out
+    }
+}
+
+/// What the slots of an interface throw ([`slots`]).
+struct Slots {
+    /// Per method: does its dispatch group reject a promise with its errors?
+    promise: Vec<bool>,
+    methods: Vec<Option<hir::TyId>>,
+    setters: Vec<usize>,
+    /// The fields' getters, then the setters.
+    accessors: Vec<Option<hir::TyId>>,
+}
+
+fn slots(cx: &mut Ctx, d: DefId) -> Slots {
+    cx.throw_groups();
+    known_reports::counted(cx, |cx| slots_of(cx, d))
+}
+
+fn slots_of(cx: &mut Ctx, d: DefId) -> Slots {
+    let n = cx.iface(d).map_or(0, |i| i.methods.len());
+    // The dispatch group's flag, not the method's own return type: one implementation may
+    // serve slots of several interfaces, which then share an error convention.
+    let promise: Vec<bool> = (0..n as u32)
+        .map(|s| {
+            let g = cx.throw_groups();
+            g.slot_group(d, s).is_some_and(|g2| g.list[g2].promise)
+        })
+        .collect();
+    let methods: Vec<Option<hir::TyId>> = (0..n as u32)
+        .zip(&promise)
+        .map(|(s, p)| if *p { None } else { slot_throws(cx, d, s) })
+        .collect();
+    let setters = match cx.iface_written(d) {
+        true => cx.setter_fields(d),
+        false => vec![],
+    };
+    // A field's getter and setter slots throw what their implementations' accessors throw, as
+    // a method's slot does (`get v() { throw … }`, `set v(x) { throw … }`): a write or read
+    // through the interface then takes the error (#4000).
+    let nf = cx.iface(d).map_or(0, |i| i.fields.len());
+    let accessors = (n..n + nf + setters.len())
+        .map(|s| slot_throws(cx, d, s as u32))
+        .collect();
+    Slots {
+        promise,
+        methods,
+        setters,
+        accessors,
     }
 }
 
