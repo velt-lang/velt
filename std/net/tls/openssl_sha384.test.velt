@@ -7,16 +7,11 @@
 // bytes. The capture script is scripts/capture-tls13-sha384-trace.js.
 import { hexDecode, hexEncode } from "velt/encoding/hex";
 import { TlsFailure } from "velt/net/tls/alert";
-import {
-  ClientHandshake,
-  FINISHED_DONE,
-  HANDSHAKE_KEYS,
-  KEEP_READING,
-  SEND_RETRY,
-} from "velt/net/tls/client_handshake";
+import { ClientHandshake } from "velt/net/tls/client_handshake";
 import { HandshakeBuffer } from "velt/net/tls/handshake_buffer";
 import { RecordCipher } from "velt/net/tls/record_cipher";
 import { describe, expect, it } from "velt/test";
+import { FINISHED_DONE, HANDSHAKE_KEYS, KEEP_READING, SEND_RETRY } from "velt/net/tls/client_steps";
 
 const X25519_PRIVATE = "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1";
 const P256_PRIVATE = "1111111111111111111111111111111111111111111111111111111111111107";

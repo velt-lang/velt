@@ -46,6 +46,8 @@ pub(crate) struct Frame {
     started: usize,
     /// All definitions then.
     defs: usize,
+    /// How many function types were waiting for their conversion function then.
+    views: usize,
     /// The outermost place of what was read here before its type was known ([`read_open`]).
     open: Option<usize>,
     /// The functions whose throws were read here while they were being checked themselves.
@@ -327,6 +329,20 @@ fn drop_orphan(cx: &mut Ctx, d: DefId) {
         f.body.block.stmts.clear();
         f.body.block.value = None;
         f.captures.clear();
+        if closure_number(&f.name).is_some() {
+            unname(cx, &[d]);
+        }
+    }
+}
+
+/// The closures `gone` of undone checks have names no closure has, unless they are made again: the
+/// definition of one that a try made or an edit took out stays, and its name may be another one's then
+/// (`closure_names.rs`).
+fn unname(cx: &mut Ctx, gone: &[DefId]) {
+    for c in gone {
+        if let Some(Def::Fn(f)) = &mut cx.defs[c.0 as usize] {
+            f.name = format!("{{taken out#{}}}", c.0);
+        }
     }
 }
 
@@ -423,6 +439,7 @@ pub(crate) fn enter(cx: &mut Ctx) {
         at,
         started: cx.rec.done,
         defs: cx.info.len(),
+        views: cx.fn_views.pending.len(),
         ..Frame::default()
     });
 }
@@ -475,6 +492,7 @@ fn leave(cx: &mut Ctx, mut of: Of) {
         at: Lens::now(cx),
         id: frame.id,
         defs: (frame.defs, cx.info.len()),
+        views: frame.views,
         of,
         open,
         noted,

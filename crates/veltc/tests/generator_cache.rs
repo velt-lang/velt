@@ -884,3 +884,17 @@ fn std_s_json_generators_share_one_host() {
         assert_eq!(hosts, 1, "{name}: one host");
     }
 }
+
+/// A build cache whose hosts can't be written (a read-only disk): the host is compiled in memory.
+#[test]
+fn a_program_builds_where_no_host_can_be_kept() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cache = tmp.path().join("cache");
+    std::fs::create_dir_all(&cache).expect("cache");
+    // A file in the directory's place refuses every user, root too.
+    std::fs::write(cache.join("generate-host"), "").expect("file");
+    let src =
+        "class P { x: i64 = 0; }\nfunction main() {\n  console.log(JSON.stringify(new P()));\n}\n";
+    std::fs::write(tmp.path().join("main.velt"), src).expect("main");
+    assert_eq!(run(tmp.path(), &cache), "{\"x\":0}\n");
+}

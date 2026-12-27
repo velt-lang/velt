@@ -418,10 +418,12 @@ with_outside_hooks! {
     sched_finish => lang_hooks_sched, "schedFinish", sig((i32) -> void), lowered, prebuilt;
     /// A boxed promise of an initial state: `(poll, drop, state, size, align)`, lazy.
     sched_box => lang_hooks_sched, "schedBox", sig((usize, usize, usize, u64, u64) -> usize), lowered, prebuilt;
-    /// Is a lazy promise one that the task that made it runs (`schedBox`'s mark, `schedCallStays`'s)?
+    /// Is a lazy promise one that the task that made it runs (`schedBox`'s mark)?
     sched_stays => lang_hooks_sched_node_transfer, "schedPromiseStays", sig((usize) -> bool), lowered, prebuilt;
-    /// The promise of a call that a function returns is one that this task runs, if it is lazy.
-    sched_call_stays => lang_hooks_sched_node_transfer, "schedCallStays", sig((usize) -> void), lowered, prebuilt;
+    /// The promise of a call that a function returns is one that a new task may run, if it is lazy.
+    sched_call_free => lang_hooks_sched_node_transfer, "schedCallFree", sig((usize) -> void), lowered, prebuilt;
+    /// Is it one marked so?
+    sched_free => lang_hooks_sched_node_transfer, "schedPromiseFree", sig((usize) -> bool), lowered, prebuilt;
     /// A promise started now (`(f, result_drop, rejecting)`), and one its owner gives up
     /// without cancelling it (`(f, quiet_drop)`).
     sched_start => lang_hooks_sched, "schedStart", sig((usize, usize, bool) -> void), lowered, prebuilt;
@@ -728,6 +730,15 @@ with_outside_hooks! {
     /// The target of a proxy, or the value itself (`Object.getPrototypeOf`, `object_prototypes.rs`):
     /// also in a program that makes no proxy, whose casts make views.
     proxy_target_of => lang_hooks_proxy_walk, "proxyTargetOf", sig((move any) -> any);
+    /// `Object.prototype.toString.call(v)` of an `any` where proxies exist: the tag a proxy's own
+    /// `[Symbol.toStringTag]` gives, `""` for none (`velt_sema` `object_own.rs`).
+    proxy_tag => lang_hooks_proxy_walk, "proxyTag", sig((move any) -> string);
+    /// The same where an error has nowhere to go: it ends the process as uncaught.
+    proxy_tag_uncaught => lang_hooks_proxy_walk, "proxyTagUncaught", sig((move any) -> string);
+    /// `tag`, a class's own, but for a proxy whose `get` trap gave none.
+    proxy_own_tag => lang_hooks_proxy_walk, "proxyOwnTag", sig((move any, move string) -> string);
+    /// `tag`, a `Date`'s, an `Error`'s or a `RegExp`'s, but for a proxy.
+    proxy_kind_tag => lang_hooks_proxy_walk, "proxyKindTag", sig((&any, move string) -> string);
     /// `Array.isArray(o)` of an `any` where proxies exist (`object_builtins.rs`, `dynamic*.rs`).
     any_is_array_proxy => lang_hooks_proxy, "anyIsArrayProxy", sig((&any) -> bool);
     /// `o[k] = v` of an `any` with a key that may be a symbol (`velt_sema` `dynamic_write.rs`).

@@ -148,6 +148,8 @@ pub struct Carried {
     /// The last version's lowering (velt_vir `KeptLowering`): a warm reload lowers the edited
     /// files' functions into it.
     pub kept_lowering: Option<velt_vir::KeptLowering>,
+    /// The numbers of the last version's closures, which the next one's keep.
+    pub closures: std::sync::Arc<velt_sema::ClosureNames>,
     /// The last version's optimized program, and what the debug pipeline kept of it: a
     /// splice changes only some of its functions (`driver::Session::dev_program`).
     pub dev_program: Option<(velt_vir::vir::Program, velt_opt::DebugKept)>,
@@ -162,6 +164,15 @@ impl Carried {
         if let Some(kept) = self.kept.as_ref().filter(|_| self.warm) {
             kept.prepare();
         }
+    }
+
+    /// The version `sess` built is not taken in, as it takes std's hook library
+    /// (`driver::decline_library`): the next attempt checks cold, and `changed` is what this one
+    /// changed of the running version.
+    fn without_library(&mut self, running: velt_vir::CountedSeed, changed: Changed) {
+        self.seed = Some(running);
+        (self.kept, self.kept_lowering, self.dev_program) = (None, None, None);
+        self.ahead.stays(changed);
     }
 
     /// The version `sess` built, `program`, is not taken in: the next save changes only some of
@@ -186,11 +197,16 @@ fn warm_by(value: Option<&str>) -> bool {
 }
 
 /// The session of a version built cold, from the counted types `running` of the version that runs.
-fn cold_session(flags: Report, running: &velt_vir::CountedSeed) -> Session {
+fn cold_session(
+    flags: Report,
+    running: &velt_vir::CountedSeed,
+    closures: &std::sync::Arc<velt_sema::ClosureNames>,
+) -> Session {
     let mut sess = Session::of_reload();
     sess.show_details = flags.details;
     sess.verbose = flags.verbose;
     sess.counted_seed = Some(running.clone());
+    sess.closures_before = Some(closures.clone());
     sess.keep_check = flags.verbose || warm_enabled();
     sess.keep_lowering = warm_enabled();
     sess.interfaces = (flags.verbose || warm_enabled()).then(Default::default);
@@ -233,18 +249,29 @@ fn reload(
         if let Some(done) = attempt(session, opts, flags, carried, (changed, last), load) {
             return done;
         }
-        if flags.verbose {
-            crate::style::line(format_args!("velt dev: the files changed meanwhile: again"));
-        }
     }
     unreachable!("ICE: the last attempt is always taken")
 }
+
+/// No answer yet ([`attempt`]): the reload is built again, and `-v` (`verbose`) says `why`.
+fn again(verbose: bool, why: &str) -> Option<Reloaded> {
+    if verbose {
+        crate::style::line(format_args!("velt dev: {why}: again"));
+    }
+    None
+}
+
+/// Why a reload is built again: a file it read holds another text now.
+const CHANGED_MEANWHILE: &str = "the files changed meanwhile";
+/// Why a reload is built again: it takes the hook library, and would restart the program.
+const LIBRARY_RESTARTS: &str = "with std's prebuilt hook library the program would restart";
 
 /// How often a reload is built again because its sources changed meanwhile.
 const ATTEMPTS: usize = 10;
 
 /// [`reload`] once, with `load` taking in what the new version needs after it built (its C
-/// libraries). `None`: it read files that were still being written, and the running program was not
+/// libraries). `None`: it read files that were still being written, or took the hook library where
+/// that would restart the program (`driver::decline_library`), and the running program was not
 /// touched; never with `last` (the files seen to change, and whether to take them as they are).
 fn attempt(
     session: &mut DevSession,
@@ -261,7 +288,7 @@ fn attempt(
     // baseline until a version is taken in (swapped in, or restarted into). A version that fails
     // after lowering never ran, so its seed must not become the next comparison's baseline.
     let running = carried.seed.take().unwrap_or_default();
-    let mut sess = cold_session(flags, &running);
+    let mut sess = cold_session(flags, &running, &carried.closures);
     // A save that edits function bodies alone is checked from the kept check; anything else, or
     // anything it refuses, goes through the cold front end (which keeps a new check).
     let mut warm = false;
@@ -323,9 +350,10 @@ fn attempt(
                 carried.warm_reloads += 1;
                 program = Some(Ok(p));
                 if let (true, Some(Ok(p))) = (compare::verify_enabled(), &program) {
-                    let mut cold = cold_session(flags, &running);
+                    let mut cold = cold_session(flags, &running, &carried.closures);
                     // Names the compiler makes hold offsets, which the room for edits moves.
                     cold.edit_room = Some(velt_loader::EditRoom::of(cold_files));
+                    cold.closures_in_place = sess.literals_only;
                     let unlike = compare::verify(opts, &sess, p, &mut cold).err();
                     // The cold build read the files later: they may hold the next save's text.
                     if let Some(unlike) = unlike.filter(|_| !settled::torn(&sess, began)) {
@@ -337,6 +365,14 @@ fn attempt(
                 }
             }
             Ok(None) => {
+                // A cold build takes long: not for a file that is being written.
+                #[cfg(test)]
+                settled::refused();
+                if !last && settled::unsettled(&sess, began, &missing) {
+                    carried.seed = Some(running);
+                    carried.dev_program = unused;
+                    return None;
+                }
                 if verbose {
                     whole = sess.warm_refused.take().unwrap_or_default();
                     crate::style::line(format_args!("velt dev: the cold front end: {whole}"));
@@ -344,7 +380,7 @@ fn attempt(
                 // The cold build starts from a fresh session (its files, diagnostics); its timings
                 // say what the warm front end took until it gave up.
                 let before = sess.before;
-                sess = cold_session(flags, &running);
+                sess = cold_session(flags, &running, &carried.closures);
                 sess.before = before;
                 sess.record_time("warm try", started.elapsed());
             }
@@ -365,6 +401,9 @@ fn attempt(
             }
         };
         let interfaces = sess.interfaces.take();
+        if let Some(closures) = sess.closures.take() {
+            carried.closures = closures;
+        }
         if let Some(before) = &carried.own {
             edited = super::edits::functions(before, &own, &opts.input);
         }
@@ -421,7 +460,7 @@ fn attempt(
         Err(err) => {
             carried.seed = Some(running);
             if !last && settled::unsettled(&sess, began, &missing) {
-                return None;
+                return again(verbose, CHANGED_MEANWHILE);
             }
             report(&sess, verbose);
             failure_code(&err);
@@ -430,7 +469,7 @@ fn attempt(
             });
         }
     };
-    let again = || {
+    let overtaken = || {
         settled::torn(&sess, began)
             || (changed.is_some() && settled::unsettled(&sess, began, &missing))
     };
@@ -438,14 +477,18 @@ fn attempt(
     // the files read tell the supervisor that there is more. So a value that is dragged, a save
     // every few milliseconds, is seen on its way.
     let whole_save = sess.literals_only && !ahead && changed.is_none();
-    if !last && !whole_save && again() {
+    if !last && !whole_save && overtaken() {
         carried.seed = Some(running);
         carried.keep_untaken(&mut sess, program, changes);
-        return None;
+        return again(verbose, CHANGED_MEANWHILE);
     }
     if verbose {
         let said = lowered(&program, sess.dev_changed.as_deref(), &whole);
         crate::style::line(format_args!("velt dev: {said}"));
+    }
+    if changed.is_some() && !last && driver::decline_library() {
+        carried.without_library(running, changes);
+        return again(verbose, LIBRARY_RESTARTS);
     }
     if let Some(reason) = changed {
         carried.seed = next;
@@ -462,7 +505,9 @@ fn attempt(
     }
     let start = Instant::now();
     let mut steps = vec![];
-    if let Some(memory) = crate::driver::memory::read() {
+    // A comparison's cold builds take hundreds of megabytes, more or less of them freed when this is
+    // read: the process's memory says nothing of replaced values then.
+    if let (false, Some(memory)) = (compare::verify_enabled(), crate::driver::memory::read()) {
         session.memory_is(memory.rss);
     }
     session.edited_are(changes.edited.clone());
@@ -475,7 +520,15 @@ fn attempt(
     if restarts && !last && settled::unsettled(&sess, began, &missing) {
         carried.seed = Some(running);
         carried.keep_untaken(&mut sess, program, changes);
-        return None;
+        return again(verbose, CHANGED_MEANWHILE);
+    }
+    if restarts && !last && driver::decline_library() {
+        carried.without_library(running, changes);
+        return again(verbose, LIBRARY_RESTARTS);
+    }
+    // A warm one has std's modules where the check it builds on has them.
+    if !warm && matches!(outcome, Ok(Reload::Swapped { .. })) {
+        driver::library_runs();
     }
     carried.seed = next;
     if verbose && !session.made_again().is_empty() {

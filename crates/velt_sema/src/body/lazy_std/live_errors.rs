@@ -64,6 +64,9 @@ pub(super) fn demand(cx: &mut Ctx, demanded: &HookSet) -> bool {
     if !demanded.contains(h::inspect_error_head) || !lowers(cx) {
         return false;
     }
+    if cx.units_walk.settled.no_error {
+        return false;
+    }
     let assumed = |cx: &Ctx, i| cx.lazy.stubs.assumed(i);
     if !cx.lazy.live.error_prints.found {
         let live = &cx.lazy.live;

@@ -1,0 +1,149 @@
+// check: no leaks
+// A write of a field of a type parameter's own value (`x: T`, `T extends { n: number }`) and one of
+// a frozen object that comes out of an `any`: Node refuses both for a frozen object, and so does Velt.
+interface Counted {
+  n: number;
+}
+
+function msg(e: unknown): string {
+  return (e as Error).message;
+}
+
+function bump<T extends { n: number }>(x: T): string {
+  try {
+    x.n++;
+    return "w";
+  } catch (e) {
+    return msg(e);
+  }
+}
+
+function named<T extends Counted>(x: T): string {
+  try {
+    x.n = 7;
+    return "w";
+  } catch (e) {
+    return msg(e);
+  }
+}
+
+function each<T extends { n: number }>(xs: T[]): string {
+  let out = "";
+  for (let i = 0; i < xs.length; i++) {
+    try {
+      xs[i].n += 2;
+      out += "w";
+    } catch (e) {
+      out += "T";
+    }
+  }
+  return out;
+}
+
+class Keeper<T extends { n: number }> {
+  constructor(public held: T) {}
+  put(v: number): string {
+    try {
+      this.held.n = v;
+      return "w";
+    } catch (e) {
+      return msg(e);
+    }
+  }
+}
+
+function opt<T extends { n: number; more?: string }>(x: T): string {
+  try {
+    x.more = "m";
+    return "w";
+  } catch {
+    return "T";
+  }
+}
+
+class K {
+  n = 1;
+}
+
+const a = Object.freeze({ n: 1, s: "a" });
+console.log(bump(a), a.n, named(a), a.n, new Keeper(a).put(3), a.n);
+const b = { n: 1, s: "a" };
+console.log(bump(b), b.n, named(b), b.n, new Keeper(b).put(3), b.n);
+const c: Counted = Object.freeze({ n: 1 });
+console.log(bump(c), c.n, named(c), c.n, new Keeper<Counted>(c).put(3), c.n);
+const d = { n: 1, t: true };
+console.log(bump(d), d.n);
+Object.freeze(d);
+console.log(bump(d), d.n);
+const k = new K();
+console.log(bump(k), k.n, named(k), k.n);
+const list: Counted[] = [c, { n: 4 }];
+console.log(each(list), list[0].n, list[1].n);
+
+interface Noted {
+  n: number;
+  more?: string;
+}
+
+const o: Noted = Object.freeze({ n: 1 });
+const plain: Noted = { n: 2 };
+console.log(opt(o), o.more, opt(plain), plain.more);
+
+// A field that holds one, a destructuring assignment. Freezing is shallow.
+function two<T extends { n: number }>(x: T, xs: { held: T }): string {
+  let out = "";
+  try {
+    x.n = 9;
+    out += "w";
+  } catch {
+    out += "T";
+  }
+  try {
+    xs.held.n = 9;
+    out += "w";
+  } catch {
+    out += "T";
+  }
+  return out;
+}
+
+console.log(two(a, { held: a }), a.n, two({ n: 1, s: "b" }, { held: a }), a.n);
+
+function parts<T extends { n: number; z: number[] }>(x: T): string {
+  let out = "";
+  try {
+    ({ n: x.n } = { n: 4 });
+    out += "w";
+  } catch {
+    out += "T";
+  }
+  x.z.push(3);
+  return out;
+}
+
+const deep = Object.freeze({ n: 1, z: [1] });
+console.log(parts(deep), deep.n, deep.z.length);
+
+interface Box<T> {
+  tag: T;
+  n: number;
+}
+
+const boxed: any = Object.freeze({ tag: 3, n: 1 });
+
+function w<U>(x: Box<U>, v: U) {
+  try {
+    x.tag = v;
+    return "w";
+  } catch {
+    return "TE";
+  }
+}
+
+console.log(w(boxed as Box<number>, 4), boxed.tag);
+const uAny: any = { tag: 3, n: 1 };
+console.log(w(uAny as Box<number>, 4), uAny.tag);
+const sAny: any = [Object.freeze({ tag: "x", n: 1 })];
+console.log(w((sAny as Box<string>[])[0], "y"), sAny[0].tag);
+const pAny: any = { inner: Object.freeze({ tag: "x", n: 1 }) };
+console.log(w((pAny as { inner: Box<string> }).inner, "y"), pAny.inner.tag);

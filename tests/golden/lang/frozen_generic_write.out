@@ -1,0 +1,5 @@
+Cannot assign to read only property 'tag' of object '#<Object>' 3
+Cannot assign to read only property 'tag' of object '#<Object>' 3 true
+written 2 written 4
+written b written c
+Cannot add property more, object is not extensible undefined written

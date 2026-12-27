@@ -25,7 +25,7 @@ pub(crate) fn path(opts: CheckOptions, voids: bool, modules: &[SourceModule]) ->
     std::hash::Hash::hash(codec::FORMAT.as_slice(), &mut h);
     let key = std::hash::Hasher::finish(&h);
     let packages = packages_key(modules).map_or(String::new(), |k| format!("-{k:032x}"));
-    super::at::path(&format!("{key:016x}{packages}.unit"))
+    super::at::path(std_key, &format!("{key:016x}{packages}.unit"))
 }
 
 /// Why no unit is at the [`path`] of `found`, for `VELT_UNITS_SAY`: `velt cache warm` makes the
@@ -232,9 +232,16 @@ impl OnDisk {
 }
 
 /// Keep std's unit `cx` at `path`, whole: written to a temporary file, then renamed into place,
-/// so a check that reads it meanwhile reads the old unit or the new one. Gives the unit as it is there.
+/// so a check that reads it meanwhile reads the old unit or the new one. Not in a toolchain's
+/// directory (`at::read_only`). Gives the unit as it is there.
 pub(crate) fn save(path: &Path, cx: &Ctx) -> OnDisk {
     let bytes = std::rc::Rc::new(codec::encode_unit(cx));
+    if super::at::read_only(path) {
+        return OnDisk {
+            bytes,
+            opened: None,
+        };
+    }
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     let written = path
         .parent()

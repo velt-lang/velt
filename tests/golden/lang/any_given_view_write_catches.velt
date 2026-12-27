@@ -1,0 +1,57 @@
+// check: no leaks
+// A write that an object given as `any` can't hold throws, so the variable of the `catch` around it
+// has another type than without: a type named by it is another view of the object, whose own write
+// throws in turn. Each `catch` in a `catch` takes the check one round more (#7578). Node, whose
+// objects hold anything, takes each of the writes.
+class Inner {
+  n = 1;
+  k = 2;
+}
+class Outer {
+  a = new Inner();
+}
+class Boom extends Error {
+  name = "Boom";
+}
+type Of<T> = { a: { n: number }; tag?: T };
+type First<E> = E extends Boom ? "boom" : "other";
+type Second<E> = E extends Boom ? "boom 2" : "other 2";
+type Third<E> = E extends Boom ? "boom 3" : "other 3";
+
+function run(x: any, n: number): string {
+  const s: { a: { n: number } } = x;
+  try {
+    if (n === 1) throw new Boom("1");
+    s.a = { n: 5 };
+    return "written";
+  } catch (e) {
+    const t: Of<First<typeof e>> = x;
+    try {
+      if (n === 2) throw new Boom("2");
+      t.a = { n: 6 };
+      return "written";
+    } catch (f) {
+      const u: Of<Second<typeof f>> = x;
+      try {
+        if (n === 3) throw new Boom("3");
+        u.a = { n: 7 };
+        return "written";
+      } catch (g) {
+        const v: Of<Third<typeof g>> = x;
+        try {
+          v.a = { n: 8 };
+          return "written";
+        } catch (h) {
+          return `${e.name} ${f.name} ${g.name} ${h.name}`;
+        }
+      }
+    }
+  }
+}
+const o = new Outer();
+for (const n of [0, 1, 2, 3]) {
+  console.log(run(o, n), JSON.stringify(o));
+}
+// The object's own type of value is written through each of them.
+const plain: any = { a: { n: 1 } };
+console.log(run(plain, 0), run(plain, 1), JSON.stringify(plain));

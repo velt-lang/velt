@@ -320,7 +320,8 @@ impl FnLower<'_, '_> {
         // class; its `name` is read from the text it prints, its `length` stops as before (#924).
         if let Some(tag) = self.cx.class_object_tag(ty) {
             self.class_static_get(data, key, out, ty);
-            return self.class_object_name(data, key, out, ty, tag);
+            self.class_object_name(data, key, out, ty, tag);
+            return self.no_class_statics(key, out);
         }
         let vp = self.any_value_place(data, ty);
         let next = self.on_key(key, "length");
@@ -335,6 +336,7 @@ impl FnLower<'_, '_> {
         self.any_box_into(s, st, out);
         self.ret_status(ST_OK);
         self.switch_to(next);
+        self.no_class_statics(key, out);
     }
 
     /// `name` of the class object in `data` (of type `ty`, tag `tag`: `class_object_tag`), as

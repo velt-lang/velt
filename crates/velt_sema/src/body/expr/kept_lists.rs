@@ -9,10 +9,11 @@
 //! ```
 //!
 //! Its values are converted to the types TypeScript gives the list where the program reads them
-//! (velt_vir lower/lazy_parts.rs), so one that is of none of them is a `TypeError` where it is used. The body is written once the program's bodies are checked and only for a type whose
-//! objects may keep such keys, or in a program with proxies, which an object converted from an `any` may
-//! be a view through ([`fill`]): any other program has none of that code, and lowering leaves the tests
-//! out (velt_vir `FnLower::const_cond`).
+//! (velt_vir lower/lazy_parts.rs), so one that is of none of them is a `TypeError` where it is
+//! used. The body is written once the program's bodies are checked and only for a type whose
+//! objects may keep such keys, or in a program with proxies, which an object converted from an
+//! `any` may be a view through ([`fill`]): any other program has none of that code, and lowering
+//! leaves the tests out (velt_vir `FnLower::const_cond`).
 
 use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_common::Span;
@@ -31,6 +32,21 @@ use crate::resolve::TyEnv;
 #[path = "kept_pairs.rs"]
 mod kept_pairs;
 
+/// The functions written for a check (`Ctx::kept_lists`).
+#[derive(Clone, Default)]
+pub(crate) struct KeptLists {
+    lists: Vec<KeptList>,
+    /// Those putting what a spread gives into a host element's attributes.
+    pub(super) open: Vec<super::jsx::open_spread::OpenAttrs>,
+}
+
+#[cfg(test)]
+impl KeptLists {
+    pub(crate) fn len(&self) -> usize {
+        self.lists.len() + self.open.len()
+    }
+}
+
 /// The function that lists the values or the entries of an object with other keys (module docs).
 #[derive(Clone)]
 pub(crate) struct KeptList {
@@ -39,13 +55,18 @@ pub(crate) struct KeptList {
     out: TyId,
     entries: bool,
     span: Span,
-    module: usize,
     filled: bool,
+    /// For a spread into a host element (`super::jsx::open_spread`): only for a type whose objects the
+    /// program's own code gives other keys, and empty else.
+    spread: bool,
 }
 
 /// The name of the functions here. A pair they make converts each part where it is read (velt_vir
 /// lower/lazy_parts.rs).
 pub const KEPT_LIST: &str = "<listed>";
+
+/// That of one for a spread into a host element, whose pairs hold any value as it is.
+const SPREAD_LIST: &str = "<spread>";
 
 /// The names of its parameter, of the type of its pairs and of one of them: no program can write them.
 const OBJECT: &str = "<object>";
@@ -106,9 +127,9 @@ impl FnCx<'_, '_> {
     /// none of its type.
     pub(in crate::body) fn note_pair_names(&mut self, ty: TyId, pats: &[hir::Pat]) {
         let pair = |l: &KeptList| {
-            l.entries && matches!(self.cx.ty.kind(l.out), TyKind::Array(p) if *p == ty)
+            l.entries && !l.spread && matches!(self.cx.ty.kind(l.out), TyKind::Array(p) if *p == ty)
         };
-        if !self.cx.kept_lists.iter().any(pair) {
+        if !self.cx.kept_lists.lists.iter().any(pair) {
             return;
         }
         for p in pats.iter().skip(1) {
@@ -134,9 +155,19 @@ impl FnCx<'_, '_> {
         entries: bool,
         span: Span,
     ) -> hir::Expr {
-        let out = plain.ty;
         let object = self.expr(o, None, crate::body::Want::Borrow);
-        let t = object.ty;
+        self.kept_list_of(object, plain, entries, span)
+    }
+
+    /// [`Self::kept_list`] of the place `object`.
+    pub(super) fn kept_list_of(
+        &mut self,
+        object: hir::Expr,
+        plain: hir::Expr,
+        entries: bool,
+        span: Span,
+    ) -> hir::Expr {
+        let (out, t) = (plain.ty, object.ty);
         let keeps = match self.cx.ty.kind(t) {
             TyKind::Adt(d, _) => crate::extra_keys::keeps(self.cx, *d),
             _ => false,
@@ -145,8 +176,9 @@ impl FnCx<'_, '_> {
         if !keeps || !known(t) || !known(out) || self.cx.scopes[self.module].is_std {
             return plain;
         }
-        let module = self.module;
-        let def = self.cx.kept_list_fn((t, out, entries), (module, span));
+        let def = self
+            .cx
+            .kept_list_fn((t, out, entries), (self.module, span), false);
         let bool_ = self.cx.ty.bool_;
         // What a proxy stands for may have others too: it is asked first, as it has no keys itself.
         let mut list = plain;
@@ -204,74 +236,110 @@ impl FnCx<'_, '_> {
 
 impl Ctx<'_> {
     /// The function for these lists: one of a type, a list and a result.
-    fn kept_list_fn(
+    pub(super) fn kept_list_fn(
         &mut self,
         (object, out, entries): (TyId, TyId, bool),
         (module, span): (usize, Span),
+        spread: bool,
     ) -> DefId {
-        let same = |l: &&KeptList| (l.object, l.out, l.entries) == (object, out, entries);
-        if let Some(l) = self.kept_lists.iter().find(same) {
+        let asked = (object, out, entries, spread);
+        let same = |l: &&KeptList| (l.object, l.out, l.entries, l.spread) == asked;
+        if let Some(l) = self.kept_lists.lists.iter().find(same) {
             return l.def;
         }
         made_once(self, |cx| {
-            let name = KEPT_LIST.to_string();
-            let mut info =
-                crate::collect::fn_placeholder(name, span, span, module, FnKind::Free, None);
-            info.params = vec![ParamSig {
-                name: OBJECT.to_string(),
-                span,
-                ty: object,
-                mode: PassMode::Borrow,
-                default: None,
-            }];
-            info.ret = out;
-            info.fixed_modes = true;
-            info.state = BodyState::Done;
-            info.local_kinds = vec![LocalKind::Param];
-            let def = cx.alloc_def(span, DefInfo::Fn(Box::new(info)));
+            let name = if spread { SPREAD_LIST } else { KEPT_LIST };
+            let params = [(OBJECT, object, PassMode::Borrow)];
+            let def = cx.late_fn(name, &params, out, (module, span));
             let list = KeptList {
                 def,
                 object,
                 out,
                 entries,
                 span,
-                module,
                 filled: false,
+                spread,
             };
             cx.write_kept_list(&list, |g| {
+                if spread {
+                    return g.mk(H::ArrayLit(vec![]), out, span);
+                }
                 let msg = "ICE: an object has keys that its type was not found to keep";
                 let msg = g.str_lit(msg, span);
                 let never = g.cx.ty.never;
                 g.intrinsic(Intrinsic::Panic, vec![msg], never, span)
             });
-            cx.kept_lists.push(list);
+            cx.kept_lists.lists.push(list);
             def
         })
     }
 
     /// Writes the body of `list`'s function: what `value` makes, with its parameter in scope.
     fn write_kept_list(&mut self, list: &KeptList, value: impl FnOnce(&mut FnCx) -> hir::Expr) {
-        let (def, span) = (list.def, list.span);
-        let env = TyEnv::new(list.module, &[]);
-        let mut g = FnCx::new(
-            self,
-            list.module,
-            env,
-            Frame::new(FnKind::Free, Some(list.out)),
-        );
-        g.fn_name = KEPT_LIST.to_string();
+        self.write_late_fn(list.def, value);
+    }
+
+    /// A function of the check's own, `name(params): ret`, whose body [`Self::write_late_fn`] writes.
+    pub(super) fn late_fn(
+        &mut self,
+        name: &str,
+        params: &[(&str, TyId, PassMode)],
+        ret: TyId,
+        (module, span): (usize, Span),
+    ) -> DefId {
+        let name = name.to_string();
+        let mut info = crate::collect::fn_placeholder(name, span, span, module, FnKind::Free, None);
+        info.params = (params.iter())
+            .map(|&(name, ty, mode)| ParamSig {
+                name: name.to_string(),
+                span,
+                ty,
+                mode,
+                default: None,
+            })
+            .collect();
+        info.ret = ret;
+        info.fixed_modes = true;
+        info.state = BodyState::Done;
+        info.local_kinds = vec![LocalKind::Param; params.len()];
+        self.alloc_def(span, DefInfo::Fn(Box::new(info)))
+    }
+
+    /// Writes the body of the function `def` ([`Self::late_fn`]): what `value` makes, with its
+    /// parameters in scope.
+    pub(super) fn write_late_fn(&mut self, def: DefId, value: impl FnOnce(&mut FnCx) -> hir::Expr) {
+        let info = self.fn_info(def);
+        let (name, span, module, ret) = (info.name.clone(), info.span, info.module, info.ret);
+        let sigs: Vec<(String, TyId, PassMode)> = (info.params.iter())
+            .map(|p| (p.name.clone(), p.ty, p.mode))
+            .collect();
+        let env = TyEnv::new(module, &[]);
+        let mut g = FnCx::new(self, module, env, Frame::new(FnKind::Free, Some(ret)));
+        g.fn_name = name.clone();
         g.body_def = Some(def);
         g.cx.checking.push(def);
-        let o = g.new_local(OBJECT, list.object, false, span, LocalKind::Param);
-        if let Some(scope) = g.f.scopes.last_mut() {
-            scope.names.insert(OBJECT.to_string(), o);
+        let mut params = vec![];
+        for (name, ty, mode) in sigs {
+            let local = g.new_local(&name, ty, false, span, LocalKind::Param);
+            if let Some(scope) = g.f.scopes.last_mut() {
+                scope.names.insert(name, local);
+            }
+            params.push(hir::Param { local, ty, mode });
         }
         let value = value(&mut g);
         g.cx.checking.pop();
         let frame = std::mem::replace(&mut g.f, Frame::new(FnKind::Free, None));
         drop(g);
-        let mut body = getter_def(KEPT_LIST.to_string(), 0, list.object, list.out, value, span);
+        let mut body = getter_def(name, 0, params[0].ty, ret, value, span);
         body.self_ty = None;
+        body.params = params;
+        for s in &mut body.body.block.stmts {
+            if let hir::StmtKind::Return(Some(v)) = &mut s.kind {
+                if v.ty == self.ty.unit {
+                    s.kind = hir::StmtKind::Expr(v.clone());
+                }
+            }
+        }
         body.body.locals = frame.locals;
         if let DefInfo::Fn(i) = &mut self.info[def.0 as usize] {
             i.local_kinds = frame.kinds;
@@ -292,10 +360,13 @@ pub(crate) fn fill(cx: &mut Ctx) {
     }
     let written = !found.is_empty();
     for i in found {
-        let list = cx.kept_lists[i].clone();
+        let list = cx.kept_lists.lists[i].clone();
         cx.write_kept_list(&list, |g| g.listed_as_any(&list));
-        cx.kept_lists[i].filled = true;
+        cx.kept_lists.lists[i].filled = true;
         crate::body::lazy_std::walk_again(cx, list.def);
+        if list.spread {
+            super::jsx::open_spread::fill(cx);
+        }
     }
     let changed = kept_pairs::loosen(cx);
     if !written && changed.is_empty() {
@@ -315,24 +386,33 @@ pub(crate) fn differ(cx: &mut Ctx) -> bool {
 
 /// The types of the lists of entries written by [`fill`].
 fn found_entries<'a>(cx: &'a Ctx) -> impl Iterator<Item = TyId> + 'a {
-    (cx.kept_lists.iter().filter(|l| l.filled && l.entries)).map(|l| l.out)
+    (cx.kept_lists
+        .lists
+        .iter()
+        .filter(|l| l.filled && l.entries && !l.spread))
+    .map(|l| l.out)
 }
 
 /// The functions of [`Ctx::kept_lists`] to write.
 fn to_fill(cx: &mut Ctx) -> Vec<usize> {
-    if cx.kept_lists.iter().all(|l| l.filled) {
+    if cx.kept_lists.lists.iter().all(|l| l.filled) {
         return vec![];
     }
     let proxies = cx.prelude_adt("Proxy").is_some();
     let keepers = crate::body::lazy_std::live_keepers(cx);
-    let keeps = |d: DefId| {
-        proxies
+    let own = match cx.kept_lists.lists.iter().any(|l| l.spread && !l.filled) {
+        true => crate::body::lazy_std::own_keepers(cx),
+        false => Default::default(),
+    };
+    let keeps = |d: DefId, spread: bool| {
+        let keepers = if spread { &own } else { &keepers };
+        proxies && !spread
             || keepers.contains(&d)
             || crate::extra_keys::twin_of(cx, d).is_some_and(|t| keepers.contains(&t))
     };
-    (cx.kept_lists.iter().enumerate())
+    (cx.kept_lists.lists.iter().enumerate())
         .filter(|(_, l)| !l.filled)
-        .filter(|(_, l)| matches!(cx.ty.kind(l.object), TyKind::Adt(d, _) if keeps(*d)))
+        .filter(|(_, l)| matches!(cx.ty.kind(l.object), TyKind::Adt(d, _) if keeps(*d, l.spread)))
         .map(|(i, _)| i)
         .collect()
 }

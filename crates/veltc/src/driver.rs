@@ -32,7 +32,7 @@ mod sema_stage;
 pub(crate) mod std_known;
 mod std_load;
 mod std_summary;
-mod units_key;
+pub(crate) mod units_key;
 mod units_lowering;
 mod units_pay;
 mod verify_stage;
@@ -43,12 +43,14 @@ use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
+pub(crate) use units_pay::{apart as rounds_apart, check_starts};
 pub use warm::{compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
-    prebuilt_library_entries, prebuilt_library_files, prebuilt_link_library, prebuilt_say_link,
-    prebuilt_ship, prebuilt_warm, PREBUILT_SAY,
+    decline_library, library_runs, prebuilt_library_entries, prebuilt_library_files,
+    prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm, NOT_STORED,
+    PREBUILT_SAY,
 };
 mod timings;
 
@@ -181,6 +183,14 @@ pub struct Session {
     pub kept: Option<velt_sema::KeptCheck>,
     /// Why a warm reload (`compile_for_jit_warm`) needs the cold front end.
     pub warm_refused: Option<String>,
+    /// `velt dev`: the closures of the version before this one, whose numbers this one's keep
+    /// (`velt_sema::ClosureNames`); empty for the first.
+    pub closures_before: Option<std::sync::Arc<velt_sema::ClosureNames>>,
+    /// The save changed literals alone: each closure is the one in its place. For a cold build that a
+    /// warm one is compared with.
+    pub closures_in_place: bool,
+    /// Those of this version, once checked.
+    pub closures: Option<std::sync::Arc<velt_sema::ClosureNames>>,
     /// `velt dev`: keep the lowering of a JIT build ([`Session::kept_lowering`]).
     pub keep_lowering: bool,
     /// The kept lowering (velt_vir `KeptLowering`): a warm reload lowers its edited files into
@@ -392,7 +402,7 @@ fn compile_to_vir_linking(
     let rounds = units_pay::Rounds::count(sess, opts, &scope, &loaded);
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
     if let Some(rounds) = rounds {
-        rounds.note(opts);
+        rounds.note(opts, true);
     }
     let mut refused = None;
     let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));
@@ -409,9 +419,10 @@ fn lower_checked(
     sess: &mut Session,
     opts: &BuildOptions,
     dest: VirFor,
-    checked: hir::Program,
+    mut checked: hir::Program,
     refused: Option<&mut Option<String>>,
 ) -> Result<vir::Program, BuildError> {
+    warm::number_closures(sess, &mut checked);
     warm::summarize(sess, &checked);
     let mut hir = memory::Noted::new(Some(Box::new(checked)), "hir freed", &sess.lifetimes);
 

@@ -1,0 +1,7 @@
+const f: Record<string, any> = { a: 1 };
+Object.defineProperty(f, "k", { value: 5, writable: false, enumerable: false, configurable: false });
+const v: any = f;
+const r = v as Record<string, number>;
+console.log("k" in r, Object.keys(r).join());
+delete r["k"];
+console.log("deleted");

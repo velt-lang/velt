@@ -1,0 +1,100 @@
+// velt/net (internal): `HeldEngine`, the TLS engine behind a handle (std/net/tls/engine_handle.velt):
+// what the handle's block (std/net/tls/handle_block.velt) keeps in its slot, behind a lock of its own:
+// the task that opens a connection and then every task that reads or writes it use the engine in
+// turn, whichever worker they run on. The connection's lock (std/net/tls/fd_table.velt) is always
+// taken first, so this one never waits.
+
+import { IoError } from "velt/io/error";
+import { slotForget, slotStore, slotTake } from "velt/lang/intrinsics";
+import { TlsFailure } from "velt/net/tls/alert";
+import { ClientSteps } from "velt/net/tls/client_steps";
+import * as b from "velt/net/tls/handle_block";
+import { ServerSteps } from "velt/net/tls/server_steps";
+import { TlsEngine } from "velt/net/tls/tls_engine";
+import { transportError } from "velt/net/tls/transport_error";
+
+/** One connection's engine, the handshake it still has to run, and how it failed. */
+export class HeldEngine {
+  /** Null when there is none to run (`failure` says why). */
+  engine: TlsEngine | null;
+  /** The server's or the client's handshake until it is done. */
+  server: ServerSteps | null = null;
+  client: ClientSteps | null = null;
+  /** The first failure: its code and message, and whether the peer just went away. */
+  code: string = "";
+  text: string = "";
+  cut: bool = false;
+
+  constructor(engine: TlsEngine | null) {
+    this.engine = engine;
+  }
+
+  /** Records failure `e`, unless there was one before. */
+  fail(e: unknown) {
+    if (this.code != "") {
+      return;
+    }
+    const err = transportError(e);
+    this.code = err.code;
+    this.text = err.message;
+    // The peer went away without close_notify (`RecordReader.cut`), which callers tell apart.
+    this.cut = e instanceof TlsFailure && e.alert == 0 && !e.sendAlert;
+  }
+
+  /**
+   * Runs the handshake with what has arrived: whether it is over. Throws the connection's failure.
+   */
+  settled(): bool throws IoError {
+    const e = this.engine;
+    if (this.code != "" || e == null) {
+      throw new IoError(this.code, this.text);
+    }
+    const s = this.server;
+    if (s != null) {
+      if (!e.tryServerHandshake(s)) {
+        return false;
+      }
+      this.server = null;
+    }
+    const c = this.client;
+    if (c != null) {
+      if (!e.tryClientHandshake(c)) {
+        return false;
+      }
+      this.client = null;
+    }
+    return true;
+  }
+}
+
+type Slot = shared<Mutex<HeldEngine>>;
+
+/** Puts `held` into the slot of block `h`: the handle. */
+export function hold(h: usize, held: HeldEngine): u64 {
+  // SAFETY: a new block, its slot empty; what goes in is `shared`, which any thread may use.
+  unsafe {
+    slotStore<Slot>(h + b.SLOT, shared(new Mutex<HeldEngine>(held)));
+  }
+  return h as u64;
+}
+
+/** Runs `f` on the engine of handle `h`. */
+export function withHeld<R>(h: u64, f: (x: HeldEngine) => R): R {
+  // SAFETY: the slot holds the engine until `letGo`; the copy taken out is given up unused below.
+  const slot = unsafe { slotTake<Slot>((h as usize) + b.SLOT) };
+  try {
+    return slot.with(f);
+  } finally {
+    // SAFETY: the slot still owns it.
+    unsafe {
+      slotForget<Slot>(slot);
+    }
+  }
+}
+
+/** Drops the engine of handle `h` and frees its block. */
+export function letGo(h: u64) {
+  // SAFETY: the handle's owner calls this once, last.
+  const gone = unsafe { slotTake<Slot>((h as usize) + b.SLOT) };
+  b.freeBlock(h as usize);
+}
