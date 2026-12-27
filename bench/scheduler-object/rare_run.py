@@ -39,7 +39,7 @@ def validate(name, dest):
 
 def build(name):
     is_bench = name in runs.rows
-    dest = root / "cut" / name
+    dest = root / os.getenv("CUT_DIR", "cut") / name
     out = root / os.environ.get("RARE_OUT", "measured") / name
     out.mkdir(parents=True, exist_ok=True)
     path = out / (name+"-rare")
