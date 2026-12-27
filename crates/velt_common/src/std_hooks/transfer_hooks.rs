@@ -49,15 +49,13 @@ macro_rules! with_transfer_hooks {
             xfer_defer => lang_hooks_transfer, "xferDefer", sig((usize, usize) -> u8), lowered, constructs(Transfer);
             /// The transfer set aside while user code runs: its depth.
             xfer_suspend => lang_hooks_transfer, "xferSuspend", sig(() -> u32), lowered, constructs(Transfer);
-            /// `(on)`: what the program gives its own `spawn` (1) or puts in `shared(...)` (2) is
-            /// transferred next, or no more (0), or what is handed to a task by its type (3, unless
-            /// something was said of it).
+            /// `(on)`: what the program puts in `shared(...)` (2), what a spawned call captured (4) or
+            /// what is handed to a task otherwise (3, unless something was said of it) is transferred
+            /// next, or no more (0).
             xfer_spawned => lang_hooks_transfer, "xferSpawned", sig((u8) -> void), lowered, constructs(Transfer);
             /// `(env)`: the call of the function with this environment is over, whose parked transfer
             /// was set aside: that ends.
             xfer_unpark => lang_hooks_transfer, "xferUnpark", sig((usize) -> void), lowered, constructs(Transfer);
-            /// What an `any` in it holds is next: 1 if that ended a 1 of `xfer_spawned`, to be told again.
-            xfer_untold => lang_hooks_transfer, "xferUntold", sig(() -> u8), lowered, constructs(Transfer);
             /// `(env, descriptor)`: a closure that changes what it captured is transferred (`env`: its
             /// environment, with the low bit set where that is copied), to be reported at the end if the
             /// task that made it still holds it.
