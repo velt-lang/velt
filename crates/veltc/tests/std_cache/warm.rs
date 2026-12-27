@@ -284,7 +284,9 @@ fn a_server_s_first_build_finds_what_the_warm_up_s_servers_kept() {
     let server = share.join("warm/server");
     copy_tree(&repo.join("share/velt/warm/server"), &server);
     // One of them, for the time it takes.
-    std::fs::remove_file(server.join("src/socket.velt")).unwrap();
+    for other in ["src/socket.velt", "src/text.velt"] {
+        std::fs::remove_file(server.join(other)).unwrap();
+    }
     let package = repo.join("packages/http-server");
     copy_tree(&package, &dir.join("toolchain/packages/http-server"));
     let app = dir.join("app");

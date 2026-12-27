@@ -900,8 +900,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `<prefix>/share/velt/warm`, or the checkout's) with a child `velt build <file> -o
   <tmp>/<n>[.exe]` (`VELT_BUILD_STAMP=off`, `VELT_STD_OBJECT_FILL=1`, no `VELT_CPU`): their objects
   serve builds for every CPU. Half as many are built at once as `VELT_JOBS` or the machine has cores, 1
-  to 4. After them, for `--cpu native` and then without `--cpu`, come the servers: the `*.velt` files of
-  `server/src` there, a package that uses the one at `../../../../packages/http-server`
+  to 4. After them, for `--cpu native` and then without `--cpu`, come the servers, and a program that
+  uses regular expressions: the `*.velt` files of `server/src` there, a package that uses the one at
+  `../../../../packages/http-server`
   (`<prefix>/packages/http-server`, which packaging copies for this alone; without it they are left
   out). They are built without `VELT_STD_OBJECT_FILL`, so they store what a user's debug build does:
   most of the functions of another server; those for `--cpu native` with `VELT_DEBUG_VARS=off` (no

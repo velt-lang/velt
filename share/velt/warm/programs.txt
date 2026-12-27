@@ -2,8 +2,9 @@
 # install (paths relative to this file; scripts/package.sh and package.ps1 copy them into the
 # toolchain's share/velt/warm/). They take seconds, and should: each is a hot part of std that a
 # debug program which lives of it runs 1.3 to three times faster for. What makes a first build faster
-# are the servers beside this list (server/src). A program listed here or in all.txt, which `velt
-# cache warm --all` builds too, must build on its own (no relative imports) and use std alone.
+# are the servers beside this list (server/src), and a program there that uses regular expressions. A
+# program listed here or in all.txt, which `velt cache warm --all` builds too, must build on its own
+# (no relative imports) and use std alone.
 #
 # A port of runtime code to std has its benchmark here (`bench(...)` in velt_common's std_hooks.rs),
 # so that debug builds run std at the speed of what this list reaches, or in all.txt where debug

@@ -10,10 +10,11 @@
 //! CPU.
 //!
 //! The rest of a debug program's functions is compiled by Cranelift, each kept in the cache under its
-//! lowered code (`driver::one_go`). So after those come two servers ([`servers`]), built as any
-//! program is, for this machine's CPU (what `velt run` and `velt test` build for) and for the target's
-//! default CPU (what `velt build` builds for): nine of ten functions of another server's first build
-//! are theirs too. They use the `http-server` package, whose source a toolchain carries for them alone.
+//! lowered code (`driver::one_go`). So after those come two servers and a program with regular
+//! expressions ([`servers`]), built as any program is, for this machine's CPU (what `velt run` and
+//! `velt test` build for) and for the target's default CPU (what `velt build` builds for): nine of ten
+//! functions of another server's first build are theirs too. The servers use the `http-server`
+//! package, whose source a toolchain carries for them alone.
 //!
 //! Before all of them comes the object of every prebuilt hook module a debug build
 //! links (`std_cache::prebuilt`), which an installed velt has already.
@@ -630,7 +631,8 @@ fn programs(dir: &Path, all: bool) -> Vec<PathBuf> {
     programs
 }
 
-/// The servers among the warm-up programs: the files of `server/src` in `dir`, a package of its own.
+/// The servers among the warm-up programs, and what else is built as a user's program is: the files
+/// of `server/src` in `dir`, a package of its own.
 /// None where the `http-server` package it uses is missing.
 fn servers(dir: &Path) -> Vec<PathBuf> {
     let package = dir.join("server");
