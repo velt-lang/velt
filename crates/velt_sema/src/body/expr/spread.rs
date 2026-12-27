@@ -327,7 +327,7 @@ impl FnCx<'_, '_> {
             // read), and its fields borrowed from that.
             H::Global(_) => (self.temp("<spread>", h, lets), false),
             // A source read through a proxy (`{ ...p.q }`) runs its trap, once.
-            _ if is_place(&h) && self.may_be_typed_proxy(h.ty) && self.through_proxy(&h) => {
+            _ if is_place(&h) && self.proxied_place(&h) => {
                 let h = self.share_if_place(h);
                 (self.temp("<spread>", h, lets), false)
             }

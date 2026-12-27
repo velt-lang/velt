@@ -32,8 +32,14 @@ impl<'m> Ctx<'m> {
         self.diags.push(d);
     }
 
-    /// Define the closure of a rolled-back check again as `info` (`body::recheck`).
+    /// Define the closure of a rolled-back check again as `info` (`body::recheck`). One of std's
+    /// unit is made by a body checked for the program, so it is of the unit being checked with it
+    /// ([`Ctx::of_unit`]): the passes over that unit's functions see it, as the move check, which
+    /// has a variable that two closures take over cloned for the first.
     pub(crate) fn redefine_closure(&mut self, id: DefId, span: Span, info: DefInfo<'m>) {
+        if id.0 < self.unit_base && !crate::units::glue::unlisted_planted() {
+            self.unit_glue.insert(id);
+        }
         self.fn_defs.push(id);
         self.made.fns.push(id);
         self.rec.orphans.remove(&id);
@@ -175,6 +181,13 @@ impl Ctx<'_> {
             crate::units::Stage::Std => true,
             crate::units::Stage::App => m < self.app_modules,
         }
+    }
+
+    /// Is `span` in the program's own source: no std module, no dependency and no generated code?
+    pub(crate) fn of_program(&self, span: Span) -> bool {
+        let own = |m: &crate::SourceModule| !m.is_std && !m.is_dependency();
+        let module = self.modules.iter().position(|m| m.file == span.file);
+        module.is_some_and(|m| own(self.modules[m]) && !self.is_generated_module(m))
     }
 
     /// Is `d` a finished unit's definition (`crate::units`), which nothing writes any more?
