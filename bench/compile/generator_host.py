@@ -7,6 +7,7 @@ in bench/pinned_zig.sh. ROUNDS=0 measures compiler instructions instead,
 excluding the CLI, linker and generator subprocesses (use toolchains with
 bin/veltc). KINDS=check or KINDS=build selects one. Keep OUT for the logs.
 """
+import json
 import os
 import re
 import shutil
@@ -40,12 +41,29 @@ def run(cmd, cwd, env, log):
     text = log.read_text()
     if child.returncode or "pinned zig's clang can't be used" in text:
         raise RuntimeError(f"{log}: {text[-1200:]}")
-    generate = sum(map(float, re.findall(r"^velt: generate\s+([\d.]+) ms", text, re.M)))
-    return wall, 1000 * (usage.ru_utime + usage.ru_stime), generate
+    def stage(name):
+        return sum(map(float, re.findall(rf"^velt: {name}\s+([\d.]+) ms", text, re.M)))
+
+    return wall, 1000 * (usage.ru_utime + usage.ru_stime), stage("generate"), stage("link")
 
 
 def expired(*_):
     raise TimeoutError()
+
+
+def fresh_server(tree, dest):
+    # A local dependency keeps its native object under its own target directory.
+    # A fresh HOME alone would rebuild only the fetched dependencies each time.
+    app = tree / "bench/chat/velt"
+    local = dest / "bench/chat/velt"
+    skip = shutil.ignore_patterns("target", ".git")
+    shutil.copytree(app, local, ignore=skip)
+    for package in json.loads((app / "velt.lock.json").read_text())["packages"]:
+        src = package["source"]
+        if src.startswith("path+"):
+            directory = (app / src[5:]).resolve()
+            shutil.copytree(directory, dest / directory.relative_to(tree), ignore=skip)
+    return local / "server.velt"
 
 
 def sample(name, kind, src, cores, i):
@@ -57,6 +75,8 @@ def sample(name, kind, src, cores, i):
     home = d / "home"
     if chat:
         shutil.copytree(out / name, home, symlinks=True)
+        if kind == "build":
+            f = fresh_server(tree, d / "tree")
     else:
         home.mkdir()
     env = dict(base, HOME=str(home), VELT_BUILD_STAMP="off")
@@ -108,8 +128,9 @@ for src in ("server", "hello"):
                     results[name].append(sample(name, kind, src, cores, i))
             if rounds:
                 for name, rows in results.items():
-                    wall, cpu, gen = zip(*rows)
-                    print(src, kind, cores, name, "best/median wall, CPU, generate (ms)",
+                    wall, cpu, gen, link = zip(*rows)
+                    print(src, kind, cores, name, "best/median wall, CPU, generate, link (ms)",
                           *(round(n) for n in (min(wall), statistics.median(wall),
-                                               statistics.median(cpu), statistics.median(gen))),
+                                               statistics.median(cpu), statistics.median(gen),
+                                               statistics.median(link))),
                           flush=True)
