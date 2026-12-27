@@ -25,9 +25,8 @@
 
 use std::time::{Duration, SystemTime};
 
-use sha2::{Digest, Sha256};
 use velt_build_cache::{Key, KeyHasher};
-use vpm::probe::Seen;
+use vpm::probe::{content_hash, Seen};
 
 use crate::backend::Backend;
 use crate::cli::CheckArgs;
@@ -181,14 +180,14 @@ fn inputs_known(sess: &Session, opts: &BuildOptions) -> bool {
 fn render(text: &str, answer: &Answer) -> Vec<u8> {
     let (stamp, out, code) = (text.len(), answer.out.len(), answer.code);
     let body = format!("{code} {stamp} {out}\n{text}{}{}", answer.out, answer.err);
-    let hash = velt_build_cache::hex(&Sha256::digest(body.as_bytes()));
+    let hash = content_hash(body.as_bytes());
     format!("{HEADER} {hash}\n{body}").into_bytes()
 }
 
 /// [`render`]'s stamp text and answer; `None` for an entry that isn't whole.
 fn parse(entry: &[u8]) -> Option<(&str, Answer)> {
     let (head, body) = std::str::from_utf8(entry).ok()?.split_once('\n')?;
-    let hash = velt_build_cache::hex(&Sha256::digest(body.as_bytes()));
+    let hash = content_hash(body.as_bytes());
     (head.strip_prefix(HEADER)?.strip_prefix(' ')? == hash).then_some(())?;
     let (fields, body) = body.split_once('\n')?;
     let mut fields = fields.split(' ');
