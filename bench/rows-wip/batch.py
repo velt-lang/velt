@@ -20,7 +20,18 @@ def prep():
         # sqlite's C library, which any first program with it builds, is no part of the rows
         n=TREE[c]+'/bench/chat/velt/native.velt'; open(n,'w').write('import { open } from "'+('sqlite' if c[0]=='0' else 'velt/db/sqlite')+'";\nconst db = open(":memory:");\ndb.close();\nconsole.log("ok");\n')
         q=subprocess.run([CF[c][0],'build',n,'-o',D+'/tr/native'],cwd=os.path.dirname(n),env=E(c),capture_output=True,text=True); os.replace(n,D+'/tmp/native.velt'); assert q.returncode==0,q.stderr[-600:]
+        if c.endswith('+p'):
+            # the unit with a program's packages, made by hand: one check of each server that waits for it
+            for p in SV:
+                f=CF[c][1](p); t=time.time(); q=subprocess.run([CF[c][0],'check',f],cwd=os.path.dirname(f),env={**E(c),'VELT_UNITS_MAKE':'1','VELT_UNITS_SAY':'1'},capture_output=True,text=True); assert q.returncode==0,q.stderr[-600:]
+                print(c,p,'unit made by hand',round(time.time()-t,1),'s',[l for l in q.stderr.splitlines() if 'velt-units' in l][-2:],flush=True)
+            print(c,'units',[(os.path.basename(f)[-14:],os.path.getsize(f)) for f in glob.glob(home(c)+'/**/*.unit',recursive=True,include_hidden=True)],flush=True)
         shutil.copytree(home(c),home(c)+'-warm',symlinks=True)
+if os.environ.get('ONLY'): P={k:P[k] for k in os.environ['ONLY'].split(',')}
+_E=E
+def E(c,*a):
+    "a head whose name ends in +u: std's unit on (VELT_UNITS=auto)"
+    e=_E(c,*a); return {**e,'VELT_UNITS':'auto'} if c.endswith('+u') else {**e,'VELT_UNITS_PACKAGES':'all'} if c.endswith('+p') else e
 def pct(a,b): return f'{(a/b-1)*100:+.0f}%'
 def clock():
     for p in P:
@@ -36,7 +47,7 @@ def clock():
                     if k in ('check','again'): A[c].append(check(c,p))
                     else: r,_=velt(c,p); A[c].append(r); runs(c,p,f'{k} {n} {c}')
                     restore()
-            res[f'{p}|{k}']=A; json.dump(res,open(f'{D}/batch-{HM}.json','w')); z=(st.median(y['wall'] for y in A['0.6.0'])+st.median(y['wall'] for y in A['0.6.0 b']))/2
+            res[f'{p}|{k}']=A; json.dump(res,open(f'{D}/batch-{HM}{os.environ.get('TAG','')}.json','w')); z=(st.median(y['wall'] for y in A['0.6.0'])+st.median(y['wall'] for y in A['0.6.0 b']))/2
             for c in L:
                 r=A[c]; m=lambda x: st.median(y.get(x,0) for y in r); print(f"{p:11}{k:6}{c:9} n={len(r)} wall {m('wall'):5.0f} {pct(m('wall'),z):>5} best {min(y['wall'] for y in r):5.0f} cpu {m('cpu'):5.0f}"+('' if k in ('check','again') else ' | '+' '.join(f'{s} {m(s):.0f}' for s in S+('generate',))),flush=True)
 def ir():
