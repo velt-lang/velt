@@ -35,6 +35,11 @@ pub(super) fn note_demand(cx: &mut Ctx) {
         cx.lazy.live.present |= bit;
         return;
     }
+    // Nothing is converted from an `any` where live code has none yet. (What goes into an interface
+    // value is among `dyn_held` too, as every `Map`'s iterator does.)
+    if cx.lazy.live.kinds & super::DYNAMIC == 0 {
+        return;
+    }
     // Where conversions make views of the object, which have every key, only a record's fill
     // builds one (velt_vir `any_view.rs`, `any_record.rs`), and a spread of a view.
     let only_views = live.makes_proxies || cx.nothing_slots;
@@ -73,6 +78,9 @@ fn live_targets(cx: &mut Ctx) -> Option<(Targets, Vec<TyId>, Vec<Option<String>>
 
 /// The object types whose objects may have extra keys, as far as live code tells once every body
 /// is checked, for the generators (`crate::generated::model`): none in a program that keeps none.
+///
+/// The classes a view adds a field to are among them, as far as the round knows: who looks a class up
+/// here asks `Ctx::may_gain_field` first, or says so (`view_refusal::early::told_all_fields`).
 pub(crate) fn live_keepers(cx: &mut Ctx) -> FxHashSet<DefId> {
     super::units_walk::as_walked(cx, keepers_now)
 }
@@ -91,7 +99,7 @@ fn keepers_now(cx: &mut Ctx) -> FxHashSet<DefId> {
     // The classes a view adds a field to an instance of (#7208).
     if !cx.object_impls.views.added_classes.is_empty() {
         let all = (0..cx.info.len() as u32).map(DefId);
-        out.extend(all.filter(|&d| cx.may_gain_field(d)));
+        out.extend(all.filter(|&d| cx.gains_field(d)));
     }
     out
 }

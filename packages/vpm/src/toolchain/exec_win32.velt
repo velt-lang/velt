@@ -3,7 +3,8 @@
 //
 // - The child is in a job object that ends it, and what it started, when the job's last handle closes:
 //   a killed launcher (an editor stopping `velt lsp`, a CI timeout) leaves nothing running. It is
-//   started suspended and put in the job before it runs, so it can't start anything outside it.
+//   started suspended and put in the job before it runs, so what it starts is in it too, unless it asks
+//   to be let out: what the compiler makes in the background (veltc `warm.rs`) outlives the command.
 // - Ctrl-C reaches every process of the console: the child decides what it means, and this process
 //   ends when the child does.
 
@@ -57,6 +58,8 @@ const INVALID_HANDLE: usize = 0xffffffffffffffff;
 const STD_INPUT_HANDLE: u32 = 0xfffffff6;
 const JOB_EXTENDED_LIMITS: i32 = 9;
 const KILL_ON_JOB_CLOSE: u64 = 0x2000;
+/** A process started with `CREATE_BREAKAWAY_FROM_JOB` is not in the job. */
+const BREAKAWAY_OK: u64 = 0x800;
 const FOREVER: u32 = 0xffffffff;
 const WAIT_FAILED: u32 = 0xffffffff;
 
@@ -131,13 +134,14 @@ function startupInfo(): u64[] {
 }
 
 /**
- * Puts `process` in a new job that ends it when this process does: the job's handle is never closed
- * here. Best effort: without a job the child still runs, and outlives a killed launcher.
+ * Puts `process` in a new job that ends it when this process does, with what it started and didn't ask
+ * to be let out: the job's handle is never closed here. Best effort: without a job the child still
+ * runs, and outlives a killed launcher.
  */
 function tieToThisProcess(process: usize): void {
   // JOBOBJECT_EXTENDED_LIMIT_INFORMATION (144 bytes): `LimitFlags` at 16.
   const limits: u64[] = new Array<u64>(18).fill(0);
-  limits[2] = KILL_ON_JOB_CLOSE;
+  limits[2] = KILL_ON_JOB_CLOSE | BREAKAWAY_OK;
   // SAFETY: an anonymous job; `limits` is laid out as the kind asks for, with its size.
   unsafe {
     const job = CreateJobObjectW(null, null);

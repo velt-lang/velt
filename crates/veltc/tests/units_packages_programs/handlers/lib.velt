@@ -1,0 +1,13 @@
+/** What it throws isn't written: what the functions given to a `Server` throw. */
+export type Handler = (text: string) => string;
+
+export class Server {
+  constructor(private handler: Handler) {}
+  answer(text: string): string {
+    return this.handler(text);
+  }
+}
+
+export function loudly(server: Server, handler: Handler): string {
+  return handler(server.answer("loud"));
+}

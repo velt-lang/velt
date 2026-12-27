@@ -1,0 +1,137 @@
+// velt/probe: what a std caller lends to a call that runs code of a program
+export class Item {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+export class Base {
+  one: Item = new Item("one" + String(1));
+  list: Item[] = [new Item("a" + String(1)), new Item("b" + String(2))];
+  map: Map<string, Item> = new Map<string, Item>([["k", new Item("m" + String(3))]]);
+  text: string = "t" + String(4);
+  maybe: Item | null = new Item("y" + String(5));
+  changed(): void {}
+  store(i: Item): void {
+    this.list.push(i);
+  }
+  look(i: Item): void {}
+  storeText(s: string): void {
+    this.text = s;
+  }
+  again(f: () => number): number {
+    return 0;
+  }
+  *items(): Generator<Item> {
+    for (let i = 0; i < 2; i++) {
+      yield new Item("g" + String(i));
+    }
+  }
+
+  lent(): string {
+    const i = this.one;
+    return useIt(this, i);
+  }
+  lentElem(): string {
+    const i = this.list[0];
+    return useIt(this, i);
+  }
+  lentMap(): string {
+    const v = this.map.get("k");
+    return v == null ? "" : useIt(this, v);
+  }
+  lentText(): string {
+    return useText(this, this.text);
+  }
+  narrowed(): string {
+    if (this.maybe != null) {
+      this.changed();
+      return this.maybe == null ? "gone" : this.maybe.name;
+    }
+    return "none";
+  }
+  narrowedLocal(): string {
+    const m = this.maybe;
+    if (m != null) {
+      this.changed();
+      return m.name;
+    }
+    return "none";
+  }
+  matched(): string {
+    const { name } = this.one;
+    this.changed();
+    return name;
+  }
+  pair(): string {
+    const [a, b] = this.list;
+    this.changed();
+    return a.name + b.name;
+  }
+  stores(): number {
+    this.store(new Item("st" + String(6)));
+    const i = new Item("su" + String(7));
+    this.store(i);
+    this.look(i);
+    return i.name.length as number;
+  }
+  storesText(): string {
+    const s = "x" + String(8);
+    this.storeText(s);
+    return s + this.text;
+  }
+  reenter(): number {
+    const it = new Base();
+    let n = 0;
+    const f = (): number => {
+      n++;
+      if (n > 3) {
+        return n;
+      }
+      const o = it.one;
+      it.one = new Item("r" + String(n));
+      const r = this.again(f2);
+      return r + (o.name.length as number) + (it.one.name.length as number);
+    };
+    const f2 = f;
+    return this.again(f);
+  }
+  gen(): string {
+    let s = "";
+    for (const i of this.items()) {
+      s += i.name;
+    }
+    return s;
+  }
+  template(): string {
+    return `${this.one.name}${this.callText()}${this.one.name}`;
+  }
+  callText(): string {
+    return "-";
+  }
+  chain(): string {
+    return this.one.name.concat(this.callText(), this.one.name);
+  }
+  concat(): string {
+    return this.text + this.callText() + this.text;
+  }
+  keyed(): number {
+    let n = 0;
+    for (const [k, v] of this.map) {
+      this.changed();
+      n += (k.length as number) + (v.name.length as number);
+    }
+    return n;
+  }
+}
+
+function useIt(b: Base, i: Item): string {
+  b.changed();
+  return i.name;
+}
+
+function useText(b: Base, s: string): string {
+  b.changed();
+  return s;
+}

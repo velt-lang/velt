@@ -11,8 +11,7 @@ impl CountedSeed {
     /// object by a count that is not there), or a program-wide choice such as whether closures
     /// carry an identity (`fn_identity`, which decides whether a closure has an environment to
     /// drop), or a type whose values one version made and the other reads: a class with a field of
-    /// another type, a function with another signature (shapes.rs). `None` when every value of the
-    /// running program is represented the same in `next`.
+    /// another type, a function with another signature (shapes.rs). `None` when every value of the running program is represented the same in `next`.
     pub fn representation_change(&self, next: &CountedSeed) -> Option<String> {
         if Arc::ptr_eq(&self.0, &next.0) {
             return None;

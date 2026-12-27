@@ -120,6 +120,7 @@ impl FnLower<'_, '_> {
         if let Some(e) = init {
             self.note_let_deref(local, e);
             self.note_const_closure(local, e);
+            self.note_origin(local, e);
         }
         // In a `read` callback, a variable bound to what the caller's captured variable holds
         // (`const old = out`) and never given another value holds an object the caller made:

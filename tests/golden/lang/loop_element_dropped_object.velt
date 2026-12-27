@@ -1,0 +1,487 @@
+// A loop over a list whose body drops the last reference to an object with a `[Symbol.dispose]`, which
+// empties the list: the element the loop is at stays what it is until the body is through, and the
+// loop ends as the list is empty then. (Node never runs the dispose, and goes on to the second.)
+function text(s: string): string {
+  return s + "-".repeat(20) + String(s.length);
+}
+
+// Set at the end, when what is left goes with the program.
+let over = false;
+
+interface Labelled {
+  label(): string;
+}
+class Item {
+  constructor(public name: string) {}
+}
+class Loud extends Item implements Labelled {
+  calm = over;
+  label(): string {
+    return this.name;
+  }
+  [Symbol.dispose](): void {
+    if (this.calm) {
+      return;
+    }
+    list.items.length = 0;
+    const others: string[] = [];
+    for (let i = 0; i < 50; i++) {
+      others.push(text("other" + String(i)));
+    }
+  }
+}
+class Box {
+  last: Item | null = loud();
+}
+class Bag {
+  items: Item[] = [loud()];
+}
+class Cell<T> {
+  constructor(public v: T | null) {}
+}
+class Animal {
+  legs = 4;
+}
+class Sub<T> extends Animal {
+  constructor(public v: T) {
+    super();
+  }
+}
+class Kind<K> {
+  constructor(public kind: K) {}
+}
+class Listed<T> extends Kind<string> {
+  constructor(public all: T[]) {
+    super("listed");
+  }
+}
+class Owner {
+  animal: Animal | null = new Sub<Loud>(loud());
+  sort: Kind<string> | null = new Listed<Loud>([loud()]);
+  static kept: Item | null = null;
+  last: Item | null = loud();
+  item: Item = loud();
+  box = new Box();
+  bag: Bag | null = new Bag();
+  named: Labelled | null = loud();
+  any: any = loud();
+  hidden: unknown = loud();
+  either: Loud | number = loud();
+  read: (() => string) | null = hides(loud());
+}
+function loud(): Loud {
+  return new Loud(text("loud"));
+}
+function hides(l: Loud): () => string {
+  return () => l.name;
+}
+
+const plain = new Item("plain");
+const none: { v: Item | null } = { v: null };
+let o = new Owner();
+let spare: Item | null = null;
+let others: (Item | null)[] = [];
+let pair: [Item | null, number] = [null, 0];
+let rest: Item[] = [];
+let byName = new Map<string, Item>();
+let table: Record<string, Item | null> = {};
+let maybe: { last?: Item } = {};
+let cell = new Cell<Item>(null);
+let held: { last: { v: Item } | null } = { last: null };
+
+/** Everything holds an object again, and the list its two items. */
+function ready(): void {
+  o = new Owner();
+  spare = loud();
+  Owner.kept = loud();
+  others = [loud()];
+  pair = [loud(), 1];
+  rest = [loud()];
+  byName = new Map([["k", loud()]]);
+  table = { k: loud() };
+  maybe = { last: loud() };
+  cell = new Cell<Item>(loud());
+  held = { last: { v: loud() } };
+  list.items = [new Item(text("a")), new Item(text("b"))];
+}
+
+class List {
+  items: Item[] = [];
+
+  field(): string {
+    let out = "";
+    for (const it of this.items) {
+      o.last = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  replaced(): string {
+    let out = "";
+    for (const it of this.items) {
+      o.item = plain;
+      out += it.name;
+    }
+    return out;
+  }
+
+  nested(): string {
+    let out = "";
+    for (const it of this.items) {
+      o.box.last = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  module(): string {
+    let out = "";
+    for (const it of this.items) {
+      spare = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  fixed(): string {
+    let out = "";
+    for (const it of this.items) {
+      Owner.kept = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  element(): string {
+    let out = "";
+    for (const it of this.items) {
+      others[0] = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  pair(): string {
+    let out = "";
+    for (const it of this.items) {
+      pair[0] = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  shorter(): string {
+    let out = "";
+    for (const it of this.items) {
+      rest.length = 0;
+      out += it.name;
+    }
+    return out;
+  }
+
+  spliced(): string {
+    let out = "";
+    for (const it of this.items) {
+      rest.splice(0, 1);
+      out += it.name;
+    }
+    return out;
+  }
+
+  entry(): string {
+    let out = "";
+    for (const it of this.items) {
+      byName.set("k", plain);
+      out += it.name;
+    }
+    return out;
+  }
+
+  record(): string {
+    let out = "";
+    for (const it of this.items) {
+      table["k"] = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  removed(): string {
+    let out = "";
+    for (const it of this.items) {
+      delete maybe.last;
+      out += it.name;
+    }
+    return out;
+  }
+
+  pattern(): string {
+    let out = "";
+    for (const it of this.items) {
+      ({ v: o.last } = none);
+      out += it.name;
+    }
+    return out;
+  }
+
+  filled(): string {
+    let out = "";
+    for (const it of this.items) {
+      o.last &&= null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  named(): string {
+    let out = "";
+    for (const it of this.items) {
+      o.named = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  dynamic(): string {
+    let out = "";
+    for (const it of this.items) {
+      o.any = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  unknown(): string {
+    let out = "";
+    for (const it of this.items) {
+      o.hidden = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  union(): string {
+    let out = "";
+    for (const it of this.items) {
+      o.either = 1;
+      out += it.name;
+    }
+    return out;
+  }
+
+  closure(): string {
+    let out = "";
+    for (const it of this.items) {
+      o.read = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  inside(): string {
+    let out = "";
+    for (const it of this.items) {
+      o.bag = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  generic(): string {
+    let out = "";
+    for (const it of this.items) {
+      cell.v = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  subclass(): string {
+    let out = "";
+    for (const it of this.items) {
+      o.animal = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  genericBase(): string {
+    let out = "";
+    for (const it of this.items) {
+      o.sort = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  literal(): string {
+    let out = "";
+    for (const it of this.items) {
+      held.last = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  fieldByIndex(): string {
+    let out = "";
+    for (let i = 0; i < this.items.length; i++) {
+      const it = this.items[i];
+      o.last = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  moduleByIndex(): string {
+    let out = "";
+    for (let i = 0; i < this.items.length; i++) {
+      const it = this.items[i];
+      spare = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  fixedByIndex(): string {
+    let out = "";
+    for (let i = 0; i < this.items.length; i++) {
+      const it = this.items[i];
+      Owner.kept = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  elementByIndex(): string {
+    let out = "";
+    for (let i = 0; i < this.items.length; i++) {
+      const it = this.items[i];
+      others[0] = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  pairByIndex(): string {
+    let out = "";
+    for (let i = 0; i < this.items.length; i++) {
+      const it = this.items[i];
+      pair[0] = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  dynamicByIndex(): string {
+    let out = "";
+    for (let i = 0; i < this.items.length; i++) {
+      const it = this.items[i];
+      o.any = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  unionByIndex(): string {
+    let out = "";
+    for (let i = 0; i < this.items.length; i++) {
+      const it = this.items[i];
+      o.either = 1;
+      out += it.name;
+    }
+    return out;
+  }
+
+  closureByIndex(): string {
+    let out = "";
+    for (let i = 0; i < this.items.length; i++) {
+      const it = this.items[i];
+      o.read = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  inner(): string {
+    let out = "";
+    for (const it of this.items) {
+      for (let i = 0; i < 2; i++) {
+        o.last = null;
+      }
+      out += it.name;
+    }
+    return out;
+  }
+}
+
+const list = new List();
+ready();
+console.log("field", list.field());
+ready();
+console.log("replaced", list.replaced());
+ready();
+console.log("nested", list.nested());
+ready();
+console.log("module", list.module());
+ready();
+console.log("fixed", list.fixed());
+ready();
+console.log("element", list.element());
+ready();
+console.log("pair", list.pair());
+ready();
+console.log("shorter", list.shorter());
+ready();
+console.log("spliced", list.spliced());
+ready();
+console.log("entry", list.entry());
+ready();
+console.log("record", list.record());
+ready();
+console.log("removed", list.removed());
+ready();
+console.log("pattern", list.pattern());
+ready();
+console.log("filled", list.filled());
+ready();
+console.log("named", list.named());
+ready();
+console.log("dynamic", list.dynamic());
+ready();
+console.log("unknown", list.unknown());
+ready();
+console.log("union", list.union());
+ready();
+console.log("closure", list.closure());
+ready();
+console.log("inside", list.inside());
+ready();
+console.log("generic", list.generic());
+ready();
+console.log("subclass", list.subclass());
+ready();
+console.log("genericBase", list.genericBase());
+ready();
+console.log("literal", list.literal());
+ready();
+console.log("fieldByIndex", list.fieldByIndex());
+ready();
+console.log("moduleByIndex", list.moduleByIndex());
+ready();
+console.log("fixedByIndex", list.fixedByIndex());
+ready();
+console.log("elementByIndex", list.elementByIndex());
+ready();
+console.log("pairByIndex", list.pairByIndex());
+ready();
+console.log("dynamicByIndex", list.dynamicByIndex());
+ready();
+console.log("unionByIndex", list.unionByIndex());
+ready();
+console.log("closureByIndex", list.closureByIndex());
+ready();
+console.log("inner", list.inner());
+over = true;
+ready();

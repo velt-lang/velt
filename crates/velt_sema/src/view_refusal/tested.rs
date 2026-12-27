@@ -8,16 +8,29 @@
 //! such writes (`Assumed::view_tests`), so that a `catch` around its call takes it, as it took the
 //! error of the conversion.
 //!
+//! So is a cast of an object that the program may see again (#7243): a copy would lose every write,
+//! those that fit too. One of an object nothing else sees stays a copy, which takes any write
+//! ([`Ctx::casts_unseen`]). A write that would replace a method of a class's instance is
+//! refused whatever it stores, as no instance holds a method of its own (#7283).
+//!
 //! **Tags.** A field of literals in the view's type (`kind: "a"`) whose object has another type there
 //! (`string`, `"a" | "b"`) takes any value of that type through another name of the object: `o.kind = v`
 //! of an `o: any`, of an `o: { kind: string }` or of a class's instance (#7010). Such a write goes on
 //! as in Node. The field is noted with the tested ones all the same, as is a getter: where a union's
 //! member is told by it, the value asks the object which member it is each time (velt_vir
 //! `live_tags.rs`).
+//!
+//! **Wider fields.** The other way round, a field of the object's of literals that the view's type
+//! has as a `string`, a `number` or a `boolean` takes the values of the view's that are its own; any
+//! other is refused as it is written (#7508).
 
-use super::{Fit, Write};
+use rustc_hash::FxHashSet;
+use velt_common::Span;
+
+use super::{Fit, Known, Uses, Write};
 use crate::ctx::Ctx;
 use crate::hir::{LitValue, TyId, TyKind};
+use crate::record_cast_views::UnseenCasts;
 
 /// The pairs with such a write, and the field's name.
 #[derive(Default)]
@@ -27,7 +40,10 @@ pub(super) struct Tested {
     /// Those of the pair looked at.
     here: Vec<(TyId, TyId, String)>,
     /// Those of the accepted ones.
-    pub found: Vec<(TyId, TyId, String)>,
+    found: Vec<(TyId, TyId, String)>,
+    /// What was asked of the casts (`Ctx::casts_unseen`), and the casts that stay copies.
+    casts: UnseenCasts,
+    copies: Vec<(Span, TyId)>,
 }
 
 impl Tested {
@@ -48,15 +64,30 @@ impl Tested {
         }
     }
 
+    /// Does the program write a value to the field `name` of a view of `pair`, where the object has
+    /// a method? No instance holds a method of its own, so the write is refused (#7283).
+    pub(super) fn method(&mut self, uses: &Uses, pair: (TyId, TyId), name: &str) -> bool {
+        let mut writes = uses.writes.iter();
+        let write = writes.find(|w| w.at == Some(pair.1) && w.name == name && !w.delete);
+        write.is_some_and(|w| self.takes(w, pair, name))
+    }
+
     /// The pair is looked at: a view, or not.
     pub(super) fn end(&mut self, accepted: bool) {
         self.on = false;
         let here = std::mem::take(&mut self.here);
         if accepted {
             self.found.extend(here);
-            self.found.sort_unstable();
-            self.found.dedup();
         }
+    }
+}
+
+impl Tested {
+    /// The writes of the accepted pairs, once all are looked at.
+    pub(super) fn all(mut self) -> Vec<(TyId, TyId, String)> {
+        self.found.sort_unstable();
+        self.found.dedup();
+        self.found
     }
 }
 
@@ -79,6 +110,26 @@ impl Ctx<'_> {
         self.holds_literals(have, want)
     }
 
+    /// Is field `name` of `to` of the type whose literals the object's own field, of type `have`, is
+    /// of (a `string` of an `"a" | "b"`)?
+    pub(super) fn literals_seen_wider(
+        &mut self,
+        to: TyId,
+        name: &str,
+        (have, fit): (TyId, &Fit),
+    ) -> bool {
+        if !matches!(fit, Fit::Wide(_)) {
+            return false;
+        }
+        let fields = self.view_fields(to).unwrap_or_default();
+        let want = fields.iter().find(|f| f.0 == name).map(|f| f.1);
+        let Some(want) = want else { return false };
+        let (h, w) = (self.view_core(have), self.view_core(want));
+        // Also one of a `string | number`.
+        let of = self.union_members(w).unwrap_or_else(|| vec![w]);
+        of.into_iter().any(|w| self.holds_literals_of(w, h))
+    }
+
     /// Is field `name` of `to` of literals of what a getter of the object's type returns (`have`)? It
     /// may return another each time, whatever the program writes.
     pub(super) fn computed_tag(
@@ -98,6 +149,54 @@ impl Ctx<'_> {
     fn holds_literals(&mut self, have: TyId, want: TyId) -> bool {
         let (h, w) = (self.view_core(have), self.view_core(want));
         self.holds_literals_of(h, w)
+    }
+
+    /// May the program see an object of type `from` again that it casts to `to`, and which has what
+    /// `to` names? Such a cast is a view also where a write doesn't fit (#7243).
+    pub(super) fn cast_seen(
+        &mut self,
+        (from, to): (TyId, TyId),
+        uses: &Uses,
+        known: &mut Known,
+    ) -> bool {
+        let casts = &self.object_impls.views.casts_from;
+        let cast = |&(f, t): &(Option<TyId>, TyId)| t == to && f.is_none_or(|f| f == from);
+        if !casts.iter().any(cast) || !self.view_object(to) {
+            return false;
+        }
+        let fields = self.view_fields(to).unwrap_or_default();
+        for (name, t, optional) in fields {
+            let has = optional || self.has_field(from, &name) || self.has_getter(from, &name);
+            if !has && !self.replaces_method(from, &name, t) {
+                return false;
+            }
+        }
+        let written = uses.writes.iter().map(|w| (w.at, w.name.clone()));
+        let writes: Vec<_> =
+            (written.chain(uses.dynamic.iter().map(|n| (None, n.clone())))).collect();
+        let found = self.casts_unseen(to, &writes, &mut known.tested.casts);
+        let copies = found.unseen.into_iter().map(|at| (at, to));
+        known.tested.copies.extend(copies);
+        found.seen
+    }
+
+    /// The casts of an object that nothing else sees, to a type whose views test a write, stay
+    /// copies: what they write is read back from them alone.
+    pub(super) fn keep_unseen_copies(&mut self, tested: &Tested) {
+        let unseen: FxHashSet<Span> = (tested.copies.iter())
+            .filter(|(_, t)| tested.found.iter().any(|f| f.1 == *t))
+            .map(|c| c.0)
+            .collect();
+        let casts = &mut self.object_impls.views.casts;
+        casts.retain(|at| !unseen.contains(at));
+    }
+
+    /// Has class `from` a method `name`, where a view has a field of function type `t`?
+    pub(super) fn replaces_method(&mut self, from: TyId, name: &str, t: TyId) -> bool {
+        matches!(self.ty.kind(self.view_core(t)), TyKind::FnPtr { .. })
+            && self.view_class(from)
+            && (self.class_members(from).iter())
+                .any(|m| m.0 == name && m.1.is_none() && m.2.is_none())
     }
 
     /// Is a value of type `value` one an object's field of type `have` holds as it is?
