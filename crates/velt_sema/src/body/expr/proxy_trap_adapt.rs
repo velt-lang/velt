@@ -51,9 +51,12 @@ impl FnCx<'_, '_> {
 
     /// Does a closure checked against function type `exp`, of errors `throws`, keep what the `get`
     /// and `set` traps throw in it (`Frame::proxy_kept`)? Not where `exp` infers its errors, nor
-    /// where `throws` holds the traps', as one inferred does once a check before found them.
+    /// where `throws` holds the traps', as one inferred does once a check before found them. In std's
+    /// code none count, so it doesn't ask for them: a body of std's unit that asked would be one that a
+    /// program may have another of (`crate::ownership::by_program`).
     pub(super) fn keeps_trap_errors(&mut self, exp: Option<TyId>, throws: Option<TyId>) -> bool {
-        if throws.is_none() || exp.is_some_and(|t| self.cx.infers_any_error(t)) {
+        let std = self.cx.scopes[self.module].is_std;
+        if std || throws.is_none() || exp.is_some_and(|t| self.cx.infers_any_error(t)) {
             return false;
         }
         let traps = self.trap_errors();

@@ -340,9 +340,12 @@ impl FnCx<'_, '_> {
     /// Defer `check`, of a type this body gives something from what `check.srcs` throw as known
     /// now (a `catch` variable's, the `E` of a call's `Promise<T, E>`, a function value's). std's
     /// unit keeps those sources with the body: a program may make them throw more
-    /// (`throws::std_callers`).
+    /// (`throws::std_callers`). Not where the type has the one error type for all: nothing is more.
     pub(crate) fn throw_check(&mut self, check: ThrowCheck) {
-        if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
+        let one = self.cx.ty.table.one_error;
+        let all = one.is_some() && check.observed == one;
+        let std = self.cx.units_stage == crate::units::Stage::Std && !all;
+        if let Some(d) = self.body_def.filter(|_| std) {
             let mut srcs = (check.srcs.iter())
                 .filter(|s| !matches!(s, ThrowSrc::Direct(..)))
                 .map(|s| (s.clone(), check.observed))
