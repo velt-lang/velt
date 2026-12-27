@@ -67,6 +67,8 @@ pub(super) struct Solver<'p, 't> {
     loose_eq: Option<DefId>,
     /// The array types whose values may be views of a proxy (`Scan::arrays`).
     arrays: Vec<TyId>,
+    /// Do instances of one shape share a body in this build (shape/mod.rs)?
+    pub(super) shapes: bool,
     /// Does the program have std's `Proxy`?
     pub(super) proxies: bool,
     /// And a handler that may have a trap (`has_trap`)?
@@ -111,6 +113,7 @@ impl<'p, 't> Solver<'p, 't> {
                 })
                 .map(|i| DefId(i as u32)),
             arrays: vec![],
+            shapes: false,
             proxies: (p.defs.iter())
                 .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
             trapped: false,
@@ -245,8 +248,13 @@ impl<'p, 't> Solver<'p, 't> {
                                 }
                             }
                         }
+                        if let Some(xs) = self.viewed_by(f) {
+                            for s in found.iter_mut().filter(|s| matches!(s, Source::Getter)) {
+                                *s = Source::Viewed(xs);
+                            }
+                        }
                         // (One body is every instance's of a shape: shape/mod.rs.)
-                        if super::super::shape::shares(&f.name) {
+                        if self.shapes && super::super::shape::shares(&f.name) {
                             for s in found.iter_mut().filter(|s| matches!(s, Source::Viewed(_))) {
                                 *s = Source::Getter;
                             }
@@ -301,15 +309,6 @@ impl<'p, 't> Solver<'p, 't> {
             self.same(Node::Fn(d), Node::Fn(made));
             self.fixed.extend([d, made]);
         }
-    }
-
-    /// What the stable sort of an array that is a view calls instead, for the sort's own type
-    /// parameters (array_view_ops.rs `view_sort_branch`): it may throw where the sort doesn't.
-    fn view_sort(&mut self) -> Option<Source> {
-        let hook = velt_common::std_hook!(array_view_sort);
-        let sort = (self.p.defs.iter()).position(|d| matches!(d, Def::Fn(f) if f.name == hook))?;
-        let own = [0, 1].map(|i| self.types.intern(TyKind::Param(i)));
-        Some(Source::Fn(DefId(sort as u32), own.to_vec()))
     }
 
     /// The generator function `d` gives a generator of the class's type, whatever its result says.

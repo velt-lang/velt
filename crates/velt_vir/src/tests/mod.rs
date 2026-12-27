@@ -97,6 +97,7 @@ mod unbox_glues;
 mod unknown_call_shares;
 mod unreduced_types;
 mod verifier;
+mod view_reads;
 mod vir_ext;
 mod vtable_word;
 mod walk_answers;

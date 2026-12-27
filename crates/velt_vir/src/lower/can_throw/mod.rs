@@ -20,6 +20,7 @@
 //! - A generator's errors come out of the steps of who reads it: a generator type is as a
 //!   function type, its values the generators of the functions that give it.
 
+mod array_views;
 mod ask;
 mod held;
 #[cfg(test)]
@@ -147,8 +148,11 @@ impl CanThrow {
         types: &mut TyTable,
         missed: &BTreeSet<DefId>,
         standing: Standing,
+        shapes: bool,
     ) -> CanThrow {
-        let mut c = solve::Solver::new(p, types, &standing).solve(missed);
+        let mut solver = solve::Solver::new(p, types, &standing);
+        solver.shapes = shapes;
+        let mut c = solver.solve(missed);
         c.standing = standing;
         c
     }

@@ -136,6 +136,7 @@ impl FnLower<'_, '_> {
         self.throws = self.cx.fn_throws(def, targs);
         self.never_throws = match self.throws {
             Some(_) => None,
+            None if self.cx.is_view_fn(def) => None,
             None => self.cx.type_throws(def, targs),
         };
         self.asked_from = self.cx.user_site;
