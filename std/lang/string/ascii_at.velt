@@ -1,0 +1,32 @@
+// velt/lang/string (internal): an ASCII character of a string, found by the string's bytes: in
+// UTF-8 no other character has a byte of it, and a lone surrogate's have none either. For std's code
+// that every program with files or tasks holds: `indexOf`, `includes`, `lastIndexOf` and `split` bring
+// the whole text search into it, some 15,000 lines of release IR (#7066).
+
+import { strByteAt, strByteLen, strLoadU8x16 } from "velt/lang/intrinsics";
+
+declare function velt_simd_u8x16_splat(x: u8): u8x16;
+declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
+declare function velt_simd_mask8x16_bitmask(m: mask8x16): u64;
+
+/** The first byte `c` of `s` from byte `from` on; `s`'s length in bytes when there is none. */
+export function asciiAt(s: string, c: u8, from: u64 = 0): u64 {
+  const end = strByteLen(s) as u64;
+  let at = from;
+  const all = velt_simd_u8x16_splat(c);
+  while (at + 16 <= end) {
+    if (velt_simd_mask8x16_bitmask(velt_simd_u8x16_eq(strLoadU8x16(s, at), all)) !== 0) {
+      break;
+    }
+    at += 16;
+  }
+  while (at < end && strByteAt(s, at) !== c) {
+    at++;
+  }
+  return at < end ? at : end;
+}
+
+/** Whether `s` holds the ASCII character `c`. */
+export function holdsAscii(s: string, c: u8): bool {
+  return asciiAt(s, c) < (strByteLen(s) as u64);
+}
