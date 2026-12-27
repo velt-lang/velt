@@ -11,9 +11,18 @@
 //! it.) `velt clean --cache` or `VELT_BUILD_CACHE=off` gives a build from nothing at any time, and
 //! `--release` always is one.
 //!
+//! A program that has no entry to start from starts from what others count that use a package it uses,
+//! where there is such a starter: `velt cache warm` leaves one for the server package, of the servers
+//! it builds ([`leave_starter`], velt_vir `lower/boxing/seed/starter.rs`). That is a build from nothing
+//! for the count above: what the starter has too much is counted for as long as the program is built.
+//! A program without a package never looks for one.
+//!
 //! An entry that is missing, damaged or another compiler's costs the passes of a first build.
 
+use std::path::Path;
+
 use velt_build_cache::Key;
+use velt_sema::hir;
 use velt_vir::CountedSeed;
 
 use super::{vir_key, BuildOptions, Emit, Session, VirFor};
@@ -21,6 +30,8 @@ use crate::build_cache;
 
 /// The build cache's kind of entry.
 const KIND: &str = "counted";
+/// The kind of a package's starter: its seed as text.
+const STARTER: &str = "counted-start";
 /// So many builds in a row start from the last one's types.
 const MOST_BUILDS: u32 = 50;
 /// In percent of what the last build from nothing counted.
@@ -58,9 +69,10 @@ impl Entry {
             && self.seed.count() * 100 <= self.first * MOST_GROWTH
     }
 
-    /// The entry after this one, of a build that left `seed`.
+    /// The entry after this one, of a build that left `seed`. One that started from a package's
+    /// starter counts as one from nothing.
     fn next(&self, seed: CountedSeed) -> Entry {
-        match seed.is_started() {
+        match seed.is_started() && self.is_fit() {
             true => Entry {
                 builds: self.builds + 1,
                 first: self.first,
@@ -79,35 +91,90 @@ impl Entry {
 pub(super) struct LastCounted {
     key: Key,
     last: Entry,
+    /// What to start from where `last` isn't fit to.
+    starter: Option<CountedSeed>,
+}
+
+/// The key of what is kept for `what` (a program's file, or a package) in builds for `target`.
+fn key(target: &str, what: &[u8]) -> Key {
+    // Another std is another key. An edit of its files is as one of the program.
+    let std_root = velt_loader::std_root().unwrap_or_default();
+    Key::of(&[
+        build_cache::compiler_identity().hex().as_bytes(),
+        target.as_bytes(),
+        std_root.as_os_str().as_encoded_bytes(),
+        what,
+    ])
+}
+
+/// What the last build of the program in `input` left.
+fn entry(cache: &velt_build_cache::Cache, key: &Key) -> Option<Entry> {
+    let text = String::from_utf8(cache.get_key(KIND, key)?).ok()?;
+    Entry::from_text(&text)
+}
+
+/// The starter of the first package `program` uses that has one.
+fn starter_for(
+    cache: &velt_build_cache::Cache,
+    target: &str,
+    program: &hir::Program,
+) -> Option<CountedSeed> {
+    velt_vir::packages_of(program).into_iter().find_map(|p| {
+        let text = cache.get_key(STARTER, &key(target, p.as_bytes()))?;
+        CountedSeed::from_text(std::str::from_utf8(&text).ok()?)
+    })
+}
+
+/// Leaves what the debug builds of `programs` for this machine counted for the first build of any other
+/// program that uses `package`. Nothing where none of them left anything.
+pub(crate) fn leave_starter(package: &str, programs: &[impl AsRef<Path>]) {
+    let Some(cache) = build_cache::cache() else {
+        return;
+    };
+    let target = BuildOptions::default().target();
+    let left = programs.iter().filter_map(|p| {
+        let input = std::path::absolute(p).ok()?;
+        entry(cache, &key(&target, input.as_os_str().as_encoded_bytes()))
+    });
+    let left: Vec<CountedSeed> = left.map(|e| e.seed).collect();
+    let starter = CountedSeed::starter(package, &left);
+    if !starter.is_empty() {
+        let key = key(&target, package.as_bytes());
+        cache.replace_key(STARTER, &key, starter.to_text().as_bytes());
+    }
 }
 
 impl LastCounted {
     /// For a debug build of an executable with a build cache; `None` for any other. A build that
     /// gives its key (`vir_key`) lowers as if it were the first.
-    pub(super) fn of(sess: &Session, opts: &BuildOptions, dest: VirFor) -> Option<LastCounted> {
-        let program = dest == VirFor::Link && opts.emit == Emit::Exe && !sess.generator_build;
-        if !program || opts.release || sess.counted_seed.is_some() || vir_key::wanted() {
+    pub(super) fn of(
+        sess: &Session,
+        opts: &BuildOptions,
+        dest: VirFor,
+        program: &hir::Program,
+    ) -> Option<LastCounted> {
+        let linked = dest == VirFor::Link && opts.emit == Emit::Exe && !sess.generator_build;
+        if !linked || opts.release || sess.counted_seed.is_some() || vir_key::wanted() {
             return None;
         }
         let cache = build_cache::cache()?;
         let input = std::path::absolute(&opts.input).ok()?;
-        // Another std is another key. An edit of its files is as one of the program.
-        let std_root = velt_loader::std_root().unwrap_or_default();
-        let key = Key::of(&[
-            build_cache::compiler_identity().hex().as_bytes(),
-            opts.target().as_bytes(),
-            std_root.as_os_str().as_encoded_bytes(),
-            input.as_os_str().as_encoded_bytes(),
-        ]);
-        let text = cache.get_key(KIND, &key);
-        let text = text.and_then(|t| String::from_utf8(t).ok());
-        let last = text.and_then(|t| Entry::from_text(&t)).unwrap_or_default();
-        Some(LastCounted { key, last })
+        let target = opts.target();
+        let key = key(&target, input.as_os_str().as_encoded_bytes());
+        let last = entry(cache, &key).unwrap_or_default();
+        let starter = match last.is_fit() {
+            true => None,
+            false => starter_for(cache, &target, program),
+        };
+        Some(LastCounted { key, last, starter })
     }
 
     /// The types to start from; `None` for a build from nothing.
     pub(super) fn seed(&self) -> Option<&CountedSeed> {
-        self.last.is_fit().then_some(&self.last.seed)
+        match self.last.is_fit() {
+            true => Some(&self.last.seed),
+            false => self.starter.as_ref(),
+        }
     }
 
     /// Keeps what this build left for the next one.

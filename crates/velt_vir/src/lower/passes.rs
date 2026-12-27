@@ -306,7 +306,7 @@ fn lower_passes<'h>(
         let mut next = cx.close_boxing();
         let too_early = cx.with_traced(&mut counted, &next);
         // Not where the pass's context or its types are kept for a later version.
-        if next != counted && !keep && !want_seed && !seeded {
+        if next != counted && !keep && !want_seed {
             if let Some(complete) = cx.kept_but_interior(&next) {
                 if profile {
                     let n = cx.late.again;

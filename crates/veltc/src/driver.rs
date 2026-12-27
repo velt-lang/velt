@@ -46,6 +46,7 @@ mod units_power;
 mod verify_stage;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
+pub(crate) use last_counted::leave_starter;
 pub(crate) use sema_stage::KeptHandover;
 use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;
@@ -454,7 +455,7 @@ fn lower_checked(
     // lowering.
     let sm = std::mem::take(&mut sess.sm);
     let located = pipeline::Located(&sm);
-    let last = last_counted::LastCounted::of(sess, opts, dest);
+    let last = (hir.as_deref()).and_then(|h| last_counted::LastCounted::of(sess, opts, dest, h));
     let seed_in = sess.counted_seed.take();
     let start = last.as_ref().and_then(|l| l.seed());
     let native_threads = sess.native_threads.clone();

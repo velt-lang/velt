@@ -63,6 +63,7 @@ use velt_sema::hir::{DefId, Nothing, TyId, TyKind};
 
 mod made;
 mod names;
+mod starter;
 mod text;
 mod traced;
 mod wanted;
@@ -75,6 +76,7 @@ use crate::lower::ask::Known;
 use crate::lower::record;
 use crate::lower::Cx;
 use names::Names;
+pub use starter::packages_of;
 
 /// The counted types of a lowered program, in a form that outlives its type table. Copies share
 /// them: a version of `velt dev` that a reload lowered into the one before has the same.

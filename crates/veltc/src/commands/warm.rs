@@ -13,7 +13,8 @@
 //! lowered code (`driver::one_go`). So after those come two servers and a program with regular
 //! expressions ([`servers`]), built as any program is, for this machine's CPU (what `velt run` and
 //! `velt test` build for) and for the target's default CPU (what `velt build` builds for): nine of ten
-//! functions of another server's first build are theirs too. The servers use the `http-server`
+//! functions of another server's first build are theirs too, and so is what it starts lowering from
+//! (`driver::leave_starter`). The servers use the `http-server`
 //! package, whose source a toolchain carries for them alone.
 //!
 //! Before all of them comes the object of every prebuilt hook module a debug build
@@ -130,6 +131,8 @@ pub fn warm_command(background: bool, all: bool) -> Result<(), String> {
             }
         }
     }
+    // From what these counted the first build of any other server starts.
+    crate::driver::leave_starter(HTTP_SERVER_NAME, &servers);
     if all {
         hooks_failed.extend(prebuilt_hooks(HooksOf::Others));
     }
@@ -684,6 +687,8 @@ fn servers(dir: &Path) -> Vec<PathBuf> {
 /// Where `server/package.velt` says the `http-server` package is: the checkout's, and in a toolchain
 /// the copy packaging puts there (`<prefix>/packages/http-server`), which no other program finds.
 const HTTP_SERVER: &str = "../../../../packages/http-server";
+/// Its name.
+const HTTP_SERVER_NAME: &str = "http-server";
 
 /// The list of warm-up programs, in a checkout with their paths there (packaging writes one of
 /// the files it copied).
