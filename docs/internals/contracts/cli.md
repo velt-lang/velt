@@ -512,7 +512,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `generate-host/` (source generators' hosts, counted and collected by the time of their `lock`) and the
   marker (the root too when it is then empty); layout `v5/<kind>/` (keys are BLAKE3 hashes)
   with kinds `cl` (Cranelift compiled functions, Cranelift's incremental-cache key with the
-  Cranelift version), `stdfn` (the std cache below: objects of single std functions, file
+  Cranelift version), `fn` (compiled functions of debug builds by their lowered code,
+  docs/internals/design/build-architecture.md "Caches that exist"; `VELT_KEPT_FUNCTIONS=off`
+  builds without them), `stdfn` (the std cache below: objects of single std functions, file
   entries), `stdeh` (the exceptions' personality's object, for a release build that links std
   objects naming it while its own code has no pads), `stdhook` (prebuilt hook modules, below),
   `stdhooklib` (their library for `velt dev`, below), `llvm`
@@ -521,7 +523,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `std-ast` (std files' parses, `velt_syntax::encode_module`, keyed by the compiler identity,
   `AST_FORMAT`, plain TypeScript or not and the source's length, CRC-32 and 64-bit hash; only
   parses without diagnostics of files read from disk, never an editor's unsaved buffer; every
-  command that loads a program uses them, `check` and the language server included), and
+  command that loads a program uses them, `check` and the language server included),
+  `header-digest` (the digests of C headers, keyed by path, size, number and times), and
   `clang-probe` (`clang --version`'s output, keyed by the candidate's resolved path, size and
   modification time, so a release build doesn't start clang to learn its version: only for a
   native program whose real file is named `clang…`; a script, or a link to something else, is a
@@ -542,9 +545,11 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   Their time of use is the sidecar's: the file keeps its size and time while it is cached. Limit
   `$VELT_BUILD_CACHE_SIZE` (`parse_size`: `500M`, `2G`, bytes; default 2 GiB) on the disk space
   the files take (allocated blocks), enforced when a command that compiled or checked and stored
-  entries ends: each adds what it stored to the count in `size` (bytes, and what the last collection
-  left, under that file's lock), and one that finds it past the limit, or the last collection
-  (`gc-stamp`) more than an hour ago, collects, under `gc.lock`: entries used least recently, and the
+  entries ends: each adds what it stored to the count in `size` (bytes, what the last collection
+  left and when it was in minutes since 1970, under that file's lock), and one that finds it past the
+  limit, or the last collection more than a day ago, collects, under `gc.lock`; once an hour
+  (`gc-stamp`) only the packs' indexes are sorted and other layouts removed, so a filled cache costs a
+  build no more than an empty one. A collection looks at every entry: entries used least recently, and the
   files a kind keeps itself (`<kind>/own/`, std's snapshots) by their modification time, which reading
   them renews, go until 3/4 of it, packs with a quarter unreferenced are rewritten, and other layout
   directories are removed. A file entry whose path was handed out in the last hour stays, as a build
@@ -839,7 +844,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     comment) `velt dev: hot-swapped 0 functions (the code is the same) in
     <ms> ms`. Edits that live state could not survive
     (a struct/class layout or a closure's captures changed, a function's signature changed,
-    `main` changed, a function live values may still call was removed, closures were reordered)
+    `main` changed, a function live values may still call was removed)
     start a new host instead: `velt dev: restarted (<reason>) in <ms> ms`, e.g.
     `restarted (Point gained a field)`. A failed build keeps the program running, as above. A
     host that dies (or stops answering) while it takes a change is replaced by a new host
@@ -1053,9 +1058,12 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     `VELT_LLVM_OPT` (clang `-O` level of release builds, default 3), `VELT_CODEGEN_UNITS` (codegen
     units of LLVM release builds; default from the program's size), `VELT_CPU` (above),
     `VELT_JOBS` (above).
-  - `VELT_BUILD_CACHE`, `VELT_BUILD_CACHE_SIZE`, `VELT_BUILD_STAMP`, `VELT_STD_OBJECT`,
+  - `VELT_BUILD_CACHE`, `VELT_BUILD_CACHE_SIZE`, `VELT_BUILD_STAMP`, `VELT_KEPT_FUNCTIONS`,
+    `VELT_STD_OBJECT`,
     `VELT_STD_OBJECT_FILL`, `VELT_STD_OBJECT_MIN_MISSES`, `VELT_STD_OBJECT_STATS`,
     `VELT_PREBUILT_HOOKS`, `VELT_CACHE_WARM` (above).
+  - `VELT_KEPT_COMPARE` (a directory: each debug build writes there what the keys of its functions
+    are made of, for `scripts/kept-compare.py`; it takes no function from the cache's `fn`).
   - `VELT_GENERATOR_TIMEOUT` (seconds one run of the source generators may take before it is
     stopped; default 30, `0`: no limit).
   - `VELT_EAGER_STD` (set: load up front the standard-library modules otherwise loaded when the

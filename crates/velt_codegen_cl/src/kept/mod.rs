@@ -16,10 +16,14 @@ mod bytes;
 mod check;
 pub(crate) mod into;
 pub(crate) mod out;
+mod refs;
 mod reloc_kind;
 mod shape;
+pub(crate) mod stored;
 
+pub use refs::Refs;
 pub use shape::call_shape;
+pub use stored::Stored;
 
 /// Where a build finds the functions compiled before and leaves those it compiles. The caller
 /// answers for the code being right for the program: the same target, settings and compiler, and

@@ -1,0 +1,18 @@
+// A record with named members beside its index signature that is stored in a locked value goes there
+// as a copy, as a plain record does: said where the original is used afterwards.
+interface Meta {
+  name?: string;
+  [key: string]: unknown;
+}
+
+class Box {
+  m: Meta | null = null;
+}
+
+const outside: Meta = { name: "o", l: [1] };
+const box = shared(new Mutex<Box>(new Box()));
+box.with((v) => {
+  v.m = outside;
+});
+outside["n"] = 1;
+console.log(box.with((v) => JSON.stringify(v.m)), outside["n"]);
