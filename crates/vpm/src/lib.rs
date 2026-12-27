@@ -42,6 +42,7 @@ pub mod steady;
 pub mod tree_stamp;
 pub mod url_host;
 pub mod url_source;
+pub mod with_std;
 pub mod workspace;
 
 pub use graph::PackageGraph;
