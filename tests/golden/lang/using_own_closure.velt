@@ -1,6 +1,7 @@
-// check: no leaks
+// check: unfreed blocks at most 100
 // A `using` is disposed at the end of its block, also where a closure that the object holds has
-// captured it and a field is written after that.
+// captured it and a field is written after that. Such an object and its closure hold each other,
+// so they stay allocated (docs/internals/design/cycles.md "What stays allocated"): these 100 blocks.
 let log = "";
 
 class Res {

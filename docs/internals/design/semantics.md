@@ -555,7 +555,9 @@ Valid TypeScript that shares objects, arrays, maps and closures behaves as in No
 - the static exclusivity errors (`append(xs, xs)`);
 - `struct` values have no identity;
 - `using x` of a value that is also shared elsewhere disposes at the last reference, not at the
-  block end (unless the program also disposes of its class explicitly);
+  block end (unless the program also disposes of its class explicitly, or `x` lives in a cell it
+  shares with a closure, `ownership/cells.rs`: then the block's end disposes, and the closure goes
+  on reading the object);
 - a value a task gets is a copy while the program still holds it. What one spawned call gives its
   task, its arguments, the receiver and the captures, is copied as one, so an object reached twice
   is one object there too (`lower/spawn_args.rs`); a function value or a resource with a `clone()`
