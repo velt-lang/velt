@@ -19,7 +19,7 @@ import { find, findAll } from "velt/text/regex/find";
 import { positionOf } from "velt/text/regex/offsets";
 import { candidate } from "velt/text/regex/prefilter";
 import { Program, SCAN_FIRST } from "velt/text/regex/program";
-import { preferred } from "velt/text/regex/straight";
+import { readMatches } from "velt/text/regex/straight";
 import { lookExec, lookTest, YES } from "velt/text/regex/quick";
 import { compileRegExp } from "velt/text/regex/regexp_compile";
 import { replaceMatches, splitPlaces } from "velt/text/regex/replace";
@@ -112,20 +112,27 @@ export function regexExec(h: u64, s: string, from: u64, sticky: bool): u64 {
 
 function execIn(prog: Program, h: u64, s: string, from: usize, sticky: bool): u64 {
   const n = 2 * (prog.groups as usize) + 2;
-  // The slots of a search off the kept tables (quick.velt), when the program has one.
-  const fill = prog.quick && !sticky ? n : 0;
-  const slots: i64[] = arrayWithCapacity(fill);
-  for (let k: usize = 0; k < fill; k++) {
-    slots.push(-1);
-  }
-  const at = lookExec(prog, h, s, positionOf(s, from, prog.units), sticky, slots);
-  if (at < 0) {
-    return at == YES ? wordsOf(slots) : 0;
-  }
+  const start = positionOf(s, from, prog.units);
+  let at: i64 = 0;
   if (canRead(prog)) {
+    at = sticky ? start as i64 : candidate(prog, null, s, start, strByteLen(s));
+    if (at < 0) {
+      return 0;
+    }
     const direct = readMatches(prog, s, at as usize, false, true);
     if (direct != 0) {
       return direct;
+    }
+  } else {
+    // Only a search off the kept tables (quick.velt) needs slots before it begins.
+    const fill = prog.quick && !sticky ? n : 0;
+    const slots: i64[] = arrayWithCapacity(fill);
+    for (let k: usize = 0; k < fill; k++) {
+      slots.push(-1);
+    }
+    at = lookExec(prog, h, s, start, sticky, slots);
+    if (at < 0) {
+      return at == YES ? wordsOf(slots) : 0;
     }
   }
   const m = searchOf(h, prog, n);
@@ -165,45 +172,15 @@ function allIn(prog: Program, h: u64, s: string, groups: bool): u64 {
   return m.found.length == 0 ? 0 : wordsOf(m.found);
 }
 
-/** A first-byte scan rules out empty matches. No marks means every cycle consumes input. */
+/** A first-byte scan rules out empty matches. No marks means every cycle consumes input.
+ * The automaton check excludes assertions the reader cannot decide, such as a word boundary. */
 function canRead(prog: Program): bool {
   return prog.scan == SCAN_FIRST &&
+    prog.automaton &&
     !prog.anchored &&
     prog.plain &&
     !prog.quick &&
     prog.required < 0;
-}
-
-/** Start at the scan's first candidate and follow one path. Each success consumes the bytes
- * read. On the first uncertain candidate stop trying, and let the normal search start over.
- * Thus the extra work is at most one pass over the subject, even with many near misses. */
-function readMatches(prog: Program, s: string, from: usize, all: bool, groups: bool): u64 {
-  const n = 2 * (prog.groups as usize) + 2;
-  const slots: i64[] = arrayWithCapacity(n);
-  for (let k: usize = 0; k < n; k++) {
-    slots.push(-1);
-  }
-  if (!preferred(prog, s, from, slots)) {
-    return 0;
-  }
-  if (!all) {
-    return wordsOf(slots);
-  }
-  const found: i64[] = [];
-  const len = strByteLen(s);
-  while (true) {
-    for (let k: usize = 0; k < (groups ? n : 2); k++) {
-      found.push(slots[k]);
-    }
-    const at = candidate(prog, null, s, slots[1] as usize, len);
-    if (at < 0) {
-      return wordsOf(found);
-    }
-    if (!preferred(prog, s, at as usize, slots)) {
-      return 0;
-    }
-  }
-  return 0;
 }
 
 /** `s` with its first match (every one when `all`) replaced by `replacement`, expanded. */

@@ -225,6 +225,20 @@ fuel. Where a split has no hint, or both ways can start with the next character,
 the backtracker reads the groups between the two ends the automaton found. It clears every slot
 first: an attempt that stopped leaves none behind.
 
+For a nonempty pattern with a first-byte scan, the same reader can also try the first
+candidate before allocating search memory. This applies to programs the automaton can run
+without marks, anchors, a required byte or a search on kept tables. Each split follows the
+preferred path unless its first instruction requires an ASCII literal that is absent. Each
+greedy span takes as much as it can. Success gives the first match and writes its captures
+directly into the result block. A global search continues from each match's end. At the first
+failure the reader discards the block and leaves the search to the usual matchers. It never
+retries a failed path at successive candidates, so its extra work is bounded by one pass
+for a fixed pattern.
+
+The built-in `search` reads only the first offset and converts it to a UTF-16 index.
+Non-sticky, non-global `match` reads the texts from the block. Neither needs an intermediate
+`RegExpMatch`. Subclasses still go through their own `exec`.
+
 **The one-pass reader** (`one_pass.velt`): a program whose every split has a hint, whose spans
 never give back, whose characters are ASCII and which has no assertion but `$` and no marks
 (`readsInOnePass`, decided at compile time) has one way to go from each position while the next
@@ -290,6 +304,9 @@ for that before any matcher runs.
 - A place where the tuples fit fewer bytes before the subject's end than the shortest string
   is no place a match starts (`valu` at the end of a line, for `value\d+`).
 - **First byte.** Without such strings, the set of bytes a match can start with.
+  When the set is one interval (as for `\d+`), the scan subtracts its lower bound from
+  sixteen bytes at a time and compares the unsigned differences with the interval's size.
+  A short tail can overlap bytes already ruled out.
 - A pattern that starts with `^` (without `m`) is tried at the start only.
 - `test` and `exec` look for the byte every match has (below) and scan for a start before they
   make a search memory: a subject the scan answers costs no more than the scan.

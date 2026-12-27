@@ -3,7 +3,7 @@
 // or by its first byte. What to look for is the program's (literals.velt).
 
 import { ctz64 } from "velt/lang/intrinsics/bits";
-import { inline, strByteAt, strByteLen, strLoadU8x16 } from "velt/lang/intrinsics";
+import { inline, noInline, strByteAt, strByteLen, strLoadU8x16 } from "velt/lang/intrinsics";
 import { findByte } from "velt/lang/string/byte_scan";
 import { Program, SCAN_FIRST, SCAN_GRAMS } from "velt/text/regex/program";
 import { ALL, ANY, FIRST, hit, hitIn, LITERAL_SHIFT, POSITION } from "velt/text/regex/scan_hit";
@@ -268,36 +268,43 @@ function inRange(s: string, i: usize, low: u8x16, count: u8x16): mask8x16 {
   return velt_simd_u8x16_lt(velt_simd_u8x16_sub(strLoadU8x16(s, i as u64), low), count);
 }
 
+/** A single interval, with room for at least one vector. Keep this loop out of the
+ * scan for grams, which a short match may call for each character. */
+@noInline
+function rangeScan(prog: Program, s: string, from: usize, len: usize): i64 {
+  const low = velt_simd_u8x16_splat(prog.firstLow);
+  const count = velt_simd_u8x16_splat(prog.firstCount);
+  // Skip four vectors at once. At the first hit the short loop finds its exact byte.
+  while (from + 64 <= len) {
+    const ab = velt_simd_mask8x16_or(
+      inRange(s, from, low, count),
+      inRange(s, from + 16, low, count),
+    );
+    const cd = velt_simd_mask8x16_or(
+      inRange(s, from + 32, low, count),
+      inRange(s, from + 48, low, count),
+    );
+    if (velt_simd_mask8x16_bitmask(velt_simd_mask8x16_or(ab, cd)) != 0) {
+      break;
+    }
+    from += 64;
+  }
+  while (from < len) {
+    // The final vector overlaps only bytes already known to miss.
+    const at = from + 16 <= len ? from : len - 16;
+    const bits = velt_simd_mask8x16_bitmask(inRange(s, at, low, count));
+    if (bits != 0) {
+      return (at + (ctz64(bits) as usize)) as i64;
+    }
+    from += 16;
+  }
+  return -1;
+}
+
 /** The first byte at or after `from` that is a first byte of `prog`'s matches, or -1. */
 function firstScan(prog: Program, s: string, from: usize, len: usize): i64 {
   if (prog.firstCount != 0 && from + 16 <= len) {
-    const low = velt_simd_u8x16_splat(prog.firstLow);
-    const count = velt_simd_u8x16_splat(prog.firstCount);
-    // Skip four vectors at once. At the first hit the short loop finds its exact byte.
-    while (from + 64 <= len) {
-      const ab = velt_simd_mask8x16_or(
-        inRange(s, from, low, count),
-        inRange(s, from + 16, low, count),
-      );
-      const cd = velt_simd_mask8x16_or(
-        inRange(s, from + 32, low, count),
-        inRange(s, from + 48, low, count),
-      );
-      if (velt_simd_mask8x16_bitmask(velt_simd_mask8x16_or(ab, cd)) != 0) {
-        break;
-      }
-      from += 64;
-    }
-    while (from < len) {
-      // The final vector overlaps only bytes already known to miss.
-      const at = from + 16 <= len ? from : len - 16;
-      const bits = velt_simd_mask8x16_bitmask(inRange(s, at, low, count));
-      if (bits != 0) {
-        return (at + (ctz64(bits) as usize)) as i64;
-      }
-      from += 16;
-    }
-    return -1;
+    return rangeScan(prog, s, from, len);
   }
   const first = prog.first;
   for (let i = from; i < len; i++) {
