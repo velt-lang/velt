@@ -113,6 +113,7 @@ fn maker_call(cx: &mut Ctx, c: DefId, x: &hir::Expr, own: usize) -> Option<H> {
         self_ty: None,
         captures: vec![],
         shares_captures: false,
+        let_go: vec![],
         body: hir::Body { locals, block },
         throws: None,
         span,
