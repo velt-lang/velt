@@ -46,9 +46,9 @@ pub(super) struct LocMap {
     /// and for another what the build calls it, so that no text says where it was built.
     shown: Vec<String>,
     /// Byte offset of the start of each line, per file: of a file whose text is read on its first
-    /// use (std's files a check by units has stubs of), made on the first location asked of it.
+    /// use (std's), made on the first location asked of it.
     line_starts: Vec<std::sync::OnceLock<Vec<u32>>>,
-    /// The files whose texts are read on their first use and were not when the tables were made.
+    /// The files whose texts are read on their first use.
     unread: Vec<Option<SourceFile>>,
     /// The spare blanks of each file's text, which its columns leave out.
     rooms: Vec<Room>,
@@ -79,6 +79,27 @@ fn line_starts_of(text: &str) -> Vec<u32> {
     out
 }
 
+/// `path` with forward slashes.
+fn slashes(path: &std::path::Path) -> String {
+    let path = path.to_string_lossy();
+    match path.contains('\\') {
+        true => path.replace('\\', "/"),
+        false => path.into_owned(),
+    }
+}
+
+/// The path of `file` below `root`, with forward slashes. The paths of a build's thousands of std files
+/// begin with the root's very bytes, which comparing them by their parts takes far longer to find.
+fn below(file: &std::path::Path, root: &std::path::Path) -> Option<String> {
+    let rest = (file.to_str().zip(root.to_str()))
+        .and_then(|(file, root)| file.strip_prefix(root)?.strip_prefix(std::path::is_separator))
+        .filter(|rest| !rest.starts_with(std::path::is_separator));
+    match rest {
+        Some(rest) => Some(slashes(rest.as_ref())),
+        None => file.strip_prefix(root).ok().map(slashes),
+    }
+}
+
 /// Where the source map holds the code generated for std's modules (veltc `GENERATED_DIR`).
 const GENERATED_STD: &str = "<generated>/std/";
 
@@ -104,31 +125,22 @@ impl LocMap {
         // root prefixes costs no call.
         let canonical_root = std_root.and_then(|r| std::fs::canonicalize(r).ok());
         for (_, f) in sm.files() {
-            let path = f.path.display().to_string().replace('\\', "/");
-            let in_std = std_root
-                .and_then(|r| {
-                    f.path
-                        .strip_prefix(r)
-                        .ok()
-                        .map(std::path::Path::to_path_buf)
-                })
-                .or_else(|| {
-                    let root = canonical_root.as_ref()?;
-                    let file = std::fs::canonicalize(&f.path).ok()?;
-                    file.strip_prefix(root)
-                        .ok()
-                        .map(std::path::Path::to_path_buf)
-                });
+            let path = slashes(&f.path);
+            let in_std = std_root.and_then(|r| below(&f.path, r)).or_else(|| {
+                let root = canonical_root.as_ref()?;
+                below(&std::fs::canonicalize(&f.path).ok()?, root)
+            });
             let generated_std = path.starts_with(GENERATED_STD);
             shown.push(match &in_std {
-                Some(rel) => format!("std/{}", rel.display().to_string().replace('\\', "/")),
+                Some(rel) => format!("std/{rel}"),
                 None => named
                     .and_then(|n| n(&f.path))
                     .unwrap_or_else(|| path.clone()),
             });
             files.push(path);
             let starts = std::sync::OnceLock::new();
-            if f.is_unread() {
+            // (A copy of it shares the text.)
+            if f.is_deferred() {
                 unread.push(Some(f.copy()));
             } else {
                 let _ = starts.set(line_starts_of(f.text()));
