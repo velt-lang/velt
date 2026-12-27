@@ -554,20 +554,51 @@ fn a_package_that_cannot_be_in_the_unit_is_tried_once() {
     let (_, why) = next.split_once("within the last day: ").expect(&next);
     assert!(why.starts_with("one of them "), "{next}");
     // A maker that finds nothing against the packages refuses none (`VELT_UNITS_PACKAGES` is not
-    // what the command had): the mark goes on to say that one was started.
+    // what the command had): the first says that it failed, for the next command to start one more, and
+    // that one's mark goes on to say that one was started.
     with_package(dir, "0.3.0", LIB);
     let mark = units.join("0-0.mark");
     std::fs::write(&mark, "started\n").unwrap();
     let mut none = packages_maker(dir, &units, &mark);
     none.env("VELT_UNITS_PACKAGES", "off");
     said(none.output().unwrap());
-    assert_eq!(std::fs::read_to_string(&mark).unwrap(), "started\n");
+    let says = std::fs::read_to_string(&mark).unwrap();
+    assert!(says.starts_with("failed\n"), "{says}");
+    std::fs::write(&mark, "started again\n").unwrap();
+    said(none.output().unwrap());
+    assert_eq!(std::fs::read_to_string(&mark).unwrap(), "started again\n");
     std::fs::remove_file(&mark).unwrap();
     with_package(dir, "0.2.0", LIB);
     assert!(check_app(dir).contains(STARTED));
     until("no unit for the other version", || {
         with_packages(&units).len() == 1 && !working(&units)
     });
+}
+
+/// A maker that can't read std, whose directory was just replaced by an update of velt: the next
+/// command starts one more at once, not after the time a mark stands for one that still works.
+#[test]
+fn a_maker_whose_toolchain_was_replaced_is_started_once_more() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let Some(units) = program(dir) else { return };
+    starts(dir, "std");
+    made(&units);
+    with_package(dir, "0.1.0", LIB);
+    assert!(check_app(dir).contains(STARTED));
+    until("no unit with the package", || {
+        with_packages(&units).len() == 1 && !working(&units)
+    });
+    let unit = with_packages(&units).remove(0);
+    std::fs::remove_file(&unit).unwrap();
+    let mark = unit.with_extension("mark");
+    std::fs::write(&mark, "started\n").unwrap();
+    let mut maker = packages_maker(dir, &units, &mark);
+    maker.env("VELT_STD", dir.join("replaced"));
+    said(maker.output().unwrap());
+    assert!(!unit.exists());
+    assert!(check_app(dir).contains(STARTED));
+    until("no unit again", || unit.is_file() && !working(&units));
 }
 
 /// The units with packages in them.

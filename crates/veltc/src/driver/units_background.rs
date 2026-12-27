@@ -17,7 +17,10 @@
 //! file that must not be there: of ten commands in a row, or at once, one starts something. Its
 //! name is of this compiler and std, so another velt or an edit starts anew. A mark says
 //! *started* for as long as making a unit may take, so a maker that was killed, or a machine
-//! switched off, is tried again soon; or, for a day, that the unit could not be made.
+//! switched off, is tried again soon; or, for a day, that the unit could not be made. A maker that
+//! ends without the unit and with nothing known against it (the toolchain's directory was replaced
+//! while it read std) says that it *failed*, and the next command starts one more; that one's mark
+//! stands as if it still worked, so one that fails each time isn't started by every command.
 //!
 //! **What is left behind.** A unit is written beside its place and renamed, so it is there whole or
 //! not at all. Files of makers that were killed are removed by a later one ([`super::units_dir`]).
@@ -198,9 +201,10 @@ pub(crate) fn make_std(mark: &Path) -> Result<(), String> {
         let of_program = crate::commands::warm::unit_program(&dir)?;
         let made = check(&of_program.join("main.velt"), None);
         let _ = std::fs::remove_dir_all(&of_program);
-        Ok(match made && velt_sema::have_unit() {
-            true => Made::Yes,
-            false => Made::No("std's check failed, or its unit could not be written".into()),
+        Ok(match (made, velt_sema::have_unit()) {
+            (true, true) => Made::Yes,
+            (true, false) => Made::No("its unit could not be written".into()),
+            (false, _) => Made::Later(Some("std's check failed".into())),
         })
     })
 }
@@ -227,7 +231,7 @@ pub(crate) fn make_packages(mark: &Path, program: &Path) -> Result<(), String> {
             // Something only the program can answer: a check says it again each time.
             (false, Some(why)) => Ok(Made::No(why)),
             // Nothing is known against the packages: the program has errors, the disk is full.
-            (false, None) => Ok(Made::Later),
+            (false, None) => Ok(Made::Later(None)),
         }
     })
 }
@@ -239,8 +243,8 @@ enum Made {
     Another,
     /// It can't be made, and why.
     No(String),
-    /// It may be, another time.
-    Later,
+    /// It may be, another time; not when that fails too, where it says why.
+    Later(Option<String>),
 }
 
 /// Checks `program`, making the unit it lacks. In this process: the time limit ends all of it.
@@ -284,7 +288,11 @@ fn make(mark: &Mark, f: impl FnOnce() -> Result<Made, String>) -> Result<(), Str
     match &made {
         Ok(Made::Yes | Made::Another) => mark.remove(),
         Ok(Made::No(why)) | Err(why) => mark.refuse(why),
-        Ok(Made::Later) => {}
+        Ok(Made::Later(why)) => match (mark.is_second(), why) {
+            (false, _) => mark.write(FAILED, "another time"),
+            (true, Some(why)) => mark.refuse(why),
+            (true, None) => {}
+        },
     }
     // One `VELT_UNITS_DISK` named is its owner's to clean.
     if super::units_dir::is_own(dir) {
@@ -316,6 +324,8 @@ enum Found {
     /// It says why nothing starts.
     Stands(String),
     Old,
+    /// A maker failed for what may have been that once.
+    Failed,
 }
 
 /// How the text of a mark begins that says the unit could not be made.
@@ -323,6 +333,12 @@ const REFUSED: &str = "refused";
 
 /// The same where it took too long.
 const SLOW: &str = "slow";
+
+/// The same where nothing is known against the unit.
+const FAILED: &str = "failed";
+
+/// How the mark of a maker begins that is started after one that [`FAILED`].
+const AGAIN: &str = "started again";
 
 const STARTED: &str = "another velt was started for it";
 
@@ -333,14 +349,19 @@ impl Mark {
 
     /// Makes the mark for a maker about to start, unless one stands.
     fn start(&self) -> Result<(), String> {
-        match self.found() {
+        let found = self.found();
+        let how = match found {
+            Found::Failed => AGAIN,
+            _ => "started",
+        };
+        match found {
             Found::Stands(why) => return Err(why),
             // When two find it old, the second may take away the mark the first made: then both
             // start, and the lock lets one work.
-            Found::Old => self.remove(),
+            Found::Old | Found::Failed => self.remove(),
             Found::None => {}
         }
-        let text = format!("started\n{}\n", crate::commands::version::version_line());
+        let text = format!("{how}\n{}\n", crate::commands::version::version_line());
         let file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -371,9 +392,17 @@ impl Mark {
                 true => Found::Stands("making it took too long within the last hour".into()),
                 false => Found::Old,
             },
-            false if age < STARTED_FOR => Found::Stands(STARTED.into()),
+            false if age < STARTED_FOR => match text.starts_with(FAILED) {
+                true => Found::Failed,
+                false => Found::Stands(STARTED.into()),
+            },
             _ => Found::Old,
         }
+    }
+
+    /// Was this maker started after one that failed?
+    fn is_second(&self) -> bool {
+        std::fs::read_to_string(&self.0).is_ok_and(|t| t.starts_with(AGAIN))
     }
 
     /// Says that the unit could not be made and `why`, in the mark that stands. One that is gone (the cache was
@@ -434,6 +463,15 @@ mod tests {
         mark.remove();
         mark.refuse("late");
         assert_eq!(mark.start(), Ok(()));
+        // One that failed is started once more at once, then not until that mark is old.
+        assert!(!mark.is_second());
+        mark.write(FAILED, "another time");
+        assert_eq!(mark.start(), Ok(()));
+        assert!(mark.is_second());
+        assert_eq!(mark.start(), Err(STARTED.to_string()));
+        aged(&mark, STARTED_FOR + Duration::from_secs(1));
+        assert_eq!(mark.start(), Ok(()));
+        assert!(!mark.is_second());
         // Another unit has a mark of its own.
         assert_eq!(Mark(dir.path().join("b.mark")).start(), Ok(()));
     }
