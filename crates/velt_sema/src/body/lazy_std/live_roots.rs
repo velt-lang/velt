@@ -328,7 +328,9 @@ fn seed_named(cx: &mut Ctx, d: DefId, hooks: &FxHashSet<DefId>) {
 /// classes, structs and interfaces its signature mentions, or failing those, the kinds (an
 /// array, a map, an `any`, a function) in it. Lowering calls `stableSort` for an array's
 /// `sort()`, `uncaughtHeader` for an `Error` thrown, `anyArr_push` for an `any`, `classObject` to
-/// print a class object (its result mentions `ClassMarker`). Empty when it has only numbers,
+/// print a class object (its result mentions `ClassMarker`). One that mentions an `any` as well
+/// (`anyMap_forEach`, of a `Map` held as `any`) waits for both: a program with a `Map` and no `any` has
+/// no use for it. Empty when it has only numbers,
 /// strings and the like, or type parameters: always live. The functions of `velt/sync/epoch` take
 /// nothing: lowering calls them for a reference held by an `Atomic` ([`Gate::RefAtomic`]), so
 /// an `Atomic` of a number or a `bool` loads none of the reclaimer.
@@ -356,11 +358,13 @@ fn gate(cx: &Ctx, f: &crate::defs::FnInfo<'_>) -> Vec<Gate> {
     if module.starts_with(velt_common::std_module!(sync_epoch)) {
         heads.push(Gate::RefAtomic);
     }
+    // Lowering calls what mentions an `any` for an `any`, whatever else it takes.
+    let dynamic = kinds.iter().any(|k| matches!(k, Gate::Kind(DYNAMIC)));
+    if dynamic && !heads.is_empty() {
+        heads.push(Gate::AndDynamic);
+    }
     match heads.is_empty() {
-        // Lowering calls what mentions an `any` for an `any`, whatever else it takes.
-        true if kinds.iter().any(|k| matches!(k, Gate::Kind(DYNAMIC))) => {
-            vec![Gate::Kind(DYNAMIC)]
-        }
+        true if dynamic => vec![Gate::Kind(DYNAMIC)],
         true => kinds,
         false => heads,
     }

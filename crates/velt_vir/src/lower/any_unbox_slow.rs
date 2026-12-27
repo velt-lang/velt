@@ -455,12 +455,14 @@ impl FnLower<'_, '_> {
     /// it (#5086's review: a class target). The message reads only the descriptor, a table that
     /// lives as long as the program. Written out at a site, the value stays its caller's, whose
     /// scope may drop it on the panic's way out. Gone, it is not the value a failure drops
-    /// (`cast_fail.drop`, any_errors.rs `cast_failed`) any more: `any_unbox_rest_here` sets that
-    /// back after the conversion.
+    /// (`cast_fail.drop`, any_errors.rs `cast_failed`) any more, and the failures from here on have
+    /// an end of their own (`CastFail::site`), as one made before lets go of the value:
+    /// `any_unbox_rest_here` sets both back after the conversion.
     fn drop_refused(&mut self, p: &Place, from: TyId) {
         if self.any_memo.is_some() {
             self.drop_glue(p.clone(), from);
             (self.cast_fail.drop).take_if(|(q, t)| q == p && *t == from);
+            self.cast_fail.site = Some((self.scopes.len(), None, None));
         }
     }
 }

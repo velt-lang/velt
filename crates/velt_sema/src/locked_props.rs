@@ -13,7 +13,8 @@
 //! body that may run one of those, along the edges of module_state.rs's walk (calls, closures it
 //! makes, hooks). A callback containing a `with` whose callback may reach them is one too,
 //! through the edge to that callback: the inner call never waits for the module lock while the
-//! outer `Mutex` is held.
+//! outer `Mutex` is held. A record or an array an `any` was converted to may be a view of a
+//! function too, or of an array of them ([`Views`]).
 
 use std::cell::RefCell;
 
@@ -27,11 +28,96 @@ use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
 thread_local! {
     /// The answers of [`holds_dynamic`] in this pass ([`reset`]).
     static MEMO: RefCell<FxHashMap<TyId, bool>> = RefCell::new(FxHashMap::default());
+    /// Those of [`may_hold_record`].
+    static RECORDS: RefCell<FxHashMap<TyId, bool>> = RefCell::new(FxHashMap::default());
 }
 
-/// Forget the answers of [`holds_dynamic`]: another program's types.
+/// Forget the answers of [`holds_dynamic`] and [`may_hold_record`]: another program's types.
 pub(crate) fn reset() {
     MEMO.with(|m| m.borrow_mut().clear());
+    RECORDS.with(|m| m.borrow_mut().clear());
+}
+
+/// May a value of type `t` be or hold a record (or be of any type: a type parameter)?
+fn may_hold_record(cx: &Ctx, t: TyId) -> bool {
+    if let Some(known) = RECORDS.with(|m| m.borrow().get(&t).copied()) {
+        return known;
+    }
+    let (mut todo, mut seen) = (vec![t], FxHashSet::default());
+    let mut found = false;
+    while let Some(x) = todo.pop() {
+        if !seen.insert(x) {
+            continue;
+        }
+        let known = RECORDS.with(|m| m.borrow().get(&x).copied());
+        let any = matches!(cx.ty.kind(x), TyKind::Param(_) | TyKind::Op(..));
+        found = known.unwrap_or(any || crate::body::lazy_std::record_args(cx, x).is_some());
+        if found {
+            break;
+        }
+        // (What an `any` holds is converted first, by itself.)
+        if known.is_none() && cx.dynamic(x).is_none() {
+            todo.extend(parts(cx, x));
+        }
+    }
+    RECORDS.with(|m| {
+        let mut m = m.borrow_mut();
+        match found {
+            true => _ = m.insert(t, true),
+            // None of those reached is or holds one either.
+            false => m.extend(seen.into_iter().map(|x| (x, false))),
+        }
+    });
+    found
+}
+
+/// May type `t` be or hold a record whose values may hold records in turn (or be of any type)? In a view of
+/// one a read converts the value it finds to a record.
+pub(crate) fn record_of_records(cx: &Ctx, t: TyId) -> bool {
+    let (mut todo, mut seen) = (vec![t], FxHashSet::default());
+    while let Some(x) = todo.pop() {
+        if !seen.insert(x) {
+            continue;
+        }
+        if matches!(cx.ty.kind(x), TyKind::Param(_) | TyKind::Op(..)) {
+            return true;
+        }
+        match crate::body::lazy_std::record_args(cx, x) {
+            Some((_, v)) if may_hold_record(cx, v) => return true,
+            Some(_) => {}
+            None if cx.dynamic(x).is_some() => {}
+            None => todo.extend(parts(cx, x)),
+        }
+    }
+    false
+}
+
+/// The types of the values a value of type `t` holds: elements, map keys and values, fields, a union's
+/// members, and for an interface the types that implement it.
+fn parts(cx: &Ctx, t: TyId) -> Vec<TyId> {
+    match cx.ty.kind(t).clone() {
+        TyKind::Array(x) | TyKind::Option(x, _) | TyKind::Shared(x) | TyKind::Promise(x, _) => {
+            vec![x]
+        }
+        TyKind::Map(k, v) | TyKind::Result(k, v) => vec![k, v],
+        TyKind::Tuple(xs) => xs,
+        TyKind::Adt(d, args) => (cx.adt(d).into_iter())
+            .flat_map(|a| a.fields.iter().map(|f| f.ty))
+            .chain(
+                (cx.enum_info(d).into_iter())
+                    .flat_map(|e| e.variants.iter().flat_map(|v| v.payload.iter().copied())),
+            )
+            // A field of a generic type names its parameter: `args` has the type.
+            .filter(|&f| !matches!(cx.ty.kind(f), TyKind::Param(_)))
+            .chain(args)
+            .collect(),
+        TyKind::Dyn(i, args) => (cx.impls.iter())
+            .filter(|x| x.iface == i)
+            .map(|x| x.ty)
+            .chain(args)
+            .collect(),
+        _ => vec![],
+    }
 }
 
 /// Does a value of type `t` hold an `any` / `unknown` by itself or through its parts? A type
@@ -248,10 +334,38 @@ impl Proxies {
         }
     }
 
+    /// The types the program converts an `any` to.
+    pub(crate) fn targets(&self) -> &[TyId] {
+        &self.targets
+    }
+
     pub(crate) fn add(&mut self, o: Proxies) {
         self.targets.extend(o.targets);
         self.dynamic.extend(o.dynamic);
         self.casts.extend(o.casts);
+    }
+
+    /// Mark the bodies (their types, those of the values they give to code that may list them, and
+    /// whether they reach a function's properties) that handle a view of a function ([`Views`]).
+    pub(crate) fn reach_views<'f>(
+        &self,
+        cx: &Ctx,
+        bodies: impl Iterator<Item = (&'f FxHashSet<TyId>, &'f FxHashSet<TyId>, &'f mut bool)>,
+    ) {
+        let views = Views::of(cx, self);
+        if !views.records && !views.lists {
+            return;
+        }
+        // Whether a value of each type given away holds a view: many bodies give the same types.
+        let mut holds: FxHashMap<TyId, bool> = FxHashMap::default();
+        for (tys, given, props) in bodies {
+            *props = *props
+                || tys.iter().any(|&t| views.is(cx, t))
+                || given.iter().any(|&t| {
+                    *(holds.entry(t))
+                        .or_insert_with(|| views.within(cx, t, &mut FxHashSet::default()))
+                });
+        }
     }
 
     /// Mark the bodies (their types and whether they reach a function's properties) that handle
@@ -289,6 +403,86 @@ impl Proxies {
                 *props = true;
             }
         }
+    }
+}
+
+/// The views a program may make of a function: an `any` converted to a record is a view of what it
+/// holds, whose keys are a function's properties (velt_vir record_view.rs), and one converted to an
+/// array or a tuple converts each element when it is read, a function to an object type by reading
+/// its properties. The conversion is written (`AnyTo`), or done by a write through an `any` to a
+/// slot of a value the program converted to `any`. So a body handling such a type, or giving a
+/// value that holds one to code that may list it, may reach a function's properties.
+#[derive(Default, Clone, Copy)]
+struct Views {
+    records: bool,
+    lists: bool,
+}
+
+impl Views {
+    fn of(cx: &Ctx, proxies: &Proxies) -> Views {
+        let mut v = Views::default();
+        let mut seen = FxHashSet::default();
+        for &t in proxies.targets.iter().chain(&proxies.dynamic) {
+            v.add(cx, t, &mut seen);
+        }
+        v
+    }
+
+    fn add(&mut self, cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) {
+        // A conversion in a generic body: to any type.
+        if matches!(cx.ty.kind(t), TyKind::Param(_) | TyKind::Op(..)) {
+            *self = Views {
+                records: true,
+                lists: true,
+            };
+        }
+        if (self.records && self.lists) || !seen.insert(t) {
+            return;
+        }
+        self.records |= is_record(cx, t);
+        self.lists |= is_object_list(cx, t);
+        for x in parts(cx, t) {
+            self.add(cx, x, seen);
+        }
+    }
+
+    /// Is a value of type `t` one of these, itself or behind a `T | null`?
+    fn is(self, cx: &Ctx, t: TyId) -> bool {
+        match cx.ty.kind(t) {
+            TyKind::Option(x, _) | TyKind::Shared(x) => self.is(cx, *x),
+            _ => self.records && is_record(cx, t) || self.lists && is_object_list(cx, t),
+        }
+    }
+
+    /// Does a value of type `t` hold one, at any depth?
+    fn within(self, cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+        seen.insert(t)
+            && (self.is(cx, t) || (parts(cx, t).into_iter()).any(|x| self.within(cx, x, seen)))
+    }
+}
+
+fn is_record(cx: &Ctx, t: TyId) -> bool {
+    crate::body::lazy_std::record_args(cx, t).is_some()
+}
+
+/// An array or a tuple with elements a function converts to: records and object types, not
+/// classes (a function is an instance of none). A list in it is asked about by itself, at the
+/// expression that reads it: looked into here, a tuple of two of the last tuple doubled the walk
+/// at each level.
+fn is_object_list(cx: &Ctx, t: TyId) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::Array(x) => views_function(cx, *x),
+        TyKind::Tuple(xs) => xs.iter().any(|&x| views_function(cx, x)),
+        _ => false,
+    }
+}
+
+fn views_function(cx: &Ctx, t: TyId) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::Option(x, _) => views_function(cx, *x),
+        TyKind::Adt(..) => is_record(cx, t) || cx.class_of(t).is_none(),
+        TyKind::Dyn(..) | TyKind::Param(_) | TyKind::Op(..) => true,
+        _ => false,
     }
 }
 

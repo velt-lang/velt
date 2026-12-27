@@ -135,6 +135,7 @@ impl Cx<'_> {
     /// Does a value of `t` stored inline refer to counted objects the trace glue visits (one
     /// that is counted is one)?
     pub(in crate::lower) fn refers(&mut self, t: TyId) -> bool {
+        self.asks_early(crate::lower::late_answers::traces::Early::Refers(t));
         crate::lower::record::answer("refers", t, |_| self.find_refers(t))
     }
 
@@ -418,6 +419,9 @@ impl Cx<'_> {
 
     /// Does the program build the tables of class `t`?
     pub(in crate::lower) fn class_built(&self, b: Option<&Boxing>, t: TyId) -> bool {
+        if b.is_none() {
+            self.asks_early(crate::lower::late_answers::traces::Early::Built(t));
+        }
         record::answer("class_built", t, |o| {
             // By type number (`close_weak`).
             let built = b.unwrap_or(&self.boxing).built_classes.whole(o);

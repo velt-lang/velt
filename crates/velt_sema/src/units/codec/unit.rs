@@ -18,12 +18,13 @@ use crate::ctor_reads::{Target, ThisCall};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyTable};
 use crate::types::Types;
+use crate::units::disk::bytes::Bytes;
 use crate::units::imports::Kept;
 use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xc9";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xcc";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -113,7 +114,7 @@ unit_fields! {
         any_unknown_views, literal_this_ifaces, objects, brands, brand_keys, generic_brands, unique_symbols,
         record_views, field_only, field_only_of, primitive_guards, writes_undefined,
         nothing_slots, shaped, laid_out, counted_objects, disposed_explicitly, changes_held, closure_changes, weak_crossed,
-        lock_free_callbacks,
+        lock_free_callbacks, viewless_callbacks,
         module_scripts, state_refused, lazy, unions, recursive_unions, generic_recursive,
         recursive_union_insts, alias_names, generic_overrides, getter_only_setters,
         abstract_methods, defined_setters, defaults_checked, fills, default_throws, object_impls,
@@ -273,6 +274,11 @@ mod fresh {
         }
     }
 
+    impl Fresh for crate::body::expr::kept_lists::KeptLists {
+        fn shape(&self) -> String {
+            self.len().to_string()
+        }
+    }
     impl Fresh for crate::throws::recursive_types::Recursive {
         fn shape(&self) -> String {
             format!("{} {}", self.same.len(), self.wrapping.len())
@@ -510,21 +516,47 @@ fn checksum(bytes: &[u8]) -> u64 {
 /// Runs on a thread with sema's stack (`SEMA_STACK_BYTES`): decoding nests as deep as the
 /// unit's expressions, the fragments are decoded right there (`velt_syntax::with_stack_of`),
 /// and the unit's decode stack is sema's (`with_decode_stack`). A unit whose checksum does not
-/// match is `None`.
+/// match is `None`: with a thread to spare it is taken while this one decodes, which ends on
+/// damaged bytes too, and nothing decoded is used before the sum is known.
 ///
 /// # Safety
 ///
 /// `arena` must outlive the context returned and every copy of it ([`Arena`]).
 pub(crate) unsafe fn decode_unit<'m>(
-    bytes: &std::rc::Rc<Vec<u8>>,
+    bytes: &std::rc::Rc<Bytes>,
     arena: &Arena,
     modules: Vec<&'m SourceModule>,
 ) -> Option<(Ctx<'m>, Opened)> {
     let sealed = bytes.strip_prefix(FORMAT.as_slice())?;
     let (sum, rest) = sealed.split_at_checked(8)?;
-    if u64::from_le_bytes(sum.try_into().ok()?) != checksum(rest) {
-        return None;
-    }
+    let sum = u64::from_le_bytes(sum.try_into().ok()?);
+    let is_whole = || sum == checksum(rest);
+    // SAFETY: as the caller of this function promises.
+    let decoded = || unsafe { decode_sealed(bytes, rest, arena, modules) };
+    std::thread::scope(|s| {
+        let summing = (crate::par::threads() > 1).then(|| {
+            let thread = std::thread::Builder::new().name("velt-unit-sum".into());
+            thread.spawn_scoped(s, is_whole)
+        });
+        let Some(Ok(summing)) = summing else {
+            return is_whole().then(decoded).flatten();
+        };
+        let decoded = decoded();
+        decoded.filter(|_| summing.join().is_ok_and(|whole| whole))
+    })
+}
+
+/// [`decode_unit`] of `bytes`, whose part after the checksum is `rest`.
+///
+/// # Safety
+///
+/// As [`decode_unit`]'s.
+unsafe fn decode_sealed<'m>(
+    bytes: &std::rc::Rc<Bytes>,
+    rest: &[u8],
+    arena: &Arena,
+    modules: Vec<&'m SourceModule>,
+) -> Option<(Ctx<'m>, Opened)> {
     let mut head = Reader::bare(rest, &[]);
     let n = head.len();
     let nfiles = head.len();
@@ -561,7 +593,7 @@ pub(crate) unsafe fn decode_unit<'m>(
 /// A unit whose bytes were found whole ([`decode_unit`]), to decode again for a later round of the
 /// check: over the same declarations, which are decoded once for all rounds.
 pub(crate) struct Opened {
-    bytes: std::rc::Rc<Vec<u8>>,
+    bytes: std::rc::Rc<Bytes>,
     files: std::rc::Rc<Vec<FileId>>,
     frags: std::rc::Rc<Frags>,
     /// In the arena.

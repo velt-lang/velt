@@ -109,7 +109,7 @@ mod tests {
         map().enc(&mut w);
         9u32.enc(&mut w);
         let (bytes, files) = w.finish();
-        let (bytes, files) = (Rc::new(bytes), Rc::new(files));
+        let (bytes, files) = (Rc::new(bytes.into()), Rc::new(files));
         let arena = Arena::default();
         // SAFETY: what is decoded is dropped in this function, before `arena`.
         let mut r = unsafe { Reader::over_unit(&bytes, 0, &files, &arena) };

@@ -66,6 +66,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     let mut session = DevSession::new(&symbols);
     // Lowering's counted types, carried from each version to the next (dev-warm-front-end.md).
     sess.counted_seed = Some(velt_vir::CountedSeed::default());
+    sess.closures_before = Some(Default::default());
     sess.keep_check = args.build.verbose || super::swap::warm_enabled();
     sess.keep_lowering = super::swap::warm_enabled();
     sess.interfaces = (args.build.verbose || super::swap::warm_enabled()).then(Default::default);
@@ -115,6 +116,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
                     kept_lowering: sess.kept_lowering.take(),
                     dev_program: sess.dev_program.take().zip(sess.debug_kept.take()),
                     ahead: Default::default(),
+                    closures: sess.closures.take().unwrap_or_default(),
                 };
                 super::swap::serve_reloads(channel, opts.clone(), session, state, &args.build)
             }

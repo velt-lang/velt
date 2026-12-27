@@ -108,22 +108,19 @@ fn inline_helpers_with_llvm() {
     );
 }
 
-/// A small program with tasks is one codegen unit (velt_codegen_llvm/src/units/mod.rs
-/// `ONE_UNIT_BELOW`): the executor is std code, so such a program is mostly std. Split, its own
-/// code sat alone in a unit and its hot loop lost a few percent (bench/async/await_chain.velt's
-/// awaits, one instruction each). bench/async/await_chain.velt is about 49 000 statements on
-/// Linux and 51 000 on Windows, well under the bound of 64 000. (This was race_select.velt,
-/// which std's growth took to about 64 100 on Windows; a larger bound slows the builds of the
-/// programs it moves to one unit, #2943.) If std grows this program past the bound, look at what
-/// grew before the bound.
+/// A small program with tasks has the executor in two codegen units and all else in one
+/// (velt_codegen_llvm/src/units/mod.rs `EXECUTOR_APART`): the executor is std code, about 35 000
+/// statements, on which with the rest one clang took 5 s. What is one unit runs as before.
+/// bench/async/await_chain.velt is well under the 80 000 statements from which programs are split
+/// by content. If std grows this program past that bound, look at what grew before the bound.
 #[test]
-fn a_small_program_with_tasks_is_one_codegen_unit() {
+fn the_executor_of_a_small_program_has_codegen_units_of_its_own() {
     if !velt_codegen_llvm::available() {
-        eprintln!("note: clang not available; skipping the one-unit check");
+        eprintln!("note: clang not available; skipping the unit count check");
         return;
     }
     let root = root();
-    let work = work_dir::work_dir(&root, "golden-work-llvm-one-unit");
+    let work = work_dir::work_dir(&root, "golden-work-llvm-executor-units");
     std::fs::create_dir_all(&work).expect("work dir");
     let exe = work.join(format!(
         "await_chain{}",
@@ -152,13 +149,14 @@ fn a_small_program_with_tasks_is_one_codegen_unit() {
         .expect("run velt");
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let more = more_units();
-    if !more.is_empty() {
-        let weight = vir_weight(&root.join("bench/async/await_chain.velt"), &work);
-        panic!(
-            "bench/async/await_chain.velt was split: unit objects {more:?} beside the first \
-             (its weight: {weight} statements; the bound is velt_codegen_llvm's ONE_UNIT_BELOW)"
-        );
-    }
+    let program = root.join("bench/async/await_chain.velt");
+    let weight = vir_weight(&program, &work);
+    assert!(
+        more.len() == 2 && weight < 80_000,
+        "bench/async/await_chain.velt has the unit objects {more:?} beside the first \
+         (its weight: {weight} statements; the bounds are velt_codegen_llvm's ONE_UNIT_BELOW and \
+         EXECUTOR_APART)"
+    );
 }
 
 /// The planner's weight of program `f` (velt_codegen_llvm/src/units/mod.rs `weight`: each

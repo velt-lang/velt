@@ -28,7 +28,7 @@ use crate::defs::FnKind;
 use crate::hir::{DefId, FnDef, LocalId, PassMode};
 
 use super::evidence::{self, Evidence};
-use super::patch::modes_of;
+use super::patch::{implementation_modes, modes_of};
 
 /// Apply the evidence of `d`'s body `f` (and the locals it moves from) to `d`'s modes.
 /// Returns whether a mode (or a param's `LocalDef::mutable`) changed.
@@ -447,13 +447,7 @@ fn join_iface_slot(cx: &mut Ctx, iface: DefId, slot: usize, methods: &[DefId]) -
     .collect();
     let mut join = before.clone();
     for &method in methods {
-        let mut modes = modes_of(cx, method);
-        // A generic closure implementing a generic function type (`crate::generic_fns`): its
-        // environment stands for `this`.
-        if cx.fn_info(method).kind == crate::defs::FnKind::Closure {
-            modes.insert(0, PassMode::Borrow);
-        }
-        join_into(&mut join, &modes);
+        join_into(&mut join, &implementation_modes(cx, method));
     }
     // The join only grows, over as many parameters as the slot has.
     let n = before.len();
