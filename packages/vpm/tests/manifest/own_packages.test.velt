@@ -83,7 +83,7 @@ describe("the tags of velt's own packages", () => {
 
   it("stay with a velt that is no release", () => {
     const text = manifest(`"http-server": { ${OURS}, tag: "v0.6.0" }`);
-    expect(withReleaseTags(text, "")).toEqual({ text, packages: [], atRelease: false });
+    expect(withReleaseTags(text, "")).toEqual({ text, packages: [] });
   });
 
   it("are asked of the packages this repository has", () => {
@@ -96,27 +96,11 @@ describe("the tags of velt's own packages", () => {
     expect(there.sort()).toEqual(RELEASED);
   });
 
-  it("say whether one is at the release now, which needs that release's velt", () => {
-    const at = (dep: string): bool => withReleaseTags(manifest(dep), "v0.7.0").atRelease;
-    const ours = (
-      name: string,
-      tag: string,
-    ): string => `"${name}": { ${OURS}, tag: "${tag}", path: "packages/${name}" }`;
-    expect(at(ours("http-server", "v0.6.0"))).toBe(true);
-    expect(at(ours("http-server", "v0.7.0"))).toBe(true);
-    // Of a newer release, one that has moved away, one that isn't at a tag, and no package of ours.
-    expect(at(ours("http-server", "v0.8.0"))).toBe(false);
-    expect(at(ours("redis", "v0.6.0"))).toBe(false);
-    expect(at(`"http-server": { ${OURS}, branch: "main" }`)).toBe(false);
-    expect(at(`json: "1.2"`)).toBe(false);
-  });
-
   it("are moved in a workspace's file as in a package's", () => {
     const text = (
       tag: string,
     ): string => `export const workspace: Workspace = {\n  members: ["*"], // all\n  dependencies: { "http-server": { ${OURS}, tag: "${tag}" } },\n};\n`;
-    const { text: after, atRelease } = withReleaseTags(text("v0.6.0"), "v0.7.0", WORKSPACE_FILE);
+    const { text: after } = withReleaseTags(text("v0.6.0"), "v0.7.0", WORKSPACE_FILE);
     expect(after).toBe(text("v0.7.0"));
-    expect(atRelease).toBe(true);
   });
 });
