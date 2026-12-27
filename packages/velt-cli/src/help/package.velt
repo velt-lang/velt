@@ -116,7 +116,8 @@ export function updateHelp(): CommandHelp {
     usage: ["update"],
     about:
       "A package of velt's own repository (`http-server`) that package.velt has at an older release's " +
-      "tag is moved to the tag of this velt.",
+      "tag is moved to the tag of this velt, and the `velt` field is raised to it where it asks for an older " +
+      "one. A package pinned to an older velt runs that one's update: `velt +<version> update` moves it.",
     options: [],
     examples: [["velt update", "pick the newest matching versions"]],
   };

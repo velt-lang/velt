@@ -1,13 +1,39 @@
 // velt-cli: `velt update` moves velt's own packages to this velt's release, in the `package.velt` of
-// each package it updates, and says what it changed.
+// each package it updates, and says what it changed. A package at this release's tag is written for this
+// velt, so the project's `velt` field is raised too where it doesn't accept it: the launcher would go on
+// with the older velt, which can't build that package.
 
 import { line, status } from "../terminal/style";
-import { MANIFEST_FILE } from "registry-core";
+import { MANIFEST_FILE, Version } from "registry-core";
 import { readFileSync } from "velt/fs";
-import { basename, join } from "velt/path";
-import { DATABASES, OlderPackage, VpmError, withReleaseTags, writeAtomic } from "vpm";
+import { basename, dirname, join } from "velt/path";
+import {
+  DATABASES,
+  findPin,
+  OlderPackage,
+  pinFor,
+  VpmError,
+  withRaisedPin,
+  withReleaseTags,
+  writeAtomic,
+} from "vpm";
 
-type Edited = { path: string; original: string; text: string; packages: OlderPackage[] };
+type Edited = {
+  path: string;
+  original: string;
+  text: string;
+  packages: OlderPackage[];
+  /** The `velt` field, where that was raised. */
+  raised: { from: string; to: string } | null;
+};
+
+function read(path: string): string throws VpmError {
+  try {
+    return readFileSync(path);
+  } catch (e) {
+    throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
+  }
+}
 
 /** The manifests of an update with velt's own packages in them. */
 export class ReleaseTags {
@@ -24,15 +50,13 @@ export class ReleaseTags {
     // All are read before one is written: a manifest with a mistake changes none.
     for (const root of roots) {
       const path = join(root, MANIFEST_FILE);
-      let original = "";
-      try {
-        original = readFileSync(path);
-      } catch (e) {
-        throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
-      }
-      const { text, packages } = withReleaseTags(original, releaseTag);
+      const original = read(path);
+      const { text, packages, atRelease } = withReleaseTags(original, releaseTag);
       if (packages.length > 0) {
-        tags.manifests.push({ path, original, text, packages });
+        tags.manifests.push({ path, original, text, packages, raised: null });
+      }
+      if (atRelease) {
+        tags.raise(root);
       }
     }
     try {
@@ -45,6 +69,39 @@ export class ReleaseTags {
       tags.undo(e);
     }
     return tags;
+  }
+
+  /** Raises the `velt` field that the package at `root` goes by, its own or its workspace's, if it has to be. */
+  private raise(root: string): void throws VpmError {
+    const pin = findPin(root);
+    if (pin == null) {
+      return;
+    }
+    const path = pin.manifest;
+    const at = this.manifests.findIndex((m) => m.path == path);
+    const known = at >= 0 ? this.manifests[at] : null;
+    const original = known?.original ?? read(path);
+    const version = this.version();
+    const text = withRaisedPin(path, known?.text ?? original, version);
+    if (text == null) {
+      return;
+    }
+    const raised = { from: pin.requirement.text, to: pinFor(version) };
+    const edited: Edited = { path, original, text, packages: known?.packages ?? [], raised };
+    if (at >= 0) {
+      this.manifests[at] = edited;
+    } else {
+      this.manifests.push(edited);
+    }
+  }
+
+  /** The release's version. */
+  private version(): Version throws VpmError {
+    try {
+      return Version.parse(this.releaseTag.slice(1));
+    } catch (e) {
+      throw new VpmError(`\`${this.releaseTag}\` is not a release's tag`);
+    }
   }
 
   /** Puts the manifests back as they were, since `why`, which is thrown. */
@@ -62,14 +119,18 @@ export class ReleaseTags {
     throw left == "" ? why : new VpmError(why.message + left);
   }
 
-  /** A line for each package that was moved, and for each that is somewhere else now. */
+  /**
+   * A line for each package that was moved, for each that is somewhere else now, and for each `velt` field
+   * that was raised.
+   */
   say(): void {
     for (const m of this.manifests) {
+      const name = basename(m.path);
       // In a workspace, whose.
       const file =
-        this.manifests.length == 1
-          ? MANIFEST_FILE
-          : `${basename(m.path.slice(0, -(MANIFEST_FILE.length as i64) - 1))}/${MANIFEST_FILE}`;
+        this.manifests.length == 1 || name != MANIFEST_FILE
+          ? name
+          : `${basename(dirname(m.path))}/${name}`;
       for (const { name, tag, moved } of m.packages) {
         if (moved == null) {
           status("Updated", `\`${name}\` from ${tag} to ${this.releaseTag} in ${file}`);
@@ -79,6 +140,10 @@ export class ReleaseTags {
               `this entry out of ${file}, run \`velt add ${moved}\`, and import from "${moved}"`,
           );
         }
+      }
+      if (m.raised != null) {
+        const { from, to } = m.raised;
+        status("Updated", `\`velt\` from "${from}" to "${to}" in ${file}`);
       }
     }
   }
