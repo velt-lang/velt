@@ -93,13 +93,15 @@ export function stableSort<T, C>(xs: T[], cmp: (x: T, y: T) => C, neg: (c: C) =>
     arraySetLen(work, n);
     arraySetLen(xs, 0);
   }
+  // (`finally`, as in `insertionUndone`.)
+  let sorted = false;
   try {
     driftsort(work, cmp, neg);
-  } catch (e) {
-    if (!plain) {
+    sorted = true;
+  } finally {
+    if (!sorted && !plain) {
       putBack(xs, work, n);
     }
-    throw e;
   }
   if (plain) {
     // Written back over the first n slots (the array grows back to n if the comparator
@@ -187,19 +189,11 @@ function driftsort<T, C>(xs: T[], cmp: (x: T, y: T) => C, neg: (c: C) => bool) {
       }
     }
     mergeRuns(xs, scratch, bounds, cmp, neg);
-  } catch (e) {
-    cutOff(pivots, scratch);
-    throw e;
+  } finally {
+    // Every slot of the buffers is a stale copy now: cut them off without dropping.
+    arraySetLen(pivots, 0);
+    arraySetLen(scratch, 0);
   }
-  // Every slot of the buffers is a stale copy now: cut them off without dropping.
-  arraySetLen(pivots, 0);
-  arraySetLen(scratch, 0);
-}
-
-@cold
-function cutOff<T>(pivots: T[], scratch: T[]) {
-  arraySetLen(pivots, 0);
-  arraySetLen(scratch, 0);
 }
 
 // Length of the natural run at xs[lo..n): ascending (non-descending), or strictly descending,

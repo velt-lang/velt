@@ -58,9 +58,11 @@ export function insertionUndone<T, C>(
         steps = 0;
       }
     }
-  } catch (e) {
-    undo(xs, i, j, steps, first);
-    throw e;
+  } finally {
+    // (Not a `catch` that throws on: its error would make every sort one that may throw.)
+    if (i < n) {
+      undo(xs, i, j, steps, first);
+    }
   }
 }
 

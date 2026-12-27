@@ -676,7 +676,18 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
                 _ => 0,
             };
             cx.lazy.live.present |= bit;
-            todo.extend(crate::types::contents(&kind));
+            let one = cx.ty.table.one_error;
+            match &kind {
+                // Every function type says the one error type for all: whatever makes the error that
+                // one throws is live code, which has its class.
+                TyKind::FnPtr {
+                    params,
+                    ret,
+                    throws,
+                    ..
+                } if one == Some(*throws) => todo.extend(params.iter().chain([ret])),
+                k => todo.extend(crate::types::contents(k)),
+            }
             if cx.lazy.live.makes_proxies {
                 todo.extend(cx.union_members(t).into_iter().flatten());
             }
