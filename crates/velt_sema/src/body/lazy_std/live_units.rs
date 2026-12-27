@@ -4,8 +4,8 @@
 
 use rustc_hash::FxHashSet;
 
-use super::roots::{seed_units, seed_units_named};
 use super::super::live_set::LiveSet;
+use super::roots::{seed_units, seed_units_named};
 use super::{fn_module, mark, Live};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;

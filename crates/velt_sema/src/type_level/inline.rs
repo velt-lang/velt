@@ -61,6 +61,25 @@ impl Ctx<'_> {
         matches!(form.kind, ast::TypeExprKind::KeyOf(_))
     }
 
+    /// Is `t` a deferred conditional type each of whose branches is `null`, `undefined` or `void`
+    /// (`type Asked<T> = [T] extends [string] ? null : undefined`)? Whatever `T` is, no object is a
+    /// value of it.
+    pub(crate) fn only_nothings(&self, t: TyId) -> bool {
+        fn nothing(t: &ast::TypeExpr) -> bool {
+            use ast::TypeExprKind as T;
+            match &t.kind {
+                T::Conditional(c) => nothing(&c.then) && nothing(&c.else_),
+                T::Null | T::Undefined | T::Void => true,
+                _ => false,
+            }
+        }
+        match self.ty.kind(t) {
+            TyKind::Op(TyOp::Inline(i), _) => nothing(self.type_level.inline.form_ty(*i)),
+            TyKind::Op(TyOp::Alias(a), _) => nothing(&self.aliases[*a as usize].decl.ty),
+            _ => false,
+        }
+    }
+
     /// A deferred type as written: `PropsAccessor<TProps>` (`names`: as for `display_in`).
     pub(crate) fn display_op(&self, o: TyOp, args: &[TyId], names: &[String]) -> String {
         if let TyOp::ErrSite(_) = o {

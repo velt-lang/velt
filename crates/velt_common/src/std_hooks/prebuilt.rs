@@ -419,6 +419,18 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // `charCodeAt`'s translation (#2816): the per-thread cache of the last translations, an entry
     // valid under `STR_EPOCH` alone (rt_abi.md "Breadcrumbs").
     ("lang_string_positions", &["std/lang/string/positions"]),
+    // The engine of regular expressions reads the positions of a string that isn't ASCII; the marks
+    // of a transfer and of a queue of drops, and where an error was thrown, are the thread's, as the
+    // TLS engine has them below.
+    (
+        REGEX,
+        &[
+            "std/lang/hooks/drop_queue",
+            "std/lang/hooks/thrown_at",
+            "std/lang/hooks/transfer",
+            "std/lang/string/positions",
+        ],
+    ),
     // The test of prebuilt hook modules: a value a program sets and the object reads.
     (
         "lang_hooks_prebuilt_probe",
@@ -611,6 +623,10 @@ const TLS_MODULES: &[&str] = &[TLS, "net_tls_engine_client", "net_tls_engine_ser
 /// waits and the streams stay in the program (std/net/tls/fd_conn.velt).
 pub const TLS: &str = "net_tls_engine_handle";
 
+/// The object of the engine of regular expressions (std/text/regex/engine.velt): what crosses is the
+/// address of a compiled pattern's block, numbers, strings and the addresses of lists.
+pub const REGEX: &str = "text_regex_engine";
+
 /// The modules of the executor on a JS host only (wasm32-unknown-unknown): the turns the host
 /// drives (sched_host.velt). On a JS host the executor's object serves their hooks too, and keeps
 /// their C functions the glue calls ([`kept_exports`]); on WASI, whose world can't compile them
@@ -625,12 +641,13 @@ pub fn executor_object(wasm: bool, release: bool) -> bool {
 }
 
 /// Whether a `release` or debug build for WebAssembly (`wasm`) or not links object `object`: the
-/// executor's as [`executor_object`] says, the TLS engine's ([`TLS`]) in debug builds only, as a
-/// release build compiles it into the program, and every other.
+/// executor's as [`executor_object`] says, the TLS engine's ([`TLS`]) and that of regular expressions
+/// ([`REGEX`]) in debug builds only, as a release build compiles them into the program, and every
+/// other.
 pub fn linked_in(object: &str, wasm: bool, release: bool) -> bool {
     match object {
         EXECUTOR => executor_object(wasm, release),
-        TLS => !release,
+        TLS | REGEX => !release,
         _ => true,
     }
 }

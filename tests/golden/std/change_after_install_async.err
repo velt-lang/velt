@@ -1,0 +1,4 @@
+change_after_install_async.velt:10:3: error: cannot assign to `cfg` after a stored closure captured it
+change_after_install_async.velt:9:33: captured here
+change_after_install_async.velt:17:3: error: `xs` is changed after the install that gave each worker a copy of it: the workers go on with the value as it was
+change_after_install_async.velt:16:16: installed on the workers here

@@ -3,6 +3,8 @@
 
 use velt_common::Span;
 
+use crate::hir::{DefId, LocalId};
+
 use super::super::touched::{Into, ELEMENT};
 use super::super::Whose;
 use super::{meet, Access, Ask, Flow, Loop, Node, Walk, START};
@@ -108,8 +110,76 @@ impl Flow {
         })
     }
 
+    /// The one assignment of `v` itself that may come after the call at `at`, where it is certain to.
+    pub fn assigned_after(&self, v: Whose, at: Span) -> Option<Later> {
+        let call = self.calls.get(&at)?;
+        let seen = self.reached(call.at, &[]);
+        let writes = self.writes.get(&v).into_iter().flatten();
+        let mut after = writes.filter(|(w, _)| w.fields.is_empty() && seen[w.at]);
+        let (w, declared) = after.next()?;
+        let one = !declared && after.next().is_none();
+        (one && self.certain(call.at, w.at, &[], &[])).then(|| Later {
+            at: w.at,
+            fields: vec![],
+            method: false,
+            length: false,
+            adds: false,
+            same: false,
+            span: w.span,
+        })
+    }
+
+    /// The closures of the tasks certain to be started after the change `c` with what the call at
+    /// `at` installed.
+    pub fn started_after(&self, at: Span, c: &Later) -> Vec<DefId> {
+        let on = &self.next[c.at];
+        let given = self.calls.get(&at).map(|x| x.given.as_slice());
+        let given = given.unwrap_or_default();
+        (self.on_workers.iter())
+            .filter(|(l, (_, held), n)| {
+                let other = self.reassigned(*l) || held.is_some_and(|x| self.reassigned(x));
+                given.contains(l) && !other && !on.is_empty() && self.always(on, &[], *n, &[])
+            })
+            .map(|x| x.1 .0)
+            .collect()
+    }
+
+    /// The closures of all tasks started with what the call at `at` installed.
+    pub fn started_with(&self, at: Span) -> Vec<DefId> {
+        let given = self.calls.get(&at).map(|x| x.given.as_slice());
+        let given = given.unwrap_or_default();
+        let on = self.on_workers.iter().filter(|x| given.contains(&x.0));
+        on.map(|x| x.1 .0).collect()
+    }
+
+    /// The closure `l` holds: the one it is declared with, where it gets no other.
+    pub fn held_closure(&self, l: LocalId) -> Option<DefId> {
+        let k = self.closures.get(&l).copied()?;
+        (!self.reassigned(l)).then_some(k)
+    }
+
+    /// Is the function in `l` certain to be called; `late`: once the body has waited for something?
+    pub fn calls_held(&self, l: LocalId, late: bool) -> bool {
+        let soon = match late {
+            true => self.soon(),
+            false => vec![],
+        };
+        let there = |n: Node| !soon.get(n).copied().unwrap_or(false) && self.runs(n);
+        (self.called.iter()).any(|(x, fields, n)| *x == l && fields.is_empty() && there(*n))
+    }
+
+    /// The nodes reached before the body has waited for anything.
+    fn soon(&self) -> Vec<bool> {
+        let waits: Vec<Node> = self.awaits.iter().map(|a| a.0).collect();
+        self.walk(Walk {
+            from: &[START],
+            stop: &waits,
+            cut: &[],
+        })
+    }
+
     /// The nodes on the ways on from `n`, up to `stop`.
-    fn reached(&self, n: Node, stop: &[Node]) -> Vec<bool> {
+    pub(super) fn reached(&self, n: Node, stop: &[Node]) -> Vec<bool> {
         let stop: Vec<Node> = stop.iter().copied().chain([n]).collect();
         self.walk(Walk {
             from: &self.next[n],
@@ -121,12 +191,7 @@ impl Flow {
     /// Is `fields` of the parameter or capture `v` certain to be read once the body has waited for
     /// something, and never set by it?
     pub fn reads_late(&self, v: Whose, fields: &[String], ask: Ask) -> bool {
-        let waits: Vec<Node> = self.awaits.iter().map(|a| a.0).collect();
-        let soon = self.walk(Walk {
-            from: &[START],
-            stop: &waits,
-            cut: &[],
-        });
+        let soon = self.soon();
         self.reads_in(v, fields, ask, |f, r| !soon[r] && f.runs(r))
     }
 

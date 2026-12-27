@@ -26,6 +26,7 @@
 //   copy) is compiler-provided.
 
 import {
+  arraySetLen,
   arrayWithCapacity,
   dropMayDispose,
   includesEq,
@@ -75,8 +76,19 @@ extend<T> Array<T> {
   map<U, E>(f: (x: T, i: i64) => U throws E): U[] throws E {
     const out: U[] = arrayWithCapacity(this.length);
     if (!mayAlias(this)) {
-      for (let i: usize = 0; i < this.length; i++) {
-        out.push(f(this[i], i as i64));
+      const n = this.length;
+      for (let i: usize = 0; i < n; i++) {
+        const u = f(this[i], i as i64);
+        if (needsDrop(u)) {
+          out.push(u);
+          continue;
+        }
+        // Results that own nothing: the length once, then stores without `push`'s test for room.
+        // Where `f` throws, the slots not written yet are freed with the array, never read.
+        if (i == 0) {
+          arraySetLen(out, n);
+        }
+        out[i] = u;
       }
       return out;
     }
