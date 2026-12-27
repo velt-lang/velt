@@ -55,6 +55,38 @@ fn what_no_code_reaches_stays_unchecked() {
     );
 }
 
+/// A getter of a class of std is checked where the program can read it, not with its class: a match's
+/// `groups` makes a record, with a map and a sort. Every way to read it without its name in the
+/// program's own code is a value held as `any`, or one held by an interface that has the property.
+#[test]
+fn a_getter_of_std_is_checked_where_it_can_be_read() {
+    const GROUPS: &str = "std/text/regex/regexp_match::RegExpMatch.groups";
+    const NAMED: &str = "interface Named { readonly groups: Record<string, string> | undefined }\n";
+    let checked = |rest: &str| {
+        let src = format!(
+            "{}function main() {{\n  const m = new RegExp(\"a(?<x>b)\").exec(\"ab\");\n  if (m == null) return;\n  {rest}\n}}\n",
+            if rest.contains("Named") { NAMED } else { "" }
+        );
+        !unchecked(&ok_src(&src)).contains(&GROUPS.to_string())
+    };
+    for without in [
+        "console.log(m[1] ?? \"\");\n  console.log(m.index);",
+        "console.log(`${m.at(1)} ${m.length} ${m[0]}`);",
+    ] {
+        assert!(!checked(without), "{without}");
+    }
+    for with in [
+        "console.log(m.groups?.x);",
+        "console.log(m[\"groups\"]?.x);",
+        "const { groups } = m;\n  console.log(groups?.x);",
+        "const n: Named = m;\n  console.log(n.groups?.x);",
+        "const a: any = m;\n  console.log(a.groups.x);",
+        "const a: unknown = m;\n  console.log(Reflect.get(a as object, \"groups\"));",
+    ] {
+        assert!(checked(with), "{with}");
+    }
+}
+
 /// The iterators' `next` returns an object literal whose `value` may be a function, so it might
 /// implement an interface; one that nothing reaches makes no object. Hello world checked them all,
 /// with what they call of strings and maps.

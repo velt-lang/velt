@@ -1,0 +1,50 @@
+// A getter of one of std's classes is checked and built where the program can read it: by its name, by
+// a pattern, through an interface, through `any` or by a class of the program's that has its own.
+interface Named {
+  readonly groups: Record<string, string> | undefined;
+}
+
+interface Sized {
+  readonly size: number;
+}
+
+class Digits extends RegExp {
+  constructor() {
+    super("(?<n>\\d+)", "g");
+  }
+  get lastIndex(): number {
+    return super.lastIndex;
+  }
+  set lastIndex(value: number) {
+    super.lastIndex = value;
+  }
+}
+
+function byInterface(n: Named): string {
+  return n.groups?.x ?? "none";
+}
+
+function sizeOf(s: Sized): number {
+  return s.size;
+}
+
+function first<T extends { readonly groups: Record<string, string> | undefined }>(items: T[]): string {
+  return items.map((i) => i.groups?.x ?? "-").join("");
+}
+
+function byAny(v: any): string {
+  return `${v.groups?.x} ${"groups" in v} ${v.length}`;
+}
+
+function main() {
+  const m = /a(?<x>b)|c/.exec("-ab")!;
+  const { groups, index } = m;
+  console.log(groups?.x, index, m.groups?.x, m["groups"]?.x);
+  console.log(byInterface(m), first([..."abcab".matchAll(/a(?<x>b)|c/g)]));
+  console.log(sizeOf(new Map([[1, 2]])), sizeOf(new Set("abca")));
+  const d = new Digits();
+  console.log(d.exec("a12b3")?.groups?.n, d.lastIndex);
+  console.log(byAny(m));
+}
+
+main();

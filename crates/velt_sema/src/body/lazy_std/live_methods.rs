@@ -15,8 +15,9 @@
 //!   [`BY_NAME`] adds the names sema's own desugarings call (the iteration and thenable
 //!   protocols, `valueOf`, `compareTo`);
 //! - getters and setters, which glue reads by name (forwarders of interfaces, absent fields,
-//!   reflection), but an error's `cause` only in a program that names one, and a setter of
-//!   std's that takes an `any` only in one with a live `any`;
+//!   reflection), but an error's `cause` only in a program that names one, and a getter of
+//!   std's, and a setter of std's that takes an `any`, only in one with a live `any`: without
+//!   one, only live code reads them, by name;
 //! - the methods of an implementation (`Callee::Dyn`, `ParamMethod`, the tables of interface
 //!   values): live by [`super::impls::live_impls`] once the interface is, and kept here as well;
 //! - what sema makes for the class (adapters, the members `any` reads, forwarders), which has a
@@ -225,7 +226,12 @@ fn named_only(cx: &Ctx, owner: DefId, m: DefId) -> bool {
         return !cx.lazy.live.std_noted.contains(CAUSE_NAMED)
             && !cx.vtable_of(owner).is_some_and(|v| v.contains(&m));
     }
-    if !matches!(f.kind, FnKind::Method | FnKind::Static) || f.is_getter || f.owner != Some(owner) {
+    if !matches!(f.kind, FnKind::Method | FnKind::Static) || f.owner != Some(owner) {
+        return false;
+    }
+    // A getter of std's (a match's `groups`): in a program without an `any` only code that names it
+    // reads it.
+    if f.is_getter && (any_live(cx) || !cx.modules[f.module].is_std) {
         return false;
     }
     let Some(a) = cx.adt(owner) else {
