@@ -534,7 +534,7 @@ fn check_random_programs(counted: bool) -> (usize, usize) {
         let original = random_program(seed, seed % 4 == 0, counted, vtable);
         let mut alone = original.clone();
         let aggs = alone.aggs.clone();
-        let allocator = Allocator::find(&alone);
+        let allocator = Allocator::find(&alone, &[]);
         replaced += usize::from(run(&aggs, allocator, &mut alone.funcs[0]).replaced);
         assert_valid(&alone);
         let mut late = original.clone();
