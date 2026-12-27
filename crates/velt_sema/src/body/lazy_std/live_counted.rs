@@ -275,12 +275,13 @@ fn on_cycle(cx: &Ctx, held_by: &Implementers) -> bool {
     })
 }
 
-/// The function types that the methods of the program's classes held as `any` take, where the program
-/// calls members of an `any`.
+/// The function types that the methods of the program's classes held as `any` take, of those methods
+/// whose name the program calls on an `any`.
 fn callbacks_of_any(cx: &Ctx) -> Vec<Shape> {
     if !cx.any.as_ref().is_some_and(|a| a.members) {
         return vec![];
     }
+    let facts = &cx.method_facts;
     let mut out = vec![];
     for &t in &cx.lazy.dyn_held {
         let TyKind::Adt(d, _) = cx.ty.kind(t) else {
@@ -288,11 +289,15 @@ fn callbacks_of_any(cx: &Ctx) -> Vec<Shape> {
         };
         let mut class = cx.adt(*d);
         while let Some(a) = class.filter(|a| !cx.modules[a.module].is_std) {
-            for m in a.methods.values().filter_map(|m| cx.try_fn(m.def)) {
+            let called = |key: &String| facts.computed_glue || facts.glue_keys.contains(key);
+            let methods = a.methods.iter().filter(|(key, _)| called(key));
+            for m in methods.filter_map(|(_, m)| cx.try_fn(m.def)) {
                 for p in &m.params {
+                    // One that may be left out, or be null, too.
+                    let given = cx.ty.opt_payload(p.ty).unwrap_or(p.ty);
                     if let TyKind::FnPtr {
                         params, ret, rest, ..
-                    } = cx.ty.kind(p.ty)
+                    } = cx.ty.kind(given)
                     {
                         out.push(Shape::of(cx, params, *ret, *rest));
                     }
