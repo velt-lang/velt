@@ -20,6 +20,7 @@ fn main() -> ExitCode {
     // Which packages of ours were tested with it (`VELT_UNITS_RELEASE`: for tests, as if it were that).
     let as_if = std::env::var("VELT_UNITS_RELEASE");
     vpm::with_std::set_release(as_if.as_deref().unwrap_or(env!("VELT_RELEASE_TAG")));
+    vpm::with_std::set_http_server(env!("VELT_TESTED_HTTP_SERVER"));
     // The generator host the compiler starts (docs/internals/design/source-generators.md).
     let mut raw = std::env::args_os().skip(1);
     if raw
