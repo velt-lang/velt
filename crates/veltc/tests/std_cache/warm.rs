@@ -260,19 +260,6 @@ fn a_warm_up_without_room_is_made_again() {
     assert!(err.contains("warm for this velt already"), "{err}");
 }
 
-/// Copies the files of `from` and its directories, but no tests, to `to`.
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
-        let (path, to) = (entry.path(), to.join(entry.file_name()));
-        match path.is_dir() {
-            true if entry.file_name() == "tests" => {}
-            true => copy_tree(&path, &to),
-            false => drop(std::fs::copy(&path, &to).unwrap()),
-        }
-    }
-}
-
 /// The warm-up's server, which uses std alone, keeps what a first build of a server needs of std: that
 /// finds more than half of its functions. The rest are the package's that it serves with, which no
 /// toolchain has.

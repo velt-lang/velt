@@ -340,7 +340,7 @@ mod tests {
         assert_eq!(read.to_text(), start.to_text());
         assert!(read.borrowed && start.borrowed);
         // No program uses the package, or each uses something else of it: no starter.
-        assert!(CountedSeed::starter("web", &[plain.clone()]).is_empty());
+        assert!(CountedSeed::starter("web", std::slice::from_ref(&plain)).is_empty());
         assert!(CountedSeed::starter("web", &[]).is_empty());
         let other = of(&["web", "web/files"], &[], &[], (true, "one"));
         assert!(CountedSeed::starter("web", &[more, other, plain]).is_empty());

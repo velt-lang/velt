@@ -14,7 +14,7 @@
 use std::collections::BTreeSet;
 
 use velt_sema::SourceModule;
-use velt_syntax::ast::{ExprKind, FnDecl, FnSig, ItemKind, Lit, TypeExpr, TypeExprKind};
+use velt_syntax::ast::{ExprKind, FnDecl, FnSig, Item, ItemKind, Lit, TypeExpr, TypeExprKind};
 
 /// So many functions of one entry at most, variants among them: each is compiled with all it calls.
 pub(crate) const MOST_ROOTS: usize = 64;
@@ -139,7 +139,10 @@ fn exports(
     let Some(m) = modules.iter().find(|m| m.path == module) else {
         return;
     };
-    for item in &m.ast.items {
+    let all = |item: &&Item| matches!(&item.kind, ItemKind::Import(i) if i.all);
+    // What it names itself comes before a name that `export *` passes on.
+    let (passed_on, named): (Vec<_>, Vec<_>) = m.ast.items.iter().partition(all);
+    for item in named.into_iter().chain(passed_on) {
         match &item.kind {
             ItemKind::Function(f) if item.exported => found(f.sig.name.name.clone(), f),
             ItemKind::Import(import) if item.exported => {
@@ -289,4 +292,89 @@ pub(crate) fn of_entry(
     let root = &loaded.modules[loaded.root];
     let entry = target(root, package).ok_or("its main module can't be read")?;
     Ok(roots_of(&loaded.modules, entry))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The roots of the package `lib` with these modules, `lib.velt` the main one.
+    fn roots(files: &[(&str, &str)]) -> Roots {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("lib");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        for (name, text) in files {
+            std::fs::write(root.join("src").join(name), text).unwrap();
+        }
+        let app = dir.path().join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        let mut graph = vpm::PackageGraph::default();
+        let on = std::collections::BTreeMap::from([("lib".to_string(), root.clone())]);
+        graph.add("", &app, on);
+        graph.add("lib", &root, Default::default());
+        of_entry(&graph, &app.join("main.velt"), "lib").unwrap()
+    }
+
+    #[test]
+    fn every_exported_function_is_called_with_what_its_signature_wants() {
+        let main = "export { inner as outer, NotAFunction } from \"./other\";
+export * from \"./all\";
+function hidden() {}
+function listed(n: number) {}
+export { listed };
+@variant(\"plain\", { arg: 0, lacks: \"x\" }, { arg: 0, lacks: \"y\" })
+@variant(\"plain\", { arg: 0, lacks: \"x\" })
+@other(\"no\")
+export async function serve<E, T extends object>(
+  o: { x?: number; y?: number },
+  f: (n: number) => string | Promise<string, E>,
+  g: () => Promise<void>,
+  h: (n: number) => string,
+  ...more: T[]
+) {}
+async function plain<E, T extends object>() {}
+export function method(this: string): string {
+  return this;
+}
+export declare function there(): void;
+";
+        let other = "export function inner(a: string, b: string | null = null) {}
+export class NotAFunction {}
+";
+        let all = "export function one() {}\nexport function serve() {}\n";
+        let roots = roots(&[("lib.velt", main), ("other.velt", other), ("all.velt", all)]);
+        let is = |name: &str| roots.functions.iter().find(|r| r.name == name).cloned();
+        let names: Vec<&str> = roots.functions.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["outer", "listed", "serve", "one"]);
+        assert_eq!(is("outer").unwrap().call, "(made(), made())");
+        assert_eq!(is("listed").unwrap().call, "(made())");
+        let serve = is("serve").unwrap();
+        assert_eq!(serve.variants, ["plain"]);
+        let fails = "async () => { await fails(); return made(); }";
+        let args = format!("made(), {fails}, async () => made(), () => made()");
+        assert_eq!(serve.call, format!("<Error, never>({args})"));
+        assert_eq!(roots.left_out, 0);
+
+        let text = |plain, without: &[String]| text("lib", &roots, plain, without).unwrap();
+        let all = text(false, &[]);
+        assert!(all.contains("r2<Error, never>(") && all.contains("r2$plain<Error, never>("));
+        let plain = text(true, &[]);
+        assert!(!plain.contains("r2<Error") && plain.contains("r2$plain<Error"));
+        // A line is found again by the function it is, which is then left out.
+        let line = all.lines().find(|l| l.contains("r2$plain")).unwrap();
+        let name = function_of(line).unwrap().to_string();
+        let less = text(false, std::slice::from_ref(&name));
+        assert!(!less.contains("r2$plain") && !less.contains(&name) && less.contains("r2<Error"));
+        assert_eq!(all.lines().filter_map(function_of).count(), 5);
+    }
+
+    #[test]
+    fn no_more_than_the_most_are_called() {
+        let one = |i: usize| format!("export function f{i}() {{}}\n");
+        let many: String = (0..MOST_ROOTS + 6).map(one).collect();
+        let roots = roots(&[("lib.velt", &many)]);
+        assert_eq!((roots.functions.len(), roots.left_out), (MOST_ROOTS, 6));
+        assert!(roots_of(&[], "lib").functions.is_empty());
+        assert_eq!(text("lib", &Roots::default(), false, &[]), None);
+    }
 }

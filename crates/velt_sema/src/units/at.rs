@@ -267,20 +267,24 @@ pub(crate) fn first_unit(modules: &[crate::SourceModule]) -> Vec<bool> {
     let first: Vec<bool> = (modules.iter())
         .map(|m| m.is_std || m.package.as_ref().is_some_and(is) && within(m))
         .collect();
-    let program: rustc_hash::FxHashSet<&str> = (modules.iter().zip(&first))
+    match is_apart(modules, &first) {
+        true => first,
+        false => std(),
+    }
+}
+
+/// Does no package's module among the `first` ones import, or take its JSX from, a module that isn't?
+fn is_apart(modules: &[crate::SourceModule], first: &[bool]) -> bool {
+    let program: rustc_hash::FxHashSet<&str> = (modules.iter().zip(first))
         .filter(|(_, first)| !**first)
         .map(|(m, _)| m.path.as_str())
         .collect();
-    let apart = (modules.iter().zip(&first))
+    (modules.iter().zip(first))
         .filter(|(m, first)| **first && !m.is_std)
         .all(|(m, _)| {
             let mut to = m.imports.iter().map(|(_, to)| to).chain(&m.jsx_runtime);
             to.all(|to| !program.contains(to.as_str()))
-        });
-    match apart {
-        true => first,
-        false => std(),
-    }
+        })
 }
 
 /// The directory std's unit is kept in: `VELT_UNITS_DISK`, or that of [`units_auto`].
@@ -369,5 +373,42 @@ pub(crate) fn quiet() -> bool {
 pub fn units_say(text: std::fmt::Arguments) {
     if !quiet() {
         eprintln!("velt-units: {text}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn module(path: &str, imports: &[&str], jsx: Option<&str>) -> crate::SourceModule {
+        let parsed = velt_syntax::parse_with(velt_common::FileId(0), "", &Default::default());
+        let to = |to: &&str| (to.to_string(), to.to_string());
+        crate::SourceModule {
+            path: path.into(),
+            is_std: false,
+            package: Some("lib".into()),
+            worker_class: Default::default(),
+            extra: false,
+            file: velt_common::FileId(0),
+            ast: std::sync::Arc::new(parsed.module),
+            imports: imports.iter().map(to).collect::<Vec<_>>().into(),
+            jsx_runtime: jsx.map(str::to_string),
+            lazy_bodies: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_unit_imports_nothing_outside_it() {
+        let modules = [
+            module("lib", &["lib/helper"], None),
+            module("lib/helper", &[], None),
+            module("lib/more", &["lib", "lib/helper"], None),
+            module("lib/view", &[], Some("lib/more")),
+        ];
+        assert!(is_apart(&modules, &[true, true, false, false]));
+        assert!(is_apart(&modules, &[true, true, true, true]));
+        // Its import, or its JSX runtime, is the program's.
+        assert!(!is_apart(&modules, &[true, false, false, false]));
+        assert!(!is_apart(&modules, &[true, true, false, true]));
     }
 }
