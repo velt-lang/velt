@@ -49,7 +49,10 @@
 //!   the math functions, calls that never return and are not handed a member (the family is
 //!   not used after them; one that is handed a member runs with it, so it counts as freeing
 //!   when its body may free at all), and Velt functions that make only such calls (`Frees`,
-//!   computed callees first, after their own families are borrowed).
+//!   computed callees first, after their own families are borrowed). In a program where
+//!   freeing an object may run a `[Symbol.dispose]` ([`disposes`]), whether the object is used
+//!   after the call doesn't matter: `const old = this.last; this.last = null; log("next")` with
+//!   no count for `old` would run the hook before the log instead of where `old` dies.
 //!
 //! Then the increment and each paired release's decrement become `Nop`s and each paired
 //! release's count test goes straight to the decrement's block (a glue call to its next block):
@@ -100,7 +103,22 @@ pub(crate) struct Frees {
     /// Whether the program catches panics (it has cleanup pads, vir.rs invariant 14): what a
     /// path that never returns left in memory is read again.
     catches: bool,
+    /// Whether freeing an object may run code of the program ([`disposes`]): when it is freed is
+    /// seen then.
+    disposes: bool,
 }
+
+/// Whether freeing an object may run a `[Symbol.dispose]` in `program`: a class of it has the
+/// hook, or the program isn't whole (std's modules compiled into objects of their own, which are
+/// handed objects of any program). Asked before any pass runs: once inlined into the drop, the
+/// hook's function is gone.
+pub(crate) fn disposes(program: &Program) -> bool {
+    let whole = (program.funcs.iter()).any(|f| f.symbol == "velt_main" && !f.blocks.is_empty());
+    !whole || (program.funcs.iter()).any(|f| f.symbol.contains(DISPOSE_HOOK))
+}
+
+/// How the method `[Symbol.dispose]` ends its class's functions' symbols.
+const DISPOSE_HOOK: &str = "_5bSymbolM10dispose_5d";
 
 impl Frees {
     /// Whether a call of `callee` may free a counted object while the caller's family is used:
@@ -130,7 +148,8 @@ impl Frees {
 }
 
 /// Borrow the families of every function, callees first; returns which functions changed.
-pub(crate) fn run(program: &mut Program) -> Vec<bool> {
+/// `disposes`: whether freeing an object may run code of the program ([`disposes`]).
+pub(crate) fn run(program: &mut Program, disposes: bool) -> Vec<bool> {
     // std's `slice` of non-ASCII text in its module's object (`super::slice_entry`): it cuts with
     // the functions above.
     let slice_entry = super::slice_entry();
@@ -178,6 +197,7 @@ pub(crate) fn run(program: &mut Program) -> Vec<bool> {
             .position(|e| e.symbol == "velt_heap_free")
             .map(|i| ExternId(i as u32)),
         catches: (program.externs.iter()).any(|e| velt_vir::eh::is_resume(&e.symbol)),
+        disposes,
     };
     let mut changed = vec![false; n];
     for scc in CallGraph::of(program).sccs_bottom_up() {
