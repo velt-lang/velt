@@ -158,6 +158,11 @@ fn locked_tree_checksums_are_stable() {
         tree_checksum(tree).unwrap(),
         "sha256:cd3f244b2b15686e198c93c1b403e30928c6c832a8ba5db9907c7d815132bf27"
     );
+    std::fs::write(tree.join("c"), vec![0xa5; 3 * 1024 * 1024 + 1]).unwrap();
+    assert_eq!(
+        tree_checksum(tree).unwrap(),
+        "sha256:9713e48c10f8db59f3bf9b6207cf3e7c82ff24261c66708ebdb87891e42c3b7f"
+    );
 }
 
 /// A link's text is hashed as git stores it, and a file's bytes as they are.
