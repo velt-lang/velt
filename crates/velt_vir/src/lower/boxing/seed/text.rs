@@ -44,6 +44,7 @@ impl CountedSeed {
             defs,
             flags,
             any_walked,
+            in_cells: [in_any_cell, in_cells_only],
             collections_run_code,
             any_call_keys,
             any_write_keys,
@@ -72,6 +73,8 @@ impl CountedSeed {
         defs.iter().for_each(|s| set('d', s));
         set('c', any_call_keys);
         set('w', any_write_keys);
+        set('H', in_any_cell);
+        set('L', in_cells_only);
         unseeded_types.iter().for_each(|s| set('u', s));
         unseeded_defs.iter().for_each(|s| set('v', s));
         if let Some(ProxySeed {
@@ -165,6 +168,8 @@ impl CountedSeed {
                 }
                 "c" => set = Some(&mut seed.any_call_keys),
                 "w" => set = Some(&mut seed.any_write_keys),
+                "H" => set = Some(&mut seed.in_cells[0]),
+                "L" => set = Some(&mut seed.in_cells[1]),
                 "u" => {
                     seed.unseeded_types.push(BTreeSet::new());
                     set = seed.unseeded_types.last_mut();
