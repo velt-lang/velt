@@ -45,11 +45,11 @@ impl FnCx<'_, '_> {
             && (union || (fields.iter()).any(|(key, _)| read(self, &key.name)))
     }
 
-    /// When the object pattern `fields` takes a method out of `init`, a key of a record or a value
-    /// apart in turn (checked from `e`; `const { insert } = options;`), the value to take it apart
-    /// from by member expressions (`pattern_defaults.rs` `object_decls`), so that a method is read as a function value
-    /// (`method_value.rs`): `e` itself when it is a variable or a path of fields (read in place,
-    /// and named so in notes), else a hidden temporary holding `init`.
+    /// When the object pattern `fields` takes a method or a key of a record out of `init`, or takes
+    /// a part of it apart in turn (checked from `e`; `const { insert } = options;`), the value to
+    /// take it apart from by member expressions (`pattern_defaults.rs` `object_decls`), so that a
+    /// method is read as a function value (`method_value.rs`): `e` itself when it is a variable or a
+    /// path of fields (read in place, and named so in notes), else a hidden temporary holding `init`.
     pub(super) fn method_source(
         &mut self,
         fields: &[(ast::Ident, ast::Pattern)],
@@ -82,8 +82,9 @@ impl FnCx<'_, '_> {
         out: &mut Vec<hir::Stmt>,
     ) -> ast::Expr {
         if is_path(&init) {
-            // (What owns a resource can't be held twice.)
-            let held = self.keeps_value(&init) || self.cx.owns_resource(init.ty);
+            // (A promise has one owner; an object of a class is counted.)
+            let class = self.cx.class_of(init.ty).is_some();
+            let held = self.keeps_value(&init) || !class && self.cx.owns_resource(init.ty);
             return match runs && !held {
                 true => self.temp_with(e.clone(), None, out),
                 false => e.clone(),
@@ -115,8 +116,8 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Of a pattern of several names: may reading `fields` of a value of type `ty`, or what is taken apart further in them, run a
-    /// getter: a class's, one of a union's member's, or an interface's?
+    /// Of a pattern of several names: may reading `fields` of a value of type `ty`, or what is taken
+    /// apart further in them, run a getter: a class's, one of a union's member's, or an interface's?
     pub(super) fn runs_getters(
         &mut self,
         ty: hir::TyId,

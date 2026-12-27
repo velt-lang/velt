@@ -1,8 +1,6 @@
 // check: no leaks
-// A pattern takes its object once: in loops, of `let` names, of a parameter that is assigned after, and of an element. What Node
-// prints.
-
-// loops, let, an interface's getter, a parameter that is assigned, an element
+// A pattern takes its object once: in loops, of `let` names, through an interface, of a parameter that
+// is assigned after, and of an element. What Node prints.
 interface Seen {
   readonly a: number;
   b: string;

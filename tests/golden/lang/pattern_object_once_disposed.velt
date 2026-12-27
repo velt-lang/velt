@@ -1,0 +1,28 @@
+// check: no leaks
+// A pattern keeps the object it takes apart when a getter puts another one in the variable: the old
+// one's `[Symbol.dispose]` runs once, after its last use. (Node runs none here: nothing is `using`.)
+class C {
+  constructor(readonly n: number, public b: string) {}
+  get a(): number {
+    cur = new C(9, "new");
+    return this.n;
+  }
+  [Symbol.dispose](): void {
+    console.log("end of", this.b);
+  }
+}
+
+let cur = new C(1, "old");
+
+function apart(): void {
+  const { a, b } = cur;
+  console.log(a, b, cur.b);
+}
+
+apart();
+{
+  using held = new C(5, "used");
+  const { a, b } = held;
+  console.log(a, b, held.b);
+}
+console.log("last");
