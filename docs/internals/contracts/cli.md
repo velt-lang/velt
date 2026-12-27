@@ -485,8 +485,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   removed once nothing runs it.
 - Build stamp and build cache. `build`, `run` and `test` with `--emit exe`
   (the default) and no `--report` skip parsing, checking and codegen when `<exe>.build-stamp`
-  matches: the compiler (version, executable size and time), the options, a generated root's
-  source, the `VELT_*` environment (but `VELT_BUILD_CACHE`, `VELT_BUILD_CACHE_SIZE`,
+  matches: the compiler (version, executable size and time), the options, the package graph, a
+  generated root's source, the `VELT_*` environment (but `VELT_BUILD_CACHE`, `VELT_BUILD_CACHE_SIZE`,
   `VELT_BUILD_STAMP`, `VELT_CACHE_STATS`, `VELT_TEST_PLAN`, `VELT_JOBS`), clang for LLVM builds,
   every file the build read (the session's source map and the configuration files module
   resolution read) by content hash (the size and time it had when it was read first, not recorded
@@ -495,12 +495,14 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   directory or missing as it was, every directory listed has the same entries), the manifests and
   lockfile of the package graph, and by size and time the unit objects and the executable it
   wrote (so an output another build or tool rewrote is a change), extra link inputs, and the std
-  cache's objects the link read (`std` lines; stamp format `velt-build-stamp 6`, whose paths name
+  cache's objects the link read (`std` lines; stamp format `velt-build-stamp 7`, whose paths name
   their directory from a table after the header, `d <dir>` and `~<n>/<name>`; a path holding a
   line break makes a stamp that never matches). The objects it names must exist; the link step
   then runs on the unit objects and the `std` objects (and checks its own stamp). The stamp ends
-  with `end <entries>` and is renamed into place whole. Only builds without diagnostics write a
-  stamp; a build that does not match removes it first, as does a build of the executable that
+  with `end <entries>` and is renamed into place whole. A build that
+  warned has its warnings in it (`said <json>`), and one that is not made again says them again,
+  also in `--json`; warnings in generated code, or with what a generator reported, write no
+  stamp. A build that does not match removes it first, as does a build of the executable that
   writes none (`VELT_BUILD_STAMP=off`, `--report`). `VELT_BUILD_STAMP=off|0` disables it.
   Codegen goes through the build cache (`velt_build_cache`): `$VELT_BUILD_CACHE` (a directory, or
   `off|0|false|no|none`), default `$VELT_HOME/build-cache` (a `velt` in a cargo target directory,

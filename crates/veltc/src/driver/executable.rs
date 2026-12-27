@@ -31,16 +31,18 @@ pub(super) fn build_on_current_thread(
         let key = stamp::options_key(opts, backend);
         let paths = OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target);
         let stamp_path = stamp::path(&paths.executable);
-        let objects = stamp::read(&stamp_path, &key)
-            .map(|(n, std, c_libs)| {
-                // Not checked again, and the check is what finds them.
-                sess.c_libs = c_libs;
-                (0..n)
-                    .map(|i| paths.unit_object(i))
-                    .chain(std)
-                    .collect::<Vec<_>>()
-            })
-            .filter(|objects| objects.iter().all(|o| o.is_file()));
+        let objects = stamp::read(&stamp_path, &key).and_then(|kept| {
+            let objects: Vec<_> = (0..kept.objects)
+                .map(|i| paths.unit_object(i))
+                .chain(kept.std)
+                .collect();
+            objects.iter().all(|o| o.is_file()).then_some(())?;
+            let (sm, said) = stamp_said::read(&kept.said)?;
+            // Not checked again, and the check is what finds them.
+            sess.c_libs = kept.c_libs;
+            (sess.sm, sess.diagnostics) = (sm, said);
+            Some(objects)
+        });
         if objects.is_none() {
             known = stamp::known(&stamp_path);
             // A build that fails half-way must not leave a stamp of the old one.
@@ -181,9 +183,9 @@ pub(super) fn build_on_current_thread(
     let mut linked = object_paths.clone();
     linked.extend(sess.std_objects.iter().cloned());
     link_stage(sess, opts, &target, &linked, &paths)?;
-    // Warnings are shown by every build, so a build with diagnostics gets no stamp.
-    if let Some((key, _, stamp_path, _)) = stamped.filter(|_| sess.diagnostics.is_empty()) {
-        let generated = opts.root_source.as_ref().map(|_| opts.input.as_path());
+    let generated = opts.root_source.as_ref().map(|_| opts.input.as_path());
+    let said = stamp_said::line(sess, generated);
+    if let (Some((key, _, stamp_path, _)), Some(said)) = (stamped, said) {
         // The outputs too: another build or tool that rewrites them (`--emit obj` onto a unit
         // object, an older velt) makes this stamp stale.
         let mut outputs = object_paths.clone();
@@ -197,6 +199,7 @@ pub(super) fn build_on_current_thread(
             outside: &reaches,
             generator_inputs: &sess.generator_inputs,
             c_libs: &sess.c_libs,
+            said: &said,
         };
         // Best effort: without a stamp the next build compiles again.
         let _ = stamp::write(&stamp_path, &stamp::render(&key, &sess.sm, &built));

@@ -3,8 +3,8 @@
 //! row parse nothing the second time; the link step then checks its own stamp (`link.rs`).
 //!
 //! `<exe>.build-stamp` beside the executable records:
-//! - a key over the compiler (its executable's size and time), the build options, a generated
-//!   root's source, the `VELT_*` environment and, for LLVM builds, clang;
+//! - a key over the compiler (its executable's size and time), the build options, the package graph, a
+//!   generated root's source, the `VELT_*` environment and, for LLVM builds, clang;
 //! - every file the build read (all of the session's source map: std, packages, declaration
 //!   files; and the configuration files module resolution read), by content hash and the size
 //!   and modification time the file had when it was read: a file whose size or time differs is
@@ -29,7 +29,8 @@
 //! and an entry names one as `~<n>/<name>`: a package of 2,000 files has 10,000 entries, and
 //! with every path written whole most of a no-op build went to reading the stamp's text.
 //!
-//! Only builds without diagnostics get a stamp, so a build that warned warns every time.
+//! A build that warned has its warnings in the stamp (`stamp_said.rs`), so one that isn't made again
+//! warns all the same. One whose warnings can't be told again gets no stamp.
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -39,11 +40,11 @@ use velt_build_cache::{Key, KeyHasher};
 use velt_common::SourceMap;
 use vpm::probe::{self, Kind, Seen};
 
-use super::BuildOptions;
+use super::{stamp_said, BuildOptions};
 use crate::backend::Backend;
 
 /// The stamp's first line; a new format changes it, so old stamps just miss.
-const HEADER: &str = "velt-build-stamp 6";
+const HEADER: &str = "velt-build-stamp 7";
 
 /// `<exe>.build-stamp`.
 pub(crate) fn path(exe: &Path) -> PathBuf {
@@ -82,7 +83,7 @@ pub(crate) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
         input,
         root_source,
         test_harness,
-        packages: _, // From the manifest and lockfile, recorded with their directory.
+        packages,
         output,
         release,
         debug_info,
@@ -100,6 +101,10 @@ pub(crate) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
     } = opts;
     h.part(format!("{:?}", vpm::relpath::absolute(input)).as_bytes());
     h.part(format!("{root_source:?} {test_harness}").as_bytes());
+    // Its manifests and lockfiles are recorded too, but read again for that ([`note_project`]) after
+    // the graph was made of them: one changed in between is recorded as it is now, with a program made
+    // from what it was (#7750). A build that has another graph then has another key.
+    h.part(format!("{packages:?}").as_bytes());
     let settings = format!(
         "{output:?} {release} {debug_info} {} {host:?} {cpu:?} {emit:?} {backend:?} \
          {report_numbers} {debug_vars} {debug_std} {check_variants} {}",
@@ -210,16 +215,19 @@ pub(super) struct Built<'a> {
     /// The system libraries of the program's C functions (`Session::c_libs`), whose names hold no
     /// space (`vpm`'s manifest checks them).
     pub c_libs: &'a [String],
+    /// What the build said ([`stamp_said::line`]).
+    pub said: &'a str,
 }
 
 /// The stamp of a build configured by `key` that read the files in `sm` and `built`.
 pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
     let mut s = format!(
-        "{HEADER}\nkey {}\nobjects {}\noutside {}\nc-libs {}\n",
+        "{HEADER}\nkey {}\nobjects {}\noutside {}\nc-libs {}\nsaid {}\n",
         key.hex(),
         built.objects,
         built.outside,
-        built.c_libs.join(" ")
+        built.c_libs.join(" "),
+        built.said
     );
     let seen = built.seen;
     let mut files = seen.read.clone();
@@ -409,7 +417,7 @@ pub(crate) fn outside(exe: &Path) -> Option<String> {
 /// on its entries must not take an empty list for "nothing to check".
 pub(crate) fn entry_lines(text: &str) -> Option<Vec<String>> {
     let mut lines = text.lines();
-    let _header: Vec<&str> = lines.by_ref().take(5).collect();
+    let _header: Vec<&str> = lines.by_ref().take(6).collect();
     let (dirs, first) = dir_table(&mut lines);
     let mut out = vec![];
     for line in first.into_iter().chain(lines) {
@@ -426,8 +434,9 @@ pub(crate) fn entry_lines(text: &str) -> Option<Vec<String>> {
 /// [`render`] writes them), which [`still_valid`] checks like a build's.
 pub(crate) fn compose(key: &Key, objects: usize, entries: &[String]) -> String {
     let mut s = format!(
-        "{HEADER}\nkey {}\nobjects {objects}\noutside -\nc-libs \n",
-        key.hex()
+        "{HEADER}\nkey {}\nobjects {objects}\noutside -\nc-libs \nsaid {}\n",
+        key.hex(),
+        stamp_said::NOTHING
     );
     let lines: Vec<(String, String)> = (entries.iter())
         .filter_map(|l| l.split_once('\t'))
@@ -435,6 +444,12 @@ pub(crate) fn compose(key: &Key, objects: usize, entries: &[String]) -> String {
         .collect();
     write_entries(&mut s, &lines);
     s
+}
+
+/// Whether the build that wrote stamp `text` said nothing: who takes the stamp's word for more than
+/// the build itself (`velt test`'s member stamp, which skips the package) would keep the rest back.
+pub(crate) fn said_nothing(text: &str) -> bool {
+    (text.lines().nth(5)).and_then(|l| l.strip_prefix("said ")) == Some(stamp_said::NOTHING)
 }
 
 /// An entry that never matches, standing for inputs of `what` that aren't known: a stamp
@@ -461,6 +476,7 @@ pub(crate) fn inputs_text(
         outside: "-",
         generator_inputs,
         c_libs: &[],
+        said: stamp_said::NOTHING,
     };
     render(&Key::of(&[b"generator host inputs"]), sm, &built)
 }
@@ -477,6 +493,7 @@ pub(crate) fn check_text(key: &Key, sm: &SourceMap, seen: &Seen, inputs: &[Strin
         outside: "-",
         generator_inputs: inputs,
         c_libs: &[],
+        said: stamp_said::NOTHING,
     };
     render(key, sm, &built)
 }
@@ -507,7 +524,7 @@ pub(crate) fn dir_entry(dir: &Path, hash: &str) -> String {
 /// The `objects` of the stamp at `path` when it is of `key` and everything it records is
 /// unchanged.
 pub(crate) fn still_valid(path: &Path, key: &Key) -> Option<usize> {
-    read(path, key).map(|(objects, _, _)| objects)
+    read(path, key).map(|kept| kept.objects)
 }
 
 /// Write stamp `text` to `path` whole: into a temporary file renamed into place, so a build
@@ -534,7 +551,7 @@ pub(super) fn known(path: &Path) -> std::collections::BTreeMap<OsString, probe::
         return known;
     }
     let mut lines = text.lines();
-    let _header: Vec<&str> = lines.by_ref().take(5).collect();
+    let _header: Vec<&str> = lines.by_ref().take(6).collect();
     let (dirs, first) = dir_table(&mut lines);
     for line in first.into_iter().chain(lines) {
         let Some((head, file)) = line.split_once('\t') else {
@@ -565,10 +582,20 @@ pub(super) fn known(path: &Path) -> std::collections::BTreeMap<OsString, probe::
     known
 }
 
-/// [`check`] of the stamp at `path`, against the time it was written: the number of unit
-/// objects, the std cache's objects the link also needs, and the system libraries of its C
-/// functions.
-pub(super) fn read(path: &Path, key: &Key) -> Option<(usize, Vec<PathBuf>, Vec<String>)> {
+/// What a stamp hands back to a build that isn't made again.
+pub(super) struct Kept {
+    /// The number of unit objects.
+    pub objects: usize,
+    /// The std cache's objects the link also needs.
+    pub std: Vec<PathBuf>,
+    /// The system libraries of the program's C functions.
+    pub c_libs: Vec<String>,
+    /// What the build said ([`stamp_said::read`]).
+    pub said: String,
+}
+
+/// [`check`] of the stamp at `path`, against the time it was written.
+pub(super) fn read(path: &Path, key: &Key) -> Option<Kept> {
     let text = std::fs::read_to_string(path).ok()?;
     let written = probe::stat(path).map(|(_, t)| t);
     check_all(&text, key, written)
@@ -577,23 +604,18 @@ pub(super) fn read(path: &Path, key: &Key) -> Option<(usize, Vec<PathBuf>, Vec<S
 /// Whether the stamp `text`, written at `written` (nanoseconds since 1970), still describes the
 /// build configured by `key`: `Some(objects)` when everything it records is unchanged.
 pub(crate) fn check(text: &str, key: &Key, written: Option<u128>) -> Option<usize> {
-    check_all(text, key, written).map(|(objects, _, _)| objects)
+    check_all(text, key, written).map(|kept| kept.objects)
 }
 
-/// [`check`], with what [`read`] needs too, in one pass over the text: the std cache's objects
-/// (the `std` entries) and the system libraries of the program's C functions.
-fn check_all(
-    text: &str,
-    key: &Key,
-    written: Option<u128>,
-) -> Option<(usize, Vec<PathBuf>, Vec<String>)> {
+/// [`check`], with what [`read`] needs too, in one pass over the text.
+fn check_all(text: &str, key: &Key, written: Option<u128>) -> Option<Kept> {
     let mut lines = text.lines();
     (lines.next()? == HEADER).then_some(())?;
     (lines.next()?.strip_prefix("key ")? == key.hex()).then_some(())?;
     let objects = lines.next()?.strip_prefix("objects ")?.parse().ok()?;
     lines.next()?.strip_prefix("outside ")?;
     let c_libs = lines.next()?.strip_prefix("c-libs ")?;
-    let c_libs = c_libs.split_whitespace().map(String::from).collect();
+    let said = lines.next()?.strip_prefix("said ")?;
     let (dirs, first) = dir_table(&mut lines);
     let mut std = vec![];
     let mut rest = first.into_iter().chain(lines.by_ref());
@@ -606,7 +628,13 @@ fn check_all(
         if let Some(n) = line.strip_prefix("end ") {
             // Whole: as many entries as it says, and nothing after.
             (n.parse() == Ok(entries)).then_some(())?;
-            return rest.next().is_none().then_some((objects, std, c_libs));
+            rest.next().is_none().then_some(())?;
+            return Some(Kept {
+                objects,
+                std,
+                c_libs: c_libs.split_whitespace().map(String::from).collect(),
+                said: said.to_string(),
+            });
         }
         let (head, path) = line.split_once('\t')?;
         let path = match path.strip_prefix('~') {

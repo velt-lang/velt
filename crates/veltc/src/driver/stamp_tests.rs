@@ -33,6 +33,7 @@ fn render_of(sm: &SourceMap, seen: &Seen, link_inputs: &[PathBuf]) -> String {
         outside: "-",
         generator_inputs: &[],
         c_libs: &[],
+        said: "-",
     };
     render(&Key::of(&[b"opts"]), sm, &built)
 }
@@ -178,6 +179,7 @@ fn a_generated_root_is_left_to_the_key() {
         outside: "-",
         generator_inputs: &[],
         c_libs: &[],
+        said: "-",
     };
     let stamp = render(&key, &sm, &built);
     assert!(!stamp.contains("harness.velt"));
@@ -207,18 +209,20 @@ fn std_objects_are_linked_again_and_must_stay_as_they_were() {
         outside: "-",
         generator_inputs: &[],
         c_libs: &[],
+        said: "-",
     };
     let stamp = render(&key, &SourceMap::new(), &built);
     let path = tmp.path().join("app.build-stamp");
     std::fs::write(&path, &stamp).unwrap();
-    let (objects, std, _) = read(&path, &key).unwrap();
-    assert_eq!((objects, std), (1, vec![vpm::relpath::absolute(&member)]));
+    let kept = read(&path, &key).unwrap();
+    let member_at = vpm::relpath::absolute(&member);
+    assert_eq!((kept.objects, kept.std), (1, vec![member_at]));
     set(&member, std::time::SystemTime::now());
-    assert_eq!(read(&path, &key), None, "touched");
+    assert!(read(&path, &key).is_none(), "touched");
     set(&member, old);
     assert!(read(&path, &key).is_some());
     std::fs::remove_file(&member).unwrap();
-    assert_eq!(read(&path, &key), None, "removed");
+    assert!(read(&path, &key).is_none(), "removed");
 }
 
 /// A build after a change reuses the hashes the old stamp has for the files that still have the
@@ -321,6 +325,37 @@ fn the_host_is_part_of_the_key() {
     assert_ne!(key(&edge), key(&other));
 }
 
+/// The package graph is made before the build notes the manifests it came from (`note_project`). One
+/// changed in between is noted as it is now: the program made of the old graph isn't the one the next
+/// build, whose graph is of the new manifest, asks for (#7750).
+#[test]
+fn a_manifest_changed_after_the_graph_was_made_builds_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = |level: &str| {
+        let text = format!(
+            "export const pkg: Package = {{ name: \"app\", version: \"0.1.0\", define: {{ LEVEL: \"{level}\" }} }};\n"
+        );
+        std::fs::write(dir.path().join("package.velt"), text).unwrap();
+    };
+    let opts = || BuildOptions {
+        input: dir.path().join("src/main.velt"),
+        packages: Some(vpm::local::graph(dir.path(), None).unwrap()),
+        ..Default::default()
+    };
+    let key = |o: &BuildOptions| options_key(o, Backend::Cranelift);
+    let stamp_of = |o: &BuildOptions| {
+        let (_, seen) = vpm::probe::record(|| note_project(o));
+        check_text(&key(o), &SourceMap::new(), &seen, &[])
+    };
+    manifest("1");
+    let first = opts();
+    let settled = stamp_of(&first);
+    assert!(check(&settled, &key(&opts()), LATER).is_some());
+    manifest("2");
+    let stamp = stamp_of(&first);
+    assert!(check(&stamp, &key(&opts()), LATER).is_none());
+}
+
 /// An unchanged build isn't checked, and the check finds the C libraries: its link gets them from
 /// the stamp.
 #[test]
@@ -341,10 +376,11 @@ fn the_c_libraries_are_handed_back() {
             outside: "-",
             generator_inputs: &[],
             c_libs: &libs,
+            said: "-",
         };
         let path = dir.path().join("a.build-stamp");
         write(&path, &render(&key, &sm, &built)).unwrap();
-        assert_eq!(read(&path, &key).unwrap().2, libs);
+        assert_eq!(read(&path, &key).unwrap().c_libs, libs);
     }
 }
 

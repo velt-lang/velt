@@ -76,8 +76,10 @@ pub(super) fn write(
     let mut entries: Vec<String> = vec![];
     for text in stamps {
         // A harness with no build stamp, or one whose entries aren't known (it never matches),
-        // would leave the member stamp recording less than the run read.
-        let Some(lines) = text.and_then(stamp::entry_lines) else {
+        // would leave the member stamp recording less than the run read. One that warned has to
+        // warn again, which a skipped package doesn't.
+        let quiet = text.filter(|t| stamp::said_nothing(t));
+        let Some(lines) = quiet.and_then(stamp::entry_lines) else {
             remove(root);
             return;
         };
@@ -144,6 +146,24 @@ mod tests {
         write(root, &args, 3, &[Some(&build_stamp(&exe))], &[]);
         assert_eq!(up_to_date(root, &args), Some(3));
         write(root, &args, 3, &[None], &[]);
+        assert_eq!(up_to_date(root, &args), None);
+    }
+
+    /// The workspace command skips a package with a member stamp, and its warnings with it.
+    #[test]
+    fn a_harness_that_warned_leaves_no_member_stamp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let exe = root.join("target").join("velt").join("test").join("h");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "one").unwrap();
+        let args = [OsString::from("test")];
+        let quiet = build_stamp(&exe);
+        write(root, &args, 1, &[Some(&quiet)], &[]);
+        assert_eq!(up_to_date(root, &args), Some(1));
+        let warned = quiet.replacen("\nsaid -\n", "\nsaid {}\n", 1);
+        assert_ne!(warned, quiet);
+        write(root, &args, 1, &[Some(&quiet), Some(&warned)], &[]);
         assert_eq!(up_to_date(root, &args), None);
     }
 

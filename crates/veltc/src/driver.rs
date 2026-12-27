@@ -46,6 +46,7 @@ mod warm;
 pub(crate) use units_pay::{apart as rounds_apart, check_starts};
 pub use warm::{compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
+mod stamp_said;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
     decline_library, library_runs, prebuilt_library_entries, prebuilt_library_files,
