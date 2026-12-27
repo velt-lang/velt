@@ -447,7 +447,7 @@ fn bounded(cx: &mut Ctx, g: DefId, t: TyId) -> TyId {
     let args: Vec<TyId> = (bounds.into_iter().enumerate())
         .map(|(n, b)| cx.ty.intern(b.unwrap_or(TyKind::Param(n as u32))))
         .collect();
-    cx.ty.subst(t, &args)
+    cx.subst(t, &args)
 }
 
 /// The types of what the closures the program makes captured that a function type with parameters
