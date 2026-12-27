@@ -35,6 +35,37 @@ function read(path: string): string throws VpmError {
   }
 }
 
+/** What to do about the package `p` of an older release, which has moved to `moved`. `file` has it. */
+function movedNote(p: OlderPackage, moved: string, file: string): string {
+  return (
+    `note: \`${p.name}\` of velt ${p.tag} has moved to ${DATABASES} and is now \`${moved}\`: take ` +
+    `this entry out of ${file}, run \`velt add ${moved}\`, and import from "${moved}"`
+  );
+}
+
+/**
+ * `why` the packages at `roots` can't be installed, and after it what to do about those of velt's own that
+ * have moved since: an older release's may be one that this velt can't install at all. `releaseTag` is
+ * this velt's, "" for one that is no release.
+ */
+export function withMoved(why: VpmError, roots: string[], releaseTag: string): VpmError {
+  const notes: string[] = [];
+  for (const root of roots) {
+    try {
+      const { packages } = withReleaseTags(read(join(root, MANIFEST_FILE)), releaseTag);
+      for (const p of packages) {
+        const note = p.moved == null ? "" : `\n${movedNote(p, p.moved, MANIFEST_FILE)}`;
+        if (note != "" && !notes.includes(note)) {
+          notes.push(note);
+        }
+      }
+    } catch (e) {
+      // What is wrong with the manifest is `why` already.
+    }
+  }
+  return notes.length == 0 ? why : new VpmError(why.message + notes.join(""));
+}
+
 /** The manifests of an update with velt's own packages in them. */
 export class ReleaseTags {
   private readonly releaseTag: string;
@@ -131,14 +162,11 @@ export class ReleaseTags {
         this.manifests.length == 1 || name != MANIFEST_FILE
           ? name
           : `${basename(dirname(m.path))}/${name}`;
-      for (const { name, tag, moved } of m.packages) {
-        if (moved == null) {
-          status("Updated", `\`${name}\` from ${tag} to ${this.releaseTag} in ${file}`);
+      for (const p of m.packages) {
+        if (p.moved == null) {
+          status("Updated", `\`${p.name}\` from ${p.tag} to ${this.releaseTag} in ${file}`);
         } else {
-          line(
-            `note: \`${name}\` of velt ${tag} has moved to ${DATABASES} and is now \`${moved}\`: take ` +
-              `this entry out of ${file}, run \`velt add ${moved}\`, and import from "${moved}"`,
-          );
+          line(movedNote(p, p.moved, file));
         }
       }
       if (m.raised != null) {
