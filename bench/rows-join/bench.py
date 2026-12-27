@@ -6,7 +6,7 @@ import subprocess,os,sys,json,re,time,resource,shutil,signal,glob,statistics as 
 D='/home/user/b9'; N=int(sys.argv[1]); KINDS=sys.argv[2].split(','); PS=sys.argv[3].split(','); TAG=sys.argv[4] if len(sys.argv)>4 else 'x'
 R=D+'/r060/velt-0.6.0-x86_64-unknown-linux-gnu/bin/velt'; J=os.environ.get('JOIN',D+'/pk/join')+'/bin/velt'
 SIDES=dict(s.split('=') for s in os.environ['SIDES'].split()) if 'SIDES' in os.environ else {'0.6.0':R,'0.6.0b':R,'join':J,'join+p':J}
-P={'http_hello':('examples/http_hello.velt',8080),'todo-api':('examples/todo_api.velt',8090),'chat-server':('bench/chat/velt/server.velt',8124),**{k:(f'small/{k}.velt',0) for k in ('hello','wordfreq','regex','readfile')}}
+P={'http_hello':('examples/http_hello.velt',8080),'todo-api':('examples/todo_api.velt',8090),'chat-server':('bench/chat/velt/server.velt',8124),'regex-server':('examples/regex_server.velt',8070),**{k:(f'small/{k}.velt',0) for k in ('hello','wordfreq','regex','readfile')}}
 Z=glob.glob(D+'/zighome/cache/zig/*/*/zig')[0]; PROG=D+'/prog'; BINS=(D+'/r060/',D+'/pk/')
 tree=lambda c:f'{D}/T/{c}'; home=lambda c:f'{D}/H/{c}'
 def env(c,p,stats=False):
@@ -15,7 +15,7 @@ def env(c,p,stats=False):
     if stats: e['VELT_STD_OBJECT_STATS']='1'
     if p=='chat-server': e['VELT_NATIVE_FROM_SOURCE']='1'
     if c.endswith('-always'): e['VELT_UNITS']='always'
-    elif c in ('new+p','fin+p','rx+p','b17+p'): e.update(VELT_UNITS_RELEASE='v0.6.0',GIT_CONFIG_GLOBAL=D+'/gitconfig-'+c.split('+')[0])
+    elif c in ('new+p','fin+p','rx+p','b17+p','j2+p'): e.update(VELT_UNITS_RELEASE='v0.6.0',GIT_CONFIG_GLOBAL=D+'/gitconfig-'+c.split('+')[0])
     elif '+' in c: e.update(VELT_UNITS_PACKAGES='all' if '+a' in c else '1',GIT_CONFIG_GLOBAL=D+('/gitconfig-page' if c.startswith('page') else '/gitconfig-p'))
     e.update(XENV); return e
 def left():
@@ -57,6 +57,7 @@ def answers(c,p,mark):
     log=open(w+'/log','w'); q=subprocess.Popen([out]+([str(port)] if p=='chat-server' else []),cwd=w,stdout=log,stderr=log,env=dict(os.environ,DB=w+'/chat.db')); time.sleep(.4)
     try:
         if p=='http_hello': ok=curl(f'http://127.0.0.1:{port}/')=='Hello, World!'
+        elif p=='regex-server': open(w+'/notes.txt','w').write('from 1999 to 2024, 7 times'); ok=curl(f'http://127.0.0.1:{port}/years/12')=='{"page":"12","years":["1999","2024"],"text":"from N to N, N times"}' and curl(f'http://127.0.0.1:{port}/x')=='not found'
         elif p=='todo-api': ok='"title":"a"' in curl('-XPOST','-H','content-type: application/json','-d','{"title":"a"}',f'http://127.0.0.1:{port}/todos') and '"title":"a"' in curl(f'http://127.0.0.1:{port}/todos')
         else: s=subprocess.run(['python3',PROG+'/bench/chat/smoke.py',str(port)],capture_output=True,text=True,env=dict(os.environ,no_proxy='*')).stdout; ok='56/56 checks passed' in s
         alive=q.poll() is None

@@ -32,3 +32,5 @@ its parent d476e57ddc. `rx1` to `rx3`: a074050077 beside 1a9637638d. `stages-bui
 builds by std's unit, which `fit.py` sets against the functions looked at and left to the unit.
 
 `b17go.sh`: the rows of 38e1086a9d against 0.6.0 and 1a9637638d (`lists/b17a.json` small programs, `lists/b17b.json` servers by path and by tag; read them with `sure.py`). `st17.sh`: a build against a check, by stages and passes (`lists/build-against-check-38e1086a9d.txt`, with what is open). `iow.sh` beside the rounds tells when the disk stood still. `bc.sh`: the rows of cf97d89bbd (`lists/bc*.json`).
+
+`j2.sh`: the rows of 3bdd0410ff against 0.6.0 with 38e1086a9d beside them (`lists/table-3bdd0410ff.txt`; `j2+p` is the server by tag), with `regex_server.velt`, a server that reads a file and uses regular expressions (copied to `examples/` of each tree). `first3.py` and `first4.py`: first builds in an empty home and the edit after them (`lists/first-3bdd0410ff.txt`).

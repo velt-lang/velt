@@ -1,0 +1,17 @@
+// A small server that reads a file and goes through it with regular expressions.
+import { serve } from "http-server";
+import { readFile } from "velt/fs";
+
+async function main() {
+  const server = await serve({ port: 8070 }, async (req: Request): Promise<Response> => {
+    const url = new URL(req.url);
+    const page = url.pathname.match(/^\/years\/(\d+)$/);
+    if (page == null) {
+      return new Response("not found", { status: 404 });
+    }
+    const text = await readFile("notes.txt");
+    const years = text.match(/\b\d{4}\b/g) ?? [];
+    return Response.json({ page: page[1], years, text: text.replace(/\d+/g, "N") });
+  });
+  console.log(`listening on http://127.0.0.1:${server.port}`);
+}
