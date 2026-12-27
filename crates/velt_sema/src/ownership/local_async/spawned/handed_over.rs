@@ -6,7 +6,7 @@
 //!   body waits for anything, and the task always reads that part after it waited; or the task asks
 //!   for it in the condition of a loop that waits (`while (!st.stop)`), and is awaited only later.
 //! - **after an install on the workers** (`const inst = installOnWorkers(() => c.n); c.n = 1;`), when
-//!   what was installed is used after the change ([`installed`]).
+//!   a task that calls the function is started after the change ([`installed`]).
 //! - **of what a `Mutex` gave back** (`const d = m.with((v) => v); d.n = 1;`): a change of the copy
 //!   that nothing reads, nor the result of.
 //!
