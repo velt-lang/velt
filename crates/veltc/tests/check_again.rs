@@ -315,6 +315,16 @@ fn a_changed_manifest_lockfile_or_setting_is_checked() {
     ] {
         assert!(!t.ask("cache", &other).again, "{other:?}");
     }
+    // Where the packages are checked, with std or with the program: each has an answer of its own.
+    for (name, value) in [
+        ("VELT_UNITS_PACKAGES", "off"),
+        ("VELT_UNITS_PACKAGES", "all"),
+        ("VELT_UNITS_RELEASE", "v0.6.0"),
+    ] {
+        let other = all.clone().with(name, value);
+        assert!(!t.ask("cache", &other).again, "{name}={value}");
+        assert!(t.ask("cache", &other).again, "{name}={value}");
+    }
     // Settings that print or try something, and the ways of asking that are never kept.
     for other in [
         all.clone().with("VELT_SEMA_TIMINGS", "1"),
