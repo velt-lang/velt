@@ -1,0 +1,13 @@
+0.6.0: warm-up 7.7..7.9 s, then background 0.0 s, home 16 MB
+roots: warm-up 6.0..6.1 s, then background 1.8 s, home 44 MB
+hand: warm-up 5.4..5.4 s, then background 2.2 s, home 38 MB
+http_hello   (b) warmed with std, first build  0.6.0    556 (542..563)  roots    599 (590..604)  hand    485 (482..504)
+http_hello   (c) after another server          0.6.0    507 (496..515)  roots    473 (470..483)  hand    488 (470..515)
+   functions from the cache in (b): {'roots': [('1885', '1977')], 'hand': [('1903', '1977')]}
+regex-server (b) warmed with std, first build  0.6.0    573 (539..577)  roots    758 (752..791)  hand    653 (646..655)
+regex-server (c) after another server          0.6.0    515 (492..530)  roots    629 (627..635)  hand    656 (632..674)
+   functions from the cache in (b): {'roots': [('2432', '2652')], 'hand': [('2367', '2652')]}
+todo-api     (b) warmed with std, first build  0.6.0    598 (578..611)  roots    649 (647..664)  hand    554 (546..561)
+todo-api     (c) after another server          0.6.0    539 (519..542)  roots    549 (544..556)  hand    562 (545..565)
+   functions from the cache in (b): {'roots': [('2211', '2320')], 'hand': [('2257', '2320')]}
+B2END

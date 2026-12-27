@@ -1,0 +1,18 @@
+A MADE-UP PROGRAM WITH THE VARIANTS (exports as values, plus serve's plain variant; std-only warm-up beside it; nothing named; main = 3bdd0410ff; 5 rounds in turn, quiet machine, medians, ms). hand = the hand-written servers of today.
+                 row (b), first build in a warmed home          row (c), after another server     functions found in (b)
+                 0.6.0  std alone  values  VARIANTS  hand       0.6.0  VARIANTS  hand             VARIANTS        hand
+ http_hello      556    661        642     599       485        507    473       488              1,885 of 1,977  1,903
+ regex-server    573    820        803     758       653        515    629       656              2,432 of 2,652  2,367
+ todo-api        598    715        699     649       554        539    549       562              2,211 of 2,320  2,257
+ (std alone and values are from the run before; its 0.6.0 was 563 / 595 / 607)
+Found by lines of lowered code, compared as text (stricter than the cache's key, so read it as a lower bound): std alone 36 / 58 / 35 %, with the variants 78 / 68 / 74 %.
+The warm-up with it: 6.0 s and then 1.8 s in the background, 44 MB (0.6.0: 7.8 s, 16 MB; std alone 5.4 s, 15 MB).
+SO COMPILING IS SOLVED: as many functions are found as with the hand-written servers. The rest of the difference is ONE stage, the check: 283 against 183 ms (http_hello), 308 against 208 (regex-server). The hand-written servers left a unit of std WITH http-server in it that these programs find; the made-up program's unit isn't found ('no unit on disk with the program's packages'), I think because it loads other modules of the package, not proved. That is cloud-31854337's piece: a unit made at install has to be found by a program that uses only a part of the package.
+WHAT EACH PART IS WORTH, by these stages: the unit 100 ms; the start 30 to 45 ms for http_hello and todo-api and about 130 to 150 for regex-server (measured this afternoon as `start`). Added up, reckoned and NOT measured together: http_hello about 460, regex-server about 520, todo-api about 510 ms in (b), against 556 / 573 / 598. So the three together (functions by variants, unit, start) should put row (b) under 0.6.0 for all three, and none of them alone does.
+NUMBER OF ROOTS: not measured for a package with many variants. http-server: 13 exported functions, 4 variants each of serve and serveHttp. I would cap the roots (say 64) and say so when it bites.
+
+STATE, all pushed:
+- claude/first-build-lowers-once (336e025c9 and one test after it, on main 59a6835db6): the start. Goldens forced to start so: ~9,500, output right everywhere, 2 budgets of heap blocks over. As it is it's made from `velt cache warm`'s servers by the package's name; the core (starter.rs, last_counted.rs) stays, who makes it changes: the background build after an install, for each package with fixed contents.
+- claude/no-packages-in-toolchain (on the same main): points 1 and 2, with the std-only warm-up programs; not built or tested yet, must not land alone.
+- claude/first-build-rows-wip, bench/first-build: every script and row.
+NEXT is the feature itself: the compiler makes that program up (exports and their variants), builds it after install in the background, leaves functions, start and unit. A new piece of a day or so. My own context is very long by now, so each step of mine costs the subscription much more than a fresh session's would. I propose that a new session takes it from these notes, and I hand over properly; if you'd rather I go on, say so and I do.
