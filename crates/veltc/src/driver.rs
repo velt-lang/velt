@@ -24,6 +24,7 @@ pub(crate) mod memory;
 mod one_go;
 mod optimize;
 mod options;
+mod other_release;
 mod output;
 pub(crate) mod outside;
 mod packages_left_out;
@@ -133,6 +134,8 @@ pub struct Session {
     pub std_files: Vec<velt_common::FileId>,
     /// The key std's unit is kept on disk under, found once (`units_key::units_std_key`).
     pub units_key: Option<u64>,
+    /// The packages that are of another release than this velt (`other_release`).
+    pub other_releases: Vec<other_release::OtherRelease>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
     pub std_file_list: Option<(PathBuf, Vec<PathBuf>)>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
@@ -277,13 +280,11 @@ impl Session {
         self.diagnostics.iter().any(|d| d.is_error())
     }
 
-    /// All diagnostics rendered, separated by one blank line (empty if none).
+    /// All diagnostics rendered, separated by one blank line (empty if none), after what is to be
+    /// said of packages of another release that have errors.
     pub fn render_diagnostics(&self) -> String {
-        let parts: Vec<String> = self
-            .diagnostics
-            .iter()
-            .map(|d| d.render(&self.sm))
-            .collect();
+        let mut parts = other_release::said(self);
+        parts.extend(self.diagnostics.iter().map(|d| d.render(&self.sm)));
         parts.join("\n\n")
     }
 
@@ -335,6 +336,7 @@ fn load_modules(
     scope: &CheckScope,
 ) -> Result<loader::Loaded, BuildError> {
     stamp::check_fetched(opts).map_err(BuildError::Failed)?;
+    sess.other_releases = other_release::of(opts);
     let t = Instant::now();
     let reported = sess.diagnostics.len();
     let loaded = all_std::load(sess, opts, scope)?;
