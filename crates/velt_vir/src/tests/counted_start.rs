@@ -98,7 +98,7 @@ fn a_build_whose_first_pass_missed_an_error_gives_the_same_program() {
 
 /// `P` is counted in the first version, which links two of them. In the second one nothing
 /// shares one, but the glue that its counting brings does, so its count is its own reason.
-pub(super) const LINKED: &str = "interface I { next(): I | null; id: number }
+const LINKED: &str = "interface I { next(): I | null; id: number }
 class P implements I { id = 1; q: I | null = null; next(): I | null { return this.q; } }
 function main() {
   const p = new P();

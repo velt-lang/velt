@@ -22,11 +22,14 @@ impl Cx<'_> {
         }
     }
 
-    /// Something was noted that the next pass has and this one doesn't: a pass that started from
-    /// another build's types, and may have been the only one, isn't the last then. What it builds from
+    /// Something was noted that the next pass has and this one doesn't: a pass that started from what
+    /// other programs count, and may have been the only one, isn't the last then. What it builds from
     /// here on is thrown away ([`Cx::sketches`]). A build from nothing meets a type to count sooner.
+    ///
+    /// Only for time: not all that can be new says so here. The rest is found when the pass closes,
+    /// which compares everything.
     fn note_new(&mut self) {
-        if self.from_start {
+        if self.borrowed_start {
             self.facts.unmet.set();
         }
     }

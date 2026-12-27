@@ -10,7 +10,7 @@
 //! or the package's, an object type only when every one counts it. What it has too much is counted
 //! without need (`crate::lower_started`). So what would bring a part of std, or make the program
 //! another one, is taken only where all of them have it (flags, the names std asks for), or not at
-//! all: proxies, locks, weak references, the `await` steps left out, and what the programs asked for.
+//! all: proxies, locks, shaped records, weak references, the `await` steps left out, and what the programs asked for.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -24,6 +24,9 @@ use super::{Counted, CountedSeed};
 /// Which of [`Counted::types`] are locks' and what they hold, and which of [`Counted::defs`].
 const LOCK_TYPES: [usize; 2] = [5, 6];
 const LOCK_DEFS: usize = 3;
+/// Which of [`Counted::types`] are the shaped records: which types are taken for one is found of a
+/// program as a whole (`Cx::shaped_found`).
+const SHAPED: usize = 11;
 /// Which of [`Counted::types`] are the classes something makes: a fact of a whole program.
 const BUILT: usize = 13;
 
@@ -151,7 +154,7 @@ impl CountedSeed {
             (each.filter(|n| shared_def(n, package)).cloned()).collect()
         };
         let types = (0..first.types.len()).map(|i| match i {
-            i if LOCK_TYPES.contains(&i) => BTreeSet::new(),
+            i if i == SHAPED || LOCK_TYPES.contains(&i) => BTreeSet::new(),
             BUILT => in_all(&using, |s| s.types.get(i)),
             _ => types_of(i),
         });

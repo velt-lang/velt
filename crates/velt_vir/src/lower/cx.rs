@@ -110,8 +110,8 @@ pub(super) struct Cx<'h> {
     /// The pass may leave out what only the program needs once it can't be the last
     /// ([`Cx::sketches`]).
     pub(super) may_sketch: bool,
-    /// The pass started from the counted types of another build (`LowerOptions::counted_seed`).
-    pub(super) from_start: bool,
+    /// The pass started from what other programs count (boxing/seed/starter.rs).
+    pub(super) borrowed_start: bool,
     /// The functions built as their calls alone since then (`VELT_LOWER_PROFILE`).
     pub(super) sketched: usize,
     /// Who got an answer in this pass that turned since (late_answers.rs).

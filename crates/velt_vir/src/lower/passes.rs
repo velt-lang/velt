@@ -250,7 +250,7 @@ fn lower_passes<'h>(
         cx.debug_std = opts.debug_std;
         if let (0, Some(seed)) = (pass, opts.counted_seed) {
             seeded = !seed.is_empty();
-            cx.from_start = seeded;
+            cx.borrowed_start = seeded && seed.borrowed;
             counted = cx.with_seed(counted, seed);
             cx.boxing = counted.clone();
         }
@@ -307,7 +307,8 @@ fn lower_passes<'h>(
         let mut next = cx.close_boxing();
         let too_early = cx.with_traced(&mut counted, &next);
         // Not where the pass's context or its types are kept for a later version.
-        if next != counted && !keep && !want_seed {
+        // What a build after an edit starts from has them all but for the edit's.
+        if next != counted && !keep && !want_seed && (!seeded || cx.borrowed_start) {
             if let Some(complete) = cx.kept_but_interior(&next) {
                 if profile {
                     let n = cx.late.again;

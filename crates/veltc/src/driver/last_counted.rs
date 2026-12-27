@@ -115,7 +115,8 @@ fn entry(cache: &velt_build_cache::Cache, key: &Key) -> Option<Entry> {
     Entry::from_text(&text)
 }
 
-/// The starter of `package`.
+/// The starter of `package`, whichever version of it a program uses: what it names that another version
+/// lacks is left out, and what that one has more is found.
 fn starter_of(cache: &velt_build_cache::Cache, target: &str, package: &str) -> Option<CountedSeed> {
     let text = cache.get_key(STARTER, &key(target, package.as_bytes()))?;
     CountedSeed::starter_from_text(std::str::from_utf8(&text).ok()?)
