@@ -9,6 +9,9 @@
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::pack::now_minutes;
 
 /// The count's file.
 const SIZE: &str = "size";
@@ -22,6 +25,9 @@ pub(crate) struct Size {
     bytes: u64,
     /// Bytes the last collection left of what it found.
     left: u64,
+    /// When it was, in minutes since 1970; 0 when that isn't known: a new count, or one written by
+    /// a velt that kept two numbers.
+    looked: u32,
 }
 
 impl Size {
@@ -35,21 +41,37 @@ impl Size {
         }
     }
 
+    /// Whether a collection looked at every entry less than `ago` ago and left them under `limit`
+    /// (one that could not looks again each hour).
+    pub(crate) fn is_known_under(self, limit: u64, ago: Duration) -> bool {
+        let since = now_minutes().saturating_sub(self.looked);
+        self.left <= limit && u64::from(since) * 60 < ago.as_secs()
+    }
+
     fn parse(text: &str) -> Option<Size> {
-        let mut numbers = text.split_whitespace().map(str::parse);
-        let (bytes, left) = (numbers.next()?.ok()?, numbers.next()?.ok()?);
-        Some(Size { bytes, left })
+        let mut numbers = text.split_whitespace();
+        let (bytes, left) = (numbers.next()?.parse().ok()?, numbers.next()?.parse().ok()?);
+        let looked = numbers.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+        Some(Size {
+            bytes,
+            left,
+            looked,
+        })
     }
 }
 
 /// Starts the count at nothing where there is none: whether this process did. For a cache that holds
-/// nothing yet (its first builds need no look at every shard, about 2 ms of each on a CI run), and
-/// before one without a count is measured. `false` too where it can't be written.
-pub(crate) fn start(dir: &Path) -> bool {
+/// nothing yet (`is_new`; its first builds need no look at every shard, about 2 ms of each on a CI
+/// run), and before one without a count is measured: until that is done nobody has looked at its
+/// entries, also when the build is killed meanwhile. `false` too where it can't be written.
+pub(crate) fn start(dir: &Path, is_new: bool) -> bool {
     let mut started = false;
     let size = update(dir, |size| {
         started = size.is_none();
-        size.or(Some(Size::default()))
+        size.or(Some(Size {
+            looked: if is_new { now_minutes() } else { 0 },
+            ..Size::default()
+        }))
     });
     started && size.is_some()
 }
@@ -86,6 +108,7 @@ pub(crate) fn settle(dir: &Path, before: Option<Size>, found: u64, now: u64) {
         Some(Size {
             bytes: now.saturating_add(since),
             left: now.min(found),
+            looked: now_minutes(),
         })
     });
 }
@@ -100,7 +123,7 @@ fn update(dir: &Path, change: impl FnOnce(Option<Size>) -> Option<Size>) -> Opti
     let old = Size::parse(&text);
     let size = change(old);
     if size != old {
-        let text = size.map(|s| format!("{} {}\n", s.bytes, s.left));
+        let text = size.map(|s| format!("{} {} {}\n", s.bytes, s.left, s.looked));
         file.set_len(0).ok()?;
         file.seek(SeekFrom::Start(0)).ok()?;
         file.write_all(text.unwrap_or_default().as_bytes()).ok()?;

@@ -17,6 +17,8 @@
 //!   the importer) is a change, and where each symbolic link to an npm package led; and the
 //!   manifests and lockfile the package graph came from, with the workspace's file, member
 //!   listings and lockfile when the package is in one;
+//! - the C headers its declarations were checked against and its constants read from, by content hash
+//!   alone (`native/headers/digest.rs` knows an unchanged one's without reading it);
 //! - extra inputs of the link, by size and time;
 //! - how many objects the build made, and at the end how many entries it has, so a stamp cut
 //!   short is no stamp. It is written to a temporary file and renamed into place;
@@ -441,7 +443,7 @@ pub(crate) fn inputs_text(
     render(&Key::of(&[b"generator host inputs"]), sm, &built)
 }
 
-/// The entries of stamp `text` that say what a generator host's build read (`file`, `dir`,
+/// The entries of stamp `text` that say what a generator host's build read (`file`, `c-file`, `dir`,
 /// `probe` and `real`): what the program's stamp and the caches built on the generators' output
 /// check. A stamp whose entries aren't known (none, or a path with a line break) can't say what
 /// the generators read: one entry that never matches (naming `what`) stands for them. An empty
@@ -450,7 +452,7 @@ pub(crate) fn generator_inputs_of(text: &str, what: &Path) -> Vec<String> {
     match entry_lines(text) {
         Some(lines) => (lines.into_iter())
             .filter(|l| {
-                ["file ", "dir ", "probe ", "real "]
+                ["file ", "c-file ", "dir ", "probe ", "real "]
                     .iter()
                     .any(|k| l.starts_with(k))
             })
@@ -594,6 +596,7 @@ fn check_all(
                 let recorded = fields.next().zip(fields.next());
                 file_unchanged(path, hash, recorded, written)
             }
+            "c-file" => crate::native::c_stamp_entry_holds(path, fields.next()?),
             "dir" => probe::listing_hash(path).as_deref() == Some(fields.next()?),
             "probe" => {
                 let mut letter = fields.next()?.chars();

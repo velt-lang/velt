@@ -105,6 +105,50 @@ const ITERATES_UNDER_A_LOCK: [(&str, &str); 3] = [
     ("Set<number>([1])", "some((x) => x > 0) ? 1 : 0"),
 ];
 
+/// Generated code that is needed through more than calls: a method a dynamic call runs, a closure, a
+/// constructor and a field's default. Every function that may lead to it is looked for then, and of
+/// std's unit only what it says may add something (`generated::demand::of_unit`).
+const LEADS_TO_GENERATED_CODE: [&str; 5] = [
+    "class Rows<T> implements Iterator<string> {
+  constructor(private rows: T[]) {}
+  next(): IteratorResult<string> {
+    const r = this.rows.shift();
+    return r === undefined ? { done: true, value: undefined } : { done: false, value: JSON.stringify(r) };
+  }
+}
+const it: Iterator<string> = new Rows<{ a: number }>([{ a: 1 }]);
+console.log(it.next().value);
+",
+    "function writer<T>(): (x: T) => string {
+  return (x) => JSON.stringify(x);
+}
+const all = [writer<{ a: number }>()({ a: 1 }), ...[2].map(writer<number>())];
+console.log(all.join());
+",
+    "class Kept<T> {
+  text: string;
+  constructor(x: T) { this.text = JSON.stringify(x); }
+}
+console.log(new Map([[\"a\", new Kept<{ b: string }>({ b: \"x\" })]]).get(\"a\")?.text);
+",
+    "interface Named { toString(): string; }
+class Pair<A, B> implements Named {
+  constructor(public a: A, public b: B) {}
+  toString(): string { return JSON.stringify([this.a]) + structuredClone(this.b); }
+}
+const named: Named[] = [new Pair({ x: 1 }, \"y\")];
+console.log(named.map((n) => n.toString().length).join());
+",
+    "interface Sized<T> { get(k: string): T | undefined; has(k: string): boolean; }
+function look<T>(s: Sized<T>): string { return JSON.stringify(s.get(\"a\") ?? null); }
+class Own<V> extends Map<string, V> implements Sized<V> {}
+class Row<T> { data = JSON.parse<{ n: number }>('{\"n\":1}'); constructor(public x: T) {} }
+const own = new Own<{ z: boolean }>();
+own.set(\"a\", { z: true });
+console.log(look(own), new Row(1).data.n);
+",
+];
+
 #[test]
 fn the_walks_std_s_unit_keeps_are_those_of_its_bodies() {
     let tmp = test_dir::TestDir::new();
@@ -137,6 +181,11 @@ fn the_walks_std_s_unit_keeps_are_those_of_its_bodies() {
         );
         std::fs::write(&iterates, text).unwrap();
         programs.push(iterates);
+    }
+    for (i, text) in LEADS_TO_GENERATED_CODE.into_iter().enumerate() {
+        let leads = tmp.path().join(format!("leads{i}.velt"));
+        std::fs::write(&leads, text).unwrap();
+        programs.push(leads);
     }
     assert!(programs.len() > 60, "{}", programs.len());
     let next = std::sync::atomic::AtomicUsize::new(0);

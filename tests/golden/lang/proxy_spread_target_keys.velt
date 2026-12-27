@@ -1,0 +1,11 @@
+// check: no leaks
+// A trap that takes its target as a type spreads the keys the type lacks where the target was an
+// `any` (#7310).
+type D = { y: number };
+const raw: any = JSON.parse('{"y":1,"s":"a long text for the heap"}');
+const p: any = new Proxy(raw, {
+  get(t: D, k: string | symbol): unknown {
+    return k === "all" ? JSON.stringify({ ...t }) : Reflect.get(t, k);
+  },
+});
+console.log(p.all, p.y);

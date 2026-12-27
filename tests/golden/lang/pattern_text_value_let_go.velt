@@ -1,0 +1,179 @@
+// check: no leaks
+// A pattern takes a text out of a value that nothing else names: `add({ name, first })`,
+// `const { name } = row()`. In a program where a function may go to another task, such a value is let
+// go of once its names are bound, and the text stays what it was for each of them: read later, twice, in
+// a function made after it, also when it was made at run time.
+type Row = {
+  readonly name: string;
+  readonly note: string | null;
+  readonly first: (t: string) => string;
+  readonly inner: { readonly text: string; readonly more: readonly string[] };
+  readonly extra?: string;
+};
+
+function row(n: number): Row {
+  const made = `row ${n}`;
+  return {
+    name: made,
+    note: n % 2 === 0 ? `note ${n}` : null,
+    first: (t) => `${t}.${made}`,
+    inner: { text: `inner ${n}`, more: [`more ${n}`, "last"] },
+  };
+}
+
+const ROWS: Row[] = [
+  { name: "literal", note: "written", first: (t) => `${t}!`, inner: { text: "in", more: ["m"] } },
+  row(1),
+  row(2),
+];
+
+const later: (() => string)[] = [];
+
+function keep(go: () => string): void {
+  later.push(go);
+}
+
+class List {
+  readonly keys: string[] = [];
+  add({ name, first }: Row): void {
+    const key = `key.${name}`;
+    keep(() => `${name} ${first("later")}`);
+    this.keys.push(key, name);
+  }
+  all(
+    { name: called, note, extra = `none of ${ROWS.length}`, inner: { text, more } }: Row,
+  ): string {
+    const half = `${called}/${note ?? "-"}`;
+    keep(() => `${called}|${note ?? "no note"}|${text}|${extra}|${more.join("+")}`);
+    return `${half}/${text}/${extra}/${more.length}/${called}`;
+  }
+}
+
+function parts(n: number): [string, (t: string) => string, string | null] {
+  return [`part ${n}`, (t) => `${t}#${n}`, n > 1 ? `third ${n}` : null];
+}
+
+function read(n: number): string {
+  const { name, first, note } = row(n);
+  const [part, call, third] = parts(n);
+  const { inner: { text }, ...rest } = row(n + 10);
+  keep(() => `${name} ${part} ${text} ${rest.name}`);
+  return [
+    name,
+    first("a"),
+    note ?? "null",
+    part,
+    call("b"),
+    third ?? "null",
+    text,
+    rest.name,
+    name,
+  ].join(", ");
+}
+
+const arrow = ({ name, inner: { text } }: Row): string => {
+  const twice = `${name}${name}`;
+  return `${twice} ${text} ${name}`;
+};
+
+async function waits({ name, first }: Row): Promise<string> {
+  await new Promise<void>((done) => {
+    setTimeout(() => done(), 1);
+  });
+  const { note, name: again } = row(name.length);
+  await Promise.resolve();
+  return `${name} ${first("w")} ${again} ${note ?? "null"}`;
+}
+
+/** Functions that change what they captured, given to calls that may wait. */
+async function counted(n: number): Promise<number> {
+  let count = 0;
+  const { more } = { more: (by: number) => (count += by) };
+  await Promise.all(
+    [1, 2, n].map(async (x) => {
+      await Promise.resolve();
+      more(x);
+    }),
+  );
+  return count;
+}
+
+class Failed extends Error {
+  constructor(readonly at: string, readonly say: (t: string) => string) {
+    super(`failed at ${at}`);
+  }
+}
+
+function caught(n: number): string {
+  try {
+    throw new Failed(`place ${n}`, (t) => `${t}${n}`);
+  } catch (e) {
+    const { at, message, say } = e as Failed;
+    return `${at}: ${message} ${say("s")}`;
+  }
+}
+
+// Texts that are only read, never given away.
+function only({ name, note }: Row): string {
+  const n = name.length + (note?.length ?? 0);
+  return `${n} ${name} ${note ?? "null"} ${name}`;
+}
+
+function ofCall(n: number): string {
+  const { name, note, extra = "default" } = row(n);
+  const [part, , third] = parts(n);
+  const size = name.length + part.length + extra.length;
+  return `${size} ${name} ${note ?? "null"} ${part} ${third ?? "null"} ${extra} ${name}`;
+}
+
+function inside(n: number): string {
+  const { name, inner: { text, more: [one, two] } } = row(n);
+  return `${name} ${text} ${one} ${two} ${text} ${name}`;
+}
+
+const reads = ({ name, note: said }: Row): string => `${name}:${said ?? "null"}:${name}`;
+
+function given({ name, first }: Row): string {
+  const run = (go: () => string): string => go();
+  const said = run(() => `${name} ${first("run")}`);
+  return `${said} ${name}`;
+}
+
+class Box {
+  constructor(readonly name: string, readonly call: (t: string) => string) {}
+}
+
+function boxed(n: number): string {
+  const { name, call } = new Box(`box ${n}`, (t) => t + n);
+  return `${name} ${call("c")} ${name}`;
+}
+
+for (const r of [...ROWS, row(4)]) {
+  console.log(only(r), "|", reads(r), "|", given(r));
+}
+for (const n of [1, 2]) {
+  console.log(ofCall(n), "|", inside(n), "|", boxed(n));
+}
+
+const list = new List();
+for (const r of ROWS) {
+  list.add(r);
+  list.add(r);
+  console.log(list.all(r));
+  console.log(arrow(r), r.name, r.inner.text);
+}
+list.add(row(5));
+console.log(list.all(row(6)), arrow(row(7)));
+for (const { name, note, inner: { text } } of [...ROWS, row(8)]) {
+  keep(() => `${name} ${text}`);
+  console.log(name, note, text);
+}
+console.log(read(1));
+console.log(read(2));
+console.log(await waits(ROWS[0]), "|", await waits(row(9)));
+console.log(await counted(3), caught(4));
+console.log(list.keys.join(","));
+for (const go of later) {
+  console.log(go());
+}
+console.log(ROWS.map((r) => `${r.name} ${r.first("f")} ${r.inner.text}`).join("; "));
