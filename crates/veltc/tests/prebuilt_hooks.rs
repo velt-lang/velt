@@ -515,6 +515,16 @@ const ALONE: &[(&str, &str, &str)] = &[
         "été-été\n",
     ),
     (
+        "lang_string_half_pos",
+        "console.log(text.split(\"\").length);",
+        "3\n",
+    ),
+    (
+        "lang_string_long_piece",
+        "console.log(`${text},b`.split(\",\")[0]);",
+        "été\n",
+    ),
+    (
         "lang_string_positions",
         "console.log(text.charCodeAt(2));",
         "233\n",
@@ -528,6 +538,11 @@ const ALONE: &[(&str, &str, &str)] = &[
         "lang_string_trim",
         "console.log(` ${text} `.trim());",
         "été\n",
+    ),
+    (
+        "lang_string_two_way",
+        "console.log(text.indexOf(\"té\"));",
+        "1\n",
     ),
 ];
 

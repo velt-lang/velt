@@ -19,6 +19,7 @@ import { ctz64, popcount64 } from "velt/lang/intrinsics/bits";
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 import {
   arrayWithCapacity,
+  hookCall,
   strAsciiWords,
   strByteAt,
   strByteLen,
@@ -26,7 +27,6 @@ import {
   strLoadU8x16,
 } from "velt/lang/intrinsics";
 import { isHalfNeedle, nextUnit, NO_START } from "velt/lang/string/code_units";
-import { halfFindPos, unitsAfter, unitsText, unitText } from "velt/lang/string/half_pos";
 import { findBytes } from "velt/lang/string/needle_scan";
 
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
@@ -126,7 +126,7 @@ function splitUnits(s: string, n: usize, limit: usize): string[] {
   }
   let p: u64 = 0;
   while (out.length < count) {
-    out.push(unitText(s, p));
+    out.push(hookCall("string_unit_text", s, p));
     p = nextUnit(s, p);
   }
   return out;
@@ -137,17 +137,17 @@ function splitHalf(s: string, sep: string, n: usize, m: usize, limit: usize): st
   const out: string[] = [];
   let start: u64 = 0;
   while (true) {
-    const p = halfFindPos(s, sep, start);
+    const p = hookCall("string_half_find", s, sep, start);
     if (p == NO_START) {
       break;
     }
-    out.push(unitsText(s, start, p));
+    out.push(hookCall("string_units_text", s, start, p));
     if (out.length >= limit) {
       return out;
     }
-    start = unitsAfter(s, p, sep, m);
+    start = hookCall("string_units_after", s, p, sep, m);
   }
-  out.push(unitsText(s, start, (n as u64) << 1));
+  out.push(hookCall("string_units_text", s, start, (n as u64) << 1));
   return out;
 }
 

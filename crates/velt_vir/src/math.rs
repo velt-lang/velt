@@ -520,6 +520,16 @@ pub const STR_COMPARE_ENTRY: &str = "velt_hook_str_compare";
 /// [`CHAR_CODE_AT_ENTRY`]): [`Effects::ReadCaching`], as [`CHAR_CODE_AT_ENTRY`].
 pub const CHAR_CODE_AT_FROM_ENTRY: &str = "velt_hook_string_char_code_at_from";
 
+/// The entry points, in their objects, of std's searches of a string that a program calls past its
+/// own short paths (velt/lang/string's two_way.velt and half_pos.velt): [`Effects::ReadOnly`], as
+/// those functions' code is, so that `lines[k].indexOf(x)` still borrows the element.
+pub const STRING_SEARCH_ENTRIES: [&str; 4] = [
+    "velt_hook_string_two_way",
+    "velt_hook_string_two_way_last",
+    "velt_hook_string_half_find",
+    "velt_hook_string_units_after",
+];
+
 /// std's `==` on strings (std/lang/hooks/str_key.velt, the `str_equals` hook), by its qualified
 /// name ([`crate::mangle::mangle`] gives its symbol): a function that only reads, which the
 /// optimizer and the LLVM backend know by name.
@@ -540,7 +550,7 @@ pub fn effects(symbol: &str) -> Effects {
     if symbol == CHAR_CODE_AT_ENTRY || symbol == CHAR_CODE_AT_FROM_ENTRY {
         return Effects::ReadCaching;
     }
-    if symbol == STR_COMPARE_ENTRY {
+    if symbol == STR_COMPARE_ENTRY || STRING_SEARCH_ENTRIES.contains(&symbol) {
         return Effects::ReadOnly;
     }
     // The SIMD operations (`velt_simd_*`, std/simd), which backends expand inline: lane
@@ -662,6 +672,12 @@ mod tests {
         assert_eq!(effects("velt_simd_f32x8_mul_add"), Effects::Any);
         assert_eq!(effects("velt_simd_f32x8_load"), Effects::Any);
         assert_eq!(effects("velt_test_write_str"), Effects::Any);
+        for entry in STRING_SEARCH_ENTRIES {
+            let name = entry.strip_prefix(velt_common::std_hooks::prebuilt::PREFIX);
+            let hook = (velt_common::std_hooks::HOOKS.iter()).find(|h| Some(h.name) == name);
+            assert!(hook.is_some_and(|h| h.prebuilt), "{entry}");
+            assert_eq!(effects(entry), Effects::ReadOnly);
+        }
         assert!(!Effects::Any.writes_nothing_visible());
         assert!(Effects::ReadOnly.writes_nothing_visible());
         assert!(Effects::ReadCaching.writes_nothing_visible());

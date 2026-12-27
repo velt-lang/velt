@@ -71,6 +71,34 @@ macro_rules! with_string_hooks {
             string_to_lower => lang_string_case, "toLowerCase", sig((&string) -> string),
                 bench("string_methods"), prebuilt;
 
+            // The rare paths of the string code above, each behind a call as they are out of line
+            // anyway: a program compiles the short paths around them and calls these in their
+            // objects. Prebuilt, and used by the prebuilt methods as well, whose objects hold them.
+            /// `byteSlice` (velt/lang/string/byte_slice) of more than 22 bytes.
+            string_long_piece => lang_string_long_piece, "longPiece",
+                sig((&string, u64, u64, u64) -> string), bench("string_methods"), prebuilt;
+            /// `byteSlice` of at most 22 bytes of a string that isn't ASCII.
+            string_wide_piece => lang_string_long_piece, "inlinedWide",
+                sig((&string, u64, u64, u64) -> string), bench("string_methods"), prebuilt;
+            /// The first match of a long needle whose candidates keep failing late (needle_scan.velt).
+            string_two_way => lang_string_two_way, "findTwoWay",
+                sig((&string, &string, usize, usize, usize, usize, u64) -> i64), prebuilt;
+            /// The last such match.
+            string_two_way_last => lang_string_two_way, "rfindTwoWay",
+                sig((&string, &string, usize, usize, usize, u64) -> i64), prebuilt;
+            /// `split`'s search for a separator that can match half of a surrogate pair.
+            string_half_find => lang_string_half_pos, "halfFindPos",
+                sig((&string, &string, u64) -> u64), prebuilt;
+            /// The position after such a match.
+            string_units_after => lang_string_half_pos, "unitsAfter",
+                sig((&string, u64, &string, usize) -> u64), prebuilt;
+            /// The text between two such positions.
+            string_units_text => lang_string_half_pos, "unitsText",
+                sig((&string, u64, u64) -> string), prebuilt;
+            /// The text of one code unit at such a position.
+            string_unit_text => lang_string_half_pos, "unitText", sig((&string, u64) -> string),
+                prebuilt;
+
             // velt/text/regex/engine: the engine of regular expressions, behind the address of a block
             // that holds a compiled pattern, which `RegExp` calls by role. Lists of positions come back
             // as the address of a block of words (std/text/regex/words.velt).

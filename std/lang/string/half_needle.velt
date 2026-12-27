@@ -7,10 +7,9 @@
 // on in linear time when they are missing. A needle whose middle is under two bytes (seven bytes
 // at most in all) compares code units at every position (code_units.velt), also linear.
 
-import { noInline, strByteLen } from "velt/lang/intrinsics";
+import { hookCall, noInline, strByteLen } from "velt/lang/intrinsics";
 import { halfCondition, halfStart, unitsFind, unitsRfind } from "velt/lang/string/code_units";
 import { byteToUnit, unitToByte } from "velt/lang/string/positions";
-import { findTwoWay, rfindTwoWay } from "velt/lang/string/two_way";
 
 /** The unit at position `pos` (`byte << 1 | low half`) of `s`. */
 function unitOf(s: string, pos: u64): usize {
@@ -32,7 +31,7 @@ export function halfFind(s: string, needle: string, from: usize): i64 {
   // The middle of a match from unit `from` on starts at that unit's code point or after it.
   let at = (unitToByte(s, from) >> 1) as usize;
   while (at + len <= n) {
-    const k = findTwoWay(s, needle, start, len, at, n, half);
+    const k = hookCall("string_two_way", s, needle, start, len, at, n, half);
     if (k < 0) {
       return -1;
     }
@@ -60,7 +59,7 @@ export function halfIncludes(s: string, needle: string): bool {
   const n = strByteLen(s);
   const len = end - start;
   // From unit 0, `halfFind`'s first match of the middle whose halves are there is its answer.
-  return len <= n && findTwoWay(s, needle, start, len, 0, n, half) >= 0;
+  return len <= n && hookCall("string_two_way", s, needle, start, len, 0, n, half) >= 0;
 }
 
 /** `s.lastIndexOf(needle)` of a half needle up to unit `last`: the last match starting at or
@@ -84,7 +83,7 @@ export function halfRfind(s: string, needle: string, last: usize): i64 {
   const near = ((unitToByte(s, last) >> 1) as usize) + 5;
   let top = near < n - len + 1 ? near : n - len + 1;
   while (top > 0) {
-    const k = rfindTwoWay(s, needle, start, len, top, half);
+    const k = hookCall("string_two_way_last", s, needle, start, len, top, half);
     if (k < 0) {
       return -1;
     }

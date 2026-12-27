@@ -162,6 +162,14 @@ const PURE: &[&str] = &[
     "string_repeat",
     "string_pad_start",
     "string_pad_end",
+    "string_long_piece",
+    "string_wide_piece",
+    "string_two_way",
+    "string_two_way_last",
+    "string_half_find",
+    "string_units_after",
+    "string_units_text",
+    "string_unit_text",
 ];
 
 /// Is prebuilt hook `h` pure ([`PURE`])?

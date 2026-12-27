@@ -1,0 +1,182 @@
+// velt/lang/string (internal): the pieces of `byteSlice` (byte_slice.velt) that are not short ASCII
+// text: a long one, and a short one of a string that isn't ASCII. `byteSlice` calls both through
+// their hooks (`string_long_piece`, `string_wide_piece`), so that a program calls them in their
+// object, compiled once, and compiles only the short pieces' code itself.
+
+import { popcount64 } from "velt/lang/intrinsics/bits";
+import {
+  inline,
+  noInline,
+  share,
+  strAsciiWords,
+  strBorrowedWords,
+  strByteLen,
+  strDataAddress,
+  strFromWords,
+  strLoadPartialU8x16,
+  strStoreWords,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
+import { appendBytes } from "velt/lang/string/append";
+import { block, borrowed, inlined, UNCOUNTED } from "velt/lang/string/byte_slice";
+import { LONE_UNKNOWN } from "velt/lang/string/buffer_alloc";
+import { ownedText } from "velt/lang/string/owned";
+import { loneOf } from "velt/lang/string/text_parts";
+import { countUnits } from "velt/lang/string/unit_count";
+import {
+  FIELD,
+  INLINE,
+  INLINE_MAX,
+  INLINE_LONE,
+  INLINE_WIDE,
+  OFFSET_SHIFT,
+  SHARE_DIVISOR,
+  SLICE,
+  SLICE_HEADER,
+  SLICE_MAX_CAP,
+} from "velt/lang/string/value_bits";
+
+declare function velt_simd_u8x16_splat(x: u8): u8x16;
+declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
+declare function velt_simd_u8x16_and(a: u8x16, b: u8x16): u8x16;
+declare function velt_simd_u8x16_lt(a: u8x16, b: u8x16): mask8x16;
+declare function velt_simd_u8x16_as_u64x2(v: u8x16): u64x2;
+declare function velt_simd_u64x2_lane(v: u64x2, index: u64): u64;
+declare function velt_simd_mask8x16_bitmask(m: mask8x16): u64;
+
+/**
+ * `byteSlice` of more than `INLINE_MAX_WIDE` bytes: a part or all of a static string, another
+ * reference to `s`, a slice, an inline copy of 23 ASCII bytes or a copy in a buffer. Out of line,
+ * so that `byteSlice` saves no registers and clears no strings for its short pieces.
+ */
+@noInline
+export function longPiece(s: string, start: u64, end: u64, units: u64): string {
+  const n = end - start;
+  const w1 = strWord1(s);
+  const w2 = strWord2(s);
+  const ascii = (w2 & INLINE) != 0 ? (w2 & INLINE_WIDE) == 0 : (w1 >> 32) == (w1 & 0xffffffff);
+  if (w2 == 0) {
+    return borrowed(s, start, end, units, ascii);
+  }
+  if (start == 0 && end == (strByteLen(s) as u64)) {
+    return share(s);
+  }
+  // A heap string: bit 63 clear.
+  if ((w2 as i64) > 0) {
+    const cap = (w2 & SLICE) != 0 ? w2 & FIELD : w2;
+    if (cap < SLICE_MAX_CAP && n * SHARE_DIVISOR >= cap) {
+      const u =
+        units != UNCOUNTED ? units : ascii ? n : countUnits(s, start as usize, end as usize) as u64;
+      // Inline when ASCII of at most 23 bytes (the other text is at most 22 here).
+      if (u != n || n > INLINE_MAX) {
+        return sliced(s, start, n, u, w2, cap, ascii);
+      }
+    }
+  }
+  const asciiPiece = units == n || (units == UNCOUNTED && ascii);
+  if (n == INLINE_MAX && asciiPiece) {
+    return inlined(s, start, end, units, asciiPiece);
+  }
+  return copied(s, start, n, units, asciiPiece);
+}
+
+/**
+ * `inlined` of at most 22 bytes of a string that isn't ASCII (the piece may be): rt_abi.md's
+ * inline form, `0x20` of byte 23 set when the piece holds a lone surrogate (`ED` followed by `A0`
+ * to `BF` in WTF-8).
+ */
+@noInline
+export function inlinedWide(s: string, start: u64, end: u64, units: u64): string {
+  const n = end - start;
+  const head = block(s, start, end);
+  const tail = n > 16 ? strLoadPartialU8x16(s, start + 16, n - 16) : velt_simd_u8x16_splat(0);
+  const words = velt_simd_u8x16_as_u64x2(head);
+  const w0 = velt_simd_u64x2_lane(words, 0);
+  const w1 = velt_simd_u64x2_lane(words, 1);
+  const w2 = velt_simd_u64x2_lane(velt_simd_u8x16_as_u64x2(tail), 0);
+  const u = units != UNCOUNTED ? units : unitsOf(head, tail, n);
+  if (u == n) {
+    return strAsciiWords(w0, w1, w2, n as usize);
+  }
+  const lead = velt_simd_u8x16_splat(0xed);
+  const top = velt_simd_u8x16_splat(0x9f);
+  const leads =
+    velt_simd_mask8x16_bitmask(velt_simd_u8x16_eq(head, lead)) |
+    (velt_simd_mask8x16_bitmask(velt_simd_u8x16_eq(tail, lead)) << 16);
+  const highs =
+    velt_simd_mask8x16_bitmask(velt_simd_u8x16_lt(top, head)) |
+    (velt_simd_mask8x16_bitmask(velt_simd_u8x16_lt(top, tail)) << 16);
+  const lone = ((leads << 1) & highs) != 0 ? INLINE_LONE : 0;
+  // SAFETY: an inline value, which holds no buffer: the piece's canonical WTF-8 (code point
+  // boundaries, at most 22 bytes, every byte past it zero), its unit count in byte 22 and its tag
+  // in byte 23 as rt_abi.md "Strings" lays them out.
+  return unsafe { strFromWords(w0, w1, w2 | (u << 48) | (n << 56) | INLINE | INLINE_WIDE | lone) };
+}
+
+/**
+ * UTF-16 units of the `n` bytes in `head` and `tail` (the lanes past them 0): one per byte that is
+ * no continuation byte, plus one per four-byte lead.
+ */
+function unitsOf(head: u8x16, tail: u8x16, n: u64): u64 {
+  const top = velt_simd_u8x16_splat(0xc0);
+  const cont = velt_simd_u8x16_splat(0x80);
+  const three = velt_simd_u8x16_splat(0xef);
+  const tails =
+    velt_simd_mask8x16_bitmask(velt_simd_u8x16_eq(velt_simd_u8x16_and(head, top), cont)) |
+    (velt_simd_mask8x16_bitmask(velt_simd_u8x16_eq(velt_simd_u8x16_and(tail, top), cont)) << 16);
+  const fours =
+    velt_simd_mask8x16_bitmask(velt_simd_u8x16_lt(three, head)) |
+    (velt_simd_mask8x16_bitmask(velt_simd_u8x16_lt(three, tail)) << 16);
+  return n - (popcount64(tails) as u64) + (popcount64(fours) as u64);
+}
+
+/**
+ * The slice of `n` bytes from byte `start` of the heap string `s` (`u` code units), sharing its
+ * buffer of capacity `cap`: `{ptr, u << 32 | n, SLICE | header | offset << 31 | cap}`.
+ */
+function sliced(s: string, start: u64, n: u64, u: u64, w2: u64, cap: u64, ascii: bool): string {
+  // A slice's buffer keeps its header bit; a plain heap string's buffer has a header when its
+  // text is not ASCII.
+  const header = (w2 & SLICE) != 0 ? w2 & SLICE_HEADER : ascii ? 0 : SLICE_HEADER;
+  // A plain heap string's offset reads as 0 (its capacity is below 2^31).
+  const offset = ((w2 >> OFFSET_SHIFT) & FIELD) + start;
+  const w0 = strWord0(s) + start;
+  // Another reference to the buffer, the runtime's (a count increment): it moves into the slice.
+  let t = share(s);
+  // SAFETY: `t`'s reference to the buffer becomes the slice's, of the same buffer, which it keeps
+  // alive; the words are rt_abi.md's slice of bytes `start..start + n` (code point boundaries,
+  // `u` units) of a buffer below `SLICE_MAX_CAP`.
+  unsafe {
+    strStoreWords(t, w0, (u << 32) | n, SLICE | header | (offset << OFFSET_SHIFT) | cap);
+  }
+  return t;
+}
+
+/**
+ * A copy of the `n` bytes (too many to be inline) from byte `start` of `s`, in a buffer of
+ * exactly its size. ASCII text: an owned copy (owned.velt) of a borrowed view of the bytes,
+ * which needs no count. Other text: the first text of an empty string, with its units (`units`,
+ * the caller's, or counted 16 bytes at a time) and lone surrogates (none when `s` has none, else
+ * counted). Inlined into `byteSlice`, its one caller: LLVM's estimate left it out of line once
+ * `byteSlice`'s copies and drops called std's hooks (#2196 S4), which cost a debug build's
+ * `slice` of a long string a call frame per piece.
+ */
+@inline("always")
+function copied(s: string, start: u64, n: u64, units: u64, ascii: bool): string {
+  const at = strDataAddress(s) + (start as usize);
+  if (ascii) {
+    // SAFETY: the view of bytes `start..start + n` of `s` (ASCII, `n` units) lives only for the
+    // call below, while the caller borrows `s` and nothing changes it.
+    const view = unsafe { strBorrowedWords(at as u64, (n << 32) | n) };
+    return ownedText(view);
+  }
+  const u = units != UNCOUNTED ? units : countUnits(s, start as usize, (start + n) as usize) as u64;
+  const lone = loneOf(s) == 0 ? 0 : LONE_UNKNOWN;
+  let out = "";
+  // Bytes `start..start + n` of `s`, which the caller borrows and nothing changes while the
+  // append below reads them into `out`, a new string.
+  appendBytes(out, at, n as usize, u as usize, lone);
+  return out;
+}

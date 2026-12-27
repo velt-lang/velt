@@ -7,7 +7,6 @@
 import { clz64, ctz64, popcount64 } from "velt/lang/intrinsics/bits";
 import { inline, noInline, strByteAt } from "velt/lang/intrinsics";
 import { eqAt, sameBytes } from "velt/lang/string/byte_scan";
-import { findTwoWay, rfindTwoWay } from "velt/lang/string/two_way";
 
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_mask8x16_and(a: mask8x16, b: mask8x16): mask8x16;
@@ -62,7 +61,7 @@ function findBytesLong(s: string, needle: string, m: usize, from: usize, end: us
       }
       spent += m * popcount64(bits);
       if (m > SHORT_NEEDLE && spent > 4 * (i + 32 - from) + 1024) {
-        return findTwoWay(s, needle, 0, m, i + 32, end + m, 0);
+        return hookCall("string_two_way", s, needle, 0, m, i + 32, end + m, 0);
       }
     }
     i += 32;
@@ -143,7 +142,7 @@ function rfindBytesLong(s: string, needle: string, m: usize, last: usize): i64 {
       }
       spent += m * popcount64(bits);
       if (m > SHORT_NEEDLE && spent > 4 * (last + 1 - at) + 1024) {
-        return rfindTwoWay(s, needle, 0, m, at, 0);
+        return hookCall("string_two_way_last", s, needle, 0, m, at, 0);
       }
     }
     top = at;
