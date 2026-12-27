@@ -1,8 +1,8 @@
-// A record held as `any` and cast to a type that no view of it works for (here one with an array) is
-// a copy. A write to it stops with a `TypeError` where the program looks at the record again, and
-// goes on where it doesn't (#7056).
+// A record held as `any` and cast to a type that no view of it works for (here one with an
+// integer) is a copy. A write to it stops with a `TypeError` where the program looks at the record
+// again, and goes on where it doesn't (#7056).
 
-type Out = { list: number[]; n: number; tag?: string };
+type Out = { list: number[]; n: number; tag?: string; size?: i32 };
 
 function tried(what: string, write: () => void): void {
   try {

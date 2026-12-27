@@ -25,6 +25,7 @@
 pub(in crate::driver) mod asked;
 mod compile;
 mod key;
+mod made;
 mod no_inline;
 mod personality;
 pub(crate) mod prebuilt;

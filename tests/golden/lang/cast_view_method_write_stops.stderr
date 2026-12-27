@@ -1,0 +1,1 @@
+Uncaught TypeError: Cannot assign to 'hello': a method can't be replaced on an instance of Base (not supported yet). Declare 'hello' as a field that holds a function

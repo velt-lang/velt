@@ -58,6 +58,7 @@ mod call_sigs;
 mod callables;
 mod check_work;
 mod class_views;
+mod closure_names;
 pub mod closure_sites;
 mod collect;
 mod contained_closures;
@@ -266,6 +267,7 @@ pub fn node_global_names() -> impl Iterator<Item = &'static str> {
     body::expr::NODE_GLOBALS.iter().map(|(n, _)| *n)
 }
 pub use check_work::{check_work, CheckWork};
+pub use closure_names::ClosureNames;
 pub use def_digest::{sets_of_defs, Digest, Digests, Files, Own};
 pub use dispatch::{instantiation_work, InstantiationWork};
 pub use error_message::may_have_getters as may_have_error_message_getters;

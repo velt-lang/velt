@@ -122,6 +122,10 @@ impl FnCx<'_, '_> {
 
     /// The error of `h as target` that does not assert (`Self::assert_value`).
     pub(super) fn cast_error(&mut self, h: hir::Expr, target: TyId, span: Span) -> hir::Expr {
+        let h = match self.cast_to_apart_member(h, target) {
+            Ok(c) => return c,
+            Err(h) => h,
+        };
         let nothings = (self.cx.ty.nothing_of(h.ty), self.cx.ty.nothing_of(target));
         if let (Some(from), Some(to)) = nothings {
             if !from.within(to) && !self.cx.ty.has_error(h.ty) {

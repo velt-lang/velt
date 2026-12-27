@@ -1,11 +1,11 @@
 // velt/net (tests): the table of the sockets that wait for their peers (std/net/fd_linger_table.velt),
 // beside a plain list that does the same.
 import { describe, expect, it } from "velt/test";
-import { handles, has, PLACES, put, take, takeOldest } from "velt/net/fd_linger_table";
+import { handles, has, PLACES, put, take } from "velt/net/fd_linger_table";
 
 describe("the table of lingering sockets", () => {
   it("keeps the order, and gives the oldest up when it is full", () => {
-    while (takeOldest() != 0) {}
+    while (take(0) != 0) {}
     let list: [u64, u64][] = [];
     let seed: u64 = 12345;
     const random = (n: u64): u64 => {
@@ -40,7 +40,7 @@ describe("the table of lingering sockets", () => {
         list = list.filter((_, i) => i != at);
       } else {
         const own = list.length > 0 ? list[0][1] : 0u64;
-        expect(takeOldest()).toBe(own);
+        expect(take(0)).toBe(own);
         list = list.slice(1);
       }
       if (round % 500 == 0) {
@@ -48,7 +48,7 @@ describe("the table of lingering sockets", () => {
       }
     }
     expect(handles()).toEqual(list.map((e) => e[0]));
-    while (takeOldest() != 0) {}
+    while (take(0) != 0) {}
     expect(handles()).toEqual([]);
   });
 });
