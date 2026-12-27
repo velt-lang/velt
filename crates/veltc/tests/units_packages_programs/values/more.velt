@@ -1,0 +1,5 @@
+import { numbers, pairs, Size } from "lib";
+
+const s: Size = { w: 1, h: 2 };
+(s as any).d = 3;
+console.log(numbers(s), pairs(s), s);

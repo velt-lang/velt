@@ -85,6 +85,15 @@ export class Kept {
 }
 export class Listed { constructor() { listed.push(this); } }
 let listed: Listed[] = [];
+let counted = 0;
+export function usesState(): number { counted++; return counted; }
+export function reachesState(n: number): number { return usesState() + n; }
+export function callsReaching(n: number): number { return reachesState(n); }
+export class Counts { [Symbol.dispose](): void { counted++; } }
+export function endsCounts(n: number): number { const c = new Counts(); c[Symbol.dispose](); return n; }
+export function callsEnding(n: number): number { return endsCounts(n); }
+// The check follows no drop in a body of std's: this one is left out.
+export function dropsCounts(n: number): number { const c = new Counts(); return n; }
 export function makes(n: number): number[] { return [n]; }
 export function makesToo(n: number): number[] { return makes(n); }
 export function givesBack(xs: number[]): number[] { return xs; }
@@ -299,7 +308,12 @@ fn a_function_is_skipped_unless_a_program_could_tell() {
         ("throughValue", 0, &[]),
         ("walks", 0, &[]),
         ("awaits", 0, &[]),
-        // What it throws is known, but its body is looked at: it holds code of the program.
+        // What it throws is known, but its body is looked at: it uses module state.
+        ("usesState", closed, &[]),
+        ("reachesState", closed, &[]),
+        ("endsCounts", closed, &[]),
+        ("callsEnding", closed, &[]),
+        // Or it holds code of the program.
         ("generic", closed, &[]),
         // In std, a call through `any` throws nothing but in the modules `any_calls` lists.
         ("throughAny", closed, &[]),
@@ -473,9 +487,10 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
 /// The functions of the tests' module that take only texts, numbers and booleans, if anything, and
 /// run nothing that has a value of a type that says too little of it (`throwsOne` makes an error,
 /// whose `cause` is an `unknown`).
-const PLAIN_ONES: [&str; 7] = [
+const PLAIN_ONES: [&str; 8] = [
     "awaitsOwn",
     "callsPlain",
+    "dropsCounts",
     "makes",
     "makesToo",
     "one",

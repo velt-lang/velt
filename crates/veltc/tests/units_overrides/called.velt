@@ -1,0 +1,43 @@
+import { Item, Base, poke, pokeTwice, hand } from "velt/called";
+
+class Over extends Base {
+  kept: (() => string)[] = [];
+  override changed(): void {
+    this.one = new Item("new" + String(1));
+    this.items = [new Item("c" + String(3))];
+  }
+  override keep(f: () => string): void {
+    this.kept.push(f);
+  }
+}
+function field(o: Over): string {
+  const i = o.one;
+  poke(o);
+  return i.name;
+}
+function twice(o: Over): string {
+  const i = o.one;
+  pokeTwice(o);
+  return i.name;
+}
+function method(o: Over): string {
+  const i = o.items[0];
+  o.run();
+  return i.name;
+}
+function closure(o: Over, n: string): void {
+  let k = 0;
+  const i = new Item(n + String(4));
+  hand(o, () => {
+    k++;
+    return i.name + String(k);
+  });
+  o.through(() => i.name + "t");
+}
+function main() {
+  console.log(field(new Over()), twice(new Over()), method(new Over()));
+  const o = new Over();
+  closure(o, "k");
+  for (const f of o.kept) console.log(f(), f());
+}
+main();

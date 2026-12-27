@@ -1,0 +1,43 @@
+import { Box, called, caught, k, later, list, through } from "lib";
+
+const o = {
+  get q(): number {
+    throw new RangeError("q");
+  },
+};
+
+function tell(name: string, e: unknown) {
+  console.log(name, String(e));
+}
+
+try {
+  console.log(k(o));
+} catch (e) {
+  tell("k", e);
+}
+try {
+  console.log(through(o));
+} catch (e) {
+  tell("through", e);
+}
+try {
+  console.log(await later(o));
+} catch (e) {
+  tell("later", e);
+}
+try {
+  console.log(new Box(o).text());
+} catch (e) {
+  tell("box", e);
+}
+try {
+  console.log(called(o, (s) => s));
+} catch (e) {
+  tell("called", e);
+}
+try {
+  console.log(list([o]));
+} catch (e) {
+  tell("list", e);
+}
+console.log(caught(o));

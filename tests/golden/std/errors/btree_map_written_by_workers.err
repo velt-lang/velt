@@ -1,0 +1,4 @@
+btree_map_written_by_workers.velt:10:5: error: this closure changes captured `set` (`set.set(…)` changes `set`), but each worker runs its own copy of it
+btree_map_written_by_workers.velt:8:18: but it is installed on the workers here, and each worker runs its own copy
+btree_map_written_by_workers.velt:18:7: error: this closure changes captured `removed` (`removed.delete(…)` changes `removed`), but each worker runs its own copy of it
+btree_map_written_by_workers.velt:16:19: but it is installed on the workers here, and each worker runs its own copy
