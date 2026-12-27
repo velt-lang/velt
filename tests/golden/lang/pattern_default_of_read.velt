@@ -1,0 +1,111 @@
+// check: no leaks
+// The default of a name in a pattern applies where a getter gives `undefined`, and where the member of a
+// union that the value is lacks the name or has it as `undefined`; `null` stays. One read for each. What Node prints.
+class C {
+  reads = 0;
+  constructor(readonly d: number) {}
+  get k(): string | undefined {
+    this.reads++;
+    return this.d === 0 ? undefined : "c" + this.d;
+  }
+  get z(): string | null {
+    return null;
+  }
+  get b(): string | null | undefined {
+    return this.d === 0 ? undefined : null;
+  }
+}
+
+for (const d of [0, 1]) {
+  const c = new C(d);
+  const { k = "dflt", z = "never", b = "both" } = c;
+  console.log(k, z, b, c.reads);
+}
+
+function pick(d: number) {
+  if (d === 0) {
+    return { k: "plain", n: 0 };
+  }
+  if (d === 1) {
+    return {
+      get k() {
+        return "got";
+      },
+      n: 1,
+    };
+  }
+  if (d === 2) {
+    return { k: undefined, n: 2 };
+  }
+  return { n: 3 };
+}
+
+function nul(d: number) {
+  if (d === 0) {
+    return { k: null as string | null };
+  }
+  if (d === 1) {
+    return { k: "s" };
+  }
+  return { n: 3 };
+}
+
+for (const d of [0, 1, 2, 3]) {
+  const { k = "default" + d, n } = pick(d);
+  console.log(k, n);
+  const { k: renamed = "other" } = pick(d);
+  console.log(renamed);
+  const { k: j = "nul" } = nul(d);
+  console.log(j);
+  let m = "";
+  ({ k: m = "assigned" } = pick(d));
+  console.log(m);
+}
+for (const { k = "loop" } of [pick(0), pick(3)]) {
+  console.log(k);
+}
+
+class Grumpy {
+  constructor(readonly d: number) {}
+  get k(): string | undefined {
+    if (this.d === 2) {
+      throw new RangeError("no k in " + this.d);
+    }
+    return this.d === 0 ? undefined : "k" + this.d;
+  }
+  get loose(): any {
+    return this.d === 0 ? undefined : this.d === 1 ? null : { of: this.d };
+  }
+}
+
+function beside(d: number) {
+  if (d === 0) {
+    return { k: "plain", n: 0 };
+  }
+  return {
+    get k() {
+      if (d > 1) {
+        throw new TypeError("no k at " + d);
+      }
+      return "got";
+    },
+    n: d,
+  };
+}
+
+for (const d of [0, 1, 2]) {
+  try {
+    const { k = "default" } = new Grumpy(d);
+    console.log(k);
+  } catch (e) {
+    console.log(`${e}`);
+  }
+  try {
+    const { k = "default", n } = beside(d);
+    console.log(k, n, beside(d).k);
+  } catch (e) {
+    console.log(`${e}`);
+  }
+  const { loose = "any default" } = new Grumpy(d);
+  console.log(JSON.stringify(loose));
+}
