@@ -20,6 +20,7 @@
 //! methods use `this` (or with accessors) is a value of its own interface (`body/expr/literal_iface.rs`): it
 //! converts as that interface does (`crate::synth_ifaces` upcasts), so its methods get the object as `this`.
 
+mod any_sources;
 mod fits;
 pub(crate) mod literal_values;
 mod promise_slots;
@@ -48,6 +49,8 @@ pub(crate) struct ObjectImpls {
     pub(crate) sources: Vec<TyId>,
     /// Those types and the types in them the walk of [`Ctx::note_dyn_object_source`] reached.
     pub(crate) seen: FxHashSet<TyId>,
+    /// By units: those the app's code converts, or std's code the program has (`any_sources`).
+    pub(crate) own: FxHashSet<TyId>,
     /// The interfaces (with their arguments) dynamic values are converted to.
     targets: Vec<(DefId, Vec<TyId>)>,
     /// What decides whether conversions make views (`crate::object_view_demand::Views`).
@@ -155,74 +158,6 @@ enum Store {
 }
 
 impl Ctx<'_> {
-    /// A value of type `t` converted to `any` (module docs): the object types in it, also
-    /// those of its fields, elements and options (`{ inner: { … } }`, whose `inner` an `any`
-    /// may give), and a literal's own interface type.
-    pub(crate) fn note_dyn_object_source(&mut self, t: TyId) {
-        let mut todo = vec![t];
-        while let Some(t) = todo.pop() {
-            if !self.object_impls.seen.insert(t) {
-                continue;
-            }
-            if let Some(members) = self.union_members(t) {
-                todo.extend(members);
-                continue;
-            }
-            match self.ty.kind(t).clone() {
-                // A type whose fields never end: the program is rejected
-                // (`crate::expansive_types`). A deep type that is not one is walked to its end.
-                TyKind::Adt(d, a) if self.grows_without_end(d, &a) => {
-                    self.objects.expansive_cut = Some(d);
-                }
-                TyKind::Adt(d, a) if self.is_object_type(t) => {
-                    // One with type arguments (made in a generic function) does not convert
-                    // yet, but may be viewed; its fields may hold functions (`{ setup }`).
-                    if a.is_empty() {
-                        self.object_impls.sources.push(t);
-                    } else if !self.has_type_params(t) {
-                        self.object_impls.views.classes.push(t);
-                    }
-                    let fields: Vec<TyId> = (self.adt(d).into_iter())
-                        .flat_map(|x| x.fields.iter().map(|f| f.ty))
-                        .collect();
-                    for f in fields {
-                        todo.push(match a.is_empty() {
-                            true => f,
-                            false => self.subst(f, &a),
-                        });
-                    }
-                }
-                TyKind::Dyn(i, _) if self.literal_ifaces.contains(&i) => {
-                    self.object_impls.sources.push(t);
-                }
-                TyKind::Dyn(i, _) if !crate::any_iface_sites::std_def(self, i) => {
-                    self.object_impls.views.ifaces.push(t);
-                }
-                TyKind::Adt(d, _)
-                    if self.class_of(t).is_some()
-                        && !self.has_type_params(t)
-                        && !crate::any_iface_sites::std_def(self, d) =>
-                {
-                    self.object_impls.views.classes.push(t);
-                }
-                // What std's collections hold (`cache.get(k)` of an `any`, #5879).
-                TyKind::Adt(d, a) if crate::any_iface_sites::std_def(self, d) => todo.extend(a),
-                TyKind::Array(e) | TyKind::Option(e, _) => todo.push(e),
-                TyKind::Tuple(es) => todo.extend(es),
-                TyKind::Map(k, v) => todo.extend([k, v]),
-                // A function called through `any` converts each argument to its parameter's
-                // type, as `x as T` does, and gives its result as an `any`.
-                TyKind::FnPtr { params, ret, .. } => {
-                    for p in params {
-                        self.note_dyn_object_target(p);
-                    }
-                    todo.push(ret);
-                }
-                _ => {}
-            }
-        }
-    }
-
     /// The object type `d` was given the fields `names` (`crate::object_widen`): its
     /// implementations made before, of an interface with one of those fields, read it as absent
     /// and stop a write. Each is made again, and its slots replace the old ones, so the
@@ -792,7 +727,7 @@ fn dynamic_object_impl(
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     ObjectImpls {
-        made, sources, seen, targets, views, generic_targets,
+        made, sources, seen, own, targets, views, generic_targets,
         param_fillable, assign_setters, kept_fns,
         throw_checks, fresh_checks, downcast_from, widen, method_values, nested_unions,
     }

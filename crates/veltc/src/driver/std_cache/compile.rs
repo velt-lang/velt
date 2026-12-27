@@ -38,7 +38,8 @@ pub(super) fn each(
     // Each worker takes the next program out (moved, not cloned).
     let programs: Vec<Mutex<Option<vir::Program>>> =
         programs.into_iter().map(|p| Mutex::new(Some(p))).collect();
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    // `VELT_JOBS` counts here too: a warm-up in the background leaves cores to other builds.
+    let workers = velt_vir::parallel::jobs();
     std::thread::scope(|scope| {
         for _ in 0..workers.min(programs.len()) {
             scope.spawn(|| loop {

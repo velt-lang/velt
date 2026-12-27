@@ -167,8 +167,9 @@ pub enum Command {
     Lsp,
     /// `velt doc`: HTML API documentation.
     Doc(DocArgs),
-    /// `velt cache warm [--background]`: compile std into the build cache.
-    CacheWarm { background: bool },
+    /// `velt cache warm [--all] [--background]`: compile std into the build cache.
+    /// `--all`: also what only CI and measurements need.
+    CacheWarm { background: bool, all: bool },
     /// `velt cache hooks --out <dir> [--target <triple>]`: write the prebuilt hook modules'
     /// objects into `<dir>/<target>`, as a toolchain carries them in `lib/hooks` (for packaging
     /// a release).
@@ -184,6 +185,9 @@ pub enum Command {
     /// `<dir>/std.snapshot`, as a toolchain carries it in `lib/std-snapshot` (for packaging a
     /// release).
     CacheStdSnapshot { out: PathBuf },
+    /// `velt cache std-unit --out <dir>`: write std checked as a unit of its own into `<dir>`, as a
+    /// toolchain carries it in `lib/std-unit` (for packaging a release).
+    CacheStdUnit { out: PathBuf },
     /// `velt cache hook-library --target <t> --key <hex> [--say] <input>...` (internal, not in
     /// the help): link `velt dev`'s library of prebuilt hook objects and store it in the build
     /// cache, started detached by the host that found none (veltc `std_cache/prebuilt_jit.rs`);
@@ -267,15 +271,16 @@ pub(crate) fn unknown_option(cmd: &str, flag: &str) -> String {
     format!("unknown option `{flag}` for `velt {cmd}`")
 }
 
-/// `velt cache warm [--background]`.
+/// `velt cache warm [--all] [--background]`.
 fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
     let args = strings(rest)?;
     match args.split_first() {
         Some((action, rest)) if action == "warm" => {
-            let mut background = false;
+            let (mut background, mut all) = (false, false);
             for arg in rest {
                 match arg.as_str() {
                     "--background" => background = true,
+                    "--all" => all = true,
                     flag if flag.starts_with('-') => {
                         return Err(unknown_option("cache warm", flag))
                     }
@@ -286,7 +291,7 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
                     }
                 }
             }
-            Ok(Command::CacheWarm { background })
+            Ok(Command::CacheWarm { background, all })
         }
         Some((action, rest)) if action == "hooks" => {
             let (mut out, mut target) = (None, None);
@@ -323,6 +328,12 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
                 out: PathBuf::from(out),
             }),
             _ => Err("usage: `velt cache std-snapshot --out <dir>`".into()),
+        },
+        Some((action, rest)) if action == "std-unit" => match rest {
+            [o, out] if o == "--out" => Ok(Command::CacheStdUnit {
+                out: PathBuf::from(out),
+            }),
+            _ => Err("usage: `velt cache std-unit --out <dir>`".into()),
         },
         // Internal: started by `velt dev`'s host with arguments it made (`CacheHookLibrary`).
         Some((action, rest)) if action == "hook-library" => match rest {
@@ -441,11 +452,24 @@ mod tests {
         assert!(p(&["clean"]).is_err(), "`velt` removes `target/` itself");
         assert_eq!(
             p(&["cache", "warm"]).unwrap(),
-            Command::CacheWarm { background: false }
+            Command::CacheWarm {
+                background: false,
+                all: false
+            }
         );
         assert_eq!(
             p(&["cache", "warm", "--background"]).unwrap(),
-            Command::CacheWarm { background: true }
+            Command::CacheWarm {
+                background: true,
+                all: false
+            }
+        );
+        assert_eq!(
+            p(&["cache", "warm", "--all"]).unwrap(),
+            Command::CacheWarm {
+                background: false,
+                all: true
+            }
         );
         assert_eq!(
             p(&["cache"]).unwrap_err(),
@@ -483,8 +507,16 @@ mod tests {
                 out: PathBuf::from("d")
             }
         );
+        assert_eq!(
+            p(&["cache", "std-unit", "--out", "d"]).unwrap(),
+            Command::CacheStdUnit {
+                out: PathBuf::from("d")
+            }
+        );
         for bad in [
-            &["cache", "std-snapshot"][..],
+            &["cache", "std-unit"][..],
+            &["cache", "std-unit", "--out", "d", "x"],
+            &["cache", "std-snapshot"],
             &["cache", "std-snapshot", "--out", "d", "x"],
             &["cache", "generator-host"],
             &["cache", "generator-host", "--out"],

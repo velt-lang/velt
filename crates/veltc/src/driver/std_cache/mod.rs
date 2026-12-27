@@ -126,6 +126,13 @@ pub(super) fn wanted(opts: &BuildOptions) -> Use {
     }
 }
 
+pub(crate) use serve::NOT_STORED;
+
+/// What this build says of objects the cache didn't take ([`serve::not_stored`]).
+pub(super) fn not_stored() -> Option<String> {
+    serve::not_stored()
+}
+
 /// `VELT_STD_OBJECT_STATS`: say what the std cache did, and why std code stayed in the program.
 pub(super) fn stats() -> bool {
     std::env::var_os("VELT_STD_OBJECT_STATS").is_some()

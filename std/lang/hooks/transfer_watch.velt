@@ -25,6 +25,7 @@ import {
   xferHere,
   xferRecord,
 } from "velt/lang/hooks/transfer";
+import { askAbout, endQuestion, findHeld, isHeld, question } from "velt/lang/hooks/transfer_held";
 import { ld, lookup, st, W } from "velt/lang/hooks/transfer_table";
 
 // Keys of the map that are no object's address, nor one with `WATCHED`.
@@ -38,11 +39,14 @@ const COPIED: usize = 5;
  * something still holds it (`xferWatch`). An object's address has it clear.
  */
 const WATCHED: usize = 1;
+/** With it: something outside holds the object, not only a ring of its own (transfer_held.velt). */
+const OUTSIDE: usize = 2;
 
 // A closure's descriptor (velt_vir glue/closure_left.rs): the word of its flags, with how many
 // variables follow above them, the words of its text and of its file's name, and for each variable
 // the glue that gives a reference back, the word of the variable's place in the environment and
-// flags, and that of its text. A text is the variable's name and where in the file the closure
+// flags, that of its text, and its trace glue. After the file's name comes the environment's trace
+// glue; one that leads to nothing has none (0). A text is the variable's name and where in the file the closure
 // changes it, by its place from the descriptor (or the variable's entry) on (32 bits) and the bytes
 // of each (16 bits).
 /** An async closure: reported wherever it crosses. */
@@ -60,10 +64,12 @@ const D_SELF: usize = 32;
 const D_COUNT: usize = 64;
 const D_TEXT: usize = 8;
 const D_FILE: usize = 16;
-const D_VARS: usize = 24;
+const D_TRACE: usize = 24;
+const D_VARS: usize = 32;
 const V_PLACE: usize = 8;
 const V_TEXT: usize = 16;
-const V_SIZE: usize = 24;
+const V_TRACE: usize = 24;
+const V_SIZE: usize = 32;
 /** The variable is an object of a tracked set: its count word has a slot above the count. */
 const V_TRACKED: u64 = 0x1_0000_0000;
 /** An object a lock counts: its glue does all that is asked of it (`locked`). */
@@ -237,16 +243,20 @@ export function xferWatch(env: usize, d: usize): void {
 
 /**
  * Gives back the watched object in the pair at `at`, and clears its word, where nothing else holds
- * it; where something does, reports its closure if this is the `last` time it is asked.
+ * it; where something does, the `last` time it is asked, reports its closure if that is something
+ * outside.
  */
 function askWatched(at: usize, last: bool): void {
-  const p = ld(at) & ~WATCHED;
+  const p = ld(at) & ~(WATCHED | OUTSIDE);
   const v = ld(at + W);
   if (!heldOnce(p, v)) {
-    if (last) {
-      reportHeld(v);
+    if (!last) {
+      return;
     }
-    return;
+    if ((ld(at) & OUTSIDE) != 0) {
+      reportHeld(v);
+      return;
+    }
   }
   st(at, p);
   if ((v & 1) == 0 && (word(v + V_PLACE) & V_LOCKED) != 0) {
@@ -266,9 +276,37 @@ function askWatched(at: usize, last: bool): void {
 }
 
 /**
+ * Marks (`OUTSIDE`) the watched objects among the `n` pairs at `list` that something holds other
+ * than what they lead to themselves.
+ */
+function markOutside(list: usize, n: usize): void {
+  let s: usize = 0;
+  for (let i: usize = 0; i < n; i++) {
+    const at = list + i * 2 * W;
+    if ((ld(at) & WATCHED) != 0) {
+      const v = ld(at + W);
+      s = s == 0 ? question() : s;
+      askAbout(s, ld(at) - WATCHED, ld((v & 1) != 0 ? v - 1 + D_TRACE : v + V_TRACE));
+    }
+  }
+  if (s == 0) {
+    return;
+  }
+  findHeld(s);
+  for (let i: usize = 0; i < n; i++) {
+    const at = list + i * 2 * W;
+    const word = ld(at);
+    if ((word & WATCHED) != 0 && isHeld(s, word - WATCHED)) {
+      st(at, word | OUTSIDE);
+    }
+  }
+  endQuestion(s);
+}
+
+/**
  * Releases the pairs block `t` deferred (their list and number at `ASK`), watched objects among
  * them, and then asks these (`askWatched`). One watched object may hold another, so this goes on,
- * there and back, until none is given back; then what is left is reported.
+ * there and back, until none is given back; then what something outside holds is reported.
  */
 @noInline
 function releaseWatched(t: usize): void {
@@ -296,6 +334,7 @@ function releaseWatched(t: usize): void {
     }
     up = !up;
   }
+  markOutside(list, n);
   for (let i: usize = 0; i < n; i++) {
     const at = list + i * 2 * W;
     if ((ld(at) & WATCHED) != 0) {

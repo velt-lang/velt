@@ -1,0 +1,108 @@
+// velt/net (internal): the sockets that wait for their peers to close (std/net/fd_linger.velt), the
+// oldest first, by the handle each stream had: a list in one block of raw memory, short enough
+// (`PLACES`) to be looked through and moved up at each step. The block is made by the first such
+// socket and lives as long as the process; a spin lock is held for a step.
+
+import * as m from "velt/lang/hooks/sched_mem";
+
+/** The most the table holds. */
+export const PLACES: usize = 256;
+
+// The block: the lock, how many there are, then the places: a stream's handle, its socket's own.
+const T_SIZE: usize = 8;
+const T_PLACES: usize = 16;
+const P_OWN: usize = 8;
+const PLACE: usize = 16;
+
+const TABLE = new Atomic<u64>(0);
+
+/** The table, locked, or 0: there is none yet. */
+function locked(): usize {
+  const tb = TABLE.load("acquire") as usize;
+  if (tb !== 0 && m.cas32(tb, 0, 1) !== 0) {
+    m.spinLock(tb);
+  }
+  return tb;
+}
+
+/** Which of the locked table `tb` is `of`; how many there are where none is. */
+function placeOf(tb: usize, of: u64): usize {
+  const size = m.ld(tb + T_SIZE);
+  let i: usize = 0;
+  while (i < size && (m.ld(tb + T_PLACES + PLACE * i) as u64) !== of) {
+    i++;
+  }
+  return i;
+}
+
+/** Takes the `i`th of the locked table `tb` out: its socket's handle (0: there is none). */
+function takeOut(tb: usize, i: usize): u64 {
+  const last = tb + T_PLACES + PLACE * m.ld(tb + T_SIZE);
+  let p = tb + T_PLACES + PLACE * i;
+  if (p >= last) {
+    return 0;
+  }
+  const own = m.ld(p + P_OWN) as u64;
+  for (p += PLACE; p < last; p += PLACE) {
+    m.st(p - PLACE, m.ld(p));
+    m.st(p - PLACE + P_OWN, m.ld(p + P_OWN));
+  }
+  m.st(tb + T_SIZE, m.ld(tb + T_SIZE) - 1);
+  return own;
+}
+
+/**
+ * Adds `own`, the socket's handle of the stream that was `of`, as the newest. With `most` (at most
+ * `PLACES`) there already the oldest goes: its socket's handle (else 0).
+ */
+export function put(of: u64, own: u64, most: u32): u64 {
+  if (TABLE.load("acquire") === 0) {
+    const made = m.lastingZeroed(T_PLACES + PLACE * PLACES);
+    // Two first calls race: one block wins.
+    if (TABLE.compareExchange(0, made as u64, "acqrel") !== 0) {
+      m.lastingRelease(made);
+    }
+  }
+  const tb = locked();
+  const gone = m.ld(tb + T_SIZE) >= (most as usize) ? takeOut(tb, 0) : 0;
+  const p = tb + T_PLACES + PLACE * m.ld(tb + T_SIZE);
+  m.st(p, of as usize);
+  m.st(p + P_OWN, own as usize);
+  m.st(tb + T_SIZE, m.ld(tb + T_SIZE) + 1);
+  m.store32(tb, 0);
+  return gone;
+}
+
+/** The handles the streams had, the oldest first. */
+export function handles(): u64[] {
+  const out: u64[] = [];
+  const tb = locked();
+  if (tb !== 0) {
+    for (let i: usize = 0; i < m.ld(tb + T_SIZE); i++) {
+      out.push(m.ld(tb + T_PLACES + PLACE * i) as u64);
+    }
+    m.store32(tb, 0);
+  }
+  return out;
+}
+
+/** Is `of` there? */
+export function has(of: u64): bool {
+  const tb = locked();
+  const there = tb !== 0 && placeOf(tb, of) < m.ld(tb + T_SIZE);
+  if (tb !== 0) {
+    m.store32(tb, 0);
+  }
+  return there;
+}
+
+/** Takes `of` out, or with 0 the oldest: its socket's handle (0: it isn't there). */
+export function take(of: u64): u64 {
+  const tb = locked();
+  if (tb === 0) {
+    return 0;
+  }
+  const own = takeOut(tb, of === 0 ? 0 : placeOf(tb, of));
+  m.store32(tb, 0);
+  return own;
+}

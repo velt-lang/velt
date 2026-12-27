@@ -1,0 +1,90 @@
+// check: no leaks
+// check: heap blocks at most 100
+// An object literal given to a function that takes the parameter over (it takes it apart with default
+// values, or keeps what a field holds in a variable) makes no block either.
+interface Look {
+  intensity?: number;
+  color?: string;
+  sizes?: number[];
+  inner?: { n: number };
+}
+
+// `Look` is a counted type: a view of another object is given as one, and one is held as `any`.
+const seen: any = { intensity: 2, more: 1 };
+const view: Look = seen;
+view.intensity = 3;
+const held: any = { color: "h" } as Look;
+
+function withDefault({ intensity = 3, color = "none" }: Look): number {
+  return intensity + color.length;
+}
+
+function inBody(o: Look): number {
+  const { intensity = 5 } = o;
+  const again = o;
+  return intensity + (again.color ?? "").length;
+}
+
+function list(o: Look): number {
+  const l = o.sizes;
+  return l ? l.length : 0;
+}
+
+let kept: number[] = [];
+
+function keepsField(o: Look): number {
+  const l = o.sizes;
+  if (l) {
+    kept = l;
+  }
+  return kept.length;
+}
+
+function writes(o: Look): number {
+  const { color = "a long text that has a block of its own" } = o;
+  o.color = color;
+  return withDefault(o);
+}
+
+function throwing({ intensity = 1 }: Look): number {
+  if (intensity > 500) {
+    throw new Error("over");
+  }
+  return intensity;
+}
+
+class Light {
+  sum = 0;
+  set({ intensity = 1, color = "red" }: Look): void {
+    this.sum += intensity + color.length;
+  }
+}
+
+function late(n: number): number {
+  return n;
+}
+
+function two({ intensity = 1 }: Look, n: number): number {
+  return intensity + n;
+}
+
+const sizes = [1, 2, 3];
+const light = new Light();
+let sum = 0;
+let errors = 0;
+for (let i = 0; i < 1000; i++) {
+  sum += withDefault({ intensity: i }) + withDefault({ color: "blue" }) + inBody({ color: "x" });
+  sum += list({ sizes }) + keepsField({ sizes }) + two({ intensity: i }, late(i));
+  light.set({ intensity: i });
+  if (i % 100 === 0) {
+    sum += writes({ intensity: i });
+  }
+  if (i > 495 && i < 505) {
+    try {
+      sum += throwing({ intensity: i });
+    } catch {
+      errors++;
+    }
+  }
+}
+console.log(sum, light.sum, errors, kept.length, sizes.join(), seen.intensity, held.color);
