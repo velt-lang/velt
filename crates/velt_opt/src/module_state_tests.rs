@@ -269,10 +269,10 @@ fn one_lookup_outside_a_loop_is_left_alone() {
 #[test]
 fn a_function_that_hands_the_lock_to_the_tasks_is_left_alone() {
     let roots = [
-        (velt_common::std_hook!(sched_block_on), vec![U64, U64, U64]),
+        (velt_common::std_hook!(sched_block_on), vec![U64, U64]),
         (
             velt_common::std_hook!(sched_host_main),
-            vec![U64, U64, U64, U64, U64],
+            vec![U64, U64, U64, U64],
         ),
     ];
     for (name, params) in roots {
