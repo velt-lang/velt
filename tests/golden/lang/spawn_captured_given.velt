@@ -1,6 +1,7 @@
 // check: no leaks
 // What an async closure captured and is given as well is one thing in the task that calls it
-// (#7291), as it is where it comes from.
+// (#7291), as it is where it comes from. The task that made it is done with it: what it still held
+// would be reported (#7455).
 
 type Inc = (x: number) => number;
 
@@ -12,10 +13,18 @@ function counter(): Inc {
   };
 }
 
-const known = counter();
-const both = async (g: Inc): Promise<number> => known(1) * 100 + g(1);
-console.log(await spawn(both(known)), await spawn(both(known)));
-console.log(await spawn(both(counter())));
+// Async closures that captured `known`.
+const both = (known: Inc) => async (g: Inc): Promise<number> => known(1) * 100 + g(1);
+const inner = (known: Inc) => async (g: Inc): Promise<number> => known(2) * 100 + g(2);
+
+function given(make: (known: Inc) => (g: Inc) => Promise<number>): Promise<number> {
+  const known = counter();
+  const run = make(known);
+  return spawn(run(known));
+}
+
+console.log(await given(both), await given(both));
+console.log(await spawn(both(counter())(counter())));
 
 // An object, and a function in one.
 class Box {
@@ -35,16 +44,14 @@ async function inFunction(): Promise<string> {
 console.log(await inFunction());
 
 // A function that is not async: what it runs itself has transfers of its own.
-const inner = async (g: Inc): Promise<number> => known(2) * 100 + g(2);
 const outer = (g: Inc): Promise<number> => {
   const copy = new Box(g).clone();
   copy.f(5);
-  return spawn(inner(known));
+  return given(inner);
 };
-console.log(await spawn(outer(known)));
+console.log(await spawn(outer(counter())));
 
-// One closure after another, each its own copy; and one that calls the next.
-const calls = [both, inner];
-console.log((await Promise.all(calls.map((f) => spawn(f(known))))).join());
-const next = async (g: Inc): Promise<number> => (await spawn(both(g))) + known(1) * 1000 + g(1);
-console.log(await spawn(next(known)));
+// One closure after another, each its own; and one that calls the next.
+console.log((await Promise.all([both, inner].map((make) => given(make)))).join());
+const next = async (g: Inc): Promise<number> => (await given(both)) + g(1) * 1000 + g(1);
+console.log(await spawn(next(counter())));

@@ -1,0 +1,108 @@
+// check: no leaks
+// What a spawned call captured, whatever it is given (#7455): a closure in it that changes a variable is
+// reported where the task that made it still holds that, in debug and in release alike. What its maker
+// is done with moves: spawned_call_captures.velt.
+import { catchPanic } from "velt/task";
+
+type Counter = { inc: () => number; get: () => number };
+
+function counter(): Counter {
+  let count = 0;
+  return { inc: () => ++count, get: () => count };
+}
+
+function alone(): () => number {
+  let n = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+
+class Holds {
+  constructor(public c: Counter) {}
+  async go(k: number): Promise<number> {
+    return this.c.inc() + k;
+  }
+}
+
+async function tried(name: string, run: () => Promise<unknown>): Promise<void> {
+  try {
+    console.log(name, await catchPanic(run));
+  } catch (p) {
+    const said = (p as Error).message;
+    console.log(name, "| reported:", said.replace(/ \(at [^)]*\)/, "").replace(/: each.*/, ""));
+  }
+}
+
+async function main() {
+  await tried("no argument", async () => {
+    const c = counter();
+    const run = async (): Promise<number> => c.inc();
+    return (await spawn(run())) + c.get();
+  });
+  await tried("a number", async () => {
+    const c = counter();
+    const run = async (n: number): Promise<number> => c.inc() + n;
+    return (await spawn(run(1))) + c.get();
+  });
+  await tried("an object with functions", async () => {
+    const c = counter();
+    const run = async (o: Counter): Promise<number> => c.inc() + o.inc();
+    return (await spawn(run(counter()))) + c.get();
+  });
+  await tried("what it captured", async () => {
+    const c = counter();
+    const run = async (o: Counter): Promise<number> => c.inc() + o.inc();
+    return (await spawn(run(c))) + c.get();
+  });
+  await tried("any", async () => {
+    const c: any = counter();
+    const run = async (o: Counter): Promise<number> => c.inc() + o.inc();
+    return (await spawn(run(counter()))) + c.get();
+  });
+  await tried("a function of its own", async () => {
+    const f = alone();
+    const run = async (n: number): Promise<number> => f() + n;
+    return (await spawn(run(1))) + f();
+  });
+  await tried("a literal", async () => {
+    const c = counter();
+    return (await spawn(async () => c.inc())) + c.get();
+  });
+  await tried("a literal's call", async () => {
+    const c = counter();
+    return (await spawn((async () => c.inc())())) + c.get();
+  });
+  await tried("called twice", async () => {
+    const c = counter();
+    const run = async (n: number): Promise<number> => c.inc() + n;
+    return (await spawn(run(1))) + (await spawn(run(1)));
+  });
+  await tried("a function value", async () => {
+    const c = counter();
+    const runs: ((n: number) => Promise<number>)[] = [async (n) => c.inc() + n];
+    return (await spawn(runs[0](1))) + c.get();
+  });
+  for (const which of [0, 1, 2]) {
+    await tried(`the one of three at ${which}`, async () => {
+      const all = [counter(), counter(), counter()];
+      const [a, b, c] = all;
+      const kept = all[which];
+      all.length = 0;
+      const run = async (n: number): Promise<number> => a.inc() + b.inc() + c.inc() + n;
+      return (await spawn(run(1))) + kept.get();
+    });
+  }
+  await tried("the object of a method", async () => {
+    const h = new Holds(counter());
+    return (await spawn(h.go(1))) * 10 + h.c.get();
+  });
+  // What was reported has changed nothing here.
+  const c = counter();
+  await tried("given to another task, then used", async () => {
+    const run = async (n: number): Promise<number> => c.inc() + n;
+    return await spawn(run(1));
+  });
+  console.log(c.inc(), c.get());
+}
