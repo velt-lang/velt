@@ -73,6 +73,7 @@ mod alike;
 mod derived;
 mod dynamic;
 use dynamic::{dynamic_holds, dynamic_reaches, Dynamic};
+mod held_by;
 pub(crate) mod holders;
 pub(crate) mod left_out;
 pub(crate) mod record_views;
@@ -378,6 +379,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         sources: &dyn_sources,
         at: &dyn_looks,
         flow: &flow,
+        dynamic_types: dynamic::types(&seen),
         held: Default::default(),
         dynamic: Default::default(),
         reaches: Default::default(),

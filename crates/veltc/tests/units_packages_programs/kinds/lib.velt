@@ -1,0 +1,199 @@
+// The package the programs beside this file use: each asks its code for something only the whole
+// program knows (crates/veltc/tests/units_packages.rs).
+export function now(f: () => number): number {
+  return f();
+}
+
+export async function later(f: () => Promise<number>): Promise<number> {
+  return f();
+}
+
+export function* each(f: (n: number) => number): Generator<number> {
+  yield f(1);
+}
+
+export class Kept {
+  run: () => number = () => 0;
+  later: () => Promise<number> = async () => 0;
+  call(): number {
+    return this.run();
+  }
+  async wait(): Promise<number> {
+    return await this.later();
+  }
+}
+
+export const jobs = new Map<string, () => number>();
+
+export function runJob(name: string): number {
+  const job = jobs.get(name);
+  return job ? job() : -1;
+}
+
+export function twice<T>(f: () => T): T {
+  f();
+  return f();
+}
+
+export interface Step {
+  go(): number;
+}
+
+export function runStep(s: Step): number {
+  return s.go();
+}
+
+export function safe(f: () => number): string {
+  try {
+    return "ok " + f();
+  } catch (e) {
+    return e instanceof RangeError ? "range " + e.message : "other";
+  }
+}
+
+export class Point {
+  constructor(public x: number, public y: number) {}
+  move(by: number) {
+    this.x += by;
+  }
+}
+
+export interface Conf {
+  port: number;
+  name?: string;
+}
+
+export function setPort(c: Conf, n: number) {
+  c.port = n;
+}
+
+export function show(c: Conf): string {
+  return JSON.stringify(c) + " " + Object.keys(c).join(",") + " " + ("name" in c);
+}
+
+export function nameOf(c: Conf): string {
+  return c.name ?? "none";
+}
+
+export function callAny(f: any): string {
+  try {
+    return "ran " + f(1);
+  } catch (e) {
+    return "caught " + (e as Error).message;
+  }
+}
+
+export function anyKeys(o: any): string {
+  return Object.keys(o).join(",") + ":" + String(o.x);
+}
+
+export interface Sink {
+  put(xs: number[]): void;
+}
+
+export function fill(s: Sink): number[] {
+  const xs = [1, 2];
+  s.put(xs);
+  return xs;
+}
+
+export class Counter {
+  n = 0;
+  inc() {
+    this.n++;
+  }
+}
+
+export function bump(c: Counter): number {
+  c.inc();
+  return c.n;
+}
+
+export async function onTask(c: Counter): Promise<number> {
+  const t = spawn(async () => {
+    c.inc();
+    return c.n;
+  });
+  return await t;
+}
+
+export function same(a: Conf, b: Conf): boolean {
+  return a === b;
+}
+
+export function* gen(): Generator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } catch (e) {
+    yield 99;
+  }
+}
+
+export function text(v: { toString(): string }): string {
+  return `${v}`;
+}
+
+export type Shape = { kind: "a"; a: number } | { kind: "b"; b: string };
+
+export function area(s: Shape): string {
+  return s.kind === "a" ? "a" + s.a : "b" + s.b;
+}
+
+export function sum(...xs: number[]): number {
+  let t = 0;
+  for (const x of xs) {
+    t += x;
+  }
+  return t;
+}
+
+export function opt(o: { a: number; b?: number }): string {
+  return o.a + "/" + (o.b === undefined ? "undef" : o.b) + "/" + ("b" in o);
+}
+
+export abstract class Plugin {
+  abstract run(x: number): number;
+  get label(): string {
+    return "P";
+  }
+  base(x: number): number {
+    return 0;
+  }
+  twice(x: number): number {
+    return this.run(this.run(x)) + this.base(x);
+  }
+  async slow(x: number): Promise<number> {
+    await sleep(1);
+    return this.run(x);
+  }
+}
+
+export function useAll(ps: Plugin[], x: number): string {
+  const out: string[] = [];
+  for (const p of ps) {
+    try {
+      out.push(p.label + p.twice(x));
+    } catch (e) {
+      out.push("err " + (e as Error).message);
+    }
+  }
+  return out.join(" ");
+}
+
+export function portText(c: Conf): string {
+  try {
+    return "p" + c.port;
+  } catch (e) {
+    return "lib " + String(e);
+  }
+}
+
+export function rawPort(c: Conf): number {
+  return c.port;
+}
+
+export async function wait<T>(f: () => T): Promise<T> {
+  await sleep(1);
+  return f();
+}

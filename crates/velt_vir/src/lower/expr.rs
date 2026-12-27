@@ -503,6 +503,14 @@ impl FnLower<'_, '_> {
                 let t = self.sub(args.first()?.ty);
                 (!self.cx.record_shaped(t)).then_some(false)
             }
+            // No record of a type without views is one (record_view.rs).
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::RecordViewIs),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                (!self.cx.record_view(t)).then_some(false)
+            }
             hir::ExprKind::Unary {
                 op: hir::UnOp::Not,
                 expr,

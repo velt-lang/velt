@@ -96,6 +96,9 @@ impl Cx<'_> {
                     }
                     continue;
                 }
+                if self.holds_trace(fid, &work) {
+                    continue;
+                }
                 self.build_now(fid, &work);
             }
             if self.settle_slots() {
@@ -109,6 +112,8 @@ impl Cx<'_> {
                     self.queue.extend(held);
                 }
                 (true, None) if self.statics_drop() => {}
+                (true, None) if self.traces_wait() && !self.traces.last => return,
+                (true, None) if self.traces_wait() => self.start_traces(),
                 (true, None) => {
                     // Every function is built: every descriptor a release site needed is made. The
                     // table names trace glue that no function asked for (of what a class refers to
@@ -400,9 +405,10 @@ impl FnLower<'_, '_> {
         match &e.kind {
             E::Global(d) => self.slot_of(*d).is_some(),
             E::Field { base, .. } | E::Index { base, .. } => self.rooted_in_slot(base),
-            E::UnwrapSome(base, _) | E::UnwrapVariant { expr: base, .. } | E::Downcast(base) => {
-                self.rooted_in_slot(base)
-            }
+            E::UnwrapSome(base, _)
+            | E::UnwrapVariant { expr: base, .. }
+            | E::Downcast(base)
+            | E::Upcast(base) => self.rooted_in_slot(base),
             _ => false,
         }
     }
@@ -457,10 +463,7 @@ impl FnLower<'_, '_> {
             }
             if !lw.dead() {
                 // Slots up to this one may be read from now on.
-                let n = cint(ready_count(i + 1, len), Ty::U64);
-                let ready = lw.cx.func(Work::ModuleAccess(Access::Ready));
-                let args = vec![Operand::Copy(Place::local(state)), n];
-                lw.call(vir::Callee::Func(ready), args, None, false);
+                lw.slots_ready(state, ready_count(i + 1, len));
             }
         }
         lw.pop_scope();
@@ -471,6 +474,13 @@ impl FnLower<'_, '_> {
             _ => format!("_Gmodule_init_{from}_{to}"),
         };
         lw.finish(name, vec![Ty::Ptr], Ty::Unit)
+    }
+
+    /// The slots below `n` of the block at `state` may be read from now on, and no other.
+    pub(super) fn slots_ready(&mut self, state: vir::Local, n: i128) {
+        let ready = self.cx.func(Work::ModuleAccess(Access::Ready));
+        let args = vec![Operand::Copy(Place::local(state)), cint(n, Ty::U64)];
+        self.call(vir::Callee::Func(ready), args, None, false);
     }
 
     /// The address of module descriptor `desc`, as a hook's `usize` argument.

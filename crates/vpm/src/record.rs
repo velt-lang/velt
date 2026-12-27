@@ -16,9 +16,11 @@ use velt_toolchain::cli::Cli;
 
 use crate::graph::{CBundle, GraphPackage, PackageGraph};
 use crate::locations::Locations;
+use crate::lockfile::{locked_sources, LOCK_FILE};
 use crate::manifest::Manifest;
 use crate::native::{NativeLib, NativeOrigin};
 use crate::tree_stamp::{Fetched, TreeCheck, TreeKind};
+use crate::with_std;
 use crate::workspace::{self, WorkspaceFile, WORKSPACE_FILE};
 
 /// The format this reads (`RECORD_FORMAT` of record.velt).
@@ -135,6 +137,10 @@ fn read(root: &Path, opts: OpenOptions, loc: &Locations) -> Option<Opened> {
     if !trees_unchanged(&fetched) {
         return None;
     }
+    // The lock is one of the files the record depends on.
+    let is_lock = |file: &&String| path(file).file_name().is_some_and(|n| n == LOCK_FILE);
+    let lock = record.inputs.keys().find(is_lock);
+    let sources = lock.map_or_else(BTreeMap::new, |file| locked_sources(&path(file)));
     let mut graph = PackageGraph::default();
     for (i, package) in record.packages.iter().enumerate() {
         let manifest = Manifest::installed_at(&path(&package.root)).ok()?;
@@ -144,7 +150,12 @@ fn read(root: &Path, opts: OpenOptions, loc: &Locations) -> Option<Opened> {
                 .collect();
             graph.set_allow_native(root, &allowed);
         }
-        package.add_to(&mut graph, &manifest)?;
+        let added = package.add_to(&mut graph, &manifest)?;
+        let own = &manifest.package;
+        let source = (sources.get(&package.name)).filter(|_| package.fetched);
+        let source = source.map(String::as_str);
+        added.with_std = with_std::tested(&own.name, &own.version, source, &record.registry);
+        added.other_release = with_std::other_release(&own.name, source);
     }
     graph.set_fetched(fetched);
     Some(Opened {
@@ -242,7 +253,11 @@ impl Tree {
 
 impl Package {
     /// Adds the package to `graph`; `None` when its prebuilt library can't be read.
-    fn add_to(&self, graph: &mut PackageGraph, manifest: &Manifest) -> Option<()> {
+    fn add_to<'a>(
+        &self,
+        graph: &'a mut PackageGraph,
+        manifest: &Manifest,
+    ) -> Option<&'a mut GraphPackage> {
         let paths = |map: &BTreeMap<String, String>| {
             (map.iter())
                 .map(|(name, dir)| (name.clone(), path(dir)))
@@ -261,7 +276,7 @@ impl Package {
             (None, Some(dir)) => Some(CBundle::FromSource(path(dir))),
             (None, None) => None,
         };
-        Some(())
+        Some(added)
     }
 }
 

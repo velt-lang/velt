@@ -1,0 +1,31 @@
+pending 2
+settled 2
+awaited here too 4 3
+several tasks 5,6,7
+made for it 6 7
+generic a 1 6 2
+record 9
+tuple 10
+class 2
+unknown in a class 3
+any 4
+unknown 5
+any in a record 6
+list 68
+assigned 9
+a task's 10
+sleep 1
+all 3
+an object 3 4
+null or one 1
+null or one 10
+function value 20
+through a closure 12
+given too 24
+rejected failed 1
+to a second task 14 13
+settled, to a second 15 14
+held by the first 31 15
+to a third 17 16
+a list w17,v17,1 w17,v17
+fifty 1275

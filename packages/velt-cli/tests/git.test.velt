@@ -153,6 +153,49 @@ describe("velt's git commands", () => {
     expect(names(s.path("victim/.git/objects"))).toEqual(before);
     expect(git(["status", "--porcelain"])).toBe("A  mine.txt");
   });
+
+  // The package's own repository, or one beside `package.velt` without a `.git`, whose configuration
+  // sends the dependency's address elsewhere.
+  for (const bare of [false, true]) {
+    const which = bare ? "in a bare repository" : "in a repository";
+    const make = async (): Promise<Sandbox> => {
+      const s = await Sandbox.make();
+      const repo = upstream();
+      app(s, "app", demo(repo), CALLS_HELLO);
+      const init = execSync("git", ["init", "-q", ...(bare ? ["--bare"] : []), s.path("app")]);
+      expect(init.ok).toBe(true);
+      const config = s.path(bare ? "app/config" : "app/.git/config");
+      const nowhere = `url.${repo.url}-moved.insteadOf`;
+      expect(execSync("git", ["config", "-f", config, nowhere, repo.url]).ok).toBe(true);
+      return s;
+    };
+
+    it(`is fetched for a check ${which} as anywhere else`, async () => {
+      const s = await make();
+      await s.ok("app", ["check"]);
+      // Started elsewhere too.
+      const other = await make();
+      await other.ok("", ["check", "app/src/main.velt"]);
+    });
+
+    it(`is fetched for the editor ${which} as anywhere else`, async () => {
+      const s = await make();
+      const uri = `file://${s.dir.startsWith("/") ? "" : "/"}${s.path("app/src/main.velt")}`;
+      const text = JSON.stringify(CALLS_HELLO);
+      const messages = [
+        `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":null,"capabilities":{}}}`,
+        `{"jsonrpc":"2.0","method":"initialized","params":{}}`,
+        `{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"${uri}","languageId":"velt","version":1,"text":${text}}}}`,
+        `{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":"${uri}"},"position":{"line":2,"character":2}}}`,
+        `{"jsonrpc":"2.0","id":3,"method":"shutdown"}`,
+        `{"jsonrpc":"2.0","method":"exit"}`,
+      ];
+      const input = messages.map((m) => `Content-Length: ${m.length}\r\n\r\n${m}`).join("");
+      const ran = await s.run("app", ["lsp"], {}, input);
+      expect(ran.err).not.toContain("cannot install");
+      expect(s.has("app/velt.lock.json")).toBe(true);
+    });
+  }
 });
 
 describe("an npm package of a git monorepo", () => {

@@ -43,7 +43,7 @@ fn round_trip(cx: &Ctx) -> Found {
     let arena = Arena::default();
     let start = Instant::now();
     // SAFETY: the decoded context is dropped in this function, before `arena`.
-    let bytes = std::rc::Rc::new(bytes);
+    let bytes = std::rc::Rc::new(bytes.into());
     let decoded = unsafe { decode_unit(&bytes, &arena, cx.modules.clone()) };
     let decode_ms = start.elapsed().as_secs_f64() * 1e3;
     let (decoded, opened) = decoded.expect("std's unit decodes whole");
@@ -90,7 +90,7 @@ fn round_trip(cx: &Ctx) -> Found {
         decode_ms,
         differs,
         deterministic,
-        tables_ok: types_ok && frozen && again == *bytes,
+        tables_ok: types_ok && frozen && again[..] == bytes[..],
     }
 }
 
@@ -179,20 +179,116 @@ struct Checked {
     empty_differing: Vec<String>,
 }
 
+/// What can be wrong with a unit's bytes, from `at` on.
+#[derive(Clone, Copy, Debug)]
+enum Damage {
+    Flipped {
+        at: usize,
+    },
+    /// The rest is missing.
+    Cut {
+        at: usize,
+    },
+    /// Ten bytes as the longest number has them: a length that no file has.
+    Blown {
+        at: usize,
+    },
+    Zeros {
+        at: usize,
+    },
+    /// A page as it is elsewhere in the file.
+    Page {
+        at: usize,
+        from: usize,
+    },
+    Noise {
+        at: usize,
+        seed: u64,
+    },
+}
+
+impl Damage {
+    fn of(self, bytes: &[u8]) -> Vec<u8> {
+        let mut out = bytes.to_vec();
+        let page = |at: usize, len: usize| at..(at + len).min(bytes.len());
+        match self {
+            Damage::Flipped { at } => out[at] ^= 0x5a,
+            Damage::Cut { at } => out.truncate(at),
+            Damage::Blown { at } => out[page(at, 10)].fill(0xff),
+            Damage::Zeros { at } => out[page(at, 4096)].fill(0),
+            Damage::Page { at, from } => {
+                let n = page(at, 4096).len().min(page(from, 4096).len());
+                out[at..at + n].copy_from_slice(&bytes[from..from + n]);
+            }
+            Damage::Noise { at, mut seed } => {
+                for b in &mut out[page(at, 64)] {
+                    *b = random(&mut seed) as u8;
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The next of a fixed row of numbers (splitmix64).
+fn random(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let z = (*state ^ (*state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// `n` damages of a unit of `len` bytes, half of them near its start, where the tables that are
+/// decoded at once have their lengths. `VELT_TEST_DAMAGES`: another number of them.
+fn random_damage(len: usize, n: usize) -> Vec<Damage> {
+    let asked = std::env::var("VELT_TEST_DAMAGES");
+    let n = asked.ok().and_then(|n| n.parse().ok()).unwrap_or(n);
+    let first = super::unit::FORMAT.len() + 8;
+    let mut state = n as u64;
+    let mut below = |most: usize| random(&mut state) as usize % most;
+    (0..n)
+        .map(|k| {
+            let at = first + below(if k % 2 == 0 { len - first } else { len / 100 });
+            match k / 2 % 6 {
+                0 => Damage::Flipped { at },
+                1 => Damage::Cut { at },
+                2 => Damage::Blown { at },
+                3 => Damage::Zeros { at },
+                4 => Damage::Page {
+                    at,
+                    from: below(len),
+                },
+                _ => Damage::Noise {
+                    at,
+                    seed: below(len) as u64,
+                },
+            }
+        })
+        .collect()
+}
+
 fn checks(cx: &Ctx) -> Checked {
     // Damaged bytes: every position in steps, past the format.
     let (bytes, _) = encode_unit_sized(cx);
     let step = (bytes.len() / 300).max(1);
     let (mut flipped, mut decoded_damaged) = (0, 0);
-    for at in (super::unit::FORMAT.len()..bytes.len()).step_by(step) {
-        let mut damaged = bytes.clone();
-        damaged[at] ^= 0x5a;
-        let damaged = std::rc::Rc::new(damaged);
+    let mut copies: Vec<Damage> = (super::unit::FORMAT.len()..bytes.len())
+        .step_by(step)
+        .map(|at| Damage::Flipped { at })
+        .collect();
+    copies.extend(random_damage(bytes.len(), 300));
+    for damage in copies {
+        let began = std::time::Instant::now();
+        let damaged = std::rc::Rc::new(damage.of(&bytes).into());
         let arena = Arena::default();
         // SAFETY: the decoded context, if any, is dropped here, before `arena`.
         let out = unsafe { decode_unit(&damaged, &arena, cx.modules.clone()) };
         flipped += 1;
         decoded_damaged += usize::from(out.is_some());
+        let ms = began.elapsed().as_millis();
+        if std::env::var_os("VELT_TEST_DAMAGES").is_some() && ms > 1000 {
+            println!("{damage:?}: {ms} ms");
+        }
     }
     // An expression deeper than 1 MiB of decode stack holds, in the unit's definitions.
     let mut deep = cx.clone();
@@ -223,7 +319,7 @@ fn checks(cx: &Ctx) -> Checked {
     let last = deep.defs.len() - 1;
     let (bytes, _) = encode_unit_sized(&deep);
     drop(deep);
-    let bytes = std::rc::Rc::new(bytes);
+    let bytes = std::rc::Rc::new(bytes.into());
     let arena = Arena::default();
     // SAFETY: the decoded context is dropped here, before `arena`.
     let back = unsafe { decode_unit(&bytes, &arena, cx.modules.clone()) }

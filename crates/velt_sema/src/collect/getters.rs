@@ -621,6 +621,7 @@ pub(crate) fn setter_def(
         self_ty: Some(self_ty),
         captures: vec![],
         shares_captures: false,
+        let_go: vec![],
         body: hir::Body {
             locals: vec![local("this", self_ty, span), local("v", ty, span)],
             block: hir::Block {
@@ -669,6 +670,7 @@ pub(crate) fn getter_def(
         self_ty: Some(self_ty),
         captures: vec![],
         shares_captures: false,
+        let_go: vec![],
         body: hir::Body {
             locals: vec![local("this", self_ty, span)],
             block: hir::Block {
