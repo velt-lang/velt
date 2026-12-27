@@ -400,9 +400,10 @@ impl FnLower<'_, '_> {
         match &e.kind {
             E::Global(d) => self.slot_of(*d).is_some(),
             E::Field { base, .. } | E::Index { base, .. } => self.rooted_in_slot(base),
-            E::UnwrapSome(base, _) | E::UnwrapVariant { expr: base, .. } | E::Downcast(base) => {
-                self.rooted_in_slot(base)
-            }
+            E::UnwrapSome(base, _)
+            | E::UnwrapVariant { expr: base, .. }
+            | E::Downcast(base)
+            | E::Upcast(base) => self.rooted_in_slot(base),
             _ => false,
         }
     }
