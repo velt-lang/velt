@@ -13,17 +13,25 @@
 //! A variable moves only when that is invisible to the program: a local declared by `let` /
 //! `const` or a parameter the function owns; not in a cell; not captured by another closure;
 //! not used after the callback (`super::later`); and, when the `with` is in a loop, declared in
-//! that loop (each iteration has its own); and the callback changes nothing it reaches, also under
-//! another name (`const u = it; u.n = 9`), as the change would be lost where the transfer copies. A resource without `clone()` keeps its reference
+//! that loop (each iteration has its own). A resource without `clone()` keeps its reference
 //! capture (moving it would make a shared one panic in the transfer instead of being an
 //! error). A callback that makes a closure or a promise keeps all of its captures as they are:
 //! those could keep a moved part beyond the lock.
+//!
+//! One the callback changes under another name (`const u = it; u.n = 9`; written directly, its capture
+//! is no reading one) keeps its reference: where something else holds the object, the transfer
+//! would copy it, and the change be made to the copy (#7820). But what of it goes into the value
+//! is a copy then, made at the store, and a change after it would be missing there: so only one
+//! that isn't stored, as far as can be told, or that is changed before that ([`keeps`]).
 
 use rustc_hash::FxHashSet;
 
 use velt_common::Span;
 
 use super::later::later_use;
+use super::regions::{holds_shared, Regions};
+use super::stores;
+use super::summary::Summaries;
 use super::values::Resolver;
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, Expr, ExprKind as E, FnDef, LocalId, PassMode, Stmt, StmtKind as S};
@@ -32,7 +40,12 @@ use crate::visit::{self, VisitMut};
 /// Make the captures of callback `c` (a literal written as `with`'s argument) that may move
 /// into the lock moving ones (module docs); the capture locals (of `c`) that are moved, also
 /// those `c` already took by move.
-pub(super) fn into_lock(cx: &mut Ctx, res: &mut Resolver, c: DefId) -> FxHashSet<LocalId> {
+pub(super) fn into_lock(
+    cx: &mut Ctx,
+    s: &Summaries,
+    res: &mut Resolver,
+    c: DefId,
+) -> FxHashSet<LocalId> {
     let mut moved = FxHashSet::default();
     let Some(f) = res.parent(cx, c) else {
         return moved;
@@ -71,7 +84,7 @@ pub(super) fn into_lock(cx: &mut Ctx, res: &mut Resolver, c: DefId) -> FxHashSet
         let (outer, inner) = (cb.captures[k].outer, cb.captures[k].inner);
         if movable(cx, f, c, outer, at)
             && later_use(cx, f, outer, at).is_none()
-            && !res.changes.of(cx, cb, inner)
+            && !keeps(cx, s, res, (c, cb), inner)
         {
             take.push(k);
         }
@@ -85,6 +98,71 @@ pub(super) fn into_lock(cx: &mut Ctx, res: &mut Resolver, c: DefId) -> FxHashSet
         }
     }
     moved
+}
+
+/// Must capture `inner` of callback `c`, whose body is `cb`, stay a reference: the callback changes what it
+/// reaches, and stores nothing of it into the value, or only after the last change?
+fn keeps(
+    cx: &mut Ctx,
+    s: &Summaries,
+    res: &mut Resolver,
+    (c, cb): (DefId, &FnDef),
+    inner: LocalId,
+) -> bool {
+    let changed = res.changes.of(cx, cb, inner);
+    if changed.is_empty() {
+        return false;
+    }
+    // Its result leaves the lock as a copy too.
+    let ret = cx.fn_info(c).ret;
+    if holds_shared(cx, ret) {
+        return false;
+    }
+    let mut stored = entries(cx, s, res, (c, cb), inner);
+    if stored.iter().any(|&(d, _)| d != c) {
+        return false;
+    }
+    let Some(first) = stored.drain().map(|(_, at)| at.lo).min() else {
+        return true;
+    };
+    let mut loops = Loops(vec![]);
+    visit::block(&mut cb.body.block.clone(), &mut loops);
+    let after = |at: &Span| at.hi > first;
+    // (A loop that began before the first store and ends after it may come back to a change.)
+    !changed.iter().any(after) && !loops.0.iter().any(|l| l.lo <= first && first < l.hi)
+}
+
+/// Where something that capture `inner` of callback `c` reaches goes into the value, were it a reference:
+/// what may do so counts, as the stores of the lock's callbacks take it (`super::stores`).
+fn entries(
+    cx: &mut Ctx,
+    s: &Summaries,
+    res: &mut Resolver,
+    (c, cb): (DefId, &FnDef),
+    inner: LocalId,
+) -> FxHashSet<(DefId, Span)> {
+    let (bodies, resolved, named) = super::take_bodies(cx, res, c);
+    let mut copy = bodies.clone();
+    crate::body::lazy_std::put_bodies_back(cx, bodies);
+    // The others that may be taken along: a store into one may be one into the value.
+    let others = |k: &&crate::hir::Capture| k.inner != inner && k.mode != PassMode::BorrowMut;
+    let moved = cb.captures.iter().filter(others).map(|k| k.inner).collect();
+    let mut r = Regions::new(c, &mut copy, &moved);
+    r.sums = s.sums.clone();
+    (r.resolved, r.named) = (resolved, named);
+    stores::grow(cx, &mut r, s, &mut copy);
+    r.entered
+}
+
+/// The loops of a body.
+struct Loops(Vec<Span>);
+
+impl VisitMut for Loops {
+    fn stmt(&mut self, s: &mut Stmt) {
+        if let S::While { .. } | S::ForOf { .. } = &s.kind {
+            self.0.push(s.span);
+        }
+    }
 }
 
 /// Can local `l` of `f` move into callback `c` (made at `at`)? A `let` / `const` local or an

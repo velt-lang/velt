@@ -52,6 +52,9 @@ pub(super) struct Regions {
     pub(super) callback: DefId,
     /// The named functions among what each resolved function value may be.
     pub(super) named: FxHashMap<Span, Vec<DefId>>,
+    /// Where something of the outside goes into the value or into a variable taken along: the body, and the
+    /// call or the value stored.
+    pub(super) entered: FxHashSet<(DefId, Span)>,
     /// Set when [`Regions::add`] grew a set (the fixpoint goes on).
     pub(super) changed: bool,
     /// The callback is an `RwLock`'s `read` callback (`Some(true)`: one nested in another's).
@@ -107,6 +110,7 @@ impl Regions {
             named: FxHashMap::default(),
             callback_captures: FxHashMap::default(),
             callback: c,
+            entered: FxHashSet::default(),
             changed: false,
             read: None,
             lock_tys: FxHashSet::default(),
@@ -166,6 +170,13 @@ impl Regions {
                 .insert(*d, f.body.locals.iter().map(|l| l.ty).collect());
         }
         r
+    }
+
+    /// A store in body `d`, at `at`, of what reaches `b` into what reaches `dest`.
+    pub(super) fn enter(&mut self, d: DefId, at: Span, (dest, b): (u8, u8)) {
+        if dest & (IN | MOVED) != 0 && b & OUT != 0 {
+            self.entered.insert((d, at));
+        }
     }
 
     pub(super) fn key(&self, mut k: Key) -> Key {

@@ -4,10 +4,12 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use velt_common::Span;
+
 use crate::ctx::Ctx;
 use crate::hir::{FnDef, LocalId};
 
-use super::changes::{Root, Roots};
+use super::changes::{changes, Root, Roots};
 use super::settled::Asking;
 use super::WholeProgram;
 
@@ -16,13 +18,23 @@ use super::WholeProgram;
 pub(crate) struct LockChanges(Option<Asking>);
 
 impl LockChanges {
-    /// May callback `f` change what its capture `inner` reaches? A change that isn't sure counts.
-    pub(crate) fn of(&mut self, cx: &mut Ctx, f: &FnDef, inner: LocalId) -> bool {
+    /// Where callback `f` may change what its capture `inner` reaches: a change that isn't sure counts.
+    pub(crate) fn of(&mut self, cx: &mut Ctx, f: &FnDef, inner: LocalId) -> Vec<Span> {
         let ask = (self.0).get_or_insert_with(|| Asking::new(&WholeProgram::literals(cx)));
         let ty = f.body.locals[inner.0 as usize].ty;
         let root = Root { local: inner, ty };
         let roots = Roots::from_iter([(inner, (root, true))]);
         let none = (&FxHashSet::default(), &FxHashMap::default());
-        ask.changes(cx, f, &roots, none)
+        if !ask.changes(cx, f, &roots, none) {
+            return vec![];
+        }
+        let mut found = vec![];
+        let mut memo = ask.memo(true);
+        changes(cx, f, &roots, none.1, 0, &mut memo, &mut found);
+        // (What the first walk found and this one didn't is somewhere in it.)
+        match found.is_empty() {
+            true => vec![f.span],
+            false => found.into_iter().map(|x| x.1).collect(),
+        }
     }
 }
