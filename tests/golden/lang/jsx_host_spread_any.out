@@ -1,0 +1,15 @@
+onFocus 7
+id a
+data { deep: [ 1 ] }
+none null
+-
+id a
+onClick 1
+onFocus 7
+data { deep: [ 1 ] }
+none null
+-
+onClick 2
+a b 1
+id last
+-
