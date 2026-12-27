@@ -370,7 +370,7 @@ impl FnCx<'_, '_> {
                 .with_note("TypeScript allows this; Velt doesn't because the `finally` block also runs when the generator is closed early (`return()`, or dropping it), where an error has nowhere to go; write a `try`/`catch` inside the `finally` block that handles it"),
             );
         }
-        srcs.into_iter().for_each(|s| self.throw_src(s));
+        self.pass_on(srcs);
         hb
     }
 
