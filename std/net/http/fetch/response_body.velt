@@ -370,6 +370,8 @@ async function* bodyOf(held: Held): AsyncGenerator<u8[], IoError | AbortError> {
     throw e;
   } finally {
     held.over();
+    // At once, as in Node: also while something still holds these chunks.
+    held.fetched.close();
   }
 }
 
