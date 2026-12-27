@@ -114,17 +114,22 @@ for such a second check. The editor doesn't check by units, and `velt dev` check
 only where it builds it from the start, the same way.
 
 Whether it pays is one rule for builds and checks (`driver/units_pay.rs`, measured on #7066). What
-the unit saves is the check of the std a program reaches: less than reading it takes where the
-program loads little of std. A build of a program without an `async` function outside std costs less
-with only the std it reaches checked, however large it is (#5249): it doesn't run on the executor.
-And one whose check starts over many times costs more by the unit, a check alone when it takes over
-twice the rounds of a whole one, so a build or check leaves a note of its rounds in the build cache (`rounds/`) for the
-next. A large program goes by the unit only once such a note says that its last whole check took
-few. The program's own load tells the rest, and
-the two ways load std differently: which it is to be is guessed by words in the root file's text, a
-program guessed wrong is loaded a second time, and the note tells the next one. A debug build by the
-unit links std's prebuilt hook objects as a whole one does, one with `VELT_UNITS=1` or `2` none. One
-whose lowering meets what the unit left out is built again whole-program.
+the unit saves is the check of the std a program reaches, and a build's lowering of it: less than
+reading the unit takes where the program uses few of std's functions. Only a check tells how many, so
+each leaves the number in a note in the build cache (`rounds/`) for the next, and each way has a limit
+of its own (`units_pay/bodies.rs`), as the two count differently: between them a program stays with
+the way it went. A first build or check, and one after an edit that brings the first regular
+expression or takes the last away (for a build also `JSON.parse` and `JSON.stringify`), goes by the
+program's load: by the unit where its own code has one, or where the load has many of std's modules,
+for a build together with an `async` function outside std, which runs on the executor.
+
+One whose check starts over many times costs more by the unit, a check alone when it takes over twice
+the rounds of a whole one, so the note has the rounds too. A large program goes by the unit only once
+such a note says that its last whole check took few. The two ways load std differently: which it is to
+be is guessed by words in the root file's text, a program guessed wrong is loaded a second time, and
+the note tells the next one. A debug build by the unit links std's prebuilt hook objects as a whole one
+does, one with `VELT_UNITS=1` or `2` none. One whose lowering meets what the unit left out is built
+again whole-program.
 
 A check that nothing lowers decodes few of std's bodies, so a small program costs about what it
 does whole: a pass that looks for a rare thing in every body asks the unit instead, whose own
