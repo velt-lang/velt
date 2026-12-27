@@ -1,0 +1,112 @@
+// The ways a proxy made elsewhere of a plain object reaches a class (#7708). Node reads its traps in
+// each; Velt throws a `TypeError` that names the ways out, and never reads a wrong field. The ways
+// whose failed cast nothing catches yet end the program: proxy_class_elsewhere_*.velt.
+class Table {
+  p: number[] = [1, 2];
+  name: string = "tbl";
+}
+
+class Box {
+  t: Table = new Table();
+  u: Table | null = null;
+}
+
+const far = {
+  get(_t: any, k: any, _r: any): any {
+    return k === "name" ? "far" : [5];
+  },
+};
+
+function given(): any {
+  return new Proxy({ value: null } as any, far);
+}
+
+async function later(): Promise<any> {
+  return given();
+}
+
+function stop(way: string, e: any): void {
+  console.log(way, (e as Error).name, (e as Error).message);
+}
+
+const a: any = given();
+try {
+  console.log((a as Table).name);
+} catch (e) {
+  stop("cast:", e);
+}
+try {
+  console.log((a as Table | null)!.name);
+} catch (e) {
+  stop("option:", e);
+}
+const field: any = new Box();
+const opt = (t?: Table): void => {
+  console.log(t?.name);
+};
+const callOpt: any = opt;
+const rest = (...all: Table[]): void => {
+  console.log(all[1].name);
+};
+const callRest: any = rest;
+const map = new Map<string, any>();
+map.set("a", given());
+const got: any = map.get("a");
+try {
+  console.log((got as Table).name);
+} catch (e) {
+  stop("map:", e);
+}
+const byKey: any = { a: given() };
+try {
+  console.log((byKey as Record<string, Table>)["a"]!.name);
+} catch (e) {
+  stop("record:", e);
+}
+const pair: any = [given(), 1];
+try {
+  console.log((pair as [Table, number])[0].name);
+} catch (e) {
+  stop("tuple:", e);
+}
+try {
+  throw given();
+} catch (thrown) {
+  try {
+    console.log((thrown as Table).name);
+  } catch (e) {
+    stop("caught:", e);
+  }
+}
+try {
+  callOpt(given());
+} catch (e) {
+  stop("optional parameter:", e);
+}
+try {
+  callRest(new Table(), given());
+} catch (e) {
+  stop("rest parameter:", e);
+}
+try {
+  field.t = given();
+  console.log((field as Box).t.name);
+} catch (e) {
+  stop("field:", e);
+}
+try {
+  field.u = given();
+  console.log((field as Box).u!.name);
+} catch (e) {
+  stop("field with null:", e);
+}
+
+async function main(): Promise<void> {
+  try {
+    console.log(((await later()) as Table).name);
+  } catch (e) {
+    stop("await:", e);
+  }
+}
+
+main();
