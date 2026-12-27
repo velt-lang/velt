@@ -12,6 +12,9 @@ use super::boxing::Boxing;
 use super::proxy_typed::own_slots;
 use super::Cx;
 
+mod origin;
+pub(super) use origin::Origins;
+
 impl Cx<'_> {
     /// Record a read of the value of field `index` of a `bty` value, in a program that may make
     /// proxies (it has loaded `Proxy`; whether it makes one, only the whole pass tells, and the
@@ -70,7 +73,8 @@ impl Cx<'_> {
         };
         let mut targets: Vec<TyId> = views.into_iter().map(|p| p.1).collect();
         if next.proxies_anywhere.get() {
-            targets.extend(self.facts.proxy_targets.iter().copied());
+            let all: Vec<TyId> = self.facts.proxy_targets.iter().copied().collect();
+            targets.extend(all.into_iter().filter(|&t| self.may_stand(t)));
         }
         // A proxy held as a record is a record view of it (record_view.rs), no tagged pointer.
         targets.retain(|t| !next.record_views.contains(t));
@@ -111,7 +115,7 @@ impl Cx<'_> {
                 self.proxy_held(f, &mut found, &mut walked);
             }
             for t in found {
-                if !next.record_views.contains(&t) && tried.insert(t) {
+                if !next.record_views.contains(&t) && self.may_stand(t) && tried.insert(t) {
                     self.add_proxiable(next, t, proxy);
                     targets.push(t);
                     changed = true;
