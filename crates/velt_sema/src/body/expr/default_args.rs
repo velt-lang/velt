@@ -276,9 +276,10 @@ impl FnCx<'_, '_> {
         self.mk(kind, target, span)
     }
 
-    /// Whether std's bodies are being checked by units, before any program exists (#3789).
+    /// Whether std's bodies, or those of the packages checked with it, are being checked by units,
+    /// before any program exists (#3789).
     fn std_by_units(&self) -> bool {
-        self.cx.units && self.cx.scopes[self.module].is_std
+        self.cx.units && self.cx.in_first_unit(self.module)
     }
 
     /// The argument of type `ty` at position `k` of the call at `call` (after spreads of a known
