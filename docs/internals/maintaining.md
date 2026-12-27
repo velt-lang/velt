@@ -413,6 +413,11 @@ Rules: only approved PRs with a passing `ci` on their head; never push to a bran
 the PR is skipped at landing); after a failure, rebuild the train without the failing PR rather
 than waiting on it. Fewer, bigger trains use fewer runners than many small ones.
 
+Before a train of changes to the checker is built, `bench/sigx_page/check.sh` runs on its last commit
+(5 to 10 minutes with a debug compiler): `page`, `idle` and `core` are `ok`. It checks real sources that
+aren't in this repository, so no pull request's checks run it, and it has found what every test here
+passed (a page refused after 68 rounds of the check instead of 16).
+
 ## Keeping the machinery healthy
 
 - **Toolchain**: Rust is pinned in `rust-toolchain.toml`. Upgrade it in its own pull request
