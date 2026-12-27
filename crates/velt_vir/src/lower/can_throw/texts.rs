@@ -1,0 +1,123 @@
+//! What writes the text of a value (`String(x)`, a template, `join`) may run: an object's
+//! `toString()`, and the traps of a view. It goes by the parts of the value's type, and the scan of a
+//! body and lowering ask the same: a number or `null` is no object, though the program has a
+//! `toString()` that throws.
+
+use velt_sema::hir::{Def, Program, TyId, TyKind, TyTable};
+
+use super::{CanThrow, Viewed};
+use crate::lower::{record, Cx};
+
+/// How deep a type's parts are looked at: what is below may be anything.
+const DEPTH: u32 = 16;
+
+/// Is there a part of `t`, whose text is written with the whole's, that `is` says yes of? The lists
+/// themselves are parts too, and what a union or an option may hold.
+pub(super) fn part(
+    p: &Program,
+    types: &TyTable,
+    t: TyId,
+    is: &mut dyn FnMut(TyId, &TyKind) -> bool,
+) -> bool {
+    Parts { p, types, is }.of(t, false, &mut vec![])
+}
+
+struct Parts<'a> {
+    p: &'a Program,
+    types: &'a TyTable,
+    is: &'a mut dyn FnMut(TyId, &TyKind) -> bool,
+}
+
+impl Parts<'_> {
+    /// `member`: in the union's own terms, whose parameters are what its arguments say.
+    fn of(&mut self, t: TyId, member: bool, seen: &mut Vec<TyId>) -> bool {
+        // (`type Nested = number | Nested[]`.)
+        if seen.contains(&t) {
+            return false;
+        }
+        if seen.len() as u32 > DEPTH {
+            return true;
+        }
+        let (p, types) = (self.p, self.types);
+        let k = types.kind(t);
+        if member && matches!(k, TyKind::Param(_)) {
+            return false;
+        }
+        if (self.is)(t, k) {
+            return true;
+        }
+        seen.push(t);
+        let found = match k {
+            TyKind::Option(x, _) | TyKind::Array(x) | TyKind::Shared(x) => {
+                self.of(*x, member, seen)
+            }
+            TyKind::Tuple(xs) => xs.iter().any(|&x| self.of(x, member, seen)),
+            TyKind::Adt(d, xs) => match p.def(*d) {
+                Def::Enum(e) => {
+                    let mut held = e.variants.iter().flat_map(|v| &v.payload);
+                    held.any(|&x| self.of(x, true, seen))
+                        || xs.iter().any(|&x| self.of(x, member, seen))
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        seen.pop();
+        found
+    }
+}
+
+/// May a value of the kind `k` be an object, whose text its class or the program writes?
+fn object(p: &Program, k: &TyKind) -> bool {
+    match k {
+        TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) | TyKind::Literal(_) => {
+            false
+        }
+        TyKind::Unit | TyKind::Never | TyKind::Symbol => false,
+        // What they hold says.
+        TyKind::Option(..) | TyKind::Array(_) | TyKind::Shared(_) | TyKind::Tuple(_) => false,
+        TyKind::Adt(d, _) => !matches!(p.def(*d), Def::Enum(_)),
+        _ => true,
+    }
+}
+
+/// May the text of a `t` be written by an object of it?
+pub(super) fn by_object(p: &Program, types: &TyTable, t: TyId) -> bool {
+    part(p, types, t, &mut |_, k| object(p, k))
+}
+
+/// May the text of a `t` be read out of a view, where those of `viewed` may be views?
+pub(super) fn by_view(p: &Program, types: &TyTable, t: TyId, viewed: &Viewed) -> bool {
+    part(p, types, t, &mut |x, k| {
+        matches!(k, TyKind::Array(_) | TyKind::Tuple(_)) && viewed.may(p, types, x)
+    })
+}
+
+/// Has a `t` no text, or a part of it: a symbol, or a record made by `Object.create(null)`? A
+/// `TypeError` (template/symbol_text.rs, js_string.rs).
+pub(super) fn refused(p: &Program, types: &TyTable, t: TyId) -> bool {
+    part(p, types, t, &mut |_, k| match k {
+        TyKind::Symbol => true,
+        TyKind::Adt(d, _) => {
+            p.null_proto_records && matches!(p.def(*d), Def::Adt(a) if a.name.ends_with("::Record"))
+        }
+        _ => false,
+    })
+}
+
+impl CanThrow {
+    /// May what writes the text of a `t` throw?
+    pub(super) fn text(&self, p: &Program, types: &TyTable, t: TyId) -> bool {
+        self.texts && by_object(p, types, t)
+            || self.arrays && by_view(p, types, t, &self.standing.arrays)
+    }
+}
+
+impl Cx<'_> {
+    /// May what writes the text of a `t` (`toString()`, `valueOf()`, ...) throw?
+    pub(in crate::lower) fn text_throws(&mut self, t: TyId) -> bool {
+        record::answer("text_throws", t, |o| {
+            (self.can_throw(o)).text(self.hir.program(o), &self.types, t)
+        })
+    }
+}

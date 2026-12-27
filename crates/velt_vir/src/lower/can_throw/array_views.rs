@@ -11,7 +11,7 @@ use super::Source;
 use crate::lower::Cx;
 
 /// The array types a value of which may be a view, by their elements: a number type, `bool` or `string`
-/// by its name, and `None` for all others together, whose types lowering may have under other numbers.
+/// by its name, `None` for all others together, and the tuples, whose types lowering may have under other numbers.
 /// Lowering tests the values of these types alone (`Boxing::array_views`), and what throws goes by the
 /// same: a program with a `Proxy` whose trap throws and no view of a `f32[]` pays nothing for one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -25,6 +25,11 @@ impl Viewed {
         }
     }
 
+    /// Notes that a tuple may be a view: of any type, as they are few.
+    pub(in crate::lower) fn note_tuple(&mut self) {
+        self.0.insert(Some(TUPLE.into()));
+    }
+
     /// Notes an array type that is known by nothing but its being one.
     pub(in crate::lower) fn note_other(&mut self) {
         self.0.insert(None);
@@ -36,14 +41,18 @@ impl Viewed {
         match types.kind(t) {
             _ if self.0.is_empty() => false,
             TyKind::Array(e) => {
-                types.may_mention(*e, Mentions::PARAM)
-                    || open(p, types, types.kind(*e))
+                let any = || self.0.iter().any(|n| n.as_deref() != Some(TUPLE));
+                (types.may_mention(*e, Mentions::PARAM) || open(p, types, types.kind(*e))) && any()
                     || self.0.contains(&scalar(types, *e))
             }
+            TyKind::Tuple(_) => self.0.contains(&Some(TUPLE.into())),
             _ => true,
         }
     }
 }
+
+/// How [`Viewed`] names the tuples.
+const TUPLE: &str = "tuple";
 
 fn scalar(types: &TyTable, e: TyId) -> Option<String> {
     match types.kind(e) {

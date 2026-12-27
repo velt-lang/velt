@@ -113,10 +113,26 @@ class Shelf {
   readCount(): number { return this.count; }
   writeCount(x: number): number { this.count = x; return x; }
   takeCount(): number { const { count } = this; return count; }
+  get twice(): number { return this.count * 2; }
+  set half(x: number) { this.count = x / 2; }
+  readTwice(): number { return this.twice; }
+  writeHalf(x: number): number { this.half = x; return x; }
+}
+class Tree {
+  left: Tree | null = null;
+  constructor(public value: number) {}
+  sum(): number { return this.left !== null ? this.value + this.left.sum() : this.value; }
+}
+class HeldTree {
+  left: HeldTree | null = null;
+  constructor(public value: number) {}
+  sumHeld(): number { return this.left !== null ? this.value + this.left.sumHeld() : this.value; }
 }
 const h = new Proxy(new Held(), handler) as Held;
 const s = new Shelf();
-try { console.log(h.readOpen(), h.writeOpen(3), s.readCount(), s.writeCount(1), s.takeCount()); } catch { console.log(\"caught\"); }
+function size(of: Set<number>): number { return of.size; }
+const t = new Proxy(new HeldTree(1), handler) as HeldTree;
+try { console.log(h.readOpen(), h.writeOpen(3), s.readCount(), s.writeCount(1), s.takeCount(), s.readTwice(), s.writeHalf(2), new Tree(1).sum(), t.sumHeld(), size(new Set([1]))); } catch { console.log(\"caught\"); }
 const own = new Held();
 console.log(own.readOwn(), own.writeOwn(2));
 ";
@@ -131,7 +147,7 @@ fn a_field_no_trap_answers_for_throws_nothing() {
         let f = v.funcs.iter().find(|f| f.symbol.ends_with(&end));
         f.unwrap_or_else(|| panic!("no method `{name}`:\n{v}")).ret != vir::Ty::F64
     };
-    for name in ["readOpen", "writeOpen"] {
+    for name in ["readOpen", "writeOpen", "sumHeld"] {
         assert!(throws(name), "{name}");
     }
     for name in [

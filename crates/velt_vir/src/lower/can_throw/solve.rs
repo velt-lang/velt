@@ -11,7 +11,7 @@ use super::super::array_view_ops::STABLE_SORT;
 use super::promises::Walked;
 use super::settlers::{reject_param, Makers};
 use super::types::{alike, fill, Binds};
-use super::{may_throw, scan, CanThrow, Made, Source, Standing, Viewed, CHAIN};
+use super::{may_throw, scan, texts, CanThrow, Made, Source, Standing, Viewed, CHAIN};
 
 /// How many function types a generic function may throw by; one with more throws.
 const MOST: usize = 24;
@@ -451,6 +451,8 @@ impl<'p, 't> Solver<'p, 't> {
     fn values_of(&mut self, s: &Source) -> Vec<TyId> {
         let (n, targs) = match s {
             Source::Value(t) | Source::Viewed(t) => return vec![*t],
+            // Asked for as a pointer to it, which is no value that throws.
+            Source::TextOf(t) => return vec![self.types.intern(TyKind::Ptr(*t))],
             Source::Fn(d, targs) => match self.out.closures.get(d) {
                 Some(&t) => return vec![self.filled(t, *d, targs)],
                 None => (Node::Fn(*d), targs),
@@ -594,7 +596,7 @@ impl<'p, 't> Solver<'p, 't> {
                     Source::Text => self.edge(Node::Text, n),
                     Source::Slot(d, s) => self.edge(Node::Slot(*d, *s), n),
                     Source::Inits(d, _) => self.edge(Node::Inits(*d), n),
-                    Source::Value(_) | Source::Viewed(_) => {}
+                    Source::Value(_) | Source::Viewed(_) | Source::TextOf(_) => {}
                 }
                 for t in self.values_of(s) {
                     // What it throws by its type parameters is asked per instance.
@@ -615,11 +617,23 @@ impl<'p, 't> Solver<'p, 't> {
         if !self.values.insert(t) {
             return;
         }
-        if matches!(self.types.kind(t), TyKind::Array(_)) {
-            if self.traps && self.viewed.may(self.p, self.types, t) {
-                self.edge(Node::Getter, Node::Value(t));
+        match *self.types.kind(t) {
+            TyKind::Array(_) => {
+                if self.traps && self.viewed.may(self.p, self.types, t) {
+                    self.edge(Node::Getter, Node::Value(t));
+                }
+                return;
             }
-            return;
+            TyKind::Ptr(x) => {
+                if texts::by_object(self.p, self.types, x) {
+                    self.edge(Node::Text, Node::Value(t));
+                }
+                if self.traps && texts::by_view(self.p, self.types, x, &self.viewed) {
+                    self.edge(Node::Getter, Node::Value(t));
+                }
+                return;
+            }
+            _ => {}
         }
         // What `throw(e)` of a generator gives it comes back out of it.
         let given = self.p.generator_throw && matches!(self.types.kind(t), TyKind::Adt(..));
@@ -748,7 +762,7 @@ const BARE_CALLS: &[&str] = &[
 
 /// Does a call of `d` throw nothing by itself: is it a generator, whose errors come out of its
 /// steps, or an async function, whose errors are its promise's?
-fn quiet_call(p: &Program, d: DefId) -> bool {
+pub(super) fn quiet_call(p: &Program, d: DefId) -> bool {
     matches!(p.def(d), Def::Fn(f) if f.is_generator || f.is_async)
 }
 

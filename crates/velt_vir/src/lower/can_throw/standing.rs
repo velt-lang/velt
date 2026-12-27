@@ -86,6 +86,9 @@ impl Cx<'_> {
         for &t in b.array_views.all(o) {
             arrays.note(&self.types, t);
         }
+        if b.tuple_views.all(o).next().is_some() {
+            arrays.note_tuple();
+        }
         Standing {
             roots: b.proxy_roots.all(o).copied().collect(),
             shapes: self.field_names_of(b.proxy_types.all(o)),

@@ -213,6 +213,8 @@ const TYPE_SETS: [Option<&str>; 8] = [
 
 /// Which of [`CountedSeed::types`] are the arrays that may be views.
 const ARRAY_VIEWS: usize = 4;
+/// And of the tuples that may be views.
+const TUPLE_VIEWS: usize = 10;
 
 /// Which of [`CountedSeed::defs`] are the cycle-capable class hierarchies.
 const CYCLE_CAPABLE: usize = 4;
@@ -600,7 +602,7 @@ impl Cx<'_> {
         b.set_fns.extend(t(7, Holds::Object));
         b.record_views.extend(t(8, Holds::Record));
         b.frozen_arrays.extend(t(9, Holds::Array));
-        b.tuple_views.extend(t(10, Holds::Tuple));
+        b.tuple_views.extend(t(TUPLE_VIEWS, Holds::Tuple));
         b.record_shaped.extend(t(11, Holds::Record));
         b.direct_fns.extend(t(12, Holds::Function));
         let named_defs = |names: Option<&BTreeSet<String>>, what: HoldsDefs| -> Vec<DefId> {

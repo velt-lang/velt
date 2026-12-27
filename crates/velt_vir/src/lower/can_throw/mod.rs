@@ -33,6 +33,7 @@ mod solve;
 mod standing;
 #[cfg(debug_assertions)]
 mod stored;
+mod texts;
 mod traps;
 mod types;
 
@@ -80,6 +81,8 @@ enum Source {
     /// An operation on an array of this type, whose elements are of a type parameter: where such
     /// an array may be a view of a proxy, it may run a trap (`Scan::arrays`).
     Viewed(TyId),
+    /// Writing the text of a value of this type, a type parameter's in part (texts.rs).
+    TextOf(TyId),
 }
 
 /// A function made a value, or the generator a generator function's call gives.
@@ -245,8 +248,11 @@ impl CanThrow {
         if let Some(&known) = self.values.borrow().get(&t) {
             return known;
         }
-        if matches!(types.kind(t), TyKind::Array(_)) {
-            return self.arrays && self.standing.arrays.may(p, types, t);
+        match types.kind(t) {
+            TyKind::Array(_) => return self.arrays && self.standing.arrays.may(p, types, t),
+            // The text of an `x` (`Solver::values_of`).
+            &TyKind::Ptr(x) => return self.text(p, types, x),
+            _ => {}
         }
         let given = p.generator_throw && matches!(types.kind(t), TyKind::Adt(..));
         if chain > CHAIN || given {

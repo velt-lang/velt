@@ -193,11 +193,6 @@ impl Cx<'_> {
             && (self.std_hook_if_loaded(velt_common::std_hook!(any_thrown_error))).is_some()
     }
 
-    /// May what writes an object's text (`toString()`, `valueOf()`, ...) throw?
-    pub(in crate::lower) fn texts_throw(&mut self) -> bool {
-        record::answer("texts_throw", (), |o| self.can_throw(o).texts)
-    }
-
     /// Is `d` one of the functions called as ones that throw nothing, by their address or their
     /// symbol, in a program with one error type for all? What such a one throws is uncaught.
     pub(in crate::lower) fn plain_fn(&mut self, d: DefId) -> bool {
@@ -273,6 +268,7 @@ impl Cx<'_> {
                 self.error_ty(Some(args[1])).is_some() && self.value_throws(t)
             }
             TyKind::Array(_) => self.value_throws(t) || self.lost_view(t),
+            TyKind::Ptr(_) => self.value_throws(t),
             _ => true,
         }
     }

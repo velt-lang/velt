@@ -4,7 +4,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::super::set_kinds::HoldsDefs;
 use super::names::Names;
-use super::{CountedSeed, ProxySeed, ARRAY_VIEWS};
+use super::{CountedSeed, ProxySeed, ARRAY_VIEWS, TUPLE_VIEWS};
 use crate::lower::can_throw::{Standing, Viewed};
 use crate::lower::record;
 use crate::lower::Cx;
@@ -55,6 +55,9 @@ impl Cx<'_> {
     /// of a number, `bool` or `string` by their names, and any other name as some other array.
     fn seeded_views(&self, seed: &CountedSeed, names: &Names) -> Viewed {
         let mut viewed = Viewed::default();
+        if seed.types.get(TUPLE_VIEWS).is_some_and(|s| !s.is_empty()) {
+            viewed.note_tuple();
+        }
         let Some(said) = seed.types.get(ARRAY_VIEWS).filter(|s| !s.is_empty()) else {
             return viewed;
         };
