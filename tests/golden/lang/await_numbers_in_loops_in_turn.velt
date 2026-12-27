@@ -1,0 +1,51 @@
+// Loops one after another over arrays of async functions, each awaited in a `try`: the number an
+// await gives is the one its function returned, also where it takes the place that an array of a loop
+// before had. Output compared with Node.
+class E1 extends Error {}
+
+class E2 extends Error {}
+
+function kind(e: unknown): string {
+  return e instanceof E1 ? "e1" : e instanceof E2 ? "e2" : "error";
+}
+
+async function asyncs() {
+  const rows = [
+    [async (): Promise<number> => 6],
+    [
+      async (): Promise<number> => {
+        throw new E2("async row");
+      },
+    ],
+  ];
+  for (const row of rows) {
+    for (const g of row) {
+      try {
+        console.log(await g());
+      } catch (e) {
+        console.log("caught", kind(e));
+      }
+    }
+  }
+  const objs = [
+    { g: async (): Promise<number> => 5 },
+    {
+      g: async (): Promise<number> => {
+        throw new E1("async field");
+      },
+    },
+  ];
+  for (const o of objs) {
+    try {
+      console.log(await o.g());
+    } catch (e) {
+      console.log("caught", kind(e));
+    }
+  }
+}
+
+async function main() {
+  await asyncs();
+}
+
+main();
