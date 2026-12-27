@@ -1,0 +1,88 @@
+use super::{names_much, Used, FEW_FOR_BUILD, FEW_FOR_CHECK};
+
+#[test]
+fn each_way_has_a_limit_for_builds_and_one_for_checks() {
+    for (check_only, few) in [(false, FEW_FOR_BUILD), (true, FEW_FOR_CHECK)] {
+        for (by_unit, few) in [(false, few.0), (true, few.1)] {
+            let whole = |functions| {
+                let used = Used {
+                    functions,
+                    by_unit,
+                    much: (false, false),
+                };
+                used.why_whole(check_only).is_some()
+            };
+            assert!(whole(few - 1) && !whole(few), "{check_only} {by_unit}");
+        }
+    }
+}
+
+/// Which of the builds of a program go by the unit, one after another, each of which uses as many
+/// functions of std as a whole one and one by the unit count.
+fn ways(builds: &[(usize, usize)]) -> Vec<bool> {
+    let mut last: Option<Used> = None;
+    let mut goes = |&(whole, left): &(usize, usize)| {
+        let by_unit = last.is_some_and(|u| u.why_whole(false).is_none());
+        last = Some(Used {
+            functions: if by_unit { left } else { whole },
+            by_unit,
+            much: (false, false),
+        });
+        by_unit
+    };
+    builds.iter().map(&mut goes).collect()
+}
+
+/// A program between the two limits stays with the way it went, whatever its edits, and one that
+/// crosses them changes its way once.
+#[test]
+fn a_program_between_the_limits_stays_with_the_way_it_went() {
+    let (small, between, much) = ((141, 35), (559, 519), (689, 468));
+    let edits = [small, between, between, small, between];
+    assert_eq!(ways(&edits), [false; 5]);
+    assert_eq!(ways(&[much; 6]), [false, true, true, true, true, true]);
+    let edits = [much, between, between, much, between, small, between, small];
+    let by_unit = [false, true, true, true, true, true, false, false];
+    assert_eq!(ways(&edits), by_unit);
+}
+
+#[test]
+fn what_was_used_reads_back_and_a_damaged_one_is_none() {
+    for text in ["w--0", "u+-1076", "w-+141", "u++9"] {
+        assert_eq!(Used::parse(text).map(|u| u.text()).as_deref(), Some(text));
+    }
+    for text in ["", "w", "1076", "w--", "x--1", "w-?1", "w--1x", "w-ä7"] {
+        assert_eq!(Used::parse(text), None, "{text}");
+    }
+}
+
+#[test]
+fn a_regular_expression_and_json_are_seen_in_a_text() {
+    for text in [
+        "/a/.test(s);",
+        "s.split(/, */)",
+        "const r = /[a-z]+/g;",
+        "const f = (s: string) => /a/.test(s);",
+        "function f() {\n  return /a/;\n}",
+        "new RegExp(\"a\")",
+    ] {
+        assert!(names_much(false, text) && names_much(true, text), "{text}");
+    }
+    for text in [
+        "// a comment\nconst n = a / b;",
+        "/* a */ const n = 4 / 2 / 1;",
+        "const u = \"https://veltlang.com/docs/\";",
+        "const p = <p>a</p>;",
+        "x /= 2;",
+        "const j = \"JSON\";",
+    ] {
+        assert!(
+            !names_much(false, text) && !names_much(true, text),
+            "{text}"
+        );
+    }
+    // A check knows most of JSON's functions without looking.
+    for text in ["JSON.parse(s)", "JSON.stringify(v)"] {
+        assert!(names_much(false, text) && !names_much(true, text), "{text}");
+    }
+}
