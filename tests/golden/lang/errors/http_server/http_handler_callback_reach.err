@@ -23,7 +23,7 @@ http_handler_callback_reach.velt:82:21: but it is installed on the workers here,
   = note: a change one worker makes would not be seen on the others: share it with `shared`: `const t = shared(...)` and `t.add(1)` / `t.set(v)`
 http_handler_callback_reach.velt:100:5: error: this closure changes captured `hit`, but each worker runs its own copy of it
 http_handler_callback_reach.velt:99:21: but it is installed on the workers here, and each worker runs its own copy
-  = note: a change one worker makes would not be seen on the others: share it with `shared`: `const hit = shared(...)` and `hit.get()` / `hit.set(v)`
+  = note: a change one worker makes would not be seen on the others: share it in a `Mutex`: `const hit = shared(new Mutex({ value: ... }))`, changed with `hit.with((v) => { v.value = ...; })`
 http_handler_callback_reach.velt:61:5: error: this closure changes captured `c`, but each worker runs its own copy of it
 http_handler_callback_reach.velt:99:21: what the workers run is installed here, and may call it
   = note: a change one worker makes would not be seen on the others: share the value, `const c = shared(new Mutex(…))` changed with `c.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
