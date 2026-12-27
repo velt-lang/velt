@@ -202,6 +202,7 @@ fn lower_passes<'h>(
     let mut asked_before = vec![];
     // TRIAL: what recording costs (VELT_TRIAL_RECORD), and asking again in a pass more (VELT_TRIAL_ASK).
     let trial_on = std::env::var_os("VELT_TRIAL_RECORD").is_some();
+    record::FAST.set(std::env::var_os("VELT_TRIAL_LEAN").is_some());
     let (mut trial_asked, mut trial_done) = (None, false);
     while counted_passes < MAX_PASSES {
         let pass = next_pass;
@@ -364,14 +365,10 @@ fn lower_passes<'h>(
         }
         if trial_on {
             let asked = record::stop();
-            let calls = record::TRIAL.take();
-            let mut calls: Vec<_> = calls.into_iter().collect();
-            calls.sort_by_key(|c| std::cmp::Reverse(c.1));
-            let mut kept: rustc_hash::FxHashMap<&str, usize> = Default::default();
-            asked.values().flat_map(|a| a.questions.iter()).for_each(|q| *kept.entry(q.0).or_default() += 1);
-            eprintln!("velt-trial: pass {pass} calls {}", calls.iter().map(|c| c.1).sum::<usize>());
-            for (what, n) in calls.iter().take(60) {
-                eprintln!("velt-trial-calls {what} {n} noted {}", kept.get(what).copied().unwrap_or(0));
+            let lean = record::LEAN.take();
+            if profile {
+                let n: usize = lean.of_functions.iter().map(Vec::len).sum();
+                eprintln!("velt-trial: pass {pass} lean: {} functions, {n} questions, {} distinct", lean.of_functions.len(), lean.all.len());
             }
             if next == counted && !trial_done && std::env::var_os("VELT_TRIAL_ASK").is_some() {
                 trial_done = true;

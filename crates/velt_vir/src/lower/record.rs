@@ -115,6 +115,65 @@ struct Recorder {
 /// cargo feature `asked` (`cargo build --release -p veltc --features asked`)?
 pub const RECORDS: bool = cfg!(any(debug_assertions, feature = "asked"));
 
+/// TRIAL: each distinct question of the pass once, with its answer; a function has their numbers.
+#[derive(Default)]
+pub(super) struct Lean {
+    at: FxHashMap<u64, (u32, u32)>,
+    pub all: Vec<(&'static str, Said, Option<Said>)>,
+    pub of_functions: Vec<Vec<u32>>,
+    /// The functions open, innermost last.
+    open: Vec<u32>,
+}
+
+thread_local! {
+    pub(super) static FAST: Cell<bool> = const { Cell::new(false) };
+    pub(super) static LEAN: RefCell<Lean> = RefCell::default();
+}
+
+fn fast(what: &'static str, of: Said, is: impl FnOnce() -> Said) {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut h = rustc_hash::FxHasher::default();
+    (what.as_ptr() as usize).hash(&mut h);
+    of.hash(&mut h);
+    let key = h.finish();
+    let new = LEAN.with_borrow_mut(|l| {
+        let me = l.open.last().copied().unwrap_or(0);
+        let next = l.all.len() as u32;
+        let (n, by) = l.at.entry(key).or_insert((next, u32::MAX));
+        if *by == me {
+            return None;
+        }
+        *by = me;
+        let n = *n;
+        if let Some(f) = l.of_functions.get_mut(me as usize) {
+            f.push(n);
+        }
+        (n == next).then(|| l.all.push((what, of, None)))
+    });
+    if new.is_some() {
+        let is = is();
+        LEAN.with_borrow_mut(|l| {
+            let n = l.at[&key].0 as usize;
+            l.all[n].2 = Some(is);
+        });
+    }
+}
+
+pub(super) fn fast_enter() {
+    if FAST.get() {
+        LEAN.with_borrow_mut(|l| {
+            l.open.push(l.of_functions.len() as u32);
+            l.of_functions.push(vec![]);
+        });
+    }
+}
+
+pub(super) fn fast_leave() {
+    if FAST.get() {
+        LEAN.with_borrow_mut(|l| _ = l.open.pop());
+    }
+}
+
 thread_local! {
     pub(super) static TRIAL: RefCell<FxHashMap<&'static str, usize>> = RefCell::default();
 }
@@ -164,6 +223,7 @@ pub(super) fn recording() -> bool {
 
 pub(super) fn enter() {
     if recording() {
+        fast_enter();
         // Also in the middle of an answer (`pause`): a poll function is built where its frame
         // is asked for.
         let outer = ON.replace(true);
@@ -186,6 +246,7 @@ pub(super) fn leave(f: FuncId) {
             all.told.extend(asked.told);
             all.own = all.own.or(asked.own);
         });
+        fast_leave();
     }
 }
 
@@ -219,6 +280,7 @@ impl Drop for Apart {
                 let (_, outer, _) = r.open.pop().unwrap_or_default();
                 ON.set(outer);
             });
+            fast_leave();
         }
     }
 }
@@ -245,6 +307,9 @@ pub(super) fn asked(what: &'static str, of: impl FnOnce() -> Said, is: impl FnOn
 #[cold]
 #[inline(never)]
 fn note_asked(what: &'static str, of: impl FnOnce() -> Said, is: impl FnOnce() -> Said) {
+    if FAST.get() {
+        return fast(what, of(), is);
+    }
     TRIAL.with_borrow_mut(|t| *t.entry(what).or_default() += 1);
     let q = (what, of(), is());
     note(|a| a.questions.insert(q));
