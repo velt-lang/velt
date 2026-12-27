@@ -44,7 +44,10 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    complete (`lower/deferred_versions.rs`; `VELT_LOWER_WHOLE=1` lowers every pass whole, for
    comparing). A function that was told "no" by an answer that is "yes" when the pass ends (std's
    uses, shaped records) is lowered again within it (`lower/late_answers.rs`), so that it costs no
-   pass. A module constant that nothing lowered reads, and whose making does nothing else, is left
+   pass. A debug build starts from the counted types its last one left, and a first build of a
+   program that uses the server package from those the servers of `velt cache warm` share
+   (`veltc`'s `driver/last_counted.rs`, `lower/boxing/seed/starter.rs`), so most lower the program once.
+   A module constant that nothing lowered reads, and whose making does nothing else, is left
    out with what only it calls (`lower/module_state/unread.rs`; `VELT_LOWER_ALL_SLOTS=1` keeps all,
    for comparing). `VELT_LOWER_PROFILE=1` prints each pass's time, what it found, and its slowest
    functions (their own time, with their size) to stderr.

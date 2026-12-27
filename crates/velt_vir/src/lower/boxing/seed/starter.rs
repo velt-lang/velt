@@ -16,7 +16,7 @@ use velt_sema::hir::{self, AdtKind, Def};
 
 use super::traced::TracedSeed;
 use super::wanted::BETWEEN;
-use super::{Counted, CountedSeed, CYCLE_CAPABLE};
+use super::{Counted, CountedSeed};
 
 /// Which of [`Counted::types`] are locks' and what they hold, and which of [`Counted::defs`].
 const LOCK_TYPES: [usize; 2] = [5, 6];
@@ -80,7 +80,11 @@ impl CountedSeed {
             paths(plain(n)).all(|p| is_of(p, "std") || is_of(p, package)) && !n.contains('{')
         };
         let any_or_all = |of: &dyn Fn(&Counted) -> Option<&BTreeSet<String>>| {
-            let mut names = in_all(&using, of);
+            // What a single program has is its own.
+            let mut names = match using.len() {
+                1 => BTreeSet::new(),
+                _ => in_all(&using, of),
+            };
             let each = programs.iter().filter_map(|s| of(s)).flatten();
             names.extend(each.filter(|n| shared(n)).cloned());
             names
@@ -92,7 +96,6 @@ impl CountedSeed {
         });
         let defs = (0..first.defs.len()).map(|i| match i {
             LOCK_DEFS => BTreeSet::new(),
-            CYCLE_CAPABLE => in_all(&using, |s| s.defs.get(i)),
             _ => any_or_all(&|s| s.defs.get(i)),
         });
         let mut made: Vec<(String, super::Made, Vec<String>)> = vec![];
@@ -123,10 +126,18 @@ impl CountedSeed {
             any_write_keys: in_all(&using, |s| Some(&s.any_write_keys)),
             traced: traced_in_all(&using),
             iface_tables: tables.cloned().collect(),
-            unseeded_flags: vec![false],
             for_build: true,
-            // Nothing that isn't told of a program: see the module docs.
-            ..Counted::default()
+            // Left out (module docs). A new field has to be placed too.
+            unseeded_flags: vec![false],
+            unseeded_types: vec![],
+            unseeded_defs: vec![],
+            proxies: None,
+            no_await_steps: false,
+            asks: vec![],
+            started: false,
+            keeping: BTreeSet::new(),
+            known: Default::default(),
+            shapes: Default::default(),
         }))
     }
 }
@@ -164,6 +175,65 @@ fn traced_in_all(all: &[&CountedSeed]) -> Option<TracedSeed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The seed of a program whose sets of types and classes these are, with a flag and a name.
+    fn of(types: &[&str], classes: &[&str], flag: bool, key: &str) -> CountedSeed {
+        let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
+        let mut seed = CountedSeed::for_test(classes.iter().map(|n| n.to_string()), true);
+        let all = &mut *seed;
+        all.defs.resize(6, BTreeSet::new());
+        all.defs[LOCK_DEFS] = set(classes);
+        all.types = vec![BTreeSet::new(); 14];
+        (all.types[0], all.types[LOCK_TYPES[0]]) = (set(types), set(types));
+        (all.flags[0], all.flags[1]) = (true, flag);
+        all.any_call_keys = set(&["common", key]);
+        all.proxies = Some(Default::default());
+        (all.no_await_steps, all.asks) = (true, vec![true]);
+        seed
+    }
+
+    fn names(set: &BTreeSet<String>) -> Vec<&str> {
+        set.iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn a_starter_has_what_the_programs_share_and_no_name_of_one() {
+        let one = of(
+            &["string[]", "main::Mine[]", "{ a: f64 }", "{ b: f64 }"],
+            &["adt web/x::Conn", "adt std/a::B", "adt one::Mine"],
+            true,
+            "one",
+        );
+        let two = of(
+            &["{ a: f64 }", "std/a::B<two::T>"],
+            &["adt web/x::Conn", "adt two::Mine"],
+            false,
+            "two",
+        );
+        let plain = of(&["std/r::Match[]"], &["adt std/r::Match"], false, "three");
+        let start = CountedSeed::starter("web", &[one, two, plain.clone()]);
+        assert_eq!(
+            names(&start.types[0]),
+            ["std/r::Match[]", "string[]", "{ a: f64 }"]
+        );
+        assert_eq!(
+            names(&start.defs[0]),
+            ["adt std/a::B", "adt std/r::Match", "adt web/x::Conn"]
+        );
+        // Of the programs that use the package alone.
+        assert_eq!((start.flags[0], start.flags[1]), (true, false));
+        assert_eq!(names(&start.any_call_keys), ["common"]);
+        // Nothing of locks, proxies, the `await` steps, and what a program asked for.
+        assert!(start.types[LOCK_TYPES[0]].is_empty() && start.defs[LOCK_DEFS].is_empty());
+        assert!(start.proxies.is_none() && !start.no_await_steps && start.asks.is_empty());
+        assert!(!start.is_started() && start.for_build);
+        // The text the build cache holds says the same.
+        let read = CountedSeed::from_text(&start.to_text()).unwrap();
+        assert_eq!(read.to_text(), start.to_text());
+        // No program uses the package: no starter.
+        assert!(CountedSeed::starter("web", &[plain]).is_empty());
+        assert!(CountedSeed::starter("web", &[]).is_empty());
+    }
 
     #[test]
     fn a_names_paths_are_those_of_its_definitions() {

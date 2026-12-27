@@ -15,7 +15,9 @@
 //! where there is such a starter: `velt cache warm` leaves one for the server package, of the servers
 //! it builds ([`leave_starter`], velt_vir `lower/boxing/seed/starter.rs`). That is a build from nothing
 //! for the count above: what the starter has too much is counted for as long as the program is built.
-//! A program without a package never looks for one.
+//! A program without a package never looks for one. `VELT_COUNTED_START=<package>` has every build of any
+//! program start from that package's (the end-to-end tests compare what the programs do), and `off`
+//! none.
 //!
 //! An entry that is missing, damaged or another compiler's costs the passes of a first build.
 
@@ -113,16 +115,25 @@ fn entry(cache: &velt_build_cache::Cache, key: &Key) -> Option<Entry> {
     Entry::from_text(&text)
 }
 
+/// What `VELT_COUNTED_START` says (module docs).
+fn asked_start() -> Option<String> {
+    std::env::var("VELT_COUNTED_START").ok()
+}
+
+/// The starter of `package`.
+fn starter_of(cache: &velt_build_cache::Cache, target: &str, package: &str) -> Option<CountedSeed> {
+    let text = cache.get_key(STARTER, &key(target, package.as_bytes()))?;
+    CountedSeed::from_text(std::str::from_utf8(&text).ok()?)
+}
+
 /// The starter of the first package `program` uses that has one.
 fn starter_for(
     cache: &velt_build_cache::Cache,
     target: &str,
     program: &hir::Program,
 ) -> Option<CountedSeed> {
-    velt_vir::packages_of(program).into_iter().find_map(|p| {
-        let text = cache.get_key(STARTER, &key(target, p.as_bytes()))?;
-        CountedSeed::from_text(std::str::from_utf8(&text).ok()?)
-    })
+    let packages = velt_vir::packages_of(program);
+    (packages.into_iter()).find_map(|p| starter_of(cache, target, p))
 }
 
 /// Leaves what the debug builds of `programs` for this machine counted for the first build of any other
@@ -161,10 +172,16 @@ impl LastCounted {
         let input = std::path::absolute(&opts.input).ok()?;
         let target = opts.target();
         let key = key(&target, input.as_os_str().as_encoded_bytes());
-        let last = entry(cache, &key).unwrap_or_default();
-        let starter = match last.is_fit() {
-            true => None,
-            false => starter_for(cache, &target, program),
+        let asked = asked_start().filter(|p| p != "off");
+        let last = match asked {
+            Some(_) => Entry::default(),
+            None => entry(cache, &key).unwrap_or_default(),
+        };
+        let starter = match (last.is_fit(), asked) {
+            (true, _) => None,
+            (false, Some(package)) => starter_of(cache, &target, &package),
+            (false, None) if asked_start().is_some() => None,
+            (false, None) => starter_for(cache, &target, program),
         };
         Some(LastCounted { key, last, starter })
     }
@@ -218,6 +235,21 @@ mod tests {
         assert!(!grown.next(seed(111, true)).is_fit());
         let fresh = grown.next(seed(111, false));
         assert!(fresh.is_fit() && fresh.next(seed(122, true)).is_fit());
+    }
+
+    /// A build from a package's starter says that it started from one.
+    #[test]
+    fn a_build_from_a_starter_counts_as_one_from_nothing() {
+        let first = Entry::default().next(seed(100, true));
+        assert_eq!((first.builds, first.first), (0, 100));
+        assert!(first.is_fit());
+        let mut last = first;
+        for _ in 0..MOST_BUILDS {
+            assert!(last.is_fit());
+            last = last.next(seed(100, true));
+        }
+        assert!(!last.is_fit());
+        assert_eq!(last.next(seed(120, true)).first, 120);
     }
 
     #[test]
