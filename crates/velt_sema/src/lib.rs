@@ -119,6 +119,7 @@ mod key_order_writes;
 mod lock_copies;
 mod module_names;
 mod never_made;
+mod rejecters;
 mod shared_shapes;
 mod shown_accessors;
 mod spawned_errors;
