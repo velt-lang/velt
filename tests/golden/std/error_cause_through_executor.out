@@ -1,0 +1,5 @@
+awaited <- TypeError: awaited's cause
+one of two <- TypeError: one of two's cause
+settled <- TypeError: settled's cause
+rejected by a timer <- TypeError: rejected by a timer's cause
+true true

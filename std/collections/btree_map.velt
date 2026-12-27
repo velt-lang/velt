@@ -151,13 +151,14 @@ export class BTreeMap<K extends Comparable<K>, V> implements Iterable<[K, V]> {
 
   /** The keys, ascending. */
   keys(): K[] {
+    const ranks: u8[] = new Array<u8>(32).fill(0);
     const out: K[] = [];
     out.reserve(this.p.size);
     let leaf = this.firstLeaf();
     while (leaf != NONE) {
       const base = (leaf as usize) * F;
       const n = this.p.leafCount(leaf);
-      const ranks = this.ranks(leaf);
+      this.ranksInto(ranks, leaf);
       for (let i: usize = 0; i < n; i++) {
         out.push(this.p.keyAt(base + (ranks[i] as usize)));
       }
@@ -168,13 +169,14 @@ export class BTreeMap<K extends Comparable<K>, V> implements Iterable<[K, V]> {
 
   /** The values, in key order (shared). */
   values(): V[] {
+    const ranks: u8[] = new Array<u8>(32).fill(0);
     const out: V[] = [];
     out.reserve(this.p.size);
     let leaf = this.firstLeaf();
     while (leaf != NONE) {
       const base = (leaf as usize) * F;
       const n = this.p.leafCount(leaf);
-      const ranks = this.ranks(leaf);
+      this.ranksInto(ranks, leaf);
       for (let i: usize = 0; i < n; i++) {
         out.push(this.p.valAt(base + (ranks[i] as usize)));
       }
@@ -188,8 +190,24 @@ export class BTreeMap<K extends Comparable<K>, V> implements Iterable<[K, V]> {
     const out: [K, V][] = [];
     out.reserve(this.p.size);
     let leaf = this.firstLeaf();
+    if (this.p.size <= 16) {
+      // Too few to pay for the bytes below.
+      while (leaf != NONE) {
+        this.pushEntries(out, leaf, 0, this.p.leafCount(leaf));
+        leaf = this.p.leafNext[leaf as usize];
+      }
+      return out;
+    }
+    const ranks: u8[] = new Array<u8>(32).fill(0);
     while (leaf != NONE) {
-      this.pushEntries(out, leaf, 0, this.p.leafCount(leaf));
+      const base = (leaf as usize) * F;
+      const n = this.p.leafCount(leaf);
+      this.ranksInto(ranks, leaf);
+      for (let i: usize = 0; i < n; i++) {
+        const at = base + (ranks[i] as usize);
+        const pair: [K, V] = [this.p.keyAt(at), this.p.valAt(at)];
+        out.push(pair);
+      }
       leaf = this.p.leafNext[leaf as usize];
     }
     return out;
@@ -225,9 +243,7 @@ export class BTreeMap<K extends Comparable<K>, V> implements Iterable<[K, V]> {
         }
       }
       const n = this.p.leafCount(leaf);
-      const order = this.p.orderOf(leaf);
-      order[0].store(ranks, 0);
-      order[1].store(ranks, 16);
+      this.ranksInto(ranks, leaf);
       const base = (leaf as usize) * F;
       const c = base >> SLOT_SHIFT;
       const off = base & SLOT_MASK;
@@ -373,24 +389,33 @@ export class BTreeMap<K extends Comparable<K>, V> implements Iterable<[K, V]> {
     return leafRank(this.p, leaf, to, false);
   }
 
-  // `leaf`'s rank order as bytes (rank → physical slot), in the pool's scratch: valid until
-  // the next change to the map.
-  private ranks(leaf: u32): u8[] {
+  // `leaf`'s rank order as bytes (rank → physical slot), into `ranks`, the 32 bytes of the walk
+  // that asks: a map that is only read is not written to, so an `Iterable` may be read by any
+  // worker.
+  private ranksInto(ranks: u8[], leaf: u32) {
     const order = this.p.orderOf(leaf);
-    order[0].store(this.p.orderScratch, 0);
-    order[1].store(this.p.orderScratch, 16);
-    return this.p.orderScratch;
+    order[0].store(ranks, 0);
+    order[1].store(ranks, 16);
   }
 
   private firstLeaf(): u32 {
     return this.p.size == 0 ? NONE : this.p.edgeLeaf(false);
   }
 
+  // The entries of `leaf` from rank `from` up to `to`: few, so the ranks are read from the order's
+  // two vectors.
   private pushEntries(out: [K, V][], leaf: u32, from: usize, to: usize) {
     const base = (leaf as usize) * F;
-    const ranks = this.ranks(leaf);
-    for (let i = from; i < to; i++) {
-      const at = base + (ranks[i] as usize);
+    const order = this.p.orderOf(leaf);
+    const [low, high] = [order[0], order[1]];
+    const half = to < 16 ? to : 16;
+    for (let i = from; i < half; i++) {
+      const at = base + (low.lane(i) as usize);
+      const pair: [K, V] = [this.p.keyAt(at), this.p.valAt(at)];
+      out.push(pair);
+    }
+    for (let i = from < 16 ? 16 : from; i < to; i++) {
+      const at = base + (high.lane(i - 16) as usize);
       const pair: [K, V] = [this.p.keyAt(at), this.p.valAt(at)];
       out.push(pair);
     }

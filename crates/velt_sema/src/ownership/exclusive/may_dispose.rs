@@ -39,15 +39,18 @@ impl Disposes {
 
 type Below = FxHashMap<DefId, Vec<DefId>>;
 
+/// The types asked, each with `in_adt`: a type parameter answers differently inside a class's fields.
+type Seen = Vec<(TyId, bool)>;
+
 /// [`Disposes::may`] with the types `seen`: its class, a base or a subclass
 /// of it declares one, or a part of it can (a field, element or payload)? An interface, function
 /// or promise value may hold anything; a type parameter too, but inside a class's fields, where
 /// the type arguments answer for it.
-fn may_dispose_in(cx: &Ctx, below: &Below, t: TyId, in_adt: bool, seen: &mut Vec<TyId>) -> bool {
-    if seen.contains(&t) {
+fn may_dispose_in(cx: &Ctx, below: &Below, t: TyId, in_adt: bool, seen: &mut Seen) -> bool {
+    if seen.contains(&(t, in_adt)) {
         return false;
     }
-    seen.push(t);
+    seen.push((t, in_adt));
     match cx.ty.kind(t).clone() {
         TyKind::Param(_) => !in_adt,
         TyKind::Array(x) | TyKind::Option(x, _) | TyKind::Shared(x) => {
@@ -88,10 +91,18 @@ fn may_dispose_in(cx: &Ctx, below: &Below, t: TyId, in_adt: bool, seen: &mut Vec
 }
 
 /// [`may_dispose_in`] for the class (or other definition) `d` and its subclasses.
-fn adt_may_dispose(cx: &Ctx, below: &Below, d: DefId, seen: &mut Vec<TyId>) -> bool {
+fn adt_may_dispose(cx: &Ctx, below: &Below, d: DefId, seen: &mut Seen) -> bool {
     let Some(a) = cx.adt(d) else {
-        return !matches!(cx.info[d.0 as usize], crate::defs::DefInfo::Enum(_));
+        // A union or enum: a member's value goes with it.
+        return cx.enum_info(d).is_none_or(|e| {
+            let mut members = e.variants.iter().flat_map(|v| &v.payload);
+            members.any(|&t| may_dispose_in(cx, below, t, true, seen))
+        });
     };
+    // The program's subclasses, which the check of a unit doesn't know, may declare one.
+    if crate::ownership::by_program::may_extend(cx, d) {
+        return true;
+    }
     let mut related: Vec<DefId> = vec![d];
     related.extend(below.get(&d).into_iter().flatten());
     let mut base = a.base;
@@ -109,6 +120,11 @@ fn adt_may_dispose(cx: &Ctx, below: &Below, d: DefId, seen: &mut Vec<TyId>) -> b
     related().any(|b| b.has_dispose)
         || (related().flat_map(|b| b.fields.iter()))
             .any(|f| may_dispose_in(cx, below, f.ty, true, seen))
+        // The type asked about doesn't say what a subclass's own type parameters are given (`Sub<T>`
+        // behind an `Animal`), so they answer for themselves.
+        || (below.get(&d).into_iter().flatten().filter_map(|&s| cx.adt(s)))
+            .flat_map(|s| s.fields.get(s.own_fields_start..).unwrap_or_default())
+            .any(|f| may_dispose_in(cx, below, f.ty, false, seen))
 }
 
 #[cfg(test)]

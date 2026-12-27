@@ -61,6 +61,20 @@ pub(crate) struct Apart {
 }
 
 impl Apart {
+    /// Does it say nothing a check doesn't begin with?
+    pub(crate) fn is_none(&self) -> bool {
+        let Apart {
+            at,
+            written,
+            off,
+            given_up,
+            written_off,
+        } = self;
+        at.is_empty() && written.is_empty() && given_up.is_empty() && !off && !written_off
+    }
+}
+
+impl Apart {
     /// Is `span` one of the places, or inside one?
     fn holds(&self, span: Span) -> bool {
         let i = (self.at).partition_point(|s| (s.file.0, s.lo) <= (span.file.0, span.lo));

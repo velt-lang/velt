@@ -5,6 +5,7 @@
 
 use velt_common::Span;
 
+use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, LocalId};
 use crate::throws::common::thrown_inside;
 
@@ -74,6 +75,9 @@ impl Walk<'_, '_> {
                 }
                 self.callbacks(*g, args);
                 self.g.fills_records |= !self.std && self.fills_record(*g, args);
+                if let (true, [x]) = (gives_argument(self.cx, *g), args) {
+                    return self.value(x, to);
+                }
                 let direct = matches!(&self.cx.defs[g.0 as usize], Some(Def::Fn(gf)) if gf.params.len() >= args.len());
                 self.pass_to_params(Some(*g), args, e.span);
                 *self.g.held.direct.entry(*g).or_insert(true) &= direct;
@@ -193,4 +197,13 @@ impl Walk<'_, '_> {
             self.value(a, To::Node(n, Some((span, self.home))));
         }
     }
+}
+
+/// Does function `g` give back its argument, or what that holds? `proxyTargetOf` of std's hooks,
+/// which the compiler calls wherever it asks for the class of a value in a program with a `Proxy`:
+/// followed like any function, a value given to one of its calls would come out of all of them.
+/// By its name: that a path which entered std by a call's result leaves it at no other call
+/// (`Why::step`) isn't enough, as an `any` that crosses takes with it all that was made one.
+fn gives_argument(cx: &Ctx, g: DefId) -> bool {
+    matches!(&cx.defs[g.0 as usize], Some(Def::Fn(f)) if f.name == "std/lang/hooks/proxy_walk::proxyTargetOf")
 }

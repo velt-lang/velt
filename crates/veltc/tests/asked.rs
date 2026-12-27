@@ -281,8 +281,11 @@ fn compare(files: Vec<PathBuf>) {
 fn lowered(file: &Path, dir: &Path, asked: bool) -> Option<Vec<u8>> {
     let mut c = no_window::command(env!("CARGO_BIN_EXE_velt"));
     c.arg("build").arg(file).args(["--emit", "vir"]);
+    // Both ways to build are compared elsewhere (units_code.rs): a program's first build may be a
+    // whole one and its next from std's unit.
     c.env("VELT_HOME", dir.join("home"))
         .env("VELT_BUILD_STAMP", "off")
+        .env("VELT_UNITS", "off")
         .env_remove("VELT_ASKED");
     if asked {
         c.env("VELT_ASKED", dir.join("asked"));

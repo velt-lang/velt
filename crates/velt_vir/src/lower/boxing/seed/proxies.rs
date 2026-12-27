@@ -3,6 +3,7 @@
 use velt_sema::hir::DefId;
 
 use super::super::set_kinds::HoldsDefs;
+use super::names::Names;
 use super::{CountedSeed, ProxySeed};
 use crate::lower::can_throw::Standing;
 use crate::lower::record;
@@ -27,10 +28,17 @@ impl Cx<'_> {
         let Some((p, _)) = self.seeded_proxies(seed) else {
             return Standing::default();
         };
+        let names = match seed.for_build {
+            true => self.numbered_names(),
+            false => Names::default(),
+        };
         let roots = (0..self.hir.all_defs(record::between()).len() as u32)
             .map(DefId)
             .filter(|&d| self.def_belongs(d, HoldsDefs::Roots))
-            .filter(|&d| self.seed_def_name(d).is_some_and(|n| p.roots.contains(&n)))
+            .filter(|&d| {
+                self.seed_def_name(d, &names)
+                    .is_some_and(|n| p.roots.contains(&n))
+            })
             .collect();
         Standing {
             roots,

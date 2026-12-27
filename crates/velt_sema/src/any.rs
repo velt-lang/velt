@@ -696,7 +696,12 @@ impl Ctx<'_> {
         }
         let by_name = crate::body::lazy_std::called_by_name(&m.path) && !m.path.ends_with(".test");
         self.fills_early.members_asked |= !m.is_std;
-        if !m.is_std || !by_name {
+        if m.is_std && by_name {
+            return;
+        }
+        // A std function is checked before the first call of it, also a call in code that is left out
+        // (`std_guard`): it counts once it is live.
+        if !self.reads_members_later(by) {
             self.note_dyn_members(by);
         }
     }

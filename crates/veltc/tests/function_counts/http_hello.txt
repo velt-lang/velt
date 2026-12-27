@@ -49,13 +49,13 @@
 9 382 std/ffi
 1 23 std/io
 5 199 std/lang
-3 87 std/lang/array
-47 2837 std/lang/bytes
+2 65 std/lang/array
+44 2806 std/lang/bytes
 18 669 std/lang/cpu
 2170 53745 std/lang/hooks
 15 20 std/lang/intrinsics
 1 5 std/lang/iterator
-47 3538 std/lang/map
+3 232 std/lang/map
 53 2692 std/lang/number
 3 69 std/lang/promise
 3 80 std/lang/random
@@ -67,7 +67,6 @@
 10 242 std/net/http
 88 7435 std/net/http/fetch
 2 120 std/net/http/fetch/client
-52 3409 std/net/http/h2
 63 7409 std/net/url
 109 4863 std/prelude
 1 46 std/prelude/json

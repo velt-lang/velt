@@ -249,12 +249,16 @@ async function main() {
 
 `serveHttp` speaks HTTP/2 (RFC 9113) as well, with the same handlers: over TLS when the client
 chooses it with ALPN (the listener offers `h2` and `http/1.1`, unless `tls.alpn` names the
-protocols), and over plain TCP when the connection starts with the HTTP/2 preface (h2c with
-prior knowledge: `curl --http2-prior-knowledge`). A request with `Upgrade: h2c` is answered over
+protocols), and with `http2: true` over plain TCP too, when the connection starts with the HTTP/2
+preface (h2c with prior knowledge: `curl --http2-prior-knowledge`). A request with `Upgrade: h2c` is answered over
 HTTP/1.1: RFC 9113 deprecates that upgrade, and browsers use HTTP/2 only over TLS.
-`http2: false` turns it off: a client that starts with the HTTP/2 preface then gets a 400, as from
-Node's `http` server. Written in the call's options, it also leaves the HTTP/2 server out of the
-program, which then builds faster and is smaller. `maxConcurrentStreams` (128) is the number of requests of one
+
+
+Without `tls` the default is off: only clients told to speak HTTP/2 to a plain server do, such as a
+proxy in front of it set up for that, and they need `http2: true` here. Without it such a client gets
+a 400, as from Node's `http` server, and the server says so once on stderr. With `tls` the default is
+on, and `http2: false` turns it off. A program whose servers' options all show in the call that they
+speak no HTTP/2 is built without it, faster and smaller. `maxConcurrentStreams` (128) is the number of requests of one
 connection whose handlers run at once.
 
 ```ts

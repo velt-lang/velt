@@ -43,6 +43,8 @@ pub use crate::hook_sig::{FnSig, Mode, Param, Sig, T};
 mod hook;
 pub use hook::Hook;
 #[macro_use]
+mod cell_hooks;
+#[macro_use]
 mod transfer_hooks;
 #[macro_use]
 pub mod any_methods;
@@ -512,14 +514,6 @@ with_proxied_hooks! {
     /// `velt_sched_task_id`'s (std/lang/promise/settle.velt's extern): the id of the task being
     /// polled, 0 outside a task.
     sched_task_id => lang_hooks_sched, "schedTaskId", sig(() -> u64), lowered, prebuilt;
-    // sched_cells.velt: the debug cell check under the executor in Velt (debug builds).
-    /// A new cell (`(cell, name)`), a use, a hand-over to another task (`(cell)`), a fresh copy
-    /// for another task (`(cell, from)`) and a free (velt_vir `lower/cells.rs`).
-    sched_cell_new => lang_hooks_sched_cells, "schedCellNew", sig((usize, &string) -> void), lowered, prebuilt;
-    sched_cell_use => lang_hooks_sched_cells, "schedCellUse", sig((usize) -> void), lowered, prebuilt;
-    sched_cell_give => lang_hooks_sched_cells, "schedCellGive", sig((usize) -> void), lowered, prebuilt;
-    sched_cell_copy => lang_hooks_sched_cells, "schedCellCopy", sig((usize, usize) -> void), lowered, prebuilt;
-    sched_cell_free => lang_hooks_sched_cells, "schedCellFree", sig((usize) -> void), lowered, prebuilt;
     // The executor in Velt's blocking pool (std/lang/hooks/sched_blocking.velt) and reactor
     // (sched_io.velt), which the `std-scheduler` variants of `#fs-rt`, `#process-rt`, `#net-dns`
     // and velt/net's address lookup call by role (`hookCall`): a program loads them, and the

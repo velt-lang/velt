@@ -49,6 +49,31 @@ export struct Limits {
   /// worker (`shared`: one copy, not one per connection task).
   parts: shared<HeadParts>;
   classes: shared<u8[]>;
+  /// Whether the server said already that a client started with HTTP/2 (`sayHttp2`).
+  told: shared<Atomic<bool>>;
+}
+
+/// How a client that speaks HTTP/2 from the start begins (RFC 9113 §3.4). A method may begin with
+/// `PRI` too.
+const PREFACE_LINE = "PRI * HTTP/2.0";
+
+/// Whether the bytes to parse begin with HTTP/2's preface.
+function startsHttp2(parser: Parser): bool {
+  const end = parser.pos + PREFACE_LINE.length;
+  return (
+    parser.available() >= PREFACE_LINE.length &&
+    parser.buf.utf8Equals(PREFACE_LINE, parser.pos, end)
+  );
+}
+
+/// Says, once per server, why a client that starts with HTTP/2 is refused: a proxy told to speak it
+/// to this server shows its own users nothing but a failed request.
+function sayHttp2(limits: Limits) {
+  if (!limits.told.exchange(true, "acqrel")) {
+    console.error(
+      "http-server: refused a client that started with HTTP/2: without `tls` a server speaks it only with `http2: true` in its options",
+    );
+  }
 }
 
 export async function connection<H extends Http2>(
@@ -162,14 +187,14 @@ export async function connection<H extends Http2>(
           continue;
         }
         // A connection that starts with the HTTP/2 preface (h2c with prior knowledge, RFC 9113
-        // §3.3): no HTTP/1.1 method is `PRI`.
-        if (h2 != null && first && parser.available() >= 3) {
-          if (parser.buf.utf8Equals("PRI", parser.pos, parser.pos + 3)) {
+        // §3.3): no HTTP/1.1 request does. Less than its first line may still become one.
+        if (h2 != null && first) {
+          if (startsHttp2(parser)) {
             waits.close();
             await http2.serve(conn, parser.take(parser.available()), h2, stopped, handler);
             return false;
           }
-          first = false;
+          first = parser.available() < PREFACE_LINE.length;
         }
         // One clock read per batch: the Date header and the time limits.
         const now = res.date.tick();
@@ -293,6 +318,9 @@ export async function connection<H extends Http2>(
           }
         } catch (e) {
           if (e instanceof BadRequest) {
+            if (h2 == null && !tls && startsHttp2(parser)) {
+              sayHttp2(limits);
+            }
             res.begin(false, true);
             res.status(e.status);
             res.send(statusText(e.status));

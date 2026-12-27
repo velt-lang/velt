@@ -196,14 +196,64 @@ impl crate::visit_ref::Visit for Guarded<'_> {
                 crate::visit_ref::exprs_in(f, &mut |e| _ = skip.insert(e as *const hir::Expr));
             }
         }
+        let props = self.w.constructs & Construct::FnProps.bit();
         walk_expr(self.ty, e, self.w);
+        // Without a view a record's code for one gives no function a property. The definition is
+        // walked again once there can be one.
+        if on_view(e) && !self.every && !self.noted.contains(super::guards::RECORD_VIEWS) {
+            self.w.constructs = self.w.constructs & !Construct::FnProps.bit() | props;
+            let waits = (super::guards::RECORD_VIEWS.to_string(), self.d);
+            if self.w.std_guarded.last() != Some(&waits) {
+                self.w.std_guarded.push(waits);
+            }
+        }
     }
 }
 
+/// Is `e` a call of an intrinsic of a record that is a view (velt_vir `record_view.rs`)?
+fn on_view(e: &hir::Expr) -> bool {
+    matches!(
+        &e.kind,
+        E::Call {
+            callee: Callee::Intrinsic(
+                I::RecordViewSync
+                    | I::RecordViewIs
+                    | I::RecordViewGet
+                    | I::RecordViewHas
+                    | I::RecordViewIn
+                    | I::RecordViewSet
+                    | I::RecordViewDelete
+                    | I::RecordViewKeys
+                    | I::RecordViewProxy
+            ),
+            ..
+        }
+    )
+}
+
 /// The name of condition `cond` when it is `stdUsed(name)` or starts with `stdUsed(name) && …`:
-/// false, and its block left out by lowering, until a `noteStdUse(name)` is compiled.
+/// false, and its block left out by lowering, until a `noteStdUse(name)` is compiled. So are
+/// `recordViewIs(r)` in a program that makes no view ([`super::guards::RECORD_VIEWS`]) and
+/// `!isExactClass(x)` in one that extends no class of std's ([`super::guards::EXTENDED`]).
 pub(super) fn std_guard(cond: &hir::Expr) -> Option<&str> {
     match &cond.kind {
+        E::Call {
+            callee: Callee::Intrinsic(I::RecordViewIs),
+            ..
+        } => Some(super::guards::RECORD_VIEWS),
+        E::Unary {
+            op: hir::UnOp::Not,
+            expr,
+        } if matches!(
+            &expr.kind,
+            E::Call {
+                callee: Callee::Intrinsic(I::IsExactClass),
+                ..
+            }
+        ) =>
+        {
+            Some(super::guards::EXTENDED)
+        }
         E::Call {
             callee: Callee::Intrinsic(I::StdUsed),
             args,
@@ -502,22 +552,13 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         // record view: function values may get properties there (velt_vir `any_fn_props.rs`,
         // `record_view.rs`).
         E::Call {
-            callee:
-                Callee::Intrinsic(
-                    I::AnySet
-                    | I::AnySetIndex
-                    | I::RecordViewSync
-                    | I::RecordViewIs
-                    | I::RecordViewGet
-                    | I::RecordViewHas
-                    | I::RecordViewIn
-                    | I::RecordViewSet
-                    | I::RecordViewDelete
-                    | I::RecordViewKeys
-                    | I::RecordViewProxy,
-                ),
+            callee: Callee::Intrinsic(I::AnySet | I::AnySetIndex),
             ..
         } => {
+            crate::any_iface_sites::KeySources::note_write(&mut w.any_written, e);
+            w.constructs |= Construct::FnProps.bit()
+        }
+        _ if on_view(e) => {
             crate::any_iface_sites::KeySources::note_write(&mut w.any_written, e);
             w.constructs |= Construct::FnProps.bit()
         }

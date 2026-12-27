@@ -192,7 +192,7 @@ pub use callgraph::used_externs;
 pub use debug_kept::{
     debug_delta_heap_calls, optimize_debug_delta, optimize_debug_kept, DebugKept,
 };
-pub use debug_plan::DebugPlan;
+pub use debug_plan::{Asked, DebugPlan};
 /// The inliner's caller limit and small-callee size, which the LLVM backend's caps on LLVM's
 /// inlining mirror (`velt_codegen_llvm::inlining`, whose tests hold them equal).
 pub use inline::{CALLER_LIMIT as INLINE_CALLER_LIMIT, SMALL_COST as INLINE_SMALL_COST};
@@ -331,6 +331,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             plan.run_all(program, t);
         }
         OptLevel::Speed => {
+            let disposes = borrowed_copies::counted::disposes(program);
             t.time("dead_funcs", || dead_funcs::run(program));
             t.time("gated_clones", || gated_clones::run(program));
             // Once before inlining as well: an array is still one value there, whose length
@@ -438,8 +439,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             // Functions left that return an object they make: callers that only read its parts.
             let optimizes = |f: &vir::Function| served.optimizes(f);
             let parts = t.time("box_parts", || box_parts::copies(program, optimizes));
-            if let Some(allocator) =
-                heap_sroa::Allocator::find(program).filter(|_| parts.iter().any(Option::is_some))
+            let changing = heap_sroa::changing(program);
+            if let Some(allocator) = heap_sroa::Allocator::find(program, &changing)
+                .filter(|_| parts.iter().any(Option::is_some))
             {
                 let aggs = &program.aggs;
                 each_function(served.bodies(&mut program.funcs), t, |t, func| {
@@ -456,7 +458,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             }
             // The objects whose appends are calls until here, and those only dead copies tie to an
             // escaping pointer (#4172).
-            let allocator = heap_sroa::Allocator::find(program);
+            let allocator = heap_sroa::Allocator::find(program, &changing);
             let aggs = &program.aggs;
             each_function(served.bodies(&mut program.funcs), t, |t, func| {
                 if t.time("heap_sroa", || heap_sroa::run_late(aggs, allocator, func)) {
@@ -476,7 +478,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 t.time("simplify_cfg", || simplify_cfg::run(func));
                 t.time("dce", || dce::run(&program.aggs, func));
             }
-            let borrowed = t.time("borrowed_copies", || borrowed_copies::counted::run(program));
+            let borrowed = t.time("borrowed_copies", || {
+                borrowed_copies::counted::run(program, disposes)
+            });
             let changed = (program.funcs.iter_mut().zip(borrowed)).filter(|(_, b)| *b);
             for (func, _) in changed.filter(|(f, _)| served.optimizes(f)) {
                 // The releases' tests now branch to one block either way.
@@ -485,7 +489,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 t.time("dce", || dce::run(&program.aggs, func));
                 t.time("simplify_cfg", || simplify_cfg::run(func));
             }
-            let allocator = heap_sroa::Allocator::find(program);
+            let allocator = heap_sroa::Allocator::find(program, &changing);
             let probes = map_probe::Probes::find(program);
             let lookups = module_state::Lookups::find(program);
             // The read-only summaries of every function (`borrowed_copies/read_only.rs`).
@@ -724,7 +728,8 @@ fn speed_round(
     changed |= t.time("const_fields", || const_fields::run(program, specs));
     let signatures = t.time("signatures", || callgraph::signatures(program));
     let fold = constfold::Program::of(&signatures);
-    let allocator = heap_sroa::Allocator::find(program);
+    let changing = heap_sroa::changing(program);
+    let allocator = heap_sroa::Allocator::find(program, &changing);
     // A function inlining left without callers (one called once, now in its caller) is removed
     // at the end: optimizing it again would only double the work on its body.
     let live = t.time("dead_funcs", || dead_funcs::live_functions(program));

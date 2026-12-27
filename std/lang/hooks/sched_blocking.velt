@@ -129,7 +129,7 @@ export async function run<T>(work: () => T): Promise<T> {
   });
   // SAFETY: a new heap future of a unit result, awaited once.
   await unsafe { promiseAt<void>(parkAfterWake<T>(h)) };
-  return h.claim()!;
+  return h.given();
 }
 
 /**
@@ -143,7 +143,7 @@ export async function ready<T>(work: () => T): Promise<T> {
   const left = h.give(work());
   // SAFETY: a new heap future of a unit result, awaited once.
   await unsafe { promiseAt<void>(parkAfterWake<T>(h)) };
-  return h.claim()!;
+  return h.given();
 }
 
 /** Jobs the pool finished since it started (tests read it to see the pool ran them). */

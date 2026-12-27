@@ -11,8 +11,11 @@
 use rustc_hash::FxHashMap;
 
 use crate::ctx::Ctx;
-use crate::hir::{AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
+use crate::hir::{
+    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, PassMode, TyId, TyKind,
+};
 use crate::ownership::local_closures::walk::{self, Visit};
+use crate::ownership::patch::implementation_modes;
 
 use super::values::{fits, ValueIndex};
 
@@ -421,6 +424,30 @@ pub(super) fn class_methods(cx: &Ctx, callee: &Callee, recv: Option<TyId>) -> Ve
         })
         .filter_map(|i| i.methods.get(slot as usize).copied())
         .collect()
+}
+
+/// May a call of `callee` on a value of type `recv`, whose mode says that it changes its argument
+/// `i`, do so in this program? By units the mode of a method of one of std's interfaces is joined
+/// over every class of std that implements it (`ownership::mutation::iface_slots`), and the program
+/// may have none that changes it: what counts is what the methods it has do, as in a check of the
+/// whole program (`next()` of an `AsyncIterator`, which only std's streams change). Any other
+/// call's mode says it.
+pub(super) fn may_change(cx: &Ctx, callee: &Callee, recv: Option<TyId>, i: usize) -> bool {
+    let (iface, slot) = match (callee, recv.map(|t| cx.ty.kind(t))) {
+        (Callee::ParamMethod { iface, slot, .. }, _) => (*iface, *slot as usize),
+        (Callee::Dyn { slot, .. }, Some(TyKind::Dyn(iface, _))) => (*iface, *slot as usize),
+        _ => return true,
+    };
+    let default = match cx.iface(iface).and_then(|info| info.methods.get(slot)) {
+        Some(m) if cx.is_frozen(iface) => m.default,
+        _ => return true,
+    };
+    (cx.impls.iter())
+        .filter(|im| im.iface == iface && cx.has_impl(im))
+        .filter_map(|im| im.methods.get(slot).copied())
+        .chain(default)
+        .filter(|&d| cx.of_unit(d) || crate::body::lazy_std::walks(cx, d))
+        .any(|d| implementation_modes(cx, d).get(i) == Some(&PassMode::BorrowMut))
 }
 
 /// The functions the literals of object type `d` store in field `name`; `None` when they are

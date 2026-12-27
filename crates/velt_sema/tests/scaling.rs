@@ -25,6 +25,8 @@ mod copy_flow;
 mod crossing_rounds;
 #[path = "scaling/dropped_interfaces.rs"]
 mod dropped_interfaces;
+#[path = "scaling/early_views.rs"]
+mod early_views;
 #[path = "scaling/held_stores.rs"]
 mod held_stores;
 #[path = "scaling/held_types.rs"]
@@ -73,6 +75,8 @@ mod stringify_args;
 mod struct_tuples;
 #[path = "scaling/untold_unions.rs"]
 mod untold_unions;
+#[path = "scaling/view_pairs.rs"]
+mod view_pairs;
 #[path = "scaling/wide_types.rs"]
 mod wide_types;
 #[path = "scaling/worker_held.rs"]

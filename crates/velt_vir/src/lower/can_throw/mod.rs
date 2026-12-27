@@ -143,6 +143,58 @@ pub(super) struct CanThrow {
 }
 
 impl CanThrow {
+    /// Are the two one answer? Not looked at: `values`, the questions asked so far, and by what a
+    /// proxy may stand in for they were found.
+    pub(super) fn same(&self, other: &CanThrow) -> bool {
+        let CanThrow {
+            fns,
+            shapes,
+            by,
+            slots,
+            plain,
+            views,
+            traps,
+            trapped,
+            held,
+            texts,
+            bodies,
+            closures,
+            made: _,
+            raw,
+            promises,
+            standing: _,
+            runs_traps,
+            arrays,
+            values: _,
+        } = self;
+        let made = |m: &[Made]| m.iter().map(|m| format!("{m:?}")).collect::<BTreeSet<_>>();
+        let types = |t: &[TyId]| t.iter().copied().collect::<FxHashSet<_>>();
+        let of_values = |p: &Option<Vec<TyId>>| p.as_deref().map(types);
+        (fns, shapes, by, slots, plain, bodies, closures)
+            == (
+                &other.fns,
+                &other.shapes,
+                &other.by,
+                &other.slots,
+                &other.plain,
+                &other.bodies,
+                &other.closures,
+            )
+            && (views, traps, trapped, held, texts, runs_traps)
+                == (
+                    &other.views,
+                    &other.traps,
+                    &other.trapped,
+                    &other.held,
+                    &other.texts,
+                    &other.runs_traps,
+                )
+            && types(raw) == types(&other.raw)
+            && types(arrays) == types(&other.arrays)
+            && of_values(promises) == of_values(&other.promises)
+            && made(&self.made) == made(&other.made)
+    }
+
     /// Of `p`, where the functions `missed` throw whatever is found in them, and a proxy may stand
     /// in for `standing`.
     pub(super) fn of(

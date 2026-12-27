@@ -173,6 +173,8 @@ impl super::Cx<'_> {
             let mut args: Vec<TyId> = iface_args.iter().map(|&a| self.subst(a, &targs)).collect();
             args.push(implementor);
             (method, args)
+        } else if let Some(args) = self.inherited_targs(method, implementor) {
+            (method, args)
         } else if targs.is_empty() && self.fn_def(method).generics > 0 {
             // A method of a generic class in an implementation for one instance of it (sema's
             // `synth_ifaces`): the class's arguments, as its own table has them.
@@ -183,6 +185,20 @@ impl super::Cx<'_> {
         } else {
             (method, targs)
         }
+    }
+
+    /// The type arguments of `method` where a class that `cls` extends declares it: that class's, not
+    /// `cls`'s own (`Map`'s two in a `class Own<V> extends Map<string, V>`).
+    fn inherited_targs(&mut self, method: DefId, cls: TyId) -> Option<Vec<TyId>> {
+        let of = self.fn_def(method).self_ty?;
+        let TyKind::Adt(owner, _) = self.kind(of) else {
+            return None;
+        };
+        let mut bases = self.self_and_bases(cls).into_iter().skip(1);
+        bases.find_map(|b| match self.kind(b) {
+            TyKind::Adt(d, args) if d == owner => Some(args),
+            _ => None,
+        })
     }
 }
 
@@ -299,7 +315,33 @@ impl FnLower<'_, '_> {
         ty: TyId,
         transfer: bool,
     ) -> Operand {
-        self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, transfer))
+        if transfer || !self.temps_go_early(args, ty) {
+            return self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, transfer));
+        }
+        self.start_given();
+        let v = self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, false));
+        self.end_given(&[(v.clone(), ty)], &[], false);
+        v
+    }
+
+    /// Are the temporaries of the call let go of as it returns, not at the end of the statement? In a
+    /// program where a closure in one could be reported as held here by a `spawn` later in the statement
+    /// (closure_left.rs). Those made for `args` where the call makes a promise, whose state has shares of
+    /// its own then (`await f(counter())`); all, the share of the function called too, where its result is
+    /// a plain value (`c.get() + (await spawn(run(1)))`).
+    fn temps_go_early(&mut self, args: &[hir::Expr], ty: TyId) -> bool {
+        if !self.has_xfer() || self.cx.hir.closure_changes().is_empty() {
+            return false;
+        }
+        let ret = self.sub(ty);
+        if matches!(self.kind(ret), TyKind::Promise(..)) {
+            return args.iter().any(|a| {
+                let t = self.sub(a.ty);
+                self.cx.reaches_fn(t)
+            });
+        }
+        let vt = self.cx.ty(ret);
+        (vt == Ty::Unit || vt.is_scalar()) && !self.cx.needs_drop(ret)
     }
 
     fn call_indirect_in(
@@ -354,10 +396,10 @@ impl FnLower<'_, '_> {
         let waits = matches!(self.kind(ret_ty), TyKind::Promise(..));
         let fv = match transfer {
             // A spawned call: transferred with the arguments (spawn_args.rs).
-            true => {
-                let v = self.consume(f);
-                self.own_value(v, fty)
-            }
+            true => self.given_on((true, fty), |lw| {
+                let v = lw.consume(f);
+                lw.own_value(v, fty)
+            }),
             // A function value read from a holder another reference reaches (a field of a
             // counted object, an element, a shared cell): the call may replace it there
             // (`this.f = …` in the function itself), which would drop its environment while it
@@ -503,9 +545,10 @@ impl FnLower<'_, '_> {
                 let bty = self.sub(base.ty);
                 self.cx.counted(bty) || self.callee_replaceable(base) || self.rooted_in_slot(base)
             }
-            K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
-                self.callee_replaceable(base)
-            }
+            K::UnwrapSome(base, _)
+            | K::UnwrapVariant { expr: base, .. }
+            | K::Downcast(base)
+            | K::Upcast(base) => self.callee_replaceable(base),
             _ => false,
         }
     }

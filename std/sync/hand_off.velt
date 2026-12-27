@@ -93,6 +93,18 @@ export class HandOff<T> {
   }
 
   /**
+   * The item, for a waiter that knows it was given (`claim()!` of any type `T` would be code for a
+   * value held as `any`): it ends the program where it wasn't.
+   */
+  given(): T {
+    if (m.cas32(this.block + B_STATE, GIVEN, TAKEN) !== GIVEN) {
+      panic("a hand-off without its item");
+    }
+    // SAFETY: as in `claimFrom`.
+    return unsafe { slotTake<T>(this.block + B_ITEM) };
+  }
+
+  /**
    * `park()` then `claim()`. The promise holds the block, not the hand-off (a hand-off shared
    * with the giver is not copied into it); as an async function it keeps waiting when it is
    * abandoned started: use `park()` where a waiter may leave.

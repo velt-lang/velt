@@ -53,12 +53,17 @@ impl super::Finder {
 }
 
 /// The facts of a program the entries' code reads that other code notes: on in the world, whose
-/// code then takes the general path, right for any program.
+/// code then takes the general path, right for any program. And those its code notes that hold for
+/// it alone: it reads the `cause` of its own errors (`errorCause`), and no error crosses an entry. Taken for
+/// the program's, that one kept the causes of every program with a promise, and with them std's code
+/// for values held as `any`.
 pub(in crate::driver::std_cache) const FACTS: &[&str] = &[
     "Date",
     "anyBigint",
     "askedSymbol",
+    "catchesPanics",
     "datePrimitive",
+    "errorCause",
     "foreignLoop",
     "isolates",
     "nodeTimers",
@@ -66,6 +71,7 @@ pub(in crate::driver::std_cache) const FACTS: &[&str] = &[
     "recordAccessors",
     "stringTag",
     "thrownValue",
+    "watchedClosures",
 ];
 
 /// `Err` where the world's code reads (`read`) a fact its code doesn't note (`noted`): the object

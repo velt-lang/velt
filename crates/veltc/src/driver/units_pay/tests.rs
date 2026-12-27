@@ -1,4 +1,20 @@
-use super::{Checks, Note, Rounds, MOST_ROUNDS, TRY_AGAIN};
+use super::{Checks, Note, Rounds, Used, MOST_ROUNDS, TRY_AGAIN};
+
+/// What a check of a large program counts.
+fn counted(by_unit: bool, note: Note) -> Rounds {
+    Rounds {
+        check_only: true,
+        note,
+        by_unit,
+        little: false,
+        not_served: false,
+        many_modules: false,
+        little_by_load: false,
+        guessed: true,
+        much: (true, false),
+        large: true,
+    }
+}
 
 /// The rounds that keep the next build from the unit.
 fn over(note: Note) -> Option<usize> {
@@ -83,6 +99,7 @@ fn a_note_reads_back_and_a_damaged_one_is_none() {
             since: 3,
             first,
             last: first.map(|_| 2),
+            used: first.and_then(|_| Used::parse("w+-1076")),
             ..Note::default()
         };
         assert_eq!(Note::parse(&note.text()), Some(note));
@@ -92,11 +109,15 @@ fn a_note_reads_back_and_a_damaged_one_is_none() {
         "4",
         "4 3",
         "4 3 0 -",
-        "4 x 0 - -",
-        "4 3 0 later -",
-        "4 3 - - -",
-        "4 3 0 - x",
-        "4 3 0 - - 7 1 2 3",
+        "4 3 0 - -",
+        "4 x 0 - - -",
+        "4 3 0 later - -",
+        "4 3 - - - -",
+        "4 3 0 - x -",
+        "4 3 0 - - x",
+        "4 3 0 - - - 7 1 2 3",
+        // One from before the functions of std were counted.
+        "4 3 0 - - 7 1 4 3 3 -",
     ] {
         assert_eq!(Note::parse(text), None, "{text}");
     }
@@ -106,20 +127,13 @@ fn a_note_reads_back_and_a_damaged_one_is_none() {
 /// check by the unit doesn't take away; one of another std knows of none.
 #[test]
 fn a_large_program_asks_what_its_last_whole_check_took() {
-    let after = |by_unit, before: Option<usize>, rounds, ended| {
-        let rounds_of = Rounds {
-            check_only: true,
-            note: Note {
-                std: Some(8),
-                last: before,
-                ..Note::default()
-            },
-            by_unit,
-            little: false,
-            guessed: true,
-            large: true,
+    let after = |by_unit, last: Option<usize>, rounds, ended| {
+        let note = Note {
+            std: Some(8),
+            last,
+            ..Note::default()
         };
-        rounds_of.last_whole(rounds, ended)
+        counted(by_unit, note).last_whole(rounds, ended)
     };
     let goes = |last| {
         Note {
@@ -142,4 +156,27 @@ fn a_large_program_asks_what_its_last_whole_check_took() {
     };
     assert_eq!(note.clone().of_std(Some(8)).last, Some(1));
     assert_eq!(note.of_std(Some(9)).last, None);
+}
+
+/// A check by the unit tells how much of std the program uses as a whole one does: an edit that takes
+/// the need for it away is known the next time.
+#[test]
+fn either_way_tells_how_much_of_std_the_program_used() {
+    let before = Note {
+        used: Used::parse("w--700"),
+        ..Note::default()
+    };
+    let used = |by_unit, looked_at, left, ended| {
+        let used = counted(by_unit, before.clone()).used(looked_at, left, ended);
+        used.unwrap().text()
+    };
+    assert_eq!(used(false, 815, None, true), "w+-815");
+    assert_eq!(used(true, 67, Some(716), true), "u+-716");
+    assert_eq!(used(true, 0, None, true), "u+-0");
+    // It looks at more than it leaves where its rounds start over, or most of it is generic.
+    assert_eq!(used(true, 172, Some(57), true), "u+-57");
+    // The unit was not there, or was given up on the way.
+    assert_eq!(used(true, 815, None, true), "w+-815");
+    // Errors may have ended it before it had them all.
+    assert_eq!(used(false, 67, None, false), "w--700");
 }

@@ -10,6 +10,7 @@ use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, AdtKind, Def, DefId, Program, TyId, TyKind};
 
 use super::CanThrow;
+use crate::lower::boxing::Boxing;
 use crate::lower::record::{self, Overview};
 use crate::lower::Cx;
 
@@ -77,12 +78,20 @@ impl Cx<'_> {
             .collect()
     }
 
-    /// What may be a proxy in a pass that starts from the counted types there are.
-    pub(super) fn find_standing(&self, o: Overview<'_>) -> Standing {
+    /// What may be a proxy in a pass that starts from the counted types `b`.
+    fn standing_of(&self, b: &Boxing, o: Overview<'_>) -> Standing {
         Standing {
-            roots: self.boxing.proxy_roots.all(o).copied().collect(),
-            shapes: self.field_names_of(self.boxing.proxy_types.all(o)),
+            roots: b.proxy_roots.all(o).copied().collect(),
+            shapes: self.field_names_of(b.proxy_types.all(o)),
         }
+    }
+
+    /// Did this pass, whose counted types are the program's, `b`, find what throws by others that a
+    /// proxy may stand in for? One that started from a seed goes by what the seed says of them
+    /// ([`Self::take_can_throw`]), which may miss one: its text leaves out a name with a line break.
+    pub(in crate::lower) fn stands_otherwise(&self, b: &Boxing) -> bool {
+        (self.can_throw.as_ref())
+            .is_some_and(|c| c.runs_traps && c.standing != self.standing_of(b, record::between()))
     }
 
     /// Takes over the answers `c` of the pass before, unless it found more that a proxy may stand
@@ -92,7 +101,7 @@ impl Cx<'_> {
         c: Option<Rc<CanThrow>>,
         seeded: Option<Standing>,
     ) {
-        self.standing = seeded.unwrap_or_else(|| self.find_standing(record::between()));
+        self.standing = seeded.unwrap_or_else(|| self.standing_of(&self.boxing, record::between()));
         self.can_throw = c.filter(|c| !c.runs_traps || c.standing == self.standing);
     }
 }

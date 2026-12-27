@@ -237,6 +237,64 @@ fn an_async_program_calls_the_executor_s_object_in_a_debug_build() {
     assert!(!linked(&release), "{release}");
 }
 
+/// Reads a file, and holds no `any`.
+const READS: &str = r#"import { readFile } from "velt/fs";
+
+async function main() {
+  console.log((await readFile("a.velt")).length > 0);
+}
+"#;
+
+/// A program that reads a file checks none of std's code for a value held as `any`: neither the
+/// blocking pool nor what the object says its code does with an error's `cause` brings it in. The bound is
+/// a tenth over what was checked when it was set.
+#[test]
+fn a_program_that_reads_a_file_checks_little_of_std() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let (served, ran) = velt(dir, READS, &[], &[("VELT_SEMA_TIMINGS", "1")]);
+    assert_eq!(text(&ran.stdout), "true\n", "{}", text(&ran.stderr));
+    if !SHARES {
+        return;
+    }
+    assert!(linked(&served), "{served}");
+    // The totals: `velt-sema:   bodies: std     121.4 ms  x936`.
+    let line = served.lines().rfind(|l| l.contains("bodies: std"));
+    let count = line.and_then(|l| l.rsplit_once(" x")?.1.trim().parse::<usize>().ok());
+    let checked = count.unwrap_or_else(|| panic!("no count: {served}"));
+    assert!(checked <= 600, "{checked} bodies of std checked");
+}
+
+/// The object says nothing of an error's `cause` to a program that links it, and the program keeps
+/// the causes it gives, whatever way of the executor's an error takes.
+#[test]
+fn an_error_keeps_its_cause_beside_the_object() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let goldens = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/std");
+    for name in [
+        "error_cause_through_executor",
+        "error_cause_unnamed",
+        "error_cause_printed",
+    ] {
+        let read = |end: &str| std::fs::read_to_string(goldens.join(format!("{name}.{end}")));
+        let (served, ran) = velt(dir, &read("velt").unwrap(), &[], &[]);
+        assert_eq!(
+            text(&ran.stdout),
+            read("out").unwrap().replace('\r', ""),
+            "{name}"
+        );
+        assert_eq!(
+            text(&ran.stderr),
+            read("stderr").unwrap_or_default().replace('\r', ""),
+            "{name}"
+        );
+        assert_eq!(linked(&served), SHARES, "{served}");
+    }
+}
+
 /// Two connections at once over the loopback address, a signal that aborts, and an environment
 /// variable read, with the executor's modules loaded for them.
 const SERVER: &str = r#"import { connect, listen } from "velt/net";

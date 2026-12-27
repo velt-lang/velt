@@ -301,15 +301,20 @@ so a cycle through only such blocks stays allocated: cycles.md "What stays alloc
 
 **The vtable word.** An object whose class has a vtable (its first field, which `Callee::Virtual`
 calls and the drop glue of a class with subclasses read; hir_encodings.md) gets that word from its
-construction only. Lowering's `new` stores the class's vtable right after the allocation, the
-count and the zero fill, before anything reads the object, and nothing stores into the word
-afterwards: no method, function value, glue (drop, clone, transfer, equality) or runtime function.
-The one other write is a copy: the clone glue (`obj_clone_body`, `_Gobjclone_*`, for `clone()`
-and a transfer's deep copy) copies a whole object onto a new object of the same class, so the word
-is that class's vtable again (and `devirt` keeps the loads of a local whose object is stored
-whole). `velt_opt`'s `heap_sroa::devirt` depends on this: where every allocation a local can hold
-stores the same vtable first, it reads that vtable as a constant, so the drop through it becomes
-a direct call (#1718). A change that writes the word later must change `devirt` with it.
+construction: lowering's `new` stores the class's vtable right after the allocation, the count and
+the zero fill, before anything reads the object. No method, function value, glue (drop, clone,
+transfer, equality) or runtime function stores into the word afterwards, with two exceptions. The
+first is a copy: the clone glue (`obj_clone_body`, `_Gobjclone_*`, for `clone()` and a transfer's
+deep copy) copies a whole object onto a new object of the same class, so the word is that class's
+vtable again (and `devirt` keeps the loads of a local whose object is stored whole). The second is a
+dispose: an object disposed of by `x[Symbol.dispose]()`, or by its last reference's drop, that
+something still holds afterwards gets its class's second table (velt_vir `glue/dispose_keeps.rs`),
+the class's in every slot but the drop's, which is `_Gobjdropdisposed_<class>`. `velt_opt`'s
+`heap_sroa::devirt` depends on this: where every allocation a local can hold stores the same vtable
+first, it reads that vtable as a constant, so the drop through it becomes a direct call (#1718); for
+a class with a second table the drop's only where the function gives the object to no call but its
+drop (`heap_sroa/second_table.rs`). A change that writes the word in another place must change
+`devirt` with it.
 `velt_vir`'s test `tests/vtable_word.rs` checks a lowered program for other writes into the word:
 stores, whole stores, fills and copies, as its header lists.
 
@@ -330,9 +335,11 @@ that task holds the module lock (below) makes the cell *guarded*, and from then 
 hold the module lock; one that does not prints ``velt debug-cells: captured variable `<name>` is
 shared through module state, and task … used it without the module lock`` and aborts.
 Lowering calls the check's hooks directly (`schedCellNew`, `schedCellUse`, `schedCellGive`,
-`schedCellCopy`, `schedCellFree`; velt_vir `lower/cells.rs`): a new cell, each count change and
-each entry to a closure that assigns the captured variable, the transfer glue's hand-over of the
-only reference and its fresh copy of a shared cell, and the last reference's free. A program that
+`schedCellCopy`, `schedCellFree`, `schedCellHanding`; velt_vir `lower/cells.rs`): a new cell, each
+count change and each entry to a closure that assigns the captured variable, the transfer glue's
+hand-over of the only reference and its fresh copy of a shared cell, the last reference's free, and
+the start and end of a call whose promise goes to another task (`spawn(run())`), whose copies no
+use in between claims. A program that
 runs nothing on the executor (it doesn't load it) has no task to tell apart and reports nothing,
 nor does a WebAssembly program (one thread); release builds report nothing either, and the cell
 layout is the same. The runtimes have no cell entries.
@@ -955,7 +962,10 @@ has the block reads there how many of its slots are initialized, without a furth
 slot whose initializer has not run yet (through a function an earlier initializer or statement
 calls) prints `Uncaught ReferenceError: Cannot access '<name>' before initialization` and exits
 with code 1. The block is not dropped while the program runs (only at exit under the debug
-runtime's `VELT_RC_STATS=1`, for the leak counters, and only once every slot is initialized). A
+runtime's `VELT_RC_STATS=1`, for the leak counters, and only once every slot is initialized:
+`drop` takes the last slot first and calls `velt_module_ready(state, i)` before a slot `i` whose
+drop may run code (it holds a class, a function, an interface value or an `any`), which reaches
+the slots below `i`; one from `i` on is the `ReferenceError` above). A
 call with a different descriptor than the block was made with (code swapped in by `velt dev`)
 gets a block of its own, which `rest` (when not null) completes after `init`, as that code's
 `main` does not run again; or, when the record in the word at `refresh` names the descriptor, it

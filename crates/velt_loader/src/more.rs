@@ -55,6 +55,14 @@ impl LoadState {
         &self.conditions
     }
 
+    /// Writes what the load adds to std's snapshot, for a caller that doesn't drop this: a load
+    /// that finds none compares each of std's files with the toolchain's, byte by byte.
+    pub fn save_snapshot(&mut self) {
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.save();
+        }
+    }
+
     /// The hash of std file `path`'s contents ([`vpm::probe::content_hash`]) when the load took
     /// it from std's snapshot, which keeps it with the file: `None` for a file read from disk.
     pub fn std_file_hash(&self, path: &Path) -> Option<String> {

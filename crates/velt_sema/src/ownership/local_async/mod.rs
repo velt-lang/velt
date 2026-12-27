@@ -90,6 +90,7 @@ mod readers;
 mod record;
 mod record_views;
 mod rejected;
+mod replies;
 mod reports;
 mod rest_branches;
 mod settled;

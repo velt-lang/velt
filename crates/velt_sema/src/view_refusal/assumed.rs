@@ -14,6 +14,15 @@ pub(super) fn grow(assumed: &mut Vec<String>, more: Vec<String>) {
     assumed.sort_unstable();
 }
 
+/// How many `names` are, and the first of them, for `VELT_SEMA_TIMINGS`.
+pub(super) fn told(names: &[String]) -> String {
+    let some: Vec<&str> = names.iter().take(3).map(String::as_str).collect();
+    match some.is_empty() {
+        true => "0".into(),
+        false => format!("{} ({})", names.len(), some.join(", ")),
+    }
+}
+
 /// `assumed` from the next round on.
 pub(super) fn assumed_now(assumed: &mut bool) -> ViewsFound {
     match std::mem::replace(assumed, true) {

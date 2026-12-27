@@ -38,6 +38,7 @@ mod object_sites;
 mod one_promise;
 pub(crate) mod own_clauses;
 mod own_errors;
+mod package_vars;
 mod promise_flows;
 mod promise_sites;
 mod promise_vars;

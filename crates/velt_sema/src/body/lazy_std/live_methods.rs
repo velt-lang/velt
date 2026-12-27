@@ -10,11 +10,13 @@
 //!   `glue/format.rs`, `any_reflect.rs`), `toString` where a text conversion has a value of the
 //!   class ([`note_texts`]), `clone` (`transfer.rs`
 //!   `own_clone`), `[Symbol.dispose]()` (drop glue), and std's methods keyed by a symbol, which
-//!   lowering calls by key (`json.rs` `class_method`, `proxy_invoke`, `json_value_call`);
+//!   lowering calls by key (`json.rs` `class_method`, `proxy_invoke`, `json_value_call`), those a loop
+//!   through `any` calls ([`BEHIND_ANY`]) in a program with a live `any`;
 //!   [`BY_NAME`] adds the names sema's own desugarings call (the iteration and thenable
 //!   protocols, `valueOf`, `compareTo`);
 //! - getters and setters, which glue reads by name (forwarders of interfaces, absent fields,
-//!   reflection), but an error's `cause` only in a program that names one;
+//!   reflection), but an error's `cause` only in a program that names one, and a setter of
+//!   std's that takes an `any` only in one with a live `any`;
 //! - the methods of an implementation (`Callee::Dyn`, `ParamMethod`, the tables of interface
 //!   values): live by [`super::impls::live_impls`] once the interface is, and kept here as well;
 //! - what sema makes for the class (adapters, the members `any` reads, forwarders), which has a
@@ -102,6 +104,21 @@ const BY_NAME: &[&str] = &[
     "rehashCopied",
 ];
 
+/// The keys of std's methods that only std's code for a value held as `any` calls: what a loop
+/// through `any` walks a `Map`, a `Set` or an iterator by (std/lang/hooks/any_walk.velt). They give an
+/// `any` themselves, so in a program without one they would bring in all of that code.
+const BEHIND_ANY: [&str; 4] = [
+    velt_common::std_key!(map_walk),
+    velt_common::std_key!(set_walk),
+    velt_common::std_key!(any_next),
+    velt_common::std_key!(any_value),
+];
+
+/// Has live code an `any` (`unknown`, `object`, `Function`)?
+fn any_live(cx: &Ctx) -> bool {
+    cx.lazy.live.kinds & super::DYNAMIC != 0
+}
+
 /// The methods (and constructors) of class or struct `d` that are live with it (module docs).
 pub(super) fn with_class(cx: &mut Ctx, d: DefId) -> Vec<DefId> {
     let ms = methods(cx).get(&d).cloned().unwrap_or_default();
@@ -122,13 +139,14 @@ pub(super) fn live_with(cx: &mut Ctx, owner: DefId, m: DefId) -> bool {
 }
 
 /// Make live the methods of the live classes that are live with them now and weren't: when
-/// every method became live (a member of an `any` is read), or an implementation was added.
+/// every method became live (a member of an `any` is read), an `any` did ([`BEHIND_ANY`]), or an
+/// implementation was added.
 pub(super) fn open_methods(cx: &mut Ctx) {
     if !cx.lazy.live.all_methods && every_method(cx) {
         cx.lazy.live.all_methods = true;
     }
-    let live = &cx.lazy.live;
-    let now = (cx.impls.len(), live.all_methods, live.texts_generic);
+    let (any, live) = (any_live(cx), &cx.lazy.live);
+    let now = (cx.impls.len(), live.all_methods, live.texts_generic, any);
     if cx.lazy.live.methods_opened == Some(now) {
         return;
     }
@@ -244,13 +262,21 @@ fn named_only(cx: &Ctx, owner: DefId, m: DefId) -> bool {
         return false;
     };
     let text = key == hooks::TO_STRING;
-    plain_name(key)
+    (plain_name(key) || !any_live(cx) && (BEHIND_ANY.contains(&key) || writes_any(cx, f, key)))
         && !BY_NAME.contains(&key)
         && !(text && (cx.lazy.live.texts_generic || is_error_class(cx, owner)))
         && a.methods.get(key).is_some_and(|r| r.def == m)
         // (With the slots the program's overrides gave a finished unit's class.)
         && !cx.vtable_of(owner).is_some_and(|v| v.contains(&m))
         && !cx.lazy.live.impl_methods.contains(&m)
+}
+
+/// Is `f`, declared by `key`, a setter of std's that takes an `any` (`RegExp`'s `lastIndex`)? In a
+/// program without one it is called only where live code writes the property.
+fn writes_any(cx: &Ctx, f: &crate::defs::FnInfo<'_>, key: &str) -> bool {
+    key.starts_with("set ")
+        && cx.modules[f.module].is_std
+        && f.params.iter().any(|p| cx.dynamic(p.ty).is_some())
 }
 
 /// The `toString()` hook is called by the text glue only (velt_vir `js_string.rs`
@@ -332,7 +358,7 @@ pub(super) fn disposes(cx: &Ctx, d: DefId) -> bool {
 }
 
 /// Is `d` the prelude's `Error` or a class that extends it?
-fn is_error_class(cx: &Ctx, d: DefId) -> bool {
+pub(super) fn is_error_class(cx: &Ctx, d: DefId) -> bool {
     let Some(error) = cx.prelude_adt("Error") else {
         return false;
     };

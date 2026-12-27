@@ -51,5 +51,5 @@ export unsafe async function nativeCall<T>(
   using pending = new Pending(p, n);
   // SAFETY: a new heap future of a unit result, awaited once.
   await unsafe { promiseAt<void>(parkAfterWake<T>(h)) };
-  return h.claim()!;
+  return h.given();
 }

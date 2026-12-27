@@ -1,0 +1,96 @@
+// velt-launcher: the versions a project may be given. A folder (a pin, or the version its lock records
+// for a pin) may not be handed a release the index marks `not_for_projects`, or one in the launcher's
+// built-in list, so a launcher offline or reading an older index still leaves it out. The user's own
+// `+<version>` or `$VELT_TOOLCHAIN` is unaffected.
+//
+// These helpers answer from what is already on the machine (the cached index and the built-in list),
+// without the network; `resolve.velt` adds the published list and the install.
+
+import { Version } from "registry-core";
+import {
+  BUILTIN_NOT_FOR_PROJECTS,
+  builtinProjectRefusal,
+  cachedIndex,
+  displayText,
+  ReleaseIndex,
+  ToolchainRequirement,
+  VpmError,
+} from "vpm";
+import { Context } from "./context";
+
+/** The built-in list this launcher carries, as one value so a test can stand in for it through the
+ * index. */
+export const BUILTIN: string[] = BUILTIN_NOT_FOR_PROJECTS;
+
+/** Why a project may not be given `version`, by `index` (or the built-in list alone when it is null). */
+export function projectRefusal(index: ReleaseIndex | null, version: Version): string | null {
+  return index != null
+    ? index.projectRefusal(version, BUILTIN)
+    : builtinProjectRefusal(version, BUILTIN);
+}
+
+/** The newest version in `versions` that `req` accepts and a project may be given, by `index`; null when
+ * none remains. */
+export function bestAllowed(
+  versions: Version[],
+  req: ToolchainRequirement,
+  index: ReleaseIndex | null,
+): Version | null {
+  let best: Version | null = null;
+  for (const v of versions) {
+    if (
+      req.matches(v) && projectRefusal(index, v) == null && (best == null || v.compare(best) > 0)
+    ) {
+      best = v;
+    }
+  }
+  return best;
+}
+
+/** The newest installed version `req` accepts that a project may be given, by what is on the machine (the
+ * cached index and the built-in list); null when none is installed or all are held back. */
+export function projectInstalled(ctx: Context, req: ToolchainRequirement): Version | null {
+  return bestAllowed(ctx.root.versions(), req, cachedIndex(ctx.root));
+}
+
+/** How the user, rather than the project, can still run `version`. */
+export function insist(version: Version): string {
+  return `run it yourself with \`velt +${version} <command>\` or \`VELT_TOOLCHAIN=${version}\``;
+}
+
+/** What to do about a `version` a project may not be given. `byLock`: its lock chose it, and the pin
+ * accepts others. */
+export function refusedAdvice(version: Version, byLock: bool): string {
+  const project = byLock ? "run `velt update`" : "change the `velt` field of its package.velt";
+  return `${project}, or ${insist(version)}`;
+}
+
+/** The error for a `version` a project may not be given, with `why` and where the pin is (`reason`). */
+export function projectRefused(
+  version: Version,
+  why: string,
+  reason: string,
+  byLock: bool,
+): VpmError {
+  return new VpmError(
+    `the project asks for velt ${version} (${displayText(why)}), which may not be chosen by a project ` +
+      `(${reason}); ${refusedAdvice(version, byLock)}`,
+  );
+}
+
+/** That no installed version a project may be given matches `req`; it says so when others do. */
+export function noneInstalled(ctx: Context, req: ToolchainRequirement): string {
+  const which = req.best(ctx.root.versions()) == null ? "" : " a project may be given";
+  return `no installed velt${which} matches \`${req.text}\``;
+}
+
+/** What `velt toolchain install` takes for `req` in a project: the requirement, or the version a project
+ * may be given when the newest it matches isn't one. */
+export function installText(ctx: Context, req: ToolchainRequirement): string {
+  const index = cachedIndex(ctx.root);
+  const newest = index?.newestMatch(req);
+  if (index == null || newest == null || projectRefusal(index, newest) == null) {
+    return req.text;
+  }
+  return index.newestProjectMatch(req, BUILTIN)?.toString() ?? req.text;
+}

@@ -99,22 +99,34 @@ impl Ctx<'_> {
             if f == s || self.one_type(f, s) {
                 return true;
             }
-            let TyKind::Dyn(i, _) = *self.ty.kind(f) else {
+            if !matches!(self.ty.kind(f), TyKind::Dyn(..)) {
                 continue;
-            };
-            let types = made.entry(f).or_insert_with(|| {
-                let mut types: FxHashSet<TyId> = (self.impls.iter())
-                    .filter(|m| self.extends_or_is_iface(m.iface, i, 0) && self.loads_impl(m))
-                    .map(|m| m.ty)
-                    .collect();
-                types.extend(self.literal_object(f));
-                types
-            });
+            }
+            let types = self.objects_of(f, made);
             if types.contains(&s) {
                 return true;
             }
         }
         false
+    }
+
+    /// The types of the objects a value of interface type `f` may be. `made`: those of each, once asked.
+    pub(crate) fn objects_of<'m>(
+        &mut self,
+        f: TyId,
+        made: &'m mut FxHashMap<TyId, FxHashSet<TyId>>,
+    ) -> &'m FxHashSet<TyId> {
+        made.entry(f).or_insert_with(|| {
+            let TyKind::Dyn(i, _) = *self.ty.kind(f) else {
+                return FxHashSet::default();
+            };
+            let mut types: FxHashSet<TyId> = (self.impls.iter())
+                .filter(|m| self.extends_or_is_iface(m.iface, i, 0) && self.loads_impl(m))
+                .map(|m| m.ty)
+                .collect();
+            types.extend(self.literal_object(f));
+            types
+        })
     }
 
     /// Is object type `t` (or the core of an optional one) an interface or a class of std? An
@@ -385,11 +397,17 @@ impl Ctx<'_> {
     /// May `f`, an accessor, throw? Before the throws of the program's functions are inferred
     /// (`view_refusal/early.rs`), by what its body and those it calls throw as they were checked.
     fn accessor_fn_throws(&mut self, f: DefId) -> bool {
-        let throws = match self.views_early.asking() {
-            true => crate::throws::throws_now(self, f, &[]),
-            false => self.fn_throws(f),
-        };
-        throws.is_some_and(|e| self.may_throw(e))
+        if !self.views_early.asking() {
+            return self.fn_throws(f).is_some_and(|e| self.may_throw(e));
+        }
+        if let Some(may) = self.views_early.throws(f) {
+            return may;
+        }
+        crate::check_work::add_early_accessor();
+        let throws = crate::throws::throws_now(self, f, &[]);
+        let may = throws.is_some_and(|e| self.may_throw(e));
+        self.views_early.note_throws(f, may);
+        may
     }
 
     /// Is `e`, an error type, one that may hold an error? Not `never`, nor the error set of a

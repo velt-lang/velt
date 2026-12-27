@@ -1,0 +1,6 @@
+import { box, text } from "lib";
+
+const big: any = { value: 1, x: 2 };
+const kept: { p: { value: any } } = { p: big };
+console.log(JSON.stringify(kept), (kept.p as any).x, text(kept.p));
+console.log(text(box(3)), text(big));

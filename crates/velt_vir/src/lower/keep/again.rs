@@ -228,6 +228,7 @@ impl<'h> Cx<'h> {
             slot_can_throw: |d, slot| DefId, u32 => cx.slot_can_throw(d, slot);
             promise_rejects: |t| TyId => cx.promise_rejects(t);
             value_throws: |t| TyId => cx.value_throws(t);
+            fields_of: |t| TyId => cx.adt_field_tys(t);
             closure_parent: |d| DefId => cx.closure_parent(d);
             cycle_class: |d| DefId => cx.cycle_root(d);
             collected: |d| DefId => cx.collected_root(d);
@@ -341,6 +342,7 @@ impl<'h> Cx<'h> {
             tracks_caller: |d| DefId => cx.tracks_caller(d);
             type_error_def: |()| () => cx.lw().type_error_def();
             uncopied: |t| TyId => cx.uncopied(t);
+            unkept_sources: |t| TyId => cx.unkept_sources(t);
             lazy_tuple: |t| TyId => cx.lazy_tuple(t);
             unwind_pads: |()| () => cx.unwind_pads();
             value_of_method: |d| DefId => cx.value_of_method(d);

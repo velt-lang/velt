@@ -522,12 +522,11 @@ pub(super) fn note_program_code(
     if may_view(cx, &w.conversions[conversions..], &w.into_any[into_any..]) {
         cx.lazy.live.present |= Construct::View.bit();
     }
-    super::extra_keys::note_targets(cx, &w.conversions[conversions..]);
-    super::super::tuple_conversions::note_tuple_conversions(
-        cx,
-        &w.conversions[conversions..],
-        &w.into_any[into_any..],
-    );
+    let converted = &w.conversions[conversions..];
+    super::extra_keys::note_targets(cx, converted);
+    super::counted::note_conversions(cx, converted);
+    let to_any = &w.into_any[into_any..];
+    super::super::tuple_conversions::note_tuple_conversions(cx, converted, to_any);
     let given = std::mem::take(&mut w.given);
     let types_here = &w.types[types..];
     super::super::record_conversions::note_given(cx, types_here, &given, &mut w.asked_records);
