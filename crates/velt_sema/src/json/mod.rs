@@ -345,6 +345,7 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     // count only where the program reaches them.
     let looks = crate::object_copies::units_reached::copies_or_freezes(cx)
         || !cx.told_targets().is_empty()
+        || cx.casts_records()
         || !cx.objects.frozen_defs.is_empty();
     let copies = cx.object_copies.copies.iter().map(|c| (c.span, c.to));
     let copies = crate::copy_flow::CopyIndex::new(copies);
