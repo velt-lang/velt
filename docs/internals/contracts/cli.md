@@ -947,8 +947,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   start from one and finds none for its std starts `velt cache make-std-unit --mark <file>`
   (internal), detached as above, as the last thing it does
   (`velt run`: before it runs the program). Nothing is printed of it but with `VELT_UNITS_SAY=1`.
-  One runs at a time, one is started per compiler and std in ten minutes, and a unit that could
-  not be made is tried again after a day. None is started when `$CI` is set, with
+  One runs at a time, one is started per compiler and std in ten minutes (three, when each ended
+  without a word, as one that is killed), and a unit that could not be made is tried again after a
+  day. None is started when `$CI` is set, with
   `VELT_CACHE_WARM=off` or `VELT_UNITS=off`, when `$VELT_BUILD_CACHE` is set and
   `VELT_CACHE_WARM` is not `on`, or without the memory for it (2 GB available, within the
   limits of a container; macOS: 8 GB in the machine), or while the machine runs on its

@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use crate::no_window;
 
 /// `velt`, with the compiler under test as its compiler.
+#[allow(dead_code)] // Each test file uses a part.
 pub fn command() -> Command {
     let mut velt = no_window::command(program());
     velt.env("VELT_COMPILER", env!("CARGO_BIN_EXE_velt"));
@@ -15,7 +16,7 @@ pub fn command() -> Command {
 }
 
 /// The program, built once for all tests: each run of a test file finds it up to date.
-fn program() -> &'static Path {
+pub fn program() -> &'static Path {
     static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
     PROGRAM.get_or_init(|| {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("velt-cli");
