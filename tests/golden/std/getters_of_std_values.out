@@ -1,0 +1,24 @@
+http://a.b:81/c 0
+URL {
+  href: 'http://a.b:81/c?d=1#e',
+  origin: 'http://a.b:81',
+  protocol: 'http:',
+  username: '',
+  password: '',
+  host: 'a.b:81',
+  hostname: 'a.b',
+  port: '81',
+  pathname: '/c',
+  search: '?d=1',
+  searchParams: URLSearchParams { 'd' => '1' },
+  hash: '#e'
+}
+[
+  '2024',
+  '2024',
+  index: 3,
+  input: 'in 2024',
+  groups: [Object: null prototype] { y: '2024' }
+]
+["2024","2024"]
+a 3

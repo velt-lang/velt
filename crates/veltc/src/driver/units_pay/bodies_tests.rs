@@ -66,7 +66,8 @@ fn a_regular_expression_and_json_are_seen_in_a_text() {
         "function f() {\n  return /a/;\n}",
         "new RegExp(\"a\")",
     ] {
-        assert!(names_much(false, text) && names_much(true, text), "{text}");
+        // A build finds the engine compiled.
+        assert!(!names_much(false, text) && names_much(true, text), "{text}");
     }
     for text in [
         "// a comment\nconst n = a / b;",
