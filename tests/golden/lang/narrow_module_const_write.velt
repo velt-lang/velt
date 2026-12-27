@@ -1,0 +1,4 @@
+const c: { o: { n: number } | string } = { o: { n: 1 } };
+function read(): void { console.log(c.o); }
+if (typeof c.o !== "string") c.o.n = 5;
+read();
