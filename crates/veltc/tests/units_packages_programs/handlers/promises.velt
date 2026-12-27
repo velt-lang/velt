@@ -1,0 +1,18 @@
+// The promises stored in `all` reject, which takes a second round of the check.
+import { loudly, Server } from "lib";
+
+async function one(n: number): Promise<number> {
+  if (n > 9) {
+    throw new RangeError("big");
+  }
+  return n;
+}
+
+async function main() {
+  const all: Promise<number>[] = [];
+  all.push(one(1), one(2));
+  const server = new Server((text: string): string => `${text}!`);
+  console.log(server.answer("hi"), loudly(server, (t) => t.toUpperCase()), await Promise.all(all));
+}
+
+await main();
