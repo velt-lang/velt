@@ -3,7 +3,7 @@
 // objects. The report itself stops the program: goldens (lang/crossing_closure_reported).
 
 import { describe, expect, it } from "velt/test";
-import { addressLoad, addressStore, fnAddress, rawAlloc, rawFree } from "velt/lang/intrinsics";
+import { addressCall3, addressLoad, addressStore, fnAddress, rawAlloc, rawFree } from "velt/lang/intrinsics";
 import {
   PARKED,
   xferBegin,
@@ -13,7 +13,7 @@ import {
   xferUnpark,
   xferUntold,
 } from "velt/lang/hooks/transfer";
-import { xferWatch } from "velt/lang/hooks/transfer_watch";
+import { xferDone, xferWatch } from "velt/lang/hooks/transfer_watch";
 
 /** What was given back, in order: a digit each. */
 const ORDER = new ThreadLocal<u64>(0);
@@ -58,6 +58,14 @@ function releaseSecond(slot: usize): void {
   const inner = INNER.get() as usize;
   if (inner != 0) {
     set(inner - 8, get(inner - 8) - 1);
+  }
+}
+
+/** The trace glue of the first variable, which leads to `INNER`. */
+function traceFirst(object: usize, visit: usize, ctx: usize): void {
+  // SAFETY: a visit takes the question, an object and its trace glue.
+  unsafe {
+    addressCall3(visit, ctx, INNER.get() as usize, 0);
   }
 }
 
@@ -141,6 +149,53 @@ describe("the report of closures two tasks would change", () => {
     set(base + ENV - 8, 1);
     xferEnd();
     expect(ORDER.get()).toBe(1);
+    free(base);
+  });
+
+  it("doesn't count the function that is done with a variable's cell", () => {
+    const base = made();
+    set(base + FIRST - 8, 3);
+    set(base + SECOND - 8, 3);
+    xferBegin();
+    xferDone(base + FIRST, 0, 0);
+    xferDone(base + SECOND, 0, 0);
+    xferWatch(base + ENV, base + DESC);
+    expect(get(base + FIRST - 8)).toBe(4);
+    xferDefer(base + OTHER, fnAddress(releaseHolder));
+    xferEnd();
+    // No report: only the transfer's own references go.
+    expect(ORDER.get()).toBe(423);
+    free(base);
+  });
+
+  it("nor what only such a cell leads to", () => {
+    const base = made();
+    INNER.set((base + SECOND) as u64);
+    set(base + FIRST - 8, 3);
+    set(base + SECOND - 8, 3);
+    // (Its entry has the trace glue as well.)
+    set(base + DESC + 56, fnAddress(traceFirst) as u64);
+    xferBegin();
+    xferDone(base + FIRST, 0, fnAddress(traceFirst));
+    xferWatch(base + ENV, base + DESC);
+    xferDefer(base + OTHER, fnAddress(releaseHolder));
+    xferEnd();
+    expect(ORDER.get()).toBe(423);
+    free(base);
+  });
+
+  it("nor what may be in it that a trace leaves out", () => {
+    const base = made();
+    set(base + FIRST - 8, 3);
+    set(base + SECOND - 8, 3);
+    xferBegin();
+    xferDone(base + FIRST, 2, 0);
+    xferWatch(base + ENV, base + DESC);
+    xferDefer(base + OTHER, fnAddress(releaseHolder));
+    xferEnd();
+    // The second is held, as far as can be told.
+    expect(ORDER.get()).toBe(42);
+    expect(get(base + SECOND - 8)).toBe(1);
     free(base);
   });
 
