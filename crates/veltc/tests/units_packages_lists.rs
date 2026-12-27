@@ -210,6 +210,11 @@ const TAKEN: &[(&str, &str)] = &[
     ),
 ];
 
+/// The one of [`KNOWN`] that is an address: never saved, each check takes it from its own stack
+/// (`Ctx::over`). Whether it differs between two compilers is up to where the system puts the checking
+/// thread's stack, and macOS puts one that large at the same place each time.
+const ADDRESS: &str = "stack_base";
+
 fn put(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
@@ -327,7 +332,7 @@ fn what_a_package_s_code_notes_is_saved_or_known_not_to_matter() {
     }
     let named: Vec<&str> = KNOWN.iter().map(|k| k.0).collect();
     let unused: Vec<&&str> = (named.iter())
-        .filter(|n| !fills.contains_key(**n))
+        .filter(|n| !fills.contains_key(**n) && **n != ADDRESS)
         .collect();
     assert!(
         unused.is_empty(),
