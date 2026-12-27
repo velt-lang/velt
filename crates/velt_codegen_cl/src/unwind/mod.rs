@@ -29,6 +29,7 @@ pub(crate) type FunctionUnwind = (FuncId, u32, Unwind);
 
 /// A function's unwind info: Cranelift's, or (Windows x64) the `UNWIND_INFO` record written
 /// by [`winx64`], whose save offsets are right where Cranelift's are not.
+#[derive(Clone)]
 pub(crate) enum Unwind {
     Cranelift(UnwindInfo),
     WindowsX64(Vec<u8>),
@@ -39,6 +40,7 @@ pub(crate) enum Unwind {
 
 /// An image-relative address in a `.xdata` record: `func`'s address plus `addend`, written at
 /// `offset` in the record.
+#[derive(Clone)]
 pub(crate) struct XdataReloc {
     pub offset: u32,
     pub func: FuncId,

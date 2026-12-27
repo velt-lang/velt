@@ -29,7 +29,7 @@ mod listeners;
 mod native;
 pub(crate) mod process_statics;
 mod supervisor;
-mod swap;
+pub(crate) mod swap;
 mod versions;
 mod watch;
 

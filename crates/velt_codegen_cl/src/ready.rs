@@ -294,3 +294,92 @@ pub fn emit_ready(
     };
     crate::emit_object_from(Program::Freeing(program), opts, how, timings)
 }
+
+/// TRIAL: the compiled functions of a program that is kept, by their numbers in it: one that changed
+/// is compiled again, and the object is made of all.
+#[derive(Default)]
+pub struct KeptReady {
+    funcs: Vec<Option<Box<Compiled>>>,
+    notes: Vec<FnNotes>,
+}
+
+impl KeptReady {
+    /// Compiles the functions `changed` of `program` (all: `None`).
+    pub fn compile(
+        &mut self,
+        program: &vir::Program,
+        changed: Option<&[usize]>,
+        opts: &CodegenOptions,
+        cache: Option<&dyn CodeCache>,
+    ) -> CodegenResult<()> {
+        let isa = crate::isa::make_isa(&opts.target, opts.cpu.as_deref(), opts.optimize, false)?;
+        let naming = Naming::Program;
+        let target = Target::of(&*isa, program, &naming);
+        let base_isa = baseline_isa(&*isa, program, &naming)?;
+        let base_target = base_isa.as_deref().map(|i| Target::of(i, program, &naming));
+        let types = Types::new(program);
+        let with = Compiling {
+            program,
+            cache,
+            twins: None,
+            types: &types,
+        };
+        let count = program.funcs.len();
+        self.funcs.resize_with(count, || None);
+        self.notes.resize_with(count, FnNotes::default);
+        let ids: Vec<usize> = match changed {
+            Some(c) => c.to_vec(),
+            None => (0..count).collect(),
+        };
+        let coded = |&i: &usize| program.funcs[i].linkage != vir::Linkage::Import;
+        let ids: Vec<usize> = ids.into_iter().filter(coded).collect();
+        let compile = |ctx: &mut FunctionBuilderContext, k: usize| {
+            let func = &program.funcs[ids[k]];
+            let target = match (func.baseline, &base_target) {
+                (true, Some(base)) => base,
+                _ => &target,
+            };
+            let at = vir::FuncId(ids[k] as u32);
+            let compiled = compile_function(target, &with, at, None, func, ctx)?;
+            CodegenResult::Ok((Box::new(compiled), FnNotes::of(func)))
+        };
+        let (funcs, notes) = (&mut self.funcs, &mut self.notes);
+        parallel::ordered(
+            ids.len(),
+            velt_vir::parallel::jobs(),
+            FunctionBuilderContext::new,
+            compile,
+            |k, made: CodegenResult<_>| {
+                let (compiled, note) = made?;
+                funcs[ids[k]] = Some(compiled);
+                notes[ids[k]] = note;
+                CodegenResult::Ok(())
+            },
+        )
+    }
+
+    /// The functions, for [`emit_ready`].
+    pub fn ready(&self) -> Ready {
+        Ready {
+            funcs: self.funcs.clone(),
+            notes: self.notes.clone(),
+            moved: None,
+        }
+    }
+}
+
+/// TRIAL: `program` without its functions' code.
+pub fn declarations(program: &vir::Program) -> vir::Program {
+    vir::Program {
+        aggs: program.aggs.clone(),
+        funcs: program
+            .funcs
+            .iter()
+            .map(crate::bodies::declaration)
+            .collect(),
+        externs: program.externs.clone(),
+        statics: program.statics.clone(),
+        files: program.files.clone(),
+        debug_types: program.debug_types.clone(),
+    }
+}

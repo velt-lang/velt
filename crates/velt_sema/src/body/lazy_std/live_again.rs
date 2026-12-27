@@ -25,7 +25,11 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
             DefInfo::Global(g) => cx.modules[g.module].is_std,
             _ => false,
         };
-        let std_live = (l.live.iter()).filter(|&&d| std_code(d)).count();
+        // TRIAL: std's unit has all of std checked: what an edit reaches of it more is there.
+        let std_live = match cx.unit_base > 0 {
+            true => 0,
+            false => (l.live.iter()).filter(|&&d| std_code(d)).count(),
+        };
         (
             (
                 std_live,
@@ -50,6 +54,14 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
     let edited: Vec<usize> = defs.iter().filter_map(|&d| module_of(cx, d)).collect();
     walk_again(cx, defs, |m| edited.contains(&m));
     let changed = state(cx) != before || cx.std_missed;
+    if changed && std::env::var_os("VELT_KEPT_DETAILS").is_some() {
+        println!(
+            "kept: reach: {:?} -> {:?}, missed {}",
+            before,
+            state(cx),
+            cx.std_missed
+        );
+    }
     #[cfg(debug_assertions)]
     if !changed {
         let live = cx.lazy.live.live.clone();

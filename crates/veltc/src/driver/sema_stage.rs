@@ -207,12 +207,14 @@ fn sema_once(
         .as_mut()
         .map_or(vec![], |m| std::mem::take(&mut m.refused));
     sess.std_files = StdLoad::std_files(more, &loaded.modules);
-    let of_unit = sess
-        .unit_objects
-        .take()
-        .and_then(std::sync::Arc::into_inner);
-    if let Some(finder) = finder.or(of_unit) {
-        sess.prebuilt = std_cache::prebuilt_found(finder, &mut sess.generator_inputs);
+    let of_unit = sess.unit_objects.take();
+    match (finder, of_unit.map(std::sync::Arc::try_unwrap)) {
+        (Some(finder), _) | (None, Some(Ok(finder))) => {
+            sess.prebuilt = std_cache::prebuilt_found(finder, &mut sess.generator_inputs);
+        }
+        // TRIAL: a kept check has the finder too.
+        (None, Some(Err(shared))) => sess.prebuilt = shared.found(),
+        (None, None) => {}
     }
     sess.native = crate::native::check_trust(
         &loaded.modules,

@@ -38,6 +38,7 @@ pub(super) fn baseline_isa(
 }
 
 /// The machine code of a function as the module takes it.
+#[derive(Clone)]
 pub(crate) struct Machine {
     pub bytes: Vec<u8>,
     pub align: u32,
@@ -63,6 +64,7 @@ impl Machine {
 /// A function translated and compiled by a worker, ready to define. It holds only what the module
 /// takes: up to a window of them (parallel.rs) wait for an earlier function, and Cranelift's own
 /// data of a function (its IR, the tables of its code) is many times its code.
+#[derive(Clone)]
 pub(crate) struct Compiled {
     pub code: Machine,
     /// Its calls with cleanup pads, for the Itanium unwinder (eh.rs) and for Windows x64

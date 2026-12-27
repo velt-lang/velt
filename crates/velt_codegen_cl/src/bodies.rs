@@ -70,8 +70,14 @@ impl Bodies {
 /// Take `func` out of its program, leaving what the compilation of other functions and the
 /// object's debug information read of it: its symbol, signature, attributes and parameters.
 fn take_body(func: &mut vir::Function) -> vir::Function {
+    let left = declaration(func);
+    std::mem::replace(func, left)
+}
+
+/// What [`take_body`] leaves of `func`.
+pub(crate) fn declaration(func: &vir::Function) -> vir::Function {
     let params = func.params.len().min(func.locals.len());
-    let left = vir::Function {
+    vir::Function {
         symbol: func.symbol.clone(),
         params: func.params.clone(),
         locals: func.locals[..params].to_vec(),
@@ -81,6 +87,5 @@ fn take_body(func: &mut vir::Function) -> vir::Function {
         inline_calls: vec![],
         c_abi: func.c_abi.clone(),
         ..*func
-    };
-    std::mem::replace(func, left)
+    }
 }

@@ -563,6 +563,7 @@ fn attempt(
 
 mod ahead;
 mod compare;
+pub(crate) mod kept_exe;
 mod settled;
 
 /// What `-v` says of the functions of `program` a save lowered again: those a splice `changed`,

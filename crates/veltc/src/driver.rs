@@ -20,6 +20,7 @@ mod debug_runtime;
 mod executable;
 mod heap_hooks;
 mod host_modules;
+mod kept_exe;
 mod last_counted;
 pub(crate) mod memory;
 mod one_go;
@@ -51,6 +52,8 @@ use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
+pub use kept_exe::finish_kept;
+pub(crate) use std_cache::Found as PrebuiltFound;
 pub(crate) use units_pay::{apart as rounds_apart, check_starts};
 pub use warm::{between_saves, compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
@@ -206,6 +209,8 @@ pub struct Session {
     pub closures_in_place: bool,
     /// Those of this version, once checked.
     pub closures: Option<std::sync::Arc<velt_sema::ClosureNames>>,
+    /// TRIAL: the kept state is of a program that becomes an executable, not of one for the JIT.
+    pub kept_exe: bool,
     /// `velt dev`: keep the lowering of a JIT build ([`Session::kept_lowering`]).
     pub keep_lowering: bool,
     /// The kept lowering (velt_vir `KeptLowering`): a warm reload lowers its edited files into
@@ -398,6 +403,8 @@ enum VirFor {
     /// The JIT in this process (`velt dev`): no link, and C variables by their own names
     /// (`LowerOptions::jit`).
     Jit,
+    /// TRIAL: an executable made from a kept state (`Session::kept_exe`).
+    Kept,
     /// Anything else (a check, a test of the VIR): no link.
     Other,
 }
@@ -410,7 +417,8 @@ fn compile_to_vir_linking(
 ) -> Result<vir::Program, BuildError> {
     let mut scope = CheckScope {
         require_main: true,
-        prebuilt: dest == VirFor::Link && opts.emit == Emit::Exe || dest == VirFor::Jit,
+        prebuilt: dest == VirFor::Link && opts.emit == Emit::Exe
+            || matches!(dest, VirFor::Jit | VirFor::Kept),
         jit: dest == VirFor::Jit,
         ..CheckScope::default()
     };
@@ -578,7 +586,10 @@ fn lower_checked(
     velt_vir::start_up::mark_baseline(&mut program);
     // On WebAssembly too: only the executor's object on a JS host keeps its own writer and panic
     // end (`prebuilt_object::build`); every other object calls the program's.
-    if dest == VirFor::Link {
+    // TRIAL: a spliced program has it from the whole one it changes.
+    if dest == VirFor::Link
+        || dest == VirFor::Kept && !matches!(dev_opt, Some(warm::DevOpt::Done(_)))
+    {
         std_cache::prebuilt_export_calls_out(sess, &mut program);
     }
     // For the stamp. Before the optimizer: what reaches nothing that counts is known by its
@@ -606,8 +617,23 @@ fn lower_checked(
     // The JIT compiles for this machine's CPU, so `baseline` changes nothing there; marked again
     // once the allocator calls are std's hooks (`velt_opt::heap_calls`), a version is marked as
     // a warm reload's, whose kept functions call the hooks already, is.
-    if dest == VirFor::Jit {
+    if matches!(dest, VirFor::Jit | VirFor::Kept) {
         velt_vir::start_up::mark_baseline(&mut program);
+    }
+    if dest == VirFor::Kept {
+        let required = Backend::Cranelift
+            .required_features(&target, opts.cpu.as_deref())
+            .map_err(BuildError::Failed)?;
+        match sess.dev_changed.clone() {
+            None => cpu_check::fill(&mut program, required, &target),
+            Some(changed) => {
+                for i in changed {
+                    let mut f = program.funcs[i].clone();
+                    cpu_check::fill_function(&program, &mut f, required, &target);
+                    program.funcs[i] = f;
+                }
+            }
+        }
     }
     if dest == VirFor::Link {
         std_cache::prebuilt_link(sess, opts, &target, &mut program)?;
@@ -644,7 +670,16 @@ pub fn compile_for_jit(
     sess: &mut Session,
     opts: &BuildOptions,
 ) -> Result<vir::Program, BuildError> {
-    on_pipeline_thread(sess, |sess| compile_to_vir_linking(sess, opts, VirFor::Jit))
+    let dest = jit_or_kept(sess);
+    on_pipeline_thread(sess, move |sess| compile_to_vir_linking(sess, opts, dest))
+}
+
+/// TRIAL: what a program with a kept state is for.
+fn jit_or_kept(sess: &Session) -> VirFor {
+    match sess.kept_exe {
+        true => VirFor::Kept,
+        false => VirFor::Jit,
+    }
 }
 
 /// [`compile_for_jit`] with what module resolution looked at, as a stamped build notes it: the

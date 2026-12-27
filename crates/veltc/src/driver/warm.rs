@@ -11,7 +11,6 @@ use velt_vir::vir;
 
 use super::{
     load_stage, lower_checked, on_pipeline_thread, BuildError, BuildOptions, CheckScope, Session,
-    VirFor,
 };
 
 /// What a reload's change detection gives (`compile_for_jit_warm`'s `edited`): each edited
@@ -74,8 +73,8 @@ fn warm_inner(
             extra_roots: vec![],
             eager_std: false,
             units: false,
-            prebuilt: false,
-            jit: true,
+            prebuilt: sess.kept_exe,
+            jit: !sess.kept_exe,
             std_stubs: false,
             whole: None,
             check_only: false,
@@ -298,7 +297,8 @@ fn lower_warm(
     }
     sess.splice_files = Some(files);
     sess.keep_lowering = true;
-    let lowered = lower_checked(sess, opts, VirFor::Jit, checked, None);
+    let dest = super::jit_or_kept(sess);
+    let lowered = lower_checked(sess, opts, dest, checked, None);
     let lowered = warm_lowered(sess, lowered)?;
     if lowered.is_some() {
         kept.taken();

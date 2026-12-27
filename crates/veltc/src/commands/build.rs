@@ -165,6 +165,11 @@ fn build_with_input(
     if runs_here {
         opts.cpu = super::cpu::for_running_here(opts.cpu.take(), &opts.target(), opts.release);
     }
+    // TRIAL (`dev/swap/kept_exe.rs`).
+    if let Ok(edits) = std::env::var("VELT_KEPT_EXE") {
+        let code = crate::dev::swap::kept_exe::trial(&opts, &edits);
+        return Err(ExitCode::from(code));
+    }
     let mut sess = Session::new();
     sess.show_details = args.timings;
     sess.verbose = args.verbose;

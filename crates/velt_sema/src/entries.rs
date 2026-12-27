@@ -31,6 +31,8 @@ pub(crate) struct EntryFacts {
     executor_hooks: Vec<DefId>,
     /// `CheckOptions::entry_world`.
     pub(crate) world: bool,
+    /// What [`leave_exports`] found last, for a reload, which has no loader to ask.
+    left: bool,
 }
 
 /// The functions a program always defines itself: those std's objects call in it
@@ -317,11 +319,13 @@ pub(crate) fn leave_exports(cx: &mut Ctx, exported: &mut rustc_hash::FxHashSet<D
                 && unit_links(cx, prebuilt::EXECUTOR)
                 && l.entries.is_some_and(|entry| entry(start).is_some())
         }
+        None if cx.loads.is_none() && cx.body_records.is_some() => cx.entry.left,
         None => {
             crate::body::lazy_std::entries_linked(cx)
                 && (cx.loads.and_then(|l| l.entries)).is_some_and(|entry| entry(start).is_some())
         }
     };
+    cx.entry.left = there;
     if there {
         for d in own {
             exported.remove(&d);
