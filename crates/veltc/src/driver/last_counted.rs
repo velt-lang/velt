@@ -16,8 +16,7 @@
 //! it builds ([`leave_starter`], velt_vir `lower/boxing/seed/starter.rs`). That is a build from nothing
 //! for the count above: what the starter has too much is counted for as long as the program is built.
 //! A program without a package never looks for one. `VELT_COUNTED_START=<package>` has every build of any
-//! program start from that package's (the end-to-end tests compare what the programs do), and `off`
-//! none.
+//! program start from that package's (to compare what the programs do), and `off` from nothing.
 //!
 //! An entry that is missing, damaged or another compiler's costs the passes of a first build.
 
@@ -34,6 +33,8 @@ use crate::build_cache;
 const KIND: &str = "counted";
 /// The kind of a package's starter: its seed as text.
 const STARTER: &str = "counted-start";
+/// The variable that says what a build starts from (module docs).
+pub(crate) const COUNTED_START: &str = "VELT_COUNTED_START";
 /// So many builds in a row start from the last one's types.
 const MOST_BUILDS: u32 = 50;
 /// In percent of what the last build from nothing counted.
@@ -115,11 +116,6 @@ fn entry(cache: &velt_build_cache::Cache, key: &Key) -> Option<Entry> {
     Entry::from_text(&text)
 }
 
-/// What `VELT_COUNTED_START` says (module docs).
-fn asked_start() -> Option<String> {
-    std::env::var("VELT_COUNTED_START").ok()
-}
-
 /// The starter of `package`.
 fn starter_of(cache: &velt_build_cache::Cache, target: &str, package: &str) -> Option<CountedSeed> {
     let text = cache.get_key(STARTER, &key(target, package.as_bytes()))?;
@@ -172,16 +168,15 @@ impl LastCounted {
         let input = std::path::absolute(&opts.input).ok()?;
         let target = opts.target();
         let key = key(&target, input.as_os_str().as_encoded_bytes());
-        let asked = asked_start().filter(|p| p != "off");
-        let last = match asked {
-            Some(_) => Entry::default(),
-            None => entry(cache, &key).unwrap_or_default(),
-        };
-        let starter = match (last.is_fit(), asked) {
-            (true, _) => None,
-            (false, Some(package)) => starter_of(cache, &target, &package),
-            (false, None) if asked_start().is_some() => None,
-            (false, None) => starter_for(cache, &target, program),
+        let (last, starter) = match std::env::var(COUNTED_START).as_deref() {
+            Ok("off") => (Entry::default(), None),
+            Ok(package) => (Entry::default(), starter_of(cache, &target, package)),
+            Err(_) => {
+                let last = entry(cache, &key).unwrap_or_default();
+                let first = !last.is_fit();
+                let starter = first.then(|| starter_for(cache, &target, program));
+                (last, starter.flatten())
+            }
         };
         Some(LastCounted { key, last, starter })
     }

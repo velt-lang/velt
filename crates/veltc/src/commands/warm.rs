@@ -114,11 +114,21 @@ pub fn warm_command(background: bool, all: bool) -> Result<(), String> {
     // objects, as a user's program does, and code that calls one is other code than code whose
     // callee is in the program.
     let hot = programs.iter().map(|p| (p, None)).collect();
+    // Once for what they count, and then as another server's first build has them, which starts from
+    // that: the code of a function depends on what is counted.
+    let first = servers.iter().map(|p| (p, None)).collect();
     let kept = (CPUS.iter())
         .flat_map(|&cpu| servers.iter().map(move |p| (p, cpu)))
         .collect();
-    for (builds, how) in [(hot, Builds::Objects), (kept, Builds::AsUsers)] {
+    for (builds, how) in [
+        (hot, Builds::Objects),
+        (first, Builds::Alone),
+        (kept, Builds::AsUsers),
+    ] {
         let builds: Vec<(&PathBuf, Option<&str>)> = builds;
+        if how == Builds::AsUsers {
+            crate::driver::leave_starter(HTTP_SERVER_NAME, &servers);
+        }
         let done = side_by_side(builds.len(), at_once(), |n| {
             let (program, cpu) = builds[n];
             compile(program, cpu, how, &out.join(n.to_string()))
@@ -131,8 +141,6 @@ pub fn warm_command(background: bool, all: bool) -> Result<(), String> {
             }
         }
     }
-    // From what these counted the first build of any other server starts.
-    crate::driver::leave_starter(HTTP_SERVER_NAME, &servers);
     if all {
         hooks_failed.extend(prebuilt_hooks(HooksOf::Others));
     }
@@ -353,7 +361,9 @@ fn side_by_side<R: Send>(count: usize, at_once: usize, work: impl Fn(usize) -> R
 enum Builds {
     /// The objects of std's hot functions.
     Objects,
-    /// The functions a build of a user's program keeps.
+    /// The types a server counts.
+    Alone,
+    /// The functions a first build of a user's server keeps.
     AsUsers,
 }
 
@@ -375,6 +385,11 @@ fn compile(program: &Path, cpu: Option<&str>, how: Builds, out: &Path) -> Done {
     if how == Builds::Objects {
         cmd.env("VELT_STD_OBJECT_FILL", "1");
     }
+    let start = match how {
+        Builds::AsUsers => HTTP_SERVER_NAME,
+        Builds::Alone | Builds::Objects => "off",
+    };
+    cmd.env(crate::driver::COUNTED_START, start);
     if let Some(cpu) = cpu {
         // As `velt run` and `velt test` build: their code has no variables for a debugger.
         cmd.args(["--cpu", cpu]).env("VELT_DEBUG_VARS", "off");

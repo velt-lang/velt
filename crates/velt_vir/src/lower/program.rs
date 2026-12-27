@@ -69,6 +69,7 @@ impl<'h> Cx<'h> {
             entry_no_steps: false,
             facts_only: false,
             may_sketch: false,
+            from_start: false,
             sketched: 0,
             late: Default::default(),
             cycle_facts: false,

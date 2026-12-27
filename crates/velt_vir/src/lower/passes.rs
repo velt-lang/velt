@@ -250,6 +250,7 @@ fn lower_passes<'h>(
         cx.debug_std = opts.debug_std;
         if let (0, Some(seed)) = (pass, opts.counted_seed) {
             seeded = !seed.is_empty();
+            cx.from_start = seeded;
             counted = cx.with_seed(counted, seed);
             cx.boxing = counted.clone();
         }
