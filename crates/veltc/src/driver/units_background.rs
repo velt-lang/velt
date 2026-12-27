@@ -181,8 +181,8 @@ fn start(unit: &Wanted) -> Result<(), String> {
     let jobs = std::env::var_os("VELT_JOBS");
     crate::commands::warm::half_the_cores(&mut cmd, jobs.as_deref());
     crate::commands::warm::work_in(&mut cmd, dir);
-    crate::commands::warm::detach(&mut cmd);
-    cmd.spawn().map(drop).map_err(|e| {
+    let started = crate::commands::warm::spawn_detached(&mut cmd);
+    started.map(drop).map_err(|e| {
         unit.mark.remove();
         format!("cannot start it: {e}")
     })

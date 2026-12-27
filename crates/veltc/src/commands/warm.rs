@@ -503,9 +503,7 @@ fn start_in_background(all: bool) -> Result<(), String> {
     if let Some(root) = crate::build_cache::root().filter(|r| r.is_dir()) {
         work_in(&mut cmd, &root);
     }
-    detach(&mut cmd);
-    cmd.spawn()
-        .map_err(|e| format!("cannot start `velt cache warm`: {e}"))?;
+    spawn_detached(&mut cmd).map_err(|e| format!("cannot start `velt cache warm`: {e}"))?;
     eprintln!("velt: warming the build cache in the background");
     Ok(())
 }
@@ -562,10 +560,33 @@ fn lowest_priority() -> bool {
     std::env::var_os("VELT_UNDER_LOAD").is_none_or(|v| v.is_empty())
 }
 
+/// Starts `cmd` to work on after this process and the command that ran it ended.
+#[cfg(not(windows))]
+pub(crate) fn spawn_detached(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    detach(cmd);
+    cmd.spawn()
+}
+
+/// Starts `cmd` to work on after this process and the command that ran it ended. It must leave the
+/// job of this process: `velt.exe` and the launcher run it in one that ends all in it when they end
+/// (packages/vpm `exec_win32.velt`), a moment after `cmd` started. That job lets out who asks; one of
+/// somebody else's may let nothing out, and then `cmd` works on for as long as that lasts.
+#[cfg(windows)]
+pub(crate) fn spawn_detached(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
+    let flags = detach();
+    cmd.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB);
+    cmd.spawn().or_else(|_| {
+        cmd.creation_flags(flags);
+        cmd.spawn()
+    })
+}
+
 /// Its own process group (a Ctrl-C in the installer's terminal does not stop it), at the lowest
 /// priority ([`lowest_priority`]), inherited by the builds it starts.
 #[cfg(unix)]
-pub(crate) fn detach(cmd: &mut Command) {
+fn detach(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
     cmd.process_group(0);
     if !lowest_priority() {
@@ -583,10 +604,9 @@ pub(crate) fn detach(cmd: &mut Command) {
 /// On Windows a child takes every handle that can be inherited, not only the three it is given: of
 /// velt's own output, a pipe that somebody reads to its end, which would come only with the end of
 /// the detached process. So those of this process can't be inherited from here on; a child that is
-/// given them (`Stdio::inherit`) gets copies that can.
+/// given them (`Stdio::inherit`) gets copies that can. Returns what to create it with.
 #[cfg(windows)]
-pub(crate) fn detach(cmd: &mut Command) {
-    use std::os::windows::process::CommandExt;
+fn detach() -> u32 {
     use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
     use windows_sys::Win32::System::Console::{
         GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
@@ -603,11 +623,11 @@ pub(crate) fn detach(cmd: &mut Command) {
         true => IDLE_PRIORITY_CLASS,
         false => 0,
     };
-    cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | priority);
+    CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | priority
 }
 
 #[cfg(not(any(unix, windows)))]
-pub(crate) fn detach(_: &mut Command) {}
+fn detach(_: &mut Command) {}
 
 /// Who compiled the cache's entries: this velt's version line and its executable (a rebuilt
 /// development velt is another toolchain).
