@@ -142,9 +142,12 @@ fn velt(dir: &Path, src: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
         .unwrap()
 }
 
+/// What `velt` is run with, its variables, and whether it is seen to link prebuilt objects.
+type Build<'a> = (&'static [&'static str], Vec<(&'static str, &'a str)>, bool);
+
 /// The builds each program is run by, each with whether it is seen to link prebuilt objects: a debug
 /// build, which has those the first run left in the cache, one by std's unit, and a release build.
-fn builds(disk: &str) -> [(&'static [&'static str], Vec<(&'static str, &str)>, bool); 3] {
+fn builds(disk: &str) -> [Build<'_>; 3] {
     let units = vec![
         ("VELT_UNITS", "2"),
         ("VELT_UNITS_DISK", disk),
