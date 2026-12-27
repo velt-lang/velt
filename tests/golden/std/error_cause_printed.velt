@@ -1,0 +1,15 @@
+// The program reads no cause: it only prints the errors that have one (`console.error` and
+// `console.log`), one that a promise rejected with and one made after an await.
+async function fail(): Promise<void> {
+  await null;
+  throw new Error("outer", { cause: new TypeError("inner") });
+}
+
+async function main() {
+  await null;
+  console.log(new RangeError("made", { cause: new Error("first") }));
+  await fail().catch((e) => console.error(e));
+  await fail().catch((e) => console.log(e));
+}
+
+main();
