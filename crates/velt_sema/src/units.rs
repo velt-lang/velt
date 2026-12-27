@@ -92,6 +92,10 @@ pub struct Summaries {
     /// What the body of each of the unit's functions asked of the whole program when it was checked
     /// (`asked`): one whose answer is another for the program is checked again ([`glue`]).
     pub(crate) asked: rustc_hash::FxHashMap<crate::hir::DefId, Vec<asked::Question>>,
+    /// Those of the unit's `Ctx::glue_bodies` with a dispatch over the program's classes: one is checked
+    /// again when the program has more modules of std ([`glue`]). The others only call through
+    /// `any`, which no module changes.
+    pub(crate) dispatches: rustc_hash::FxHashSet<crate::hir::DefId>,
     /// How many implementations the unit has (`Ctx::impls`): the program's come after them.
     pub(crate) impls: u32,
     /// The unit's code that reads, calls or writes a member of an `any` (`AnyDefs::members`,
@@ -300,7 +304,7 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, called, called_computed, any_types, any_seen, asked, impls, member_readers, typed_throws,
+        json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, called, called_computed, any_types, any_seen, asked, dispatches, impls, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised, known,
         converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, ctor_calls, value_of_classes, gives_options, places, slots,
         generated_fns, leading_calls, leading_field_calls, demand, host_fns, closures, private_fns, shares_lock, union_uses,

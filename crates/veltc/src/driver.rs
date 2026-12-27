@@ -25,6 +25,7 @@ pub(crate) mod memory;
 mod one_go;
 mod optimize;
 mod options;
+mod other_release;
 mod output;
 pub(crate) mod outside;
 mod packages_left_out;
@@ -102,6 +103,9 @@ pub struct CheckScope {
     pub whole: Option<Box<CheckScope>>,
     /// Nothing lowers the checked program (`velt check`: `velt_sema::CheckOptions::check_only`).
     pub check_only: bool,
+    /// The loaded modules are read after the check ([`check_with_modules`]). Such a check never goes
+    /// by units: std's modules may be stubs then, without the items a second look at them needs.
+    pub modules_read: bool,
 }
 
 /// What a successful build produced.
@@ -135,6 +139,8 @@ pub struct Session {
     pub std_files: Vec<velt_common::FileId>,
     /// The key std's unit is kept on disk under, found once (`units_key::units_std_key`).
     pub units_key: Option<u64>,
+    /// The packages that are of another release than this velt (`other_release`).
+    pub other_releases: Vec<other_release::OtherRelease>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
     pub std_file_list: Option<(PathBuf, Vec<PathBuf>)>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
@@ -295,13 +301,11 @@ impl Session {
         self.diagnostics.iter().any(|d| d.is_error())
     }
 
-    /// All diagnostics rendered, separated by one blank line (empty if none).
+    /// All diagnostics rendered, separated by one blank line (empty if none), and after them, where a
+    /// terminal shows it, what is to be said of packages of another release that have errors.
     pub fn render_diagnostics(&self) -> String {
-        let parts: Vec<String> = self
-            .diagnostics
-            .iter()
-            .map(|d| d.render(&self.sm))
-            .collect();
+        let errors = self.diagnostics.iter().map(|d| d.render(&self.sm));
+        let parts: Vec<String> = errors.chain(other_release::said(self)).collect();
         parts.join("\n\n")
     }
 
@@ -353,6 +357,7 @@ fn load_modules(
     scope: &CheckScope,
 ) -> Result<loader::Loaded, BuildError> {
     stamp::check_fetched(opts).map_err(BuildError::Failed)?;
+    sess.other_releases = other_release::of(opts);
     let t = Instant::now();
     let reported = sess.diagnostics.len();
     let loaded = all_std::load(sess, opts, scope)?;
@@ -708,8 +713,10 @@ pub fn check_with_modules(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(loader::Loaded, Result<(), BuildError>), BuildError> {
+    let mut scope = scope.whole.as_deref().unwrap_or(scope).clone();
+    scope.modules_read = true;
     on_pipeline_thread(sess, |sess| {
-        recover::check_recovering_loaded(sess, opts, scope)
+        recover::check_recovering_loaded(sess, opts, &scope)
     })
 }
 

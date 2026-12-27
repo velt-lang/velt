@@ -35,6 +35,16 @@ The parser, the compiler, the matchers, the Unicode tables and `replace` and `sp
 code in `std/text/regex/`, on what every program has (strings, arrays, `velt/simd`). The runtime
 contributes what every string operation uses: a string of a byte range and the string builder.
 
+### The engine behind numbers and strings
+
+`RegExp` reaches the engine through the functions of `std/text/regex/engine.velt` alone, whose
+parameters and results are numbers and strings, so that one of std's prebuilt objects can hold it
+([std objects](std-object.md)). An open regex is the address of a block (`engine_block.velt`): a
+lock, the number of calls, the compiled program, the tables of its automatons, and the number of its
+groups. A copy shares the program, starts with the tables, and has a block of its own, a cache line
+long: one block for all copies was slower with eight tasks (185 against 143 ms). The block is freed with the
+regex (`cursor.velt`).
+
 ### The text model
 
 A string is WTF-8 (see [JavaScript string semantics](strings.md)), and the matchers read its
@@ -189,12 +199,12 @@ does.
 backtracker's arrays, the Pike machine's (`lists.velt`, made when it first runs) and the
 automatons. A `RegExp` keeps what its automatons worked out from call to call, so they are
 worked out once, not once per `test` or `exec`: as `DfaTables` (`dfa_tables.velt`), a value that
-never changes, in an `Atomic` of the regex's cursor. A call's automaton reads those tables in
-place and copies them only when it works out a new state or transition; a call that worked out
-more (it counts the start states and transitions it has, so a transition to a state it had
-counts too) puts its tables there. No lock is held (a `RegExp` holds none, so it converts to
-`any`, prints and writes as JSON): calls on several threads read what is there, and the last to
-finish keeps its tables. The cursor also counts the calls.
+never changes, in the regex's block (above). A call's automaton reads those tables in place and
+copies them only when it works out a new state or transition; a call that worked out more (it
+counts the start states and transitions it has, so a transition to a state it had counts too)
+puts its tables there. The block's lock is held only while a pointer and a count are read or
+written, not during a search: calls on several threads read what is there, and the last to
+finish keeps its tables. The block also counts the calls.
 
 **Off the kept tables** (`quick.velt`): once a regex's earlier calls have worked out the states
 a subject needs, a call needs neither a search memory nor an automaton. `test` and `exec` of a
