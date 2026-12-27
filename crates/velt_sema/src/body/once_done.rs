@@ -95,12 +95,14 @@ pub(in crate::body) fn no_orphans(cx: &mut Ctx, d: DefId, refs: &[DefId]) {
 
 /// Is there nothing for [`check_left`]?
 pub(in crate::body) fn none_left(cx: &Ctx) -> bool {
-    cx.rec.once_left.is_empty()
+    cx.rec.once_left.is_empty() && cx.literal_hosts.classes.is_empty()
 }
 
 /// Checks what was undone and not used since, once no trial is under way: every class and
-/// function of the program has its defaults checked.
+/// function of the program has its defaults checked. And finishes the objects of classes that wait
+/// for it.
 pub(in crate::body) fn check_left(cx: &mut Ctx) {
+    crate::body::expr::finish_class_objects(cx);
     while let Some(OnceDone { what, .. }) = cx.rec.once_left.pop() {
         match what {
             Once::Fields(d) => crate::body::field_defaults(cx, d),

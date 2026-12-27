@@ -462,10 +462,11 @@ pub(crate) struct LateStatics {
     span: Span,
 }
 
-/// Once no module constant is being checked: gives the objects of classes made meanwhile what
-/// answers for their static members. (One of a check that was undone is made again.)
+/// Once no check is under way: gives the objects of classes made while a module constant was being
+/// checked what answers for their static members. In a check that is undone it would lose the
+/// functions made for it, and the object may stay. (An object of an undone check is made again.)
 pub(crate) fn finish_class_objects(cx: &mut Ctx) {
-    if cx.literal_hosts.in_constants > 0 || cx.literal_hosts.classes.is_empty() {
+    if cx.literal_hosts.classes.is_empty() || !cx.rechecks.is_empty() {
         return;
     }
     let depth = std::mem::take(&mut cx.fn_value_depth);
