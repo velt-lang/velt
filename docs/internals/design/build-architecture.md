@@ -88,20 +88,21 @@ ownership, throws) run once over every definition with the freeze lifted; with `
 std's unit is finished first and the app's stage runs them over the app with std's definitions
 frozen.
 
-With `VELT_UNITS=auto` a check or build goes by units where a unit of std kept on disk serves the
+A check or a debug build goes by units where a unit of std kept on disk serves the
 program and that pays (below), and as a whole program otherwise, with the same answer and without a
-word about it (`VELT_UNITS_SAY=1` says which). With nothing set every check and build is
-whole-program. `VELT_UNITS=always` is `auto`, also where it costs more, which tests of this way ask
-for, and says on the error output when no unit is on disk; with `VELT_UNITS=off` (or `0`, `no`,
-`false`) `velt cache warm` makes no unit either. `velt` refuses any other value. A program built from the unit does
+word about it (`VELT_UNITS_SAY=1` says which). `VELT_UNITS=auto` has release builds do so too, and
+with `VELT_UNITS=off` (or `0`, `no`, `false`) every check and build is whole-program and `velt cache
+warm` makes no unit. `VELT_UNITS=always` is `auto`, also where it costs more, which tests of this way
+ask for, and says on the error output when no unit is on disk. `velt` refuses any other value. A program built from the unit does
 the same as one built without it but is not byte for byte the same, so builds of one source may
 differ between machines, or before and after the unit is made: a release build is not to take it with
-nothing asked for. The unit is made on the user's machine, by `velt cache warm`, which the installers start in the background; no release
-carries one. It is in the build cache (`std-unit/`, the newest three), or in `VELT_UNITS_DISK`. A
-check never makes one and never waits for one. Its key has the compiler's executable, the contents
-of every std file, the build's conditions, what the source scans found and the unit's format, so
-an upgrade makes its own; it is written beside its place and renamed there, and a file that fails
-its checksum is none.
+nothing asked for. A toolchain carries the unit of its std (`<prefix>/lib/std-unit`,
+`driver/units_key.rs`). For any other std, a checkout's or an edited one, `velt cache warm` makes one
+on the user's machine, in the build cache (`std-unit/`, the newest three) or in `VELT_UNITS_DISK`,
+which is looked at first. A check never makes one and never waits for one. The key of one made there
+has the compiler's executable, the contents of every std file, the build's conditions, what the source
+scans found and the unit's format; it is written beside its place and renamed there. A file that
+fails its checksum is none.
 
 Whether it pays is one rule for builds and checks (`driver/units_pay.rs`, measured on #7066). What
 the unit saves is the check of the std a program reaches: less than reading it takes where the
@@ -112,9 +113,9 @@ twice the rounds of a whole one, so a build or check leaves a note of its rounds
 next. A large program goes by the unit only once such a note says that its last whole check took
 few. The program's own load tells the rest, and
 the two ways load std differently: which it is to be is guessed by words in the root file's text, a
-program guessed wrong is loaded a second time, and the note tells the next one. A build by units
-links none of std's prebuilt hook objects, and one whose lowering meets what the unit left out is
-built again whole-program.
+program guessed wrong is loaded a second time, and the note tells the next one. A debug build by the
+unit links std's prebuilt hook objects as a whole one does, one with `VELT_UNITS=1` or `2` none. One
+whose lowering meets what the unit left out is built again whole-program.
 
 A check that nothing lowers decodes few of std's bodies, so a small program costs about what it
 does whole: a pass that looks for a rare thing in every body asks the unit instead, whose own
