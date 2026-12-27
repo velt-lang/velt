@@ -320,6 +320,17 @@ impl CountedSeed {
             .or_else(|| self.shapes.change(&next.shapes))
     }
 
+    /// Whether building the trace glue made some of what it looks through (late_answers/traces.rs).
+    pub(in crate::lower) fn glue_makes_traced(&self) -> bool {
+        self.traced.as_ref().is_some_and(|t| t.by_glue)
+    }
+
+    pub(in crate::lower) fn note_glue(&mut self, makes: bool) {
+        if let Some(traced) = &mut self.traced {
+            traced.by_glue = makes;
+        }
+    }
+
     /// Whether the lowering this is of started from another one's seed (and wasn't done again
     /// without it).
     pub fn is_started(&self) -> bool {
