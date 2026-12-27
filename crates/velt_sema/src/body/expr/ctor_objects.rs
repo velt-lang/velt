@@ -462,9 +462,10 @@ pub(crate) struct LateStatics {
     span: Span,
 }
 
-/// Once no check is under way, so at the end of each that may be the outermost: gives the objects of classes made while a module constant was being
-/// checked what answers for their static members. In a check that is undone it would lose the
-/// functions made for it, and the object may stay. (An object of an undone check is made again.)
+/// Once no check is under way, so at the end of each that may be the outermost: gives the objects of
+/// classes made while a module constant was being checked what answers for their static members. In a
+/// check that is undone it would lose the functions made for it, and the object may stay. (An object
+/// of an undone check is made again.)
 pub(crate) fn finish_class_objects(cx: &mut Ctx) {
     if cx.literal_hosts.classes.is_empty() || !cx.rechecks.is_empty() {
         return;
