@@ -1,0 +1,60 @@
+// What `velt` says when the compiler was ended by a fault of Windows'.
+
+import { platform } from "velt/os";
+import { execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { testCompiler } from "../../../vpm/tests/support/build_program";
+import { faultOf } from "../../src/compile/ended_by_fault";
+import { Sandbox } from "../support/sandbox";
+
+/** `status` as a process's exit code is given. */
+const code = (status: i64): i32 => (status - 0x100000000) as i32;
+
+const ACCESS_VIOLATION = code(0xc0000005);
+
+describe("faultOf", () => {
+  it("names a fault's code", () => {
+    expect(faultOf("build", ACCESS_VIOLATION)).toBe("velt: the compiler ended with 0xC0000005");
+    expect(faultOf("check", code(0xc0000000))).toBe("velt: the compiler ended with 0xC0000000");
+    expect(faultOf("fmt", code(0xffffffff))).toBe("velt: the compiler ended with 0xFFFFFFFF");
+  });
+
+  it("is silent for Ctrl-C and for the codes the compiler gives itself", () => {
+    expect(faultOf("build", code(0xc000013a))).toBeNull();
+    expect(faultOf("build", code(0x80000003))).toBeNull();
+    for (const own of [0, 1, 2, 101]) {
+      expect(faultOf("build", own as i32)).toBeNull();
+    }
+  });
+
+  it("is silent where the program runs in the compiler", () => {
+    for (const command of ["run", "dev", "test"]) {
+      expect(faultOf(command, ACCESS_VIOLATION)).toBeNull();
+    }
+  });
+});
+
+describe("velt on Windows", () => {
+  it("says that the compiler was ended by a fault, and gives its code", async () => {
+    if (platform() != "win32") {
+      return; // There `velt` becomes the compiler.
+    }
+    const s = await Sandbox.make();
+    s.write(
+      "stand_in.velt",
+      `import { exit } from "velt/process";\n\nexit(Number(process.env.ENDS_WITH ?? "") as i32);\n`,
+    );
+    execSync(testCompiler(), ["build", s.path("stand_in.velt"), "-o", s.path("stand_in.exe")]);
+    s.write("a.velt", "console.log(1);\n");
+    const ends = async (command: string, status: i64) => {
+      const env = { VELT_COMPILER: s.path("stand_in.exe"), ENDS_WITH: `${code(status)}` };
+      const ran = await s.run("", [command, "a.velt"], env);
+      expect(ran.code & 0xffffffff).toBe(status);
+      return ran.text.trim();
+    };
+    expect(await ends("check", 0xc0000005)).toBe("velt: the compiler ended with 0xC0000005");
+    expect(await ends("check", 0xc000013a)).toBe("");
+    expect(await ends("run", 0xc0000005)).toBe("");
+    expect(await ends("check", 1)).toBe("");
+  });
+});

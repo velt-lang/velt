@@ -220,6 +220,18 @@ impl<'a> Package<'a> {
         self.decl_of(target, it)
     }
 
+    /// What type `member` of the namespace that module `from` imports as `ns` is: `None` when `ns`
+    /// is no such namespace, `Some(None)` when its module exports no such declaration.
+    fn resolve_in_namespace(&self, from: usize, ns: &str, member: &str) -> Option<Option<DeclAt>> {
+        let imports = &self.modules[from].imports;
+        let import = (imports.iter()).find(|i| i.local == ns && i.name.is_none())?;
+        let target = self.index.resolve(&self.modules[from].name, &import.from);
+        Some(target.and_then(|t| {
+            let it = self.modules[t].items.iter().find(|it| it.name == member)?;
+            self.decl_of(t, it)
+        }))
+    }
+
     /// The `index.d.ts` of public module `m`.
     fn module_file(&self, m: usize) -> String {
         let mut file = DeclFile::new(self, Some(m));

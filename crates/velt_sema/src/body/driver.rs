@@ -365,6 +365,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     }
     super::once_errors::global_done(cx, d, mark.diags());
     recheck::leave_global(cx, d, closures);
+    super::expr::finish_class_objects(cx);
 }
 
 fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {
@@ -427,6 +428,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     cx.defs[def.0 as usize] = Some(Def::Fn(fndef));
     cx.fn_info_mut(def).state = BodyState::Done;
     recheck::settle_throws(cx, def);
+    super::expr::finish_class_objects(cx);
 }
 
 /// Checks `def`'s body; one that decides `def`'s result twice where the second check learns from
