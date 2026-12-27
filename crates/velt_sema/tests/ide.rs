@@ -450,7 +450,7 @@ fn def_at_resolves_intersection_fields_to_their_operand() {
 
 #[test]
 fn extension_methods_on_function_types_hover_with_their_own_parameters() {
-    // `() => R` says nothing of what it throws, so neither does the hover but for `Error`.
+    // `() => R` says nothing of what it throws, so neither does the hover.
     let src = "class E { name: string = \"e\"; }
 extend<R> (() => R) {
   run(e: E): R { console.log(e.name); return this(); }
@@ -459,11 +459,10 @@ extend<R> (() => R) {
 function main() { const f = () => 1; console.log(f.run(new E()), f.map((x: number) => x)); }";
     let (a, file) = analyze(src);
     let run = a.def_at(file, at(src, "run(e", 0, 0)).expect("run");
-    assert_eq!(run.detail, "(method) run<R>(e: E): R throws Error");
+    assert_eq!(run.detail, "(method) run<R>(e: E): R");
     let map = a.def_at(file, at(src, "map<U>", 0, 0)).expect("map");
     assert!(
-        map.detail.starts_with("(method) map<R, U>(g: ")
-            && map.detail.ends_with("): U throws Error"),
+        map.detail.starts_with("(method) map<R, U>(g: ") && map.detail.ends_with("): U"),
         "{}",
         map.detail
     );
@@ -477,7 +476,7 @@ fn an_extension_methods_own_parameter_on_a_function_type_keeps_its_name() {
 function main() { const f = () => 1; console.log(f.run(2)); }";
     let (a, file) = analyze(src);
     let run = a.def_at(file, at(src, "run<E>", 0, 0)).expect("run");
-    assert_eq!(run.detail, "(method) run<R, E>(x: E): R throws Error");
+    assert_eq!(run.detail, "(method) run<R, E>(x: E): R");
 }
 
 /// An array literal of `as const` elements is a `string[]`, and keeps their literal types where
