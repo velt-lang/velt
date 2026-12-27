@@ -72,12 +72,9 @@ fn execute_command(cmd: Command) -> ExitCode {
             eprintln!("velt: wrote the generator host to {}", dir.display());
         }),
         Command::MakeStdUnit { mark } => crate::driver::units_background::make_std(&mark),
-        Command::MakePackagesUnit { mark, program } => {
-            let made = crate::driver::units_background::make_packages(&mark, &program);
-            // The same build may have met a package nothing is compiled of yet.
-            warm_packages::after_unit(&program);
-            made
-        }
+        Command::MakePackagesUnit { mark, program } => warm_packages::after(&program, || {
+            crate::driver::units_background::make_packages(&mark, &program)
+        }),
         Command::WarmPackages { background, dir } => {
             warm_packages::warm_packages_command(background, dir.as_deref())
         }

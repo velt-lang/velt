@@ -143,25 +143,55 @@ pub fn warm_packages_command(background: bool, dir: Option<&Path>) -> Result<(),
         }
         return Ok(());
     }
-    let no = |e| format!("cannot write in `{}`: {e}", root.display());
-    let lock = velt_build_cache::packages_lock(&root).map_err(no)?;
-    if lock.try_lock().is_err() {
-        say(format_args!("another velt compiles packages ahead"));
-        return Ok(());
+    match Working::begin(&root)? {
+        Some(working) => working.of(&dir),
+        None => {
+            say(format_args!("another velt compiles packages ahead"));
+            Ok(())
+        }
     }
-    let (out, held) = velt_build_cache::hold_warm_out(&root).map_err(no)?;
-    let done = (projects(&dir).iter()).try_for_each(|p| of_project(&root, p, &out));
-    drop(held);
-    let _ = std::fs::remove_dir_all(&out);
-    done
 }
 
-/// The packages of `program`, once the background process a build started has made their unit.
-pub(crate) fn after_unit(program: &Path) {
+/// The one process that compiles packages into the build cache at `root`.
+pub(crate) struct Working {
+    root: PathBuf,
+    _lock: std::fs::File,
+}
+
+impl Working {
+    /// `None` where another one does.
+    fn begin(root: &Path) -> Result<Option<Working>, String> {
+        let lock = velt_build_cache::packages_lock(root)
+            .map_err(|e| format!("cannot write in `{}`: {e}", root.display()))?;
+        Ok(lock.try_lock().is_ok().then(|| Working {
+            root: root.to_path_buf(),
+            _lock: lock,
+        }))
+    }
+
+    /// Compiles the packages of the project around `dir`.
+    fn of(&self, dir: &Path) -> Result<(), String> {
+        let (out, held) = velt_build_cache::hold_warm_out(&self.root)
+            .map_err(|e| format!("cannot write in `{}`: {e}", self.root.display()))?;
+        let done = (projects(dir).iter()).try_for_each(|p| of_project(&self.root, p, &out));
+        drop(held);
+        let _ = std::fs::remove_dir_all(&out);
+        done
+    }
+}
+
+/// The background process a build started makes a unit with the packages of its program by `unit`, and then
+/// what else there is to make of them: that build may be the first to meet one. Whoever looks for one at work sees it from
+/// the start.
+pub(crate) fn after<R>(program: &Path, unit: impl FnOnce() -> R) -> R {
+    let root = crate::build_cache::root();
+    let working = root.and_then(|root| Working::begin(&root).ok().flatten());
+    let made = unit();
     let dir = program.parent().unwrap_or(Path::new("."));
-    if let Err(why) = warm_packages_command(false, Some(dir)) {
+    if let Some(Err(why)) = working.map(|w| w.of(dir)) {
         say(format_args!("packages are not compiled ahead: {why}"));
     }
+    made
 }
 
 /// Starts this velt again for the packages of `dir`, detached.
