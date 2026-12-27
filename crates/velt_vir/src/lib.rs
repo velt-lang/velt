@@ -269,6 +269,9 @@ use std::path::Path;
 use velt_common::SourceMap;
 use velt_sema::hir;
 
+/// What the program's texts call a source file, by its path; `None`: the path as it is.
+pub type NameFile<'a> = dyn Fn(&Path) -> Option<String> + 'a;
+
 /// Options for [`lower_with`].
 #[derive(Clone, Copy, Default)]
 pub struct LowerOptions<'a> {
@@ -278,6 +281,9 @@ pub struct LowerOptions<'a> {
     /// Root of the standard library: its functions that panic on behalf of their caller
     /// (`unwrap`, `assert`, …) report the call site instead of their own location.
     pub std_root: Option<&'a Path>,
+    /// What the program's texts call a source file that is not std's (`src/main.velt`): never
+    /// where it is on the machine that builds. `None`, or its answer for a path: the path as it is.
+    pub shown: Option<&'a NameFile<'a>>,
     /// Debug builds against a debug runtime: report the creation, count changes and transfers
     /// of captured variables' cells, and calls of closures assigning them, to the executor in
     /// Velt's check (std/lang/hooks/sched_cells.velt, rt_abi.md "Counted objects"), which stops

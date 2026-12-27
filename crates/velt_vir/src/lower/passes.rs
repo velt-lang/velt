@@ -199,7 +199,7 @@ pub(super) fn lower_program_kept<'h>(
         cx.shapes.on = cx.shapes.wanted;
         cx.locs = locs.or_else(|| {
             opts.source_map
-                .map(|sm| srcloc::LocMap::new(sm, opts.std_root).into())
+                .map(|sm| srcloc::LocMap::new(sm, opts.std_root, opts.shown).into())
         });
         cx.debug = (opts.debug_info && cx.locs.is_some()).then(Default::default);
         cx.debug_std = opts.debug_std;
