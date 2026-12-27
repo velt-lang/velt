@@ -128,18 +128,15 @@ impl FnLower<'_, '_> {
         Operand::Copy(out)
     }
 
-    /// The `TypeError` where the part of an object, a record or an array at `p` (owned), read as its
-    /// field's or its elements' type `t`, is an object whose copy the program could tell from it
-    /// (`ObjectViews::unkept`). A cast the program writes makes the copy it always made: only a part
-    /// is read again. An array's elements are parts where the array is one: its view is noted as one
-    /// that keeps its numbers.
-    pub(super) fn part_unkept(&mut self, p: &Place, t: TyId) {
+    /// The types of the objects that [`Self::part_unkept`] stops at for a part read as a `t`. None in a
+    /// program that makes proxies.
+    fn unkept_parts(&mut self, t: TyId) -> Vec<TyId> {
         let mut sources = vec![];
         for m in self.part_members(t) {
             sources.extend(self.cx.unkept_sources(m));
         }
         if sources.is_empty() || self.cx.boxing.proxies_anywhere.get() {
-            return;
+            return vec![];
         }
         // (Another member of a union may take it.)
         for m in self.part_members(t) {
@@ -148,6 +145,19 @@ impl FnLower<'_, '_> {
         }
         sources.sort_unstable();
         sources.dedup();
+        sources
+    }
+
+    /// The `TypeError` where the part of an object, a record or an array at `p` (owned), read as its
+    /// field's or its elements' type `t`, is an object whose copy the program could tell from it
+    /// (`ObjectViews::unkept`). A cast the program writes makes the copy it always made: only a part
+    /// is read again. An array's elements are parts where the array is one: its view is noted as one
+    /// that keeps its numbers.
+    pub(super) fn part_unkept(&mut self, p: &Place, t: TyId) {
+        let sources = self.unkept_parts(t);
+        if sources.is_empty() {
+            return;
+        }
         let Some(imp) = self.cx.hir.any_impl() else {
             return;
         };
@@ -177,7 +187,7 @@ impl FnLower<'_, '_> {
             }
             seen.push(m);
             (self.part_members(e).into_iter())
-                .any(|m| !self.cx.unkept_sources(m).is_empty() || self.items_unkept(m, seen))
+                .any(|m| !self.unkept_parts(m).is_empty() || self.items_unkept(m, seen))
         })
     }
 
@@ -367,9 +377,9 @@ impl FnLower<'_, '_> {
     }
 
     fn integers_in(&mut self, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
-        // (An object no copy is made of stops where a number does: `part_unkept`.)
+        // (An object no copy is made of stops where a number does.)
         self.integer_number(t)
-            || !self.cx.unkept_sources(t).is_empty()
+            || !self.unkept_parts(t).is_empty()
             || (seen.insert(t) && self.container_in(t, true, seen))
     }
 
