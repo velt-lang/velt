@@ -7,6 +7,8 @@
 # published release on every platform. Running the workflow by hand (workflow_dispatch) builds and
 # tests the archives and keeps them as workflow artifacts without publishing anything; it also
 # checks that the signing key matches the key velt is built with.
+# Where the matrix says `guided`, the compiler is built guided by a profile made in the same job
+# (scripts/guided-build.py): anything wrong with the training or the profile fails the job.
 # See CONTRIBUTING.md "Releases".
 name: release
 
@@ -14,6 +16,14 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      guided:
+        description: "Targets whose compiler is built guided by a profile: triples, all or none (empty: as a release)"
+        default: ""
+      measure:
+        description: "Also time each guided compiler against a plain build, in the job's summary"
+        type: boolean
+        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -59,9 +69,11 @@ jobs:
         include:
           # Linux builds run in Debian 11 (glibc 2.31), so the toolchain runs on that glibc or
           # newer (Ubuntu 20.04+, Debian 11+, RHEL 9, Amazon Linux 2023).
+          # `guided`: measured to be faster built guided by a profile (docs/internals/guided-build.md).
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-24.04
             container: debian:bullseye
+            guided: true
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
             container: debian:bullseye
@@ -73,7 +85,11 @@ jobs:
             os: windows-2025
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
-    timeout-minutes: 120
+    # A guided build builds the compiler twice, and once more to measure it; a plain packaging takes
+    # an hour on the x86_64 Mac.
+    timeout-minutes: 240
+    env:
+      GUIDED: ${{ inputs.guided == 'all' || contains(inputs.guided, matrix.target) || (!inputs.guided && matrix.guided == true) }}
     steps:
       - name: build tools (Debian container)
         if: matrix.container
@@ -86,7 +102,7 @@ jobs:
             sed -i 's|^deb http://deb.debian.org|# deb http://deb.debian.org|; s|^# deb http://snapshot|deb [check-valid-until=no] http://snapshot|' "$f"
           done
           apt-get update -q
-          apt-get install -y -q --no-install-recommends build-essential git curl ca-certificates musl-tools
+          apt-get install -y -q --no-install-recommends build-essential git curl ca-certificates musl-tools python3
           # clang for the prebuilt hook modules' objects that the archive carries (`velt cache
           # hooks`, run by scripts/package.sh): the LLVM backend needs clang 16 or newer, and
           # Debian 11 has 11. LLVM's own packages for Debian 11 (apt.llvm.org).
@@ -141,15 +157,56 @@ jobs:
           echo "CC_wasm32_wasip1=$clang" >> "$GITHUB_ENV"
           echo "CC_wasm32_unknown_unknown=$clang" >> "$GITHUB_ENV"
 
+      - name: plain or guided
+        shell: bash
+        run: |
+          if [ "$GUIDED" = true ]; then
+            echo "The compiler for ${{ matrix.target }} is built guided by a profile made in this job."
+          else
+            echo "::notice::The compiler for ${{ matrix.target }} is a plain build, not guided by a profile."
+          fi
+      - name: train the compiler
+        if: env.GUIDED == 'true'
+        shell: bash
+        run: $(command -v python3 || command -v python) scripts/guided-build.py profile dist/profile/velt.profdata
+      # The profile is another one each time: with this file the build can be made again.
+      - uses: actions/upload-artifact@v4
+        if: env.GUIDED == 'true'
+        with:
+          name: profile-${{ matrix.target }}
+          path: dist/profile
+          if-no-files-found: error
+      - name: time the guided compiler against a plain one
+        if: env.GUIDED == 'true' && inputs.measure
+        shell: bash
+        run: |
+          python=$(command -v python3 || command -v python)
+          exe=; [ "$RUNNER_OS" != Windows ] || exe=.exe
+          "$python" scripts/guided-build.py build dist/profile/velt.profdata
+          cargo build --release -p veltc --bin velt
+          "$python" scripts/guided-build.py measure "target/release/velt$exe" \
+            "target/guided/${{ matrix.target }}/release/velt$exe" | tee measured.md
+          cat measured.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: package (Linux, macOS)
         if: runner.os != 'Windows'
         run: |
           chmod +x "$RUNNER_TEMP/lld/lld"
-          scripts/package.sh --lld "$RUNNER_TEMP/lld/lld"
+          set -- --lld "$RUNNER_TEMP/lld/lld"
+          if [ "$GUIDED" = true ]; then set -- "$@" --profile dist/profile/velt.profdata; fi
+          scripts/package.sh "$@"
       - name: package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: pwsh -NoProfile -File scripts/package.ps1 -Lld "$env:RUNNER_TEMP/lld/lld.exe"
+        run: |
+          $Guided = if ($env:GUIDED -eq "true") { @("-ProfileData", "dist/profile/velt.profdata") } else { @() }
+          pwsh -NoProfile -File scripts/package.ps1 -Lld "$env:RUNNER_TEMP/lld/lld.exe" @Guided
+          exit $LASTEXITCODE
+      - name: how to release without the guided build
+        if: failure() && env.GUIDED == 'true'
+        shell: bash
+        run: |
+          echo "::error::The compiler for ${{ matrix.target }} is built guided by a profile, and nothing falls back to a plain build. If the step that failed is about the training or the profile, and the release can't wait for it: set 'guided: false' for ${{ matrix.target }} in the build matrix of .github/workflows/release.yml (docs/internals/guided-build.md)."
 
       - name: install the archive and smoke-test it through the launcher (Linux, macOS)
         if: runner.os != 'Windows'

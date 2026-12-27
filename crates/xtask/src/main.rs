@@ -29,6 +29,8 @@ mod golden_archive;
 mod graph;
 #[cfg(test)]
 mod growth_tests;
+#[cfg(all(test, unix))]
+mod guided_build_tests;
 mod hook_tests;
 mod hooks;
 mod junit;
