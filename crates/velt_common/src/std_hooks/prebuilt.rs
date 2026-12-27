@@ -637,7 +637,7 @@ pub const HOST_MODULES: &[&str] = &["lang_hooks_sched_host"];
 /// object ([`EXECUTOR`]) where it finds it: natively a debug build only, as a release build
 /// compiles the executor into the program, whose code inlines it.
 pub fn executor_object(wasm: bool, release: bool) -> bool {
-    wasm || !release
+    wasm || !release || std::env::var_os("VELT_TRIAL").is_some_and(|v| v == "B")
 }
 
 /// Whether a `release` or debug build for WebAssembly (`wasm`) or not links object `object`: the
@@ -647,6 +647,7 @@ pub fn executor_object(wasm: bool, release: bool) -> bool {
 pub fn linked_in(object: &str, wasm: bool, release: bool) -> bool {
     match object {
         EXECUTOR => executor_object(wasm, release),
+        REGEX if std::env::var_os("VELT_TRIAL").is_some_and(|v| v == "A") => true,
         TLS | REGEX => !release,
         _ => true,
     }

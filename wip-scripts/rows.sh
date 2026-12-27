@@ -1,0 +1,4 @@
+# rows.sh: the rows of bench/regex by instructions; $1 = install, programs built with VELT_TRIAL unset and =A into sp/
+Z=$VELT_ZIG; B=bench/regex; mkdir -p sp; for p in literal units long lines; do for t in base A; do VELT_TRIAL=$([ $t = A ] && echo A) VELT_CACHE_WARM=off $1/bin/veltc build --release $B/$p.velt -o sp/$p.$t; done; done
+c(){ VELT_THREADS=1 valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null "$@" 2>&1 >/dev/null | awk '/I *refs:/{gsub(",","",$NF);print $NF}'; }
+for r in literal units "long 0" "long 1" "long 2" "long 3" "long 4" "long 5" "long 6" "long 7" "lines 0" "lines 1" "lines 2" "lines 3" "lines 4" "lines 5" "lines 6" "lines 7"; do set -- $r; a=$(c sp/$1.base $2); b=$(c sp/$1.A $2); awk -v p="$r" -v a=$a -v b=$b 'BEGIN{printf "%s %d %d %+.1f%%\n",p,a,b,(b-a)*100/a}'; done
