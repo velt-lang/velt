@@ -71,10 +71,11 @@ export function dependencyLiteral(dep: Dependency): string {
   return `{ ${fields.join(", ")} }`;
 }
 
-// Texts to put in place of the bytes `lo..hi`, in order and not overlapping.
-type Change = { lo: i64; hi: i64; text: string };
+/** A text to put in place of the bytes `lo..hi`. */
+export type Change = { lo: i64; hi: i64; text: string };
 
-function apply(text: string, changes: Change[]): string {
+/** `text` with `changes`, which are in order and don't overlap. */
+export function apply(text: string, changes: Change[]): string {
   const bytes = utf8Encode(text);
   let out = "";
   let at: i64 = 0;

@@ -30,6 +30,7 @@ import {
   registryOf,
   warnUnusedRegistry,
 } from "./current";
+import { ReleaseTags } from "./release_tags";
 import { sayNative, sayWarnings } from "./report";
 
 /** `velt install [--locked]`. */
@@ -118,21 +119,31 @@ function options(locked: bool, update: bool): InstallOptions throws VpmError {
 
 /**
  * Installs the package around the current directory, or the whole workspace where no package is
- * nearer (its root, or between it and its members).
+ * nearer (its root, or between it and its members). An `update` first moves velt's own packages to
+ * this velt's release.
  */
 export async function installCommand(locked: bool, update: bool): Promise<void> throws VpmError {
   warnUnusedRegistry(currentRegistry());
   const how = options(locked, update);
   const loc = Locations.fromEnv();
   const workspace = workspaceWithoutPackage();
+  const roots = workspace == null ? [currentPackage()] : workspace.members.map((m) => m.dir);
+  const tags = update ? ReleaseTags.move(roots, toolchainInfo().releaseTag) : null;
   let installed: Installed;
-  if (workspace != null) {
-    installed = await installWorkspace(workspace, null, loc, how);
-  } else {
-    const root = currentPackage();
-    installed = await install(root, loc, how);
-    writeRecord(root, installed, loc, how);
+  try {
+    if (workspace != null) {
+      installed = await installWorkspace(Workspace.load(workspace.root), null, loc, how);
+    } else {
+      installed = await install(roots[0], loc, how);
+      writeRecord(roots[0], installed, loc, how);
+    }
+  } catch (e) {
+    if (tags == null) {
+      throw e;
+    }
+    tags.undo(e);
   }
+  tags?.say();
   sayWarnings(installed);
   for (const note of installed.notes) {
     line(`note: ${note}`);

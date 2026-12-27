@@ -1,0 +1,117 @@
+// `velt update` moves velt's own packages to the release of the velt that runs, and says so.
+
+import { describe, expect, it } from "velt/test";
+import { Upstream } from "../../vpm/tests/git/_upstream";
+import { buildProgram } from "../../vpm/tests/support/build_program";
+import { Sandbox } from "./support/sandbox";
+
+const OURS = "https://github.com/velt-lang/velt";
+
+/** Velt's repository with releases v0.6.0 and v0.7.0 of `http-server`, and `redis` in the first. */
+function releases(): Upstream {
+  const repo = new Upstream();
+  const put = (name: string, says: string): void => {
+    repo.write(
+      `packages/${name}/package.velt`,
+      `export const pkg: Package = { name: "${name}", version: "0.1.0" };\n`,
+    );
+    repo.write(`packages/${name}/src/lib.velt`, `export const says = "${says}";\n`);
+  };
+  put("http-server", "old");
+  put("redis", "redis");
+  repo.commit("one");
+  repo.git(["tag", "v0.6.0"]);
+  put("http-server", "new");
+  repo.git(["rm", "-rq", "packages/redis"]);
+  repo.commit("two");
+  repo.git(["tag", "v0.7.0"]);
+  return repo;
+}
+
+/** A machine whose velt is the release `tag`, and which finds velt's repository in `repo`. */
+async function machine(repo: Upstream, tag: string): Promise<Sandbox> {
+  const s = await Sandbox.make();
+  s.write("gitconfig", `[url "${repo.url}"]\n\tinsteadOf = ${OURS}\n`);
+  return s.with(s.velt, {
+    VELT_COMPILER: await buildProgram("velt-cli", "tests/support/as_release.velt", "as_release"),
+    TEST_REAL_COMPILER: s.env.VELT_COMPILER,
+    TEST_RELEASE_TAG: tag,
+    GIT_CONFIG_GLOBAL: s.path("gitconfig"),
+  });
+}
+
+function ours(name: string, tag: string): string {
+  return `"${name}": { git: "${OURS}", tag: "${tag}", path: "packages/${name}" }`;
+}
+
+function app(name: string, dependencies: string): string {
+  return `// mine\nexport const pkg: Package = {\n  name: "${name}", version: "0.1.0",\n  dependencies: { ${dependencies} } };\n`;
+}
+
+const MAIN = `import { says } from "http-server";\n\nconsole.log(says);\n`;
+
+describe("`velt update` and velt's own packages", () => {
+  it("moves the tag of one of an older release, and says so once", async () => {
+    const s = await machine(releases(), "v0.7.0");
+    s.write("app/package.velt", app("app", ours("http-server", "v0.6.0")));
+    s.write("app/src/main.velt", MAIN);
+    expect(await s.out("app", ["run"])).toBe("old\n");
+    expect(await s.ok("app", ["install"])).not.toContain("v0.7.0");
+    expect(s.read("app/package.velt")).toContain("v0.6.0");
+    const said = await s.ok("app", ["update"]);
+    expect(said).toContain("Updated `http-server` from v0.6.0 to v0.7.0 in package.velt\n");
+    expect(s.read("app/package.velt")).toBe(app("app", ours("http-server", "v0.7.0")));
+    expect(s.read("app/velt.lock.json")).toContain("tag=v0.7.0");
+    expect(await s.out("app", ["run"])).toBe("new\n");
+    expect(await s.ok("app", ["update"])).not.toContain("http-server");
+  });
+
+  it("changes nothing with a velt of the package's release, or of none", async () => {
+    const repo = releases();
+    for (const tag of ["v0.6.0", ""]) {
+      const s = await machine(repo, tag);
+      const text = app("app", ours("http-server", "v0.6.0"));
+      s.write("app/package.velt", text);
+      s.write("app/src/main.velt", MAIN);
+      expect(await s.ok("app", ["update"])).not.toContain("http-server");
+      expect(s.read("app/package.velt")).toBe(text);
+    }
+  });
+
+  it("leaves one that has moved to another repository, and names its place", async () => {
+    const s = await machine(releases(), "v0.7.0");
+    const text = app("app", ours("redis", "v0.6.0"));
+    s.write("app/package.velt", text);
+    s.write("app/src/main.velt", `console.log("hi");\n`);
+    expect(await s.ok("app", ["update"])).toContain(
+      "note: `redis` of velt v0.6.0 has moved to https://github.com/velt-lang/db and is now " +
+        "`velt/db/redis`: take this entry out of package.velt, run `velt add velt/db/redis`, and " +
+        `import from "velt/db/redis"\n`,
+    );
+    expect(s.read("app/package.velt")).toBe(text);
+  });
+
+  it("changes no manifest when the packages can't be installed", async () => {
+    const s = await machine(releases(), "v0.9.0");
+    const text = app("app", ours("http-server", "v0.6.0"));
+    s.write("app/package.velt", text);
+    s.write("app/src/main.velt", MAIN);
+    expect(await s.fails("app", ["update"])).toContain("v0.9.0");
+    expect(s.read("app/package.velt")).toBe(text);
+  });
+
+  it("moves them in each member of a workspace, and says whose", async () => {
+    const s = await machine(releases(), "v0.7.0");
+    s.write("ws/velt.workspace.velt", `export const workspace: Workspace = { members: ["*"] };\n`);
+    for (const name of ["one", "two"]) {
+      s.write(`ws/${name}/package.velt`, app(name, ours("http-server", "v0.6.0")));
+      s.write(`ws/${name}/src/main.velt`, MAIN);
+    }
+    const said = await s.ok("ws", ["update"]);
+    for (const name of ["one", "two"]) {
+      expect(said).toContain(`\`http-server\` from v0.6.0 to v0.7.0 in ${name}/package.velt\n`);
+      expect(s.read(`ws/${name}/package.velt`)).toBe(app(name, ours("http-server", "v0.7.0")));
+    }
+    expect(await s.out("ws/two", ["run"])).toBe("new\n");
+  });
+});
