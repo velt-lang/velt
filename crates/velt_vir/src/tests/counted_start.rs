@@ -143,7 +143,9 @@ fn a_build_after_an_edit_counts_no_less_than_a_first_build() {
             let (warm, kept, passes) = build_for(to, Some(&left), target);
             // The environments that trace glue walks are found again without the last weak map: a pass.
             let unmapped = usize::from(from == MAPPED);
-            let most = if more { first } else { 1 } + unmapped;
+            // So is that no collection runs code, without the last cycle: each pass asks that anew.
+            let uncollected = usize::from(from == CELLS);
+            let most = if more { first } else { 1 } + unmapped + uncollected;
             let edit = format!("{target:?} after\n{from}\nfor\n{to}");
             assert!(passes <= most, "{passes} passes, {edit}");
             assert!(functions(&cold).len() > 100, "no functions in\n{cold}");
@@ -173,7 +175,7 @@ fn a_cycle_held_by_a_variable_is_kept_from_build_to_build() {
     let (edited, mut left, _) = build(CELLS, Some(&before));
     assert_eq!(functions(&edited), functions(&first));
     for _ in 0..2 {
-        assert!(left.contains("\nH\n A\n"), "{left}");
+        assert!(left.contains("\nH\n adt A\n"), "{left}");
         let (again, kept, passes) = build(CELLS, Some(&left));
         assert_eq!((&again, passes), (&edited, 1));
         left = kept;
