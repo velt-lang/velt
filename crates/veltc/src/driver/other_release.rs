@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use velt_common::Diagnostic;
 use vpm::graph::GraphPackage;
+use vpm::with_std::{Now, DATABASES};
 
 use super::{BuildOptions, Session};
 
@@ -22,16 +23,20 @@ pub(super) fn of(opts: &BuildOptions) -> Vec<OtherRelease> {
     let packages = opts.packages.as_ref().map_or(&[][..], |g| g.packages());
     (packages.iter())
         .filter_map(|p| {
-            let vpm::with_std::OtherRelease { tag, velt } = p.other_release.as_ref()?;
+            let vpm::with_std::OtherRelease { tag, velt, now } = p.other_release.as_ref()?;
             let name = &p.name;
-            let says = match needed_through(packages, &p.root) {
-                None => format!(
-                    "`{name}` is the package of velt {tag}, and this is velt {velt}: write \
-                     `tag: \"{velt}\"` for it in package.velt"
+            let of = format!("is the package of velt {tag}, and this is velt {velt}");
+            let says = match (needed_through(packages, &p.root), now) {
+                (None, Now::Released) => {
+                    format!("`{name}` {of}: write `tag: \"{velt}\"` for it in package.velt")
+                }
+                (None, Now::Moved(to)) => format!(
+                    "`{name}` of velt {tag} has moved to {DATABASES} and is now `{to}`: take this \
+                     entry out of package.velt, run `velt add {to}`, and import from \"{to}\""
                 ),
-                Some(by) => format!(
-                    "`{name}`, which `{by}` needs, is the package of velt {tag}, and this is velt \
-                     {velt}: name a `{by}` made for velt {velt} in package.velt"
+                (None, Now::Gone) => format!("`{name}` {of}, which has no such package"),
+                (Some(by), _) => format!(
+                    "`{name}`, which `{by}` needs, {of}: name a `{by}` made for velt {velt} in package.velt"
                 ),
             };
             let root = p.root.clone();
