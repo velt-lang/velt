@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use velt_common::work_counts;
+
 use super::{memory, Session};
 
 impl Session {
@@ -12,6 +14,33 @@ impl Session {
             before: memory::Before::now(),
             ..Self::default()
         }
+    }
+
+    /// What this command's compiler did, in whole numbers (`velt_common::work_counts`), with
+    /// `VELT_COUNTS=1`: a line each, `velt-counts: <number> <what>`. Empty without.
+    pub fn render_counts(&self) -> String {
+        if std::env::var_os("VELT_COUNTS").is_none_or(|v| v.is_empty()) {
+            return String::new();
+        }
+        if !work_counts::COUNTED {
+            return "velt-counts: only a debug build of the compiler counts\n".to_string();
+        }
+        let rounds = velt_sema::check_rounds().saturating_sub(self.before.rounds);
+        let asked = [
+            ("rounds", rounds),
+            ("std lines loaded", self.lines_loaded().0),
+            ("std functions checked", velt_sema::std_bodies()),
+        ];
+        let counted = work_counts::Work::ALL.map(|w| (w.name(), work_counts::done(w) as usize));
+        let line = |(what, n): (&str, usize)| format!("velt-counts: {n} {what}\n");
+        asked.into_iter().chain(counted).map(line).collect()
+    }
+
+    /// The lines loaded of std's files, and of all: each file is counted once in either.
+    pub(super) fn lines_loaded(&self) -> (usize, usize) {
+        let counts: Vec<usize> = (self.sm.files()).map(|(_, f)| lines(f)).collect();
+        let std = (self.std_files.iter()).map(|f| counts.get(f.0 as usize).copied().unwrap_or(0));
+        (std.sum(), counts.iter().sum())
     }
 
     /// Per-stage timing report for `--verbose` (with each stage's breakdown for `--timings`).
@@ -66,15 +95,10 @@ impl Session {
         }
         // Nothing loaded (a stamp said the build is unchanged): nothing to say about it.
         if !self.std_files.is_empty() {
-            // Each file counted once: std's files are in both sums.
-            let counts: Vec<usize> = (self.sm.files()).map(|(_, f)| lines(f)).collect();
-            let std_lines: usize = (self.std_files.iter())
-                .map(|f| counts.get(f.0 as usize).copied().unwrap_or(0))
-                .sum();
+            let (std_lines, all) = self.lines_loaded();
             s.push_str(&format!("velt: {std_lines} std lines loaded\n"));
             // The rest: the program's own modules, its packages' and generated code, so a report
             // shows how much of what a build checks is std (#2943).
-            let all: usize = counts.iter().sum();
             s.push_str(&format!(
                 "velt: {} other lines loaded\n",
                 all.saturating_sub(std_lines)

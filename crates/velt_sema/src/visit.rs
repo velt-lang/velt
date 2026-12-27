@@ -2,6 +2,8 @@
 //! ownership patching). Visits every expression (pre-order), every pattern node and every
 //! local-id occurrence, including inside block expressions and match arms.
 
+use velt_common::work_counts::{self, Work};
+
 use crate::hir::{
     Block, Callee, Expr, ExprKind as E, LocalId, Pat, PatKind, Stmt, StmtKind as S, TyId,
 };
@@ -16,6 +18,7 @@ pub(crate) trait VisitMut {
 }
 
 pub(crate) fn block<V: VisitMut + ?Sized>(b: &mut Block, v: &mut V) {
+    work_counts::add(Work::CheckedBlocks, 1);
     v.block(b);
     for s in &mut b.stmts {
         stmt(s, v);

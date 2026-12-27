@@ -11,6 +11,8 @@
 mod expr;
 mod types;
 
+use velt_common::work_counts::{self, Work};
+
 use crate::ast;
 
 pub use expr::walk_expr;
@@ -66,6 +68,7 @@ fn decorators<'a>(ds: &'a [ast::Decorator], v: &mut dyn Visit<'a>) {
 }
 
 pub(crate) fn walk_item<'a>(item: &'a ast::Item, v: &mut dyn Visit<'a>) {
+    work_counts::add(Work::SourceItems, 1);
     v.item(item);
     match &item.kind {
         ast::ItemKind::Function(f) => walk_fn(f, v),
@@ -171,6 +174,7 @@ fn walk_var<'a>(decl: &'a ast::VarDecl, v: &mut dyn Visit<'a>) {
 }
 
 pub fn walk_block<'a>(b: &'a ast::Block, v: &mut dyn Visit<'a>) {
+    work_counts::add(Work::SourceBlocks, 1);
     for s in &b.stmts {
         walk_stmt(s, v);
     }

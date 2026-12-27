@@ -271,6 +271,7 @@ pub fn report(sess: &Session, verbose: bool) {
     if verbose {
         eprint!("{}", sess.render_timings());
     }
+    eprint!("{}", sess.render_counts());
 }
 
 /// The text of `sess`'s diagnostics and reports, as [`report`] prints it.

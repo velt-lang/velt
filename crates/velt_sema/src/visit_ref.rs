@@ -3,6 +3,8 @@
 //! read it (in a check by units, a finished unit's bodies are read and never written:
 //! `crate::units`). Keep the two traversals in step: a node one visits, the other visits.
 
+use velt_common::work_counts::{self, Work};
+
 use crate::hir::{Block, Callee, Expr, ExprKind as E, LocalId, Pat, PatKind, Stmt, StmtKind as S};
 
 pub(crate) trait Visit {
@@ -13,6 +15,7 @@ pub(crate) trait Visit {
 }
 
 pub(crate) fn block<V: Visit + ?Sized>(b: &Block, v: &mut V) {
+    work_counts::add(Work::CheckedBlocks, 1);
     for s in &b.stmts {
         stmt(s, v);
     }

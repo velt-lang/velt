@@ -202,6 +202,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             |cx| cx.place_of(work),
         );
         f.trim();
+        velt_common::work_counts::add(velt_common::work_counts::Work::Lowered, 1);
         f
     }
 

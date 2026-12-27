@@ -16,6 +16,7 @@ pub mod pure_std;
 mod room;
 pub mod std_hooks;
 pub mod std_modules;
+pub mod work_counts;
 
 /// Index into a [`SourceMap`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]

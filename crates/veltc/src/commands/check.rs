@@ -154,6 +154,7 @@ fn report_and_exit(
     if args.verbose {
         eprint!("{}", sess.render_timings());
     }
+    eprint!("{}", sess.render_counts());
     if let Some(fixed) = fixed.filter(|_| !args.json) {
         report_fixed(fixed);
     }

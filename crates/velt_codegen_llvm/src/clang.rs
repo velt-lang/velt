@@ -7,6 +7,8 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+use velt_common::work_counts::{self, Work};
+
 use crate::clang_probe::{
     named_clang, probe_limit, real_file, run_limited, try_compile_with, Ran, MIN_LLVM_MAJOR,
     PROBE_LIMIT,
@@ -313,6 +315,10 @@ pub(crate) fn run_piped(
             )
         })?;
     let mut stdin = child.stdin.take().expect("ICE: stdin is piped");
+    if work_counts::COUNTED {
+        let lines = input.as_ref().iter().filter(|&&b| b == b'\n').count();
+        work_counts::add(Work::ClangLines, lines as u64);
+    }
     // Feed the input from another thread while the output is read here: a tool may write
     // before it has read everything, and both pipes have small buffers.
     let (out, fed) = std::thread::scope(|scope| {

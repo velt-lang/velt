@@ -521,7 +521,10 @@ go through this list:
 4. **Panics**: no `unwrap()` or `expect()` on a path user input reaches (source, `package.velt`,
    command-line arguments, files, the network); `expect("ICE: …")` only for invariants.
 5. **Performance**: a change on a hot path (the runtime, generated code, the compiler's inner
-   loops) comes with benchmark numbers before and after (`bench/`), within ±3%.
+   loops) comes with benchmark numbers before and after (`bench/`), within ±3%. What the compiler
+   does for a set of programs is counted in `crates/veltc/tests/build_counts/table.txt`: a change
+   that makes it do more says why, and writes the table again
+   (`VELT_BUILD_COUNTS=write cargo test --workspace --test build_counts`).
 6. **Timing**: tests and goldens order events by awaits, channels or observed state, not by
    sleeps or wall-clock limits; `cargo xtask repeat` passes for the test files you added or
    changed, and a wait the timing lint flags is either gone or marked `// timing: <reason>`

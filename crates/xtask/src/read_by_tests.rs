@@ -45,6 +45,10 @@ pub(crate) const READ_BY_TESTS: &[(&str, &[&str], &[&str])] = &[
         // `packages`: the playground's examples (packages/velt-cli).
         &["packages", "example_apps"],
     ),
+    // The programs of the repository whose builds are counted.
+    ("examples/wordfreq.velt", &[], &["build_counts"]),
+    ("examples/http_hello.velt", &[], &["build_counts"]),
+    ("examples/apps/chat/src/", &[], &["build_counts"]),
     (
         "tests/golden/",
         &["velt_fmt", "velt_sema", "velt_syntax", "velt_vir"],
