@@ -116,39 +116,45 @@ describe("maxConnections", () => {
     );
   }
 
-  it("counts a connection whose client doesn't read its answer", async () => {
-    // More than the sockets hold.
-    const body = "a".repeat(20000000);
-    // Windows takes a send of any size while its buffer has room: two answers, but no third.
-    const asked = platform() == "win32" ? 3 : 1;
-    const server = await serveHttp({ port: 0, maxConnections: 1 }, async (
-      req: HttpRequest,
-      res: HttpResponse,
-    ) => {
-      res.send(req.pathIs("/large") ? body : "ok");
+  // Windows takes answers of any size, so only a handler that never ends its own waits there.
+  for (const path of platform() == "win32" ? ["/stream"] : ["/large", "/stream"]) {
+    it(`counts a connection whose client doesn't read its answer: ${path}`, async () => {
+      // More than the sockets hold.
+      const body = "a".repeat(20000000);
+      const server = await serveHttp({ port: 0, maxConnections: 1 }, async (
+        req: HttpRequest,
+        res: HttpResponse,
+      ) => {
+        if (req.pathIs("/stream")) {
+          const s = await res.stream();
+          const piece = "a".repeat(1000000);
+          while (true) {
+            // Fails once the client is gone.
+            await s.write(piece);
+          }
+        }
+        res.send(req.pathIs("/large") ? body : "ok");
+      });
+      try {
+        const c = await connect(`127.0.0.1:${server.port}`);
+        await c.write(`GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`);
+        expect((await c.read(9)).length).toBe(9);
+        for (let i = 0; i < 20; i++) {
+          expect(await answer(server.port, false)).toBe(null);
+        }
+        c.close();
+        let got: string | null = null;
+        while (got == null) {
+          // The server hears of the reset a moment later.
+          await yieldNow();
+          got = await answer(server.port, false);
+        }
+        expect(got.endsWith("ok")).toBe(true);
+      } finally {
+        await server.shutdown();
+      }
     });
-    try {
-      const c = await connect(`127.0.0.1:${server.port}`);
-      for (let i = 1; i <= asked; i++) {
-        const last = i == asked ? "Connection: close\r\n" : "";
-        await c.write(`GET /large HTTP/1.1\r\nHost: x\r\n${last}\r\n`);
-      }
-      expect((await c.read(9)).length).toBe(9);
-      for (let i = 0; i < 20; i++) {
-        expect(await answer(server.port, false)).toBe(null);
-      }
-      c.close();
-      let got: string | null = null;
-      while (got == null) {
-        // The server hears of the reset a moment later.
-        await yieldNow();
-        got = await answer(server.port, false);
-      }
-      expect(got.endsWith("ok")).toBe(true);
-    } finally {
-      await server.shutdown();
-    }
-  });
+  }
 
   it("lets a client in once the WebSocket before it is closed", async () => {
     const server = await serveHttp({ port: 0, maxConnections: 1 }, async (
