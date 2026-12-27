@@ -1,0 +1,35 @@
+export function k<T>(d: T): string {
+  return JSON.stringify(d);
+}
+
+export function through<T>(d: T): string {
+  return k(d) + "!";
+}
+
+export async function later<T>(d: T): Promise<string> {
+  await sleep(1);
+  return JSON.stringify(d);
+}
+
+export class Box<T> {
+  constructor(private v: T) {}
+  text(): string {
+    return JSON.stringify(this.v);
+  }
+}
+
+export function called<T>(d: T, f: (s: string) => string): string {
+  return f(JSON.stringify(d));
+}
+
+export function list<T>(d: T[]): string {
+  return JSON.stringify({ all: d });
+}
+
+export function caught<T>(d: T): string {
+  try {
+    return JSON.stringify(d);
+  } catch (e) {
+    return "caught " + String(e);
+  }
+}

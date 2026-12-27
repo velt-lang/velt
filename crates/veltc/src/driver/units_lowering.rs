@@ -3,6 +3,7 @@
 //! needs, lowering refuses (`velt_vir::refusing`). Such a program is checked and lowered again
 //! whole-program, never an internal compiler error.
 
+use super::units_background::Lacks;
 use super::{all_std, units_pay, BuildError, BuildOptions, CheckScope, Session, VirFor};
 
 /// `f`, a lowering: with `refusing`, one whose internal errors are its refusal.
@@ -50,8 +51,9 @@ pub(super) fn whole_again(
 }
 
 /// Load the program of a build in `scope`, which becomes the scope of a build by units when every
-/// build goes by units (`all_std::by_units`), and with `VELT_UNITS=auto` and a unit of std on disk
-/// where that pays ([`load_where_it_pays`]).
+/// build goes by units (`all_std::by_units`), and with a unit of std on disk where that pays
+/// ([`load_where_it_pays`]): a debug build unless `VELT_UNITS` says otherwise, a release build with
+/// `VELT_UNITS=auto`.
 ///
 /// A build by units lowers what a check by units checks (`all_std`). With a unit on disk a debug
 /// build calls what std's prebuilt objects define (`velt_sema::entries`); one that every build is
@@ -62,7 +64,7 @@ pub(super) fn load(
     opts: &BuildOptions,
     scope: &mut CheckScope,
 ) -> Result<velt_loader::Loaded, BuildError> {
-    if sess.generator_build || !(all_std::by_units() || all_std::auto()) {
+    if sess.generator_build || !(all_std::by_units() || all_std::auto(opts.release)) {
         return super::load_stage(sess, opts, scope);
     }
     if all_std::by_units() {
@@ -77,13 +79,13 @@ pub(super) fn load(
 }
 
 /// Load the program of a `velt check` in `scope`, which becomes the scope of a check by units with
-/// `VELT_UNITS=auto` and a unit of std on disk where that pays ([`load_where_it_pays`]).
+/// a unit of std on disk where that pays ([`load_where_it_pays`]).
 pub(super) fn load_check(
     sess: &mut Session,
     opts: &BuildOptions,
     scope: &mut CheckScope,
 ) -> Result<velt_loader::Loaded, BuildError> {
-    if sess.generator_build || scope.units || !all_std::auto() || all_std::wanted() {
+    if sess.generator_build || scope.units || !all_std::auto(false) || all_std::wanted() {
         return super::load_modules(sess, opts, scope);
     }
     let by_units = all_std::auto_units(scope.clone());
@@ -98,12 +100,34 @@ fn load_where_it_pays(
     sess: &mut Session,
     opts: &BuildOptions,
     scope: &mut CheckScope,
-    by_units: CheckScope,
+    mut by_units: CheckScope,
     load: impl Fn(&mut Session, &BuildOptions, &CheckScope) -> Result<velt_loader::Loaded, BuildError>,
 ) -> Result<velt_loader::Loaded, BuildError> {
     // None is on disk.
     if !by_units.units {
-        return load(sess, opts, scope);
+        let loaded = load(sess, opts, scope)?;
+        if sess.has_errors() {
+            return Ok(loaded);
+        }
+        let mut why = units_pay::none_wanted(scope, &loaded);
+        if why.is_none() {
+            by_units.units = true;
+            let key = super::units_key::units_std_key(sess, &by_units, &loaded);
+            let mut note = units_pay::Note::of(opts, scope);
+            if scope.check_only {
+                note = note.of_std(key);
+            }
+            why = units_pay::none_wanted_by_rounds(scope, &note);
+            if why.is_none() {
+                lacks(opts, scope, key, Lacks::Facts);
+            }
+        }
+        if let Some(why) = why {
+            velt_sema::units_say(format_args!(
+                "no unit is there, and none is made for this program: {why}"
+            ));
+        }
+        return Ok(loaded);
     }
     let before = (sess.sm.files().count(), sess.diagnostics.len());
     let again = |sess: &mut Session| {
@@ -126,10 +150,14 @@ fn load_where_it_pays(
         // Loaded for the unit at once. What it reports it reports again below, as the load of a
         // whole-program check does.
         let loaded = load(sess, opts, &by_units);
-        if let (Ok(loaded), None) = (loaded, sess.units_unserved) {
-            if pays(sess, scope, &loaded) {
-                *scope = by_units;
-                return Ok(loaded);
+        if let Ok(loaded) = loaded {
+            match (pays(sess, scope, &loaded), sess.units_unserved) {
+                (true, None) => {
+                    *scope = by_units;
+                    return Ok(loaded);
+                }
+                (true, Some(_)) => lacks(opts, scope, sess.units_key, Lacks::Facts),
+                (false, _) => {}
             }
         }
         again(sess);
@@ -142,11 +170,21 @@ fn load_where_it_pays(
     }
     if !served(sess, &by_units, &loaded) {
         all_std::say_unserved();
+        lacks(opts, scope, sess.units_key, Lacks::Facts);
         return Ok(loaded);
     }
     again(sess);
     *scope = by_units;
     load(sess, opts, scope)
+}
+
+/// A build or check of `opts` in `scope` lacks the unit of the std of `key`: one is made in the
+/// background, for a later one. Not for those that no such unit serves.
+pub(super) fn lacks(opts: &BuildOptions, scope: &CheckScope, key: Option<u64>, what: Lacks) {
+    let release = opts.release && !scope.check_only;
+    if all_std::auto(release) && opts.target.is_none() && !scope.jit {
+        super::units_background::want_std(key, what);
+    }
 }
 
 /// Is a unit on disk for the std that `loaded` has, a load of a whole-program build?

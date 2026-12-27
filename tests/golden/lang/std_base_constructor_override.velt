@@ -1,0 +1,59 @@
+// `new Map(entries)` calls `this.set(…)`, a subclass's own if it has one, before the subclass's fields have a
+// value: a field reads as `undefined` there, as with a base class of the program.
+class Tags extends Map<string, number> {
+  tag: string | number[];
+  count: any;
+  names: string[] | undefined;
+  constructor(entries: [string, number][]) {
+    super(entries);
+    this.tag = "x";
+    this.count = 0;
+  }
+  override set(k: string, v: number): this {
+    const self: any = this;
+    console.log(k, self.tag, self.tag === undefined, this.count);
+    return super.set(k, v);
+  }
+}
+
+const tags = new Tags([["a", 1]]);
+tags.set("b", 2);
+console.log(tags.size, tags.get("a"));
+
+// A field with a value in its declaration, tested before it is used.
+class Noted<V> extends Map<string, V> {
+  seen: string[] = [];
+  override set(k: string, v: V): this {
+    if (this.seen !== undefined) {
+      this.seen.push(k);
+    }
+    return super.set(k, v);
+  }
+}
+
+const noted = new Noted<number>([
+  ["x", 1],
+  ["y", 2],
+]);
+noted.set("z", 3);
+console.log(noted.seen, noted.size);
+
+// The override is a base's of the program, the field its subclass's.
+class Added extends Set<string> {
+  override add(v: string): this {
+    this.told(v);
+    return super.add(v);
+  }
+  told(_v: string): void {}
+}
+
+class Listed extends Added {
+  all: string[] = [];
+  override told(v: string): void {
+    console.log(v, this.all === undefined ? "none" : this.all.length);
+  }
+}
+
+const listed = new Listed(["p"]);
+listed.add("q");
+console.log(listed.size);

@@ -245,6 +245,26 @@ impl Plan {
         hooks.chain(self.alloc).chain(self.realloc).collect()
     }
 
+    /// The functions [`Plan::run`] may turn function `id`'s `calls` into calls of.
+    pub(crate) fn answers(&self, id: FuncId, calls: &[&Callee]) -> Vec<FuncId> {
+        let mut out = vec![];
+        if let Some((exit, check)) = self.exit.filter(|&(_, check)| check != id) {
+            if calls.contains(&&Callee::Func(exit)) {
+                out.push(check);
+            }
+        }
+        if self.pairs.iter().any(|&(_, h)| h == id) {
+            return out;
+        }
+        for &(e, hook) in &self.pairs {
+            if calls.contains(&&Callee::Extern(e)) {
+                out.push(hook);
+                out.extend(self.alloc.into_iter().chain(self.realloc));
+            }
+        }
+        out
+    }
+
     /// The calls in `func`, function `id`.
     pub(crate) fn run(&self, id: FuncId, func: &mut Function, externs: &[ExternFn]) {
         if let Some(exit) = self.exit.filter(|&(_, check)| check != id) {

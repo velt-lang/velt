@@ -1,0 +1,6 @@
+export abstract class Plugin {
+  abstract run(x: number): number;
+  twice(x: number): number {
+    return this.run(this.run(x));
+  }
+}

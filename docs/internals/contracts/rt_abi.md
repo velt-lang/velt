@@ -335,9 +335,11 @@ that task holds the module lock (below) makes the cell *guarded*, and from then 
 hold the module lock; one that does not prints ``velt debug-cells: captured variable `<name>` is
 shared through module state, and task … used it without the module lock`` and aborts.
 Lowering calls the check's hooks directly (`schedCellNew`, `schedCellUse`, `schedCellGive`,
-`schedCellCopy`, `schedCellFree`; velt_vir `lower/cells.rs`): a new cell, each count change and
-each entry to a closure that assigns the captured variable, the transfer glue's hand-over of the
-only reference and its fresh copy of a shared cell, and the last reference's free. A program that
+`schedCellCopy`, `schedCellFree`, `schedCellHanding`; velt_vir `lower/cells.rs`): a new cell, each
+count change and each entry to a closure that assigns the captured variable, the transfer glue's
+hand-over of the only reference and its fresh copy of a shared cell, the last reference's free, and
+the start and end of a call whose promise goes to another task (`spawn(run())`), whose copies no
+use in between claims. A program that
 runs nothing on the executor (it doesn't load it) has no task to tell apart and reports nothing,
 nor does a WebAssembly program (one thread); release builds report nothing either, and the cell
 layout is the same. The runtimes have no cell entries.
@@ -960,7 +962,10 @@ has the block reads there how many of its slots are initialized, without a furth
 slot whose initializer has not run yet (through a function an earlier initializer or statement
 calls) prints `Uncaught ReferenceError: Cannot access '<name>' before initialization` and exits
 with code 1. The block is not dropped while the program runs (only at exit under the debug
-runtime's `VELT_RC_STATS=1`, for the leak counters, and only once every slot is initialized). A
+runtime's `VELT_RC_STATS=1`, for the leak counters, and only once every slot is initialized:
+`drop` takes the last slot first and calls `velt_module_ready(state, i)` before a slot `i` whose
+drop may run code (it holds a class, a function, an interface value or an `any`), which reaches
+the slots below `i`; one from `i` on is the `ReferenceError` above). A
 call with a different descriptor than the block was made with (code swapped in by `velt dev`)
 gets a block of its own, which `rest` (when not null) completes after `init`, as that code's
 `main` does not run again; or, when the record in the word at `refresh` names the descriptor, it
