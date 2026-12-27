@@ -492,7 +492,8 @@ impl FnCx<'_, '_> {
             if self.reads_properties(init.ty, fields) {
                 self.note_getters_run();
                 if let Some(src) = self.method_source(fields, e, init.clone(), out) {
-                    return self.object_decls(v.kind, fields, None, &src, out);
+                    self.object_decls(v.kind, fields, None, &src, out);
+                    return self.note_names_apart(v.kind, fields, init.ty);
                 }
                 return self.property_decls(v.kind, fields, init, out);
             }

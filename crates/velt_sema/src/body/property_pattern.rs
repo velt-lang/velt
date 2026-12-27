@@ -137,6 +137,27 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// [`Self::note_destructured_discriminants`] of the names that `kind fields = …;` of a `ty`
+    /// declared one by one.
+    pub(super) fn note_names_apart(
+        &mut self,
+        kind: ast::VarKind,
+        fields: &[(ast::Ident, ast::Pattern)],
+        ty: hir::TyId,
+    ) {
+        if kind != ast::VarKind::Const || self.cx.union_def(ty).is_none() {
+            return;
+        }
+        let mut bound = vec![];
+        for (key, sub) in fields {
+            if let ast::PatternKind::Ident(name) = &sub.kind {
+                let local = self.declared_local(&name.name);
+                bound.extend(local.map(|l| (key.name.clone(), l)));
+            }
+        }
+        self.note_destructured_discriminants(ty, &bound);
+    }
+
     /// `const { value, done } = r` with `r` of a union discriminated by the `bool` field `done`:
     /// records which other bindings a test of `done` shows to be not null, as TypeScript
     /// narrows destructured discriminated unions (issue #1114). A binding is recorded for a
