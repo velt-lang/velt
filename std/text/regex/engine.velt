@@ -73,12 +73,13 @@ export function regexName(h: u64, g: u64): string {
 
 /** `pattern` as a regex literal's body (source_text.velt). */
 export function regexSource(pattern: string): string {
-  return sourceText(pattern);
+  // A copy: it may give back what it is given, which a hook only borrows.
+  return sourceText(pattern.clone());
 }
 
 /** `flags` in JavaScript's order. */
 export function regexFlags(flags: string): string {
-  return flagsText(flags);
+  return flagsText(flags.clone());
 }
 
 /** A bit for each of `flags`, all bits for flags JavaScript refuses (flag_bits.velt). */
