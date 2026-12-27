@@ -18,7 +18,7 @@ from build import env, inputs, new, root, run
 source = Path(os.environ["S"]) / "bench/async"
 rows = {p.stem: p for p in sorted(source.rglob("*.velt"))}
 servers = ("http_hello", "chat")
-arms = ["base", "copy", "B", "O3"]
+arms = ["base", "copy", "B", "full"]
 timed_output = {"timers_fire_phases", "spawn_start", "timers_churn_yield", "contended_echo"}
 os.environ.setdefault("VELT_THREADS", "1")
 work = root / "runs"
@@ -32,9 +32,9 @@ def build(name, arm):
     if arm == "copy":
         shutil.copy2(work / f"{name}-base", path)
         return path
-    e = env("B" if arm == "O3" else arm, root / "warm")
+    e = env("B" if arm == "full" else arm, root / ("full-home" if arm == "full" else "run-home"))
     e.update(VELT_STD_OBJECT_STATS="1")
-    exe = root / "speed/bin/veltc" if arm == "O3" else new
+    exe = root / "fast/bin/veltc" if arm == "full" else new
     log = work / f"{path.name}.log"
     src = root / "new" / inputs[name] if name in servers else rows[name]
     if name == "http_hello":
@@ -79,7 +79,7 @@ def sample(name, path, cg=False, count=1100):
     cmd.append(str(path))
     if name == "chat":
         cmd.append("0")
-    log = work / (tag + ".txt")
+    log = work / (tag + (".cg.txt" if cg else ".txt"))
     with log.open("wb") as stream:
         start = time.perf_counter()
         p = subprocess.Popen(cmd, start_new_session=True, cwd=work, stdout=stream, stderr=stream)
@@ -91,8 +91,13 @@ def sample(name, path, cg=False, count=1100):
                 p.wait(timeout=10)
                 assert p.returncode in (0, -signal.SIGTERM), p.returncode
             else:
-                p.communicate(timeout=600 if cg else 90)
-                ms = (time.perf_counter() - start) * 1000
+                # wait(timeout=...) polls in steps up to 50 ms, rounding short rows.
+                signal.alarm(600 if cg else 90)
+                try:
+                    p.wait()
+                    ms = (time.perf_counter() - start) * 1000
+                finally:
+                    signal.alarm(0)
                 assert not p.returncode, (tag, p.returncode)
         finally:
             if p.poll() is None:
@@ -109,14 +114,23 @@ def sample(name, path, cg=False, count=1100):
 
 def compare(name):
     paths = {a: build(name, a) for a in arms}
-    ir = {}
-    for a in ("base", "B", "O3"):
+    record = work / f"{name}.ir.json"
+    reuse = os.getenv("CLOCK_ONLY") or os.getenv("RESUME_IR")
+    ir = json.loads(record.read_text()) if reuse and record.exists() else {}
+    for a in ("base", "B", "full"):
+        if a in ir:
+            continue
+        assert not os.getenv("CLOCK_ONLY"), (name, a)
         path = paths[a]
         value = sample(name, path, True)
         if name in servers:
             value = (value - sample(name, path, True, 200)) / 900
         ir[a] = value
+    ir = {a: ir[a] for a in ("base", "B", "full")}
     print(name, "Ir", ir, flush=True)
+    record.write_text(json.dumps(ir))
+    if os.getenv("IR_ONLY"):
+        return
     times = {a: [] for a in arms}
     expected = None
     for i in range(int(os.getenv("ROUNDS", 15))):
@@ -132,11 +146,29 @@ def compare(name):
     (work / f"{name}.json").write_text(json.dumps(dict(ir=ir, times=times)))
 
 
+def expired(signum, frame):
+    raise TimeoutError("program exceeded the run limit")
+
+
 if __name__ == "__main__":
-    for name in sys.argv[1:] or [*rows, *servers]:
+    signal.signal(signal.SIGALRM, expired)
+    for home in ("run-home", "full-home"):
+        if not (root / home).exists():
+            shutil.copytree(root / "warm", root / home, symlinks=True)
+    first = ["await_chain", "await_deep", "fanout_all", "channel_pipeline", "chan_wake", "hot_loop"]
+    first.extend(k for k in rows if k.startswith("inline_all"))
+    failed = []
+    for name in sys.argv[1:] or [*first, *(k for k in rows if k not in first), *servers]:
         try:
+            if (work / f"{name}.json").exists() and len(sys.argv) == 1 and not (
+                os.getenv("CLOCK_ONLY") or os.getenv("RESUME_IR")
+            ):
+                continue
             compare(name)
         except Exception:
             import traceback
             traceback.print_exc()
             print(name, "FAILED", flush=True)
+            failed.append(name)
+    if failed:
+        sys.exit(f"failed: {failed}")

@@ -1,0 +1,11 @@
+diff --git a/crates/velt_sema/src/body/driver.rs b/crates/velt_sema/src/body/driver.rs
+--- a/crates/velt_sema/src/body/driver.rs
++++ b/crates/velt_sema/src/body/driver.rs
+@@ -483,6 +483,7 @@ fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
+     let m = &cx.modules[cx.fn_info(def).module];
+     let origin = if m.is_std {
+         crate::timings::note_std_body();
++        crate::timings::say(|| format!("STD-BODY {} {}", m.path, cx.fn_info(def).name));
+         "bodies: std"
+     } else if m.is_dependency() {
+         "bodies: packages"

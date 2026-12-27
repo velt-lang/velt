@@ -19,12 +19,14 @@ inputs = dict(readfile="small/readfile.velt", wordfreq="small/wordfreq.velt",
 
 
 def env(arm, home, ir=None):
-    trial = "B" if arm in ("B", "split", "auto") else "base"
+    trial = "B" if arm in ("B", "split", "auto", "fast", "hot", "wide") else "base"
     e = dict(os.environ, VELT_HOME=str(home), VELT_BUILD_CACHE=str(home / "cache"),
              VELT_BUILD_STAMP="off", VELT_CACHE_WARM="off", VELT_NATIVE_FROM_SOURCE="1",
              VELT_CLANG=str(root / "clang.sh"), VELT_TRIAL=trial)
     if arm == "auto":
         e.update(VELT_UNITS="auto")
+    if arm in ("hot", "wide"):
+        e.update(HOT_IN=str(root / ("hooks-" + arm)))
     if ir:
         ir.mkdir(parents=True, exist_ok=True)
         e.update(IR_DIR=str(ir), VELT_STD_OBJECT_STATS="1", VELT_UNITS_SAY="1")
@@ -92,7 +94,17 @@ def row(name, arms, n):
                     if k:
                         f.write_text(src.replace("console.log(", f'console.log("edit{i}"); console.log(', 1))
                         assert f.read_text() != src
-                    ms = run(cmd, e, f.parent, root / f"{name}-{a}-{i}-{kind}.log")
+                    build_log = root / f"{name}-{a}-{i}-{kind}.log"
+                    ms = run(cmd, e, f.parent, build_log)
+                    if name == "chat" and k == 0:
+                        # The CLI builds SQLite at link time. Preserve just that native bundle
+                        # across repetitions, as the 0.6.0 path dependency already does.
+                        native = home / "cache/git-native"
+                        kept = template / "cache/git-native"
+                        if i < 0 and native.is_dir() and not kept.exists():
+                            shutil.copytree(native, kept)
+                        if i >= 0:
+                            assert "Building native library" not in build_log.read_text(), build_log
                     if i < 0:
                         target = ir / kind
                         target.mkdir()
@@ -124,6 +136,8 @@ def warmed(arm):
 
 
 def compiler(arm):
+    if arm in ("fast", "hot", "wide"):
+        return root / arm / "bin/veltc"
     if arm == "old":
         return old
     if arm in ("split", "auto"):

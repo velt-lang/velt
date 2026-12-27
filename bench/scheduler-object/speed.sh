@@ -3,19 +3,22 @@
 set -euo pipefail
 source "$S/bench/pinned_zig.sh"
 cd "$D"
-mkdir -p hooks3
-cp -a --reflink=auto install speed
-VELT_HOME="$D/home3" VELT_TRIAL=B VELT_BUILD_CACHE=off IR_DIR="$D/hooks3" \
-    SPEED_OBJECT=1 VELT_CLANG="$D/clang.sh" speed/bin/veltc cache hooks --out "$D/speed/lib/hooks3"
-for f in speed/lib/hooks3/*/lang_hooks_sched.*; do
-    cp "$f" "${f/hooks3/hooks}"
+arm=${1:-fast}
+mkdir -p "hooks-$arm"
+cp -a --reflink=auto install "$arm"
+if [[ $arm == hot || $arm == wide ]]; then export HOT_OUT="$D/hooks-$arm"; fi
+VELT_HOME="$D/home-$arm" VELT_TRIAL=B VELT_BUILD_CACHE=off IR_DIR="$D/hooks-$arm" \
+    SPEED_OBJECT=1 VELT_CLANG="$D/clang.sh" "$arm/bin/veltc" cache hooks --out "$D/$arm/lib/hooks-fast"
+for f in "$arm"/lib/hooks-fast/*/lang_hooks_sched.*; do
+    cp "$f" "${f/hooks-fast/hooks}"
 done
-wc -c {install,speed}/lib/hooks/*/lang_hooks_sched.o
-for f in hooks3/*.ll; do
+wc -c install/lib/hooks/*/lang_hooks_sched.o "$arm"/lib/hooks/*/lang_hooks_sched.o
+for f in "hooks-$arm"/*.ll; do
     if grep -q 'velt_hook_sched' "$f"; then
         cat "${f%.ll}.args"
         grep -q -- '-O3' "${f%.ll}.args"
+        if grep -qE '^attributes .*\b(minsize|optsize)\b' "$f"; then exit 1; fi
     fi
 done
-cmp -s install/lib/hooks/*/lang_hooks_sched.o speed/lib/hooks/*/lang_hooks_sched.o && exit 1
+cmp -s install/lib/hooks/*/lang_hooks_sched.o "$arm"/lib/hooks/*/lang_hooks_sched.o && exit 1
 exit 0

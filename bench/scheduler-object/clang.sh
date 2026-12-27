@@ -7,8 +7,23 @@ if [[ -n ${IR_DIR:-} && " $* " == *" -x ir "* && " $* " == *" - "* ]]; then
     if [[ -n ${SPEED_OBJECT:-} && $1 == -Os ]] && grep -q 'velt_hook_sched' "$f.ll"; then
         shift
         set -- -O3 "$@"
+        # emit_parts_object sets size attributes separately from the clang flag.
+        sed -i '/^attributes /s/ minsize optsize//g' "$f.ll"
+        if [[ -n ${HOT_OUT:-} ]]; then
+            python3 "$D/hot.py" prep "$f.ll" "$HOT_OUT"
+        fi
+    elif [[ -n ${HOT_IN:-} ]] && grep -qE 'velt_hook_sched_(box|start)"' "$f.ll"; then
+        python3 "$D/hot.py" inject "$f.ll" "$HOT_IN"
     fi
     echo "$*" > "$f.args"
     exec "$VELT_ZIG" clang "$@" < "$f.ll"
+fi
+if [[ -n ${HOT_IN:-} && " $* " == *" -x ir "* && " $* " == *" - "* ]]; then
+    f="$HOT_IN/$$.ll"
+    cat > "$f"
+    if grep -qE 'velt_hook_sched_(box|start)"' "$f"; then
+        python3 "$D/hot.py" inject "$f" "$HOT_IN"
+    fi
+    exec "$VELT_ZIG" clang "$@" < "$f"
 fi
 exec "$VELT_ZIG" clang "$@"
