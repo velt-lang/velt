@@ -42,7 +42,7 @@ use std::collections::BTreeSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, Program, TyId, TyKind, TyTable};
 
-use types::{alike, fill, may_be_view};
+use types::{alike, fill};
 
 pub(super) use array_views::Viewed;
 pub(super) use ask::explains;
@@ -136,9 +136,8 @@ pub(super) struct CanThrow {
     standing: Standing,
     /// May a field's read or write throw at all in this program? Else `standing` says nothing.
     runs_traps: bool,
-    /// The array types whose values may be views of a proxy with a trap that throws, some in type
-    /// parameters.
-    arrays: Vec<TyId>,
+    /// May an array that is a view throw (`Standing::arrays`)?
+    arrays: bool,
     /// The function types asked about so far, and the array types.
     values: RefCell<FxHashMap<TyId, bool>>,
 }
@@ -191,7 +190,8 @@ impl CanThrow {
                     &other.runs_traps,
                 )
             && types(raw) == types(&other.raw)
-            && types(arrays) == types(&other.arrays)
+            && *arrays == other.arrays
+            && (!arrays || self.standing.arrays == other.standing.arrays)
             && of_values(promises) == of_values(&other.promises)
             && made(&self.made) == made(&other.made)
     }
@@ -246,7 +246,7 @@ impl CanThrow {
             return known;
         }
         if matches!(types.kind(t), TyKind::Array(_)) {
-            return may_be_view(p, types, (&self.arrays, &self.standing.arrays), t);
+            return self.arrays && self.standing.arrays.may(p, types, t);
         }
         let given = p.generator_throw && matches!(types.kind(t), TyKind::Adt(..));
         if chain > CHAIN || given {
@@ -269,6 +269,12 @@ impl CanThrow {
                     may_throw(types, by) && self.value_in(p, types, by, seen, chain + 1)
                 })
         })
+    }
+
+    /// Is `t`, an array type lowering has views of, none by the set this was found by, where a view may
+    /// throw?
+    fn lost_view(&self, p: &Program, types: &TyTable, t: TyId) -> bool {
+        self.arrays && !self.standing.arrays.may(p, types, t)
     }
 
     /// The functions made values of a type that may be `t`, for `VELT_CAN_THROW=why`.
@@ -315,7 +321,7 @@ impl CanThrow {
             ("traps", self.traps == new.traps),
             (
                 "arrays that may be views",
-                (&self.arrays, &self.standing.arrays) == (&new.arrays, &new.standing.arrays),
+                (self.arrays, &self.standing.arrays) == (new.arrays, &new.standing.arrays),
             ),
             ("a proxy's code", self.trapped == new.trapped),
             ("members of an `any`", self.held == new.held),

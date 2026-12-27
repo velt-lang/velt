@@ -1,7 +1,6 @@
 //! Function types as the solver compares them: with the type parameters of the generic
 //! definition they are written in, filled in where a call or a value says by what.
 
-use super::array_views::Viewed;
 use velt_sema::hir::{AdtKind, Def, DefId, Mentions, Program, TyId, TyKind, TyTable};
 
 /// How deep types are compared and filled in: what is below may be anything.
@@ -21,20 +20,6 @@ pub(super) fn alike(
     binds: &mut Binds,
 ) -> bool {
     Alike { p, types }.ty(made, asked, binds, 0)
-}
-
-/// May an array of the type `t` be a view, where those of the types `views` may, some of them in
-/// type parameters?
-pub(super) fn may_be_view(
-    p: &Program,
-    types: &TyTable,
-    (views, viewed): (&[TyId], &Viewed),
-    t: TyId,
-) -> bool {
-    if !viewed.may(p, types, t) {
-        return false;
-    }
-    views.contains(&t) || (views.iter()).any(|&v| alike(p, types, v, t, &mut vec![]))
 }
 
 struct Alike<'a> {

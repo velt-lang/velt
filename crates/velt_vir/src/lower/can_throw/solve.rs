@@ -10,7 +10,7 @@ use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::array_view_ops::STABLE_SORT;
 use super::promises::Walked;
 use super::settlers::{reject_param, Makers};
-use super::types::{alike, fill, may_be_view, Binds};
+use super::types::{alike, fill, Binds};
 use super::{may_throw, scan, CanThrow, Made, Source, Standing, Viewed, CHAIN};
 
 /// How many function types a generic function may throw by; one with more throws.
@@ -65,8 +65,9 @@ pub(super) struct Solver<'p, 't> {
     never_proxies: FxHashSet<DefId>,
     /// std's `anyLooseEq` (`Scan::loose_eq`).
     loose_eq: Option<DefId>,
-    /// The array types whose values may be views of a proxy (`Scan::arrays`).
-    arrays: Vec<TyId>,
+    /// May an operation on a proxy throw?
+    traps: bool,
+    /// The array types whose values may be views (`Scan::arrays`).
     viewed: Viewed,
     /// Do instances of one shape share a body in this build (shape/mod.rs)?
     pub(super) shapes: bool,
@@ -113,7 +114,7 @@ impl<'p, 't> Solver<'p, 't> {
                         .position(|d| matches!(d, Def::Fn(f) if f.name == loose_eq))
                 })
                 .map(|i| DefId(i as u32)),
-            arrays: vec![],
+            traps: false,
             viewed: standing.arrays.clone(),
             shapes: false,
             proxies: (p.defs.iter())
@@ -161,23 +162,7 @@ impl<'p, 't> Solver<'p, 't> {
     fn read(&mut self, missed: &BTreeSet<DefId>) {
         let p = self.p;
         let traps = (p.proxy_field_errors || self.proxies) && p.types.one_error.is_some();
-        if traps {
-            // (As array_view.rs `note_array_view`: std's own conversions make none.)
-            let mut w = scan::Scan::new(p);
-            for def in &p.defs {
-                match def {
-                    Def::Fn(f) if !is_std(&f.name) => w.block(&f.body.block),
-                    // A module's variables and constants, and what fields begin with.
-                    Def::Global(g) if !is_std(&g.name) => w.value(&g.init),
-                    Def::Adt(a) if !is_std(&a.name) => {
-                        firsts(a).for_each(|e| w.value(e));
-                    }
-                    _ => {}
-                }
-            }
-            self.arrays = w.from_any;
-            (self.arrays).retain(|&t| self.viewed.may(p, &p.types, t));
-        }
+        self.traps = traps;
         self.out.runs_traps = traps || !self.views.is_empty();
         for (i, def) in p.defs.iter().enumerate() {
             let d = DefId(i as u32);
@@ -341,7 +326,7 @@ impl<'p, 't> Solver<'p, 't> {
         w.views = Some(&self.views);
         w.never_proxies = Some(&self.never_proxies);
         w.loose_eq = self.loose_eq;
-        w.arrays = Some((&self.arrays, &self.viewed));
+        w.arrays = self.traps.then_some(&self.viewed);
         w.walked = (self.p.types.one_error.is_some()).then(|| Walked {
             makers: self.makers,
             ..Walked::default()
@@ -631,7 +616,7 @@ impl<'p, 't> Solver<'p, 't> {
             return;
         }
         if matches!(self.types.kind(t), TyKind::Array(_)) {
-            if may_be_view(self.p, self.types, (&self.arrays, &self.viewed), t) {
+            if self.traps && self.viewed.may(self.p, self.types, t) {
                 self.edge(Node::Getter, Node::Value(t));
             }
             return;
@@ -699,10 +684,7 @@ impl<'p, 't> Solver<'p, 't> {
             );
         }
         self.finish_traps();
-        if self.yes.contains(&Node::Getter) {
-            self.out.arrays = std::mem::take(&mut self.arrays);
-            self.out.arrays.sort_unstable();
-        }
+        self.out.arrays = self.traps && self.yes.contains(&Node::Getter);
         self.out.texts = self.yes.contains(&Node::Text);
         for d in self.out.plain.clone() {
             self.yes.remove(&Node::Fn(d));

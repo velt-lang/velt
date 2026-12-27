@@ -9,9 +9,9 @@ use velt_sema::hir::{
 
 use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::frame_envs::children;
-use super::super::proxy_typed::own_slots;
+use super::super::proxy_typed::{own_slots, private_name};
 use super::promises::Walked;
-use super::types::{alike, viewable};
+use super::types::viewable;
 use super::{Source, Viewed};
 
 /// The types views have (`Program::object_views`), each with the accessors of the objects they are
@@ -63,12 +63,9 @@ pub(super) struct Scan<'p, 'v> {
     pub ctor: bool,
     /// What a `==` of an `any` may call, which velt_sema counts as nothing: std's `anyLooseEq`.
     pub loose_eq: Option<DefId>,
-    /// The array types whose values may be views of a proxy (array_view.rs), in a program with
-    /// traps that may throw: what is done with one may run a trap.
-    pub arrays: Option<(&'v [TyId], &'v Viewed)>,
-    /// The array types an `any` is converted to, and those of fields read, which a proxy's trap
-    /// answers with an `any`.
-    pub from_any: Vec<TyId>,
+    /// The array types whose values may be views (array_view.rs), in a program with traps that may
+    /// throw: what is done with one may run a trap.
+    pub arrays: Option<&'v Viewed>,
     pub found: Vec<Source>,
     /// The named functions made values, and the closures, each with the value's type.
     pub made: Vec<(DefId, Vec<TyId>, TyId)>,
@@ -108,7 +105,6 @@ impl<'p> Scan<'p, '_> {
             ctor: false,
             loose_eq: None,
             arrays: None,
-            from_any: vec![],
             found: vec![],
             made: vec![],
             closures: vec![],
@@ -273,7 +269,10 @@ impl<'p> Scan<'p, '_> {
     }
 
     pub(super) fn value(&mut self, e: &Expr) {
-        if self.p.throwing_ops.contains(&e.span) {
+        // (velt_sema marks a field's read in a program that makes a proxy, whatever the type.)
+        let trapless = matches!(&e.kind, E::Field { base, index, .. }
+            if self.no_trap(base.ty, *index));
+        if self.p.throwing_ops.contains(&e.span) && !trapless {
             self.source(Source::Always);
         }
         if let Some(s) = self.viewed_array(e.ty) {
@@ -290,10 +289,10 @@ impl<'p> Scan<'p, '_> {
             }
             // (`this` in a constructor is a new object, no proxy.)
             E::Field { base, .. } => {
-                if !(self.ctor && matches!(base.kind, E::Local(LocalId(0), _))) {
+                let new = self.ctor && matches!(base.kind, E::Local(LocalId(0), _));
+                if !new && !trapless {
                     self.viewed(Some(base.ty));
                 }
-                self.converted(e.ty);
             }
             // A write a view may refuse (any_set_tested.rs).
             E::Assign { place, .. } if self.refused_write(place) => self.source(Source::Always),
@@ -355,43 +354,32 @@ impl<'p> Scan<'p, '_> {
     /// What an operation on a value of type `t` may run, if that may be an array that is a view of
     /// a proxy ([`Scan::arrays`]). Of an array of a type parameter's elements each instance says.
     fn viewed_array(&self, t: TyId) -> Option<Source> {
-        let (views, viewed) = self.arrays.filter(|(v, _)| !v.is_empty())?;
+        let viewed = self.arrays?;
         let types = &self.p.types;
         if !matches!(types.kind(t), TyKind::Array(_)) || !viewed.may(self.p, types, t) {
             return None;
         }
-        if types.may_mention(t, Mentions::PARAM) {
-            return Some(Source::Viewed(t));
-        }
-        let generic = |v: &TyId| types.may_mention(*v, Mentions::PARAM);
-        let may = |v: &TyId| generic(v) && alike(self.p, types, *v, t, &mut vec![]);
-        (views.contains(&t) || views.iter().any(may)).then_some(Source::Getter)
+        Some(match types.may_mention(t, Mentions::PARAM) {
+            true => Source::Viewed(t),
+            false => Source::Getter,
+        })
     }
 
-    /// Notes the array types in `t`, what an `any` is converted to: also those a union's members
-    /// have (in the union's own type parameters, which may be anything).
-    fn converted(&mut self, t: TyId) {
-        let (mut open, mut seen) = (vec![t], vec![]);
-        while let Some(t) = open.pop() {
-            match self.p.types.kind(t) {
-                TyKind::Array(e) => {
-                    if !self.from_any.contains(&t) {
-                        self.from_any.push(t);
-                        open.push(*e);
-                    }
-                }
-                TyKind::Option(e, _) => open.push(*e),
-                TyKind::Adt(d, _) if !seen.contains(d) => {
-                    if let Def::Enum(e) = self.p.def(*d) {
-                        if e.is_union {
-                            seen.push(*d);
-                            open.extend(e.variants.iter().flat_map(|v| &v.payload));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
+    /// Does a read of field `index` of a value of type `t` run no trap whatever the program's proxies
+    /// do: one of a type none of them stands in for, or a private field, which no trap answers for
+    /// (`Cx::private_field`)?
+    fn no_trap(&self, t: TyId, index: u32) -> bool {
+        let TyKind::Adt(d, _) = self.p.types.kind(t) else {
+            return false;
+        };
+        let private = matches!(self.p.def(*d), Def::Adt(a)
+            if a.fields.get(index as usize).is_some_and(|f| private_name(a, f)));
+        private || self.stands_for_none(*d)
+    }
+
+    /// Is `d` a class or an object type that no proxy stands in for ([`Scan::never_proxies`])?
+    fn stands_for_none(&self, d: DefId) -> bool {
+        self.never_proxies.is_some_and(|n| n.contains(&d))
     }
 
     /// A pattern reads the value it takes apart, which may be a proxy.
@@ -405,11 +393,16 @@ impl<'p> Scan<'p, '_> {
             }
             PatKind::Array { elems, .. } => elems.iter().for_each(|p| self.pattern(p)),
             PatKind::Adt { fields } => {
-                self.viewed(None);
-                for (_, p) in fields {
-                    self.converted(p.ty);
-                    self.pattern(p);
-                }
+                let adt = match self.p.types.kind(p.ty) {
+                    TyKind::Adt(d, _) => Some(*d),
+                    _ => None,
+                };
+                self.viewed(adt.map(|_| p.ty));
+                // (velt_sema marks the read of a field at the name it gives.)
+                let none = adt.is_some_and(|d| self.stands_for_none(d));
+                let names = |p: &Pat| matches!(p.kind, PatKind::Binding(..));
+                (fields.iter().filter(|(_, p)| !(none && names(p))))
+                    .for_each(|(_, p)| self.pattern(p));
             }
             PatKind::Some(p) => self.pattern(p),
             PatKind::Wildcard
@@ -423,7 +416,7 @@ impl<'p> Scan<'p, '_> {
     /// A read or a write of a field of a value of type `t` (`None`: any), which may be a view.
     fn viewed(&mut self, t: Option<TyId>) {
         if let Some(TyKind::Adt(d, _)) = t.map(|t| self.p.types.kind(t)) {
-            if self.never_proxies.is_some_and(|n| n.contains(d)) {
+            if self.stands_for_none(*d) {
                 return;
             }
         }
@@ -453,10 +446,6 @@ impl<'p> Scan<'p, '_> {
             Callee::Def(d, targs) => {
                 // The call of an async function throws nothing: what it throws is its promise's.
                 if let Def::Fn(f) = self.p.def(*d) {
-                    // A generic function may give what it read of a field of its type parameter.
-                    if matches!(self.p.types.kind(f.ret), TyKind::Param(_)) {
-                        self.converted(ret);
-                    }
                     // Lowered here where an element may have no text (template/symbol_join.rs).
                     let refuses = args.first().is_some_and(|a| self.refuses_text(a.ty, 0));
                     if refuses
@@ -539,9 +528,6 @@ impl<'p> Scan<'p, '_> {
                 for a in args {
                     self.called(a.ty);
                     self.generator(a.ty);
-                }
-                if args.iter().any(|a| self.any(a.ty)) {
-                    self.converted(ret);
                 }
                 if let (I::AnyLooseEq | I::LooseEq, Some(d)) = (i, self.loose_eq) {
                     return self.source(Source::Fn(d, vec![]));

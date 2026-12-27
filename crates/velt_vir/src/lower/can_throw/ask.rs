@@ -272,9 +272,28 @@ impl Cx<'_> {
             TyKind::Adt(_, args) if args.len() > 1 => {
                 self.error_ty(Some(args[1])).is_some() && self.value_throws(t)
             }
-            TyKind::Array(_) => self.value_throws(t),
+            TyKind::Array(_) => self.value_throws(t) || self.lost_view(t),
             _ => true,
         }
+    }
+
+    /// May an array of the type `t` be a view by lowering's own set, and not by the one that what throws
+    /// was found by? The two are one (standing.rs), so this is a mistake there, and a silent one: no
+    /// operation of velt_sema's says that such a read may throw, and its error would end the program as
+    /// uncaught. Counted as throwing, whoever calls for it misses it aloud.
+    fn lost_view(&mut self, t: TyId) -> bool {
+        let lost = self.array_view(t)
+            && record::answer("lost_view", t, |o| {
+                let p = self.hir.program(o);
+                (self.can_throw(o)).lost_view(p, &self.types, t)
+            });
+        if lost && strict() {
+            ice(format_args!(
+                "{:?} may be a view, which can_throw did not find",
+                self.kind(t)
+            ));
+        }
+        lost
     }
 
     /// Does slot `slot` of the interface `iface`, whose type says it may, throw? Of a class: with

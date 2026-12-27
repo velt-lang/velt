@@ -92,3 +92,55 @@ fn a_view_of_one_type_is_none_of_another() {
     let small = lower_src(&TABLES.replace("VIEW", "w.place = some([1.5]) as f32[];"));
     assert!(method_throws(&small, "put") && !method_throws(&small, "at"));
 }
+
+/// A class whose private field a proxy's trap can't answer for beside a public one, one that no proxy
+/// stands in for, and an object type taken apart, in a program with a proxy of `Held` whose traps throw.
+const FIELDS: &str = "let boom = false;
+const handler: any = {
+  get(o: any, k: any): any { if (boom) { throw new RangeError(\"get\"); } return o[k]; },
+  set(o: any, k: any, v: any): boolean { if (boom) { throw new RangeError(\"set\"); } o[k] = v; return true; },
+};
+class Held {
+  #own = 1;
+  open = 2;
+  readOwn(): number { return this.#own; }
+  writeOwn(x: number): number { this.#own = x; return x; }
+  readOpen(): number { return this.open; }
+  writeOpen(x: number): number { this.open = x; return x; }
+}
+class Shelf {
+  count = 0;
+  readCount(): number { return this.count; }
+  writeCount(x: number): number { this.count = x; return x; }
+  takeCount(): number { const { count } = this; return count; }
+}
+const h = new Proxy(new Held(), handler) as Held;
+const s = new Shelf();
+try { console.log(h.readOpen(), h.writeOpen(3), s.readCount(), s.writeCount(1), s.takeCount()); } catch { console.log(\"caught\"); }
+const own = new Held();
+console.log(own.readOwn(), own.writeOwn(2));
+";
+
+/// velt_sema marks each read of a field in a program that makes a proxy as one that may throw,
+/// whatever the type: every method that read one of its own fields threw.
+#[test]
+fn a_field_no_trap_answers_for_throws_nothing() {
+    let v = lower_src(FIELDS);
+    let throws = |name: &str| {
+        let end = format!("{}{name}", name.len());
+        let f = v.funcs.iter().find(|f| f.symbol.ends_with(&end));
+        f.unwrap_or_else(|| panic!("no method `{name}`:\n{v}")).ret != vir::Ty::F64
+    };
+    for name in ["readOpen", "writeOpen"] {
+        assert!(throws(name), "{name}");
+    }
+    for name in [
+        "readOwn",
+        "writeOwn",
+        "readCount",
+        "writeCount",
+        "takeCount",
+    ] {
+        assert!(!throws(name), "{name}");
+    }
+}
