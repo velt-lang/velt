@@ -1,8 +1,7 @@
 // velt/text (internal): a `RegExp`'s match made from the slots a search filled, and its groups as
 // text (regexp.velt).
 
-import { arrayWithCapacity } from "velt/lang/intrinsics";
-import { textOf, unitOf } from "velt/text/regex/offsets";
+import { arrayWithCapacity, hookCall } from "velt/lang/intrinsics";
 import { RegExpMatch } from "velt/text/regex/regexp_match";
 import { slotAt } from "velt/text/regex/words";
 
@@ -14,15 +13,17 @@ export function matchOf(names: string[], s: string, list: u64, at: usize): RegEx
   for (let g: usize = 1; g <= n; g++) {
     const from = slotAt(list, at + 2 * g);
     captures.push(
-      from < 0 ? null : textOf(s, from as usize, slotAt(list, at + 2 * g + 1) as usize),
+      from < 0
+        ? null
+        : hookCall("regex_text", s, from as u64, slotAt(list, at + 2 * g + 1) as u64),
     );
   }
-  const start = slotAt(list, at) as usize;
-  const end = slotAt(list, at + 1) as usize;
+  const start = slotAt(list, at) as u64;
+  const end = slotAt(list, at + 1) as u64;
   return new RegExpMatch(
-    unitOf(s, start) as number,
-    unitOf(s, end) as number,
-    textOf(s, start, end),
+    hookCall("regex_unit", s, start) as number,
+    hookCall("regex_unit", s, end) as number,
+    hookCall("regex_text", s, start, end),
     captures,
     names.clone(),
     s.clone(),

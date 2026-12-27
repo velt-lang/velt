@@ -16,12 +16,15 @@ import {
   searchOf,
 } from "velt/text/regex/engine_block";
 import { find, findAll } from "velt/text/regex/find";
-import { positionOf } from "velt/text/regex/offsets";
+import { flagBits } from "velt/text/regex/flag_bits";
+import { positionOf, textOf, unitOf } from "velt/text/regex/offsets";
 import { Program } from "velt/text/regex/program";
 import { lookExec, lookTest, YES } from "velt/text/regex/quick";
 import { compileRegExp } from "velt/text/regex/regexp_compile";
-import { replaceMatches, splitPlaces } from "velt/text/regex/replace";
+import { escapePattern, replaceMatches, splitPlaces } from "velt/text/regex/replace";
+import { placesOf } from "velt/text/regex/replacement";
 import { Search } from "velt/text/regex/search";
+import { flagsText, sourceText } from "velt/text/regex/source_text";
 import { wordsOf } from "velt/text/regex/words";
 
 /** The block of `pattern` compiled with `flags`, or 0 (`regexFault` says why). */
@@ -57,19 +60,50 @@ export function regexClose(h: u64): void {
   freeBlock(h);
 }
 
-/** The names of the groups of `h`, `""` for one without, each followed by a comma. */
-export function regexNames(h: u64): string {
+/** The name of group `g` (from 0) of `h`, `""` for one without. */
+export function regexName(h: u64, g: u64): string {
   const prog = programOf(h);
-  let out = "";
-  for (const n of prog.names) {
-    out += n;
-    out += ",";
-  }
+  const name = prog.names[g as usize].clone();
   // SAFETY: the block still owns it.
   unsafe {
     slotForget(prog);
   }
-  return out;
+  return name;
+}
+
+/** `pattern` as a regex literal's body (source_text.velt). */
+export function regexSource(pattern: string): string {
+  return sourceText(pattern);
+}
+
+/** `flags` in JavaScript's order. */
+export function regexFlags(flags: string): string {
+  return flagsText(flags);
+}
+
+/** A bit for each of `flags`, all bits for flags JavaScript refuses (flag_bits.velt). */
+export function regexFlagBits(flags: string): u64 {
+  return flagBits(flags) as u64;
+}
+
+/** `s` with every character that means something in a pattern escaped. */
+export function regexEscape(s: string): string {
+  return escapePattern(s);
+}
+
+/** What the text `replacement` for a match consists of (replacement.velt), in a block of words. */
+export function regexPlaces(replacement: string, groups: u64, named: bool): u64 {
+  return placesOf(replacement, groups as usize, named);
+}
+
+/** The code unit of the position at byte `at` of `s`. */
+export function regexUnit(s: string, at: u64): u64 {
+  return unitOf(s, at as usize) as u64;
+}
+
+/** The text of `s` between the positions at bytes `from` and `to`. */
+export function regexText(s: string, from: u64, to: u64): string {
+  return textOf(s, from as usize, to as usize);
 }
 
 /** Whether `s` has a match at or after code unit `from` (exactly there when `sticky`). */

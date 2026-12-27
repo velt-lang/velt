@@ -1,0 +1,21 @@
+// velt/text (internal): a string with each of a regex's matches replaced by what a function gives
+// for it (regexp.velt), the program's or `RegExp`'s own.
+
+import { RegExpMatch } from "velt/text/regex/regexp_match";
+
+/** `s` with each of `found`, matches in order that don't overlap, replaced by `f` of it. */
+export function replaceEachMatch<E>(
+  s: string,
+  found: RegExpMatch[],
+  f: (m: RegExpMatch, s: string) => string throws E,
+): string throws E {
+  let out = "";
+  let last: number = 0;
+  for (const m of found) {
+    out += s.slice(last as i64, m.index as i64);
+    out += f(m, s);
+    last = m.end;
+  }
+  out += s.slice(last as i64);
+  return out;
+}

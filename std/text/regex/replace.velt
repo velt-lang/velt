@@ -16,9 +16,17 @@ import { findByte } from "velt/lang/string/byte_scan";
 import { after, find, findAll } from "velt/text/regex/find";
 import { inPair, textOf } from "velt/text/regex/offsets";
 import { Program } from "velt/text/regex/program";
-import { RegExpMatch } from "velt/text/regex/regexp_match";
+import { placesOf } from "velt/text/regex/replacement";
+import { GROUP, LEFT, NAMED } from "velt/text/regex/replacement_parts";
 import { Search } from "velt/text/regex/search";
-import { cutWords, emptyWords, pushWords, wordsIn } from "velt/text/regex/words";
+import {
+  cutWords,
+  emptyWords,
+  freeWords,
+  pushWords,
+  slotAt,
+  wordsIn,
+} from "velt/text/regex/words";
 import { pushText } from "velt/lang/string/builder_push";
 
 /** What a part of a replacement is (`parts`): its text, or a capture group's (0: the match),
@@ -33,73 +41,43 @@ const AFTER: i64 = -3;
  * in `kinds`. Read once per call, not once per match. */
 function parts(replacement: string, names: string[], kinds: i64[], texts: string[]): void {
   const n = strByteLen(replacement);
-  const groups = names.length;
-  const named = names.some((name) => name != "");
-  let from: usize = 0;
-  let i: usize = 0;
-  while (i + 1 < n) {
-    if (strByteAt(replacement, i as u64) != 0x24) {
-      i++;
-      continue;
-    }
-    const c = strByteAt(replacement, (i + 1) as u64);
-    let kind = TEXT;
-    let used: usize = 0;
-    if (c == 0x24) {
-      // `$$`: one `$`, which ends the text before it.
+  const text = (from: i64, to: i64): string =>
+    byteSlice(replacement, from as u64, to as u64, UNCOUNTED);
+  if (findByte(replacement, 0x24, 0, n) < 0) {
+    if (n > 0) {
       kinds.push(TEXT);
-      texts.push(byteSlice(replacement, from as u64, (i + 1) as u64, UNCOUNTED));
-      i += 2;
-      from = i;
-      continue;
+      texts.push(text(0, n as i64));
     }
-    if (c == 0x26 || c == 0x60 || c == 0x27) {
-      kind = c == 0x26 ? 0 : c == 0x60 ? BEFORE : AFTER;
-      used = 2;
-    } else if (c >= 0x30 && c <= 0x39) {
-      const d1 = (c - 0x30) as usize;
-      let two: usize = 0;
-      if (i + 2 < n) {
-        const c2 = strByteAt(replacement, (i + 2) as u64);
-        two = c2 >= 0x30 && c2 <= 0x39 ? d1 * 10 + ((c2 - 0x30) as usize) : 0;
-      }
-      if (two >= 1 && two <= groups) {
-        kind = two as i64;
-        used = 3;
-      } else if (d1 >= 1 && d1 <= groups) {
-        kind = d1 as i64;
-        used = 2;
-      }
-    } else if (c == 0x3c && named) {
-      const close = findByte(replacement, 0x3e, i + 2, n);
-      if (close >= 0) {
-        const name = byteSlice(replacement, (i + 2) as u64, close as u64, UNCOUNTED);
-        // A name no group has stands for nothing.
-        const g = names.indexOf(name) + 1;
-        kind = g > 0 ? g as i64 : TEXT;
-        used = close as usize + 1 - i;
-      }
-    }
-    if (used == 0) {
-      i++;
-      continue;
-    }
-    // The text before it, when there is some.
-    if (i > from) {
+    return;
+  }
+  const list = placesOf(
+    replacement,
+    names.length,
+    names.some((name) => name != ""),
+  );
+  const m = wordsIn(list);
+  for (let k: usize = 0; k < m; k += 2) {
+    const a = slotAt(list, k);
+    const b = slotAt(list, k + 1);
+    if (a >= 0) {
       kinds.push(TEXT);
-      texts.push(byteSlice(replacement, from as u64, i as u64, UNCOUNTED));
+      texts.push(text(a, b));
+      continue;
     }
-    if (kind != TEXT) {
-      kinds.push(kind);
-      texts.push("");
+    let kind = a == GROUP ? b : a == LEFT ? BEFORE : AFTER;
+    if (a == NAMED) {
+      k += 2;
+      // A name no group has stands for nothing.
+      const g = names.indexOf(text(slotAt(list, k), slotAt(list, k + 1))) + 1;
+      if (g == 0) {
+        continue;
+      }
+      kind = g as i64;
     }
-    i += used;
-    from = i;
+    kinds.push(kind);
+    texts.push("");
   }
-  if (n > from) {
-    kinds.push(TEXT);
-    texts.push(byteSlice(replacement, from as u64, n as u64, UNCOUNTED));
-  }
+  freeWords(list);
 }
 
 /** The most bytes of a subject appended to a builder where they are. */
@@ -258,23 +236,6 @@ export function splitPlaces(prog: Program, s: string, limit: usize): u64 {
   }
   places = pushWords(places, last as i64, len as i64);
   return places;
-}
-
-/** `s` with each of `found`, matches in order that don't overlap, replaced by `f` of it. */
-export function replaceEachMatch<E>(
-  s: string,
-  found: RegExpMatch[],
-  f: (m: RegExpMatch, s: string) => string throws E,
-): string throws E {
-  let out = "";
-  let last: number = 0;
-  for (const m of found) {
-    out += s.slice(last as i64, m.index as i64);
-    out += f(m, s);
-    last = m.end;
-  }
-  out += s.slice(last as i64);
-  return out;
 }
 
 /** `s` with every character that means something in a pattern escaped with a backslash. */
