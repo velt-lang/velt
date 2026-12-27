@@ -1,7 +1,6 @@
-// A closure that changes a variable, in what the program gives its own `spawn` (#7121): at a place
-// whose type says that it is a function it is a copy, as documented, whatever else the value holds;
-// one reached through an `any` or `unknown` is reported while the maker still has the variable, as
-// JavaScript would show each change on both sides.
+// A closure that changes a variable, in what the program gives its own `spawn` (#7121,
+// #7455): reported while the maker still has the variable, as JavaScript would show each change on
+// both sides, at a place whose type says that it is a function as in an `any` or `unknown`.
 // requires: unwinding
 import { catchPanic } from "velt/task";
 
@@ -44,7 +43,6 @@ async function main() {
   const ways: [string, () => Promise<number>][] = [
     ["typed", async () => await spawn(call({ f, tag: 1 }))],
     ["typed, a list", async () => await spawn(call({ f, tag: [1, "two"] }))],
-    // The part after an `unknown` is told of by its type again.
     ["typed, after", async () => await spawn(both({ list: [1, "two", { a: 1 }], f }))],
     ["tag", async () => await spawn(callTag({ f: () => 0, tag: f }))],
     ["any", async () => await spawn(callAny(f))],
