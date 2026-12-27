@@ -1,0 +1,77 @@
+// A field's initializer gives a promise of a wider type than the one it makes: the field holds the
+// promise, as the constructor's body would have it.
+async function three(): Promise<number> {
+  return 3;
+}
+
+async function fails(): Promise<number> {
+  throw new RangeError("no");
+}
+
+const early = Date.now() > 0;
+
+class Queue {
+  private last: Promise<unknown> = Promise.resolve();
+  ran = 0;
+  run<T>(job: () => Promise<T>): Promise<T> {
+    const next = this.last.then(() => job(), () => job());
+    this.last = next.then(() => undefined, () => undefined);
+    this.ran++;
+    return next;
+  }
+}
+
+class Holder {
+  constructor(public held: Promise<unknown>) {}
+}
+
+class Forms<T> {
+  value: Promise<unknown> = three();
+  loose: Promise<any> = three();
+  maybe?: Promise<unknown> = Promise.resolve();
+  cast = three() as Promise<unknown>;
+  chosen: Promise<unknown> = early ? three() : Promise.resolve();
+  all: Promise<unknown>[] = [Promise.resolve(), three(), three()];
+  inside: { p: Promise<unknown>; n: number } = { p: three(), n: 1 };
+  named = new Map<string, Promise<unknown>>([["a", three()]]);
+  holder = new Holder(three());
+  failed: Promise<unknown> = fails();
+  caught: Promise<unknown> = fails().catch((e) => String(e));
+  both: Promise<unknown> = Promise.all([three(), three()]);
+  unread: Promise<unknown> = three();
+  constructor(public own: T) {}
+}
+
+class More extends Forms<string> {
+  more: Promise<unknown> = three();
+}
+
+async function main() {
+  const q = new Queue();
+  const order: number[] = [];
+  const jobs = [1, 2, 3].map(
+    (n) => q.run(async () => {
+      order.push(n);
+      return n * 2;
+    }),
+  );
+  console.log((await Promise.all(jobs)).join(), order.join(), q.ran);
+
+  for (const f of [new Forms<string>("a"), new More("b")]) {
+    console.log(await f.value, await f.value, await f.loose, await f.maybe, await f.cast);
+    console.log(await f.chosen, (await Promise.all(f.all)).length, await f.inside.p);
+    console.log(await f.named.get("a"), await f.holder.held, f.own);
+    try {
+      await f.failed;
+    } catch (e) {
+      console.log(String(e));
+    }
+    console.log(await f.caught, await f.both);
+  }
+  const m = new More("c");
+  m.failed.catch(() => {});
+  const again = { ...m.inside };
+  console.log(await m.more, again.p === m.inside.p, await again.p);
+}
+
+main();
