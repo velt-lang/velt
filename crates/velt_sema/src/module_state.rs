@@ -495,8 +495,10 @@ fn check_locked_access_of(cx: &mut Ctx) {
     if !state && !props {
         return;
     }
-    let c_calls =
-        !(cx.c_exports.is_empty() && cx.c_thunks.is_empty() && cx.any_thread_callbacks.is_empty());
+    // Std's own exports are the executor's and the checking allocator's, which use none.
+    let own = |d: DefId| cx.try_fn(d).is_some_and(|f| !cx.modules[f.module].is_std);
+    let exported = cx.c_exports.iter().any(|e| own(e.def));
+    let c_calls = exported || !cx.c_thunks.is_empty() || !cx.any_thread_callbacks.is_empty();
     if withs.is_empty() && callbacks.is_empty() && !c_calls {
         return;
     }

@@ -30,7 +30,7 @@ mod hashing;
 mod std_defs;
 mod tables;
 
-pub use std_defs::{std_def_texts, std_defs, StdDef};
+pub use std_defs::{std_def_texts, std_defs, std_keeps, StdDef};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 

@@ -1,0 +1,6 @@
+import { Label } from "lib";
+
+function keep(f: (a: number) => string) {
+  return { x: 9, run: f };
+}
+console.log(keep(new Label().text).run(1));

@@ -140,8 +140,8 @@ impl FnLower<'_, '_> {
         found
     }
 
-    /// The fields of object type `ty` that types of `sources` have too: the name, the types of
-    /// theirs (out of their options) and its own.
+    /// The fields of object type `ty` that types of `sources` have, or may have, too: the name,
+    /// the types of theirs (out of their options) and its own.
     fn shared_members(&mut self, sources: &[TyId], ty: TyId) -> Vec<(String, Vec<TyId>, TyId)> {
         let Some((d, _)) = self.plain_adt(ty) else {
             return vec![];
@@ -154,6 +154,15 @@ impl FnLower<'_, '_> {
         for (name, to) in names.into_iter().zip(tys) {
             let mut from = vec![];
             for &s in sources {
+                // A record may have each of them: of its values' type, or of any type, which an
+                // object within it is a record of too.
+                if let Some((_, v)) = self.prelude_record(s) {
+                    from.push(match self.cx.is_dynamic(v) {
+                        true => s,
+                        false => self.option_core(v),
+                    });
+                    continue;
+                }
                 if self.plain_adt(s).is_none() {
                     continue;
                 }

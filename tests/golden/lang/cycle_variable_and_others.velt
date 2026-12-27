@@ -1,0 +1,60 @@
+// check: no leaks
+// An object whose variable a closure captured and that something else holds too, as the scope ends: a
+// list that is emptied later, another closure's own value, a parent that a child refers to.
+class Row {
+  constructor(public on: () => number, public n: number) {}
+}
+
+class Node {
+  kids: Node[] = [];
+  on: () => number = () => 0;
+  constructor(public up: Node | null, public n: number) {}
+}
+
+class Wired {
+  second: () => number = () => 0;
+  constructor(public first: () => number, public n: number) {}
+}
+
+const rows: Row[] = [];
+
+function add(i: number): void {
+  const row = new Row(() => row.n, i);
+  rows.push(row);
+}
+
+function tree(i: number): number {
+  const root = new Node(null, i);
+  root.on = () => root.n;
+  root.kids = [new Node(root, 1), new Node(root, 2)];
+  return root.on() + root.kids[1]!.up!.on();
+}
+
+function wire(w: Wired): void {
+  w.second = () => w.n + 1;
+}
+
+function wired(i: number): number {
+  const w = new Wired(() => w.n, i);
+  wire(w);
+  return w.first() + w.second();
+}
+
+let sum = 0;
+for (let k = 0; k < 20; k++) {
+  for (let i = 0; i < 50; i++) {
+    add(i);
+    sum += tree(i) + wired(i);
+  }
+  for (const r of rows) {
+    sum += r.on();
+  }
+  if (k % 2 === 0) {
+    rows.length = 0;
+  } else {
+    while (rows.length > 0) {
+      sum += rows.pop()!.on();
+    }
+  }
+}
+console.log(sum, rows.length);

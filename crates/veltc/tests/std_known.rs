@@ -67,7 +67,7 @@ impl Toolchain {
             .env("VELT_BUILD_CACHE", self.dir.path().join("cache"))
             .env("VELT_STD_KNOWN_TRACE", "1")
             .env_remove("VELT_STD_KNOWN")
-            .env_remove("VELT_UNITS")
+            .env("VELT_UNITS", "off")
             .env_remove("VELT_STD_SUMMARY_EAGER")
             .env_remove("VELT_CHECK_ALL_STD")
             .env_remove("VELT_EAGER_STD");
@@ -602,6 +602,7 @@ const KNOWN_HARD: &[&str] = &[
     "lang/errors/json_private_fields.velt",
     "lang/errors/json_to_json_member.velt",
     "lang/errors/json_union_errors.velt",
+    "lang/errors/c_callback_state/main.velt",
     "lang/errors/c_callback_state_below_std/main.velt",
     "lang/errors/lock_callback_state_below_std.velt",
     "lang/errors/lock_callback_state_of_std.velt",
@@ -722,6 +723,7 @@ fn state_below_std_is_told_as_a_build_tells_it() {
     for name in [
         "lock_callback_state_below_std.velt",
         "c_callback_state_below_std/main.velt",
+        "c_callback_state/main.velt",
     ] {
         let file = Path::new("tests/golden/lang/errors").join(name);
         let errors = std::fs::read_to_string(repo().join(&file).with_extension("err")).unwrap();

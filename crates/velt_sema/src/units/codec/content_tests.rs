@@ -93,21 +93,26 @@ fn on_sema_stack(f: impl FnOnce() + Send) {
 
 #[test]
 fn a_definition_says_the_same_in_another_program() {
+    // Std's code for the text of an `any` is checked only where a program has one.
+    let first = "    const shapes:";
+    let held = "    const held: any = [1];\n    console.log(`${held}`);\n";
+    let src = SRC.replacen(first, &format!("{held}{first}"), 1);
     let (a, b) = (
-        programs::ok_src(SRC),
-        programs::ok_src(&format!("{SRC}{BEFORE}")),
+        programs::ok_src(&src),
+        programs::ok_src(&format!("{src}{BEFORE}")),
     );
     on_sema_stack(|| {
         let (mut ca, mut cb) = (Contents::default(), Contents::default());
         let there = named(&b);
         let mut files = FxHashMap::default();
-        let (mut same, mut moved) = (0, 0);
+        let (mut same, mut moved, mut by_class) = (0, 0, false);
         for (n, d) in named(&a) {
             let Some(e) = there.get(n) else { continue };
             let (x, y) = (&a.defs[d.0 as usize], &b.defs[e.0 as usize]);
             let (bytes, aside) = ca.of(x);
             let (other, theirs) = cb.of(y);
             if n == BY_CLASS {
+                by_class = true;
                 assert!(bytes != other, "`{n}` has an arm for each class");
                 continue;
             }
@@ -122,6 +127,7 @@ fn a_definition_says_the_same_in_another_program() {
             assert!(ca.of_signature(x).0 == cb.of_signature(y).0, "`{n}`");
             same += 1;
         }
+        assert!(by_class, "`{BY_CLASS}` is compared");
         assert!(same > 1000, "std's prelude is compared: {same}");
         assert!(moved > 100, "the programs' numbers differ: {moved}");
     });
@@ -164,6 +170,13 @@ fn a_changed_definition_says_something_else() {
     shares.shares_captures = !shares.shares_captures;
     let now = said(&shares);
     assert!(now.0 != was.0 && now.1 != was.1, "shared captures");
+    let mut goes = f.clone();
+    goes.let_go.push((f.span, f.params[0].local));
+    let now = said(&goes);
+    assert!(
+        now.0 != was.0 && now.1 == was.1,
+        "what a `spawn` lets go of"
+    );
     let first = f.params[0].local.0 as usize;
     let effects: [fn(&mut hir::LocalDef); 3] = [
         |l| l.mutable = !l.mutable,
