@@ -53,14 +53,18 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::HookSet;
 use velt_sema::hir::{DefId, TyId};
 
-use super::seed_envs::{env_types, SeedEnv};
-use super::seed_made::Made;
 use super::set_kinds::{Holds, HoldsDefs};
 use super::shapes::Shapes;
 use super::Boxing;
 use crate::lower::ask::Known;
 use crate::lower::record;
 use crate::lower::Cx;
+
+mod made;
+mod traced;
+
+use self::made::Made;
+use self::traced::{env_types, SeedEnv};
 
 /// The counted types of a lowered program, in a form that outlives its type table.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
