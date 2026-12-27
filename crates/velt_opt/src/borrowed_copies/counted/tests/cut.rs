@@ -22,6 +22,7 @@ fn a_cut_release_reaches_only_its_decrement() {
         glue: vec![],
         free: None,
         catches: false,
+        disposes: false,
     };
     let usage = Usage::of(&func);
     let defs = single_defs(&func, &usage);
