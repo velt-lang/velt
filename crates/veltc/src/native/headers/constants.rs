@@ -131,14 +131,17 @@ pub fn read(
     read
 }
 
-/// A build-stamp `file` entry for `file`: without a time, so it is hashed each time.
+/// A build-stamp entry for `file`, by the hash of its contents alone: a header's size and time would
+/// miss other text of the same length whose time was set back. The hash is remembered
+/// ([`super::digest`]), so an unchanged header isn't read for it.
 pub(super) fn stamp_entry(file: &Path) -> String {
-    let bytes = std::fs::read(file).unwrap_or_default();
-    format!(
-        "file {}\t{}",
-        vpm::probe::content_hash(&bytes),
-        vpm::relpath::absolute(file).display()
-    )
+    let hash = super::digest::content_hash(file).unwrap_or_default();
+    format!("c-file {hash}\t{}", vpm::relpath::absolute(file).display())
+}
+
+/// Whether the file at `path` still has contents of the hash a [`stamp_entry`] records.
+pub fn stamp_entry_holds(path: &Path, hash: &str) -> bool {
+    super::digest::content_hash(path).unwrap_or_default() == hash
 }
 
 /// Are the files of `inputs` ([`stamp_entry`]) what they were?
