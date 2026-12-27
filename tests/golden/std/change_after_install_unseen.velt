@@ -1,5 +1,5 @@
 // Changes after an install on the workers, or a `spawn`, that nothing on another thread misses: made
-// when the install has done its work, to a part it doesn't read, of a variable declared again in
+// when the install has done its work, to a part it doesn't read or no task called afterwards reads, of a variable declared again in
 // each turn of a loop, to what a lock shares, or read by the task before it waits for anything.
 import { installOnWorkers } from "velt/task";
 
@@ -46,6 +46,39 @@ async function eachTurn(): Promise<string> {
   return out;
 }
 
+// The function that reads the part is another one than the task calls, or it calls none.
+async function otherFunction(): Promise<string> {
+  const cfg = { v: 1 };
+  const inst = installOnWorkers({ slow: (): number => cfg.v, fast: (): number => 40 });
+  const first = await inst.spawnOn(0, async (o): Promise<number> => o.slow());
+  cfg.v = 5;
+  const then = await inst.spawnOn(0, async (o): Promise<number> => o.fast());
+  return `${first} ${then} ${cfg.v}`;
+}
+
+async function notCalled(): Promise<string> {
+  const cfg = new Config();
+  const inst = installOnWorkers((n: number): number => n + cfg.v);
+  cfg.v = 7;
+  const r = await inst.spawnOn(0, async (h: Handler): Promise<number> => 7);
+  const may = await inst.spawnOn(0, async (h: Handler): Promise<number> => (r > 7 ? h(1) : 3));
+  return `${r} ${may} ${cfg.v}`;
+}
+
+// Another install, or another task, may be in the variable by then.
+async function replaced(): Promise<string> {
+  const cfg = new Config();
+  let inst = installOnWorkers((n: number): number => n + cfg.v);
+  cfg.v = 7;
+  inst = installOnWorkers((n: number): number => n * 10 + cfg.v);
+  let task = async (h: Handler): Promise<number> => h(1);
+  const r = await inst.spawnOn(0, task);
+  const last = installOnWorkers((n: number): number => n + cfg.v);
+  cfg.v = 8;
+  task = async (h: Handler): Promise<number> => 3;
+  return `${r} ${await last.spawnOn(0, task)}`;
+}
+
 async function locked(): Promise<number> {
   const cfg = shared(new Mutex(new Config()));
   const inst = installOnWorkers((n: number): number => n + cfg.with((c) => c.v));
@@ -76,5 +109,6 @@ console.log(await afterwards());
 console.log(await otherField());
 console.log(await before());
 console.log(await eachTurn());
+console.log(await otherFunction(), await notCalled(), await replaced());
 console.log(await locked());
 console.log(await readAtOnce(), here());

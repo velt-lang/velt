@@ -129,14 +129,25 @@ impl Flow {
         })
     }
 
-    /// Is what the call at `at` returned, in a local, certain to be used after the change `c`?
-    pub fn used_after(&self, at: Span, c: &Later) -> bool {
+    /// The closures of the tasks certain to be started after the change `c` with what the call at
+    /// `at` installed.
+    pub fn started_after(&self, at: Span, c: &Later) -> Vec<DefId> {
         let on = &self.next[c.at];
         let given = self.calls.get(&at).map(|x| x.given.as_slice());
-        let uses = (given.unwrap_or_default().iter())
-            .filter_map(|l| self.reads.get(&Whose::Local(*l)))
-            .flatten();
-        !on.is_empty() && uses.into_iter().any(|r| self.always(on, &[], r.at, &[]))
+        let given = given.unwrap_or_default();
+        (self.on_workers.iter())
+            .filter(|(l, (_, held), n)| {
+                let other = self.reassigned(*l) || held.is_some_and(|x| self.reassigned(x));
+                given.contains(l) && !other && !on.is_empty() && self.always(on, &[], *n, &[])
+            })
+            .map(|x| x.1 .0)
+            .collect()
+    }
+
+    /// Is the function at `fields` of parameter `l` certain to be called?
+    pub fn calls_member(&self, l: LocalId, fields: &[String]) -> bool {
+        let mut calls = self.called.iter().filter(|x| x.0 == l && x.1 == fields);
+        !self.reassigned(l) && calls.any(|x| self.runs(x.2))
     }
 
     /// The closure `l` holds: the one it is declared with, where it gets no other.
@@ -152,7 +163,7 @@ impl Flow {
             false => vec![],
         };
         let there = |n: Node| !soon.get(n).copied().unwrap_or(false) && self.runs(n);
-        self.called.iter().any(|(x, n)| *x == l && there(*n))
+        (self.called.iter()).any(|(x, fields, n)| *x == l && fields.is_empty() && there(*n))
     }
 
     /// The nodes reached before the body has waited for anything.
