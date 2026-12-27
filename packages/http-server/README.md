@@ -19,9 +19,8 @@ module-level variables, which each worker has a copy of where Node has one, nor 
 change one the handler reads after `serve`: the compiler reports both, with the fixes
 (package.velt's `workers`: `process` keeps one copy for the process, which requests take turns
 on; `perWorker` lets each worker keep its own, as a cache). A server started after another one
-served gets the module state as it is at its own start. A program that gives a declared
-function properties through `any` keeps its connections on one worker
-(`spreadsConnections()` is false there). A listening server keeps the process alive after
+served gets the module state as it is at its own start. The properties a program gives a
+function through `any` are module state too. A listening server keeps the process alive after
 `main` returns, like Node, until `server.close()`; dropping the `HttpServer` value does not stop
 it. A
 `main` that fails (an uncaught error, or a nonzero exit code) ends the process at once, servers

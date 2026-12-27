@@ -8,7 +8,7 @@ import { listen, TcpListener, TcpStream } from "velt/net";
 import { AbortController, AbortSignal, Installed, TaskScope, taskScope } from "velt/task";
 import { delay } from "velt/time";
 import { H2Options, Http2 } from "./h2/options";
-import { admitted } from "./connection_limit";
+import { admitted, LEAVES, TAKEN, tell } from "./connection_limit";
 import { connection, Limits } from "./http1/connection";
 import { HttpRequest } from "./request";
 import { HttpResponse } from "./response";
@@ -57,13 +57,10 @@ async function serveAccepted<E, H extends Http2>(
     } finally {
       // It was admitted (`acceptOn`): it counts for `maxConnections` to here, and from here as the
       // handler's where that took it over.
-      a.limits.connections?.with((l) => {
-        if (given) {
-          l.take(a.conn);
-        } else {
-          l.leave();
-        }
-      });
+      const limit = a.limits.connections;
+      if (limit != null) {
+        tell(limit, a.conn, given ? TAKEN : LEAVES);
+      }
     }
   } catch (e) {}
 }

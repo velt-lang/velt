@@ -186,6 +186,7 @@ pub(super) struct Cx<'h> {
     /// The first `declare`d function of each symbol and name, built on first use (hook_calls.rs
     /// `hook_declared`): a scan per string copy and drop took 3% of a large debug build.
     pub(super) hook_externs: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
+    pub(super) unread: super::module_state::Unread, // slots nothing reads
     pub(super) held: Option<Vec<(FuncId, Work)>>, // module state's accesses, until main is built (drain)
     pub(super) statics_table: Option<StaticId>, // the process statics' table, its release to fill in
     /// The cycle collector's descriptor of each cycle-capable class a release site needed

@@ -193,6 +193,7 @@ fn canonical(mut p: Box<velt_sema::hir::Program>) -> String {
         extension_impls,
         dyn_bounds,
         lock_free_callbacks,
+        viewless_callbacks,
         unchecked,
         generated,
         decorators,

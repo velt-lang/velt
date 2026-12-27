@@ -85,6 +85,13 @@ async function waitOn(h: u64, kind: u32, arg: u64, deadline: u64): Promise<void>
 
 /** Reads into `data[start..end]` now: the count, 0 at the end, -1 when nothing has arrived. */
 export function tryReadInto(h: u64, data: u8[], start: u64, end: u64): IoResult<i64> {
+  return start < end
+    ? tryReadAt(h, addressOf(data, start), (end - start) as usize)
+    : tryReadAt(h, 0, 0);
+}
+
+/** `tryReadInto` of the `len` bytes at the address `p`, which are the caller's to write. */
+export function tryReadAt(h: u64, p: usize, len: usize): IoResult<i64> {
   const s = tb.enter(h);
   if (s === 0) {
     return failed(closed(), 0);
@@ -93,7 +100,7 @@ export function tryReadInto(h: u64, data: u8[], start: u64, end: u64): IoResult<
     tb.leave(s);
     return failed(aborted(), 0);
   }
-  if (start >= end) {
+  if (len === 0) {
     tb.leave(s);
     return value(0);
   }
@@ -102,14 +109,12 @@ export function tryReadInto(h: u64, data: u8[], start: u64, end: u64): IoResult<
     tb.leave(s);
     return value(-1);
   }
-  const p = addressOf(data, start);
   // A child process's pipe (std/process/child/child_sched.velt) is no socket: `read`.
   const pipe = (m.ld32(s + io.S_FLAGS) & io.F_PIPE) !== 0;
   while (true) {
     const fd = m.ld(s + io.S_FD) as i32;
-    const len = (end - start) as usize;
     let n: isize = 0;
-    // SAFETY: `data` holds `end - start` bytes at `p`; the descriptor is open.
+    // SAFETY: the caller has `len` bytes at `p`; the descriptor is open.
     unsafe {
       n = pipe ? read$net(fd, m.ptr(p), len) : recv$net(fd, m.ptr(p), len, 0);
     }
@@ -264,6 +269,13 @@ export async function readString(h: u64, max: u64): Promise<IoResult<string>> {
 
 /** Writes what the socket takes of `data[start..end]` now: the count (0 behind buffered bytes). */
 export function tryWriteRange(h: u64, data: u8[], start: u64, end: u64): u64 {
+  return start < end
+    ? tryWriteAt(h, addressOf(data, start), (end - start) as usize)
+    : tryWriteAt(h, 0, 0);
+}
+
+/** `tryWriteRange` of the `len` bytes at the address `p`. */
+export function tryWriteAt(h: u64, p: usize, len: usize): u64 {
   handOff();
   const s = tb.enter(h);
   if (s === 0) {
@@ -271,12 +283,12 @@ export function tryWriteRange(h: u64, data: u8[], start: u64, end: u64): u64 {
   }
   let n: u64 = 0;
   if (
-    start < end &&
+    len > 0 &&
     m.ld(s + io.S_LEN) === 0 &&
     check(s).code === 0 &&
     (m.ld32(s + io.S_READY) & io.WRITE) !== 0
   ) {
-    n = wr.sendNow(s, addressOf(data, start), (end - start) as usize) as u64;
+    n = wr.sendNow(s, p, len) as u64;
   }
   tb.leave(s);
   return n;
@@ -284,6 +296,13 @@ export function tryWriteRange(h: u64, data: u8[], start: u64, end: u64): u64 {
 
 /** Queues `data[start..end]` to be sent when the poll ends: the bytes still to send. */
 export function writeLaterRange(h: u64, data: u8[], start: u64, end: u64): IoResult<u64> {
+  return start < end
+    ? writeLaterAt(h, addressOf(data, start), (end - start) as usize)
+    : writeLaterAt(h, 0, 0);
+}
+
+/** `writeLaterRange` of the `len` bytes at the address `p`, copied at the call. */
+export function writeLaterAt(h: u64, p: usize, len: usize): IoResult<u64> {
   const s = tb.enter(h);
   const st = check(s);
   if (st.code !== 0) {
@@ -292,8 +311,8 @@ export function writeLaterRange(h: u64, data: u8[], start: u64, end: u64): IoRes
     }
     return failed(st, 0);
   }
-  if (start < end) {
-    wr.append(s, addressOf(data, start), (end - start) as usize);
+  if (len > 0) {
+    wr.append(s, p, len);
     io.due(s);
   }
   const left = (m.ld(s + io.S_QUEUED) - m.ld(s + io.S_WRITTEN)) as u64;
