@@ -11,7 +11,7 @@ velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|revi
 velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [-v]
 velt check --std [--json] [-v]
 velt dev   [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--locked] [-v] [--timings] [-- <program args>...]
-velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--jobs <n> | -j <n>] [--no-cache] [--no-fallback] [--watch]
+velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--jobs <n> | -j <n>] [--no-cache] [--no-fallback] [--watch] [-v]
 velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] --no-run [--json]
 velt new   <name> [--template app|cli|api|websocket|lib] [--lib]
 velt init  [--template <t>] [--name <name>] [--force]
@@ -947,8 +947,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   start from one and finds none for its std starts `velt cache make-std-unit --mark <file>`
   (internal), detached as above, as the last thing it does
   (`velt run`: before it runs the program). Nothing is printed of it but with `VELT_UNITS_SAY=1`.
-  One runs at a time, one is started per compiler and std in ten minutes, and a unit that could
-  not be made is tried again after a day. None is started when `$CI` is set, with
+  One runs at a time, one is started per compiler and std in ten minutes (three, when each ended
+  without a word, as one that is killed), and a unit that could not be made is tried again after a
+  day. None is started when `$CI` is set, with
   `VELT_CACHE_WARM=off` or `VELT_UNITS=off`, when `$VELT_BUILD_CACHE` is set and
   `VELT_CACHE_WARM` is not `on`, or without the memory for it (2 GB available, within the
   limits of a container; macOS: 8 GB in the machine), or while the machine runs on its
