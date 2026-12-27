@@ -1,0 +1,175 @@
+// velt/text (internal): the regular expression engine behind numbers and strings, so that one of std's
+// prebuilt objects can hold it (velt_common `std_hooks/prebuilt.rs`): `RegExp` (regexp.velt) keeps the
+// address of a block made here (engine_block.velt), and reaches the engine through these functions
+// alone.
+//
+// Positions in a subject are byte offsets, as the matchers have them, but where a search starts,
+// which is the program's: a UTF-16 code unit.
+
+import { arrayWithCapacity, slotForget } from "velt/lang/intrinsics";
+import {
+  blockOf,
+  freeBlock,
+  keep,
+  namesOf,
+  programOf,
+  searchOf,
+} from "velt/text/regex/engine_block";
+import { find, findAll } from "velt/text/regex/find";
+import { positionOf } from "velt/text/regex/offsets";
+import { Program } from "velt/text/regex/program";
+import { lookExec, lookTest, YES } from "velt/text/regex/quick";
+import { compileRegExp } from "velt/text/regex/regexp_compile";
+import { replaceMatches, splitPlaces } from "velt/text/regex/replace";
+import { Search } from "velt/text/regex/search";
+import { wordsOf } from "velt/text/regex/words";
+
+/** The block of `pattern` compiled with `flags`, or 0 (`regexFault` says why). */
+export function regexOpen(pattern: string, flags: string): u64 {
+  try {
+    const names: string[] = [];
+    const prog = shared(compileRegExp(pattern, flags, names));
+    return blockOf(prog, shared(names));
+  } catch (e) {
+    return 0;
+  }
+}
+
+/** What is wrong with `pattern` or `flags`, which `regexOpen` refused: compiled once more for it. */
+export function regexFault(pattern: string, flags: string): string {
+  try {
+    compileRegExp(pattern, flags, []);
+  } catch (e) {
+    return e.message;
+  }
+  return "";
+}
+
+/** Frees the block `h`, which nothing uses any more. */
+export function regexClose(h: u64): void {
+  freeBlock(h);
+}
+
+/** The groups of `h`'s pattern, not counting the whole match, and bit 32: it matches code units. */
+export function regexShape(h: u64): u64 {
+  const prog = programOf(h);
+  const shape = (prog.groups as u64) | (prog.units ? 0x100000000 : 0);
+  // SAFETY: the block still owns it.
+  unsafe {
+    slotForget(prog);
+  }
+  return shape;
+}
+
+/** The names of the groups of `h`, `""` for one without, each followed by a comma. */
+export function regexNames(h: u64): string {
+  const names = namesOf(h);
+  let out = "";
+  for (const n of names) {
+    out += n;
+    out += ",";
+  }
+  // SAFETY: the block still owns them.
+  unsafe {
+    slotForget(names);
+  }
+  return out;
+}
+
+/** Whether `s` has a match at or after code unit `from` (exactly there when `sticky`). */
+export function regexTest(h: u64, s: string, from: u64, sticky: bool): bool {
+  const prog = programOf(h);
+  const found = testIn(prog, h, s, from as usize, sticky);
+  // SAFETY: the block still owns it.
+  unsafe {
+    slotForget(prog);
+  }
+  return found;
+}
+
+function testIn(prog: Program, h: u64, s: string, from: usize, sticky: bool): bool {
+  const at = lookTest(prog, h, s, positionOf(s, from, prog.units), sticky);
+  if (at < 0) {
+    return at == YES;
+  }
+  const m = searchOf(h, prog, 0);
+  const found = find(prog, m, s, at as usize, sticky);
+  keep(h, m);
+  return found;
+}
+
+/**
+ * The first match in `s` at or after code unit `from` (exactly there when `sticky`): its `2 * groups + 2`
+ * slots in a block (words.velt) that the caller frees; 0 for none.
+ */
+export function regexExec(h: u64, s: string, from: u64, sticky: bool): u64 {
+  const prog = programOf(h);
+  const found = execIn(prog, h, s, from as usize, sticky);
+  // SAFETY: the block still owns it.
+  unsafe {
+    slotForget(prog);
+  }
+  return found;
+}
+
+function execIn(prog: Program, h: u64, s: string, from: usize, sticky: bool): u64 {
+  const n = 2 * (prog.groups as usize) + 2;
+  // The slots of a search off the kept tables (quick.velt), when the program has one.
+  const fill = prog.quick && !sticky ? n : 0;
+  const slots: i64[] = arrayWithCapacity(fill);
+  for (let k: usize = 0; k < fill; k++) {
+    slots.push(-1);
+  }
+  const at = lookExec(prog, h, s, positionOf(s, from, prog.units), sticky, slots);
+  if (at < 0) {
+    return at == YES ? wordsOf(slots) : 0;
+  }
+  const m = searchOf(h, prog, n);
+  const found = find(prog, m, s, at as usize, sticky);
+  keep(h, m);
+  return found ? wordsOf(m.slots) : 0;
+}
+
+/**
+ * Every match in `s`: the slots of one after another, 2 each, or `2 * groups + 2` when `groups`, in a
+ * block as `regexExec`'s; 0 for no match.
+ */
+export function regexAll(h: u64, s: string, groups: bool): u64 {
+  const prog = programOf(h);
+  const m = searchOf(h, prog, groups ? 2 * (prog.groups as usize) + 2 : 2);
+  findAll(prog, m, s);
+  keep(h, m);
+  // SAFETY: the block still owns it.
+  unsafe {
+    slotForget(prog);
+  }
+  return m.found.length == 0 ? 0 : wordsOf(m.found);
+}
+
+/** `s` with its first match (every one when `all`) replaced by `replacement`, expanded. */
+export function regexReplace(h: u64, s: string, replacement: string, all: bool): string {
+  const prog = programOf(h);
+  const names = namesOf(h);
+  const out = replaceMatches(prog, names, s, replacement, all);
+  // SAFETY: the block still owns both.
+  unsafe {
+    slotForget(prog);
+    slotForget(names);
+  }
+  return out;
+}
+
+/**
+ * JavaScript's `s.split(re, limit)` as `regexAll` gives matches: where each piece and each group
+ * between two pieces starts and ends, -1 for a group that took no part; at most `limit` of them (0:
+ * any number); 0 for no piece.
+ */
+export function regexSplit(h: u64, s: string, limit: u64): u64 {
+  const prog = programOf(h);
+  const places = splitPlaces(prog, s, limit as usize);
+  // SAFETY: the block still owns it.
+  unsafe {
+    slotForget(prog);
+  }
+  return places;
+}
