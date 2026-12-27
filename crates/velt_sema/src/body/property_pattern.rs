@@ -82,9 +82,7 @@ impl FnCx<'_, '_> {
         out: &mut Vec<hir::Stmt>,
     ) -> ast::Expr {
         if is_path(&init) {
-            // (A promise has one owner; an object of a class is counted.)
-            let class = self.cx.class_of(init.ty).is_some();
-            let held = self.keeps_value(&init) || !class && self.cx.owns_resource(init.ty);
+            let held = self.keeps_value(&init) || self.one_owner(init.ty);
             return match runs && !held {
                 true => self.temp_with(e.clone(), None, out),
                 false => e.clone(),
@@ -101,6 +99,16 @@ impl FnCx<'_, '_> {
             kind: ast::ExprKind::Ident(name),
             span,
         }
+    }
+
+    /// Has a value of type `ty` one owner, as it holds a promise? Not an object of a class, or an
+    /// interface's: it is counted.
+    fn one_owner(&mut self, ty: hir::TyId) -> bool {
+        let members = self.cx.union_members(ty).unwrap_or_else(|| vec![ty]);
+        members.into_iter().any(|m| {
+            let counted = self.cx.class_of(m).is_some() || self.cx.iface_member(m).is_some();
+            !counted && self.cx.owns_resource(m)
+        })
     }
 
     /// Is `e` a constant, or `this`, which holds one value for good?

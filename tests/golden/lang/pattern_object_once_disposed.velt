@@ -26,3 +26,54 @@ apart();
   console.log(a, b, held.b);
 }
 console.log("last");
+
+// A union of two such classes, and an interface's value.
+class D implements Seen {
+  constructor(readonly n: number, public b: string) {}
+  get a(): number {
+    either = new D(8, "new d");
+    seen = new D(7, "new seen");
+    return this.n;
+  }
+  more(): void {}
+  [Symbol.dispose](): void {
+    console.log("end of", this.b);
+  }
+}
+
+class E implements Seen {
+  constructor(readonly n: number, public b: string) {}
+  get a(): number {
+    either = new E(6, "new e");
+    return this.n;
+  }
+  more(): void {}
+  [Symbol.dispose](): void {
+    console.log("end of", this.b);
+  }
+}
+
+interface Seen {
+  readonly a: number;
+  b: string;
+  more(): void;
+}
+
+let seen: Seen = new E(0, "none");
+let either: D | E = new D(1, "old d");
+
+function union(): void {
+  const { a, b } = either;
+  console.log(a, b, either.b);
+}
+
+function through(): void {
+  seen = new E(2, "old seen");
+  const { a, b } = seen;
+  console.log(a, b, seen.b);
+}
+
+union();
+union();
+through();
+console.log("done");
