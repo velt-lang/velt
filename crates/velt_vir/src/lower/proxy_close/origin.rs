@@ -85,7 +85,10 @@ impl FnLower<'_, '_> {
     /// The `any` `a` is cast to `ty`.
     pub(in crate::lower) fn note_proxy_as(&mut self, a: &hir::Expr, ty: TyId) {
         if self.cx.proxy_loaded && self.origin(a) == Origin::Proxy {
-            self.cx.facts.proxied.insert(ty);
+            // Also as an option of the class, or a member of a union.
+            let mut held = vec![];
+            self.cx.proxy_held(ty, &mut held, &mut Default::default());
+            self.cx.facts.proxied.extend(held);
         }
     }
 
@@ -116,8 +119,9 @@ impl FnLower<'_, '_> {
         self.drop_refused(p, from);
         let class = self.any_target_name(ty);
         self.cast_failed(&format!(
-            "the value is a Proxy of an object that is no `{class}`. Cast it to an object type or an \
-             interface, or give the Proxy a `{class}` as its target"
+            "the value is a Proxy of an object that is no `{class}`. Cast it to `{class}` where the \
+             Proxy is made, give the Proxy a `{class}` as its target, or cast it to an object type \
+             or an interface"
         ));
         self.switch_to(other);
     }

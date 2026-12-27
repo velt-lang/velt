@@ -1,6 +1,6 @@
 tbl 1
 1
 tbl 1
-TypeError the value is a Proxy of an object that is no `Table`. Cast it to an object type or an interface, or give the Proxy a `Table` as its target
-TypeError the value is a Proxy of an object that is no `Table`. Cast it to an object type or an interface, or give the Proxy a `Table` as its target
+TypeError the value is a Proxy of an object that is no `Table`. Cast it to `Table` where the Proxy is made, give the Proxy a `Table` as its target, or cast it to an object type or an interface
+TypeError the value is a Proxy of an object that is no `Table`. Cast it to `Table` where the Proxy is made, give the Proxy a `Table` as its target, or cast it to an object type or an interface
 far 5
