@@ -31,20 +31,23 @@ impl FnCx<'_, '_> {
         })
     }
 
-    /// Does it where a pattern has no such reads: on a member of a union, or by a getter?
+    /// Does it where a pattern has no such reads: on a member of a union, by a getter, or of a
+    /// `length`?
     pub(super) fn read_by_getters(
         &mut self,
         ty: hir::TyId,
         fields: &[(ast::Ident, ast::Pattern)],
     ) -> bool {
         let union = self.cx.union_def(ty).is_some();
+        let long = ty == self.cx.ty.str_ || self.cx.ty.array_elem(ty).is_some();
+        let read = |s: &mut Self, key: &str| long && key == "length" || s.has_getter(ty, key);
         self.reads_properties(ty, fields)
-            && (union || (fields.iter()).any(|(key, _)| self.has_getter(ty, &key.name)))
+            && (union || (fields.iter()).any(|(key, _)| read(self, &key.name)))
     }
 
-    /// When the object pattern `fields` takes a method out of `init`, or a key of a record (checked from `e`; `const
-    /// { insert } = options;`), the value to take it apart from by member expressions
-    /// (`pattern_defaults.rs` `object_decls`), so that a method is read as a function value
+    /// When the object pattern `fields` takes a method out of `init`, a key of a record or a value
+    /// apart in turn (checked from `e`; `const { insert } = options;`), the value to take it apart
+    /// from by member expressions (`pattern_defaults.rs` `object_decls`), so that a method is read as a function value
     /// (`method_value.rs`): `e` itself when it is a variable or a path of fields (read in place,
     /// and named so in notes), else a hidden temporary holding `init`.
     pub(super) fn method_source(
@@ -60,12 +63,23 @@ impl FnCx<'_, '_> {
         if self.record_args(ty).is_none()
             && !fields
                 .iter()
-                .any(|(key, _)| self.is_method_value(ty, &key.name))
+                .any(|(key, sub)| apart(sub) || self.is_method_value(ty, &key.name))
         {
             return None;
         }
+        Some(self.held_source(e, init, out))
+    }
+
+    /// `init`, checked from `e`, as an expression to read parts of: `e` itself when it is a variable
+    /// or a path of fields, else a hidden temporary holding it.
+    pub(super) fn held_source(
+        &mut self,
+        e: &ast::Expr,
+        init: hir::Expr,
+        out: &mut Vec<hir::Stmt>,
+    ) -> ast::Expr {
         if is_path(&init) {
-            return Some(e.clone());
+            return e.clone();
         }
         let span = init.span;
         let name = ast::Ident {
@@ -73,11 +87,11 @@ impl FnCx<'_, '_> {
             span,
         };
         self.hidden_local(name.clone(), init, false, out);
-        Some(ast::Expr {
+        ast::Expr {
             id: ast::NodeId(u32::MAX),
             kind: ast::ExprKind::Ident(name),
             span,
-        })
+        }
     }
 
     /// `kind { k1: p1, k2: p2 } = init;` as `kind p1 = init.k1; kind p2 = init.k2;`.
@@ -168,4 +182,12 @@ impl FnCx<'_, '_> {
             }
         }
     }
+}
+
+/// Is what `p` stands for taken apart in turn?
+fn apart(p: &ast::Pattern) -> bool {
+    matches!(
+        p.kind,
+        ast::PatternKind::Object { .. } | ast::PatternKind::Array { .. }
+    )
 }

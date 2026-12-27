@@ -524,10 +524,7 @@ impl FnCx<'_, '_> {
             || self.is_consumable(elem)
             || self.cx.ty.array_rest_of(elem).is_some()
             || self.is_regexp_match(elem);
-        let getters = match &p.pattern.kind {
-            ast::PatternKind::Object { fields, .. } => self.read_by_getters(elem, fields),
-            _ => false,
-        };
+        let getters = self.calls_getters(p.pattern, elem);
         let by_position = array_pat && by_position;
         if by_position || getters || self.split_nested(p.pattern, elem).is_some() {
             return self.for_of_destructuring(it, p, out);

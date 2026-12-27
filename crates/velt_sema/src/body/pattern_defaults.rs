@@ -385,6 +385,8 @@ impl FnCx<'_, '_> {
                     || super::object_rest::has_object_rest(inner)
                     || super::index_keys::has_index_key(inner)
             });
+            let nested =
+                nested || (elems.iter().zip(&elem_tys)).any(|(e, t)| self.calls_getters(e, *t));
             if applies || nested || rest.is_some() {
                 if elems.len() > elem_tys.len() {
                     // What an ordinary pattern reports, without taking it apart again.

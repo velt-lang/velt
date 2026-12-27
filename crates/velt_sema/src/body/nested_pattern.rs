@@ -12,8 +12,6 @@
 //!      const [r] = <nested#N.1>;
 //! ```
 //!
-//! So is an object pattern of a union, or with a class's getter in it, which a pattern can't read.
-//!
 //! JS takes the inner values as it reaches each nested pattern; here every value of the outer
 //! pattern is taken first (iteration.md "Compatibility": only an outer iterable whose generator
 //! has effects can tell).
@@ -85,8 +83,8 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// A sub-pattern over a value of type `ty`: an array pattern over an iterable and an object
-    /// pattern that calls getters become a hidden name; others are split in turn.
+    /// A sub-pattern over a value of type `ty`: an array pattern over an iterable becomes a
+    /// hidden name; others are split in turn.
     fn nested(
         &mut self,
         p: &ast::Pattern,
@@ -96,12 +94,7 @@ impl FnCx<'_, '_> {
     ) -> ast::Pattern {
         let ty = self.cx.ty.core(ty).unwrap_or(ty);
         let by_position = self.is_consumable(ty) || self.cx.ty.array_rest_of(ty).is_some();
-        let split = match &p.kind {
-            ast::PatternKind::Array { .. } => by_position,
-            ast::PatternKind::Object { fields, .. } => self.read_by_getters(ty, fields),
-            _ => false,
-        };
-        if split {
+        if matches!(p.kind, ast::PatternKind::Array { .. }) && by_position {
             let name = format!("<nested#{tag}.{}>", out.len());
             out.push((name.clone(), p.clone()));
             return ast::Pattern {
@@ -111,6 +104,32 @@ impl FnCx<'_, '_> {
             };
         }
         self.split_in(p, ty, tag, out)
+    }
+
+    /// Does a pattern inside `p`, over values of type `ty`, call getters, or read a union's members
+    /// ([`Self::read_by_getters`])? Then the names are declared one by one, in the order written
+    /// (`pattern_defaults.rs`): what is read after a getter sees what the getter did.
+    pub(super) fn getters_inside(&mut self, p: &ast::Pattern, ty: TyId) -> bool {
+        let ty = self.cx.ty.opt_payload(ty).unwrap_or(ty);
+        match &p.kind {
+            ast::PatternKind::Array { elems, .. } => (elems.iter().enumerate())
+                .any(|(k, e)| (self.elem_type(ty, k)).is_some_and(|t| self.calls_getters(e, t))),
+            ast::PatternKind::Object { fields, .. } => fields.iter().any(|(name, sub)| {
+                let field = self.cx.field_of(ty, &name.name);
+                field.is_some_and(|(_, t)| self.calls_getters(sub, t))
+            }),
+            _ => false,
+        }
+    }
+
+    /// Does `p`, or a pattern inside it ([`Self::getters_inside`])?
+    pub(super) fn calls_getters(&mut self, p: &ast::Pattern, ty: TyId) -> bool {
+        let ty = self.cx.ty.core(ty).unwrap_or(ty);
+        let own = match &p.kind {
+            ast::PatternKind::Object { fields, .. } => self.read_by_getters(ty, fields),
+            _ => false,
+        };
+        own || self.getters_inside(p, ty)
     }
 
     /// The type of element `k` of an array or tuple type.

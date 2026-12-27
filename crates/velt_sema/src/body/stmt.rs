@@ -502,6 +502,10 @@ impl FnCx<'_, '_> {
             Ok(()) => return,
             Err(init) => self.destructured(&v.pattern, init),
         };
+        if self.getters_inside(&v.pattern, init.ty) {
+            let src = self.held_source(e, init, out);
+            return self.decl_with_defaults(v.kind, &v.pattern, src, out);
+        }
         let place = super::places::is_place(&init);
         let ctx = BindCtx::Let {
             mutable: v.kind == ast::VarKind::Let,
