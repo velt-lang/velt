@@ -410,6 +410,7 @@ fn walk_set(cx: &mut Ctx) {
             if !cx.lazy.live.waiting.contains(&d) {
                 super::check_found(cx, d);
             }
+            guards::read_members(cx, d);
             let start = w.start();
             let (thrown, refs) = (w.thrown.len(), w.refs.len());
             let (formats, targs, prints) = (w.formats.len(), w.targs.len(), w.prints.len());
@@ -748,6 +749,8 @@ mod defs;
 mod dynamic;
 #[path = "live_extra_keys.rs"]
 mod extra_keys;
+#[path = "live_guards.rs"]
+mod guards;
 #[path = "live_impls.rs"]
 mod impls;
 #[path = "live_kept.rs"]

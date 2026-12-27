@@ -75,6 +75,8 @@ export const MAP_STORE = Symbol("mapStore");
 export const ANY_NEXT = Symbol("anyNext");
 /** The same: the value `ANY_NEXT` moved to, as an `any`. */
 export const ANY_VALUE = Symbol("anyValue");
+/** `RegExp`: `re.lastIndex = n` of a number (its setter takes any value). */
+export const SET_LAST_INDEX = Symbol("setLastIndex");
 /** `Generator`, `AsyncGenerator`: `return(value)` called through `any`, closing with `value`. */
 export const GENERATOR_RETURN_VALUE = Symbol("generatorReturnValue");
 /** `Map`: `set(key, value)`, and whether it added the key. */
