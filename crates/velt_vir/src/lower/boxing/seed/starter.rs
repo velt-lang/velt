@@ -4,8 +4,8 @@
 //! passes to find what std and the server package share in every server.
 //!
 //! What it has too much is not left for the next build: that starts from what the program asks for by
-//! itself (`Cx::needed`). A type may stay that only its being counted has shared: std's code shares a
-//! `usize[]` that is counted and copies one that isn't.
+//! itself (`Cx::needed`). A type may stay that the program asks for only since it is counted
+//! (`usize[]`, in a server that reads no files).
 //!
 //! It holds no name of those programs: a type one of them counts is taken when all it names is std's
 //! or the package's, an object type only when every one counts it. What it has too much is counted

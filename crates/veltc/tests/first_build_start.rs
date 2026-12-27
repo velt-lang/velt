@@ -264,6 +264,96 @@ export function alone(): number {
     assert!(warm_edited == cold_edited, "the same program after an edit");
 }
 
+/// The toolchain's own warm-up servers, and a server that is none of them. After an edit it counts what
+/// one built from nothing counts, and two types of arrays more, which it asks for only since they
+/// are counted. Another one here is run time a server pays without need: look for what brings it.
+#[test]
+fn a_servers_first_build_lowers_it_once_and_leaves_two_types_too_many() {
+    let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .canonicalize()
+        .unwrap();
+    let dir = test_dir::TestDir::new();
+    // Without the programs beside them, whose objects have no part in it.
+    let share = dir.path().join("share/velt");
+    let server = share.join("warm/server");
+    for name in ["http", "socket", "text"] {
+        let file = format!("src/{name}.velt");
+        let text = std::fs::read_to_string(root.join("share/velt/warm/server").join(&file));
+        write(&server.join(&file), &text.unwrap());
+    }
+    write(&dir.path().join("share/velt/warm/programs.txt"), "");
+    let on = |up: &str| format!(" \"http-server\": {{ path: \"{up}packages/http-server\" }} ");
+    write(
+        &server.join("package.velt"),
+        &package("warm", &on("../../../../")),
+    );
+    write(
+        &dir.path().join("app/package.velt"),
+        &package("app", &on("../")),
+    );
+    copy(
+        &root.join("packages/http-server"),
+        &dir.path().join("packages/http-server"),
+    );
+    let hello = std::fs::read_to_string(root.join("examples/http_hello.velt")).unwrap();
+    let edited = hello.replacen("console.log(", "console.log(\"edited\"); console.log(", 1);
+    let file = dir.path().join("app/src/hello.velt");
+    let velt = |cache: &str, start: Option<&str>, args: &[&str]| {
+        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(args)
+            .current_dir(dir.path())
+            .env("VELT_SHARE", &share)
+            .env("VELT_BUILD_CACHE", dir.path().join(cache))
+            .env("VELT_BUILD_STAMP", "off")
+            .env("VELT_LOWER_PROFILE", "1")
+            .env("VELT_DEBUG_COUNTED", "1")
+            .envs(start.map(|s| ("VELT_COUNTED_START", s)))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out
+    };
+    // What the build after an edit counts, and the passes of the first one.
+    let build = |cache: &str, start: Option<&str>| {
+        let args = ["build", file.to_str().unwrap(), "-o", "hello"];
+        write(&file, &hello);
+        let first = passes(&velt(cache, start, &args));
+        write(&file, &edited);
+        let out = velt(cache, None, &args);
+        assert_eq!(passes(&out), 1);
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        let line = err
+            .lines()
+            .find_map(|l| l.strip_prefix("velt: counted types: "));
+        let names = line.unwrap().split(", ").map(str::to_string);
+        (names.collect::<std::collections::BTreeSet<_>>(), first)
+    };
+    velt("warmed", None, &["cache", "warm"]);
+    let (warm, first) = build("warmed", None);
+    assert_eq!(first, 1);
+    let (cold, first) = build("empty", Some("off"));
+    assert!(first >= 2);
+    assert!(cold.is_subset(&warm));
+    let more: Vec<_> = warm.difference(&cold).collect();
+    assert_eq!(more, ["u64[]", "usize[]"]);
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let path = e.unwrap().path();
+        let to = to.join(path.file_name().unwrap());
+        match path.is_dir() {
+            true => copy(&path, &to),
+            false => drop(std::fs::copy(&path, &to).unwrap()),
+        }
+    }
+}
+
 /// A release build is made from nothing, warmed or not.
 #[test]
 fn a_release_build_has_no_start() {
