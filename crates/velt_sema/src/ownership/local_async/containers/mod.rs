@@ -223,7 +223,10 @@ fn extra_keepers(cx: &mut Ctx, g: &Graph) -> Option<FxHashSet<DefId>> {
     // Which objects a write through a view adds a field to is only known later
     // (`crate::view_refusal`).
     let views = cx.object_impls.views.extends;
-    (!views).then(|| crate::body::lazy_std::live_keepers(cx))
+    (!views).then(|| {
+        crate::view_refusal::early::told_all_fields(cx);
+        crate::body::lazy_std::live_keepers(cx)
+    })
 }
 
 /// The classes and object types whose objects the program makes dynamic, or holds in a value it

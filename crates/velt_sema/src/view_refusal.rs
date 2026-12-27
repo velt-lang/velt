@@ -158,13 +158,17 @@ impl Ctx<'_> {
         if !self.copies_checked || views.refused || !views.expected && !views.asked() {
             return ViewsFound::Assumed;
         }
+        let views_on = views.expected;
         let (accepted, all, extended) = self.accepted_views();
         // The hooks that keep an added key are demanded in a round that knows of one.
         let extends = !extended.is_empty() && !self.object_impls.views.extends;
         // `extends` may be on for a write that names its object, before a class is found.
         let classes = crate::extra_keys::added_classes(self, &extended);
-        let classes = more_than(&assumed.added_classes, classes);
+        let mut classes = more_than(&assumed.added_classes, classes);
         let tests = more_than(&assumed.view_tests, self.tested_writes());
+        if views_on && all && !accepted.is_empty() && !extends && tests.is_empty() {
+            classes = early::take_unasked(self, assumed, classes);
+        }
         let late = extends || !classes.is_empty();
         self.object_impls.views.accepted = accepted;
         self.object_impls.views.extended = extended;
@@ -173,6 +177,11 @@ impl Ctx<'_> {
             return assumed_now(&mut assumed.no_views);
         }
         if any && all && (late || !tests.is_empty() || !self.object_impls.views.expected) {
+            crate::timings::say(|| {
+                let first = !self.object_impls.views.expected;
+                let (c, t) = (assumed::told(&classes), assumed::told(&tests));
+                format!("views: first {first}, first to add a field {extends}, classes that gain one {c}, tested writes {t}")
+            });
             let mut more = !classes.is_empty() || !tests.is_empty();
             more |= !std::mem::replace(&mut assumed.views, true);
             more |= late && !std::mem::replace(&mut assumed.view_extends, true);
