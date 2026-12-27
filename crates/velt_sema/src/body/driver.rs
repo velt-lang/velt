@@ -365,6 +365,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     }
     super::once_errors::global_done(cx, d, mark.diags());
     recheck::leave_global(cx, d, closures);
+    super::expr::finish_class_objects(cx);
 }
 
 fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {
