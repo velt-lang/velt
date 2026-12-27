@@ -1,0 +1,60 @@
+# What the release compiler is trained on before it is built guided by the profile, and what the
+# gain is measured on (scripts/guided-build.py). A program per line, after what is done with it, in
+# that order:
+#   check    velt check
+#   debug    velt build
+#   edit     a changed line, then velt build and velt check
+#   packages the unit of std with the program's packages, then a changed line, velt build and velt
+#            check over it
+#   release  velt build --release
+#   editor   a session of the language server
+#   measure  not trained on: `guided-build.py measure` times it (with `packages`: also over that unit)
+# A program that is measured, here or in bench/, is never trained on. Programs need no network and
+# no database package.
+
+check,debug,edit,edit,release,editor  examples/apps/log-pipeline/src/main.velt
+check,debug,edit,edit,packages,release,editor  examples/apps/shop-api/src/main.velt
+check,debug,edit,edit                 examples/apps/notes-cli/src/main.velt
+check,debug,edit,edit                 examples/apps/redis-clone/src/main.velt
+check,debug,edit,edit,packages        examples/apps/actors/src/main.velt
+check,debug,edit,edit                 examples/bank.velt
+check,debug                           packages/velt-cli/src/main.velt
+
+# Small programs of the language and of std, as most first programs are.
+check,debug,edit                      tests/golden/m1/control.velt
+check,debug,edit                      tests/golden/m1/strings.velt
+check,debug,edit                      tests/golden/m2/arrays_maps.velt
+check,debug,edit,release              tests/golden/m2/classes.velt
+check,debug,edit                      tests/golden/m2/closures.velt
+check,debug,edit                      tests/golden/m2/generics.velt
+check,debug,edit                      tests/golden/m2/structs.velt
+check,debug,edit                      tests/golden/m3/async_basic.velt
+check,debug,edit                      tests/golden/m3/fs.velt
+check,debug,edit,release              tests/golden/m3/tasks.velt
+check,debug,edit                      tests/golden/lang/any_enum_unions.velt
+check,debug,edit                      tests/golden/lang/class_fields_any_left_out.velt
+check,debug,edit                      tests/golden/lang/iface_this_result.velt
+check,debug,edit                      tests/golden/lang/promise_value_converts_handlers.velt
+check,debug,edit                      tests/golden/lang/finally_jump_after_exit.velt
+check,debug,edit                      tests/golden/lang/virtual_call_defaults_computed.velt
+check,debug,edit                      tests/golden/std/streams_basic.velt
+check,debug,edit                      tests/golden/std/events_dispatch.velt
+check,debug,edit                      tests/golden/std/timers.velt
+check,debug,edit                      tests/golden/std/url.velt
+check,debug,edit                      tests/golden/std/json_replacer_nested_calls.velt
+check,debug,edit,release              tests/golden/std/collections.velt
+check,debug,edit                      tests/golden/std/btree_map.velt
+check,debug,edit,release              tests/golden/std/datetime.velt
+check,debug,edit,release              tests/golden/std/regex_group_chains.velt
+check,debug,edit                      tests/golden/std/map_set_iterator_helpers.velt
+check,debug,edit                      tests/golden/std/promise_combinators_order.velt
+check,debug,edit                      tests/golden/std/console_format.velt
+check,debug,edit                      tests/golden/std/int_checked_arith.velt
+check,debug,edit                      tests/golden/std/jsx_template.velt
+check,debug,edit                      tests/golden/std/concurrent_map_strings.velt
+
+# Two servers of the http-server package, a server that is a whole application, a small program.
+measure,packages                      examples/http_hello.velt
+measure,packages                      examples/todo_api.velt
+measure,packages                      examples/apps/chat/src/main.velt
+measure                               examples/wordfreq.velt
