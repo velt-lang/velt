@@ -802,22 +802,20 @@ fn check_renamed(src: &str, renamed: &[(&str, &str)]) -> String {
 
 /// A walk through `any` whose module is loaded without its hook is an internal error, as a
 /// missing iterator helper is, not a loop that runs no step or a spread that gives the `any`
-/// back (#2197): `anyWalk` and `anyValues` renamed in std, a check with a loader.
+/// back (#2197): `anyWalk` or `anyGenValues` renamed in std, a check with a loader.
 #[test]
 fn a_walk_through_any_missing_from_its_module_is_an_ice() {
-    let src = format!(
-        "{ITERATION}function main() {{\n  const a: any = [1, 2, 3];\n  let n = 0;\n  \
-         for (const x of a) {{\n    n += 1;\n  }}\n  const b: any[] = [...a];\n  \
-         console.log(n, b.length);\n}}\n"
-    );
-    let err = check_renamed(
-        &src,
-        &[
-            ("std/lang/hooks/any_walk", "function anyWalk("),
-            ("std/lang/hooks/any_values", "function anyValues("),
-        ],
-    );
-    for hook in ["anyWalk", "anyValues"] {
+    let walks = "for (const x of a) { n += 1; }";
+    let spreads = "const b: any[] = [...a]; n = b.length;";
+    for (hook, module, code) in [
+        ("anyWalk", "std/lang/hooks/any_walk", walks),
+        ("anyGenValues", "std/lang/hooks/any_generators", spreads),
+    ] {
+        let src = format!(
+            "{ITERATION}function main() {{\n  const a: any = [1, 2, 3];\n  let n = 0;\n  {code}\n  \
+             console.log(n);\n}}\n"
+        );
+        let err = check_renamed(&src, &[(module, &format!("function {hook}("))]);
         assert!(
             err.contains(&format!("ICE: std's `{hook}`")),
             "no internal error for the missing `{hook}`:\n{err}"
