@@ -15,7 +15,8 @@ fn the_examples_of_the_packages_check() {
             continue;
         };
         for example in examples.map(|e| e.unwrap().path()) {
-            if example.extension().is_none_or(|e| e != "velt") || example.ends_with("package.velt") {
+            if example.extension().is_none_or(|e| e != "velt") || example.ends_with("package.velt")
+            {
                 continue;
             }
             let out = Command::new(env!("CARGO_BIN_EXE_velt"))
