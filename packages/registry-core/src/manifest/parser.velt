@@ -225,7 +225,7 @@ class Parser {
       data = new Data(DataKind.Str, t.text, false, [], []);
     } else if (t.kind == TokenKind.Num) {
       this.at++;
-      data = new Data(DataKind.Num, t.text, false, [], []);
+      data = new Data(DataKind.Num, t.text + t.suffix, false, [], []);
     } else if (t.is(TokenKind.Word, "true") || t.is(TokenKind.Word, "false")) {
       this.at++;
       data = new Data(DataKind.Bool, "", t.text == "true", [], []);
