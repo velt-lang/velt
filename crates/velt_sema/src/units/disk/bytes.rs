@@ -1,5 +1,5 @@
-//! The bytes of a unit on disk, mapped: its checksum reads them all once where the system keeps
-//! them (reading the file copied 25 MB first), and the tables decode an entry on its first use.
+//! The bytes of a unit on disk, mapped: reading the file would copy all 25 MB before anything of it
+//! is decoded, and the tables decode an entry on its first use.
 //!
 //! A unit is written under another name and renamed into place, and velt never writes into one that
 //! is there, so a mapped one keeps its bytes when it is replaced or removed. (Windows refuses both
