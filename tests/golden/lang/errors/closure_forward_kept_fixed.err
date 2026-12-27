@@ -1,1 +1,2 @@
-closure_forward_kept_fixed.velt:27:12: error: cannot move `cb` here: `k` is already borrowed by this call
+closure_forward_kept_fixed.velt:20:12: error: cannot move `cb` here: `k` is already borrowed by this call
+closure_forward_kept_fixed.velt:26:12: error: cannot move `other` here: `k` is already borrowed by this call
