@@ -72,6 +72,20 @@ pub(super) fn unsettled(sess: &Session, start: SystemTime, missing: &[&Path]) ->
         || dirs.iter().filter(|d| recent(d)).any(came)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// For a test: what to do once the kept check has refused the files a reload read.
+    static ON_REFUSED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The kept check refused what this thread's reload read: does what a test asked for then.
+#[cfg(test)]
+pub(super) fn refused() {
+    if let Some(f) = ON_REFUSED.with(|f| f.borrow_mut().take()) {
+        f();
+    }
+}
+
 fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).ok()?.modified().ok()
 }
@@ -181,7 +195,11 @@ mod tests {
             details: false,
         };
         // As `velt dev` builds the first version: like those after it.
-        let mut sess = cold_session(flags, &velt_vir::CountedSeed::default());
+        let mut sess = cold_session(
+            flags,
+            &velt_vir::CountedSeed::default(),
+            &Default::default(),
+        );
         let first = crate::driver::compile_for_jit(&mut sess, &opts).expect("v1");
         let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
         session.load(&first).expect("load");
@@ -197,6 +215,7 @@ mod tests {
             kept_lowering: None,
             dev_program: None,
             ahead: Default::default(),
+            closures: sess.closures.take().unwrap_or_default(),
         };
         std::fs::write(&main, read).unwrap();
         let mut reload = |load: &dyn Fn() -> Result<(), String>| {
@@ -230,6 +249,80 @@ mod tests {
         written_during_a_reload(&program("half"), &program("two"), true);
     }
 
+    const QUIET: Report = Report {
+        verbose: false,
+        details: false,
+    };
+
+    /// The program `text` in a directory of its own, running, with what `velt dev` keeps of it.
+    fn kept(text: &str) -> (tempfile::TempDir, BuildOptions, DevSession, Carried) {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("main.velt");
+        std::fs::write(&main, text).unwrap();
+        let opts = BuildOptions {
+            input: main,
+            ..BuildOptions::default()
+        };
+        let mut sess = cold_session(
+            QUIET,
+            &velt_vir::CountedSeed::default(),
+            &Default::default(),
+        );
+        let first = crate::driver::compile_for_jit(&mut sess, &opts).expect("v1");
+        let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
+        session.load(&first).expect("load");
+        let own = crate::dev::edits::Snapshot::of_build(&sess, &opts.input);
+        let carried = Carried {
+            seed: sess.counted_seed.take(),
+            own: Some(own.clone()),
+            interfaces: sess.interfaces.take(),
+            kept: sess.kept.take(),
+            kept_own: Some(own),
+            kept_files: Some(crate::driver::copy_files(&sess.sm)),
+            warm: true,
+            warm_reloads: 0,
+            kept_lowering: sess.kept_lowering.take(),
+            dev_program: Some(first).zip(sess.debug_kept.take()),
+            ahead: Default::default(),
+            closures: sess.closures.take().unwrap_or_default(),
+        };
+        (dir, opts, session, carried)
+    }
+
+    /// A file read while it is being written, which the kept check refuses, is not built cold: the
+    /// reload begins again with the whole file, from what was kept.
+    #[test]
+    fn a_file_half_written_is_not_built_cold() {
+        let (dir, opts, mut session, mut carried) = kept(&program("one"));
+        let main = dir.path().join("main.velt");
+        let whole = program("two");
+        // Another definition: refused.
+        std::fs::write(&main, whole.replace("word", "other")).unwrap();
+        ON_REFUSED.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move || std::fs::write(&main, whole).unwrap()));
+        });
+        let mut reload = |carried: &mut Carried| {
+            attempt(
+                &mut session,
+                &opts,
+                QUIET,
+                carried,
+                (&[], false),
+                |_| Ok(()),
+            )
+        };
+        assert!(reload(&mut carried).is_none());
+        ON_REFUSED.with(|f| assert!(f.borrow().is_none(), "the half was read and refused"));
+        // A cold build would have replaced what is kept, and be ahead of the running version.
+        assert!(carried.ahead.is_none() && carried.dev_program.is_some());
+        let done = reload(&mut carried);
+        assert!(
+            matches!(done, Some(Reloaded::Swapped { functions: 1, .. })),
+            "{done:?}"
+        );
+        assert_eq!(carried.warm_reloads, 1);
+    }
+
     /// A version overtaken by the next save leaves what the warm path keeps: the next save is
     /// checked and lowered from it, and the running program takes in what both changed.
     #[test]
@@ -242,38 +335,11 @@ mod tests {
                  async function main() {{ console.log(f(1), g(), h()); await sleep(1); }}\n"
             )
         };
-        let dir = tempfile::tempdir().unwrap();
+        let (dir, opts, mut session, mut carried) = kept(&text("n + 1", "one", "a"));
         let main = dir.path().join("main.velt");
-        std::fs::write(&main, text("n + 1", "one", "a")).unwrap();
-        let opts = BuildOptions {
-            input: main.clone(),
-            ..BuildOptions::default()
-        };
-        let flags = Report {
-            verbose: false,
-            details: false,
-        };
-        let mut sess = cold_session(flags, &velt_vir::CountedSeed::default());
-        let first = crate::driver::compile_for_jit(&mut sess, &opts).expect("v1");
-        let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
-        session.load(&first).expect("load");
-        let own = crate::dev::edits::Snapshot::of_build(&sess, &opts.input);
-        let mut carried = Carried {
-            seed: sess.counted_seed.take(),
-            own: Some(own.clone()),
-            interfaces: sess.interfaces.take(),
-            kept: sess.kept.take(),
-            kept_own: Some(own),
-            kept_files: Some(crate::driver::copy_files(&sess.sm)),
-            warm: true,
-            warm_reloads: 0,
-            kept_lowering: sess.kept_lowering.take(),
-            dev_program: Some(first).zip(sess.debug_kept.take()),
-            ahead: Default::default(),
-        };
         let mut save = |carried: &mut Carried, now: &str, next: Option<&str>| {
             std::fs::write(&main, now).unwrap();
-            attempt(&mut session, &opts, flags, carried, (&[], false), |_| {
+            attempt(&mut session, &opts, QUIET, carried, (&[], false), |_| {
                 if let Some(next) = next {
                     std::fs::write(&main, next).unwrap();
                 }

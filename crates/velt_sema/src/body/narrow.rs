@@ -275,7 +275,7 @@ impl FnCx<'_, '_> {
             return vec![Fact::NonNull(l)];
         }
         if super::expr::member::member_view(e).is_some() || self.keyed_view(e).is_some() {
-            return self.field_token(e).map(Fact::NonNull).into_iter().collect();
+            return self.tested_path(e).map(Fact::NonNull).into_iter().collect();
         }
         self.chain_facts(e)
     }
@@ -313,7 +313,7 @@ impl FnCx<'_, '_> {
                 };
                 let token = match self.nullable_local(other) {
                     Some(l) => Some(l),
-                    None => self.field_token(other),
+                    None => self.tested_path(other),
                 };
                 return match token {
                     Some(l) => (vec![], vec![Fact::Excludes(l, which)]),
@@ -322,7 +322,7 @@ impl FnCx<'_, '_> {
             }
             return match self.nullable_local(other) {
                 Some(l) => (vec![], vec![Fact::NonNull(l)]),
-                None => match self.field_token(other) {
+                None => match self.tested_path(other) {
                     Some(t) => (vec![], vec![Fact::NonNull(t)]),
                     None => (vec![], vec![]),
                 },
@@ -621,8 +621,7 @@ impl FnCx<'_, '_> {
 
     /// A named local of the current function: (local, is `T | null`, `T`).
     pub(super) fn local_with_members(&mut self, e: &ast::Expr) -> Option<(LocalId, bool, TyId)> {
-        let l = self.named_local(e)?;
-        let ty = self.local_ty(l);
+        let (l, ty) = self.tested_local(e)?;
         Some(match self.cx.ty.core(ty) {
             Some(p) => (l, true, p),
             None => (l, false, ty),
@@ -639,8 +638,8 @@ impl FnCx<'_, '_> {
     /// Is `e` (a variable or a path of fields) of an option type without nothing `word`
     /// (`"null"` / `"undefined"`)?
     fn lacks_nothing(&mut self, e: &ast::Expr, word: &str) -> bool {
-        let ty = match self.named_local(e) {
-            Some(l) => Some(self.local_ty(l)),
+        let ty = match self.tested_local(e) {
+            Some((_, t)) => Some(t),
             None => self.peek_ty(e),
         };
         ty.and_then(|t| self.cx.ty.nothing_of(t))
@@ -651,8 +650,8 @@ impl FnCx<'_, '_> {
     }
 
     fn three_state_operand(&mut self, e: &ast::Expr) -> bool {
-        let ty = match self.named_local(e) {
-            Some(l) => Some(self.local_ty(l)),
+        let ty = match self.tested_local(e) {
+            Some((_, t)) => Some(t),
             None => self.peek_ty(e),
         };
         ty.is_some_and(|t| self.is_three_state(t))
@@ -661,10 +660,10 @@ impl FnCx<'_, '_> {
     /// `x` naming a `T | null` local, or the token of such a module variable
     /// (`global_narrow`).
     fn nullable_local(&mut self, e: &ast::Expr) -> Option<LocalId> {
-        let Some(l) = self.named_local(e) else {
+        let Some((l, ty)) = self.tested_local(e) else {
             return self.nullable_global(e);
         };
-        self.cx.ty.opt_payload(self.local_ty(l)).map(|_| l)
+        self.cx.ty.opt_payload(ty).map(|_| l)
     }
 
     /// `x` / `this` naming a local of the current function. Inside a closure, a variable of an

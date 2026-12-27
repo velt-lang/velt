@@ -13,6 +13,8 @@ use crate::defs::ThrowSrc;
 use crate::hir::{self, ExprKind as H, LocalId, StmtKind as S, TyId};
 use crate::throws::ThrowCheck;
 
+mod untested;
+
 impl FnCx<'_, '_> {
     pub(crate) fn throw_expr(&mut self, e: &ast::Expr, span: Span) -> hir::Expr {
         // `throw null` (or `undefined`), which no type of its own holds: an `unknown` value, as
@@ -241,7 +243,11 @@ impl FnCx<'_, '_> {
                 let rethrown = only_rethrown(blk, &n.name)
                     || c.catch && c.keep && !fault && self.cx.is_common_error(ety);
                 let std = self.cx.scopes[self.module].is_std;
-                if rethrown || !std && !self.cx.fn_sites.user_vars {
+                if !rethrown && !std && !untested::tested(blk, &n.name) {
+                    self.f.untested.push(l);
+                }
+                if rethrown || !std && (!self.cx.fn_sites.user_vars || self.f.untested.contains(&l))
+                {
                     self.f.caught.push((l, srcs, rethrown));
                 }
                 if self.cx.any_type() == Some(ety)
@@ -269,7 +275,7 @@ impl FnCx<'_, '_> {
         (local, hb)
     }
 
-    /// `throw e` of a `catch` variable `e` used only that way (so never narrowed: its type is
+    /// `throw e` of a `catch` variable `e` that nothing tests (so never narrowed: its type is
     /// what the `try` body throws, whatever the sets are in this check): besides the type of
     /// `e` (what the body was known to throw when it was checked), it throws what the body's
     /// sources throw in the final inference. The two agree once inference is done (the `catch`
@@ -281,7 +287,8 @@ impl FnCx<'_, '_> {
         let H::Local(l, _) = &h.kind else {
             return;
         };
-        let found = (self.f.caught.iter()).find(|(c, _, only)| c == l && *only);
+        let untested = self.f.untested.contains(l);
+        let found = (self.f.caught.iter()).find(|(c, _, only)| c == l && (*only || untested));
         let Some((_, srcs, _)) = found.cloned() else {
             return;
         };

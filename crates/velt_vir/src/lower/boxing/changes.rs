@@ -34,6 +34,7 @@ impl Boxing {
             any_try_writes,
             any_members,
             fn_props,
+            fn_views,
             any_has,
             any_delete,
             array_owners,
@@ -85,7 +86,8 @@ impl Boxing {
             gen_types,
             iface_traced,
             env_traced,
-            weak_envs
+            weak_envs,
+            closures_traced
         );
         out.join(", ")
     }

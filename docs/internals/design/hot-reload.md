@@ -103,7 +103,7 @@ small per-architecture trampoline that jumps through it. In dev builds every ref
 **entry point** resolves to its trampoline: direct calls and function addresses (vtable slots,
 closure code pointers, function values). Each reload JIT-compiles the changed functions into a
 new module and stores the new code pointers into the slots. Old code is never freed during a
-session; after 200 swaps the host restarts to reclaim it.
+session; after 200 swaps, once they keep 128 MB between them, the host restarts to reclaim it.
 
 **What counts as the same type.** A definition both versions have is compared by what the source
 says of it (velt_vir `lower/boxing/shapes.rs`): a class's, `struct`'s or interface's fields with
@@ -136,7 +136,7 @@ finish on the old code: the right behavior for a server.
 key. It restarts when a type changed whose values may be alive ("What counts as the same type"), a
 closure's environment layout changed, a function's signature changed (old frames would call the new
 code with the old ABI), `main`'s already-executed part changed, a key that live data may still
-reference disappeared, closures were renumbered, an ambiguous key changed, or a value would be
+reference disappeared, a closure has the number of another, an ambiguous key changed, or a value would be
 represented differently (a class one version counts and the other does not, closures that gain or
 lose an identity). Everything else swaps: function bodies, handler logic, new functions and types,
 string and constant changes, and async bodies (through pinning). Module state is kept, but for the
@@ -144,7 +144,7 @@ values whose initializers changed, which are made again (decision 2).
 
 **Stable function keys.** A function's key does not depend on compilation order: generic
 instances spell out their type arguments (`sum<i64>`), glue is keyed by its type's name, and
-closures are `<fn>::{closure#N}` (stable while the closures in a function keep their order).
+closures are `<fn>::{closure#N}`, which each keeps over the versions (below).
 A type is spelled by what it is made of, never by a number a check gave it, and a larger part of it
 that is mentioned again is written once: `{ p: #0={ … }; q: #0 }` (velt_vir
 `lower/type_spelling.rs`).
@@ -183,6 +183,9 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    - A function that differs only in how it reaches std's hooks, in the program or in the hook
      library (veltc `prebuilt_jit.rs`), makes the values it made before and starts nothing again
      (`FunctionFacts::makes`): the reload that takes the library compiles many of std's again.
+     Code that calls a hook may differ by more, as such a call can't unwind through the library's
+     entry; where that would restart the program (`main` is such code), the reload is built again
+     without the library, which the next start takes (`prebuilt_jit.rs` `decline`).
    - What an initializer did outside its value, it does again (a second registration in another
      module's list, a second connection), when it runs again; the others do nothing. An imported
      module's top-level statements that would run again restart the program (`top-level statements
@@ -199,7 +202,8 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    - A replaced value is not dropped: code that runs since before the save may hold it uncounted,
      as nothing assigns a module `const`. So that this is bounded, a save that would replace one
      when the process has grown by 512 MB since the first was replaced restarts it (`reclaiming the
-     memory of replaced module-level values`).
+     memory of replaced module-level values`). Not with `VELT_DEV_VERIFY=1`, whose cold builds
+     take more than that.
 
    An edit that changes the layout (a module-level `let`
    added or removed, a slot whose type changes) restarts (`module state gained a slot`, `module
@@ -266,14 +270,23 @@ order, each with its message:
 | a signature changed | `the signature of greet changed` |
 | one of `main`'s keys changed | `main changed (it already ran)` |
 | a key whose address was taken disappeared, or is used no more (a warm version keeps it) | `f was removed, but live values may still call it` |
-| the number of closures in a function changed, and an existing one with it; or one's code is now what another one's was (two changed places, or the first went and one came after the last) | `closures in f were added or reordered` |
+| a closure's code is now what another one's of its function was (the names below were not kept) | `closures in main were added or reordered` |
 
 Otherwise the changed and new keys are compiled, plus every function that refers to a recompiled
 pinned function, plus the functions the module state's block is reached through when an
 initializer runs again (decision 2).
 
-A closure that moved and was edited in the same save can't be told from an edit, where a function has
-as many closures as before: it swaps, and a value made before runs what has its closure's number now.
+**Closures keep their numbers.** A new version's closures are numbered in the order of the source by
+the check, and renamed before it is lowered (velt_sema `closure_names.rs`): one with the text and the
+captures of one the version before had takes that one's number, wherever it is now; one declared by
+the same name (`const tick = () => …`, the only one of that name in the function) is that one, edited;
+and so is one that is the only closure edited, added or taken out between the same two neighbours
+directly in the same closure (an edit of a handler is one of the closure around it as well, and each
+is told where it stands). Any other gets a number no version has used in that function. So a closure written before others leaves
+them alone, and a value made before runs its own code. One taken out restarts the program, as a live
+value may still call it, and one that may be either of two counts as taken out: a handler without a
+name that is edited in the save that also writes another beside it. The warm and the cold check of a
+save are given the same numbers.
 
 **Supervisor and host** ([rt_abi_async.md §13](../contracts/rt_abi_async.md)): after `go`, the
 host keeps its build-report connection; on a change the supervisor sends `reload` there, the host

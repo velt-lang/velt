@@ -134,7 +134,10 @@ export class Pool<K extends Comparable<K>, V> {
   /** 0 while the root is a leaf. */
   height: u32 = 0;
   size: usize = 0;
-  /** Counts changes to the set of keys: `forEach` seeks again when it moved. */
+  /**
+   * Counts changes to the set of keys, over a `clear` too: `forEach` seeks again when it moved, and
+   * a search stops (`unchangedSince`).
+   */
   edits: u64 = 0;
   /** The descent of the last `findLeaf`, root first: the inner nodes and the slot taken in each. */
   pathNodes: u32[] = [];
@@ -148,6 +151,8 @@ export class Pool<K extends Comparable<K>, V> {
    */
   heldKeys: K[] = [];
   heldVals: V[] = [];
+  /** How many descents were recorded: the number of the one in `pathNodes` (`ownPath`). */
+  paths: u64 = 0;
 
   // ─────────────── searching ───────────────
 
@@ -195,7 +200,10 @@ export class Pool<K extends Comparable<K>, V> {
       // Keys with an encoding (no NaN among them) by `<`, one compare; others by `compareTo`,
       // which orders a float NaN.
       const k = this.innerKeys[base + mid];
-      if (t.hasInlineKey() ? t < k : t.compareTo(k) < 0) {
+      const edits = this.edits;
+      const below = t.hasInlineKey() ? t < k : t.compareTo(k) < 0;
+      this.unchangedSince(edits);
+      if (below) {
         hi = mid;
       } else {
         lo = mid + 1;
@@ -226,14 +234,17 @@ export class Pool<K extends Comparable<K>, V> {
 
   /**
    * The leaf whose range holds `t` (`win` its window), recording the descent in `pathNodes` /
-   * `pathSlots`.
+   * `pathSlots`. After the compares that follow, and before the path is used, its number (`paths`)
+   * goes to `ownPath`.
    */
   findLeaf(t: K, win: Window): u32 {
+    const path = ++this.paths;
     this.pathNodes.truncate(0);
     this.pathSlots.truncate(0);
     let node = this.root;
     for (let h = this.height; h > 0; h--) {
       const slot = this.innerSlot(node, t, win);
+      this.ownPath(path);
       this.pathNodes.push(node);
       this.pathSlots.push(slot);
       node = this.innerKids[(node as usize) * F + slot];

@@ -211,8 +211,12 @@ impl Ctx<'_> {
             }
         }
         let targets = views.targets.clone();
-        let sources = self.object_impls.sources.clone();
-        let open = !targets.is_empty() && sources.into_iter().any(|s| self.has_open_field(s));
+        let mut sources = vec![];
+        if !targets.is_empty() {
+            sources.clone_from(&self.object_impls.sources);
+            self.own_sources(&mut sources);
+        }
+        let open = sources.into_iter().any(|s| self.has_open_field(s));
         let mut wide = Holders::default();
         for t in targets {
             if !out.contains(&t)

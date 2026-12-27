@@ -440,7 +440,7 @@ fn shard_of(key: &Key) -> usize {
     usize::from(key.0[0]) % SHARDS
 }
 
-fn now_minutes() -> u32 {
+pub(crate) fn now_minutes() -> u32 {
     crate::minutes(SystemTime::now())
 }
 

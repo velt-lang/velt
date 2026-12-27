@@ -1,0 +1,79 @@
+// velt/lang/hooks (internal): the own members of a class held as `any` that are not enumerable
+// (#7414): `length`, `name` and `prototype`, its static methods and its static accessors. The
+// class's object lists them (velt_sema `class_statics.rs`, `CLASS_MEMBERS`); a class without static
+// members, any other function and a value of std list none.
+
+import { CLASS_MEMBERS } from "./keys";
+import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+
+/**
+ * What the function `f` lists: how many arguments its constructor takes, then a kind and a name for
+ * each of its static methods (`m`, or `r` for one that `any` can't give) and accessors (`g`, `s`,
+ * `b` for both), a NUL after each; "" for none.
+ */
+export function classMembers(f: any): string {
+  const listed = f[CLASS_MEMBERS];
+  return typeof listed === "string" ? listed as string : "";
+}
+
+/**
+ * The byte of the kind the static method or accessor `k` has in the list `of`; 0 for none. Read in
+ * place: `Object.hasOwn` asks this.
+ */
+export function classMember(of: string, k: string): u8 {
+  const n = strByteLen(of) as u64;
+  const len = strByteLen(k) as u64;
+  let at = pastNul(of, 0, n);
+  while (at < n) {
+    const kind = strByteAt(of, at);
+    at += 2;
+    let i: u64 = 0;
+    // A name has no NUL in it, so one in `k` ends the comparison too.
+    while (i < len && strByteAt(of, at + i) !== 0 && strByteAt(of, at + i) === strByteAt(k, i)) {
+      i += 1;
+    }
+    at += i;
+    if (i === len && strByteAt(of, at) === 0) {
+      return kind;
+    }
+    at = pastNul(of, at, n);
+  }
+  return 0;
+}
+
+/** The place after the first NUL in `of` from `at` on (`n`, its length, when there is none). */
+function pastNul(of: string, at: u64, n: u64): u64 {
+  let i = at;
+  while (i < n && strByteAt(of, i) !== 0) {
+    i += 1;
+  }
+  return i + 1;
+}
+
+/** How many arguments the constructor of the class that lists `of` takes. */
+export function classLength(of: string): number {
+  let n: u64 = 0;
+  for (let i: u64 = 0; strByteAt(of, i) !== 0; i++) {
+    n = n * 10 + ((strByteAt(of, i) - 0x30) as u64);
+  }
+  return n as number;
+}
+
+/** Adds the own keys of the function `f` that are not enumerable to `out`, in Node's order. */
+export function classKeys(f: any, out: (string | symbol)[]): void {
+  const of = classMembers(f).split("\0");
+  if (of.length < 2) {
+    return;
+  }
+  out.push("length", "name", "prototype");
+  for (let i = 1; i + 1 < of.length; i += 2) {
+    if (!everyFunctionHas(of[i + 1])) {
+      out.push(of[i + 1]);
+    }
+  }
+}
+
+/** Is `k` a key that `classKeys` gives first, though the class may have a static member of the name? */
+export function everyFunctionHas(k: string): boolean {
+  return k === "length" || k === "name";
+}

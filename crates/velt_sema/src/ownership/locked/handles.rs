@@ -13,6 +13,7 @@ pub(super) fn is_handle(cx: &mut Ctx, s: &Summaries, t: crate::hir::TyId, depth:
     if depth > 8 {
         return false;
     }
+    let t = cx.brand_base(t).unwrap_or(t);
     if cx.is_copy(t) || cx.is_string_value(t) {
         return true;
     }

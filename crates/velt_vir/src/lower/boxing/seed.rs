@@ -161,7 +161,7 @@ const UNSEEDED_SETS: [&str; 3] = [
 ];
 
 /// How many [`CountedSeed::flags`] there are: [`FLAGS`] names each, and `with_seed` sets each.
-const FLAG_COUNT: usize = 23;
+const FLAG_COUNT: usize = 24;
 
 /// What each of [`CountedSeed::flags`] decides, program-wide, about live values or the tables
 /// they point at.
@@ -189,6 +189,7 @@ const FLAGS: [&str; FLAG_COUNT] = [
     "the scoped many-threads walk of values that can hold cycles",
     "functions whose call can't be made held as `any`",
     "what a function made from an `any` with properties is as an `any`",
+    "whether a `with` takes the module lock for the record view of a function",
 ];
 
 impl CountedSeed {
@@ -318,6 +319,7 @@ impl Cx<'_> {
             any_try_writes,
             any_members,
             fn_props,
+            fn_views,
             any_has,
             shared_fns,
             cycle_walks,
@@ -354,6 +356,8 @@ impl Cx<'_> {
             env_traced,
             // Not seeded: found again by each lowering, like the weak sets.
             weak_envs: _,
+            // Said by `env_traced` (`with_seed`).
+            closures_traced: _,
             built_classes,
             iface_traced,
             class_instances: _,
@@ -414,6 +418,7 @@ impl Cx<'_> {
             cycle_walks.get(),
             any_never_calls.get(),
             callable_anys.get(),
+            fn_views.get(),
         ];
         let proxies = proxies_anywhere.get() && lock_values.is_empty();
         let held = [
@@ -565,7 +570,9 @@ impl Cx<'_> {
                 of.sort_by_key(|&(i, t)| (i, t.0));
             }
             b.iface_traced.set(tables);
-            b.env_traced.set(self.envs_of_seed(&seed.envs, &tys, &defs));
+            let envs = self.envs_of_seed(&seed.envs, &tys, &defs);
+            b.closures_traced.set(!envs.is_empty());
+            b.env_traced.set(envs);
         }
         // Not the recursive object types (1): `Boxing::initial` finds them.
         let d = |i: usize, what: HoldsDefs| named_defs(seed.defs.get(i), what);
@@ -606,6 +613,7 @@ impl Cx<'_> {
             &mut b.cycle_walks,
             &mut b.any_never_calls,
             &mut b.callable_anys,
+            &mut b.fn_views,
         ];
         for (flag, &seeded) in flags.into_iter().zip(&seed.flags) {
             *flag |= seeded;

@@ -1,0 +1,16 @@
+written {"default":2,"k":6}
+unknown {"default":2,"k":6}
+any {"default":2,"k":6}
+number {"default":3,"k":"n"}
+string {"default":"s","k":[1]}
+another generic type {"default":2,"k":6}
+optional, there {"a":1,"b":2,"c":3}
+optional, absent {"b":2,"c":3}
+nested {"id":"x","inner":{"default":null,"deep":true},"more":1}
+two parameters {"first":[1],"second":"t","third":3}
+array [{"default":1,"k":1},{"default":"b","l":2}]
+in a class {"default":2,"k":6}
+later {"default":2,"k":6}
+4
+default,k true 6
+spread {"default":2,"k":6}
