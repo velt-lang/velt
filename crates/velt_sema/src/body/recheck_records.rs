@@ -213,6 +213,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         drop_orphan(cx, *d);
     }
     // The closures are created again, in order, under the names they had.
+    unname(cx, &own_closures);
     renumber(cx, &own_closures, &kept);
     // What the checks recorded by the place of an expression inside the bodies: the new bodies
     // record their own, and an old place left behind would be read for whatever is now there.
