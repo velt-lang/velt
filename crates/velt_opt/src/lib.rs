@@ -328,6 +328,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             plan.run_all(program, t);
         }
         OptLevel::Speed => {
+            let disposes = borrowed_copies::counted::disposes(program);
             t.time("dead_funcs", || dead_funcs::run(program));
             t.time("gated_clones", || gated_clones::run(program));
             // Once before inlining as well: an array is still one value there, whose length
@@ -473,7 +474,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 t.time("simplify_cfg", || simplify_cfg::run(func));
                 t.time("dce", || dce::run(&program.aggs, func));
             }
-            let borrowed = t.time("borrowed_copies", || borrowed_copies::counted::run(program));
+            let borrowed = t.time("borrowed_copies", || {
+                borrowed_copies::counted::run(program, disposes)
+            });
             let changed = (program.funcs.iter_mut().zip(borrowed)).filter(|(_, b)| *b);
             for (func, _) in changed.filter(|(f, _)| served.optimizes(f)) {
                 // The releases' tests now branch to one block either way.

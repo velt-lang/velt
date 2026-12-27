@@ -228,7 +228,7 @@ fn ended(ends: Ends, catches: bool, returns: bool) -> bool {
     let mut pb = k.pb;
     let f = pb.add(fb.finish());
     let mut p = pb.finish();
-    run(&mut p);
+    run(&mut p, false);
     assert_valid(&p);
     let stores = (p.funcs[f.0 as usize].blocks.iter().flat_map(|b| &b.stmts))
         .filter(
