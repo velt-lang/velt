@@ -174,8 +174,15 @@ fn note_cycles(cx: &mut Ctx) {
 /// `any`, or a class those lead to, holds an `any` itself, which may hold any of them, or an object
 /// that keeps one ([`keeps_source`])?
 fn through_dynamic(cx: &Ctx, held_by: &Implementers) -> bool {
-    let held: Vec<TyId> = cx.lazy.dyn_held.iter().copied().collect();
-    let (mut todo, _) = classes_in(cx, held_by, held);
+    // An `any` converted to another holds nothing by itself.
+    let itself = |&t: &TyId| cx.dynamic(cx.ty.opt_payload(t).unwrap_or(t)).is_some();
+    let held = cx.lazy.dyn_held.iter().copied();
+    let held: Vec<TyId> = held.filter(|t| !itself(t)).collect();
+    let (mut todo, dynamic) = classes_in(cx, held_by, held);
+    if dynamic {
+        // A record, an array or an object literal with an `any` in it: it may be put into itself.
+        return true;
+    }
     let mut met = FxHashSet::default();
     while let Some(d) = todo.pop() {
         if !met.insert(d) {

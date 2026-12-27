@@ -1,0 +1,8 @@
+// check: no leaks
+// An array that holds itself through an `unknown` is freed, where nothing else of the
+// program is on a cycle: no class is, and the value is what leads to itself.
+for (let i = 0; i < 100; i++) {
+  const xs: unknown[] = ["x" + i];
+  xs.push(xs);
+}
+console.log("done");

@@ -1,0 +1,8 @@
+// check: no leaks
+// A record that holds itself through an `unknown` is freed, where nothing else of the
+// program is on a cycle: no class is, and the value is what leads to itself.
+for (let i = 0; i < 100; i++) {
+  const m: Record<string, unknown> = { name: "m" + i };
+  m["self"] = m;
+}
+console.log("done");

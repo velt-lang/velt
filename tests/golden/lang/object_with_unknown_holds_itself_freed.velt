@@ -1,0 +1,12 @@
+// check: no leaks
+// An object that holds itself through an `unknown` is freed, where nothing else of the
+// program is on a cycle: no class is, and the value is what leads to itself.
+interface Node {
+  name: string;
+  next: unknown;
+}
+for (let i = 0; i < 100; i++) {
+  const n: Node = { name: "n" + i, next: null };
+  n.next = n;
+}
+console.log("done");
