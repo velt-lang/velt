@@ -12,9 +12,14 @@ use std::path::Path;
 /// The rounds of the check of whole programs `velt check` runs with `args` in `dir`, by name (the
 /// source generators' own check has its rounds too), and what it printed.
 fn rounds(dir: &Path, args: &[&str]) -> (Vec<String>, String) {
+    rounds_of(dir, "check", args)
+}
+
+/// [`rounds`] of `velt <command>`.
+fn rounds_of(dir: &Path, command: &str, args: &[&str]) -> (Vec<String>, String) {
     let home = tempfile::tempdir().unwrap();
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .arg("check")
+        .arg(command)
         .args(args)
         .current_dir(dir)
         .env("VELT_HOME", home.path())
@@ -24,7 +29,10 @@ fn rounds(dir: &Path, args: &[&str]) -> (Vec<String>, String) {
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert!(out.status.success(), "velt check {args:?} failed:\n{err}");
+    assert!(
+        out.status.success(),
+        "velt {command} {args:?} failed:\n{err}"
+    );
     // `velt-sema:   round: first   1.2 ms  x1`: the totals, one line per kind of round.
     let names = (err.lines())
         .filter_map(|l| l.strip_prefix("velt-sema:   round: "))
@@ -136,4 +144,39 @@ console.log(keys.press("Escape"), keys.press("Enter"), held(keys.state).open);
 "#;
     std::fs::write(dir.path().join("generic.velt"), program).unwrap();
     checked_once(dir.path(), &["generic.velt"]);
+}
+
+/// A build looks for the cycle collector too, which `velt check` has no use for: a method called
+/// through an `any` with a callback needs it, which is known before the closures made for such calls
+/// are. (Its other rounds are for what the calls throw.)
+#[test]
+fn a_build_finds_the_collector_a_callback_through_any_needs_in_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = |callback: &str| {
+        format!(
+            "class P {{
+  load<T>({callback}): Promise<T> | null {{
+    return f ? f() : null;
+  }}
+}}
+async function main() {{
+  const r: any = new P();
+  await r.load(async () => {{}});
+}}
+main();
+"
+        )
+    };
+    for callback in [
+        "f: () => Promise<T>",
+        "f?: () => Promise<T>",
+        "f: (() => Promise<T>) | null",
+    ] {
+        std::fs::write(dir.path().join("main.velt"), program(callback)).unwrap();
+        let args = ["main.velt", "--emit", "obj", "-o", "main.o"];
+        let (names, err) = rounds_of(dir.path(), "build", &args);
+        assert!(!names.is_empty(), "no round in the timings:\n{err}");
+        let late = names.iter().any(|n| n == "known too late");
+        assert!(!late, "{callback}: {names:?}");
+    }
 }

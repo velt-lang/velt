@@ -20,10 +20,10 @@ use velt_syntax::ast;
 const FEW_FOR_BUILD: (usize, usize) = (600, 400);
 
 /// The same for a `velt check`, which knows of most of them what a program asks. Checks after an edit,
-/// whole and by the unit in ms: of 1 function 42 and 61, 75: 64 and 74, 112: 67 and 73, 123: 76 and 77,
-/// 138: 130 and 78, 150: 87 and 71, 205: 110 and 76. By the unit that of 75 leaves 53, that of 150 56,
-/// and one that uses nothing 0.
-const FEW_FOR_CHECK: (usize, usize) = (120, 50);
+/// whole and by the unit in ms: of 1 function 42 and 61, 75: 64 and 74, 101: 79 and 77, 112: 67 and 73,
+/// 123: 76 and 77, 138 with tasks: 130 and 78, 150: 87 and 71, 205: 110 and 76. By the unit those from
+/// 112 on leave 56 and more, and one of 164 leaves 49, one of 240 47: they would go to and fro.
+const FEW_FOR_CHECK: (usize, usize) = (105, 40);
 
 /// How much of std a program used in its last check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
