@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import statistics
 import sys
+import subprocess
 import rule
 import runs
 from build import root
@@ -32,15 +33,20 @@ def calls(name):
     return counts
 
 
-def runtimes():
+def runtimes(closing=False):
     out = []
     changes = {a: {} for a in arms}
-    for name in sorted(rule.programs):
+    from marks import programs
+    for name in sorted(programs if closing else rule.programs):
         record = json.loads((runs.work / (name + ".ir.json")).read_text())
         base = record["base"]
         row = dict(program=name, base=base, Os=record["B"],
                    base_bytes=(runs.work / (name + "-base")).stat().st_size)
         binaries = []
+        def code(path):
+            output = subprocess.check_output(["size", "-A", path], text=True)
+            return int(re.search(r"^\.text\s+(\d+)", output, re.M)[1])
+        row["base_text"] = code(runs.work / (name + "-base"))
         for arm in arms:
             path = folder / f"{name}-word-{arm}"
             data = json.loads(path.with_suffix(".json").read_text())
@@ -50,11 +56,12 @@ def runtimes():
             row[arm + "_pct"] = round(delta, 3)
             row[arm + "_imports"] = data["imports"]
             row[arm + "_bytes"] = data["size"]
+            row[arm + "_text"] = code(path)
             binaries.append(path.read_bytes())
         row["distinct_files"] = len(set(binaries))
         row["O3_pair_top_calls"] = " | ".join(f"{k} {v}" for k, v in calls(name).most_common(3))
         out.append(row)
-    assert len(out) == 51
+    assert len(out) == (5 if closing else 51)
     write("async.csv", out)
     for arm, d in changes.items():
         worst = max(d, key=d.get)
@@ -62,12 +69,13 @@ def runtimes():
               "worst", worst, round(d[worst], 3), "over 3%", sum(p > 3 for p in d.values()))
 
 
-def builds():
+def builds(closing=False):
     out = []
-    for name in ("hello", "wordfreq", "readfile", "http_hello", "chat"):
+    for name in (("readfile", "http_hello", "chat") if closing else
+                 ("hello", "wordfreq", "readfile", "http_hello", "chat")):
         for stage in ("first", "edit"):
             base = None
-            for arm in ("base", "old", "B", *arms):
+            for arm in ("base", "old", "B", *(() if closing else arms)):
                 p = root / "hardware" / (name + "-" + arm) / (stage + ".json")
                 row = json.loads(p.read_text())
                 if base is None:
@@ -88,6 +96,6 @@ def write(name, rows):
 
 if __name__ == "__main__":
     if "builds" in sys.argv:
-        builds()
+        builds("closing" in sys.argv)
     else:
-        runtimes()
+        runtimes("closing" in sys.argv)
