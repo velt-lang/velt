@@ -78,8 +78,8 @@ export class RegExp implements Pattern {
   readonly global: bool;
   /** `y`: `test`/`exec` only match starting exactly at the start position. */
   readonly sticky: bool;
-  // The compiled pattern never changes, and copies of the regex share it, from any thread (#3883),
-  // with what its searches learned of it.
+  // The compiled pattern never changes, and copies of the regex share it, from any thread (#3883);
+  // what its searches learned of it is each copy's own.
   #engine: shared<Engine>;
   // Its groups, not counting the whole match, and whether it matches code units (no `u` flag).
   #groups: usize;
@@ -113,7 +113,8 @@ export class RegExp implements Pattern {
       // and `matchAll` run on, #3817). Read into a local first: a deep copy runs this on one
       // regex from several threads at once (`clone`), and passing a field of `pattern` to a call
       // would count `pattern` up and down, which is not atomic (std/shared_fn_regex_counted).
-      this.#engine = pattern.#engine;
+      const engine = pattern.#engine;
+      this.#engine = shared(new Engine(hookCall("regex_copy", engine.block)));
       this.#groups = pattern.#groups;
       this.#units = pattern.#units;
       this.#names = pattern.#names.clone();

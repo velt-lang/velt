@@ -78,6 +78,8 @@ macro_rules! with_string_hooks {
             regex_open => text_regex_engine, "regexOpen", sig((&string, &string) -> u64), prebuilt;
             /// What is wrong with a pattern `regex_open` refused.
             regex_fault => text_regex_engine, "regexFault", sig((&string, &string) -> string), prebuilt;
+            /// A block of the same pattern, for a copy of its regex.
+            regex_copy => text_regex_engine, "regexCopy", sig((u64) -> u64), prebuilt;
             /// Frees a block.
             regex_close => text_regex_engine, "regexClose", sig((u64) -> void), prebuilt;
             /// How many groups the pattern has, and bit 32: it matches code units.

@@ -1,6 +1,6 @@
-// velt/text (internal): `Cursor`, a `RegExp`'s `lastIndex` (regexp.velt), and `Engine`, its compiled
-// pattern: each in an object of its own, which copies of the regex share or the methods reach through a
-// receiver they may not change.
+// velt/text (internal): `Cursor`, a `RegExp`'s `lastIndex` (regexp.velt), and `Engine`, the block of
+// its compiled pattern: each in an object of its own, which the methods reach through a receiver they
+// may not change.
 
 import { hookCall } from "velt/lang/intrinsics";
 
@@ -9,7 +9,7 @@ export class Cursor {
   at: Atomic<f64> = new Atomic<f64>(0);
 }
 
-/** The block of a compiled pattern (engine.velt `regexOpen`), closed with the last regex that has it. */
+/** The block of a compiled pattern (engine.velt `regexOpen`, `regexCopy`), closed with its regex. */
 export class Engine {
   readonly block: u64;
 
