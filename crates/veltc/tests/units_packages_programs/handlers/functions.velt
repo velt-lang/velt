@@ -2,6 +2,7 @@
 import { Server } from "lib";
 
 class A extends Error {}
+
 class B extends Error {}
 
 function a(): void throws A {
