@@ -1,0 +1,9 @@
+import type { Package } from "velt/package";
+
+// The servers `velt cache warm` builds: their functions are most of another server's. A toolchain
+// has the package's source at the same place beside `share`.
+export const pkg: Package = {
+  name: "warm",
+  version: "0.1.0",
+  dependencies: { "http-server": { path: "../../../../packages/http-server" } },
+};
