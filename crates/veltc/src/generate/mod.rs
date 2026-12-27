@@ -64,6 +64,7 @@ pub(crate) fn check(
         return program;
     }
     let declares = modules.iter().any(declares_generated);
+    sess.declares_generated |= modules.iter().any(|m| !m.is_std && declares_generated(m));
     // Absolute: the offer is the program's, not that of whichever program has the same path
     // relative to its working directory.
     let root_path = (modules.get(root)).map(|m| vpm::relpath::absolute(&sess.sm.get(m.file).path));
