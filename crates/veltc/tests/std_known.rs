@@ -754,3 +754,52 @@ fn goldens_check_the_same_over_the_unit() {
     assert_eq!(made.1 .0, Some(0), "{made:?}");
     compare("std's unit", &t, |p| t.check_by_units(p));
 }
+
+/// The snapshots of std in `t`'s build cache.
+fn snapshots(t: &Toolchain) -> usize {
+    let versions = std::fs::read_dir(t.dir.path().join("cache")).unwrap();
+    (versions.flatten())
+        .filter_map(|v| std::fs::read_dir(v.path().join("std-snapshot/own")).ok())
+        .flatten()
+        .count()
+}
+
+/// The first check of a cache keeps which of std's files are the toolchain's, though its process ends
+/// without freeing what it loaded: each check after it compared all of them again. So do several at
+/// once, and one whose cache can't be written says the same.
+#[test]
+fn a_check_keeps_its_snapshot_of_std() {
+    let t = Toolchain::new();
+    let check = |k: usize| {
+        let program = t.dir.path().join(format!("a{k}.velt"));
+        std::fs::write(&program, format!("console.log([1, {k}].join());\n")).unwrap();
+        let mut velt = t.velt(&["check"]);
+        velt.arg(&program)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        velt.spawn().unwrap()
+    };
+    let ends_well = |child: std::process::Child| {
+        let out = child.wait_with_output().unwrap();
+        let said = text(&out.stderr);
+        assert!(out.status.success() && !said.contains("error"), "{said}");
+    };
+    ends_well(check(0));
+    assert_eq!(snapshots(&t), 1);
+    let cache = t.dir.path().join("cache");
+    std::fs::remove_dir_all(&cache).unwrap();
+    let at_once: Vec<_> = (0..4).map(check).collect();
+    at_once.into_iter().for_each(ends_well);
+    assert_eq!(snapshots(&t), 1);
+    ends_well(check(4));
+
+    // A file where its directory would be.
+    let version = std::fs::read_dir(&cache).unwrap().flatten();
+    let kept = version.map(|v| v.path().join("std-snapshot"));
+    let kept: Vec<_> = kept.filter(|d| d.is_dir()).collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    std::fs::remove_dir_all(&kept[0]).unwrap();
+    std::fs::write(&kept[0], "").unwrap();
+    ends_well(check(5));
+    assert_eq!(snapshots(&t), 0);
+}
