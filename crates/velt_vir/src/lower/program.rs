@@ -42,6 +42,7 @@ impl<'h> Cx<'h> {
             weak_targets: std::cell::OnceCell::new(),
             refs: Default::default(),
             to_primitive_classes: std::cell::OnceCell::new(),
+            promise_captured: None,
             any_call_unions: std::cell::OnceCell::new(),
             never_taken: std::cell::OnceCell::new(),
             cell_checks: false,
@@ -176,6 +177,7 @@ impl<'h> Cx<'h> {
             honoured_clones: FxHashMap::default(),
             reaches_fn_memo: FxHashMap::default(),
             program_disposes: None,
+            captured_ends: None,
             reaches_dispose_memo: FxHashMap::default(),
             new_tags: FxHashMap::default(),
             fn_replaceable_memo: FxHashMap::default(),
@@ -438,6 +440,8 @@ impl<'h> Cx<'h> {
             self.assert_live(d);
             self.note_isolates(d);
         }
+        let written = work_def(work).is_some_and(|d| self.is_written(d));
+        let outer_own = super::tell::own_code(written);
         self.cur_def = work_def(work).or(outer);
         let outer_func = self.cur_func.replace(fid);
         let site = self.fn_sites.get(&fid).copied();
@@ -481,6 +485,7 @@ impl<'h> Cx<'h> {
             _ => super::FnLower::build(self, work),
         };
         let func = self.finish_shared(fid, func, shared, deferred_mark);
+        super::tell::own_code(outer_own);
         self.cur_mode = outer_mode;
         self.cur_def = outer;
         self.cur_func = outer_func;

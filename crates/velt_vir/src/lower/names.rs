@@ -119,6 +119,12 @@ impl<'h> super::Cx<'h> {
         }
     }
 
+    /// Is `d` a function of the program's own, not std's?
+    pub(super) fn is_written(&self, d: DefId) -> bool {
+        let std = |span| self.locs.as_deref().is_some_and(|l| l.is_std(span));
+        matches!(self.hir.def(d), Def::Fn(f) if !std(f.span))
+    }
+
     /// Is `d` told from every other definition of the program by its name?
     pub(super) fn named(&self, d: DefId) -> bool {
         self.names().modules.tells(self.hir.def(d))
