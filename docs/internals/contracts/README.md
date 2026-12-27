@@ -114,7 +114,8 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   With a source map, compiler-emitted panics end in ` at <path>:<line>:<col>` (bounds checks,
   division by zero, `panic()`, and standard-library helpers such as `unwrap()`/`assert*` report
   their caller; a location in a standard-library file reads `std/<path below the std root>`, the
-  same on every machine, while debug info keeps the path as loaded), and an uncaught error reports
+  same on every machine, and one in another file what `LowerOptions::shown` calls it, while debug
+  info keeps the path as loaded), and an uncaught error reports
   the location of its `throw` (std's `setThrownAt`/`thrownAt`, std/lang/hooks/uncaught.velt;
   rt_abi.md "Control").
 - `velt_opt` keeps `locs` aligned with every statement it moves, splits or deletes; inlined code
