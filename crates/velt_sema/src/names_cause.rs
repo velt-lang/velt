@@ -105,8 +105,15 @@ pub(crate) fn options_field(cx: &Ctx) -> Option<(DefId, u32)> {
 /// converts it, which makes `unknown` live itself.
 pub(crate) fn field_types(cx: &Ctx, d: DefId) -> Vec<TyId> {
     let fields = cx.adt(d).map_or(&[][..], |a| &a.fields[..]);
-    let held = |f: &&crate::defs::FieldInfo| f.name != CAUSE || cx.dynamic(f.ty).is_none();
+    let held = |f: &&crate::defs::FieldInfo| f.name != CAUSE || !holds_dynamic(cx, f.ty);
     fields.iter().filter(held).map(|f| f.ty).collect()
+}
+
+/// Is `t`, a type in the code or the classes of errors, that of a `cause`: `unknown` as it is written,
+/// `any` once types are erased, or made of one (`unknown | undefined`)?
+pub(crate) fn holds_dynamic(cx: &Ctx, t: TyId) -> bool {
+    cx.dynamic(t).is_some()
+        || (crate::types::contents(cx.ty.kind(t)).into_iter()).any(|x| holds_dynamic(cx, x))
 }
 
 /// Does code or a type of the program name a `cause`, in its modules from `from` on: a property or

@@ -183,10 +183,11 @@ pub(super) fn note_cause_again(cx: &mut Ctx) {
 }
 
 /// Drops, of the types `types[from..]` that walking `d` found, the `unknown` of an error's `cause` when
-/// `d` is of the errors' module, whose only `unknown` that is, and the program names none. By units
+/// `d` is of the errors' module, which has no other dynamic type, and the program names none. By units
 /// `Error`'s table has the accessors whatever the program does, as a class of std's overrides them; a
 /// value there comes from code that converts it, which makes `unknown` live itself (as in
-/// `names_cause::field_types`).
+/// `names_cause::field_types`). Once the program's types are erased, it is an `any` in these bodies.
+/// (Another `any` or `unknown` added to that module would be left out too: it needs a rule of its own.)
 pub(super) fn forget_cause(cx: &Ctx, d: DefId, types: &mut Vec<TyId>, from: usize) {
     if types.len() <= from || cx.lazy.live.std_noted.contains(CAUSE_NAMED) {
         return;
@@ -197,8 +198,8 @@ pub(super) fn forget_cause(cx: &Ctx, d: DefId, types: &mut Vec<TyId>, from: usiz
     };
     if of_errors {
         let found = types.split_off(from);
-        let cause = |t: &TyId| cx.dynamic(*t) == Some(crate::any::Dynamic::Unknown);
-        types.extend(found.into_iter().filter(|t| !cause(t)));
+        let kept = |t: &TyId| !crate::names_cause::holds_dynamic(cx, *t);
+        types.extend(found.into_iter().filter(kept));
     }
 }
 
