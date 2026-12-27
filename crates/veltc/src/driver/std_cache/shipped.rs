@@ -340,6 +340,52 @@ pub(crate) struct Check {
     cache: Option<&'static velt_build_cache::Cache>,
     /// The size and time of each file looked at in this build, `None` for one that is missing.
     stats: std::sync::Mutex<std::collections::HashMap<PathBuf, Option<(u64, u128)>>>,
+    /// Each listed std file as this build found it, by the std root and its path below it: the
+    /// manifests a build checks list mostly the same files (15 of them, 4,494 files, 750 of them
+    /// different, for a program that reads a file).
+    listed: std::sync::Mutex<std::collections::HashMap<PathBuf, Listed>>,
+}
+
+/// The std files of one root, by their paths below it.
+type Listed = std::collections::HashMap<String, StdFile>;
+
+/// A std file a manifest lists, as a build found it.
+struct StdFile {
+    path: PathBuf,
+    stat: (u64, u128),
+    /// `stat` where its time was settled when the file was looked at (`vpm::probe::is_settled`),
+    /// which is before anything of it is read.
+    settled: Option<(u64, u128)>,
+    /// Its line in a record of what checked out.
+    line: String,
+    /// The content hash a manifest gave it, and its build-stamp entry with that hash.
+    entry: (String, String),
+}
+
+impl StdFile {
+    fn look(check: &Check, std_root: &Path, rel: &str, hash: &str) -> Option<StdFile> {
+        #[cfg(test)]
+        tests::LOOKED.with(|n| n.set(n.get() + 1));
+        let path = below(std_root, rel)?;
+        let stat = check.stat(&path)?;
+        let settled = Some(stat).filter(|&(_, t)| vpm::probe::is_settled(t));
+        let entry = super::prebuilt::file_entry_of(&path, hash, settled);
+        Some(StdFile {
+            path,
+            stat,
+            settled,
+            line: format!("{} {}\n", stat.0, stat.1),
+            entry: (hash.to_string(), entry),
+        })
+    }
+
+    /// Its build-stamp entry with contents that hash to `hash`.
+    fn entry(&self, hash: &str) -> String {
+        match self.entry.0 == hash {
+            true => self.entry.1.clone(),
+            false => super::prebuilt::file_entry_of(&self.path, hash, self.settled),
+        }
+    }
 }
 
 impl Check {
@@ -348,6 +394,7 @@ impl Check {
         Check {
             cache,
             stats: Default::default(),
+            listed: Default::default(),
         }
     }
 
@@ -370,16 +417,23 @@ impl Check {
         std_root: &Path,
         files: &[(String, String)],
     ) -> Option<Vec<String>> {
-        let paths = (files.iter())
-            .map(|(_, rel)| below(std_root, rel))
-            .collect::<Option<Vec<_>>>()?;
         let (size, time) = vpm::probe::stat(artifact)?;
-        let stats = (paths.iter())
-            .map(|p| self.stat(p))
-            .collect::<Option<Vec<_>>>()?;
+        let mut listed = self.listed.lock().ok()?;
+        if !listed.contains_key(std_root) {
+            listed.insert(std_root.to_path_buf(), Listed::new());
+        }
+        let listed = listed.get_mut(std_root)?;
+        for (hash, rel) in files {
+            if !listed.contains_key(rel) {
+                listed.insert(rel.clone(), StdFile::look(self, std_root, rel, hash)?);
+            }
+        }
+        let found = (files.iter())
+            .map(|(_, rel)| listed.get(rel))
+            .collect::<Option<Vec<&StdFile>>>()?;
         let mut record = format!("{size} {time}\n");
-        for (s, t) in &stats {
-            record.push_str(&format!("{s} {t}\n"));
+        for f in &found {
+            record.push_str(&f.line);
         }
         let mut key = velt_build_cache::Key::of(&[
             CHECKED_HEADER.as_bytes(),
@@ -391,13 +445,9 @@ impl Check {
         // reads one index and writes one pack, however many manifests it checks.
         key.0[0] = 0;
         let cache = self.cache;
-        // Decided before anything is read: the size and time of each file that tell whether it
+        // Decided before anything is read: whether the size and time of each file tell that it
         // is still what is read below.
-        let is_settled = vpm::probe::is_settled;
-        let known: Vec<_> = (stats.iter())
-            .map(|&stat| Some(stat).filter(|&(_, t)| is_settled(t)))
-            .collect();
-        let settled = is_settled(time) && known.iter().all(Option::is_some);
+        let settled = vpm::probe::is_settled(time) && found.iter().all(|f| f.settled.is_some());
         let recorded = cache.and_then(|c| c.get_key(CHECKED_KIND, &key));
         if recorded.as_deref() != Some(record.as_bytes()) {
             #[cfg(test)]
@@ -405,8 +455,8 @@ impl Check {
             if hash_of(artifact, size, time)? != artifact_hash {
                 return None;
             }
-            for (((hash, _), path), (s, t)) in files.iter().zip(&paths).zip(&stats) {
-                if hash_of(path, *s, *t)? != *hash {
+            for ((hash, _), f) in files.iter().zip(&found) {
+                if hash_of(&f.path, f.stat.0, f.stat.1)? != *hash {
                     return None;
                 }
             }
@@ -423,12 +473,8 @@ impl Check {
                 (None, _) => {}
             }
         }
-        let entries = files.iter().zip(&paths).zip(known);
-        Some(
-            entries
-                .map(|(((hash, _), path), stat)| super::prebuilt::file_entry_of(path, hash, stat))
-                .collect(),
-        )
+        let entries = files.iter().zip(&found);
+        Some(entries.map(|((hash, _), f)| f.entry(hash)).collect())
     }
 }
 
