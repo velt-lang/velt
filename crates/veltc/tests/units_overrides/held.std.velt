@@ -1,0 +1,101 @@
+// velt/probe: std code that holds a value of its own while code of the program runs
+export class Item {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+/** What a listener of a `Holder` is asked. */
+export interface Watcher {
+  seen(h: Holder): void;
+}
+
+export class Holder {
+  items: Item[] = [];
+  one: Item = new Item("one" + String(1));
+
+  changed(): void {}
+  get size(): number {
+    return this.items.length as number;
+  }
+  get label(): string {
+    return "h";
+  }
+  set mark(n: number) {}
+  [Symbol.dispose](): void {}
+
+  byMethod(): string {
+    const it = this.items[0];
+    this.changed();
+    return it.name;
+  }
+  byField(): string {
+    const it = this.one;
+    this.changed();
+    return it.name;
+  }
+  byGetter(): string {
+    const it = this.one;
+    const l = this.label;
+    return it.name + l;
+  }
+  bySetter(): string {
+    const it = this.one;
+    this.mark = 1;
+    return it.name;
+  }
+  byCallback(f: () => void): string {
+    const it = this.one;
+    f();
+    return it.name;
+  }
+  byWatcher(w: Watcher): string {
+    const it = this.one;
+    w.seen(this);
+    return it.name;
+  }
+  byObject(w: { touch: () => void }): string {
+    const it = this.one;
+    w.touch();
+    return it.name;
+  }
+  byHelper(): string {
+    const it = this.one;
+    helper(this);
+    return it.name;
+  }
+  byText(o: Holder): string {
+    const it = this.one;
+    const t = `${o}`;
+    return it.name + t;
+  }
+  toString(): string {
+    return "H";
+  }
+}
+
+function helper(h: Holder): void {
+  h.changed();
+}
+
+export function disposed(h: Holder): string {
+  const it = h.one;
+  {
+    using x = h;
+  }
+  return it.name;
+}
+
+export class Box<T> {
+  value: T;
+  constructor(v: T) {
+    this.value = v;
+  }
+  changed(): void {}
+  held(f: (v: T) => string): string {
+    const v = this.value;
+    this.changed();
+    return f(v);
+  }
+}

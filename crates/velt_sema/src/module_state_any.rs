@@ -15,6 +15,7 @@ use crate::ctx::Ctx;
 use crate::error_message::error_class;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic as I, TyId, TyKind};
 use crate::ownership::locked::hidden::{written, Hidden};
+use crate::units::Stage;
 
 /// What runs without a name in the code: for being a number, a text or JSON, listed, printed,
 /// iterated or dropped.
@@ -31,10 +32,13 @@ const UNSAID: [&str; 9] = [
 ];
 
 /// How a body of the program uses what an `any` holds.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct AnyUses {
     /// The accessors and methods it names (`x.size`, `x.go()`).
     members: Vec<DefId>,
+    /// The same as written, of a package's body in std's stage: the program's classes may have
+    /// members by those names too ([`AnyUses::name_again`]).
+    named: Vec<(I, Vec<Expr>)>,
     /// The members it calls by name: a field may hold the function.
     called: Vec<String>,
     /// It reads, writes or calls a member by a key known only at run time.
@@ -50,6 +54,13 @@ pub(super) struct AnyUses {
 }
 
 impl AnyUses {
+    /// In the program's check, of a body of a package in std's unit: what it names there.
+    pub(super) fn name_again(&mut self, cx: &Ctx, hidden: &Hidden) {
+        for (i, args) in std::mem::take(&mut self.named) {
+            self.members.extend(hidden.members(cx, i, &args));
+        }
+    }
+
     /// Notes what `e` does.
     pub(super) fn note(&mut self, cx: &Ctx, hidden: &Hidden, e: &Expr) {
         let E::Call { callee, args } = &e.kind else {
@@ -63,6 +74,9 @@ impl AnyUses {
             _ => return,
         };
         self.members.extend(hidden.members(cx, i, args));
+        if cx.units_stage == Stage::Std && Hidden::reads_member(i) {
+            self.named.push((i, args.clone()));
+        }
         let key = args.get(1).and_then(written);
         match (i, key) {
             (I::AnyGet | I::AnyIndex, None) => self.reads = true,
@@ -78,10 +92,12 @@ impl AnyUses {
 }
 
 /// The functions the program stores in fields, by the fields' names.
-#[derive(Default)]
-pub(super) struct GivenFns(FxHashMap<String, Given>);
+#[derive(Clone, Default)]
+pub(super) struct GivenFns {
+    by_field: FxHashMap<String, Given>,
+}
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Given {
     fns: Vec<DefId>,
     /// One whose body is not known where it is stored.
@@ -126,7 +142,7 @@ impl GivenFns {
                 _ => return,
             },
         };
-        let of = self.0.entry(name.to_string()).or_default();
+        let of = self.by_field.entry(name.to_string()).or_default();
         match known {
             Some(c) => of.fns.push(c),
             None => of.unknown = true,
@@ -134,8 +150,8 @@ impl GivenFns {
     }
 
     pub(super) fn add(&mut self, other: GivenFns) {
-        for (name, of) in other.0 {
-            let all = self.0.entry(name).or_default();
+        for (name, of) in other.by_field {
+            let all = self.by_field.entry(name).or_default();
             all.fns.extend(of.fns);
             all.unknown |= of.unknown;
         }
@@ -192,7 +208,7 @@ pub(super) fn note_any_uses(
         }
         f.runs(u.members);
         let mut unknown = u.applies;
-        for of in names.iter().filter_map(|n| given.0.get(*n)) {
+        for of in names.iter().filter_map(|n| given.by_field.get(*n)) {
             f.runs(of.fns.iter().copied());
             unknown |= of.unknown;
         }
@@ -275,4 +291,11 @@ impl Dynamics {
             _ => false,
         }
     }
+}
+
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    AnyUses { members, named, called, reads, writes, calls, applies, views, to_std }
+    GivenFns { by_field }
+    Given { fns, unknown }
 }
