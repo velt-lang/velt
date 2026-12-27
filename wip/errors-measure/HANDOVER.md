@@ -1,9 +1,8 @@
-# State, 2026-12-26 23:30Z
+# State, 2026-12-27 01:20Z
 
-- `claude/zeros-where-read` db78c0bf44 on main dd7e513766: a local is zeroed on entry only where a path reads it unassigned. velt_opt's tests and precheck pass; small programs and the page measured (none dearer). Running: 420 goldens in release LLVM, a share of the wasm goldens. Next: pull request (text ready), self-check as its first comment; batch 15 or 16.
-- `claude/zeros-where-needed` 6d82388c1c: the same commit and a second one (Cranelift: the result's address out of the loops' registers) on the errors change; approved. The second one is not for main (nothing gets dearer there without it).
-- `claude/trial-errors-poll-frames` 3326c720c1: 6d82388c1c + poll-frames 2a36af5fe2. Compilers built; the page's counts running for main f1f8474af2, that + poll-frames, 6d82388c1c, both.
-- `claude/http2-on-request` c36ffaf919 on main dd7e513766: written and approved in its first form, rebased cleanly. Left: the http-server package's tests, `std_scheduler_tls`, `std_scheduler_fair`, precheck, pull request, docs-sync issue, release-note line. (http2 is on by default with tls, off without, the same for serve(); 400 and one line on stderr as a hint; no http3.)
-- `claude/any-prototype-once` (WIP): Object.getPrototypeOf of an `any` through one helper; golden and test written, no pull request yet.
-- `claude/proxy-set-by-glue-2` c59c3a4b86: joins the errors change only if it does so cleanly; not measured on it.
-- Follow-ups filed: #7661 (results in registers), #7698 (an error's way out in glue made per type), #7697 (folding on Linux).
+- **#7729** `claude/dispose-while-held` f35f7a5bbc (closes #7724): a local keeps its object while a call may run its dispose. Approved at 392fa4c322 (only a golden added since). Goldens, rows, server program done. For batch 16.
+- **#7713** `claude/zeros-where-read` 31acf62973 = #7729 + the zeros. New rows with the mend sent (closures -19 %, map walks -20 %; `switch_constants` +12.7 % instructions through Cranelift, nothing by the clock, nothing through LLVM). Left: the page's figures (running), 371 goldens in release on this head, new figures into the pull request's text (the old ones are withdrawn).
+- **#7727** `claude/http2-on-request` f1caf39cc9: reader cloud-ed81e85e; left: its gain in build time and size (`h2gain.py`, running).
+- `claude/zeros-where-needed` 6d82388c1c, `claude/trial-errors-poll-frames` 3326c720c1: hold the zeros WITHOUT the mend, don't build on them.
+- `claude/any-prototype-once` (WIP), `claude/proxy-set-by-glue-2`: not finished, no pull request.
+- #7661, #7698: what the errors change costs in size; next idea there: an element type of their own for `ExtraKeys.names` and `Added.names` in std, counted on the page (about 0.9 % of the code at most). Not started.
