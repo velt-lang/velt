@@ -99,6 +99,10 @@ fn adt_may_dispose(cx: &Ctx, below: &Below, d: DefId, seen: &mut Seen) -> bool {
             members.any(|&t| may_dispose_in(cx, below, t, true, seen))
         });
     };
+    // The program's subclasses, which the check of a unit doesn't know, may declare one.
+    if crate::ownership::by_program::may_extend(cx, d) {
+        return true;
+    }
     let mut related: Vec<DefId> = vec![d];
     related.extend(below.get(&d).into_iter().flatten());
     let mut base = a.base;
