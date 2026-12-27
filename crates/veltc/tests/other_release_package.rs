@@ -92,7 +92,7 @@ fn errors_in_a_package_of_another_release_end_with_what_to_change() {
 
     write("v0.1.0", PROGRAM);
     let last = "\n\nnote: `http-server` is the package of velt v0.1.0, and this is velt v0.2.0: \
-                 write `tag: \"v0.2.0\"` for it in package.velt, or run `velt update`\n";
+                 write `tag: \"v0.2.0\"` for it in package.velt, or run `velt +0.2.0 update`\n";
     for args in [
         &["check"][..],
         &["build", "src/main.velt"],
@@ -134,8 +134,8 @@ fn errors_in_a_package_of_another_release_end_with_what_to_change() {
         (
             "redis",
             "note: `redis` of velt v0.1.2 has moved to https://github.com/velt-lang/db and is now \
-             `velt/db/redis`: take this entry out of package.velt, run `velt add velt/db/redis`, \
-             and import from \"velt/db/redis\"\n",
+             `velt/db/redis`: take this entry out of package.velt, run `velt +0.2.0 update`, \
+             then `velt add velt/db/redis`, and import from \"velt/db/redis\"\n",
         ),
         (
             "registry-cloudflare",
