@@ -2236,7 +2236,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   (`VELT_DEBUG_PROXY=1` lists them). Of the classes only those a proxy of the program can stand for
   (#7708, `lower/proxy_close/origin.rs`): the target of a `new Proxy` may be an instance of it, by
   the target's type or what was put into the `const` of type `any` it is, or the proxy is cast to
-  it in the function that makes it. Where a target's origin isn't known, all of them. Any other
+  it (or to an option or a union of it) in the function that makes it. Where a target's origin isn't known, all of them. Any other
   proxy cast to a class is a `TypeError`. A value of a proxiable type is the object's address, or the
   `Proxy` object's address with bit 0 set: `AnyTo` of an `any` holding a `Proxy` sets the bit,
   boxing clears it again. Field reads, writes and compound assignments on a proxiable type test
