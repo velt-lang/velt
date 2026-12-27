@@ -417,7 +417,7 @@ fn compile_to_vir_linking(
     let whole = scope.clone();
     // What a check again starts from: the files and diagnostics from before this one.
     let before = (sess.sm.files().count(), sess.diagnostics.len());
-    let loaded = units_lowering::load(sess, opts, &mut scope)?;
+    let loaded = units_lowering::load(sess, opts, dest, &mut scope)?;
     let units = scope.units;
     let rounds = units_pay::Rounds::count(sess, opts, &scope, &loaded);
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
