@@ -34,6 +34,8 @@ impl FnLower<'_, '_> {
                 }
                 match self.cx.kind(t) {
                     TyKind::Dyn(..) => self.origin(expr),
+                    // A function is no instance of a class.
+                    TyKind::FnPtr { .. } => Origin::Of(t),
                     _ if self.cx.is_class(t) => Origin::Of(t),
                     _ if matches!(expr.kind, H::AdtLit { .. } | H::ArrayLit(_) | H::Closure(_)) => {
                         Origin::Of(t)
