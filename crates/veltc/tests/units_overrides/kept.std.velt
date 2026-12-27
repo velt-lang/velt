@@ -1,0 +1,85 @@
+// velt/probe: std closures handed to code a program writes
+export class Item {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+export interface Reg {
+  on(f: () => string): void;
+}
+
+export interface Src {
+  get(): Item;
+}
+
+export class Base {
+  add(f: () => string): void {}
+  wrap(f: () => string): () => string {
+    return () => "std";
+  }
+  give(i: Item): Item {
+    return new Item("std");
+  }
+  put(k: string, f: (i: Item) => string): string {
+    return f(new Item(k));
+  }
+
+  byOverride(): void {
+    const i = new Item("over" + String(1));
+    let n = 0;
+    this.add(() => {
+      n++;
+      return i.name + String(n);
+    });
+  }
+  byIface(r: Reg): void {
+    const i = new Item("iface" + String(2));
+    let n = 0;
+    r.on(() => {
+      n++;
+      return i.name + String(n);
+    });
+  }
+  byObject(r: { on: (f: () => string) => void }): void {
+    const i = new Item("obj" + String(3));
+    r.on(() => i.name);
+  }
+  byValue(f: (g: () => string) => void): void {
+    const i = new Item("val" + String(4));
+    let n = 0;
+    f(() => {
+      n++;
+      return i.name + String(n);
+    });
+  }
+  byResult(): () => string {
+    const i = new Item("res" + String(5));
+    return this.wrap(() => i.name);
+  }
+  byGive(): string {
+    const i = new Item("give" + String(6));
+    const j = this.give(i);
+    return j.name + i.name;
+  }
+  byPut(): string {
+    const i = new Item("put" + String(7));
+    return this.put("k" + String(8), (x) => x.name + i.name);
+  }
+}
+
+export function through<T extends Reg>(r: T): void {
+  const i = new Item("gen" + String(9));
+  let n = 0;
+  r.on(() => {
+    n++;
+    return i.name + String(n);
+  });
+}
+
+export function firstOf(s: Src): string {
+  const i = s.get();
+  const j = s.get();
+  return i.name + j.name;
+}
