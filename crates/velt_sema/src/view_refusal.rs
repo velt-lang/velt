@@ -584,7 +584,11 @@ impl Ctx<'_> {
                         self.getter_alone(from, &name) || self.readonly_field(from, &name);
                     let fit = match self.view_fit((h, o), (w, optional)) {
                         Some(fit) => fit,
-                        None if wide && (optional || !o) => Fit::Wide(self.wide_fit(h, w, known)?),
+                        // A field that always is there and may hold `undefined`
+                        // (`constructor(public p?: T)`) is as one that may be absent.
+                        None if wide && (optional || !o && !self.undefined_option(h)) => {
+                            Fit::Wide(self.wide_fit(h, w, known)?)
+                        }
                         None if wide => self.present_fit(h, w, known)?,
                         None => Fit::Wide(self.open_lists(h, w, known)?),
                     };
