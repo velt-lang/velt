@@ -18,7 +18,7 @@ use velt_sema::hir::TyId;
 
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
-use super::{cint, Cx, FnLower};
+use super::{cint, Cx, DropEntry, FnLower, Work};
 use crate::tls::TlsCall;
 use crate::vir::{BinOp, BlockId, Local, Operand, Place, Rvalue, Terminator, Ty};
 
@@ -170,6 +170,51 @@ impl FnLower<'_, '_> {
         }
         let on = ty::U8::arg(cint(on, Ty::U8));
         _ = hooks::xfer_spawned(self, Construct::Transfer, on).emit(self);
+    }
+
+    /// Tells the transfer that began that this function doesn't use the variables `done` again, which live
+    /// in cells: its share of one isn't one that counts, where a closure that changes the variable goes to
+    /// a task.
+    pub(in crate::lower) fn xfer_done(&mut self, done: &[velt_sema::hir::LocalId]) {
+        let mut hides = false;
+        for id in done {
+            let info = &self.info[id.0 as usize];
+            let (Some(l), ty) = (info.vir, info.ty) else {
+                continue;
+            };
+            let holds = match self.cx.root_holds_counted(ty) {
+                true if self.given(ty) => 2,
+                true => 1,
+                false => 0,
+            };
+            hides |= holds != 0;
+            let trace = match self.cx.refers(ty) {
+                true => super::cfunc(self.cx.func(Work::Glue(Glue::WeakBoxTrace, ty))),
+                false => cint(0, Ty::Ptr),
+            };
+            self.xfer_done_with(l, holds, trace);
+        }
+        if !hides {
+            return;
+        }
+        // The variables that are in use still, whatever is in the others.
+        let held = |d: &DropEntry| match d {
+            DropEntry::Local(l) if self.info[l.0 as usize].cell && !done.contains(l) => {
+                self.info[l.0 as usize].vir
+            }
+            _ => None,
+        };
+        let drops = self.scopes.iter().flat_map(|s| &s.drops);
+        for l in drops.filter_map(held).collect::<Vec<_>>() {
+            self.xfer_done_with(l, 4, cint(0, Ty::Ptr));
+        }
+    }
+
+    fn xfer_done_with(&mut self, l: Local, holds: i128, trace: Operand) {
+        let cell = ty::USize::arg(self.as_usize(Operand::Copy(Place::local(l))));
+        let holds = ty::USize::arg(cint(holds, Ty::U64));
+        let trace = ty::USize::arg(self.as_usize(trace));
+        _ = hooks::xfer_done(self, Construct::Transfer, cell, holds, trace).emit(self);
     }
 
     /// `f`, inside a transfer, transfers a value of type `ty` that the program gives its own `spawn`

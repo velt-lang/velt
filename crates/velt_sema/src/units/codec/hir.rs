@@ -14,7 +14,7 @@ structs! {
     // Definitions.
     FnDef {
         name, generics, params, ret, is_async, is_generator, self_ty, captures,
-        shares_captures, body, throws, span,
+        shares_captures, let_go, body, throws, span,
     }
     Param { local, ty, mode }
     Capture { outer, inner, mode, share, counted }
