@@ -8,7 +8,7 @@ use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 use super::boxing::ShareKind;
 use super::operand::proj;
 use super::spawn_reach::{Meets, Reach};
-use super::{DropEntry, FnLower, ScopeKind};
+use super::{cint, DropEntry, FnLower, ScopeKind};
 use crate::vir::{BinOp, Const, Local, Operand, Place, Proj, Rvalue, Ty};
 
 /// The receiver of a spawned call through a vtable or an interface, or the function value called,
@@ -42,6 +42,8 @@ pub(super) struct AsOne {
     meeting: Vec<(Operand, TyId)>,
     /// Only when this is true (`None`: always).
     when: Option<Local>,
+    /// Also where the function called has no environment, for what the transfer was told (`xfer_done`).
+    told: bool,
 }
 
 impl FnLower<'_, '_> {
@@ -65,6 +67,7 @@ impl FnLower<'_, '_> {
         owned: &[Option<TyId>],
         captured: impl Fn(usize) -> bool,
     ) {
+        let done = self.let_go_now();
         if self.dead() {
             return;
         }
@@ -78,7 +81,7 @@ impl FnLower<'_, '_> {
                 given.push((i, v.clone(), ty));
             }
         }
-        if let [(i, v, ty)] = given.as_slice() {
+        if let ([(i, v, ty)], true) = (given.as_slice(), done.is_empty()) {
             let (i, v, ty) = (*i, v.clone(), *ty);
             vals[i] = Some(match captured(i) {
                 true => self.transfer_captured(v, ty),
@@ -98,6 +101,7 @@ impl FnLower<'_, '_> {
             return;
         }
         self.xfer_begin();
+        self.xfer_done(&done);
         for (i, t, ty) in &temps {
             match captured(*i) {
                 true => self.xfer_captured(*ty, |lw| lw.transfer_root_in_place(t.clone(), *ty)),
@@ -206,8 +210,14 @@ impl FnLower<'_, '_> {
     /// (values of the given types, still the caller's), moved where it is a temporary the caller
     /// owns, else a copy, which [`transfer_copy`](Self::transfer_copy) makes, and the function
     /// value `on` is, moved when this was its last use. As one transfer where two of them may
-    /// reach one object (spawn_reach.rs).
-    pub(super) fn transfer_copies(&mut self, on: &mut SpawnedOn, args: &mut [(Operand, TyId)]) {
+    /// reach one object (spawn_reach.rs). `done`: the variables in cells that this function is done
+    /// with (`let_go_now`).
+    pub(super) fn transfer_copies(
+        &mut self,
+        on: &mut SpawnedOn,
+        args: &mut [(Operand, TyId)],
+        done: &[hir::LocalId],
+    ) {
         if self.dead() {
             return;
         }
@@ -215,10 +225,21 @@ impl FnLower<'_, '_> {
         for (v, ty) in args.iter() {
             all.push((v.clone(), self.sub(*ty)));
         }
-        let one = self.as_one(&all);
+        let mut one = self.as_one(&all);
+        let shares = one.as_ref().and_then(|o| o.when);
+        if !done.is_empty() {
+            // What the transfer is told of the function's variables goes for all of them.
+            let meeting = one.map_or(vec![], |o| o.meeting);
+            one = Some(AsOne {
+                meeting,
+                when: None,
+                told: true,
+            });
+        }
         if let Some(one) = &one {
             self.when_one(one, |lw| {
                 lw.xfer_begin();
+                lw.xfer_done(done);
                 // An object two of them are has one reference counted where its last use is one of
                 // them: the copy glue looks up what others hold too.
                 // One the caller owns by itself is a reference more already.
@@ -226,7 +247,7 @@ impl FnLower<'_, '_> {
                     if lw.owned_temp(v) {
                         continue;
                     }
-                    lw.hold_share(v.clone(), *ty, one.when);
+                    lw.hold_share(v.clone(), *ty, shares);
                 }
             });
         }
@@ -289,6 +310,17 @@ impl FnLower<'_, '_> {
             self.when_one(&one, |lw| lw.xfer_end());
             return call(self);
         }
+        let env = match one.told {
+            // Parked for none, it would not be parked.
+            true => {
+                let env = self.as_usize(env);
+                let none = Rvalue::Binary(BinOp::Eq, env.clone(), cint(0, Ty::U64));
+                let none = self.rvalue_temp(Ty::Bool, none);
+                let none = self.as_usize(none);
+                self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, env, none))
+            }
+            false => env,
+        };
         self.when_one(&one, |lw| lw.park_transfer(env.clone(), true));
         let out = call(self);
         if !self.dead() {
@@ -392,7 +424,11 @@ impl FnLower<'_, '_> {
             .filter(|(g, m)| *m || any_fn && !matches!(g.2, Reach::Function))
             .map(|(g, _)| (g.0, g.1))
             .collect();
-        Some(AsOne { meeting, when })
+        Some(AsOne {
+            meeting,
+            when,
+            told: false,
+        })
     }
 
     fn set_when(&mut self, cond: Operand, flag: Local) {

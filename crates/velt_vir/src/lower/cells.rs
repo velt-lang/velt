@@ -14,7 +14,7 @@
 //! sched.rs), nor does a WebAssembly one (one thread). Without `cell_checks` the generated code
 //! is unchanged.
 
-use velt_sema::hir::{self, FnDef, PassMode};
+use velt_sema::hir::{self, FnDef, LocalId, PassMode};
 
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
@@ -43,6 +43,10 @@ pub(super) struct Spawning {
     pub(super) transfer_call: bool,
     /// A call was made for another task since that was last said to be over (`call_handing`).
     handing: bool,
+    /// What the body's `spawn`s let go of (`FnDef::let_go`), and what the one being lowered does
+    /// (drops.rs `let_go_now`).
+    pub(super) let_go: Vec<(velt_common::Span, LocalId)>,
+    pub(super) going: Vec<LocalId>,
 }
 
 impl FnLower<'_, '_> {
