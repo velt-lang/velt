@@ -116,6 +116,15 @@ impl CountedSeed {
     /// the starter's programs. What else it used would be missing: another pass, after a longer first
     /// one than a build from nothing has.
     pub fn is_start_of(&self, package: &str, program: &hir::Program) -> bool {
+        // A part of std that only they use: its code would be asked for, and isn't checked.
+        let uses = |name: &str| program.std_noted.iter().any(|n| n == name);
+        let mut names = self
+            .any_call_keys
+            .iter()
+            .filter_map(|k| k.strip_prefix('\u{1}'));
+        if !names.all(uses) {
+            return false;
+        }
         let modules = modules_of(&program.defs);
         let mut of = modules.iter().filter(|m| is_of(m, package));
         of.all(|m| self.modules.contains(m))
@@ -143,11 +152,10 @@ impl CountedSeed {
             let each = adding.iter().filter_map(|s| s.types.get(i)).flatten();
             let mut names: BTreeSet<String> =
                 (each.filter(|n| shared_type(n, package)).cloned()).collect();
-            // An object type is written as its members, whoever's it is: a single program's is its own.
-            if using.len() > 1 {
-                let all = in_all(&using, |s| s.types.get(i));
-                names.extend(all.into_iter().filter(|n| n.contains('{')));
-            }
+            // An object type is written as its members, whoever's it is. A program the compiler made up,
+            // which has none of its own, may be the only one.
+            let all = in_all(&using, |s| s.types.get(i));
+            names.extend(all.into_iter().filter(|n| n.contains('{')));
             names
         };
         let defs_of = |i: usize| {

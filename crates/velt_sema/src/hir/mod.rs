@@ -301,6 +301,9 @@ pub struct Program {
     /// after U+0001 as lowering keeps them, the `stdUsed` names the check alone decides
     /// (`lazy_std::program_notes`).
     pub any_call_names: Vec<String>,
+    /// The `stdUsed` names live code notes, sorted: lowering finds each only of these used. What another
+    /// program starts from is no start for one that lacks a name of it (velt_vir `seed/starter.rs`). Additive.
+    pub std_noted: Vec<String>,
     /// The program may call a generator's `throw()` (hir_encodings.md "Generators"): a generator's resume
     /// function then also handles an error thrown in at each `yield`; otherwise it has no code for that.
     pub generator_throw: bool,

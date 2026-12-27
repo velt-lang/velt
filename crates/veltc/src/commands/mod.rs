@@ -27,6 +27,7 @@ pub mod test;
 mod ts_compat;
 pub(crate) mod version;
 pub(crate) mod warm;
+pub(crate) mod warm_packages;
 mod wasm;
 
 use std::process::ExitCode;
@@ -72,8 +73,15 @@ fn execute_command(cmd: Command) -> ExitCode {
         }),
         Command::MakeStdUnit { mark } => crate::driver::units_background::make_std(&mark),
         Command::MakePackagesUnit { mark, program } => {
-            crate::driver::units_background::make_packages(&mark, &program)
+            let made = crate::driver::units_background::make_packages(&mark, &program);
+            // The same build may have met a package nothing is compiled of yet.
+            warm_packages::after_unit(&program);
+            made
         }
+        Command::WarmPackages { background, dir } => {
+            warm_packages::warm_packages_command(background, dir.as_deref())
+        }
+        Command::WarmPackage(args) => return warm_packages::warm_package_command(&args),
         Command::CacheHookLibrary {
             target,
             key,

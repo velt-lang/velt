@@ -1,0 +1,396 @@
+//! `velt cache warm-packages`: compile what programs use of the packages somebody installed into the
+//! build cache, before the first build of a program that uses them (#7066).
+//!
+//! `velt install`, `add` and `update` start it in the background (packages/velt-cli), and so does a
+//! build that found no unit with its packages, after making that (`driver::units_background`). For
+//! each package the one here depends on whose contents are fixed (vpm `PackageGraph::stored`), whoever wrote it, the compiler makes
+//! up a program that names what the package exports (`driver::package_program`) and builds it in debug, for the
+//! target's default CPU (`velt build`) and for this machine's (`velt run`, `velt test`). Its build leaves
+//! - the unit of std with the package (velt_sema `units`), which programs that load the same modules of
+//!   packages begin their check from,
+//! - each function it compiles (`driver::one_go`),
+//! - what it counts, for the first lowering of a program that uses the package
+//!   (`driver::last_counted`).
+//!
+//! **It runs nothing of a package**: no generator (`BuildOptions::no_generators`), no native build; one with
+//! native code is left out. The program made up is never run either.
+//!
+//! **No command waits for it.** It works detached, at the lowest priority and on half of the cores; one at
+//! a time for a build cache, by a lock that the system takes back however it ends, and who doesn't get it
+//! ends at once. Not in CI nor with `VELT_CACHE_WARM=off` ([`super::warm::wanted_in_background`]), nor on a machine
+//! without the memory or on its battery, as for units.
+//!
+//! **Once.** A marker (`velt_build_cache::package_marker`) says that it was done or that it failed, by this
+//! compiler for the contents of the package, of what it depends on, and of std. Nobody
+//! hears of a failure but who runs the command himself or asks with `VELT_UNITS_SAY`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::{Command as Child, ExitCode, Stdio};
+
+use velt_build_cache::Key;
+use vpm::PackageGraph;
+
+use super::project::Project;
+use super::warm;
+use crate::cli::{BuildArgs, Command};
+use crate::driver::{self, package_program, BuildOptions, Session};
+
+/// One package to compile, of the project at `project`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackageArgs {
+    project: PathBuf,
+    package: String,
+    /// Where the program goes, and what it is built as.
+    dir: PathBuf,
+    what: What,
+}
+
+/// What a velt that [`build`] starts makes of a package's program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum What {
+    /// The unit of std with the package.
+    Unit,
+    /// The functions its simplest users call and what those count, for the target's default CPU.
+    Plain,
+    /// All its functions and what they count, for the same.
+    All,
+    /// The same two for this machine's CPU.
+    NativePlain,
+    NativeAll,
+}
+
+impl What {
+    /// In this order: the functions are compiled from the unit, as a program's are.
+    const ALL: [What; 5] = [
+        What::Unit,
+        What::Plain,
+        What::All,
+        What::NativePlain,
+        What::NativeAll,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            What::Unit => "unit",
+            What::Plain => "plain",
+            What::All => "all",
+            What::NativePlain => "native-plain",
+            What::NativeAll => "native-all",
+        }
+    }
+
+    fn is_plain(self) -> bool {
+        matches!(self, What::Plain | What::NativePlain)
+    }
+}
+
+/// The arguments after `warm-packages`.
+pub fn parse_all(rest: &[String]) -> Result<Command, String> {
+    let (mut background, mut dir) = (false, None);
+    let mut rest = rest.iter();
+    while let Some(arg) = rest.next() {
+        match (arg.as_str(), rest.as_slice().first()) {
+            ("--background", _) => background = true,
+            ("--dir", Some(_)) => dir = rest.next().map(PathBuf::from),
+            _ => {
+                return Err("usage: `velt cache warm-packages [--background] [--dir <dir>]`".into())
+            }
+        }
+    }
+    Ok(Command::WarmPackages { background, dir })
+}
+
+/// The arguments after `warm-package`, which [`build`] makes.
+pub fn parse_one(rest: &[String]) -> Result<PackageArgs, String> {
+    let [project, package, dir, what] = rest else {
+        return Err("usage: `velt cache warm-package <project> <package> <dir> <what>`".into());
+    };
+    let what = What::ALL.into_iter().find(|w| w.name() == what);
+    Ok(PackageArgs {
+        project: project.into(),
+        package: package.clone(),
+        dir: dir.into(),
+        what: what.ok_or("`velt cache warm-package` makes no such thing")?,
+    })
+}
+
+/// Is each step to be told of (`VELT_UNITS_SAY`)?
+fn asked_to_say() -> bool {
+    std::env::var_os("VELT_UNITS_SAY").is_some()
+}
+
+/// Said on the standard error, which goes nowhere in the background.
+fn say(text: std::fmt::Arguments) {
+    eprintln!("velt: {text}");
+}
+
+/// `velt cache warm-packages [--background] [--dir <dir>]`.
+pub fn warm_packages_command(background: bool, dir: Option<&Path>) -> Result<(), String> {
+    let here = std::env::current_dir().map_err(|e| format!("no current directory: {e}"))?;
+    let dir = dir.map_or(here.clone(), |d| here.join(d));
+    let Some(root) = crate::build_cache::root() else {
+        return Ok(());
+    };
+    if background {
+        // An install started it: its user asked for nothing of this.
+        if let (Err(why), true) = (start(&dir), asked_to_say()) {
+            say(format_args!("packages are not compiled ahead: {why}"));
+        }
+        return Ok(());
+    }
+    let no = |e| format!("cannot write in `{}`: {e}", root.display());
+    let lock = velt_build_cache::packages_lock(&root).map_err(no)?;
+    if lock.try_lock().is_err() {
+        say(format_args!("another velt compiles packages ahead"));
+        return Ok(());
+    }
+    let (out, held) = velt_build_cache::hold_warm_out(&root).map_err(no)?;
+    let done = (projects(&dir).iter()).try_for_each(|p| of_project(&root, p, &out));
+    drop(held);
+    let _ = std::fs::remove_dir_all(&out);
+    done
+}
+
+/// The packages of `program`, once the background process a build started has made their unit.
+pub(crate) fn after_unit(program: &Path) {
+    let dir = program.parent().unwrap_or(Path::new("."));
+    if let Err(why) = warm_packages_command(false, Some(dir)) {
+        say(format_args!("packages are not compiled ahead: {why}"));
+    }
+}
+
+/// Starts this velt again for the packages of `dir`, detached.
+fn start(dir: &Path) -> Result<(), String> {
+    driver::units_background::may_start()?;
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find this velt: {e}"))?;
+    let mut cmd = Child::new(exe);
+    cmd.args(["cache", "warm-packages", "--dir"])
+        .arg(vpm::relpath::absolute(dir))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    warm::half_the_cores(&mut cmd, std::env::var_os("VELT_JOBS").as_deref());
+    if let Some(root) = crate::build_cache::root().filter(|r| r.is_dir()) {
+        warm::work_in(&mut cmd, &root);
+    }
+    let started = warm::spawn_detached(&mut cmd);
+    started
+        .map(drop)
+        .map_err(|e| format!("cannot start it: {e}"))
+}
+
+/// The package around `dir`, or all members of the workspace where none is nearer.
+fn projects(dir: &Path) -> Vec<PathBuf> {
+    if let Some(root) = vpm::manifest::find_package_root(dir) {
+        return vec![root];
+    }
+    let workspace = vpm::workspace::Workspace::find(dir).ok().flatten();
+    let members = workspace.iter().flat_map(|ws| &ws.members);
+    members.map(|m| m.dir.clone()).collect()
+}
+
+/// Compiles the packages the one at `project` depends on that aren't in the cache.
+fn of_project(root: &Path, project: &Path, out: &Path) -> Result<(), String> {
+    let target = BuildOptions::default().target();
+    let Some(opened) = Project::find(project, true, &target)? else {
+        return Ok(());
+    };
+    let graph = &opened.graph;
+    let fixed = graph.stored(&[]);
+    let Some(own) = graph.packages().first() else {
+        return Ok(());
+    };
+    for (name, at) in &own.dependencies {
+        if !fixed.contains(name) {
+            continue;
+        }
+        let Some(all) = with_dependencies(graph, at) else {
+            continue;
+        };
+        if all.iter().any(|&i| graph.packages()[i].has_native_code) {
+            say(format_args!(
+                "`{name}` is not compiled ahead: it has native code"
+            ));
+            continue;
+        }
+        let Some(key) = key_of(graph, &all, own) else {
+            continue;
+        };
+        let marker = velt_build_cache::package_marker(root, &key);
+        if marker.is_file() {
+            say(format_args!("`{name}` is compiled already"));
+            continue;
+        }
+        let dir = out.join(key.hex());
+        let done = build(project, name, &dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let said = match &done {
+            Ok(()) => "done".to_string(),
+            Err(why) => format!("failed: {why}"),
+        };
+        say(format_args!("compiling `{name}` ahead: {said}"));
+        std::fs::write(&marker, format!("{said}\n{name}\n"))
+            .map_err(|e| format!("cannot write `{}`: {e}", marker.display()))?;
+    }
+    if let Some(units) = driver::all_std::units_dir().filter(|d| driver::units_dir::is_own(d)) {
+        driver::units_dir::keep_newest(&units);
+    }
+    Ok(())
+}
+
+/// Where in `graph` the package at `root` and all it depends on are; `None` when one isn't there.
+fn with_dependencies(graph: &PackageGraph, root: &Path) -> Option<Vec<usize>> {
+    let mut all: BTreeSet<usize> = BTreeSet::new();
+    let mut open = vec![root.to_path_buf()];
+    while let Some(root) = open.pop() {
+        let i = graph.packages().iter().position(|p| p.root == root)?;
+        if all.insert(i) {
+            open.extend(graph.packages()[i].dependencies.values().cloned());
+        }
+    }
+    Some(all.into_iter().collect())
+}
+
+/// The key of what is compiled of the packages `all`: this compiler, std, their files and what the
+/// program's own package, `own`, defines in them.
+fn key_of(graph: &PackageGraph, all: &[usize], own: &vpm::graph::GraphPackage) -> Option<Key> {
+    let mut key = velt_build_cache::KeyHasher::new();
+    key.part(crate::build_cache::compiler_identity().hex().as_bytes());
+    key.part(velt_loader::std_root()?.as_os_str().as_encoded_bytes());
+    key.part(format!("{:?}", own.define).as_bytes());
+    let mut contents: BTreeMap<&str, String> = BTreeMap::new();
+    for &i in all {
+        let package = &graph.packages()[i];
+        let files = vpm::tested_files::of(&package.root)?;
+        contents.insert(&package.name, vpm::tested_files::of_all(&files));
+    }
+    for (name, sum) in contents {
+        key.part(name.as_bytes());
+        key.part(sum.as_bytes());
+    }
+    Some(key.finish())
+}
+
+/// Makes all there is to make of the program of `package` in `dir`, by a velt of its own each: a package
+/// that can't be in a unit still has its functions compiled.
+fn build(project: &Path, package: &str, dir: &Path) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find this velt: {e}"))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
+    let units = driver::all_std::units_dir();
+    for what in What::ALL {
+        let mut cmd = Child::new(&exe);
+        cmd.args(["cache", "warm-package"])
+            .args([project.as_os_str(), package.as_ref(), dir.as_os_str()])
+            .arg(what.name())
+            .env("VELT_BUILD_STAMP", "off")
+            // What it counts is to be its own, not an older start's too.
+            .env(driver::COUNTED_START, "off")
+            // What a process that makes a unit was started with (`driver::units_background`).
+            .env_remove("VELT_UNITS")
+            .env_remove("VELT_UNITS_MAKE")
+            .env_remove(super::cpu::CPU_VAR)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null());
+        let mut lock = None;
+        if let (What::Unit, Some(units)) = (what, &units) {
+            // Nobody makes a unit beside it.
+            lock = driver::units_background::lock(units);
+            cmd.env("VELT_UNITS", "2")
+                .env("VELT_UNITS_PACKAGES", "1")
+                .env("VELT_UNITS_DISK", units)
+                .env("VELT_UNITS_MAKE", "1");
+        }
+        let out = cmd.output().map_err(|e| format!("cannot start it: {e}"))?;
+        let said = String::from_utf8_lossy(&out.stderr);
+        if asked_to_say() {
+            eprint!("{said}");
+        }
+        drop(lock);
+        if !out.status.success() && what != What::Unit {
+            let first = said.lines().find(|l| l.contains("error"));
+            return Err(first.unwrap_or("the build failed").trim().to_string());
+        }
+    }
+    Ok(())
+}
+
+/// `velt cache warm-package`: makes the program of one package up and builds it.
+pub fn warm_package_command(args: &PackageArgs) -> ExitCode {
+    let mut sess = Session::new();
+    match one(args, &mut sess) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            super::build::report(&sess, false);
+            eprintln!("error: {why}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn one(args: &PackageArgs, sess: &mut Session) -> Result<(), String> {
+    let target = BuildOptions::default().target();
+    let project = Project::find(&args.project, true, &target)?.ok_or("no package is there")?;
+    let mut graph = project.graph;
+    let at = graph
+        .packages()
+        .first()
+        .and_then(|p| p.dependencies.get(&args.package));
+    let at = at.ok_or("the package doesn't depend on it")?.clone();
+    // The program is of no package: it imports the one, and the project's stays the first, whose
+    // `define`s are the build's.
+    graph.add("", &args.dir, BTreeMap::from([(args.package.clone(), at)]));
+    let plain = args.what.is_plain();
+    // Each has a place of its own, by which the next build of it knows it.
+    let main = args.dir.join(if plain { "plain.velt" } else { "all.velt" });
+    let roots = package_program::of_entry(&graph, &main, &args.package)?;
+    if roots.left_out > 0 {
+        say(format_args!(
+            "`{}` exports more functions than are compiled ahead ({}): {} are left out",
+            args.package,
+            package_program::MOST_ROOTS,
+            roots.left_out
+        ));
+    }
+    let text =
+        package_program::text(&args.package, &roots, plain).ok_or("it exports no function")?;
+    let text = std::env::var("ZZTEXT")
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or(text);
+    std::fs::write(&main, text).map_err(|e| format!("cannot write `{}`: {e}", main.display()))?;
+    let build = BuildArgs {
+        input: Some(main.clone()),
+        output: Some(args.dir.join("out")),
+        cpu: matches!(args.what, What::NativePlain | What::NativeAll).then(|| "native".to_string()),
+        no_generators: true,
+        ..BuildArgs::default()
+    };
+    let mut opts = super::build::build_options(&build)?;
+    opts.packages = Some(graph);
+    // As `velt build` has them, and `velt run` hasn't.
+    opts.debug_vars = matches!(args.what, What::Plain | What::All);
+    velt_sema::program_is_made_up();
+    if args.what == What::Unit {
+        velt_sema::make_only_with_packages();
+        let scope = driver::all_std::for_units(driver::CheckScope::default(), &opts);
+        let scope = scope.map_err(|_| "std's files can't be read")?;
+        let _ = driver::check_with(sess, &opts, &scope);
+        return match velt_sema::have_packages_unit() {
+            true => Ok(()),
+            false => Err(velt_sema::refused_packages().unwrap_or("no unit was made".into())),
+        };
+    }
+    driver::build(sess, &opts).map_err(|e| match e {
+        driver::BuildError::Diagnostics => "it has errors".to_string(),
+        driver::BuildError::Failed(why) | driver::BuildError::Ice(why) => why,
+    })?;
+    let start = match plain {
+        true => driver::Start::Plain,
+        false => driver::Start::All,
+    };
+    let mut programs = warm::user_programs();
+    programs.push(main);
+    driver::leave_starter(&args.package, start, &programs);
+    Ok(())
+}

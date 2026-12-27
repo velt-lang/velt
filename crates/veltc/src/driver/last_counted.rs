@@ -110,6 +110,22 @@ fn key(target: &str, what: &[u8]) -> Key {
     ])
 }
 
+/// Which of a package's two starters: a program takes the first that names no part of std it doesn't use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Start {
+    /// Of all the package's functions.
+    All,
+    /// Of the plainest variant of each.
+    Plain,
+}
+
+/// In the order they are tried.
+const STARTS: [Start; 2] = [Start::All, Start::Plain];
+
+fn starter_key(target: &str, package: &str, start: Start) -> Key {
+    key(target, format!("{package}\0{start:?}").as_bytes())
+}
+
 /// What the last build of the program in `input` left.
 fn entry(cache: &velt_build_cache::Cache, key: &Key) -> Option<Entry> {
     let text = String::from_utf8(cache.get_key(KIND, key)?).ok()?;
@@ -118,8 +134,13 @@ fn entry(cache: &velt_build_cache::Cache, key: &Key) -> Option<Entry> {
 
 /// The starter of `package`, whichever version of it a program uses: what it names that another version
 /// lacks is left out, and what that one has more is found.
-fn starter_of(cache: &velt_build_cache::Cache, target: &str, package: &str) -> Option<CountedSeed> {
-    let text = cache.get_key(STARTER, &key(target, package.as_bytes()))?;
+fn starter_of(
+    cache: &velt_build_cache::Cache,
+    target: &str,
+    package: &str,
+    start: Start,
+) -> Option<CountedSeed> {
+    let text = cache.get_key(STARTER, &starter_key(target, package, start))?;
     CountedSeed::starter_from_text(std::str::from_utf8(&text).ok()?)
 }
 
@@ -129,13 +150,17 @@ fn starter_for(
     target: &str,
     program: &hir::Program,
 ) -> Option<CountedSeed> {
-    (velt_vir::packages_of(program).iter())
-        .find_map(|p| starter_of(cache, target, p).filter(|s| s.is_start_of(p, program)))
+    (velt_vir::packages_of(program).iter()).find_map(|p| {
+        let mut starters = STARTS
+            .iter()
+            .filter_map(|s| starter_of(cache, target, p, *s));
+        starters.find(|s| s.is_start_of(p, program))
+    })
 }
 
 /// Leaves what the debug builds of `programs` for this machine counted for the first build of any other
 /// program that uses `package`. Nothing where none of them left anything.
-pub(crate) fn leave_starter(package: &str, programs: &[impl AsRef<Path>]) {
+pub(crate) fn leave_starter(package: &str, start: Start, programs: &[impl AsRef<Path>]) {
     let Some(cache) = build_cache::cache() else {
         return;
     };
@@ -147,7 +172,7 @@ pub(crate) fn leave_starter(package: &str, programs: &[impl AsRef<Path>]) {
     let left: Vec<CountedSeed> = left.map(|e| e.seed).collect();
     let starter = CountedSeed::starter(package, &left);
     if !starter.is_empty() {
-        let key = key(&target, package.as_bytes());
+        let key = starter_key(&target, package, start);
         cache.replace_key(STARTER, &key, starter.to_text().as_bytes());
     }
 }
@@ -171,7 +196,10 @@ impl LastCounted {
         let key = key(&target, input.as_os_str().as_encoded_bytes());
         let (last, starter) = match std::env::var(COUNTED_START).as_deref() {
             Ok("off") => (Entry::default(), None),
-            Ok(package) => (Entry::default(), starter_of(cache, &target, package)),
+            Ok(package) => (
+                Entry::default(),
+                starter_of(cache, &target, package, Start::All),
+            ),
             Err(_) => {
                 let last = entry(cache, &key).unwrap_or_default();
                 let first = !last.is_fit();

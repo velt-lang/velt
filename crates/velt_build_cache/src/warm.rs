@@ -16,6 +16,8 @@ const OBJECTS: &str = "-objects";
 const ALL: &str = "-all";
 const OUT: &str = "out-";
 const HELD: &str = "held";
+const PACKAGE: &str = "-package";
+const PACKAGES_LOCK: &str = "packages.lock";
 
 /// What a warm-up filled the cache with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +38,19 @@ pub fn warm_marker(root: &Path, toolchain: &Key, what: Warmed) -> PathBuf {
         Warmed::All => ALL,
     };
     root.join(WARM).join(format!("{}{kind}", toolchain.hex()))
+}
+
+/// The marker that what programs use of a package was compiled, or failed to be; `key` is of the package's
+/// contents and of who compiled it.
+pub fn package_marker(root: &Path, key: &Key) -> PathBuf {
+    root.join(WARM).join(format!("{}{PACKAGE}", key.hex()))
+}
+
+/// What the one who compiles packages into the cache holds, once its directory is there.
+pub fn packages_lock(root: &Path) -> std::io::Result<std::fs::File> {
+    let dir = root.join(WARM);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::File::create(dir.join(PACKAGES_LOCK))
 }
 
 /// Where this process's warm-up puts the programs it compiles.
@@ -107,12 +122,14 @@ pub(crate) fn is_ours(dir: &Path) -> bool {
     // A lock, or a file being written, has an extension.
     let hash = |name: &str| {
         let name = name.split('.').next().unwrap_or_default();
-        let kind = [OBJECTS, ALL].iter().find_map(|k| name.strip_suffix(k));
+        let kind = [OBJECTS, ALL, PACKAGE]
+            .iter()
+            .find_map(|k| name.strip_suffix(k));
         is_hex(kind.unwrap_or(name), 64)
     };
     let hook = |name: &str, is_dir: bool| !is_dir && (name == SWEPT || hash(name));
     all(dir, |name, is_dir| match is_dir {
-        false => hash(name),
+        false => name == PACKAGES_LOCK || hash(name),
         true => {
             let pid = name.strip_prefix(OUT);
             (name == HOOKS && all(&dir.join(name), hook))

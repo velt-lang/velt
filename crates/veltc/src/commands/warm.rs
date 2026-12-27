@@ -663,6 +663,11 @@ fn programs(dir: &Path, all: bool) -> Vec<PathBuf> {
     programs
 }
 
+/// Those of [`users`] this velt has: what they count of std, other programs do too.
+pub(crate) fn user_programs() -> Vec<PathBuf> {
+    warm_dir().map_or(vec![], |dir| users(&dir))
+}
+
 /// The programs built as a user's ([`Builds::AsUsers`]): those of `users/` beside the list.
 fn users(dir: &Path) -> Vec<PathBuf> {
     let mut programs: Vec<PathBuf> = (std::fs::read_dir(dir.join("users")).into_iter())
