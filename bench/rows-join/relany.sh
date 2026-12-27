@@ -1,0 +1,4 @@
+# relany.sh <sha> <name>: release compiler of a commit, laid out as pk/<name>
+D=/home/user/b9; cd $D/tip && git checkout -q --detach $1 || { echo FAILED checkout; exit 1; }; export CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=$D/relct CARGO_INCREMENTAL=0 RUSTC_WRAPPER=
+date -u; git ls-files 'crates/**/*.rs' | xargs touch; cargo build --release -p veltc --bin velt > $D/rel-$2.log 2>&1 && cargo build --release -p velt_support >> $D/rel-$2.log 2>&1 && mkdir -p $D/r-$2 && cp $D/relct/release/velt $D/relct/release/libvelt_support* $D/r-$2/ && $D/r-$2/velt --version || { echo FAILED $2; tail -20 $D/rel-$2.log; exit 1; }
+cd $D; bash lay.sh $2 r-$2 tip > out/lay-$2.txt 2>&1; echo lay rc=$?; grep -vE " 0 $|^-|^total|^d" out/lay-$2.txt | head -6 | cut -c1-250; mkdir -p cgu/$2; mv pk/$2/bin/velt.* cgu/$2/; bash trees2.sh $2 | tail -1; date -u; echo DONE $2

@@ -15,7 +15,7 @@ def env(c,p,stats=False):
     if stats: e['VELT_STD_OBJECT_STATS']='1'
     if p=='chat-server': e['VELT_NATIVE_FROM_SOURCE']='1'
     if c.endswith('-always'): e['VELT_UNITS']='always'
-    elif c=='new+p': e.update(VELT_UNITS_RELEASE='v0.6.0',GIT_CONFIG_GLOBAL=D+'/gitconfig-new')
+    elif c in ('new+p','fin+p','rx+p'): e.update(VELT_UNITS_RELEASE='v0.6.0',GIT_CONFIG_GLOBAL=D+'/gitconfig-'+c.split('+')[0])
     elif '+' in c: e.update(VELT_UNITS_PACKAGES='all' if '+a' in c else '1',GIT_CONFIG_GLOBAL=D+('/gitconfig-page' if c.startswith('page') else '/gitconfig-p'))
     e.update(XENV); return e
 def left():
@@ -64,9 +64,9 @@ def answers(c,p,mark):
     said=open(w+'/log').read(); assert ok and alive and mark in said,(c,p,mark,ok,alive,said[-500:])
 def quart(x): x=sorted(x); n=len(x); return x[n//4],st.median(x),x[(3*n)//4]
 def report(p,k,A):
-    b=A['0.6.0']; print(f'\n{p} {k}, {len(b)} rounds (load {os.getloadavg()[0]:.1f})')
+    b=next(iter(A.values())); print(f'\n{p} {k}, {len(b)} rounds (load {os.getloadavg()[0]:.1f})')
     for c,r in A.items():
-        w=[y['wall'] for y in r]; lo,md,hi=quart([y['wall']/x['wall']*100-100 for x,y in zip(b,r)]); print(f"  {c:8} median {st.median(w):6.0f} best {min(w):6.0f} cpu {st.median(y['cpu'] for y in r):6.0f} | against 0.6.0: median {(st.median(w)/st.median(x['wall'] for x in b)-1)*100:+6.1f}% best {(min(w)/min(x['wall'] for x in b)-1)*100:+6.1f}% pairs {lo:+.1f} .. {md:+.1f} .. {hi:+.1f}% | makers left {sum(y['left'] for y in r)}")
+        w=[y['wall'] for y in r]; lo,md,hi=quart([y['wall']/x['wall']*100-100 for x,y in zip(b,r)]); print(f"  {c:8} median {st.median(w):6.0f} best {min(w):6.0f} cpu {st.median(y['cpu'] for y in r):6.0f} | against the first: median {(st.median(w)/st.median(x['wall'] for x in b)-1)*100:+6.1f}% best {(min(w)/min(x['wall'] for x in b)-1)*100:+6.1f}% pairs {lo:+.1f} .. {md:+.1f} .. {hi:+.1f}% | makers left {sum(y['left'] for y in r)}")
     for c,r in A.items():
         ss=[]
         for y in r: ss+= [s for s in y['stages'] if s not in ss]

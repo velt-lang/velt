@@ -21,4 +21,5 @@ for c in L[::-1]:
 m=lambda c,k: st.median(d.get(k,0) for d in A[c]); print(f'{p} {K}, medians of {NN} (ms)'); print(f"{'':44}"+''.join(f'{c:>10}' for c in L))
 for k in [k for k in ks if not k.startswith('  ')]+sorted((k for k in ks if k.startswith('  ')),key=lambda k:-max(m(c,k) for c in L)):
     if max(m(c,k) for c in L)>=1: print(f'{k:44}'+''.join(f'{m(c,k):10.1f}' for c in L))
+json.dump({c:{**{k:m(c,k) for k in ks},'said':[l for l in last[c].splitlines() if 'it looked at' in l]} for c in L},open(f'{D}/stages-{K}-{p}-{L[-1]}.json','w'))
 print('STAGESEND')

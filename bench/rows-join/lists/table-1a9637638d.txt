@@ -1,0 +1,28 @@
+THE WHOLE TABLE, ONE HEAD. It replaces every earlier row.
+Measured: 1a9637638d5e3a029bab569fa6db56c20304b60f. Batch 16's final head b7f844047f4f5b17ad7d241d3d46f421ff6a6eb8 is that plus one small commit (not measured itself). Against the released 0.6.0.
+How: release build with the pinned zig, laid out as the package is; x86_64 Linux, 4 cores, 07:56 to 08:11Z, load 0.7 to 2.5, nothing beside; 20 rounds (readFile's check and http_hello's build 24), the sides in turn, 0.6.0 twice; every exit code 0, every built program run and its answer checked. Medians in ms; % against the mean of the two 0.6.0; brackets: 95 of 100 drawings of the rounds.
+"tag": the server's lock has http-server at the release's own tag, where the packages' unit is on by itself. "path": any other http-server, also a lock still at an older release's tag. 0.6.0 has it by path in all rows.
+
+CHECK AFTER AN EDIT                         all faster
+  hello         79,  78 |  47   -40 % (-41 to -39)
+  wordfreq      91,  91 |  79   -14 % (-15 to -12)
+  regex         88,  89 |  76   -14 % (-15 to -9)
+  readFile      91,  90 |  82    -9 % (-12 to -6)
+  http_hello   455, 442 | tag 273  -39 % (-41 to -36) | path 400  -11 % (-14 to -8)
+  todo-api     458, 456 | tag 309  -32 % (-34 to -31) | path 423   -8 % (-10 to -5)
+  chat-server  549, 544 | tag 405  -26 % (-27 to -24) | path 523   -4 % (-7 to -2)
+CHECK AGAIN, NOTHING CHANGED
+  http_hello   437, 442 | tag 18, path 16   -96 %
+BUILD AFTER AN EDIT
+  hello        123, 125 |  87   -29 % (-31 to -23)    faster
+  http_hello   737, 739 | tag 670   -9 % (-12 to -6)  faster | path 822   +11 % (+8 to +16)  slower
+  todo-api     779, 820 | tag 751   -6 % (-10 to -4)  faster | path 911   +14 % (+8 to +19)  slower
+  chat-server 1148,1148 | tag 1126  -2 % (-4 to +1)   level  | path 1263  +10 % (+7 to +13)  slower
+  wordfreq     139, 139 | 174   +25 % (+23 to +27)    slower
+  readFile     125, 129 | 246   +94 % (+85 to +103)   slower, about twice
+  regex        134, 136 | 301  +123 % (+119 to +135)  slower, more than twice
+The unit was loaded from disk in every round of every row except: hello (both) and wordfreq's build, which go whole by the rule, and the unchanged check, which uses the kept answer. One round each; no maker beside.
+Part of hello's build gain is a wait of 0.6.0's own (its 64th open file falls into its link).
+
+NOT on this head, but on 24825087d1 + the cure + the limits: the unchanged check of hello (-40 %) and a new user's first builds: 5 rounds each, so orders of size, not figures to a percent. chat-server with sqlite in the unit too (-36 % in the check) is of 3b99569753 and nothing a user gets.
+Not measured: macOS, Windows, other machines, release builds, larger programs than these seven.

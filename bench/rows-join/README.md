@@ -26,3 +26,7 @@ program, the rest from the cache's std objects). `nm <executable>`, names beginn
 Later rows: `fx1`, `fx2` the join with room for the open files (4a8f4bb179); `pg1` edf84d6d75 with it; and of 24825087d1
 with it and 5e24a686c6: `nw1` regex, readFile, wordfreq, `nw2` http_hello and todo-api, `nw3` hello, `cs2` and `cs3`
 chat-server, `ag1` and `ag2` the check with nothing changed, `first-*.txt` first builds.
+
+`table-1a9637638d.txt` is the table of 1a9637638d against 0.6.0, from `fin1` to `fin8`. `kw1`, `kw2`: a9fc3c67d8 against
+its parent d476e57ddc. `rx1` to `rx3`: a074050077 beside 1a9637638d. `stages-build-*.json`: the passes of six programs'
+builds by std's unit, which `fit.py` sets against the functions looked at and left to the unit.
