@@ -149,6 +149,9 @@ pub struct Summaries {
     /// `valueOf()`, in definition order: the app's bodies ask for them with the program's own
     /// (`Ctx::classes_declaring`).
     pub(crate) primitive_classes: Vec<crate::hir::DefId>,
+    /// The methods the constructor of a class of the unit calls on `this`, by class, where it calls one a
+    /// subclass can override (`crate::ctor_reads::std_bases`): a unit from disk has no constructor's source.
+    pub(crate) ctor_calls: rustc_hash::FxHashMap<crate::hir::DefId, Vec<String>>,
     pub(crate) value_of_classes: Vec<crate::hir::DefId>,
     /// The unit's definitions that convert an `any` to the options an error's `cause` is given in
     /// (`names_cause`): none today, which a test checks. One of them counts for every program,
@@ -297,7 +300,7 @@ codec::structs! {
     Summaries {
         json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, called, called_computed, any_types, any_seen, asked, impls, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised, known,
-        converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, value_of_classes, gives_options, places, slots,
+        converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, ctor_calls, value_of_classes, gives_options, places, slots,
         generated_fns, leading_calls, leading_field_calls, demand, host_fns, closures, private_fns, shares_lock, union_uses,
     }
     Users { fns, outside, }
@@ -462,6 +465,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);
     cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
     cx.unit_sums.primitive_classes = cx.classes_declaring(asked::Question::ToPrimitive);
+    cx.unit_sums.ctor_calls = crate::ctor_reads::ctor_calls(cx);
     cx.unit_sums.value_of_classes = cx.classes_declaring(asked::Question::ValueOf);
     cx.unit_sums.gives_options = crate::names_cause::giving_options(cx);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
