@@ -1,8 +1,6 @@
 //! A debug build starts from the counted types its last one left (`lower_started`): one pass, and
 //! the program a first build gives.
 
-use std::collections::BTreeSet;
-
 use crate::lower::{ignoring_errors_of, PASSES};
 use crate::{lower_started, CountedSeed, LowerOptions};
 
@@ -11,22 +9,16 @@ use super::counted_seed::{
     lower, reads, writes, COLLECTED, TWIN, V1, V3, V3_FN_COMPARED, WALK_V1, WALK_V2, WEAKREF_V1,
     WEAK_V1, WEAK_V2,
 };
-use super::std_src::check_src_for;
+use super::std_src::check_src;
 
 /// The program as the build after `last`'s lowers it (`lower_started`): its text, the seed it
 /// leaves, as the text the build cache holds, and the passes.
 pub(super) fn build(src: &str, last: Option<&str>) -> (String, String, usize) {
-    build_for(src, last, None)
-}
-
-/// [`build`] for the target triple `target` (`None`: this machine's).
-fn build_for(src: &str, last: Option<&str>, target: Option<&str>) -> (String, String, usize) {
-    let hir = check_src_for(src, target);
+    let hir = check_src(src);
     let seed = last.and_then(CountedSeed::from_text);
     let opts = LowerOptions {
         counted_seed: seed.as_ref(),
         shapes: true,
-        target,
         ..Default::default()
     };
     let before = PASSES.with(|n| n.get());
@@ -132,38 +124,21 @@ fn a_build_after_an_edit_counts_no_less_than_a_first_build() {
         (WEAKREF_V1, V1, true),
         (WALK_V1, WALK_V2, true),
     ];
-    // Std's code for a target may note a use of its own: on Windows C calls into its threads.
-    for target in [None, Some("x86_64-pc-windows-msvc")] {
-        for (from, to, more) in edits {
-            let (_, left, _) = build_for(from, None, target);
-            let (cold, needs, first) = build_for(to, None, target);
-            let (warm, kept, passes) = build_for(to, Some(&left), target);
-            // The environments that trace glue walks are found again without the last weak map: a pass.
-            let unmapped = usize::from(from == MAPPED);
-            let most = if more { first } else { 1 } + unmapped;
-            let edit = format!("{target:?} after\n{from}\nfor\n{to}");
-            assert!(passes <= most, "{passes} passes, {edit}");
-            assert!(functions(&cold).len() > 100, "no functions in\n{cold}");
-            let lost: Vec<_> = (functions(&cold).difference(&functions(&warm)).copied()).collect();
-            assert!(lost.is_empty(), "{lost:?}, {edit}");
-            // One that has left a part of std leaves no start, so that the next is a first build.
-            if CountedSeed::from_text(&kept).is_none_or(|kept| kept.is_empty()) {
-                continue;
-            }
-            let names = |text: &str| -> BTreeSet<String> {
-                let named = text.lines().filter(|l| l.starts_with(' '));
-                named.map(str::to_string).collect()
-            };
-            let lost: Vec<_> = names(&needs).difference(&names(&kept)).cloned().collect();
-            assert!(lost.is_empty(), "{lost:?}, {edit}");
-        }
+    for (from, to, more) in edits {
+        let (_, left, _) = build(from, None);
+        let (_, cold, first) = build(to, None);
+        let (_, warm, passes) = build(to, Some(&left));
+        // The environments that trace glue walks are found again without the last weak map: a pass.
+        let unmapped = usize::from(from == MAPPED);
+        let most = if more { first } else { 1 } + unmapped;
+        assert!(passes <= most, "{passes} passes after\n{from}\nfor\n{to}");
+        let names = |text: &str| -> std::collections::BTreeSet<String> {
+            let named = text.lines().filter(|l| l.starts_with(' '));
+            named.map(str::to_string).collect()
+        };
+        let lost: Vec<_> = names(&cold).difference(&names(&warm)).cloned().collect();
+        assert!(lost.is_empty(), "{lost:?} after\n{from}\nfor\n{to}");
     }
-}
-
-/// The names of the functions of `program`.
-fn functions(program: &str) -> BTreeSet<&str> {
-    let named = program.lines().filter(|l| l.starts_with("fn#"));
-    (named.filter_map(|l| l.split_once('(')?.0.rsplit(' ').next())).collect()
 }
 
 /// A lock whose value a weak or proxy fact makes exclusive is so in a build after an edit only

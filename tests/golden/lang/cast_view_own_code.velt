@@ -1,0 +1,161 @@
+// check: no leaks
+// An object that nothing else has, whose own code sees it all the same: an arrow function in a field,
+// an accessor, `toString`. Its cast is a view of it, so what is written through the cast arrives there,
+// though a write elsewhere in the program (`never`) stores what the object can't hold (#7243).
+type T = { x: number | string; z: string };
+
+function never(o: unknown): void {
+  const r = o as T;
+  r.x = "text";
+}
+
+if (process.argv.length > 100) {
+  never({ x: 1, z: "a", more: 1 });
+}
+
+class Button {
+  x = 1;
+  z = "a";
+  n = 0;
+  show = () => this.z;
+  add = () => ++this.n;
+}
+
+class Sub extends Button {
+  more = 1;
+}
+
+type Shown = T & { n: number; show: () => string; add: () => number };
+for (const t of [new Button() as unknown as Shown, new Sub() as unknown as Shown]) {
+  t.z = "arrow";
+  t.add();
+  console.log(t.show(), t.n);
+}
+
+function make(): Button {
+  return new Button();
+}
+
+const made = make() as unknown as Shown;
+made.z = "made";
+console.log(made.show());
+
+class Kid {
+  up: Parent;
+  constructor(up: Parent) {
+    this.up = up;
+  }
+}
+
+class Parent {
+  x = 1;
+  z = "a";
+  kid = new Kid(this);
+}
+
+const p = new Parent() as unknown as (T & { kid: { up: { z: string } } });
+p.z = "parent";
+console.log(p.kid.up.z);
+
+const all: Listed[] = [];
+
+function list(l: Listed): number {
+  return all.push(l);
+}
+
+class Listed {
+  x = 1;
+  z = "a";
+  id = list(this);
+}
+
+const l = new Listed() as unknown as T;
+l.z = "listed";
+console.log(all[0].z);
+
+class Accessors {
+  x = 1;
+  z = "a";
+  more = 1;
+  get v(): string {
+    return this.z;
+  }
+  set v(s: string) {
+    this.z = s;
+  }
+}
+
+const a = new Accessors() as unknown as (T & { v: string });
+a.z = "get";
+console.log(a.v);
+a.v = "set";
+console.log(a.z);
+// Another field than the one written is read of the object itself.
+const o = new Accessors();
+const t = o as unknown as { x: number | string; v: string };
+t.v = "other";
+console.log(o.z);
+
+class Text {
+  x = 1;
+  z = "a";
+  more = 1;
+  toString(): string {
+    return `text ${this.z}`;
+  }
+  toJSON(): string {
+    return `json ${this.z}`;
+  }
+}
+
+const s = new Text() as unknown as T;
+s.z = "w";
+console.log(`${s}`, JSON.stringify(s));
+
+class Inner {
+  n = 1;
+  q = 2;
+  twice = () => this.n * 2;
+}
+
+class Outer {
+  x = 1;
+  z = "a";
+  i = new Inner();
+}
+
+const h = new Outer() as unknown as (T & { i: { n: number; twice: () => number } });
+h.i.n = 5;
+console.log(h.i.twice());
+
+// A constructor puts an object in the field that others have.
+const shared = { n: 1, q: 2 };
+
+class Given {
+  x = 1;
+  z = "a";
+  i = { n: 0, q: 0 };
+  constructor() {
+    this.i = shared;
+  }
+}
+
+const g = new Given() as unknown as (T & { i: { n: number } });
+g.i.n = 7;
+console.log(shared.n);
+
+// Nothing of these sees the object: a copy says the same, and takes any write.
+class Plain {
+  x = 1;
+  z = "a";
+  w = this.x + 1;
+  more = 1;
+  unused(): string {
+    return this.z;
+  }
+}
+
+const q = new Plain() as unknown as (T & { w: number });
+q.x = "any";
+q.z = "plain";
+console.log(q.x, q.z, q.w);
