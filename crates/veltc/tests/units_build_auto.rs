@@ -139,15 +139,32 @@ fn a_build_starts_from_stds_unit_where_the_program_has_much_of_std_and_only_ther
     }
     let release = ["build", "--release", "main.velt", "-o", "main"];
     let vir = ["build", "--emit=vir", "main.velt"];
+    // What was compiled: the executable, but on Windows, where the linker writes the time into it,
+    // what clang is given.
     let made = |units: Option<&str>| {
         let loaded = loads(&release, units);
-        let exe = format!("main{}", std::env::consts::EXE_SUFFIX);
-        (loaded, std::fs::read(tmp.path().join(exe)).unwrap())
+        if !cfg!(windows) {
+            return (loaded, std::fs::read(tmp.path().join("main")).unwrap());
+        }
+        let mut cmd = velt(
+            &["build", "--release", "--emit=llvm", "main.velt"],
+            tmp.path(),
+            &disk,
+        );
+        cmd.envs(units.map(|u| ("VELT_UNITS", u)));
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(!out.stdout.is_empty());
+        (loaded, out.stdout)
     };
-    let (loaded, exe) = made(None);
+    let (loaded, whole) = made(None);
     assert!(!loaded);
-    assert!(made(Some("off")).1 == exe, "another release build");
+    assert!(made(Some("off")).1 == whole, "another release build");
     assert!(made(Some("auto")).0);
+    // Another program is another one.
+    std::fs::write(&main, TASKS[1].0).unwrap();
+    assert!(made(None).1 != whole, "the same build of another program");
+    std::fs::write(&main, TASKS[0].0).unwrap();
     assert!(loads(&vir, None));
     assert!(!loads(&vir, Some("off")));
     // A check takes it where the program has much of std: not for its `async` code alone.
