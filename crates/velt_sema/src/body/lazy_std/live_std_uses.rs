@@ -96,6 +96,10 @@ pub(crate) fn walk_again(cx: &mut Ctx, d: DefId) {
 const THROWN_VALUE: &str = velt_common::std_item!(lang_hooks_thrown, "ThrownValue");
 /// What says so (`stdUsed`), to std's code and to lowering ([`super::program_notes`]).
 pub(super) const THROWN_MADE: &str = "thrownValue";
+/// What says that the program keeps a rejecter (`crate::rejecters`), and that it calls what may be one
+/// with a value that is no `Error`.
+const KEPT: &str = "rejecterKept";
+const GIVEN: &str = "rejecterGiven";
 /// What says to lowering that live code calls `thrownError`: a program may give std a value to throw
 /// and never throw one itself. Lowering calls it for an `any` only where the program does.
 pub(super) const THROWN_CALLED: &str = "thrownError";
@@ -110,7 +114,26 @@ pub(super) fn note_thrown(cx: &Ctx, d: DefId, noted: &mut Vec<String>) {
         DefInfo::Fn(f) => !module(f.module).is_std || module(f.module).path.ends_with(".test"),
         _ => !crate::any_iface_sites::std_def(cx, d),
     };
-    if !there && own && crate::values_thrown::throws_value(cx, d) {
+    if there || !own {
+        return;
+    }
+    if crate::values_thrown::throws_value(cx, d) {
+        return noted.push(THROWN_MADE.to_string());
+    }
+    // A rejecter kept, and a call that may be one of it: either may be met first.
+    let mut both = true;
+    for (name, here) in [
+        (KEPT, crate::rejecters::keeps as fn(&Ctx, DefId) -> bool),
+        (GIVEN, crate::values_thrown::may_reject_with_value),
+    ] {
+        let known = cx.lazy.live.std_noted.contains(name) || noted.iter().any(|n| n == name);
+        let now = !known && here(cx, d);
+        if now {
+            noted.push(name.to_string());
+        }
+        both &= known || now;
+    }
+    if both {
         noted.push(THROWN_MADE.to_string());
     }
 }

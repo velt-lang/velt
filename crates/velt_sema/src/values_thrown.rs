@@ -19,7 +19,7 @@ const PAIRED: &[&str] = &["error", "suppressed"];
 /// The names of std's parameters for an error.
 const REASONS: &[&str] = &["e", "err", "error", "reason", "suppressed"];
 /// Its methods that take one.
-const REJECTS: &[&str] = &["abort", "cancel", "error", "reject", "throw"];
+pub(crate) const REJECTS: &[&str] = &["abort", "cancel", "error", "reject", "throw"];
 
 /// Is `f` the field of a `ThrownValue` with what was thrown, or one of a `SuppressedError`'s?
 pub(crate) fn carried(cx: &Ctx, f: &FieldInfo) -> bool {
@@ -54,9 +54,37 @@ pub(crate) fn values_thrown<'c>(cx: &'c Ctx) -> Option<&'c Vec<TyId>> {
 
 fn find_thrown(cx: &Ctx) -> Option<Vec<TyId>> {
     let wrap = crate::throws::common::thrown_error(cx)?;
+    let mut kept = false;
+    for d in cx.defs_past_std_unit(crate::units::asked::Question::Pass) {
+        kept |= !std_def(cx, d) && crate::rejecters::keeps(cx, d);
+    }
     let mut out = Some(vec![]);
-    each_expr(cx, &mut |f, e| given(cx, f, e, wrap, &mut out));
+    each_expr(cx, &mut |f, e| {
+        given(cx, f, e, wrap, &mut out);
+        if kept {
+            given_unnamed(cx, f, e, &mut out);
+        }
+    });
     out
+}
+
+/// May the code of definition `d` give such a value to a function that may be a rejecter the program
+/// keeps (`crate::rejecters`)?
+pub(crate) fn may_reject_with_value(cx: &Ctx, d: DefId) -> bool {
+    let mut out = Some(vec![]);
+    exprs_of(cx, d, &mut |f, e| given_unnamed(cx, f, e, &mut out));
+    out.is_none_or(|ts| !ts.is_empty())
+}
+
+/// [`given`], for the calls of a function nothing says is a rejecter.
+fn given_unnamed(cx: &Ctx, f: Option<&hir::FnDef>, e: &hir::Expr, out: &mut Option<Vec<TyId>>) {
+    let (given, any) = crate::rejecters::may_give(cx, e);
+    if any {
+        *out = None;
+    }
+    for x in given {
+        count(cx, f, x, out);
+    }
 }
 
 /// May the code of definition `d`, the program's own, throw such a value? Asked of each definition the
@@ -83,17 +111,22 @@ fn given(
         *out = None;
     }
     for x in reasons_given(cx, e, wrap) {
-        let x = crate::weak_threads::peel(x);
-        // What a `catch` took is counted where it was thrown.
-        if was_caught(cx, f, x) || is_error(cx, x) {
-            continue;
-        }
-        let anything = cx.dynamic(x.ty).is_some() || cx.has_type_params(x.ty);
-        match out {
-            _ if anything => *out = None,
-            Some(ts) if !ts.contains(&x.ty) => ts.push(x.ty),
-            _ => {}
-        }
+        count(cx, f, x, out);
+    }
+}
+
+/// Adds the type of `x`, given in function `f` to be thrown, to `out` if it is no `Error`.
+fn count(cx: &Ctx, f: Option<&hir::FnDef>, x: &hir::Expr, out: &mut Option<Vec<TyId>>) {
+    let x = crate::weak_threads::peel(x);
+    // What a `catch` took is counted where it was thrown.
+    if was_caught(cx, f, x) || is_error(cx, x) {
+        return;
+    }
+    let anything = cx.dynamic(x.ty).is_some() || cx.has_type_params(x.ty);
+    match out {
+        _ if anything => *out = None,
+        Some(ts) if !ts.contains(&x.ty) => ts.push(x.ty),
+        _ => {}
     }
 }
 
@@ -234,9 +267,6 @@ fn reasons_given<'e>(
             let known = matches!(key, Some(hir::ExprKind::Lit(hir::Lit::Str(s))) if PAIRED.contains(&s.as_str()));
             (2..args.len()).filter(|_| known).collect()
         }
-        // `no(5)` of a `then(ok: any, no: any)`: the function may be one that rejects.
-        Some(Callee::Intrinsic(hir::Intrinsic::AnyApply)) if args.len() == 3 => vec![2],
-        Some(Callee::Intrinsic(hir::Intrinsic::AnyApplyThis)) if args.len() == 4 => vec![3],
         Some(Callee::Intrinsic(hir::Intrinsic::AnyCall)) => {
             let known = args.get(1).and_then(|k| match &k.kind {
                 hir::ExprKind::Lit(hir::Lit::Str(s)) => Some(REJECTS.contains(&s.as_str())),
