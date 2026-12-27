@@ -283,19 +283,7 @@ impl FnCx<'_, '_> {
             });
             let cond = mk(A::Cond {
                 cond: Box::new(test),
-                then: Box::new(mk(A::Cast {
-                    expr: Box::new(default.clone()),
-                    ty: ast::TypeExpr {
-                        kind: ast::TypeExprKind::Named {
-                            path: vec![ast::Ident {
-                                name: "any".into(),
-                                span,
-                            }],
-                            args: vec![],
-                        },
-                        span,
-                    },
-                })),
+                then: Box::new(crate::body::pattern_defaults::as_any(default.clone())),
                 els: Box::new(value.clone()),
             });
             return self.expr(&cond, None, crate::body::Want::Move);
