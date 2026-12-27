@@ -83,6 +83,11 @@ impl Session {
                 "velt: {} sema rounds\n",
                 velt_sema::check_rounds().saturating_sub(self.before.rounds)
             ));
+            if let Some(n) = self.whole_again {
+                s.push_str(&format!(
+                    "velt: checked again whole for {n} error(s) found with std's unit\n"
+                ));
+            }
         }
         s
     }

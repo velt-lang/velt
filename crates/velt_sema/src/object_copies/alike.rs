@@ -64,6 +64,27 @@ fn alike(cx: &mut Ctx, a: TyId, b: TyId, asked: &mut FxHashSet<(TyId, TyId)>) ->
     pairs.into_iter().all(|(x, y)| alike(cx, x, y, asked))
 }
 
+/// What two types that are [`one_but_throws`] have the same of.
+#[derive(PartialEq, Eq, Hash)]
+pub(super) enum Shape {
+    /// The fields of an object type written out ([`same_names`]).
+    Fields(Vec<(String, bool)>),
+    /// Any other type, with `never` for the types in it.
+    Kind(TyKind),
+}
+
+/// The [`Shape`] of `t`.
+pub(super) fn shape(cx: &Ctx, t: TyId) -> Shape {
+    let kind = cx.ty.kind(t);
+    if let TyKind::Adt(d, _) = kind {
+        if let Some(a) = cx.adt(*d).filter(|a| a.kind == AdtKind::Anon) {
+            let fields = a.fields.iter().map(|f| (f.name.clone(), f.optional));
+            return Shape::Fields(fields.collect());
+        }
+    }
+    Shape::Kind(parts(cx, kind).0)
+}
+
 /// `k` with `never` for the types in it, and those types but what a function or promise throws.
 fn parts(cx: &Ctx, k: &TyKind) -> (TyKind, Vec<TyId>) {
     let never = cx.ty.never;

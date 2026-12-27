@@ -60,7 +60,8 @@ pub(crate) fn copies(
     optimized: impl Fn(&Function) -> bool,
 ) -> Vec<Option<Parts>> {
     let mut out = vec![None; program.funcs.len()];
-    let Some(allocator) = Allocator::find(program) else {
+    let changing = heap_sroa::changing(program);
+    let Some(allocator) = Allocator::find(program, &changing) else {
         return out;
     };
     let mut called = vec![false; program.funcs.len()];

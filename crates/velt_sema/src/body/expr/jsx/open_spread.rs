@@ -280,3 +280,8 @@ pub(crate) fn fill(cx: &mut Ctx) {
         crate::body::lazy_std::walk_again(cx, def);
     }
 }
+
+// The encoding of a finished unit (`units::codec`).
+crate::units::codec::structs! {
+    OpenAttrs { def, value, every, filled }
+}

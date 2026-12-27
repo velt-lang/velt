@@ -24,5 +24,5 @@ two function value, last use 20
 two interface 20
 two interface, slice 20
 two interface, last use 20
-held a closure that changes captured `n` went to another task, and the closure is still held by the task that made it: each would change a copy of its own; let go of it before, or share `n` with `shared(...)`, or give it to `spawn` where its type is a function for a copy
-held, function value a closure that changes captured `n` went to another task, and the closure is still held by the task that made it: each would change a copy of its own; let go of it before, or share `n` with `shared(...)`, or give it to `spawn` where its type is a function for a copy
+held a closure that changes captured `n` went to another task, and the closure is still held by the task that made it: each would change a copy of its own. Return what the task computes and use that, share what changes (a `shared(new Mutex(...))` or an `Atomic`), or keep this work on one task
+held, function value a closure that changes captured `n` went to another task, and the closure is still held by the task that made it: each would change a copy of its own. Return what the task computes and use that, share what changes (a `shared(new Mutex(...))` or an `Atomic`), or keep this work on one task

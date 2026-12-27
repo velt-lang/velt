@@ -228,6 +228,10 @@ impl<'a, 'm> Walk<'a, 'm> {
     /// converts, or one on the way? Not std's, whose objects are its own.
     fn hooks_keep(&mut self) -> bool {
         let cx = self.cx;
+        // std checked before the program is known, as in [`Self::values`].
+        if cx.units_stage == crate::units::Stage::Std {
+            return true;
+        }
         let of_program = |d: &DefId| !cx.modules[cx.fn_info(*d).module].is_std;
         let mut hooks: Vec<DefId> = (cx.hooked_classes.iter())
             .filter_map(|d| cx.adt(*d))

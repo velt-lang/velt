@@ -1,0 +1,248 @@
+// What a method, called on an instance of a class that extends its own, reads of the object and hands on stays
+// readable when the callback, or the function it is given to, replaces it: as Node has it.
+class Cell {
+  constructor(public t: string) {}
+}
+
+function text(i: number): string {
+  return "cell".repeat(6) + String(i);
+}
+
+function churn(): void {
+  const k: string[] = [];
+  for (let i = 0; i < 40; i++) {
+    k.push(text(i + 100));
+  }
+  if (k.length === 1) {
+    console.log(k[0]);
+  }
+}
+
+class Base {
+  name = text(0);
+  cell: Cell = new Cell(text(1));
+  maybe: Cell | null = new Cell(text(2));
+  items: Cell[] = [new Cell(text(3)), new Cell(text(4))];
+  words: string[] = [text(5), text(6)];
+  cb: (s: string) => string = (s) => s;
+  byKey: Record<string, Cell> = { a: new Cell(text(7)) };
+  pair: [Cell, string] = [new Cell(text(8)), text(9)];
+  get first(): Cell {
+    return this.items[0];
+  }
+  get word(): string {
+    return this.words[0];
+  }
+  each(f: (c: Cell) => void): void {
+    for (const c of this.items) {
+      f(c);
+    }
+  }
+  eachWord(f: (w: string) => void): void {
+    for (const w of this.words) {
+      f(w);
+    }
+  }
+  later(f: (c: Cell) => void): () => void {
+    return () => {
+      f(this.cell);
+    };
+  }
+  run(s: string): string {
+    return this.cb(s) + this.name;
+  }
+  given(f: (c: Cell, n: string) => void): void {
+    f(this.cell, this.name);
+  }
+  opt(f: (c: Cell) => void): void {
+    if (this.maybe) {
+      f(this.maybe);
+    }
+  }
+  rec(f: (c: Cell) => void): void {
+    for (const k in this.byKey) {
+      f(this.byKey[k]);
+    }
+  }
+  two(f: (c: Cell, s: string) => void): void {
+    f(this.pair[0], this.pair[1]);
+  }
+  sorted(): string {
+    return this.items
+      .sort((a, b) => {
+        this.items = [];
+        churn();
+        return a.t < b.t ? -1 : 1;
+      })
+      .map((c) => c.t)
+      .join();
+  }
+  reset(): void {
+    this.name = text(20);
+    this.cell = new Cell(text(21));
+    this.maybe = null;
+    this.items = [];
+    this.words = [];
+    this.cb = (s) => "n" + s;
+    this.byKey = {};
+    this.pair = [new Cell(text(22)), text(23)];
+    churn();
+  }
+}
+
+class Mid extends Base {}
+
+class X extends Mid {
+  extra = 1;
+}
+
+let x = new X();
+const take = (b: Base, s: string, c: Cell): string => {
+  b.reset();
+  return s + " " + c.t;
+};
+
+function takes(b: Base, s: string, w: string, i: Cell): string {
+  b.reset();
+  return s + " " + w + " " + i.t;
+}
+
+function fresh(): void {
+  x = new X();
+}
+
+function go(): void {
+  x.each((c) => {
+    x.reset();
+    console.log("each", c.t);
+  });
+  fresh();
+  x.eachWord((c) => {
+    x.reset();
+    console.log("eachWord", c);
+  });
+  fresh();
+  const l = x.later((c) => {
+    x.reset();
+    console.log("later", c.t);
+  });
+  l();
+  fresh();
+  x.cb = (s) => {
+    x.reset();
+    return s + text(30);
+  };
+  console.log("run", x.run("q"));
+  fresh();
+  x.given((c, n) => {
+    x.reset();
+    console.log("given", c.t, n);
+  });
+  fresh();
+  x.opt((c) => {
+    x.reset();
+    console.log("opt", c.t);
+  });
+  fresh();
+  x.rec((c) => {
+    x.reset();
+    console.log("rec", c.t);
+  });
+  fresh();
+  x.two((c, s) => {
+    x.reset();
+    console.log("two", c.t, s);
+  });
+  fresh();
+  console.log("sorted", x.sorted());
+  fresh();
+  console.log("take", take(x, x.name, x.cell));
+  fresh();
+  console.log("takes", takes(x, x.name, x.words[0], x.items[1]));
+  fresh();
+  console.log("takes2", takes(x as Base, (x as Base).name, (x as Mid).words[1], (x as Base).first));
+  fresh();
+  console.log("cb", (x as Base).cb(x.name));
+  (x as Base).cb = (s) => {
+    x.reset();
+    return s;
+  };
+  console.log("cb2", (x as Base).cb((x as Base).name));
+  fresh();
+  console.log(
+    "idx",
+    (x as Base).items[(() => {
+      x.reset();
+      return 0;
+    })()],
+  );
+  fresh();
+}
+
+go();
+
+function local(): void {
+  const y = new X();
+  console.log("ltake", take(y, y.name, y.cell));
+  const z = new X();
+  console.log("ltakes", takes(z, z.name, z.word, z.first));
+  const v = new X();
+  const h = { b: v };
+  console.log("hold", takes(h.b, h.b.name, h.b.words[0], h.b.first));
+  let w = new X();
+  const again = () => {
+    w.reset();
+    w = new X();
+  };
+  w.each((c) => {
+    again();
+    console.log("leach", c.t);
+  });
+  w.given((c, n) => {
+    again();
+    console.log("lgiven", c.t, n);
+  });
+  w.cb = (s) => {
+    again();
+    return s;
+  };
+  console.log("lcb", w.run(w.name), (w as Base).cb((w as Base).name));
+}
+
+local();
+
+// The object beside a part of it read through the class it extends, and a function read so.
+class Pairs extends Base {
+  both(o: X, s: string, c: Cell): string {
+    o.reset();
+    return s + " " + c.t;
+  }
+}
+
+function beside(o: X, s: string, c: Cell): string {
+  o.reset();
+  return s + " " + c.t;
+}
+
+function parts(tag: string): void {
+  const a = new X();
+  console.log("beside", beside(a, (a as Base).name, (a as Mid).cell));
+  const b = new X();
+  console.log("both", new Pairs().both(b, (b as Base).word, (b as Base).first));
+  let c = new X();
+  c.cb = (s) => {
+    c = new X();
+    churn();
+    return s + tag;
+  };
+  console.log("called", (c as Base).cb("a"));
+  let d = new X();
+  const at = () => {
+    d = new X();
+    churn();
+    return 1;
+  };
+  console.log("indexed", (d as Base).items[at()].t, (d as Base).words[at()]);
+}
+
+parts("tag".repeat(9) + String(1));
