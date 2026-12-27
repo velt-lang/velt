@@ -4,31 +4,61 @@
 class Props {
   title: string = "t";
   data: number[] = [1, 2, 3];
-  sum(): number { return this.data.reduce((a, b) => a + b, 0); }
+  sum(): number {
+    return this.data.reduce((a, b) => a + b, 0);
+  }
 }
-class Table { p: number[] = [4, 5]; }
-interface Shape { size: number }
+
+class Table {
+  p: number[] = [4, 5];
+}
+
+interface Shape {
+  size: number;
+}
 
 function props(p: Props): Props {
   const all: any = p;
   return new Proxy(all, {
-    get(t: any, k: any, _r: any): any { return k === "title" ? `${(t as Props).title}!` : Reflect.get(t, k); },
-    set(t: any, k: any, v: any, _r: any): boolean { console.log("set", k); return Reflect.set(t, k, v); },
-    has(_t: any, k: any): boolean { return k === "far"; },
+    get(t: any, k: any, _r: any): any {
+      return k === "title" ? `${(t as Props).title}!` : Reflect.get(t, k);
+    },
+    set(t: any, k: any, v: any, _r: any): boolean {
+      console.log("set", k);
+      return Reflect.set(t, k, v);
+    },
+    has(_t: any, k: any): boolean {
+      return k === "far";
+    },
   }) as Props;
 }
+
 function shape(): Shape {
   const first: any = {};
-  return new Proxy(first, { get(_t: any, _k: any, _r: any): any { return 8; } }) as Shape;
+  return new Proxy(first, {
+    get(_t: any, _k: any, _r: any): any {
+      return 8;
+    },
+  }) as Shape;
 }
+
 function slots(): any {
   const nothing: any = {};
-  return new Proxy(nothing, { get(_t: any, k: any, _r: any): any { return "slot " + String(k); } });
+  return new Proxy(nothing, {
+    get(_t: any, k: any, _r: any): any {
+      return "slot " + String(k);
+    },
+  });
 }
+
 function state(): any {
   return new Proxy({ value: null } as any, {
-    get(t: any, k: any, _r: any): any { return Reflect.get(t, k); },
-    set(t: any, k: any, v: any, _r: any): boolean { return Reflect.set(t, k, v); },
+    get(t: any, k: any, _r: any): any {
+      return Reflect.get(t, k);
+    },
+    set(t: any, k: any, v: any, _r: any): boolean {
+      return Reflect.set(t, k, v);
+    },
   });
 }
 
