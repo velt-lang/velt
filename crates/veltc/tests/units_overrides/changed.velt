@@ -1,0 +1,66 @@
+import { Item, Base, type Named, twoOf } from "velt/changed";
+
+class Over extends Base {
+  log: string[] = [];
+  n: number = 7;
+  stored: Item[] = [new Item("s1"), new Item("s2")];
+  override clear(): void {
+    this.maybe = null;
+  }
+  override init(): void {
+    this.ready = "over";
+  }
+  override changed(): void {
+    this.one.n++;
+    this.count++;
+    this.xs.push(4);
+  }
+  override fill(xs: number[]): void {
+    xs.push(10);
+  }
+  override texts(xs: string[]): void {
+    xs.push("c" + String(1));
+  }
+  override make(): Item[] {
+    return this.stored;
+  }
+  override poke(n: Named): void {
+    n.n = n.n + 1;
+  }
+  override bump(i: Item): number {
+    i.n = 4;
+    return 3;
+  }
+}
+
+class In extends Base {
+  it: Item;
+  constructor(i: Item) {
+    super();
+    this.it = i;
+  }
+  override changed(): void {
+    this.it.n = this.it.n + 5;
+  }
+}
+
+function main() {
+  const o = new Over();
+  console.log(o.ready, o.inPlace(), o.own(), o.length(), o.elems());
+  const st = o.stored[0];
+  console.log(
+    o.made(),
+    o.made(),
+    o.stored.length,
+    o.poked(),
+    o.literal(),
+    o.bumped(),
+    o.cached(),
+    twoOf(o, st),
+  );
+  const i = new Item("q");
+  console.log(twoOf(new In(i), i), i.n);
+  console.log(new Base().cleared());
+}
+
+main();
