@@ -296,7 +296,7 @@ impl<'m> GenericFnTypes<'m> {
 
 /// The name the type of the constant `v` is written as: all [`GenericFnTypes::may_declare`] asks
 /// of other modules.
-pub(super) fn named_by(v: &ast::VarDecl) -> Option<&str> {
+pub(crate) fn named_by(v: &ast::VarDecl) -> Option<&str> {
     match (v.kind, v.ty.as_ref().map(|t| &t.kind)) {
         (ast::VarKind::Const, Some(K::Named { path, .. })) if path.len() == 1 => {
             Some(&path[0].name)

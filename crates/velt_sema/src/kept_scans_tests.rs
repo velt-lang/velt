@@ -75,11 +75,12 @@ fn a_rewrite_hands_on_the_tree_it_made_before() {
         module(0, "function f(o: { n?: number }) { o.n! += 1; }"),
         module(1, "function g() {}"),
     ];
-    let rewrite = || crate::asserted_targets::rewrite(&modules).modules;
+    let rewrite = || crate::asserted_targets::rewrite(&modules, &Default::default()).modules;
     let mut scans = Scans::default();
     let first = with(&mut scans, rewrite).expect("one is rewritten");
     let again = with(&mut scans, rewrite).expect("one is rewritten");
-    assert_eq!(scans.found(), 2);
+    // Of each module, what is in it (`crate::to_rewrite`) and what the rewrite made of it.
+    assert_eq!(scans.found(), 4);
     assert!(!Arc::ptr_eq(&first[0].ast, &modules[0].ast));
     assert!(Arc::ptr_eq(&first[0].ast, &again[0].ast));
     assert!(Arc::ptr_eq(&again[1].ast, &modules[1].ast));
@@ -108,7 +109,9 @@ function count() {{ (globalThis as {{ n?: {ty} }}).n = {value}; }}"
     ];
     let mut scans = Scans::default();
     let mut brands = |ms: &[SourceModule]| {
-        let out = with(&mut scans, || crate::defined_props::rewrite(ms).1);
+        let out = with(&mut scans, || {
+            crate::defined_props::rewrite(ms, &Default::default()).1
+        });
         out.expect("`Cell` gets a member")[0].ast.clone()
     };
     let first = brands(&modules);
@@ -124,7 +127,9 @@ function count() {{ (globalThis as {{ n?: {ty} }}).n = {value}; }}"
 
     let mut scans = Scans::default();
     let mut slots = |ms: &[SourceModule]| {
-        let out = with(&mut scans, || crate::global_this::rewrite(ms).2);
+        let out = with(&mut scans, || {
+            crate::global_this::rewrite(ms, &Default::default()).2
+        });
         out.expect("a slot is made")[1].ast.clone()
     };
     let first = slots(&modules);
@@ -246,8 +251,11 @@ fn the_rewrite_of_enums_hands_on_the_trees_it_made_before() {
     ];
     let mut scans = Scans::default();
     let mut rewrite = |modules: &[SourceModule]| {
-        let made = with(&mut scans, || crate::enum_keys::rewrite(modules)).expect("it uses one");
-        let fresh = crate::enum_keys::rewrite(modules).expect("the same");
+        let made = with(&mut scans, || {
+            crate::enum_keys::rewrite(modules, &Default::default())
+        })
+        .expect("it uses one");
+        let fresh = crate::enum_keys::rewrite(modules, &Default::default()).expect("the same");
         for (a, b) in made.iter().zip(&fresh) {
             assert_eq!(format!("{:?}", a.ast), format!("{:?}", b.ast));
         }

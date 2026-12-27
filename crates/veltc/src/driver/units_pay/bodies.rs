@@ -9,7 +9,7 @@
 //! that brings the first regular expression or takes the last away: most of what these programs use
 //! comes with it.
 
-use velt_loader::Loaded;
+use velt_loader::{Loaded, OwnUses};
 use velt_syntax::ast;
 
 /// How many functions of std a build looks at whole, and leaves to the unit, at least for the unit to
@@ -80,36 +80,49 @@ impl Used {
 /// has it: a regular expression, or for a build, which takes in what a check knows without looking,
 /// `JSON.parse` or `JSON.stringify`?
 pub(super) fn uses_much(check_only: bool, loaded: &Loaded) -> bool {
-    struct Much {
-        json: bool,
-        found: bool,
-    }
-    impl<'a> velt_syntax::visit::Visit<'a> for Much {
+    let uses = own_uses(loaded);
+    uses.regex || !check_only && uses.json
+}
+
+/// What the code of `loaded` outside std has, looked for once.
+pub(super) fn own_uses(loaded: &Loaded) -> OwnUses {
+    let own = loaded.modules.iter().filter(|m| !m.is_std);
+    *(loaded.own.uses).get_or_init(|| uses_of(own.map(|m| &*m.ast)))
+}
+
+/// What `modules` have.
+fn uses_of<'m>(modules: impl Iterator<Item = &'m ast::Module>) -> OwnUses {
+    struct Find(OwnUses);
+    impl<'a> velt_syntax::visit::Visit<'a> for Find {
+        fn item(&mut self, item: &'a ast::Item) {
+            if let ast::ItemKind::Class(c) = &item.kind {
+                let own = c.methods.iter().filter(|m| m.is_getter && !m.is_static);
+                self.0.message_getter |= own.map(|m| &m.decl).any(|d| d.sig.name.name == "message");
+            }
+        }
+        fn function(&mut self, sig: &'a ast::FnSig, _: &'a ast::Block) {
+            self.0.tasks |= sig.is_async;
+        }
         fn expr(&mut self, e: &'a ast::Expr) {
-            self.found |= match &e.kind {
+            match &e.kind {
+                ast::ExprKind::Arrow { is_async, .. } => self.0.tasks |= is_async,
                 // What the parser makes of `/ab+c/` too.
-                ast::ExprKind::New { class, .. } => match &class.kind {
-                    ast::TypeExprKind::Named { path, .. } => {
-                        matches!(path.as_slice(), [id] if id.name == "RegExp")
+                ast::ExprKind::New { class, .. } => {
+                    if let ast::TypeExprKind::Named { path, .. } = &class.kind {
+                        self.0.regex |= matches!(path.as_slice(), [id] if id.name == "RegExp");
                     }
-                    _ => false,
-                },
-                ast::ExprKind::Member { object, prop, .. } if self.json => {
-                    matches!(&object.kind, ast::ExprKind::Ident(id) if id.name == "JSON")
-                        && matches!(&*prop.name, "parse" | "stringify")
                 }
-                _ => false,
-            };
+                ast::ExprKind::Member { object, prop, .. } => {
+                    self.0.json |= matches!(&object.kind, ast::ExprKind::Ident(id) if id.name == "JSON")
+                        && matches!(&*prop.name, "parse" | "stringify");
+                }
+                _ => {}
+            }
         }
     }
-    let mut much = Much {
-        json: !check_only,
-        found: false,
-    };
-    for m in loaded.modules.iter().filter(|m| !m.is_std) {
-        velt_syntax::visit::walk_module(&m.ast, &mut much);
-    }
-    much.found
+    let mut find = Find(OwnUses::default());
+    modules.for_each(|m| velt_syntax::visit::walk_module(m, &mut find));
+    find.0
 }
 
 /// [`uses_much`] by the `text` of the program's root file alone. A `/` where a value starts, and no

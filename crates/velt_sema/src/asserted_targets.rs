@@ -23,6 +23,7 @@ use velt_syntax::ast::{self, ExprKind as E, ItemKind as I, StmtKind as S};
 use velt_syntax::visit::{self, Visit};
 
 use crate::ast_walk::children_mut;
+use crate::to_rewrite::Looks;
 use crate::SourceModule;
 
 /// What [`rewrite`] did.
@@ -36,9 +37,10 @@ pub(crate) struct Asserted {
 }
 
 /// Drop the assertions on assignment targets in `modules` (see the module docs).
-pub(crate) fn rewrite(modules: &[SourceModule]) -> Asserted {
-    let done = crate::kept_scans::each("asserted_targets", modules, |_, m| {
-        has_asserted_target(m).then(|| {
+pub(crate) fn rewrite(modules: &[SourceModule], looks: &Looks) -> Asserted {
+    let look = looks.of("look: asserted_targets", modules);
+    let done = crate::kept_scans::each("asserted_targets", modules, |i, m| {
+        (look[i].asserted_target && has_asserted_target(m)).then(|| {
             let mut w = Rewrite::default();
             let m = m.changed(|items| items.iter_mut().for_each(|i| w.item(i)));
             (m, w.rmw)
@@ -56,7 +58,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Asserted {
 }
 
 /// `e` through parentheses and non-null assertions, and whether it had an assertion.
-fn unasserted(mut e: &ast::Expr) -> (&ast::Expr, bool) {
+pub(crate) fn unasserted(mut e: &ast::Expr) -> (&ast::Expr, bool) {
     let mut asserted = false;
     while let E::Paren(x) | E::NonNull(x) = &e.kind {
         asserted |= matches!(e.kind, E::NonNull(_));
