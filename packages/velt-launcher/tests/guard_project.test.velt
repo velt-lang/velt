@@ -1,0 +1,223 @@
+// A project (a pin, or the version a lock records for one) may not be given a release the index marks
+// `not_for_projects`; the user's own `+<version>` or `$VELT_TOOLCHAIN` still names it. A project isn't
+// given such a version by a range or exact pin, one already installed, `velt update`, or a lock.
+
+import { mkdirSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { afterEach, describe, expect, it } from "velt/test";
+import { Machine } from "./support/machine";
+import { closeOpenReleases, Releases } from "./support/releases";
+
+afterEach(closeOpenReleases);
+
+/** Releases 0.1.0, 0.1.1 and 0.1.2, with 0.1.2 marked `not_for_projects` in the index. */
+async function heldNewest(): Promise<Releases> {
+  const releases = await Releases.of(["0.1.0", "0.1.1", "0.1.2"]);
+  releases.entries([
+    `{"version": "0.1.0"}`,
+    `{"version": "0.1.1"}`,
+    `{"version": "0.1.2", "not_for_projects": "use 0.1.1"}`,
+  ]);
+  return releases;
+}
+
+describe("a release a project may not be given", () => {
+  it("is not the one a project's range pin runs; the newest it may have is", async () => {
+    const releases = await heldNewest();
+    const m = await Machine.with(releases);
+    const a = m.package("a", "0.1");
+    const ran = await m.run(join(a, "src"), ["run"]);
+    expect(ran.code).toBe(0);
+    expect(m.ranBy(ran.out)).toBe("0.1.1");
+    expect(ran.err).toContain("velt 0.1.2");
+    expect(ran.err).toContain("using 0.1.1 instead");
+    releases.close();
+  });
+
+  it("stops a project's exact pin to it, and says how the user can still name it", async () => {
+    const releases = await heldNewest();
+    const m = await Machine.with(releases);
+    const bad = m.package("bad", "=0.1.2");
+    const failed = await m.fails(bad, ["run"]);
+    expect(failed).toContain("velt 0.1.2");
+    expect(failed).toContain("may not be chosen by a project");
+    expect(failed).toContain("velt +0.1.2");
+    expect(failed).toContain("VELT_TOOLCHAIN");
+    releases.close();
+  });
+
+  it("the user's own +<version> runs it", async () => {
+    const releases = await heldNewest();
+    const m = await Machine.with(releases);
+    const a = m.package("a", "0.1");
+    const ran = await m.run(a, ["+0.1.2", "run"]);
+    expect(ran.code).toBe(0);
+    expect(m.ranBy(ran.out)).toBe("0.1.2");
+    releases.close();
+  });
+
+  it("$VELT_TOOLCHAIN runs it", async () => {
+    const releases = await heldNewest();
+    const m = await Machine.with(releases);
+    const a = m.package("a", "0.1");
+    const ran = await m.run(a, ["run"], { VELT_TOOLCHAIN: "0.1.2" });
+    expect(ran.code).toBe(0);
+    expect(m.ranBy(ran.out)).toBe("0.1.2");
+    releases.close();
+  });
+
+  it("is refused even when it is the only one the pin accepts", async () => {
+    const releases = await Releases.of(["0.1.0", "0.1.2"]);
+    releases.entries([
+      `{"version": "0.1.0"}`,
+      `{"version": "0.1.2", "not_for_projects": "use 0.1.0"}`,
+    ]);
+    const m = await Machine.with(releases);
+    const only = m.package("only", "0.1.2");
+    const failed = await m.fails(only, ["run"]);
+    expect(failed).toContain("velt 0.1.2");
+    expect(failed).toContain("may not be chosen by a project");
+    expect(failed).toContain("velt +0.1.2");
+    releases.close();
+  });
+});
+
+describe("a project isn't given this version", () => {
+  it("one already installed is not run for a range pin; a good one installed is", async () => {
+    const releases = await heldNewest();
+    const m = await Machine.with(releases);
+    const a = m.package("a", "0.1");
+    // Warm the cached index while nothing is installed: it records 0.1.2 as held, and installs 0.1.1.
+    expect(m.ranBy(await m.ok(a, ["run"]))).toBe("0.1.1");
+    // The user installs 0.1.2 for themselves; it is now the newest installed match for the pin.
+    expect(m.ranBy(await m.ok(a, ["+0.1.2", "run"]))).toBe("0.1.2");
+    const before = releases.downloads();
+    // The pin runs again: the held 0.1.2 must not be the one chosen, and no download is needed.
+    const ran = await m.run(a, ["run"]);
+    expect(ran.code).toBe(0);
+    expect(m.ranBy(ran.out)).toBe("0.1.1");
+    expect(releases.downloads()).toBe(before);
+    releases.close();
+  });
+
+  it("`velt update` does not move a project onto it; it takes the newest good one", async () => {
+    const releases = await heldNewest();
+    const m = await Machine.with(releases);
+    const a = m.package("a", "0.1");
+    // 0.1.1 is installed and in the lock; 0.1.2 is the newest the pin matches, but it is held.
+    expect(m.ranBy(await m.ok(a, ["+0.1.1", "run"]))).toBe("0.1.1");
+    const ran = await m.run(a, ["update"]);
+    expect(ran.code).toBe(0);
+    expect(m.ranBy(ran.out)).toBe("0.1.1");
+    releases.close();
+  });
+
+  it("a lock to it, with no cached index, is refused before it is installed", async () => {
+    const releases = await heldNewest();
+    const m = await Machine.with(releases);
+    const app = m.package("app", "0.1");
+    writeFileSync(join(app, "velt.lock.json"), `{"velt": "0.1.2"}\n`);
+    const failed = await m.fails(app, ["run"]);
+    expect(failed).toContain("velt 0.1.2");
+    expect(failed).toContain("may not be chosen by a project");
+    expect(failed).toContain("velt +0.1.2");
+    // The pin accepts another version: only the lock has to move on.
+    expect(failed).toContain("run `velt update`");
+    expect(failed).not.toContain("change the `velt` field");
+    expect(m.ranBy(await m.ok(app, ["update"]))).toBe("0.1.1");
+    releases.close();
+  });
+
+  it("nor by `velt toolchain which`, for a lock or an exact pin", async () => {
+    const releases = await heldNewest();
+    const m = await Machine.with(releases);
+    const app = m.package("app", "0.1");
+    // Both are installed, and the index is cached.
+    expect(m.ranBy(await m.ok(app, ["run"]))).toBe("0.1.1");
+    expect(m.ranBy(await m.ok(app, ["+0.1.2", "run"]))).toBe("0.1.2");
+    writeFileSync(join(app, "velt.lock.json"), `{"velt": "0.1.2"}\n`);
+    const locked = await m.ok(app, ["toolchain", "which"]);
+    expect(locked).toContain("a project isn't given this version (use 0.1.1); run `velt update`");
+    expect(locked).not.toContain("toolchains");
+    const exact = await m.ok(m.package("exact", "=0.1.2"), ["toolchain", "which"]);
+    expect(exact).toContain(
+      "a project isn't given this version (use 0.1.1); change the `velt` field",
+    );
+    // An installed one is refused as well.
+    expect(await m.fails(app, ["run"])).toContain("run `velt update`");
+    releases.close();
+  });
+
+  it("nor with installing off, and the error says so", async () => {
+    const releases = await heldNewest();
+    const m = await Machine.with(releases);
+    const app = m.package("app", "0.1");
+    const off = { VELT_TOOLCHAIN_AUTO_INSTALL: "0" };
+    // The user's own range looks in the index, which is kept then, and takes the newest.
+    expect(m.ranBy(await m.ok(app, ["+0.1", "run"]))).toBe("0.1.2");
+    const failed = await m.fails(app, ["run"], off);
+    expect(failed).toContain("no installed velt a project may be given matches `0.1`");
+    expect(failed).toContain("run `velt toolchain install 0.1.1`");
+    const which = await m.ok(app, ["toolchain", "which"], off);
+    expect(which).toContain("not installed; `velt toolchain install 0.1.1` installs it");
+    releases.close();
+  });
+
+  it("and the index's reason is printed without control characters", async () => {
+    const releases = await Releases.of(["0.1.0", "0.1.1"]);
+    releases.entries([
+      `{"version": "0.1.0"}`,
+      `{"version": "0.1.1", "not_for_projects": "use \\u001b[2J0.1.0"}`,
+    ]);
+    const m = await Machine.with(releases);
+    const ran = await m.run(m.package("a", "0.1"), ["run"]);
+    expect(ran.err).toContain("(use ?[2J0.1.0); using 0.1.0 instead");
+    const failed = await m.fails(m.package("b", "=0.1.1"), ["run"]);
+    expect(failed).toContain("(use ?[2J0.1.0), which may not be chosen");
+    releases.close();
+  });
+
+  it("a nested package's own pin", async () => {
+    const releases = await heldNewest();
+    const m = await Machine.with(releases);
+    const inner = join(m.package("app", null), "inner");
+    mkdirSync(join(inner, "src"), { recursive: true });
+    writeFileSync(
+      join(inner, "package.velt"),
+      `export const pkg: Package = { name: "inner", version: "0.1.0", velt: "=0.1.2" };\n`,
+    );
+    writeFileSync(join(inner, "src/main.velt"), "console.log(1);\n");
+    const ran = await m.run(inner, ["run"]);
+    expect(ran.code).not.toBe(0);
+    expect(ran.err).toContain("may not be chosen by a project");
+    releases.close();
+  });
+
+  it("a lockfile version without a pin (the lock alone chooses no toolchain)", async () => {
+    const releases = await heldNewest();
+    const m = await Machine.with(releases);
+    const app = m.package("app", null);
+    writeFileSync(join(app, "velt.lock.json"), `{"velt": "0.1.2"}\n`);
+    const ran = await m.run(app, ["run"]);
+    expect(ran.code).not.toBe(0);
+    expect(ran.err).toContain("no velt toolchain is selected");
+    releases.close();
+  });
+});
+
+describe("a yanked release, unlike a held one,", () => {
+  it("still builds for a lock that records it, so an old commit keeps its toolchain", async () => {
+    const releases = await Releases.of(["0.1.0", "0.1.1"]);
+    releases.entries([
+      `{"version": "0.1.0"}`,
+      `{"version": "0.1.1", "yanked": "miscompiles; use 0.1.0"}`,
+    ]);
+    const m = await Machine.with(releases);
+    const app = m.package("app", "0.1");
+    writeFileSync(join(app, "velt.lock.json"), `{"velt": "0.1.1"}\n`);
+    const ran = await m.run(app, ["run"]);
+    expect(ran.code).toBe(0);
+    expect(m.ranBy(ran.out)).toBe("0.1.1");
+    releases.close();
+  });
+});

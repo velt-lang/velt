@@ -85,6 +85,102 @@ pub fn std_def_texts(p: &hir::Program, part: &str) -> Vec<(String, String)> {
     out
 }
 
+/// What a function keeps of the values it uses and what it lends ([`std_keeps`]).
+#[derive(Default)]
+pub struct Keeps {
+    pub name: String,
+    /// The values it keeps by a share or a copy of its own.
+    pub kept: usize,
+    /// Those it takes over from its callers and its closures' makers, which keep them then.
+    pub taken: usize,
+    /// The locals and loops marked as holding nothing (`LocalDef::cursor`, `ForOf::elems_stay`).
+    pub lent: usize,
+}
+
+/// [`Keeps`] of each checked function of `p` in std (`VELT_STD_KEEPS`): where a body from std's unit
+/// keeps less than the same body in a whole check, or lends more, the program may replace what it
+/// uses. In a debug compiler only functions the program reaches.
+pub fn std_keeps(p: &hir::Program) -> Vec<Keeps> {
+    let names = Hashing::new(p);
+    let mut out = Vec::new();
+    for (i, d) in p.defs.iter().enumerate() {
+        let id = DefId(i as u32);
+        let (name, Def::Fn(f)) = (names.name(id), d) else {
+            continue;
+        };
+        // Not what std's generators write for a program (`<generated>/std/...`): it is checked with the
+        // program, and named by a number that another check gives another function.
+        if !name.starts_with("std/") || p.unchecked.contains(&id) || p.glue_bodies.contains(&id) {
+            continue;
+        }
+        // A body checked again for the program that nothing of it reaches: ownership leaves it.
+        if (p.live.as_ref()).is_some_and(|live| !live.contains(&id)) {
+            continue;
+        }
+        let mut keeps = Keeps {
+            name: name.to_string(),
+            kept: f.captures.iter().filter(|c| c.share).count(),
+            taken: (f.params.iter().filter(|p| p.mode == hir::PassMode::Owned)).count(),
+            lent: f.body.locals.iter().filter(|l| l.cursor).count(),
+        };
+        crate::visit_ref::block(&f.body.block, &mut keeps);
+        // A place lent to a function that takes its parameter over: lowering gives it a reference of its
+        // own (velt_vir `consume`), as it does where the body shares it.
+        crate::visit_ref::exprs(&f.body.block, &mut |e| {
+            let (d, args, skip) = match &e.kind {
+                hir::ExprKind::Call {
+                    callee: hir::Callee::Def(d, _),
+                    args,
+                } => (*d, args, 0),
+                hir::ExprKind::New { def, args, .. } => match p.defs.get(def.0 as usize) {
+                    Some(Def::Adt(a)) if a.ctor.is_some() => (a.ctor.unwrap_or(*def), args, 1),
+                    _ => return,
+                },
+                _ => return,
+            };
+            let Some(Def::Fn(g)) = p.defs.get(d.0 as usize) else {
+                return;
+            };
+            let params = &g.params[g.captures.len()..];
+            keeps.kept += (args.iter().zip(params.iter().skip(skip)))
+                .filter(|(a, p)| p.mode == hir::PassMode::Owned && lent_place(a))
+                .count();
+        });
+        out.push(keeps);
+    }
+    out
+}
+
+/// Is `e` a place read as a borrow?
+fn lent_place(e: &hir::Expr) -> bool {
+    use hir::{ExprKind as E, UseMode::Borrow};
+    match &e.kind {
+        E::Local(_, m) | E::Field { mode: m, .. } | E::Index { mode: m, .. } => *m == Borrow,
+        E::UnwrapSome(_, m) | E::UnwrapVariant { mode: m, .. } => *m == Borrow,
+        E::Upcast(x) | E::Downcast(x) | E::WrapSome(x) => lent_place(x),
+        _ => false,
+    }
+}
+
+impl crate::visit_ref::Visit for Keeps {
+    fn stmt(&mut self, s: &hir::Stmt) {
+        self.lent += usize::from(matches!(
+            s.kind,
+            hir::StmtKind::ForOf {
+                elems_stay: true,
+                ..
+            }
+        ));
+    }
+
+    fn expr(&mut self, e: &hir::Expr) {
+        if let hir::ExprKind::Call { callee, .. } = &e.kind {
+            use hir::{Callee::Intrinsic, Intrinsic as I};
+            self.kept += usize::from(matches!(callee, Intrinsic(I::Share | I::Clone)));
+        }
+    }
+}
+
 /// `debug` with `DefId(n)` replaced by the definition's name, `TyId(n)` by its structural hash
 /// and every `Span { … }` removed.
 fn canonical(h: &mut Hashing<'_>, debug: &str) -> String {

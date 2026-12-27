@@ -98,9 +98,9 @@ fn vir_with(name: &str, src: &str, set: &[(&str, &str)]) -> String {
     ] {
         cmd.env_remove(var);
     }
-    // Unset, a program is built whole; any value builds it by units.
+    // Whole, but where a variable below says otherwise.
     if (set.iter()).any(|v| matches!(v.0, "VELT_VIEWS_ROUND" | "VELT_FILLS_ROUND")) {
-        cmd.env_remove("VELT_UNITS");
+        cmd.env("VELT_UNITS", "off");
     }
     cmd.envs(set.iter().copied());
     let out = cmd.output().unwrap();
@@ -121,6 +121,8 @@ fn views_known_early_make_the_same_program() {
         "any_view_forms",
         "any_write_generic_opt",
         "views_table",
+        "object_view_adds_field_class_proxy",
+        "object_view_accessor_throws_late",
         "object_view_adds_field_proxy",
     ] {
         let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -137,10 +139,15 @@ fn views_known_early_make_the_same_program() {
                     .collect();
                 vir_with(name, &src, &set)
             };
+            let round = vir("1");
             assert!(
-                vir("0") == vir("1"),
+                vir("0") == round,
                 "{name}, {units:?}: another program with views known early"
             );
+            // The classes a view adds a field to are left to the end of the round.
+            if name == "object_view_adds_field_class_proxy" {
+                assert!(vir("2") == round, "{name}: another program with them");
+            }
         }
     }
 }

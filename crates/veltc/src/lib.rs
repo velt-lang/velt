@@ -38,5 +38,6 @@ pub mod generate;
 pub mod link;
 pub mod native;
 mod numbers_report;
+pub mod open_files;
 
 pub mod style;

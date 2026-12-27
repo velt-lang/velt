@@ -1,0 +1,30 @@
+// vpm: the `velt` field of a manifest raised to a newer velt, which `velt update` does.
+
+import { TokenKind, Version, WORKSPACE_FILE } from "registry-core";
+import { utf8Encode } from "velt/encoding";
+import { apply, stringLiteral } from "../manifest/edit";
+import { fieldOf } from "./pin";
+import { pinFor, ToolchainRequirement } from "./toolchain_requirement";
+
+/**
+ * The text of the manifest at `path` with its `velt` field raised to `version` (`"0.6"` to `"0.7"`), or null
+ * when that field accepts `version`, or names a newer one: then it is `version` that is too old. Nothing
+ * but the field's value changes.
+ */
+export function withRaisedPin(path: string, text: string, version: Version): string | null {
+  const binding = path.endsWith(WORKSPACE_FILE) ? "workspace" : "pkg";
+  const value = fieldOf(utf8Encode(text), binding, "velt");
+  if (value == null || value.length != 1 || value[0].kind != TokenKind.Str) {
+    return null;
+  }
+  const { lo, hi, text: pin } = value[0];
+  try {
+    const requirement = ToolchainRequirement.parse(pin);
+    if (requirement.matches(version) || requirement.namesNewerThan(version)) {
+      return null;
+    }
+  } catch (e) {
+    return null;
+  }
+  return apply(text, [{ lo, hi, text: stringLiteral(pinFor(version)) }]);
+}

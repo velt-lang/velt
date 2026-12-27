@@ -37,6 +37,9 @@ pub(crate) struct LiteralHosts {
     /// read the constant, so no queued body is checked meanwhile (it would find the constant
     /// in progress, a false cycle); the queue is drained after them.
     pub(crate) in_constants: u32,
+    /// The objects of classes made meanwhile that wait for the same reason
+    /// (`FnCx::finish_class_objects`).
+    pub(crate) classes: Vec<super::expr::LateStatics>,
 }
 
 impl LiteralHosts {
@@ -144,9 +147,10 @@ impl<'a> Visit<'a> for Finder {
 impl crate::units::codec::unit::Fresh for LiteralHosts {
     fn shape(&self) -> String {
         format!(
-            "{} pending, {} constants",
+            "{} pending, {} constants, {} classes",
             self.pending.len(),
-            self.in_constants
+            self.in_constants,
+            self.classes.len()
         )
     }
 }

@@ -629,6 +629,28 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "class Fail extends Error { why = 1; }\nfunction main() { try { const f = new Fail(\"x\"); f.cause = f; throw f; } catch (e) { console.log((e as any).message); } }",
         "class View { id = 1; read: () => number = () => 0;\n  wire(): void { this.read = () => this.id; } }\nfunction main() { const v = new View(); v.wire(); console.log(v.read()); }",
         "class Bus { on: ((n: number) => void)[] = []; }\nclass Part { bus = new Bus(); n = 0; }\nfunction main() { const p = new Part(); p.bus.on.push((n) => { p.n += n; }); for (const f of p.bus.on) f(2); console.log(p.n); }",
+        // A closure with fewer parameters than the callback's type, and one through a second.
+        "class Bus { on: ((n: number) => void)[] = []; n = 0; }\nfunction main() { const b = new Bus(); b.on.push(() => { b.n++; }); for (const f of b.on) f(2); console.log(b.n); }",
+        "class View { read: () => number = () => 0; }\nfunction main() { const v = new View(); const n = (): number => v.read === null ? 1 : 2; const twice = (f: () => number) => () => f() * 2; v.read = twice(n); console.log(v.read()); }",
+        // With a parameter that may be left out, and a rest parameter on either side.
+        "class Bus { on: ((n: number) => void)[] = []; n = 0; }\nfunction main() { const b = new Bus(); b.on.push((n: number, by?: number) => { b.n += n + (by ?? 0); }); for (const f of b.on) f(2); console.log(b.n); }",
+        "class Bus { on: ((n: number) => void)[] = []; n = 0; }\nfunction main() { const b = new Bus(); b.on.push((n: number, ...more: number[]) => { b.n += n + more.length; }); for (const f of b.on) f(2); console.log(b.n); }",
+        "class Bus { on: ((...all: number[]) => void)[] = []; n = 0; }\nfunction main() { const b = new Bus(); b.on.push((n?: number, by?: number) => { b.n += (n ?? 0) + (by ?? 0); }); for (const f of b.on) f(2, 3); console.log(b.n); }",
+        // As `null` or a function, in a union, and as a type argument.
+        "class Bus { on: (() => void) | null = null; n = 0; }\nfunction main() { const b = new Bus(); b.on = () => { b.n++; }; b.on?.(); console.log(b.n); }",
+        "class Bus { on: string | (() => void) = \"\"; n = 0; }\nfunction main() { const b = new Bus(); b.on = () => { b.n++; }; if (typeof b.on === \"function\") b.on(); console.log(b.n); }",
+        "class Box<T> { v: T; constructor(v: T) { this.v = v; } }\nclass Bus { on: Box<() => void> | null = null; n = 0; }\nfunction main() { const b = new Bus(); b.on = new Box(() => { b.n++; }); b.on?.v(); console.log(b.n); }",
+        // Through a generic function, bound, and through `any` as another function type.
+        "class Bus { on: () => void = () => {}; n = 0; }\nfunction same<T>(v: T): T { return v; }\nfunction main() { const b = new Bus(); b.on = same(() => { b.n++; }); b.on(); console.log(b.n); }",
+        "class Bus { on: () => void = () => {}; n = 0; }\nfunction main() { const b = new Bus(); const add = (): void => { b.n += 2; }; b.on = add.bind(null); b.on(); console.log(b.n); }",
+        "class Bus { on: () => string = () => \"\"; n = 0; }\nfunction main() { const b = new Bus(); const add = (n: number, by: number): number => b.n + n + by; b.on = (add as any) as () => string; console.log(typeof b.on); }",
+        "class Bus { on: any = null; n = 0; }\nfunction main() { const b = new Bus(); b.on = () => { b.n++; }; b.on(); console.log(b.n); }",
+        // What an `any` holds is a class whose type argument is one: a record is a `Map`.
+        "function main() { const m: Record<string, unknown> = {}; m[\"self\"] = m; console.log(1); }",
+        "interface Meta { name?: string; [key: string]: unknown; }\nfunction main() { const m: Meta = { name: \"m\" }; m[\"self\"] = m; console.log(m.name); }",
+        "function main() { const m = new Map<string, unknown>(); m.set(\"self\", m); console.log(m.size); }",
+        "function main() { const m: Record<string, unknown[]> = { all: [] }; m[\"all\"].push(m); console.log(1); }",
+        "class Box<T> { v: T | null = null; }\nfunction main() { const b = new Box<{ of: unknown }>(); b.v = { of: b }; console.log(b.v === null); }",
     ] {
         let (present, _) = live(with);
         assert!(present & Construct::Cycles.bit() != 0, "{with}: {present:#x}");
@@ -638,6 +660,8 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "class P { x: number = 1; name: string = \"p\"; tags: string[] = []; }\nfunction main() { const p = new P(); console.log(p.x, p.name, p.tags.length); }",
         "class View { onClick: () => void = () => {}; }\nfunction main() { new View().onClick(); }",
         "class Leaf { n = 1; }\nclass View { read: () => number = () => 0; }\nfunction main() { const l = new Leaf(); const v = new View(); v.read = () => l.n; console.log(v.read()); }",
+        // A callback captures what holds callbacks, of a type it is no value of.
+        "class Leaf { n = 1; }\nclass View { read: () => number = () => 0; }\nclass Router { routes: ((path: string) => string)[] = []; }\nfunction main() { const l = new Leaf(); const v = new View(); v.read = () => l.n; const r = new Router(); r.routes.push((path) => `${path} ${v.read()}`); for (const f of r.routes) console.log(f(\"a\")); }",
         "class Leaf { n = 1; }\nclass Bag { items: Leaf[] = []; first: Leaf | null = null; }\nclass Room { bags: Map<string, Bag> = new Map(); }\nfunction main() { console.log(new Room().bags.size); }",
         "class Shape { n = 1; }\nclass Sq extends Shape { side = 2; }\nclass Page { all: Shape[] = [new Sq()]; }\nfunction main() { console.log(new Page().all.length); }",
         "interface Sub { fire(): void; }\nclass Bus { subs: Sub[] = []; }\nclass Log implements Sub { n = 1; fire() {} }\nfunction main() { const b = new Bus(); b.subs.push(new Log()); }",
@@ -646,6 +670,10 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "class Cfg { v: any = 1; }\nfunction main() { console.log(new Cfg().v); }",
         "class Leaf { n = 1; }\nclass Cfg { v: any = null; }\nfunction main() { const c = new Cfg(); c.v = new Leaf(); console.log(c.v.n); }",
         "class Fail extends Error { why = 1; }\nfunction main() { try { throw new Fail(\"x\"); } catch (e) { console.log((e as any).message); } }",
+        // No collection starts from an array or an object alone, so the collector would free neither.
+        "function main() { const a: unknown[] = []; a.push(a); console.log(a.length); }",
+        "function main() { const o: { of: unknown } = { of: null }; o.of = o; console.log(o.of === null); }",
+        "function main() { const m: Record<string, number> = { a: 1 }; const v: any = m; console.log(v.a); }",
     ] {
         let (present, _) = live(without);
         assert_eq!(present & Construct::Cycles.bit(), 0, "{without}: {present:#x}");

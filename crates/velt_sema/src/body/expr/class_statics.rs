@@ -117,6 +117,19 @@ impl FnCx<'_, '_> {
         Some(answer(&members, self.constructor_length(d), span))
     }
 
+    /// Has the object of class `d` a function that answers for its static members (`class_statics`)?
+    /// Its module is asked for then.
+    pub(super) fn answers_statics(&mut self, d: DefId, always: bool) -> bool {
+        let std = |m: usize| self.cx.scopes[m].is_std;
+        let own = self.cx.adt(d).is_some_and(|a| !std(a.module));
+        let has = own && (always || !self.static_members(d).is_empty());
+        if has {
+            let hooks_module = velt_common::std_module!(lang_hooks_class_statics);
+            self.cx.demand_std(hooks_module);
+        }
+        has
+    }
+
     /// Does `e`, in `module`, give a value that `any` holds? Checked and undone.
     fn static_converts(&mut self, e: &ast::Expr, module: usize, any: TyId) -> bool {
         let diags = self.cx.diags.len();
@@ -395,7 +408,7 @@ fn static_write(m: &Static, v: ast::Expr, span: Span) -> ast::Expr {
 }
 
 /// `undefined as any`: some `any`, for a check of what takes one.
-fn any_param(span: Span) -> ast::Expr {
+pub(super) fn any_param(span: Span) -> ast::Expr {
     synth(
         E::Cast {
             expr: Box::new(synth(E::Lit(ast::Lit::Undefined), span)),

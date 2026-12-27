@@ -1,0 +1,5 @@
+// As `lib.velt` beside this folder, with a write to a record, which a program's object may refuse.
+export function sizes(r: Record<string, number>): number {
+  r["added"] = 9;
+  return Object.keys(r).length;
+}

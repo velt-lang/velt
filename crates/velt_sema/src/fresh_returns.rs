@@ -11,7 +11,10 @@
 //! passed to (`xs.forEach((x) => { out[x] = 1; })`, [`lent`]), never stored or passed on. Anything
 //! else is reported at the widening, with the conversion to write instead.
 
+mod checks;
 mod lent;
+
+pub(crate) use checks::check;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -175,21 +178,6 @@ fn fresh_intrinsic(i: Intrinsic) -> bool {
     )
 }
 
-/// Report the widened call results whose callees may return a value something else references.
-pub(crate) fn check(cx: &mut Ctx) {
-    let mut checks = std::mem::take(&mut cx.fresh_checks);
-    checks.append(&mut cx.object_impls.fresh_checks);
-    if checks.is_empty() {
-        return;
-    }
-    let fresh = fresh_functions(cx, checks.iter().flat_map(|c| c.callees.iter().copied()));
-    for c in checks {
-        if let Some(d) = c.callees.iter().find(|d| !fresh.contains(d)) {
-            report(cx, *d, &c);
-        }
-    }
-}
-
 /// Is `t` a `Record<K, V>`?
 fn is_record(cx: &Ctx, t: TyId) -> bool {
     matches!(cx.ty.kind(t), TyKind::Adt(d, _) if cx.prelude_adt("Record") == Some(*d))
@@ -242,7 +230,11 @@ pub(crate) fn fresh_functions(cx: &Ctx, roots: impl Iterator<Item = DefId>) -> F
         if deps.contains_key(&d) {
             continue;
         }
-        let own = own_fresh(cx, d);
+        // A program's override may give any value, one it keeps too.
+        let own = match crate::ownership::by_program::may_override(cx, d) {
+            true => None,
+            false => own_fresh(cx, d),
+        };
         if let Some(ds) = &own {
             work.extend(ds.iter().copied());
         }
@@ -481,6 +473,10 @@ fn keeps_this(cx: &Ctx, m: DefId, memo: &mut FxHashMap<DefId, bool>) -> bool {
     }
     memo.insert(m, true);
     let b = (|| {
+        // A program's override may hand its object on.
+        if crate::ownership::by_program::may_override(cx, m) {
+            return false;
+        }
         let Some(Some(Def::Fn(f))) = cx.defs.get(m.0 as usize) else {
             return crate::std_known::keeps_this(cx, m);
         };

@@ -1,0 +1,10 @@
+import { named } from "lib";
+
+let calls = 0;
+const counted = {
+  get name(): string {
+    calls += 1;
+    return `a${calls}`;
+  },
+};
+console.log(named(new Mutex<{ n: number }>({ n: 1 }), counted));

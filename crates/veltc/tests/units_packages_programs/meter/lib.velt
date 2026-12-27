@@ -1,0 +1,17 @@
+export interface Meter {
+  count: number;
+  add(by: number): void;
+}
+
+/** Reads `count` on both sides of a call that a program's `add` changes it in. */
+export function twice(m: Meter, by: number): string {
+  const before = m.count;
+  m.add(by);
+  const middle = m.count;
+  m.add(by);
+  return before + "," + middle + "," + m.count;
+}
+
+export function through(m: Meter): string {
+  return twice(m, 3) + ";" + m.count;
+}

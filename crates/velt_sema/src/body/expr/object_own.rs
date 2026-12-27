@@ -389,7 +389,7 @@ impl FnCx<'_, '_> {
         // A library body with a dispatch over the program's classes is the program's glue.
         if self.cx.scopes[self.module].is_library {
             if let Some(d) = self.body_def {
-                self.cx.glue_bodies.insert(d);
+                self.cx.note_dispatch(d);
             }
         }
         let sty = s.ty;
