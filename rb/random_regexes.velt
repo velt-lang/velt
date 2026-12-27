@@ -1,0 +1,103 @@
+// Random regexes over a small alphabet, every method, a hash per 1000 cases (or each case from argv[4] on).
+let seed = Number(process.argv[2] ?? "1") >>> 0;
+const rounds = Number(process.argv[3] ?? "20");
+const show = Number(process.argv[4] ?? "-1");
+function rnd(n: number): number {
+  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+  return Math.floor((seed / 4294967296) * n);
+}
+function pick(a: string[]): string {
+  return a[rnd(a.length)];
+}
+const atoms = ["a", "b", "c", "é", "😀", ".", "\\d", "\\w", "\\s", "\\W", "[ab]", "[^a]", "[a-cé]", "[^\\d]", "1", "-", "\\b", "\\B", "^", "$", "ab", "abc", "😀b", "[é😀]"];
+const quants = ["", "", "", "", "*", "+", "?", "*?", "+?", "??", "{2}", "{1,2}", "{0,2}?", "{2,}"];
+let names = 0;
+function pattern(depth: number): string {
+  let out = "";
+  const alts = rnd(4) == 0 ? 2 : 1;
+  for (let k = 0; k < alts; k++) {
+    if (k > 0) out += "|";
+    const n = 1 + rnd(3);
+    for (let i = 0; i < n; i++) {
+      const what = rnd(8);
+      if (what == 0 && depth > 0) {
+        out += "(" + pattern(depth - 1) + ")" + pick(quants);
+      } else if (what == 1 && depth > 0) {
+        out += "(?:" + pattern(depth - 1) + ")" + pick(quants);
+      } else if (what == 2 && depth > 0) {
+        names++;
+        out += "(?<n" + names + ">" + pattern(depth - 1) + ")";
+      } else {
+        const a = pick(atoms);
+        const bare = a == "^" || a == "$" || a == "\\b" || a == "\\B";
+        out += a + (bare ? "" : pick(quants));
+      }
+    }
+  }
+  return out;
+}
+const letters = ["a", "b", "c", "1", "2", "-", " ", "\n", "é", "😀", "ab", "abc", "A", "B"];
+const plain = ["a", "b", "c", "1", "2", "-", " ", "\n", "x", "z", "ab", "abc", "A", "B"];
+// Long ones only for a pattern Node's backtracking can take.
+function subject(long: boolean): string {
+  const n = long && rnd(12) == 0 ? 120 : rnd(9);
+  const from = rnd(2) == 0 ? letters : plain;
+  let out = "";
+  for (let i = 0; i < n; i++) out += pick(from);
+  return out;
+}
+const flagSets = ["", "g", "i", "gi", "m", "gm", "s", "gs", "u", "gu", "y", "gy", "gimsu", "giu"];
+const news = ["#", "[$&]", "$1$2", "<$`|$'>", "$$", "é$1", ""];
+function row(): string {
+  names = 0;
+  const p = pattern(2);
+  const f = pick(flagSets);
+  let out = "/" + p + "/" + f + " ";
+  let re: RegExp;
+  try {
+    re = new RegExp(p, f);
+  } catch (e) {
+    return out + "refused";
+  }
+  const g = f.includes("g");
+  let stars = 0;
+  for (const c of p) {
+    if (c == "*" || c == "+" || c == ",") stars++;
+  }
+  for (let k = 0; k < 4; k++) {
+    const s = subject(stars < 3 && !/\)[*+{]/.test(p));
+    out += JSON.stringify(s) + ":";
+    out += re.test(s) + "," + re.lastIndex + ";";
+    const m = re.exec(s);
+    out += (m == null ? "null" : m.index + JSON.stringify(m[0]) + m.length) + "," + re.lastIndex + ";";
+    const copy = new RegExp(re);
+    const m2 = copy.exec(s);
+    out += (m2 == null ? "null" : String(m2.index)) + ";";
+    out += JSON.stringify(s.replace(re, pick(news))) + re.lastIndex + ";";
+    out += JSON.stringify(s.replace(copy, (x) => "<" + x + ">")) + ";";
+    out += s.search(re) + ";";
+    const parts = s.split(re);
+    out += parts.length + JSON.stringify(parts.map((x) => x ?? "")) + ";";
+    out += JSON.stringify(s.split(copy, 3).map((x) => x ?? "")) + ";";
+    out += JSON.stringify((s.match(re) ?? []).map((x) => x ?? "")) + ";";
+    if (g) {
+      re.lastIndex = 0;
+      for (const h of s.matchAll(re)) out += h.index + "+" + h[0].length + ",";
+    }
+    re.lastIndex = 0;
+    out += "\n   ";
+  }
+  return out;
+}
+let n = 0;
+for (let r = 0; r < rounds; r++) {
+  let hash = 0;
+  for (let i = 0; i < 500; i++) {
+    const t = row();
+    if (n == show) console.log(t);
+    n++;
+    for (let k = 0; k < t.length; k++) hash = (Math.imul(hash, 31) + t.charCodeAt(k)) | 0;
+    if (show == -2) console.log(n - 1, t);
+  }
+  console.log(r, hash);
+}
