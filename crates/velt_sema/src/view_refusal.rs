@@ -400,6 +400,14 @@ impl Ctx<'_> {
                 let mut seen: Vec<_> = seen.into_iter().collect();
                 seen.sort_unstable();
                 self.within_records((s, t), &seen, &mut known, &mut pairs);
+                for m in self.held_as_any(&seen, &mut known) {
+                    let may = match every {
+                        true => (0..sources.len()).collect(),
+                        false => index.fitting(self, m, (&uses, &mut known)),
+                    };
+                    let may = may.into_iter().map(|i| sources[i]);
+                    pairs.extend(self.got_elsewhere(may, m, (&uses, &mut known)));
+                }
                 out.extend(seen.into_iter().filter(|p| found.insert(*p)));
             } else {
                 all &= !getter;

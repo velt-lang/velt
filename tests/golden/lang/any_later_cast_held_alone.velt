@@ -1,0 +1,145 @@
+// An object that got a property through one cast is reached only in a field of another object that is
+// cast: what is written to it there is written to the object, though no cast names its type (#7828).
+
+// Field.
+type OptA = { q: number; pa?: number };
+type ReqA = { pa: number };
+type BigA = { inner: ReqA };
+
+function a(): number | undefined {
+  const o: any = { q: 1 };
+  (o as OptA).pa = 3;
+  const big: any = { inner: o };
+  const b = big as BigA;
+  b.inner.pa = 6;
+  return (o as OptA).pa;
+}
+
+// An optional field.
+type OptB = { q: number; pb?: number };
+type ReqB = { pb: number };
+type BigB = { inner?: ReqB };
+
+function b(): number | undefined {
+  const o: any = { q: 1 };
+  (o as OptB).pb = 3;
+  const big: any = { inner: o };
+  const b = big as BigB;
+  b.inner!.pb = 6;
+  return (o as OptB).pb;
+}
+
+// Further in.
+type OptC = { q: number; pc?: number };
+type ReqC = { pc: number };
+type BigC = { at: { inner: ReqC } };
+
+function c(): number | undefined {
+  const o: any = { q: 1 };
+  (o as OptC).pc = 3;
+  const big: any = { at: { inner: o } };
+  const b = big as BigC;
+  b.at.inner.pc = 6;
+  return (o as OptC).pc;
+}
+
+// Given without a cast.
+type OptD = { q: number; pd?: number };
+type ReqD = { pd: number };
+type BigD = { inner: ReqD };
+
+function take(b: BigD): void {
+  b.inner.pd = 6;
+}
+
+function d(): number | undefined {
+  const o: any = { q: 1 };
+  (o as OptD).pd = 3;
+  const big: any = { inner: o };
+  take(big);
+  return (o as OptD).pd;
+}
+
+// Taken apart.
+type OptE = { q: number; pe?: number };
+type ReqE = { pe: number };
+type BigE = { inner: ReqE };
+
+function apart({ inner }: BigE): void {
+  inner.pe = 6;
+}
+
+function e(): number | undefined {
+  const o: any = { q: 1 };
+  (o as OptE).pe = 3;
+  const big: any = { inner: o };
+  apart(big as BigE);
+  return (o as OptE).pe;
+}
+
+// Through a type parameter.
+type OptF = { q: number; pf?: number };
+type ReqF = { pf: number };
+type BigF = { inner: ReqF };
+
+function as<T>(x: any): T {
+  return x as T;
+}
+
+function f(): number | undefined {
+  const o: any = { q: 1 };
+  (o as OptF).pf = 3;
+  const big: any = { inner: o };
+  as<BigF>(big).inner.pf = 6;
+  return (o as OptF).pf;
+}
+
+// A union.
+type OptG = { q: number; pg?: number };
+type ReqG = { pg: number };
+type BigG = { inner: ReqG | string };
+
+function g(): number | undefined {
+  const o: any = { q: 1 };
+  (o as OptG).pg = 3;
+  const big: any = { inner: o };
+  const b = big as BigG;
+  if (typeof b.inner !== "string") {
+    b.inner.pg = 6;
+  }
+  return (o as OptG).pg;
+}
+
+// In a record.
+type OptH = { q: number; ph?: number };
+type ReqH = { ph: number };
+type BigH = { inner: ReqH };
+
+function h(): number | undefined {
+  const o: any = { q: 1 };
+  (o as OptH).ph = 3;
+  const big: Record<string, any> = {};
+  big["inner"] = o;
+  const b = big as unknown as BigH;
+  b.inner.ph = 6;
+  return (o as OptH).ph;
+}
+
+// In a field the other object got later itself.
+type OptI = { q: number; pi?: number };
+type ReqI = { pi: number };
+type HolderI = { n: number; inner?: any };
+type BigI = { n: number; inner: ReqI };
+
+function i(): number | undefined {
+  const o: any = { q: 1 };
+  (o as OptI).pi = 3;
+  const big: any = { n: 1 };
+  (big as HolderI).inner = o;
+  const b = big as BigI;
+  const same = (b.inner as any) === o;
+  b.inner.pi = same ? 6 : 0;
+  return (o as OptI).pi;
+}
+
+console.log(a(), b(), c(), d(), e(), f(), g(), h(), i());
