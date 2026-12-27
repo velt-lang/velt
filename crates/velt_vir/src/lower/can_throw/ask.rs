@@ -70,6 +70,7 @@ impl Cx<'_> {
             &mut self.types,
             &self.counted_missed,
             self.standing.clone(),
+            self.shapes.wanted,
         ));
         if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
             eprintln!("velt-lower: what can throw: {:?}, {c}", start.elapsed());
