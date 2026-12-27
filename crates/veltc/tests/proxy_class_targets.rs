@@ -68,6 +68,21 @@ function plain<T>(): boolean { const p: any = undefined as Asked<T>; return p ==
 console.log(plain<number>());
 ";
     assert!(classes(&format!("{TABLE}{literal}{asked}")).is_empty());
+    // The default of a destructured `any`.
+    let default = "class M { a: any = 1; b: any = 2; c: any = 3;
+  set({ a = null, b = undefined }: any, xs: any): void { this.a = a; this.b = b; [this.c = null] = xs; }
+}
+const m = new M();
+m.set({}, []);
+console.log(m.a, m.b, m.c);
+";
+    assert!(classes(&format!("{TABLE}{literal}{default}")).is_empty());
+    // Loops over an `any` and patterns of one, which std gives on as another `any`.
+    let walks = "const [first] = held;
+for (const x of held[0].p as any) { console.log(x); }
+console.log([...held].length, typeof first);
+";
+    assert!(classes(&format!("{TABLE}{literal}{walks}")).is_empty());
     // A type parameter may be the class.
     let slot =
         "function empty<T>(): T { return undefined as T; }\nconsole.log(empty<Table>() == null);\n";
