@@ -105,6 +105,14 @@ has the compiler's executable, the contents of every std file, the build's condi
 scans found and the unit's format; it is written beside its place and renamed there. A file that
 fails its checksum is none.
 
+An error a check by units finds after the bodies' check (locks, moves, what is thrown, what crosses
+to another thread) rests on what the unit and the program make together, so the program is checked
+once more, whole, and that check's errors are shown (veltc `driver/units_net.rs`). A program without
+errors, and one whose errors are its own bodies', is checked once. Where the two differ the unit was
+wrong: `VELT_UNITS_SAY=1` says so, and a compiler with debug assertions stops. `--timings` has a line
+for such a second check. The editor doesn't check by units, and `velt dev` checks a program by units
+only where it builds it from the start, the same way.
+
 Whether it pays is one rule for builds and checks (`driver/units_pay.rs`, measured on #7066). What
 the unit saves is the check of the std a program reaches: less than reading it takes where the
 program loads little of std. A build of a program without an `async` function outside std costs less
@@ -321,6 +329,54 @@ Steps, each measured on its own:
    parsed whole. A check that can't take std from its unit loads std again, whole. Smaller than
    the index and the `Import` fragments above, which it replaces.
 
+#### What a body of the unit takes for granted of a method it calls
+
+A body in std's unit is checked before any program is known, and a program's class may override the
+methods it calls, implement the interfaces it calls through and hand it functions. So the body
+concludes nothing from std's own method that an override can make untrue. A method counts as one a
+program may override (`ownership/by_program.rs`) when its class, or one that extends it, is exported by
+the prelude or a module a program can import, and it isn't private. Not one
+whose errors depend on a type parameter (`forEach`'s callback may throw any), which no class may
+override, nor one named by a symbol std doesn't export. Each conclusion there is, and
+where it is right for every program:
+
+| the called method | in the unit |
+|---|---|
+| is the one that runs | the call goes through the slot the override adds (`units/std_calls.rs`), as do left-out arguments (`fill_defaults`) |
+| leaves alone what the body holds a value in | assumed to replace anything, as a function value is: the body holds the value by a share (`exclusive/overlap.rs` `Replaced::all`, `stores.rs`, `let_borrow.rs`, `keeps.rs`, `runs_code.rs`) |
+| doesn't keep a closure it is given | assumed to keep it: the closure owns what it captured (`kept_fns::may_keep_args`) |
+| only reads its arguments and its object | the modes are raised beside the unit and the calls patched when the freeze lifts (`units/raised.rs`, `ownership/std_callers.rs`) |
+| doesn't change a constant table it is given | refused when the unit is made: a table is read-only data, so std passes `TABLE.slice()` (`patch::table_args`) |
+| gives a new value | assumed not to: converting its result as a new one is refused when the unit is made (`fresh_returns.rs`) |
+| keeps to itself its object, or a closure it is given to fill a list with | assumed not to: the list isn't a new value then (`fresh_returns.rs` `keeps_this`, `fresh_returns/lent.rs`) |
+| changes nothing, so that the call could go | never asked: every call counts as one that changes memory (`effects.rs`), and calls are inlined or dropped in the program's own code, after its overrides have their slots |
+| leaves a field as a test before the call found it | never asked: after any call a use of a field tested for null or by its tag is checked again (`body/checked_copies.rs`) |
+| has the body it has here | not where it asked something of the whole program (`units/asked.rs`, `units/glue.rs`): it is checked again for a program that answers otherwise, and its callers aren't. Such a body counts as one that may run and replace anything (`by_program::may_be_another`) |
+| throws nothing, or what std's throws | inferred with the program (`throws::std_callers`); a body that gave a type those errors is checked again |
+| suspends or not | its signature says: an override of an `async` method gives a promise, one of any other can't |
+| runs under a lock, or with module state | summarized with the unit and settled with the program (`locked/of_unit.rs`, `Summaries::state_facts`) |
+| stays on its task | the graph of what crosses to another thread is the program's (`ownership/local_async`), over the bodies of std it has; a closure of std it keeps on its task is marked beside the unit (`Ctx::raise_shares`). Three of std's own closures are marked in the unit, as their bodies need it (`websocket/keep_alive.velt`, `test/plan.velt`), and std hands them to nothing of a program's |
+
+What the check asks of a class rather than of a method, the program's subclasses can change too:
+
+| the class or one below it | in the unit |
+|---|---|
+| has a `[Symbol.dispose]`, which a drop runs | assumed for every class a program can extend (`by_program::may_extend`, `exclusive/may_dispose.rs`) |
+| converts with a hook of its own (`toString`, `valueOf`, `toJSON`) | assumed for every class (`exclusive/runs_code.rs`); in a body's check a question (`units/asked.rs`: `ValueOf`, `ToPrimitive`, `ToJson`) |
+| has a getter, a key, a constructor or a subclass of its own | a question, `Subclasses` or `Classes` (`units/asked.rs`) |
+| may be the same object as a value of another class | no program changes it: a class extends one class, and an interface counts as any class (`exclusive/groups.rs`) |
+| holds a `shared` value, which decides on locks | the summary goes when the program extends the class (`locked/of_unit.rs`) |
+| can be copied to another thread, can be in a cycle | decided for the program, over the classes it has (`ownership/local_async`, `body/lazy_std/live_counted.rs`) |
+
+`crates/veltc/tests/units_overrides.rs` has a program for each way to tell. A whole build refuses some programs
+that a build from the unit runs as Node does: a `for...of` over `this.list` whose body calls a method
+the program makes a changing one is an error in std's code there.
+
+`VELT_STD_KEEPS=<file>` writes how often each std function a program reaches keeps a value by a share
+or a copy, and how many of its variables and loops hold nothing. Kept less, or lent more, by the unit than in a whole build is a body that lends what the program may
+replace: `crates/veltc/tests/units_keeps.rs` compares some goldens with every test run, and any shard of
+them with `VELT_UNITS_SHARD=<i>/<n>` and `--ignored`.
+
 ### The std identity oracle
 
 `VELT_STD_SUMMARY=<file>` makes a check append a line per checked std definition: its name, the
@@ -349,8 +405,36 @@ kinds and keys to it, never a second root. The stages it serves:
 | Generators | which instances, which code | `crates/veltc/src/generate/cache.rs` |
 | std functions | per function, by its lowered code | `stdfn` (`crates/veltc/src/driver/std_cache/`, [std-object.md](std-object.md)) |
 | LLVM codegen units (release) | per unit, by its IR text | `llvm` |
-| Cranelift (debug) | per function | `cl` |
+| Optimization to machine code (debug) | per function, by its lowered code | `fn` (`crates/veltc/src/driver/one_go/`) |
+| Cranelift (debug) | per function, by its IR | `cl` |
 | Link | the link stamp, when nothing changed | `crates/veltc/src/driver/stamp.rs` |
+
+A debug build looks for each function by its lowered code, before anything else is done with it
+(`one_go/before.rs`): one that is found runs no debug pass and no verification and is neither
+translated nor compiled. The key (`one_go/key.rs`) holds, apart from the code itself, all that the
+steps after lowering read of anything else:
+
+- the compiler, the target, the CPU and what the start-up check is told of it, and Cranelift's
+  settings: what it found of a `native` CPU is in them;
+- what is said of the function (linkage, start-up code, `stops_unwind`, attributes);
+- what each function, extern and static it names is: a function's symbol, signature, linkage (one
+  that a prebuilt object defines is imported) and whether its last parameter is an out-pointer, an
+  extern's declaration, a static's contents. No step reads more of a callee: whether it throws,
+  keeps an argument or never returns shows in the caller's lowered code (an unwind edge, a count,
+  `unreachable`), or isn't used by a debug build;
+- which of them are the same one, as two statics may be alike in all but their address;
+- what the debug passes ask of the program (`velt_opt::Asked`): the constants every call passes, and
+  whether the functions its calls turn into are there (the integers' formatters, the allocator's
+  hooks);
+- its variables, and the place of every statement.
+
+The code is stored without a name or a number of the program (`velt_codegen_cl`, `kept/stored.rs`):
+it refers to the *n*th of the things its lowered code names, and a function with the same key names
+as many, each where the other does. A pass, a translation or a debug description that begins to
+read something else of the program has to add it to the key. `VELT_KEPT_COMPARE=<directory>` finds
+what is missing: each build writes there the hash of every part of each function's key and of what
+was made of it, and `scripts/kept-compare.py` lists the keys with more than one result and, with
+`--leave-out`, says how many functions each part alone tells apart.
 
 `bench/compile/edit_loop.sh` measures the edit loop per stage (check, debug and release builds;
 cold, warm and after a body edit) in wall-clock time and instructions.

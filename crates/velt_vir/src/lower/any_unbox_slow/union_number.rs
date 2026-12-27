@@ -62,6 +62,7 @@ impl FnLower<'_, '_> {
         let slot = Place::local(self.temp(vt));
         self.any_write = true;
         let outer = self.cast_fail.drop.replace((p.clone(), from));
+        let site = self.cast_fail.site.replace((self.scopes.len(), None, None));
         let stops = self.any_number_convert(p, pt, desc, &slot, kept);
         self.any_write = false;
         // Here is a lookup's key that no member holds; a write's number has left with its error.
@@ -69,6 +70,7 @@ impl FnLower<'_, '_> {
             self.terminate(vir::Terminator::Unreachable);
         }
         self.cast_fail.drop = outer;
+        self.cast_fail.site = site;
         self.switch_to(kept);
         self.union_member_into(ty, v, slot, out);
         self.goto(done);

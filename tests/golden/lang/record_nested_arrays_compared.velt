@@ -1,0 +1,6 @@
+// check: no leaks
+// The same with an array of arrays there.
+type T = { id: { a?: string[][] }; n: number };
+const raw: any = JSON.parse('{"id":{"a":[["k"]]},"n":1}');
+const c = raw as T;
+console.log(c === raw, new Map<unknown, number>([[c, 1]]).get(raw));

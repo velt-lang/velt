@@ -576,6 +576,7 @@ impl PB {
             extension_impls: Default::default(),
             dyn_bounds: Default::default(),
             lock_free_callbacks: Default::default(),
+            viewless_callbacks: Default::default(),
             gpu_code: vec![],
             any_fn_views: vec![],
             object_views: Default::default(),
@@ -691,6 +692,7 @@ impl FB {
             self_ty: self.self_ty,
             captures: self.captures,
             shares_captures: false,
+            let_go: vec![],
             body: Body {
                 locals: self.locals,
                 block: block(stmts),

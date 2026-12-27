@@ -1,0 +1,38 @@
+type Props = { label: string };
+function say(s: string): string { console.log("made " + s); return s; }
+function atMost(n: number): number { if (n > 1) { throw new Error("no"); } return n; }
+function depth(n: number): number { return n === 0 ? 0 : 1 + depth(n - 1); }
+let count = 0;
+function next(): number { count += 1; return count; }
+class Point {
+  x = 1;
+  y: number;
+  constructor(y: number) { this.y = y; }
+  sum(): number { return this.x + this.y; }
+}
+
+// Read, one through the other.
+export const Leaf = (p: Props): string => `<${p.label}>`;
+export const Row = (p: Props): string => Leaf(p) + Leaf({ label: "-" });
+export const Table = (p: Props): string => Row(p) + Row(p);
+
+// Read by nothing: made by nothing.
+export const Unread = (p: Props): string => Table(p) + "!";
+export const icons = new Map<string, () => string>([["a", () => "a"], ["b", () => "b"]]);
+export const names = new Set<string>(["n"]);
+export const point = new Point(4);
+export const table = [{ name: "t", run: (p: Props): string => "t" }, { name: "u", run: Unread }];
+
+// Read by nothing, and what they do is done.
+export const effect = say("effect");
+export const counted = next();
+export const deep = depth(10);
+export const checked = atMost(1);
+
+// Read after ones that are left out.
+export const later = (): number => count;
+export const point2 = new Point(5);
+export const viaPoint = (): number => point2.sum();
+export let written = (): string => "first";
+export function overwrite(): void { written = (): string => "second"; }
+export function shown(): string { return written(); }
