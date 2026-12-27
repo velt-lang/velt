@@ -56,8 +56,9 @@ export declare decorator function cold(): FunctionDecorator | MethodDecorator;
  * - `lacks: "tls"`: the argument is an object literal without that property and without a
  *   spread, or it is left out;
  * - `field: "redirect", oneOf: ["manual", "error"]`: the argument is an object literal without a
- *   spread whose property is one of those string literals.
+ *   spread whose property is one of those literals (strings, `true` or `false`).
  *
+ * With several `@variant`s, a call takes the first, in the order written, whose conditions hold.
  * Every other call, and the function used as a value, is the function itself. For an entry point
  * with a costly part only some arguments need (`fetch`'s TLS client for `https:`): a program whose
  * calls all take `plain` neither builds nor loads that part. Not on a method, a generator or an
@@ -65,8 +66,14 @@ export declare decorator function cold(): FunctionDecorator | MethodDecorator;
  */
 export declare decorator function variant(
   plain: string,
-  ...when: { arg: number; startsWith?: string; lacks?: string; field?: string; oneOf?: string[] }[]
-): FunctionDecorator;
+  ...when: {
+    arg: number;
+    startsWith?: string;
+    lacks?: string;
+    field?: string;
+    oneOf?: (string | boolean)[];
+  }[]
+): Repeatable<FunctionDecorator>;
 
 /**
  * On a function (not a method) of std, a package or the program (velt/compiler re-exports it;

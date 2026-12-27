@@ -1,0 +1,10 @@
+half: hello
+closed: /half true
+loop: hello
+closed: /loop
+late: hello
+other: helloworld
+closed: /late
+passed: hello
+closed: /passed
+cut: failed true

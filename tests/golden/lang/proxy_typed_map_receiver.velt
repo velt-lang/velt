@@ -1,0 +1,20 @@
+// A `Map` behind a typed proxy: its method finds no `Map` there, a `TypeError` as in Node. The trap is
+// asked for the method alone, never for a name of what the map keeps inside.
+const seen: string[] = [];
+const target: any = new Map<string, number>([["a", 1]]);
+const proxy: any = new Proxy(target, {
+  get(t: any, key: any): any {
+    seen.push(String(key));
+    console.log("asked for", String(key));
+    return Reflect.get(t, key);
+  },
+});
+const typed = proxy as Map<string, number>;
+const plain = target as Map<string, number>;
+plain.set("b", 2);
+plain.delete("a");
+console.log(plain.size, plain.get("b"), seen.length);
+// The `size` of a proxied object that is no `Map` is its own.
+const other: any = new Proxy({ size: 4 }, {});
+console.log((other as Map<string, number>).size);
+console.log(typed.get("b"));

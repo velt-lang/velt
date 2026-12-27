@@ -98,7 +98,8 @@ extend<K extends Comparable<K>, V> Pool<K, V> {
    * equality: `==` is false for a NaN key and itself.
    */
   isFill(s: usize): bool {
-    return this.cmpKey(this.fillOwner[0], s) == 0;
+    const owner = this.fillOwner[0];
+    return this.cmpKey(owner, s) == 0;
   }
 
   /**

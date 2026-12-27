@@ -132,6 +132,7 @@ pub(crate) fn check(cx: &mut Ctx) {
     }
     // A property of an object type's literal that is never called as a method is only ever
     // called as a function (`const { f } = o; f()`), where Node passes no `this` either.
+    std_calls(cx, &reads);
     let mv = &cx.object_impls.method_values;
     reads.retain(|r| {
         !r.plain
@@ -172,6 +173,25 @@ pub(crate) fn check(cx: &mut Ctx) {
         let d = crate::body::expr::stored_method_error(&r.name, why, r.read.as_deref(), r.span);
         cx.error(d);
     }
+}
+
+/// By units: the calls std's code makes of properties of the names in `reads`, or by a key, count as
+/// the program's where it has that code, as in a whole-program check, which checks no other.
+fn std_calls(cx: &mut Ctx, reads: &[StoredRead]) {
+    if cx.units_stage != crate::units::Stage::App || !reads.iter().any(|r| r.plain) {
+        return;
+    }
+    crate::body::lazy_std::prepare_walk(cx);
+    let has = |d| crate::units::has_code(cx, d);
+    let sums = &cx.unit_sums;
+    let computed = sums.called_computed.any(has);
+    let called: Vec<String> = (reads.iter().filter(|r| r.plain))
+        .filter(|r| sums.called.get(&r.name).is_some_and(|u| u.any(has)))
+        .map(|r| r.name.clone())
+        .collect();
+    let mv = &mut cx.object_impls.method_values;
+    mv.called_computed |= computed;
+    mv.called.extend(called);
 }
 
 /// Report the methods of a `Partial` a spread copies where an object literal's reads `this`
@@ -241,6 +261,13 @@ impl FnCx<'_, '_> {
         {
             return;
         }
+        if self.cx.units_stage == crate::units::Stage::Std {
+            for n in names {
+                let users = self.cx.unit_sums.called.entry(n).or_default();
+                users.note(self.body_def);
+            }
+            return;
+        }
         let called = &mut self.cx.object_impls.method_values.called;
         for n in names {
             if !called.contains(&n) {
@@ -277,8 +304,12 @@ impl FnCx<'_, '_> {
         if matches!(&index.kind, ast::ExprKind::Lit(ast::Lit::Str(_))) {
             return;
         }
-        if !self.is_element(f) {
-            self.cx.object_impls.method_values.called_computed = true;
+        if self.is_element(f) {
+            return;
+        }
+        match self.cx.units_stage {
+            crate::units::Stage::Std => self.cx.unit_sums.called_computed.note(self.body_def),
+            _ => self.cx.object_impls.method_values.called_computed = true,
         }
     }
 

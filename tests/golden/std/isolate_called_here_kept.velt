@@ -1,0 +1,90 @@
+// error: handlers called where they are made that also get to a worker, each another way (#5224).
+import { installOnWorkers } from "velt/task";
+
+type Handler = (n: number) => Promise<string>;
+
+class App {
+  routes: Handler[] = [];
+
+  add(h: Handler): void {
+    this.routes.push(h);
+  }
+
+  handler(): Handler {
+    const routes = this.routes;
+    return async (n: number): Promise<string> => await routes[n](n);
+  }
+}
+
+const table = new Map<string, Handler>();
+
+function fromTable(k: string): Handler {
+  return table.get(k)!;
+}
+
+async function method() {
+  let a1 = 0;
+  const h: Handler = async (n) => `${a1++}`;
+  await h(1);
+  const app = new App();
+  app.add(h);
+  installOnWorkers(app.handler());
+}
+
+async function moduleVariable() {
+  let a2 = 0;
+  const h: Handler = async (n) => `${a2++}`;
+  await h(1);
+  table.set("h", h);
+  installOnWorkers(fromTable("h"));
+}
+
+async function callback() {
+  let a3 = 0;
+  const h: Handler = async (n) => `${a3++}`;
+  await h(1);
+  const kept: Handler[] = [];
+  const keep = (x: Handler): void => {
+    kept.push(x);
+  };
+  [h].forEach(keep);
+  installOnWorkers(kept[0]);
+}
+
+async function thrown() {
+  let a4 = 0;
+  class Held extends Error {
+    constructor(readonly h: Handler) {
+      super("held");
+    }
+  }
+  const h: Handler = async (n) => `${a4++}`;
+  await h(1);
+  try {
+    throw new Held(h);
+  } catch (e) {
+    if (e instanceof Held) {
+      installOnWorkers(e.h);
+    }
+  }
+}
+
+async function sink() {
+  let a5 = 0;
+  const h: Handler = async (n) => `${a5++}`;
+  await h(1);
+  const app = new App();
+  const sinks: ((x: Handler) => void)[] = [(x) => app.add(x)];
+  sinks[0](h);
+  installOnWorkers(app.handler());
+}
+
+async function main() {
+  await method();
+  await moduleVariable();
+  await callback();
+  await thrown();
+  await sink();
+}
+
+main();

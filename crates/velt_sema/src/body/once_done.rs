@@ -62,15 +62,24 @@ pub(in crate::body) fn undone(cx: &mut Ctx, list: Vec<OnceDone>) {
 
 /// What an undone check made has no body: that live definition `d` names one of them (`refs`)
 /// means that something was marked as checked and is not: a debug compiler stops. (A hook's
-/// stub has none anyway.)
-pub(in crate::body) fn no_orphans(cx: &Ctx, d: DefId, refs: &[DefId]) {
+/// stub has none anyway.) In a reload it is a function that other bodies share, and the edited one
+/// was the first to need (`expr/kept_lists.rs`): it is refused.
+pub(in crate::body) fn no_orphans(cx: &mut Ctx, d: DefId, refs: &[DefId]) {
     let gone = |r: &&DefId| {
         cx.rec.orphans.contains(r) && crate::body::lazy_std::stub_hook(cx, **r).is_none()
     };
-    if !cfg!(debug_assertions) || cx.rec.orphans.is_empty() {
+    let reload = cx.body_records.is_some();
+    if !(cfg!(debug_assertions) || reload) || cx.rec.orphans.is_empty() {
         return;
     }
-    if let Some(r) = refs.iter().find(gone) {
+    let orphan = refs.iter().find(gone).copied();
+    if let Some(r) = orphan.filter(|_| reload) {
+        let name = cx.fn_info(r).name.clone();
+        let why = format!("the edited function was the first to need `{name}`, which others use");
+        cx.rec.again.refuse(why);
+        return;
+    }
+    if let Some(r) = orphan {
         let name = |d: DefId| match (cx.global(d), cx.adt(d)) {
             (Some(g), _) => &g.name,
             (_, Some(a)) => &a.qual_name,
@@ -79,7 +88,7 @@ pub(in crate::body) fn no_orphans(cx: &Ctx, d: DefId, refs: &[DefId]) {
         panic!(
             "ICE: `{}` uses `{}`, which an undone check made",
             name(d),
-            name(*r)
+            name(r)
         );
     }
 }
