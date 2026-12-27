@@ -72,7 +72,7 @@ pub(crate) fn required<T>(build: impl FnOnce() -> T) -> T {
 }
 
 /// The key of what a build is configured by (everything but the files it reads).
-pub(super) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
+pub(crate) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
     let mut h = KeyHasher::new();
     h.part(HEADER.as_bytes());
     h.part(&crate::build_cache::compiler_identity().0);
@@ -94,7 +94,7 @@ pub(super) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
         report_numbers,
         debug_vars,
         debug_std,
-        no_generators: _, // A build with it is never stamped.
+        no_generators: _, // A build or a check with it is never stamped.
         check_variants,
         std_c_headers: _, // `velt native headers --std` checks only: never stamped.
     } = opts;
@@ -441,6 +441,22 @@ pub(crate) fn inputs_text(
         c_libs: &[],
     };
     render(&Key::of(&[b"generator host inputs"]), sm, &built)
+}
+
+/// The stamp of a check asked as `key` that read the files of `sm` and what `seen` noted, with the
+/// entries `inputs` (`commands/check_kept.rs`).
+pub(crate) fn check_text(key: &Key, sm: &SourceMap, seen: &Seen, inputs: &[String]) -> String {
+    let built = Built {
+        seen,
+        virtual_root: None,
+        objects: 0,
+        link_inputs: &[],
+        std_objects: &[],
+        outside: "-",
+        generator_inputs: inputs,
+        c_libs: &[],
+    };
+    render(key, sm, &built)
 }
 
 /// The entries of stamp `text` that say what a generator host's build read (`file`, `c-file`, `dir`,
