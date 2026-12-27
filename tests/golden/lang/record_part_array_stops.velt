@@ -1,0 +1,12 @@
+// Those that can't be seen at the type (`note` is only `null`) and whose copies the program could
+// tell from them: reading one there stops (Node: `true`), and a cast of its own copies.
+interface Name { text: string }
+interface Row { id: number; name: Name; note: string | null }
+interface Table { rows: Row[]; size: number }
+const raw: any = JSON.parse('{"rows":[],"size":1}');
+const table = raw as Table;
+const own: any = [{ name: { text: "own" }, id: 5, note: null }];
+console.log((own as Row[])[0].name.text, table.rows.length);
+raw.rows = [{ name: { text: "a" }, id: 1, note: null }, { id: 2, name: { text: "b" }, note: null }];
+console.log(table.rows.length);
+console.log((table.rows[0].name as unknown) === raw.rows[0].name);
