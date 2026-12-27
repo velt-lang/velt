@@ -1,4 +1,5 @@
 // check: no leaks
+// requires: unwinding
 // check: also with VELT_THREADS=1
 // check: also with VELT_THREADS=8
 // What the task that makes a spawned call names on no path after it is let go of there (#7455): a

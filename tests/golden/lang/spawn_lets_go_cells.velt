@@ -1,4 +1,5 @@
 // check: no leaks
+// requires: unwinding
 // check: also with VELT_THREADS=1
 // check: also with VELT_THREADS=8
 // Variables that closures share live in a cell each. A `spawn` lets go of one that no path uses after
