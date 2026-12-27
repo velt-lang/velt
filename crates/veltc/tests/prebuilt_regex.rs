@@ -80,9 +80,14 @@ fn a_program_with_a_regex_calls_the_engine_s_object() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     std::fs::write(dir.join("a.velt"), PROGRAM).unwrap();
-    let runs: [(&[&str], &[(&str, &str)], bool); 4] = [
+    type Run<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)], bool);
+    let runs: [Run; 4] = [
         (&["run", "a.velt"], &[("VELT_PREBUILT_HOOKS", "0")], false),
-        (&["run", "a.velt"], &[("VELT_PREBUILT_HOOKS", "fill")], false),
+        (
+            &["run", "a.velt"],
+            &[("VELT_PREBUILT_HOOKS", "fill")],
+            false,
+        ),
         (&["run", "a.velt"], &[], true),
         (&["run", "--release", "a.velt"], &[], false),
     ];

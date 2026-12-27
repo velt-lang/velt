@@ -36,7 +36,10 @@ pub(super) fn crosses(sig: &velt_common::hook_sig::FnSig, params: &[Ty], ret: Ty
 /// (`prebuilt.rs`, "How each value crosses")? One that keeps a string it was given (stores it, or
 /// hands it to a function that does) is inferred to take it: a call in its own world then gives it
 /// away, but a program's call of the object doesn't, and both would release it.
-pub(super) fn keeps_no_argument(hir: &velt_sema::hir::Program, hooks: &[usize]) -> Result<(), String> {
+pub(super) fn keeps_no_argument(
+    hir: &velt_sema::hir::Program,
+    hooks: &[usize],
+) -> Result<(), String> {
     use velt_sema::hir::{Def, PassMode};
     let names: HashSet<String> = hooks.iter().map(|&i| HOOKS[i].qualified()).collect();
     for def in &hir.defs {
