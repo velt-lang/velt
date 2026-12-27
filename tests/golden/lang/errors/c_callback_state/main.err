@@ -1,0 +1,1 @@
+main.velt:15:19: error: a function C calls through a pointer may not use module state: it uses `ended`

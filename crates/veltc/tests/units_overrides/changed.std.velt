@@ -1,0 +1,111 @@
+// velt/probe: what a std body still knows after a call that runs a program's override
+export class Item {
+  name: string;
+  n: number = 1;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+export interface Named {
+  n: number;
+}
+
+export class Base {
+  one: Item = new Item("one" + String(1));
+  count: number = 0;
+  maybe: Item | null = new Item("maybe" + String(1));
+  xs: number[] = [1, 2, 3];
+  ready: string;
+  constructor() {
+    this.ready = "r";
+    this.init();
+  }
+  init(): void {}
+  changed(): void {}
+  fill(xs: number[]): void {}
+  texts(xs: string[]): void {}
+  make(): Item[] {
+    return [new Item("m" + String(1))];
+  }
+  poke(n: Named): void {}
+  bump(i: Item): number {
+    return i.n;
+  }
+
+  inPlace(): number {
+    const i = this.one;
+    return readTwice(this, i);
+  }
+  own(): number {
+    const a = this.count;
+    this.changed();
+    return a * 100 + this.count;
+  }
+  length(): number {
+    const a = this.xs.length as number;
+    this.changed();
+    return a * 100 + (this.xs.length as number);
+  }
+  elems(): number {
+    let s = 0;
+    for (let i = 0; i < this.xs.length; i++) {
+      s += this.xs[i];
+      this.changed();
+      if (s > 50) {
+        break;
+      }
+    }
+    return s;
+  }
+  made(): number {
+    const l = this.make();
+    l.push(new Item("p"));
+    return l.length as number;
+  }
+  poked(): number {
+    const i: Named = { n: 1 };
+    const a = i.n;
+    this.poke(i);
+    return a * 10 + i.n;
+  }
+  literal(): number {
+    const o = { n: 5 };
+    this.poke(o);
+    return o.n;
+  }
+  bumped(): number {
+    const i = new Item("x");
+    const r = this.bump(i);
+    return r * 10 + i.n;
+  }
+  cached(): number {
+    let s = 0;
+    const i = this.one;
+    for (let k = 0; k < 3; k++) {
+      s = s * 10 + i.n;
+      this.changed();
+    }
+    return s;
+  }
+  cleared(): string {
+    if (this.maybe != null) {
+      this.clear();
+      return this.maybe.name;
+    }
+    return "none";
+  }
+  clear(): void {}
+}
+
+function readTwice(b: Base, i: Item): number {
+  const a = i.n;
+  b.changed();
+  return a * 10 + i.n;
+}
+
+export function twoOf(b: Base, i: Item): number {
+  const a = i.n;
+  b.changed();
+  return a * 10 + i.n;
+}

@@ -1,5 +1,7 @@
 // velt/text (internal): `RegExpInspect`, what a regex's `[INSPECT]()` returns.
 
+import { cold } from "velt/lang/intrinsics/decorators";
+
 /**
  * What a `RegExp`'s `[INSPECT]()` returns: `console.log` prints its `text` (`/a/g`, a subclass's
  * `Sub /a/g`), and `%o` (Node's `showHidden`) the hidden `lastIndex` after it within the depth
@@ -9,4 +11,10 @@
 export struct RegExpInspect {
   text: string;
   lastIndex: number;
+}
+
+/** The name of the class of `re`, one that extends `RegExp`, as `console.log` shows it. */
+@cold
+export function classNameOf(re: object): string {
+  return re.constructor.name;
 }

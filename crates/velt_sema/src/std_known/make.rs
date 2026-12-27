@@ -36,7 +36,8 @@ struct Seen {
     classes: Vec<DefId>,
     /// Code of the program can be in what it runs.
     open: bool,
-    /// Its body matters to a program whatever it throws: something it is given holds code.
+    /// Its body matters to a program whatever it throws: something it is given holds code, or it
+    /// may use module state, which a callback under a lock can't (`module_state`).
     looks: bool,
     /// The same, in what it calls too: it starts a task, calls through an `any`, or calls a
     /// function whose code is generated for the types it is called with, which only its body says
@@ -103,8 +104,10 @@ fn found(cx: &mut Ctx, fns: &[DefId]) -> (Made, Vec<(DefId, Record)>) {
     let mut seen: FxHashMap<DefId, Seen> = FxHashMap::default();
     let mut holds = HoldsCode::default();
     let operators = crate::throws::operator_methods(cx);
+    let state = crate::module_state::reaching(cx);
     for &d in fns {
-        let s = look(cx, d, &operators, &mut holds);
+        let mut s = look(cx, d, &operators, &mut holds);
+        s.looks |= state.contains(&d);
         seen.insert(d, s);
     }
     let mut within = seen.clone();

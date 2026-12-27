@@ -8,7 +8,7 @@ use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 use super::boxing::ShareKind;
 use super::operand::proj;
 use super::spawn_reach::{Meets, Reach};
-use super::{DropEntry, FnLower, ScopeKind};
+use super::{cint, DropEntry, FnLower, ScopeKind};
 use crate::vir::{BinOp, Const, Local, Operand, Place, Proj, Rvalue, Ty};
 
 /// The receiver of a spawned call through a vtable or an interface, or the function value called,
@@ -27,6 +27,10 @@ impl SpawnedOn {
         let open = None;
         SpawnedOn { value, ty, open }
     }
+
+    pub(super) fn ty(&self) -> TyId {
+        self.ty
+    }
 }
 
 /// The arguments of a spawned call, still the caller's, with their types and places in the call.
@@ -38,6 +42,8 @@ pub(super) struct AsOne {
     meeting: Vec<(Operand, TyId)>,
     /// Only when this is true (`None`: always).
     when: Option<Local>,
+    /// Also where the function called has no environment, for what the transfer was told (`xfer_done`).
+    told: bool,
 }
 
 impl FnLower<'_, '_> {
@@ -53,7 +59,15 @@ impl FnLower<'_, '_> {
 
     /// Transfers `vals`, the values the state of a spawned call or async closure takes, as one;
     /// `owned` has the type of each the state owns (`None`: borrowed or a plain copy).
-    pub(super) fn transfer_given(&mut self, vals: &mut [Option<Operand>], owned: &[Option<TyId>]) {
+    /// `captured`: which of them the call has without naming them, what a closure captured or the object a
+    /// method runs on; a closure in those is reported where its maker still holds it.
+    pub(super) fn transfer_given(
+        &mut self,
+        vals: &mut [Option<Operand>],
+        owned: &[Option<TyId>],
+        captured: impl Fn(usize) -> bool,
+    ) {
+        let done = self.let_go_now();
         if self.dead() {
             return;
         }
@@ -67,9 +81,12 @@ impl FnLower<'_, '_> {
                 given.push((i, v.clone(), ty));
             }
         }
-        if let [(i, v, ty)] = given.as_slice() {
+        if let ([(i, v, ty)], true) = (given.as_slice(), done.is_empty()) {
             let (i, v, ty) = (*i, v.clone(), *ty);
-            vals[i] = Some(self.transfer_spawned(v, ty));
+            vals[i] = Some(match captured(i) {
+                true => self.transfer_captured(v, ty),
+                false => self.transfer_spawned(v, ty),
+            });
             return;
         }
         // Owned by these temporaries while the transfers run, as in `transfer_value`.
@@ -84,8 +101,12 @@ impl FnLower<'_, '_> {
             return;
         }
         self.xfer_begin();
-        for (_, t, ty) in &temps {
-            self.xfer_given(*ty, |lw| lw.transfer_root_in_place(t.clone(), *ty));
+        self.xfer_done(&done);
+        for (i, t, ty) in &temps {
+            match captured(*i) {
+                true => self.xfer_captured(*ty, |lw| lw.transfer_root_in_place(t.clone(), *ty)),
+                false => self.xfer_given(*ty, |lw| lw.transfer_root_in_place(t.clone(), *ty)),
+            }
         }
         self.xfer_end();
         for (i, t, _) in temps {
@@ -99,6 +120,34 @@ impl FnLower<'_, '_> {
     /// the array is needed, and a closure still held when the transfer asks is reported (#7373).
     pub(super) fn start_given(&mut self) {
         self.push_scope(ScopeKind::Temps);
+    }
+
+    /// What a call runs on, the receiver or function value that `on` works out: of a spawned one
+    /// (`transfer`) without the temporaries made for it, as its arguments ([`Self::start_given`]):
+    /// `make(counter())(1)` is done with the counter `make` was given.
+    pub(super) fn given_on(
+        &mut self,
+        (transfer, ty): (bool, TyId),
+        on: impl FnOnce(&mut Self) -> Operand,
+    ) -> Operand {
+        if !transfer {
+            return on(self);
+        }
+        self.start_given();
+        let v = on(self);
+        let tied = !self.owned_temp(&v);
+        self.end_given(&[(v.clone(), ty)], &[], tied);
+        v
+    }
+
+    /// May a promise be in what a spawned call through a function value, an interface or a class
+    /// gets: `on` it runs on, or an argument of one of the types `args`?
+    pub(super) fn promise_given(&mut self, on: TyId, args: &[TyId]) -> bool {
+        let mut all = vec![self.sub(on)];
+        for &a in args {
+            all.push(self.sub(a));
+        }
+        self.cx.reaches_promise(all)
     }
 
     /// How many temporaries the innermost scope owns.
@@ -161,8 +210,14 @@ impl FnLower<'_, '_> {
     /// (values of the given types, still the caller's), moved where it is a temporary the caller
     /// owns, else a copy, which [`transfer_copy`](Self::transfer_copy) makes, and the function
     /// value `on` is, moved when this was its last use. As one transfer where two of them may
-    /// reach one object (spawn_reach.rs).
-    pub(super) fn transfer_copies(&mut self, on: &mut SpawnedOn, args: &mut [(Operand, TyId)]) {
+    /// reach one object (spawn_reach.rs). `done`: the variables in cells that this function is done
+    /// with (`let_go_now`).
+    pub(super) fn transfer_copies(
+        &mut self,
+        on: &mut SpawnedOn,
+        args: &mut [(Operand, TyId)],
+        done: &[hir::LocalId],
+    ) {
         if self.dead() {
             return;
         }
@@ -170,10 +225,21 @@ impl FnLower<'_, '_> {
         for (v, ty) in args.iter() {
             all.push((v.clone(), self.sub(*ty)));
         }
-        let one = self.as_one(&all);
+        let mut one = self.as_one(&all);
+        let shares = one.as_ref().and_then(|o| o.when);
+        if !done.is_empty() {
+            // What the transfer is told of the function's variables goes for all of them.
+            let meeting = one.map_or(vec![], |o| o.meeting);
+            one = Some(AsOne {
+                meeting,
+                when: None,
+                told: true,
+            });
+        }
         if let Some(one) = &one {
             self.when_one(one, |lw| {
                 lw.xfer_begin();
+                lw.xfer_done(done);
                 // An object two of them are has one reference counted where its last use is one of
                 // them: the copy glue looks up what others hold too.
                 // One the caller owns by itself is a reference more already.
@@ -181,7 +247,7 @@ impl FnLower<'_, '_> {
                     if lw.owned_temp(v) {
                         continue;
                     }
-                    lw.hold_share(v.clone(), *ty, one.when);
+                    lw.hold_share(v.clone(), *ty, shares);
                 }
             });
         }
@@ -194,7 +260,7 @@ impl FnLower<'_, '_> {
             TyKind::Closure(_) | TyKind::FnPtr { .. } => {
                 let at = self.place_of(on.value.clone(), on.ty);
                 let ty = on.ty;
-                self.xfer_given(ty, |lw| lw.transfer_root_in_place(at, ty));
+                self.xfer_captured(ty, |lw| lw.transfer_root_in_place(at, ty));
             }
             _ => on.value = self.transfer_arg(on.value.clone(), on.ty),
         }
@@ -213,15 +279,11 @@ impl FnLower<'_, '_> {
     }
 
     /// Hands over `v`, of type `ty`, for a spawned call that borrows it: the temporary the caller
-    /// owns itself, or a copy. A copy too where the value has a promise in it: the call takes a share
-    /// of each part for the task's state, and one of a promise already handed over would belong to
-    /// this task.
+    /// owns itself, or a copy.
     fn transfer_arg(&mut self, v: Operand, ty: TyId) -> Operand {
         let ty = self.sub(ty);
         match &v {
-            Operand::Copy(p)
-                if self.owned_temp(&v) && !self.dead() && !self.cx.has_promise_part(ty) =>
-            {
+            Operand::Copy(p) if self.owned_temp(&v) && !self.dead() => {
                 if self.cx.root_transfers(ty) {
                     self.transfer_root_in_place(p.clone(), ty);
                 }
@@ -248,6 +310,17 @@ impl FnLower<'_, '_> {
             self.when_one(&one, |lw| lw.xfer_end());
             return call(self);
         }
+        let env = match one.told {
+            // Parked for none, it would not be parked.
+            true => {
+                let env = self.as_usize(env);
+                let none = Rvalue::Binary(BinOp::Eq, env.clone(), cint(0, Ty::U64));
+                let none = self.rvalue_temp(Ty::Bool, none);
+                let none = self.as_usize(none);
+                self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, env, none))
+            }
+            false => env,
+        };
         self.when_one(&one, |lw| lw.park_transfer(env.clone(), true));
         let out = call(self);
         if !self.dead() {
@@ -351,7 +424,11 @@ impl FnLower<'_, '_> {
             .filter(|(g, m)| *m || any_fn && !matches!(g.2, Reach::Function))
             .map(|(g, _)| (g.0, g.1))
             .collect();
-        Some(AsOne { meeting, when })
+        Some(AsOne {
+            meeting,
+            when,
+            told: false,
+        })
     }
 
     fn set_when(&mut self, cond: Operand, flag: Local) {

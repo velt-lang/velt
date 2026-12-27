@@ -1,0 +1,1 @@
+main.velt:12:5: error: a `NativeCallback` with `thread: "any"` may not use module state: it uses `marks` (through `Performance.clearMarks` -> `clearMarks`)
