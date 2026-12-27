@@ -13,7 +13,9 @@
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 
 mod reassigned;
+mod unread;
 pub(super) use reassigned::Reassigned;
+pub(super) use unread::Unread;
 
 use super::cint;
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -83,6 +85,9 @@ impl Cx<'_> {
                     held.push((fid, work));
                     continue;
                 }
+                if self.unread.holds(fid, &work) {
+                    continue;
+                }
                 if matches!(work, Work::StaticsDrop) && (!self.queue.is_empty() || self.held_any())
                 {
                     self.queue.push_back((fid, work));
@@ -91,7 +96,13 @@ impl Cx<'_> {
                     }
                     continue;
                 }
+                if self.holds_trace(fid, &work) {
+                    continue;
+                }
                 self.build_now(fid, &work);
+            }
+            if self.settle_slots() {
+                continue;
             }
             match (main, self.held.take()) {
                 (true, Some(held)) => {
@@ -101,6 +112,8 @@ impl Cx<'_> {
                     self.queue.extend(held);
                 }
                 (true, None) if self.statics_drop() => {}
+                (true, None) if self.traces_wait() && !self.traces.last => return,
+                (true, None) if self.traces_wait() => self.start_traces(),
                 (true, None) => {
                     // Every function is built: every descriptor a release site needed is made. The
                     // table names trace glue that no function asked for (of what a class refers to
@@ -304,6 +317,7 @@ impl FnLower<'_, '_> {
         // The descriptor now, so that the initializers it names are built with the rest of the
         // program, before the access functions decide.
         self.cx.module_desc();
+        self.cx.note_slot(slot);
         let access = match self.cx.process_slot(slot) {
             true => Access::Process,
             false => Access::State,
@@ -391,9 +405,10 @@ impl FnLower<'_, '_> {
         match &e.kind {
             E::Global(d) => self.slot_of(*d).is_some(),
             E::Field { base, .. } | E::Index { base, .. } => self.rooted_in_slot(base),
-            E::UnwrapSome(base, _) | E::UnwrapVariant { expr: base, .. } | E::Downcast(base) => {
-                self.rooted_in_slot(base)
-            }
+            E::UnwrapSome(base, _)
+            | E::UnwrapVariant { expr: base, .. }
+            | E::Downcast(base)
+            | E::Upcast(base) => self.rooted_in_slot(base),
             _ => false,
         }
     }
@@ -431,7 +446,13 @@ impl FnLower<'_, '_> {
         let state = lw.new_local(Ty::Ptr, Some("state".into()));
         lw.push_scope(ScopeKind::Block);
         for (i, d) in (from as usize..).zip(slots) {
+            // Nothing reads it: only the last one's end counts, after which the block is whole.
+            let left_out = lw.cx.left_out(i as u32);
+            if left_out && i + 1 < len {
+                continue;
+            }
             match lw.cx.jit {
+                _ if left_out => {}
                 // For `velt dev`, whose reloads run a changed one alone: a function each.
                 true => {
                     let f = lw.cx.func(Work::ModuleSlot(i as u32));
@@ -442,10 +463,7 @@ impl FnLower<'_, '_> {
             }
             if !lw.dead() {
                 // Slots up to this one may be read from now on.
-                let n = cint(ready_count(i + 1, len), Ty::U64);
-                let ready = lw.cx.func(Work::ModuleAccess(Access::Ready));
-                let args = vec![Operand::Copy(Place::local(state)), n];
-                lw.call(vir::Callee::Func(ready), args, None, false);
+                lw.slots_ready(state, ready_count(i + 1, len));
             }
         }
         lw.pop_scope();
@@ -456,6 +474,13 @@ impl FnLower<'_, '_> {
             _ => format!("_Gmodule_init_{from}_{to}"),
         };
         lw.finish(name, vec![Ty::Ptr], Ty::Unit)
+    }
+
+    /// The slots below `n` of the block at `state` may be read from now on, and no other.
+    pub(super) fn slots_ready(&mut self, state: vir::Local, n: i128) {
+        let ready = self.cx.func(Work::ModuleAccess(Access::Ready));
+        let args = vec![Operand::Copy(Place::local(state)), cint(n, Ty::U64)];
+        self.call(vir::Callee::Func(ready), args, None, false);
     }
 
     /// The address of module descriptor `desc`, as a hook's `usize` argument.
@@ -515,7 +540,7 @@ impl FnLower<'_, '_> {
     /// Initialize the module state before `main` runs, as Node evaluates the modules first
     /// (the root file's slots excepted: its `main` initializes them, `init_slots`).
     pub(super) fn init_module_state(&mut self) {
-        if self.cx.hir.module_state().is_some() {
+        if self.cx.module_state_needed() {
             self.whole_block();
         }
     }

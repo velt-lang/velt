@@ -1,0 +1,20 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// A worker's copy of module state skips the constants nothing reads, which were never made
+// (#7647), and has the others.
+import { installOnWorkers, workerCount } from "velt/task";
+import { icons, Table } from "./_isolate_unread_constants/kit";
+
+async function call(f: (s: string) => string): Promise<string> {
+  return f("x");
+}
+
+async function main() {
+  const inst = installOnWorkers((s: string): string => Table({ label: s }) + icons.get("a")!);
+  for (let i = 0; i < 4; i++) {
+    const on = await inst.spawnOn(i % workerCount(), call);
+    console.log(on);
+  }
+  await inst.release();
+  console.log(Table({ label: "main" }));
+}

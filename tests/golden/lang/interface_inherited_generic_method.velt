@@ -1,0 +1,134 @@
+// A generic class that implements an interface with a method it inherits from a class with other
+// type arguments than its own: std's collections, an error, the program's own classes and
+// a library's.
+import { Memory, Store } from "./_interface_inherited_lib";
+
+interface Sized<T> {
+  get(k: string): T | undefined;
+}
+
+interface Named<T> extends Sized<T> {
+  has(k: string): boolean;
+  delete(k: string): boolean;
+  clear?(): void;
+}
+
+class Own<V> extends Map<string, V> implements Named<V> {}
+
+function look(s: Sized<number>): number {
+  return s.get("a") ?? -1;
+}
+
+function named(n: Named<string>): string {
+  return `${n.has("b")} ${n.get("b")} ${n.delete("b")} ${n.has("b")}`;
+}
+
+const own = new Own<number>();
+own.set("a", 5);
+console.log(look(own));
+const words = new Own<string>();
+words.set("b", "set");
+console.log(named(words));
+
+// Through a variable, a field, an element and an any.
+const s: Sized<number> = own;
+const held: { s: Sized<number> } = { s: own };
+const list: Sized<number>[] = [own, s];
+const a: any = own;
+const back = a as Sized<number>;
+console.log(s.get("a"), held.s.get("a"), list[1].get("a"), a.get("a"), back.get("a"));
+
+// The interface needs no type parameter for it.
+interface Has {
+  has(v: string): boolean;
+}
+
+class Seen<T> extends Set<string> implements Has {
+  last: T | undefined = undefined;
+}
+
+const seen = new Seen<number>();
+seen.add("x");
+const has: Has = seen;
+console.log(has.has("x"), has.has("y"));
+
+// An error with a type parameter of its own beside the base's.
+interface Told<T> {
+  toString(): string;
+  readonly value: T;
+}
+
+class Failed<T> extends Error implements Told<T> {
+  value: T;
+  constructor(m: string, value: T) {
+    super(m);
+    this.value = value;
+  }
+}
+
+const told: Told<number[]> = new Failed<number[]>("bad", [1, 2]);
+console.log(told.toString(), told.value);
+
+// Classes of the program: two levels up, the arguments in another order, a getter.
+class Pair<K, V> {
+  keys: K[] = [];
+  values: V[] = [];
+  put(k: K, v: V): void {
+    this.keys.push(k);
+    this.values.push(v);
+  }
+  at(k: K): V | undefined {
+    const i = this.keys.indexOf(k);
+    return i < 0 ? undefined : this.values[i];
+  }
+  get first(): V | undefined {
+    return this.values[0];
+  }
+}
+
+class Turned<V, K> extends Pair<K, V> {}
+
+class Texts<V> extends Turned<V, string> implements At<V> {}
+
+interface At<T> {
+  put(k: string, v: T): void;
+  at(k: string): T | undefined;
+  readonly first: T | undefined;
+}
+
+function filled<T>(t: At<T>, v: T): T | undefined {
+  t.put("k", v);
+  return t.at("k");
+}
+
+console.log(
+  filled(new Texts<boolean>(), true),
+  filled(new Texts<number>(), 1.5),
+  filled(new Texts<string>(), "text"),
+);
+const texts = new Texts<number[]>();
+filled(texts, [1, 2]);
+const at: At<number[]> = texts;
+console.log(at.first, at.at("none"));
+
+// A subclass of the class that implements it, with a method of its own in the inherited one's place.
+class Loud<V> extends Own<V> {
+  get(k: string): V | undefined {
+    console.log("get", k);
+    return super.get(k);
+  }
+}
+
+const loud = new Loud<number>();
+loud.set("a", 7);
+console.log(look(loud));
+
+// A library's class, used here and extended.
+class Kept extends Memory<{ name: string }> {}
+
+function stored<T>(s: Store<T>, value: T): T | undefined {
+  s.write(3, value);
+  return s.read(3);
+}
+
+console.log(stored(new Memory<string>(), "row"), stored(new Kept(), { name: "k" }));

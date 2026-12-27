@@ -2,7 +2,7 @@
 
 `import { serve, ServeInfo, HttpServer } from "http-server"`. An HTTP server written in Velt on
 [velt/net](https://veltlang.com/docs/std/net/)'s TCP and TLS streams: HTTP/1.1 keep-alive and pipelining,
-[HTTP/2](docs/serve-http.md#http2) (h2c with prior knowledge, or ALPN over TLS), HTTPS, response
+[HTTP/2](docs/serve-http.md#http2) (ALPN over TLS, or h2c with prior knowledge with `http2: true`), HTTPS, response
 streaming with backpressure, graceful stops (also under `velt dev`, through
 [velt/dev](https://veltlang.com/docs/std/dev/)) and [WebSockets](docs/websocket.md). Handlers take the global
 [`Request`](https://veltlang.com/docs/std/net/http/#request) and return the global
@@ -13,12 +13,10 @@ stays there, as in thread-per-core servers, so a handler that computes for a lon
 back the other connections on its worker. A program with module state (a module-level `let`, or
 a module constant computed at startup) spreads its connections too, but its handlers that touch
 module state take the process-wide lock that guards it for each poll, so they wait for each
-other on it; pass such state to the handler as a captured value to use every core. A program
-that gives a declared function properties through `any` keeps its connections on one worker
-(`spreadsConnections()` is false there). A listening server keeps the process alive after
-`main` returns, like Node, until `server.close()`; dropping the `HttpServer` value does not stop
-it. A
-`main` that fails (an uncaught error, or a nonzero exit code) ends the process at once, servers
+other on it; pass such state to the handler as a captured value to use every core. The
+properties a program gives a function through `any` are module state too. A listening server keeps
+the process alive after `main` returns, like Node, until `server.close()`; dropping the
+`HttpServer` value does not stop it. A `main` that fails (an uncaught error, or a nonzero exit code) ends the process at once, servers
 or not. For a walkthrough, see [Building an HTTP server](https://veltlang.com/docs/book/http-server/).
 
 It is a package, not part of the standard library, and it uses only public APIs: what std offers
@@ -71,7 +69,8 @@ async function main() {
 Promise<Response, E> throws F): Promise<HttpServer, IoError>`. `HttpServeOptions` holds `port`
 (0 picks a free port), `host` (default 127.0.0.1; `"0.0.0.0"` listens on every interface), `tls`
 (`{ cert, key }` in PEM: the server speaks HTTPS and offers HTTP/2 with ALPN), `http2` (default
-true; with `http2: false` written in the call, the program is built without the HTTP/2 server), and the limits and timeouts of [docs/serve-http.md](docs/serve-http.md#servehttpopts-handler)
+true with `tls`, else false; a program whose calls show that they speak no HTTP/2 is built without
+it), and the limits and timeouts of [docs/serve-http.md](docs/serve-http.md#servehttpopts-handler)
 (`maxBodySize`, `idleTimeout`, …). A `serve` that fails (an address in use, a TLS certificate or
 key that does not parse) throws `IoError`.
 

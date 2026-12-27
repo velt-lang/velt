@@ -1,0 +1,119 @@
+// velt/probe: what std concludes from its own methods, which a program overrides
+export class Item {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+export interface Sink {
+  take(i: Item): void;
+}
+
+export class Base {
+  log: string[] = [];
+  step(n: number): number {
+    return n + 1;
+  }
+  keep(i: Item): void {}
+  async later(n: number): Promise<number> {
+    return n;
+  }
+  get level(): number {
+    return 1;
+  }
+  static make(): Base {
+    return new Base();
+  }
+  [Symbol.dispose](): void {
+    this.log.push("base disposed");
+  }
+
+  plain(): number {
+    return this.step(1);
+  }
+  tried(): string {
+    try {
+      return "ok" + String(this.step(1));
+    } catch (e) {
+      return "caught " + (e as Error).message;
+    } finally {
+      this.log.push("finally");
+    }
+  }
+  loops(): number {
+    let s = 0;
+    for (let i = 0; i < 3; i++) {
+      s += this.step(i);
+    }
+    return s;
+  }
+  twice(i: Item): string {
+    this.keep(i);
+    this.keep(i);
+    return i.name;
+  }
+  async waits(): Promise<number> {
+    const a = await this.later(1);
+    const b = await this.later(a);
+    return a + b;
+  }
+  async both(): Promise<number> {
+    const r = await Promise.all([this.later(1), this.later(2)]);
+    return r[0] + r[1];
+  }
+  levels(): number {
+    return this.level + this.level;
+  }
+  used(): void {
+    using me = this;
+    me.log.push("in");
+  }
+  sends(s: Sink): string {
+    const i = new Item("sent" + String(1));
+    s.take(i);
+    return i.name;
+  }
+  each(xs: number[]): number[] {
+    return xs.map((x) => this.step(x));
+  }
+}
+
+export class Mid extends Base {
+  override step(n: number): number {
+    return super.step(n) + 10;
+  }
+}
+
+export class Pair<T> {
+  a: T;
+  b: T;
+  constructor(a: T, b: T) {
+    this.a = a;
+    this.b = b;
+  }
+  better(x: T, y: T): boolean {
+    return false;
+  }
+  best(): T {
+    const x = this.a;
+    const y = this.b;
+    return this.better(x, y) ? x : y;
+  }
+}
+
+export function stepOf(b: Base): number {
+  return b.step(5);
+}
+
+export function callAll(bs: Base[]): number {
+  let s = 0;
+  for (const b of bs) {
+    s += b.step(0);
+  }
+  return s;
+}
+
+export function pick<T extends Base>(b: T): number {
+  return b.step(7);
+}

@@ -258,6 +258,66 @@ fn same_contents_from_notifications() {
     }
 }
 
+/// A second save of the same length within one tick of the file system's clock leaves the file's
+/// time and length as they were: a notification of it is a change where the text is another than
+/// the last build read, once, also of a file read through a symbolic link.
+#[test]
+fn a_save_within_the_clock_s_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().canonicalize().unwrap();
+    let at = |name: &str| dir.join(name);
+    let old = SystemTime::now() - Duration::from_secs(60);
+    let save = |name: &str, text: &str| {
+        std::fs::write(at(name), text).unwrap();
+        touch(&at(name), old);
+    };
+    let mut read = vec![];
+    for name in ["main.velt", "unknown.velt", "linked.velt"] {
+        save(name, "a");
+        read.push(read_as(&at(name), "a"));
+    }
+    read[1].contents = None;
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("linked.velt", at("link.velt")).unwrap();
+        read[2].path = at("link.velt");
+    }
+    // The links are known to a watcher with notifications only.
+    let mut w = Watcher::new(true);
+    if !w.notifies() {
+        return;
+    }
+    let named = |name: &str| vec![(Seen::Changed, at(name))];
+    let start = |w: &mut Watcher| {
+        for name in ["main.velt", "unknown.velt", "linked.velt"] {
+            save(name, "a");
+        }
+        let snap = w.snapshot();
+        w.set(read.clone(), &snap);
+    };
+    start(&mut w);
+    assert!(!w.check_paths(named("main.velt")), "the same text");
+    save("main.velt", "b");
+    assert!(w.check_paths(named("main.velt")), "another text");
+    assert_eq!(w.changed(), [at("main.velt")]);
+    assert!(!w.check_paths(named("main.velt")), "the same save again");
+    // A build has read it.
+    let snap = w.snapshot();
+    w.set([read_as(&at("main.velt"), "b")], &snap);
+    assert!(!w.check_paths(named("main.velt")), "what the build read");
+    save("main.velt", "c");
+    assert!(w.check_paths(named("main.velt")), "saved after that build");
+    start(&mut w);
+    save("unknown.velt", "b");
+    assert!(!w.check_paths(named("unknown.velt")), "no text to compare");
+    save("linked.velt", "b");
+    assert!(w.check_paths(named("linked.velt")), "through its link");
+    assert_eq!(w.changed(), std::slice::from_ref(&read[2].path));
+    std::fs::remove_file(at("main.velt")).unwrap();
+    assert!(w.check_paths(named("main.velt")), "gone");
+    assert!(!w.check_paths(named("main.velt")), "still gone");
+}
+
 /// `wait` returns at the notification, not after its limit.
 #[test]
 fn a_notification_ends_the_wait() {

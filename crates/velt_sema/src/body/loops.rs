@@ -187,10 +187,15 @@ impl FnCx<'_, '_> {
                 {
                     return;
                 }
+                let class_keys = match is_await {
+                    true => None,
+                    false => self.for_in_class_keys(iter),
+                };
                 let tested = match is_await {
                     true => None,
                     false => self.for_in_presence_test(pattern, iter, body),
                 };
+                let iter = class_keys.as_ref().unwrap_or(iter);
                 let body = tested.as_ref().unwrap_or(body);
                 let parts = ForOfParts {
                     kind: *kind,

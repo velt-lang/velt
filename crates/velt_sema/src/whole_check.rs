@@ -188,7 +188,7 @@ fn check_renaming(
             &ns_private,
             &alias_blocked,
             &lifted,
-            &overloaded.as_ref().map(|o| &o.methods),
+            &overloaded.as_ref().map(|o| &o.found.methods),
             &brands,
             &global_props,
             &chunks.promoted,
@@ -354,7 +354,7 @@ fn check_renaming(
     };
     let rounds = timings::Rounds::default();
     // What the first round that asked found out about views (`view_refusal/early.rs`).
-    let found_views = std::cell::Cell::new(None);
+    let found_views = std::cell::RefCell::new(None);
     let new_cx = |round: &'static str,
                   held_borrows: bool,
                   seeds: &throws::FnTypeSeeds,
@@ -432,15 +432,15 @@ fn check_renaming(
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
         }
         let cx_root = cx.root;
-        cx.views_early = view_refusal::early::Early::after(found_views.get());
+        cx.views_early = view_refusal::early::Early::after(found_views.take());
         #[cfg(test)]
         units::codec::hook::assume_facts(&mut cx);
         let entry = timings::pass(round, || analyze(&mut cx, cx_root, root_mod, opts));
-        found_views.set(cx.views_early.found());
+        found_views.replace(cx.views_early.found());
         global_this::drop_site_errors(&mut cx);
         if let Some(o) = &overloaded {
-            overloads::report_misfits(&mut cx.diags, &o.sig_spans, &o.generic_sigs);
-            overload_adapter::check_identity(&mut cx, &o.adapted);
+            overloads::report_misfits(&mut cx.diags, &o.found.sig_spans, &o.found.generic_sigs);
+            overload_adapter::check_identity(&mut cx, &o.found.adapted);
         }
         std_load::report_added(&mut cx);
         (cx, entry)
@@ -456,11 +456,18 @@ fn check_renaming(
     // The check checked again, kept while that one runs: when that one reports an error this
     // one did not, this one's diagnostics stay the program's (`throws::adds_errors`).
     if opts.units && units::stage2() {
+        // The facts kept in the directory of units say that std's own unit is there too. With only
+        // one `with_packages` there, as a toolchain has std's, every program without those packages
+        // would look for it there and find none.
+        let facts_stay = |with_packages: bool| {
+            let std_alone = || units::disk::path(opts, voids, &[]);
+            !with_packages || std_alone().is_some_and(|p| p.is_file())
+        };
         let std_cx = match loaded_std {
             Some(cx) => {
                 // Loaded by a check of all of std: the facts kept with the unit are missing or
                 // damaged, or the check would have had stubs.
-                if !opts.std_stubs {
+                if !opts.std_stubs && facts_stay(packages(&order)) {
                     let methods = overloaded.as_ref().and_then(|o| o.std_methods.as_ref());
                     units::std_facts::keep(opts, call_sigs_input, input, methods);
                 }
@@ -494,14 +501,8 @@ fn check_renaming(
                         *std_bytes.borrow_mut() = Some(units::disk::save(path, &std_cx));
                         // What a check with stubs of std's modules reads before the unit loads:
                         // this program changes nothing of std's rewrites (`shaped_by_program`).
-                        // Not without the unit (a full disk), which checks would look for then: nor
-                        // for one with packages where std's own isn't there, as a toolchain has it.
-                        let std_alone = || units::disk::path(opts, voids, &[]);
-                        let own = match with_packages {
-                            true => std_alone().is_some_and(|p| p.is_file()),
-                            false => true,
-                        };
-                        if path.is_file() && own {
+                        // Not without the unit (a full disk), which checks would look for then.
+                        if path.is_file() && facts_stay(with_packages) {
                             let methods = overloaded.as_ref().and_then(|o| o.std_methods.as_ref());
                             units::std_facts::keep(opts, call_sigs_input, input, methods);
                         }
@@ -517,6 +518,7 @@ fn check_renaming(
         *std_snap.borrow_mut() = Some(std_cx);
         stage.set(units::Stage::App);
     }
+    units::take_late_errors();
     let (cx, entry, generated) = match rounds::run(
         &new_cx,
         &doubt,
@@ -525,7 +527,13 @@ fn check_renaming(
         generator.as_ref(),
     ) {
         Ok(done) => done,
-        Err(stopped) => return *stopped,
+        Err(stopped) => {
+            if opts.units {
+                let ((out, diags), _) = &*stopped;
+                units::note_late_errors(out.as_ref(), diags);
+            }
+            return *stopped;
+        }
     };
     if order.as_ref().is_some_and(|o| o.has_packages(modules)) {
         if let Some(what) = units::fit::unknown_to_packages(&cx, &assumed.borrow()) {

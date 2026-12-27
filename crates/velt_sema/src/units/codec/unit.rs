@@ -16,14 +16,13 @@ use velt_common::{Diagnostic, FileId, Fix, Label, Severity};
 use super::{Arena, Codec, Frags, Reader, Writer};
 use crate::ctor_reads::{Target, ThisCall};
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyTable};
-use crate::types::Types;
+use crate::units::disk::bytes::Bytes;
 use crate::units::imports::Kept;
 use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xc9";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xcd";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -113,7 +112,7 @@ unit_fields! {
         any_unknown_views, literal_this_ifaces, objects, brands, brand_keys, generic_brands, unique_symbols,
         record_views, field_only, field_only_of, primitive_guards, writes_undefined,
         nothing_slots, shaped, laid_out, counted_objects, disposed_explicitly, changes_held, closure_changes, weak_crossed,
-        lock_free_callbacks,
+        lock_free_callbacks, viewless_callbacks,
         module_scripts, state_refused, lazy, unions, recursive_unions, generic_recursive,
         recursive_union_insts, alias_names, generic_overrides, getter_only_setters,
         abstract_methods, defined_setters, defaults_checked, fills, default_throws, object_impls,
@@ -273,6 +272,11 @@ mod fresh {
         }
     }
 
+    impl Fresh for crate::body::expr::kept_lists::KeptLists {
+        fn shape(&self) -> String {
+            self.len().to_string()
+        }
+    }
     impl Fresh for crate::throws::recursive_types::Recursive {
         fn shape(&self) -> String {
             format!("{} {}", self.same.len(), self.wrapping.len())
@@ -510,21 +514,47 @@ fn checksum(bytes: &[u8]) -> u64 {
 /// Runs on a thread with sema's stack (`SEMA_STACK_BYTES`): decoding nests as deep as the
 /// unit's expressions, the fragments are decoded right there (`velt_syntax::with_stack_of`),
 /// and the unit's decode stack is sema's (`with_decode_stack`). A unit whose checksum does not
-/// match is `None`.
+/// match is `None`: with a thread to spare it is taken while this one decodes, which ends on
+/// damaged bytes too, and nothing decoded is used before the sum is known.
 ///
 /// # Safety
 ///
 /// `arena` must outlive the context returned and every copy of it ([`Arena`]).
 pub(crate) unsafe fn decode_unit<'m>(
-    bytes: &std::rc::Rc<Vec<u8>>,
+    bytes: &std::rc::Rc<Bytes>,
     arena: &Arena,
     modules: Vec<&'m SourceModule>,
 ) -> Option<(Ctx<'m>, Opened)> {
     let sealed = bytes.strip_prefix(FORMAT.as_slice())?;
     let (sum, rest) = sealed.split_at_checked(8)?;
-    if u64::from_le_bytes(sum.try_into().ok()?) != checksum(rest) {
-        return None;
-    }
+    let sum = u64::from_le_bytes(sum.try_into().ok()?);
+    let is_whole = || sum == checksum(rest);
+    // SAFETY: as the caller of this function promises.
+    let decoded = || unsafe { decode_sealed(bytes, rest, arena, modules) };
+    std::thread::scope(|s| {
+        let summing = (crate::par::threads() > 1).then(|| {
+            let thread = std::thread::Builder::new().name("velt-unit-sum".into());
+            thread.spawn_scoped(s, is_whole)
+        });
+        let Some(Ok(summing)) = summing else {
+            return is_whole().then(decoded).flatten();
+        };
+        let decoded = decoded();
+        decoded.filter(|_| summing.join().is_ok_and(|whole| whole))
+    })
+}
+
+/// [`decode_unit`] of `bytes`, whose part after the checksum is `rest`.
+///
+/// # Safety
+///
+/// As [`decode_unit`]'s.
+unsafe fn decode_sealed<'m>(
+    bytes: &std::rc::Rc<Bytes>,
+    rest: &[u8],
+    arena: &Arena,
+    modules: Vec<&'m SourceModule>,
+) -> Option<(Ctx<'m>, Opened)> {
     let mut head = Reader::bare(rest, &[]);
     let n = head.len();
     let nfiles = head.len();
@@ -561,7 +591,7 @@ pub(crate) unsafe fn decode_unit<'m>(
 /// A unit whose bytes were found whole ([`decode_unit`]), to decode again for a later round of the
 /// check: over the same declarations, which are decoded once for all rounds.
 pub(crate) struct Opened {
-    bytes: std::rc::Rc<Vec<u8>>,
+    bytes: std::rc::Rc<Bytes>,
     files: std::rc::Rc<Vec<FileId>>,
     frags: std::rc::Rc<Frags>,
     /// In the arena.
@@ -616,120 +646,6 @@ impl Opened {
     }
 }
 
-/// The type table as its kinds in order: decoding interns them again, which gives each its id
-/// back (a damaged table that does not is refused) and rebuilds the intern map.
-impl Codec for Types {
-    fn enc(&self, w: &mut Writer) {
-        let Types {
-            table,
-            unit,
-            never,
-            error,
-            bool_,
-            str_,
-            i32,
-            i64,
-            u64,
-            usize,
-            f64,
-            bigint_named,
-            inferred_fns,
-            // The inverse of `readonly_elems`: built again when decoding.
-            readonly_arrays: _,
-            readonly_elems,
-            array_rests,
-            // From `array_rests` and `readonly_elems`: built again when decoding.
-            array_rest_ids: _,
-            // The inverse of `void_plains`: built again when decoding.
-            void_unions: _,
-            void_plains,
-            // The inverse of `any_fallbacks`: built again when decoding.
-            any_twins: _,
-            // Only the program's code makes one, never std's.
-            overload_anys: _,
-            any_fallbacks,
-        } = self;
-        // Before the table: a read-only array is a twin of `T[]` (`TyTable::twin`), and a
-        // `T | void` one of `T | undefined`, which interning its kind again would not give back.
-        readonly_elems.enc(w);
-        array_rests.enc(w);
-        void_plains.enc(w);
-        any_fallbacks.enc(w);
-        w.uint(table.len() as u64);
-        for i in 0..table.len() as u32 {
-            table.kind(TyId(i)).enc(w);
-        }
-        for t in [unit, never, error, bool_, str_, i32, i64, u64, usize, f64] {
-            t.enc(w);
-        }
-        bigint_named.enc(w);
-        inferred_fns.enc(w);
-    }
-
-    fn dec(r: &mut Reader) -> Self {
-        let readonly_elems: rustc_hash::FxHashMap<TyId, TyId> = Codec::dec(r);
-        let array_rests: rustc_hash::FxHashMap<TyId, crate::array_rest::ArrayRest> = Codec::dec(r);
-        let readonly_arrays = (readonly_elems.iter())
-            .filter(|(a, _)| !array_rests.contains_key(a))
-            .map(|(&a, &e)| (e, a))
-            .collect();
-        let array_rest_ids = (array_rests.iter())
-            .filter_map(|(t, parts)| Some(((*readonly_elems.get(t)?, parts.clone()), *t)))
-            .collect();
-        let void_plains: rustc_hash::FxHashMap<TyId, TyId> = Codec::dec(r);
-        let void_unions = void_plains.iter().map(|(&v, &p)| (p, v)).collect();
-        let any_fallbacks: rustc_hash::FxHashMap<TyId, (TyId, TyId)> = Codec::dec(r);
-        let any_twins = any_fallbacks.iter().map(|(&t, &(_, f))| (f, t)).collect();
-        let n = r.len();
-        let mut table = TyTable::new();
-        for i in 0..n as u32 {
-            let k = Codec::dec(r);
-            if r.failed {
-                break;
-            }
-            let twin = readonly_elems.contains_key(&TyId(i))
-                || void_plains.contains_key(&TyId(i))
-                || any_fallbacks.contains_key(&TyId(i));
-            let id = match twin {
-                true => table.twin(k),
-                false => table.intern(k),
-            };
-            if id != TyId(i) {
-                r.fail();
-                break;
-            }
-        }
-        let mut ids = [TyId(0); 10];
-        for t in &mut ids {
-            *t = TyId::dec(r);
-        }
-        let [unit, never, error, bool_, str_, i32, i64, u64, usize, f64] = ids;
-        Types {
-            table,
-            unit,
-            never,
-            error,
-            bool_,
-            str_,
-            i32,
-            i64,
-            u64,
-            usize,
-            f64,
-            bigint_named: Codec::dec(r),
-            inferred_fns: Codec::dec(r),
-            readonly_arrays,
-            readonly_elems,
-            array_rests,
-            array_rest_ids,
-            void_unions,
-            void_plains,
-            any_twins,
-            any_fallbacks,
-            overload_anys: Default::default(),
-        }
-    }
-}
 super::structs! {
     Diagnostic { severity, message, labels, notes, code, fixes }
     Label { span, message }

@@ -481,6 +481,7 @@ fn drop_repeated_diags(cx: &mut Ctx, def: DefId) {
 fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     let m = &cx.modules[cx.fn_info(def).module];
     let origin = if m.is_std {
+        crate::timings::note_std_body();
         "bodies: std"
     } else if m.is_dependency() {
         "bodies: packages"
@@ -693,6 +694,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             .map(|t| t.ty),
         captures: vec![],
         shares_captures: false,
+        let_go: vec![],
         body: hir::Body {
             locals: frame.locals,
             block,

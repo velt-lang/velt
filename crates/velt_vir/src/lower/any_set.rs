@@ -315,6 +315,10 @@ impl FnLower<'_, '_> {
                 self.switch_to(next);
                 continue;
             }
+            if m.kind == DynMemberKind::Method && self.refuse_method(v, ty, &m.name) {
+                self.switch_to(next);
+                continue;
+            }
             let throwing = m.kind == DynMemberKind::Setter;
             match (m.kind, self.ready_with(ty, m, throwing)) {
                 (DynMemberKind::Setter, Some(r)) => {

@@ -13,6 +13,7 @@
 //! from several threads at once that would share one.
 
 mod boundary;
+pub(crate) mod by_program;
 mod cells;
 mod closure_names;
 pub(crate) mod derived;

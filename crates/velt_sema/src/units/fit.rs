@@ -36,6 +36,11 @@ pub(crate) fn unknown_to_packages(cx: &Ctx, assumed: &Assumed) -> Option<&'stati
         (cx.units_stage != Stage::App && cx.added_keys.writes())
             .then_some("gives an object a key its type lacks")
     });
+    // Which keys a type lacks its objects have is told by the program's own code.
+    let found = found.or_else(|| {
+        (cx.units_stage != Stage::App && cx.kept_lists.spreads())
+            .then_some("spreads an object into an element")
+    });
     let found = found.or_else(|| {
         (cx.units_stage != Stage::App && cx.whole.hides())
             .then_some("copies an object whose type hides keys")

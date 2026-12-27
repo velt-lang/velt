@@ -20,6 +20,8 @@ mod always;
 mod any_uses;
 #[path = "module_state_facts.rs"]
 mod facts;
+#[path = "locked_plain.rs"]
+mod locked_plain;
 #[path = "locked_props.rs"]
 mod locked_props;
 #[path = "module_state_order.rs"]
@@ -27,6 +29,7 @@ mod order;
 #[path = "module_state_reach.rs"]
 mod reach;
 
+use crate::replaced_holders::implicit::Implicit;
 use facts::Facts;
 pub(crate) use facts::StateFacts;
 use reach::{propagate, vars_reached, via};
@@ -492,46 +495,33 @@ fn check_locked_access_of(cx: &mut Ctx) {
     if !state && !props {
         return;
     }
-    if withs.is_empty() && callbacks.is_empty() && cx.c_exports.is_empty() {
+    // Std's own exports are the executor's and the checking allocator's, which use none.
+    let own = |d: DefId| cx.try_fn(d).is_some_and(|f| !cx.modules[f.module].is_std);
+    let exported = cx.c_exports.iter().any(|e| own(e.def));
+    let c_calls = exported || !cx.c_thunks.is_empty() || !cx.any_thread_callbacks.is_empty();
+    if withs.is_empty() && callbacks.is_empty() && !c_calls {
         return;
     }
     // The hooks the values a body handles may run when dropped, formatted or serialised, and
     // the generator bodies a resume may run.
     let weak = crate::replaced_holders::implicit::weak_entries(cx);
-    let im = crate::replaced_holders::implicit::Implicit::new(cx, weak);
+    let im = Implicit::new(cx, weak);
     // Nearly always nothing a callback runs uses module state, which following the callbacks
     // alone tells: the graph of every body, which the messages name a path of, is not built then.
     if !props && reach::none_reaches(cx, &facts, &im, withs.iter().map(|w| &w.0)) {
         return;
     }
-    // A body that resumes a generator may run any generator's body: one edge to the node
-    // standing for them all, which has one to each (#4046), not one to each from every body.
-    let mut resumed = false;
-    for f in facts.values_mut() {
-        let mut hooks: Vec<DefId> = vec![];
-        for &t in &f.tys {
-            hooks.extend(im.hooks_reached(cx, t));
-        }
-        if f.resumes {
-            hooks.push(ANY_GENERATOR);
-            resumed = true;
-        }
-        hooks.sort();
-        hooks.dedup();
-        f.edges.extend(hooks);
-        count_work(f.edges.len());
-    }
-    if resumed {
-        count_work(im.generators.len());
-        facts.insert(ANY_GENERATOR, Facts::any_generator(im.generators.clone()));
-    }
+    add_unnamed(cx, &im, &mut facts);
     if props {
         let bodies = (facts.values_mut()).map(|f| (&f.tys, &mut f.props));
         proxies.reach(cx, bodies);
+        let bodies = (facts.values_mut()).map(|f| (&f.tys, &f.given, &mut f.props));
+        proxies.reach_views(cx, bodies);
         let graph = (facts.iter())
             .map(|(&d, f)| (d, (f.props, &f.edges[..], &f.slots[..])))
             .collect();
         cx.lock_free_callbacks = locked_props::lock_free(cx, &dispatch, &graph, &callbacks);
+        cx.viewless_callbacks = locked_plain::viewless(cx, &callbacks, proxies.targets());
     }
     if !state {
         return;
@@ -574,6 +564,43 @@ fn check_locked_access_of(cx: &mut Ctx) {
         );
     }
     cx.state_refused.extend(vars_reached(&facts, refused));
+}
+
+/// Adds to the edges of `facts` the code their bodies run without naming it.
+fn add_unnamed(cx: &Ctx, im: &Implicit, facts: &mut FxHashMap<DefId, Facts>) {
+    // A body that resumes a generator may run any generator's body: one edge to the node
+    // standing for them all, which has one to each (#4046), not one to each from every body.
+    let mut resumed = false;
+    for f in facts.values_mut() {
+        let mut hooks: Vec<DefId> = vec![];
+        for &t in &f.tys {
+            hooks.extend(im.hooks_reached(cx, t));
+        }
+        if f.resumes {
+            hooks.push(ANY_GENERATOR);
+            resumed = true;
+        }
+        hooks.sort();
+        hooks.dedup();
+        f.edges.extend(hooks);
+        count_work(f.edges.len());
+    }
+    if resumed {
+        count_work(im.generators.len());
+        facts.insert(ANY_GENERATOR, Facts::any_generator(im.generators.clone()));
+    }
+}
+
+/// The functions, and the types and constants by their initializers, whose code may use module
+/// state: what [`check_locked_access`] finds of the bodies this check has, by the same steps.
+pub(crate) fn reaching(cx: &mut Ctx) -> FxHashSet<DefId> {
+    locked_props::reset();
+    let dispatch = locked_props::Dispatch::new(cx);
+    let mut facts = facts::scan(cx, &dispatch).facts;
+    let weak = crate::replaced_holders::implicit::weak_entries(cx);
+    let im = Implicit::new(cx, weak);
+    add_unnamed(cx, &im, &mut facts);
+    propagate(&facts).into_keys().collect()
 }
 
 /// How a diagnostic names a node of the reach graph: a function, an object type's field

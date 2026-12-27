@@ -6,6 +6,7 @@
 
 mod no_window;
 mod test_dir;
+mod unit_makers;
 mod unit_turn;
 mod velt_cli;
 
@@ -70,7 +71,7 @@ fn build(app: &Path, home: &Path, ours: &str) -> String {
     put(&home.join("gitconfig"), &config);
     let start = Instant::now();
     loop {
-        let o = velt_cli::command()
+        let o = unit_makers::at_work_under_load(&mut velt_cli::command())
             .args(["build", "src/main.velt", "-o", "app.out"])
             .current_dir(app)
             .env("VELT_HOME", home)
@@ -122,7 +123,8 @@ fn made(units: &Path, packages: bool) -> Vec<PathBuf> {
         }
         assert!(
             start.elapsed() < Duration::from_secs(240),
-            "a maker goes on"
+            "a maker goes on: {}",
+            unit_makers::state(units)
         );
         std::thread::sleep(Duration::from_millis(50));
     }

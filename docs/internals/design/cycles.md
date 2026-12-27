@@ -293,7 +293,7 @@ is this algorithm over one small subgraph; the collector generalizes it to a roo
 its graph code.
 
 **Built:** the collector in std (`std/lang/hooks/cycles.velt`, `cycles_collect.velt`,
-`cycles_garbage.velt`, `cycles_callback.velt`, `cycles_blocks.velt`, `cycles_roots.velt`, `cycles_slots.velt`, `cycles_table.velt`, `cycles_due.velt`, `#cycles-owner`), with its tests on hand-built objects (`cycles.test.velt`,
+`cycles_garbage.velt`, `cycles_callback.velt`, `cycles_blocks.velt`, `cycles_roots.velt`, `cycles_slots.velt`, `cycles_table.velt`, `cycles_due.velt`, `cycles_owner_sched.velt`), with its tests on hand-built objects (`cycles.test.velt`,
 `cycles_test_objects.velt`); the task's set word (`T_CYCLES`) and its collection at the task's end
 in the executor (`sched_cycles.velt`): the executor's object is prebuilt for every program, so it
 reads no fact of the collector and never links it. It zeroes the word at a spawn, tests it when a
@@ -355,6 +355,17 @@ that leaves its count above zero. Only such a release can leave a cycle behind (
 cyclic garbage group's last reference from outside leaves its member shared), so the set holds at
 least one member of every garbage group; a collection adds the rest as it counts (below). An
 object whose references are all moved, never released while shared, never joins.
+
+A captured variable's cell is a counted block, not a tracked object, and it may be the only holder outside
+a cycle: of `const a = new A(() => a.n)` only the cell is ever released while shared. So a scope that
+ends and leaves such a cell to a closure adds the tracked object in it to the set
+(`FnLower::held_by_cell`, rc_tracked.rs), for a class whose cycles go through a closure that captures
+one (`held_in_cells`, boxing/cycles_parts.rs). Where only such cells can hold an object of the class on a
+cycle (`CellHeld::only`), one with a count above 1 is held from outside as well, and
+the release of that holder adds it: rows that go into a list with a closure of their own variable join
+nothing. Where nothing shares the objects of such a class it would not
+even be counted, and the cycle would have no object to track; the analysis has it counted then
+(`held_by_cells`, boxing/cycles_parts.rs).
 
 ```text
 c = *rc
@@ -475,7 +486,7 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
 - **Tasks that move between workers**: the tracked set is a word of the task block, found through
   the worker's current task (`E_CURRENT`, std/lang/hooks/worker_here.velt) at each cold call and each
   collection, never cached in a thread-local across polls, so it moves with the task. Code
-  outside any task uses its worker block's set. On WebAssembly there is one set for the process.
+  outside any task uses its worker block's set.
 - **`RwLock` read mode** shares objects between readers with the lock-set bits. An object that a
   reader makes of a tracked class, and links into a cycle, would be found after the read, when nobody
   knows that the reader didn't count the lock's objects it holds. In a program where a lock's readers
@@ -640,7 +651,8 @@ objects was released while shared. These cycles are not freed yet (#3119 step D)
 | Cycle through | Why |
 |---|---|
 | shared arrays, records or objects of object types only (`const o: Obj = { next: null }; o.next = o`), also when an object of a tracked class hangs off the cycle or holds it | they are in no set, so no collection starts from them, and one that frees their holder leaves them |
-| objects of a tracked class, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later; `const a = new A(() => a.n)`, where the variable the closure captured holds the object and nothing else ever did) | as above: no member joined a set |
+| objects of a tracked class, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later) | as above: no member joined a set |
+| an object that two captured variables hold, both captured by its own closures, where nothing else on the cycle can hold one (`const a = new A(() => a.n + b.n); const b = a`) | the count of one cell looks like a holder outside |
 | closures and the variables they capture alone (`let f = () => f()`), without an object of a tracked class | as for arrays: no collection starts from them |
 | a class whose dispose is also called explicitly or may keep `this`, and every class of its hierarchy | not tracked: its objects change their table when the dispose has run (`dispose_keeps.rs`) |
 | a function in an `any` | its trace glue reports nothing here |
@@ -837,6 +849,7 @@ its own slots but may be given copies of its keys. Mapping `weak` fields as tran
 | Tracked, shared release of an object in a set | a compare of its count word |
 | Tracked, a `new` in the program's code | a compare of a thread-local word |
 | Tracked, first shared release | a cold call and a slot |
+| A captured variable that may hold a tracked object, at the end of its scope | a compare of the cell's count; where a closure keeps it, of the object's count word too, and the first time a cold call and a slot |
 | Tracked, freed | a compare and a store into its slot (when it has one) |
 | Tracked, in a collection | its share of the traversal: trace, its slot's count, the frees |
 

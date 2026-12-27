@@ -1,0 +1,38 @@
+import { Guard, State } from "velt/locked";
+
+class Box {
+  mine: State | null = null;
+  list: string[] = [];
+}
+
+class G extends Guard {
+  box: Box;
+  constructor(b: Box) {
+    super();
+    this.box = b;
+  }
+  override seen(s: State): void {
+    this.box.mine = s;
+    this.box.list = s.list;
+  }
+  override kept(s: State): string[] {
+    return s.list;
+  }
+}
+
+function main() {
+  const b = new Box();
+  const g = new G(b);
+  console.log(g.run());
+  const m = b.mine;
+  if (m != null) {
+    m.n = 5;
+    m.list.push("m");
+  }
+  b.list.push("x");
+  const o = g.out();
+  o.push("o");
+  console.log(g.run(), g.out().join(), b.list.join());
+}
+
+main();

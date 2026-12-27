@@ -38,6 +38,10 @@
 //! conversions of one object to one type are one value (`===`); a conversion to another record
 //! type is another view, laid out as its type, of the same source. A view's drop removes its
 //! entry before it releases the source.
+//!
+//! **Tasks.** A value a task is given is its own, and so are its views. A declared function (a built-in, a
+//! static method) is one object in every task, though, and its view one for all of them: module state,
+//! which the module lock guards from the conversion on ([`FnLower::record_view_key`]).
 
 use velt_sema::hir::{self, DefId, Intrinsic, TyId, TyKind};
 
@@ -615,7 +619,12 @@ impl FnLower<'_, '_> {
     /// one when it has none (a declared function's value gets the runtime's identity for its
     /// code). Each boxing of a function into `any` has its own data pointer, so that pointer
     /// would make a view per conversion (#3507).
-    pub(super) fn record_view_key(&mut self, p: &Place) -> Operand {
+    ///
+    /// `making`: for a conversion, which shares the live view. A declared function is one in every
+    /// task, and so is its view, whose count isn't atomic: it is module state, as the function's
+    /// properties are, and the module lock comes first (any_fn_props.rs `fn_props_touch`). The task
+    /// has the lock in all its turns from then on, so also where it shares or drops the view.
+    pub(super) fn record_view_key(&mut self, p: &Place, making: bool) -> Operand {
         let data = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(proj(p, Proj::Field(0)))));
         let out = Place::local(self.temp(Ty::Ptr));
         let key = self.proxy_tag(data.clone());
@@ -628,6 +637,9 @@ impl FnLower<'_, '_> {
         let (yes, join) = (self.new_block(), self.new_block());
         self.branch(is_fn, yes, join);
         self.switch_to(yes);
+        if making && self.cx.boxing.fn_views.get() {
+            self.fn_props_touch();
+        }
         let ca = self.cx.closure_agg();
         let fp = self.operand_place(data, Ty::Ptr);
         let root = self.fn_root(&proj(&fp, Proj::Deref(Ty::Agg(ca))));
@@ -653,7 +665,7 @@ impl FnLower<'_, '_> {
     /// live view (a new reference; the `any` is released), or a new one, which becomes its live
     /// view, moved into `out`, and on to `done`.
     pub(super) fn record_view_make(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
-        let key = self.record_view_key(p);
+        let key = self.record_view_key(p, true);
         let tyn = self.record_view_tyn(ty);
         let live = Place::local(self.temp(Ty::Ptr));
         self.array_view_get(Construct::View, key.clone(), tyn.clone(), live.clone());
