@@ -344,7 +344,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // are the same).
     (
         "golden/lang/can_throw_async_beside_sync.velt",
-        Kind::Vir("Error | SyntaxError | TypeError::Error"),
+        Kind::Vir("std/prelude/errors::Error | std/prelude/errors::SyntaxError | std/prelude/errors::TypeError::std/prelude/errors::Error"),
     ),
     // `run` is given a function that throws an `Error` at the call: with variables `all`'s array of
     // `() => Promise<T>` holds it too, so the async closures given to `all` are wrapped; without
