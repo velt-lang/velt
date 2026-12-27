@@ -89,7 +89,10 @@ keys! {
     map_load => "MAP_LOAD", "mapLoad";
     map_step => "MAP_STEP", "mapStep";
     map_store => "MAP_STORE", "mapStore";
-    // A step of a loop through `any` over an iterator (std/lang/hooks/any_walk.velt).
+    // What a loop through `any` walks a Map or a Set by (std/lang/hooks/any_walk.velt), and its step
+    // over an iterator.
+    map_walk => "MAP_WALK", "mapWalk";
+    set_walk => "SET_WALK", "setWalk";
     any_next => "ANY_NEXT", "anyNext";
     any_value => "ANY_VALUE", "anyValue";
     // Generator, AsyncGenerator: `return(value)` called through `any`, which finishes with

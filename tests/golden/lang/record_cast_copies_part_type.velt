@@ -1,0 +1,11 @@
+// check: no leaks
+// The same where a parsed value has a part of that type.
+interface Row { id: number; note: string | null }
+interface Table { rows: Row[]; flags: Record<string, boolean> }
+interface Outer { table: Table; name: string }
+const raw: any = { flags: { a: true }, rows: [{ id: 1, note: null }] };
+const t = raw as Table;
+const outer = JSON.parse('{"name":"o","table":{"rows":[{"id":7,"note":"n"}],"flags":{"b":false}}}') as Outer;
+outer.table.rows[0].note = "p";
+outer.table.flags = { c: true };
+console.log(t.rows[0].id, t.rows[0].note, t.flags.a, outer.table.rows[0].note, outer.table.flags.c, outer.name);

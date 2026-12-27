@@ -13,6 +13,7 @@ pub(crate) use tls::tls_globals;
 mod cast;
 mod funclets;
 mod lanes;
+mod lifetimes;
 mod loop_exits;
 mod ops;
 mod place;
@@ -152,6 +153,8 @@ struct Emitter<'a> {
     slots: lanes::Slots,
     /// The integer this function returns is frozen (`loop_exits::Frozen::ret`).
     freeze_return: bool,
+    /// Per block: where its large locals begin and end to matter (lifetimes.rs); empty for most.
+    lifetimes: Vec<velt_vir::slots::Lifetimes>,
 }
 
 /// The code of block `bi` after its label: its statements (the lane `runs` that start in it as
@@ -165,11 +168,15 @@ fn emit_block(
     let function = emitter.function;
     let block = &function.blocks[bi];
     emitter.freeze_locals(frozen)?;
+    emitter.lifetimes_over(bi);
     let mut runs = runs.iter().peekable();
     let mut si = 0;
     while si < block.stmts.len() {
         // The runs that start here (several for a strided group), in order.
         let mut covered = 0;
+        let ahead = (runs.clone()).take_while(|r| r.start == si).map(|r| r.len);
+        let stmts = si..si + ahead.max().unwrap_or(1);
+        emitter.lifetimes_begin(bi, stmts.clone());
         while let Some(run) = runs.next_if(|r| r.start == si) {
             covered = covered.max(run.len);
             emitter.set_location(function.loc(bi, si + covered - 1));
@@ -178,6 +185,7 @@ fn emit_block(
                 .map_err(|e| format!("bb{bi} stmts {si}..{} ({run:?}): {e}", si + covered))?;
         }
         if covered > 0 {
+            emitter.lifetimes_end(bi, stmts);
             si += covered;
             continue;
         }
@@ -186,9 +194,11 @@ fn emit_block(
         emitter
             .stmt(s)
             .map_err(|e| format!("bb{bi} stmt {si} ({s:?}): {e}"))?;
+        emitter.lifetimes_end(bi, stmts);
         si += 1;
     }
     emitter.set_location(function.term_loc(bi));
+    emitter.lifetimes_begin(bi, si..si + 1);
     emitter.block = bi;
     emitter
         .terminator(&block.term)
@@ -272,6 +282,7 @@ pub(crate) fn emit_function(
         funclet: None,
         slots: Default::default(),
         freeze_return: false,
+        lifetimes: lifetimes::of(program, function)?,
     };
     let lanes = match target.lanes {
         true => lanes::analyze(program, function, target.vector_dots()),
