@@ -190,9 +190,10 @@ impl FnLower<'_, '_> {
                     && self.container_reached(c, base, index)
                     && self.writes_link(index, base)
             }
-            K::UnwrapSome(x, _) | K::UnwrapVariant { expr: x, .. } | K::Downcast(x) => {
-                self.base_replaceable(x, index)
-            }
+            K::UnwrapSome(x, _)
+            | K::UnwrapVariant { expr: x, .. }
+            | K::Downcast(x)
+            | K::Upcast(x) => self.base_replaceable(x, index),
             _ => false,
         }
     }
@@ -254,7 +255,8 @@ impl FnLower<'_, '_> {
             | K::Index { base: x, .. }
             | K::UnwrapSome(x, _)
             | K::UnwrapVariant { expr: x, .. }
-            | K::Downcast(x) => self.container_reached(x, base, index),
+            | K::Downcast(x)
+            | K::Upcast(x) => self.container_reached(x, base, index),
             _ => false,
         }
     }

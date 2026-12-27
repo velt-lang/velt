@@ -1,0 +1,29 @@
+// Reading a map writes nothing in it, so code that runs on the workers may read one it captured,
+// also as an `Iterable`.
+import { BTreeMap } from "velt/collections";
+import { installOnWorkers } from "velt/task";
+
+async function main() {
+  const map = new BTreeMap<string, number>([
+    ["b", 2],
+    ["a", 1],
+    ["c", 3],
+  ]);
+  const pairs: Iterable<[string, number]> = map;
+  const inst = installOnWorkers((n: number): string => {
+    let s = `${n} ${map.keys().join("")} ${map.values().join("")} ${map.range("a", "c").length}`;
+    for (const [k, v] of pairs) {
+      s += ` ${k}=${v}`;
+    }
+    return s;
+  });
+  console.log(await inst.spawnOn(0, async (f: (n: number) => string) => f(7)));
+  const big = new BTreeMap<number, number>();
+  for (let i = 99; i >= 0; i--) {
+    big.set(i, i * i);
+  }
+  console.log(big.keys().slice(0, 5).join(), big.values().at(-1), big.entries().length);
+  console.log(big.range(20, 23).map((e) => e.join(":")).join(" "), [...big].length);
+}
+
+main();

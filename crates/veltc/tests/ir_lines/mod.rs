@@ -4,7 +4,9 @@
 //! and exit.
 #![allow(dead_code)]
 
-/// The lines of `ir` (an LLVM module's text) outside the checking allocator's functions.
+/// The lines of `ir` (an LLVM module's text) outside the checking allocator's functions, without
+/// the marks that say where a local's place on the stack is needed (`llvm.lifetime.start` and
+/// `.end`): LLVM makes no code of them.
 pub fn without_checks(ir: &str) -> usize {
     let mut lines = 0;
     let mut skipping = false;
@@ -17,7 +19,7 @@ pub fn without_checks(ir: &str) -> usize {
                     .iter()
                     .any(|f| name.contains(&format!("P4heap{f}")));
         }
-        if !skipping {
+        if !skipping && !line.contains("@llvm.lifetime.") {
             lines += 1;
         }
         if line == "}" {

@@ -67,7 +67,7 @@ impl Toolchain {
             .env("VELT_BUILD_CACHE", self.dir.path().join("cache"))
             .env("VELT_STD_KNOWN_TRACE", "1")
             .env_remove("VELT_STD_KNOWN")
-            .env_remove("VELT_UNITS")
+            .env("VELT_UNITS", "off")
             .env_remove("VELT_STD_SUMMARY_EAGER")
             .env_remove("VELT_CHECK_ALL_STD")
             .env_remove("VELT_EAGER_STD");
@@ -602,6 +602,9 @@ const KNOWN_HARD: &[&str] = &[
     "lang/errors/json_private_fields.velt",
     "lang/errors/json_to_json_member.velt",
     "lang/errors/json_union_errors.velt",
+    "lang/errors/c_callback_state/main.velt",
+    "lang/errors/c_callback_state_below_std/main.velt",
+    "lang/errors/lock_callback_state_below_std.velt",
     "lang/errors/lock_callback_state_of_std.velt",
     "lang/errors/object_copies_dynamic_keys.velt",
     "lang/errors/object_copies_keys.velt",
@@ -694,6 +697,27 @@ fn compare(what: &str, t: &Toolchain, check: impl Fn(&Path) -> (bool, Answer) + 
     // A table nothing takes would make the comparison one of a check with itself.
     assert!(used * 10 > n * 8, "only {used} of {n} checks took {what}");
     eprintln!("{n} goldens compared, {used} of them with {what}");
+}
+
+/// A function under a lock and one C may call on any thread may not use module state, also state of
+/// std's that only what std's functions call uses: `velt check` says what a build says (the
+/// golden's errors), with the table and with every body.
+#[test]
+fn state_below_std_is_told_as_a_build_tells_it() {
+    let t = Toolchain::new();
+    for name in [
+        "lock_callback_state_below_std.velt",
+        "c_callback_state_below_std/main.velt",
+        "c_callback_state/main.velt",
+    ] {
+        let file = Path::new("tests/golden/lang/errors").join(name);
+        let errors = std::fs::read_to_string(repo().join(&file).with_extension("err")).unwrap();
+        let (_, (code, _, said)) = t.same(&file);
+        assert_eq!(code, Some(1), "{name}: {said}");
+        for line in errors.lines() {
+            assert!(said.contains(line), "{name}: no `{line}` in\n{said}");
+        }
+    }
 }
 
 #[test]

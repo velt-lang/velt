@@ -100,6 +100,8 @@ pub fn run_command(args: &BuildArgs, prog_args: &[std::ffi::OsString]) -> ExitCo
             return ExitCode::from(1);
         }
     };
+    // The build is done, and the program may run for long.
+    crate::driver::units_background::start_wanted();
     match command.status() {
         // `process::exit` keeps the full code (Windows codes like 0xC0000005 exceed u8).
         Ok(st) => std::process::exit(exit_code(st)),
@@ -138,7 +140,9 @@ fn build(args: &BuildArgs) -> Result<Artifact, ExitCode> {
         ExitCode::from(1)
     })?;
     let args = discarded.as_ref().map_or(args, |(_, args)| args);
-    build_with_input(args, true, false).map(|(artifact, _)| artifact)
+    // `velt cache warm` builds as `velt run` does, without running anything.
+    let off = std::env::var("VELT_DEBUG_VARS").is_ok_and(|v| crate::build_cache::is_off(&v));
+    build_with_input(args, !off, false).map(|(artifact, _)| artifact)
 }
 
 /// [`build`], also returning the entry source file (a package's entry when no file was given).

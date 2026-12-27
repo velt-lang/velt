@@ -1,0 +1,18 @@
+// A closure C may call on any thread reaches std's module state through a method of std and what
+// that calls: `velt check` says so as `velt build` does.
+import { CFunction, CallbackContext, NativeCallback } from "velt/ffi";
+
+type Each = (ctx: CallbackContext) => void;
+
+declare c("c") function atexit(f: CFunction<() => void>): i32;
+
+function main() {
+  const p = performance;
+  const cb = new NativeCallback<Each>(
+    () => {
+      p.clearMarks();
+    },
+    { thread: "any" },
+  );
+  console.log(cb);
+}

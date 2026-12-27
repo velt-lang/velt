@@ -399,6 +399,21 @@ fn an_installed_toolchain_s_generator_host_is_run_until_std_changes() {
     let shipped = prefix.join("lib").join("generate-host");
     let out = shipped.to_string_lossy().into_owned();
     let off = [("VELT_BUILD_CACHE", "off")];
+    // Beside what checks know of std without its bodies (`std.known`), as the last packaging into
+    // this prefix left it: the host's check doesn't go by it.
+    let snapshot = prefix.join("lib").join("std-snapshot");
+    let args = [
+        "cache",
+        "std-snapshot",
+        "--out",
+        &*snapshot.to_string_lossy(),
+    ];
+    let made = velt_with(&prefix, &work, &home, &args, &off);
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
     // Twice: packaging into a prefix that already carries the host builds it again.
     for _ in 0..2 {
         let args = ["cache", "generator-host", "--out", &out];

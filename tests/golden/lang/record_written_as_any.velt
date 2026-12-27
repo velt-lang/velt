@@ -1,0 +1,7 @@
+// check: no leaks
+// What the program writes to a record through the `any` is read through the cast.
+type User = { name: string; address: { city: string; zip?: string } };
+const raw: any = JSON.parse('{"name":"a","address":{"city":"x"}}');
+const user = raw as User;
+raw.name = "b";
+console.log(user.name);
