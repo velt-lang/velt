@@ -8,5 +8,5 @@
 mod again;
 mod unsay;
 
-pub(super) use again::report;
+pub(super) use again::{report, trial_ask};
 pub(super) use unsay::Unsay;

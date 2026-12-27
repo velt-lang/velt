@@ -387,3 +387,52 @@ pub(in crate::lower) fn report(
         }
     }
 }
+
+/// TRIAL: each distinct question once, each function up to its first other answer.
+pub(in crate::lower) fn trial_ask(
+    cx: &mut Cx,
+    asked: &rustc_hash::FxHashMap<crate::lower::FuncId, crate::lower::record::Asked>,
+) {
+    let start = std::time::Instant::now();
+    let _quiet = crate::lower::record::pause();
+    let mut known: rustc_hash::FxHashMap<&crate::lower::record::Question, bool> = Default::default();
+    let mut kinds: rustc_hash::FxHashMap<&'static str, (usize, usize, u128)> = Default::default();
+    let (mut all, mut hold) = (0usize, 0usize);
+    let times = std::env::var_os("VELT_TRIAL_KINDS").is_some();
+    let mut order: Vec<_> = asked.iter().collect();
+    order.sort_by_key(|(f, _)| f.0);
+    for (_, a) in &order {
+        let mut ok = a.own.is_none();
+        for q in a.questions.iter() {
+            all += 1;
+            let holds = *known.entry(q).or_insert_with(|| {
+                let t = times.then(std::time::Instant::now);
+                let now = cx.ask_again(q.0, &q.1);
+                let holds = now.as_ref() == Some(&q.2);
+                let k = kinds.entry(q.0).or_default();
+                k.0 += 1;
+                k.1 += usize::from(!holds);
+                k.2 += t.map_or(0, |t| t.elapsed().as_micros());
+                holds
+            });
+            if !holds {
+                ok = false;
+                break;
+            }
+        }
+        hold += usize::from(ok);
+    }
+    eprintln!(
+        "velt-trial: {} functions, {hold} hold; {all} questions, {} distinct, asked in {:.1} ms",
+        order.len(),
+        known.len(),
+        start.elapsed().as_secs_f64() * 1e3
+    );
+    if times {
+        let mut kinds: Vec<_> = kinds.into_iter().collect();
+        kinds.sort_by_key(|(_, k)| std::cmp::Reverse(k.2));
+        for (what, (n, other, us)) in kinds.iter().take(25) {
+            eprintln!("velt-trial:   {what} {n} other {other} {us} us");
+        }
+    }
+}

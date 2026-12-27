@@ -116,6 +116,10 @@ struct Recorder {
 pub const RECORDS: bool = cfg!(any(debug_assertions, feature = "asked"));
 
 thread_local! {
+    pub(super) static TRIAL: RefCell<FxHashMap<&'static str, usize>> = RefCell::default();
+}
+
+thread_local! {
     /// Whether a lowering is recorded, and whether questions are noted right now.
     static RECORDING: Cell<bool> = const { Cell::new(false) };
     static ON: Cell<bool> = const { Cell::new(false) };
@@ -241,6 +245,7 @@ pub(super) fn asked(what: &'static str, of: impl FnOnce() -> Said, is: impl FnOn
 #[cold]
 #[inline(never)]
 fn note_asked(what: &'static str, of: impl FnOnce() -> Said, is: impl FnOnce() -> Said) {
+    TRIAL.with_borrow_mut(|t| *t.entry(what).or_default() += 1);
     let q = (what, of(), is());
     note(|a| a.questions.insert(q));
 }
