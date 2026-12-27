@@ -6,7 +6,8 @@
 //!   closures it is the closure's `code`, called with the borrow ABI: every call's state gets
 //!   its own clone of the owned captures (an async closure may be called many times — e.g. a
 //!   request handler — and its promises may outlive the closure), or, for a local async
-//!   closure (`FnDef::shares_captures`), another reference to them; an owned argument is another
+//!   closure (`FnDef::shares_captures`) and one only a `spawn` takes off its task
+//!   (`FnDef::calls_share`), another reference to them; an owned argument is another
 //!   reference to the caller's value (a share, as for a direct async call: the callee sees the
 //!   caller's object, #196);
 //! - `f$drop` ([`Work::AsyncDrop`]): set `DROP_BIT` in the tag and run the poll function.

@@ -306,7 +306,9 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   times, e.g. as an HTTP handler); borrowed captures are read from its env. A local async
   closure (`FnDef::shares_captures`, #208: sema proved it never reaches a thread boundary)
   instead gives each promise another reference to its owned captures (a share, as a generator
-  closure does), and the cell itself for a `LocalDef::boxed` capture.
+  closure does), and the cell itself for a `LocalDef::boxed` capture. So does one that leaves its task
+  only as what the program gives its own `spawn` (`FnDef::calls_share`, #7736): the `spawn` hands the
+  task an environment of its own. For all else it counts as one that leaves.
 - `JSON.stringify` and `JSON.parse` are std code generated per type at compile time
   (std/encoding/json/generate, docs/internals/design/source-generators.md), not HIR forms. The
   generators report the types that have no JSON form (`check.velt`, `parse_check.velt`): std

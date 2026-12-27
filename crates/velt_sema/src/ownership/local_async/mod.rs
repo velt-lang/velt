@@ -40,7 +40,10 @@
 //! A local async closure (`FnDef::shares_captures`) shares its by-value captures with each call
 //! (lowering's `take_capture`) and its assigned captured variables live in cells
 //! (`crate::moves`, like a generator closure's). A non-local one keeps today's rules: each call
-//! copies what it captured, and modifying a capture is an error naming the boundary.
+//! copies what it captured, and modifying a capture is an error naming the boundary. One that
+//! crosses only as what the program gives its own `spawn`, which copies there what is still shared,
+//! shares with its calls too (`FnDef::calls_share`, [`ELSEWHERE`], #7736): a call on its own task
+//! sees the objects themselves.
 //!
 //! The run time covers paths the analysis does not follow: a closure environment, and a
 //! captured variable's cell, that are still shared when they cross are copied (velt_vir
