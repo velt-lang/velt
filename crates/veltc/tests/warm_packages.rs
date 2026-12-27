@@ -223,6 +223,45 @@ fn a_first_build_finds_what_was_made_of_the_package() {
     assert_eq!(machine.markers().len(), 2);
 }
 
+/// A function whose call has an error (its overloads take one argument, and what implements them two) is left
+/// out, and the rest made. What a marker says is there may be gone from the cache: then it is made again.
+#[test]
+fn a_function_that_does_not_compile_is_left_out_alone() {
+    let odd = "export function odd(a: string): number;
+export function odd(a: boolean): number;
+export function odd(a: string | boolean, b: number = 1): number {
+  return b;
+}
+";
+    let machine = Machine::new();
+    write(
+        &machine.dir.path().join("lib/src/lib.velt"),
+        &format!("{LIB}{odd}"),
+    );
+    let args = ["cache", "warm-packages"];
+    let said = machine.done(&args);
+    assert!(
+        said.contains("compiling `lib` ahead: done but for odd, which"),
+        "{said}"
+    );
+    let app = APP
+        .replace("{ counted, run }", "{ counted, odd, run }")
+        .replace("\"end\"", "odd(\"\")");
+    let (printed, warm) = machine.first("warm.velt", &app);
+    assert_eq!(printed, "8 Error: no two 1\n");
+    assert!(!warm.contains(WITHOUT_UNIT), "{warm}");
+
+    assert!(machine.done(&args).contains("`lib` is compiled already"));
+    for version in std::fs::read_dir(machine.dir.path().join("cache")).unwrap() {
+        let starts = version.unwrap().path().join("counted-start");
+        if starts.is_dir() {
+            std::fs::remove_dir_all(starts).unwrap();
+        }
+    }
+    let said = machine.done(&args);
+    assert!(said.contains("compiling `lib` ahead: done"), "{said}");
+}
+
 /// A package with nothing to call, one with an error, and one whose code a generator writes, which nobody
 /// runs for this: each costs the try, once, and the program is built as without it.
 #[test]

@@ -365,70 +365,78 @@ fn build(project: &Path, package: &str, dir: &Path) -> Result<Vec<String>, Failu
     let exe = std::env::current_exe().map_err(no)?;
     std::fs::create_dir_all(dir).map_err(no)?;
     let units = driver::all_std::units_dir();
-    // Each round leaves out what the last one refused, so that there is an end.
-    const ROUNDS: usize = 4;
-    let steps = What::ALL
-        .into_iter()
-        .flat_map(|w| std::iter::repeat_n(w, ROUNDS));
-    let mut done = None;
     let mut left_out = without(dir);
-    for what in steps {
-        if done == Some(what) || what == What::Unit && driver::all_std::off() {
+    for what in What::ALL {
+        if what == What::Unit && driver::all_std::off() {
             continue;
         }
-        let mut cmd = Child::new(&exe);
-        cmd.args(["cache", "warm-package"])
-            .args([project.as_os_str(), package.as_ref(), dir.as_os_str()])
-            .arg(what.name())
-            .env("VELT_BUILD_STAMP", "off")
-            // Also of `velt cache warm-packages` itself, which would step aside for its own.
-            .env(crate::build_cache::IN_BACKGROUND, "1")
-            // What it counts is to be its own, not an older start's too.
-            .env(driver::COUNTED_START, "off")
-            .env_remove("VELT_UNITS_MAKE")
-            .env_remove(super::cpu::CPU_VAR)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null());
-        // What a process that makes a unit was started with (`driver::units_background`).
-        if std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2") {
-            cmd.env_remove("VELT_UNITS");
+        // Each round leaves out what the last one refused.
+        for round in 0.. {
+            let (success, said) = step(&exe, what, (project, package, dir), units.as_deref())?;
+            if let Some(lost) = said.lines().find(|l| l.contains(driver::NOT_STORED)) {
+                return Err(Failure::passing(lost));
+            }
+            let now = without(dir);
+            let refused = now.len() > left_out.len();
+            left_out = now;
+            if success || what == What::Unit {
+                break;
+            }
+            if !refused || round == MOST_ROUNDS {
+                let first = said.lines().find(|l| l.contains("error"));
+                let why = first.unwrap_or("the build failed").trim();
+                return Err(Failure::of_package(why));
+            }
         }
-        let mut lock = None;
-        if std::env::var_os("VELT_UNITS_PACKAGES").is_none_or(|v| v.is_empty()) {
-            cmd.env("VELT_UNITS_PACKAGES", "1");
-        }
-        if let (What::Unit, Some(units)) = (what, &units) {
-            // Nobody makes a unit beside it.
-            lock = driver::units_background::lock(units);
-            cmd.env("VELT_UNITS", "2")
-                .env("VELT_UNITS_DISK", units)
-                .env("VELT_UNITS_MAKE", "1");
-        }
-        let ended = alone(&mut cmd, dir);
-        drop(lock);
-        let (success, said) = ended?;
-        if asked_to_say() {
-            eprint!("{said}");
-        }
-        if let Some(lost) = said.lines().find(|l| l.contains(driver::NOT_STORED)) {
-            return Err(Failure::passing(lost));
-        }
-        let now = without(dir);
-        if success || what == What::Unit {
-            done = Some(what);
-        } else if now.len() == left_out.len() {
-            let first = said.lines().find(|l| l.contains("error"));
-            let why = first.unwrap_or("the build failed").trim();
-            return Err(Failure::of_package(why));
-        }
-        left_out = now;
     }
-    match done == What::ALL.last().copied() {
-        true => Ok(left_out),
-        false => Err(Failure::of_package(
-            "too many of its functions don't compile so",
-        )),
+    Ok(left_out)
+}
+
+/// A package whose functions are refused so many times one after the other is left alone.
+const MOST_ROUNDS: usize = 4;
+
+/// Makes one piece, [`alone`]. `units`: where units are kept.
+fn step(
+    exe: &Path,
+    what: What,
+    (project, package, dir): (&Path, &str, &Path),
+    units: Option<&Path>,
+) -> Result<(bool, String), Failure> {
+    let mut cmd = Child::new(exe);
+    cmd.args(["cache", "warm-package"])
+        .args([project.as_os_str(), package.as_ref(), dir.as_os_str()])
+        .arg(what.name())
+        .env("VELT_BUILD_STAMP", "off")
+        // Also of `velt cache warm-packages` itself, which would step aside for its own.
+        .env(crate::build_cache::IN_BACKGROUND, "1")
+        // What it counts is to be its own, not an older start's too.
+        .env(driver::COUNTED_START, "off")
+        .env_remove("VELT_UNITS_MAKE")
+        .env_remove(super::cpu::CPU_VAR)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    // What a process that makes a unit was started with (`driver::units_background`).
+    if std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2") {
+        cmd.env_remove("VELT_UNITS");
     }
+    let mut lock = None;
+    if std::env::var_os("VELT_UNITS_PACKAGES").is_none_or(|v| v.is_empty()) {
+        cmd.env("VELT_UNITS_PACKAGES", "1");
+    }
+    if let (What::Unit, Some(units)) = (what, units) {
+        // Nobody makes a unit beside it.
+        lock = driver::units_background::lock(units);
+        cmd.env("VELT_UNITS", "2")
+            .env("VELT_UNITS_DISK", units)
+            .env("VELT_UNITS_MAKE", "1");
+    }
+    let ended = alone(&mut cmd, dir);
+    drop(lock);
+    let (success, said) = ended?;
+    if asked_to_say() {
+        eprint!("{said}");
+    }
+    Ok((success, said))
 }
 
 /// Runs `cmd` to its end while nobody compiles anything he waits for: it is ended when somebody does, and

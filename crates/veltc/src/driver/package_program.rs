@@ -251,12 +251,16 @@ pub(crate) fn text(entry: &str, roots: &Roots, plain: bool, without: &[String]) 
         for function in &all {
             let call = &root.call;
             let j = function.split_once('$').map_or("", |(_, v)| v);
-            if without.contains(&format!("u{i}_{j}")) {
+            let name = match j {
+                "" => root.name.clone(),
+                variant => format!("{} ({variant})", root.name),
+            };
+            if without.contains(&name) {
                 continue;
             }
-            // One line each: an error says which of them it is of.
+            // One line each, with the package's name of it: an error says which of them it is of.
             calls.push_str(&format!(
-                "async function u{i}_{j}() {{ await {function}{call}; }}\n"
+                "async function u{i}_{j}() {{ await {function}{call}; }} // {name}\n"
             ));
             starts.push_str(&format!("    spawn(u{i}_{j}());\n"));
         }
@@ -268,10 +272,11 @@ pub(crate) fn text(entry: &str, roots: &Roots, plain: bool, without: &[String]) 
     ))
 }
 
-/// The name of the function that `line` of the program is, if it is one of the calls.
+/// What the package calls the function that `line` of the program calls, if it is one of the calls: a
+/// variant with its own name after it.
 pub(crate) fn function_of(line: &str) -> Option<&str> {
-    let (name, _) = line.strip_prefix("async function ")?.split_once('(')?;
-    name.starts_with('u').then_some(name)
+    let call = line.strip_prefix("async function u")?;
+    call.rsplit_once(" // ").map(|(_, name)| name)
 }
 
 /// The functions of `package`'s main entry, for a program `main` that `graph` has a place for. Nothing
@@ -364,7 +369,8 @@ export class NotAFunction {}
         let line = all.lines().find(|l| l.contains("r2$plain")).unwrap();
         let name = function_of(line).unwrap().to_string();
         let less = text(false, std::slice::from_ref(&name));
-        assert!(!less.contains("r2$plain") && !less.contains(&name) && less.contains("r2<Error"));
+        assert_eq!(name, "serve (plain)");
+        assert!(!less.contains("r2$plain") && less.contains("r2<Error"));
         assert_eq!(all.lines().filter_map(function_of).count(), 5);
     }
 
