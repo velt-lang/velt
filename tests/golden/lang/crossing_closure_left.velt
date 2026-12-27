@@ -1,4 +1,5 @@
 // check: no leaks
+// requires: unwinding
 // A closure two tasks would change that leaves its task in what the task gives back or throws, or
 // that a promise settled with (#7446): the report reaches a `catchPanic` round the `await`, as one
 // of a `spawn`'s argument does. After a timer, a generator and a `Mutex` too; a closure only the

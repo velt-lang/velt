@@ -183,9 +183,9 @@ describe("a checkout of a path", () => {
     mkdirSync(bin);
     // What the repository lacks when the files are checked out.
     const script = `#!/bin/sh\ncase "$*" in *--work-tree=*)
-      for a in "$@"; do case "$a" in --git-dir=*) repo=\${a#--git-dir=};; esac; done
-      '${real}' --git-dir="$repo" rev-list --objects --missing=print ${commit} > '${bin}/listed'
-      '${real}' --git-dir="$repo" rev-list --count ${commit} > '${bin}/count';; esac
+      prev=""; for a in "$@"; do [ "$prev" = -C ] && repo=$a; prev=$a; done
+      '${real}' -C "$repo" rev-list --objects --missing=print ${commit} > '${bin}/listed'
+      '${real}' -C "$repo" rev-list --count ${commit} > '${bin}/count';; esac
 exec '${real}' "$@"\n`;
     writeFileSync(join(bin, "git"), script);
     execSync("chmod", ["+x", join(bin, "git")]);

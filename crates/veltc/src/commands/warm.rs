@@ -769,7 +769,8 @@ mod tests {
         for p in programs {
             assert!(p.is_file(), "{} is listed but missing", p.display());
         }
-        assert_eq!(servers(&dir).len(), 2);
+        let names = ["http.velt", "socket.velt", "text.velt"];
+        assert_eq!(servers(&dir), names.map(|n| dir.join("server/src").join(n)));
         let package = std::fs::read_to_string(dir.join("server/package.velt")).unwrap();
         assert!(package.contains(&format!("{HTTP_SERVER:?}")), "{package}");
     }
