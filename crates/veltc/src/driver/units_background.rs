@@ -232,7 +232,14 @@ pub(crate) fn make_packages(mark: &Path, program: &Path) -> Result<(), String> {
             // lacked this one. What they held then may come back, and has it made then.
             _ if velt_sema::have_packages_unit() => Ok(Made::Another),
             // Something only the program can answer: a check says it again each time.
-            (false, Some(why)) => Ok(Made::No(why)),
+            (false, Some(why)) => {
+                // Which of them it is: the next check has the others in its unit.
+                let out = super::packages_refused::single_out(program, mark.dir()?);
+                Ok(Made::No(match out.is_empty() {
+                    true => why,
+                    false => format!("{why} ({})", out.join(", ")),
+                }))
+            }
             // Nothing is known against the packages: the program has errors, the disk is full.
             (false, None) => Ok(Made::Later(None)),
         }

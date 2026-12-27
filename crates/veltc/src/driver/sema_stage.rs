@@ -52,8 +52,7 @@ pub(super) fn sema_stage(
                 (None, vec![], true)
             }
             None => {
-                let stored = stored(opts);
-                say_kept_out(opts, left_out);
+                let stored = stored(opts, left_out);
                 let packages = velt_sema::UnitPackages::of_check(stored, left_out);
                 let (hir, refused) = sema_once(sess, opts, &scope, loaded);
                 let next = packages.left_out_next();
@@ -120,24 +119,18 @@ pub(super) fn sema_stage(
     }
 }
 
-/// The packages of the program that may be in std's unit (`vpm::PackageGraph::stored`).
-fn stored(opts: &BuildOptions) -> Option<BTreeSet<String>> {
+/// The packages of the program that may be in std's unit, which says why the others may not
+/// (`VELT_UNITS_SAY`), unless they all are `left_out`.
+fn stored(opts: &BuildOptions, left_out: bool) -> Option<BTreeSet<String>> {
     let graph = opts.packages.as_ref()?;
     if !velt_sema::units_packages_asked() {
         return None;
     }
-    Some(graph.stored())
-}
-
-/// Tells why a package of the program is checked with it, where packages may be in std's unit
-/// (`VELT_UNITS_SAY`).
-fn say_kept_out(opts: &BuildOptions, left_out: bool) {
-    if left_out || !velt_sema::units_packages_say() {
-        return;
-    }
-    for (name, why) in opts.packages.iter().flat_map(|g| g.said_kept_out()) {
+    let (stored, kept_out) = super::packages_refused::stored(graph);
+    for (name, why) in kept_out.iter().filter(|_| !left_out) {
         velt_sema::units_say(format_args!("`{name}` is checked with the program: {why}"));
     }
+    Some(stored)
 }
 
 /// One check of [`sema_stage`]: the program, and the std modules it demanded that could not be

@@ -29,6 +29,7 @@ mod other_release;
 mod output;
 pub(crate) mod outside;
 mod packages_left_out;
+mod packages_refused;
 mod pipeline;
 mod recover;
 mod sema_stage;
