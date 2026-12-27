@@ -1,0 +1,1 @@
+Scripts of the regex and std measurements. Set `@WORK@` (compilers, layouts, homes) and `@TREES@` (the checkouts) before use: speed.py is the clock by rows, ml/ its loops; golde.py runs goldens under the checking allocator.

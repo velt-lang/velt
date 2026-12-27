@@ -1,0 +1,5 @@
+#!/bin/bash
+# counts what clang is really given
+for a in "$@"; do case "$a" in *.ll) cp "$a" @WORK@/t1/cl/$(basename $a).$$;; esac; done
+[ -t 0 ] || { t=@WORK@/t1/cl/stdin.$$; case " $* " in *" - "*) tee $t | "$VELT_ZIG" clang "$@"; exit ${PIPESTATUS[1]};; esac; }
+exec "$VELT_ZIG" clang "$@"
