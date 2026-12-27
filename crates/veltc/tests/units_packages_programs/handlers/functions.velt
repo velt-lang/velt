@@ -1,0 +1,25 @@
+// Functions with two error types in one array, which takes a second round of the check.
+import { Server } from "lib";
+
+class A extends Error {}
+class B extends Error {}
+
+function a(): void throws A {
+  throw new A("a");
+}
+
+function b(): void throws B {
+  throw new B("b");
+}
+
+const steps: (() => void)[] = [];
+steps.push(a);
+steps.push(b);
+const server = new Server((text: string): string => `${text}!`);
+for (const step of steps) {
+  try {
+    step();
+  } catch (e) {
+    console.log(server.answer((e as Error).message));
+  }
+}

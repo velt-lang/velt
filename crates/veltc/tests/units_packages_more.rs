@@ -484,6 +484,13 @@ fn what_a_program_puts_behind_a_package_s_interface_counts() {
     check_programs("open", &programs);
 }
 
+/// A package's function types without `throws`, in a program whose check takes a second round: that round
+/// has no error-set variables, and the lowering met those of the unit's types, as an error (#943).
+#[test]
+fn a_package_s_function_types_are_solved_in_every_round() {
+    check_programs("handlers", &[("functions", None), ("promises", None)]);
+}
+
 /// A whole check has checked every function of a package, whether or not the program calls it: what
 /// one the program doesn't reach calls and casts counts with the package in the unit too.
 #[test]
