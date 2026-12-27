@@ -114,15 +114,34 @@ const wrong: number = \"\";
     let errors = err.lines().filter(|l| l.contains(": error: ")).count();
     assert_eq!(errors, 1, "{err}");
 
-    for given in ["string", "Failed | number"] {
-        let err = err_src(&format!(
-            "{types} function f(a: Loads<{given}>): void {{}} function main() {{ f; }}"
-        ));
-        assert!(
-            err.contains("is no error, and this type argument of `Loads`"),
-            "{given}: {err}"
-        );
-    }
+    // Whatever is given is taken, as before.
+    let err = err_src(&format!(
+        "{types} function f(a: Loads<string>): void {{}} function main() {{}} const wrong: number = \"\";"
+    ));
+    assert_eq!(places(&err), 3, "{err}");
+    assert_eq!(err.matches(": error: ").count(), 1, "{err}");
+}
+
+/// A function's own that must extend a class is that class, and one is found through a namespace.
+#[test]
+fn a_constrained_type_parameter_is_its_constraint() {
+    let err = err_src(
+        "class Failed extends Error { code = 5; }
+type Load<E> = (n: number) => Promise<number, E>;
+namespace Kit { export type Read<E> = (n: number) => Promise<number, E>; }
+type All<E> = { r: Kit.Read<E> };
+async function run<E extends Failed>(p: Promise<number, E>): Promise<number, E> { return await p; }
+async function via<E extends Failed>(l: Load<E>): Promise<number, E> { return await l(1); }
+async function read<E>(l: Kit.Read<E>): Promise<number> { return await l(1); }
+async function main() {
+  const l: Load<Failed> = async (n) => n;
+  const a: All<Failed> = { r: l };
+  console.log(await run(Promise.resolve(2)), await run<Failed>(l(1)), await via(l), await via<Failed>(l), await read(a.r));
+}
+const wrong: number = \"\";",
+    );
+    assert_eq!(places(&err), 5, "{err}");
+    assert_eq!(err.matches(": error: ").count(), 1, "{err}");
 }
 
 /// One that passes its parameter on to a type that keeps a value of it names no error, nor does one of a

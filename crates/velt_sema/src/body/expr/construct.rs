@@ -109,7 +109,7 @@ impl FnCx<'_, '_> {
             self.check_args_loose(args);
             return self.error_expr(span);
         }
-        self.cx.error_param_slots(d, &mut slots, targs, class_span);
+        self.cx.error_param_slots(d, &mut slots);
         let n = slots.len();
         let self_ty = crate::collect::self_type(self.cx, d, n);
         let ctor = self.cx.adt(d).and_then(|a| a.ctor);

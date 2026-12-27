@@ -634,7 +634,7 @@ impl Ctx<'_> {
             self.arity_error(name, arity, args.len(), t);
             return self.ty.error;
         }
-        self.error_param_args(DefaultsOf::Def(d), name, &mut args, t);
+        self.error_param_args(DefaultsOf::Def(d), &mut args);
         // `Record<K, V>`: a concrete `K` must be a key here, a type parameter per instantiation.
         if Some(d) == self.prelude_adt("Record") {
             args[0] = self.number_key_as_string(args[0]);

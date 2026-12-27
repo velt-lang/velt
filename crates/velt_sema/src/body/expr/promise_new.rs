@@ -246,7 +246,7 @@ impl FnCx<'_, '_> {
                         .error_argument(crate::error_arguments::ErrorArgument {
                             ty,
                             span: targs[1].span,
-                            note: Some(note),
+                            note,
                             refused,
                         });
                 }

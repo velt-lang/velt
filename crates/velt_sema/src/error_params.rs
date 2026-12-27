@@ -3,8 +3,7 @@
 //! (`crate::error_arguments`), after `throws`, or as such a parameter of another type of the program.
 //!
 //! No type names errors any more, so `E` is `Error` wherever its declaration says it, which is where the
-//! warning is. The type still takes the argument (`Handler<IoError>`), as an error or `never`, and is the
-//! same type whichever it is. One that something else says too (`last: E`) is a type parameter like any
+//! warning is. The type still takes the argument (`Handler<IoError>`), and is the same type whichever it is. One that something else says too (`last: E`) is a type parameter like any
 //! other, and refused where it names errors.
 //!
 //! Which are such parameters is read from the declarations as they are written, once, before any type is
@@ -12,14 +11,13 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use velt_common::{Diagnostic, Span};
+use velt_common::Span;
 use velt_syntax::ast::{self, TypeExpr, TypeExprKind as K};
 use velt_syntax::visit::{walk_fn, walk_interface, walk_type_decl, walk_type_expr, Visit};
 
 use crate::collect::Added;
 use crate::ctx::{Ctx, Item};
 use crate::defs::DefInfo;
-use crate::error_arguments::ErrorArgument;
 use crate::hir::{DefId, TyId};
 use crate::type_defaults::DefaultsOf;
 
@@ -153,7 +151,7 @@ impl<'a> Visit<'a> for Mentions<'_> {
 
 /// The type of `t`'s name in a module, if the program declares it: whose type parameters its arguments
 /// are for; `Err` for a type of std.
-type Named<'f> = &'f dyn Fn(&str, Span) -> Option<Result<DefaultsOf, ()>>;
+type Named<'f> = &'f dyn Fn(&[ast::Ident], Span) -> Option<Result<DefaultsOf, ()>>;
 
 /// How the types visited say things, by place.
 struct Says<'f> {
@@ -176,9 +174,9 @@ impl Says<'_> {
 impl<'a> Visit<'a> for Says<'_> {
     fn ty(&mut self, t: &'a TypeExpr) {
         match &t.kind {
-            K::Named { path, args } if path.len() == 1 && !args.is_empty() => {
-                let name = path[0].name.as_str();
-                match (self.named)(name, t.span) {
+            K::Named { path, args } if !args.is_empty() => {
+                let name = path.last().map_or("", |p| p.name.as_str());
+                match (self.named)(path, t.span) {
                     Some(Ok(of)) => {
                         for (i, a) in args.iter().enumerate() {
                             self.mark(a, Said::Passed(of, i));
@@ -299,8 +297,8 @@ impl<'m> Ctx<'m> {
     /// How `decl` of `module` says each of its type parameters; `None` for one it says as anything but
     /// errors, or not at all.
     fn says(&self, module: usize, decl: Decl) -> Vec<Option<Vec<Said>>> {
-        let named = |name: &str, at: Span| {
-            let of = match self.lookup_type_item_at(module, name, at)? {
+        let named = |path: &[ast::Ident], at: Span| {
+            let of = match self.lookup_type_path_at(module, path, at)? {
                 Item::Alias(a) => (DefaultsOf::Alias(a), self.aliases[a as usize].module),
                 Item::Def(d) => match &self.info[d.0 as usize] {
                     DefInfo::Adt(a) => (DefaultsOf::Def(d), a.module),
@@ -380,72 +378,22 @@ impl<'m> Ctx<'m> {
         }
     }
 
-    /// The type arguments `args` that `t` gives `of`, called `name`: those for such a parameter are
-    /// checked, and are the one type that stands for them all.
-    pub(crate) fn error_param_args(
-        &mut self,
-        of: DefaultsOf,
-        name: &str,
-        args: &mut [TyId],
-        t: &TypeExpr,
-    ) {
-        if self.deferred_arguments.error_params.of.is_empty() {
-            return;
-        }
+    /// The type arguments `args` given to `of`: whatever stands for such a parameter is the one type that
+    /// stands for them all.
+    pub(crate) fn error_param_args(&mut self, of: DefaultsOf, args: &mut [TyId]) {
         for (i, arg) in args.iter_mut().enumerate() {
-            if !self.is_error_param(of, i) {
-                continue;
-            }
-            let given = match &t.kind {
-                K::Named { args, .. } => args.get(i),
-                _ => None,
-            };
-            self.only_an_error(name, *arg, (given, t.span));
-            if let Some(e) = self.error_param_type(of, i) {
-                *arg = e;
+            if self.is_error_param(of, i) {
+                *arg = self.error_param_type(of, i).unwrap_or(*arg);
             }
         }
     }
 
-    /// `arg`, written as `given` for such a parameter of `name` (at `whole`), is an error, or is refused.
-    fn only_an_error(&mut self, name: &str, arg: TyId, (given, whole): (Option<&TypeExpr>, Span)) {
-        let at = given.map_or(whole, |g| g.span);
-        let shown = given.and_then(crate::error_arguments::written);
-        let shown = shown.unwrap_or_else(|| self.display(arg));
-        let refused = Diagnostic::error(
-            format!("`{shown}` is no error, and this type argument of `{name}` names what is thrown"),
-            at,
-        )
-        .with_note("only an `Error` can be thrown: write a class that extends `Error`, or leave the type parameter out of the declaration");
-        self.error_argument(ErrorArgument {
-            ty: arg,
-            span: at,
-            note: None,
-            refused,
-        });
-    }
-
-    /// What a `new` of class `of` gives its type parameters, `written` in type arguments or not: as
-    /// [`Self::error_param_args`].
-    pub(crate) fn error_param_slots(
-        &mut self,
-        of: DefId,
-        slots: &mut [Option<TyId>],
-        written: Option<&[TypeExpr]>,
-        class: Span,
-    ) {
-        if self.deferred_arguments.error_params.of.is_empty() {
-            return;
-        }
+    /// The type arguments a `new` of class `of` is given, as [`Self::error_param_args`].
+    pub(crate) fn error_param_slots(&mut self, of: DefId, slots: &mut [Option<TyId>]) {
+        let of = DefaultsOf::Def(of);
         for (i, slot) in slots.iter_mut().enumerate() {
-            if !self.is_error_param(DefaultsOf::Def(of), i) {
-                continue;
-            }
-            if let Some(arg) = *slot {
-                let name = self.adt(of).map(|a| a.name.clone()).unwrap_or_default();
-                let given = written.and_then(|w| w.get(i));
-                self.only_an_error(&name, arg, (given, class));
-                *slot = self.error_param_type(DefaultsOf::Def(of), i);
+            if slot.is_some() && self.is_error_param(of, i) {
+                *slot = self.error_param_type(of, i);
             }
         }
     }
@@ -464,17 +412,6 @@ impl<'m> Ctx<'m> {
             if self.is_error_param(DefaultsOf::Def(of), i) {
                 defaults.resize(n, None);
                 defaults[i] = self.error_param_type(DefaultsOf::Def(of), i);
-            }
-        }
-    }
-
-    /// `args` of the type `of`, some of them still open (`Param`): what stands for such a parameter.
-    pub(crate) fn fixed_error_params(&mut self, of: DefId, args: &mut [TyId]) {
-        for (i, arg) in args.iter_mut().enumerate() {
-            if self.is_error_param(DefaultsOf::Def(of), i) {
-                if let Some(e) = self.error_param_type(DefaultsOf::Def(of), i) {
-                    *arg = e;
-                }
             }
         }
     }
