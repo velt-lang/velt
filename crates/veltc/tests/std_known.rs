@@ -602,6 +602,7 @@ const KNOWN_HARD: &[&str] = &[
     "lang/errors/json_private_fields.velt",
     "lang/errors/json_to_json_member.velt",
     "lang/errors/json_union_errors.velt",
+    "lang/errors/lock_callback_state_below_std.velt",
     "lang/errors/lock_callback_state_of_std.velt",
     "lang/errors/object_copies_dynamic_keys.velt",
     "lang/errors/object_copies_keys.velt",
