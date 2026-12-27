@@ -37,7 +37,7 @@ So `.clone()` is never needed for strings, getters returning fields, `for...of` 
 counted cell only when the closure escapes).
 
 `[Symbol.dispose]()` runs when the last reference goes away; `using x = …` disposes at the end
-of the enclosing block, and `await using` with `[Symbol.asyncDispose]()` works the same way. An
+of the enclosing block, also of an object something else holds, and `await using` with `[Symbol.asyncDispose]()` works the same way. An
 explicit `x[Symbol.dispose]()` of a class object runs the hook at the call, as JavaScript does;
 an object still held lives on, and its last drop doesn't run the hook again.
 
@@ -554,8 +554,6 @@ Valid TypeScript that shares objects, arrays, maps and closures behaves as in No
 
 - the static exclusivity errors (`append(xs, xs)`);
 - `struct` values have no identity;
-- `using x` of a value that is also shared elsewhere disposes at the last reference, not at the
-  block end (unless the program also disposes of its class explicitly);
 - a value a task gets is a copy while the program still holds it. What one spawned call gives its
   task, its arguments, the receiver and the captures, is copied as one, so an object reached twice
   is one object there too (`lower/spawn_args.rs`); a function value or a resource with a `clone()`
