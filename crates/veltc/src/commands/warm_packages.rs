@@ -354,10 +354,6 @@ fn one(args: &PackageArgs, sess: &mut Session) -> Result<(), String> {
     }
     let text =
         package_program::text(&args.package, &roots, plain).ok_or("it exports no function")?;
-    let text = std::env::var("ZZTEXT")
-        .ok()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .unwrap_or(text);
     std::fs::write(&main, text).map_err(|e| format!("cannot write `{}`: {e}", main.display()))?;
     let build = BuildArgs {
         input: Some(main.clone()),
