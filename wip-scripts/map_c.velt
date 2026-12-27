@@ -1,0 +1,4 @@
+for (let i = 0; i < 6000; i++) { const m = new Map<string, unknown>(); m.set("a", "m" + i); m.set("self", m); }
+console.log("done");
+class Ring { next: Ring | null = null; }
+for (let i = 0; i < 10; i++) { const r = new Ring(); r.next = r; }

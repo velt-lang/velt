@@ -1,0 +1,2 @@
+for (let i = 0; i < 6000; i++) { const m = new Map<string, unknown>(); m.set("a", "m" + i); m.set("self", m); }
+console.log("done");

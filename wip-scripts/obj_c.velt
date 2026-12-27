@@ -1,0 +1,5 @@
+type O = { name: string; self: unknown };
+for (let i = 0; i < 6000; i++) { const o: O = { name: "m" + i, self: null }; o.self = o; }
+console.log("done");
+class Ring { next: Ring | null = null; }
+for (let i = 0; i < 10; i++) { const r = new Ring(); r.next = r; }

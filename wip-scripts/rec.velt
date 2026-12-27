@@ -1,0 +1,2 @@
+for (let i = 0; i < 6000; i++) { const m: Record<string, unknown> = { name: "m" + i }; m["self"] = m; }
+console.log("done");

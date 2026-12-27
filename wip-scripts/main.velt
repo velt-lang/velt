@@ -1,0 +1,10 @@
+class Node { next: Node | null = null; on: (() => number) | null = null; n = 1; }
+function ring(n: number): Node {
+  const a = new Node(); const b = new Node();
+  a.n = n; a.next = b; b.next = a;
+  a.on = () => b.n + a.n;
+  return a;
+}
+let total = 0;
+for (let i = 0; i < 2000; i++) { const r = ring(i); total += r.n; }
+console.log(total);

@@ -1,0 +1,3 @@
+class C { self: unknown = null; name = ""; }
+for (let i = 0; i < 6000; i++) { const c = new C(); c.name = "m" + i; c.self = c; }
+console.log("done");

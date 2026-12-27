@@ -1,0 +1,4 @@
+for (let i = 0; i < 6000; i++) { const a: unknown[] = ["m" + i]; a.push(a); }
+console.log("done");
+class Ring { next: Ring | null = null; }
+for (let i = 0; i < 10; i++) { const r = new Ring(); r.next = r; }
