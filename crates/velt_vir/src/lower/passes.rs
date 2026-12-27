@@ -464,8 +464,16 @@ fn lower_passes<'h>(
                         }
                         None
                     } else {
-                        let mut start = cx.start(&next);
-                        (start.started, start.for_build) = (seeded, true);
+                        let borrowed = last.is_some_and(|s| s.borrowed);
+                        let mut start = match borrowed {
+                            // Not what only the other programs count (starter.rs).
+                            true => {
+                                let needs = cx.needed();
+                                cx.start(&needs)
+                            }
+                            false => cx.start(&next),
+                        };
+                        (start.started, start.for_build) = (seeded && !borrowed, true);
                         start.asks = asks;
                         start.note_glue(cx.traces.made);
                         Some(start)

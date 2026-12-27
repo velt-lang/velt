@@ -3,6 +3,9 @@
 //! `driver/last_counted.rs`). A server's first build then lowers it once, where it took two or three
 //! passes to find what std and the server package share in every server.
 //!
+//! What it has too much lasts for that one build: it leaves the next one what the program asks for by
+//! itself (`Cx::needed`), as a build from nothing would.
+//!
 //! It holds no name of those programs: a type one of them counts is taken when all it names is std's
 //! or the package's, an object type only when every one counts it. What it has too much is counted
 //! without need (`crate::lower_started`). So what would bring a part of std, or make the program
@@ -65,6 +68,13 @@ pub fn packages_of(program: &hir::Program) -> BTreeSet<&str> {
 }
 
 impl CountedSeed {
+    /// The starter [`CountedSeed::to_text`] wrote.
+    pub fn starter_from_text(text: &str) -> Option<CountedSeed> {
+        let mut seed = CountedSeed::from_text(text)?;
+        seed.borrowed = true;
+        Some(seed)
+    }
+
     /// What the next program that uses `package` starts from, of the seeds the builds of `programs`
     /// left; empty when none of them uses it. One that doesn't adds the types of std it counts.
     pub fn starter(package: &str, programs: &[CountedSeed]) -> CountedSeed {
@@ -135,6 +145,7 @@ impl CountedSeed {
             no_await_steps: false,
             asks: vec![],
             started: false,
+            borrowed: true,
             keeping: BTreeSet::new(),
             known: Default::default(),
             shapes: Default::default(),
@@ -228,8 +239,9 @@ mod tests {
         assert!(start.proxies.is_none() && !start.no_await_steps && start.asks.is_empty());
         assert!(!start.is_started() && start.for_build);
         // The text the build cache holds says the same.
-        let read = CountedSeed::from_text(&start.to_text()).unwrap();
+        let read = CountedSeed::starter_from_text(&start.to_text()).unwrap();
         assert_eq!(read.to_text(), start.to_text());
+        assert!(read.borrowed && start.borrowed);
         // No program uses the package: no starter.
         assert!(CountedSeed::starter("web", &[plain]).is_empty());
         assert!(CountedSeed::starter("web", &[]).is_empty());

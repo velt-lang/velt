@@ -62,6 +62,7 @@ impl CountedSeed {
             for_build: _,
             asks,
             started: _,
+            borrowed: _,
         } = &**self;
         let mut out = String::new();
         let mut set = |kind: char, names: &BTreeSet<String>| {

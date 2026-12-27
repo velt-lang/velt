@@ -13,8 +13,8 @@
 //!
 //! A program that has no entry to start from starts from what others count that use a package it uses,
 //! where there is such a starter: `velt cache warm` leaves one for the server package, of the servers
-//! it builds ([`leave_starter`], velt_vir `lower/boxing/seed/starter.rs`). That is a build from nothing
-//! for the count above: what the starter has too much is counted for as long as the program is built.
+//! it builds ([`leave_starter`], velt_vir `lower/boxing/seed/starter.rs`). That counts as a build from
+//! nothing: what the starter has too much is not left for the next one.
 //! A program without a package never looks for one. `VELT_COUNTED_START=<package>` has every build of any
 //! program start from that package's (to compare what the programs do), and `off` from nothing.
 //!
@@ -72,10 +72,9 @@ impl Entry {
             && self.seed.count() * 100 <= self.first * MOST_GROWTH
     }
 
-    /// The entry after this one, of a build that left `seed`. One that started from a package's
-    /// starter counts as one from nothing.
+    /// The entry after this one, of a build that left `seed`.
     fn next(&self, seed: CountedSeed) -> Entry {
-        match seed.is_started() && self.is_fit() {
+        match seed.is_started() {
             true => Entry {
                 builds: self.builds + 1,
                 first: self.first,
@@ -119,7 +118,7 @@ fn entry(cache: &velt_build_cache::Cache, key: &Key) -> Option<Entry> {
 /// The starter of `package`.
 fn starter_of(cache: &velt_build_cache::Cache, target: &str, package: &str) -> Option<CountedSeed> {
     let text = cache.get_key(STARTER, &key(target, package.as_bytes()))?;
-    CountedSeed::from_text(std::str::from_utf8(&text).ok()?)
+    CountedSeed::starter_from_text(std::str::from_utf8(&text).ok()?)
 }
 
 /// The starter of the first package `program` uses that has one.
@@ -230,21 +229,6 @@ mod tests {
         assert!(!grown.next(seed(111, true)).is_fit());
         let fresh = grown.next(seed(111, false));
         assert!(fresh.is_fit() && fresh.next(seed(122, true)).is_fit());
-    }
-
-    /// A build from a package's starter says that it started from one.
-    #[test]
-    fn a_build_from_a_starter_counts_as_one_from_nothing() {
-        let first = Entry::default().next(seed(100, true));
-        assert_eq!((first.builds, first.first), (0, 100));
-        assert!(first.is_fit());
-        let mut last = first;
-        for _ in 0..MOST_BUILDS {
-            assert!(last.is_fit());
-            last = last.next(seed(100, true));
-        }
-        assert!(!last.is_fit());
-        assert_eq!(last.next(seed(120, true)).first, 120);
     }
 
     #[test]

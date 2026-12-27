@@ -139,6 +139,8 @@ pub struct Counted {
     pub(in crate::lower) asks: Vec<bool>,
     /// The lowering it is of started from a seed.
     pub(in crate::lower) started: bool,
+    /// It is what other programs share (starter.rs), not what an earlier build of this one counted.
+    pub(in crate::lower) borrowed: bool,
     /// The implementation tables of each interface (its name) that the trace glue dispatches on:
     /// their implementation's index and type. Not compared: no live value carries them.
     iface_tables: Vec<(String, u32, String)>,
