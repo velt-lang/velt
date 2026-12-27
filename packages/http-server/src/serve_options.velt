@@ -45,8 +45,9 @@ export type HttpServeOptions = {
    */
   writeTimeout?: number;
   /**
-   * Serve HTTP/2 too (default true): over TLS when the client chooses it with ALPN ("h2"),
-   * over plain TCP when it starts with the HTTP/2 preface (h2c with prior knowledge).
+   * Serve HTTP/2 too: over TLS (there the default is true) when the client chooses it with ALPN
+   * ("h2"), over plain TCP (there the default is false) when it starts with the HTTP/2 preface
+   * (h2c with prior knowledge), as a proxy told to speak HTTP/2 to the server does.
    */
   http2?: bool;
   /** HTTP/2's SETTINGS_MAX_CONCURRENT_STREAMS: requests of a connection at once. Default 128. */

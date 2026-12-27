@@ -10,7 +10,7 @@
 use velt_sema::hir::{self, TyId, TyKind};
 
 use crate::lower::job::Job;
-use crate::lower::{cfunc, cint, FnLower, Glue, ScopeKind, Work};
+use crate::lower::{cfunc, cint, FnLower, ScopeKind};
 use crate::vir::{Operand, Place, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
@@ -32,6 +32,21 @@ impl FnLower<'_, '_> {
         if let hir::ExprKind::If { cond, then, els } = &p.kind {
             return self.spawn_if(cond, [then, els], worker, ty, detached, handled);
         }
+        // One in an argument of `p` has its own.
+        let outer = self.start_going(p);
+        let v = self.spawn_call(p, worker, ty, detached, handled);
+        self.spawning.going = outer;
+        v
+    }
+
+    fn spawn_call(
+        &mut self,
+        p: &hir::Expr,
+        worker: Option<&hir::Expr>,
+        ty: TyId,
+        detached: bool,
+        handled: bool,
+    ) -> Operand {
         let pty = self.sub(ty);
         let slot = self.cx.promise_slot(pty);
         let st = self.cx.ty(slot);
@@ -95,7 +110,8 @@ impl FnLower<'_, '_> {
             // The result reaches the joining task: the task transfers it as it finishes, while
             // promises it started (which may still use the result's objects) are on its thread.
             if !detached && self.cx.root_transfers(slot) {
-                args.push(cfunc(self.cx.func(Work::Glue(Glue::TransferRoot, slot))));
+                let transfer = self.result_transfer(slot);
+                args.push(transfer);
             }
             // The task may finish on another worker than its joiner's (pinned, or moved by the
             // placement policy), so its result is transferred as it finishes.
@@ -115,15 +131,16 @@ impl FnLower<'_, '_> {
                 // The callee keeps a share of each argument: they are copies for the task,
                 // whose other references are released before it starts (transfer.rs).
                 self.push_scope(ScopeKind::Temps);
-                self.transfer_call = true;
+                self.spawning.transfer_call = true;
                 let fut = self.take_promise(p);
                 // The spawned call took the flag (call.rs `call_expr`); it must not leak to a
                 // later call.
                 debug_assert!(
-                    !self.transfer_call,
+                    !self.spawning.transfer_call,
                     "ICE: spawned call did not take transfer_call"
                 );
                 self.pop_scope();
+                self.call_handed();
                 self.start_staying(p, &fut, pty);
                 fut
             }
@@ -195,7 +212,7 @@ impl FnLower<'_, '_> {
         // A result with nothing counted has no glue (null): the runtime still hears of the
         // promise, which may be a holder of a shared one to hand over (#212).
         let g = match self.cx.root_holds_counted(slot) {
-            true => cfunc(self.cx.func(Work::Glue(Glue::TransferRoot, slot))),
+            true => self.result_transfer(slot),
             false => cint(0, Ty::Ptr),
         };
         self.sched_job(Job::FutTransfer, vec![fut, g], None);

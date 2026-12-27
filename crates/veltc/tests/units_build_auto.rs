@@ -7,6 +7,7 @@
 mod no_window;
 mod std_copy;
 mod test_dir;
+mod unit_makers;
 
 use std::path::{Path, PathBuf};
 
@@ -63,19 +64,19 @@ fn served(src: &str, prints: &str, disk: &Path) -> bool {
 /// What a build or check that starts from std's unit says with `VELT_UNITS_SAY`.
 const LOADED: &str = "std's unit loaded from disk";
 
-/// Programs without `async` code, small and with much of std.
-const PLAIN: &[(&str, &str)] = &[
-    ("console.log(\"hi\");\n", "hi"),
-    (
-        r#"import { join } from "velt/path";
+/// A small program without `async` code.
+const PLAIN: &[(&str, &str)] = &[("console.log(\"hi\");\n", "hi")];
+
+/// One with much of std: JSON and a regular expression.
+const MUCH: &[(&str, &str)] = &[(
+    r#"import { join } from "velt/path";
 import { readFileSync, existsSync } from "velt/fs";
 const m = new Map<string, number>([["a", 1]]);
 const text = existsSync("main.velt") ? readFileSync(join(".", "main.velt")) : "";
 console.log(m.size, text.length > 0, JSON.stringify({ a: [1, 2] }), "a-b".replace(/-/g, "+"));
 "#,
-        "1 true {\"a\":[1,2]} a+b",
-    ),
-];
+    "1 true {\"a\":[1,2]} a+b",
+)];
 
 /// Every form that makes a program's own code `async`, with some of std.
 const TASKS: &[(&str, &str)] = &[
@@ -94,17 +95,16 @@ const TASKS: &[(&str, &str)] = &[
     ("await sleep(1);\nconsole.log(JSON.stringify(4));\n", "4"),
 ];
 
-/// Programs with `async` code that load too little of std for the unit to save what reading it takes.
-const LITTLE: &[(&str, &str)] = &[
-    ("await sleep(1);\nconsole.log(1);\n", "1"),
-    (
-        "const f = async (n: number): Promise<number> => n;\nf(2).then((n) => console.log(n));\n",
-        "2",
-    ),
+/// Programs with `async` code that load too few modules of std for a first build to expect that the
+/// unit saves what reading it takes. How much of them they use tells the ones after it
+/// (`units_pay.rs`).
+const LITTLE: &[&str] = &[
+    "await sleep(1);\nconsole.log(1);\n",
+    "const f = async (n: number): Promise<number> => n;\nf(2).then((n) => console.log(n));\n",
 ];
 
 #[test]
-fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there() {
+fn a_build_starts_from_stds_unit_where_the_program_has_much_of_std_and_only_there() {
     let tmp = test_dir::TestDir::new();
     let disk = tmp.path().join("units");
     // No unit on disk: the build is the whole program's.
@@ -114,10 +114,10 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
         .output()
         .unwrap();
     assert!(made.status.success(), "{made:?}");
-    for (src, prints) in TASKS {
+    for (src, prints) in TASKS.iter().chain(MUCH) {
         assert!(served(src, prints, &disk), "without the unit: {src}");
     }
-    for (src, prints) in PLAIN.iter().chain(LITTLE) {
+    for (src, prints) in PLAIN {
         assert!(!served(src, prints, &disk), "from the unit: {src}");
     }
 
@@ -133,17 +133,39 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
         assert!(out.status.success(), "{args:?}: {said}");
         said.contains(LOADED)
     };
+    for (k, src) in LITTLE.iter().enumerate() {
+        let name = format!("little{k}.velt");
+        std::fs::write(tmp.path().join(&name), src).unwrap();
+        assert!(!loads(&["build", &name, "-o", "little"], None), "{src}");
+    }
     let release = ["build", "--release", "main.velt", "-o", "main"];
     let vir = ["build", "--emit=vir", "main.velt"];
+    // What was compiled: the executable, but on Windows, where the linker writes the time into it,
+    // what clang is given.
     let made = |units: Option<&str>| {
         let loaded = loads(&release, units);
-        let exe = format!("main{}", std::env::consts::EXE_SUFFIX);
-        (loaded, std::fs::read(tmp.path().join(exe)).unwrap())
+        if !cfg!(windows) {
+            return (loaded, std::fs::read(tmp.path().join("main")).unwrap());
+        }
+        let mut cmd = velt(
+            &["build", "--release", "--emit=llvm", "main.velt"],
+            tmp.path(),
+            &disk,
+        );
+        cmd.envs(units.map(|u| ("VELT_UNITS", u)));
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(!out.stdout.is_empty());
+        (loaded, out.stdout)
     };
-    let (loaded, exe) = made(None);
+    let (loaded, whole) = made(None);
     assert!(!loaded);
-    assert!(made(Some("off")).1 == exe, "another release build");
+    assert!(made(Some("off")).1 == whole, "another release build");
     assert!(made(Some("auto")).0);
+    // Another program is another one.
+    std::fs::write(&main, TASKS[1].0).unwrap();
+    assert!(made(None).1 != whole, "the same build of another program");
+    std::fs::write(&main, TASKS[0].0).unwrap();
     assert!(loads(&vir, None));
     assert!(!loads(&vir, Some("off")));
     // A check takes it where the program has much of std: not for its `async` code alone.
@@ -318,7 +340,7 @@ fn a_background_warm_up_leaves_a_unit_the_next_build_starts_from() {
             .env("VELT_CLANG", dir.join("no-clang"))
             .env("VELT_UNITS", "auto")
             .envs(say.then_some(("VELT_UNITS_SAY", "1")));
-        let out = cmd.output().unwrap();
+        let out = unit_makers::at_work_under_load(&mut cmd).output().unwrap();
         let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
         (out.status.success(), text(out.stdout), text(out.stderr))
     };
@@ -342,7 +364,12 @@ fn a_background_warm_up_leaves_a_unit_the_next_build_starts_from() {
         assert!(out.0, "{out:?}");
         let limit = std::time::Instant::now() + std::time::Duration::from_secs(300);
         while units().is_empty() {
-            assert!(std::time::Instant::now() < limit, "no unit was made");
+            if std::time::Instant::now() >= limit {
+                let versions = std::fs::read_dir(&cache).into_iter().flatten().flatten();
+                let dirs = versions.map(|v| v.path().join("std-unit/own"));
+                let there: Vec<_> = dirs.map(|d| unit_makers::state(&d)).collect();
+                panic!("no unit was made: {}", there.join("\n"));
+            }
             assert_eq!(velt(&run, false), right, "beside the warm-up");
         }
         // It holds the test's directory until it ends, which a warm-up of its own waits for.

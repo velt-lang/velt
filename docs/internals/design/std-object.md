@@ -176,6 +176,9 @@ A debug build (`std_cache/serve.rs`):
 - links what it finds. A miss stays in the program and Cranelift compiles it with the rest, so a
   build costs the same or less. A debug build never starts clang, which may not be installed, and
   stores nothing: `velt cache warm` stores objects (`VELT_STD_OBJECT_FILL`, with clang present);
+- looks only for functions an object was stored of, by their symbols (`std_cache/made.rs`): a server
+  reaches thousands of std's functions, and working out the key of each took longer than all the
+  objects save;
 - serves more than a release build: small functions and those marked `@inline` too, and functions
   that call through a pointer, since a debug build specializes no closures. An object is compiled
   with the small functions it calls (`select::Depth::Small`);
@@ -261,6 +264,24 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   object exports them before its optimizer runs, with no facts about their pointers from the
   program's calls (`prebuilt.rs` `export_calls_out`), and one linking an object without them
   is an internal compiler error. The program's own calls may still inline them.
+- **The TLS engine.** One object holds the TLS engine and all of the crypto (`prebuilt.rs` `TLS`), behind
+  the plain functions of `std/net/tls/engine_handle.velt`, `engine_client.velt` and
+  `engine_server.velt` on a handle: numbers, strings and addresses. The sockets, the waits and the
+  promises stay in the program (`fd_conn.velt`), so the object needs none of the executor; no
+  function it reaches may be `async` (`direct_stream.velt` is why none is). Debug builds link it:
+  `examples/apps/chat` leaves a sixth of its functions to it. A release build compiles the
+  engine in. As in every object without cleanup pads, a panic in it (an internal error of the engine:
+  what a peer sends or a caller passes is an `IoError`) ends the process, also in a program that
+  catches panics; without the object the catch gets it, and the connection fails.
+- **The engine of regular expressions.** `prebuilt.rs` `REGEX`: the plain functions of
+  `std/text/regex/engine.velt` on the address of a block that holds a compiled pattern. Positions
+  come back as the address of a block of words (`words.velt`), which `RegExp` reads in place and
+  frees. Debug builds link it (a program with one regex compiles 269 functions with it, 695
+  without); a release build compiles the engine in.
+- **What a hook is lent.** A `&string` stays its caller's. A hook that keeps one (stores it, or hands
+  it to a function that does) is inferred to take it, and from source its callers adapt; a program's
+  call of an object can't, and both would release the string. `velt cache hooks` refuses such a hook
+  by name (`prebuilt_crossing.rs` `keeps_no_argument`): it gives what it calls a `clone()`.
 - **The writer itself.** Behind those hooks, std's writer on a native target is a prebuilt
   module of its own (std/lang/hooks/out_native.velt, its entries `out_write_str` and the rest in
   velt_common `std_hooks/stdout_hooks.rs`): its buffers, lock and counts are its private

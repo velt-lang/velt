@@ -46,14 +46,19 @@
 //! Fingerprints are std's SipHash with fixed keys: the same for one compiler binary, which is all
 //! either use needs (a session; a std object is keyed by the compiler that built it).
 
+mod code;
+
+use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 
 use crate::vir::{
-    AggId, Callee, Const, Function, Operand, Place, Program, Proj, Rvalue, StaticId, Stmt,
-    Terminator, Ty,
+    AggId, Callee, Const, ExternId, Function, Operand, Place, Program, Proj, Rvalue, StaticId,
+    Stmt, Terminator, Ty,
 };
+
+pub use code::code_bytes;
 
 /// A 128-bit fingerprint (two independent 64-bit hashes of the canonical text).
 pub type Fingerprint = u128;
@@ -79,7 +84,7 @@ type Printed = std::collections::HashMap<(StaticId, usize), Fingerprint>;
 pub struct Canon<'p> {
     program: &'p Program,
     mode: Mode,
-    names: Names,
+    names: Cow<'p, Names>,
 }
 
 /// What a [`Canon`] computed of a program's aggregates and statics, apart from the program: kept
@@ -120,7 +125,7 @@ impl<'p> Canon<'p> {
         let mut canon = Canon {
             program,
             mode,
-            names,
+            names: Cow::Owned(names),
         };
         let mut aggs = vec![None; program.aggs.len()];
         for i in canon.names.aggs.len()..program.aggs.len() {
@@ -130,22 +135,32 @@ impl<'p> Canon<'p> {
         let new: Vec<String> = new.map(Option::unwrap_or_default).collect();
         if mode == Mode::HotReload {
             let names = new.iter().map(|text| format!(" {}", digest(text)));
-            canon.names.agg_names.extend(names);
+            canon.names.to_mut().agg_names.extend(names);
         }
-        canon.names.aggs.extend(new);
+        canon.names.to_mut().aggs.extend(new);
         // A static's text names those far below it as ones not spelled yet (`static_print`).
-        let mut statics = std::mem::take(&mut canon.names.statics);
+        let mut statics = std::mem::take(&mut canon.names.to_mut().statics);
         let mut done = Printed::default();
         for i in statics.len()..program.statics.len() {
             statics.push(canon.static_print(StaticId(i as u32), &mut vec![], &mut done));
         }
-        canon.names.statics = statics;
+        canon.names.to_mut().statics = statics;
         canon
+    }
+
+    /// The spellings of `program` as `names` holds them, all of them: another [`Canon`] of the same
+    /// program made them. For threads that spell functions while the program is taken apart.
+    pub fn with(program: &'p Program, mode: Mode, names: &'p Names) -> Self {
+        Canon {
+            program,
+            mode,
+            names: Cow::Borrowed(names),
+        }
     }
 
     /// The spellings, for a later version of the program ([`Canon::resume`]).
     pub fn into_names(self) -> Names {
-        self.names
+        self.names.into_owned()
     }
 
     /// The fingerprint of static `id`: its bytes, alignment, writability and what its
@@ -365,6 +380,13 @@ impl<'p> Canon<'p> {
                 Ok(())
             }
         };
+    }
+
+    /// Extern `id` as the texts name it.
+    pub fn extern_text(&self, id: ExternId) -> String {
+        let mut out = String::new();
+        self.extern_ref(&mut out, id.0);
+        out
     }
 
     /// An extern by symbol; link mode adds its declaration (a host function's import too).

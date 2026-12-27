@@ -1,0 +1,77 @@
+// A closure gives an object and a callback it got on to a function that changes the object: the two are
+// never one value, so nothing the function changes is reachable through the callback's parameter.
+type Point = { x: number; name: string };
+
+class Counter {
+  n = 0;
+}
+
+interface Named {
+  name: string;
+  hello(): string;
+}
+
+type Stop = (() => void) | null;
+
+function movePoint(p: Point, done: () => void): void {
+  p.x += 1;
+  done();
+}
+
+function count(c: Counter, done: (n: number) => void): Stop {
+  c.n += 1;
+  done(c.n);
+  return () => console.log("stopped at", c.n);
+}
+
+function push(list: number[], done: () => void): void {
+  list.push(list.length);
+  done();
+}
+
+function put(m: Map<string, number>, done: (() => void) | null): void {
+  m.set("k", m.size);
+  done?.();
+}
+
+function rename(x: Named, done: () => void): void {
+  x.name += "!";
+  done();
+}
+
+const onPoint = (p: Point, done: () => void): void => movePoint(p, done);
+const onCounter = (c: Counter, done: (n: number) => void): Stop => count(c, done);
+const onList = (list: number[], done: () => void): void => push(list, done);
+const onMap = (m: Map<string, number>, done: (() => void) | null): void => put(m, done);
+const onNamed = (x: Named, done: () => void): void => rename(x, done);
+const onEither = (p: Point | null, done: () => void): void => {
+  if (p !== null) {
+    movePoint(p, done);
+  }
+};
+
+const point: Point = { x: 1, name: "p" };
+onPoint(point, () => console.log("moved"));
+onEither(point, () => console.log("moved again"));
+console.log(point.x);
+
+const counter = new Counter();
+onCounter(counter, (n) => console.log("n", n))?.();
+
+const list: number[] = [5];
+onList(list, () => console.log("pushed"));
+console.log(list.join());
+
+const map = new Map<string, number>();
+onMap(map, null);
+onMap(map, () => console.log("put"));
+console.log(map.get("k"));
+
+const named: Named = {
+  name: "a",
+  hello(): string {
+    return "hello " + this.name;
+  },
+};
+onNamed(named, () => console.log("renamed"));
+console.log(named.hello());

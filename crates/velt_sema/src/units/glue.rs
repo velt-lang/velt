@@ -38,6 +38,42 @@ pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
         .collect()
 }
 
+/// Is `d` a function of std's unit whose body may be checked again for a program: glue, one that asked
+/// something of the whole program, or one that gave a type the errors of its calls? No other is
+/// ([`check_again`]), and what relies on a unit's body asks this (`ownership::by_program`).
+pub(crate) fn may_check_again(cx: &Ctx, d: DefId) -> bool {
+    cx.unit_sums.asked.contains_key(&d)
+        || cx.glue_bodies.contains(&d)
+        || cx.unit_sums.typed_throws.contains_key(&d)
+}
+
+impl Ctx<'_> {
+    /// Library function `d`, whose body is being checked, dispatches over the program's classes: it is
+    /// the program's glue.
+    pub(crate) fn note_dispatch(&mut self, d: DefId) {
+        self.glue_bodies.insert(d);
+        if self.units_stage == super::Stage::Std {
+            self.unit_sums.dispatches.insert(d);
+        }
+    }
+}
+
+/// The program has more modules of std than when the bodies of `Ctx::unit_glue` were checked: those
+/// that depend on it are to be checked again. A dispatch does, over the classes of those modules, and
+/// so may what a body asked (`asked`). A body that is glue for its calls through `any` alone
+/// does not: whether they throw is told by the program's own code (`throws::any_calls`).
+fn forget_for_modules(cx: &mut Ctx, asked: &[DefId]) {
+    let stays = |d: &DefId| {
+        cx.glue_bodies.contains(d)
+            && !cx.unit_sums.dispatches.contains(d)
+            && asked.binary_search(d).is_err()
+    };
+    let mut kept: FxHashSet<DefId> = cx.unit_glue.iter().copied().filter(stays).collect();
+    let closures: Vec<DefId> = kept.iter().flat_map(|&d| closures_of(cx, d)).collect();
+    kept.extend(closures.into_iter().filter(|c| cx.unit_glue.contains(c)));
+    cx.unit_glue = kept;
+}
+
 /// Where the declaration is whose body `source` has.
 fn address(source: FnSource) -> usize {
     match source {
@@ -54,7 +90,7 @@ pub(super) fn check(cx: &mut Ctx, app: u32) {
 }
 
 /// [`check`]; `again`: a body checked already is checked again when the walk loads more std
-/// modules (the dispatches are over the classes of those), else only the bodies the walk
+/// modules and it depends on them ([`forget_for_modules`]), else only the bodies the walk
 /// reaches anew are. Whether any was checked.
 fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
     let asked = super::asked::answered_otherwise(cx);
@@ -91,7 +127,7 @@ fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
         let live = crate::body::lazy_std::units_live_set(cx);
         if again && cx.lazy.units_loaded_memo != loaded {
             loaded = cx.lazy.units_loaded_memo.clone();
-            cx.unit_glue.clear();
+            forget_for_modules(cx, &asked);
         }
         let reached: Vec<DefId> = (glue.iter().copied())
             .filter(|d| live.contains(d) && !cx.unit_glue.contains(d))
@@ -146,6 +182,11 @@ fn check_again(cx: &mut Ctx, d: DefId) {
         let name = cx.try_fn(d).map_or("?", |f| f.name.as_str());
         eprintln!("velt-units: glue checked again: {name}");
     }
+    debug_assert!(
+        cx.units_stage != super::Stage::App || may_check_again(cx, d),
+        "ICE: `{}` is checked again, which its unit doesn't know may be",
+        cx.fn_info(d).name
+    );
     cx.thaw_def(d);
     cx.unit_glue.insert(d);
     let old = closures_of(cx, d);
@@ -186,6 +227,31 @@ fn check_again(cx: &mut Ctx, d: DefId) {
         Some(all) => all.extend(checked),
         None => crate::body::lazy_std::walk_bodies_again(cx, checked),
     }
+}
+
+/// A function of the unit being checked makes closure `d`, of whose captures the move check knows
+/// nothing. It is one the unit doesn't list ([`Ctx::of_unit`]) or one whose body has an error; the
+/// first is a fault of the compiler: a variable that two such closures take over would be let go of
+/// twice. A debug compiler stops; a released one checks the program again whole.
+pub(crate) fn check_listed(cx: &Ctx, d: DefId) {
+    if cx.of_unit(d) {
+        return;
+    }
+    let name = cx.try_fn(d).map_or("?", |f| f.name.as_str());
+    let what = format!("closure `{name}` is made by the program's unit, which doesn't list it");
+    if cfg!(debug_assertions) && !unlisted_planted() {
+        panic!("ICE: {what}");
+    }
+    super::refuse_stubs(&what);
+}
+
+/// A fault to plant in a debug compiler, which then goes on as a released one does
+/// (`veltc/tests/units_unlisted.rs`): with `VELT_UNITS_UNLISTED` the closures made again after a
+/// check was rolled back are not listed.
+pub(crate) fn unlisted_planted() -> bool {
+    static PLANTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(debug_assertions)
+        && *PLANTED.get_or_init(|| std::env::var_os("VELT_UNITS_UNLISTED").is_some())
 }
 
 /// [`closures_of`], for the self-check of the walk alone, which reads no body otherwise.

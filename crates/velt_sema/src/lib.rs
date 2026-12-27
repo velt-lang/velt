@@ -58,6 +58,7 @@ mod call_sigs;
 mod callables;
 mod check_work;
 mod class_views;
+mod closure_names;
 pub mod closure_sites;
 mod collect;
 mod contained_closures;
@@ -265,7 +266,10 @@ use velt_common::{Diagnostic, Diagnostics, Span};
 pub fn node_global_names() -> impl Iterator<Item = &'static str> {
     body::expr::NODE_GLOBALS.iter().map(|(n, _)| *n)
 }
+#[cfg(debug_assertions)]
+pub use check_work::compare_views;
 pub use check_work::{check_work, CheckWork};
+pub use closure_names::ClosureNames;
 pub use def_digest::{sets_of_defs, Digest, Digests, Files, Own};
 pub use dispatch::{instantiation_work, InstantiationWork};
 pub use error_message::may_have_getters as may_have_error_message_getters;
@@ -280,7 +284,7 @@ pub(crate) use rounds::FN_SITE_ROUNDS;
 pub use source_module::{Imports, SourceModule, WorkerClass};
 pub use std_load::{EntryFn, LoadFn, Loads, PrebuiltFn, SameFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
-pub use timings::check_rounds;
+pub use timings::{check_rounds, forget_std_bodies_left, std_bodies, std_bodies_left};
 pub use type_walk::Walked;
 pub use units::at::{units_auto, units_on_disk, units_say, units_shipped};
 pub use units::at::{
@@ -292,7 +296,8 @@ pub use units::made::{
     take_missed as take_missed_unit, take_missed_packages, MissedUnit, ProgramsMiss,
 };
 pub use units::{
-    left_out_read, set_program_load, take_stubs_refused, units_kept_any, units_std_modules,
+    late_error_planted, left_out_read, set_program_load, take_late_errors, take_stubs_refused,
+    units_kept_any, units_std_modules,
 };
 pub use visit::{init_this_of, is_init_method, rebase_detached_locals};
 

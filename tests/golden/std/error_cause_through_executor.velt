@@ -1,0 +1,48 @@
+// An error's `cause` after the ways an error goes through the executor: a rejected promise, one of
+// several, a settled one, one a timer rejects, and an error std makes with none.
+import { readFile } from "velt/fs";
+
+function broken(what: string): Error {
+  return new Error(what, { cause: new TypeError(`${what}'s cause`) });
+}
+
+function shown(e: unknown): string {
+  if (!(e instanceof Error)) {
+    return "no error";
+  }
+  const c = e.cause;
+  return `${e.message} <- ${c instanceof Error ? `${c.name}: ${c.message}` : String(c)}`;
+}
+
+async function fail(what: string): Promise<number> {
+  await null;
+  throw broken(what);
+}
+
+async function main() {
+  try {
+    await fail("awaited");
+  } catch (e) {
+    console.log(shown(e));
+  }
+  try {
+    await Promise.all([fail("one of two"), Promise.resolve(1)]);
+  } catch (e) {
+    console.log(shown(e));
+  }
+  for (const r of await Promise.allSettled([fail("settled")])) {
+    console.log(r.status == "rejected" ? shown(r.reason) : "fulfilled");
+  }
+  const late = await new Promise<string>((resolve, reject) => {
+    // timing: the error is to come from a timer's callback.
+    setTimeout(() => reject(broken("rejected by a timer")), 1);
+  }).catch((e) => shown(e));
+  console.log(late);
+  try {
+    await readFile("no such file");
+  } catch (e) {
+    console.log(e instanceof Error, e instanceof Error && e.cause === undefined);
+  }
+}
+
+main();

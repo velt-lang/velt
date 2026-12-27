@@ -1,0 +1,16 @@
+// A function C calls uses a module `let`, in a program without a lock and without an exported
+// function: `velt check` says so as `velt build` does.
+import { CFunction } from "velt/ffi";
+
+declare c("c") function atexit(f: CFunction<() => void>): i32;
+
+let ended = 0;
+
+function last(): void {
+  ended = Math.max(ended, 1);
+}
+
+function main() {
+  // SAFETY: C calls `last` once, at the end.
+  unsafe { atexit(last) };
+}

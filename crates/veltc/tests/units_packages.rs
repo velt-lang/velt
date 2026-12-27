@@ -165,7 +165,7 @@ const PROGRAMS: &[(&str, Option<&str>)] = &[
     ("genthrow", None),
     ("getset", Some("it has a literal with accessors as data")),
     ("overrides", EXTENDS),
-    ("proxies", VIEWS),
+    ("proxies", PROXIES),
     ("shape", None),
     ("sink", IMPLEMENTS),
     ("stores_async", STORES),

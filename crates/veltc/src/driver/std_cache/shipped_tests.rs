@@ -332,6 +332,8 @@ fn an_object_serves_builds_of_its_own_kind_of_runtime() {
 thread_local! {
     /// The manifests this thread checked by hashing ([`Check::files`] without a record).
     pub(super) static HASHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The listed std files this thread looked at ([`StdFile::look`]).
+    pub(super) static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Make `path` last modified `secs` seconds ago.
@@ -378,6 +380,34 @@ fn a_checked_object_is_found_again_by_sizes_and_times() {
     assert!(found(None).is_some());
     assert!(found(None).is_some());
     assert_eq!(hashed(), before + 4);
+}
+
+/// The objects of a build list mostly the same std files: each is looked at once, and is the same for
+/// all of them however it changes meanwhile. The next build looks again.
+#[test]
+fn a_std_file_is_looked_at_once_for_all_objects_of_a_build() {
+    let (tmp, std_root) = std_with("once", &FILES);
+    let dir = tmp.path().join("prefix/lib/hooks/t");
+    let b = built(&std_root, &RELS);
+    let modules = ["m", "n", "o"];
+    for m in modules {
+        write(&dir, m, &b, &std_root, "velt 1", "t").unwrap();
+        set_age(&dir.join(format!("{m}.o")), 60);
+    }
+    let looked = || LOOKED.with(|n| n.get());
+    let build = Check::new(Some(cache_in(tmp.path())));
+    let before = looked();
+    let first = find(&build, &dir, "m", &std_root, "velt 1", "t").expect("found");
+    assert_eq!(looked(), before + RELS.len());
+    set_age(&under(&std_root, RELS[0]), 50);
+    for m in modules {
+        let found = find(&build, &dir, m, &std_root, "velt 1", "t").expect("found");
+        assert_eq!(found.files, first.files, "{m}");
+    }
+    assert_eq!(looked(), before + RELS.len(), "looked at again");
+    let next = Check::new(None);
+    let later = find(&next, &dir, "m", &std_root, "velt 1", "t").expect("found");
+    assert_ne!(later.files, first.files, "a new time of a file isn't seen");
 }
 
 /// Nothing is remembered of a file whose time is not settled, in the cache or in the process: a
