@@ -300,6 +300,7 @@ pub(super) fn would_cross(
 ) -> Option<Crossing> {
     let (mut bodies, resolved, named) = super::take_bodies(cx, res, c);
     let originals = bodies.clone();
+    crate::body::lazy_std::bodies_taken(cx);
     for (_, f) in bodies.iter_mut() {
         instantiate(cx, f, targs);
     }
@@ -314,9 +315,7 @@ pub(super) fn would_cross(
         (&Default::default(), None, &Default::default()),
     );
     let mut after = transfers(&mut bodies);
-    for (d, f) in originals {
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
-    }
+    crate::body::lazy_std::put_bodies_back(cx, originals);
     if let Some(m) = found.made.first() {
         return Some(Crossing::Promise(super::made_span(m)));
     }

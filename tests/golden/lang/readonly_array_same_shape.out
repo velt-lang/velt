@@ -1,0 +1,9 @@
+{ list: [ 1 ], name: 'a' } { list: [ 2 ], name: 'b' } { list: [ 3 ], name: 'c' } { list: [ 4 ], name: 'd' } false
+f true null
+g2 b1 - f1
+[ 6, 7 ] i 3
+2 i
+3 7 { kids: [ { kids: [], n: 2 } ], n: 1 } { kids: [ { kids: [], n: 4 } ], n: 3 }
+9 9 { n: 2, up: { n: 9, up: null, tags: [ 'x' ] }, tags: [] } { n: 3, up: { n: 9, up: null, tags: [ 'x' ] }, tags: [ 'y' ] }
+{ list: [ 1 ], v: 2 } { list: [ 'a' ], v: 'b' } { in: { xs: [ 1 ] }, k: 'o' } { in: { xs: [ 2 ] }, k: 'p' } { in: { xs: [ 3 ] }, k: 'q' } 2 3 { t: [ 1, [ 's' ] ] } { t: [ 2, [ 'u' ] ], q: [ 1 ] }
+{ in: { xs: [ 1 ] }, k: 'u' } { z: [ 2 ] } { z: [ 3 ] } { z: [ 4 ] } false true

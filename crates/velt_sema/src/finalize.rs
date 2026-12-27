@@ -480,6 +480,22 @@ pub(crate) fn build_late_adts(cx: &mut Ctx, from: usize) {
     }
 }
 
+/// The fields of the object types made after `readonly::erase` (from `from` on) as it leaves those of
+/// the others: a field of an interface with fields alone is of that object type. Lowering finds a
+/// shape by such types (`hir::Program::anon_shapes`).
+pub(crate) fn erase_late_adts(cx: &mut Ctx, from: usize) {
+    for i in from..cx.info.len() {
+        let Some(Def::Adt(a)) = &cx.defs[i] else {
+            continue;
+        };
+        let types: Vec<hir::TyId> = a.fields.iter().map(|f| f.ty).collect();
+        let types: Vec<hir::TyId> = types.into_iter().map(|t| cx.erase_type(t)).collect();
+        if let Some(Def::Adt(a)) = &mut cx.defs[i] {
+            (a.fields.iter_mut().zip(types)).for_each(|(f, t)| f.ty = t);
+        }
+    }
+}
+
 /// The definitions of union enums made after [`build_defs`]: `readonly::erase` solves the types
 /// of the program, and a union first written with an unsolved member (a field read narrowed to
 /// `number | (() => number)`, whose function type's errors were a variable) is interned there,

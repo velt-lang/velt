@@ -1,0 +1,17 @@
+// The function given to `spawnWith` runs on a worker as `spawnOn`'s does, so a change it makes to
+// module state is refused too (#5224).
+import { installOnWorkers } from "velt/task";
+
+const seen = new Map<string, number>();
+
+async function count(greet: (name: string) => string, name: string): Promise<string> {
+  seen.set(name, (seen.get(name) ?? 0) + 1);
+  return greet(name);
+}
+
+async function main() {
+  const inst = installOnWorkers((name: string) => `hello ${name}`);
+  console.log(await inst.spawnWith(0, "ada", count));
+}
+
+main();

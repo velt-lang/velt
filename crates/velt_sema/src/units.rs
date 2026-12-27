@@ -74,6 +74,14 @@ pub struct Summaries {
     pub(crate) installers: rustc_hash::FxHashMap<crate::hir::DefId, Vec<usize>>,
     /// The unit's code that reads a `shared` value (`Ctx::frozen_reads`, [`app_reads_shared`]).
     pub(crate) shared_readers: Users,
+    /// The unit's code that calls a property as a method, by its name (`o.f()`), and by a key that
+    /// isn't written (`o[k]()`): `iface_method_values::MethodValues::called` and `called_computed`.
+    pub(crate) called: rustc_hash::FxHashMap<String, Users>,
+    pub(crate) called_computed: Users,
+    /// The types the unit's code converts to `any`, and the types it noted for it with those in them
+    /// (`object_ifaces::any_sources`).
+    pub(crate) any_types: rustc_hash::FxHashMap<crate::hir::TyId, Users>,
+    pub(crate) any_seen: rustc_hash::FxHashSet<crate::hir::TyId>,
     /// What each of the unit's functions gives a type an error set from (`FnCx::throw_check`: a
     /// `catch` variable, a call's `Promise<T, E>`), with the error type given: the program may
     /// make it throw more (`throws::std_callers`), and the function is then checked again
@@ -210,6 +218,16 @@ impl Users {
     }
 }
 
+/// Has the program the code of the unit's function `d`, as a whole-program check has checked it: std's
+/// where the program reaches it, a package's always?
+pub(crate) fn has_code(cx: &Ctx, d: crate::hir::DefId) -> bool {
+    let std = match cx.unit_sums.places.get(d.0 as usize) {
+        Some((_, m)) if m != NO_MODULE => cx.modules.get(m as usize).is_none_or(|m| m.is_std),
+        _ => true,
+    };
+    !std || crate::body::lazy_std::walks(cx, d)
+}
+
 /// The kinds of [`Summaries::places`].
 pub(crate) mod kind {
     pub(crate) const FN: u8 = 0;
@@ -274,7 +292,7 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, asked, impls, member_readers, typed_throws,
+        json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, called, called_computed, any_types, any_seen, asked, impls, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised, known,
         converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, value_of_classes, gives_options, places, slots,
         generated_fns, leading_calls, leading_field_calls, host_fns, closures, private_fns, shares_lock, union_uses,
@@ -427,6 +445,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // The declared modes of what std's inference raised, for the app's bodies (`modes`).
     modes::keep_declared(cx);
     cx.unit_sums.trap_sites = cx.std_trap_sites();
+    cx.unit_sums.any_seen = cx.object_impls.seen.clone();
     body_facts::note(cx);
     // The hooks std's own bodies asked for: a program has those of the std code it reaches.
     cx.lazy.forget_asked();
@@ -595,11 +614,12 @@ pub fn units_std_modules(std_key: u64) -> Option<Vec<String>> {
     Some(modules)
 }
 
-/// Is std's unit kept on disk (`VELT_UNITS_DISK`) for any key of std's sources? `false` tells a
+/// Is std's unit kept on disk (`VELT_UNITS_DISK`, or a toolchain's directory `shipped`) for any key
+/// of std's sources? `false` tells a
 /// check by units, before it loads the program, that no unit can serve it (a cold check), so it
 /// can be a whole-program check from the start.
-pub fn units_kept_any() -> bool {
-    std_facts::any_kept()
+pub fn units_kept_any(shipped: Option<&std::path::Path>) -> bool {
+    std_facts::any_kept(shipped)
 }
 
 /// The modules of a check by units in the order its contexts hold them (`VELT_UNITS=2`): std's

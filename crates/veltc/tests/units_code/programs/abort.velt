@@ -1,0 +1,12 @@
+// an override of `AbortController.abort`
+class C2 extends AbortController {
+  override abort(): void {
+    console.log("own");
+    super.abort();
+  }
+}
+
+const c = new C2();
+const any = AbortSignal.any([c.signal]);
+c.abort();
+console.log(c.signal.aborted, any.aborted);

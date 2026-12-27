@@ -596,6 +596,7 @@ impl PB {
             fn_wrappers: Default::default(),
             added_keys: Default::default(),
             extra_keys: Default::default(),
+            whole_copies: Default::default(),
             extra_sources: Default::default(),
             any_rejecting: Default::default(),
             source_members: Default::default(),

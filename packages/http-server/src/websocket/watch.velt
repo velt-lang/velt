@@ -1,0 +1,70 @@
+// http-server (internal): the server's hold on its WebSockets, those a handler accepted
+// (`acceptWebSocket`, `upgradeWebSocket`), through interfaces: a server that accepts none compiles
+// no WebSocket code (`velt/net/websocket`). failed.velt, which accepting one calls, fills them in.
+
+import { WebSocket } from "velt/net/websocket";
+
+/** The WebSocket accepted for a request, as its response keeps it (`HttpResponse`). */
+export interface AcceptedSocket {
+  /** The handler failed: closes the connection with 1011 (internal error), if it is still open. */
+  fail(): Promise<void>;
+}
+
+/** What pings the server's WebSockets and closes the silent ones (`WebSocketKeepAlive`). */
+export interface SocketKeeper {
+  add(ws: WebSocket): void;
+  stop(): void;
+}
+
+// The times are `serve`'s `webSocketPingInterval` and `webSocketIdleTimeout`, in milliseconds.
+class WatchState {
+  pingMs: number;
+  idleMs: number;
+  keeper: SocketKeeper | null = null;
+  stopped: bool = false;
+
+  constructor(pingMs: number, idleMs: number) {
+    this.pingMs = pingMs;
+    this.idleMs = idleMs;
+  }
+}
+
+/** One per server: its `SocketKeeper`, made with the first WebSocket it accepts. */
+export class SocketWatch {
+  private state: shared<Mutex<WatchState>>;
+
+  constructor(pingMs: number, idleMs: number) {
+    this.state = shared(new Mutex(new WatchState(pingMs, idleMs)));
+  }
+
+  /** The keeper, if a WebSocket made one. */
+  keeper(): SocketKeeper | null {
+    return this.state.with((s) => s.keeper);
+  }
+
+  /** The times to make a keeper with: `[pingInterval, idleTimeout]`. */
+  times(): [number, number] {
+    return this.state.with((s): [number, number] => [s.pingMs, s.idleMs]);
+  }
+
+  /** `made`, or the keeper another WebSocket made meanwhile; null once stopped. */
+  keep(made: SocketKeeper): SocketKeeper | null {
+    return this.state.with((s) => {
+      if (s.keeper == null && !s.stopped) {
+        s.keeper = made;
+      }
+      return s.keeper;
+    });
+  }
+
+  /** Every connection has ended: nothing is left to watch. */
+  stop() {
+    const keeper = this.state.with((s) => {
+      s.stopped = true;
+      const k = s.keeper;
+      s.keeper = null;
+      return k;
+    });
+    keeper?.stop();
+  }
+}

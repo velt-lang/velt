@@ -53,6 +53,12 @@
 //! another library or compiled the modules in ([`library_file_changed`]). Its files are kept with the
 //! check that took it: a cold check that fails leaves the program on the library it has.
 //!
+//! **A reload that takes it.** std's hooks can't unwind through the library's entries, so the code
+//! that calls them is another there: that of `main`, which already ran, among it. A reload that would
+//! restart the program and is the one that takes the library is built once more with the modules
+//! compiled in, as the running version has them ([`decline`]): the library alone never costs the
+//! program its state. The process leaves the library then; the next start takes it.
+//!
 //! **Fallback.** No build cache, no linker (or no clang for the thread-local values' unit), a link
 //! that fails or a library that doesn't load: every module is a miss, compiled into the program as
 //! before, and `-v` says why. Never an error.
@@ -106,6 +112,42 @@ fn wanted() -> std::sync::MutexGuard<'static, Option<(Key, bool)>> {
 /// Is the library there whose modules the last check compiled in only because it wasn't?
 pub(crate) fn waits() -> bool {
     matches!(*wanted(), Some((_, true)))
+}
+
+/// Where this process's versions have the library's modules ([`decline`]).
+struct Taken {
+    /// The last check took them from the library.
+    checked: bool,
+    /// The running version has them there.
+    running: bool,
+    /// No check takes the library any more.
+    declined: bool,
+}
+
+static TAKEN: std::sync::Mutex<Taken> = std::sync::Mutex::new(Taken {
+    checked: false,
+    running: false,
+    declined: false,
+});
+
+fn taken() -> std::sync::MutexGuard<'static, Taken> {
+    TAKEN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The version of the last check runs now.
+pub(crate) fn runs() {
+    let mut taken = taken();
+    taken.running = taken.checked;
+}
+
+/// The version of the last check would restart the program. Is it the one that takes the library,
+/// which the running version doesn't have? Then no check of this process takes it any more, and the
+/// reload is to be built again.
+pub(crate) fn decline() -> bool {
+    let mut taken = taken();
+    let declines = taken.checked && !taken.running && !taken.declined;
+    taken.declined |= declines;
+    declines
 }
 
 /// The library of `key` is linked and open.
@@ -185,6 +227,10 @@ impl Finder {
     /// that follow; this one compiles the modules in.
     pub(super) fn library(&self) -> Result<Modules, String> {
         *wanted() = None;
+        taken().checked = false;
+        if taken().declined {
+            return Err("a reload with their library would restart the program".into());
+        }
         let cache = self.cache.ok_or("the build cache is off")?;
         let (found, key) = self.qualifying()?;
         let link = || Link {
@@ -234,6 +280,7 @@ impl Finder {
         files.sort_unstable();
         files.dedup();
         *entries() = files;
+        taken().checked = true;
         Ok(found)
     }
 
