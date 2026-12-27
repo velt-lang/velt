@@ -155,11 +155,6 @@ export const imports: Imports = {
     wasm: "./lang/hooks/sched_output_none.velt",
     default: "./lang/hooks/sched_output.velt",
   },
-  /** Whose root set the cycle collector records a possible root in: the running task's. */
-  "#cycles-owner": {
-    wasm: "./lang/hooks/cycles_owner_none.velt",
-    default: "./lang/hooks/cycles_owner_sched.velt",
-  },
   /** The cycle collector as velt/mem `cycles` steers it: a JS host's programs have none. */
   "#collector": { js: "./mem/collector_none.velt", default: "./mem/collector.velt" },
   "#stdout-os": {

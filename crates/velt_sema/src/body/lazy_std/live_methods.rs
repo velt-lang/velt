@@ -10,7 +10,8 @@
 //!   `glue/format.rs`, `any_reflect.rs`), `toString` where a text conversion has a value of the
 //!   class ([`note_texts`]), `clone` (`transfer.rs`
 //!   `own_clone`), `[Symbol.dispose]()` (drop glue), and std's methods keyed by a symbol, which
-//!   lowering calls by key (`json.rs` `class_method`, `proxy_invoke`, `json_value_call`);
+//!   lowering calls by key (`json.rs` `class_method`, `proxy_invoke`, `json_value_call`), those a loop
+//!   through `any` calls ([`BEHIND_ANY`]) in a program with a live `any`;
 //!   [`BY_NAME`] adds the names sema's own desugarings call (the iteration and thenable
 //!   protocols, `valueOf`, `compareTo`);
 //! - getters and setters, which glue reads by name (forwarders of interfaces, absent fields,
@@ -102,6 +103,21 @@ const BY_NAME: &[&str] = &[
     "rehashCopied",
 ];
 
+/// The keys of std's methods that only std's code for a value held as `any` calls: what a loop
+/// through `any` walks a `Map`, a `Set` or an iterator by (std/lang/hooks/any_walk.velt). They give an
+/// `any` themselves, so in a program without one they would bring in all of that code.
+const BEHIND_ANY: [&str; 4] = [
+    velt_common::std_key!(map_walk),
+    velt_common::std_key!(set_walk),
+    velt_common::std_key!(any_next),
+    velt_common::std_key!(any_value),
+];
+
+/// Has live code an `any` (`unknown`, `object`, `Function`)?
+fn any_live(cx: &Ctx) -> bool {
+    cx.lazy.live.kinds & super::DYNAMIC != 0
+}
+
 /// The methods (and constructors) of class or struct `d` that are live with it (module docs).
 pub(super) fn with_class(cx: &mut Ctx, d: DefId) -> Vec<DefId> {
     let ms = methods(cx).get(&d).cloned().unwrap_or_default();
@@ -122,13 +138,14 @@ pub(super) fn live_with(cx: &mut Ctx, owner: DefId, m: DefId) -> bool {
 }
 
 /// Make live the methods of the live classes that are live with them now and weren't: when
-/// every method became live (a member of an `any` is read), or an implementation was added.
+/// every method became live (a member of an `any` is read), an `any` did ([`BEHIND_ANY`]), or an
+/// implementation was added.
 pub(super) fn open_methods(cx: &mut Ctx) {
     if !cx.lazy.live.all_methods && every_method(cx) {
         cx.lazy.live.all_methods = true;
     }
-    let live = &cx.lazy.live;
-    let now = (cx.impls.len(), live.all_methods, live.texts_generic);
+    let (any, live) = (any_live(cx), &cx.lazy.live);
+    let now = (cx.impls.len(), live.all_methods, live.texts_generic, any);
     if cx.lazy.live.methods_opened == Some(now) {
         return;
     }
@@ -220,7 +237,7 @@ fn named_only(cx: &Ctx, owner: DefId, m: DefId) -> bool {
         return false;
     };
     let text = key == hooks::TO_STRING;
-    plain_name(key)
+    (plain_name(key) || BEHIND_ANY.contains(&key) && !any_live(cx))
         && !BY_NAME.contains(&key)
         && !(text && (cx.lazy.live.texts_generic || is_error_class(cx, owner)))
         && a.methods.get(key).is_some_and(|r| r.def == m)

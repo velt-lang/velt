@@ -99,6 +99,7 @@ fn default_fn(cx: &mut Ctx, d: DefId, i: usize) -> Option<DefId> {
         self_ty: None,
         captures: vec![],
         shares_captures: false,
+        let_go: vec![],
         body: hir::Body {
             locals,
             block: hir::Block {

@@ -38,6 +38,15 @@ pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
         .collect()
 }
 
+/// Is `d` a function of std's unit whose body may be checked again for a program: glue, one that asked
+/// something of the whole program, or one that gave a type the errors of its calls? No other is
+/// ([`check_again`]), and what relies on a unit's body asks this (`ownership::by_program`).
+pub(crate) fn may_check_again(cx: &Ctx, d: DefId) -> bool {
+    cx.unit_sums.asked.contains_key(&d)
+        || cx.glue_bodies.contains(&d)
+        || cx.unit_sums.typed_throws.contains_key(&d)
+}
+
 /// Where the declaration is whose body `source` has.
 fn address(source: FnSource) -> usize {
     match source {
@@ -146,6 +155,11 @@ fn check_again(cx: &mut Ctx, d: DefId) {
         let name = cx.try_fn(d).map_or("?", |f| f.name.as_str());
         eprintln!("velt-units: glue checked again: {name}");
     }
+    debug_assert!(
+        cx.units_stage != super::Stage::App || may_check_again(cx, d),
+        "ICE: `{}` is checked again, which its unit doesn't know may be",
+        cx.fn_info(d).name
+    );
     cx.thaw_def(d);
     cx.unit_glue.insert(d);
     let old = closures_of(cx, d);
@@ -186,6 +200,31 @@ fn check_again(cx: &mut Ctx, d: DefId) {
         Some(all) => all.extend(checked),
         None => crate::body::lazy_std::walk_bodies_again(cx, checked),
     }
+}
+
+/// A function of the unit being checked makes closure `d`, of whose captures the move check knows
+/// nothing. It is one the unit doesn't list ([`Ctx::of_unit`]) or one whose body has an error; the
+/// first is a fault of the compiler: a variable that two such closures take over would be let go of
+/// twice. A debug compiler stops; a released one checks the program again whole.
+pub(crate) fn check_listed(cx: &Ctx, d: DefId) {
+    if cx.of_unit(d) {
+        return;
+    }
+    let name = cx.try_fn(d).map_or("?", |f| f.name.as_str());
+    let what = format!("closure `{name}` is made by the program's unit, which doesn't list it");
+    if cfg!(debug_assertions) && !unlisted_planted() {
+        panic!("ICE: {what}");
+    }
+    super::refuse_stubs(&what);
+}
+
+/// A fault to plant in a debug compiler, which then goes on as a released one does
+/// (`veltc/tests/units_unlisted.rs`): with `VELT_UNITS_UNLISTED` the closures made again after a
+/// check was rolled back are not listed.
+pub(crate) fn unlisted_planted() -> bool {
+    static PLANTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(debug_assertions)
+        && *PLANTED.get_or_init(|| std::env::var_os("VELT_UNITS_UNLISTED").is_some())
 }
 
 /// [`closures_of`], for the self-check of the walk alone, which reads no body otherwise.

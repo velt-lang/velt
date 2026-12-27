@@ -54,6 +54,7 @@ pub(crate) mod words;
 
 use std::rc::Rc;
 
+use crate::units::disk::bytes::Bytes;
 use rustc_hash::FxHashMap;
 use velt_common::FileId;
 
@@ -266,7 +267,7 @@ pub(crate) struct Reader<'a> {
 /// What a unit's tables decoded on demand read from: the whole encoding, its file table and
 /// fragments (`DefTable`'s codec).
 pub(crate) struct Src {
-    pub(crate) bytes: Rc<Vec<u8>>,
+    pub(crate) bytes: Rc<Bytes>,
     pub(crate) files: Rc<Vec<FileId>>,
     pub(crate) frags: Rc<Frags>,
     /// The stack address the unit's readers stop at: the decode stack the unit was opened with
@@ -363,7 +364,7 @@ impl<'a> Reader<'a> {
         files: &'a [FileId],
         arena: &'a Arena,
     ) -> Reader<'a> {
-        let owned = Rc::new(bytes.to_vec());
+        let owned = Rc::new(Bytes::from(bytes.to_vec()));
         let files_rc = Rc::new(files.to_vec());
         match Frags::read(&owned, 0, files_rc, Some(arena as *const Arena)) {
             Some(frags) => {
@@ -387,7 +388,7 @@ impl<'a> Reader<'a> {
     ///
     /// As [`Reader::with_arena`]'s, for every value decoded from it, then or later.
     pub(crate) unsafe fn over_unit(
-        bytes: &'a Rc<Vec<u8>>,
+        bytes: &'a Rc<Bytes>,
         pos: usize,
         files: &'a Rc<Vec<FileId>>,
         arena: &'a Arena,
@@ -410,7 +411,7 @@ impl<'a> Reader<'a> {
     ///
     /// As [`Reader::with_arena`]'s, of the arena `frags` decode into.
     pub(crate) unsafe fn over_frags(
-        bytes: &'a Rc<Vec<u8>>,
+        bytes: &'a Rc<Bytes>,
         files: &'a Rc<Vec<FileId>>,
         frags: Rc<Frags>,
     ) -> Reader<'a> {
