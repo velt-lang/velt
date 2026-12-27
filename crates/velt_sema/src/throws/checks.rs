@@ -40,9 +40,9 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
         }
         solved_ok = cx.solve_err_vars();
         write_solved(cx, fns);
-    } else if cx.seed_trap_vars() {
-        // By units, a round without variables still has std's trap variables in std's types:
-        // they stand for the seeded sets now.
+    } else if cx.seed_unit_vars() {
+        // By units, a round without variables still has the unit's variables in its types: they
+        // stand for their sets now.
         write_solved(cx, fns);
     }
     for &d in fns {
@@ -122,7 +122,7 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
 }
 
 /// `t` with its error-set variables solved (`vars`), when the check has them (or, by units,
-/// std's trap variables stand for the seeded sets: `Ctx::seed_trap_vars`).
+/// the unit's variables stand for their sets: `Ctx::seed_unit_vars`).
 fn solved(cx: &mut Ctx, t: Option<TyId>) -> Option<TyId> {
     if cx.fn_sites.solved.is_empty() {
         return t;
