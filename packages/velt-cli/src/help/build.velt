@@ -229,7 +229,7 @@ export function testHelp(): CommandHelp {
     summary: "Run the tests (`export function test_*` in *.test.velt, .ts, .tsx)",
     usage: [
       "test [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] " +
-        "[--cpu <name>] [--locked] [--jobs <n>] [--watch] [--no-cache] [--no-fallback]",
+        "[--cpu <name>] [--locked] [--jobs <n>] [--watch] [--no-cache] [--no-fallback] [-v]",
       "test [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] " +
         "[--cpu <name>] [--locked] --no-run [--json]",
       "test (--workspace | -p <glob>... | --affected [<base>]) [--fail-fast] [<test options>]",
@@ -259,6 +259,7 @@ export function testHelp(): CommandHelp {
       ["--json", "with --no-run: print the programs and their tests as JSON"],
       ["--no-cache", "run every test file, keeping and using no results"],
       ["--no-fallback", "fail when the test files don't compile as one program"],
+      ["-v, --verbose", "say all that a file reaches which isn't kept, not two of it"],
     ],
     examples: [
       ["velt test", "every test of the package (or under the current directory)"],
