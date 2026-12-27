@@ -7,6 +7,7 @@
 mod no_window;
 mod std_copy;
 mod test_dir;
+mod unit_makers;
 
 use std::path::{Path, PathBuf};
 
@@ -339,7 +340,7 @@ fn a_background_warm_up_leaves_a_unit_the_next_build_starts_from() {
             .env("VELT_CLANG", dir.join("no-clang"))
             .env("VELT_UNITS", "auto")
             .envs(say.then_some(("VELT_UNITS_SAY", "1")));
-        let out = cmd.output().unwrap();
+        let out = unit_makers::at_work_under_load(&mut cmd).output().unwrap();
         let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
         (out.status.success(), text(out.stdout), text(out.stderr))
     };
@@ -363,7 +364,12 @@ fn a_background_warm_up_leaves_a_unit_the_next_build_starts_from() {
         assert!(out.0, "{out:?}");
         let limit = std::time::Instant::now() + std::time::Duration::from_secs(300);
         while units().is_empty() {
-            assert!(std::time::Instant::now() < limit, "no unit was made");
+            if std::time::Instant::now() >= limit {
+                let versions = std::fs::read_dir(&cache).into_iter().flatten().flatten();
+                let dirs = versions.map(|v| v.path().join("std-unit/own"));
+                let there: Vec<_> = dirs.map(|d| unit_makers::state(&d)).collect();
+                panic!("no unit was made: {}", there.join("\n"));
+            }
             assert_eq!(velt(&run, false), right, "beside the warm-up");
         }
         // It holds the test's directory until it ends, which a warm-up of its own waits for.
