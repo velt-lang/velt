@@ -127,7 +127,7 @@ use crate::hir::{Def, DefId, TyId, TyKind};
 
 use graph::{Boundary, Graph, Home, Node, Why, CROSSES, ELSEWHERE, STORED};
 use hits::resolve_hits;
-use instances::instances;
+use instances::{instances, lit_matches};
 pub(in crate::ownership::local_async) use labels::{reaches, with_why};
 use reports::{report_atomics, report_generators, report_mutated};
 use why::heap_reaches;
@@ -396,22 +396,6 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     module_installs::labels_in_program(cx);
     let held = worker_held::held(cx, &g, &p.flags, &reported);
     cx.crossing_callbacks.extend(held);
-}
-
-/// May closure literal `l` (its type, or one of its instantiations) be a value of crossing function
-/// type `t`? A callback wrapper of an async closure (`body/expr/callback.rs`) is matched by the
-/// async closure's type `wrapped`, or by its own only where nothing generic stands for it; a sync
-/// closure the same strict way (`resolve`'s `(T) => void` stands for no sync callback the user
-/// stores).
-fn lit_matches(cx: &Ctx, wrapped: Option<TyId>, sync: bool, l: TyId, t: TyId) -> bool {
-    match wrapped {
-        Some(inner) => {
-            types::may_be(cx, inner, t)
-                || (!types::mentions_param(cx, t) && types::may_be(cx, l, t))
-        }
-        None if sync => !types::mentions_param(cx, t) && types::may_be(cx, l, t),
-        None => types::may_be(cx, l, t),
-    }
 }
 
 /// The function that closure `c` is written in, outside every closure (`c` itself if it is no

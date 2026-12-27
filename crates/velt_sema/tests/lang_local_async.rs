@@ -476,3 +476,47 @@ fn a_value_that_holds_no_function_takes_nothing_across() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// `calls_share` of each async closure created in function `f`.
+fn at_home(p: &Program, f: &str) -> Vec<bool> {
+    (p.defs.iter())
+        .filter_map(|d| match d {
+            Def::Fn(c) if c.is_async && c.name.starts_with(&format!("{f}::{{closure#")) => {
+                Some(c.calls_share)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A closure that leaves its task only where the program spawns it shares what it captured with its
+/// calls (#7736). Not one that another way may lead off the task too, whichever is found first.
+#[test]
+fn a_closure_only_spawned_shares_with_its_calls() {
+    let make = "import { channel } from \"velt/sync\";
+         type Job = (n: number) => Promise<number>;
+         class Box { constructor(public job: Job) {} }
+         function made(o: { n: number }): Job { return async (n) => o.n + n; }
+         async function run(f: Job): Promise<number> { return await f(1); }";
+    let share = |main: &str| {
+        let p = ok_src(&format!(
+            "{make} async function main() {{ const job = made({{ n: 1 }}); {main} }}"
+        ));
+        assert_eq!(local(&p, "made"), vec![false], "{main}");
+        at_home(&p, "made")
+    };
+    let spawn = "await spawn(job(1));";
+    assert_eq!(share(spawn), vec![true]);
+    assert_eq!(share(&format!("await job(1); {spawn}")), vec![true]);
+    assert_eq!(share("await spawn(run(job));"), vec![true]);
+    let elsewhere = [
+        "const s = shared(made({ n: 2 })); await s(1);",
+        "const c = channel<Job>(1); await c.send(made({ n: 2 }));",
+        "const b = new Box(made({ n: 2 })); await spawn(b.job(1));",
+    ];
+    for e in elsewhere {
+        assert_eq!(share(e), vec![false], "{e}");
+        assert_eq!(share(&format!("{spawn} {e}")), vec![false], "{e}");
+        assert_eq!(share(&format!("{e} {spawn}")), vec![false], "{e}");
+    }
+}

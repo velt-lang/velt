@@ -182,3 +182,19 @@ pub(super) fn class_insts(
     }
     (!out.is_empty()).then_some(out)
 }
+
+/// May closure literal `l` (its type, or one of its instantiations) be a value of crossing function
+/// type `t`? A callback wrapper of an async closure (`body/expr/callback.rs`) is matched by the
+/// async closure's type `wrapped`, or by its own only where nothing generic stands for it; a sync
+/// closure the same strict way (`resolve`'s `(T) => void` stands for no sync callback the user
+/// stores).
+pub(super) fn lit_matches(cx: &Ctx, wrapped: Option<TyId>, sync: bool, l: TyId, t: TyId) -> bool {
+    match wrapped {
+        Some(inner) => {
+            types::may_be(cx, inner, t)
+                || (!types::mentions_param(cx, t) && types::may_be(cx, l, t))
+        }
+        None if sync => !types::mentions_param(cx, t) && types::may_be(cx, l, t),
+        None => types::may_be(cx, l, t),
+    }
+}
