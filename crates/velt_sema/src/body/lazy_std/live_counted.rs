@@ -48,6 +48,9 @@ fn note_cycles(cx: &mut Ctx) {
     if cx.lazy.live.present & Construct::Cycles.bit() != 0 || !crate::body::lazy_std::lowers(cx) {
         return;
     }
+    if cx.units_walk.settled.no_collector {
+        return;
+    }
     let live = &cx.lazy.live;
     let now = (
         (live.adts.len(), cx.impls.len(), cx.lazy.dyn_held.len()),
@@ -195,6 +198,11 @@ fn classes_in(cx: &Ctx, held_by: &Implementers, mut todo: Vec<TyId>) -> (Vec<Def
     let mut parts = FxHashSet::default();
     while let Some(t) = todo.pop() {
         if !seen.insert(t) {
+            continue;
+        }
+        // A record with named members is a brand of its record, which lowering sees.
+        if let Some(base) = cx.brand_base(t) {
+            todo.push(base);
             continue;
         }
         let kind = cx.ty.kind(t);

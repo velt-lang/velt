@@ -48,9 +48,17 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// Before a call of a C function the program declares (`std`: std declares it, or the code
     /// is std's), in a program that notes `foreignLoop`: the module lock the foreign loop's code
     /// holds goes (sched_foreign_loop.velt `beforeC`), so the loop never waits in C with it.
-    pub(super) fn foreign_before_c(&mut self, std: bool) {
-        if !std && self.cx.std_used("foreignLoop") {
-            hooks::sched_foreign_before_c(self).emit(self);
+    /// What it answers is [`Self::foreign_after_c`]'s, once the call returned.
+    pub(super) fn foreign_before_c(&mut self, std: bool) -> Option<Operand> {
+        let used = !std && self.cx.std_used("foreignLoop");
+        used.then(|| hooks::sched_foreign_before_c(self).emit(self).op())
+    }
+
+    /// The C call that [`Self::foreign_before_c`] answered `had` for returned: the loop's code holds
+    /// the module lock again if it did (`afterC`).
+    pub(super) fn foreign_after_c(&mut self, had: Option<Operand>) {
+        if let Some(had) = had {
+            hooks::sched_foreign_after_c(self, ty::U8::arg(had)).emit(self);
         }
     }
 

@@ -158,10 +158,9 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         // `@variant`: the argument shows the call can take the plainer function.
-        let d = match &self.cx.fn_info(d).variant {
-            Some(v) if v.passes(args) => v.plain,
-            _ => d,
-        };
+        let d = (self.cx.fn_info(d).variants.iter())
+            .find(|v| v.passes(args))
+            .map_or(d, |v| v.plain);
         if let Some(decl) = self.cx.fn_info(d).intrinsic {
             return self.intrinsic_call(d, decl, type_args, args, exp, span);
         }

@@ -138,6 +138,7 @@ impl FnCx<'_, '_> {
         if self.may_have_changed(l) {
             self.f.tested.stale.insert(l);
         }
+        self.note_write_passed_on(l);
     }
 
     /// `b` runs after the tests that gave `facts` (`this.q && this.clear()`).
@@ -505,10 +506,10 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `l` a checked copy (`checked_copies`) of a value that may have changed since a test
-    /// before the copy narrowed it to members of its union? An awaited one is only narrowed by
-    /// tests of its own.
+    /// before the copy narrowed it to members of its union? An awaited one, and one of a path that
+    /// a write narrowed, is only narrowed by tests of its own.
     pub(crate) fn is_unsure_copy(&self, l: LocalId) -> bool {
-        self.is_checked_copy(l) && !self.is_awaited_local(l)
+        self.is_checked_copy(l) && !self.is_awaited_local(l) && !self.is_written_copy(l)
     }
 
     /// `base`, a variable whose payload is read: with `checked`, as itself seen through a

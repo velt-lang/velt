@@ -205,3 +205,14 @@ fn a_lockfile_the_install_writes_needs_no_second_build() {
         "the lockfile the build wrote"
     );
 }
+
+/// A save that changed no code says so; the number stays where scripts read it.
+#[test]
+fn a_swap_of_nothing_says_the_code_is_the_same() {
+    assert_eq!(
+        super::swapped(0),
+        "hot-swapped 0 functions (the code is the same)"
+    );
+    assert_eq!(super::swapped(1), "hot-swapped 1 function");
+    assert_eq!(super::swapped(12), "hot-swapped 12 functions");
+}

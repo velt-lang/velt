@@ -13,8 +13,20 @@ use super::drops::Carried;
 use super::error_exits::ExitTo;
 use super::frozen_mark::UncaughtVia;
 use super::operand::proj;
-use super::{cint, ice, unit, FnLower, ScopeKind};
+use super::{cint, ice, record, unit, Cx, FnLower, ScopeKind};
 use crate::vir::{self, Operand, Place, Proj, Rvalue, Ty};
+
+impl Cx<'_> {
+    /// Does a method of `Map` or `Set`, or an override of one, throw `err`?
+    pub(in crate::lower) fn collection_method_throws(&self, err: TyId) -> bool {
+        record::answer("collection_method_throws", err, |o| {
+            self.hir.all_defs(o).iter().any(|d| {
+                matches!(d, hir::Def::Fn(f) if f.throws == Some(err)
+                    && velt_common::own_collections::is_collection_method(&f.name))
+            })
+        })
+    }
+}
 
 impl FnLower<'_, '_> {
     /// Send an owned error value of concrete type `from` to the innermost handler or return it.
@@ -29,7 +41,13 @@ impl FnLower<'_, '_> {
                 ScopeKind::Uncaught => Some(None),
                 _ => None,
             });
-        if let Some(None) = handler {
+        let to = match handler {
+            Some(None) => return self.uncaught_error(err, from),
+            Some(Some((_, _, _, ty))) => Some(ty),
+            // What its type says, also where it was found to throw nothing (`own_error`).
+            None => self.throws.or(self.never_throws),
+        };
+        if self.of_own_collection(from, to) {
             return self.uncaught_error(err, from);
         }
         if let Some(Some((depth, handler, slot, ty))) = handler {
@@ -138,6 +156,17 @@ impl FnLower<'_, '_> {
             Some(_) => self.throws,
             None => self.own_error(err),
         }
+    }
+
+    /// Is `from` an error only a program's override of a method of `Map` or `Set` throws, in a std
+    /// function that calls the method on a collection of its own? By the method's type the call may
+    /// throw it, but no override runs, and `to`, where errors go here, leaves it out (velt_common
+    /// `calls_own_collection`).
+    fn of_own_collection(&mut self, from: TyId, to: Option<TyId>) -> bool {
+        let std = matches!(self.cx.cur_def.map(|d| self.cx.hir.def(d)), Some(hir::Def::Fn(f))
+            if f.name.starts_with("std/"));
+        std && !to.is_some_and(|t| self.takes_error(t, from))
+            && self.cx.collection_method_throws(from)
     }
 
     /// An error that leaves a module state initializer (`ScopeKind::Uncaught`): print

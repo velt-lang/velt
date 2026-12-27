@@ -149,8 +149,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let callee = vir::Callee::ptr(target, tys, vret);
         let dest = (vret != Ty::Unit).then(|| self.temp(vret));
         let std = self.in_std();
-        self.foreign_before_c(std);
+        let had = self.foreign_before_c(std);
         self.call(callee, ops, dest.map(Place::local), false);
+        self.foreign_after_c(had);
         let Some(d) = dest else {
             return unit();
         };
