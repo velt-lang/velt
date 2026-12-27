@@ -72,6 +72,8 @@ fn an_installed_toolchain_makes_the_unit_with_packages_once() {
             ("VELT_UNITS_PACKAGES", "all"),
             ("VELT_UNITS_SAY", "1"),
             ("VELT_CACHE_WARM", "on"),
+            // Makers with the priority of any process (tests/unit_makers).
+            ("VELT_UNDER_LOAD", "1"),
             ("CI", ""),
         ];
         let o = velt_with(
@@ -210,6 +212,8 @@ fn a_unit_with_packages_leaves_the_toolchain_s_in_use() {
             ("VELT_UNITS_PACKAGES", "all"),
             ("VELT_UNITS_SAY", "1"),
             ("VELT_CACHE_WARM", "on"),
+            // Makers with the priority of any process (tests/unit_makers).
+            ("VELT_UNDER_LOAD", "1"),
             ("CI", ""),
         ];
         let dir = work.join(program);
