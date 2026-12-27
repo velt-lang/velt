@@ -8,6 +8,10 @@ mkdir -p "hooks-$arm"
 cp -a --reflink=auto install "$arm"
 if [[ $arm == solo ]]; then python3 facts.py specialize; fi
 if [[ $arm == rule ]]; then export IMPORT_OUT="$D/hooks-$arm"; fi
+if [[ $arm == rare ]]; then
+    python3 rare_source.py source
+    export RARE_READER=1
+fi
 if [[ $arm == word ]]; then
     python3 word.py source
     export IMPORT_OUT="$D/hooks-$arm" FACT_READER=1

@@ -9,7 +9,9 @@ if [[ -n ${IR_DIR:-} && " $* " == *" -x ir "* && " $* " == *" - "* ]]; then
         set -- -O3 "$@"
         # emit_parts_object sets size attributes separately from the clang flag.
         sed -i '/^attributes /s/ minsize optsize//g' "$f.ll"
-        if [[ -n ${HOT_OUT:-} ]]; then
+        if [[ -n ${RARE_READER:-} ]]; then
+            python3 "$D/rare_source.py" read "$f.ll"
+        elif [[ -n ${HOT_OUT:-} ]]; then
             python3 "$D/hot.py" prep "$f.ll" "$HOT_OUT"
         elif [[ -n ${IMPORT_OUT:-} ]]; then
             if [[ -n ${FACT_READER:-} ]]; then
