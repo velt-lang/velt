@@ -298,11 +298,11 @@ impl Session {
         self.diagnostics.iter().any(|d| d.is_error())
     }
 
-    /// All diagnostics rendered, separated by one blank line (empty if none), after what is to be
-    /// said of packages of another release that have errors.
+    /// All diagnostics rendered, separated by one blank line (empty if none), and after them, where a
+    /// terminal shows it, what is to be said of packages of another release that have errors.
     pub fn render_diagnostics(&self) -> String {
-        let mut parts = other_release::said(self);
-        parts.extend(self.diagnostics.iter().map(|d| d.render(&self.sm)));
+        let errors = self.diagnostics.iter().map(|d| d.render(&self.sm));
+        let parts: Vec<String> = errors.chain(other_release::said(self)).collect();
         parts.join("\n\n")
     }
 
