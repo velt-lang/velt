@@ -30,7 +30,15 @@ impl LockChanges {
         }
         let mut found = vec![];
         let mut memo = ask.memo(true);
-        changes(cx, f, &roots, none.1, 0, &mut memo, &mut found);
+        changes(
+            cx,
+            f,
+            &roots,
+            &FxHashMap::default(),
+            0,
+            &mut memo,
+            &mut found,
+        );
         // (What the first walk found and this one didn't is somewhere in it.)
         match found.is_empty() {
             true => vec![f.span],
