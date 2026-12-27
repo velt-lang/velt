@@ -39,8 +39,9 @@ try {
   nothing out, so the body can't call a function value outside a `try`. In a function type it is a
   compile error: any function of that shape may be stored there.
 - **Promises** are `Promise<T>`. `Promise<T, E>`, `new Promise<T, E>` and
-  `Promise.withResolvers<T, E>` are compile errors with the type to write; `scripts/promise-errors`
-  rewrites a project.
+  `Promise.withResolvers<T, E>` build with a warning that has the type to write, so that a package can
+  be written for this version and the one before; the next version refuses them.
+  `scripts/promise-errors` rewrites a project.
 - **Rejection handlers** get what a `catch` would. `(e: HttpError) => …` is taken too: another reason
   rejects the promise with a `TypeError` whose `cause` is that reason.
 
@@ -91,4 +92,4 @@ promise's slot has room for an error only where a promise of its type can reject
 
 A runtime fault (an index out of range, a division by zero, `x!` of `null`) is a panic, not an error:
 no `catch` takes it. The faults Node reports as a `TypeError` in what is done with an `any` are errors
-that a `catch` of the same function takes.
+like any other: a `catch` of the function takes them, or one further up the calls.

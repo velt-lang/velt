@@ -1049,13 +1049,12 @@ functions with a written clause.
   or logical assignment, `++`/`--`, and the writes `Object.assign`, `Object.defineProperty` and
   destructuring make): `if (IsFrozen(o)) frozenWriteError("f")` (`frozenDefineError` for a
   definition), std/lang/hooks/frozen.velt, Node's `TypeError`. A call of one of that file's
-  functions from a user module's body is a runtime fault (q105): sema adds it to no throws set,
-  and lowering throws its `TypeError` to the innermost `catch` of the same function that takes
-  one, and anywhere else ends the process with Node's `Uncaught TypeError: …` report, as for a
-  call through `any` that holds no function (#1422). A write through `any` (`AnySet`), or through
+  functions from a user module's body throws its `TypeError` like any other error: to a `catch` around
+  it, or one further up the calls, and where there is none the process ends with Node's
+  `Uncaught TypeError: …` report, as for a call through `any` that holds no function (#1422). A write through `any` (`AnySet`), or through
   a record view of an object an `any` holds (`RecordViewSet`), reaches a freezable type's object
   through its write glue, which tests the mark too: the field is left as it was and the write's
-  call site throws the same `TypeError` as a runtime fault (a type a program writes only that way is
+  call site throws the same `TypeError` (a type a program writes only that way is
   freezable too). An `AnySet` of type `bool` (std's `anyTrySet`, the write `Reflect.set` makes) is
   `false` there instead. A key with only a getter refuses a write the same way (#6177). Of type `string`
   it is the message. The test before a typed write is
