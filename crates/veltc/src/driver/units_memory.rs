@@ -48,6 +48,9 @@ fn memory() -> Memory {
 /// What the memory limits of the control groups this process is in (`of`: /proc/self/cgroup) leave
 /// of it, below `root` (/sys/fs/cgroup): its own group's, and of those around it. `None` without a
 /// limit. In a container its own group is often `root` itself, whatever the path says.
+///
+/// What a group has used counts the files its programs read, which the kernel keeps while nobody needs
+/// the memory: they are taken off ([`kept_files`]). `MemAvailable` leaves them out too.
 #[cfg(any(target_os = "linux", test))]
 fn limits_leave(root: &std::path::Path, of: &str) -> Option<u64> {
     let read = |p: std::path::PathBuf| -> Option<u64> {
@@ -61,12 +64,19 @@ fn limits_leave(root: &std::path::Path, of: &str) -> Option<u64> {
         let (Some(controllers), Some(path)) = (parts.next(), parts.next()) else {
             continue;
         };
-        let (base, limit, used) = match controllers {
-            "" => (root.to_path_buf(), "memory.max", "memory.current"),
+        let (base, limit, used, files) = match controllers {
+            "" => (
+                root.to_path_buf(),
+                "memory.max",
+                "memory.current",
+                ["inactive_file", "active_file"],
+            ),
+            // Its own names without `total_` leave out the groups within, which the use counts.
             c if c.split(',').any(|c| c == "memory") => (
                 root.join("memory"),
                 "memory.limit_in_bytes",
                 "memory.usage_in_bytes",
+                ["total_inactive_file", "total_active_file"],
             ),
             _ => continue,
         };
@@ -75,11 +85,28 @@ fn limits_leave(root: &std::path::Path, of: &str) -> Option<u64> {
             let Some(limit) = read(group.join(limit)) else {
                 continue;
             };
-            let left = limit.saturating_sub(read(group.join(used)).unwrap_or(0));
+            let stat = std::fs::read_to_string(group.join("memory.stat")).unwrap_or_default();
+            let used = read(group.join(used)).unwrap_or(0);
+            let used = used.saturating_sub(kept_files(&stat, files));
+            let left = limit.saturating_sub(used);
             least = Some(least.map_or(left, |l| l.min(left)));
         }
     }
     least
+}
+
+/// The bytes of the files the kernel keeps for a group, by the `names` its `memory.stat` has them
+/// under; 0 where it doesn't say.
+#[cfg(any(target_os = "linux", test))]
+fn kept_files(stat: &str, names: [&str; 2]) -> u64 {
+    let of = |name: &str| -> Option<u64> {
+        let mut lines = stat.lines().filter_map(|l| l.split_once(' '));
+        lines.find(|l| l.0 == name)?.1.trim().parse().ok()
+    };
+    names
+        .into_iter()
+        .filter_map(of)
+        .fold(0, u64::saturating_add)
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -176,6 +203,52 @@ mod tests {
         put("memory/j/memory.usage_in_bytes", "100\n");
         let of = "3:cpu,cpuacct:/j\n2:memory:/j\n1:name=systemd:/j\n";
         assert_eq!(limits_leave(tmp.path(), of), Some(600));
+    }
+
+    /// Files that were read fill a container's memory until somebody needs it: they leave it
+    /// free. What its programs have doesn't.
+    #[test]
+    fn files_a_container_read_are_no_use_of_its_memory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let put = |path: &str, text: &str| {
+            let path = tmp.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let left = |of: &str| limits_leave(tmp.path(), of);
+        // Version 2: 900 used, 850 of it files.
+        put("a/b/memory.max", "1000\n");
+        put("a/b/memory.current", "900\n");
+        assert_eq!(left("0::/a/b\n"), Some(100));
+        let stat = "anon 40\nfile 860\nshmem 10\ninactive_file 600\nactive_file 250\n";
+        put("a/b/memory.stat", stat);
+        assert_eq!(left("0::/a/b\n"), Some(950));
+        // The group around it is the tighter one, and its programs have the memory.
+        put("a/memory.max", "2000\n");
+        put("a/memory.current", "1900\n");
+        put(
+            "a/memory.stat",
+            "anon 1800\ninactive_file 60\nactive_file 40\n",
+        );
+        assert_eq!(left("0::/a/b\n"), Some(200));
+        // Counted a moment apart, the files may be more than the use.
+        put("a/b/memory.current", "800\n");
+        assert_eq!(left("0::/a/b\n"), Some(200));
+        put("a/memory.max", "max\n");
+        assert_eq!(left("0::/a/b\n"), Some(1000));
+        // Version 1, whose use counts the groups within.
+        put("memory/j/memory.limit_in_bytes", "1000\n");
+        put("memory/j/memory.usage_in_bytes", "900\n");
+        put(
+            "memory/j/memory.stat",
+            "cache 860\ninactive_file 1\nactive_file 1\ntotal_inactive_file 600\ntotal_active_file 250\n",
+        );
+        assert_eq!(left("2:memory:/j\n"), Some(950));
+        put(
+            "memory/j/memory.stat",
+            "total_inactive_file 10\ntotal_active_file 0\n",
+        );
+        assert_eq!(left("2:memory:/j\n"), Some(110));
     }
 
     /// This system says something.
