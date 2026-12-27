@@ -419,8 +419,18 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // `charCodeAt`'s translation (#2816): the per-thread cache of the last translations, an entry
     // valid under `STR_EPOCH` alone (rt_abi.md "Breadcrumbs").
     ("lang_string_positions", &["std/lang/string/positions"]),
-    // The engine of regular expressions, which reads the positions of a string that isn't ASCII.
-    (REGEX, &["std/lang/string/positions"]),
+    // The engine of regular expressions reads the positions of a string that isn't ASCII; the marks
+    // of a transfer and of a queue of drops, and where an error was thrown, are the thread's, as the
+    // TLS engine has them below.
+    (
+        REGEX,
+        &[
+            "std/lang/hooks/drop_queue",
+            "std/lang/hooks/thrown_at",
+            "std/lang/hooks/transfer",
+            "std/lang/string/positions",
+        ],
+    ),
     // The test of prebuilt hook modules: a value a program sets and the object reads.
     (
         "lang_hooks_prebuilt_probe",
