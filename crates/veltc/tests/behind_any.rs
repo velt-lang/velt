@@ -1,5 +1,5 @@
 //! Std's code for a value held as `any` is checked where a program has one, and only there
-//! (velt_sema `body/lazy_std/live_roots.rs` `gate`, `live_methods.rs`, `live_extra_keys.rs`): a `Map`
+//! (velt_sema `body/lazy_std/live_roots.rs` `gate`, `live_methods.rs`, `live_extra_keys.rs`, `live_guards.rs`): a `Map`
 //! or a `Set` alone brought in all of it, two thirds of what such a program checked.
 
 mod no_window;
@@ -49,6 +49,9 @@ fn a_small_program_checks_little_of_std() {
         ("a Map", 360, "const m = new Map<string, i64>();\nm.set(\"a\", 1);\nconsole.log(`${m.size}`);\n"),
         ("a Set", 383, "const s = new Set<string>();\ns.add(\"a\");\nconsole.log(`${s.size}`);\n"),
         ("a Map and an object type", 360, "type E = { w: string };\nconst m = new Map<string, i64>();\nconst e: E = { w: \"a\" };\nconsole.log(`${e.w} ${m.size}`);\n"),
+        ("a Record", 480, "const r: Record<string, number> = { a: 1 };\nr[\"b\"] = 2;\nconsole.log(r[\"a\"]);\n"),
+        ("a regular expression", 1190, "console.log(/a(b+)/.exec(\"abb\")?.[1] ?? \"\");\n"),
+        ("lastIndex set", 1190, "const re = /a(b+)/g;\nre.lastIndex = 1;\nconsole.log(re.exec(\"abb\")?.[1] ?? \"\");\n"),
         ("a Date", date, "const d = new Date(0);\nconsole.log(d.toISOString());\n"),
     ];
     for (what, more, source) in programs {
@@ -219,12 +222,142 @@ console.log(keyed.get(m));"#,
     ),
 ];
 
+/// What only some programs do with a regular expression or a record: extend `RegExp`, write a
+/// `lastIndex` that is no number, make a record a view of an object. Std's code for it is left out of
+/// the others, so each has to bring it in, also where the value is only ever held as `any`.
+const SELDOM: [(&str, &str, &str); 13] = [
+    (
+        "a regular expression's subclass printed",
+        r#"class Word extends RegExp { constructor(s: string) { super(s, "g"); } }
+const w = new Word("a+");
+console.log(w, new RegExp("b", "i"));
+console.log(w.exec("caat")?.[0], w.lastIndex);"#,
+        "Word /a+/g /b/i\naa 3\n",
+    ),
+    (
+        "a subclass reached only behind an any",
+        r#"class Word extends RegExp { constructor(s: string) { super(s); } }
+function make(): any { return new Word("a+"); }
+const w = make();
+console.log(w);
+console.log(w.test("caat"), w instanceof RegExp, w.constructor.name);"#,
+        "Word /a+/\ntrue true Word\n",
+    ),
+    (
+        "lastIndex through an any",
+        r#"const re = /a/g;
+const v: any = re;
+v.lastIndex = "2";
+console.log(re.exec("aabab")?.index, re.lastIndex, v.lastIndex);
+v.lastIndex = null;
+console.log(re.exec("aabab")?.index);"#,
+        "3 4 4\n0\n",
+    ),
+    (
+        "lastIndex of a number",
+        r#"const re = /a(b*)/g;
+re.lastIndex = 1;
+console.log(re.exec("abab")?.index, re.lastIndex);
+re.lastIndex = 0;
+console.log(re.exec("abab")?.[1], re.lastIndex);
+re.lastIndex -= 1;
+re.lastIndex++;
+console.log(re.lastIndex, (re.lastIndex = 3), re.lastIndex);
+const n: number = 2.5;
+re.lastIndex = n;
+console.log(re.exec("abab")?.index);"#,
+        "2 4\nb 2\n2 3 3\n2\n",
+    ),
+    (
+        "lastIndex of an any",
+        r#"const re = /a/g;
+const at: any = "1";
+re.lastIndex = at;
+console.log(re.exec("aab")?.index);
+const from: unknown = 1;
+re.lastIndex = from as number;
+console.log(re.exec("aab")?.index);"#,
+        "1\n1\n",
+    ),
+    (
+        "a subclass's lastIndex set",
+        r#"class Word extends RegExp { constructor(s: string) { super(s, "g"); } skip(n: number) { this.lastIndex = n; } }
+const w = new Word("a");
+w.skip(1);
+console.log(w.exec("aab")?.index);
+const r: RegExp = w;
+r.lastIndex = 0;
+console.log(w.exec("aab")?.index);"#,
+        "1\n0\n",
+    ),
+    (
+        "a regular expression in an any",
+        r#"const xs: any[] = [/a(b)/, 1];
+console.log(xs, String(xs[0]), xs[0].source);
+console.log("ab".replace(xs[0], "$1"));"#,
+        "[ /a(b)/, 1 ] /a(b)/ a(b)\nb\n",
+    ),
+    (
+        "a record's view copied",
+        r#"const o: any = { a: 1, b: "x" };
+const r = o as Record<string, any>;
+const c = { ...r };
+r["a"] = 2;
+console.log(c, o.a, Object.assign({}, r));"#,
+        "{ a: 1, b: 'x' } 2 { a: 2, b: 'x' }\n",
+    ),
+    (
+        "a class instance as a record",
+        r#"class P { x = 1; y = 2; }
+const o: any = new P();
+const r = o as Record<string, number>;
+const c: Record<string, number> = { ...r };
+c["x"] = 5;
+console.log(o.x, c, Object.keys(r));"#,
+        "1 { x: 5, y: 2 } [ 'x', 'y' ]\n",
+    ),
+    (
+        "a record's view as JSON",
+        r#"const o: any = { a: 1, b: [true, null] };
+const r = o as Record<string, any>;
+o.a = 3;
+console.log(JSON.stringify(r), JSON.stringify({ r }));"#,
+        "{\"a\":3,\"b\":[true,null]} {\"r\":{\"a\":3,\"b\":[true,null]}}\n",
+    ),
+    (
+        "a record reached only behind an any",
+        r#"function make(): any { const r: Record<string, number> = { a: 1 }; r["b"] = 2; return r; }
+const v = make();
+v.c = 3;
+console.log(v, { ...v }, Object.keys(v).join());"#,
+        "{ a: 1, b: 2, c: 3 } { a: 1, b: 2, c: 3 } a,b,c\n",
+    ),
+    (
+        "a record's view of a parsed object",
+        r#"const r = JSON.parse('{"a":{"b":1}}') as Record<string, any>;
+const c = { ...r, d: 2 };
+r["a"].b = 7;
+console.log(JSON.stringify(c), "d" in r);"#,
+        "{\"a\":{\"b\":7},\"d\":2} false\n",
+    ),
+    (
+        "a view read by a function of records",
+        r#"function sum(r: Record<string, number>): number { let n = 0; for (const k in r) n += r[k]; return n; }
+const o: any = { a: 1, b: 2 };
+console.log(sum(o as Record<string, number>), sum({ c: 4 }));"#,
+        "3 4\n",
+    ),
+];
+
 #[test]
 fn whatever_gets_behind_an_any_works_there() {
     let tmp = test_dir::TestDir::new();
-    for (way, source, wanted) in WAYS {
+    for (way, source, wanted) in WAYS.iter().chain(&SELDOM) {
         std::fs::write(tmp.path().join("way.velt"), source).unwrap();
-        let (said, _) = velt(tmp.path(), &["run", "way.velt"], &[]);
-        assert_eq!(said, wanted, "{way}");
+        // Checked whole, and with std from its unit, which the first of them stores.
+        for units in [&[][..], &[("VELT_UNITS", "always")]] {
+            let (said, _) = velt(tmp.path(), &["run", "way.velt"], units);
+            assert_eq!(said, *wanted, "{way} {units:?}");
+        }
     }
 }
