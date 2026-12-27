@@ -20,8 +20,7 @@ pub(super) struct HeldBy {
     /// What each holds itself, and what holds it so.
     parts: Vec<Vec<usize>>,
     holders: Vec<Vec<usize>>,
-    keys: FxHashMap<Key, Vec<usize>>,
-    keyed: Keyed,
+    alike: Alike,
     asked: FxHashMap<TyId, Asked>,
 }
 
@@ -70,9 +69,7 @@ impl HeldBy {
                 self.parts[next].push(p);
                 self.holders[p].push(next);
             }
-            for key in self.keyed.keys(cx, x) {
-                self.keys.entry(key).or_default().push(next);
-            }
+            self.alike.add(cx, x, next);
             next += 1;
         }
         at
@@ -86,14 +83,7 @@ impl HeldBy {
             return &asked.held;
         }
         asked.upto = upto;
-        let mut like: Vec<usize> = (self.keyed.keys(cx, target).iter())
-            .filter_map(|key| self.keys.get(key))
-            .flat_map(|of| &of[of.partition_point(|&x| x < from)..])
-            .copied()
-            .collect();
-        like.sort_unstable();
-        like.dedup();
-        like.retain(|&x| related(cx, self.types[x], target));
+        let mut like = self.alike.like(cx, &self.types, from, target);
         if !asked.held.is_empty() {
             let held = &asked.held;
             like.extend((from..upto).filter(|&x| self.parts[x].iter().any(|p| held.contains(p))));
@@ -104,6 +94,50 @@ impl HeldBy {
             }
         }
         &asked.held
+    }
+}
+
+/// Types by what the ones [`related`] to them share, for a caller that asks many types which those
+/// are.
+#[derive(Default)]
+pub(super) struct Alike {
+    keys: FxHashMap<Key, Vec<usize>>,
+    keyed: Keyed,
+}
+
+impl Alike {
+    pub(super) fn of(cx: &mut Ctx, types: &[TyId]) -> Alike {
+        let mut out = Alike::default();
+        for (n, &t) in types.iter().enumerate() {
+            out.add(cx, t, n);
+        }
+        out
+    }
+
+    /// Adds `t`, number `n`: the numbers grow.
+    fn add(&mut self, cx: &mut Ctx, t: TyId, n: usize) {
+        for key in self.keyed.keys(cx, t) {
+            self.keys.entry(key).or_default().push(n);
+        }
+    }
+
+    /// The numbers from `from` on of the `types` added that are [`related`] to `target`.
+    pub(super) fn like(
+        &mut self,
+        cx: &mut Ctx,
+        types: &[TyId],
+        from: usize,
+        target: TyId,
+    ) -> Vec<usize> {
+        let mut like: Vec<usize> = (self.keyed.keys(cx, target).iter())
+            .filter_map(|key| self.keys.get(key))
+            .flat_map(|of| &of[of.partition_point(|&x| x < from)..])
+            .copied()
+            .collect();
+        like.sort_unstable();
+        like.dedup();
+        like.retain(|&x| related(cx, types[x], target));
+        like
     }
 }
 
