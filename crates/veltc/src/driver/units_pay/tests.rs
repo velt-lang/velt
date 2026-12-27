@@ -8,6 +8,7 @@ fn counted(by_unit: bool, note: Note) -> Rounds {
         by_unit,
         little: false,
         not_served: false,
+        many_modules: false,
         little_by_load: false,
         guessed: true,
         much: (true, false),
@@ -169,12 +170,13 @@ fn either_way_tells_how_much_of_std_the_program_used() {
         let used = counted(by_unit, before.clone()).used(looked_at, left, ended);
         used.unwrap().text()
     };
-    assert_eq!(used(false, 815, 0, true), "w+-815");
-    assert_eq!(used(true, 67, 716, true), "u+-716");
-    assert_eq!(used(true, 0, 0, true), "u+-0");
+    assert_eq!(used(false, 815, None, true), "w+-815");
+    assert_eq!(used(true, 67, Some(716), true), "u+-716");
+    assert_eq!(used(true, 0, None, true), "u+-0");
+    // It looks at more than it leaves where its rounds start over, or most of it is generic.
+    assert_eq!(used(true, 172, Some(57), true), "u+-57");
     // The unit was not there, or was given up on the way.
-    assert_eq!(used(true, 815, 0, true), "w+-815");
-    assert_eq!(used(true, 815, 120, true), "w+-815");
+    assert_eq!(used(true, 815, None, true), "w+-815");
     // Errors may have ended it before it had them all.
-    assert_eq!(used(false, 67, 0, false), "w--700");
+    assert_eq!(used(false, 67, None, false), "w--700");
 }

@@ -115,13 +115,15 @@ only where it builds it from the start, the same way.
 
 Whether it pays is one rule for builds and checks (`driver/units_pay.rs`, measured on #7066). What
 the unit saves is the check of the std a program reaches, and a build's lowering of it: less than
-reading the unit takes where the program uses few of std's functions. Only a check tells how many, so
-each leaves the number in a note in the build cache (`rounds/`) for the next, and each way has a limit
-of its own (`units_pay/bodies.rs`), as the two count differently: between them a program stays with
-the way it went. A first build or check, and one after an edit that brings the first regular
-expression or takes the last away (for a build also `JSON.parse` and `JSON.stringify`), goes by the
-program's load: by the unit where its own code has one, or where the load has many of std's modules,
-for a build together with an `async` function outside std, which runs on the executor.
+reading the unit takes where the program uses few of std's functions. Only a check tells how many,
+so each leaves the number in a note in the build cache (`rounds/`) for the next, and each way has a
+limit of its own (`units_pay/bodies.rs`), as the two count differently: between them a program stays
+with the way it went. One that loads very many of std's modules goes by the unit whatever it uses of
+them, as a whole build or check loads them all. A first build or check, and one after an edit that
+brings the first regular expression or takes the last away (for a build also `JSON.parse` and
+`JSON.stringify`), goes by the program's load: by the unit where its own code has one, or where the
+load has many of std's modules, for a build together with an `async` function outside std, which
+runs on the executor.
 
 One whose check starts over many times costs more by the unit, a check alone when it takes over twice
 the rounds of a whole one, so the note has the rounds too. A large program goes by the unit only once
