@@ -1,19 +1,25 @@
 // velt/text (internal): a `RegExp`'s match made from the slots a search filled, and its groups as
 // text (regexp.velt).
 
-import { arrayWithCapacity } from "velt/lang/intrinsics";
-import { textOf, unitOf } from "velt/text/regex/offsets";
+import { arrayWithCapacity, hookCall, inline, strByteLen, strLen } from "velt/lang/intrinsics";
 import { RegExpMatch } from "velt/text/regex/regexp_match";
 import { freeWords, slotAt, wordsIn } from "velt/text/regex/words";
+
+/** The code unit of the position at byte `at` of `s`: the byte itself in an ASCII text, which is told
+ * here, as a call for it costs a short search 7 %. */
+@inline("always")
+function unitAt(s: string, at: u64): number {
+  return (strLen(s) == strByteLen(s) ? at : hookCall("regex_unit", s, at) as u64) as number;
+}
 
 /** The first match's index for `search`, consuming its block of slots. */
 export function indexOfMatch(s: string, list: u64): number {
   if (list == 0) {
     return -1;
   }
-  const start = slotAt(list, 0) as usize;
+  const start = slotAt(list, 0) as u64;
   freeWords(list);
-  return unitOf(s, start) as number;
+  return unitAt(s, start);
 }
 
 /** The texts for `split` and non-global `match`, consuming their block of slots. */
@@ -22,7 +28,7 @@ export function textsOf(s: string, list: u64): string[] {
   const out: string[] = arrayWithCapacity(n / 2);
   for (let k: usize = 0; k < n; k += 2) {
     const from = slotAt(list, k);
-    out.push(from < 0 ? "" : textOf(s, from as usize, slotAt(list, k + 1) as usize));
+    out.push(from < 0 ? "" : hookCall("regex_text", s, from as u64, slotAt(list, k + 1) as u64));
   }
   freeWords(list);
   return out;
@@ -36,15 +42,15 @@ export function matchOf(names: string[], s: string, list: u64, at: usize): RegEx
   for (let g: usize = 1; g <= n; g++) {
     const from = slotAt(list, at + 2 * g);
     captures.push(
-      from < 0 ? null : textOf(s, from as usize, slotAt(list, at + 2 * g + 1) as usize),
+      from < 0 ? null : hookCall("regex_text", s, from as u64, slotAt(list, at + 2 * g + 1) as u64),
     );
   }
-  const start = slotAt(list, at) as usize;
-  const end = slotAt(list, at + 1) as usize;
+  const start = slotAt(list, at) as u64;
+  const end = slotAt(list, at + 1) as u64;
   return new RegExpMatch(
-    unitOf(s, start) as number,
-    unitOf(s, end) as number,
-    textOf(s, start, end),
+    unitAt(s, start),
+    unitAt(s, end),
+    hookCall("regex_text", s, start, end),
     captures,
     names.clone(),
     s.clone(),
