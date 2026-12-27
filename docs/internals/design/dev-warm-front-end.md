@@ -163,6 +163,10 @@ running program's objects by these names, so its seed has no numbers. And a chec
 of std's types in the table, so only types whose definitions a start's names mention are spelled
 (`boxing/seed/wanted.rs`).
 
+An edit that adds a closure, or a table of a class or an implementation, takes no pass for that alone: the
+trace glue, which looks through them, is built when every other function of the pass is
+(`late_answers/traces.rs`). A class the edit makes counted takes one.
+
 An edit that takes the last weak map costs one more pass, which finds that no closure's environment is
 traced. `velt clean --cache` or `VELT_BUILD_CACHE=off` gives a
 build from nothing at any time.

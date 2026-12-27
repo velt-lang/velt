@@ -229,6 +229,10 @@ fn lower_passes<'h>(
         cx.entry_no_steps = entry_no_steps;
         cx.facts_only = facts_only;
         cx.may_sketch = facts_only && may_sketch;
+        // Not where the pass's context or its types are kept for a later version.
+        cx.traces.on = !keep && !want_seed;
+        let by_glue = |seed: &super::CountedSeed| seed.glue_makes_traced();
+        cx.traces.keeps = pass > 0 || opts.counted_seed.is_some_and(by_glue);
         cx.late.on = facts_only;
         // The collector's lowering reads the cycle-capable set (`Cx::tracked_class`): a program
         // that has it computes the set on every pass (`ClosedCycles`).
@@ -282,6 +286,11 @@ fn lower_passes<'h>(
         while cx.build_iface_glues() {
             cx.drain(true);
         }
+        cx.traces.last = true;
+        cx.drain(true);
+        while cx.build_iface_glues() || cx.traces_again() {
+            cx.drain(true);
+        }
         cx.build_fn_tables();
         lower_profile::end_pass(pass, pass_start.elapsed());
         cx.shapes_close();
@@ -295,6 +304,7 @@ fn lower_passes<'h>(
             continue;
         }
         let mut next = cx.close_boxing();
+        let too_early = cx.with_traced(&mut counted, &next);
         // Not where the pass's context or its types are kept for a later version.
         if next != counted && !keep && !want_seed && !seeded {
             if let Some(complete) = cx.kept_but_interior(&next) {
@@ -333,6 +343,16 @@ fn lower_passes<'h>(
             // Only a lock shared by value, an error, is never counted: the pass again, whole.
             may_sketch = false;
             again(pass, "a lock shared by value is never counted");
+            handed = Handed::take(&mut cx);
+            types = cx.types;
+            continue;
+        }
+        if let (true, Some(e)) = (next == counted, too_early) {
+            again(
+                pass,
+                &format!("asked before the program's closures were known: {e:?}"),
+            );
+            record::stop();
             handed = Handed::take(&mut cx);
             types = cx.types;
             continue;
@@ -446,6 +466,7 @@ fn lower_passes<'h>(
                         let mut start = cx.start(&next);
                         (start.started, start.for_build) = (seeded, true);
                         start.asks = asks;
+                        start.note_glue(cx.traces.made);
                         Some(start)
                     }
                 }
