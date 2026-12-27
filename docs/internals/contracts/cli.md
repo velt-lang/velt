@@ -11,7 +11,7 @@ velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|revi
 velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [-v]
 velt check --std [--json] [-v]
 velt dev   [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--locked] [-v] [--timings] [-- <program args>...]
-velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--jobs <n> | -j <n>] [--no-cache] [--no-fallback] [--watch]
+velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--jobs <n> | -j <n>] [--no-cache] [--no-fallback] [--watch] [-v]
 velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] --no-run [--json]
 velt new   <name> [--template app|cli|api|websocket|lib] [--lib]
 velt init  [--template <t>] [--name <name>] [--force]
