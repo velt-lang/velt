@@ -17,7 +17,7 @@
 //! file that must not be there: of ten commands in a row, or at once, one starts something. Its
 //! name is of this compiler and std, so another velt or an edit starts anew. A mark says
 //! *started* for as long as making a unit may take, so a maker that was killed, or a machine
-//! switched off, is tried again soon; or, for a day, that the unit could not be made. A maker that
+//! switched off, is tried again soon ([`Mark::ended`]); or, for a day, that the unit could not be made. A maker that
 //! ends without the unit and with nothing known against it (the toolchain's directory was replaced
 //! while it read std) says that it *failed*, and the next command starts one more; that one's mark
 //! stands as if it still worked, so one that fails each time isn't started by every command.
@@ -46,6 +46,9 @@ pub(super) const TIME_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// How long a mark that says a maker was started keeps others from starting: it has ended by then.
 const STARTED_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// How long a maker has to take the lock: one whose mark is older and who holds none has ended.
+const TAKES_THE_LOCK: Duration = Duration::from_secs(30);
 
 /// How long one does whose maker reached its time limit: a machine this slow isn't kept busy.
 const SLOW_FOR: Duration = Duration::from_secs(60 * 60);
@@ -326,6 +329,8 @@ enum Found {
     Old,
     /// A maker failed for what may have been that once.
     Failed,
+    /// A maker ended without a word, and the next one is this of the [`TRIES`].
+    Ended(&'static str),
 }
 
 /// How the text of a mark begins that says the unit could not be made.
@@ -340,6 +345,10 @@ const FAILED: &str = "failed";
 /// How the mark of a maker begins that is started after one that [`FAILED`].
 const AGAIN: &str = "started again";
 
+/// How the marks of the makers begin that are started one after the other when each ended without a word:
+/// killed, the machine switched off. After the last one the mark stands for its time ([`STARTED_FOR`]).
+const TRIES: [&str; 3] = ["started", "started 2", "started 3"];
+
 const STARTED: &str = "another velt was started for it";
 
 impl Mark {
@@ -352,13 +361,14 @@ impl Mark {
         let found = self.found();
         let how = match found {
             Found::Failed => AGAIN,
-            _ => "started",
+            Found::Ended(next) => next,
+            _ => TRIES[0],
         };
         match found {
             Found::Stands(why) => return Err(why),
             // When two find it old, the second may take away the mark the first made: then both
             // start, and the lock lets one work.
-            Found::Old | Found::Failed => self.remove(),
+            Found::Old | Found::Failed | Found::Ended(_) => self.remove(),
             Found::None => {}
         }
         let text = format!("{how}\n{}\n", crate::commands::version::version_line());
@@ -394,9 +404,27 @@ impl Mark {
             },
             false if age < STARTED_FOR => match text.starts_with(FAILED) {
                 true => Found::Failed,
-                false => Found::Stands(STARTED.into()),
+                false => match self.ended(&text, age) {
+                    Some(next) => Found::Ended(next),
+                    None => Found::Stands(STARTED.into()),
+                },
             },
             _ => Found::Old,
+        }
+    }
+
+    /// The first line of the next maker's mark, when the one that this mark, `text`, is of has ended
+    /// without a word and wasn't the last of the [`TRIES`]. The system takes the lock back however a
+    /// maker ends.
+    fn ended(&self, text: &str, age: Duration) -> Option<&'static str> {
+        let tried = TRIES.iter().position(|t| text.lines().next() == Some(t))?;
+        let next = TRIES.get(tried + 1)?;
+        if age < TAKES_THE_LOCK {
+            return None;
+        }
+        match std::fs::File::open(self.dir().ok()?.join(LOCK)) {
+            Ok(lock) => lock.try_lock().is_ok().then_some(*next),
+            Err(e) => (e.kind() == std::io::ErrorKind::NotFound).then_some(*next),
         }
     }
 
@@ -474,6 +502,41 @@ mod tests {
         assert!(!mark.is_second());
         // Another unit has a mark of its own.
         assert_eq!(Mark(dir.path().join("b.mark")).start(), Ok(()));
+    }
+
+    /// A maker that was killed holds no lock: the next command starts another, three in all, and one that
+    /// works is left alone.
+    #[test]
+    fn a_maker_that_ended_without_a_word_is_followed_by_two_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let mark = Mark(dir.path().join("a.mark"));
+        let stands = Err(STARTED.to_string());
+        let old = TAKES_THE_LOCK + Duration::from_secs(1);
+        assert_eq!(mark.start(), Ok(()));
+        // It may not have taken the lock yet.
+        assert_eq!(mark.start(), stands);
+        let lock = std::fs::File::create(dir.path().join(LOCK)).unwrap();
+        lock.lock().unwrap();
+        aged(&mark, old);
+        assert_eq!(mark.start(), stands);
+        drop(lock);
+        assert_eq!(mark.start(), Ok(()));
+        assert_eq!(mark.start(), stands);
+        // Without the file of the lock nobody holds it.
+        std::fs::remove_file(dir.path().join(LOCK)).unwrap();
+        aged(&mark, old);
+        assert_eq!(mark.start(), Ok(()));
+        aged(&mark, old);
+        assert_eq!(mark.start(), stands);
+        aged(&mark, STARTED_FOR + Duration::from_secs(1));
+        assert_eq!(mark.start(), Ok(()));
+        aged(&mark, old);
+        assert_eq!(mark.start(), Ok(()));
+        // The one after a maker that failed is the last at once.
+        mark.write(FAILED, "another time");
+        assert_eq!(mark.start(), Ok(()));
+        aged(&mark, old);
+        assert_eq!(mark.start(), stands);
     }
 
     /// Of many commands at once, one starts a maker.
