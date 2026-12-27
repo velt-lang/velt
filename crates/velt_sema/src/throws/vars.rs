@@ -604,10 +604,9 @@ impl Ctx<'_> {
         self.error_union(&keep)
     }
 
-    /// Solve the variables (a fixpoint over `i ⊇ j`), fill `FnSites::solved`, and check the
-    /// function values stored as sites' types. False when the program must be checked again
-    /// with the solved sets.
-    pub(crate) fn solve_err_vars(&mut self) -> bool {
+    /// The error types each variable's set has, by the variable standing for those joined with it:
+    /// what is stored into each, and into those that flow to it.
+    pub(super) fn err_var_sets(&mut self) -> (Vec<u32>, Vec<Vec<TyId>>) {
         let n = self.fn_sites.vars.len();
         self.fn_sites.var_sets.ensure(n.saturating_sub(1) as u32);
         let reps: Vec<u32> = (0..n as u32)
@@ -634,6 +633,15 @@ impl Ctx<'_> {
                 break;
             }
         }
+        (reps, sets)
+    }
+
+    /// Solve the variables (a fixpoint over `i ⊇ j`), fill `FnSites::solved`, and check the
+    /// function values stored as sites' types. False when the program must be checked again
+    /// with the solved sets.
+    pub(crate) fn solve_err_vars(&mut self) -> bool {
+        let (reps, mut sets) = self.err_var_sets();
+        self.compare_package_vars(&reps, &sets);
         if let Some(common) = self.common_error().filter(|_| super::common::common().sets) {
             for s in sets.iter_mut().filter(|s| !s.is_empty()) {
                 *s = vec![common];

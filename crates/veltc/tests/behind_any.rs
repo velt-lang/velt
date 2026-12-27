@@ -39,6 +39,9 @@ fn std_bodies(dir: &Path, source: &str) -> usize {
 fn a_small_program_checks_little_of_std() {
     let tmp = test_dir::TestDir::new();
     let hello = std_bodies(tmp.path(), "console.log(\"hi\");\n");
+    // On Windows std finds the zone by the `TZ` of the environment, whose text it reads and searches:
+    // 323 there, 262 elsewhere.
+    let date = if cfg!(windows) { 355 } else { 290 };
     let programs = [
         ("a class", 75, "class P { constructor(public n: i64) {} }\nconst p = new P(3);\nconsole.log(`${p.n}`);\n"),
         ("split", 210, "for (const w of \"a b\".split(\" \")) { console.log(w.trim()); }\n"),
@@ -49,7 +52,7 @@ fn a_small_program_checks_little_of_std() {
         ("a Record", 480, "const r: Record<string, number> = { a: 1 };\nr[\"b\"] = 2;\nconsole.log(r[\"a\"]);\n"),
         ("a regular expression", 1190, "console.log(/a(b+)/.exec(\"abb\")?.[1] ?? \"\");\n"),
         ("lastIndex set", 1190, "const re = /a(b+)/g;\nre.lastIndex = 1;\nconsole.log(re.exec(\"abb\")?.[1] ?? \"\");\n"),
-        ("a Date", 290, "const d = new Date(0);\nconsole.log(d.toISOString());\n"),
+        ("a Date", date, "const d = new Date(0);\nconsole.log(d.toISOString());\n"),
     ];
     for (what, more, source) in programs {
         let checked = std_bodies(tmp.path(), source);

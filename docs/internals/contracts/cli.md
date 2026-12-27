@@ -809,12 +809,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   info (`.velt` file:line in debuggers and symbolizers); with Cranelift, DWARF line tables in ELF,
   Mach-O and COFF objects (the bundled `lld-link` keeps them in the `.exe`, beside the PDB; a
   build that `link.exe` links emits none, leaving function symbols).
-- Panics print `panic: <msg> at <path>:<line>:<col>` (a relative path as given
-  to the compiler; an absolute one, as another package's files have, never as it is on the machine
-  that builds: from the workspace's folder for a file of its members, `<package>/src/file.velt` for
-  one that was fetched, `<folder>/file.velt` for one of no package far from the root file (never a user's own folder),
-  `driver/shown_paths.rs`; a standard-library file as
-  `std/<path below the std root>`) and exit 101;
+- Panics print `panic: <msg> at <path>:<line>:<col>` (path as given to the compiler; a
+  standard-library file as `std/<path below the std root>`) and exit 101;
   an uncaught error prints `Uncaught <Type>[: <message>] at <throw location>` and exits 1.
 - `run` builds then executes the program with inherited stdio and **exits with the program's exit
   code**. Compiler errors → exit code 1, nothing executed. Internal compiler errors → 101.
@@ -945,6 +941,16 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   (`std-known`, as `cache std-snapshot` writes a toolchain's) when neither the cache's nor the
   toolchain's is of the std as it is now, and prints `velt: std's functions are known (<s>s)`;
   a std that doesn't check is only noted.
+  std's unit (velt_sema `units`), which it makes first where the toolchain's own doesn't serve, is
+  also made without it: a debug build (`velt build`, `run`, `test`) or a `velt check` that would
+  start from one and finds none for its std starts `velt cache make-std-unit --mark <file>`
+  (internal), detached as above, as the last thing it does
+  (`velt run`: before it runs the program). Nothing is printed of it but with `VELT_UNITS_SAY=1`.
+  One runs at a time, one is started per compiler and std in ten minutes, and a unit that could
+  not be made is tried again after a day. None is started when `$CI` is set, with
+  `VELT_CACHE_WARM=off` or `VELT_UNITS=off`, when `$VELT_BUILD_CACHE` is set and
+  `VELT_CACHE_WARM` is not `on`, or without the memory for it (2 GB available, within the
+  limits of a container; macOS: 8 GB in the machine).
 - `cache hooks --out <dir> [--target <triple>]` (additive, #3262; for packaging a release, not in
   `velt help`): compiles the object of every prebuilt hook module from the std this `velt` finds,
   for `<triple>` (default: the host) and its default CPU, and writes `<dir>/<triple>/<module
@@ -1084,6 +1090,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     `VELT_PREBUILT_HOOKS`, `VELT_CACHE_WARM` (above).
   - `VELT_KEPT_COMPARE` (a directory: each debug build writes there what the keys of its functions
     are made of, for `scripts/kept-compare.py`; it takes no function from the cache's `fn`).
+  - `VELT_UNITS`: with nothing set `velt check` and debug builds start from std's checked unit where
+    there is one for this compiler and std (the toolchain's `lib/std-unit`, or what `velt cache warm`
+    left) and the program costs less so, and say and do the same as without. `off`: they never do, and `velt cache warm` makes none. `auto`: release
+    builds do too. The other values are for tests (`docs/internals/design/build-architecture.md`).
   - `VELT_GENERATOR_TIMEOUT` (seconds one run of the source generators may take before it is
     stopped; default 30, `0`: no limit).
   - `VELT_EAGER_STD` (set: load up front the standard-library modules otherwise loaded when the

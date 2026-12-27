@@ -173,7 +173,8 @@ fn a_second_build_gives_the_code_of_the_first() {
                 .output()
                 .unwrap();
             lowerings(&out);
-            std::fs::read(dir.path().join("out.o")).unwrap()
+            let object = if cfg!(windows) { "out.obj" } else { "out.o" };
+            std::fs::read(dir.path().join(object)).unwrap()
         };
         let first = object();
         assert!(object() == first, "{program}: another code");
@@ -268,8 +269,10 @@ fn a_part_of_std_the_program_has_left_stays_for_one_build() {
         let (printed, large, _) = build(dir, &app, to);
         let (first, size, passes) = build(dir, &format!("new{i}"), to);
         assert_eq!(printed, first);
-        // In bytes: how large the rest is depends on the support library's debug information.
-        assert!(large > size + 50_000, "{large} for {size}: nothing to end");
+        // In bytes: how large the rest is depends on the support library's debug information. The
+        // code the edits leave is 580,000, 140,000 and 31,000 bytes, and on Windows the program
+        // grows by the code alone: its symbols and debug information stand beside it.
+        assert!(large > size + 20_000, "{large} for {size}: nothing to end");
         assert_eq!(build(dir, &app, to), (first.clone(), size, passes));
         // And that build leaves a start again.
         assert_eq!(build(dir, &app, to), (first, size, 1));
@@ -419,9 +422,9 @@ fn a_chain_of_edits_prints_what_first_builds_print() {
     assert!(once >= 30, "{once} of 60 builds lowered the program once");
 }
 
-/// The object [`build`] made: beside the executable, `main.exe.o`, on Windows `main.o`.
+/// The object [`build`] made: beside the executable, `main.exe.o`, on Windows `main.obj`.
 fn object(dir: &Path, app: &str) -> Vec<u8> {
-    let named = ["main.exe.o", "main.o"].map(|n| dir.join(app).join(n));
+    let named = ["main.exe.o", "main.obj"].map(|n| dir.join(app).join(n));
     std::fs::read(named.iter().find(|p| p.exists()).unwrap()).unwrap()
 }
 

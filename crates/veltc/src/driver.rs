@@ -27,15 +27,19 @@ mod optimize;
 mod options;
 mod output;
 pub(crate) mod outside;
+mod packages_left_out;
 mod pipeline;
 mod recover;
 mod sema_stage;
-mod shown_paths;
 pub(crate) mod std_known;
 mod std_load;
 mod std_summary;
+pub(crate) mod units_background;
+pub(crate) mod units_dir;
 pub(crate) mod units_key;
 mod units_lowering;
+mod units_memory;
+mod units_net;
 mod units_pay;
 mod verify_stage;
 mod vir_key;
@@ -143,6 +147,8 @@ pub struct Session {
     /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`), whose
     /// load reports again what that one did. The number of diagnostics before that load.
     pub units_unserved: Option<usize>,
+    /// How many errors of a check by units had the program checked again whole (`units_net`).
+    pub(crate) whole_again: Option<usize>,
     /// Which of the session's diagnostics the last load of the program reported: a check thrown
     /// away for a load again (`sema_stage`) takes them out, as that load reports them again.
     pub load_reported: std::ops::Range<usize>,
@@ -248,6 +254,9 @@ pub struct Session {
     /// (`crate::generate`): a changed generator rebuilds the program. The C headers of its
     /// constants and C functions too (`native::read_c_constants`, `native::c_stamp_inputs`).
     pub generator_inputs: Vec<String>,
+    /// The program or a package of it declares generated functions (`crate::generate`; std's own
+    /// aside): a check that ends with errors doesn't say in `generator_inputs` what their generators read.
+    pub declares_generated: bool,
     /// This builds a source generator host, whose generators must not reach outside the
     /// program (no I/O, clock, randomness or native code: [`check_generator_host`]).
     pub generator_build: bool,
@@ -433,8 +442,6 @@ fn lower_checked(
 
     let t = Instant::now();
     let std_root = loader::std_root();
-    let shown_paths = shown_paths::ShownPaths::new(opts.packages.as_ref(), &opts.input);
-    let shown = |path: &std::path::Path| shown_paths.of(path);
     let target = opts.target();
     let line_info = opts.has_line_info();
     // Lowering reads the source map and the counted types while the session lends its kept
@@ -449,7 +456,6 @@ fn lower_checked(
     let lower_opts = velt_vir::LowerOptions {
         source_map: Some(&sm),
         std_root: std_root.as_deref(),
-        shown: Some(&shown),
         // A debug compiler links the debug runtime, which checks that no two tasks use one
         // captured variable's cell (#916); release programs and release compilers skip it. So
         // does a source generator host under either executor: it runs no tasks, so the check would
@@ -667,6 +673,31 @@ pub fn check_with(
     scope: &CheckScope,
 ) -> Result<(), BuildError> {
     on_pipeline_thread(sess, |sess| recover::check_recovering(sess, opts, scope))
+}
+
+/// [`check_with`], with what the check looked at, as a stamped build notes it, and separately the
+/// project files (manifests, lockfile, workspace) it noted: for `velt check`, which keeps its answer
+/// until something of that changes, but not when a project file changed near the run's start
+/// (`commands/check_kept.rs`).
+pub fn check_noted(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    scope: &CheckScope,
+) -> (Result<(), BuildError>, vpm::probe::Seen, vpm::probe::Seen) {
+    let mut seen = vpm::probe::Seen::default();
+    let mut project = vpm::probe::Seen::default();
+    let checked = on_pipeline_thread(sess, |sess| {
+        let (checked, noted) = vpm::probe::record(|| {
+            // The project files on their own, then folded back in so the stamp still has them.
+            let (_, noted) = vpm::probe::record(|| stamp::note_project(opts));
+            vpm::probe::merge(noted.clone());
+            project = noted;
+            recover::check_recovering(sess, opts, scope)
+        });
+        seen = noted;
+        checked
+    });
+    (checked, seen, project)
 }
 
 /// [`check_with`] that also returns the loaded modules, for a lint of them (`velt check

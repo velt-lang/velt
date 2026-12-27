@@ -1,0 +1,2 @@
+lock_callback_state_below_std.velt:5:10: error: the function passed to `with` may use module state: it uses `marks` (through `Performance.clearMarks` -> `clearMarks`)
+lock_callback_state_below_std.velt:8:10: error: the function passed to `with` may use module state: it uses `marks` (through `Performance.getEntries` -> `entries`)
