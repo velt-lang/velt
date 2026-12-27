@@ -76,6 +76,7 @@ mod graph;
 mod held_types;
 mod hits;
 mod holds;
+mod in_lock;
 mod instances;
 mod keyed;
 mod labels;
@@ -134,6 +135,7 @@ use reports::{report_atomics, report_generators, report_mutated};
 use why::heap_reaches;
 
 pub(crate) use changes::check_crossing_changes;
+pub(super) use in_lock::LockChanges;
 pub(crate) use memo::WholeProgram;
 pub(crate) use record::record_changed_captures;
 pub(crate) use spawned::{check_changes_after_handover, check_spawned_changes};
