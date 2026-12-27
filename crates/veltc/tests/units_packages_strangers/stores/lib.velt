@@ -1,0 +1,33 @@
+export interface Entry {
+  name: string;
+  n: number;
+}
+
+export class Store {
+  private held = new Mutex({ entries: [] as Entry[], version: 0 });
+  constructor(private seen: (version: number) => void = () => {}) {}
+  add(name: string, n: number): number {
+    const version = this.held.with((s) => {
+      s.entries.push({ name, n });
+      return ++s.version;
+    });
+    this.seen(version);
+    return version;
+  }
+  sum(): number {
+    return this.held.with((s) => s.entries.reduce((a, e) => a + e.n, 0));
+  }
+  names(): string {
+    return this.held.with((s) => s.entries.map((e) => e.name).join());
+  }
+}
+
+const calls = new Mutex({ n: 0 });
+
+export function counted(by = 1): number {
+  return calls.with((s) => (s.n += by));
+}
+
+export function tally(m: Mutex<{ n: number }>, by: number): number {
+  return m.with((s) => (s.n += by));
+}

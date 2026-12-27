@@ -1,0 +1,40 @@
+export class Lru<K, V> {
+  private held = new Map<K, V>();
+  dropped = 0;
+  constructor(private size: number, private onDrop: (k: K, v: V) => void = () => {}) {}
+  get(k: K): V | undefined {
+    const v = this.held.get(k);
+    if (v !== undefined) {
+      this.held.delete(k);
+      this.held.set(k, v);
+    }
+    return v;
+  }
+  set(k: K, v: V): this {
+    this.held.delete(k);
+    this.held.set(k, v);
+    if (this.held.size > this.size) {
+      const [first, value] = [...this.held][0];
+      this.held.delete(first);
+      this.dropped++;
+      this.onDrop(first, value);
+    }
+    return this;
+  }
+  keys(): K[] {
+    return [...this.held.keys()];
+  }
+}
+
+export function memo<A, R>(f: (a: A) => R, size = 2): (a: A) => R {
+  const kept = new Lru<A, { r: R }>(size);
+  return (a) => {
+    const had = kept.get(a);
+    if (had) {
+      return had.r;
+    }
+    const r = f(a);
+    kept.set(a, { r });
+    return r;
+  };
+}

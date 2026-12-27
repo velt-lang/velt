@@ -1,0 +1,13 @@
+import { observed, readonly } from "lib";
+
+const said: string[] = [];
+const o = observed({ a: 1, b: "x" }, (k, v) => said.push(`${k}=${v}`));
+o.a = 2;
+o.b += "y";
+console.log(o.a, o.b, said.join());
+const r = readonly({ n: 1 });
+try {
+  r.n = 2;
+} catch (e) {
+  console.log((e as Error).message, r.n);
+}

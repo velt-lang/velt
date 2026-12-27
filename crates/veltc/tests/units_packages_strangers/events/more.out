@@ -1,0 +1,6 @@
+1 101
+1 103
+ok 0 103
+ok 1 failed too many
+ok 2 1
+failed getter 103

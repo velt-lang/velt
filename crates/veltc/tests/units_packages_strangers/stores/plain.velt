@@ -1,0 +1,11 @@
+import { counted, Store, tally } from "lib";
+
+const versions: number[] = [];
+const s = new Store((v) => {
+  versions.push(v);
+});
+s.add("a", 2);
+console.log(s.add("b", 3), s.sum(), s.names(), versions.join());
+console.log(counted(), counted(4));
+const m = new Mutex({ n: 1 });
+console.log(tally(m, 5), m.with((x) => x.n));

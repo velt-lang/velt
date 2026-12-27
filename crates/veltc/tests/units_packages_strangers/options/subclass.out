@@ -1,0 +1,5 @@
+{"host":"localhost","port":8080,"nested":{"deep":true},"tags":["a"]} port,nested,tags
+{"host":"localhost","port":80,"nested":{"deep":false}}
+x,y
+RangeError: port
+8

@@ -1,0 +1,16 @@
+import { mapLimit, Queue } from "lib";
+
+const q = new Queue();
+const order: number[] = [];
+const job = (n: number) => q.run(async () => {
+  await sleep((3 - n) as i64);
+  order.push(n);
+  return n * 2;
+});
+console.log((await Promise.all([job(1), job(2), job(3)])).join(), order.join(), q.most);
+console.log(
+  (await mapLimit([3, 1, 2], 2, async (n) => {
+    await sleep(n as i64);
+    return n + 1;
+  })).join(),
+);

@@ -1,0 +1,52 @@
+export class Query<T> {
+  constructor(private from: Iterable<T>) {}
+  private *kept(f: (t: T) => boolean): Generator<T> {
+    for (const t of this.from) {
+      if (f(t)) {
+        yield t;
+      }
+    }
+  }
+  private *made<U>(f: (t: T, i: number) => U): Generator<U> {
+    let i = 0;
+    for (const t of this.from) {
+      yield f(t, i++);
+    }
+  }
+  where(f: (t: T) => boolean): Query<T> {
+    return new Query<T>(this.kept(f));
+  }
+  select<U>(f: (t: T, i: number) => U): Query<U> {
+    return new Query<U>(this.made(f));
+  }
+  take(n: number): T[] {
+    const out: T[] = [];
+    for (const t of this.from) {
+      out.push(t);
+      if (out.length === n) {
+        break;
+      }
+    }
+    return out;
+  }
+  groupBy<K>(f: (t: T) => K): Map<K, T[]> {
+    const out = new Map<K, T[]>();
+    for (const t of this.from) {
+      const k = f(t);
+      const had = out.get(k);
+      if (had) {
+        had.push(t);
+      } else {
+        out.set(k, [t]);
+      }
+    }
+    return out;
+  }
+}
+
+export function* naturals(): Generator<number> {
+  let n = 0;
+  while (true) {
+    yield n++;
+  }
+}

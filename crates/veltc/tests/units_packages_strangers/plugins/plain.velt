@@ -1,0 +1,20 @@
+import { describe, has, load } from "lib";
+const h = load([
+  {
+    name: "b",
+    order: 2,
+    setup: (x) => {
+      x.b = x.a + 1;
+    },
+  },
+  {
+    name: "a",
+    order: 1,
+    setup: (x) => {
+      x.a = 1;
+      x.f = (n: number) => n * x.b;
+    },
+  },
+  { name: "none" },
+]);
+console.log(describe(h), h.f(5), has(h, "a"), has(h, "z"));

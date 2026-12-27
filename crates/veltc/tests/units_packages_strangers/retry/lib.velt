@@ -1,0 +1,42 @@
+export class RetryError extends Error {
+  tries: number;
+  constructor(tries: number, cause: unknown) {
+    super(`gave up after ${tries}`, { cause });
+    this.tries = tries;
+    this.name = "RetryError";
+  }
+}
+
+export function retry<T>(f: (n: number) => T, most = 3): T {
+  let last: unknown;
+  for (let n = 1; n <= most; n++) {
+    try {
+      return f(n);
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw new RetryError(most, last);
+}
+
+export async function retryLater<T>(f: () => Promise<T>, most = 2): Promise<T> {
+  let last: unknown;
+  for (let n = 1; n <= most; n++) {
+    try {
+      return await f();
+    } catch (e) {
+      last = e;
+    } finally {
+      ended.push(n);
+    }
+  }
+  throw new RetryError(most, last);
+}
+
+export const ended: number[] = [];
+
+export function reason(e: unknown): string {
+  return e instanceof RetryError
+    ? `${e.message}: ${reason(e.cause)}`
+    : e instanceof Error ? e.message : String(e);
+}

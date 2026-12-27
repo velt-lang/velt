@@ -1,0 +1,43 @@
+import { Lru, memo } from "lib";
+
+const said: string[] = [];
+const l = new Lru<string, number>(2, (k, v) => said.push(`${k}=${v}`));
+l.set("a", 1).set("b", 2);
+l.get("a");
+l.set("c", 3);
+console.log(l.keys().join(), said.join(), l.dropped);
+let calls = 0;
+const sq = memo((n: number) => {
+  calls++;
+  return n * n;
+});
+console.log(sq(2), sq(2), sq(3), sq(4), sq(2), calls);
+
+class Row {
+  constructor(public id: number) {}
+  get name(): string {
+    if (this.id > 2) {
+      throw new RangeError("no name " + this.id);
+    }
+    return "row" + this.id;
+  }
+}
+
+const names = memo((r: Row) => r.name);
+const rows = [new Row(1), new Row(3)];
+for (const r of rows) {
+  try {
+    console.log(names(r));
+  } catch (e) {
+    console.log(e instanceof RangeError, (e as Error).message);
+  }
+}
+const m = new Mutex({ rows: [] as number[] });
+const dropped = new Lru<number, Row>(
+  1,
+  (k, v) => m.with((s) => {
+    s.rows.push(k * 10 + v.id);
+  }),
+);
+dropped.set(1, new Row(1)).set(2, new Row(2)).set(3, new Row(3));
+console.log(m.with((s) => s.rows.join()));

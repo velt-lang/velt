@@ -1,0 +1,5 @@
+2
+3 ParseError: expected a number
+2 ParseError: expected )
+2 ParseError: unexpected 2
+{"kind":"bin","op":"*","left":{"kind":"neg","of":{"kind":"num","value":1}},"right":{"kind":"num","value":2}}

@@ -1,0 +1,9 @@
+import { count, DefaultMap, Tags } from "lib";
+const d = new DefaultMap<string, number[]>(() => []);
+d.get("a").push(1);
+d.get("a").push(2);
+console.log(d.get("a").join(), d.size, d.has("b"));
+console.log([...count("abca")].join(";"));
+const t = new Tags();
+t.add("A").add("a").add("B");
+console.log(t.size, [...t].join());

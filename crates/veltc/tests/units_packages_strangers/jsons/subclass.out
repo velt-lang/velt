@@ -1,0 +1,7 @@
+[{"$date":0},{"$date":86400000}] 1,2
+{"a":[1,null],"c":"x"} 6
+["1.50"] 2
+RangeError: debt
+TypeError: x
+[1,2] 1,2
+{"name":"n","age":3} 3

@@ -1,0 +1,9 @@
+import { log, Resource, two, withResource } from "lib";
+console.log(withResource("x", (r) => r.name + "!"), log.join());
+two(() => log.push("end"));
+console.log(log.join());
+{
+  using r = new Resource("mine");
+  log.push(r.name);
+}
+console.log(log.slice(-3).join());

@@ -1,0 +1,5 @@
+import { date, list, read, sizeOf, write } from "lib";
+const ds = [new Date(0), new Date(86400000)];
+const text = write(ds, list(date));
+console.log(text, read(text, list(date)).map((d) => d.getUTCDate()).join());
+console.log(write({ a: [1, null], b: undefined, c: "x" }), sizeOf({ a: [1, 2], b: { c: 3 } }));

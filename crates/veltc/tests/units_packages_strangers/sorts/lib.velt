@@ -1,0 +1,36 @@
+export type By<T> = (a: T, b: T) => number;
+
+export function by<T>(key: (t: T) => number | string, down = false): By<T> {
+  return (a, b) => {
+    const [x, y] = [key(a), key(b)];
+    const c =
+      typeof x === "number" && typeof y === "number"
+        ? x - y
+        : String(x) < String(y) ? -1 : String(x) > String(y) ? 1 : 0;
+    return down ? -c : c;
+  };
+}
+
+export function then<T>(...bys: By<T>[]): By<T> {
+  return (a, b) => {
+    for (const f of bys) {
+      const c = f(a, b);
+      if (c !== 0) {
+        return c;
+      }
+    }
+    return 0;
+  };
+}
+
+export function pick<T, K extends keyof T>(o: T, ...keys: K[]): Pick<T, K> {
+  const out = {} as Pick<T, K>;
+  for (const k of keys) {
+    out[k] = o[k];
+  }
+  return out;
+}
+
+export function sorted<T>(ts: readonly T[], f: By<T>): T[] {
+  return [...ts].sort(f);
+}

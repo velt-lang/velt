@@ -1,0 +1,52 @@
+import { ended, reason, retry, retryLater, RetryError } from "lib";
+console.log(
+  retry((n) => {
+    if (n < 3) {
+      throw new Error("no " + n);
+    }
+    return n;
+  }),
+);
+try {
+  retry(
+    () => {
+      throw "text";
+    },
+    2,
+  );
+} catch (e) {
+  console.log(reason(e), e instanceof RetryError && e.tries);
+}
+let n = 0;
+console.log(
+  await retryLater(async () => {
+    await null;
+    if (n++ === 0) {
+      throw new Error("first");
+    }
+    return n;
+  }),
+  ended.join(),
+);
+
+const m = new Mutex({ n: 0 });
+console.log(
+  retry(() => {
+    const n = m.with((s) => ++s.n);
+    if (n < 3) {
+      throw new Error("locked");
+    }
+    return n;
+  }),
+);
+const conf = {
+  get url(): string {
+    throw new RangeError("no url");
+  },
+};
+try {
+  retry(() => conf.url);
+} catch (e) {
+  console.log(reason(e));
+}
+await retryLater(async () => conf.url).catch((e) => console.log(reason(e), ended.length));

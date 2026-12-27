@@ -1,0 +1,75 @@
+export type Expr =
+  | { kind: "num"; value: number }
+  | { kind: "neg"; of: Expr }
+  | { kind: "bin"; op: string; left: Expr; right: Expr };
+
+export class ParseError extends Error {
+  constructor(message: string, public at: number) {
+    super(message);
+    this.name = "ParseError";
+  }
+}
+
+export function parse(text: string): Expr {
+  let i = 0;
+  const skip = () => {
+    while (text[i] === " ") {
+      i++;
+    }
+  };
+  const atom = (): Expr => {
+    skip();
+    if (text[i] === "-") {
+      i++;
+      return { kind: "neg", of: atom() };
+    }
+    if (text[i] === "(") {
+      i++;
+      const e = sum();
+      skip();
+      if (text[i++] !== ")") {
+        throw new ParseError("expected )", i - 1);
+      }
+      return e;
+    }
+    const from = i;
+    while (i < text.length && text[i] >= "0" && text[i] <= "9") {
+      i++;
+    }
+    if (from === i) {
+      throw new ParseError("expected a number", i);
+    }
+    return { kind: "num", value: Number(text.slice(from, i)) };
+  };
+  const level = (ops: string, next: () => Expr) => (): Expr => {
+    let left = next();
+    skip();
+    while (i < text.length && ops.includes(text[i])) {
+      const op = text[i++];
+      left = { kind: "bin", op, left, right: next() };
+      skip();
+    }
+    return left;
+  };
+  const product = level("*/", atom);
+  const sum = level("+-", product);
+  const e = sum();
+  if (i < text.length) {
+    throw new ParseError("unexpected " + text[i], i);
+  }
+  return e;
+}
+
+export function fold<R>(
+  e: Expr,
+  f: { num(v: number): R; neg(r: R): R; bin(op: string, a: R, b: R): R },
+): R {
+  switch (e.kind) {
+    case "num":
+      return f.num(e.value);
+    case "neg":
+      return f.neg(fold(e.of, f));
+    case "bin":
+      return f.bin(e.op, fold(e.left, f), fold(e.right, f));
+  }
+}

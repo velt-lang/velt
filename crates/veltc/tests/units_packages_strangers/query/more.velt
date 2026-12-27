@@ -1,0 +1,33 @@
+import { naturals, Query } from "lib";
+const q = new Query(naturals()).where((n) => n % 3 === 1).select((n, i) => `${i}:${n}`);
+console.log(q.take(4).join(" "));
+const g = new Query(["ab", "c", "de", "f"]).groupBy((s) => s.length);
+console.log([...g].map(([k, v]) => `${k}=${v.join("+")}`).join(";"));
+
+type P = { readonly name: string };
+const people: P[] = [
+  { name: "a" },
+  {
+    get name(): string {
+      throw new Error("hidden");
+    },
+  },
+];
+try {
+  console.log(new Query(people).select((p) => p.name).take(2).join());
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+const m = new Mutex({ n: 0 });
+console.log(
+  new Query([1, 2, 3])
+    .where(
+      (n) => m.with((s) => {
+        s.n += n;
+        return s.n > 1;
+      }),
+    )
+    .take(9)
+    .join(),
+  m.with((s) => s.n),
+);

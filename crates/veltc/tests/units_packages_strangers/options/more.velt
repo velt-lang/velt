@@ -1,0 +1,23 @@
+import { changed, defaults, merge } from "lib";
+const o = merge({ port: 8080 }, { tags: ["a"], nested: { deep: true } });
+console.log(JSON.stringify(o), changed(defaults, o).join());
+console.log(JSON.stringify(defaults));
+
+const m = new Mutex({ hosts: [] as string[] });
+const hosts = ["x", "y"].map((h) => merge({ host: h }));
+hosts.forEach(
+  (h) => m.with((s) => {
+    s.hosts.push(h.host);
+  }),
+);
+console.log(m.with((s) => s.hosts.join()));
+try {
+  const env = {
+    get port(): number {
+      throw new RangeError("port");
+    },
+  };
+  merge({ port: env.port });
+} catch (e) {
+  console.log(String(e));
+}

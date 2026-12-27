@@ -1,0 +1,27 @@
+export type Plugin = { name: string; setup?: (host: any) => void; order?: number };
+
+export function load(plugins: Plugin[]): any {
+  const host: Record<string, any> = { loaded: [] };
+  for (const p of [...plugins].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))) {
+    p.setup?.(host);
+    host.loaded.push(p.name);
+  }
+  return host;
+}
+
+export function describe(o: any): string {
+  if (Array.isArray(o)) {
+    return `[${o.map(describe).join()}]`;
+  }
+  if (typeof o === "function") {
+    return "f";
+  }
+  if (o && typeof o === "object") {
+    return `{${Object.entries(o).map(([k, v]) => `${k}:${describe(v)}`).join()}}`;
+  }
+  return typeof o === "string" ? JSON.stringify(o) : String(o);
+}
+
+export function has(o: any, key: string): boolean {
+  return key in o;
+}

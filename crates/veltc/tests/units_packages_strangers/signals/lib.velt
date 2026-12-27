@@ -1,0 +1,46 @@
+let current: (() => void) | null = null;
+
+export class Signal<T> {
+  private readers = new Set<() => void>();
+  constructor(private held: T) {}
+  get value(): T {
+    if (current) {
+      this.readers.add(current);
+    }
+    return this.held;
+  }
+  set value(v: T) {
+    if (v === this.held) {
+      return;
+    }
+    this.held = v;
+    for (const r of [...this.readers]) {
+      r();
+    }
+  }
+}
+
+export function effect(f: () => void): void {
+  const run = () => {
+    const before = current;
+    current = run;
+    try {
+      f();
+    } finally {
+      current = before;
+    }
+  };
+  run();
+}
+
+export function computed<T>(f: () => T): { readonly value: T } {
+  const s = new Signal<T | undefined>(undefined);
+  effect(() => {
+    s.value = f();
+  });
+  return {
+    get value(): T {
+      return s.value as T;
+    },
+  };
+}

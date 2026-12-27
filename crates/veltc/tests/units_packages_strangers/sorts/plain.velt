@@ -1,0 +1,11 @@
+import { by, pick, sorted, then } from "lib";
+const ps = [
+  { n: "b", a: 2 },
+  { n: "a", a: 2 },
+  { n: "c", a: 1 },
+];
+type R = { n: string; a: number };
+console.log(
+  sorted(ps, then<R>(by<R>((r) => r.a, true), by<R>((r) => r.n))).map((p) => p.n).join(""),
+);
+console.log(JSON.stringify(pick(ps[0], "a")), ps[0].n);

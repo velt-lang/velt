@@ -1,0 +1,5 @@
+2 xy a=2,b=xy
+read only 1
+2 n,n
+RangeError: bad
+12 x:6,x:12

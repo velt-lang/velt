@@ -1,0 +1,52 @@
+import { Emitter, safely } from "lib";
+const e = new Emitter<{ n: number }>();
+let sum = 0;
+const off = e.on((v) => {
+  sum += v.n;
+});
+e.once((v) => {
+  sum += v.n * 100;
+});
+console.log(e.emit({ n: 1 }), sum);
+console.log(e.emit({ n: 2 }), sum);
+off();
+console.log(safely(e, { n: 3 }), sum);
+
+const t = new Emitter<number>();
+t.on((n) => {
+  if (n > 1) {
+    throw new TypeError("too many");
+  }
+});
+console.log(safely(t, 1), safely(t, 2));
+const m = new Mutex({ seen: [] as number[] });
+t.on(
+  (n) => m.with((s) => {
+    s.seen.push(n);
+  }),
+);
+console.log(safely(t, 0), m.with((s) => s.seen.length));
+const lazy = new Emitter<{ n: number }>();
+const src = {
+  get n(): number {
+    throw new RangeError("getter");
+  },
+};
+lazy.on(() => {
+  sum += src.n;
+});
+console.log(safely(lazy, { n: 1 }), sum);
+
+class Counting<T> extends Emitter<T> {
+  count = 0;
+  override emit(v: T): number {
+    this.count++;
+    return super.emit(v) + 10;
+  }
+}
+
+const c = new Counting<number>();
+c.on((n) => {
+  sum += n;
+});
+console.log(safely(c, 5), c.count, sum);

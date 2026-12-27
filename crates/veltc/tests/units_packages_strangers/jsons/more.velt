@@ -1,0 +1,43 @@
+import { date, list, read, sizeOf, write } from "lib";
+const ds = [new Date(0), new Date(86400000)];
+const text = write(ds, list(date));
+console.log(text, read(text, list(date)).map((d) => d.getUTCDate()).join());
+console.log(write({ a: [1, null], b: undefined, c: "x" }), sizeOf({ a: [1, 2], b: { c: 3 } }));
+
+class Money {
+  constructor(public cents: number) {}
+  toJSON(): string {
+    if (this.cents < 0) {
+      throw new RangeError("debt");
+    }
+    return (this.cents / 100).toFixed(2);
+  }
+}
+
+console.log(write([new Money(150)]), sizeOf(new Money(1)));
+try {
+  write({ m: new Money(-1) });
+} catch (e) {
+  console.log(String(e));
+}
+try {
+  const o = {
+    get x(): number {
+      throw new TypeError("x");
+    },
+  };
+  console.log(sizeOf({ x: o.x }));
+} catch (e) {
+  console.log(String(e));
+}
+const m = new Mutex({ texts: [] as string[] });
+const noted = {
+  encode: (n: number) => {
+    m.with((s) => {
+      s.texts.push(String(n));
+    });
+    return n;
+  },
+  decode: (r: any) => r as number,
+};
+console.log(write([1, 2], list(noted)), m.with((s) => s.texts.join()));

@@ -1,0 +1,5 @@
+import { naturals, Query } from "lib";
+const q = new Query(naturals()).where((n) => n % 3 === 1).select((n, i) => `${i}:${n}`);
+console.log(q.take(4).join(" "));
+const g = new Query(["ab", "c", "de", "f"]).groupBy((s) => s.length);
+console.log([...g].map(([k, v]) => `${k}=${v.join("+")}`).join(";"));

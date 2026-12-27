@@ -1,0 +1,16 @@
+import { fold, parse, ParseError } from "lib";
+const calc = {
+  num: (v: number) => v,
+  neg: (r: number) => -r,
+  bin: (op: string, a: number, b: number) =>
+    (op === "+" ? a + b : op === "-" ? a - b : op === "*" ? a * b : a / b),
+};
+console.log(fold(parse("1 + 2 * -(3 - 5) / 4"), calc));
+for (const t of ["1 +", "(1", "1 2"]) {
+  try {
+    parse(t);
+  } catch (e) {
+    console.log(e instanceof ParseError && e.at, String(e));
+  }
+}
+console.log(JSON.stringify(parse("-1*2")));

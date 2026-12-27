@@ -1,0 +1,6 @@
+circle 3.1, square 4.0, square 1.0 square undefined
+TypeError: no tree
+3,4,1
+RangeError: size
+square 18.0 18
+shape NaN

@@ -1,0 +1,8 @@
+import { largest, Shape, Square } from "lib";
+const all = [Shape.of("circle", 1), Shape.of("square", 2), new Square(1)];
+console.log(all.map((s) => s.describe()).join(", "), largest(all)?.name, largest([])?.name);
+try {
+  Shape.of("tree", 1);
+} catch (e) {
+  console.log(String(e));
+}

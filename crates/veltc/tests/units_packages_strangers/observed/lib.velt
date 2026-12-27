@@ -1,0 +1,20 @@
+export function observed<T extends object>(
+  target: T,
+  seen: (key: string, value: unknown) => void,
+): T {
+  return new Proxy(target, {
+    set(t: any, key: any, value: any): boolean {
+      seen(String(key), value);
+      t[key] = value;
+      return true;
+    },
+  }) as T;
+}
+
+export function readonly<T extends object>(target: T): T {
+  return new Proxy(target, {
+    set(): boolean {
+      throw new TypeError("read only");
+    },
+  }) as T;
+}

@@ -1,0 +1,8 @@
+import { identity, Matrix, total } from "lib";
+const a = new Matrix(2, 2, (r, c) => r * 2 + c + 1);
+console.log(`${a}`, String(a.times(a)), "" + a.times(identity(2)), total([a, a]));
+try {
+  a.times(new Matrix(3, 1));
+} catch (e) {
+  console.log(e instanceof RangeError, (e as Error).message);
+}

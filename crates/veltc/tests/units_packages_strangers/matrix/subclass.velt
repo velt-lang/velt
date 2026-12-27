@@ -1,0 +1,35 @@
+import { identity, Matrix, total } from "lib";
+const a = new Matrix(2, 2, (r, c) => r * 2 + c + 1);
+console.log(`${a}`, String(a.times(a)), "" + a.times(identity(2)), total([a, a]));
+try {
+  a.times(new Matrix(3, 1));
+} catch (e) {
+  console.log(e instanceof RangeError, (e as Error).message);
+}
+
+const m = new Mutex({ calls: 0 });
+const counted = new Matrix(2, 1, (r) => m.with((s) => ++s.calls * 10 + r));
+console.log(`${counted}`, m.with((s) => s.calls));
+const by = {
+  get step(): number {
+    throw new TypeError("step");
+  },
+};
+try {
+  console.log(new Matrix(1, 1, () => by.step));
+} catch (e) {
+  console.log("caught", (e as Error).name);
+}
+a.data[0] = NaN;
+console.log(`${a}`, total([a]));
+
+class Unit extends Matrix {
+  override at(r: number, c: number): number {
+    return r === c ? 1 : 0;
+  }
+  override toString(): string {
+    return "unit";
+  }
+}
+
+console.log(`${new Unit(2, 2)}`, String(new Unit(2, 2).times(new Unit(2, 2))));

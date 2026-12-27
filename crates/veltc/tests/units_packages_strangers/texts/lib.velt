@@ -1,0 +1,22 @@
+export function html(parts: string[], ...values: unknown[]): string {
+  return parts.reduce((out, p, i) => out + escape(String(values[i - 1])) + p);
+}
+
+const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
+
+export function escape(s: string): string {
+  return s.replace(/[&<>]/g, (c) => entities[c] ?? c);
+}
+
+export function fill(text: string, of: (name: string) => string): string {
+  return text.replace(/\{(\w+)\}/g, (_, name: string) => of(name));
+}
+
+export function words(s: string): { word: string; at: number }[] {
+  return [...s.matchAll(/[a-z]+/gi)].map((m) => ({ word: m[0].toLowerCase(), at: m.index }));
+}
+
+export const title = (s: string) => s
+  .split(" ")
+  .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
+  .join(" ");

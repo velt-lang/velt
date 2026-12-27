@@ -1,0 +1,8 @@
+import { BitSet, gcd, hash } from "lib";
+const b = new BitSet().add(1).add(33).add(31);
+console.log([...b].join(), b.has(2), b.text(), hash("velt"), gcd(48, 180));
+try {
+  b.add(64);
+} catch (e) {
+  console.log(String(e));
+}

@@ -1,0 +1,28 @@
+export class DefaultMap<K, V> extends Map<K, V> {
+  constructor(private make: (k: K) => V) {
+    super();
+  }
+  override get(k: K): V {
+    const had = super.get(k);
+    if (had !== undefined) {
+      return had;
+    }
+    const v = this.make(k);
+    this.set(k, v);
+    return v;
+  }
+}
+
+export class Tags extends Set<string> {
+  override add(t: string): this {
+    return super.add(t.toLowerCase());
+  }
+}
+
+export function count<T>(ts: Iterable<T>): Map<T, number> {
+  const out = new DefaultMap<T, number>(() => 0);
+  for (const t of ts) {
+    out.set(t, out.get(t) + 1);
+  }
+  return out;
+}

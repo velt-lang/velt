@@ -1,0 +1,26 @@
+import { BitSet, gcd, hash } from "lib";
+const b = new BitSet().add(1).add(33).add(31);
+console.log([...b].join(), b.has(2), b.text(), hash("velt"), gcd(48, 180));
+try {
+  b.add(64);
+} catch (e) {
+  console.log(String(e));
+}
+
+const m = new Mutex({ sum: 0 });
+for (const n of b) {
+  m.with((s) => {
+    s.sum += n;
+  });
+}
+console.log(m.with((s) => s.sum), Math.max(...b));
+const o = {
+  get bit(): number {
+    throw new TypeError("bit");
+  },
+};
+try {
+  b.add(o.bit);
+} catch (e) {
+  console.log(String(e));
+}

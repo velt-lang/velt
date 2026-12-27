@@ -1,0 +1,47 @@
+export abstract class Shape {
+  abstract area(): number;
+  name = "shape";
+  describe(): string {
+    return `${this.name} ${this.area().toFixed(1)}`;
+  }
+  static of(kind: string, n: number): Shape {
+    switch (kind) {
+      case "circle":
+        return new Circle(n);
+      case "square":
+        return new Square(n);
+      default:
+        throw new TypeError("no " + kind);
+    }
+  }
+}
+
+export class Circle extends Shape {
+  override name = "circle";
+  constructor(private r: number) {
+    super();
+  }
+  area(): number {
+    return Math.PI * this.r ** 2;
+  }
+}
+
+export class Square extends Shape {
+  override name = "square";
+  constructor(protected side: number) {
+    super();
+  }
+  area(): number {
+    return this.side * this.side;
+  }
+}
+
+export function largest(ss: Shape[]): Shape | undefined {
+  let best: Shape | undefined;
+  for (const s of ss) {
+    if (!best || s.area() > best.area()) {
+      best = s;
+    }
+  }
+  return best;
+}

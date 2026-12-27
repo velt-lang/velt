@@ -1,0 +1,31 @@
+type Handler<T> = (value: T) => void;
+
+export class Emitter<T> {
+  private handlers: Handler<T>[] = [];
+  on(h: Handler<T>): () => void {
+    this.handlers.push(h);
+    return () => {
+      this.handlers = this.handlers.filter((x) => x !== h);
+    };
+  }
+  once(h: Handler<T>): void {
+    const off = this.on((v) => {
+      off();
+      h(v);
+    });
+  }
+  emit(v: T): number {
+    for (const h of [...this.handlers]) {
+      h(v);
+    }
+    return this.handlers.length;
+  }
+}
+
+export function safely<T>(e: Emitter<T>, v: T): string {
+  try {
+    return "ok " + e.emit(v);
+  } catch (err) {
+    return "failed " + (err instanceof Error ? err.message : String(err));
+  }
+}

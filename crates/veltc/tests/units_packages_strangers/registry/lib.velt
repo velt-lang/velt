@@ -1,0 +1,27 @@
+let made = 0;
+const all = new Map<string, () => unknown>();
+export const names: string[] = [];
+export let last = "";
+
+export function register(name: string, make: () => unknown): number {
+  all.set(name, make);
+  names.push(name);
+  last = name;
+  return ++made;
+}
+
+export function build<T>(name: string): T {
+  const make = all.get(name);
+  if (!make) {
+    throw new Error(`no ${name} of ${names.length}`);
+  }
+  return make() as T;
+}
+
+export function reset(): void {
+  all.clear();
+  names.length = 0;
+  made = 0;
+}
+
+register("zero", () => 0);

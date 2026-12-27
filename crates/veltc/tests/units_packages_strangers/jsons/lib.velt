@@ -1,0 +1,35 @@
+export interface Codec<T> {
+  encode(t: T): unknown;
+  decode(raw: any): T;
+}
+
+export const date: Codec<Date> = {
+  encode: (d) => ({ $date: d.getTime() }),
+  decode: (raw) => new Date(raw.$date),
+};
+
+export function list<T>(of: Codec<T>): Codec<T[]> {
+  return {
+    encode: (ts) => ts.map((t) => of.encode(t)),
+    decode: (raw) => raw.map((r: any) => of.decode(r)),
+  };
+}
+
+export function write<T>(t: T, codec?: Codec<T>): string {
+  return JSON.stringify(codec ? codec.encode(t) : t);
+}
+
+export function read<T>(text: string, codec: Codec<T>): T {
+  return codec.decode(JSON.parse(text));
+}
+
+export function sizeOf(o: any): number {
+  if (o === null || typeof o !== "object") {
+    return 1;
+  }
+  let n = 1;
+  for (const k of Object.keys(o)) {
+    n += sizeOf(o[k]);
+  }
+  return n;
+}

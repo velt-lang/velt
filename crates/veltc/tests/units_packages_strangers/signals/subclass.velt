@@ -1,0 +1,54 @@
+import { computed, effect, Signal } from "lib";
+
+const n = new Signal(1);
+const twice = computed(() => n.value * 2);
+const said: string[] = [];
+effect(() => {
+  said.push(`${n.value}/${twice.value}`);
+});
+n.value = 2;
+n.value = 2;
+n.value++;
+console.log(said.join(" "), twice.value);
+
+const m = new Mutex({ seen: [] as number[] });
+effect(() => {
+  const v = twice.value;
+  m.with((s) => {
+    s.seen.push(v);
+  });
+});
+n.value = 10;
+console.log(m.with((s) => s.seen.join()));
+const bad = {
+  get n(): number {
+    throw new RangeError("bad");
+  },
+};
+const flag = new Signal(false);
+effect(() => {
+  if (flag.value) {
+    said.push("" + bad.n);
+  }
+});
+try {
+  flag.value = true;
+} catch (e) {
+  console.log(String(e));
+}
+n.value = 11;
+console.log(twice.value);
+
+class Logged extends Signal<number> {
+  override get value(): number {
+    return super.value + 1000;
+  }
+  override set value(v: number) {
+    super.value = v * 2;
+  }
+}
+
+const lg = new Logged(1);
+const c2 = computed(() => lg.value);
+lg.value = 5;
+console.log(lg.value, c2.value);

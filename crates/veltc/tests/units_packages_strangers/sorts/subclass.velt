@@ -1,0 +1,48 @@
+import { by, pick, sorted, then } from "lib";
+const ps = [
+  { n: "b", a: 2 },
+  { n: "a", a: 2 },
+  { n: "c", a: 1 },
+];
+type R = { n: string; a: number };
+console.log(
+  sorted(ps, then<R>(by<R>((r) => r.a, true), by<R>((r) => r.n))).map((p) => p.n).join(""),
+);
+console.log(JSON.stringify(pick(ps[0], "a")), ps[0].n);
+
+type G = { readonly n: string; readonly a: number };
+const gs: G[] = [
+  { n: "x", a: 1 },
+  { n: "y", a: 2 },
+];
+const bad = {
+  get a(): number {
+    throw new RangeError("a");
+  },
+};
+try {
+  console.log(sorted(gs, by<G>((g) => g.a, true)).map((g) => g.n).join(), bad.a);
+} catch (e) {
+  console.log(String(e));
+}
+const m = new Mutex({ calls: 0 });
+const out = sorted(
+  [3, 1, 2],
+  (a, b) => m.with((s) => {
+    s.calls++;
+    return a - b;
+  }),
+);
+console.log(out.join(), m.with((s) => s.calls > 1));
+
+class Base {
+  constructor(public rank: number) {}
+}
+
+class Odd extends Base {
+  override rank = 99;
+}
+
+console.log(
+  sorted<Base>([new Odd(1), new Base(5)], by<Base>((b) => b.rank)).map((b) => b.rank).join(),
+);

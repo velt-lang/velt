@@ -1,0 +1,35 @@
+export class BitSet {
+  private words = new Uint32Array(2);
+  add(n: number): this {
+    if (n >= 64 || n < 0) {
+      throw new RangeError("bit " + n);
+    }
+    this.words[n >>> 5] |= 1 << (n & 31);
+    return this;
+  }
+  has(n: number): boolean {
+    return (this.words[n >>> 5] & (1 << (n & 31))) !== 0;
+  }
+  *[Symbol.iterator](): Generator<number> {
+    for (let n = 0; n < 64; n++) {
+      if (this.has(n)) {
+        yield n;
+      }
+    }
+  }
+  text(): string {
+    return [...this.words].map((w) => w.toString(16)).join(":");
+  }
+}
+
+export function hash(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  }
+  return h >>> 0;
+}
+
+export function gcd(a: number, b: number): number {
+  return b === 0 ? a : gcd(b, a % b);
+}

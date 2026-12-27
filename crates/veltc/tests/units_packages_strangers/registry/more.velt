@@ -1,0 +1,31 @@
+import { build, last, names, register, reset } from "lib";
+console.log(register("one", () => 1), last, names.join());
+console.log(build<number>("one") + build<number>("zero"));
+try {
+  build("two");
+} catch (e) {
+  console.log((e as Error).message);
+}
+reset();
+console.log(names.length, register("a", () => "A"), build<string>("a"), last);
+
+const m = new Mutex({ made: 0 });
+register("counted", () => m.with((s) => ++s.made));
+console.log(build<number>("counted"), build<number>("counted"), names.join());
+
+class Conf {
+  get port(): number {
+    throw new RangeError("unset");
+  }
+}
+
+register("port", () => new Conf().port);
+try {
+  build("port");
+} catch (e) {
+  console.log(e instanceof RangeError);
+}
+register("obj", () => ({ x: 1 }));
+const o = build<{ x: number }>("obj");
+o.x++;
+console.log(o.x, build<{ x: number }>("obj").x);

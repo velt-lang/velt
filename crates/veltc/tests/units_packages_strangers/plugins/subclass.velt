@@ -1,0 +1,56 @@
+import { describe, has, load } from "lib";
+const h = load([
+  {
+    name: "b",
+    order: 2,
+    setup: (x) => {
+      x.b = x.a + 1;
+    },
+  },
+  {
+    name: "a",
+    order: 1,
+    setup: (x) => {
+      x.a = 1;
+      x.f = (n: number) => n * x.b;
+    },
+  },
+  { name: "none" },
+]);
+console.log(describe(h), h.f(5), has(h, "a"), has(h, "z"));
+
+const m = new Mutex({ setups: 0 });
+const h2 = load([
+  {
+    name: "c",
+    setup: (x) => {
+      x.n = m.with((s) => ++s.setups);
+    },
+  },
+]);
+console.log(h2.n, describe(h2));
+
+class Pt {
+  constructor(public x: number, private y: string) {}
+  get bad(): number {
+    throw new RangeError("bad");
+  }
+}
+
+console.log(describe(new Pt(1, "s")), has(new Pt(1, ""), "bad"));
+try {
+  const o = {
+    get v(): number {
+      throw new RangeError("v");
+    },
+  };
+  describe({ v: o.v });
+} catch (e) {
+  console.log(String(e));
+}
+
+class Pt3 extends Pt {
+  z = [1, "2"];
+}
+
+console.log(describe(new Pt3(0, "q")), has(new Pt3(0, ""), "z"));

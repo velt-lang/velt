@@ -1,0 +1,52 @@
+import { counted, Store, tally } from "lib";
+
+const versions: number[] = [];
+const s = new Store((v) => {
+  versions.push(v);
+});
+s.add("a", 2);
+console.log(s.add("b", 3), s.sum(), s.names(), versions.join());
+console.log(counted(), counted(4));
+const m = new Mutex({ n: 1 });
+console.log(tally(m, 5), m.with((x) => x.n));
+
+const log = new Mutex({ all: [] as string[] });
+const s2 = new Store(
+  (v) => log.with((l) => {
+    l.all.push("v" + v);
+  }),
+);
+await Promise.all(
+  [1, 2, 3].map(async (n) => {
+    await null;
+    s2.add("t" + n, n);
+  }),
+);
+console.log(s2.sum(), log.with((l) => l.all.join()));
+const src = {
+  get n(): number {
+    throw new TypeError("n");
+  },
+};
+try {
+  s2.add("bad", src.n);
+} catch (e) {
+  console.log(String(e), s2.sum());
+}
+const s3 = new Store(() => {
+  throw new RangeError("seen");
+});
+try {
+  s3.add("x", 1);
+} catch (e) {
+  console.log(String(e), s3.sum());
+}
+
+class Capped extends Store {
+  override add(name: string, n: number): number {
+    return super.add(name + "!", Math.min(n, 10)) * 100;
+  }
+}
+
+const c = new Capped();
+console.log(c.add("big", 50), c.sum(), c.names());

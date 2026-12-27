@@ -1,0 +1,7 @@
+x! +x,-x
++x,-x,+a,+b,ab,-b,-a,end
++mine,mine,-mine
+1
+RangeError: in -t
+TypeError: end -a
++l,-l,loud

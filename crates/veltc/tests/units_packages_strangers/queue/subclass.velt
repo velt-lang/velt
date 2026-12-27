@@ -1,0 +1,51 @@
+import { mapLimit, Queue } from "lib";
+
+const q = new Queue();
+const order: number[] = [];
+const job = (n: number) => q.run(async () => {
+  await sleep((3 - n) as i64);
+  order.push(n);
+  return n * 2;
+});
+console.log((await Promise.all([job(1), job(2), job(3)])).join(), order.join(), q.most);
+console.log(
+  (await mapLimit([3, 1, 2], 2, async (n) => {
+    await sleep(n as i64);
+    return n + 1;
+  })).join(),
+);
+
+const results = await Promise.allSettled([
+  q.run(async () => {
+    throw new Error("one");
+  }),
+  job(1),
+]);
+console.log(
+  results
+    .map((r) => (r.status === "fulfilled" ? String(r.value) : (r.reason as Error).message))
+    .join(),
+);
+const m = new Mutex({ n: 0 });
+await mapLimit(
+  [1, 2, 3, 4],
+  3,
+  async (n) => m.with((s) => {
+    s.n += n;
+  }),
+);
+console.log(m.with((s) => s.n));
+const bad = {
+  get n(): number {
+    throw new RangeError("n");
+  },
+};
+await mapLimit([bad], 1, async (b) => b.n).catch((e) => console.log(String(e)));
+
+class Slow extends Queue {
+  ran = 0;
+  override most = 5;
+}
+
+const slow = new Slow();
+console.log(await slow.run(async () => 7), slow.ran, slow.running);

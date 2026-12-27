@@ -1,0 +1,24 @@
+export interface Options {
+  host: string;
+  port: number;
+  tags?: string[];
+  nested: { deep: boolean; level?: number };
+}
+
+export const defaults: Readonly<Options> = Object.freeze({
+  host: "localhost",
+  port: 80,
+  nested: { deep: false },
+});
+
+export function merge(...of: Partial<Options>[]): Options {
+  let out: Options = { ...defaults, nested: { ...defaults.nested } };
+  for (const o of of) {
+    out = { ...out, ...o, nested: { ...out.nested, ...o.nested } };
+  }
+  return out;
+}
+
+export function changed(a: Options, b: Options): string[] {
+  return (Object.keys(b) as (keyof Options)[]).filter((k) => a[k] !== b[k]);
+}

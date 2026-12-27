@@ -1,0 +1,22 @@
+export const log: string[] = [];
+
+export class Resource implements Disposable {
+  constructor(public name: string, private onEnd: () => void = () => {}) {
+    log.push("+" + name);
+  }
+  [Symbol.dispose](): void {
+    log.push("-" + this.name);
+    this.onEnd();
+  }
+}
+
+export function withResource<T>(name: string, f: (r: Resource) => T): T {
+  using r = new Resource(name);
+  return f(r);
+}
+
+export function two(f: () => void): void {
+  using a = new Resource("a", f);
+  using b = new Resource("b");
+  log.push(a.name + b.name);
+}

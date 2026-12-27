@@ -1,0 +1,52 @@
+import { fold, parse, ParseError } from "lib";
+const calc = {
+  num: (v: number) => v,
+  neg: (r: number) => -r,
+  bin: (op: string, a: number, b: number) =>
+    (op === "+" ? a + b : op === "-" ? a - b : op === "*" ? a * b : a / b),
+};
+console.log(fold(parse("1 + 2 * -(3 - 5) / 4"), calc));
+for (const t of ["1 +", "(1", "1 2"]) {
+  try {
+    parse(t);
+  } catch (e) {
+    console.log(e instanceof ParseError && e.at, String(e));
+  }
+}
+console.log(JSON.stringify(parse("-1*2")));
+
+const m = new Mutex({ ops: [] as string[] });
+const seen = {
+  num: (v: number) => String(v),
+  neg: (r: string) => `(-${r})`,
+  bin: (op: string, a: string, b: string) => m.with((s) => {
+    s.ops.push(op);
+    return `(${a}${op}${b})`;
+  }),
+};
+console.log(fold(parse("1+2*3-4"), seen), m.with((s) => s.ops.join("")));
+const odd = {
+  kind: "bin" as const,
+  get op(): string {
+    throw new TypeError("op");
+  },
+  left: parse("1"),
+  right: parse("2"),
+};
+try {
+  console.log(fold(odd, calc));
+} catch (e) {
+  console.log(String(e));
+}
+
+class Located extends ParseError {
+  override get message(): string {
+    return "at " + this.at;
+  }
+}
+
+try {
+  throw new Located("x", 7);
+} catch (e) {
+  console.log((e as Error).message, e instanceof ParseError);
+}

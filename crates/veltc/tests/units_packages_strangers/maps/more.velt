@@ -1,0 +1,26 @@
+import { count, DefaultMap, Tags } from "lib";
+const d = new DefaultMap<string, number[]>(() => []);
+d.get("a").push(1);
+d.get("a").push(2);
+console.log(d.get("a").join(), d.size, d.has("b"));
+console.log([...count("abca")].join(";"));
+const t = new Tags();
+t.add("A").add("a").add("B");
+console.log(t.size, [...t].join());
+
+const m = new Mutex({ made: 0 });
+const ids = new DefaultMap<string, number>(() => m.with((s) => ++s.made));
+console.log(ids.get("x"), ids.get("y"), ids.get("x"), m.with((s) => s.made));
+const bad = new DefaultMap<string, number>(
+  (k) =>
+    ({
+      get v(): number {
+        throw new RangeError(k);
+      },
+    }).v,
+);
+try {
+  bad.get("boom");
+} catch (e) {
+  console.log((e as Error).message, bad.size);
+}

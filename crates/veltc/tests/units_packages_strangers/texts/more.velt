@@ -1,0 +1,34 @@
+import { fill, html, title, words } from "lib";
+console.log(html(["<b>", "</b>", "&"], "a<b", 1), title("one two  three"));
+console.log(fill("{a}-{b}-{c}", (n) => n.toUpperCase()));
+console.log(words("Hi there, you").map((w) => `${w.word}@${w.at}`).join());
+
+const m = new Mutex({ asked: [] as string[] });
+console.log(
+  fill(
+    "{x} {y}",
+    (n) => m.with((s) => {
+      s.asked.push(n);
+      return String(s.asked.length);
+    }),
+  ),
+  m.with((s) => s.asked.join()),
+);
+
+class Val {
+  toString(): string {
+    return "<val>";
+  }
+}
+
+console.log(html(["", "|", ""], new Val(), [1, 2]));
+const env = {
+  get secret(): string {
+    throw new RangeError("secret");
+  },
+};
+try {
+  fill("{s}", () => env.secret);
+} catch (e) {
+  console.log(String(e));
+}

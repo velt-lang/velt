@@ -1,0 +1,4 @@
+import { changed, defaults, merge } from "lib";
+const o = merge({ port: 8080 }, { tags: ["a"], nested: { deep: true } });
+console.log(JSON.stringify(o), changed(defaults, o).join());
+console.log(JSON.stringify(defaults));

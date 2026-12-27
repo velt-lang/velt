@@ -1,0 +1,40 @@
+export class Queue {
+  private last: Promise<unknown> = Promise.resolve();
+  running = 0;
+  most = 0;
+  run<T>(f: () => Promise<T>): Promise<T> {
+    const next = this.last.then(() => this.timed(f), () => this.timed(f));
+    this.last = next.then(() => undefined, () => undefined);
+    return next;
+  }
+  private async timed<T>(f: () => Promise<T>): Promise<T> {
+    this.running++;
+    this.most = Math.max(this.most, this.running);
+    try {
+      return await f();
+    } finally {
+      this.running--;
+    }
+  }
+}
+
+export async function mapLimit<T, U>(
+  ts: T[],
+  limit: number,
+  f: (t: T) => Promise<U>,
+): Promise<U[]> {
+  const out: { i: number; u: U }[] = [];
+  let at = 0;
+  const worker = async () => {
+    while (at < ts.length) {
+      const i = at++;
+      out.push({ i, u: await f(ts[i]) });
+    }
+  };
+  const workers: Promise<void>[] = [];
+  for (let n = 0; n < limit; n++) {
+    workers.push(worker());
+  }
+  await Promise.all(workers);
+  return out.sort((a, b) => a.i - b.i).map((o) => o.u);
+}

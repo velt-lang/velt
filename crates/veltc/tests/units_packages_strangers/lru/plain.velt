@@ -1,0 +1,14 @@
+import { Lru, memo } from "lib";
+
+const said: string[] = [];
+const l = new Lru<string, number>(2, (k, v) => said.push(`${k}=${v}`));
+l.set("a", 1).set("b", 2);
+l.get("a");
+l.set("c", 3);
+console.log(l.keys().join(), said.join(), l.dropped);
+let calls = 0;
+const sq = memo((n: number) => {
+  calls++;
+  return n * n;
+});
+console.log(sq(2), sq(2), sq(3), sq(4), sq(2), calls);

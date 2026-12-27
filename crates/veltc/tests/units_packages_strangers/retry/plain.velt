@@ -1,0 +1,30 @@
+import { ended, reason, retry, retryLater, RetryError } from "lib";
+console.log(
+  retry((n) => {
+    if (n < 3) {
+      throw new Error("no " + n);
+    }
+    return n;
+  }),
+);
+try {
+  retry(
+    () => {
+      throw "text";
+    },
+    2,
+  );
+} catch (e) {
+  console.log(reason(e), e instanceof RetryError && e.tries);
+}
+let n = 0;
+console.log(
+  await retryLater(async () => {
+    await null;
+    if (n++ === 0) {
+      throw new Error("first");
+    }
+    return n;
+  }),
+  ended.join(),
+);

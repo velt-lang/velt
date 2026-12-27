@@ -1,0 +1,12 @@
+import { computed, effect, Signal } from "lib";
+
+const n = new Signal(1);
+const twice = computed(() => n.value * 2);
+const said: string[] = [];
+effect(() => {
+  said.push(`${n.value}/${twice.value}`);
+});
+n.value = 2;
+n.value = 2;
+n.value++;
+console.log(said.join(" "), twice.value);

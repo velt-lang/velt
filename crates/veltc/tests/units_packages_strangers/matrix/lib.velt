@@ -1,0 +1,43 @@
+export class Matrix {
+  readonly data: Float64Array;
+  constructor(
+    readonly rows: number,
+    readonly cols: number,
+    fill: (r: number, c: number) => number = () => 0,
+  ) {
+    this.data = new Float64Array(rows * cols);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        this.data[r * cols + c] = fill(r, c);
+      }
+    }
+  }
+  at(r: number, c: number): number {
+    return this.data[r * this.cols + c];
+  }
+  times(o: Matrix): Matrix {
+    if (this.cols !== o.rows) {
+      throw new RangeError(`${this.cols} columns and ${o.rows} rows`);
+    }
+    return new Matrix(this.rows, o.cols, (r, c) => {
+      let sum = 0;
+      for (let k = 0; k < this.cols; k++) {
+        sum += this.at(r, k) * o.at(k, c);
+      }
+      return sum;
+    });
+  }
+  toString(): string {
+    const out: string[] = [];
+    for (let r = 0; r < this.rows; r++) {
+      out.push([...this.data.subarray(r * this.cols, (r + 1) * this.cols)].join(" "));
+    }
+    return out.join("|");
+  }
+}
+
+export const identity = (n: number) => new Matrix(n, n, (r, c) => (r === c ? 1 : 0));
+
+export function total(ms: Matrix[]): number {
+  return ms.reduce((a, m) => a + m.data.reduce((x, y) => x + y, 0), 0);
+}

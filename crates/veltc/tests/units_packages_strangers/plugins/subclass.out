@@ -1,0 +1,5 @@
+{loaded:["none","a","b"],a:1,f:f,b:2} 10 true false
+1 {loaded:["c"],n:1}
+{x:1,y:"s"} true
+RangeError: v
+{x:0,y:"q",z:[1,"2"]} true

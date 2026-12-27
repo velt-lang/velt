@@ -1,0 +1,48 @@
+import { log, Resource, two, withResource } from "lib";
+console.log(withResource("x", (r) => r.name + "!"), log.join());
+two(() => log.push("end"));
+console.log(log.join());
+{
+  using r = new Resource("mine");
+  log.push(r.name);
+}
+console.log(log.slice(-3).join());
+
+const m = new Mutex({ ended: 0 });
+two(
+  () => m.with((s) => {
+    s.ended++;
+  }),
+);
+console.log(m.with((s) => s.ended));
+try {
+  withResource("t", () => {
+    throw new RangeError("in");
+  });
+} catch (e) {
+  console.log(String(e), log.at(-1));
+}
+const o = {
+  get end(): number {
+    throw new TypeError("end");
+  },
+};
+try {
+  two(() => {
+    log.push("" + o.end);
+  });
+} catch (e) {
+  console.log(String(e), log.at(-1));
+}
+
+class Loud extends Resource {
+  override [Symbol.dispose](): void {
+    super[Symbol.dispose]();
+    log.push("loud");
+  }
+}
+
+{
+  using l = new Loud("l");
+}
+console.log(log.slice(-3).join());
