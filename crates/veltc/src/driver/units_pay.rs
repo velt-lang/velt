@@ -40,12 +40,20 @@ use checks::Checks;
 /// more than reading it takes.
 const FEW_STD_MODULES: usize = 230;
 
-/// From how many on any program costs less from the unit, however few of their functions it uses: a
-/// whole build or check loads them all. Of fifteen checks with 183 modules (what every program loads)
-/// to 716, those with up to 299 cost up to 1.9 times as much from the unit, those with 331 and more the
-/// same or less. `console.log(typeof fetch)` has 630 and uses none of their functions: 130 ms whole and
-/// 78 by the unit, its build 339 and 259.
-const MANY_STD_MODULES: usize = 320;
+/// From how many on a program costs less from the unit, however few of their functions it uses, as a
+/// whole build or check loads them all: a build, and a check. Whole and by the unit in ms: a check
+/// with 341 modules 89 and 76, 357: 76 and 73, 538: 111 and 78, 630: 131 and 77; a build with 341: 247
+/// and 259, 357: 174 and 189, 538: 306 and 248, 630 (`console.log(typeof fetch)`): 339 and 254.
+const MANY_STD_MODULES: (usize, usize) = (450, 320);
+
+/// Does a build or a check alone of `loaded` load that many?
+fn many_modules(check_only: bool, loaded: &Loaded) -> bool {
+    let many = match check_only {
+        true => MANY_STD_MODULES.1,
+        false => MANY_STD_MODULES.0,
+    };
+    std_loaded(loaded) >= many
+}
 
 /// The most rounds the check of a build takes by the unit for less than whole. More careful than it
 /// need be: a build after an edit of `bench/compile/scale/ui.py --settled` (6 rounds both ways) costs
@@ -118,7 +126,7 @@ pub(super) fn asks_rounds(scope: &CheckScope, note: &Note, loaded: &Loaded) -> b
 fn little(scope: &CheckScope, note: &Note, loaded: &Loaded) -> Option<String> {
     let much = |u: &Used| u.much.0 == bodies::uses_much(scope.check_only, loaded);
     not_served(loaded).or_else(|| match note.used.filter(much) {
-        _ if std_loaded(loaded) >= MANY_STD_MODULES => None,
+        _ if many_modules(scope.check_only, loaded) => None,
         Some(used) => used.why_whole(scope.check_only),
         None => little_by_load(scope, loaded),
     })
@@ -134,11 +142,14 @@ fn not_served(loaded: &Loaded) -> Option<String> {
 fn little_by_load(scope: &CheckScope, loaded: &Loaded) -> Option<String> {
     let much = || bodies::uses_much(scope.check_only, loaded);
     let std = std_loaded(loaded);
-    if !scope.check_only && std < MANY_STD_MODULES && !runs_tasks(loaded) {
+    if many_modules(scope.check_only, loaded) {
+        return None;
+    }
+    if !scope.check_only && !runs_tasks(loaded) {
         return (!much()).then(|| "it has no async code, regular expression or JSON".to_string());
     }
     let few = match scope.check_only {
-        true => MANY_STD_MODULES,
+        true => MANY_STD_MODULES.1,
         false => FEW_STD_MODULES,
     };
     (std < few && !much()).then(|| format!("it loads {std} modules of std, fewer than {few}"))
@@ -459,7 +470,7 @@ impl Rounds {
                 by_unit: scope.units,
                 little: little(scope, &note, loaded).is_some(),
                 not_served: not_served(loaded).is_some(),
-                many_modules: std_loaded(loaded) >= MANY_STD_MODULES,
+                many_modules: many_modules(scope.check_only, loaded),
                 little_by_load: little_by_load(scope, loaded).is_some(),
                 note,
                 guessed: names_much(scope, &text),
