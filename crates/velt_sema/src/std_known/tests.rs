@@ -85,6 +85,10 @@ export class Kept {
 }
 export class Listed { constructor() { listed.push(this); } }
 let listed: Listed[] = [];
+let counted = 0;
+export function usesState(): number { counted++; return counted; }
+export function reachesState(n: number): number { return usesState() + n; }
+export function callsReaching(n: number): number { return reachesState(n); }
 export function makes(n: number): number[] { return [n]; }
 export function makesToo(n: number): number[] { return makes(n); }
 export function givesBack(xs: number[]): number[] { return xs; }
@@ -299,7 +303,10 @@ fn a_function_is_skipped_unless_a_program_could_tell() {
         ("throughValue", 0, &[]),
         ("walks", 0, &[]),
         ("awaits", 0, &[]),
-        // What it throws is known, but its body is looked at: it holds code of the program.
+        // What it throws is known, but its body is looked at: it uses module state.
+        ("usesState", closed, &[]),
+        ("reachesState", closed, &[]),
+        // Or it holds code of the program.
         ("generic", closed, &[]),
         // In std, a call through `any` throws nothing but in the modules `any_calls` lists.
         ("throughAny", closed, &[]),
@@ -724,4 +731,23 @@ fn a_check_loads_no_hook_module_of_the_table_s_std() {
         hooks(demanded(&format!("{WALK}{proxy}"), &known, true)),
         Vec::<String>::new()
     );
+}
+
+/// Code that may not reach module state is told of std's behind any number of calls, with the
+/// table as without it.
+#[test]
+fn state_std_reaches_is_told_under_a_lock() {
+    let known = open(table("function main() {}"));
+    let src = "import { callsReaching } from \"velt/probe\";\n\
+               function main() { new Mutex(1).with((x) => { console.log(callsReaching(x)); }); }";
+    let opts = CheckOptions {
+        check_only: true,
+        ..CheckOptions::default()
+    };
+    let l = load(src);
+    let (with, ()) = checked(&l, opts, Some(&known), || ());
+    let (without, ()) = checked(&l, opts, None, || ());
+    assert_eq!(with, without);
+    let through = "(through `callsReaching` -> `reachesState` -> `usesState`)";
+    assert!(with.len() == 1 && with[0].contains(through), "{with:?}");
 }
