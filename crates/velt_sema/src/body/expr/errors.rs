@@ -163,7 +163,7 @@ impl FnCx<'_, '_> {
                 Some(self.catch_clause(srcs, pat.as_ref(), blk, calls, span))
             }
             None => {
-                srcs.into_iter().for_each(|s| self.throw_src(s));
+                self.pass_on(srcs);
                 None
             }
         };
@@ -327,7 +327,7 @@ impl FnCx<'_, '_> {
         let Some((_, srcs, _)) = found.cloned() else {
             return;
         };
-        srcs.into_iter().for_each(|s| self.throw_src(s));
+        self.pass_on(srcs);
     }
 
     /// Do `srcs` throw nothing, as known now?
