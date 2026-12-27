@@ -34,7 +34,9 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
         .collect();
     let dispatch = super::mutation::Dispatch::new(cx);
     let ways: &[super::notes::Way] = match super::notes::on() {
-        true if std::env::var_os("VELT_NOTES_TIME").is_some() => &super::notes::Way::ALL[..1],
+        true if std::env::var_os("VELT_NOTES_TIME").is_some()
+            || std::env::var_os("VELT_NOTES_LEAN").is_some() =>
+             &super::notes::Way::ALL[..1],
         true => &super::notes::Way::ALL,
         false => &[],
     };
@@ -65,6 +67,7 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
             }
         }
     }
+    let t = std::time::Instant::now();
     super::finish::demote_fn_values(cx);
     for &d in &fns {
         with_body(cx, d, |cx, f| {
@@ -75,6 +78,7 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
             false
         });
     }
+    super::notes::spent(3, t);
     let today = began.elapsed().as_secs_f64() * 1000.0;
     for t in trials {
         super::notes::compare(cx, t, today);
@@ -113,7 +117,9 @@ fn fixpoint(
     from: Option<&FxHashSet<DefId>>,
     reported: &mut FxHashSet<Span>,
 ) {
+    let t = std::time::Instant::now();
     let mut work = super::worklist::Worklist::new(cx, fns, dispatch, from);
+    super::notes::spent(0, t);
     let position: FxHashMap<DefId, usize> = fns.iter().copied().zip(0..).collect();
     // Errors found while patching, reported in definition order (not visiting order).
     let mut errors = vec![];
@@ -144,9 +150,13 @@ fn fixpoint(
         let mut flipped = false;
         let body_changed = with_body(cx, d, |cx, f| {
             let borrowed = super::fn_values::borrowed_fn_locals(cx, d, f);
+            let t = std::time::Instant::now();
             let patched =
                 super::patch::patch_calls(cx, (&mut f.body.block, f.is_async), &borrowed, reported);
+            super::notes::spent(1, t);
+            let t = std::time::Instant::now();
             let inferred = infer_body(cx, d, f, &disposes, &mut flipped) | patched;
+            super::notes::spent(2, t);
             forced = super::kept_fns::force_roots(cx, d, f);
             inferred
         });
@@ -336,7 +346,9 @@ fn infer_body(
             changed = true;
         }
     }
+    let t = std::time::Instant::now();
     let ev = super::evidence::collect_in(cx, d, f);
+    super::notes::spent(4, t);
     changed |= super::mutation::apply(cx, d, f, &ev, &moved);
     let kinds = &cx.fn_info(d).local_kinds;
     let mut flip = Flip {

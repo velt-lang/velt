@@ -910,6 +910,150 @@ fn make(
     (n, ptrs)
 }
 
+/// Without what no parameter, capture or closure can come to know: the body's own uses follow the
+/// callees once the modes are written.
+fn lean(n: &mut Note) {
+    let mut rel = vec![false; n.locals as usize];
+    n.params.iter().for_each(|p| rel[p.0 as usize] = true);
+    n.caps.iter().for_each(|c| rel[c.inner as usize] = true);
+    // The local a closure is held in, in a program with `shared` values.
+    n.held.iter().for_each(|h| rel[h.0 as usize] = true);
+    loop {
+        let mut grew = false;
+        let mut to = |rel: &mut Vec<bool>, b: L, x: L| {
+            if rel[x as usize] && !rel[b as usize] {
+                rel[b as usize] = true;
+                grew = true;
+            }
+        };
+        n.loops.iter().for_each(|l| to(&mut rel, l.0, l.1));
+        n.edges.iter().for_each(|e| to(&mut rel, e.0, e.1));
+        for m in &n.matches {
+            for b in &m.binds {
+                if let Some(r) = m.root {
+                    to(&mut rel, b.0, r.0);
+                }
+                if let Some(l) = m.scrut.and_then(|s| n.sites[s as usize].mv) {
+                    to(&mut rel, b.0, l);
+                }
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    let r = |l: L| rel[l as usize];
+    n.ev.retain(|e| r(e.0));
+    n.muts_at.retain(|e| r(e.0));
+    n.loops.retain(|l| r(l.1));
+    n.edges.retain(|e| r(e.1));
+    let mut new = vec![u32::MAX; n.sites.len()];
+    let mut sites = vec![];
+    for (i, mut s) in std::mem::take(&mut n.sites).into_iter().enumerate() {
+        s.muts.retain(|e| r(e.0));
+        s.init.retain(|e| r(e.0));
+        s.mv = s.mv.filter(|l| r(*l));
+        s.init_moved = s.init_moved.filter(|l| r(*l));
+        s.local = s.local.filter(|l| r(*l));
+        if s.mv.is_some() || s.local.is_some() || !s.muts.is_empty() || !s.init.is_empty() {
+            new[i] = sites.len() as u32;
+            sites.push(s);
+        }
+    }
+    n.sites = sites;
+    let to = |s: u32| Some(new[s as usize]).filter(|s| *s != u32::MAX);
+    n.shaped = n.shaped.iter().filter_map(|s| to(*s)).collect();
+    for m in &mut n.matches {
+        m.scrut = m.scrut.and_then(to);
+        m.root = m.root.filter(|x| r(x.0));
+        m.binds.retain(|b| r(b.0));
+    }
+    n.matches.retain(|m| !m.binds.is_empty() && (m.scrut.is_some() || m.root.is_some()));
+    for c in &mut n.calls {
+        for a in &mut c.args {
+            a.direct = a.direct.and_then(to);
+            a.moves = a.moves.iter().filter_map(|s| to(*s)).collect();
+            a.roots.retain(|l| r(*l));
+            a.eroots.retain(|l| r(*l));
+            a.below.retain(|e| r(e.0));
+            a.weak = a.weak.filter(|l| r(*l));
+            a.local_of = a.local_of.filter(|l| n.fnl.iter().any(|f| f.l == *l));
+        }
+        let direct = c.args.iter().filter(|a| a.direct.is_some()).count();
+        for a in &mut c.args {
+            // Only another argument feels a callback.
+            if direct == usize::from(a.direct.is_some()) {
+                a.cb = Cb::None;
+            }
+        }
+    }
+    n.calls.retain(|c| {
+        c.args.iter().any(|a| {
+            a.direct.is_some()
+                || !a.moves.is_empty()
+                || !a.move_esc.is_empty()
+                || !a.made.is_empty()
+                || !a.roots.is_empty()
+                || !a.eroots.is_empty()
+                || !a.below.is_empty()
+                || a.weak.is_some()
+                || a.local_of.is_some()
+        })
+    });
+    let mut refs: Vec<DefId> = vec![];
+    for a in n.calls.iter().flat_map(|c| &c.args) {
+        if let Cb::Fn(d) = a.cb {
+            refs.push(d);
+        }
+        refs.extend(a.fnref);
+    }
+    n.refs = refs;
+}
+
+fn vi(x: u32) -> usize {
+    match x {
+        0..=0x7f => 1,
+        0x80..=0x3fff => 2,
+        _ => 3,
+    }
+}
+
+/// What a note takes written out: lists with their length, numbers in as many bytes as they
+/// need, functions in four.
+fn packed(n: &Note) -> usize {
+    let ls = |v: &[L]| 1 + v.iter().map(|l| vi(*l)).sum::<usize>();
+    let evs = |v: &[(L, u16)]| 1 + v.iter().map(|l| vi(l.0) + 2).sum::<usize>();
+    let mut b = 4 + n.params.len() + 1;
+    b += 1 + n.caps.iter().map(|c| vi(c.outer) + 1).sum::<usize>();
+    b += evs(&n.ev) + 1 + n.muts_at.iter().map(|m| vi(m.0) + vi(m.1)).sum::<usize>();
+    b += ls(&n.raw_moves) + ls(&n.copies) + ls(&n.shaped) + ls(&n.cursor);
+    b += 1 + n.made.len() * 5 + 1 + n.escapes.len() * 4;
+    b += 1 + n.loops.iter().map(|l| vi(l.0) + vi(l.1) + 1).sum::<usize>();
+    b += 1 + n.edges.iter().map(|l| vi(l.0) + vi(l.1) + 1).sum::<usize>();
+    b += 1 + n.rebind.iter().map(|m| vi(m.0) + vi(m.1)).sum::<usize>();
+    b += 1 + n.fnl.len() * 3 + 1 + n.held.len() * 5;
+    b += 1 + (n.sites.iter())
+        .map(|s| 2 + 2 + vi(s.at) + evs(&s.muts) + usize::from(!s.init.is_empty()) * evs(&s.init))
+        .sum::<usize>();
+    b += 1 + (n.matches.iter())
+        .map(|m| 3 + m.binds.iter().map(|b| vi(b.0) + 1).sum::<usize>())
+        .sum::<usize>();
+    for c in &n.calls {
+        b += 1 + 4 + 1;
+        for a in &c.args {
+            // Flags, then what there is.
+            b += 2 + 2 * usize::from(a.direct.is_some()) + a.moves.len();
+            b += 4 * (a.move_esc.len() + a.made.len()) + a.roots.iter().map(|l| vi(*l)).sum::<usize>();
+            b += a.eroots.len() + 3 * a.below.len();
+        }
+    }
+    b
+}
+
+fn is_lean() -> bool {
+    std::env::var_os("VELT_NOTES_LEAN").is_some()
+}
+
 /// `const g = <closure>` (`evidence::closure_locals`).
 fn lets(b: &Block) -> Vec<(L, DefId)> {
     struct V(Vec<(L, DefId)>);
@@ -1009,6 +1153,7 @@ pub(super) struct Trial {
     raised: usize,
     /// Those whose note was another one before the passes in front.
     late: Vec<String>,
+    packed: usize,
 }
 
 const INIT: u8 = 0;
@@ -1461,6 +1606,9 @@ impl Trial {
         }
         let of: FxHashMap<L, (L, bool)> = alias.iter().map(|&(l, r, i)| (l, (r, i))).collect();
         let through = |v: &mut [u16], flag: u16, more: u16, inmem: bool| {
+            if of.is_empty() {
+                return;
+            }
             let from: Vec<L> = of.keys().copied().filter(|l| v[*l as usize] & flag != 0).collect();
             for start in from {
                 let mut l = start;
@@ -2054,6 +2202,16 @@ fn broken() -> String {
 }
 
 thread_local! {
+    static SPENT: std::cell::RefCell<[f64; 5]> = Default::default();
+}
+
+/// Where today's inference spends its time: the graph, `patch_calls`, `infer_body` (of it the
+/// evidence, 4), the finish.
+pub(super) fn spent(k: usize, from: Instant) {
+    SPENT.with(|s| s.borrow_mut()[k] += from.elapsed().as_secs_f64() * 1000.0);
+}
+
+thread_local! {
     static EARLY: std::cell::RefCell<FxHashMap<DefId, String>> = Default::default();
 }
 
@@ -2086,6 +2244,8 @@ pub(super) fn run(
     way: Way,
 ) -> Trial {
     let want = std::env::var_os("VELT_NOTES_TIME").is_none();
+    let thin = is_lean();
+    let want = want && !thin;
     let disposes = super::exclusive::Disposes::default();
     let t0 = Instant::now();
     let n = cx.defs.len();
@@ -2111,10 +2271,15 @@ pub(super) fn run(
         moves_only: false,
         raised: 0,
         late: vec![],
+        packed: 0,
     };
     for &d in fns {
         with_body(cx, d, |cx, f| {
             let (n, p) = make(cx, d, f, &disposes, want);
+            let mut n = n;
+            if thin {
+                lean(&mut n);
+            }
             t.at[d.0 as usize] = t.notes.len() as u32;
             t.notes.push(n);
             t.ptrs.push(p);
@@ -2170,6 +2335,7 @@ pub(super) fn run(
     let ms = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1000.0;
     t.times = [ms(t0, t1), ms(t1, t2), ms(t2, t3), 0.0];
     t.bytes = t.notes.iter().map(bytes).sum();
+    t.packed = t.notes.iter().map(packed).sum();
     t
 }
 
@@ -2218,6 +2384,10 @@ pub(super) fn compare(cx: &mut Ctx, mut t: Trial, today: f64) {
         diff("known", format!("{:b} {:b}", now.kp, now.kc), format!("{:b} {:b}", got.kp, got.kc));
         diff("soft", format!("{:?}", now.soft), format!("{:?}", got.soft));
         let n = &t.notes[ix];
+        if t.ptrs[ix].sites.is_empty() && t.ptrs[ix].binds.is_empty() {
+            same += usize::from(ok);
+            continue;
+        }
         for ((s, m), p) in n.sites.iter().zip(&t.states[ix]).zip(&t.ptrs[ix].sites) {
             // The body's vectors and boxes stay where they are while its modes are inferred.
             let e = unsafe { &**p };
@@ -2279,7 +2449,7 @@ pub(super) fn compare(cx: &mut Ctx, mut t: Trial, today: f64) {
         }
     }
     let mut out = format!(
-        "{} {} same {same} params {params} evals {} kept {} make {:.2} graph {:.2} sum {:.2} today {today:.2} bytes {} raised {}/{} hash {h:x} errors {} {:?} {who}\n",
+        "{} {} same {same} params {params} evals {} kept {} make {:.2} graph {:.2} sum {:.2} today {today:.2} ({}) bytes {} packed {} raised {}/{} hash {h:x} errors {} {:?} {who}\n",
         t.way.name(),
         fns.len(),
         t.evals,
@@ -2287,7 +2457,12 @@ pub(super) fn compare(cx: &mut Ctx, mut t: Trial, today: f64) {
         t.times[0],
         t.times[1],
         t.times[2],
+        SPENT.with(|s| {
+            let s = s.take();
+            format!("graph {:.0} patch {:.0} infer {:.0} evidence {:.0} finish {:.0}", s[0], s[1], s[2], s[4], s[3])
+        }),
         t.bytes,
+        t.packed,
         t.raised,
         cx.unit_sums.raised.fns.len(),
         cx.diags.len(),
