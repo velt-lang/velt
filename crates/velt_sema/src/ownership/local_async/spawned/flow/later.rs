@@ -144,10 +144,12 @@ impl Flow {
             .collect()
     }
 
-    /// Is the function at `fields` of parameter `l` certain to be called?
-    pub fn calls_member(&self, l: LocalId, fields: &[String]) -> bool {
-        let mut calls = self.called.iter().filter(|x| x.0 == l && x.1 == fields);
-        !self.reassigned(l) && calls.any(|x| self.runs(x.2))
+    /// The closures of all tasks started with what the call at `at` installed.
+    pub fn started_with(&self, at: Span) -> Vec<DefId> {
+        let given = self.calls.get(&at).map(|x| x.given.as_slice());
+        let given = given.unwrap_or_default();
+        let on = self.on_workers.iter().filter(|x| given.contains(&x.0));
+        on.map(|x| x.1 .0).collect()
     }
 
     /// The closure `l` holds: the one it is declared with, where it gets no other.
@@ -177,7 +179,7 @@ impl Flow {
     }
 
     /// The nodes on the ways on from `n`, up to `stop`.
-    fn reached(&self, n: Node, stop: &[Node]) -> Vec<bool> {
+    pub(super) fn reached(&self, n: Node, stop: &[Node]) -> Vec<bool> {
         let stop: Vec<Node> = stop.iter().copied().chain([n]).collect();
         self.walk(Walk {
             from: &self.next[n],
