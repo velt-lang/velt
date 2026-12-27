@@ -634,10 +634,10 @@ pub const REGEX: &str = "text_regex_engine";
 pub const HOST_MODULES: &[&str] = &["lang_hooks_sched_host"];
 
 /// Whether a build for WebAssembly (`wasm`) or not, `release` or debug, links the executor's
-/// object ([`EXECUTOR`]) where it finds it: natively a debug build only, as a release build
-/// compiles the executor into the program, whose code inlines it.
+/// object ([`EXECUTOR`]) where it finds it. The native release trial compares this object
+/// against compiling the executor into the program, whose code inlines it.
 pub fn executor_object(wasm: bool, release: bool) -> bool {
-    wasm || !release
+    wasm || !release || std::env::var_os("VELT_TRIAL").is_some_and(|v| v == "B")
 }
 
 /// Whether a `release` or debug build for WebAssembly (`wasm`) or not links object `object`: the

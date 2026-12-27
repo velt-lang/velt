@@ -165,9 +165,13 @@ fn the_executor_is_one_object() {
     assert_eq!(object_of(BLOCKS_MODULE_ENTRY, false), BLOCKS_MODULE_ENTRY);
     assert_eq!(object_of(spawn, false), EXECUTOR);
     assert!(for_target(EXECUTOR, true, false) && for_target(EXECUTOR, false, false));
-    // Native release builds compile the executor in.
+    // Native release builds compile the executor in unless the trial is selected.
     assert!(executor_object(true, true) && executor_object(true, false));
-    assert!(executor_object(false, false) && !executor_object(false, true));
+    assert!(executor_object(false, false));
+    assert_eq!(
+        executor_object(false, true),
+        std::env::var_os("VELT_TRIAL").is_some_and(|v| v == "B")
+    );
     assert!(calls_objects(EXECUTOR, true).is_empty());
     for other in calls_objects(EXECUTOR, false) {
         assert!(for_target(other, false, false), "{other}");

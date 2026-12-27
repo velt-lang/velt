@@ -1,10 +1,10 @@
-//! The executor in Velt as one prebuilt object of native debug builds (velt_common
+//! The executor in Velt as one prebuilt object of native builds (velt_common
 //! `std_hooks/prebuilt.rs` `EXECUTOR`, #5249): where the build cache holds it, an async program
 //! calls its entry points and loads none of the executor; the object calls module_blocks.velt's
 //! and the stdout writer's objects, which the program links too. Same output with the object or
 //! without. The object defines std's plain functions too (`prebuilt.rs` "Entries"): a program that
 //! loads std modules holding executor internals (sockets, `AbortSignal`) calls those it reaches
-//! there and shares the words of state with it. A release build compiles the executor in.
+//! there and shares the words of state with it.
 //! WebAssembly's: tests/prebuilt_executor_wasm.rs.
 
 use std::path::Path;
@@ -165,6 +165,7 @@ fn velt(dir: &Path, src: &str, args: &[&str], env: &[(&str, &str)]) -> (String, 
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
         )
         .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env("VELT_TRIAL", "B")
         .env("VELT_STD_OBJECT_STATS", "1")
         .env("VELT_BUILD_STAMP", "off")
         .env_remove("VELT_STD_OBJECT_FILL")
@@ -212,10 +213,10 @@ fn std_lines(err: &str) -> usize {
         .unwrap_or_else(|| panic!("no std line count in\n{err}"))
 }
 
-/// With the object in the cache a debug build calls it and loads none of the executor; the
-/// program prints what it prints without. A release build never does.
+/// With the object in the cache both builds call it and load none of the executor. The program
+/// prints what it prints without, including the order of its timers and microtasks.
 #[test]
-fn an_async_program_calls_the_executor_s_object_in_a_debug_build() {
+fn an_async_program_calls_the_executor_s_object() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     let (off, ran) = velt(dir, TASKS, &[], &[OFF]);
@@ -233,8 +234,37 @@ fn an_async_program_calls_the_executor_s_object_in_a_debug_build() {
         );
     }
     let (release, ran) = velt(dir, TASKS, &["--release"], &[]);
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
     assert_eq!(text(&ran.stdout), TASKS_OUT);
-    assert!(!linked(&release), "{release}");
+    assert_eq!(linked(&release), SHARES, "{release}");
+    if SHARES {
+        assert!(std_lines(&release) + 15_000 < std_lines(&off), "{release}");
+    }
+}
+
+/// The object must see each worker's snapshot of module state, including in child tasks.
+/// This golden also tests that the main task retains its own copy after the install.
+#[test]
+fn installed_workers_use_their_own_module_state_in_release() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let workers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/std/workers");
+    let src = std::fs::read_to_string(workers.join("module_state.velt")).unwrap();
+    let expected = std::fs::read(workers.join("module_state.out")).unwrap();
+    std::fs::write(
+        dir.join("package.velt"),
+        r#"import type { Package } from "velt/package";
+export const pkg: Package = {
+  name: "workers", version: "0.1.0", workers: { perWorker: ["a.velt"] },
+};
+"#,
+    )
+    .unwrap();
+    let (built, ran) = velt(dir, &src, &["--release"], &[]);
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(text(&ran.stdout), text(&expected));
+    assert_eq!(linked(&built), SHARES, "{built}");
 }
 
 /// Reads a file, and holds no `any`.
@@ -485,6 +515,11 @@ fn an_uncaught_error_is_reported_as_without_the_object() {
     assert_eq!(text(&on.stderr), text(&off.stderr));
     assert!(text(&on.stderr).contains("boom"), "{}", text(&on.stderr));
     assert_eq!((on.status.code(), off.status.code()), (Some(1), Some(1)));
+    let (err, release) = velt(dir, FAILS, &["--release"], &[]);
+    assert_eq!(linked(&err), SHARES, "{err}");
+    assert_eq!(release.status.code(), Some(1));
+    assert_eq!(text(&release.stdout), text(&off.stdout));
+    assert_eq!(text(&release.stderr), text(&off.stderr));
 }
 
 /// A program that gives C a callback and has no async code reaches the executor by hook alone: it
