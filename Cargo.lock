@@ -1396,6 +1396,7 @@ dependencies = [
  "cranelift-module",
  "cranelift-native",
  "cranelift-object",
+ "foldhash",
  "object",
  "postcard",
  "rustc-hash 2.1.3",
@@ -1640,6 +1641,7 @@ dependencies = [
  "velt_fmt",
  "velt_syntax",
  "velt_toolchain",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
