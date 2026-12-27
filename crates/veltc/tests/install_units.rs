@@ -247,6 +247,55 @@ fn a_unit_with_packages_leaves_the_toolchain_s_in_use() {
     assert_eq!((of("unit"), of("facts")), (2, 0));
 }
 
+/// The build cache has the facts of std, and its unit of std went for its size: a program starts from
+/// the toolchain's at once, and none is made again.
+#[test]
+fn the_toolchain_s_unit_serves_where_the_cache_lost_its_own() {
+    let tmp = test_dir::TestDir::new();
+    let Some(prefix) = install(tmp.path()) else {
+        return;
+    };
+    let (work, home) = (tmp.path().join("work"), tmp.path().join("home"));
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("main.velt"), "console.log(1);\n").unwrap();
+    let units = tmp.path().join("units");
+    let check = |more: &[(&str, &str)]| {
+        let mut env = vec![
+            ("VELT_BUILD_CACHE", "off"),
+            ("VELT_UNITS_SAY", "1"),
+            ("VELT_UNITS", "2"),
+            ("VELT_UNITS_DISK", units.to_str().unwrap()),
+        ];
+        env.extend(more);
+        let o = velt_with(&prefix, &work, &home, &["check", "main.velt"], &env);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(o.status.success(), "{err}");
+        err
+    };
+    let of = |x: &str| -> Vec<PathBuf> {
+        let all = std::fs::read_dir(&units).into_iter().flatten().flatten();
+        all.map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == x))
+            .collect()
+    };
+    let made = check(&[("VELT_UNITS_MAKE", "1")]);
+    assert_eq!((of("unit").len(), of("facts").len()), (1, 1), "{made}");
+    let out = prefix.join("lib").join("std-unit");
+    let args = ["cache", "std-unit", "--out", &*out.to_string_lossy()];
+    let off = [("VELT_BUILD_CACHE", "off")];
+    let shipped = velt_with(&prefix, &work, &home, &args, &off);
+    assert!(shipped.status.success());
+    let own = check(&[]);
+    assert!(own.contains("std's unit loaded from disk"), "{own}");
+    std::fs::remove_file(&of("unit")[0]).unwrap();
+    let said = check(&[]);
+    assert!(
+        said.contains("std's unit loaded from disk") && !said.contains("can't serve"),
+        "{said}"
+    );
+    assert_eq!((of("unit").len(), of("facts").len()), (0, 1), "{said}");
+}
+
 /// A toolchain carries std checked as a unit of its own (`lib/std-unit`, written by
 /// `velt cache std-unit`): the first check and build of an install, whatever its place and its files'
 /// times, take it where they look for a unit, and write nothing there. One that isn't of this std or

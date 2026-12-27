@@ -139,9 +139,11 @@ pub(super) fn units_std_key(
     }
     memo.save();
     let (mut key, shipped) = h.finish();
-    if let Some(dir) = shipped_dir().filter(|_| velt_sema::units_std_modules(key).is_none()) {
+    if let Some(dir) = shipped_dir() {
+        // Also where the directory of units has the facts: the unit they are of may be gone.
         velt_sema::units_shipped(shipped, key, &dir);
-        if velt_sema::units_std_modules(shipped).is_some() {
+        let has = |key| velt_sema::units_std_modules(key).is_some();
+        if !has(key) && has(shipped) {
             key = shipped;
         }
     }

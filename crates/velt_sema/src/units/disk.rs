@@ -27,12 +27,23 @@ pub(crate) fn path(opts: CheckOptions, voids: bool, modules: &[SourceModule]) ->
         None => opts.std_key?,
     };
     let voids = voids && super::at::may_have_packages();
-    let mut h = rustc_hash::FxHasher::default();
-    std::hash::Hash::hash(&(std_key, opts.eager_std, opts.jit, voids), &mut h);
-    std::hash::Hash::hash(codec::FORMAT.as_slice(), &mut h);
-    let key = std::hash::Hasher::finish(&h);
-    let packages = packages.map_or(String::new(), |k| format!("-{k:032x}"));
-    super::at::path(std_key, &format!("{key:016x}{packages}.unit"))
+    let of_packages = packages.map_or(String::new(), |k| format!("-{k:032x}"));
+    let at = |std_key: u64| {
+        let mut h = rustc_hash::FxHasher::default();
+        std::hash::Hash::hash(&(std_key, opts.eager_std, opts.jit, voids), &mut h);
+        std::hash::Hash::hash(codec::FORMAT.as_slice(), &mut h);
+        let key = std::hash::Hasher::finish(&h);
+        super::at::path(std_key, &format!("{key:016x}{of_packages}.unit"))
+    };
+    let own = at(std_key)?;
+    // The facts of std can outlive its unit there (veltc `units_dir`): the toolchain's is the same.
+    if packages.is_none() && !own.is_file() {
+        let shipped = super::at::shipped_key(std_key).and_then(at);
+        if let Some(shipped) = shipped.filter(|p| p.is_file()) {
+            return Some(shipped);
+        }
+    }
+    Some(own)
 }
 
 /// Why no unit is at the [`path`] of `found`, for `VELT_UNITS_SAY`: `velt cache warm` makes the
