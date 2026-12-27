@@ -64,6 +64,8 @@ pub(crate) struct Early {
     asking: bool,
     /// While it is: may this accessor throw (`Ctx::accessor_fn_throws`)? Asked for each pair of types that
     /// may be a view, and each time all that the accessor calls would be looked at.
+    /// Forgotten once the question is answered: a round later, or once throws are inferred, it may throw
+    /// more.
     throwing: FxHashMap<DefId, bool>,
     /// Who asked whether views are expected, and was told no.
     doubt: Cell<Option<&'static str>>,
