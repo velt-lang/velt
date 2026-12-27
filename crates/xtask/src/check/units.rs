@@ -54,6 +54,11 @@ fn parse(value: Option<&str>) -> Result<Shard, String> {
 const UNIT: &str = "golden-units";
 const CACHE: &str = "golden-units-cache";
 
+/// Goldens with the `http-server` of this tree, one for each set of its modules that such goldens import:
+/// their checks make the units of std with that package in it, which all the others start from. One
+/// that none of them serves fails, and belongs here.
+const SERVERS: &[&str] = &["serve_shared_state", "websocket_idle_close"];
+
 /// Makes the golden test `goldens` check `shard` from the unit in `unit`.
 fn from_the_unit(goldens: &mut Command, shard: &Shard, modes: Option<&str>, unit: &Path) {
     // What selects goldens or passes them by identity in the other runs is not this one's.
@@ -136,6 +141,27 @@ impl Gate<'_> {
             warm.env("VELT_BUILD_CACHE", "off");
         }
         self.step("velt cache warm --all", &mut warm)?;
+        for server in SERVERS {
+            let mut packages = Command::new(target.join("debug").join(exe("velt")));
+            packages
+                .arg("check")
+                .arg(format!("tests/golden/std/http_server/{server}.velt"))
+                .current_dir(self.root)
+                .env("VELT_UNITS_DISK", &unit)
+                .env("VELT_UNITS", "2")
+                .env("VELT_UNITS_PACKAGES", "1")
+                .env("VELT_UNITS_MAKE", "1");
+            match installed {
+                true => packages.env("VELT_BUILD_CACHE", &cache),
+                false => packages.env("VELT_BUILD_CACHE", "off"),
+            };
+            self.step(
+                &format!("std's unit with {server}'s packages"),
+                &mut packages,
+            )?;
+        }
+        // Which a server's build without it then fails for.
+        goldens.env("VELT_GOLDEN_PACKAGES", "1");
         from_the_unit(&mut goldens, shard, modes, &unit);
         let which = match shard {
             Shard::Sample => "the day's sample".to_string(),
