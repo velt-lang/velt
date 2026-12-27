@@ -114,7 +114,9 @@ export function updateHelp(): CommandHelp {
     name: "update",
     summary: "Re-resolve dependencies ignoring velt.lock.json",
     usage: ["update"],
-    about: "",
+    about:
+      "A package of velt's own repository (`http-server`) that package.velt has at an older release's " +
+      "tag is moved to the tag of this velt.",
     options: [],
     examples: [["velt update", "pick the newest matching versions"]],
   };
