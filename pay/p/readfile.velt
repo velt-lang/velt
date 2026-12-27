@@ -1,0 +1,6 @@
+import { readFile } from "velt/fs";
+async function main(): Promise<void> {
+  const t = await readFile("data.txt");
+  console.log(t.split("\n").length, t.length);
+}
+main();

@@ -1,0 +1,3 @@
+# mk.sh <name> <veltc> <std tree> : an install
+N=$1; B=/home/user/b/inst; T=$B/$N; mkdir -p $T/bin $T/lib $T/share $T/packages/http-server; cp $2 $T/bin/veltc; cp /home/user/b/libvelt_support_u0.a $T/lib/libvelt_support.a; cp -R $B/t15/lib/velt $B/t15/lib/targets $T/lib/; cp -R $3/std $T/std; find $T/std -name '*.test.velt' -delete; cp -R $B/t15/share/velt $T/share/; cp -R $3/packages/http-server/src $3/packages/http-server/package.velt $T/packages/http-server/; . $B/ie.sh $T $N
+for a in "hooks lib/hooks" "generator-host lib/generate-host" "std-snapshot lib/std-snapshot" "std-unit lib/std-unit"; do set -- $a; VELT_BUILD_CACHE=off $T/bin/veltc cache $1 --out $T/$2 2>&1 | tail -1; done

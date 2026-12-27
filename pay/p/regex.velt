@@ -1,0 +1,4 @@
+const line = "2026-12-27 error: code=42 at main.ts:7";
+const m = line.match(/(\d+)-(\d+)-(\d+)\s+(\w+): code=(\d+)/);
+if (m) console.log(m[1], m[4], Number(m[5]) + 1);
+console.log(line.replace(/\d/g, "#"));

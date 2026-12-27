@@ -1,0 +1,5 @@
+interface User { name: string; age: number; tags: string[] }
+const users = JSON.parse('[{"name":"a","age":3,"tags":["x"]},{"name":"b","age":5,"tags":[]}]') as User[];
+let sum = 0;
+for (const u of users) sum += u.age;
+console.log(sum, JSON.stringify(users));

@@ -1,0 +1,3 @@
+const v: any = JSON.parse('{"a":[1,2,{"b":"c"}],"n":null}');
+v.extra = v.a.length;
+console.log(v.a[2].b, JSON.stringify(v));

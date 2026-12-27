@@ -1,0 +1,10 @@
+const o: any = { a: 1 };
+(o as { a: number; b?: number }).b = 5;
+const c = o as { b: number };
+c.b++;
+console.log(o.b, c.b);
+const d: any = { a: 1 };
+d.b = 5;
+const e = d as { b: number };
+e.b++;
+console.log(d.b, e.b);

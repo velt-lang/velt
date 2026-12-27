@@ -1,0 +1,2 @@
+const p = { x: 1, y: [1, 2, 3], name: "p" };
+console.log(JSON.stringify(p));

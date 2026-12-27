@@ -1,0 +1,5 @@
+import { readFileSync } from "velt/fs";
+const t = readFileSync("data.txt");
+let words = 0;
+for (const w of t.split(" ")) if (w.length > 0) words++;
+console.log(words);
