@@ -50,8 +50,9 @@ pub(super) fn whole_again(
 }
 
 /// Load the program of a build in `scope`, which becomes the scope of a build by units when every
-/// build goes by units (`all_std::by_units`), and with `VELT_UNITS=auto` and a unit of std on disk
-/// where that pays ([`load_where_it_pays`]).
+/// build goes by units (`all_std::by_units`), and with a unit of std on disk where that pays
+/// ([`load_where_it_pays`]): a debug build unless `VELT_UNITS` says otherwise, a release build with
+/// `VELT_UNITS=auto`.
 ///
 /// A build by units lowers what a check by units checks (`all_std`). With a unit on disk a debug
 /// build calls what std's prebuilt objects define (`velt_sema::entries`); one that every build is
@@ -62,7 +63,7 @@ pub(super) fn load(
     opts: &BuildOptions,
     scope: &mut CheckScope,
 ) -> Result<velt_loader::Loaded, BuildError> {
-    if sess.generator_build || !(all_std::by_units() || all_std::auto()) {
+    if sess.generator_build || !(all_std::by_units() || all_std::auto(opts.release)) {
         return super::load_stage(sess, opts, scope);
     }
     if all_std::by_units() {
@@ -77,13 +78,13 @@ pub(super) fn load(
 }
 
 /// Load the program of a `velt check` in `scope`, which becomes the scope of a check by units with
-/// `VELT_UNITS=auto` and a unit of std on disk where that pays ([`load_where_it_pays`]).
+/// a unit of std on disk where that pays ([`load_where_it_pays`]).
 pub(super) fn load_check(
     sess: &mut Session,
     opts: &BuildOptions,
     scope: &mut CheckScope,
 ) -> Result<velt_loader::Loaded, BuildError> {
-    if sess.generator_build || scope.units || !all_std::auto() || all_std::wanted() {
+    if sess.generator_build || scope.units || !all_std::auto(false) || all_std::wanted() {
         return super::load_modules(sess, opts, scope);
     }
     let by_units = all_std::auto_units(scope.clone());
