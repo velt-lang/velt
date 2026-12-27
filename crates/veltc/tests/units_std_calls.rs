@@ -153,6 +153,20 @@ console.log(a["ca" + "use"]);
     }
 }
 
+/// A type is named as the program writes it: no body of std's makes an `unknown` one with `any`, which
+/// every program would have by units then, with a walk more over all its types.
+#[test]
+fn an_unknown_is_named_as_it_is_written() {
+    let src = r#"const made = new Proxy({}, {});
+function disposer<T>(x: T) { return (x as { dispose?: unknown } | null)?.dispose; }
+console.log(disposer(null));
+console.log(disposer(5));
+"#;
+    let whole = run(src, "off");
+    assert!(whole.2.contains("{ dispose?: unknown }"), "{whole:?}");
+    assert_eq!(run(src, "2"), whole);
+}
+
 /// Options given on through an `any`, in a program whose types have optional fields only: any object
 /// std converts to an `any` would do for one, so the casts seemed to make views, and the program
 /// was refused for a spread that only then reads a possible proxy.

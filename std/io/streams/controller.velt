@@ -23,14 +23,14 @@ export const ERRORED: u8 = 2;
 // A read waiting for a chunk: how to settle it, and a `for await` read's flags (read_flags.velt).
 struct Request<R> {
   resolve: (value: ReadableStreamReadResult<R>) => void;
-  reject: (reason: unknown) => void;
+  reject: (reason: any) => void;
   flags: ReadFlags | null;
 }
 
 // A wait for the stream to close (`reader.closed`).
 struct CloseWait {
   resolve: (value: void) => void;
-  reject: (reason: unknown) => void;
+  reject: (reason: any) => void;
 }
 
 /**
