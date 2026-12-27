@@ -57,6 +57,34 @@ console.log(wrap(new Props()).t);
     assert_eq!(classes(&format!("{TABLE}{props}")), ["Props"]);
 }
 
+/// Values no proxy can be: they don't make every class count.
+#[test]
+fn what_no_proxy_can_be_counts_nothing() {
+    let literal = "const p: any = new Proxy({} as any, {});\nconsole.log(typeof p);\n";
+    // A type asked at run time by a nothing: each branch of `Asked` is one.
+    let asked =
+        "type Asked<T> = [T] extends [string] ? null : [T] extends [number] ? undefined : void;
+function plain<T>(): boolean { const p: any = undefined as Asked<T>; return p === undefined; }
+console.log(plain<number>());
+";
+    assert!(classes(&format!("{TABLE}{literal}{asked}")).is_empty());
+    // A type parameter may be the class.
+    let slot =
+        "function empty<T>(): T { return undefined as T; }\nconsole.log(empty<Table>() == null);\n";
+    assert_eq!(classes(&format!("{TABLE}{literal}{slot}")), ["Table"]);
+
+    let function = "function twice(n: number): number { return 2 * n; }
+const f: any = twice;
+const p: any = new Proxy(f, {});
+console.log(p(2));
+const c: any = new Proxy(((n: number) => n) as any, {});
+console.log(c(1));
+";
+    assert!(classes(&format!("{TABLE}{function}")).is_empty());
+    let made = "class Other { a = 1; }\nconst p: any = new Proxy(new Other() as any, {});\nconsole.log(p.a);\n";
+    assert!(classes(&format!("{TABLE}{made}")).is_empty());
+}
+
 #[test]
 fn a_target_nothing_tells_counts_every_class() {
     for target in [
