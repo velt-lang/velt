@@ -11,6 +11,9 @@ use std::sync::OnceLock;
 
 use crate::locations::DEFAULT_REGISTRY;
 
+/// Where our packages are released, each at the tag of the velt it was released with.
+const REPOSITORY: &str = "https://github.com/velt-lang/velt";
+
 static RELEASE: OnceLock<String> = OnceLock::new();
 
 /// The running velt is the release of `tag` (`v1.2.3`), or none (empty).
@@ -33,14 +36,14 @@ const TESTED: &[Tested] = &[
     Tested {
         name: "velt/net/http/server",
         version: "0.1.0",
-        repository: "https://github.com/velt-lang/velt",
+        repository: REPOSITORY,
     },
     // What it is called until it has that name (#6365): `velt new --template api` depends on it from
     // the repository, at the toolchain's release.
     Tested {
         name: "http-server",
         version: "0.1.0",
-        repository: "https://github.com/velt-lang/velt",
+        repository: REPOSITORY,
     },
 ];
 
@@ -85,21 +88,55 @@ fn tested_in(
             false => WithStd::Refused("it is from another registry"),
         };
     };
-    let git = git.split('#').next().unwrap_or_default();
-    let (url, how) = git.split_once('?').unwrap_or((git, ""));
-    let plain = |url: &str| {
-        let url = url.trim_end_matches('/');
-        url.strip_suffix(".git").unwrap_or(url).to_ascii_lowercase()
-    };
-    if plain(url) != plain(tested.repository) {
+    let (url, tag) = url_and_tag(git);
+    if url != plain(tested.repository) {
         return WithStd::Refused("it is from another repository");
     }
-    match how.split('&').find_map(|p| p.strip_prefix("tag=")) {
+    match tag {
         None => WithStd::Refused("it is not at a release's tag"),
         Some(_) if release.is_empty() => WithStd::Refused("this velt is no release itself"),
         Some(tag) if tag == release => WithStd::Tested,
         Some(_) => WithStd::Refused("it is of another release than this velt"),
     }
+}
+
+/// A repository's address without what two ways of writing it differ in.
+fn plain(url: &str) -> String {
+    let url = url.trim_end_matches('/');
+    url.strip_suffix(".git").unwrap_or(url).to_ascii_lowercase()
+}
+
+/// The repository (as [`plain`] has it) and the tag of a lock's git source, after its `git+`.
+fn url_and_tag(git: &str) -> (String, Option<&str>) {
+    let git = git.split('#').next().unwrap_or_default();
+    let (url, how) = git.split_once('?').unwrap_or((git, ""));
+    let tag = how.split('&').find_map(|p| p.strip_prefix("tag="));
+    (plain(url), tag)
+}
+
+/// The tag a package of our repository is at, which the lock has from `source`, and the running
+/// velt's own release, when they are two: that velt may not take the package's code. `None` also for
+/// a velt that is no release.
+pub(crate) fn other_release(source: Option<&str>) -> Option<OtherRelease> {
+    let release = RELEASE.get().map_or("", String::as_str);
+    other_release_than(source?, release)
+}
+
+/// What [`other_release`] says: two tags, `v1.2.3`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtherRelease {
+    pub tag: String,
+    /// The running velt's.
+    pub velt: String,
+}
+
+fn other_release_than(source: &str, release: &str) -> Option<OtherRelease> {
+    let (url, tag) = url_and_tag(source.strip_prefix("git+")?);
+    let tag = tag.filter(|t| url == plain(REPOSITORY) && !release.is_empty() && *t != release)?;
+    Some(OtherRelease {
+        tag: tag.to_string(),
+        velt: release.to_string(),
+    })
 }
 
 #[cfg(test)]
@@ -136,6 +173,28 @@ mod tests {
         let package = ("velt/server", "0.1.0");
         let registry = tested_in(LIST, package, Some("registry"), DEFAULT_REGISTRY, "");
         assert_eq!(registry, WithStd::Tested);
+    }
+
+    #[test]
+    fn a_package_of_ours_at_another_tag_is_of_another_release() {
+        let of = |source: &str, release: &str| {
+            other_release_than(source, release).map(|o| (o.tag, o.velt))
+        };
+        let ours = "git+https://github.com/velt-lang/velt";
+        let two = Some(("v0.6.0".to_string(), "v0.7.0".to_string()));
+        for source in ["?tag=v0.6.0&path=p#abc", ".git?path=p&tag=v0.6.0#abc"] {
+            assert_eq!(of(&format!("{ours}{source}"), "v0.7.0"), two, "{source}");
+        }
+        for (source, release) in [
+            (format!("{ours}?tag=v0.7.0#abc"), "v0.7.0"),
+            // A velt that is no release has none to name.
+            (format!("{ours}?tag=v0.6.0#abc"), ""),
+            (format!("{ours}?branch=main#abc"), "v0.7.0"),
+            (format!("{ours}-2?tag=v0.6.0#abc"), "v0.7.0"),
+            ("registry".to_string(), "v0.7.0"),
+        ] {
+            assert_eq!(of(&source, release), None, "{source} {release}");
+        }
     }
 
     /// Of a registry the published one, of a repository a release's tag.
