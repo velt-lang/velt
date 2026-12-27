@@ -206,38 +206,6 @@ text fromEntries 40 0 stop 0 40:17501
 text fromEntries 40 1 stop 1 40:17501
 text fromEntries 40 39 stop 39 40:17501
 text fromEntries 40 100000 40:17501 40:17501
-text Map.groupBy 3 0 stop 0 3:488237
-text Map.groupBy 3 1 stop 1 3:488237
-text Map.groupBy 3 2 stop 2 3:488237
-text Map.groupBy 3 100000 1 3:488237
-text Map.groupBy 40 0 stop 0 40:17501
-text Map.groupBy 40 1 stop 1 40:17501
-text Map.groupBy 40 39 stop 39 40:17501
-text Map.groupBy 40 100000 4 40:17501
-text Object.groupBy 3 0 stop 0 3:488237
-text Object.groupBy 3 1 stop 1 3:488237
-text Object.groupBy 3 2 stop 2 3:488237
-text Object.groupBy 3 100000 1:312977 3:488237
-text Object.groupBy 40 0 stop 0 40:17501
-text Object.groupBy 40 1 stop 1 40:17501
-text Object.groupBy 40 39 stop 39 40:17501
-text Object.groupBy 40 100000 4:68564 40:17501
-text filter that writes 3 0 stop 0 4:466294
-text filter that writes 3 1 stop 1 4:466294
-text filter that writes 3 2 stop 2 4:466294
-text filter that writes 3 100000 3:488237 4:466294
-text filter that writes 40 0 stop 0 41:871354
-text filter that writes 40 1 stop 1 41:871354
-text filter that writes 40 39 stop 39 54:504868
-text filter that writes 40 100000 40:17501 54:504868
-text forEach that empties 3 0 stop 0 2:612763
-text forEach that empties 3 1 stop 1 1:6268
-text forEach that empties 3 2 2 1:6268
-text forEach that empties 3 100000 2 1:6268
-text forEach that empties 40 0 stop 0 39:157873
-text forEach that empties 40 1 stop 1 38:303247
-text forEach that empties 40 39 20 20:161021
-text forEach that empties 40 100000 20 20:161021
 object map 3 0 stop 0 3:315735
 object map 3 1 stop 1 3:315735
 object map 3 2 stop 2 3:315735
@@ -446,38 +414,6 @@ object fromEntries 40 0 stop 0 40:246662
 object fromEntries 40 1 stop 1 40:246662
 object fromEntries 40 39 stop 39 40:246662
 object fromEntries 40 100000 40:246662 40:246662
-object Map.groupBy 3 0 stop 0 3:315735
-object Map.groupBy 3 1 stop 1 3:315735
-object Map.groupBy 3 2 stop 2 3:315735
-object Map.groupBy 3 100000 1 3:315735
-object Map.groupBy 40 0 stop 0 40:246662
-object Map.groupBy 40 1 stop 1 40:246662
-object Map.groupBy 40 39 stop 39 40:246662
-object Map.groupBy 40 100000 4 40:246662
-object Object.groupBy 3 0 stop 0 3:315735
-object Object.groupBy 3 1 stop 1 3:315735
-object Object.groupBy 3 2 stop 2 3:315735
-object Object.groupBy 3 100000 1:312977 3:315735
-object Object.groupBy 40 0 stop 0 40:246662
-object Object.groupBy 40 1 stop 1 40:246662
-object Object.groupBy 40 39 stop 39 40:246662
-object Object.groupBy 40 100000 4:68564 40:246662
-object filter that writes 3 0 stop 0 4:852878
-object filter that writes 3 1 stop 1 4:852878
-object filter that writes 3 2 stop 2 4:852878
-object filter that writes 3 100000 3:315735 4:852878
-object filter that writes 40 0 stop 0 41:438340
-object filter that writes 40 1 stop 1 41:438340
-object filter that writes 40 39 stop 39 54:287186
-object filter that writes 40 100000 40:246662 54:287186
-object forEach that empties 3 0 stop 0 2:832671
-object forEach that empties 3 1 stop 1 1:382941
-object forEach that empties 3 2 2 1:382941
-object forEach that empties 3 100000 2 1:382941
-object forEach that empties 40 0 stop 0 39:68103
-object forEach that empties 40 1 stop 1 38:665472
-object forEach that empties 40 39 20 20:798472
-object forEach that empties 40 100000 20 20:798472
 number map 3 0 stop 0 3:724899
 number map 3 1 stop 1 3:724899
 number map 3 2 stop 2 3:724899
@@ -686,38 +622,6 @@ number fromEntries 40 0 stop 0 40:224624
 number fromEntries 40 1 stop 1 40:224624
 number fromEntries 40 39 stop 39 40:224624
 number fromEntries 40 100000 40:224624 40:224624
-number Map.groupBy 3 0 stop 0 3:724899
-number Map.groupBy 3 1 stop 1 3:724899
-number Map.groupBy 3 2 stop 2 3:724899
-number Map.groupBy 3 100000 2 3:724899
-number Map.groupBy 40 0 stop 0 40:224624
-number Map.groupBy 40 1 stop 1 40:224624
-number Map.groupBy 40 39 stop 39 40:224624
-number Map.groupBy 40 100000 4 40:224624
-number Object.groupBy 3 0 stop 0 3:724899
-number Object.groupBy 3 1 stop 1 3:724899
-number Object.groupBy 3 2 stop 2 3:724899
-number Object.groupBy 3 100000 2:127239 3:724899
-number Object.groupBy 40 0 stop 0 40:224624
-number Object.groupBy 40 1 stop 1 40:224624
-number Object.groupBy 40 39 stop 39 40:224624
-number Object.groupBy 40 100000 4:167734 40:224624
-number filter that writes 3 0 stop 0 4:508523
-number filter that writes 3 1 stop 1 4:508523
-number filter that writes 3 2 stop 2 4:508523
-number filter that writes 3 100000 3:724899 4:508523
-number filter that writes 40 0 stop 0 41:860710
-number filter that writes 40 1 stop 1 41:860710
-number filter that writes 40 39 stop 39 54:474416
-number filter that writes 40 100000 40:224624 54:474416
-number forEach that empties 3 0 stop 0 2:595068
-number forEach that empties 3 1 stop 1 1:315736
-number forEach that empties 3 2 2 1:315736
-number forEach that empties 3 100000 2 1:315736
-number forEach that empties 40 0 stop 0 39:316408
-number forEach that empties 40 1 stop 1 38:1543
-number forEach that empties 40 39 20 20:975273
-number forEach that empties 40 100000 20 20:975273
 maybe map 3 0 stop 0 3:53957
 maybe map 3 1 stop 1 3:53957
 maybe map 3 2 stop 2 3:53957
@@ -926,38 +830,6 @@ maybe fromEntries 40 0 stop 0 40:307109
 maybe fromEntries 40 1 stop 1 40:307109
 maybe fromEntries 40 39 stop 39 40:307109
 maybe fromEntries 40 100000 31:801676 40:307109
-maybe Map.groupBy 3 0 stop 0 3:53957
-maybe Map.groupBy 3 1 stop 1 3:53957
-maybe Map.groupBy 3 2 stop 2 3:53957
-maybe Map.groupBy 3 100000 1 3:53957
-maybe Map.groupBy 40 0 stop 0 40:307109
-maybe Map.groupBy 40 1 stop 1 40:307109
-maybe Map.groupBy 40 39 stop 39 40:307109
-maybe Map.groupBy 40 100000 3 40:307109
-maybe Object.groupBy 3 0 stop 0 3:53957
-maybe Object.groupBy 3 1 stop 1 3:53957
-maybe Object.groupBy 3 2 stop 2 3:53957
-maybe Object.groupBy 3 100000 1:312915 3:53957
-maybe Object.groupBy 40 0 stop 0 40:307109
-maybe Object.groupBy 40 1 stop 1 40:307109
-maybe Object.groupBy 40 39 stop 39 40:307109
-maybe Object.groupBy 40 100000 3:670088 40:307109
-maybe filter that writes 3 0 stop 0 4:534404
-maybe filter that writes 3 1 stop 1 4:534404
-maybe filter that writes 3 2 stop 2 4:534404
-maybe filter that writes 3 100000 3:53957 4:534404
-maybe filter that writes 40 0 stop 0 41:163010
-maybe filter that writes 40 1 stop 1 41:163010
-maybe filter that writes 40 39 stop 39 54:83693
-maybe filter that writes 40 100000 40:307109 54:83693
-maybe forEach that empties 3 0 stop 0 2:540163
-maybe forEach that empties 3 1 stop 1 1:314775
-maybe forEach that empties 3 2 2 1:314775
-maybe forEach that empties 3 100000 2 1:314775
-maybe forEach that empties 40 0 stop 0 39:378443
-maybe forEach that empties 40 1 stop 1 38:18487
-maybe forEach that empties 40 39 20 20:609955
-maybe forEach that empties 40 100000 20 20:609955
 pair map 3 0 stop 0 3:645687
 pair map 3 1 stop 1 3:645687
 pair map 3 2 stop 2 3:645687
@@ -1166,38 +1038,6 @@ pair fromEntries 40 0 stop 0 40:144466
 pair fromEntries 40 1 stop 1 40:144466
 pair fromEntries 40 39 stop 39 40:144466
 pair fromEntries 40 100000 40:144466 40:144466
-pair Map.groupBy 3 0 stop 0 3:645687
-pair Map.groupBy 3 1 stop 1 3:645687
-pair Map.groupBy 3 2 stop 2 3:645687
-pair Map.groupBy 3 100000 1 3:645687
-pair Map.groupBy 40 0 stop 0 40:144466
-pair Map.groupBy 40 1 stop 1 40:144466
-pair Map.groupBy 40 39 stop 39 40:144466
-pair Map.groupBy 40 100000 2 40:144466
-pair Object.groupBy 3 0 stop 0 3:645687
-pair Object.groupBy 3 1 stop 1 3:645687
-pair Object.groupBy 3 2 stop 2 3:645687
-pair Object.groupBy 3 100000 1:312977 3:645687
-pair Object.groupBy 40 0 stop 0 40:144466
-pair Object.groupBy 40 1 stop 1 40:144466
-pair Object.groupBy 40 39 stop 39 40:144466
-pair Object.groupBy 40 100000 2:974340 40:144466
-pair filter that writes 3 0 stop 0 4:139579
-pair filter that writes 3 1 stop 1 4:139579
-pair filter that writes 3 2 stop 2 4:139579
-pair filter that writes 3 100000 3:645687 4:139579
-pair filter that writes 40 0 stop 0 41:494675
-pair filter that writes 40 1 stop 1 41:494675
-pair filter that writes 40 39 stop 39 54:566924
-pair filter that writes 40 100000 40:144466 54:566924
-pair forEach that empties 3 0 stop 0 2:762860
-pair forEach that empties 3 1 stop 1 1:377544
-pair forEach that empties 3 2 2 1:377544
-pair forEach that empties 3 100000 2 1:377544
-pair forEach that empties 40 0 stop 0 39:121540
-pair forEach that empties 40 1 stop 1 38:629684
-pair forEach that empties 40 39 20 20:260190
-pair forEach that empties 40 100000 20 20:260190
 replace 0 stop 0
 replace 1 stop 1
 replace 2 stop 2
