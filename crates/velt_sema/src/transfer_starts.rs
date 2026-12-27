@@ -3,7 +3,8 @@
 //! construct with these (`body/lazy_std/live_walk.rs`); velt_vir's `transfer_sites` test checks
 //! each place lowering starts a transfer against them, so a site sema does not cover fails there.
 
-use crate::hir::{self, Intrinsic as I};
+use crate::ctx::Ctx;
+use crate::hir::{self, Intrinsic as I, TyId, TyKind};
 
 /// The intrinsics whose call starts a transfer: `spawn` (its arguments, captures and result),
 /// sema's `Transfer` of a stored value, `slotPut` / `slotTransfer` (a channel's message),
@@ -22,6 +23,70 @@ pub const INTRINSICS: &[I] = &[
     I::MutexWith,
     I::Clone,
 ];
+
+/// Does a call of `i` start a transfer only for some values ([`by_value`])?
+pub(crate) fn told_by_value(i: I) -> bool {
+    BY_VALUE.contains(&i)
+}
+
+/// Those of [`INTRINSICS`] whose value alone says whether they start one ([`by_value`]): a value
+/// with nothing in it that could be reached twice, or from outside it, is moved or copied without
+/// the map.
+const BY_VALUE: &[I] = &[I::SharedNew, I::SharedRead, I::Clone];
+
+/// For a call of one of [`BY_VALUE`], `Some`: does it start a transfer? Not of a flat value
+/// ([`flat`]).
+pub(crate) fn by_value(cx: &Ctx, e: &hir::Expr) -> Option<bool> {
+    let hir::ExprKind::Call { callee, args } = &e.kind else {
+        return None;
+    };
+    match callee {
+        hir::Callee::Intrinsic(i) if told_by_value(*i) => {
+            // What a `shared` box is read as is the value in it.
+            let value = match i {
+                I::SharedRead => Some(e.ty),
+                _ => args.first().map(|a| a.ty),
+            };
+            Some(!value.is_some_and(|t| flat(cx, t)))
+        }
+        _ => None,
+    }
+}
+
+/// Can no value of type `t` hold a reference to an object: a number, a text, a list of them, or an
+/// object of a class nothing extends whose fields are numbers and texts? Its object then is all a
+/// transfer of it moves or copies.
+fn flat(cx: &Ctx, t: TyId) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::Array(e) => plain(cx, *e),
+        TyKind::Adt(d, args) => {
+            let extended = cx.lazy.extended(*d);
+            let a = cx.adt(*d);
+            args.is_empty()
+                && !extended
+                && a.is_some_and(|a| {
+                    a.base.is_none() && a.fields.iter().all(|f| plain(cx, f.ty) || atomic(cx, f.ty))
+                })
+        }
+        _ => plain(cx, t),
+    }
+}
+
+/// Is `t` a number, a `bool` or a text, or one of them or nothing?
+fn plain(cx: &Ctx, t: TyId) -> bool {
+    use TyKind as K;
+    match cx.ty.kind(t) {
+        K::Int(_) | K::Float(_) | K::Bool | K::Str => true,
+        K::Option(some, _) => plain(cx, *some),
+        _ => false,
+    }
+}
+
+/// Is `t` an `Atomic` of a number or a `bool`?
+fn atomic(cx: &Ctx, t: TyId) -> bool {
+    matches!(cx.ty.kind(t), TyKind::Adt(d, args)
+        if cx.prelude_adt("Atomic") == Some(*d) && args.iter().all(|&a| plain(cx, a)))
+}
 
 /// Does a call of intrinsic `i` start a transfer ([`INTRINSICS`])?
 pub fn intrinsic(i: I) -> bool {

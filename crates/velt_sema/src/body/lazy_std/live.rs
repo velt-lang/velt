@@ -150,6 +150,8 @@ pub(crate) struct Live {
     /// The names of the `noteStdUse(name)` calls in live code: std's `if (stdUsed(name) …)`
     /// blocks are walked from then on ([`walk::std_guard`]).
     pub(super) std_noted: FxHashSet<String>,
+    /// The names of properties the program writes (`names_cause::note_names`).
+    pub(super) names: FxHashSet<String>,
     /// Live definitions with such a block whose name isn't noted yet, walked again once it is.
     std_guarded: Vec<(String, DefId)>,
     /// Live code may hold an overload set as an `any`, and the definitions walked without the

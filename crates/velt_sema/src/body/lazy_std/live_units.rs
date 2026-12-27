@@ -649,6 +649,8 @@ pub(crate) struct UnitsWalk {
     /// How many modules were looked through for a `cause` and whether one names it
     /// (`class_methods::note_cause_again`).
     pub(super) cause_seen: (usize, bool),
+    /// The names of properties those modules write (`Live::names`).
+    pub(super) names: FxHashSet<String>,
     /// Per module, so far: does every program that holds it load it ([`import_closure`])?
     starts: Vec<bool>,
     /// What [`import_closure`] was last asked, with its answer: the modules there were and those

@@ -3,6 +3,7 @@
 //! cause unless through an `any`.
 
 use crate::units::asked::Question;
+use rustc_hash::FxHashSet;
 use velt_syntax::ast::{self, Expr, ExprKind as E, ItemKind as I, Lit, ObjectProp as P};
 use velt_syntax::ast::{Pattern, PatternKind, StmtKind as S, TypeExpr, TypeExprKind as T};
 use velt_syntax::visit::{walk_module, Visit};
@@ -109,10 +110,24 @@ fn named(cx: &Ctx, from: usize, reads: bool) -> bool {
         let mut v = Named {
             found: false,
             reads,
+            all: None,
         };
         walk_module(&m.ast, &mut v);
         v.found
     })
+}
+
+/// Adds to `names` every name of a property the program's modules from `from` on write: read or
+/// written, declared by a type, a key of a literal or of a pattern, or a text.
+pub(crate) fn note_names(cx: &Ctx, from: usize, names: &mut FxHashSet<String>) {
+    for m in cx.modules.iter().skip(from).filter(|m| !m.is_std) {
+        let mut v = Named {
+            found: false,
+            reads: true,
+            all: Some(names),
+        };
+        walk_module(&m.ast, &mut v);
+    }
 }
 
 /// Does the program's text name a `cause` other than to read it, or what writes keys it is given? The
@@ -265,15 +280,24 @@ fn is_options(cx: &Ctx, t: TyId, options: DefId) -> bool {
     matches!(cx.ty.kind(t), TyKind::Adt(d, _) if *d == options || Some(*d) == twin)
 }
 
-struct Named {
+struct Named<'n> {
     found: bool,
     /// Does reading a `cause` count?
     reads: bool,
+    /// Every name met is added here ([`note_names`]).
+    all: Option<&'n mut FxHashSet<String>>,
 }
 
-impl Named {
+impl Named<'_> {
     fn name(&mut self, n: &ast::Ident) {
-        self.found |= n.name == CAUSE;
+        self.text(&n.name);
+    }
+
+    fn text(&mut self, n: &str) {
+        self.found |= n == CAUSE;
+        if let Some(all) = self.all.as_mut().filter(|all| !all.contains(n)) {
+            all.insert(n.to_string());
+        }
     }
 
     /// The property a member expression names: a `cause`, or, where only what gives one counts,
@@ -311,7 +335,7 @@ impl Named {
     }
 }
 
-impl<'a> Visit<'a> for Named {
+impl<'a> Visit<'a> for Named<'_> {
     fn item(&mut self, i: &'a ast::Item) {
         match &i.kind {
             I::Class(t) | I::Struct(t) => {
@@ -353,7 +377,7 @@ impl<'a> Visit<'a> for Named {
                     self.name(prop);
                 }
             }
-            E::Lit(Lit::Str(s)) => self.found |= s == CAUSE,
+            E::Lit(Lit::Str(s)) => self.text(s),
             E::Object(props) => props.iter().for_each(|p| match p {
                 P::KeyValue(k, _) | P::Shorthand(k) => self.name(k),
                 P::Method(f) => self.sig(&f.sig),
@@ -371,7 +395,11 @@ impl<'a> Visit<'a> for Named {
             T::Object(fields) | T::IndexSig { fields, .. } => {
                 fields.iter().for_each(|f| self.name(&f.name));
             }
-            T::Literal(l) => self.found |= matches!(&l.lit, Lit::Str(s) if s == CAUSE),
+            T::Literal(l) => {
+                if let Lit::Str(s) = &l.lit {
+                    self.text(s);
+                }
+            }
             _ => {}
         }
     }

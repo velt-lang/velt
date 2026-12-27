@@ -15,8 +15,9 @@
 //!   [`BY_NAME`] adds the names sema's own desugarings call (the iteration and thenable
 //!   protocols, `valueOf`, `compareTo`);
 //! - getters and setters, which glue reads by name (forwarders of interfaces, absent fields,
-//!   reflection), but an error's `cause` only in a program that names one, and a setter of
-//!   std's that takes an `any` only in one with a live `any`;
+//!   reflection), but an error's `cause` only in a program that names one, a setter of
+//!   std's that takes an `any` only in one with a live `any`, and a getter of std's only in one
+//!   with a live `any` or that writes its name ([`unnamed_getter`]);
 //! - the methods of an implementation (`Callee::Dyn`, `ParamMethod`, the tables of interface
 //!   values): live by [`super::impls::live_impls`] once the interface is, and kept here as well;
 //! - what sema makes for the class (adapters, the members `any` reads, forwarders), which has a
@@ -163,6 +164,11 @@ pub(super) fn open_methods(cx: &mut Ctx) {
 }
 
 impl crate::body::lazy_std::Lazy {
+    /// Has class `d` a subclass in this check?
+    pub(crate) fn extended(&self, d: DefId) -> bool {
+        self.subclasses.get(&d).is_some_and(|s| !s.is_empty())
+    }
+
     /// Has the walk made every method of the live classes live?
     pub(crate) fn every_method_live(&self) -> bool {
         self.live.all_methods
@@ -186,6 +192,9 @@ pub(super) fn note_cause(cx: &mut Ctx) {
     if crate::names_cause::names_cause(cx, 0) {
         cx.lazy.live.std_noted.insert(CAUSE_NAMED.to_string());
     }
+    let mut names = std::mem::take(&mut cx.lazy.live.names);
+    crate::names_cause::note_names(cx, 0, &mut names);
+    cx.lazy.live.names = names;
 }
 
 /// [`note_cause`] for the walk of a check by units, which a check takes up many times
@@ -195,6 +204,10 @@ pub(super) fn note_cause_again(cx: &mut Ctx) {
     if !cx.units_walk.cause_seen.1 && crate::names_cause::names_cause(cx, seen) {
         cx.units_walk.cause_seen.1 = true;
     }
+    let mut names = std::mem::take(&mut cx.units_walk.names);
+    crate::names_cause::note_names(cx, seen, &mut names);
+    cx.lazy.live.names.clone_from(&names);
+    cx.units_walk.names = names;
     if cx.units_walk.cause_seen.1 {
         cx.lazy.live.std_noted.insert(CAUSE_NAMED.to_string());
     }
@@ -225,7 +238,10 @@ fn named_only(cx: &Ctx, owner: DefId, m: DefId) -> bool {
         return !cx.lazy.live.std_noted.contains(CAUSE_NAMED)
             && !cx.vtable_of(owner).is_some_and(|v| v.contains(&m));
     }
-    if !matches!(f.kind, FnKind::Method | FnKind::Static) || f.is_getter || f.owner != Some(owner) {
+    if f.is_getter {
+        return unnamed_getter(cx, f, owner, m);
+    }
+    if !matches!(f.kind, FnKind::Method | FnKind::Static) || f.owner != Some(owner) {
         return false;
     }
     let Some(a) = cx.adt(owner) else {
@@ -243,6 +259,22 @@ fn named_only(cx: &Ctx, owner: DefId, m: DefId) -> bool {
         && !(text && (cx.lazy.live.texts_generic || is_error_class(cx, owner)))
         && a.methods.get(key).is_some_and(|r| r.def == m)
         // (With the slots the program's overrides gave a finished unit's class.)
+        && !cx.vtable_of(owner).is_some_and(|v| v.contains(&m))
+        && !cx.lazy.live.impl_methods.contains(&m)
+}
+
+/// Is getter `m` (`f`) of std's class `owner` read only where live code reads it: one whose name the
+/// program doesn't write (`Live::names`), in a program without a live `any`? What else reads a
+/// getter goes by its name: through a value held as `any`, or as an interface or an object type
+/// with a property of that name, which the program then declares. (`RegExpMatch`'s `groups` makes a
+/// `Record`, whose code every program with a regular expression would have.)
+fn unnamed_getter(cx: &Ctx, f: &crate::defs::FnInfo<'_>, owner: DefId, m: DefId) -> bool {
+    let key = f.name.rsplit('.').next().unwrap_or_default();
+    cx.modules[f.module].is_std
+        && f.owner == Some(owner)
+        && plain_name(key)
+        && !any_live(cx)
+        && !cx.lazy.live.names.contains(key)
         && !cx.vtable_of(owner).is_some_and(|v| v.contains(&m))
         && !cx.lazy.live.impl_methods.contains(&m)
 }

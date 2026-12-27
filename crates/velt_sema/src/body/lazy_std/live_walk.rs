@@ -60,7 +60,7 @@ pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> boo
             && f.c.is_none()
             && velt_common::std_hooks::SCHED_EXTERNS.contains(&f.name.as_str());
     }
-    let visit = |e: &hir::Expr, w: &mut Walk| walk_expr(ty, e, w);
+    let visit = |e: &hir::Expr, w: &mut Walk| walk_one(cx, e, w);
     let Leaves { sets, noted, every } = leaves;
     match (&cx.defs[i], &cx.info[i]) {
         (Some(hir::Def::Fn(f)), info) => {
@@ -98,7 +98,7 @@ pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> boo
             }
             w.tasks |= f.is_async;
             let mut v = Guarded {
-                ty,
+                cx,
                 sets,
                 w,
                 d,
@@ -123,7 +123,7 @@ pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> boo
             w.module_state |= g.stored || !cx.modules[g.module].is_std;
             if let Some(e) = &g.init {
                 let mut v = Guarded {
-                    ty,
+                    cx,
                     sets,
                     w,
                     d,
@@ -144,7 +144,7 @@ pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> boo
 /// leaves out too. Only the block's expressions are left out: the function's locals count, so
 /// std declares none in such a block.
 struct Guarded<'a> {
-    ty: &'a crate::types::Types,
+    cx: &'a Ctx<'a>,
     /// The function an overload set's literal keeps is left out ([`super::sets`]).
     sets: Option<&'a Ctx<'a>>,
     w: &'a mut Walk,
@@ -185,7 +185,14 @@ impl crate::visit_ref::Visit for Guarded<'_> {
             }
         }
         let props = self.w.constructs & Construct::FnProps.bit();
-        walk_expr(self.ty, e, self.w);
+        walk_one(self.cx, e, self.w);
+        if crate::transfer_starts::by_value(self.cx, e) == Some(false) {
+            // A program may extend the class of the value: the walk of std's unit isn't kept.
+            let waits = (EXTENDED.to_string(), self.d);
+            if self.w.std_guarded.last() != Some(&waits) {
+                self.w.std_guarded.push(waits);
+            }
+        }
         // Without a view a record's code for one gives no function a property. The definition is
         // walked again once there can be one.
         if on_view(e) && !self.every && !self.noted.contains(super::guards::RECORD_VIEWS) {
@@ -195,6 +202,18 @@ impl crate::visit_ref::Visit for Guarded<'_> {
                 self.w.std_guarded.push(waits);
             }
         }
+    }
+}
+
+/// What a definition waits for whose walk found a flat value (`transfer_starts::by_value`): nothing
+/// notes it, as a class of the program is there before the walk.
+const EXTENDED: &str = "flatClassExtended";
+
+/// [`walk_expr`], and whether a value that says it alone starts a transfer.
+fn walk_one(cx: &Ctx, e: &hir::Expr, w: &mut Walk) {
+    walk_expr(&cx.ty, e, w);
+    if crate::transfer_starts::by_value(cx, e) == Some(true) {
+        w.constructs |= Construct::Transfer.bit();
     }
 }
 
@@ -497,7 +516,12 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         E::Call {
             callee: Callee::Intrinsic(i),
             ..
-        } if crate::transfer_starts::intrinsic(*i) => w.constructs |= transfer_bit(*i),
+        } if crate::transfer_starts::intrinsic(*i) => {
+            // The others are told by their value ([`walk_one`]).
+            if !crate::transfer_starts::told_by_value(*i) {
+                w.constructs |= transfer_bit(*i);
+            }
+        }
         // A yield or a sleep is a leaf of the executor (velt_vir `sched_job`: `schedYieldFut`,
         // `schedSleep`), even kept as a promise in code that is not async.
         E::Call {
