@@ -1,0 +1,8 @@
+function owner(xs: Atomic<i64>[]): i64 {
+  const h = xs[0];
+  xs[0] = new Atomic<i64>(7);
+  h.add(1);
+  return h.load();
+}
+const xs = [new Atomic<i64>(0)];
+console.log(owner(xs), xs[0].load());

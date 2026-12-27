@@ -1,0 +1,5 @@
+function two(x: Atomic<i64>, f: () => void): i64 { f(); x.add(10); f(); return x.load(); }
+function main() {
+  const a = new Atomic<i64>(0);
+  console.log(two(a, () => { a.add(1); }), a.load());
+}

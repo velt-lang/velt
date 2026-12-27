@@ -1,0 +1,23 @@
+class Item { n = 0; tags: string[] = []; }
+class Box { it: Item; constructor(i: Item) { this.it = i; } }
+function put(m: Mutex<Item[]>, it: Item) { m.with((v) => { it.n += 1; v.push(it); }); }
+function byConst(m: Mutex<Item[]>, b: Box) { const it = b.it; m.with((v) => { v.push(it); }); }
+function byRead(m: Mutex<number[]>, b: Box) { const it = b.it; m.with((v) => { v.push(it.n); it.tags.push("t"); }); }
+function owned(m: Mutex<Item[]>, keep: Item[]) { const it = new Item(); keep.push(it); m.with((v) => { it.n = 9; v.push(it); }); }
+function main() {
+  const m = new Mutex<Item[]>([]);
+  const a = new Item();
+  put(m, a);
+  a.n = 50;
+  console.log("put", a.n, m.with((v) => v[0].n));
+  const b = new Box(new Item());
+  byConst(m, b);
+  b.it.n = 7;
+  console.log("const", b.it.n, m.with((v) => v[1].n));
+  const k = new Mutex<number[]>([]);
+  byRead(k, b);
+  console.log("read", b.it.tags.length, k.with((v) => v[0]));
+  const keep: Item[] = [];
+  owned(m, keep);
+  console.log("owned", keep[0].n, m.with((v) => v[2].n));
+}

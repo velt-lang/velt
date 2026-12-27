@@ -1,0 +1,7 @@
+class C { m = new Mutex<number[]>([]); hits = new Atomic<i64>(0);
+  two(f: () => void): i64 { f(); this.hits.add(1); this.m.with((v) => { v.push(1); }); return this.hits.load(); } }
+function main() {
+  const c = new C();
+  const me = c;
+  console.log(c.two(() => { me.hits.add(5); c.m.with((v) => { v.push(2); }); }), c.hits.load(), c.m.with((v) => v.length));
+}

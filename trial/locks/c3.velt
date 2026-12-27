@@ -1,0 +1,10 @@
+class Node { hits = new Atomic<i64>(0); name = "n"; }
+class Box { node: Node; constructor(n: Node) { this.node = n; } reset() { this.node = new Node(); } }
+function run(b: Box, f: () => void) { b.reset(); f(); }
+function call(b: Box, first: Node): i64 {
+  const h = first.hits;
+  run(b, () => { h.add(1); });
+  return first.hits.load();
+}
+const n = new Node();
+console.log(call(new Box(n), n), n.hits.load());

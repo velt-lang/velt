@@ -1,0 +1,6 @@
+class Node { hits = new Atomic<i64>(0); }
+function two(n: Node, x: Atomic<i64>): i64 { n.hits = new Atomic<i64>(50); x.add(10); return x.load(); }
+function main() {
+  const n = new Node();
+  console.log(two(n, n.hits), n.hits.load());
+}

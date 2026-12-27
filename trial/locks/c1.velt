@@ -1,0 +1,9 @@
+class Node { hits = new Atomic<i64>(0); name = "n"; }
+class Box { node: Node; constructor(n: Node) { this.node = n; } }
+function field(n: Node): i64 {
+  const h = n.hits;
+  n.hits = new Atomic<i64>(5);
+  h.add(1);
+  return h.load();
+}
+console.log(field(new Node()));

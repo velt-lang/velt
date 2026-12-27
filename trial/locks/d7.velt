@@ -1,0 +1,9 @@
+class Node { hits = new Atomic<i64>(0); }
+class Box { node: Node; constructor(n: Node) { this.node = n; } set() { this.node = new Node(); } }
+function two(b: Box, f: () => void) { b.set(); f(); }
+function main() {
+  const n = new Node();
+  const b = new Box(n);
+  two(b, () => { b.node.hits.add(1); n.hits.add(5); });
+  console.log(n.hits.load(), b.node.hits.load());
+}

@@ -1,0 +1,12 @@
+class Node { m = new Mutex<number[]>([]); }
+class Box { node: Node; constructor(n: Node) { this.node = n; } }
+function owner(b: Box, keep: Node[]): number {
+  const m = b.node.m;
+  keep.push(b.node);
+  b.node = new Node();
+  m.with((v) => { v.push(1); });
+  return m.with((v) => v.length);
+}
+const keep: Node[] = [];
+const b = new Box(new Node());
+console.log(owner(b, keep), keep[0].m.with((v) => v.length), b.node.m.with((v) => v.length));

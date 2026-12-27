@@ -1,0 +1,12 @@
+class Node { hits = new Atomic<i64>(0); name = "n"; }
+class Box { node: Node; constructor(n: Node) { this.node = n; } }
+function owner(b: Box, keep: Node[]): i64 {
+  const h = b.node.hits;
+  keep.push(b.node);
+  b.node = new Node();
+  h.add(1);
+  return h.load();
+}
+const keep: Node[] = [];
+const b = new Box(new Node());
+console.log(owner(b, keep), keep[0].hits.load(), b.node.hits.load());

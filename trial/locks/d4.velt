@@ -1,0 +1,6 @@
+function main() {
+  const xs = [new Atomic<i64>(0), new Atomic<i64>(0)];
+  let n = 0;
+  for (const x of xs) { if (n < 3) { n++; xs.push(new Atomic<i64>(100)); } x.add(1); }
+  console.log(xs.map((x) => x.load()).join(","));
+}

@@ -1,0 +1,20 @@
+interface Bumps { bump(): void; }
+class Item implements Bumps { n = 0; tags: string[] = []; bump() { this.n += 1; } }
+function alias(m: Mutex<number[]>, keep: Item[]) { const it = new Item(); keep.push(it); m.with((v) => { const u = it; u.n = 9; v.push(u.n); }); }
+function held(m: Mutex<number[]>, keep: Item[]) { const it = new Item(); keep.push(it); m.with((v) => { const h = { it }; h.it.n = 9; v.push(h.it.n); }); }
+function arr(m: Mutex<number[]>, keep: Item[]) { const it = new Item(); keep.push(it); m.with((v) => { const hs = [it]; for (const h of hs) h.n = 9; v.push(hs[0].n); }); }
+function viaIface(m: Mutex<number[]>, keep: Item[]) { const it = new Item(); keep.push(it); m.with((v) => { const b: Bumps = it; b.bump(); v.push(it.n); }); }
+function viaAny(m: Mutex<number[]>, keep: Item[]) { const it = new Item(); keep.push(it); m.with((v) => { const b = it as any; b.n = 9; v.push(it.n); }); }
+function pick(a: Item, b: Item, first: boolean): Item { return first ? a : b; }
+function viaCall(m: Mutex<number[]>, keep: Item[]) { const it = new Item(); keep.push(it); const other = new Item(); m.with((v) => { const p = pick(it, other, true); p.n = 9; v.push(p.n); }); }
+function viaParam(m: Mutex<number[]>, it: Item, sink: Item[]) { sink.push(it); m.with((v) => { const u = it; u.tags.push("x"); v.push(1); }); }
+function inner(m: Mutex<number[]>, keep: Item[]) { const it = new Item(); keep.push(it); m.with((v) => { const t = it.tags; t.push("x"); v.push(t.length); }); }
+function main() {
+  const m = new Mutex<number[]>([]);
+  for (const [name, f] of [["alias", alias], ["held", held], ["arr", arr], ["iface", viaIface], ["any", viaAny], ["call", viaCall], ["inner", inner]] as [string, (m: Mutex<number[]>, k: Item[]) => void][]) {
+    const keep: Item[] = []; f(m, keep); console.log(name, keep[0].n, keep[0].tags.length);
+  }
+  const it = new Item(); const sink: Item[] = [];
+  viaParam(m, it, sink);
+  console.log("param", it.tags.length, sink[0].tags.length);
+}
