@@ -394,12 +394,15 @@ them out. That unit is made in the background by the first check or build that l
 priority and 26 MB of the cache for each set of package versions and of what a program imports of
 them. A program that changes what a package's code was checked with is checked over std's
 unit alone, its packages with it (`units::fit`): the driver notes that for its next checks
-(`driver/packages_left_out.rs`). A package nobody listed, a path dependency and a checkout with an
-edited file are checked with the program always. Of the packages in velt's own repository only
+(`driver/packages_left_out.rs`). A package nobody listed is checked with the program always. Of the packages in velt's own repository
 those at the tag of the running velt's own release count (`vpm::with_std::set_release`): two releases may
-have a package under one version with other code, and the tests ran on this one's. So a server whose lock
-is at an older release's tag has its package checked with the program until the lock moves, and a velt
-built from a branch puts none into the unit.
+have a package under one version with other code, and the tests ran on this one's. `http-server` from
+anywhere else (a directory, a branch, another tag) counts when its files are those of the source
+tree this velt was built from, byte for byte: `crates/veltc/build.rs` makes their checksum, and each check
+that looks for the unit reads and compares them (`PackageGraph::stored`), then what the program loaded
+of them with that. Nothing is remembered by a file's size and time. One changed, added or missing file, or
+Windows' line endings, and the package is checked with the program. In CI
+`cargo xtask check --part units` builds the goldens of `http_server` from such a unit.
 
 **The key** is std's, and the package's files as the check reads them (`units::disk::packages_key`):
 the files this program loads. Those follow from the entries it imports, so programs with the same
