@@ -28,13 +28,19 @@
 //! from its unit (`crate::units`), and those a table knows (`crate::std_known`), are not checked
 //! again in a round that expects views either: it has them as this one does.
 //!
-//! `VELT_VIEWS_ROUND=1` turns this off (for the tests, which compare the two).
+//! **Classes found late.** A round that expects views may find one more class whose instances gain a
+//! field. The next round would differ for whoever asks about that class: where nobody did in this one, it
+//! goes on ([`take_unasked`]).
+//!
+//! `VELT_VIEWS_ROUND=1` turns all of this off, and `=2` leaves the classes to the end of the round (for the
+//! tests, which compare them).
 
 use std::cell::{Cell, RefCell};
+use std::panic::Location;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHashMap;
 
-use super::assumed::{grow, more_than};
+use super::assumed::{grow, more_than, told};
 use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
@@ -61,7 +67,9 @@ pub(crate) struct Early {
     /// Who asked whether an object may gain keys through one, and was told no.
     doubt_extends: Cell<Option<&'static str>>,
     /// The classes someone asked about whether an instance may gain a field, and was told no.
-    doubt_classes: RefCell<FxHashSet<DefId>>,
+    doubt_classes: RefCell<FxHashMap<DefId, &'static Location<'static>>>,
+    /// Someone asked for all the classes whose instances may gain one.
+    doubt_all: Cell<bool>,
 }
 
 impl Early {
@@ -105,16 +113,48 @@ pub(crate) fn extends(cx: &Ctx, who: &'static str) -> bool {
     yes
 }
 
-/// Someone asked whether an instance of class `d` may gain a field (`Ctx::may_gain_field`), and is told
-/// no: as [`expected`].
-pub(crate) fn told_no_field(cx: &Ctx, d: DefId) {
-    cx.views_early.doubt_classes.borrow_mut().insert(d);
+/// The code at `who` asked whether an instance of class `d` may gain a field (`Ctx::may_gain_field`), and
+/// is told no: as [`expected`].
+pub(crate) fn told_no_field(cx: &Ctx, d: DefId, who: &'static Location<'static>) {
+    let mut asked = cx.views_early.doubt_classes.borrow_mut();
+    asked.entry(d).or_insert(who);
 }
 
-/// Did the check of a body ask about one of `classes` ([`told_no_field`])?
+/// The classes whose instances may gain a field (`Views::added_classes`) are asked for, all of them.
+pub(crate) fn told_all_fields(cx: &Ctx) {
+    cx.views_early.doubt_all.set(true);
+}
+
+/// Did the round ask about one of `classes` ([`told_no_field`])? Who did, for `VELT_SEMA_TIMINGS`.
 fn asked_of(cx: &Ctx, classes: &[String]) -> bool {
     let asked = cx.views_early.doubt_classes.borrow();
-    (asked.iter()).any(|&d| cx.adt(d).is_some_and(|a| classes.contains(&a.qual_name)))
+    let name = |d: &DefId| cx.adt(*d).map(|a| a.qual_name.clone());
+    let mut of: Vec<_> = (asked.iter())
+        .filter_map(|(d, who)| Some((name(d).filter(|n| classes.contains(n))?, who)))
+        .map(|(n, who)| format!("{n} by {}:{}", who.file(), who.line()))
+        .collect();
+    of.sort_unstable();
+    if !of.is_empty() {
+        crate::timings::say(|| format!("views: fields of classes asked: {}", told(&of)));
+    }
+    !classes.is_empty() && (cx.views_early.doubt_all.get() || !of.is_empty())
+}
+
+/// At the end of a round that expected views that add fields: takes those of `classes`, which it found
+/// to gain one, that nobody asked about. The next round would be this one again for them. What is left
+/// of `classes` needs that round.
+pub(super) fn take_unasked(
+    cx: &mut Ctx,
+    assumed: &mut Assumed,
+    classes: Vec<String>,
+) -> Vec<String> {
+    if classes.is_empty() || asked_of(cx, &classes) || off() {
+        return classes;
+    }
+    crate::timings::mark("mark: views: a class's fields without a round");
+    grow(&mut cx.object_impls.views.added_classes, classes.clone());
+    grow(&mut assumed.added_classes, classes);
+    vec![]
 }
 
 /// Once the bodies are checked (module docs).
@@ -177,13 +217,21 @@ fn ask(cx: &mut Ctx) -> Found {
         true => Found::None,
         false => Found::Views {
             extends: !extended.is_empty(),
-            classes: crate::extra_keys::added_classes(cx, &extended),
+            classes: match set_to("2") {
+                true => vec![],
+                false => crate::extra_keys::added_classes(cx, &extended),
+            },
         },
     }
 }
 
 fn off() -> bool {
-    std::env::var_os("VELT_VIEWS_ROUND").is_some_and(|v| v == "1")
+    set_to("1")
+}
+
+/// Is `VELT_VIEWS_ROUND` this?
+fn set_to(value: &str) -> bool {
+    std::env::var_os("VELT_VIEWS_ROUND").is_some_and(|v| v == value)
 }
 
 impl Ctx<'_> {

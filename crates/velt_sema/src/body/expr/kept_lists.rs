@@ -403,7 +403,14 @@ fn to_fill(cx: &mut Ctx) -> Vec<usize> {
         return vec![];
     }
     let proxies = cx.prelude_adt("Proxy").is_some();
-    let keepers = crate::body::lazy_std::live_keepers(cx);
+    // With proxies every list but a spread's is written, whoever keeps keys.
+    let keepers = match proxies {
+        true => Default::default(),
+        false => {
+            crate::view_refusal::early::told_all_fields(cx);
+            crate::body::lazy_std::live_keepers(cx)
+        }
+    };
     let own = match cx.kept_lists.lists.iter().any(|l| l.spread && !l.filled) {
         true => crate::body::lazy_std::own_keepers(cx),
         false => Default::default(),
