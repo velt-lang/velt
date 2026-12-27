@@ -133,7 +133,7 @@ fn programs_that_differed_by_units_do_what_they_do_whole() {
         ("r13", STORES),
         ("r8", STORES),
         ("r9", STORES),
-        ("s2", VIEWS),
+        ("s2", PROXIES),
         ("s4", EXTENDS),
         ("t1", EXTENDS),
         ("t10", PROXIES),
