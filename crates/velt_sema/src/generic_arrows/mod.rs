@@ -19,6 +19,8 @@ mod local;
 mod recursive;
 mod typed;
 
+pub(crate) use typed::named_by;
+
 pub(crate) use typed::subst as subst_names;
 
 use rustc_hash::FxHashSet;
@@ -54,7 +56,7 @@ struct Scanned {
 
 /// The modules with their liftable generic arrow constants rewritten into functions, or `None`
 /// when no module has one (the common case: nothing is copied).
-pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
+pub(crate) fn lift(modules: &[SourceModule], looks: &crate::to_rewrite::Looks) -> Option<Lifted> {
     let types = typed::GenericFnTypes::new(modules);
     // Which items declare a local one: only those are rewritten (the rewriter's scope analysis
     // of a whole function is not run for the rest of the program).
@@ -66,8 +68,18 @@ pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
         .collect();
     // What it reads of other modules is what a constant's type names, when that may be a generic
     // function type.
+    let look = looks.of("look: generic_arrows", modules);
     let own = |s: &Scanned| s.named.iter().all(|n| !types.may_name(n));
     let scanned = crate::kept_scans::map_while("generic_arrows", &work, own, |&(k, m, ())| {
+        let named = &look[k].constant_types;
+        if !look[k].fn_constant && !named.iter().any(|n| types.may_name(n)) {
+            return Scanned {
+                has: vec![],
+                cyclic: FxHashSet::default(),
+                any: false,
+                named: named.clone(),
+            };
+        }
         let asked = std::cell::RefCell::new(vec![]);
         let has: Vec<bool> = (m.ast.items.iter())
             .map(|i| local::item_has_asking(i, &types, k, &asked))
@@ -307,7 +319,7 @@ mod tests {
             jsx_runtime: None,
             lazy_bodies: Default::default(),
         };
-        lift(&[m]).map(|l| l.modules[0].ast.items[0].kind.clone())
+        lift(&[m], &Default::default()).map(|l| l.modules[0].ast.items[0].kind.clone())
     }
 
     #[test]
@@ -369,7 +381,7 @@ mod tests {
                 jsx_runtime: None,
                 lazy_bodies: Default::default(),
             };
-            let l = lift(&[m])?;
+            let l = lift(&[m], &Default::default())?;
             match l.modules[0].ast.items[at].kind.clone() {
                 ast::ItemKind::Function(f) => Some(f),
                 _ => None,

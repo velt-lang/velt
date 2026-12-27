@@ -229,6 +229,7 @@ mod synth_ifaces;
 mod thread_locals;
 mod throws;
 mod timings;
+mod to_rewrite;
 mod ts_protocol;
 mod tuple_rest;
 mod type_defaults;
