@@ -63,10 +63,12 @@ enum What {
 }
 
 impl What {
-    /// In this order: the functions are compiled from the unit, as a program's are.
+    /// In this order, for a build a few seconds after the install: what `velt build` finds of the functions and
+    /// begins to lower from is there after about a second, and the unit, which has all of std checked again,
+    /// four seconds later. The functions are the same over std's unit alone.
     const ALL: [What; 5] = [
-        What::Unit,
         What::Plain,
+        What::Unit,
         What::All,
         What::NativePlain,
         What::NativeAll,
