@@ -605,7 +605,9 @@ it counts the references to each from outside the group and frees those with non
 have a range of their own, `OWN`), so what a live member leads to makes no step longer. After the pass the
 set holds what is left; where it did not grow by its threshold, the collection ends there: what joined
 was freed, by the pass or by its count. The other passes follow where it grew, which garbage among the older objects makes
-it do. After a pass that freed less than half of what it looked at the next 7 searches begin without it.
+it do. After two such passes in a row that freed less than half of what they looked at the next 7 searches begin without it.
+One alone says little: the live objects may have been made just then. A program that made 850,000 or more and then
+only garbage took 1.7 to 1.9 times the instructions when one was enough to leave the pass out.
 
 The next share comes when another 256 objects of the program's joined. Those that the search itself adds don't count,
 or one search would run within a few allocations. A smaller set is collected whole, which holds the

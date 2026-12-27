@@ -575,6 +575,43 @@ describe("a collection in steps", () => {
     expect(live() - before).toBe(0);
   });
 
+  it("leaves the first pass out only after two in a row that freed little", () => {
+    setUp();
+    cycleCollectAll();
+    const before = live();
+    const kept: usize[] = [];
+    // A search after 200 new objects, live or dead: whether it began with the new ones.
+    const search = (alive: bool): bool => {
+      for (let i = 0; i < 200; i++) {
+        const o = ring(1, false);
+        if (alive) {
+          kept.push(retain(o));
+        }
+        release(o);
+      }
+      step(ownSet(), true, true);
+      const young = ld(ld(ownSet() + TS_RUN) + R_PHASE) === YOUNG;
+      while (step(ownSet(), true, true)) {}
+      return young;
+    };
+    search(true);
+    st(ownSet() + TS_YOUNG, 0);
+    expect(search(true)).toBe(true);
+    expect(search(false)).toBe(true);
+    expect(search(true)).toBe(true);
+    expect(search(true)).toBe(true);
+    for (let i = 0; i < 7; i++) {
+      expect(search(false)).toBe(false);
+    }
+    expect(search(true)).toBe(true);
+    expect(search(false)).toBe(true);
+    for (const o of kept) {
+      release(o);
+    }
+    runSteps();
+    expect(live() - before).toBe(0);
+  });
+
   it("keeps a ring the program gets back between two steps, at whichever step", () => {
     setUp();
     cycleCollectAll();
