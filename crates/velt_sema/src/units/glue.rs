@@ -29,6 +29,15 @@ pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
         .collect()
 }
 
+/// Is `d` a function of std's unit whose body may be checked again for a program: glue, one that asked
+/// something of the whole program, or one that gave a type the errors of its calls? No other is
+/// ([`check_again`]), and what relies on a unit's body asks this (`ownership::by_program`).
+pub(crate) fn may_check_again(cx: &Ctx, d: DefId) -> bool {
+    cx.unit_sums.asked.contains_key(&d)
+        || cx.glue_bodies.contains(&d)
+        || cx.unit_sums.typed_throws.contains_key(&d)
+}
+
 /// Check std's bodies that are the program's glue and that its code reaches, once the bodies of
 /// the program (the definitions from `app` on) are checked. A body checked here may reach
 /// others.
@@ -129,6 +138,11 @@ fn check_again(cx: &mut Ctx, d: DefId) {
         let name = cx.try_fn(d).map_or("?", |f| f.name.as_str());
         eprintln!("velt-units: glue checked again: {name}");
     }
+    debug_assert!(
+        cx.units_stage != super::Stage::App || may_check_again(cx, d),
+        "ICE: `{}` is checked again, which its unit doesn't know may be",
+        cx.fn_info(d).name
+    );
     cx.thaw_def(d);
     cx.unit_glue.insert(d);
     let old = closures_of(cx, d);
