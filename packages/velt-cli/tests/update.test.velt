@@ -179,4 +179,31 @@ describe("`velt update` and velt's own packages", () => {
     expect(s.read("ws/velt.workspace.velt")).toBe(root("0.7"));
     expect(s.read("ws/one/package.velt")).toBe(app("one", ours("http-server", "v0.7.0")));
   });
+
+  it("says where one has moved also when its old release can't be installed", async () => {
+    const repo = releases();
+    // As v0.6.0's `postgres` is for this velt: a manifest that is refused.
+    repo.write(
+      "packages/postgres/package.velt",
+      `export const pkg: Package = { name: "postgres", version: "0.1.0", native: { library: "pg" } };\n`,
+    );
+    repo.commit("pg");
+    repo.git(["tag", "-f", "v0.6.0"]);
+    const s = await machine(repo, "v0.7.0");
+    const text = app("app", `${ours("http-server", "v0.6.0")}, ${ours("postgres", "v0.6.0")}`);
+    s.write("app/package.velt", text);
+    s.write("app/src/main.velt", `console.log("hi");\n`);
+    for (const command of ["update", "install", "build"]) {
+      const said = await s.fails("app", [command]);
+      expect(said).toContain("error: git dependency `postgres`");
+      const note =
+        "\nnote: `postgres` of velt v0.6.0 has moved to https://github.com/velt-lang/db and is now " +
+        "`velt/db/postgres`: take this entry out of package.velt, run `velt add velt/db/postgres`, and " +
+        `import from "velt/db/postgres"`;
+      // Last, where a terminal shows it.
+      expect(said.slice(said.indexOf("\nnote: ")).trimEnd()).toBe(note);
+      expect(said.split("has moved to").length).toBe(2);
+    }
+    expect(s.read("app/package.velt")).toBe(text);
+  });
 });
