@@ -581,6 +581,15 @@ fn check_locked_access_of(cx: &mut Ctx) {
     cx.state_refused.extend(vars_reached(&facts, refused));
 }
 
+/// The functions, and the types and constants by their initializers, whose code may use module
+/// state: what [`check_locked_access`] finds of the bodies this check has.
+pub(crate) fn reaching(cx: &mut Ctx) -> FxHashSet<DefId> {
+    locked_props::reset();
+    let dispatch = locked_props::Dispatch::new(cx);
+    let facts = facts::scan(cx, &dispatch).facts;
+    propagate(&facts).into_keys().collect()
+}
+
 /// How a diagnostic names a node of the reach graph: a function, an object type's field
 /// initializers or a constant's initializer.
 pub(super) fn node_name(cx: &Ctx, d: DefId) -> String {
