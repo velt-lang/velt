@@ -85,6 +85,18 @@ pub(crate) const USERS: &[Users] = &[
         goldens: &[],
         binaries: &["docs"],
     },
+    // What a build starts in the background outlives the launcher and `velt` (`background_outlives_velt`
+    // builds the launcher, and reads how vpm runs the compiler).
+    Users {
+        package: "velt-launcher",
+        goldens: &[],
+        binaries: &["background_outlives_velt"],
+    },
+    Users {
+        package: "vpm",
+        goldens: &[],
+        binaries: &["background_outlives_velt"],
+    },
 ];
 
 /// The users of the package `path` is in (`packages/<name>/…`), if the table lists it.
