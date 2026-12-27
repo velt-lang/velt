@@ -815,6 +815,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   an uncaught error prints `Uncaught <Type>[: <message>] at <throw location>` and exits 1.
 - `run` builds then executes the program with inherited stdio and **exits with the program's exit
   code**. Compiler errors → exit code 1, nothing executed. Internal compiler errors → 101.
+  On Windows `velt` prints `velt: the compiler ended with 0x<NTSTATUS>` on stderr when `veltc`'s exit
+  code is 0xC0000000 or more (a fault, which says nothing itself), but not for Ctrl-C (0xC000013A) nor
+  for `run`, `dev` and `test`, whose code may be the program's; the exit code stays the same.
   Arguments after the file (or after `--`) are the program's, so `velt run a.velt --help` passes
   `--help` to the program.
 - Diagnostics go to stderr as `Diagnostic::render` output.
