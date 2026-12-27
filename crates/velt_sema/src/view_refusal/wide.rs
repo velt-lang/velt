@@ -99,7 +99,8 @@ impl Ctx<'_> {
         Some(parts)
     }
 
-    /// [`Self::wide_fit`] of an object's optional field of type `have` where the view's isn't: the
+    /// [`Self::wide_fit`] of an object's field of type `have` that is optional, or that may hold
+    /// `undefined`, where the view's isn't: the
     /// objects of a literal's array have one type (`[{ t: "a", x: 1 }, { t: "b", y: 2 }]`), at which
     /// each lacks what the others have. A read of one that is absent stops, as its conversion does.
     pub(super) fn present_fit(&mut self, have: TyId, want: TyId, known: &mut Known) -> Option<Fit> {
