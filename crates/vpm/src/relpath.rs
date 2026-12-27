@@ -27,12 +27,26 @@ pub fn normalize(p: &Path) -> PathBuf {
 
 /// Make `p` absolute against the current directory (lexically normalized).
 pub fn absolute(p: &Path) -> PathBuf {
-    if p.is_absolute() {
+    if is_normal(p) {
+        p.to_path_buf()
+    } else if p.is_absolute() {
         normalize(p)
     } else {
         let cwd = std::env::current_dir().unwrap_or_default();
         normalize(&cwd.join(p))
     }
+}
+
+/// Is `p` absolute and what [`normalize`] makes of it, by its bytes: `/a/b`, with no empty, `.` or
+/// `..` part? Taking a path apart and building it again is most of what [`absolute`] costs, and a
+/// check of 2,000 modules asks for some 20,000 that are so. (On Windows, false: such a path has
+/// prefixes and two separators.)
+fn is_normal(p: &Path) -> bool {
+    let bytes = p.as_os_str().as_encoded_bytes();
+    let Some((b'/', parts)) = bytes.split_first().filter(|_| cfg!(unix)) else {
+        return false;
+    };
+    (parts.split(|b| *b == b'/')).all(|part| !matches!(part, b"" | b"." | b".."))
 }
 
 /// `p` without the Windows verbatim prefix that `canonicalize` adds (`\\?\C:\x` -> `C:\x`,
@@ -77,6 +91,28 @@ pub fn relative(path: &Path, base: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_taken_as_it_is_is_what_normalize_makes_of_it() {
+        let parts = ["", ".", "..", "a", ".b", "..c", "d.", "é"];
+        let mut taken = 0;
+        for x in parts {
+            for y in parts {
+                for z in parts {
+                    for p in [
+                        format!("/{x}/{y}/{z}"),
+                        format!("/{x}/{y}"),
+                        format!("/{x}"),
+                    ] {
+                        let p = Path::new(&p);
+                        assert_eq!(absolute(p).as_os_str(), normalize(p).as_os_str(), "{p:?}");
+                        taken += usize::from(is_normal(p));
+                    }
+                }
+            }
+        }
+        assert_eq!(taken > 0, cfg!(unix));
+    }
 
     #[test]
     fn plain_strips_the_verbatim_prefix() {
