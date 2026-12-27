@@ -579,8 +579,11 @@ impl Rounds {
 
 /// `VELT_UNITS_MORE_ROUNDS`: how many rounds more a check by the unit counts than it took. For the
 /// tests of the ways a program goes: which ones take many more by the unit than whole changes with
-/// each round one is spared.
+/// each round one is spared. A release compiler counts as it is.
 fn more_rounds() -> usize {
+    if !cfg!(debug_assertions) {
+        return 0;
+    }
     let more = std::env::var("VELT_UNITS_MORE_ROUNDS").ok();
     more.and_then(|n| n.parse().ok()).unwrap_or(0)
 }

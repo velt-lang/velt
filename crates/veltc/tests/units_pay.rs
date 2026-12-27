@@ -314,6 +314,10 @@ fn checks_by_unit(dir: &Path, main: &str, texts: &[&str]) -> Vec<bool> {
 /// A check goes whole when it takes more than twice the rounds by the unit that it takes whole, and
 /// one of three and more pays one whole check that tells. The program's builds go their own way.
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release compiler counts no more rounds than there are (VELT_UNITS_MORE_ROUNDS)"
+)]
 fn a_check_of_over_twice_the_rounds_goes_whole_and_comes_back() {
     let tmp = with_unit();
     let dir = tmp.path();
@@ -338,6 +342,10 @@ fn a_check_of_over_twice_the_rounds_goes_whole_and_comes_back() {
 
 /// A check that ends in errors counts as any other.
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release compiler counts no more rounds than there are (VELT_UNITS_MORE_ROUNDS)"
+)]
 fn a_check_with_errors_leaves_its_rounds() {
     let tmp = with_unit();
     let wrong = format!("{OVER}const n: number = \"no\";\n");
