@@ -168,7 +168,9 @@ impl Visit for Puts<'_, '_> {
 
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
-            E::Assign { place, value } if self.is(place) => self.given.push((self.def, (**value).clone())),
+            E::Assign { place, value } if self.is(place) => {
+                self.given.push((self.def, (**value).clone()))
+            }
             E::Call {
                 callee: Callee::Intrinsic(Intrinsic::ArrayPush),
                 args,

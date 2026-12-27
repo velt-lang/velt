@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::programs::ok_src;
+use common::programs::{err_src, ok_src};
 
 /// The rounds the check of `src` takes.
 fn rounds(src: &str) -> usize {
@@ -39,4 +39,12 @@ fn errors_of_any_values_cost_no_round() {
     ] {
         assert_eq!(rounds(&src), 1, "{what}:\n{src}");
     }
+    // An error of the program's own: nothing that throws is left out for it in a check more.
+    let before = velt_sema::check_rounds();
+    let said = err_src(
+        "function make(n: number | string): number[] {\n  return new Array(n).fill(7);\n}\n\
+         console.log(make(2));\n",
+    );
+    let taken = velt_sema::check_rounds() - before;
+    assert_eq!(taken, 1, "{said}");
 }
