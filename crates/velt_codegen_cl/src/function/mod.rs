@@ -53,7 +53,7 @@ use cranelift_codegen::ir::{self, InstBuilder, StackSlotData, StackSlotKey, Stac
 use cranelift_codegen::isa::TargetFrontendConfig;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use target_lexicon::{Architecture, BinaryFormat};
-use velt_vir::vir::{self, BlockId, Place, Proj, Rvalue, SrcLoc, Stmt, Terminator, Ty};
+use velt_vir::vir::{self, BlockId, Place, SrcLoc, Stmt, Terminator, Ty};
 
 use crate::abi::{scalar_type, size_align};
 use crate::dev::notes::{NoteIn, Started};
@@ -183,7 +183,7 @@ pub(crate) fn translate_function(
     builder_ctx: &mut FunctionBuilderContext,
 ) -> CodegenResult<Vec<SrcLoc>> {
     check_shape(function)?;
-    let mut in_memory = memory_locals(function)?;
+    let mut in_memory = velt_vir::slots::memory_locals(function)?;
     let split = fields::split(program, function);
     for (memory, fields) in in_memory.iter_mut().zip(&split.fields) {
         *memory &= fields.is_none();
@@ -307,34 +307,6 @@ fn check_shape(function: &vir::Function) -> CodegenResult<()> {
         }
     }
     Ok(())
-}
-
-/// Which locals must live in memory: aggregates, and scalars whose address is taken
-/// (an `AddrOf` place that does not start by dereferencing the local).
-fn memory_locals(function: &vir::Function) -> CodegenResult<Vec<bool>> {
-    let mut in_memory: Vec<bool> = function
-        .locals
-        .iter()
-        .map(|l| matches!(l.ty, Ty::Agg(_)))
-        .collect();
-    let addr_of = function
-        .blocks
-        .iter()
-        .flat_map(|b| &b.stmts)
-        .filter_map(|s| match s {
-            Stmt::Assign(_, Rvalue::AddrOf(p)) => Some(p),
-            _ => None,
-        });
-    for place in addr_of {
-        if matches!(place.proj.first(), Some(Proj::Deref(_))) {
-            continue;
-        }
-        match in_memory.get_mut(place.local.0 as usize) {
-            Some(m) => *m = true,
-            None => bail!("AddrOf of unknown local _{}", place.local.0),
-        }
-    }
-    Ok(in_memory)
 }
 
 /// Which locals are assigned exactly once (parameters count their entry assignment): direct

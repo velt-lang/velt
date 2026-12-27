@@ -1,0 +1,125 @@
+import { Item, Holder, type Watcher, Box, disposed } from "velt/loops";
+
+class Deep extends Holder {
+  n = 0;
+  replace() {
+    this.n++;
+    this.one = new Item("new one" + String(this.n));
+    this.items = [new Item("new a" + String(this.n))];
+  }
+}
+
+class Loud extends Deep {
+  override changed(): void {
+    this.replace();
+  }
+  override get label(): string {
+    this.replace();
+    return "l";
+  }
+  override set mark(n: number) {
+    this.replace();
+  }
+  override [Symbol.dispose](): void {
+    this.replace();
+  }
+  override toString(): string {
+    this.replace();
+    return "T";
+  }
+}
+
+class W implements Watcher {
+  seen(h: Holder): void {
+    h.one = new Item("seen" + String(h.size));
+  }
+}
+
+class LoudBox extends Box<Item> {
+  override changed(): void {
+    this.value = new Item("boxed" + String(2));
+  }
+}
+
+function made(): Loud {
+  const h = new Loud();
+  h.items = [new Item("a" + String(1)), new Item("b" + String(2))];
+  return h;
+}
+
+class Keep {
+  h: Holder;
+  constructor(h: Holder) {
+    this.h = h;
+  }
+}
+
+function called(h: Holder, k: Keep): string {
+  return h.byCallback(() => {
+    k.h.one = new Item("cb" + String(3));
+  });
+}
+
+function text(h: Holder, k: Keep): string {
+  const other = k.h;
+  return h.byText(other);
+}
+
+class Clear implements Watcher {
+  seen(h: Holder): void {
+    h.items = [new Item("w" + String(1))];
+  }
+}
+
+class Each extends Holder {
+  override toString(): string {
+    this.items = [new Item("t" + String(1))];
+    return "E";
+  }
+}
+
+function each(h: Holder, k: Keep): string {
+  return h.loopEach((i) => {
+    k.h.items = [i, new Item("x" + i.name)];
+  });
+}
+
+function loop(h: Holder, k: Keep): string {
+  return h.loopCallback(() => {
+    k.h.items = [new Item("cb" + String(3))];
+  });
+}
+
+function grow(h: Holder, k: Keep): string {
+  return h.loopCallback(() => {
+    if (k.h.items.length < 9) {
+      k.h.items.push(new Item("p" + String(3)));
+    }
+  });
+}
+
+function loopT(h: Holder, k: Keep): string {
+  const o = k.h;
+  return h.loopText(o);
+}
+
+function two(h: Holder): Holder {
+  h.items = [new Item("a" + String(1)), new Item("b" + String(2))];
+  return h;
+}
+
+function main() {
+  const a = two(new Holder());
+  console.log(loop(a, new Keep(a)));
+  const b = two(new Holder());
+  console.log(each(b, new Keep(b)));
+  const g = two(new Holder());
+  console.log(grow(g, new Keep(g)));
+  console.log(two(new Holder()).loopWatcher(new Clear()));
+  console.log(made().loopIndex());
+  console.log(made().loopOverride());
+  const e = two(new Each());
+  console.log(loopT(e, new Keep(e)));
+}
+
+main();

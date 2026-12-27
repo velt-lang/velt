@@ -6,7 +6,8 @@
 //!
 //! The operating system reports changes in the watched files' directories (`notify`: inotify,
 //! FSEvents, ReadDirectoryChangesW); each report is checked against the file's modification
-//! time and length, so a report that changed nothing is ignored. Where notifications are not
+//! time and length, and where these are as before against the text the last build read (two saves
+//! within a tick of the file system's clock), so a report that changed nothing is ignored. Where notifications are not
 //! available (or `VELT_DEV_POLL=1`, e.g. on network file systems that don't deliver them), the
 //! files' stamps and the directories' source file listings are polled every [`POLL`] instead.
 //! A change is reported once the files have been quiet for [`SETTLE`], so an editor's
@@ -309,11 +310,18 @@ impl Watcher {
         }
     }
 
-    /// Whether the watched file `path`, last seen with stamp `old`, changed since.
-    fn look(&mut self, path: &Path, old: Option<Stamp>) -> bool {
+    /// Whether the watched file `path`, last seen with stamp `old`, changed since. `named`: a
+    /// notification names it, so one with the same stamp is compared by its text where that is
+    /// known, once: a change already seen is not another for the notifications after it.
+    fn look(&mut self, path: &Path, old: Option<Stamp>, named: bool) -> bool {
         let new = stamp(path);
         if new == old {
-            return false;
+            let ask = named && new.is_some() && self.contents.contains_key(path);
+            if !ask || self.changed.contains(path) || self.as_read(path, new) {
+                return false;
+            }
+            self.changed.insert(path.to_path_buf());
+            return true;
         }
         self.files.insert(path.to_path_buf(), new);
         if self.as_read(path, new) {
@@ -335,7 +343,7 @@ impl Watcher {
         self.changed.iter().cloned().collect()
     }
 
-    /// Notifications: whether any of `paths` is a watched file whose stamp changed, or a new
+    /// Notifications: whether any of `paths` is a watched file that changed (`look`), or a new
     /// source file in a watched directory.
     /// A file that was deleted and created again (`git stash`, a branch switch) is new again.
     fn check_paths(&mut self, paths: Vec<(Seen, PathBuf)>) -> bool {
@@ -343,12 +351,12 @@ impl Watcher {
         for (seen, path) in paths {
             for link in self.links.to(&path) {
                 if let Some(&old) = self.files.get(&link) {
-                    changed |= self.look(&link, old);
+                    changed |= self.look(&link, old, true);
                 }
             }
             let path = self.key(path);
             if let Some(&old) = self.files.get(&path) {
-                changed |= self.look(&path, old);
+                changed |= self.look(&path, old, true);
                 continue;
             }
             if !is_source(&path) {
@@ -398,7 +406,7 @@ impl Watcher {
         }
         let files: Vec<_> = self.files.iter().map(|(p, s)| (p.clone(), *s)).collect();
         for (path, old) in files {
-            changed |= self.look(&path, old);
+            changed |= self.look(&path, old, false);
         }
         // A watched file that appears was counted above (notifications don't list it).
         let files = &self.files;

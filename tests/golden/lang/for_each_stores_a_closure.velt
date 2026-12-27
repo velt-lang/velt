@@ -1,0 +1,66 @@
+// A callback that only stores a closure changing what is walked: the call itself changes nothing, so
+// the collection may be captured and walked at once. Prints what Node prints.
+let later: (() => void) | null = null;
+
+function overSet(): () => void {
+  const x = new Set<string>(["a"]);
+  return () => {
+    x.forEach((e) => {
+      later = () => {
+        x.add(e + "c");
+      };
+    });
+    console.log(x.size);
+  };
+}
+
+function overMap(): () => void {
+  const m = new Map<string, number>([["a", 1]]);
+  return () => {
+    m.forEach((v, k) => {
+      later = () => {
+        m.set(k + "c", v);
+      };
+    });
+    console.log(m.size);
+  };
+}
+
+function overArray(): () => void {
+  const a = ["a"];
+  return () => {
+    a.forEach((e) => {
+      later = () => {
+        a.push(e + "c");
+      };
+    });
+    console.log(a.length);
+  };
+}
+
+function overPattern(): () => void {
+  const re = /a/g;
+  let n = 0;
+  return () => {
+    const r = "banana".replace(re, (m) => {
+      n++;
+      later = () => {
+        re.lastIndex = 0;
+      };
+      return m + String(n);
+    });
+    console.log(r, n);
+  };
+}
+
+function main() {
+  for (const walk of [overSet(), overMap(), overArray(), overPattern()]) {
+    walk();
+    if (later != null) {
+      later();
+    }
+    walk();
+  }
+}
+
+main();

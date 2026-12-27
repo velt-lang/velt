@@ -1,0 +1,11 @@
+// check: no leaks
+// Beside a `new Proxy`, a spread copies the keys an object's type lacks also where the object is
+// a record that an `any` held (#7310).
+type D = { y: number };
+const px = new Proxy({ q: 1 }, {});
+console.log(px.q);
+
+const record: Record<string, number> = { y: 1, s: 5 };
+const held: any = record;
+const seen: D = held;
+console.log(JSON.stringify({ ...seen }));

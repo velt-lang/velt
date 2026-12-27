@@ -1,0 +1,78 @@
+import { Item, Base } from "velt/lent";
+
+class Over extends Base {
+  n = 0;
+  runs: (() => number)[] = [];
+  override changed(): void {
+    this.n++;
+    this.one = new Item("new" + String(this.n));
+    this.list = [];
+    this.text = "nt" + String(this.n);
+    this.maybe = null;
+  }
+  override store(i: Item): void {
+    this.n++;
+  }
+  override look(i: Item): void {
+    this.list.push(i);
+    i.name = i.name + "!";
+  }
+  override storeText(s: string): void {
+    this.n++;
+  }
+  override again(f: () => number): number {
+    this.runs.push(f);
+    return f() + 1;
+  }
+  override *items(): Generator<Item> {
+    yield new Item("over" + String(1));
+    this.changed();
+    yield this.one;
+  }
+  override callText(): string {
+    this.changed();
+    return "+";
+  }
+}
+
+class Maps extends Base {
+  override changed(): void {
+    this.map = new Map<string, Item>();
+  }
+}
+
+class Own extends Base {
+  override store(i: Item): void {
+    super.store(i);
+    super.store(i);
+    this.look(i);
+  }
+  override storeText(s: string): void {
+    super.storeText(s + "s");
+  }
+}
+
+function main() {
+  console.log(
+    new Over().lent(),
+    new Over().lentElem(),
+    new Over().lentMap(),
+    new Maps().lentMap(),
+    new Over().lentText(),
+  );
+  console.log(
+    new Over().narrowed(),
+    new Over().narrowedLocal(),
+    new Over().matched(),
+    new Over().pair(),
+  );
+  const o = new Over();
+  console.log(o.stores(), o.storesText(), o.list.length, o.list[2].name, o.n);
+  const w = new Own();
+  console.log(w.stores(), w.storesText(), w.list.length);
+  const r = new Over();
+  console.log(r.reenter(), r.runs.length);
+  console.log(new Over().gen(), new Over().template(), new Over().chain(), new Over().concat());
+}
+
+main();

@@ -412,6 +412,8 @@ pub(super) fn lock_types(cx: &mut Ctx, t: TyId, out: &mut FxHashSet<TyId>) -> bo
     let mut opaque = false;
     let parts: Vec<TyId> = if let Some(ms) = cx.union_members(t) {
         ms
+    } else if let Some(base) = cx.brand_base(t) {
+        vec![base]
     } else {
         match cx.ty.kind(t).clone() {
             TyKind::Array(e) | TyKind::Option(e, _) => vec![e],
@@ -475,6 +477,8 @@ pub(super) fn holds_shared_by<'m>(cx: &mut Ctx<'m>, t: TyId, below: &mut Below<'
 type Below<'a, 'm> = dyn FnMut(&mut Ctx<'m>, DefId) -> Vec<DefId> + 'a;
 
 fn holds_shared_in<'m>(cx: &mut Ctx<'m>, t: TyId, depth: u32, below: &mut Below<'_, 'm>) -> bool {
+    // A record with named members is a brand of its record.
+    let t = cx.brand_base(t).unwrap_or(t);
     if depth > 8 || cx.is_copy(t) || cx.is_string_value(t) {
         return false;
     }

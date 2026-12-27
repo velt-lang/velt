@@ -1,0 +1,10 @@
+argument colour 0.5 sides 3 colour 0.25 colour 1 sides - sides -
+return colour 0.5 colour 0.5
+in others colour 0.5,sides 3,colour 0.25 colour 0.5,sides 3
+default colour 0.5 sides 3 colour 0.5 null
+stored colour 0.5 colour 0.25 colour 0.5
+interfaces Hi sides 3 left 5 top 3
+{ a: 1, b: 2 } {"a":1,"b":2}
+{ a: 1, b: 2 } a,b
+object
+1
