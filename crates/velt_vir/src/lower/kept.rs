@@ -228,10 +228,11 @@ impl KeptLowering {
         cx.hook_externs = std::cell::OnceCell::new();
         let again =
             (self.hir.as_deref()).map_or(vec![], |old| reread::others(old, &program, files));
+        let moved = (self.hir.as_deref()).map_or(vec![], |old| reread::moved(old, &program));
         drop(self.hir.replace(program));
         cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root).into());
         let holds = self.places.of(files);
-        match cx.relower(files, &again, &holds, literals) {
+        match cx.relower(files, (&again, &moved), &holds, literals) {
             Ok(built) => {
                 let delta = cx.delta(built.into_iter());
                 for (i, f) in &delta.funcs {
@@ -327,15 +328,27 @@ fn refuse(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Option<St
 impl Cx<'_> {
     /// Lower the functions defined in `files` again and those at `holds`, then what they reach that
     /// is not lowered yet, and the functions built from everything else (`velt_main`, the function
-    /// tables). `again`: the definitions whose code may be another ([`reread::others`]).
+    /// tables). `again`: the definitions whose code may be another ([`reread::others`]), and the
+    /// numbers that are other functions' now ([`reread::moved`]).
     /// `literals`: only values of literals changed.
     fn relower(
         &mut self,
         files: &[FileId],
-        again: &[DefId],
+        (again, moved): (&[DefId], &[DefId]),
         holds: &FxHashSet<u32>,
         literals: bool,
     ) -> Result<Vec<usize>, String> {
+        // What is lowered is kept by the function's number: its callers would call the other one.
+        let built = |d: DefId| self.work_map.keys().any(|w| self.built_of(w) == Some(d));
+        if let Some(&d) = moved.iter().find(|&&d| built(d)) {
+            let name = match self.hir.def(d) {
+                hir::Def::Fn(f) => f.name.as_str(),
+                _ => "a type",
+            };
+            return Err(format!(
+                "the edit gives the number of a function made after the bodies to `{name}`"
+            ));
+        }
         if let Some(before) = self.can_throw.take() {
             // Callers elsewhere are compiled for what throws.
             let between = super::record::between();
@@ -406,7 +419,7 @@ impl Cx<'_> {
         self.tables.retain(|d, _| !edited_constant(*d));
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
-        let same_callees = self.read_again(again)?;
+        let same_callees = self.read_again(again, moved)?;
         let asked = self.forget_answers(files, literals, same_callees);
         self.built_log = Some(vec![]);
         for (id, work) in &redo {
