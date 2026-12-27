@@ -1,0 +1,7 @@
+import { first, Item, Shop } from "lib";
+
+const m = shared(new RwLock(new Shop()));
+m.write((v) => {
+  v.items.push(new Item(3));
+});
+console.log(m.read(first), m.read((v) => first(v) + v.items.length));

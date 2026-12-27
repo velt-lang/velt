@@ -221,7 +221,7 @@ fn take_bodies(cx: &mut Ctx, res: &mut values::Resolver, c: DefId) -> Bodies {
             continue;
         }
         seen.push(d);
-        let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+        let Some(Def::Fn(mut f)) = cx.defs.lift(d.0 as usize) else {
             continue;
         };
         let mut found = FnValues {
@@ -233,7 +233,7 @@ fn take_bodies(cx: &mut Ctx, res: &mut values::Resolver, c: DefId) -> Bodies {
         let FnValues {
             closures, values, ..
         } = found;
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
+        cx.defs.give_back(d.0 as usize, Def::Fn(f));
         todo.extend(closures);
         for v in values {
             let Some(cs) = res.expr(cx, d, &v) else {
@@ -251,6 +251,7 @@ fn take_bodies(cx: &mut Ctx, res: &mut values::Resolver, c: DefId) -> Bodies {
     }
     let mut bodies = vec![];
     for d in seen {
+        cx.defs.thaw_one(d.0 as usize); // What is written into it is for the program's lock.
         if let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() {
             bodies.push((d, f));
         }

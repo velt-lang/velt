@@ -81,7 +81,7 @@ fn nested_locks(cx: &mut Ctx, cb: &Expr) {
     let (E::Closure(def) | E::FnRef(def, _)) = cb.kind else {
         return;
     };
-    let Some(Def::Fn(mut f)) = cx.defs[def.0 as usize].take() else {
+    let Some(Def::Fn(mut f)) = cx.defs.lift(def.0 as usize) else {
         return;
     };
     let mut found = vec![];
@@ -95,7 +95,7 @@ fn nested_locks(cx: &mut Ctx, cb: &Expr) {
             found.push((e.span, if rw { "write" } else { "with" }));
         }
     });
-    cx.defs[def.0 as usize] = Some(Def::Fn(f));
+    cx.defs.give_back(def.0 as usize, Def::Fn(f));
     for (span, method) in found {
         cx.diags.push(
             Diagnostic::error(format!("`{method}` cannot run inside a `read` callback"), span)

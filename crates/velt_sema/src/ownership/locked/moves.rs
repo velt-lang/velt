@@ -88,11 +88,11 @@ pub(super) fn into_lock(cx: &mut Ctx, res: &mut Resolver, c: DefId) -> FxHashSet
 /// owned parameter, not in a cell, captured by no other closure, and declared inside every
 /// loop around `at`.
 pub(super) fn movable(cx: &mut Ctx, f: DefId, c: DefId, l: LocalId, at: Span) -> bool {
-    let Some(Def::Fn(mut body)) = cx.defs[f.0 as usize].take() else {
+    let Some(Def::Fn(mut body)) = cx.defs.lift(f.0 as usize) else {
         return false;
     };
     let ok = movable_in(cx, &mut body, c, l, at);
-    cx.defs[f.0 as usize] = Some(Def::Fn(body));
+    cx.defs.give_back(f.0 as usize, Def::Fn(body));
     ok
 }
 

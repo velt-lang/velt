@@ -1,0 +1,8 @@
+import { first, sell, Shop } from "lib";
+
+const m = shared(new Mutex(new Shop()));
+const rw = shared(new RwLock(new Shop()));
+console.log(m.with(first), m.with(sell), m.with(sell), m.with(Shop.size));
+console.log(rw.write(first), rw.write(sell), rw.read(Shop.size), rw.write(Shop.size));
+const f = sell;
+console.log(m.with(f), rw.write(f));

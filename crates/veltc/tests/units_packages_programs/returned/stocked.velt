@@ -1,0 +1,7 @@
+import { Item, Shop, stocker } from "lib";
+
+const m = shared(new Mutex(new Shop()));
+const item = new Item(7);
+m.with(stocker(item));
+item.n = 8;
+console.log(m.with((v) => v.items.map((i) => i.n).join()));

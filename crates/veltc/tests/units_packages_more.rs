@@ -593,3 +593,21 @@ fn a_package_s_copy_of_an_object_keeps_its_hidden_keys() {
     let why = Some("one of them copies an object whose type hides keys");
     check_programs("hides", &[("main", why)]);
 }
+
+/// A function of the package gives the program a callback, which the program gives a lock, or is
+/// given to one by its name: what it does with what the lock holds is checked, and written into it,
+/// as in a whole check, though the unit is finished.
+#[test]
+fn a_callback_a_package_returns_is_checked_under_the_program_s_lock() {
+    let programs = [
+        ("stored", None),
+        ("stocked", None),
+        ("read", None),
+        ("named", None),
+        ("either", None),
+        // Which closure another one captured isn't found in a finished unit: refused, so the program
+        // is checked whole, which finds no errors.
+        ("sold", Some("it has errors")),
+    ];
+    check_programs("returned", &programs);
+}

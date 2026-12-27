@@ -1,0 +1,4 @@
+import { seller, Shop } from "lib";
+
+const m = shared(new Mutex(new Shop()));
+console.log(m.with(seller(1)), m.with(seller(2)), m.with(seller(1)));
