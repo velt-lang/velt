@@ -54,6 +54,7 @@ static FROZEN_PAIRS: AtomicU64 = AtomicU64::new(0);
 static ALIKE_PAIRS: AtomicU64 = AtomicU64::new(0);
 static GROUP_BUILDS: AtomicU64 = AtomicU64::new(0);
 static CHANGE_WALKS: AtomicU64 = AtomicU64::new(0);
+static REPLY_WORDS: AtomicU64 = AtomicU64::new(0);
 static HELD_PARTS: AtomicU64 = AtomicU64::new(0);
 static LOCK_STEPS: AtomicU64 = AtomicU64::new(0);
 static FLOW_BODIES: AtomicU64 = AtomicU64::new(0);
@@ -99,6 +100,11 @@ pub(crate) fn add_group_build() {
 /// A function was walked for what it changes of a parameter (`ownership::local_async::changes`).
 pub(crate) fn add_change_walk() {
     add(&CHANGE_WALKS, 1);
+}
+
+/// 64 more replies of a type compared with another's (`ownership::local_async::replies`).
+pub(crate) fn add_reply_word() {
+    add(&REPLY_WORDS, 1);
 }
 
 /// One more type looked into for what its values may hold.
@@ -390,6 +396,8 @@ pub struct CheckWork {
     pub group_builds: u64,
     /// Functions walked for what they change of a parameter (`ownership::local_async::changes`).
     pub change_walks: u64,
+    /// Replies of a type compared with another's, 64 at a time (`ownership::local_async::replies`).
+    pub reply_words: u64,
     /// Types looked into for what a value of a type may hold (`ownership::local_async::held_types`).
     pub held_parts: u64,
     /// Variables a store was followed to, functions looked at for a method's name and types asked
@@ -443,6 +451,7 @@ pub fn check_work() -> CheckWork {
         alike_pairs: ALIKE_PAIRS.load(Ordering::Relaxed),
         group_builds: GROUP_BUILDS.load(Ordering::Relaxed),
         change_walks: CHANGE_WALKS.load(Ordering::Relaxed),
+        reply_words: REPLY_WORDS.load(Ordering::Relaxed),
         held_parts: HELD_PARTS.load(Ordering::Relaxed),
         lock_steps: LOCK_STEPS.load(Ordering::Relaxed),
         flow_bodies: FLOW_BODIES.load(Ordering::Relaxed),
