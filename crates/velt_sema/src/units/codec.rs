@@ -46,6 +46,7 @@ pub(crate) mod lazy_value;
 mod tables;
 #[cfg(test)]
 mod tests;
+mod types;
 pub(crate) mod unit;
 #[cfg(test)]
 mod unit_tests;
