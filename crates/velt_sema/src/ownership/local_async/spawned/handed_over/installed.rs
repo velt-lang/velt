@@ -9,16 +9,25 @@
 //! What counts is what a function among the installed values captured: a field written, an array that
 //! grew, or the variable given another value, where the function is certain to read that part and never
 //! sets it, and a task certain to be started after the change is certain to call that function: of an
-//! installed object the very one (`app.run(1)`). A change once the install has done its work is none, as
+//! installed object the very one (`app.run(1)`), unless another may have been put in its place
+//! ([`super::replaced`]). A change once the install has done its work is none, as
 //! in Node. Module variables are [`super::super::super::worker_late`]'s.
 
 use super::super::super::callbacks::assigned_captures;
 use super::super::body::InitOf;
 use super::super::flow::member;
+use super::replaced::{closures, Named};
 use super::*;
 
 /// Functions called through `const`s, one from another, that are followed.
 const MAX_THROUGH: usize = 4;
+
+/// A function in what is installed: the fields up to it, and the `const`s on the way.
+struct Held {
+    closure: DefId,
+    fields: Vec<String>,
+    names: Vec<Named>,
+}
 
 /// Who goes on with a copy.
 #[derive(Clone, Copy)]
@@ -48,37 +57,44 @@ pub(super) fn value<'e>(cx: &Ctx, e: &'e Expr) -> Option<&'e Expr> {
 impl Body<'_, '_> {
     pub(super) fn installed(&mut self, x: &Expr, at: Span) {
         let mut fns = vec![];
-        self.functions(x, 0, &[], &mut fns);
-        for (k, fields) in fns {
-            let mut given = self.captured_by(k);
-            given.extend(self.through(k, false));
-            self.missed(given, at, By::Workers(&fields));
+        self.functions(x, &[], &[], &mut fns);
+        for h in fns {
+            if self.replaced_before(&h.names, &h.fields, at) {
+                continue;
+            }
+            let mut given = self.captured_by(h.closure);
+            given.extend(self.through(h.closure, false));
+            self.missed(given, at, By::Workers(&h.fields));
         }
     }
 
-    /// The closures of this body that `x`, at `fields` of the value, is or holds, each with the fields
-    /// up to it: written there, or in a `const` it names.
-    fn functions(
-        &self,
-        x: &Expr,
-        depth: usize,
-        fields: &[String],
-        out: &mut Vec<(DefId, Vec<String>)>,
-    ) {
+    /// The closures of this body that `x`, at `fields` of the value, is or holds: written there, or in
+    /// a `const` it names, after those of `names`.
+    fn functions(&self, x: &Expr, names: &[Named], fields: &[String], out: &mut Vec<Held>) {
         match &unshared(x).kind {
-            E::Closure(k) => out.push((*k, fields.to_vec())),
-            E::Local(l, _) if depth < MAX_THROUGH && !self.flow.reassigned(*l) => {
+            E::Closure(k) => out.push(Held {
+                closure: *k,
+                fields: fields.to_vec(),
+                names: names.to_vec(),
+            }),
+            E::Local(l, _) if names.len() < MAX_THROUGH && !self.flow.reassigned(*l) => {
                 let mut init = None;
                 walk::block(&self.f.body.block, &mut InitOf(*l, &mut init));
                 if let Some(e) = init {
-                    self.functions(&e, depth + 1, fields, out);
+                    let mut names = names.to_vec();
+                    names.push(Named {
+                        local: *l,
+                        before: fields.len(),
+                        at: [x.span, unshared(x).span],
+                    });
+                    self.functions(&e, &names, fields, out);
                 }
             }
             E::AdtLit { fields: parts, .. } => {
                 for (i, p) in parts.iter().enumerate() {
                     let mut to = fields.to_vec();
                     to.push(member(self.cx, unshared(x).ty, i as u32));
-                    self.functions(p, depth, &to, out);
+                    self.functions(p, names, &to, out);
                 }
             }
             // An element may be another one, and what a call returns anything.
@@ -171,15 +187,10 @@ impl Body<'_, '_> {
     /// Is a task certain to be started after the change `c` with what was installed at `at`, and to
     /// call the function at `fields` of that?
     fn called_after(&mut self, at: Span, c: &Later, fields: &[String]) -> bool {
+        let all = self.flow.started_with(at);
         self.flow.started_after(at, c).into_iter().any(|k| {
-            let param = match &self.cx.defs[k.0 as usize] {
-                Some(Def::Fn(f)) => f.params.first().map(|p| p.local),
-                _ => None,
-            };
-            let flow = self.touched.flow(self.cx, k);
-            param
-                .zip(flow)
-                .is_some_and(|(p, f)| f.calls_member(p, fields))
+            self.calls_installed(k, fields)
+                && !all.iter().any(|&x| x != k && self.task_sets(x, fields))
         })
     }
 
@@ -191,17 +202,7 @@ impl Body<'_, '_> {
 
     /// Does a closure of this body assign variable `l`, whenever it runs?
     fn assigned_by_closure(&self, l: LocalId) -> bool {
-        struct Closures<'a>(&'a mut Vec<DefId>);
-        impl Visit for Closures<'_> {
-            fn expr(&mut self, e: &Expr) {
-                if let E::Closure(k) = e.kind {
-                    self.0.push(k);
-                }
-            }
-        }
-        let mut fns = vec![];
-        walk::block(&self.f.body.block, &mut Closures(&mut fns));
-        fns.into_iter().any(|k| {
+        closures(&self.f.body.block).into_iter().any(|k| {
             let Some(Def::Fn(f)) = &self.cx.defs[k.0 as usize] else {
                 return false;
             };

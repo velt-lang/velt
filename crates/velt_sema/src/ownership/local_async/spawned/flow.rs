@@ -19,9 +19,11 @@ use super::{unshared, Whose};
 
 mod build;
 mod later;
+mod replaced;
 mod same;
 
 pub(super) use later::Later;
+pub(super) use replaced::GivenTo;
 
 use build::build;
 
@@ -123,6 +125,8 @@ pub(super) struct Flow {
     writes: FxHashMap<Whose, Vec<(Access, bool)>>,
     /// The calls each is given to of which it isn't known what they do.
     unknown: FxHashMap<Whose, Vec<Access>>,
+    /// What an array or a `Map` was given (`all.push(app)`).
+    kept: Vec<(Whose, Access)>,
     /// The changes made to parts of a value: assignments of a field or an element, and calls of a
     /// library's method that changes it.
     /// `true` for one that only adds to what is there (`c.n += 1`, `xs.push(x)`).

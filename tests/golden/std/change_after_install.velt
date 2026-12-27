@@ -46,6 +46,19 @@ async function inObject(): Promise<number> {
   return await inst.spawnOn(0, async (a: { run: Handler }): Promise<number> => a.run(1));
 }
 
+// Another function of the object is replaced, or this one only after the install.
+async function stillThere(): Promise<number> {
+  const kept = new Config();
+  const inner = { run: (n: number): number => n + kept.v };
+  const app = { inner, other: (): number => 1 };
+  app.other = (): number => 2;
+  const inst = installOnWorkers(app);
+  kept.v = 7;
+  inner.run = (n: number): number => n;
+  const more = 1;
+  return await inst.spawnOn(0, async (a): Promise<number> => a.inner.run(more));
+}
+
 async function throughConst(): Promise<number> {
   const far = new Config();
   const read = (): number => far.v;
@@ -66,4 +79,4 @@ async function task(): Promise<number> {
 }
 
 console.log(await field(), await named(), await grown(), await assigned());
-console.log(await inObject(), await throughConst(), await task());
+console.log(await inObject(), await stillThere(), await throughConst(), await task());

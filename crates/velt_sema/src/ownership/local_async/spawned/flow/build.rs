@@ -726,7 +726,21 @@ impl Build<'_, '_> {
         let (more, into) = match given(self.cx, callee, args, i) {
             Given::Read(more) => (more, None),
             Given::Into(i) => (None, Some(i)),
-            Given::Kept => return,
+            Given::Kept => {
+                if i > 0 {
+                    let at = self.step();
+                    let (into, method, span) = (None, false, self.span);
+                    let a = Access {
+                        at,
+                        fields,
+                        into,
+                        method,
+                        span,
+                    };
+                    self.flow.kept.push((v, a));
+                }
+                return;
+            }
             Given::Elements => {
                 fields.push(ELEMENT.to_string());
                 for x in &args[1..] {
