@@ -5,7 +5,9 @@ Each toolchain is installed (bin/velt, lib, std). TREE contains the matching
 bench/chat/velt. Name the released 0.6.0 package '0.6.0'. Set VELT_ZIG as
 in bench/pinned_zig.sh. ROUNDS=0 measures compiler instructions instead,
 excluding the CLI, linker and generator subprocesses (use toolchains with
-bin/veltc). KINDS=check or KINDS=build selects one. Keep OUT for the logs.
+bin/veltc). KINDS=check or KINDS=build selects one. For wall runs set
+ICOUNT to a counter executable to wrap bin/velt and include its children.
+Keep OUT for the logs, including the counter's output.
 """
 import json
 import os
@@ -84,6 +86,8 @@ def sample(name, kind, src, cores, i):
         env["VELT_BUILD_CACHE"] = "off"
     cmd = ["taskset", "-c", "0-3" if cores == 4 else "0"]
     if rounds:
+        if os.getenv("ICOUNT"):
+            cmd.append(os.environ["ICOUNT"])
         cmd.append(tool / "bin/velt")
     else:
         cmd.extend(["valgrind", "--tool=cachegrind", "--cache-sim=no",
