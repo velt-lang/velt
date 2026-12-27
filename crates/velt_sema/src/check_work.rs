@@ -361,6 +361,8 @@ pub struct CheckWork {
     pub slot_pairs: u64,
     /// Types looked into for what their values hold (`object_copies::holds_by`).
     pub held_types: u64,
+    /// Pairs of types compared as object types (`object_copies::related`).
+    pub related: u64,
     /// Functions looked at for whether a right-hand side may replace the object its target lies in
     /// (`replaced_holders`).
     pub replacing_visits: u64,
@@ -453,6 +455,7 @@ pub fn check_work() -> CheckWork {
         exports: EXPORTS.load(Ordering::Relaxed),
         keyed: KEYED.load(Ordering::Relaxed),
         held_types: HELD_TYPES.load(Ordering::Relaxed),
+        related: RELATED.load(Ordering::Relaxed),
         replacing_visits: REPLACING_VISITS.load(Ordering::Relaxed),
         record_order_steps: RECORD_ORDER_STEPS.load(Ordering::Relaxed),
         impls_walked: IMPLS_WALKED.load(Ordering::Relaxed),
