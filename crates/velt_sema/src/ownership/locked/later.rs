@@ -13,7 +13,7 @@ use crate::visit::{self, VisitMut};
 /// source, or anywhere in a loop around `at` that does not declare `l` (the next iteration;
 /// one declaring it has a new `l` each time).
 pub(super) fn later_use(cx: &mut Ctx, f: DefId, l: LocalId, at: Span) -> Option<Span> {
-    let Some(Def::Fn(mut body)) = cx.defs[f.0 as usize].take() else {
+    let Some(Def::Fn(mut body)) = cx.defs.lift(f.0 as usize) else {
         return None;
     };
     let mut uses = Uses {
@@ -25,7 +25,7 @@ pub(super) fn later_use(cx: &mut Ctx, f: DefId, l: LocalId, at: Span) -> Option<
     };
     // Closures capturing `l` use it where they are made.
     visit::block(&mut body.body.block, &mut uses);
-    cx.defs[f.0 as usize] = Some(Def::Fn(body));
+    cx.defs.give_back(f.0 as usize, Def::Fn(body));
     let Uses {
         captures,
         loops,

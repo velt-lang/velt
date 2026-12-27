@@ -1,0 +1,7 @@
+import { Item, Shop, storer } from "lib";
+
+const m = shared(new Mutex(new Shop()));
+const out: Item[] = [];
+m.with(storer(out));
+out[0].n = 5;
+console.log(out[0].n, m.with((v) => v.items[0].n));

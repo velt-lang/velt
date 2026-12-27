@@ -1,0 +1,4 @@
+import { either, Shop } from "lib";
+
+const m = shared(new Mutex(new Shop()));
+console.log(m.with(either(true)), m.with(either(false)));

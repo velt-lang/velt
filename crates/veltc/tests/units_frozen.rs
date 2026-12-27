@@ -139,3 +139,12 @@ fn a_raised_std_to_string_that_can_throw_is_reported_by_units_too() {
         assert!(units.contains(l), "by units, no `{l}`:\n{units:?}");
     }
 }
+
+/// Functions of std given to locks by their names are read where they are: none is taken out of the
+/// unit for what the program asks of a lock's callback.
+#[test]
+fn a_function_of_std_given_to_a_lock_is_left_in_the_unit() {
+    let src = "import { normalize } from \"velt/path\";\n\nconst name = shared(new RwLock(\"/a/./b\"));\nconst other = shared(new Mutex(\"/a/../d\"));\nconsole.log(name.read(normalize), name.write(normalize), other.with(normalize));\n";
+    let (ok, said) = check(src, Some("2"), &[("VELT_UNITS_FREEZE", "panic")]);
+    assert!(ok, "{said}");
+}

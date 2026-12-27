@@ -63,7 +63,7 @@ impl Resolver {
         if !self.returning.insert(g) {
             return Some(vec![]);
         }
-        let Some(Def::Fn(mut f)) = cx.defs[g.0 as usize].take() else {
+        let Some(Def::Fn(mut f)) = cx.defs.lift(g.0 as usize) else {
             return None;
         };
         let mut r = Returns(vec![], false);
@@ -71,7 +71,7 @@ impl Resolver {
         if let Some(v) = &f.body.block.value {
             r.0.push((**v).clone());
         }
-        cx.defs[g.0 as usize] = Some(Def::Fn(f));
+        cx.defs.give_back(g.0 as usize, Def::Fn(f));
         let mut out = (!r.1).then_some(vec![]);
         for e in r.0 {
             match (self.expr(cx, g, &e), &mut out) {
@@ -85,7 +85,7 @@ impl Resolver {
 
     /// The closures local `l` of body `d` may be.
     pub(super) fn local(&mut self, cx: &mut Ctx, d: DefId, l: LocalId) -> Option<Vec<DefId>> {
-        let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+        let Some(Def::Fn(mut f)) = cx.defs.lift(d.0 as usize) else {
             return None;
         };
         let pos = f.params.iter().position(|p| p.local == l);
@@ -95,7 +95,7 @@ impl Resolver {
             None => fn_locals(&mut f.body.block).remove(&l),
             Some(_) => None,
         };
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
+        cx.defs.give_back(d.0 as usize, Def::Fn(f));
         match (pos, captured) {
             (_, Some(outer)) => {
                 let parent = self.parent(cx, d)?;
@@ -205,7 +205,7 @@ fn closure_parents(cx: &mut Ctx) -> FxHashMap<DefId, DefId> {
         if crate::ownership::creates_no_closure(cx, d) {
             continue;
         }
-        let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+        let Some(Def::Fn(mut f)) = cx.defs.lift(d.0 as usize) else {
             continue;
         };
         visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| {
@@ -213,7 +213,7 @@ fn closure_parents(cx: &mut Ctx) -> FxHashMap<DefId, DefId> {
                 out.insert(n, d);
             }
         });
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
+        cx.defs.give_back(d.0 as usize, Def::Fn(f));
     }
     out
 }
@@ -222,7 +222,7 @@ fn closure_parents(cx: &mut Ctx) -> FxHashMap<DefId, DefId> {
 fn call_args(cx: &mut Ctx, d: DefId, i: usize) -> Vec<(DefId, Expr)> {
     let mut out = vec![];
     for caller in done_fns(cx) {
-        let Some(Def::Fn(mut f)) = cx.defs[caller.0 as usize].take() else {
+        let Some(Def::Fn(mut f)) = cx.defs.lift(caller.0 as usize) else {
             continue;
         };
         visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| {
@@ -238,7 +238,7 @@ fn call_args(cx: &mut Ctx, d: DefId, i: usize) -> Vec<(DefId, Expr)> {
                 }
             }
         });
-        cx.defs[caller.0 as usize] = Some(Def::Fn(f));
+        cx.defs.give_back(caller.0 as usize, Def::Fn(f));
     }
     out
 }

@@ -143,7 +143,7 @@ fn calls_in(
     pick: impl Fn(&Callee, usize) -> bool,
     mut called: Option<&mut FxHashSet<DefId>>,
 ) -> Calls {
-    let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+    let Some(Def::Fn(mut f)) = cx.defs.lift(d.0 as usize) else {
         return vec![];
     };
     let mut args_found: Vec<(Vec<Expr>, bool)> = vec![];
@@ -169,7 +169,7 @@ fn calls_in(
         }
     });
     let params: Vec<LocalId> = f.params.iter().map(|p| p.local).collect();
-    cx.defs[d.0 as usize] = Some(Def::Fn(f));
+    cx.defs.give_back(d.0 as usize, Def::Fn(f));
     args_found
         .into_iter()
         .map(|(a, read)| (a, params.clone(), read))
