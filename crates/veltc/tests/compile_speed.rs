@@ -348,19 +348,31 @@ fn outputs_written_without_a_stamp_are_a_change() {
     assert_eq!(text(&run_copy(&exe, "obj").stdout), "BBBB\n");
 }
 
+/// The program is one of those the warm-up builds as a user's is built (`share/velt/warm/server`),
+/// for this machine's CPU and for the default one. Of the listed ones it keeps std's objects alone.
 #[test]
 fn cache_warm_compiles_the_warm_up_programs_once() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
-    let warm = dir.join("share/warm");
-    std::fs::create_dir_all(&warm).unwrap();
+    let warm = dir.join("share/velt/warm");
+    std::fs::create_dir_all(warm.join("server/src")).unwrap();
+    let package = |name: &str| {
+        format!(
+            "import type {{ Package }} from \"velt/package\";\nexport const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\" }};\n"
+        )
+    };
+    std::fs::write(warm.join("server/package.velt"), package("warm")).unwrap();
+    // Without the package its servers use none of them is built; this one stands in for it.
+    let http = dir.join("packages").join("http-server");
+    std::fs::create_dir_all(&http).unwrap();
+    std::fs::write(http.join("package.velt"), package("http-server")).unwrap();
     let program = "function main() {\n  const m = new Map<string, number>();\n  m.set(\"a\", 1);\n  console.log(m.get(\"a\"));\n}\n";
-    std::fs::write(warm.join("map.velt"), program).unwrap();
+    std::fs::write(warm.join("server/src/map.velt"), program).unwrap();
     let cache = dir.join("cache");
     let env = [
         (
             "VELT_SHARE",
-            dir.join("share").to_str().unwrap().to_string(),
+            dir.join("share/velt").to_str().unwrap().to_string(),
         ),
         ("VELT_BUILD_CACHE", cache.to_str().unwrap().to_string()),
         ("VELT_UNITS", "off".to_string()),
@@ -376,23 +388,28 @@ fn cache_warm_compiles_the_warm_up_programs_once() {
     let again = velt(dir, &["cache", "warm"], &env);
     assert!(text(&again.stderr).contains("warm for this velt already"));
 
-    // A build of the same code then takes every function from the cache.
+    // A build of the same code then takes every function from the cache: as `velt run` builds it,
+    // for this machine's CPU and without a debugger's variables, and as `velt build` does.
     std::fs::write(dir.join("app.velt"), program).unwrap();
-    let mut build_env = env.clone();
-    build_env.push(("VELT_BUILD_STAMP", "off"));
-    let o = velt(
-        dir,
-        &["build", "app.velt", "-v", "--cpu", "native"],
-        &build_env,
-    );
-    let err = text(&o.stderr);
-    let line = err.lines().find(|l| l.contains("from the build cache"));
-    let counts: Vec<u32> = line
-        .unwrap_or_else(|| panic!("{err}"))
-        .split(['(', ' '])
-        .filter_map(|w| w.parse().ok())
-        .collect();
-    assert!(counts.len() == 2 && counts[0] == counts[1], "{err}");
+    let builds: [(&[&str], &str); 2] = [(&["--cpu", "native"], "off"), (&[], "on")];
+    for (cpu, vars) in builds {
+        let mut build_env = env.clone();
+        build_env.push(("VELT_BUILD_STAMP", "off"));
+        build_env.extend((vars == "off").then_some(("VELT_DEBUG_VARS", vars)));
+        let args = [&["build", "app.velt", "-v"], cpu].concat();
+        let o = velt(dir, &args, &build_env);
+        let err = text(&o.stderr);
+        let line = err.lines().find(|l| l.contains("from the build cache"));
+        let counts: Vec<u32> = line
+            .unwrap_or_else(|| panic!("{err}"))
+            .split(['(', ' '])
+            .filter_map(|w| w.parse().ok())
+            .collect();
+        assert!(
+            counts.len() == 2 && counts[0] == counts[1],
+            "{cpu:?}: {err}"
+        );
+    }
 
     // A program that does not compile is reported; the others warmed the cache, which is marked,
     // so a later run does not build them all again only to fail on it again.

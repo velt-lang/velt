@@ -93,16 +93,20 @@ impl Cx<'_> {
     /// `JSON.stringify` of a proxy (`jsonWriteProxy`), which holds the one it is given as `any`:
     /// a build by units has it in every program that writes an `any` as JSON.
     pub(super) fn note_proxy_new(&mut self) {
-        let own = self.cur_def.is_some_and(|d| match self.hir.def(d) {
+        if !self.in_proxy_std() {
+            self.facts.proxy_new.set();
+        }
+    }
+
+    /// Is the function lowered one of std's that make proxies which don't count (above)?
+    pub(super) fn in_proxy_std(&self) -> bool {
+        self.cur_def.is_some_and(|d| match self.hir.def(d) {
             hir::Def::Fn(f) => {
                 f.name.starts_with(velt_common::std_module!(lang_proxy))
                     || (f.name).starts_with(velt_common::std_module!(lang_hooks_proxy_json))
             }
             _ => false,
-        });
-        if !own {
-            self.facts.proxy_new.set();
-        }
+        })
     }
 
     /// Record an `AnyTo` to the concrete type `t` (rule 1 of #823's design: in a program that

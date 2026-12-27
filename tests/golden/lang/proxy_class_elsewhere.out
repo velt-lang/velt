@@ -1,0 +1,11 @@
+cast: TypeError the value is a Proxy of an object that is no `Table`. Cast it to `Table` where the Proxy is made, give the Proxy a `Table` as its target, or cast it to an object type or an interface
+option: TypeError the value is a Proxy of an object that is no `Table`. Cast it to `Table` where the Proxy is made, give the Proxy a `Table` as its target, or cast it to an object type or an interface
+map: TypeError the value is a Proxy of an object that is no `Table`. Cast it to `Table` where the Proxy is made, give the Proxy a `Table` as its target, or cast it to an object type or an interface
+record: TypeError the value is a Proxy of an object that is no `Table`. Cast it to `Table` where the Proxy is made, give the Proxy a `Table` as its target, or cast it to an object type or an interface
+tuple: TypeError the value is a Proxy of an object that is no `Table`. Cast it to `Table` where the Proxy is made, give the Proxy a `Table` as its target, or cast it to an object type or an interface
+caught: TypeError the value is a Proxy of an object that is no `Table`. Cast it to `Table` where the Proxy is made, give the Proxy a `Table` as its target, or cast it to an object type or an interface
+optional parameter: TypeError the value is a Proxy of an object that is no `Table`. Cast it to `Table` where the Proxy is made, give the Proxy a `Table` as its target, or cast it to an object type or an interface
+rest parameter: TypeError the value is a Proxy of an object that is no `Table`. Cast it to `Table` where the Proxy is made, give the Proxy a `Table` as its target, or cast it to an object type or an interface
+field: TypeError the value is a Proxy of an object that is no `Table`. Cast it to `Table` where the Proxy is made, give the Proxy a `Table` as its target, or cast it to an object type or an interface
+field with null: TypeError the value is a Proxy of an object that is no `Table`. Cast it to `Table` where the Proxy is made, give the Proxy a `Table` as its target, or cast it to an object type or an interface
+await: TypeError the value is a Proxy of an object that is no `Table`. Cast it to `Table` where the Proxy is made, give the Proxy a `Table` as its target, or cast it to an object type or an interface

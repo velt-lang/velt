@@ -1,0 +1,43 @@
+// requires: unix
+// A Velt function C calls when the process ends, and one it calls on a thread of its own while the
+// program goes on (`CFunction<F>`): neither changes what std's functions throw, so `velt check`
+// answers from what it knows of them (`atexit`, `pthread_create`).
+import { CFunction, Out, Ptr } from "velt/ffi";
+
+type Start = (arg: Ptr<void> | null) => Ptr<void> | null;
+
+declare c("c") function atexit(f: CFunction<() => void>): i32;
+declare c("c") function pthread_create(
+  t: Out<u64>,
+  attr: null,
+  start: CFunction<Start>,
+  arg: Ptr<void> | null,
+): i32;
+declare c("c") function pthread_join(t: u64, result: Out<Ptr<void> | null>): i32;
+
+function text(n: number): string {
+  try {
+    return JSON.stringify({ n, parsed: JSON.parse<number>("[") });
+  } catch (e) {
+    return `${n}: ${(e as Error).name}`;
+  }
+}
+
+function last(): void {
+  console.log("at exit", text(1));
+}
+
+function onThread(arg: Ptr<void> | null): Ptr<void> | null {
+  console.log("on a thread of C's", text(2));
+  return null;
+}
+
+function main() {
+  const t = new Out<u64>(0);
+  // SAFETY: both functions take what C gives them, and the thread is joined below.
+  const began = unsafe { atexit(last) + pthread_create(t, null, onThread, null) };
+  const result = new Out<Ptr<void> | null>(null);
+  // SAFETY: `t` is the thread started above, joined once.
+  const joined = unsafe { pthread_join(t.value, result) };
+  console.log(began, joined, text(3));
+}

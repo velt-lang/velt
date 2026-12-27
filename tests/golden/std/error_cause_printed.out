@@ -1,0 +1,2 @@
+RangeError: made { [cause]: Error: first }
+Error: outer { [cause]: TypeError: inner }

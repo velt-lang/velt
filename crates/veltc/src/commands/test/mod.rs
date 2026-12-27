@@ -67,6 +67,8 @@ pub struct TestOptions {
     /// `--no-fallback`: when the files that share a harness don't compile as one program, report
     /// that program's errors and run nothing.
     pub no_fallback: bool,
+    /// `-v`: say all that keeps a file's result from being kept.
+    pub verbose: bool,
 }
 
 /// Settings shared by every test file of one `velt test` run.
@@ -369,7 +371,9 @@ impl Run<'_> {
                     "registers": p.found.registers,
                     "skipped": skipped,
                     "cached": b.as_ref().and_then(|(exe, i)| harnesses[exe].cached(*i).cloned()),
-                    "uncacheable": b.as_ref().and_then(|(exe, i)| harnesses[exe].uncacheable(*i)),
+                    "uncacheable": b.as_ref()
+                        .and_then(|(exe, i)| harnesses[exe].uncacheable(*i))
+                        .map(|why| cache::said(&why, self.opts.verbose)),
                 })
             })
             .collect();

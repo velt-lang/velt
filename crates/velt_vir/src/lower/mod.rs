@@ -114,7 +114,7 @@ mod field_absent;
 mod frozen_mark;
 mod kept;
 mod kept_params;
-mod passes;
+pub(crate) mod passes;
 mod view_record;
 pub use boxing::CountedSeed;
 pub use kept::{other_types, Delta, KeptLowering, Refused};
@@ -143,6 +143,7 @@ mod caller_aliases;
 mod caller_stores;
 mod callers_own;
 mod can_throw;
+pub(crate) use boxing::not_counted;
 #[cfg(test)]
 pub(crate) use can_throw::ignoring_errors_of;
 mod cell_fields;
@@ -175,6 +176,7 @@ mod dispatch;
 mod disposes;
 mod drops;
 mod drops_dispose;
+mod end_seen;
 pub(crate) mod entries;
 mod entry;
 mod entry_foreign;
@@ -420,7 +422,7 @@ pub(crate) use glue::{inspect_key, inspect_quote};
 #[cfg(test)]
 pub(crate) use impl_index::IFACE_WORK;
 #[cfg(test)]
-pub(crate) use lower_profile::{CYCLE_EDGES, PASSES, WALK_ANSWERS};
+pub(crate) use lower_profile::{CYCLE_EDGES, LEFT_OUT, PASSES, WALK_ANSWERS};
 
 /// Per-function lowering state.
 struct FnLower<'c, 'h> {
@@ -520,9 +522,8 @@ struct FnLower<'c, 'h> {
     view_writes: Option<Vec<(Operand, TyId, array_view::ViewFlush)>>,
     /// The next array dropped is a view's mirror, never a view itself (`Glue::MirrorDrop`).
     mirror_drop: bool,
-    /// While an `AnyTo` with a text is lowered: the words its `TypeError` starts with
-    /// (any_errors.rs).
-    any_context: Option<String>,
+    any_context: Option<String>, // Lowering an `AnyTo` with a text: how its `TypeError` starts.
+    origins: proxy_close::Origins, // What the `const`s of type `any` hold: proxy_close/origin.rs.
     cast_fail: any_errors::CastFail, // Where a failed conversion goes: any_errors.rs `cast_failed`.
     field_write: bool, // Converting what a write through `any` stores in an object's field.
     live_tag: Option<live_tags::LiveTag>, // The tag of the union matched: live_tags.rs.
@@ -645,9 +646,8 @@ struct FnLower<'c, 'h> {
     /// The function instance lowered, for what it writes (none for a closure, an async function
     /// or a generator, which others' code runs between the parts of).
     instance: Option<replaceable::CalleeId>,
-    /// The next call lowered is spawned through a function value, vtable or interface: its
-    /// arguments are transferred (transfer.rs). Taken by that call before anything else.
-    transfer_call: bool,
+    /// What the body does to give calls to other tasks.
+    spawning: cells::Spawning,
     /// The direct method call being lowered has a receiver of a proxiable class: once the
     /// receiver is lowered, a proxy with a `get` trap reads the method through it
     /// (proxy_method.rs), before the other arguments.

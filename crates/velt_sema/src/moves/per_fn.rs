@@ -5,6 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{Diagnostic, Span};
 
+use super::going;
 use super::state::State;
 use super::{creates_escaping, Moves, Writers, Writes};
 use crate::hir::{Capture, DefId, LocalId, TyId};
@@ -34,6 +35,7 @@ pub(super) struct Tables<'a> {
     pub(super) copy: &'a [Vec<bool>],
     pub(super) promise: &'a [Vec<bool>],
     pub(super) never: TyId,
+    pub(super) plain: [TyId; 7],
 }
 
 /// What one function's check found.
@@ -44,6 +46,7 @@ pub(super) struct FnChecked {
     pub(super) boxed: FxHashSet<LocalId>,
     /// A closure it makes that has no entry in [`Tables::captures`].
     pub(super) unlisted: Option<DefId>,
+    pub(super) going: going::Going,
 }
 
 /// The move check of one function: no `Ctx`, so it may run on any thread (`crate::par`).
@@ -59,6 +62,7 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
         heads: vec![],
         holder: None,
         open: vec![],
+        ahead: FxHashSet::default(),
         never: t.never,
         boxable: t.shared[i]
             .iter()
@@ -88,6 +92,14 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
         written: input.written.clone(),
         capturing: false,
         late_reported: FxHashSet::default(),
+        body: &f.body.block,
+        pinned: None,
+        params: f.params.len(),
+        let_go: vec![],
+        spawned: FxHashSet::default(),
+        names: vec![],
+        known_cells: FxHashSet::default(),
+        plain: t.plain,
         report: false,
         errors: vec![],
         loops: vec![],
@@ -102,8 +114,17 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
         m.block(&f.body.block, &mut Some(State::new(f.body.locals.len())));
     }
     m.report = true;
+    m.known_cells.clone_from(&m.boxed);
+    // What a statement does to those, the walk before didn't know.
+    m.walked.clear();
     m.block(&f.body.block, &mut Some(State::new(f.body.locals.len())));
+    m.let_go.retain(|x| !m.reused.contains(x));
     FnChecked {
+        going: going::Going {
+            list: m.let_go,
+            names: m.names,
+            known_cells: m.known_cells,
+        },
         errors: m.errors,
         nested: m.nested,
         reused: m.reused,

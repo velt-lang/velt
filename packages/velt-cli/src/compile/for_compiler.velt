@@ -6,11 +6,13 @@ import { ArgReader } from "../args/arg_reader";
 import { UsageError } from "../args/usage_error";
 import { currentPackage } from "../package/current";
 import { locatedMistake } from "../package/refused_manifest";
+import { withMoved } from "../package/release_tags";
 import { stdDirectory, toolchainInfo } from "../toolchain/compiler";
 import { searchJson } from "registry-core";
 import {
   HttpLimits,
   install,
+  Installed,
   InstallOptions,
   Locations,
   ManifestRefused,
@@ -92,9 +94,15 @@ async function recordInstall(args: string[]): Promise<void> throws UsageError | 
   }
   const root = currentPackage();
   const loc = Locations.fromEnv();
-  const toolchain = toolchainInfo().version;
+  const { version: toolchain, releaseTag } = toolchainInfo();
   const std = stdDirectory();
   const how: InstallOptions = { locked, update: false, target, toolchain, std };
+  let installed: Installed;
+  try {
+    installed = await install(root, loc, how);
+  } catch (e) {
+    throw withMoved(e, [root], releaseTag);
+  }
   // Its warnings are in the record: the compiler gives them on every build.
-  writeRecord(root, await install(root, loc, how), loc, how);
+  writeRecord(root, installed, loc, how);
 }

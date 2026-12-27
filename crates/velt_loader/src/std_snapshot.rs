@@ -428,7 +428,7 @@ impl StdSnapshot {
     /// Write the snapshot when the loads that used it added to it: when it is dropped, once per
     /// build (each `load_more` of a check rewrote the whole file, 11 times in a first JSON
     /// build). Best effort: a snapshot that cannot be written is only a slower next load.
-    fn save(&mut self) {
+    pub(crate) fn save(&mut self) {
         // Shipped entries this load served become the cache's own, with the size and time the
         // file had when it was compared with them.
         for (rel, ((size, time), plain)) in std::mem::take(self.confirmed.get_mut()) {

@@ -1,0 +1,3 @@
+import { madeOf, Shape } from "lib";
+
+console.log(madeOf(new Shape("a")), Shape.count());

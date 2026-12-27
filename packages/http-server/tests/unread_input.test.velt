@@ -147,6 +147,7 @@ describe("a connection the server ends with input unread", () => {
           webSockets: null,
           parts: shared(new HeadParts()),
           classes: shared(byteClasses()),
+          told: shared(new Atomic<bool>(false)),
         } as Limits,
         new AbortController().signal,
         null,

@@ -23,6 +23,9 @@ const KNOWN: &[&str] = &[
     ": no unit for that",
 ];
 
+/// A program with an error that only the lowering finds.
+const LOWERING: &str = "an error of the lowering, asked of a whole-program build";
+
 /// The driver's rule (`units_pay`), which `VELT_UNITS=always` doesn't ask.
 const PAYS_WHOLE: &str = "checked whole, which costs less";
 
@@ -143,6 +146,11 @@ fn how(stderr: &str, built: bool) -> How {
     // A unit that is there and doesn't decode is no known reason, whatever else is said.
     if let Some(l) = said.iter().find(|l| l.contains("refused from disk")) {
         return How::Whole(l.to_string());
+    }
+    // One refused for an error of the lowering, which a whole-program build of it has too.
+    let of_both = |l: &&&str| l.contains("built whole-program: lowering reports");
+    if !built && said.iter().any(|l| of_both(&l)) {
+        return How::Known(LOWERING);
     }
     let known = KNOWN.iter().find(|k| said.iter().any(|l| l.contains(**k)));
     match (known, said.iter().find(without)) {
@@ -267,6 +275,10 @@ fn a_build_without_the_unit_fails_unless_its_reason_is_known() {
         how(&refused, true),
         How::Whole("built whole-program: no body".into())
     );
+    // An error of the lowering: the program's when a whole-program build has it too, else a fault.
+    let error = format!("{loaded}velt-units: built whole-program: lowering reports `no`\n");
+    assert_eq!(how(&error, false), How::Known(LOWERING));
+    assert!(matches!(how(&error, true), How::Whole(_)));
     for why in [
         "std's unit refused from disk (9 bytes, 1.0 ms)",
         "std's unit can't serve this check: std's unit is not on disk or does not load",

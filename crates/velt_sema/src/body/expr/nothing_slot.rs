@@ -483,7 +483,10 @@ impl FnCx<'_, '_> {
                 if self.no_nothing_slot(t) {
                     self.warn_no_nothing_slot(t, n, span);
                 }
-                self.note_nothing_slot();
+                // `undefined as Asked<T>` of a `T extends string ? null : undefined` gives no view.
+                if !self.cx.only_nothings(t) {
+                    self.note_nothing_slot();
+                }
                 self.intrinsic(hir::Intrinsic::AnyTo, vec![value], t, span)
             }
             None => value,

@@ -297,6 +297,11 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
 - `JsonError` and `JsonValue` are the prelude's classes, found by qualified name. Optional fields
   are `T | undefined` fields (`T | null | undefined` for `a?: T | null`) with an `undefined`
   default (#930).
+- **`FnDef::let_go`** (#7455): pairs of the span of a call given to `spawn` (its first argument) and a
+  local that no path uses after it, a pattern's hidden one too.
+  Lowering releases these locals once the call's operands are evaluated, before it hands the call over,
+  in a program with a closure to report; one in a cell (`LocalDef::boxed`) stays, and the transfer is
+  told of it (`xferDone`). The move pass finds them (`moves/going.rs`).
 - An async closure clones its owned captures into each promise it creates (it may be called many
   times, e.g. as an HTTP handler); borrowed captures are read from its env. A local async
   closure (`FnDef::shares_captures`, #208: sema proved it never reaches a thread boundary)
@@ -2228,7 +2233,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - Typed proxies (#823, velt_vir `lower/proxy_typed.rs`): in a program that lowers a `ToDyn` of
   a `Proxy`, the class hierarchies and object types that `AnyTo` in the program's own code
   converts to, and what values of those types are upcast to (`Upcast`), are *proxiable*
-  (`VELT_DEBUG_PROXY=1` lists them). A value of a proxiable type is the object's address, or the
+  (`VELT_DEBUG_PROXY=1` lists them). Of the classes only those a proxy of the program can stand for
+  (#7708, `lower/proxy_close/origin.rs`): the target of a `new Proxy` may be an instance of it, by
+  the target's type or what was put into the `const` of type `any` it is, or the proxy is cast to
+  it (or to an option or a union of it) in the function that makes it. Where a target's origin isn't known, all of them. Any other
+  proxy cast to a class is a `TypeError`. A value of a proxiable type is the object's address, or the
   `Proxy` object's address with bit 0 set: `AnyTo` of an `any` holding a `Proxy` sets the bit,
   boxing clears it again. Field reads, writes and compound assignments on a proxiable type test
   the bit and call the `get` / `set` traps (glue `ProxyGet` / `ProxySet` per field type), counts
@@ -2524,7 +2533,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
   slot, every conversion to a proxiable type makes a view instead (typed proxies). At a type of
   `uncopied` an object that becomes no view is not copied either: the conversion fails, as a write
-  to the copy would be lost.
+  to the copy would be lost. So does the read of a view's part, an object of type `s`, as a `t` for a
+  pair `(s, t)` of `unkept` (a cast the program writes still copies it).
   An object literal with accessors where an object type or a fields-only interface is expected is
   such a pair too, of the literal's struct and that type, accepted without `view_refusal.rs`
   (velt_sema `object_view_cast.rs`): the check counts its program as one that makes proxies
