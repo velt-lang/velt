@@ -1,0 +1,18 @@
+// Promise thenable -
+let log: string[] = [];
+let steps = 0;
+const kept: (() => void)[] = [];
+function mk(i: number): string { return "v".repeat(24) + String(i); }
+function say(x: unknown): void { log.push(String(x)); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 40; i++) t.push(mk(i + 100)); if (t.length === 1) say(t[0]); }
+let spare: Held | null = null;
+class Cell { constructor(public t: string) {} toString(): string { return this.t; } }
+let dsp: (() => void) | null = null;
+class Held { constructor(public t: string) {} [Symbol.dispose](): void { const h = dsp; dsp = null; if (h !== null) h(); churn(); } toString(): string { return this.t; } }
+spare = new Held(mk(99));
+class X { t = mk(1); then(ok: (v: string) => void): void { kept.push(() => ok(mk(2))); const o = this.t; this.t = mk(3); ok(o); } }
+const p: any = new X();
+say(await p); say(await p);
+churn();
+for (const k of kept.slice()) k();
+console.log(steps, log.length, log.join('|'));

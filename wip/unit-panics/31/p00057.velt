@@ -1,0 +1,20 @@
+// String plain -
+let log: string[] = [];
+let steps = 0;
+const kept: (() => void)[] = [];
+function mk(i: number): string { return "v".repeat(24) + String(i); }
+function say(x: unknown): void { log.push(String(x)); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 40; i++) t.push(mk(i + 100)); if (t.length === 1) say(t[0]); }
+let spare: Held | null = null;
+class Cell { constructor(public t: string) {} toString(): string { return this.t; } }
+let dsp: (() => void) | null = null;
+class Held { constructor(public t: string) {} [Symbol.dispose](): void { const h = dsp; dsp = null; if (h !== null) h(); churn(); } toString(): string { return this.t; } }
+spare = new Held(mk(99));
+class O { t = mk(1); parts: string[] = [mk(0), mk(1), mk(2)]; }
+let peer: any = null;
+let x: O = new O();
+function run(): void { peer = x; say(x.parts.map((p) => p.replace(/v/g, () => { if (++steps === 3) { x.parts.length = 0; churn(); } return x.t.slice(0, 1); })).join()); }
+run();
+churn();
+for (const k of kept.slice()) k();
+console.log(steps, log.length, log.join('|'));

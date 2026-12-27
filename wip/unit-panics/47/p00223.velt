@@ -1,0 +1,19 @@
+// Map! sub any/(peer as any)
+let log: string[] = [];
+let steps = 0;
+const kept: (() => void)[] = [];
+function mk(i: number): string { return "v".repeat(24) + String(i); }
+function say(x: unknown): void { log.push(String(x)); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 40; i++) t.push(mk(i + 100)); if (t.length === 1) say(t[0]); }
+let spare: Held | null = null;
+class Cell { constructor(public t: string) {} toString(): string { return this.t; } }
+let dsp: (() => void) | null = null;
+class Held { constructor(public t: string) {} [Symbol.dispose](): void { const h = dsp; dsp = null; if (h !== null) h(); churn(); } toString(): string { return this.t; } }
+spare = new Held(mk(99));
+class X extends Map<string, string> { held: string[] = [mk(1), mk(2)]; override set(k: string, v: string): this { if (++steps === 1) { this.held.push(mk(31)); this.clear(); churn(); } const o = super.set(k, v); return o; } }
+let peer: any = null;
+function run(y: any): void { const x = y as X; peer = x; say(new Map(x).size); say([...x.values()].join()); say(JSON.stringify([...x])); }
+run(new X([['k0', mk(0)], ['k1', mk(1)], ['k2', mk(2)], ['k3', mk(3)], ['k4', mk(4)]]));
+churn();
+for (const k of kept.slice()) k();
+console.log(steps, log.length, log.join('|'));

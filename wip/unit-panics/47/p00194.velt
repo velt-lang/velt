@@ -1,0 +1,22 @@
+// EventTarget two state/(peer as any)
+let log: string[] = [];
+let steps = 0;
+const kept: (() => void)[] = [];
+function mk(i: number): string { return "v".repeat(24) + String(i); }
+function say(x: unknown): void { log.push(String(x)); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 40; i++) t.push(mk(i + 100)); if (t.length === 1) say(t[0]); }
+let spare: Held | null = null;
+class Cell { constructor(public t: string) {} toString(): string { return this.t; } }
+let dsp: (() => void) | null = null;
+class Held { constructor(public t: string) {} [Symbol.dispose](): void { const h = dsp; dsp = null; if (h !== null) h(); churn(); } toString(): string { return this.t; } }
+spare = new Held(mk(99));
+class Ev extends Event { constructor(public t: string) { super('a'); } }
+class M extends EventTarget { tag = mk(9); }
+class X extends M { override addEventListener(t: string, l: any, o?: any): void { churn(); super.addEventListener(t, l, o); } }
+let peer: any = null;
+let x: X = new X();
+function run(): void { peer = x; const ls: ((e: Event) => void)[] = []; for (let i = 0; i < 4; i++) { const t = mk(i); const l = (e: Event): void => { if (++steps === 1) { for (const l of ls) (peer as any).removeEventListener('a', l); ls.length = 0; churn(); } kept.push(() => say(e.type)); say(t); }; ls.push(l); x.addEventListener('a', l); } say(x.dispatchEvent(new CustomEvent('a', { detail: mk(4) }))); say(x.dispatchEvent(new CustomEvent('a', { detail: mk(4) }))); }
+run();
+churn();
+for (const k of kept.slice()) k();
+console.log(steps, log.length, log.join('|'));
