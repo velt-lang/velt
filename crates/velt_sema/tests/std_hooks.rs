@@ -45,6 +45,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/net/tls/fd_server\";\nimport \"velt/net/tls/fd_client\";\n\
     import \"velt/net/tls/engine_client\";\nimport \"velt/net/tls/engine_handle\";\n\
     import \"velt/net/tls/engine_server\";\n\
+    import \"velt/text/regex/engine\";\n\
     import \"velt/lang/hooks/json_replace\";\n\
     import \"velt/lang/hooks/timer_callback\";\n\
     import \"velt/lang/hooks/class_statics\";\n\
@@ -468,6 +469,9 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
         [
             "pow_f64",
             "pow_i64",
+            // A `Mutex`: nothing the program reaches takes one.
+            "mutex_lock",
+            "mutex_unlock",
             "panic_raise",
             // The off-task hub (share_off.velt): a promise without the executor, or a function C
             // calls.
@@ -539,6 +543,7 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "any_tag_text",
             // A write of a frozen array through `any`.
             "frozen_array_refusal",
+            "mutex_lock_checked",
             "rw_read",
             "rw_read_unlock",
             "rw_write",

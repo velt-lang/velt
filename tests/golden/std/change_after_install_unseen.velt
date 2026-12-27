@@ -1,0 +1,186 @@
+// Changes after an install on the workers, or a `spawn`, that nothing on another thread misses: made
+// when the install has done its work, to a part it doesn't read or no task called afterwards reads, of a variable declared again in
+// each turn of a loop, to what a lock shares, or read by the task before it waits for anything.
+import { installOnWorkers } from "velt/task";
+
+type Handler = (n: number) => number;
+
+class Config {
+  v = 1;
+  used = 0;
+}
+
+async function afterwards(): Promise<string> {
+  const cfg = new Config();
+  const inst = installOnWorkers((n: number): number => n + cfg.v);
+  const r = await inst.spawnOn(0, async (h: Handler): Promise<number> => h(1));
+  cfg.v = 7;
+  return `${r} ${cfg.v}`;
+}
+
+async function otherField(): Promise<string> {
+  const cfg = new Config();
+  const inst = installOnWorkers((n: number): number => n + cfg.v);
+  cfg.used++;
+  const r = await inst.spawnOn(0, async (h: Handler): Promise<number> => h(1));
+  return `${r} ${cfg.used}`;
+}
+
+async function before(): Promise<number> {
+  const cfg = { v: 1 };
+  let k = 1;
+  cfg.v = 7;
+  k = 5;
+  const inst = installOnWorkers((n: number): number => n + cfg.v + k);
+  return await inst.spawnOn(0, async (h: Handler): Promise<number> => h(1));
+}
+
+async function eachTurn(): Promise<string> {
+  let out = "";
+  for (let i = 0; i < 2; i++) {
+    const cfg = new Config();
+    cfg.v = i * 10;
+    const inst = installOnWorkers((n: number): number => n + cfg.v);
+    out += `${await inst.spawnOn(0, async (h: Handler): Promise<number> => h(1))} `;
+  }
+  return out;
+}
+
+// The function that reads the part is another one than the task calls, or it calls none.
+async function otherFunction(): Promise<string> {
+  const cfg = { v: 1 };
+  const inst = installOnWorkers({ slow: (): number => cfg.v, fast: (): number => 40 });
+  const first = await inst.spawnOn(0, async (o): Promise<number> => o.slow());
+  cfg.v = 5;
+  const then = await inst.spawnOn(0, async (o): Promise<number> => o.fast());
+  return `${first} ${then} ${cfg.v}`;
+}
+
+async function notCalled(): Promise<string> {
+  const cfg = new Config();
+  const inst = installOnWorkers((n: number): number => n + cfg.v);
+  cfg.v = 7;
+  const r = await inst.spawnOn(0, async (h: Handler): Promise<number> => 7);
+  const may = await inst.spawnOn(0, async (h: Handler): Promise<number> => (r > 7 ? h(1) : 3));
+  return `${r} ${may} ${cfg.v}`;
+}
+
+// Another install, or another task, may be in the variable by then.
+async function replaced(): Promise<string> {
+  const cfg = new Config();
+  let inst = installOnWorkers((n: number): number => n + cfg.v);
+  cfg.v = 7;
+  inst = installOnWorkers((n: number): number => n * 10 + cfg.v);
+  let task = async (h: Handler): Promise<number> => h(1);
+  const r = await inst.spawnOn(0, task);
+  const last = installOnWorkers((n: number): number => n + cfg.v);
+  cfg.v = 8;
+  task = async (h: Handler): Promise<number> => 3;
+  return `${r} ${await last.spawnOn(0, task)}`;
+}
+
+// The function that reads the part was replaced before the install, or before the task calls it.
+type App = { run: () => number };
+
+function swap(a: App): void {
+  a.run = (): number => 40;
+}
+
+async function memberReplaced(): Promise<string> {
+  const b = { id: 1 };
+  const app = { run: (): number => b.id };
+  app.run = (): number => 40;
+  const inst = installOnWorkers(app);
+  const nested = { in: { run: (): number => b.id } };
+  nested.in = { run: (): number => 41 };
+  const within = installOnWorkers(nested);
+  const given: App = { run: (): number => b.id };
+  swap(given);
+  const swapped = installOnWorkers(given);
+  b.id = 5;
+  const r = await inst.spawnOn(0, async (o): Promise<number> => o.run());
+  const n = await within.spawnOn(0, async (o): Promise<number> => o.in.run());
+  const s = await swapped.spawnOn(0, async (o): Promise<number> => o.run());
+  return `${r} ${n} ${s} ${b.id}`;
+}
+
+// By another name of the object, one it was kept in, or a closure.
+async function replacedElsewhere(): Promise<string> {
+  const b = { id: 1 };
+  const one: App = { run: (): number => b.id };
+  const name = one;
+  name.run = (): number => 42;
+  const two: App = { run: (): number => b.id };
+  const all: App[] = [];
+  all.push(two);
+  all[0].run = (): number => 43;
+  const three: App = { run: (): number => b.id };
+  const change = (): void => swap(three);
+  change();
+  const first = installOnWorkers(one);
+  const second = installOnWorkers(two);
+  const third = installOnWorkers(three);
+  b.id = 5;
+  const x = await first.spawnOn(0, async (o): Promise<number> => o.run());
+  const y = await second.spawnOn(0, async (o): Promise<number> => o.run());
+  const z = await third.spawnOn(0, async (o): Promise<number> => o.run());
+  return `${x} ${y} ${z} ${b.id}`;
+}
+
+async function replacedByTask(): Promise<string> {
+  const b = { id: 1 };
+  const inst = installOnWorkers({ run: (): number => b.id });
+  b.id = 5;
+  const r = await inst.spawnOn(0, async (o): Promise<number> => {
+    o.run = (): number => 44;
+    return o.run();
+  });
+  const again = await inst.spawnOn(0, async (o): Promise<number> => o.run());
+  return `${r} ${again} ${b.id}`;
+}
+
+// The task calls a function of its own, not the installed one.
+async function ownFunction(): Promise<string> {
+  const b = { id: 1 };
+  const mine = { run: (): number => 45 };
+  const inst = installOnWorkers({ run: (): number => b.id });
+  b.id = 5;
+  const r = await inst.spawnOn(0, async (o): Promise<number> => mine.run());
+  return `${r} ${b.id}`;
+}
+
+async function locked(): Promise<number> {
+  const cfg = shared(new Mutex(new Config()));
+  const inst = installOnWorkers((n: number): number => n + cfg.with((c) => c.v));
+  cfg.with((c) => {
+    c.v = 7;
+  });
+  return await inst.spawnOn(0, async (h: Handler): Promise<number> => h(1));
+}
+
+async function readAtOnce(): Promise<string> {
+  const cfg = new Config();
+  const read = (): number => cfg.v;
+  const r = await spawn(async (): Promise<number> => read());
+  cfg.v = 7;
+  return `${r} ${read()}`;
+}
+
+// The one object, for a closure of this thread.
+function here(): number {
+  const cfg = new Config();
+  const read = (): number => cfg.v;
+  const all = [read];
+  cfg.v = 7;
+  return all[0]();
+}
+
+console.log(await afterwards());
+console.log(await otherField());
+console.log(await before());
+console.log(await eachTurn());
+console.log(await otherFunction(), await notCalled(), await replaced());
+console.log(await memberReplaced(), await replacedElsewhere());
+console.log(await replacedByTask(), await ownFunction());
+console.log(await locked());
+console.log(await readAtOnce(), here());

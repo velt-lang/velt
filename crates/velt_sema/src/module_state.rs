@@ -286,7 +286,7 @@ pub(crate) fn without_slot(cx: &mut Ctx) -> Vec<DefId> {
             .is_some_and(|g| g.stored && cx.modules[g.module].is_std)
     };
     let own = (cx.unit_base..cx.info.len() as u32).map(DefId);
-    (live.iter().copied().filter(|d| d.0 < cx.unit_base))
+    (live.set().iter().copied().filter(|d| d.0 < cx.unit_base))
         .chain(own)
         .filter(|&d| !slots.contains(&d) && kept(d))
         .collect()
@@ -489,6 +489,14 @@ pub(crate) fn check_locked_access(cx: &mut Ctx) {
     }
 }
 
+/// May C call a function of the program?
+fn c_calls(cx: &Ctx) -> bool {
+    // Std's own exports are the executor's and the checking allocator's, which use none.
+    let own = |d: DefId| cx.try_fn(d).is_some_and(|f| !cx.modules[f.module].is_std);
+    let exported = cx.c_exports.iter().any(|e| own(e.def));
+    exported || !cx.c_thunks.is_empty() || !cx.any_thread_callbacks.is_empty()
+}
+
 /// [`check_locked_access`] against `cx.module_slots`.
 fn check_locked_access_of(cx: &mut Ctx) {
     // Without `any`, no function has properties (locked_props.rs). The callbacks found free of
@@ -507,21 +515,19 @@ fn check_locked_access_of(cx: &mut Ctx) {
     locked_props::reset();
     // By units, the std classes the program has (`Dispatch::new`).
     crate::body::lazy_std::prepare_walk(cx);
-    let dispatch = locked_props::Dispatch::new(cx);
+    let Some((scanned, dispatch)) = facts::scan(cx) else {
+        return;
+    };
     let facts::Scanned {
         mut facts,
         withs,
         callbacks,
         proxies,
-    } = facts::scan(cx, &dispatch);
+    } = scanned;
     if !state && !props {
         return;
     }
-    // Std's own exports are the executor's and the checking allocator's, which use none.
-    let own = |d: DefId| cx.try_fn(d).is_some_and(|f| !cx.modules[f.module].is_std);
-    let exported = cx.c_exports.iter().any(|e| own(e.def));
-    let c_calls = exported || !cx.c_thunks.is_empty() || !cx.any_thread_callbacks.is_empty();
-    if withs.is_empty() && callbacks.is_empty() && !c_calls {
+    if withs.is_empty() && callbacks.is_empty() && !c_calls(cx) {
         return;
     }
     // The hooks the values a body handles may run when dropped, formatted or serialised, and
@@ -617,8 +623,7 @@ fn add_unnamed(cx: &Ctx, im: &Implicit, facts: &mut FxHashMap<DefId, Facts>) {
 /// state: what [`check_locked_access`] finds of the bodies this check has, by the same steps.
 pub(crate) fn reaching(cx: &mut Ctx) -> FxHashSet<DefId> {
     locked_props::reset();
-    let dispatch = locked_props::Dispatch::new(cx);
-    let mut facts = facts::scan(cx, &dispatch).facts;
+    let mut facts = facts::scan_all(cx).facts;
     let weak = crate::replaced_holders::implicit::weak_entries(cx);
     let im = Implicit::new(cx, weak);
     add_unnamed(cx, &im, &mut facts);

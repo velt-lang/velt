@@ -641,8 +641,13 @@ fn nullish(lhs: Expr, rhs: Expr) -> Expr {
     )
 }
 
-/// `e as any`: a default for an `any` place is an `any` too, as in TypeScript.
-fn as_any(e: Expr) -> Expr {
+/// `e as any`: a default for an `any` place is an `any` too, as in TypeScript. A written `null` or
+/// `undefined` is one already: cast, it would count as put in any slot (`note_nothing_slot`), as the
+/// program's own `v === undefined ? null : v` doesn't.
+pub(in crate::body) fn as_any(e: Expr) -> Expr {
+    if matches!(e.kind, E::Lit(ast::Lit::Null | ast::Lit::Undefined)) {
+        return e;
+    }
     let span = e.span;
     let ty = ast::TypeExpr {
         kind: ast::TypeExprKind::Named {
