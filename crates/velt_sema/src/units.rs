@@ -723,6 +723,7 @@ impl Order {
     pub(crate) fn add_app<'m>(&self, cx: &mut Ctx<'m>, modules: &'m [crate::SourceModule]) {
         let base = cx.modules.len();
         cx.app_modules = base;
+        cx.unit_packages = cx.modules.iter().any(|m| !m.is_std);
         for &m in &self.app {
             let module = &modules[m];
             cx.modules.push(module);

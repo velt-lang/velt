@@ -232,8 +232,17 @@ impl Ctx<'_> {
     }
 
     /// Is `d` a definition of a package that is checked with std, in its unit? In the app's stage
-    /// alone, by the unit's summary: reading the definition would decode it.
+    /// alone, by the unit's summary: reading the definition would decode it. Nearly every definition
+    /// of std is asked about, in most programs for nothing: their unit has no package.
     pub(crate) fn of_unit_package(&self, d: DefId) -> bool {
+        debug_assert!(
+            self.unit_packages || !self.placed_in_package(d),
+            "ICE: a unit's package was not noted"
+        );
+        self.unit_packages && self.placed_in_package(d)
+    }
+
+    fn placed_in_package(&self, d: DefId) -> bool {
         self.units_stage == crate::units::Stage::App
             && d.0 < self.unit_base
             && (self.unit_sums.places.get(d.0 as usize))

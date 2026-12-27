@@ -480,8 +480,7 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> LiveSet {
 
 /// The definitions of the packages in the unit ([`walks`]).
 fn packages_defs(cx: &Ctx) -> Vec<usize> {
-    let unit = &cx.modules[..cx.app_modules.min(cx.modules.len())];
-    if unit.iter().all(|m| m.is_std) {
+    if !cx.unit_packages {
         return vec![];
     }
     (0..cx.unit_base as usize)

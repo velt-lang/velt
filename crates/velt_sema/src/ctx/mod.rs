@@ -61,6 +61,8 @@ pub(crate) struct Ctx<'m> {
     pub unit_base: u32,
     /// Where the program's modules start, by units ([`Ctx::in_first_unit`]).
     pub app_modules: usize,
+    /// Are packages of the program in the unit with std ([`Ctx::of_unit_package`])?
+    pub unit_packages: bool,
     /// [`Ctx::note_package_vars`].
     pub package_var_sets: Vec<usize>,
     /// Where std's definitions end, with both units in one context (`lazy_std::walk_base`). Else 0.
