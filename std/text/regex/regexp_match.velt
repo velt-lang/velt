@@ -192,9 +192,9 @@ export class RegExpMatch {
       } else if (a == GROUP) {
         out += b == 0 ? this.value : (this.captures[(b - 1) as usize] ?? "");
       } else if (a == LEFT) {
-        out += s.slice(0, this.index as i64);
+        out += hookCall("regex_slice", s, 0, this.index as u64);
       } else if (a == RIGHT) {
-        out += s.slice(this.end as i64);
+        out += hookCall("regex_slice", s, this.end as u64, s.length as u64);
       } else {
         k += 2;
         const from = slotAt(list, k) as u64;

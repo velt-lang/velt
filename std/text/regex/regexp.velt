@@ -31,7 +31,6 @@ import {
   splitting,
 } from "velt/text/regex/exec_calls";
 import { CURSOR, REPLACE_CALLING } from "velt/text/regex/keys";
-import { past } from "velt/text/regex/past";
 import { groupTexts, matchOf } from "velt/text/regex/match_of";
 import { classNameOf, RegExpInspect } from "velt/text/regex/regexp_inspect";
 import { RegExpMatch } from "velt/text/regex/regexp_match";
@@ -305,7 +304,7 @@ export class RegExp implements Pattern {
         break;
       }
       if (m.end == m.index) {
-        this.#cursor.at.store(past(s, m.end, this.#units));
+        this.#cursor.at.store(hookCall("regex_past", s, m.end as u64, this.#units) as number);
       }
       out.push(m);
     }
@@ -483,7 +482,7 @@ export class RegExp implements Pattern {
       if (m == null) {
         break;
       }
-      at = (m.end == m.index ? past(s, m.end, this.#units) : m.end) as usize;
+      at = (m.end == m.index ? hookCall("regex_past", s, m.end as u64, this.#units) as number : m.end) as usize;
       out.push(m);
     }
     return out;

@@ -98,6 +98,10 @@ macro_rules! with_string_hooks {
             regex_unit => text_regex_engine, "regexUnit", sig((&string, u64) -> u64), prebuilt;
             /// The text of a string between two of its bytes.
             regex_text => text_regex_engine, "regexText", sig((&string, u64, u64) -> string), prebuilt;
+            /// The text of a string between two of its code units.
+            regex_slice => text_regex_engine, "regexSlice", sig((&string, u64, u64) -> string), prebuilt;
+            /// The code unit a search goes on from after an empty match.
+            regex_past => text_regex_engine, "regexPast", sig((&string, u64, bool) -> u64), prebuilt;
             /// Whether a string has a match at or after a position, or, `sticky`, at it.
             regex_test => text_regex_engine, "regexTest", sig((u64, &string, u64, bool) -> bool), prebuilt;
             /// The first such match's slots.
