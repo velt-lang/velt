@@ -1,0 +1,311 @@
+diff --git a/crates/velt_sema/src/ownership/local_async/call_sites.rs b/crates/velt_sema/src/ownership/local_async/call_sites.rs
+index 411dcc404d..375b0d8c70 100644
+--- a/crates/velt_sema/src/ownership/local_async/call_sites.rs
++++ b/crates/velt_sema/src/ownership/local_async/call_sites.rs
+@@ -200,7 +200,7 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
+                 }
+                 if p.may_add(a, why) {
+                     let arg_why = match why {
+-                        Some(w) => match w.step(false, Some((call.span, call.home))) {
++                        Some(w) => match w.step(None, Some((call.span, call.home))) {
+                             Some(w) => Some(w),
+                             None => continue,
+                         },
+@@ -246,7 +246,7 @@ fn crossing_method_args(cx: &Ctx, g: &Graph, p: &mut Propagation) -> bool {
+                 continue;
+             }
+             let arg_why = match why {
+-                Some(w) => match w.step(false, Some((*span, *home))) {
++                Some(w) => match w.step(None, Some((*span, *home))) {
+                     Some(w) => Some(w),
+                     None => continue,
+                 },
+diff --git a/crates/velt_sema/src/ownership/local_async/callbacks/mod.rs b/crates/velt_sema/src/ownership/local_async/callbacks/mod.rs
+index c3468b0315..79d2d4c86f 100644
+--- a/crates/velt_sema/src/ownership/local_async/callbacks/mod.rs
++++ b/crates/velt_sema/src/ownership/local_async/callbacks/mod.rs
+@@ -97,7 +97,7 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
+             }
+             why[n] = Some(w);
+             for &(m, site) in &g.srcs[n] {
+-                if let Some(w) = w.step(matches!(g.nodes[m], Node::Ret(_)), site) {
++                if let Some(w) = w.step(matches!(g.nodes[m], Node::Ret(_)).then_some(false), site) {
+                     work.push((m, w));
+                 }
+             }
+@@ -109,7 +109,7 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
+                 roots.push((ty, w));
+             }
+             for &(t, site) in &g.inflows[n] {
+-                if let (true, Some(w)) = (t != ty, w.step(false, site)) {
++                if let (true, Some(w)) = (t != ty, w.step(None, site)) {
+                     roots.push((t, w));
+                 }
+             }
+diff --git a/crates/velt_sema/src/ownership/local_async/graph/bind.rs b/crates/velt_sema/src/ownership/local_async/graph/bind.rs
+index da54fdd78c..4f13c9f71c 100644
+--- a/crates/velt_sema/src/ownership/local_async/graph/bind.rs
++++ b/crates/velt_sema/src/ownership/local_async/graph/bind.rs
+@@ -82,6 +82,7 @@ impl Walk<'_, '_> {
+                 let k = self.g.scrutinees;
+                 self.g.scrutinees += 1;
+                 let n = self.g.node(Node::Scrut(k), scrutinee.ty);
++                self.g.matched_in.insert(n, self.d);
+                 self.value(scrutinee, To::Node(n, None));
+                 // Used here, as before: nowhere the graph follows past the bindings.
+                 self.connect(n, To::Drop);
+diff --git a/crates/velt_sema/src/ownership/local_async/graph/mod.rs b/crates/velt_sema/src/ownership/local_async/graph/mod.rs
+index e70a9e1d37..65a1bec715 100644
+--- a/crates/velt_sema/src/ownership/local_async/graph/mod.rs
++++ b/crates/velt_sema/src/ownership/local_async/graph/mod.rs
+@@ -216,6 +216,8 @@ pub(super) struct Graph {
+     pub from_any: FxHashSet<TyId>,
+     /// How many [`Node::Scrut`] nodes there are.
+     pub scrutinees: u32,
++    /// The function each [`Node::Scrut`] is in.
++    pub matched_in: FxHashMap<usize, DefId>,
+     /// A [`Node::Dyn`] whose input is a call through a function value, with that call's
+     /// [`Node::Callee`]: the dynamic result comes from the function, which crosses with it
+     /// (`() => Job` called through a `() => unknown`).
+@@ -383,6 +385,7 @@ impl Walk<'_, '_> {
+             in_library: false,
+             via: None,
+             depth: 0,
++            std_calls: 0,
+             in_value: false,
+             made_dyn: None,
+             field: None,
+diff --git a/crates/velt_sema/src/ownership/local_async/mod.rs b/crates/velt_sema/src/ownership/local_async/mod.rs
+index 865c0b29b7..0df4cb4fd4 100644
+--- a/crates/velt_sema/src/ownership/local_async/mod.rs
++++ b/crates/velt_sema/src/ownership/local_async/mod.rs
+@@ -477,6 +477,24 @@ fn finish(cx: &mut Ctx, c: DefId, local: bool, why: Option<Why>) {
+     report_atomics(cx, c, why, false);
+ }
+ 
++/// The function whose code node `n` is of, where it is of one.
++fn owner(g: &Graph, n: usize) -> Option<DefId> {
++    match g.nodes[n] {
++        Node::Local(d, _) | Node::Ret(d) => Some(d),
++        Node::Dyn(k) => Some(g.dynamic[k as usize].owner),
++        Node::Scrut(_) => g.matched_in.get(&n).copied(),
++        _ => None,
++    }
++}
++
++fn in_one_function(g: &Graph, a: usize, b: usize) -> bool {
++    owner(g, a).is_some_and(|d| owner(g, b) == Some(d))
++}
++
++fn home_of(cx: &Ctx, d: DefId) -> Option<Home> {
++    cx.try_fn(d).map(|i| Home::of(cx, i.module))
++}
++
+ /// In [`Propagation::work`]: a node that crosses already reaches `shared(...)` too.
+ const SHARED_WALK: u8 = 8;
+ 
+@@ -617,7 +635,7 @@ impl Propagation {
+         }
+         if let (CROSSES, Some(w), None) = (f, why, self.shared[n]) {
+             if w.boundary == Boundary::Shared && w.via.is_none() && !w.in_value {
+-                self.shared[n] = Some(w);
++                self.shared[n] = Some(Why { std_calls: 0, ..w });
+                 if self.flags[n] & CROSSES != 0 {
+                     self.work.push((n, SHARED_WALK));
+                 }
+@@ -640,9 +658,12 @@ impl Propagation {
+                 // And so does one with a package's part in it: it reaches packages' closures by
+                 // their types too (`heap_reaches`).
+                 let package = old.std && !new.std;
+-                if whole || handed || shallower || package {
++                // And one that may leave for a package's call where the other may not.
++                let leaves = old.library && new.library && new.std_calls < old.std_calls;
++                if whole || handed || shallower || package || leaves {
+                     self.why[n] = Some(Why {
+                         std: old.std && new.std,
++                        std_calls: old.std_calls.min(new.std_calls),
+                         ..if whole || handed || shallower {
+                             new
+                         } else {
+@@ -686,7 +707,19 @@ impl Propagation {
+                 }
+                 match why {
+                     Some(w) => {
+-                        if let Some(w) = w.step(matches!(g.nodes[m], Node::Ret(_)), site) {
++                        // The call that gives `m` is where it is passed on, or in the code of `n`.
++                        let into_ret = matches!(g.nodes[m], Node::Ret(_)).then(|| match site {
++                            Some((_, home)) => home == Home::Std,
++                            None => owner(g, n).is_some_and(|d| home_of(cx, d) == Some(Home::Std)),
++                        });
++                        // By a field or a variable of other code the path leaves the call it was in.
++                        let stays =
++                            into_ret.is_some() || site.is_some() || in_one_function(g, m, n);
++                        let w = match stays {
++                            true => w,
++                            false => Why { std_calls: 0, ..w },
++                        };
++                        if let Some(w) = w.step(into_ret, site) {
+                             match f {
+                                 CROSSES => {
+                                     self.flow(cx, g, m, Some(n), w, site.is_some());
+@@ -701,6 +734,7 @@ impl Propagation {
+             // A closure that leaves (or may) takes what it captured with it.
+             if f != STORED {
+                 if let Some(caps) = g.captures.get(&n) {
++                    let why = why.map(|w| Why { std_calls: 0, ..w });
+                     for &i in caps {
+                         self.set(i, f, why);
+                     }
+@@ -730,7 +764,7 @@ impl Propagation {
+         if f == CROSSES {
+             for &(d, t, site) in g.std_inflows.get(&n).into_iter().flatten() {
+                 // The program's call hands the value to std: the reason is that call's (#4687).
+-                if let Some(w) = w.step(false, site) {
++                if let Some(w) = w.step(None, site) {
+                     self.hits.push((d, t, w));
+                 }
+             }
+@@ -778,7 +812,7 @@ impl Propagation {
+         // What flowed in from places the graph does not follow, with the types it had there:
+         // a generic parameter's node gets its callers' concrete types.
+         for &(t, site) in &g.inflows[n] {
+-            if let (true, Some(w)) = (f == CROSSES && t != ty, w.step(false, site)) {
++            if let (true, Some(w)) = (f == CROSSES && t != ty, w.step(None, site)) {
+                 let Some(w) = as_error::at_type(cx, t, as_error::into(cx, ty, w)) else {
+                     continue;
+                 };
+diff --git a/crates/velt_sema/src/ownership/local_async/module_installs.rs b/crates/velt_sema/src/ownership/local_async/module_installs.rs
+index 7e40b8152c..6b4925141b 100644
+--- a/crates/velt_sema/src/ownership/local_async/module_installs.rs
++++ b/crates/velt_sema/src/ownership/local_async/module_installs.rs
+@@ -53,7 +53,7 @@ pub(super) fn named_installs(
+         }
+         let why = match to {
+             To::Node(n, site) if p.flags[n] & CROSSES != 0 => {
+-                p.why[n].and_then(|w| w.step(false, site))
++                p.why[n].and_then(|w| w.step(None, site))
+             }
+             To::Flag(CROSSES, w) => w,
+             _ => None,
+diff --git a/crates/velt_sema/src/ownership/local_async/untyped_calls.rs b/crates/velt_sema/src/ownership/local_async/untyped_calls.rs
+index 0ea865c1d7..9ae6cd3b12 100644
+--- a/crates/velt_sema/src/ownership/local_async/untyped_calls.rs
++++ b/crates/velt_sema/src/ownership/local_async/untyped_calls.rs
+@@ -143,7 +143,7 @@ impl Untyped {
+                     continue;
+                 }
+                 let w = match p.why[n] {
+-                    Some(w) => match w.step(false, Some((call.span, call.home))) {
++                    Some(w) => match w.step(None, Some((call.span, call.home))) {
+                         Some(w) => Some(w),
+                         None => continue,
+                     },
+diff --git a/crates/velt_sema/src/ownership/local_async/why.rs b/crates/velt_sema/src/ownership/local_async/why.rs
+index fa5eff12b4..161bf069a7 100644
+--- a/crates/velt_sema/src/ownership/local_async/why.rs
++++ b/crates/velt_sema/src/ownership/local_async/why.rs
+@@ -71,6 +71,9 @@ pub(super) struct Why {
+     /// boundary is in functions it entered through their results (`Node::Ret`), whose callers are
+     /// that many calls up the path ([`Why::step`]).
+     pub depth: u8,
++    /// How many of those calls, counted from the last, are in std: the path leaves such a function
++    /// for a call in std again, and never for one in a package ([`Why::step`]).
++    pub std_calls: u8,
+     /// `shared(...)` of a value holding the function, not of the function itself.
+     pub in_value: bool,
+     /// The value was made a dynamic one at this conversion, to this type (`Graph::dynamic`; none:
+@@ -98,6 +101,7 @@ impl Why {
+             in_library: false,
+             via: None,
+             depth: 0,
++            std_calls: 0,
+             in_value: false,
+             made_dyn: None,
+             field: None,
+@@ -176,15 +180,19 @@ impl Why {
+     }
+ 
+     /// `self`, followed from a node to a value flowing into it: `into_ret` when that value is
+-    /// what a function returns (the path enters the function from its call), `site` the call
++    /// what a function returns (the path enters the function from its call), and then whether that
++    /// call is in std; `site` the call
+     /// passing it when it is an argument (the path leaves a function for its caller). A boundary
+     /// inside a library is reported at the program's call into it. `None` for a path no run
+     /// takes: one that entered a function through its result, from a call in the library, and
+     /// leaves it through a parameter for the program, a caller of another call of it. The graph
+     /// has one node per function, not per call, so without this a library helper that the
+     /// boundary's code and the program both call (a result flowing to the boundary) would take
+-    /// what the program passes to it across too.
+-    pub(super) fn step(self, into_ret: bool, site: Site) -> Option<Why> {
++    /// what the program passes to it across too. So with a helper of std's that std and a package
++    /// both call: entered from std's call, it is not left at the package's (`std_calls`). A package's
++    /// `list.includes(x)` takes the object behind a `Proxy` by the function that std takes it by where
++    /// it reads one.
++    pub(super) fn step(self, into_ret: Option<bool>, site: Site) -> Option<Why> {
+         if !self.library {
+             return Some(self);
+         }
+@@ -197,19 +205,25 @@ impl Why {
+                 ..self
+             },
+             Some((_, Home::Program)) => return None,
++            Some((_, Home::Package)) if self.std_calls > 0 => return None,
+             Some((_, home)) => Why {
+                 depth: self.depth.saturating_sub(1),
++                std_calls: self.std_calls.saturating_sub(1),
+                 std: self.std && home == Home::Std,
+                 ..self
+             },
+             None => self,
+         };
+-        Some(match into_ret && w.library {
+-            true => Why {
++        Some(match into_ret {
++            Some(by_std) if w.library => Why {
+                 depth: w.depth.saturating_add(1),
++                std_calls: match by_std {
++                    true => w.std_calls.saturating_add(1),
++                    false => 0,
++                },
+                 ..w
+             },
+-            false => w,
++            _ => w,
+         })
+     }
+ 
+@@ -217,7 +231,11 @@ impl Why {
+     /// call deep.
+     pub(super) fn entered(self) -> Why {
+         match self.library {
+-            true => Why { depth: 1, ..self },
++            true => Why {
++                depth: 1,
++                std_calls: 0,
++                ..self
++            },
+             false => self,
+         }
+     }
+@@ -244,7 +262,7 @@ pub(super) fn heap_reaches(cx: &crate::ctx::Ctx, w: &Why, c: crate::hir::DefId)
+ // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+ crate::units::codec::structs! {
+     Why {
+-        span, boundary, library, std, in_library, via, depth, in_value, made_dyn, field, given, error,
++        span, boundary, library, std, in_library, via, depth, std_calls, in_value, made_dyn, field, given, error,
+     }
+ }
+ crate::units::codec::enums! {
+diff --git a/crates/velt_sema/src/units/codec/unit.rs b/crates/velt_sema/src/units/codec/unit.rs
+index de69913f41..5509305965 100644
+--- a/crates/velt_sema/src/units/codec/unit.rs
++++ b/crates/velt_sema/src/units/codec/unit.rs
+@@ -22,7 +22,7 @@ use crate::SourceModule;
+ 
+ /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
+ /// the rest ([`checksum`]).
+-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xc9";
++pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xcc";
+ 
+ /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
+ /// caller's, what every check installs again), `memo` (built again on demand: one built over a
