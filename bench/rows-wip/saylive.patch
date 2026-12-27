@@ -1,0 +1,66 @@
+diff --git a/crates/velt_sema/src/any.rs b/crates/velt_sema/src/any.rs
+index 4a80f8f619..652c46bcef 100644
+--- a/crates/velt_sema/src/any.rs
++++ b/crates/velt_sema/src/any.rs
+@@ -674,6 +674,7 @@ impl Ctx<'_> {
+ 
+     /// The program's `any` tables have the member slots.
+     pub(crate) fn give_dyn_members(&mut self) {
++        if std::env::var_os("VELT_SAY_LIVE").is_some() { let n = self.checking.last().map(|&d| (self.modules[self.fn_info(d).module].path.clone(), self.fn_info(d).name.to_string())); eprintln!("ANYM member {:?}", n); }
+         if let Some(a) = &mut self.any {
+             a.members = true;
+         }
+@@ -696,6 +697,7 @@ impl Ctx<'_> {
+     /// User code holds a class instance with a text method in an `any` (`held`), or calls
+     /// `concat` on a string or an `any` (`!held`): both together make the member slots.
+     pub(crate) fn note_text_use(&mut self, held: bool) {
++        if std::env::var_os("VELT_SAY_LIVE").is_some() { let n = self.checking.last().map(|&d| (self.modules[self.fn_info(d).module].path.clone(), self.fn_info(d).name.to_string())); eprintln!("ANYM text held={} {:?}", held, n); }
+         if let Some(a) = &mut self.any {
+             match held {
+                 true => a.held_text = true,
+diff --git a/crates/velt_sema/src/body/driver.rs b/crates/velt_sema/src/body/driver.rs
+index 0d3808179c..042d72df2c 100644
+--- a/crates/velt_sema/src/body/driver.rs
++++ b/crates/velt_sema/src/body/driver.rs
+@@ -491,6 +491,9 @@ fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
+ }
+ 
+ fn check_body_timed(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
++    if std::env::var_os("VELT_SAY_LIVE").is_some() {
++        eprintln!("BODY {} {} {}", def.0, cx.modules[cx.fn_info(def).module].path, cx.fn_info(def).name);
++    }
+     cx.checking.push(def);
+     let in_return = std::mem::take(&mut cx.rec.in_return);
+     let names = cx.fn_info(def).generics.names.clone();
+diff --git a/crates/velt_sema/src/body/lazy_std/live.rs b/crates/velt_sema/src/body/lazy_std/live.rs
+index c07e32d34f..026c63f0d3 100644
+--- a/crates/velt_sema/src/body/lazy_std/live.rs
++++ b/crates/velt_sema/src/body/lazy_std/live.rs
+@@ -620,8 +620,13 @@ fn open_gates(cx: &mut Ctx) {
+ }
+ 
+ /// Make `d` live: whether it wasn't.
++#[track_caller]
+ pub(super) fn mark(cx: &mut Ctx, d: DefId) -> bool {
+     let new = cx.lazy.live.live.insert(d);
++    if new && std::env::var_os("VELT_SAY_LIVE").is_some() {
++        let (m, n) = match &cx.info[d.0 as usize] { DefInfo::Fn(f) => (f.module, f.name.to_string()), DefInfo::Global(g) => (g.module, "global".into()), _ => (0, "?".into()) };
++        eprintln!("LIVE {} {} {} at {}", d.0, cx.modules[m].path, n, std::panic::Location::caller());
++    }
+     if new {
+         cx.lazy.live.todo.push(d);
+     }
+diff --git a/crates/velt_sema/src/body/lazy_std/live_walk.rs b/crates/velt_sema/src/body/lazy_std/live_walk.rs
+index 6db49da8ce..efb6ab73da 100644
+--- a/crates/velt_sema/src/body/lazy_std/live_walk.rs
++++ b/crates/velt_sema/src/body/lazy_std/live_walk.rs
+@@ -9,6 +9,9 @@ use crate::defs::{DefInfo, FnKind};
+ use crate::hir::{self, Callee, DefId, ExprKind as E, Intrinsic as I, TyId, TyKind};
+ /// Walk the checked code of live definition `d` into `w`; false if it is not checked yet.
+ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
++    if std::env::var_os("VELT_SAY_LIVE").is_some() {
++        eprintln!("WALK {}", d.0);
++    }
+     // Only a check that made stubs changes the code it walks ([`rebind_stubs`]); otherwise the
+     // walk reads it, and a frozen unit's definitions are never written.
+     if cx.lazy.stubs.any() && !rebind_stubs(cx, d, w) {

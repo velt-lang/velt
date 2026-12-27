@@ -24,20 +24,21 @@ def prep():
 def pct(a,b): return f'{(a/b-1)*100:+.0f}%'
 def clock():
     for p in P:
-        for k,m1 in (('first',NF),('edit',NE),('check',NC)):
+        for k,m1 in (('first',NF),('edit',NE),('check',NC),('again',NC)):
             A={c:[] for c in L}
             if k!='first':
                 for c in L: fresh(c); ed(c,p,'warm'); velt(c,p); restore()
             for n in range(m1):
                 for c in L[n%len(L):]+L[:n%len(L)]:
                     if k=='first': fresh(c)
-                    ed(c,p,f'{k} {n} {c}')
-                    if k=='check': A[c].append(check(c,p))
+                    if k!='again': ed(c,p,f'{k} {n} {c}')
+                    elif n==0: check(c,p)
+                    if k in ('check','again'): A[c].append(check(c,p))
                     else: r,_=velt(c,p); A[c].append(r); runs(c,p,f'{k} {n} {c}')
                     restore()
             res[f'{p}|{k}']=A; json.dump(res,open(f'{D}/batch-{HM}.json','w')); z=(st.median(y['wall'] for y in A['0.6.0'])+st.median(y['wall'] for y in A['0.6.0 b']))/2
             for c in L:
-                r=A[c]; m=lambda x: st.median(y.get(x,0) for y in r); print(f"{p:11}{k:6}{c:9} n={len(r)} wall {m('wall'):5.0f} {pct(m('wall'),z):>5} best {min(y['wall'] for y in r):5.0f} cpu {m('cpu'):5.0f}"+('' if k=='check' else ' | '+' '.join(f'{s} {m(s):.0f}' for s in S+('generate',))),flush=True)
+                r=A[c]; m=lambda x: st.median(y.get(x,0) for y in r); print(f"{p:11}{k:6}{c:9} n={len(r)} wall {m('wall'):5.0f} {pct(m('wall'),z):>5} best {min(y['wall'] for y in r):5.0f} cpu {m('cpu'):5.0f}"+('' if k in ('check','again') else ' | '+' '.join(f'{s} {m(s):.0f}' for s in S+('generate',))),flush=True)
 def ir():
     "one run each: several at once, which instructions don't mind; a home for each"
     from concurrent.futures import ThreadPoolExecutor

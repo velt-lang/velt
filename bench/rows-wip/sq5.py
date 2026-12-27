@@ -1,0 +1,10 @@
+import sys,re; sys.path.insert(0,'/tmp/claude-0/-home-user-velt/6ae774bd-ea9c-5f3b-8270-3e012a955150/scratchpad'); from bis import *
+src=open('/tmp/claude-0/-home-user-velt/6ae774bd-ea9c-5f3b-8270-3e012a955150/scratchpad/bis2.py').read(); stub=re.search(r"stub='''(.*?)'''",src,re.S)[1]; full=open(D+'/st/chat/server.velt').read()
+no=full.replace('import { open, Database } from "velt/db/sqlite";\n','').replace('type Row =',stub+'type Row =',1)
+def add(name,imp,body): cnt((imp+'\n' if imp else '')+no.replace('  const db = open(path);','  '+body+'\n  const db = open(path);',1),name)
+add('stub + nothing','','')
+add('stub + real sqlite open beside','import { open as openReal } from "velt/db/sqlite";','const zz = openReal(":memory:"); zz.close();')
+add('stub + new Function-ish any','','const zz: any = { a: 1 }; console.log(zz.a);')
+add('stub + any call','','const zz: any = { f: () => 1 }; console.log(zz.f());')
+add('stub + spread any[]','','const zz = (...a: any[]) => a.length; console.log(zz(1, "x"));')
+add('stub + throw class','','class Zz extends Error { code = "x"; } if (path == "q") { throw new Zz("m"); }')
