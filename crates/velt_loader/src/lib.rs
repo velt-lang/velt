@@ -56,6 +56,7 @@ mod conditional;
 mod edit_room;
 mod globals;
 mod import_meta;
+mod imports;
 mod jsx;
 mod locate;
 mod more;
@@ -349,6 +350,18 @@ impl Loader<'_, '_> {
         canonical: String,
         origin: Origin,
     ) -> usize {
+        self.add_parsed(path, key, src, canonical, origin, None)
+    }
+
+    fn add_parsed(
+        &mut self,
+        path: &Path,
+        key: PathBuf,
+        src: String,
+        canonical: String,
+        origin: Origin,
+        prepared: Option<imports::Prepared>,
+    ) -> usize {
         let edited = || {
             !self.overlay.contains_key(&key)
                 && match &origin {
@@ -379,7 +392,10 @@ impl Loader<'_, '_> {
                 tsx: path.extension().is_some_and(|e| e == "tsx"),
                 defines: self.ambient.defines(),
             };
-            let parsed = velt_syntax::parse_with(file, self.sm.get(file).text(), &opts);
+            let parsed = match prepared.and_then(|p| p.for_file(file)) {
+                Some(parsed) => *parsed,
+                None => velt_syntax::parse_with(file, self.sm.get(file).text(), &opts),
+            };
             self.diags.extend(parsed.diags);
             let typed = ambient::global_vars(&parsed.ambient);
             if !typed.is_empty() {
@@ -572,7 +588,7 @@ impl Loader<'_, '_> {
                 _ => None,
             })
             .collect();
-        let mut imports: Vec<(String, Span, Option<Vec<String>>, bool)> = vec![];
+        let mut imports: Vec<imports::Request> = vec![];
         for (imp, exported) in items {
             let skip = exported && is_std && !self.wanted.needs(index, &imp);
             if skip && self.pure(index, &imp.from) {
@@ -589,12 +605,35 @@ impl Loader<'_, '_> {
             ));
         }
         let first = self.resolved.insert(index);
-        for (spec, span, names, written) in imports {
+        let threads = if first
+            && !is_std
+            && imports.len() >= imports::MIN_FILES
+            && self.opts.overlay.is_none()
+            && self.opts.edit_room.is_none()
+            && self.harness != Some(index)
+        {
+            imports::threads()
+        } else {
+            1
+        };
+        let mut pending = Vec::new().into_iter();
+        let mut imports = imports.into_iter();
+        while !imports.as_slice().is_empty() {
+            if threads > 1 && pending.len() == 0 && imports.len() >= imports::MIN_FILES {
+                pending = self
+                    .prepare_siblings(index, imports.as_slice(), threads)
+                    .into_iter();
+            }
+            let ready = pending.next();
+            let (spec, span, names, written) = imports.next().unwrap();
             let known = self.modules[index].imports.iter().find(|(s, _)| *s == spec);
             let target = match known {
                 Some((_, path)) => self.modules.iter().position(|m| m.path == *path),
                 None => {
-                    let target = self.import(index, &spec, span, written, queue);
+                    let target = match ready {
+                        Some(p) => self.include_pending(p, &spec, span, queue),
+                        None => self.import(index, &spec, span, written, queue),
+                    };
                     if let Some(t) = target {
                         let canonical = self.modules[t].path.clone();
                         self.modules[index].imports.push((spec, canonical));
@@ -612,145 +651,6 @@ impl Loader<'_, '_> {
             self.jsx_runtime(index, queue);
             self.load_globals(index, queue);
         }
-    }
-
-    /// Locate (and load if new) the module `spec` imported by module `index`; `written`: the
-    /// import is the source's, so std's visibility rule applies ([`visibility`]).
-    fn import_anew(
-        &mut self,
-        index: usize,
-        spec: &str,
-        span: Span,
-        written: bool,
-        queue: &mut VecDeque<usize>,
-    ) -> Option<usize> {
-        let (importer, from) = self.origins[index].clone();
-        let dir = importer.parent().unwrap_or(Path::new(""));
-        let alias = match vpm::imports::is_specifier(spec) {
-            true => match self.conditional(spec, &importer, &from, span) {
-                Ok(file) => Some(file),
-                Err((msg, notes)) => return self.error(msg, notes, span),
-            },
-            false => self.path_alias(&importer, spec),
-        };
-        let mut aliased = alias.is_some();
-        // No npm package was found for the specifier: an error that follows says why the
-        // workspace walk may have missed it.
-        let mut npm_missed = false;
-        let module = match alias {
-            Some(file) => ModuleRef::Relative { file },
-            None => {
-                let in_std = matches!(from, Origin::Std(_));
-                let classified = packages::classify(spec, &importer, in_std, self.opts.packages);
-                if let (true, Ok(ModuleRef::Package { name, .. })) =
-                    (classified.declared, &classified.module)
-                {
-                    if let Err((msg, notes)) = self.check_clash(&importer, name) {
-                        return self.error(msg, notes, span);
-                    }
-                    if matches!(from, Origin::Root(_)) {
-                        self.warn_shadowed_npm(&importer, name, spec, span);
-                    }
-                }
-                match locate::npm_module(
-                    &mut self.npm,
-                    self.opts.packages,
-                    &importer,
-                    spec,
-                    &classified,
-                ) {
-                    Some(Ok(file)) => {
-                        aliased = true;
-                        ModuleRef::Relative { file }
-                    }
-                    Some(Err((msg, notes))) => return self.error(msg, notes, span),
-                    None => {
-                        npm_missed = !classified.declared
-                            && matches!(classified.module, Ok(ModuleRef::Package { .. }));
-                        match classified.module {
-                            Ok(m) => m,
-                            Err(msg) => {
-                                let notes = self.npm.workspace_note(&importer);
-                                return self.error(msg, notes.into_iter().collect(), span);
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        let target = match locate::target(
-            module,
-            &importer,
-            &from,
-            self.opts.std_root.as_deref(),
-            self.opts.packages,
-        ) {
-            Ok(t) => t,
-            Err((msg, mut notes)) => {
-                if npm_missed {
-                    notes.extend(self.npm.workspace_note(&importer));
-                }
-                return self.error(msg, notes, span);
-            }
-        };
-        let shown = pick::Shown {
-            dir,
-            relative: aliased || spec.starts_with('.'),
-        };
-        let file = self.pick_file(spec, span, &target, &shown)?;
-        let key = self.keys.of(&file);
-        let harness = self.harness == Some(index);
-        let target = self.std_test_origin(target, &file, &key, harness);
-        if written {
-            if let Err((msg, notes)) = self.visible(&from, &target, &key, spec, harness) {
-                return self.error(msg, notes, span);
-            }
-        }
-        if let Err(msg) = self.std_membership(&target.origin, &key, spec) {
-            return self.error(msg, vec![], span);
-        }
-        if let Some(&existing) = self.by_file.get(&key) {
-            return Some(existing);
-        }
-        let src = match self.read(&file) {
-            Ok(s) => s,
-            Err(e) => {
-                return self.error(
-                    format!("cannot read module `{spec}` (`{}`): {e}", file.display()),
-                    vec![],
-                    span,
-                )
-            }
-        };
-        let canonical = target
-            .canonical
-            .unwrap_or_else(|| target.origin.canonical(&file));
-        // `std/…` names the standard library: a user module with such a path (a `./std/`
-        // directory, a path alias into one) would collide with it.
-        let reserved = !matches!(target.origin, Origin::Std(_)) && is_std_path(&canonical);
-        let canonical = if self.extra_phase && (reserved || self.is_taken(&canonical)) {
-            self.fallback_name(&canonical)
-        } else {
-            canonical
-        };
-        if reserved && !self.extra_phase {
-            let fix = if aliased {
-                "change the `paths` alias"
-            } else {
-                "rename its `std` directory"
-            };
-            let msg = format!(
-                "module `{spec}` would have the module path `{canonical}`, which is reserved for the standard library ({fix})"
-            );
-            return self.error(msg, vec![], span);
-        }
-        if self.is_taken(&canonical) {
-            let msg = format!("module `{spec}` has the same module path `{canonical}` as another module (rename the file)");
-            return self.error(msg, vec![], span);
-        }
-        let new = self.add(&file, key, src, canonical, target.origin);
-        queue.push_back(new);
-        Some(new)
     }
 
     /// The path a `paths` alias maps `spec` to, resolved like a relative import's (bare
