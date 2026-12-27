@@ -307,7 +307,11 @@ fn build(
     cx.debug_distinct_variants();
     let module_state = match declared_only {
         true => None,
-        false => module_state::build(&mut cx, entry),
+        false => {
+            let state = module_state::build(&mut cx, entry);
+            unchecked.extend(module_state::without_slot(&mut cx));
+            state
+        }
     };
     let type_ops = type_level::lowered_ops(&mut cx);
     let dyn_members = any::dyn_members(&mut cx);
