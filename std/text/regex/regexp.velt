@@ -42,7 +42,7 @@ import { escapePattern, replaceEachMatch } from "velt/text/regex/replace";
 import { Cursor, Engine } from "velt/text/regex/cursor";
 // The string methods that take a regex (compiler hooks).
 import "velt/text/regex/string_methods";
-import { arrayWithCapacity, isExactClass, noInline } from "velt/lang/intrinsics";
+import { arrayWithCapacity, hookCall, isExactClass, noInline } from "velt/lang/intrinsics";
 
 /** `pattern` compiled with `flags`, or a `RegExpError`. */
 function opened(pattern: string, flags: string): shared<Engine> {
