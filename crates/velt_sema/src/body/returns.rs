@@ -58,7 +58,7 @@ pub(super) struct Value {
 /// Has inferring result types used up its stack budget (`Ctx::stack_budget`)? Each body checked
 /// inside another to infer its result takes stack space, as much as its nesting needs; a deeper
 /// chain of unannotated functions is reported instead of overflowing the stack.
-fn stack_exhausted(cx: &Ctx) -> bool {
+pub(crate) fn stack_exhausted(cx: &Ctx) -> bool {
     cx.stack_base.saturating_sub(crate::stack_address()) > cx.stack_budget
 }
 
