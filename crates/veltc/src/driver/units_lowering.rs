@@ -1,7 +1,8 @@
 //! A build by units whose lowering meets what its check left out: by units, the std functions
 //! the check's walk didn't reach are std's unit's stubs, and where the walk misses one lowering
 //! needs, lowering refuses (`velt_vir::refusing`). Such a program is checked and lowered again
-//! whole-program, never an internal compiler error.
+//! whole-program, never an internal compiler error. So is one whose lowering reports errors: only
+//! those that a whole-program build of it reports too are the program's.
 
 use super::units_background::Lacks;
 use super::{all_std, units_pay, BuildError, BuildOptions, CheckScope, Session, VirFor};
@@ -14,20 +15,26 @@ pub(super) fn lower<T>(refusing: bool, f: impl FnOnce() -> T) -> Result<T, velt_
     }
 }
 
-/// What a [`lower`] gave: a refusal sets `refused` to why where the caller asked for it (and
-/// gives no program), else it is the internal error it was.
-pub(super) fn refused<T>(
-    lowered: Result<Result<T, BuildError>, velt_vir::Refusal>,
+/// What a lowering ends with that isn't refused: the program, or the errors it reports.
+type Lowered = Result<velt_vir::vir::Program, Vec<velt_common::Diagnostic>>;
+
+/// What a [`lower`] gave: a refusal, or an error it reports, sets `refused` to why where the caller
+/// asked for it (and gives no program); else a refusal is the internal error it was.
+pub(super) fn refused(
+    lowered: Result<Result<Lowered, BuildError>, velt_vir::Refusal>,
     refused: Option<&mut Option<String>>,
-) -> Result<T, BuildError> {
-    match (lowered, refused) {
-        (Ok(lowered), _) => lowered,
-        (Err(refusal), Some(slot)) => {
-            *slot = Some(refusal.0);
-            Err(BuildError::Ice("lowering refused".into()))
-        }
-        (Err(refusal), None) => Err(BuildError::Ice(refusal.0)),
-    }
+) -> Result<Lowered, BuildError> {
+    let (why, slot) = match (lowered, refused) {
+        (Ok(Ok(Err(errors))), Some(slot)) => match errors.first() {
+            Some(first) => (format!("lowering reports `{}`", first.message), slot),
+            None => return Ok(Err(errors)),
+        },
+        (Ok(lowered), _) => return lowered,
+        (Err(refusal), Some(slot)) => (refusal.0, slot),
+        (Err(refusal), None) => return Err(BuildError::Ice(refusal.0)),
+    };
+    *slot = Some(why);
+    Err(BuildError::Ice("lowering refused".into()))
 }
 
 /// The program checked and lowered again with `whole`, the scope of a whole-program build, after
@@ -191,4 +198,34 @@ pub(super) fn lacks(opts: &BuildOptions, scope: &CheckScope, key: Option<u64>, w
 fn served(sess: &mut Session, by_units: &CheckScope, loaded: &velt_loader::Loaded) -> bool {
     let key = super::units_key::units_std_key(sess, by_units, loaded);
     key.is_some_and(|k| velt_sema::units_std_modules(k).is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use velt_common::{Diagnostic, Span};
+
+    fn error() -> Lowered {
+        Err(vec![Diagnostic::error("no such value", Span::DUMMY)])
+    }
+
+    /// An error of a lowering by units may be of what its check left out, so it is shown only when
+    /// the whole-program build that follows has it too.
+    #[test]
+    fn an_error_of_a_lowering_by_units_is_asked_of_a_whole_build() {
+        let mut why = None;
+        assert!(refused(Ok(Ok(error())), Some(&mut why)).is_err());
+        assert_eq!(why.as_deref(), Some("lowering reports `no such value`"));
+        // That build's own are the program's.
+        assert!(matches!(refused(Ok(Ok(error())), None), Ok(Err(e)) if e.len() == 1));
+    }
+
+    #[test]
+    fn a_refusal_is_asked_of_a_whole_build_and_else_an_internal_error() {
+        let refusal = || Err(velt_vir::Refusal("a stub".into()));
+        let mut why = None;
+        assert!(refused(refusal(), Some(&mut why)).is_err());
+        assert_eq!(why.as_deref(), Some("a stub"));
+        assert!(matches!(refused(refusal(), None), Err(BuildError::Ice(e)) if e == "a stub"));
+    }
 }
