@@ -1,0 +1,19 @@
+import { installOnWorkers } from "velt/task";
+let state = "a";
+async function slow(): Promise<void> { await Promise.resolve(); await Promise.resolve(); }
+async function late(): Promise<void> { await slow(); state = "b"; }
+async function bad(): Promise<void> { throw new Error("no"); }
+async function good(): Promise<void> { await slow(); }
+async function caught(): Promise<void> { try { await good(); } catch (e) {} }
+class Box { p: Promise<void>; constructor(p: Promise<void>) { this.p = p; } }
+function fn1(x: number): number { if (state !== "zz") throw new Error("h"); return x; }
+function fn2(x: number, y: number): number { if (state !== "zz") throw new Error("h"); return x - y; }
+function fnr(k: string, v: any): any { if (state !== "zz") throw new Error("h"); return v; }
+class Sh { toString(): string { if (state !== "zz") throw new Error("h"); return "s"; } get x(): number { if (state !== "zz") throw new Error("h"); return 1; } }
+async function main() {
+  const h = () => { [1].forEach((x) => { if (state !== "zz") throw new Error("h"); }); }; const p = good().then(h); try { await Promise.all([late(), p]); } catch (e) {}
+  const inst = installOnWorkers((k: string): string => `${state} ${k}`);
+  await slow(); await slow();
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+await main();

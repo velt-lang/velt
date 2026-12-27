@@ -1,0 +1,17 @@
+const kind = process.argv[2]; const n = Number(process.argv[3]); const rounds = Number(process.argv[4]);
+class It { k: number; constructor(k: number) { this.k = k; } }
+function by(xs: string[], cmp: (a: string, b: string) => number): void { xs.sort(cmp); }
+function byn(xs: number[], cmp: (a: number, b: number) => number): void { xs.sort(cmp); }
+let s = 0;
+const ids: number[] = []; let r = 12345; for (let i = 0; i < n; i++) { r = (r * 16807) % 2147483647; ids.push(r); }
+const names = ids.map((i) => `n${i}`); const its = ids.map((i) => new It(i));
+for (let q = 0; q < rounds; q++) {
+  if (kind === "num") { const x = ids.slice(); x.sort((a, b) => a - b); s += x[0]; }
+  else if (kind === "numcap") { const x = ids.slice(); x.sort((a, b) => (a - b) * rounds); s += x[0]; }
+  else if (kind === "nump") { const x = ids.slice(); byn(x, (a, b) => a - b); s += x[0]; }
+  else if (kind === "str") { const x = names.slice(); x.sort((a, b) => (a < b ? -1 : 1)); s += x[0].length; }
+  else if (kind === "strp") { const x = names.slice(); by(x, (a, b) => (a < b ? -1 : 1)); s += x[0].length; }
+  else if (kind === "obj") { const x = its.slice(); x.sort((a, b) => a.k - b.k); s += x[0].k; }
+  else { const x = ids.slice(); s += x[0] + names.slice()[0].length; }
+}
+console.log(s);

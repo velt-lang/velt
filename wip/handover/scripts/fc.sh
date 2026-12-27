@@ -1,0 +1,1 @@
+. /home/user/w/env.sh; git log --oneline -1; VELT_FUNCTION_COUNTS=write cargo test -j 2 --workspace --test function_counts > $W/logs/fc.log 2>&1; echo "fc $?"; grep -E "^test |^error|panicked" $W/logs/fc.log; git diff --stat; git diff | head -80; date -u +%T

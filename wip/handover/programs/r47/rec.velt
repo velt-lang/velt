@@ -1,0 +1,24 @@
+// recursive, mutually recursive, generic, union grown by a later cast, readonly, extended interface
+interface Node1 { v: number; next: Node1 | null }
+interface NodeB { v: number; next: NodeB | null; extra?: string }
+interface Tree { kids: Forest; n: number }
+interface Forest { trees: Tree[]; n: number }
+class Box<T> { constructor(public item: T) {} }
+class Chain<T> { rest: Chain<T> | null = null; constructor(public item: T) {} }
+interface Few { a: number }
+interface More { a: number; b: string }
+interface Ext extends Few { c: number }
+type RO = { readonly a: number };
+type U = { kind: "x"; a: number } | { kind: "y"; b: Few };
+function set(o: any, k: string, v: any): void { o[k] = v; }
+function readFew(x: Few): number { return x.a; }
+function run(name: string, f: () => void): void { try { f(); } catch (e) { console.log(name, e instanceof TypeError ? "TypeError" : "Error"); } }
+run("few", () => { const m: More = { a: 1, b: "b" }; const f: Few = m; const box = new Box<Few>(f); const x: any = box; set(x.item, "a", 5); console.log("few", m.a, f.a, readFew(m)); });
+run("chain", () => { const m: More = { a: 1, b: "b" }; const c = new Chain<Few>(m); const d = new Chain<Few>(m); d.rest = c; const x: any = d; set(x.rest.item, "a", 6); console.log("chain", m.a, c.item.a); });
+run("rec", () => { const b: NodeB = { v: 1, next: { v: 2, next: null }, extra: "e" }; const n: Node1 = b; const x: any = { list: [n] }; set(x.list[0].next, "v", 7); console.log("rec", b.next!.v, n.next!.v); });
+run("tree", () => { const t: Tree = { kids: { trees: [], n: 0 }, n: 1 }; t.kids.trees.push(t); const x: any = t.kids; set(x.trees[0], "n", 8); console.log("tree", t.n); });
+run("ro", () => { const m: More = { a: 1, b: "b" }; const r: RO = m; const x: any = new Box<RO>(r); set(x.item, "a", 9); console.log("ro", m.a, r.a); });
+run("ext", () => { const e: Ext = { a: 1, c: 2 }; const f: Few = e; const x: any = [f]; set(x[0], "a", 10); console.log("ext", e.a, f.a); });
+run("union", () => { const m: More = { a: 1, b: "b" }; const u: U = { kind: "y", b: m }; const x: any = u; set(x.b, "a", 11); console.log("union", m.a); });
+run("map", () => { const m: More = { a: 1, b: "b" }; const mm = new Map<string, Few>([["k", m]]); const x: any = { mm }; set(x.mm.get("k"), "a", 12); console.log("map", m.a); });
+run("fn", () => { const m: More & { f?: () => number } = { a: 1, b: "b" }; const g = (): Few => m; const x: any = g; set(x(), "a", 13); console.log("fn", m.a); });

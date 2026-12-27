@@ -1,0 +1,9 @@
+class P { private hid = 1; constructor(public name: string) {} sum(): number { return this.hid; } }
+class Q<T> { private hid = 2; constructor(public name: T) {} sum(): number { return this.hid; } }
+class W<T> { constructor(public in1: T) {} }
+const p = new P("p"); const q = new Q<string>("q");
+const a = { ...p, more: 1 }; const b = { ...q, more: 2 }; const c = { ...a, deep: 3 };
+const w: any = new W([c]); const w2: any = new W(new Map([["k", b]]));
+console.log(Object.keys(w.in1[0]).join(), Object.keys(w2.in1.get("k")).join(), p.sum() + q.sum());
+function gen<T extends object>(x: T): string { const y = { ...x, z: 1 }; const v: any = [y]; return Object.keys(v[0]).join(); }
+console.log(gen(p), gen(q));

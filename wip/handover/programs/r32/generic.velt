@@ -1,0 +1,8 @@
+class Item { kind: "a" | "b" = "a"; t: 1 | 2 = 1; }
+class Holder { x: Item = new Item(); xs: Item[] = [new Item()]; r: Record<string, Item> = { k: new Item() }; m: Map<string, Item> = new Map([["k", new Item()]]); }
+type W = { kind: string; t: number };
+function gen<T extends { kind: string }>(o: T, k: string): void { o.kind = k; }
+const item = new Item(); const h = new Holder();
+const w = item as any as W;
+try { gen(w, "zz"); console.log("passed"); } catch (e) { console.log(e instanceof TypeError); }
+console.log(item.kind, w.kind);

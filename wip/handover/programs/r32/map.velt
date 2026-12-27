@@ -1,0 +1,7 @@
+class Item { kind: "a" | "b" = "a"; t: 1 | 2 = 1; }
+class Holder { x: Item = new Item(); xs: Item[] = [new Item()]; r: Record<string, Item> = { k: new Item() }; m: Map<string, Item> = new Map([["k", new Item()]]); }
+type W = { kind: string; t: number };
+const item = new Item(); const h = new Holder();
+const w = h as any as { m: Map<string, { kind: string }> };
+try { w.m.get("k")!.kind = "zz"; console.log("passed"); } catch (e) { console.log(e instanceof TypeError); }
+console.log(h.m.get("k")!.kind);
