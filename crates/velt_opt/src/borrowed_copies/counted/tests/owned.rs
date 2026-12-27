@@ -102,7 +102,7 @@ fn owned(owner: Owner) -> Vec<bool> {
     let mut pb = k.pb;
     let f = pb.add(fb.finish());
     let mut p = pb.finish();
-    let changed = run(&mut p)[f.0 as usize];
+    let changed = run(&mut p, false)[f.0 as usize];
     assert_valid(&p);
     let func = &p.funcs[f.0 as usize];
     let stored = |q: &Local| {
