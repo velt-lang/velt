@@ -587,7 +587,10 @@ impl<'p> Scan<'p, '_> {
         }
         match self.p.types.kind(t) {
             TyKind::Symbol => true,
-            TyKind::Option(x, _) | TyKind::Array(x) => self.refuses_text(*x, depth + 1),
+            TyKind::Option(x, _) | TyKind::Array(x) | TyKind::Shared(x) => {
+                self.refuses_text(*x, depth + 1)
+            }
+            TyKind::Tuple(xs) => xs.iter().any(|&t| self.refuses_text(t, depth + 1)),
             TyKind::Adt(d, xs) => match self.p.def(*d) {
                 Def::Enum(e) if e.is_union => {
                     let mut parts = e.variants.iter().flat_map(|v| &v.payload).chain(xs);

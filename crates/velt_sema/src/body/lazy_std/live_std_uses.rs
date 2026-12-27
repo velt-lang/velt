@@ -57,14 +57,22 @@ pub(super) fn live_type_error(cx: &mut Ctx, w: &mut super::Walk) {
     w.refs.extend(cx.adt(class).and_then(|a| a.ctor));
 }
 
-/// May live definition `d` join an array with a symbol in it (`xs.join()`, `xs.toString()`)? Lowering
-/// writes that join in the program's code and throws the `TypeError` there (velt_vir
-/// template/symbol_join.rs). `targs`: the type arguments `d` gives, the elements' type among them, or
-/// that of the generic function which joins them.
-pub(super) fn joins_symbols(cx: &mut Ctx, d: DefId, targs: &[TyId]) -> bool {
-    cx.ty.table.one_error.is_some()
-        && super::program_code(cx, d)
-        && targs.iter().any(|&t| holds_symbol(cx, t, 0))
+/// May live definition `d` join an array with a symbol in it (`xs.join()`, `xs.toString()`, `${xs}`)?
+/// Lowering writes that join in the program's code and throws the `TypeError` there (velt_vir
+/// template/symbol_join.rs). `d`'s part of `w` is from `from` on: the type arguments it gives, the
+/// elements' type among them or that of the generic function which joins them, and what it prints or
+/// makes a text of.
+pub(super) fn joins_symbols(
+    cx: &mut Ctx,
+    d: DefId,
+    w: &super::Walk,
+    (targs, prints): (usize, usize),
+) -> bool {
+    if cx.ty.table.one_error.is_none() || !super::program_code(cx, d) {
+        return false;
+    }
+    let texts = w.prints[prints..].iter().filter(|p| p.1).map(|p| p.0);
+    (w.targs[targs..].iter().copied().chain(texts)).any(|t| holds_symbol(cx, t, 0))
 }
 
 /// Can a value of type `t` be a symbol, or an array, a tuple or a union with one?
