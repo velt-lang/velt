@@ -180,7 +180,9 @@ fn the_stamp_records_the_std_objects() {
     assert!(stamped(), "unchanged: the std objects are linked again");
     assert_eq!(run(dir, "a"), OUTPUT);
     // Those the program links lie beside it: one the cache holds as it is, and one written there
-    // from an entry of two versions (driver/std_cache/prebuilt_pair.rs), whose own file no link reads.
+    // from an entry of two versions (driver/std_cache/prebuilt_pair.rs), whose own file no link
+    // reads. Windows has none of these: the second version is for objects that name Velt's
+    // personality, and no object does there.
     let held: Vec<Vec<u8>> = (entries(&cache).iter())
         .map(|e| std::fs::read(e).unwrap())
         .collect();
@@ -190,8 +192,9 @@ fn the_stamp_records_the_std_objects() {
     linked.sort();
     let (shared, written): (Vec<_>, Vec<_>) =
         (linked.into_iter()).partition(|o| held.contains(&std::fs::read(o).unwrap()));
-    assert!(!shared.is_empty() && !written.is_empty(), "{written:?}");
-    for (n, object) in [&shared[0], &written[0]].into_iter().enumerate() {
+    assert!(!shared.is_empty(), "{written:?}");
+    assert!(cfg!(windows) || !written.is_empty(), "{shared:?}");
+    for (n, object) in (shared.first().into_iter().chain(written.first())).enumerate() {
         let f = std::fs::OpenOptions::new()
             .write(true)
             .open(object)
