@@ -1,0 +1,14 @@
+// `Partial`, `Required`, `Pick` and `Omit` of an object type with named members beside an index
+// signature say what those members are (#7634).
+interface Meta {
+  name?: string;
+  size: number;
+  [key: string]: unknown;
+}
+
+const required: Required<Meta> = { size: 1 };
+const partial: Partial<Meta> = { size: "s" };
+const picked: Pick<Meta, "name"> = { size: 1 };
+const read: Readonly<Meta> = { name: 1, size: 1 };
+const rest: Omit<Meta, "name"> = {};
+const size: number = rest.size;

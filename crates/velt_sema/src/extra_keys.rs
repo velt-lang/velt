@@ -80,6 +80,25 @@ fn whole(cx: &Ctx) -> Vec<DefId> {
     cx.whole.to.iter().filter_map(def).collect()
 }
 
+/// [`keepers`] of `targets`, and the types of the objects the program writes such a key to or a view
+/// adds one to ([`extended`]).
+pub(crate) fn own_keepers(
+    cx: &mut Ctx,
+    targets: Targets,
+    held: Vec<TyId>,
+    written: &[Option<String>],
+    keyed: bool,
+) -> FxHashSet<DefId> {
+    let mut own = match targets.types.is_empty() {
+        true => FxHashSet::default(),
+        false => keepers(cx, targets, held, written, keyed),
+    };
+    let views = cx.object_impls.views.extended.clone();
+    own.extend(extended(cx));
+    cx.object_impls.views.extended = views;
+    with_spreads(cx, own).0
+}
+
 /// The twin `readonly::erase` gives `d`, also one holding read-only arrays.
 pub(crate) fn twin_of(cx: &Ctx, d: DefId) -> Option<DefId> {
     let t = cx.readonly_twins.get(&d).map(|t| t.0);
