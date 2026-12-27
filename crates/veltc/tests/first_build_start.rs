@@ -1,6 +1,6 @@
-//! The first debug build of a program that uses the server package starts lowering from what the
-//! servers of `velt cache warm` count (crates/veltc/src/driver/last_counted.rs): the program is then
-//! lowered once. One that doesn't use the package is built as before.
+//! The first debug build of a program that uses a package starts lowering from what the programs the
+//! compiler made up of the package count (`velt cache warm-packages`, crates/veltc/src/driver/last_counted.rs):
+//! the program is then lowered once. One that doesn't use the package is built as before.
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -20,8 +20,7 @@ export const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\", dependencie
     )
 }
 
-/// Stands in for the server package: a warm-up without it builds none of its servers. A `Shelf` is
-/// shared by whoever takes one, and `RegExpMatch` by whoever asks for one.
+/// A `Shelf` is shared by whoever takes one.
 const SHELF: &str = "export class Shelf { n: number = 0; next: Shelf | null = null; }
 export function pair(): Shelf[] {
   const s = new Shelf();
@@ -31,21 +30,8 @@ export function pair(): Shelf[] {
 }
 ";
 
-/// A warm-up's program: `Mine` is counted in it too.
-const WARMED: &str = "import { pair } from \"http-server\";
-class Mine { v: number = 0; }
-function main() {
-  const [a, b] = pair();
-  const m = new Mine();
-  const other = m;
-  const bump = () => { other.v += 1; };
-  bump();
-  console.log(a.n + b.n, m.v);
-}
-";
-
-/// Another program of the package.
-const FIRST: &str = "import { pair } from \"http-server\";
+/// A program of the package.
+const FIRST: &str = "import { pair } from \"shelf\";
 function main() {
   const [a, b] = pair();
   a.n += 1;
@@ -87,45 +73,39 @@ fn files(root: &Path, kind: &str) -> Vec<PathBuf> {
 
 struct Machine {
     dir: test_dir::TestDir,
-    /// `VELT_COUNTED_START=off`: every build is from nothing.
-    from_nothing: bool,
+    /// `VELT_COUNTED_START`: `off`, every build is from nothing.
+    start: Option<&'static str>,
 }
 
 impl Machine {
-    /// A machine with two servers to warm with.
+    /// A machine with a package and an app that depends on it.
     fn new() -> Machine {
         let dir = test_dir::TestDir::new();
         let root = dir.path();
-        write(
-            &root.join("packages/http-server/package.velt"),
-            &package("http-server", ""),
-        );
-        write(&root.join("packages/http-server/src/lib.velt"), SHELF);
-        let server = root.join("share/velt/warm/server");
-        let on = |up: &str| format!(" \"http-server\": {{ path: \"{up}packages/http-server\" }} ");
-        write(
-            &server.join("package.velt"),
-            &package("warm", &on("../../../../")),
-        );
-        write(&server.join("src/one.velt"), WARMED);
-        write(
-            &server.join("src/two.velt"),
-            &WARMED.replace("Mine", "Other"),
-        );
-        write(&root.join("app/package.velt"), &package("app", &on("../")));
-        Machine {
-            dir,
-            from_nothing: false,
-        }
+        write(&root.join("shelf/package.velt"), &package("shelf", ""));
+        write(&root.join("shelf/src/lib.velt"), SHELF);
+        let on = " shelf: { path: \"../shelf\" } ";
+        write(&root.join("app/package.velt"), &package("app", on));
+        Machine { dir, start: None }
+    }
+
+    /// Has the package compiled ahead.
+    fn warm(&self) {
+        let app = self.dir.path().join("app");
+        let args = ["cache", "warm-packages", "--dir", app.to_str().unwrap()];
+        let said = String::from_utf8(self.velt(&args).stderr).unwrap();
+        assert!(said.contains("compiling `shelf` ahead: done"), "{said}");
     }
 
     fn velt(&self, args: &[&str]) -> Output {
         let root = self.dir.path();
         let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
-            .envs(self.from_nothing.then_some(("VELT_COUNTED_START", "off")))
+            .envs(self.start.map(|s| ("VELT_COUNTED_START", s)))
             .args(args)
             .current_dir(root)
-            .env("VELT_SHARE", root.join("share/velt"))
+            .env("VELT_SHARE", root.join("share"))
+            // A package in a directory has contents that may change: taken for a fixed one.
+            .env("VELT_UNITS_PACKAGES", "all")
             .env("VELT_BUILD_CACHE", root.join("cache"))
             .env("VELT_BUILD_STAMP", "off")
             .env("VELT_UNITS", "off")
@@ -165,7 +145,7 @@ impl Machine {
 }
 
 #[test]
-fn a_first_build_starts_from_the_warm_ups_servers() {
+fn a_first_build_starts_from_what_the_package_shares() {
     let machine = Machine::new();
     let (cold, passes) = machine.run("cold.velt", FIRST);
     assert_eq!(cold, "2 2\n");
@@ -176,43 +156,40 @@ fn a_first_build_starts_from_the_warm_ups_servers() {
     let (_, apart) = machine.run("apart_cold.velt", APART);
     assert!(apart >= 2, "{apart}");
 
-    machine.velt(&["cache", "warm"]);
+    machine.warm();
     assert_eq!(machine.run("first.velt", FIRST), (cold.clone(), 1));
     // Without the package there is nothing to start from.
     assert_eq!(machine.run("apart.velt", APART), ("1 1\n".into(), apart));
     // The build after it starts from its own, as after any first build.
     let edited = FIRST.replace("a.n += 1;", "a.n += 2;");
     assert_eq!(machine.run("first.velt", &edited), ("3 3\n".into(), 1));
-    let more = WARMED.replace("m.v)", "m.v, \"more\")");
-    assert_eq!(machine.run("first.velt", &more).0, "2 1 more\n");
-
-    // Half of a start, or one that isn't what was written, is none.
+    // A part of a start, or one that isn't what was written, is none. (A file has room for two.)
     let starts = files(&machine.dir.path().join("cache"), "counted-start");
-    assert!(!starts.is_empty(), "the warm-up left a start");
+    assert!(!starts.is_empty(), "the package left a start");
     for f in &starts {
         let bytes = std::fs::read(f).unwrap();
-        std::fs::write(f, &bytes[..bytes.len() / 2]).unwrap();
+        std::fs::write(f, &bytes[..bytes.len() / 5]).unwrap();
     }
     assert_eq!(machine.run("damaged.velt", FIRST), (cold, passes));
 }
 
-/// A start would lack what a program uses of the package beyond the warm-up's servers: such a program is
+/// A start would lack what a program uses of the package beyond its main module: such a program is
 /// built from nothing.
 #[test]
 fn a_program_that_uses_more_of_the_package_starts_from_nothing() {
     let machine = Machine::new();
     let more = "export function more(): number { return 1; }\n";
     let root = machine.dir.path();
-    write(&root.join("packages/http-server/src/more/index.velt"), more);
-    let uses = "import { more } from \"http-server/more\";\n".to_string() + FIRST;
+    write(&root.join("shelf/src/more/index.velt"), more);
+    let uses = "import { more } from \"shelf/more\";\n".to_string() + FIRST;
     let uses = uses.replace("b.n);", "b.n, more());");
-    machine.velt(&["cache", "warm"]);
+    machine.warm();
     let (printed, passes) = machine.run("more.velt", &uses);
     assert_eq!(printed, "2 2 1\n");
     assert!(passes >= 2, "{passes}");
 }
 
-/// Its warm-up counts a class of the package that [`FIRST`] doesn't share. That is in the first build
+/// The package shares a class of its own that the program doesn't. That is in the first build
 /// alone: after an edit the program is the one a build from nothing gives.
 #[test]
 fn what_a_start_has_too_much_ends_with_the_first_build() {
@@ -231,29 +208,16 @@ export function alone(): number {
     let first = FIRST.replace("{ pair }", "{ pair, alone }");
     let first = first.replace("b.n);", "b.n, alone());");
     let mut machine = Machine::new();
-    let shelf = machine.dir.path().join("packages/http-server/src/lib.velt");
+    let shelf = machine.dir.path().join("shelf/src/lib.velt");
     write(&shelf, &format!("{SHELF}{spare}"));
-    for (name, own) in [("one", "Mine"), ("two", "Other")] {
-        let src = WARMED
-            .replace("Mine", own)
-            .replace("{ pair }", "{ pair, spare }");
-        let src = src.replace("const m =", "console.log(spare()[0].n);\n  const m =");
-        write(
-            &machine
-                .dir
-                .path()
-                .join(format!("share/velt/warm/server/src/{name}.velt")),
-            &src,
-        );
-    }
     let edited = first.replace("a.n += 1;", "a.n += 2;");
-    machine.velt(&["cache", "warm"]);
+    machine.warm();
     let (warm, passes) = machine.build("main.velt", &first, false);
     assert_eq!(passes, 1);
     let (warm_edited, passes) = machine.build("main.velt", &edited, false);
     assert_eq!(passes, 1);
 
-    machine.from_nothing = true;
+    machine.start = Some("off");
     let (cold, passes) = machine.build("main.velt", &first, false);
     assert!(passes >= 2, "{passes}");
     assert!(
@@ -264,94 +228,33 @@ export function alone(): number {
     assert!(warm_edited == cold_edited, "the same program after an edit");
 }
 
-/// The toolchain's own warm-up servers, and a server that is none of them. After an edit it counts what
-/// one built from nothing counts, and two types of arrays more, which it asks for only since they
-/// are counted. Another one here is run time a server pays without need: look for what brings it.
+/// A part of std that only another function of the package uses: the start names it, and its code would be asked
+/// for of a program that hasn't loaded it. Such a program is built from nothing, also when it is told to start
+/// from that.
 #[test]
-fn a_servers_first_build_lowers_it_once_and_leaves_two_types_too_many() {
-    let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .canonicalize()
-        .unwrap();
-    let dir = test_dir::TestDir::new();
-    // Without the programs beside them, whose objects have no part in it.
-    let share = dir.path().join("share/velt");
-    let server = share.join("warm/server");
-    for name in ["http", "socket", "text"] {
-        let file = format!("src/{name}.velt");
-        let text = std::fs::read_to_string(root.join("share/velt/warm/server").join(&file));
-        write(&server.join(&file), &text.unwrap());
-    }
-    write(&dir.path().join("share/velt/warm/programs.txt"), "");
-    let on = |up: &str| format!(" \"http-server\": {{ path: \"{up}packages/http-server\" }} ");
-    write(
-        &server.join("package.velt"),
-        &package("warm", &on("../../../../")),
-    );
-    write(
-        &dir.path().join("app/package.velt"),
-        &package("app", &on("../")),
-    );
-    copy(
-        &root.join("packages/http-server"),
-        &dir.path().join("packages/http-server"),
-    );
-    let hello = std::fs::read_to_string(root.join("examples/http_hello.velt")).unwrap();
-    let edited = hello.replacen("console.log(", "console.log(\"edited\"); console.log(", 1);
-    let file = dir.path().join("app/src/hello.velt");
-    let velt = |cache: &str, start: Option<&str>, args: &[&str]| {
-        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
-            .args(args)
-            .current_dir(dir.path())
-            .env("VELT_SHARE", &share)
-            .env("VELT_BUILD_CACHE", dir.path().join(cache))
-            .env("VELT_BUILD_STAMP", "off")
-            .env("VELT_LOWER_PROFILE", "1")
-            .env("VELT_DEBUG_COUNTED", "1")
-            .envs(start.map(|s| ("VELT_COUNTED_START", s)))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        out
-    };
-    // What the build after an edit counts, and the passes of the first one.
-    let build = |cache: &str, start: Option<&str>| {
-        let args = ["build", file.to_str().unwrap(), "-o", "hello"];
-        write(&file, &hello);
-        let first = passes(&velt(cache, start, &args));
-        write(&file, &edited);
-        let out = velt(cache, None, &args);
-        assert_eq!(passes(&out), 1);
-        let err = String::from_utf8_lossy(&out.stderr).into_owned();
-        let line = err
-            .lines()
-            .find_map(|l| l.strip_prefix("velt: counted types: "));
-        let names = line.unwrap().split(", ").map(str::to_string);
-        (names.collect::<std::collections::BTreeSet<_>>(), first)
-    };
-    velt("warmed", None, &["cache", "warm"]);
-    let (warm, first) = build("warmed", None);
-    assert_eq!(first, 1);
-    let (cold, first) = build("empty", Some("off"));
-    assert!(first >= 2);
-    assert!(cold.is_subset(&warm));
-    let more: Vec<_> = warm.difference(&cold).collect();
-    assert_eq!(more, ["u64[]", "usize[]"]);
+fn a_start_that_names_more_of_std_than_the_program_uses_is_none() {
+    let stamp = "export function stamp(): string {
+  const all: any[] = [new Date(0)];
+  return `${all[0]}`;
 }
-
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let path = e.unwrap().path();
-        let to = to.join(path.file_name().unwrap());
-        match path.is_dir() {
-            true => copy(&path, &to),
-            false => drop(std::fs::copy(&path, &to).unwrap()),
-        }
-    }
+";
+    let mut machine = Machine::new();
+    let shelf = machine.dir.path().join("shelf/src/lib.velt");
+    write(&shelf, &format!("{SHELF}{stamp}"));
+    machine.warm();
+    let (printed, passes) = machine.run("plain.velt", FIRST);
+    assert_eq!(printed, "2 2\n");
+    assert!(passes >= 2, "{passes}");
+    machine.start = Some("shelf");
+    assert_eq!(machine.run("told.velt", FIRST), (printed, passes));
+    machine.start = None;
+    let uses = FIRST.replace("{ pair }", "{ pair, stamp }");
+    let uses = uses.replace("b.n);", "b.n, stamp().length > 9);");
+    let (printed, passes) = machine.run("uses.velt", &uses);
+    assert_eq!(printed, "2 2 true\n");
+    machine.start = Some("off");
+    let (again, cold) = machine.run("cold.velt", &uses);
+    assert!(again == printed && passes < cold, "{passes} of {cold}");
 }
 
 /// A release build is made from nothing, warmed or not.
@@ -359,7 +262,7 @@ fn copy(from: &Path, to: &Path) {
 fn a_release_build_has_no_start() {
     let machine = Machine::new();
     let (_, passes) = machine.build("main.velt", FIRST, true);
-    machine.velt(&["cache", "warm"]);
+    machine.warm();
     assert_eq!(machine.build("main.velt", FIRST, true).1, passes);
     assert!(passes >= 2);
 }

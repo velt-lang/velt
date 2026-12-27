@@ -127,6 +127,15 @@ fn starter_key(target: &str, package: &str, start: Start) -> Key {
     key(target, format!("{package}\0{start:?}").as_bytes())
 }
 
+/// Are both of `package`'s starters in the cache?
+pub(crate) fn has_starter(package: &str) -> bool {
+    let target = BuildOptions::default().target();
+    build_cache::cache().is_some_and(|cache| {
+        let there = |s: &Start| starter_of(cache, &target, package, *s).is_some();
+        STARTS.iter().all(there)
+    })
+}
+
 /// What the last build of the program in `input` left.
 fn entry(cache: &velt_build_cache::Cache, key: &Key) -> Option<Entry> {
     let text = String::from_utf8(cache.get_key(KIND, key)?).ok()?;
@@ -197,10 +206,12 @@ impl LastCounted {
         let key = key(&target, input.as_os_str().as_encoded_bytes());
         let (last, starter) = match std::env::var(COUNTED_START).as_deref() {
             Ok("off") => (Entry::default(), None),
-            Ok(package) => (
-                Entry::default(),
-                starter_of(cache, &target, package, Start::All),
-            ),
+            Ok(package) => {
+                let mut starters =
+                    (STARTS.iter()).filter_map(|s| starter_of(cache, &target, package, *s));
+                let starter = starters.find(|s| s.names_no_more(program));
+                (Entry::default(), starter)
+            }
             Err(_) => {
                 let last = entry(cache, &key).unwrap_or_default();
                 let first = !last.is_fit();

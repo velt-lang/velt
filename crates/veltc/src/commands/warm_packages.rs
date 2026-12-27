@@ -220,7 +220,10 @@ fn of_project(root: &Path, project: &Path, out: &Path) -> Result<(), String> {
             continue;
         };
         let marker = velt_build_cache::package_marker(root, &key);
-        if marker.is_file() {
+        // The cache may have let go since what a marker says is there.
+        let failed = |t: String| t.starts_with(FAILED);
+        let marked = std::fs::read_to_string(&marker);
+        if marked.is_ok_and(|t| failed(t) || driver::has_starter(name)) {
             say(format_args!("`{name}` is compiled already"));
             continue;
         }
@@ -233,11 +236,10 @@ fn of_project(root: &Path, project: &Path, out: &Path) -> Result<(), String> {
                 "done but for {}, which don't compile so",
                 without.join(", ")
             ),
-            Err(why) => format!("failed: {why}"),
+            Err(Failure { why, .. }) => format!("{FAILED}{why}"),
         };
         say(format_args!("compiling `{name}` ahead: {said}"));
-        // The disk is full, most likely, or there was no time: the next one tries again.
-        if done.is_err_and(|why| why.contains(driver::NOT_STORED) || why == BUSY) {
+        if done.is_err_and(|f| f.passes) {
             continue;
         }
         std::fs::write(&marker, format!("{said}\n{name}\n"))
@@ -247,6 +249,32 @@ fn of_project(root: &Path, project: &Path, out: &Path) -> Result<(), String> {
         driver::units_dir::keep_newest(&units);
     }
     Ok(())
+}
+
+/// How a marker begins of a package that nothing could be made of.
+const FAILED: &str = "failed: ";
+
+/// Why nothing was made of a package.
+struct Failure {
+    why: String,
+    /// It says nothing of the package: the disk is full, the machine busy or switched off. It is tried again.
+    passes: bool,
+}
+
+impl Failure {
+    fn passing(why: impl Into<String>) -> Failure {
+        Failure {
+            why: why.into(),
+            passes: true,
+        }
+    }
+
+    fn of_package(why: impl Into<String>) -> Failure {
+        Failure {
+            why: why.into(),
+            passes: false,
+        }
+    }
 }
 
 /// The packages whose contents are fixed: those that may be in std's unit, and what was fetched and depends on
@@ -300,9 +328,10 @@ fn key_of(graph: &PackageGraph, all: &[usize], own: &GraphPackage) -> Option<Key
 /// Makes all there is to make of the program of `package` in `dir`, by a velt of its own each: a package
 /// that can't be in a unit still has its functions compiled. A function whose call has an error is left out
 /// ([`WITHOUT`]): those, for whoever asks.
-fn build(project: &Path, package: &str, dir: &Path) -> Result<Vec<String>, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("cannot find this velt: {e}"))?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
+fn build(project: &Path, package: &str, dir: &Path) -> Result<Vec<String>, Failure> {
+    let no = |e: std::io::Error| Failure::passing(format!("cannot begin: {e}"));
+    let exe = std::env::current_exe().map_err(no)?;
+    std::fs::create_dir_all(dir).map_err(no)?;
     let units = driver::all_std::units_dir();
     // Each round leaves out what the last one refused, so that there is an end.
     const ROUNDS: usize = 4;
@@ -312,7 +341,7 @@ fn build(project: &Path, package: &str, dir: &Path) -> Result<Vec<String>, Strin
     let mut done = None;
     let mut left_out = without(dir);
     for what in steps {
-        if done == Some(what) {
+        if done == Some(what) || what == What::Unit && driver::all_std::off() {
             continue;
         }
         let mut cmd = Child::new(&exe);
@@ -324,12 +353,14 @@ fn build(project: &Path, package: &str, dir: &Path) -> Result<Vec<String>, Strin
             .env(crate::build_cache::IN_BACKGROUND, "1")
             // What it counts is to be its own, not an older start's too.
             .env(driver::COUNTED_START, "off")
-            // What a process that makes a unit was started with (`driver::units_background`).
-            .env_remove("VELT_UNITS")
             .env_remove("VELT_UNITS_MAKE")
             .env_remove(super::cpu::CPU_VAR)
             .stdin(Stdio::null())
             .stdout(Stdio::null());
+        // What a process that makes a unit was started with (`driver::units_background`).
+        if std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2") {
+            cmd.env_remove("VELT_UNITS");
+        }
         let mut lock = None;
         if std::env::var_os("VELT_UNITS_PACKAGES").is_none_or(|v| v.is_empty()) {
             cmd.env("VELT_UNITS_PACKAGES", "1");
@@ -348,43 +379,47 @@ fn build(project: &Path, package: &str, dir: &Path) -> Result<Vec<String>, Strin
             eprint!("{said}");
         }
         if let Some(lost) = said.lines().find(|l| l.contains(driver::NOT_STORED)) {
-            return Err(lost.to_string());
+            return Err(Failure::passing(lost));
         }
         let now = without(dir);
         if success || what == What::Unit {
             done = Some(what);
         } else if now.len() == left_out.len() {
             let first = said.lines().find(|l| l.contains("error"));
-            return Err(first.unwrap_or("the build failed").trim().to_string());
+            let why = first.unwrap_or("the build failed").trim();
+            return Err(Failure::of_package(why));
         }
         left_out = now;
     }
     match done == What::ALL.last().copied() {
         true => Ok(left_out),
-        false => Err("too many of its functions don't compile so".into()),
+        false => Err(Failure::of_package(
+            "too many of its functions don't compile so",
+        )),
     }
 }
 
 /// Runs `cmd` to its end while nobody compiles anything he waits for: it is ended when somebody does, and
 /// begun again once he is done. What it had put in the cache by then stays, whole. Did it succeed, and what
 /// did it say?
-fn alone(cmd: &mut Child, dir: &Path) -> Result<(bool, String), String> {
+fn alone(cmd: &mut Child, dir: &Path) -> Result<(bool, String), Failure> {
     /// How soon it is ended.
     const LOOKS: Duration = Duration::from_millis(10);
     /// Somebody who works on and on has it another time.
     const MOST_TIMES: usize = 50;
     const MOST_WAIT: Duration = Duration::from_secs(10 * 60);
-    let root = crate::build_cache::root().ok_or("the build cache is off")?;
+    let root = crate::build_cache::root();
+    let root = root.ok_or_else(|| Failure::passing("the build cache is off"))?;
     let said = dir.join("said.txt");
     for _ in 0..MOST_TIMES {
         let waits = Instant::now();
         while velt_build_cache::is_at_work(&root) {
             if waits.elapsed() > MOST_WAIT {
-                return Err(BUSY.into());
+                return Err(Failure::passing(BUSY));
             }
             std::thread::sleep(LOOKS * 5);
         }
-        let no = |e: std::io::Error| format!("cannot start it: {e}");
+        let no = |e: std::io::Error| Failure::passing(format!("cannot start it: {e}"));
         cmd.stderr(std::fs::File::create(&said).map_err(no)?);
         let mut child = cmd.spawn().map_err(no)?;
         let ended = loop {
@@ -399,6 +434,10 @@ fn alone(cmd: &mut Child, dir: &Path) -> Result<(bool, String), String> {
             std::thread::sleep(LOOKS);
         };
         if let Some(status) = ended {
+            // Killed, by a system short of memory or going down, or too slow a machine.
+            if status.code().is_none_or(|c| c == i32::from(TOO_LONG)) {
+                return Err(Failure::passing(format!("it ended early ({status})")));
+            }
             let said = std::fs::read(&said).unwrap_or_default();
             return Ok((
                 status.success(),
@@ -406,7 +445,7 @@ fn alone(cmd: &mut Child, dir: &Path) -> Result<(bool, String), String> {
             ));
         }
     }
-    Err(BUSY.into())
+    Err(Failure::passing(BUSY))
 }
 
 /// Why nothing was made for now: other commands compile all the time.
@@ -442,12 +481,15 @@ fn leave_out(sess: &Session, dir: &Path, main: &Path) -> bool {
     left_out.len() > before && std::fs::write(dir.join(WITHOUT), text).is_ok()
 }
 
+/// The exit code of one that reached its time limit.
+const TOO_LONG: u8 = 75;
+
 /// `velt cache warm-package`: makes the program of one package up and builds it.
 pub fn warm_package_command(args: &PackageArgs) -> ExitCode {
     std::thread::spawn(|| {
         std::thread::sleep(driver::units_background::TIME_LIMIT);
         eprintln!("error: it takes more than five minutes");
-        std::process::exit(1);
+        std::process::exit(i32::from(TOO_LONG));
     });
     let mut sess = Session::new();
     match one(args, &mut sess) {

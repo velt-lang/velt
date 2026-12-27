@@ -47,7 +47,7 @@ mod units_power;
 mod verify_stage;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
-pub(crate) use last_counted::{leave_starter, Start, COUNTED_START};
+pub(crate) use last_counted::{has_starter, leave_starter, Start, COUNTED_START};
 pub(crate) use sema_stage::KeptHandover;
 use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;

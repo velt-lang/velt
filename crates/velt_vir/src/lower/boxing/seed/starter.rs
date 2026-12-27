@@ -42,6 +42,16 @@ const BUILT_IN: [&str; 32] = [
     "fn...", "throws", "Ptr", "Map", "Option", "OptionU", "OptionNU", "shared",
 ];
 
+/// Is `key` a name that lowering notes for itself, of no `stdUsed`? No check says whether a program
+/// has use for it, so none is in a start.
+fn is_lowerings(key: &str) -> bool {
+    use crate::lower::{
+        any_member::ANY_INDEX, any_receiver::SOME, any_symbol_fields::ASKED, async_fn::ask::ASKS,
+    };
+    let name = key.strip_prefix('\u{1}');
+    name.is_some_and(|n| [ANY_INDEX, SOME, ASKS].contains(&n) || n.starts_with(ASKED))
+}
+
 /// Names `ty`, a type, or `fn`, `Promise` and the like of types, none but std's definitions and those of
 /// `package`? Not where it is written as its members, as an object type is.
 fn shared_type(ty: &str, package: &str) -> bool {
@@ -115,17 +125,20 @@ impl CountedSeed {
         Some(seed)
     }
 
+    /// Does it name no part of std that `program` doesn't use (`stdUsed`)? The code of one it names is asked
+    /// for: that of std a check left out (TLS), or of a module that wasn't loaded (the names of time zones,
+    /// for a `Date` in an `any`). No program starts from one that does, whatever it was asked to start from.
+    pub fn names_no_more(&self, program: &hir::Program) -> bool {
+        let uses = |name: &str| program.std_noted.iter().any(|n| n == name);
+        let mut names = (self.any_call_keys.iter()).filter_map(|k| k.strip_prefix('\u{1}'));
+        names.all(uses)
+    }
+
     /// Whether a starter for `package` is one for `program`: it uses no more of the package than all of
     /// the starter's programs. What else it used would be missing: another pass, after a longer first
     /// one than a build from nothing has.
     pub fn is_start_of(&self, package: &str, program: &hir::Program) -> bool {
-        // A part of std that only they use: its code would be asked for, and isn't checked.
-        let uses = |name: &str| program.std_noted.iter().any(|n| n == name);
-        let mut names = self
-            .any_call_keys
-            .iter()
-            .filter_map(|k| k.strip_prefix('\u{1}'));
-        if !names.all(uses) {
+        if !self.names_no_more(program) {
             return false;
         }
         let modules = modules_of(&program.defs);
@@ -191,6 +204,8 @@ impl CountedSeed {
                 |s: &&CountedSeed| s.iface_tables.iter().any(|(i, _, t)| i == iface && t == ty);
             using.iter().all(has)
         });
+        let names = in_all(&using, |s| Some(&s.any_call_keys)).into_iter();
+        let names = names.filter(|n| !is_lowerings(n));
         CountedSeed(Arc::new(Counted {
             types: types.collect(),
             made,
@@ -199,7 +214,7 @@ impl CountedSeed {
             any_walked: using.iter().all(|s| s.any_walked),
             in_cells: [0, 1].map(|i| in_all(&using, |s| Some(&s.in_cells[i]))),
             collections_run_code: using.iter().all(|s| s.collections_run_code),
-            any_call_keys: in_all(&using, |s| Some(&s.any_call_keys)),
+            any_call_keys: names.collect(),
             any_write_keys: in_all(&using, |s| Some(&s.any_write_keys)),
             traced: traced_in_all(&using),
             iface_tables: tables.cloned().collect(),

@@ -32,7 +32,7 @@ use crate::tls::{stable_id, TlsCall, ASKED_WORD};
 use crate::vir::{BinOp, Local, Operand, Place, Rvalue, Ty};
 
 /// [`Cx::std_used`]'s name for a program that spawns a call of unknown code.
-const ASKS: &str = "spawnAsks";
+pub(in crate::lower) const ASKS: &str = "spawnAsks";
 
 /// What a function being lowered has to do with the question (module docs).
 #[derive(Default)]
