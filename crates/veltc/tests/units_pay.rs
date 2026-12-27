@@ -265,8 +265,8 @@ const MUCH: &str = "const a = new Uint8Array([1, 2]);\n\
                     console.log(new URL(\"https://a.b/c?d=1\").searchParams.get(\"d\"));\n";
 
 /// How many functions of std a program used tells the next build of it which way to go, and the next
-/// check; a regular expression or JSON tells the first, and the one after an edit that brings it or
-/// takes it away.
+/// check; JSON tells the first build, a regular expression the first check, and the one after an edit
+/// that brings it or takes it away.
 #[test]
 fn how_much_of_std_a_program_uses_tells_which_way_it_goes() {
     let tmp = with_unit();
@@ -277,8 +277,9 @@ fn how_much_of_std_a_program_uses_tells_which_way_it_goes() {
     let regex = "console.log(\"a-b\".replace(/-/g, \"+\"));\n";
     let json = "console.log(JSON.stringify({ n: [1] }));\n";
     assert_eq!(builds("small.velt", &[small; 3]), [false; 3]);
-    let edits = [small, regex, regex, small, small, json, json, small];
-    let by_unit = [false, true, true, false, false, true, true, false];
+    // A regular expression is no reason for a build.
+    let edits = [small, regex, small, json, json, small];
+    let by_unit = [false, false, false, true, true, false];
     assert_eq!(builds("edits.velt", &edits), by_unit);
     // No `async` code, and nothing in its text tells that it uses much.
     assert_eq!(builds("much.velt", &[MUCH; 4]), [false, true, true, true]);
