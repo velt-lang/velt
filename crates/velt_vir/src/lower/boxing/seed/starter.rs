@@ -27,19 +27,38 @@ const LOCK_DEFS: usize = 3;
 /// Which of [`Counted::types`] are the classes something makes: a fact of a whole program.
 const BUILT: usize = 13;
 
-/// The module or package path in front of each definition's name in `name`.
-fn paths(name: &str) -> impl Iterator<Item = &str> {
-    let ends = name.match_indices("::").map(|(i, _)| i);
-    ends.map(|i| {
-        let from = name[..i].rfind(BETWEEN).map_or(0, |b| b + 1);
-        &name[from..i]
-    })
+/// What a type is written with beside the names of definitions (type_spelling.rs). A definition of a
+/// program's own file has no path in front of its name, so any other word may be one.
+const BUILT_IN: [&str; 32] = [
+    "bool", "string", "symbol", "void", "never", "error", "f16", "bf16", "f32", "f64", "i8", "i16",
+    "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "dyn", "fn",
+    "fn...", "throws", "Ptr", "Map", "Option", "OptionU", "OptionNU", "shared",
+];
+
+/// Names `ty`, a type, or `fn`, `Promise` and the like of types, none but std's definitions and those of
+/// `package`? Not where it is written as its members, as an object type is.
+fn shared_type(ty: &str, package: &str) -> bool {
+    let word = |w: &str| match w.split_once("::") {
+        Some((path, _)) => is_of(path, "std") || is_of(path, package),
+        None => {
+            BUILT_IN.contains(&w)
+                || ["Promise", "Result"].contains(&w)
+                || w.bytes().all(|b| b.is_ascii_digit())
+        }
+    };
+    !ty.contains('{') && ty.split(BETWEEN).filter(|w| !w.is_empty()).all(word)
 }
 
-/// Is `path` a module of the package `package`?
+/// Is `def` (`adt Node`) a definition of std or of `package`?
+fn shared_def(def: &str, package: &str) -> bool {
+    let name = def.split_once(' ').map_or(def, |(_, name)| name);
+    name.contains("::") && shared_type(name, package)
+}
+
+/// Is `path` a module of the package `package`? Its own is called as the package is.
 fn is_of(path: &str, package: &str) -> bool {
     path.strip_prefix(package)
-        .is_some_and(|rest| rest.starts_with('/'))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// The names in the set `of` picks that every one of `all` has.
@@ -60,10 +79,10 @@ fn in_all<'a>(
 /// The packages whose classes `program` has, std left out: whose starter it may have use for.
 pub fn packages_of(program: &hir::Program) -> BTreeSet<&str> {
     let classes = program.defs.iter().filter_map(|d| match d {
-        Def::Adt(a) if a.kind == AdtKind::Class => a.name.split_once('/'),
+        Def::Adt(a) if a.kind == AdtKind::Class => a.name.split_once("::"),
         _ => None,
     });
-    let packages = classes.map(|(package, _)| package);
+    let packages = classes.map(|(module, _)| module.split_once('/').map_or(module, |m| m.0));
     packages.filter(|&p| p != "std").collect()
 }
 
@@ -78,41 +97,47 @@ impl CountedSeed {
     /// What the next program that uses `package` starts from, of the seeds the builds of `programs`
     /// left; empty when none of them uses it. One that doesn't adds the types of std it counts.
     pub fn starter(package: &str, programs: &[CountedSeed]) -> CountedSeed {
-        let uses = |s: &&CountedSeed| {
-            let mut names = s.defs.iter().flatten();
-            names.any(|n| paths(plain(n)).any(|p| is_of(p, package)))
+        let of_package = |def: &String| {
+            let path = def
+                .split_once(' ')
+                .and_then(|(_, name)| name.split_once("::"));
+            path.is_some_and(|(path, _)| is_of(path, package))
         };
+        let uses = |s: &&CountedSeed| s.defs.iter().flatten().any(of_package);
         let using: Vec<&CountedSeed> = programs.iter().filter(uses).collect();
         let Some(first) = using.first() else {
             return CountedSeed::default();
         };
-        let shared = |n: &str| {
-            paths(plain(n)).all(|p| is_of(p, "std") || is_of(p, package)) && !n.contains('{')
-        };
-        let any_or_all = |of: &dyn Fn(&Counted) -> Option<&BTreeSet<String>>| {
-            // What a single program has is its own.
-            let mut names = match using.len() {
-                1 => BTreeSet::new(),
-                _ => in_all(&using, of),
-            };
-            let each = programs.iter().filter_map(|s| of(s)).flatten();
-            names.extend(each.filter(|n| shared(n)).cloned());
+        let types_of = |i: usize| {
+            let each = programs.iter().filter_map(|s| s.types.get(i)).flatten();
+            let mut names: BTreeSet<String> =
+                (each.filter(|n| shared_type(n, package)).cloned()).collect();
+            // An object type is written as its members, whoever's it is: a single program's is its own.
+            if using.len() > 1 {
+                let all = in_all(&using, |s| s.types.get(i));
+                names.extend(all.into_iter().filter(|n| n.contains('{')));
+            }
             names
+        };
+        let defs_of = |i: usize| {
+            let each = programs.iter().filter_map(|s| s.defs.get(i)).flatten();
+            (each.filter(|n| shared_def(n, package)).cloned()).collect()
         };
         let types = (0..first.types.len()).map(|i| match i {
             i if LOCK_TYPES.contains(&i) => BTreeSet::new(),
             BUILT => in_all(&using, |s| s.types.get(i)),
-            _ => any_or_all(&|s| s.types.get(i)),
+            _ => types_of(i),
         });
         let defs = (0..first.defs.len()).map(|i| match i {
             LOCK_DEFS => BTreeSet::new(),
-            _ => any_or_all(&|s| s.defs.get(i)),
+            _ => defs_of(i),
         });
         let mut made: Vec<(String, super::Made, Vec<String>)> = vec![];
         let mut known: BTreeSet<&String> = BTreeSet::new();
         for one in programs.iter().flat_map(|s| &s.made) {
             let (name, _, parts) = one;
-            let std_only = shared(name) && parts.iter().all(|p| shared(p));
+            let mut names = parts.iter().chain([name]);
+            let std_only = names.all(|n| shared_type(n, package));
             if std_only && known.insert(name) {
                 made.push(one.clone());
             }
@@ -151,13 +176,6 @@ impl CountedSeed {
             shapes: Default::default(),
         }))
     }
-}
-
-/// A definition's name without the word that says what it is.
-fn plain(name: &str) -> &str {
-    let kinds = ["adt ", "enum ", "iface ", "fn "];
-    let plain = kinds.iter().find_map(|k| name.strip_prefix(k));
-    plain.unwrap_or(name)
 }
 
 /// The closures at each function type that every one of `all` makes: those of std and the package.
@@ -210,14 +228,14 @@ mod tests {
     #[test]
     fn a_starter_has_what_the_programs_share_and_no_name_of_one() {
         let one = of(
-            &["string[]", "main::Mine[]", "{ a: f64 }", "{ b: f64 }"],
-            &["adt web/x::Conn", "adt std/a::B", "adt one::Mine"],
+            &["string[]", "Mine[]", "{ a: f64 }", "{ b: f64 }"],
+            &["adt web/x::Conn", "adt std/a::B", "adt Mine"],
             true,
             "one",
         );
         let two = of(
             &["{ a: f64 }", "std/a::B<two::T>"],
-            &["adt web/x::Conn", "adt two::Mine"],
+            &["adt web/x::Conn", "adt Mine"],
             false,
             "two",
         );
@@ -248,14 +266,23 @@ mod tests {
     }
 
     #[test]
-    fn a_names_paths_are_those_of_its_definitions() {
-        let of = |n: &'static str| paths(n).collect::<Vec<_>>();
-        assert_eq!(of("string[]"), Vec::<&str>::new());
-        assert_eq!(
-            of("std/a::Map<string, http-server/b::Of<main::Mine>>[]"),
-            ["std/a", "http-server/b", "main"]
-        );
-        assert_eq!(of("Option<fn(u8[]) => std/x::Y throws never>"), ["std/x"]);
-        assert!(is_of("std/a", "std") && !is_of("stdlib/a", "std") && !is_of("std", "std"));
+    fn a_shared_name_is_of_std_and_the_package_alone() {
+        let ty = |n: &str| shared_type(n, "web");
+        assert!(ty("string[]") && ty("OptionU<[string, f64][]>") && ty("web::App"));
+        assert!(ty("fn(u8[], u64) => std/x::Y throws never"));
+        assert!(ty("std/a::Map<string, web/b::Of<std/c::D>>[]#2"));
+        for of_a_program in [
+            "Mine",
+            "Mine[]",
+            "std/a::Map<string, web/b::Of<main/x::Mine>>",
+            "webby::App",
+            "stdlib/a::B",
+            "{ a: f64 }",
+            "\"on\" | \"off\"",
+        ] {
+            assert!(!ty(of_a_program), "{of_a_program}");
+        }
+        assert!(shared_def("adt web/x::Conn", "web") && shared_def("iface std/a::B", "web"));
+        assert!(!shared_def("adt Mine", "web") && !shared_def("adt Map", "web"));
     }
 }
