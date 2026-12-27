@@ -88,6 +88,18 @@ fn velt_in(
     args: &[&str],
     units: Option<&str>,
 ) -> (bool, String, String) {
+    velt_with(at, dir, cache, args, units, |_| ())
+}
+
+/// [`velt_in`] with what `more` sets.
+fn velt_with(
+    at: &Path,
+    dir: &Path,
+    cache: &str,
+    args: &[&str],
+    units: Option<&str>,
+    more: impl Fn(&mut std::process::Command),
+) -> (bool, String, String) {
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(args)
         .current_dir(at)
@@ -101,6 +113,7 @@ fn velt_in(
     for v in ["VELT_UNITS", "VELT_UNITS_DISK", "VELT_UNITS_MAKE", "CI"] {
         cmd.env_remove(v);
     }
+    more(&mut cmd);
     let out = (cmd.env("VELT_UNITS", units.unwrap_or("auto")))
         .output()
         .unwrap();
@@ -278,10 +291,21 @@ fn how_much_of_std_a_program_uses_tells_which_way_it_goes() {
     let json = "console.log(JSON.stringify({ n: [1] }));\n";
     assert_eq!(builds("small.velt", &[small; 3]), [false; 3]);
     // A regular expression is no reason for a build. Without the engine's object, as here, it uses
-    // much of std, which the next build is told.
+    // much of std, which the next build is told; and the program after it, between the two limits,
+    // stays with the way it went. (Whole, `regex` looks at 1,148 functions, over the limit of 600, and
+    // `small` at 501, under it; by the unit `small` leaves 554, over that way's limit of 400.)
     let edits = [small, regex, small, small, json, json, small];
-    let by_unit = [false, false, true, false, true, true, false];
+    let by_unit = [false, false, true, true, true, true, false];
     assert_eq!(builds("edits.velt", &edits), by_unit);
+    // With it, as an installed compiler has it, the next build is told of little: 451, under the 600.
+    std::fs::write(dir.join("fill.velt"), regex).unwrap();
+    let fill = |c: &mut std::process::Command| {
+        c.env_remove("VELT_CLANG").env("VELT_STD_OBJECT_FILL", "1");
+    };
+    let args = &["build", "fill.velt", "-o", "out"];
+    let filled = velt_with(dir, dir, "cache", args, None, fill);
+    assert!(filled.0, "{}", filled.2);
+    assert_eq!(builds("object.velt", &[regex; 3]), [false; 3]);
     // No `async` code, and nothing in its text tells that it uses much.
     assert_eq!(builds("much.velt", &[MUCH; 4]), [false, true, true, true]);
     // All of a server's std, and hardly a function of it.

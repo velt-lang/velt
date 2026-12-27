@@ -1,0 +1,11 @@
+// A getter of a std class that only another module's interface names: the class that extends it reads
+// it through that interface's table.
+import { place, type Placed } from "./_getter_named_lib";
+
+class Page extends URL implements Placed {
+  say(): string {
+    return "!";
+  }
+}
+
+console.log(place(new Page("http://a.b:81/c")));

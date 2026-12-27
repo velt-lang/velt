@@ -214,7 +214,9 @@ fn extended(d: DefId) -> String {
     format!("extended {}", d.0)
 }
 
-/// Classes `bases` have a subclass from now on.
+/// Classes `bases` have a subclass from now on: a program's own are known before the first walk, but
+/// by the unit those of a std module it loads later aren't (`PerformanceMark`, of a
+/// `PerformanceEntry` a function was walked with).
 pub(in crate::body::lazy_std) fn note_extended(cx: &mut Ctx, bases: &[DefId]) {
     let waiting = &cx.lazy.live.std_guarded;
     let noted: Vec<String> = (bases.iter().map(|&d| extended(d)))
@@ -225,8 +227,22 @@ pub(in crate::body::lazy_std) fn note_extended(cx: &mut Ctx, bases: &[DefId]) {
     }
 }
 
+/// In a debug compiler, once the walk is over: no definition may still take a value for flat whose
+/// class has a subclass ([`note_extended`] has them walked again). A program that misses the
+/// transfer map for it alone would be compiled without; most have it for something else too.
+pub(super) fn check_flat(cx: &Ctx) {
+    if cfg!(debug_assertions) {
+        for (waits, of) in &cx.lazy.live.std_guarded {
+            let class = waits.strip_prefix("extended ").and_then(|d| d.parse().ok());
+            if class.is_some_and(|d| cx.lazy.extended(DefId(d))) {
+                panic!("ICE: {of:?} takes a class for flat that has a subclass ({waits})");
+            }
+        }
+    }
+}
+
 /// [`walk_expr`], and whether a value that says it alone starts a transfer.
-fn walk_one(cx: &Ctx, e: &hir::Expr, w: &mut Walk) {
+pub(super) fn walk_one(cx: &Ctx, e: &hir::Expr, w: &mut Walk) {
     walk_expr(&cx.ty, e, w);
     if crate::transfer_starts::by_value(cx, e) == Some(true) {
         w.constructs |= Construct::Transfer.bit();

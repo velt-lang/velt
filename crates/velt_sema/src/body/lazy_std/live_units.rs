@@ -249,6 +249,7 @@ fn walk_units_on(cx: &mut Ctx, mut loaded: Vec<bool>) -> FxHashSet<DefId> {
         seed_units_named(cx, base, &new);
         mark_slots(cx, &new);
     }
+    super::walk::check_flat(cx);
     if walk_check() && !cx.units_walk.as_thrown {
         cx.units_walk.thrown = thrown;
     }

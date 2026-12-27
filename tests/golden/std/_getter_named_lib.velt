@@ -1,0 +1,9 @@
+/** What has a host and says it. */
+export interface Placed {
+  readonly host: string;
+  say(): string;
+}
+
+export function place(p: Placed): string {
+  return p.host + p.say();
+}

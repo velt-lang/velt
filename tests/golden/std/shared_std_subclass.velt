@@ -1,0 +1,19 @@
+// A std class whose object is a subclass's, with a ring in its `detail`: `shared` and `clone()` of it
+// map what they reach, though its own fields are numbers and texts.
+class Ring {
+  next: Ring | null = null;
+  n: number = 7;
+}
+function hand(e: PerformanceEntry): number {
+  const c = e.clone();
+  const s = shared(e);
+  return [s].length + c.duration;
+}
+function kind(e: PerformanceEntry): string {
+  const c = e.clone();
+  return `${c instanceof PerformanceMark} ${c.name}`;
+}
+const r = new Ring();
+r.next = r;
+const m = performance.mark("a", { detail: r });
+console.log(kind(m), hand(m));

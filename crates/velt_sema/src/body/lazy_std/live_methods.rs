@@ -141,7 +141,9 @@ pub(super) fn live_with(cx: &mut Ctx, owner: DefId, m: DefId) -> bool {
 
 /// Make live the methods of the live classes that are live with them now and weren't: when
 /// every method became live (a member of an `any` is read), an `any` did ([`BEHIND_ANY`]), an
-/// implementation was added, or a module that writes more names was.
+/// implementation was added, or a module that writes more names was. (The last is a safeguard:
+/// std's walk is over before a program's names are known, but what reads a getter by a name the
+/// program writes, an implementation or an `any`, is new then too.)
 pub(super) fn open_methods(cx: &mut Ctx) {
     if !cx.lazy.live.all_methods && every_method(cx) {
         cx.lazy.live.all_methods = true;
@@ -154,15 +156,22 @@ pub(super) fn open_methods(cx: &mut Ctx) {
         live.texts_generic,
         any,
     );
-    if cx.lazy.live.methods_opened == Some(now) {
+    let last = cx.lazy.live.methods_opened;
+    if last == Some(now) {
         return;
     }
+    let names_alone =
+        last.is_some_and(|l| (l.0 .0, l.1, l.2, l.3) == (now.0 .0, now.1, now.2, now.3));
     cx.lazy.live.methods_opened = Some(now);
     let adts: Vec<DefId> = cx.lazy.live.adts.iter().copied().collect();
     for d in adts {
         for m in with_class(cx, d) {
             let unseen = crate::std_known::unseen(cx, m);
             if !cx.lazy.live.live.contains(&m) && loaded_for(cx, m, Some(d)) && !unseen {
+                debug_assert!(
+                    !names_alone,
+                    "ICE: live by a name alone: this needs a golden"
+                );
                 mark(cx, m);
             }
         }

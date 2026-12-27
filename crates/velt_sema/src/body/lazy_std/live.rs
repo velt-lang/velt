@@ -291,6 +291,7 @@ pub(crate) fn demanded(cx: &mut Ctx) -> HookSet {
     #[cfg(test)]
     tests::note_demanded(cx);
     units_walk::print_constructs(cx);
+    walk::check_flat(cx);
     match cx.lazy.modules.is_empty() && !cx.lazy.live.units {
         true if cx.units => {
             units_walk::units_live_set(cx);
