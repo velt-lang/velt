@@ -80,7 +80,7 @@ export function openServer(s: u64): u64 {
   const held = withServer(s, (x) => {
     const start = new ServerHandshake(x.key!, x.protocols);
     start.tickets = x.tickets;
-    const made = new HeldEngine(new TlsEngine(HandlePipe.of(h)));
+    const made = new HeldEngine(new TlsEngine(null, HandlePipe.of(h)));
     made.server = start;
     return made;
   });
