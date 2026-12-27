@@ -169,7 +169,7 @@ fn note_subclasses(cx: &mut Ctx, from: usize) {
 /// members the glue of an `Error` held as `any` asks each subclass for. Gives those
 /// whose base is live already, which the walk is past.
 fn note_std_subclasses(cx: &mut Ctx, new: &[bool]) -> Vec<DefId> {
-    let mut late = vec![];
+    let (mut late, mut bases) = (vec![], vec![]);
     for (base, subclasses) in &cx.unit_sums.subclasses {
         let of_new = (subclasses.iter().copied()).filter(|s| {
             (cx.unit_sums.places.get(s.0 as usize))
@@ -184,7 +184,9 @@ fn note_std_subclasses(cx: &mut Ctx, new: &[bool]) -> Vec<DefId> {
         }
         let noted = cx.lazy.subclasses.entry(*base).or_default();
         noted.extend(of_new);
+        bases.push(*base);
     }
+    super::walk::note_extended(cx, &bases);
     late.sort();
     late
 }
@@ -247,6 +249,7 @@ fn walk_units_on(cx: &mut Ctx, mut loaded: Vec<bool>) -> FxHashSet<DefId> {
         seed_units_named(cx, base, &new);
         mark_slots(cx, &new);
     }
+    super::walk::check_flat(cx);
     if walk_check() && !cx.units_walk.as_thrown {
         cx.units_walk.thrown = thrown;
     }
@@ -649,6 +652,9 @@ pub(crate) struct UnitsWalk {
     /// How many modules were looked through for a `cause` and whether one names it
     /// (`class_methods::note_cause_again`).
     pub(super) cause_seen: (usize, bool),
+    /// The names of properties the program writes (`names_cause::note_names`), of its modules
+    /// below this one: those of a whole check too.
+    pub(super) names: (usize, FxHashSet<String>),
     /// Per module, so far: does every program that holds it load it ([`import_closure`])?
     starts: Vec<bool>,
     /// What [`import_closure`] was last asked, with its answer: the modules there were and those

@@ -146,7 +146,7 @@ fn little_by_load(scope: &CheckScope, loaded: &Loaded) -> Option<String> {
         return None;
     }
     if !scope.check_only && !runs_tasks(loaded) {
-        return (!much()).then(|| "it has no async code, regular expression or JSON".to_string());
+        return (!much()).then(|| "it has no async code or JSON".to_string());
     }
     let few = match scope.check_only {
         true => MANY_STD_MODULES.1,

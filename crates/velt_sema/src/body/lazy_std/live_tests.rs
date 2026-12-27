@@ -413,25 +413,46 @@ fn a_module_demanded_after_the_passes_is_an_internal_error() {
 
 /// Each intrinsic that starts a transfer marks `Construct::Transfer` in the walk, so sema
 /// demands std's transfer map wherever lowering starts one for it (velt_vir's `transfer_sites`
-/// checks lowering's sites against the same list).
+/// checks lowering's sites against the same list): those told by their value for a value that may
+/// hold an object, and not for a text or a list of texts, which lowering copies without the map.
 #[test]
 fn each_intrinsic_that_starts_a_transfer_demands_the_transfer_map() {
-    let ty = crate::types::Types::new();
-    for &i in crate::transfer_starts::INTRINSICS {
-        let call = crate::hir::Expr {
-            kind: crate::hir::ExprKind::Call {
+    use crate::hir::TyKind;
+    use crate::transfer_starts::{told_by_value, INTRINSICS};
+    let modules = [];
+    let mut cx = crate::ctx::Ctx::new(&modules, 0);
+    let (text, function) = (
+        cx.ty.str_,
+        cx.ty.intern(TyKind::FnPtr {
+            params: vec![],
+            ret: cx.ty.unit,
+            throws: cx.ty.never,
+            rest: false,
+        }),
+    );
+    let texts = cx.ty.intern(TyKind::Array(text));
+    let functions = cx.ty.intern(TyKind::Array(function));
+    for &i in INTRINSICS {
+        for (value, flat) in [
+            (function, false),
+            (functions, false),
+            (text, true),
+            (texts, true),
+        ] {
+            let of = |kind| crate::hir::Expr {
+                kind,
+                ty: value,
+                span: velt_common::Span::default(),
+            };
+            let call = of(crate::hir::ExprKind::Call {
                 callee: crate::hir::Callee::Intrinsic(i),
-                args: vec![],
-            },
-            ty: ty.unit,
-            span: velt_common::Span::default(),
-        };
-        let mut w = super::Walk::default();
-        super::walk::walk_expr(&ty, &call, &mut w);
-        assert!(
-            w.constructs & Construct::Transfer.bit() != 0,
-            "{i:?} starts a transfer but the walk does not mark `Construct::Transfer`"
-        );
+                args: vec![of(crate::hir::ExprKind::Lit(crate::hir::Lit::Null))],
+            });
+            let mut w = super::Walk::default();
+            super::walk::walk_one(&cx, &call, &mut w);
+            let marked = w.constructs & Construct::Transfer.bit() != 0;
+            assert_eq!(marked, !(flat && told_by_value(i)), "{i:?} of {value:?}");
+        }
     }
 }
 

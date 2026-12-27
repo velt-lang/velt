@@ -483,6 +483,7 @@ pub(crate) fn plan_added(cx: &mut Ctx, ms: &[usize], from: u32) {
 /// What [`plan`] works out per definition, for those from `from` on.
 fn plan_defs(cx: &mut Ctx, from: u32) {
     crate::std_known::plan(cx, from);
+    let mut bases = vec![];
     for i in from as usize..cx.info.len() {
         if let DefInfo::Adt(a) = &cx.info[i] {
             if let Some(TyKind::Adt(base, _)) = a.base.map(|b| cx.ty.kind(b)) {
@@ -491,9 +492,11 @@ fn plan_defs(cx: &mut Ctx, from: u32) {
                     .entry(*base)
                     .or_default()
                     .push(DefId(i as u32));
+                bases.push(*base);
             }
         }
     }
+    live::note_extended(cx, &bases);
 }
 
 /// Is `d` a function or module constant checked only once it is live, or a checked call asks for

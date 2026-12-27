@@ -1,0 +1,27 @@
+// Getters of std's classes that the program doesn't name: a key made at run time reads them through
+// an `any`, and so does what prints or stringifies a value known only at run time.
+function match(): any {
+  return /(?<year>\d+)-(?<month>\d+)/.exec("on 2024-05");
+}
+
+function url(): any {
+  return new URL("http://user@example.com:8080/a?b=1#c");
+}
+
+function join(a: string, b: string): string {
+  return a + b;
+}
+
+function main() {
+  const m = match();
+  console.log(m[join("gro", "ups")].year, m[join("len", "gth")], m[join("in", "dex")]);
+  const u = url();
+  console.log(u[join("ho", "st")], u[join("ori", "gin")], u[join("search", "Params")].get("b"));
+  const seen: unknown = match();
+  console.log(seen);
+  console.log(`${match()}`, String(url()));
+  const re: any = /x/gi;
+  console.log(re[join("sou", "rce")], re[join("last", "Index")], [re]);
+}
+
+main();

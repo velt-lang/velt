@@ -15,8 +15,9 @@
 //!   [`BY_NAME`] adds the names sema's own desugarings call (the iteration and thenable
 //!   protocols, `valueOf`, `compareTo`);
 //! - getters and setters, which glue reads by name (forwarders of interfaces, absent fields,
-//!   reflection), but an error's `cause` only in a program that names one, and a setter of
-//!   std's that takes an `any` only in one with a live `any`;
+//!   reflection), but an error's `cause` only in a program that names one, a setter of
+//!   std's that takes an `any` only in one with a live `any`, and a getter of std's only in one
+//!   with a live `any` or that writes its name ([`unnamed_getter`]);
 //! - the methods of an implementation (`Callee::Dyn`, `ParamMethod`, the tables of interface
 //!   values): live by [`super::impls::live_impls`] once the interface is, and kept here as well;
 //! - what sema makes for the class (adapters, the members `any` reads, forwarders), which has a
@@ -139,23 +140,38 @@ pub(super) fn live_with(cx: &mut Ctx, owner: DefId, m: DefId) -> bool {
 }
 
 /// Make live the methods of the live classes that are live with them now and weren't: when
-/// every method became live (a member of an `any` is read), an `any` did ([`BEHIND_ANY`]), or an
-/// implementation was added.
+/// every method became live (a member of an `any` is read), an `any` did ([`BEHIND_ANY`]), an
+/// implementation was added, or a module that writes more names was. (The last is a safeguard:
+/// std's walk is over before a program's names are known, but what reads a getter by a name the
+/// program writes, an implementation or an `any`, is new then too.)
 pub(super) fn open_methods(cx: &mut Ctx) {
     if !cx.lazy.live.all_methods && every_method(cx) {
         cx.lazy.live.all_methods = true;
     }
     let (any, live) = (any_live(cx), &cx.lazy.live);
-    let now = (cx.impls.len(), live.all_methods, live.texts_generic, any);
-    if cx.lazy.live.methods_opened == Some(now) {
+    let names = cx.units_walk.names.1.len();
+    let now = (
+        (cx.impls.len(), names),
+        live.all_methods,
+        live.texts_generic,
+        any,
+    );
+    let last = cx.lazy.live.methods_opened;
+    if last == Some(now) {
         return;
     }
+    let names_alone =
+        last.is_some_and(|l| (l.0 .0, l.1, l.2, l.3) == (now.0 .0, now.1, now.2, now.3));
     cx.lazy.live.methods_opened = Some(now);
     let adts: Vec<DefId> = cx.lazy.live.adts.iter().copied().collect();
     for d in adts {
         for m in with_class(cx, d) {
             let unseen = crate::std_known::unseen(cx, m);
             if !cx.lazy.live.live.contains(&m) && loaded_for(cx, m, Some(d)) && !unseen {
+                debug_assert!(
+                    !names_alone,
+                    "ICE: live by a name alone: this needs a golden"
+                );
                 mark(cx, m);
             }
         }
@@ -163,6 +179,11 @@ pub(super) fn open_methods(cx: &mut Ctx) {
 }
 
 impl crate::body::lazy_std::Lazy {
+    /// Has class `d` a subclass in this check?
+    pub(crate) fn extended(&self, d: DefId) -> bool {
+        self.subclasses.get(&d).is_some_and(|s| !s.is_empty())
+    }
+
     /// Has the walk made every method of the live classes live?
     pub(crate) fn every_method_live(&self) -> bool {
         self.live.all_methods
@@ -186,6 +207,7 @@ pub(super) fn note_cause(cx: &mut Ctx) {
     if crate::names_cause::names_cause(cx, 0) {
         cx.lazy.live.std_noted.insert(CAUSE_NAMED.to_string());
     }
+    note_names(cx);
 }
 
 /// [`note_cause`] for the walk of a check by units, which a check takes up many times
@@ -195,9 +217,18 @@ pub(super) fn note_cause_again(cx: &mut Ctx) {
     if !cx.units_walk.cause_seen.1 && crate::names_cause::names_cause(cx, seen) {
         cx.units_walk.cause_seen.1 = true;
     }
+    note_names(cx);
     if cx.units_walk.cause_seen.1 {
         cx.lazy.live.std_noted.insert(CAUSE_NAMED.to_string());
     }
+}
+
+/// Adds the names of properties that the modules added since the last time write
+/// ([`unnamed_getter`]): a class that is live already is opened again for them ([`open_methods`]).
+fn note_names(cx: &mut Ctx) {
+    let (seen, mut names) = std::mem::take(&mut cx.units_walk.names);
+    crate::names_cause::note_names(cx, seen, &mut names);
+    cx.units_walk.names = (cx.modules.len(), names);
 }
 
 /// Bring the methods of the implementations up to date ([`named_only`]).
@@ -225,7 +256,10 @@ fn named_only(cx: &Ctx, owner: DefId, m: DefId) -> bool {
         return !cx.lazy.live.std_noted.contains(CAUSE_NAMED)
             && !cx.vtable_of(owner).is_some_and(|v| v.contains(&m));
     }
-    if !matches!(f.kind, FnKind::Method | FnKind::Static) || f.is_getter || f.owner != Some(owner) {
+    if f.is_getter {
+        return unnamed_getter(cx, f, owner, m);
+    }
+    if !matches!(f.kind, FnKind::Method | FnKind::Static) || f.owner != Some(owner) {
         return false;
     }
     let Some(a) = cx.adt(owner) else {
@@ -243,6 +277,22 @@ fn named_only(cx: &Ctx, owner: DefId, m: DefId) -> bool {
         && !(text && (cx.lazy.live.texts_generic || is_error_class(cx, owner)))
         && a.methods.get(key).is_some_and(|r| r.def == m)
         // (With the slots the program's overrides gave a finished unit's class.)
+        && !cx.vtable_of(owner).is_some_and(|v| v.contains(&m))
+        && !cx.lazy.live.impl_methods.contains(&m)
+}
+
+/// Is getter `m` (`f`) of std's class `owner` read only where live code reads it: one whose name the
+/// program doesn't write (`UnitsWalk::names`), in a program without a live `any`? What else reads a
+/// getter goes by its name: through a value held as `any`, or as an interface or an object type
+/// with a property of that name, which the program then declares. (`RegExpMatch`'s `groups` makes a
+/// `Record`, whose code every program with a regular expression would have.)
+fn unnamed_getter(cx: &Ctx, f: &crate::defs::FnInfo<'_>, owner: DefId, m: DefId) -> bool {
+    let key = f.name.rsplit('.').next().unwrap_or_default();
+    cx.modules[f.module].is_std
+        && f.owner == Some(owner)
+        && plain_name(key)
+        && !any_live(cx)
+        && !cx.units_walk.names.1.contains(key)
         && !cx.vtable_of(owner).is_some_and(|v| v.contains(&m))
         && !cx.lazy.live.impl_methods.contains(&m)
 }

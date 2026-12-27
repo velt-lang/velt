@@ -1,0 +1,22 @@
+// `shared` and `clone()` of values that hold no reference to an object: a class of numbers and texts,
+// a list of texts. The program starts no other transfer.
+class Counter {
+  at: Atomic<f64> = new Atomic<f64>(0);
+  readonly name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+const c = shared(new Counter("a".repeat(30)));
+const same = c;
+same.at.store(4);
+console.log(c.at.load(), c.name.length);
+const names = ["x".repeat(40), "y"];
+const copy = names.clone();
+copy.push("z");
+console.log(names.length, copy.length, copy[0].length);
+const maybe: (string | null)[] = ["p".repeat(30), null];
+const again = maybe.clone();
+again[1] = "q";
+console.log(maybe[1], again[1], again[0] == maybe[0]);
