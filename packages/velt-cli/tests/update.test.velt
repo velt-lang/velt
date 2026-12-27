@@ -216,4 +216,39 @@ describe("`velt update` and velt's own packages", () => {
     await s.ok("app", ["update"]);
     expect(s.read("app/package.velt")).toBe(pinned(ours("http-server", "v0.7.0"), "0.7"));
   });
+
+  it(
+    "moves what a workspace's file names for its members, from the root and from a member",
+    async () => {
+      const root = (pin: string, tag: string): string =>
+        `export const workspace: Workspace = {\n  members: ["*"], velt: "${pin}", // all\n` +
+        `  dependencies: { ${ours("http-server", tag)} },\n};\n`;
+      for (const from of ["ws", "ws/one"]) {
+        const s = await machine(releases(), "v0.7.0");
+        s.write("ws/velt.workspace.velt", root("0.6", "v0.6.0"));
+        for (const name of ["one", "two"]) {
+          s.write(`ws/${name}/package.velt`, app(name, `"http-server": "workspace"`));
+          s.write(`ws/${name}/src/main.velt`, MAIN);
+        }
+        const said = await s.ok(from, ["update"]);
+        const file = "in velt.workspace.velt\n";
+        expect(said.split(`\`http-server\` from v0.6.0 to v0.7.0 ${file}`).length).toBe(2);
+        expect(said.split(`\`velt\` from "0.6" to "0.7" ${file}`).length).toBe(2);
+        expect(s.read("ws/velt.workspace.velt")).toBe(root("0.7", "v0.7.0"));
+        expect(s.read("ws/one/package.velt")).toBe(app("one", `"http-server": "workspace"`));
+        expect(await s.out("ws/two", ["run"])).toBe("new\n");
+        expect(await s.ok(from, ["update"])).not.toContain("Updated");
+      }
+    },
+  );
+
+  it("leaves the workspace's file too when the packages can't be installed", async () => {
+    const s = await machine(releases(), "v0.9.0");
+    const text = `export const workspace: Workspace = { members: ["*"], velt: "0.6", dependencies: { ${ours("http-server", "v0.6.0")} } };\n`;
+    s.write("ws/velt.workspace.velt", text);
+    s.write("ws/one/package.velt", app("one", `"http-server": "workspace"`));
+    s.write("ws/one/src/main.velt", MAIN);
+    expect(await s.fails("ws/one", ["update"])).toContain("v0.9.0");
+    expect(s.read("ws/velt.workspace.velt")).toBe(text);
+  });
 });

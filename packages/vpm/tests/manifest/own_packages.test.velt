@@ -1,6 +1,6 @@
 // The tags of velt's own packages in a manifest, which `velt update` moves to this velt's release.
 
-import { readManifest } from "registry-core";
+import { readManifest, WORKSPACE_FILE } from "registry-core";
 import { existsSync, readDirSync } from "velt/fs";
 import { join } from "velt/path";
 import { describe, expect, it } from "velt/test";
@@ -109,5 +109,14 @@ describe("the tags of velt's own packages", () => {
     expect(at(ours("redis", "v0.6.0"))).toBe(false);
     expect(at(`"http-server": { ${OURS}, branch: "main" }`)).toBe(false);
     expect(at(`json: "1.2"`)).toBe(false);
+  });
+
+  it("are moved in a workspace's file as in a package's", () => {
+    const text = (
+      tag: string,
+    ): string => `export const workspace: Workspace = {\n  members: ["*"], // all\n  dependencies: { "http-server": { ${OURS}, tag: "${tag}" } },\n};\n`;
+    const { text: after, atRelease } = withReleaseTags(text("v0.6.0"), "v0.7.0", WORKSPACE_FILE);
+    expect(after).toBe(text("v0.7.0"));
+    expect(atRelease).toBe(true);
   });
 });
