@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "velt/test";
 import { DISPLAY_TEXT_MAX, displayText, noticeFor } from "../../src/toolchain/notices";
-import { Published, ReleaseIndex } from "../../src/toolchain/release_index";
+import { builtinProjectRefusal, Published, ReleaseIndex } from "../../src/toolchain/release_index";
 import { ToolchainRequirement } from "../../src/toolchain/toolchain_requirement";
 import { failure, shown, v } from "./_world";
 
@@ -55,6 +55,7 @@ describe("the index", () => {
       `{"format": 1, "generated": 1, "releases": [{"version": "0.1.0", "yanked": true}]}`,
       `{"format": 1, "generated": 1, "releases": [{"version": "0.1.0", "advisory": 1}]}`,
       `{"format": 1, "generated": 1, "releases": [{"version": "0.1.0", "security": "yes"}]}`,
+      `{"format": 1, "generated": 1, "releases": [{"version": "0.1.0", "not_for_projects": 1}]}`,
       `{"versions": ["0.1.0"]}`,
     ]) {
       expect(refusal(bad)).toMatch(/^releases\.json is not an index/);
@@ -83,6 +84,47 @@ describe("the index", () => {
     expect(newest("=0.1.1")).toBe("0.1.1");
     expect(newest("0.1.1")).toBe("none");
     expect(newest("0.2")).toBe("none");
+  });
+});
+
+describe("the versions a project may be given", () => {
+  const NONE: string[] = [];
+
+  it("leave out one the index marks `not_for_projects`, by range and exact alike", () => {
+    const index = holding(
+      `{"version": "0.1.0"}, {"version": "0.1.1"}, {"version": "0.1.2", "not_for_projects": "use 0.1.1"}`,
+    );
+    const newest = (requirement: string): string =>
+      index.newestProjectMatch(ToolchainRequirement.parse(requirement), NONE)?.toString() ?? "none";
+    expect(newest("0.1")).toBe("0.1.1");
+    expect(newest("=0.1.2")).toBe("none");
+    expect(index.projectRefusal(v("0.1.2"), NONE)).toBe("use 0.1.1");
+    expect(index.projectRefusal(v("0.1.1"), NONE)).toBeNull();
+  });
+
+  it("do not leave out a yanked one (only the mark holds a project off)", () => {
+    const index = holding(`{"version": "0.1.0"}, {"version": "0.1.1", "yanked": "broken"}`);
+    // As `newestMatch`: a range skips the yanked one, an exact version keeps it.
+    expect(index.newestProjectMatch(ToolchainRequirement.parse("0.1"), NONE)?.toString()).toBe(
+      "0.1.0",
+    );
+    expect(index.newestProjectMatch(ToolchainRequirement.parse("=0.1.1"), NONE)?.toString()).toBe(
+      "0.1.1",
+    );
+    expect(index.projectRefusal(v("0.1.1"), NONE)).toBeNull();
+  });
+
+  it("honour the built-in list the launcher passes, for a version with no mark of its own", () => {
+    const index = holding(`{"version": "0.1.0"}, {"version": "0.1.1"}`);
+    const builtin = ["0.1.1"];
+    expect(index.projectRefusal(v("0.1.1"), builtin)).toBe("not to be chosen by a project");
+    expect(index.newestProjectMatch(ToolchainRequirement.parse("0.1"), builtin)?.toString()).toBe(
+      "0.1.0",
+    );
+    expect(index.newestProjectMatch(ToolchainRequirement.parse("=0.1.1"), builtin)).toBeNull();
+    // A version the index does not list is held only when the built-in list names it.
+    expect(builtinProjectRefusal(v("0.1.9"), builtin)).toBeNull();
+    expect(builtinProjectRefusal(v("0.1.1"), builtin)).toBe("not to be chosen by a project");
   });
 });
 

@@ -1,10 +1,35 @@
 // velt-launcher: from a selection to a toolchain that is there, installing it when it is missing.
+//
+// When a folder chose the toolchain (a pin, or the version its lock records for a pin — `fromProject`),
+// `resolveForProject` decides the version, and each way to one asks the same filter
+// (`guard_project.velt`): a project isn't given a release marked `not_for_projects`. The launcher prefers
+// a version already installed that a project may be given (no download), and reaches for the published
+// list only when it must.
 
 import { Version } from "registry-core";
-import { Toolchain, ToolchainRequirement, veltExe, VpmError } from "vpm";
+import {
+  cachedIndex,
+  displayText,
+  Published,
+  ReleaseIndex,
+  Toolchain,
+  ToolchainRequirement,
+  veltExe,
+  VpmError,
+} from "vpm";
 import { AUTO_INSTALL_VAR, Context } from "./context";
+import {
+  BUILTIN,
+  bestAllowed,
+  insist,
+  installText,
+  noneInstalled,
+  projectInstalled,
+  projectRefusal,
+  projectRefused,
+} from "./guard_project";
 import { install } from "./install";
-import { newestPublished } from "./published";
+import { newestPublished, releaseIndex } from "./published";
 import { installed, Selection, Wanted, wantedText } from "./select";
 
 /** A toolchain ready to run. */
@@ -21,41 +46,225 @@ export async function resolve(
   selection: Selection,
 ): Promise<Resolved> throws VpmError {
   const { wanted, reason } = selection;
-  const newer = await newerForUpdate(ctx, selection);
   const toolchain =
-    newer ?? installed(ctx.root, wanted) ?? await installWanted(ctx, wanted, reason);
+    selection.fromProject
+      ? await resolveForProject(ctx, selection)
+      : (installed(ctx.root, wanted) ?? (await installChosen(ctx, wanted, reason)));
   return { toolchain, prefix: ctx.root.prefix(toolchain), reason };
 }
 
-/**
- * For `velt update` in a pinned package: the newest published version the pin accepts, installed, when it
- * is newer than each installed one (there may be one the index doesn't list: a mirror, an archive
- * install). Null to go on with what is there, also without the network.
- */
-async function newerForUpdate(
-  ctx: Context,
-  selection: Selection,
-): Promise<Toolchain | null> throws VpmError {
-  const { wanted, reason } = selection;
-  if (!ctx.ignoreLock || !ctx.autoInstall || !selection.byPin || wanted.kind != "requirement") {
-    return null;
+/** The newer of two versions, either of which may be null. */
+function newer(a: Version | null, b: Version | null): Version | null {
+  if (a == null) {
+    return b;
   }
-  let newest: Version;
-  try {
-    newest = await newestPublished(ctx, wanted.requirement);
-  } catch (e) {
-    console.error(`velt: note: not looking for a newer velt: ${e.message}`);
-    return null;
+  if (b == null) {
+    return a;
   }
-  const have = wanted.requirement.best(ctx.root.versions());
-  if (have != null && have.compare(newest) >= 0) {
-    return null;
-  }
-  return await installNow(ctx, newest, reason);
+  return a.compare(b) >= 0 ? a : b;
 }
 
-/** Installs what `wanted` asks for, which isn't there. */
-async function installWanted(
+/**
+ * The toolchain a folder's pin or lock runs with. Every version a project is given — installed,
+ * published, or the one a lock records — comes from here. `velt update` in a
+ * pinned package (the lock ignored) takes the newest published version the pin accepts that a project
+ * may be given.
+ */
+async function resolveForProject(
+  ctx: Context,
+  selection: Selection,
+): Promise<Toolchain> throws VpmError {
+  const { wanted, reason } = selection;
+  const req = selection.projectRequirement;
+  if (req == null) {
+    throw new VpmError("ICE: a project selection has no requirement");
+  }
+  if (wanted.kind == "toolchain" && wanted.toolchain.version == null) {
+    const exe = veltExe(ctx.root.prefix(wanted.toolchain));
+    throw new VpmError(`the toolchain linked as \`${wanted.toolchain}\` (${reason}) has no ${exe}`);
+  }
+
+  // One named version: the one a lock records, or an exact pin (`=0.1.0`). It is run exactly (a lock or
+  // exact pin to a yanked version still builds), unless a project may not be given it — but, like any
+  // exactly named version, it does not need the index: when the version is already installed the machine's
+  // own marks decide, and when it must be installed the fetched index decides if it can be read, else the
+  // install goes ahead.
+  if (wanted.kind == "toolchain") {
+    // With a range pin, the pin accepts other versions: only the lock has to move on.
+    const byLock = req.exactVersion() == null;
+    return await runNamed(ctx, wanted.toolchain.version!, reason, byLock);
+  }
+  const exact = wanted.requirement.exactVersion();
+  if (exact != null) {
+    return await runNamed(ctx, exact, reason, false);
+  }
+
+  // A range pin. Prefer a version already installed that a project may be given — no download (not for
+  // `velt update`, which goes to the published list to look for a newer one).
+  const update = ctx.ignoreLock && ctx.autoInstall && selection.byPin;
+  if (!update) {
+    const have = projectInstalled(ctx, wanted.requirement);
+    if (have != null) {
+      return Toolchain.ofVersion(have);
+    }
+    if (!ctx.autoInstall) {
+      throw new VpmError(
+        `${noneInstalled(ctx, wanted.requirement)} (${reason}); run ` +
+          `\`velt toolchain install ${installText(ctx, wanted.requirement)}\` (installing on first use is off: ` +
+          `$${AUTO_INSTALL_VAR}=0)`,
+      );
+    }
+  }
+  return await resolveFromPublished(ctx, wanted.requirement, reason, update);
+}
+
+/**
+ * Runs a version a project named exactly (a lock, or an exact pin). Already installed: the machine's own
+ * marks (the cached index and the built-in list) decide, with no fetch. Not installed: `installForProject`
+ * fetches the index to decide, and goes ahead if it cannot be read, since an exactly named version does
+ * not need the index. `byLock`: the lock chose the version, and the pin accepts others.
+ */
+async function runNamed(
+  ctx: Context,
+  version: Version,
+  reason: string,
+  byLock: bool,
+): Promise<Toolchain> throws VpmError {
+  const toolchain = Toolchain.ofVersion(version);
+  if (ctx.root.isInstalled(toolchain)) {
+    const why = projectRefusal(cachedIndex(ctx.root), version);
+    if (why != null) {
+      throw projectRefused(version, why, reason, byLock);
+    }
+    return toolchain;
+  }
+  return await installForProject(ctx, version, reason, byLock);
+}
+
+/**
+ * The version for a pin's requirement when it must come from the published list: `velt update`, or
+ * nothing installed a project may be given. Prefers an installed version a project may be given over a
+ * download, installs the newest published one a project may be given otherwise, and stops when none —
+ * installed or published — may be.
+ */
+async function resolveFromPublished(
+  ctx: Context,
+  req: ToolchainRequirement,
+  reason: string,
+  update: bool,
+): Promise<Toolchain> throws VpmError {
+  let index: ReleaseIndex;
+  try {
+    index = await releaseIndex(ctx);
+  } catch (e) {
+    // The published list is unavailable. Go on with the best installed a project may be given.
+    const why = `the list of published versions is unavailable: ${e.message}`;
+    const have = projectInstalled(ctx, req);
+    if (have != null) {
+      if (update) {
+        console.error(`velt: note: not looking for a newer velt: ${why}`);
+      }
+      return Toolchain.ofVersion(have);
+    }
+    throw new VpmError(`${noneInstalled(ctx, req)} (${reason}), and ${why}`);
+  }
+
+  const published = index.newestProjectMatch(req, BUILTIN);
+  const have = bestAllowed(ctx.root.versions(), req, index);
+  // `velt update` wants the newest a project may be given, installed or published; otherwise an installed
+  // one a project may be given is preferred, to avoid a download.
+  const pick = update ? newer(published, have) : (have ?? published);
+  if (pick == null) {
+    throw noProjectMatch(index, req, reason);
+  }
+
+  // When the newest the pin matches is one a project may not be given, say which one runs instead.
+  const newestAny = index.newestMatch(req);
+  if (newestAny != null && pick.compare(newestAny) != 0) {
+    const why = projectRefusal(index, newestAny);
+    if (why != null) {
+      console.error(
+        `velt: the project's \`${req.text}\` matches velt ${newestAny} (${displayText(why)}); using ${pick} ` +
+          `instead. To use ${newestAny}, ${insist(newestAny)}.`,
+      );
+    }
+  }
+
+  const toolchain = Toolchain.ofVersion(pick);
+  if (ctx.root.isInstalled(toolchain)) {
+    return toolchain;
+  }
+  if (!ctx.autoInstall) {
+    throw new VpmError(
+      `${noneInstalled(ctx, req)} (${reason}); run \`velt toolchain install ${pick}\` ` +
+        `(installing on first use is off: $${AUTO_INSTALL_VAR}=0)`,
+    );
+  }
+  return await installNow(ctx, pick, reason);
+}
+
+/** The error when a pin's requirement has no version a project may be given: names the held-back match
+ * when there is one, else lists what is published. */
+function noProjectMatch(index: ReleaseIndex, req: ToolchainRequirement, reason: string): VpmError {
+  const any = index.newestMatch(req);
+  if (any != null) {
+    const why = projectRefusal(index, any) ?? "not to be chosen by a project";
+    return projectRefused(any, why, reason, false);
+  }
+  const listed = index.releases
+    .filter((r: Published): bool => r.yanked == null)
+    .map((r: Published): string => r.version.toString())
+    .join(", ");
+  return new VpmError(
+    `no published velt matches \`${req.text}\` (${reason}); the published versions are ` +
+      (listed == "" ? "none" : listed),
+  );
+}
+
+/** Installs a version a project named exactly, when the fetched index lets a project have it (the network
+ * is needed to install anyway). */
+async function installForProject(
+  ctx: Context,
+  version: Version,
+  reason: string,
+  byLock: bool,
+): Promise<Toolchain> throws VpmError {
+  if (!ctx.autoInstall) {
+    throw new VpmError(
+      `velt ${version} is not installed (${reason}); run \`velt toolchain install ${version}\` ` +
+        `(installing on first use is off: $${AUTO_INSTALL_VAR}=0)`,
+    );
+  }
+  await ensureProjectAllowed(ctx, version, reason, byLock);
+  return await installNow(ctx, version, reason);
+}
+
+/** Throws when a project may not be given `version`: the built-in list always, and the fetched index
+ * when it can be read. Offline with nothing built in it goes ahead — the launcher cannot know, and the
+ * lock named the version exactly. */
+async function ensureProjectAllowed(
+  ctx: Context,
+  version: Version,
+  reason: string,
+  byLock: bool,
+): Promise<void> throws VpmError {
+  let why = projectRefusal(null, version);
+  if (why == null) {
+    let index: ReleaseIndex;
+    try {
+      index = await releaseIndex(ctx);
+    } catch (e) {
+      return;
+    }
+    why = projectRefusal(index, version);
+  }
+  if (why != null) {
+    throw projectRefused(version, why, reason, byLock);
+  }
+}
+
+/** Installs what a user's `+<x>`, `$VELT_TOOLCHAIN` or the default asks for, which isn't there. */
+async function installChosen(
   ctx: Context,
   wanted: Wanted,
   reason: string,
@@ -74,33 +283,27 @@ async function installWanted(
         `use is off: $${AUTO_INSTALL_VAR}=0)`,
     );
   }
-  const version =
-    wanted.kind == "requirement"
-      ? await versionFor(ctx, wanted.requirement, reason)
-      : wanted.toolchain.version;
+  let version: Version | null;
+  if (wanted.kind == "requirement") {
+    const exact = wanted.requirement.exactVersion();
+    if (exact != null) {
+      version = exact;
+    } else {
+      try {
+        version = await newestPublished(ctx, wanted.requirement);
+      } catch (e) {
+        throw new VpmError(
+          `no installed velt matches \`${wanted.requirement.text}\` (${reason}), and ${e.message}`,
+        );
+      }
+    }
+  } else {
+    version = wanted.toolchain.version;
+  }
   if (version == null) {
     throw new VpmError("ICE: a link has no version");
   }
   return await installNow(ctx, version, reason);
-}
-
-/** The version to install for `requirement`: the one it names, or the newest published. */
-async function versionFor(
-  ctx: Context,
-  requirement: ToolchainRequirement,
-  reason: string,
-): Promise<Version> throws VpmError {
-  const exact = requirement.exactVersion();
-  if (exact != null) {
-    return exact;
-  }
-  try {
-    return await newestPublished(ctx, requirement);
-  } catch (e) {
-    throw new VpmError(
-      `no installed velt matches \`${requirement.text}\` (${reason}), and ${e.message}`,
-    );
-  }
 }
 
 async function installNow(
