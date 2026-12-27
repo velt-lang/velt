@@ -80,19 +80,8 @@ pub fn check_for_ide(
     root: usize,
     load: Option<&crate::LoadFn>,
 ) -> Analysis {
-    std::thread::scope(|s| {
-        let spawned = std::thread::Builder::new()
-            .name("velt-sema-ide".into())
-            .stack_size(crate::SEMA_STACK_BYTES)
-            .spawn_scoped(s, || {
-                check_on_current_thread(modules, root, load, crate::SEMA_STACK_BUDGET)
-            });
-        match spawned {
-            Ok(handle) => handle
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            Err(_) => check_on_current_thread(modules, root, load, crate::FALLBACK_STACK_BUDGET),
-        }
+    crate::sema_stack::on_big_stack("velt-sema-ide", |budget| {
+        check_on_current_thread(modules, root, load, budget)
     })
 }
 

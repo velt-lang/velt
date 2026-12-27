@@ -294,9 +294,7 @@ pub use visit::{init_this_of, is_init_method, rebase_detached_locals};
 pub(crate) use whole_check::{check_on_current_thread, check_timed};
 
 mod sema_stack;
-pub(crate) use sema_stack::{
-    stack_address, FALLBACK_STACK_BUDGET, SEMA_STACK_BUDGET, SEMA_STACK_BYTES,
-};
+pub(crate) use sema_stack::{stack_address, SEMA_STACK_BUDGET, SEMA_STACK_BYTES};
 
 /// CONTRACT: check a whole program. `modules[root]` must define `main`.
 /// Returns `Some(program)` iff there are no errors; warnings may accompany either outcome.

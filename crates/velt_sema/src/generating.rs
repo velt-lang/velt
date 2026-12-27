@@ -6,7 +6,6 @@
 use velt_common::{Diagnostic, Diagnostics};
 
 use crate::{check_on_current_thread, generated, hir, CheckOptions, SourceModule};
-use crate::{FALLBACK_STACK_BUDGET, SEMA_STACK_BUDGET, SEMA_STACK_BYTES};
 
 /// What [`check_generating`] gives: the program, or the instances of generated functions that
 /// have no generated code yet (docs/internals/design/source-generators.md "Rounds").
@@ -198,19 +197,8 @@ pub(crate) fn program_or_demand_error(
     }
 }
 
-/// `check(budget)` on a thread with sema's stack ([`crate::SEMA_STACK_BUDGET`]), or on this thread
-/// with [`crate::FALLBACK_STACK_BUDGET`] when no thread can be made.
+/// `check(budget)` on a thread with sema's stack, or what the system gives of it
+/// (`sema_stack::on_big_stack`).
 pub(crate) fn on_sema_thread<T: Send>(check: impl Fn(usize) -> T + Sync) -> T {
-    std::thread::scope(|s| {
-        let spawned = std::thread::Builder::new()
-            .name("velt-sema".into())
-            .stack_size(SEMA_STACK_BYTES)
-            .spawn_scoped(s, || check(SEMA_STACK_BUDGET));
-        match spawned {
-            Ok(handle) => handle
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            Err(_) => check(FALLBACK_STACK_BUDGET),
-        }
-    })
+    crate::sema_stack::on_big_stack("velt-sema", check)
 }
