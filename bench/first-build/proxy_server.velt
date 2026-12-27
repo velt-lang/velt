@@ -1,0 +1,11 @@
+// A server that passes requests on to another one.
+import { serve } from "http-server";
+async function main() {
+  const server = await serve({ port: 8071 }, async (req: Request): Promise<Response> => {
+    const url = new URL(req.url);
+    const there = await fetch(`https://example.org${url.pathname}`);
+    const text = await there.text();
+    return new Response(text, { status: there.status });
+  });
+  console.log(`listening on http://127.0.0.1:${server.port}`);
+}

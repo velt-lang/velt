@@ -1,0 +1,1 @@
+export SIDES="0.6.0=/home/user/b9/r060/velt-0.6.0-x86_64-unknown-linux-gnu/bin/velt 0.6.0b=/home/user/b9/r060/velt-0.6.0-x86_64-unknown-linux-gnu/bin/velt base=/home/user/b9/pk/base/bin/velt head=/home/user/b9/pk/head/bin/velt" NAME=head

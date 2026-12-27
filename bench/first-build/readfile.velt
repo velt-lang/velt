@@ -1,0 +1,5 @@
+import { readFile } from "velt/fs";
+async function main() {
+  const text = await readFile("package.velt");
+  console.log(text.length > 0);
+}

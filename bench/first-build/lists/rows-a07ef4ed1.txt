@@ -1,0 +1,70 @@
+0.6.0 a warm-up alone: 7.7 s, then background 0.0 s
+0.6.0 a warm-up alone: 7.7 s, then background 0.0 s
+0.6.0 the warmed home: 16 MB; 494 files
+0.6.0 warmed in 7.8 s, then background 0.0 s; files over 20 MB: [] said: velt: warmed the build cache with 20 programs in 7.8s / 
+0.6.0b a warm-up alone: 7.7 s, then background 0.0 s
+0.6.0b a warm-up alone: 7.5 s, then background 0.0 s
+0.6.0b the warmed home: 16 MB; 494 files
+0.6.0b warmed in 7.6 s, then background 0.0 s; files over 20 MB: [] said: velt: warmed the build cache with 20 programs in 7.6s / 
+base a warm-up alone: 5.2 s, then background 2.2 s
+base a warm-up alone: 5.2 s, then background 2.4 s
+base the warmed home: 41 MB; 1520 files
+base warmed in 5.2 s, then background 2.0 s; files over 20 MB: [('.velt/build-cache/v5/std-unit/own/7116e1fc51abeb13-e6679a5b8f4e3120c03d91cef3f0c972.unit', 26872471)] said: velt: std's unit is on disk (0.1s) / velt: warmed the build cache with 20 programs in 5.1s / 
+head a warm-up alone: 6.4 s, then background 1.2 s
+head a warm-up alone: 6.3 s, then background 1.4 s
+head the warmed home: 41 MB; 1534 files
+head warmed in 6.4 s, then background 1.4 s; files over 20 MB: [('.velt/build-cache/v5/std-unit/own/53eeabe566f0e354-e6679a5b8f4e3120c03d91cef3f0c972.unit', 26872482)] said: velt: std's unit is on disk (0.1s) / velt: warmed the build cache with 20 programs in 6.3s / 
+regex-serverfirst build, warmed home          0.6.0   562.8 (547.4..592.3)   0.6.0b   566.0 (546.6..588.3)   base   632.7 (615.8..702.9)   head   504.9 (475.9..530.5)
+regex-server  velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+regex-serverfirst edit                        0.6.0   510.8 (482.5..538.7)   0.6.0b   520.4 (494.2..529.0)   base   488.6 (468.1..523.6)   head   501.4 (464.4..510.5)
+regex-server  background work done after, s   0.6.0     1.5 (1.4..1.5)   0.6.0b     1.5 (1.5..1.5)   base     1.5 (1.5..1.6)   head     1.4 (1.4..1.5)
+regex-serversecond edit                       0.6.0   517.9 (486.1..523.5)   0.6.0b   504.4 (497.1..550.0)   base   471.0 (452.6..506.1)   head   488.8 (458.5..507.9)
+regex-server  by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     1.0 (1.0..1.0)   head     1.0 (1.0..1.0)
+log-server first build, warmed home          0.6.0   592.5 (572.3..608.7)   0.6.0b   596.0 (577.2..604.9)   base   678.5 (659.8..703.7)   head   543.3 (510.0..563.2)
+log-server   velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+log-server first edit                        0.6.0   534.4 (515.4..552.4)   0.6.0b   532.3 (507.0..568.7)   base   514.7 (491.7..529.8)   head   501.7 (492.4..528.0)
+log-server   background work done after, s   0.6.0     1.6 (1.5..1.6)   0.6.0b     1.6 (1.5..1.6)   base     1.6 (1.6..1.7)   head     1.5 (1.4..1.5)
+log-server second edit                       0.6.0   541.2 (521.1..558.5)   0.6.0b   533.7 (524.0..553.5)   base   515.7 (499.0..534.5)   head   503.0 (489.5..544.4)
+log-server   by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     1.0 (1.0..1.0)   head     1.0 (1.0..1.0)
+http_hello first build, warmed home          0.6.0   575.7 (559.7..599.9)   0.6.0b   568.3 (551.0..591.2)   base   511.7 (482.4..533.1)   head   474.2 (443.5..494.6)
+http_hello   velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+http_hello first edit                        0.6.0   510.6 (499.3..565.7)   0.6.0b   528.2 (507.4..540.4)   base   438.2 (430.5..462.6)   head   458.0 (435.6..480.1)
+http_hello   background work done after, s   0.6.0     1.5 (1.5..1.5)   0.6.0b     1.5 (1.5..1.5)   base     1.4 (1.3..1.4)   head     1.3 (1.3..1.4)
+http_hello second edit                       0.6.0   513.2 (498.1..552.2)   0.6.0b   524.9 (494.5..575.6)   base   446.2 (414.0..467.9)   head   449.9 (423.3..473.3)
+http_hello   by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     1.0 (1.0..1.0)   head     1.0 (1.0..1.0)
+todo-api   first build, warmed home          0.6.0   600.7 (582.2..646.4)   0.6.0b   602.9 (598.5..636.5)   base   567.3 (546.5..593.2)   head   522.5 (501.0..554.4)
+todo-api     velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+todo-api   first edit                        0.6.0   540.8 (534.3..565.1)   0.6.0b   547.7 (532.3..560.2)   base   491.7 (459.3..504.3)   head   508.4 (493.7..533.1)
+todo-api     background work done after, s   0.6.0     1.6 (1.5..1.6)   0.6.0b     1.6 (1.6..1.6)   base     1.5 (1.4..1.5)   head     1.4 (1.4..1.5)
+todo-api   second edit                       0.6.0   543.1 (515.6..565.1)   0.6.0b   544.0 (538.0..560.8)   base   494.3 (485.3..527.8)   head   503.6 (474.5..530.1)
+todo-api     by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     1.0 (1.0..1.0)   head     1.0 (1.0..1.0)
+echo-serverfirst build, warmed home          0.6.0   680.2 (658.8..701.0)   0.6.0b   689.1 (656.9..712.0)   base   669.5 (649.1..700.5)   head   711.5 (680.1..721.9)
+echo-server  velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     1.0 (1.0..1.0)   head     1.0 (1.0..1.0)
+echo-serverfirst edit                        0.6.0   627.9 (612.0..648.5)   0.6.0b   642.5 (622.2..682.1)   base   618.9 (603.8..644.2)   head   639.5 (627.6..685.2)
+echo-server  background work done after, s   0.6.0     1.3 (1.3..1.3)   0.6.0b     1.3 (1.3..1.4)   base     4.5 (4.5..4.5)   head     4.6 (4.3..4.6)
+echo-serversecond edit                       0.6.0   642.7 (625.5..656.2)   0.6.0b   635.6 (605.7..670.7)   base   502.9 (495.5..506.8)   head   490.3 (480.8..520.6)
+echo-server  by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     1.0 (1.0..1.0)   head     1.0 (1.0..1.0)
+hello      first build, warmed home          0.6.0    90.3 (80.1..117.1)   0.6.0b    90.9 (85.7..98.8)   base    68.5 (63.5..79.7)   head    67.3 (63.0..69.0)
+hello        velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+hello      first edit                        0.6.0    93.4 (88.9..113.3)   0.6.0b    89.3 (80.6..113.5)   base    64.1 (62.8..65.6)   head    64.2 (63.2..64.9)
+hello        background work done after, s   0.6.0     0.2 (0.2..0.2)   0.6.0b     0.2 (0.2..0.2)   base     0.1 (0.1..0.1)   head     0.1 (0.1..0.1)
+hello      second edit                       0.6.0    95.2 (79.0..103.2)   0.6.0b    87.3 (79.0..103.1)   base    64.7 (63.9..66.1)   head    64.2 (63.4..64.9)
+hello        by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+wordfreq   first build, warmed home          0.6.0   110.4 (100.4..233.4)   0.6.0b   108.0 (99.1..119.2)   base   142.7 (139.0..147.9)   head   141.7 (136.6..151.5)
+wordfreq     velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+wordfreq   first edit                        0.6.0   106.8 (98.9..119.3)   0.6.0b   102.4 (94.8..131.8)   base   122.7 (120.2..195.7)   head   122.1 (121.0..125.2)
+wordfreq     background work done after, s   0.6.0     0.2 (0.2..0.4)   0.6.0b     0.2 (0.2..0.2)   base     0.3 (0.3..0.3)   head     0.3 (0.3..0.3)
+wordfreq   second edit                       0.6.0   111.5 (103.2..123.3)   0.6.0b   107.2 (94.9..107.9)   base   122.2 (119.8..124.0)   head   122.5 (120.9..125.4)
+wordfreq     by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+regex      first build, warmed home          0.6.0    97.8 (94.3..112.3)   0.6.0b   108.0 (93.9..230.0)   base   186.8 (183.6..209.1)   head   187.4 (182.4..196.4)
+regex        velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+regex      first edit                        0.6.0   100.3 (92.6..113.9)   0.6.0b   101.7 (92.9..114.3)   base   165.6 (161.8..167.5)   head   165.8 (161.8..168.8)
+regex        background work done after, s   0.6.0     0.2 (0.2..0.2)   0.6.0b     0.2 (0.2..0.4)   base     0.4 (0.3..0.4)   head     0.4 (0.4..0.4)
+regex      second edit                       0.6.0    95.5 (93.5..110.8)   0.6.0b    95.2 (90.4..111.4)   base   166.2 (163.5..171.4)   head   165.3 (162.6..168.7)
+regex        by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     1.0 (1.0..1.0)   head     1.0 (1.0..1.0)
+Traceback (most recent call last):
+  File "/home/user/b9/rows.py", line 31, in <module>
+    settle(); put=lambda x,v: A[c].setdefault(x,[]).append(v); t0=time.time(); w,o=go(c,p,f'first {n} {stamp}'); put('first build, warmed home',w); unit(c,p,'first build',o); put('  velt processes left after it',len(left())); answers(c,p,f'first {n} {stamp}')
+                                                                                                                                                                                                                                  ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<string>", line 57, in answers
+AssertionError: ('0.6.0', 'readfile', 'first 0 384939', CompletedProcess(args=['/home/user/b9/tr/0.6.0-readfile'], returncode=1, stdout='', stderr="Uncaught IoError: ENOENT: no such file or directory, open 'package.velt' at /home/user/b9/prog/small/readfile.velt:3:16\n"))

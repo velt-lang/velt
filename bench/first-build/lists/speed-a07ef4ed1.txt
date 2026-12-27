@@ -1,0 +1,8 @@
+http_hello 0.6.0 instructions a request [39259, 39311, 39226] size 2341472
+http_hello 0.6.0b instructions a request [39315, 39426, 39267] size 2341472
+http_hello base instructions a request [29837, 29831, 29837] size 2859184
+http_hello head instructions a request [29845, 29851, 29851] size 2919648
+regex-server 0.6.0 instructions a request [1369347, 1369698, 1371097] size 2392672
+regex-server 0.6.0b instructions a request [1370348, 1369400, 1369281] size 2392672
+regex-server base instructions a request [147339, 147344, 147328] size 3740888
+regex-server head instructions a request [147442, 147428, 147427] size 3780424

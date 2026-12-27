@@ -1,0 +1,18 @@
+// A server that echoes what comes over a WebSocket.
+import { serve } from "http-server";
+import { isWebSocketRequest, upgradeWebSocket } from "http-server/websocket";
+import { WebSocket } from "velt/net/websocket";
+async function session(ws: WebSocket) {
+  let m = await ws.receive();
+  while (m != null) { await ws.send(m.text.clone()); m = await ws.receive(); }
+  await ws.close();
+}
+async function main() {
+  const server = await serve({ port: 8072 }, async (req: Request): Promise<Response> => {
+    if (!isWebSocketRequest(req)) { return new Response("no", { status: 426 }); }
+    const up = upgradeWebSocket(req);
+    spawn(session(up.socket));
+    return up.response;
+  });
+  console.log(`listening on http://127.0.0.1:${server.port}`);
+}
