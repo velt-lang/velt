@@ -18,3 +18,12 @@ nul
 assigned
 plain
 loop
+default
+plain 0 plain
+"any default"
+k1
+got 1 got
+null
+RangeError: no k in 2
+TypeError: no k at 2
+{"of":2}
