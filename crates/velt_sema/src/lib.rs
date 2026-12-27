@@ -284,7 +284,7 @@ pub(crate) use rounds::FN_SITE_ROUNDS;
 pub use source_module::{Imports, SourceModule, WorkerClass};
 pub use std_load::{EntryFn, LoadFn, Loads, PrebuiltFn, SameFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
-pub use timings::check_rounds;
+pub use timings::{check_rounds, std_bodies, std_bodies_left};
 pub use type_walk::Walked;
 pub use units::at::{units_auto, units_on_disk, units_say, units_shipped};
 pub use units::at::{
