@@ -82,8 +82,6 @@ macro_rules! with_string_hooks {
             regex_copy => text_regex_engine, "regexCopy", sig((u64) -> u64), prebuilt;
             /// Frees a block.
             regex_close => text_regex_engine, "regexClose", sig((u64) -> void), prebuilt;
-            /// How many groups the pattern has, and bit 32: it matches code units.
-            regex_shape => text_regex_engine, "regexShape", sig((u64) -> u64), prebuilt;
             /// The names of its groups, each followed by a comma.
             regex_names => text_regex_engine, "regexNames", sig((u64) -> string), prebuilt;
             /// Whether a string has a match at or after a position, or, `sticky`, at it.

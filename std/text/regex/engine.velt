@@ -56,17 +56,6 @@ export function regexClose(h: u64): void {
   freeBlock(h);
 }
 
-/** The groups of `h`'s pattern, not counting the whole match, and bit 32: it matches code units. */
-export function regexShape(h: u64): u64 {
-  const prog = programOf(h);
-  const shape = (prog.groups as u64) | (prog.units ? 0x100000000 : 0);
-  // SAFETY: the block still owns it.
-  unsafe {
-    slotForget(prog);
-  }
-  return shape;
-}
-
 /** The names of the groups of `h`, `""` for one without, each followed by a comma. */
 export function regexNames(h: u64): string {
   const prog = programOf(h);
