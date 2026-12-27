@@ -36,6 +36,8 @@ pub(super) struct Differential {
     /// then the one of the text as written. Otherwise they have the kept build's, as names the
     /// compiler makes (`<generator@1704>`) hold the offsets the room changes.
     pub(super) roomless: bool,
+    /// The closures of the last version (`Session::closures`).
+    pub(super) closures: std::sync::Arc<velt_sema::ClosureNames>,
 }
 
 /// What one reload did.
@@ -99,6 +101,7 @@ impl Differential {
             sess.keep_lowering = true;
             sess.interfaces = Some(Default::default());
             sess.counted_seed = Some(velt_vir::CountedSeed::default());
+            sess.closures_before = Some(Default::default());
             let built = driver::compile_for_jit(&mut sess, &opts).ok();
             if built.is_none() {
                 eprintln!("{}", sess.render_diagnostics());
@@ -130,6 +133,7 @@ impl Differential {
             again: vec![],
             interfaces: sess.interfaces.take(),
             last_own: None,
+            closures: sess.closures.take().unwrap_or_default(),
             roomless: false,
         })
     }
@@ -149,6 +153,7 @@ impl Differential {
         warm.interfaces = Some(Default::default());
         warm.running = self.interfaces.clone();
         warm.counted_seed = Some(velt_vir::CountedSeed::default());
+        warm.closures_before = Some(self.closures.clone());
         let (base, input) = (self.base.clone(), self.opts.input.clone());
         let last_own = self.last_own.clone();
         let edited = move |s: &Session| {
@@ -199,6 +204,9 @@ impl Differential {
         // As the dev loop builds it: a lowering that is kept makes one pass less (`passes.rs`).
         cold.keep_lowering = true;
         cold.counted_seed = Some(velt_vir::CountedSeed::default());
+        cold.closures_before = Some(self.closures.clone());
+        cold.closures_in_place = warm.literals_only;
+        self.closures = warm.closures.take().unwrap_or_default();
         if !self.roomless {
             cold.edit_room = Some(velt_loader::EditRoom::of(&self.cold_files));
         }

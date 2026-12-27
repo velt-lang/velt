@@ -261,6 +261,15 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   object exports them before its optimizer runs, with no facts about their pointers from the
   program's calls (`prebuilt.rs` `export_calls_out`), and one linking an object without them
   is an internal compiler error. The program's own calls may still inline them.
+- **The TLS engine.** One object holds the TLS engine and all of the crypto (`prebuilt.rs` `TLS`), behind
+  the plain functions of `std/net/tls/engine_handle.velt`, `engine_client.velt` and
+  `engine_server.velt` on a handle: numbers, strings and addresses. The sockets, the waits and the
+  promises stay in the program (`fd_conn.velt`), so the object needs none of the executor; no
+  function it reaches may be `async` (`direct_stream.velt` is why none is). Debug builds link it:
+  `examples/apps/chat` leaves a sixth of its functions to it. A release build compiles the
+  engine in. As in every object without cleanup pads, a panic in it (an internal error of the engine:
+  what a peer sends or a caller passes is an `IoError`) ends the process, also in a program that
+  catches panics; without the object the catch gets it, and the connection fails.
 - **The writer itself.** Behind those hooks, std's writer on a native target is a prebuilt
   module of its own (std/lang/hooks/out_native.velt, its entries `out_write_str` and the rest in
   velt_common `std_hooks/stdout_hooks.rs`): its buffers, lock and counts are its private

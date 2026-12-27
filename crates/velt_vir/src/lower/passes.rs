@@ -224,6 +224,10 @@ pub(super) fn lower_program_kept<'h>(
             // One before this that was given up in the middle (`crate::refusing`) may still note.
             None => record::off(),
         }
+        // `VELT_LOWER_ALL_SLOTS`: constants nothing reads stay in too (tests compare both).
+        if !keep && std::env::var_os("VELT_LOWER_ALL_SLOTS").is_none() {
+            cx.find_silent_slots();
+        }
         cx.seed_functions();
         cx.drain(false);
         cx.build_iface_glues();
