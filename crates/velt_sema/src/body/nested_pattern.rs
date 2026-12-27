@@ -12,6 +12,8 @@
 //!      const [r] = <nested#N.1>;
 //! ```
 //!
+//! So is an object pattern of a union, or with a class's getter in it, which a pattern can't read.
+//!
 //! JS takes the inner values as it reaches each nested pattern; here every value of the outer
 //! pattern is taken first (iteration.md "Compatibility": only an outer iterable whose generator
 //! has effects can tell).
@@ -83,8 +85,8 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// A sub-pattern over a value of type `ty`: an array pattern over an iterable becomes a
-    /// hidden name; others are split in turn.
+    /// A sub-pattern over a value of type `ty`: an array pattern over an iterable and an object
+    /// pattern that calls getters become a hidden name; others are split in turn.
     fn nested(
         &mut self,
         p: &ast::Pattern,
@@ -94,7 +96,12 @@ impl FnCx<'_, '_> {
     ) -> ast::Pattern {
         let ty = self.cx.ty.core(ty).unwrap_or(ty);
         let by_position = self.is_consumable(ty) || self.cx.ty.array_rest_of(ty).is_some();
-        if matches!(p.kind, ast::PatternKind::Array { .. }) && by_position {
+        let split = match &p.kind {
+            ast::PatternKind::Array { .. } => by_position,
+            ast::PatternKind::Object { fields, .. } => self.read_by_getters(ty, fields),
+            _ => false,
+        };
+        if split {
             let name = format!("<nested#{tag}.{}>", out.len());
             out.push((name.clone(), p.clone()));
             return ast::Pattern {

@@ -31,6 +31,17 @@ impl FnCx<'_, '_> {
         })
     }
 
+    /// Does it where a pattern has no such reads: on a member of a union, or by a getter?
+    pub(super) fn read_by_getters(
+        &mut self,
+        ty: hir::TyId,
+        fields: &[(ast::Ident, ast::Pattern)],
+    ) -> bool {
+        let union = self.cx.union_def(ty).is_some();
+        self.reads_properties(ty, fields)
+            && (union || (fields.iter()).any(|(key, _)| self.has_getter(ty, &key.name)))
+    }
+
     /// When the object pattern `fields` takes a method out of `init`, or a key of a record (checked from `e`; `const
     /// { insert } = options;`), the value to take it apart from by member expressions
     /// (`pattern_defaults.rs` `object_decls`), so that a method is read as a function value
