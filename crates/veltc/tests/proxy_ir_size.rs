@@ -193,8 +193,11 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// Linux (78,361 before). 1,653 more on Windows since std's callers of `joinedText`
 /// (std/lang/string/text_parts.velt) always have it inlined, so that a program is the same whatever
 /// the build cache holds (#7569): 83,475 there. LLVM inlined it on Linux before too, which stays at 79,021.
-/// A real build links them prebuilt.
-const PRINTS_ANY_BUDGET: usize = 84_200;
+/// A real build links them prebuilt. About 2,830 more since `a.a` of a `null` throws (#7066), where it
+/// ended the program by a panic: std's `keyTypeError` makes the `TypeError` (555 lines), whose class
+/// comes along (`errorText` 315, the rest of `Error` about 390), and `main` reports what nobody catches
+/// (1,467): 86,304 on Windows, 81,853 on Linux.
+const PRINTS_ANY_BUDGET: usize = 87_000;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
