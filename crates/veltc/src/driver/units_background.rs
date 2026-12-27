@@ -6,7 +6,7 @@
 //! compiler run from its checkout.
 //!
 //! The same for the unit of std with the packages of a program ([`want_packages`],
-//! [`make_packages`]), where a program is to start from one (`VELT_UNITS_PACKAGES`): a check that
+//! [`make_packages`]), unless `VELT_UNITS_PACKAGES` is `off`: a check that
 //! finds std's unit and none with its packages goes over std's, and has the other made. It is of
 //! the packages' files and versions, so another version of one makes another unit.
 //!
@@ -27,6 +27,7 @@
 //! tests make for themselves by the dozen, unless `VELT_CACHE_WARM` is `on`.
 
 use std::ffi::OsString;
+use std::fs::TryLockError;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -180,8 +181,8 @@ fn start(unit: &Wanted) -> Result<(), String> {
     let jobs = std::env::var_os("VELT_JOBS");
     crate::commands::warm::half_the_cores(&mut cmd, jobs.as_deref());
     crate::commands::warm::work_in(&mut cmd, dir);
-    crate::commands::warm::detach(&mut cmd);
-    cmd.spawn().map(drop).map_err(|e| {
+    let started = crate::commands::warm::spawn_detached(&mut cmd);
+    started.map(drop).map_err(|e| {
         unit.mark.remove();
         format!("cannot start it: {e}")
     })
@@ -258,10 +259,19 @@ fn make(mark: &Mark, f: impl FnOnce() -> Result<Made, String>) -> Result<(), Str
     let dir = mark.dir()?;
     let file = std::fs::File::create(dir.join(LOCK))
         .map_err(|e| format!("cannot create a lock in `{}`: {e}", dir.display()))?;
-    if file.try_lock().is_err() {
+    match file.try_lock() {
+        Ok(()) => {}
         // Another unit is being made: this one is started by a later command.
-        mark.remove();
-        return Ok(());
+        Err(TryLockError::WouldBlock) => {
+            mark.remove();
+            return Ok(());
+        }
+        // A file system without locks (some network homes): no maker would know of another, and each
+        // command would start one that ends here.
+        Err(TryLockError::Error(e)) => {
+            mark.refuse(&format!("the directory can't be locked: {e}"));
+            return Ok(());
+        }
     }
     let slow = mark.clone();
     std::thread::spawn(move || {
@@ -289,7 +299,7 @@ fn make(mark: &Mark, f: impl FnOnce() -> Result<Made, String>) -> Result<(), Str
 pub(crate) fn lock(dir: &Path) -> Option<std::fs::File> {
     std::fs::create_dir_all(dir).ok()?;
     let file = std::fs::File::create(dir.join(LOCK)).ok()?;
-    if file.try_lock().is_err() {
+    if matches!(file.try_lock(), Err(TryLockError::WouldBlock)) {
         eprintln!("velt: another velt makes a unit of the standard library: waiting for it");
         file.lock().ok()?;
     }

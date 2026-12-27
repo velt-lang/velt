@@ -114,17 +114,24 @@ for such a second check. The editor doesn't check by units, and `velt dev` check
 only where it builds it from the start, the same way.
 
 Whether it pays is one rule for builds and checks (`driver/units_pay.rs`, measured on #7066). What
-the unit saves is the check of the std a program reaches: less than reading it takes where the
-program loads little of std. A build of a program without an `async` function outside std costs less
-with only the std it reaches checked, however large it is (#5249): it doesn't run on the executor.
-And one whose check starts over many times costs more by the unit, a check alone when it takes over
-twice the rounds of a whole one, so a build or check leaves a note of its rounds in the build cache (`rounds/`) for the
-next. A large program goes by the unit only once such a note says that its last whole check took
-few. The program's own load tells the rest, and
-the two ways load std differently: which it is to be is guessed by words in the root file's text, a
-program guessed wrong is loaded a second time, and the note tells the next one. A debug build by the
-unit links std's prebuilt hook objects as a whole one does, one with `VELT_UNITS=1` or `2` none. One
-whose lowering meets what the unit left out is built again whole-program.
+the unit saves is the check of the std a program reaches, and a build's lowering of it: less than
+reading the unit takes where the program uses few of std's functions. Only a check tells how many,
+so each leaves the number in a note in the build cache (`rounds/`) for the next, and each way has a
+limit of its own (`units_pay/bodies.rs`), as the two count differently: between them a program stays
+with the way it went. One that loads very many of std's modules goes by the unit whatever it uses of
+them, as a whole build or check loads them all. A first build or check, and one after an edit that
+brings the first regular expression or takes the last away (for a build also `JSON.parse` and
+`JSON.stringify`), goes by the program's load: by the unit where its own code has one, or where the
+load has many of std's modules, for a build together with an `async` function outside std, which
+runs on the executor.
+
+One whose check starts over many times costs more by the unit, a check alone when it takes over twice
+the rounds of a whole one, so the note has the rounds too. A large program goes by the unit only once
+such a note says that its last whole check took few. The two ways load std differently: which it is to
+be is guessed by words in the root file's text, a program guessed wrong is loaded a second time, and
+the note tells the next one. A debug build by the unit links std's prebuilt hook objects as a whole one
+does, one with `VELT_UNITS=1` or `2` none. One whose lowering meets what the unit left out is built
+again whole-program.
 
 A check that nothing lowers decodes few of std's bodies, so a small program costs about what it
 does whole: a pass that looks for a rare thing in every body asks the unit instead, whose own
@@ -379,12 +386,20 @@ them with `VELT_UNITS_SHARD=<i>/<n>` and `--ignored`.
 
 #### Packages in std's unit
 
-With `VELT_UNITS_PACKAGES` a program's listed packages (`crates/vpm/src/with_std.rs`,
+A program's listed packages (`crates/vpm/src/with_std.rs`,
 `PackageGraph::stored`) are checked with std, in one unit, before the program (velt_sema
-`units::at`). A program that changes what a package's code was checked with is checked over std's
+`units::at`), where a check or debug build starts from std's unit. `VELT_UNITS_PACKAGES=off` leaves
+them out. That unit is made in the background by the first check or build that lacks it
+(`driver/units_background.rs`), which goes over std's unit meanwhile: about 8 s of work at the lowest
+priority and 26 MB of the cache for each set of package versions and of what a program imports of
+them. A program that changes what a package's code was checked with is checked over std's
 unit alone, its packages with it (`units::fit`): the driver notes that for its next checks
 (`driver/packages_left_out.rs`). A package nobody listed, a path dependency and a checkout with an
-edited file are checked with the program always.
+edited file are checked with the program always. Of the packages in velt's own repository only
+those at the tag of the running velt's own release count (`vpm::with_std::set_release`): two releases may
+have a package under one version with other code, and the tests ran on this one's. So a server whose lock
+is at an older release's tag has its package checked with the program until the lock moves, and a velt
+built from a branch puts none into the unit.
 
 **The key** is std's, and the package's files as the check reads them (`units::disk::packages_key`):
 the files this program loads. Those follow from the entries it imports, so programs with the same

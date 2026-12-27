@@ -109,8 +109,9 @@ fn anything_else_is_refused() {
 
 /// Every prebuilt entry passes, its symbol finds it again, and its module is one that
 /// programs load only on demand (a module the prelude loads has nothing to save; the
-/// executor's are the loader's executor modules, `velt_loader` `more.rs`, and the TLS engine's
-/// come with the TLS client and server).
+/// executor's are the loader's executor modules, `velt_loader` `more.rs`, the TLS engine's
+/// come with the TLS client and server, and that of regular expressions with `RegExp`, which calls
+/// it by role: a program without one loads `pattern.velt` alone, `velt_loader` `globals_tests.rs`).
 #[test]
 fn the_table_s_prebuilt_entries() {
     for (i, h) in HOOKS.iter().enumerate().filter(|(_, h)| h.prebuilt) {
@@ -119,7 +120,8 @@ fn the_table_s_prebuilt_entries() {
         assert!(
             super::super::ON_DEMAND_MODULES.contains(&h.module().as_str())
                 || object_of(h.module_entry, true) == EXECUTOR
-                || TLS_MODULES.contains(&h.module_entry),
+                || TLS_MODULES.contains(&h.module_entry)
+                || h.module_entry == REGEX,
             "{}: {} is not loaded on demand",
             h.name,
             h.module()

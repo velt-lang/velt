@@ -465,6 +465,12 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         .collect();
     std_defs.sort_unstable();
     std_defs.dedup();
+    // (Their information is read: the walk was in them.)
+    let fns = std_defs.iter().filter(|&&i| match &cx.info[i] {
+        DefInfo::Fn(f) => cx.modules[f.module].is_std,
+        _ => false,
+    });
+    crate::timings::note_std_bodies_left(fns.count());
     cx.units_walk.defs = Some(((sizes.0, sizes.1, set.len()), std_defs));
     cx.lazy.units_live_memo = Some((sizes.0, sizes.1, set.clone()));
     set

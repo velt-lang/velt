@@ -1,0 +1,54 @@
+// Handlers that throw, in a program whose check takes a second round: `Handler` throws more than the
+// package's check found, directly and through functions that an array holds.
+import { loudly, Server } from "lib";
+
+class A extends Error {}
+
+class B extends Error {}
+
+function a(): void throws A {
+  throw new A("a");
+}
+
+function b(): void throws B {
+  throw new B("b");
+}
+
+const steps: (() => void)[] = [];
+steps.push(a);
+steps.push(b);
+
+function said(f: () => string): string {
+  try {
+    return f();
+  } catch (e) {
+    return `${e instanceof A ? "A" : e instanceof B ? "B" : "?"} ${(e as Error).message}`;
+  }
+}
+
+const direct = new Server((text: string): string => {
+  if (text == "hi") {
+    throw new A("direct");
+  }
+  return text;
+});
+console.log(said(() => direct.answer("hi")), said(() => direct.answer("ho")));
+
+const through = new Server((text: string): string => {
+  steps[text.length - 1]();
+  return text;
+});
+console.log(said(() => through.answer("x")), said(() => through.answer("xy")));
+try {
+  console.log(through.answer("x"));
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+console.log(
+  said(
+    () => loudly(new Server((t) => t), (t) => {
+      steps[1]();
+      return t;
+    }),
+  ),
+);

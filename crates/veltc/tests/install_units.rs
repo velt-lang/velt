@@ -65,13 +65,15 @@ fn an_installed_toolchain_makes_the_unit_with_packages_once() {
         .success());
     let cache = home.join("cache");
     let units = velt_build_cache::Cache::new(&cache, u64::MAX).own_dir("std-unit");
-    let check = |program: &str| {
+    let check_once = |program: &str| {
         let env = [
             ("VELT_BUILD_CACHE", &*cache.to_string_lossy()),
             ("VELT_UNITS", "always"),
             ("VELT_UNITS_PACKAGES", "all"),
             ("VELT_UNITS_SAY", "1"),
             ("VELT_CACHE_WARM", "on"),
+            // Makers with the priority of any process (tests/unit_makers).
+            ("VELT_UNDER_LOAD", "1"),
             ("CI", ""),
         ];
         let o = velt_with(
@@ -85,9 +87,23 @@ fn an_installed_toolchain_makes_the_unit_with_packages_once() {
         assert!(o.status.success(), "{err}");
         err
     };
+    // The other tests' makers may have the memory for a while.
+    let lacks_memory =
+        |said: &str| said.contains("not made in the background") && said.contains("of memory");
+    let check = |program: &str| {
+        let start = std::time::Instant::now();
+        loop {
+            let said = check_once(program);
+            let never = said.contains("the machine has");
+            if !lacks_memory(&said) || never || start.elapsed().as_secs() > 240 {
+                return said;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    };
     const STARTED: &str = "making the unit in the background";
     let first = check("app");
-    if first.contains("not made in the background") && first.contains("of memory") {
+    if lacks_memory(&first) {
         eprintln!("skipped: {first}");
         return;
     }
@@ -138,6 +154,115 @@ fn an_installed_toolchain_makes_the_unit_with_packages_once() {
         (1, 0),
         "a unit of std alone was made"
     );
+}
+
+/// Two programs with a package of theirs, in two versions, and two without, in one home: each has its
+/// own unit at once, whichever was made before. The first ones' code is generated for them, which
+/// the check that makes their unit is offered from the check before: it finds it is not for it and
+/// checks again, over the unit it has just made.
+#[test]
+fn a_unit_with_packages_leaves_the_toolchain_s_in_use() {
+    let tmp = test_dir::TestDir::new();
+    let Some(prefix) = install(tmp.path()) else {
+        return;
+    };
+    let work = tmp.path().join("work");
+    let put = |path: &str, text: &str| {
+        let path = work.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let manifest = |name: &str, rest: &str| {
+        format!("import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ name: \"{name}\", version: {rest} }};\n")
+    };
+    for (lib, app, version) in [("lib1", "app1", 1), ("lib2", "app2", 2)] {
+        put(
+            &format!("{lib}/package.velt"),
+            &manifest("lib", &format!("\"0.{version}.0\"")),
+        );
+        put(
+            &format!("{lib}/src/lib.velt"),
+            &format!("export function times(n: number): number {{\n  return n * {version};\n}}\n"),
+        );
+        let uses = format!("\"0.1.0\", dependencies: {{ lib: {{ path: \"../{lib}\" }} }}");
+        put(&format!("{app}/package.velt"), &manifest(app, &uses));
+        put(
+            &format!("{app}/main.velt"),
+            "import { times } from \"lib\";\n\nclass Order {\n  constructor(public n: number, public note: string) {}\n}\nconsole.log(JSON.stringify(new Order(times(2), \"n\")));\n",
+        );
+    }
+    put("plain/main.velt", "console.log(1);\n");
+    put(
+        "files/main.velt",
+        "import { existsSync } from \"velt/fs\";\nconsole.log(existsSync(\"x\"));\n",
+    );
+    let home = tmp.path().join("home");
+    let out = prefix.join("lib").join("std-unit");
+    let args = ["cache", "std-unit", "--out", &*out.to_string_lossy()];
+    let off = [("VELT_BUILD_CACHE", "off")];
+    assert!(velt_with(&prefix, &work, &home, &args, &off)
+        .status
+        .success());
+    let cache = home.join("cache");
+    let units = velt_build_cache::Cache::new(&cache, u64::MAX).own_dir("std-unit");
+    let check = |program: &str| {
+        let env = [
+            ("VELT_BUILD_CACHE", &*cache.to_string_lossy()),
+            ("VELT_UNITS", "always"),
+            ("VELT_UNITS_PACKAGES", "all"),
+            ("VELT_UNITS_SAY", "1"),
+            ("VELT_CACHE_WARM", "on"),
+            // Makers with the priority of any process (tests/unit_makers).
+            ("VELT_UNDER_LOAD", "1"),
+            ("CI", ""),
+        ];
+        let dir = work.join(program);
+        let o = velt_with(&prefix, &dir, &home, &["check", "main.velt"], &env);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(o.status.success(), "{program}: {err}");
+        err
+    };
+    let of = |x: &str| {
+        let all = std::fs::read_dir(&units).into_iter().flatten().flatten();
+        all.filter(|e| e.path().extension().is_some_and(|e| e == x))
+            .count()
+    };
+    const STARTED: &str = "making the unit in the background";
+    const WITHOUT: &str = "no unit on disk with the program's packages";
+    let serves = |program: &str| {
+        let said = check(program);
+        assert!(
+            said.contains("std's unit loaded from disk")
+                && !said.contains(WITHOUT)
+                && !said.contains(STARTED),
+            "{program}: {said}"
+        );
+    };
+    serves("plain");
+    for (made, app) in ["app1", "app2"].into_iter().enumerate() {
+        let first = check(app);
+        if first.contains("not made in the background") && first.contains("of memory") {
+            eprintln!("skipped: {first}");
+            return;
+        }
+        // Over std's unit, the toolchain's.
+        assert!(
+            first.contains(STARTED)
+                && first.contains(WITHOUT)
+                && first.contains("std's unit loaded from disk"),
+            "{app}: {first}"
+        );
+        let start = std::time::Instant::now();
+        while of("unit") <= made || of("mark") > 0 {
+            assert!(start.elapsed().as_secs() < 240, "no unit was made");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        serves("plain");
+        serves("files");
+        serves(app);
+    }
+    serves("app1");
+    assert_eq!((of("unit"), of("facts")), (2, 0));
 }
 
 /// A toolchain carries std checked as a unit of its own (`lib/std-unit`, written by
