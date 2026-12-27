@@ -60,97 +60,39 @@ function main() { console.log(a, b); }",
     assert_eq!(places(&err), 1, "{err}");
 }
 
-/// What is no error there is refused, and so is a type parameter that something else says too.
+/// What is no error there is left out too, and so is a type parameter that something else says: the
+/// warning says what is thrown now.
 #[test]
-fn what_is_no_error_is_refused() {
-    for (arg, program) in [
+fn what_is_no_error_is_warned_of_too() {
+    let thrown = "what is thrown is an `Error` from now on";
+    for (arg, no_error, program) in [
         (
             "Promise<number, string>",
+            true,
             "async function f(): Promise<number, string> { return 1; }",
         ),
         (
             "Promise<number, Failed | string>",
+            true,
             "async function f(): Promise<number, Failed | string> { return 1; }",
         ),
         (
             "Promise<T, E>",
+            true,
             "function f<T, E>(p: Promise<T, E>, e: E): void {}",
         ),
         (
-            "Promise<T, E>",
-            "type Load<T, E> = { f: () => Promise<T, E>; last: E };",
+            "Promise<number, Failed>",
+            false,
+            "async function f(): Promise<number, Failed> { return 1; }",
         ),
     ] {
-        let err = err_src(&format!(
-            "class Failed extends Error {{}} {program} function main() {{}}"
+        let said = err_src(&format!(
+            "class Failed extends Error {{}} {program} function main() {{}} const wrong: number = \"\";"
         ));
-        let refused = "error: type `Promise` takes 1 type argument(s) but 2 were supplied";
-        assert!(err.contains(refused), "{arg}: {err}");
-        assert!(!err.contains("warning: "), "{arg}: {err}");
-    }
-}
-
-/// A type parameter of a type that only names errors: the warning is at the declaration, whatever is given
-/// for it, and what is given is an error.
-#[test]
-fn a_type_parameter_of_a_type_may_name_errors() {
-    let types = "class Failed extends Error {}
-class Other extends Error {}
-type Load<T, E> = (n: number) => Promise<T, E>;
-type Loads<E> = { all: Load<number, E>[] };
-interface Store<E> { load: Load<string, E>; get(): Promise<number, E>; }
-class Kept<E> {
-  constructor(public p: Promise<number, E>) {}
-  me(): Kept<E> { return this; }
-}
-";
-    let used = "function f(a: Loads<Failed>, s: Store<never>, k: Kept<Failed>): Kept<Other> { return k.me(); }
-function g<E>(l: Load<number, E>, k: Kept<E>): void { const a: Kept<E> = new Kept(k.p); const b: Kept<E> = new Kept<Other>(k.p); }
-function main() {}
-const wrong: number = \"\";
-";
-    let err = err_src(&format!("{types}{used}"));
-    assert_eq!(places(&err), 3, "{err}");
-    let errors = err.lines().filter(|l| l.contains(": error: ")).count();
-    assert_eq!(errors, 1, "{err}");
-
-    for given in ["string", "Failed | number"] {
-        let err = err_src(&format!(
-            "{types} function f(a: Loads<{given}>): void {{}} function main() {{ f; }}"
-        ));
-        assert!(
-            err.contains("is no error, and this type argument of `Loads`"),
-            "{given}: {err}"
-        );
-    }
-}
-
-/// One that passes its parameter on to a type that keeps a value of it names no error, nor does one of a
-/// method that hides the class's.
-#[test]
-fn a_type_parameter_passed_on_as_a_value_names_no_error() {
-    let refused = "error: type `Promise` takes 1 type argument(s) but 2 were supplied";
-    for (program, ok) in [
-        (
-            "type Box<E> = { v: E }; type A<E> = { b: Box<E>; p: Promise<number, E> };",
-            false,
-        ),
-        (
-            "class C<E> { p: Promise<number, E> | null = null; own<E>(e: E): E { return e; } }",
-            true,
-        ),
-        (
-            "class C<E> { p: Promise<number, E> | null = null; keep(e: E): void {} }",
-            false,
-        ),
-        (
-            "type A<E> = { p: Promise<number, E>; f: <E>(e: E) => E };",
-            true,
-        ),
-    ] {
-        let err = err_src(&format!(
-            "{program} const wrong: number = \"\"; function main() {{}}"
-        ));
-        assert_eq!(!err.contains(refused), ok, "{program}: {err}");
+        assert!(said.contains("no type names its errors"), "{arg}: {said}");
+        assert_eq!(said.contains(thrown), no_error, "{arg}: {said}");
+        let errors = said.lines().filter(|l| l.contains(": error: ")).count();
+        assert_eq!(errors, 1, "{arg}: {said}");
     }
 }

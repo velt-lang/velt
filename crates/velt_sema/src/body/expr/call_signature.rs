@@ -93,16 +93,6 @@ impl FnCx<'_, '_> {
         (!self.cx.ty.has_error(ret)).then_some(ret)
     }
 
-    /// Is `t`, a type argument too many, the errors a function of std was given until it took none
-    /// (`taskScope<i64, never>(…)`): `never`, or a class extending `Error`?
-    fn names_errors(&mut self, t: &ast::TypeExpr) -> bool {
-        if !crate::throws::common::common().types {
-            return false;
-        }
-        let t = self.resolve(t);
-        self.cx.names_only_errors(t)
-    }
-
     /// Explicit `<T, U>` type args fill the trailing `own` slots. Slots they leave out take
     /// their `defaults` (`f<number>()` of `function f<A, B = A[]>()`), as in TypeScript: not
     /// inferred. They may also leave out a type parameter that only says what a callback throws
@@ -137,15 +127,19 @@ impl FnCx<'_, '_> {
                 ),
                 span,
             );
-            let errors = type_args.len() == own + 1
-                && type_args.last().is_some_and(|t| self.names_errors(t));
-            if !errors {
+            // A function of std took the errors of what it is given last until it took none
+            // (`taskScope<i64, never>(…)`).
+            if type_args.len() != own + 1 || !self.cx.took_errors(params) {
                 return self.cx.error(d);
             }
             let note = "leave the last type argument out, and test the error where it is caught (`if (e instanceof MyError)`)";
-            let last = type_args[own].span;
+            let ty = self.resolve(&type_args[own]);
             self.cx
-                .error(crate::error_arguments::warned(last, note.into()));
+                .error_argument(crate::error_arguments::ErrorArgument {
+                    ty,
+                    span: type_args[own].span,
+                    note: note.into(),
+                });
             // The others are what the call is checked with.
             type_args = &type_args[..own];
         }

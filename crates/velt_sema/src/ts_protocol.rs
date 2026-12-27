@@ -11,8 +11,8 @@
 //! and is reported at the user's annotation. Classes' base classes are known once
 //! `collect::shapes` ran, so earlier checks wait until then ([`Ctx::check_deferred_ts_returns`]).
 //! With one error type (`throws::common`) the second argument is TypeScript's `TReturn` alone: what
-//! says "returns nothing", or `never`, is dropped, so is an error there, with a warning, and any other
-//! type is refused, as no type keeps what a generator returns ([`Ctx::check_return_type`]).
+//! says "returns nothing", or `never`, is dropped, so is an error there, or what may be one (an interface, a type parameter), with a
+//! warning, and any other type is refused, as no type keeps what a generator returns ([`Ctx::check_return_type`]).
 //! `IteratorResult<T, TReturn>` has no error slot: a "returns nothing" `TReturn` is dropped and
 //! any other one is an error ([`Ctx::iterator_result_args`]).
 
@@ -77,8 +77,6 @@ pub(crate) struct DeferredArguments {
     pub return_types: Vec<ReturnTypeCheck>,
     /// Those that named a std type's errors (`error_arguments`).
     pub errors: Vec<crate::error_arguments::ErrorArgument>,
-    /// Type parameters of the program's types that only name errors.
-    pub error_params: crate::error_params::ErrorParams,
 }
 
 /// Is `t` a type TypeScript writes for "returns nothing" (`void`, `undefined`, `unknown`,
@@ -252,7 +250,8 @@ impl Ctx<'_> {
     fn check_return_type(&mut self, (write, second, span): ReturnTypeCheck) {
         let of = self.union_members(second).unwrap_or_else(|| vec![second]);
         let error = (of.iter()).any(|&m| crate::error_message::error_class(self, m).is_some());
-        if self.names_only_errors(second) {
+        // An interface or a type parameter could be the error's type too.
+        if self.names_only_errors(second) || self.error_like(second, 0) {
             let note = format!("write `{write}`: every error is an `Error`, and a `catch` tests its class (`if (e instanceof MyError)`)");
             return self.error(crate::error_arguments::warned(span, note));
         }

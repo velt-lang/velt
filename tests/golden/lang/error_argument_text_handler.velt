@@ -1,0 +1,19 @@
+// A handler that asks for a text, as the promise's type once said it rejects with, is given an `Error`:
+// it never runs with it as a text.
+async function read(n: number): Promise<number, string> {
+  if (n > 0) {
+    throw new Error("m");
+  }
+  return 1;
+}
+
+async function main() {
+  const handled = read(1).catch((e: string) => e.length);
+  try {
+    console.log(await handled);
+  } catch (e) {
+    console.log(e instanceof TypeError, e.message, e.cause instanceof Error);
+  }
+}
+
+main();
