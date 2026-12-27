@@ -4,6 +4,10 @@
 // `std_hooks.rs` `sched_tls_listen`), so a program loads the server only when live code can listen
 // with TLS.
 
+// The engine's hooks, demanded in the middle of a check, call the bit methods (the record layer):
+// their module is loaded on use, and an `extend` of the numbers can't be added in the middle of a
+// check, so it is in the first load from here (#4761).
+import "velt/prelude/bits";
 import { IoError } from "velt/io/error";
 import { hookCall, noteStdUse } from "velt/lang/intrinsics";
 import { IoResult } from "velt/native/result";
