@@ -1,0 +1,20 @@
+import { Box } from "lib";
+
+class V {
+  constructor(public n: number) {}
+  toString(): string {
+    return "V" + this.n;
+  }
+  toJSON(): any {
+    return "j" + this.n;
+  }
+}
+
+const v = new V(1);
+console.log(
+  String(new Box(v)),
+  new Box(v).eq(new Box(v)),
+  new Box(v).json(),
+  new Box("s").json(),
+  new Box([v]).json(),
+);
