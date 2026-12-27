@@ -45,6 +45,21 @@ fn renamed(text: &str, from: &str, to: &str) -> String {
     out.trim_end().to_string()
 }
 
+/// `text` with the type `name` (`ns.Name`) written as `own`.
+fn without_namespace(text: &str, name: &str, own: &str) -> String {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find(name) {
+        let (before, after) = (&rest[..i], &rest[i + name.len()..]);
+        let whole = !before.ends_with(|c| word(c) || c == '.') && !after.starts_with(word);
+        out.push_str(before);
+        out.push_str(if whole { own } else { name });
+        rest = after;
+    }
+    out + rest
+}
+
 /// `name` or `name as alias`.
 pub(super) fn rename(name: &str, alias: &str) -> String {
     match name == alias {
@@ -111,11 +126,11 @@ impl<'p, 'a> DeclFile<'p, 'a> {
         } else {
             "declare "
         };
-        let text = with_keyword(&renamed(&it.ts.text, &it.ts.name, name), keyword);
+        let mut text = with_keyword(&renamed(&it.ts.text, &it.ts.name, name), keyword);
         let slot = self.decls.len();
         self.decls.push(String::new());
         for (r, arity) in &it.ts.refs {
-            self.reference(at.0, r, *arity);
+            self.reference_in(at.0, r, *arity, &mut text);
         }
         for (key, fallback) in &it.ts.keys {
             self.key(at.0, key, fallback);
@@ -142,12 +157,44 @@ impl<'p, 'a> DeclFile<'p, 'a> {
             .push(format!("declare type {name}{params} = {to}{params};"));
     }
 
+    /// [`Self::reference`] for a name in the declarations `text`. A type of a namespace import
+    /// (`ns.Name`) loses its namespace there: it is declared or imported here by its own name, or as
+    /// `ns_Name` where that name is another type's.
+    fn reference_in(&mut self, from: usize, name: &str, arity: usize, text: &mut String) {
+        let Some((ns, member)) = name.split_once('.') else {
+            return self.reference(from, name, arity);
+        };
+        let Some(at) = self.package.resolve_in_namespace(from, ns, member) else {
+            // A member of an enum, or of a namespace of TypeScript's.
+            return self.reference(from, ns, 0);
+        };
+        let taken = match self.package.resolve_ref(from, member) {
+            Some(other) => at.as_ref() != Some(&other),
+            None => {
+                let here = at.as_ref().and_then(|at| self.local.get(at));
+                TS_GLOBALS.contains(&member)
+                    || (self.declared.contains_key(member) && here.is_none_or(|l| l != member))
+            }
+        };
+        let own = match taken {
+            true => format!("{ns}_{member}"),
+            false => member.to_string(),
+        };
+        *text = without_namespace(text, name, &own);
+        self.reference_to(at, &own, arity);
+    }
+
     /// Make type name `name`, written in module `from` with `arity` type arguments, resolve
     /// here. A type that is not part of the API (a file's own class in a constructor that
     /// only std calls) is opaque: `unknown`.
     fn reference(&mut self, from: usize, name: &str, arity: usize) {
+        self.reference_to(self.package.resolve_ref(from, name), name, arity);
+    }
+
+    /// [`Self::reference`] for what `name` was found to be.
+    fn reference_to(&mut self, at: Option<DeclAt>, name: &str, arity: usize) {
         let p = self.package;
-        let Some(at) = p.resolve_ref(from, name) else {
+        let Some(at) = at else {
             if !TS_GLOBALS.contains(&name) && !self.declared.contains_key(name) {
                 self.declared.insert(name.to_string(), false);
                 let params: Vec<String> = (0..arity).map(|i| format!("T{i} = unknown")).collect();
@@ -258,7 +305,7 @@ impl<'p, 'a> DeclFile<'p, 'a> {
                         false => m.this_form.clone(),
                     })
                     .collect();
-                let members = match params.first() {
+                let mut members = match params.first() {
                     Some(first) => members.replace(FIRST_PARAM, first),
                     None => members,
                 };
@@ -266,7 +313,7 @@ impl<'p, 'a> DeclFile<'p, 'a> {
                     continue;
                 }
                 for (r, arity) in it.ts.refs.iter().filter(|(r, _)| *r != ext.target) {
-                    self.reference(f, r, *arity);
+                    self.reference_in(f, r, *arity, &mut members);
                 }
                 for (key, fallback) in &it.ts.keys {
                     self.key(f, key, fallback);

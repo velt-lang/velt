@@ -43,7 +43,7 @@ pub(crate) struct TsPrinter<'a> {
     pub(crate) p: &'a Printer<'a>,
     /// The doc comment (Markdown) of the declaration starting at a byte offset; empty if none.
     pub(crate) doc: &'a dyn Fn(u32) -> String,
-    /// The type names the declarations printed so far refer to (a qualified name's first part).
+    /// The type names the declarations printed so far refer to (`ns.Name` as it is written).
     pub(crate) refs: RefCell<BTreeMap<String, usize>>,
     /// The type parameters of the signatures being printed (not references to types).
     pub(crate) scope: RefCell<Vec<String>>,
@@ -715,7 +715,7 @@ impl TsPrinter<'_> {
         let builtin = names.len() == 1
             && (NUMBERS.contains(&names[0]) || names[0] == "bool" || is_transparent(names[0]));
         if !builtin {
-            self.refer(names[0], if names.len() == 1 { args.len() } else { 0 });
+            self.refer(&name, args.len());
         }
         if names.len() == 1 {
             let n = names[0];
