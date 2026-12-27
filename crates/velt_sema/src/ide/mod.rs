@@ -134,18 +134,9 @@ fn analyze(
     loads: Option<crate::Loads>,
     stack_budget: usize,
 ) -> (Analysis, bool, crate::script_locals::Refused) {
-    let global_ns = crate::namespaces::global_namespaces(modules);
-    let (flat, ns_private, ns_diags) = crate::namespaces::flatten(modules);
-    let modules = flat.as_deref().unwrap_or(modules);
-    let looks = crate::to_rewrite::Looks::default();
-    let lifted = crate::generic_arrows::lift(modules, &looks);
-    let modules = lifted.as_ref().map_or(modules, |l| &l.modules[..]);
-    let overloaded = crate::overloads::rewrite(modules);
-    let modules = overloaded.as_ref().map_or(modules, |o| &o.modules[..]);
-    let inits = crate::enum_keys::rewrite(modules, &looks);
-    let modules = inits.as_deref().unwrap_or(modules);
-    let closures = crate::nested_closures::rewrite(modules, &looks);
-    let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
+    // The program `velt check` checks.
+    let rewritten = crate::source_rewrites::of(modules, root, None);
+    let modules = rewritten.modules(modules);
     // The array literals that keep their literal types (`crate::body::kept_literals`).
     let kept = std::cell::RefCell::new(crate::body::kept_literals::Kept::default());
     let strict_catches = std::cell::Cell::new(false);
@@ -164,23 +155,8 @@ fn analyze(
         cx.lazy.check_all = loads.is_none() || modules.get(root).is_some_and(|m| m.is_std);
         cx.lazy.check_only = !cx.lazy.check_all;
         cx.loads = loads;
-        cx.global_namespaces = global_ns.clone();
-        cx.ns_private = ns_private.clone();
-        cx.diags.extend(ns_diags.iter().cloned());
-        if let Some(l) = &lifted {
-            cx.generic_arrow_fns = l.local_fns.clone();
-            cx.generic_arrow_all = l.all_fns.clone();
-            cx.unsafe_arrow_fns = l.unsafe_fns.clone();
-        }
-        if let Some(o) = &overloaded {
-            cx.has_overloads = true;
-            cx.overloaded_methods = o.found.methods.clone();
-        }
-        if let Some(c) = &closures {
-            cx.diags.extend(c.diags.iter().cloned());
-            cx.kept_nested = c.kept.clone();
-            cx.set_closure_groups(&c.groups);
-        }
+        rewritten.install(&mut cx, None);
+        rewritten.note_diags(&mut cx);
         crate::body::kept_literals::assume(&mut cx, &kept.borrow());
         crate::body::expr::catch_as_written::assume(&mut cx, strict_catches.get());
         crate::kept_consts::assume(&mut cx, no_fn_keeps.get());
@@ -190,13 +166,7 @@ fn analyze(
             crate::analyze_bodies(&mut cx);
             crate::global_this::drop_site_errors(&mut cx);
         }
-        if let Some(o) = &overloaded {
-            crate::overloads::report_misfits(
-                &mut cx.diags,
-                &o.found.sig_spans,
-                &o.found.generic_sigs,
-            );
-        }
+        rewritten.check_overloads(&mut cx);
         crate::std_load::report_added(&mut cx);
         cx
     };
@@ -261,6 +231,10 @@ fn analyze(
         }
     }
     let refused = crate::script_locals::refused(&cx, root);
+    if let Some(c) = &rewritten.copied {
+        let renamed = c.renamed.iter().cloned().collect();
+        crate::param_copies::source_names(&mut cx.diags, &renamed);
+    }
     (snapshot::build(cx), retried, refused)
 }
 
