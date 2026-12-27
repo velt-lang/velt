@@ -74,8 +74,8 @@ fn a_class_no_any_reaches_is_called_by_the_program_alone() {
         }
     }
 
-    // A class whose static member an object of it in an `any` gives: known once the bodies are
-    // checked, so the next round has it, one that a view found late starts anyway or its own.
+    // A class whose static member an object of it in an `any` gives: asked for right after the
+    // bodies, so it starts no round of its own.
     let given = |view: &str, read: &str| {
         let before = velt_sema::check_rounds();
         ok_src(&(REACHED.replace("VIEW", view)).replace("READ", read));
@@ -83,5 +83,5 @@ fn a_class_no_any_reaches_is_called_by_the_program_alone() {
     };
     let view = "rename(o);";
     assert_eq!(given(view, "c.constructor.made"), given(view, "c === o"));
-    assert_eq!(given("", "c.constructor.made"), given("", "c === o") + 1);
+    assert_eq!(given("", "c.constructor.made"), given("", "c === o"));
 }

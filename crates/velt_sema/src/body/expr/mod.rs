@@ -112,7 +112,7 @@ mod ctor_any_fits;
 pub(crate) mod ctor_locals;
 mod ctor_name;
 mod ctor_objects;
-pub(crate) use ctor_objects::{finish_class_objects, LateStatics};
+pub(crate) use ctor_objects::{answer_statics, finish_class_objects, LateStatics};
 mod ctor_values;
 pub(super) mod default_args;
 mod differing_objects;
