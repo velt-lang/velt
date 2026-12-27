@@ -133,6 +133,13 @@ export function askAbout(s: usize, object: usize, trace: usize): void {
   m.vset(m.ld(s + REFS), n, 1);
 }
 
+/** The asker holds one reference more to `object`, known to question `s` or not (`trace`: as `askAbout`). */
+export function askerHolds(s: usize, object: usize, trace: usize): void {
+  const n = numberOf(s, object, trace);
+  const refs = m.ld(s + REFS);
+  m.vset(refs, n, m.vat(refs, n) + 1);
+}
+
 /** Finds the answers of question `s` (`isHeld`), all its objects known. */
 export function findHeld(s: usize): void {
   for (let i: usize = 0; i < m.vlen(m.ld(s + OBJECTS)); i++) {

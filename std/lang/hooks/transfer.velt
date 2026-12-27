@@ -65,7 +65,13 @@ const ASIDE: usize = HEAD + 72;
 export const ONE: usize = HEAD + 80;
 /** The object at `ONE`, unmarked, if it is a variable's cell, or 0. */
 export const ONE_CELL: usize = HEAD + 96;
-const BLOCK: usize = HEAD + 104;
+/**
+ * What `xferDone` was told of (transfer_watch.velt): how many cells, and `DONE_CAP` pairs of words for them. As the
+ * transfer ends it is the watched objects' (`releaseWatched`), where there are any.
+ */
+export const DONE: usize = HEAD + 104;
+export const DONE_CAP: usize = 8;
+const BLOCK: usize = HEAD + 240;
 
 /** The program gave it its own `spawn`. */
 export const SPAWNED: usize = 1;
@@ -164,6 +170,9 @@ function releaseDeferred(t: usize): void {
 function finish(t: usize): void {
   st(t + MODE, 0);
   st(t + GIVEN, 0);
+  if (stdUsed("watchedClosures") && ld(t + WATCHES) == 0) {
+    st(t + DONE, 0);
+  }
   clearMap(t);
   releaseDeferred(t);
 }

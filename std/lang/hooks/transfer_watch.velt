@@ -19,6 +19,8 @@ import {
   CAPTURED,
   current,
   deferIn,
+  DONE,
+  DONE_CAP,
   GIVEN,
   HANDED,
   MODE,
@@ -29,8 +31,15 @@ import {
   xferHere,
   xferRecord,
 } from "velt/lang/hooks/transfer";
-import { release } from "#xfer-mem";
-import { askAbout, endQuestion, findHeld, isHeld, question } from "velt/lang/hooks/transfer_held";
+import { release, zeroed } from "#xfer-mem";
+import {
+  askAbout,
+  askerHolds,
+  endQuestion,
+  findHeld,
+  isHeld,
+  question,
+} from "velt/lang/hooks/transfer_held";
 import { holdsEither, ld, lookup, note, st, W } from "velt/lang/hooks/transfer_table";
 
 // Keys of the map that are no object's address, nor one with `WATCHED`.
@@ -46,6 +55,16 @@ const COPIED: usize = 5;
 const WATCHED: usize = 1;
 /** With it: something outside holds the object, not only a ring of its own (transfer_held.velt). */
 const OUTSIDE: usize = 2;
+/** For the number of cells `xferDone` told of. */
+const TOO_MANY: usize = 1000;
+/** In such a cell are counted objects, but no functions. */
+const HOLDS_OBJECTS: usize = 1;
+/** There may be functions in it, which hold variables. */
+const HOLDS_FNS: usize = 2;
+/** No cell that is done with, but one the function goes on using. */
+const IN_USE: usize = 4;
+const HOLDS: usize = 7;
+const DONE_BYTES: usize = W + DONE_CAP * 2 * W;
 
 // A closure's descriptor (velt_vir glue/closure_left.rs): the word of its flags, with how many
 // variables follow above them, the words of its text and of its file's name, and for each variable
@@ -274,6 +293,43 @@ function watch(env: usize, d: usize): void {
   }
 }
 
+/**
+ * The function that spawns doesn't use the variable in `cell` again (`trace`: the cell's trace glue, or 0):
+ * for the transfer under way its reference is as the transfer's own. Nor is what only that cell leads to
+ * held by it. Where there may be some (`holds`: 0, `HOLDS_OBJECTS` or `HOLDS_FNS`) that can't be told apart
+ * from what is in use, as a trace leaves out what can't be part of a cycle, but for the function's own
+ * variables (`IN_USE`, told of last). This only leaves reports out: nothing is let go of.
+ */
+@noInline
+export function xferDone(cell: usize, holds: usize, trace: usize): void {
+  const t = current();
+  const n = ld(t + DONE);
+  if (n >= DONE_CAP) {
+    if (holds != IN_USE) {
+      // No room: nothing is reported.
+      st(t + DONE, TOO_MANY);
+    }
+    return;
+  }
+  const at = t + DONE + W + n * 2 * W;
+  st(at, cell | holds);
+  st(at + W, trace);
+  st(t + DONE, n + 1);
+}
+
+/** Takes what `xferDone` told of out of block `t`: a copy of its words, for `release`, or 0. */
+function doneCells(t: usize): usize {
+  if (ld(t + DONE) == 0) {
+    return 0;
+  }
+  const out = zeroed(DONE_BYTES);
+  for (let i: usize = 0; i < DONE_BYTES; i += W) {
+    st(out + i, ld(t + DONE + i));
+  }
+  st(t + DONE, 0);
+  return out;
+}
+
 /** Lets go of object `p`, watched for `v`. Its drop glue reads it from the word at `at`. */
 function drop(p: usize, v: usize, at: usize): void {
   if ((v & 1) == 0 && (word(v + V_PLACE) & V_LOCKED) != 0) {
@@ -322,6 +378,7 @@ function letGo(p: usize, v: usize): void {
 function releaseWatched(t: usize): void {
   const list = ld(t + ASK);
   const n = ld(t + ASK + W);
+  const done = doneCells(t);
   // Taken out of the block first: the drop glue may transfer a value itself.
   let one = ld(t + ONE) & ~WATCHED;
   const v = ld(t + ONE + W);
@@ -361,8 +418,38 @@ function releaseWatched(t: usize): void {
     up = !up;
   }
   if (one != 0 || left != 0) {
-    leftHeld(t, one, v, list, n);
+    leftHeld(t, one, v, list, n, done);
   }
+  release(done, DONE_BYTES);
+}
+
+/**
+ * What may be in the cells of `done` (`doneCells`) that nothing outside holds, the answers of question `s`
+ * known: 0, `HOLDS_OBJECTS` or `HOLDS_FNS`.
+ */
+function keptIn(s: usize, done: usize, cells: usize): usize {
+  let most: usize = 0;
+  for (let i: usize = 0; i < cells; i++) {
+    const cell = ld(done + W + i * 2 * W);
+    const holds = cell & HOLDS;
+    if (holds != IN_USE && holds > most && !isHeld(s, cell - holds)) {
+      most = holds;
+    }
+  }
+  return most;
+}
+
+/** Is object `p`, watched for `v`, reported if it is held, where a cell of `done` has `kept` in it? */
+function tells(p: usize, v: usize, kept: usize, done: usize): bool {
+  if (kept == 0) {
+    return true;
+  }
+  for (let i: usize = 0; i < ld(done); i++) {
+    if (ld(done + W + i * 2 * W) == (p | IN_USE)) {
+      return true;
+    }
+  }
+  return kept == HOLDS_OBJECTS && ((v & 1) != 0 || (word(v + V_PLACE) & V_CELL) != 0);
 }
 
 /** Asks question `s` about object `p` too, watched for `v`. */
@@ -373,10 +460,18 @@ function askOf(s: usize, p: usize, v: usize): void {
 /**
  * Something else holds the watched objects that are left: `one`, for `v` (0: none), and those among
  * the `n` pairs at `list`. The transfer of block `t` lets go of them and, if something holds one that
- * isn't only what they lead to themselves, of its list, and the first of those is reported.
+ * isn't only what they lead to themselves, or a cell in `done` (`doneCells`), of its list, and the first of
+ * those is reported.
  */
 @noInline
-function leftHeld(t: usize, one: usize, v: usize, list: usize, n: usize): void {
+function leftHeld(
+  t: usize,
+  one: usize,
+  v: usize,
+  list: usize,
+  n: usize,
+  done: usize,
+): void {
   const s = question();
   if (one != 0) {
     askOf(s, one, v);
@@ -387,16 +482,26 @@ function leftHeld(t: usize, one: usize, v: usize, list: usize, n: usize): void {
       askOf(s, ld(at) - WATCHED, ld(at + W));
     }
   }
+  const asks = done == 0 || ld(done) != TOO_MANY;
+  const cells = done != 0 && asks ? ld(done) : 0;
+  for (let i: usize = 0; i < cells; i++) {
+    const at = done + W + i * 2 * W;
+    if ((ld(at) & IN_USE) == 0) {
+      askerHolds(s, ld(at) & ~HOLDS, ld(at + W));
+    }
+  }
   findHeld(s);
+  const kept = keptIn(s, done, cells);
   // All answers before any of them goes.
   const oneHeld = one != 0 && isHeld(s, one);
-  let held = oneHeld ? v : 0;
+  let held = oneHeld && asks && tells(one, v, kept, done) ? v : 0;
   for (let i: usize = 0; i < n; i++) {
     const at = list + i * 2 * W;
     const p = ld(at);
     if ((p & WATCHED) != 0 && isHeld(s, p - WATCHED)) {
       st(at, p | OUTSIDE);
-      held = held == 0 ? ld(at + W) : held;
+      const entry = ld(at + W);
+      held = held == 0 && asks && tells(p - WATCHED, entry, kept, done) ? entry : held;
     }
   }
   endQuestion(s);
@@ -415,6 +520,7 @@ function leftHeld(t: usize, one: usize, v: usize, list: usize, n: usize): void {
     }
   }
   if (held != 0) {
+    release(done, DONE_BYTES);
     release(list, n * 2 * W);
     reportHeld(held);
   }
