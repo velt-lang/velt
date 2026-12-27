@@ -103,7 +103,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // order (#2958), so the first layout that differs is `Refused`'s.
     (
         "golden/std/catch_panic.velt",
-        Kind::Vir("Refused | Error | PanicError::Refused"),
+        Kind::Vir("Refused | std/prelude/errors::Error | std/task/panic::PanicError::Refused"),
     ),
     // No promise: `const b: G = a` makes the sets of `F` and `G` one with variables, so the
     // `catch` around `a(1)` may catch an `E2`; without them `F`'s set is `E1` alone, and the
@@ -175,7 +175,7 @@ const KNOWN: &[(&str, Kind)] = &[
     ),
     (
         "golden/std/bigint_errors.velt",
-        Kind::Vir("Error | RangeError | PanicError::Error"),
+        Kind::Vir("std/prelude/errors::Error | std/prelude/errors::RangeError | std/task/panic::PanicError::std/prelude/errors::Error"),
     ),
     // A generic function type whose result is a `Promise<T>` written without `throws` (#4785):
     // its promise site is a method's result, which has no variable (`throws::promise_vars`).
