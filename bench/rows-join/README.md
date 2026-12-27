@@ -36,3 +36,5 @@ builds by std's unit, which `fit.py` sets against the functions looked at and le
 `j2.sh`: the rows of 3bdd0410ff against 0.6.0 with 38e1086a9d beside them (`lists/table-3bdd0410ff.txt`; `j2+p` is the server by tag), with `regex_server.velt`, a server that reads a file and uses regular expressions (copied to `examples/` of each tree). `first3.py` and `first4.py`: first builds in an empty home and the edit after them (`lists/first-3bdd0410ff.txt`).
 
 `first5.py`: the same with a home warmed by `velt cache warm`; `statw.py`: the stages of one such first build, warmed and empty (`lists/first-warmed-3bdd0410ff.txt`).
+
+`first6.py`, `w7.sh`: first builds with one more server in the warm-up (`warm_pages.velt`) and without, with `log_server.velt` as a second measured server; `statx.py`, `prof.py`: the stages and the passes of lowering of a first build and an edit (`lists/warm-program-3bdd0410ff.txt`: what was found).

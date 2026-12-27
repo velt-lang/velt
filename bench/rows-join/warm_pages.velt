@@ -1,0 +1,55 @@
+// A server of the text files in a folder, shown as pages: its routes, a file's title and links, and
+// what a search finds are read by regular expressions.
+import { serve } from "http-server";
+import { exists, readDir, readFile } from "velt/fs";
+
+type Found = { file: string; line: number; text: string };
+
+function escaped(text: string): string {
+  return text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function page(text: string): string {
+  const title = text.match(/^# (.+)$/m)?.[1] ?? "untitled";
+  const body = escaped(text)
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>')
+    .split(/\n{2,}/)
+    .map((p) => `<p>${p.trim()}</p>`);
+  return `<title>${escaped(title)}</title>${body.join("\n")}`;
+}
+
+async function search(folder: string, word: string): Promise<Found[]> {
+  const found: Found[] = [];
+  const wanted = new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+  for (const file of await readDir(folder)) {
+    if (!/\.(md|txt)$/.test(file)) {
+      continue;
+    }
+    const lines = (await readFile(`${folder}/${file}`)).split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      if (wanted.test(lines[i])) {
+        found.push({ file: file.clone(), line: i + 1, text: lines[i].trim() });
+      }
+    }
+  }
+  return found;
+}
+
+async function main() {
+  const folder = process.env.PAGES ?? ".";
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const url = new URL(req.url);
+    if (url.pathname == "/search") {
+      return Response.json(await search(folder, url.searchParams.get("q") ?? ""));
+    }
+    const name = /^\/([\w-]+)$/.exec(url.pathname)?.[1] ?? "index";
+    const path = `${folder}/${name}.md`;
+    if (!(await exists(path))) {
+      return new Response("no such page", { status: 404 });
+    }
+    const html = page(await readFile(path));
+    return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+  });
+  console.log(`listening on http://127.0.0.1:${server.port}`);
+  server.close();
+}

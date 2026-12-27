@@ -6,7 +6,7 @@ import subprocess,os,sys,json,re,time,resource,shutil,signal,glob,statistics as 
 D='/home/user/b9'; N=int(sys.argv[1]); KINDS=sys.argv[2].split(','); PS=sys.argv[3].split(','); TAG=sys.argv[4] if len(sys.argv)>4 else 'x'
 R=D+'/r060/velt-0.6.0-x86_64-unknown-linux-gnu/bin/velt'; J=os.environ.get('JOIN',D+'/pk/join')+'/bin/velt'
 SIDES=dict(s.split('=') for s in os.environ['SIDES'].split()) if 'SIDES' in os.environ else {'0.6.0':R,'0.6.0b':R,'join':J,'join+p':J}
-P={'http_hello':('examples/http_hello.velt',8080),'todo-api':('examples/todo_api.velt',8090),'chat-server':('bench/chat/velt/server.velt',8124),'regex-server':('examples/regex_server.velt',8070),**{k:(f'small/{k}.velt',0) for k in ('hello','wordfreq','regex','readfile')}}
+P={'http_hello':('examples/http_hello.velt',8080),'todo-api':('examples/todo_api.velt',8090),'chat-server':('bench/chat/velt/server.velt',8124),'regex-server':('examples/regex_server.velt',8070),'log-server':('examples/log_server.velt',8060),**{k:(f'small/{k}.velt',0) for k in ('hello','wordfreq','regex','readfile')}}
 Z=glob.glob(D+'/zighome/cache/zig/*/*/zig')[0]; PROG=D+'/prog'; BINS=(D+'/r060/',D+'/pk/')
 tree=lambda c:f'{D}/T/{c}'; home=lambda c:f'{D}/H/{c}'
 def env(c,p,stats=False):
@@ -58,6 +58,7 @@ def answers(c,p,mark):
     try:
         if p=='http_hello': ok=curl(f'http://127.0.0.1:{port}/')=='Hello, World!'
         elif p=='regex-server': open(w+'/notes.txt','w').write('from 1999 to 2024, 7 times'); ok=curl(f'http://127.0.0.1:{port}/years/12')=='{"page":"12","years":["1999","2024"],"text":"from N to N, N times"}' and curl(f'http://127.0.0.1:{port}/x')=='not found'
+        elif p=='log-server': u=f'http://127.0.0.1:{port}'; curl('-XPUT','-d','a.example  GET /x 200 12ms',u+'/lines'); curl('-XPUT','-d','b.example POST /y 503 90ms',u+'/lines/'); ok=curl('-XPUT','-d','no',u+'/lines')=='not a line' and curl(u+'/counts')=='{"lines":2,"errors":1,"slowest":90,"hosts":["a.example","b.example"]}'
         elif p=='todo-api': ok='"title":"a"' in curl('-XPOST','-H','content-type: application/json','-d','{"title":"a"}',f'http://127.0.0.1:{port}/todos') and '"title":"a"' in curl(f'http://127.0.0.1:{port}/todos')
         else: s=subprocess.run(['python3',PROG+'/bench/chat/smoke.py',str(port)],capture_output=True,text=True,env=dict(os.environ,no_proxy='*')).stdout; ok='56/56 checks passed' in s
         alive=q.poll() is None

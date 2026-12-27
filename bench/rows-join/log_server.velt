@@ -1,0 +1,42 @@
+// A server that takes lines of a log, keeps them in a file, and counts what is in it.
+import { serve } from "http-server";
+import { exists, readFile, writeFile } from "velt/fs";
+
+type Counts = { lines: number; errors: number; slowest: number; hosts: string[] };
+
+function counted(log: string): Counts {
+  const counts: Counts = { lines: 0, errors: 0, slowest: 0, hosts: [] };
+  const seen = new Set<string>();
+  for (const m of log.matchAll(/^(\S+) (GET|POST|PUT) (\S+) (\d{3}) (\d+)ms$/gm)) {
+    counts.lines++;
+    if (m[4].startsWith("5")) {
+      counts.errors++;
+    }
+    counts.slowest = Math.max(counts.slowest, Number(m[5]));
+    if (!seen.has(m[1])) {
+      seen.add(m[1].clone());
+      counts.hosts.push(m[1].clone());
+    }
+  }
+  return counts;
+}
+
+async function main() {
+  const server = await serve({ port: 8060 }, async (req: Request): Promise<Response> => {
+    const path = new URL(req.url).pathname;
+    const log = (await exists("access.log")) ? await readFile("access.log") : "";
+    if (req.method == "PUT" && /^\/lines\/?$/i.test(path)) {
+      const line = (await req.text()).replace(/\s+/g, " ").trim();
+      if (line.search(/ \d+ms$/) < 0) {
+        return new Response("not a line", { status: 422 });
+      }
+      await writeFile("access.log", `${log}${line}\n`);
+      return new Response(null, { status: 204 });
+    }
+    if (path == "/counts") {
+      return Response.json(counted(log));
+    }
+    return new Response("try /counts", { status: 404 });
+  });
+  console.log(`listening on http://127.0.0.1:${server.port}`);
+}

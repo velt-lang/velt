@@ -1,0 +1,92 @@
+ONE MORE WARM-UP PROGRAM: IT DOESN'T HELP ENOUGH. No pull request. But the cause of the slow first build has a name now.
+3bdd0410ff as it is / with the program, against the released 0.6.0 (twice), warmed homes, 9 rounds in turn, first build, medians, ms:
+                 0.6.0       as it is        with the program
+ regex-server    785/757     914 (+19 %)     883 (+15 %)     31 of 143 ms won
+ log-server      756/740     879 (+17 %)     863 (+15 %)     16 of 130 ms won
+ http_hello      746/733     644 (-13 %)     651 (-12 %)
+ todo-api        761/778     722 (-6 %)      728 (-5 %)
+log-server is my second one (matchAll, search, test, replace, and it writes a file): it has the same fault, so this is no quirk of one program. The edits after the first build are not worse with the program. Warm-up: 6.5-6.7 s -> 8.0-8.1 s (0.6.0 about 9.5-10 s); cache 41 MB -> 41 MB (10 files more). Less than half won, so by the rule set before: left.
+The program does what it should: regex-server's functions missing from the cache go 284 -> 67, compiling 53 -> 25 ms. The rest isn't compiling.
+
+WHERE THE LOWERING GOES (VELT_LOWER_PROFILE=1, one build each): the first build lowers the WHOLE program THREE times.
+ regex-server first:  pass 0 99.6 ms, pass 1 90.8 ms, pass 2 90.2 ms    (log-server 101.4, 93.7, 95.5)
+ http_hello first:    pass 0 82.7 ms, pass 1 80.8 ms                    (two)
+ an edit after:       one pass, 134 ms: the build before left what it learned (the seed in the build cache)
+ 0.6.0:               two passes, 74 + 69 ms, first build and edit alike, and a small program of 440 functions before them (24 ms)
+Pass 2 has ONE reason, the same in both servers: pass 1 finds out late that a class is counted:
+  "pass 1 found: 1 classes: std/text/regex/regexp_match::RegExpMatch; 1 types: Option<string>[]; 1 inside: Option<string>[]"
+So a server with a regular expression whose match it keeps pays one pass, about 90 ms, for a fact about std that never changes. If pass 0 knew it (or it were in what pass 0 starts from), the third pass should fall away: with the program in the warm-up too, the first build would come to about +3 % by this count. That is arithmetic, NOT tried, and it is build code in velt_vir (lower/passes.rs, boxing/seed*), beyond this order. Why pass 0, which takes facts only, misses it, I haven't looked for.
+
+All exit codes 0, every server run and asked after its first build, the unit loaded in 9 of 9. My first start of this run stopped before any round, as my program named a function that doesn't exist; it was mended and shown to serve before the run above.
+Sun Dec 27 13:18:01 UTC 2026
+ 13:18:01 up  8:45,  0 user,  load average: 2.21, 1.42, 1.15
+0.6.0 a warm-up alone: 10.4 s, then background 0.0 s
+0.6.0 a warm-up alone: 10.7 s, then background 0.0 s
+0.6.0 the warmed home: 16 MB; 494 files
+0.6.0 warmed in 9.9 s, then background 0.0 s; files over 20 MB: [] said: velt: warmed the build cache with 20 programs in 9.9s / 
+0.6.0b a warm-up alone: 9.9 s, then background 0.0 s
+0.6.0b a warm-up alone: 9.6 s, then background 0.0 s
+0.6.0b the warmed home: 16 MB; 494 files
+0.6.0b warmed in 9.5 s, then background 0.0 s; files over 20 MB: [] said: velt: warmed the build cache with 20 programs in 9.5s / 
+j2 a warm-up alone: 6.7 s, then background 2.6 s
+j2 a warm-up alone: 6.5 s, then background 2.8 s
+j2 the warmed home: 41 MB; 1533 files
+j2 warmed in 6.7 s, then background 2.6 s; files over 20 MB: [('.velt/build-cache/v5/std-unit/own/cc145ee083a2d40a-e6679a5b8f4e3120c03d91cef3f0c972.unit', 26872471)] said: velt: std's unit is on disk (0.1s) / velt: warmed the build cache with 20 programs in 6.5s / 
+j2w a warm-up alone: 8.0 s, then background 2.2 s
+j2w a warm-up alone: 8.1 s, then background 2.2 s
+j2w the warmed home: 41 MB; 1543 files
+j2w warmed in 8.1 s, then background 2.0 s; files over 20 MB: [('.velt/build-cache/v5/std-unit/own/cc145ee083a2d40a-e6679a5b8f4e3120c03d91cef3f0c972.unit', 26872471)] said: velt: std's unit is on disk (0.1s) / velt: warmed the build cache with 21 programs in 7.9s / 
+regex-serverfirst build, warmed home          0.6.0   785.0 (733.6..827.1)   0.6.0b   757.2 (737.4..780.3)   j2   914.2 (867.3..929.5)   j2w   882.8 (856.7..918.4)
+regex-server  velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   j2     0.0 (0.0..0.0)   j2w     0.0 (0.0..0.0)
+regex-serveran edit 0.5 s later               0.6.0   677.6 (646.4..722.6)   0.6.0b   689.2 (619.7..706.0)   j2   661.7 (650.2..677.9)   j2w   652.4 (635.5..680.9)
+regex-server  background work done after, s   0.6.0     1.9 (1.8..1.9)   0.6.0b     1.9 (1.8..1.9)   j2     2.0 (2.0..2.0)   j2w     2.0 (1.9..2.0)
+regex-serveran edit after that                0.6.0   670.3 (653.3..729.6)   0.6.0b   671.0 (600.0..714.3)   j2   657.6 (645.1..697.3)   j2w   653.0 (637.2..672.9)
+regex-server  by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   j2     1.0 (1.0..1.0)   j2w     1.0 (1.0..1.0)
+log-server first build, warmed home          0.6.0   755.9 (690.1..810.2)   0.6.0b   740.4 (682.8..790.3)   j2   878.6 (818.5..933.0)   j2w   862.5 (792.1..891.7)
+log-server   velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   j2     0.0 (0.0..0.0)   j2w     0.0 (0.0..0.0)
+log-server an edit 0.5 s later               0.6.0   651.7 (631.2..684.7)   0.6.0b   642.1 (611.8..697.3)   j2   616.9 (589.5..671.9)   j2w   631.0 (595.8..672.0)
+log-server   background work done after, s   0.6.0     1.8 (1.8..1.9)   0.6.0b     1.8 (1.7..1.9)   j2     1.9 (1.8..2.0)   j2w     1.9 (1.8..2.0)
+log-server an edit after that                0.6.0   645.9 (616.8..677.0)   0.6.0b   638.5 (617.8..690.6)   j2   631.1 (580.3..686.7)   j2w   630.1 (591.2..662.3)
+log-server   by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   j2     1.0 (1.0..1.0)   j2w     1.0 (1.0..1.0)
+http_hello first build, warmed home          0.6.0   746.2 (708.5..780.3)   0.6.0b   732.5 (723.8..770.4)   j2   643.7 (614.1..669.1)   j2w   650.6 (625.2..690.5)
+http_hello   velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   j2     0.0 (0.0..0.0)   j2w     0.0 (0.0..0.0)
+http_hello an edit 0.5 s later               0.6.0   660.1 (635.4..676.0)   0.6.0b   653.7 (627.0..670.4)   j2   565.4 (549.6..595.9)   j2w   567.9 (546.3..593.9)
+http_hello   background work done after, s   0.6.0     1.8 (1.8..1.9)   0.6.0b     1.8 (1.8..1.9)   j2     1.6 (1.6..1.7)   j2w     1.6 (1.6..1.7)
+http_hello an edit after that                0.6.0   656.3 (635.4..671.8)   0.6.0b   651.8 (631.2..666.3)   j2   566.6 (551.2..578.0)   j2w   559.7 (551.2..592.5)
+http_hello   by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   j2     1.0 (1.0..1.0)   j2w     1.0 (1.0..1.0)
+todo-api   first build, warmed home          0.6.0   760.5 (730.0..811.8)   0.6.0b   778.4 (736.7..837.8)   j2   722.4 (685.6..810.0)   j2w   728.0 (702.5..808.2)
+todo-api     velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   j2     0.0 (0.0..0.0)   j2w     0.0 (0.0..0.0)
+todo-api   an edit 0.5 s later               0.6.0   679.9 (654.4..722.0)   0.6.0b   672.5 (652.1..768.9)   j2   615.4 (597.1..667.7)   j2w   612.5 (576.5..648.7)
+todo-api     background work done after, s   0.6.0     1.9 (1.8..2.0)   0.6.0b     1.9 (1.8..2.0)   j2     1.8 (1.7..1.9)   j2w     1.8 (1.7..1.9)
+todo-api   an edit after that                0.6.0   682.7 (676.4..734.2)   0.6.0b   668.9 (647.3..797.1)   j2   613.4 (597.3..666.0)   j2w   604.0 (595.3..644.9)
+todo-api     by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   j2     1.0 (1.0..1.0)   j2w     1.0 (1.0..1.0)
+regex-server first build j2 unit loaded: {'26872471': 9}
+regex-server at once j2 unit loaded: {'26872471': 9}
+regex-server after j2 unit loaded: {'26872471': 9}
+regex-server first build j2w unit loaded: {'26872471': 9}
+regex-server at once j2w unit loaded: {'26872471': 9}
+regex-server after j2w unit loaded: {'26872471': 9}
+log-server first build j2 unit loaded: {'26872471': 9}
+log-server at once j2 unit loaded: {'26872471': 9}
+log-server after j2 unit loaded: {'26872471': 9}
+log-server first build j2w unit loaded: {'26872471': 9}
+log-server at once j2w unit loaded: {'26872471': 9}
+log-server after j2w unit loaded: {'26872471': 9}
+http_hello first build j2 unit loaded: {'26872471': 9}
+http_hello at once j2 unit loaded: {'26872471': 9}
+http_hello after j2 unit loaded: {'26872471': 9}
+http_hello first build j2w unit loaded: {'26872471': 9}
+http_hello at once j2w unit loaded: {'26872471': 9}
+http_hello after j2w unit loaded: {'26872471': 9}
+todo-api first build j2 unit loaded: {'26872471': 9}
+todo-api at once j2 unit loaded: {'26872471': 9}
+todo-api after j2 unit loaded: {'26872471': 9}
+todo-api first build j2w unit loaded: {'26872471': 9}
+todo-api at once j2w unit loaded: {'26872471': 9}
+todo-api after j2w unit loaded: {'26872471': 9}
+FIRST5END
+ 13:26:07 up  8:53,  0 user,  load average: 1.17, 1.42, 1.30
+Sun Dec 27 13:26:07 UTC 2026
+W7END
+
+[exited with code 0]
