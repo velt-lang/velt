@@ -140,6 +140,13 @@ pub(crate) struct Writer {
     aside: Option<content::Asides>,
 }
 
+/// How many bytes `v` takes, encoded.
+pub(crate) fn encoded_len<T: Codec>(v: &T, w: &mut Writer) -> usize {
+    let at = w.out.len();
+    v.enc(w);
+    w.out.len() - at
+}
+
 impl Writer {
     pub(crate) fn new() -> Writer {
         Writer {

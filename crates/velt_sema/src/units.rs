@@ -374,12 +374,12 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
     // The app's bodies see std's modes as declared, as in a whole-program check (`modes`).
     cx.unit_sums.declared_now = cx.units_stage == Stage::App;
     crate::timings::pass("units: app", || {
-        crate::script_tdz::check(cx);
+        crate::timings::pass("app: script_tdz", || crate::script_tdz::check(cx));
         // In one context the program's definitions may have moved since the round before: the
         // seeds follow them before a signature reads its sets (#5340).
         cx.move_seed_defs(cx.info.len());
-        let from = crate::collect::collect_app(cx, &app);
-        crate::std_known::plan_unit(cx);
+        let from = crate::timings::pass("app: collect_app", || crate::collect::collect_app(cx, &app));
+        crate::timings::pass("app: std_known::plan_unit", || crate::std_known::plan_unit(cx));
         cx.collected_defs = cx.defs.len();
         cx.move_hints(from.defs as usize);
         crate::body::iface_defaults(cx, from.defs);
@@ -388,21 +388,21 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         // What a check that expects views demands, as a whole-program check does before its
         // bodies (`Proxy`'s module itself is loaded by the walk, `live_units`).
         crate::object_view_demand::demand_proxy(cx);
-        crate::field_inference::infer(cx);
+        crate::timings::pass("app: field_inference", || crate::field_inference::infer(cx));
         if crate::field_inference::starts_over(cx) || cx.load_refused() {
             return;
         }
         let (began, first) = (std::time::Instant::now(), from.defs);
-        crate::body::check_added(cx, from);
+        crate::timings::pass("app: check_added", || crate::body::check_added(cx, from));
         crate::fork_trial::bodies(cx, first, began.elapsed());
         // Before std's glue is looked for, a walk over what the program reaches.
-        crate::expansive_types::check_early(cx);
+        crate::timings::pass("app: expansive_types", || crate::expansive_types::check_early(cx));
         if cx.objects.endless {
             return;
         }
         crate::view_refusal::early_fills::decide(cx);
-        glue::check(cx, from.defs);
-        crate::body::finish_bodies(cx, from.defs);
+        crate::timings::pass("app: glue::check", || glue::check(cx, from.defs));
+        crate::timings::pass("app: finish_bodies", || crate::body::finish_bodies(cx, from.defs));
         crate::field_inference::converted_partials(cx);
     });
     cx.unit_sums.declared_now = false;

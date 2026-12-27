@@ -120,6 +120,71 @@ pub(crate) fn run(cx: &mut Ctx, name: &str, n: usize, before: impl Fn(&mut Ctx),
     }
 }
 
+/// The share of a child that runs a whole pass: how many share, which one it is, and whether the
+/// lists of `lazy_std::walked` are shared out as well as those of `Ctx::unit_fns`.
+static SHARE: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+
+/// Is function `i` of this process's share?
+pub(crate) fn mine(i: usize) -> bool {
+    let n = SHARE[0].load(Relaxed);
+    n < 2 || i % n == SHARE[1].load(Relaxed)
+}
+
+/// [`mine`], in a list of `lazy_std::walked`.
+pub(crate) fn mine_walked(cx: &Ctx, i: usize) -> bool {
+    SHARE[2].load(Relaxed) == 0 || mine(i) || !matches!(cx.info.get(i), Some(crate::defs::DefInfo::Fn(_)))
+}
+
+/// The pass `f`, run by children of which each has its share of the functions, before it is run.
+pub(crate) fn pass(cx: &mut Ctx, name: &str, f: impl Fn(&mut Ctx)) {
+    if std::env::var_os("VELT_FORK_PASSES").is_none() || SHARE[0].load(Relaxed) != 0 {
+        return;
+    }
+    let mut out = format!("fork-pass: {name}");
+    for (procs, walked) in [(1, 0), (2, 1), (4, 0), (4, 1)] {
+        let mut times: Vec<u64> = (0..3)
+            .map(|_| {
+                let size = std::mem::size_of::<Shared>();
+                let at = unsafe { mmap(std::ptr::null_mut(), size, 3, 0x21, -1, 0) };
+                assert!(at as isize != -1, "ICE: no shared memory");
+                let shared = unsafe { &*(at as *const Shared) };
+                let start = wall();
+                let pids: Vec<i32> = (0..procs)
+                    .map(|w| {
+                        let pid = unsafe { fork() };
+                        assert!(pid >= 0, "ICE: no fork");
+                        if pid == 0 {
+                            SHARE[0].store(procs, Relaxed);
+                            SHARE[1].store(w, Relaxed);
+                            SHARE[2].store(walked, Relaxed);
+                            let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(cx)));
+                            shared.ended[w].store(wall(), Relaxed);
+                            unsafe { _exit(i32::from(ok.is_err())) }
+                        }
+                        pid
+                    })
+                    .collect();
+                let mut bad = false;
+                for p in pids {
+                    let mut status = 0;
+                    unsafe { waitpid(p, &mut status, 0) };
+                    bad |= status != 0;
+                }
+                let last = (0..procs).map(|w| shared.ended[w].load(Relaxed)).max().unwrap_or(0);
+                unsafe { munmap(at, size) };
+                if bad { u64::MAX } else { last.saturating_sub(start) }
+            })
+            .collect();
+        times.sort_unstable();
+        let kind = if walked == 1 { "w" } else { "" };
+        out += &match times[1] {
+            u64::MAX => format!(" | N={procs}{kind} failed"),
+            t => format!(" | N={procs}{kind} {:.1}", t as f64 / 1e6),
+        };
+    }
+    eprintln!("{out}");
+}
+
 /// Every body this check has checked, checked again. `first`: how long the first time took.
 pub(crate) fn bodies(cx: &mut Ctx, from: u32, first: std::time::Duration) {
     if !on() {
@@ -141,6 +206,13 @@ pub(crate) fn bodies(cx: &mut Ctx, from: u32, first: std::time::Duration) {
     fns.sort_by_key(|f| std::cmp::Reverse(f.0));
     let bytes: usize = fns.iter().map(|f| f.0).sum();
     eprintln!("fork-trial: check_bodies itself took {:.1} ms; {} bodies, {bytes} bytes of source, the largest {}; defs {}", first.as_secs_f64() * 1e3, fns.len(), fns.first().map_or(0, |f| f.0), cx.defs.len());
+    let (t, mut w) = (std::time::Instant::now(), crate::units::codec::Writer::new());
+    let mut sizes: Vec<usize> = (fns.iter())
+        .map(|f| crate::units::codec::encoded_len(&cx.defs[f.1 .0 as usize], &mut w))
+        .collect();
+    sizes.sort_unstable();
+    let sum: usize = sizes.iter().sum();
+    eprintln!("fork-trial: the checked bodies encoded: {sum} bytes, median {}, largest {}, in {:.1} ms", sizes.get(sizes.len() / 2).unwrap_or(&0), sizes.last().unwrap_or(&0), t.elapsed().as_secs_f64() * 1e3);
     let warm = std::env::var_os("VELT_FORK_EMPTY").is_none();
     run(cx, "bodies", fns.len(), |cx| if !warm { forget(cx) }, |cx, i| {
         let d = fns[i].1;

@@ -170,15 +170,20 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     // Set once the object copies' check below has run (`Ctx::copies_checked`); a context copied
     // from std's unit may carry its stage's.
     cx.copies_checked = false;
+    crate::fork_trial::pass(cx, "global_this::check_sites", |cx| { let _ = global_this::check_sites(cx); });
     timings::pass("global_this::check_sites", || global_this::check_sites(cx));
     // Before the passes that read conversions, and after every body is made.
+    crate::fork_trial::pass(cx, "fits_made::strip_unmade", |cx| { let _ = crate::fits_made::strip_unmade(cx); });
     timings::pass("fits_made::strip_unmade", || {
         crate::fits_made::strip_unmade(cx)
     });
+    crate::fork_trial::pass(cx, "module_scripts::declare", |cx| { let _ = module_scripts::declare(cx); });
     timings::pass("module_scripts::declare", || module_scripts::declare(cx));
+    crate::fork_trial::pass(cx, "any_defaults::arrows", |cx| { let _ = crate::any_defaults::arrows::default_fns(cx); });
     timings::pass("any_defaults::arrows", || {
         crate::any_defaults::arrows::default_fns(cx)
     });
+    crate::fork_trial::pass(cx, "make_dynamic_impls", |cx| { let _ = body::expr::dynamic_fn_views::make_dynamic_impls(cx); });
     timings::pass("make_dynamic_impls", || {
         body::expr::dynamic_fn_views::make_dynamic_impls(cx)
     });
@@ -189,25 +194,35 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     // The setters of an interface written through one its values convert to are made too, before the
     // errors they throw are inferred (`throws::groups`).
     cx.upcast_writes();
+    crate::fork_trial::pass(cx, "iface_method_values::check", |cx| { let _ = crate::iface_method_values::check(cx); });
     timings::pass("iface_method_values::check", || {
         crate::iface_method_values::check(cx)
     });
+    crate::fork_trial::pass(cx, "any_nested_unions::check", |cx| { let _ = crate::body::expr::any_nested_unions::check(cx); });
     timings::pass("any_nested_unions::check", || {
         crate::body::expr::any_nested_unions::check(cx)
     });
+    crate::fork_trial::pass(cx, "check_adapter_writes", |cx| { let _ = cx.check_adapter_writes(); });
     timings::pass("check_adapter_writes", || cx.check_adapter_writes());
+    crate::fork_trial::pass(cx, "check_adapted_array_reads", |cx| { let _ = cx.check_adapted_array_reads(); });
     timings::pass("check_adapted_array_reads", || {
         cx.check_adapted_array_reads()
     });
+    crate::fork_trial::pass(cx, "absent_fields::check", |cx| { let _ = absent_fields::check(cx); });
     timings::pass("absent_fields::check", || absent_fields::check(cx));
+    crate::fork_trial::pass(cx, "ctor_reads::check", |cx| { let _ = crate::ctor_reads::check(cx); });
     timings::pass("ctor_reads::check", || crate::ctor_reads::check(cx));
+    crate::fork_trial::pass(cx, "undefined_tests::strip_unless_needed", |cx| { let _ = crate::undefined_tests::strip_unless_needed(cx); });
     timings::pass("undefined_tests::strip_unless_needed", || {
         crate::undefined_tests::strip_unless_needed(cx)
     });
+    crate::fork_trial::pass(cx, "fresh_returns::check", |cx| { let _ = fresh_returns::check(cx); });
     timings::pass("fresh_returns::check", || fresh_returns::check(cx));
+    crate::fork_trial::pass(cx, "generic_override_sites::check", |cx| { let _ = generic_override_sites::check(cx); });
     timings::pass("generic_override_sites::check", || {
         generic_override_sites::check(cx)
     });
+    crate::fork_trial::pass(cx, "generic_fns::mark_shared_values", |cx| { let _ = generic_fns::mark_shared_values(cx); });
     timings::pass("generic_fns::mark_shared_values", || {
         generic_fns::mark_shared_values(cx)
     });
@@ -219,12 +234,16 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
         return;
     }
     // After the cycles: it carries calls and conversions through instantiations.
+    crate::fork_trial::pass(cx, "any_iface_sites::check", |cx| { let _ = any_iface_sites::check(cx); });
     timings::pass("any_iface_sites::check", || any_iface_sites::check(cx));
+    crate::fork_trial::pass(cx, "added_define_fns::check", |cx| { let _ = added_define_fns::check(cx); });
     timings::pass("added_define_fns::check", || added_define_fns::check(cx));
     // Before the passes that read instantiated types: deferred types reduced per instance.
+    crate::fork_trial::pass(cx, "type_level::instances::reach", |cx| { let _ = type_level::instances::reach(cx); });
     timings::pass("type_level::instances::reach", || {
         type_level::instances::reach(cx)
     });
+    crate::fork_trial::pass(cx, "hooks::check_shapes", |cx| { let _ = hooks::check_shapes(cx); });
     timings::pass("hooks::check_shapes", || hooks::check_shapes(cx));
     body::lazy_std::finish_live(cx);
     let before = error_count(cx);
@@ -232,6 +251,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     units::app_reads_shared(cx);
     crate::gpu::share_params(cx);
     cx.body_errors = crate::rounds::plain_errors(&cx.diags);
+    crate::fork_trial::pass(cx, "ownership_passes", |cx| { let _ = ownership_passes(cx); });
     let sites = timings::pass("ownership_passes", || ownership_passes(cx));
     if cx.fn_sites.again() {
         return;
@@ -244,13 +264,16 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     // Conversions are all made: a check below widens no layout (`collect::extended_layouts`).
     cx.objects.layouts.sealed = true;
     layout_merge::check_looks(cx);
+    crate::fork_trial::pass(cx, "object_copies::check", |cx| { let _ = object_copies::check(cx); });
     timings::pass("object_copies::check", || object_copies::check(cx));
     cx.copies_checked = true;
     timings::pass("fn_hiding::check", || {
         let sites = sites.map(|(uses, defs)| fn_hiding::Sites::found(cx, uses, defs));
         fn_hiding::check(cx, sites.unwrap_or_default())
     });
+    crate::fork_trial::pass(cx, "replaced_holders::check", |cx| { let _ = replaced_holders::check(cx); });
     timings::pass("replaced_holders::check", || replaced_holders::check(cx));
+    crate::fork_trial::pass(cx, "gpu::check", |cx| { let _ = crate::gpu::check(cx); });
     timings::pass("gpu::check", || crate::gpu::check(cx));
     kept_const_reads::at_uses(cx);
     cx.module_slots = module_state::order(cx);
@@ -264,14 +287,18 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
 /// closure or `const me = this` borrowing ([`retry_sharing`]). The instantiation sites it found, and
 /// how many definitions there were then; `None` when the program is checked again anyway.
 fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::Uses)>, usize)> {
+    crate::fork_trial::pass(cx, "ownership::demote_local_closures", |cx| { let _ = ownership::demote_local_closures(cx); });
     timings::pass("ownership::demote_local_closures", || {
         ownership::demote_local_closures(cx)
     });
+    crate::fork_trial::pass(cx, "ownership::infer_local_async", |cx| { let _ = ownership::infer_local_async(cx); });
     timings::pass("ownership::infer_local_async", || {
         ownership::infer_local_async(cx)
     });
+    crate::fork_trial::pass(cx, "ownership::infer_modes", |cx| { let _ = ownership::infer_modes(cx); });
     timings::pass("ownership::infer_modes", || ownership::infer_modes(cx));
     let (before, at) = (error_count(cx), cx.diags.len());
+    crate::fork_trial::pass(cx, "throws::infer_all", |cx| { let _ = throws::infer_all(cx); });
     timings::pass("throws::infer_all", || throws::infer_all(cx));
     // What throws doesn't depend on what a closure borrows: another check that shares reports
     // the same.
@@ -283,18 +310,22 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     }
     // It only reports, so not for a program checked again; its errors go before those of the throws.
     let known = cx.diags.len();
+    crate::fork_trial::pass(cx, "ownership::check_crossing_changes", |cx| { let _ = ownership::check_crossing_changes(cx); });
     timings::pass("ownership::check_crossing_changes", || {
         ownership::check_crossing_changes(cx)
     });
     let crossing = cx.diags.split_off(known);
     cx.diags.splice(at..at, crossing);
+    crate::fork_trial::pass(cx, "hooks::check_throws", |cx| { let _ = hooks::check_throws(cx); });
     timings::pass("hooks::check_throws", || hooks::check_throws(cx));
     crate::error_message::check_throws(cx);
     decorators::export_throws(cx);
+    crate::fork_trial::pass(cx, "record_keys::check_instantiations", |cx| { let _ = record_keys::check_instantiations(cx); });
     let uses = timings::pass("record_keys::check_instantiations", || {
         record_keys::check_instantiations(cx)
     });
     let defs = cx.defs.len();
+    crate::fork_trial::pass(cx, "json::check_json_types", |cx| { let _ = json::check_json_types(cx); });
     timings::pass("json::check_json_types", || json::check_json_types(cx));
     timings::pass("struct_tuples::check_instantiations", || {
         struct_tuples::check_instantiations(cx);
@@ -302,19 +333,26 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
         struct_tuples::check_field_writes(cx, &uses);
         struct_tuples::check_proxy_targets(cx, &uses)
     });
+    crate::fork_trial::pass(cx, "undefined_args::check_instantiations", |cx| { let _ = undefined_args::check_instantiations(cx); });
     timings::pass("undefined_args::check_instantiations", || {
         undefined_args::check_instantiations(cx)
     });
+    crate::fork_trial::pass(cx, "ownership::check_leases", |cx| { let _ = ownership::check_leases(cx); });
     timings::pass("ownership::check_leases", || ownership::check_leases(cx));
+    crate::fork_trial::pass(cx, "ownership::soften_moves", |cx| { let _ = ownership::soften_moves(cx); });
     timings::pass("ownership::soften_moves", || ownership::soften_moves(cx));
+    crate::fork_trial::pass(cx, "ownership::validate_moves", |cx| { let _ = ownership::validate_moves(cx); });
     timings::pass("ownership::validate_moves", || {
         ownership::validate_moves(cx)
     });
+    crate::fork_trial::pass(cx, "moves::check_all", |cx| { let _ = moves::check_all(cx); });
     let moved = timings::pass("moves::check_all", || moves::check_all(cx));
     timings::pass("ownership::clone_reused", || {
         ownership::clone_reused(cx, &moved.reused);
     });
+    crate::fork_trial::pass(cx, "atomic_copies::check", |cx| { let _ = atomic_copies::check(cx); });
     timings::pass("atomic_copies::check", || atomic_copies::check(cx));
+    crate::fork_trial::pass(cx, "thread_locals::check", |cx| { let _ = thread_locals::check(cx); });
     timings::pass("thread_locals::check", || thread_locals::check(cx));
     timings::pass("ownership::box_cells", || {
         ownership::box_cells(cx, &moved.boxed);
@@ -324,22 +362,29 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
             }
         }
     });
+    crate::fork_trial::pass(cx, "ownership::check_exclusive", |cx| { let _ = ownership::check_exclusive(cx); });
     timings::pass("ownership::check_exclusive", || {
         ownership::check_exclusive(cx)
     });
+    crate::fork_trial::pass(cx, "ownership::check_boundaries", |cx| { let _ = ownership::check_boundaries(cx); });
     timings::pass("ownership::check_boundaries", || {
         ownership::check_boundaries(cx)
     });
+    crate::fork_trial::pass(cx, "ownership::check_spawned_changes", |cx| { let _ = ownership::check_spawned_changes(cx); });
     timings::pass("ownership::check_spawned_changes", || {
         ownership::check_spawned_changes(cx)
     });
+    crate::fork_trial::pass(cx, "ownership::check_changes_after_handover", |cx| { let _ = ownership::check_changes_after_handover(cx); });
     timings::pass("ownership::check_changes_after_handover", || {
         ownership::check_changes_after_handover(cx)
     });
+    crate::fork_trial::pass(cx, "ownership::check_locked", |cx| { let _ = ownership::check_locked(cx); });
     let weak = timings::pass("ownership::check_locked", || ownership::check_locked(cx));
+    crate::fork_trial::pass(cx, "ownership::record_changed_captures", |cx| { let _ = ownership::record_changed_captures(cx); });
     timings::pass("ownership::record_changed_captures", || {
         ownership::record_changed_captures(cx)
     });
+    crate::fork_trial::pass(cx, "ownership::check_many_threads", |cx| { let _ = ownership::check_many_threads(cx); });
     timings::pass("ownership::check_many_threads", || {
         ownership::check_many_threads(cx)
     });

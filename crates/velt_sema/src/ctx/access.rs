@@ -253,6 +253,7 @@ impl Ctx<'_> {
         (self.fn_defs.iter().copied())
             .filter(|d| self.of_unit(*d))
             .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)
+            .filter(|d| crate::fork_trial::mine(d.0 as usize))
             .collect()
     }
 

@@ -145,12 +145,14 @@ pub(crate) fn run(cx: &mut Ctx) {
         if !ready.is_empty() {
             let ms: Vec<usize> = ready.iter().map(|(m, _)| *m).collect();
             (cx.gen.binding.collected).extend(ready.iter().map(|(_, p)| p.clone()));
+            let (began, first) = (std::time::Instant::now(), cx.defs.len() as u32);
             let defs = crate::timings::pass("generated::collect", || {
                 crate::collect::collect_generated(cx, &ms)
             });
             crate::timings::pass("generated::check", || {
                 crate::body::check_generated(cx, &defs)
             });
+            crate::fork_trial::bodies(cx, first, began.elapsed());
             for (_, path) in &ready {
                 for inst in gen.instances.iter().filter(|i| i.body_module == *path) {
                     bind(cx, inst);
