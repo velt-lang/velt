@@ -3,14 +3,15 @@
 //! `driver/last_counted.rs`). A server's first build then lowers it once, where it took two or three
 //! passes to find what std and the server package share in every server.
 //!
-//! What it has too much lasts for that one build: it leaves the next one what the program asks for by
-//! itself (`Cx::needed`), as a build from nothing would.
+//! What it has too much is not left for the next build: that starts from what the program asks for by
+//! itself (`Cx::needed`). A type may stay that only its being counted has shared: std's code shares a
+//! `usize[]` that is counted and copies one that isn't.
 //!
 //! It holds no name of those programs: a type one of them counts is taken when all it names is std's
 //! or the package's, an object type only when every one counts it. What it has too much is counted
 //! without need (`crate::lower_started`). So what would bring a part of std, or make the program
-//! another one, is taken only where all of them have it (flags, the names std asks for), or not at
-//! all: proxies, locks, shaped records, weak references, the `await` steps left out, and what the programs asked for.
+//! another one, is taken only where all of them have it (flags, the names std asks for, shaped records), or not at
+//! all: proxies, locks, weak references, the `await` steps left out, and what the programs asked for.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -154,8 +155,8 @@ impl CountedSeed {
             (each.filter(|n| shared_def(n, package)).cloned()).collect()
         };
         let types = (0..first.types.len()).map(|i| match i {
-            i if i == SHAPED || LOCK_TYPES.contains(&i) => BTreeSet::new(),
-            BUILT => in_all(&using, |s| s.types.get(i)),
+            i if LOCK_TYPES.contains(&i) => BTreeSet::new(),
+            BUILT | SHAPED => in_all(&using, |s| s.types.get(i)),
             _ => types_of(i),
         });
         let defs = (0..first.defs.len()).map(|i| match i {

@@ -14,7 +14,8 @@
 //! A program that has no entry to start from starts from what others count that use a package it uses,
 //! where there is such a starter: `velt cache warm` leaves one for the server package, of the servers
 //! it builds ([`leave_starter`], velt_vir `lower/boxing/seed/starter.rs`). That counts as a build from
-//! nothing: what the starter has too much is not left for the next one.
+//! nothing: what the starter has too much is not left for the next one, but for a type that only its
+//! being counted has shared.
 //! A program without a package never looks for one. `VELT_COUNTED_START=<package>` has every build of any
 //! program start from that package's (to compare what the programs do), and `off` from nothing.
 //!
