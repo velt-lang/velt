@@ -84,4 +84,9 @@ fn a_class_no_any_reaches_is_called_by_the_program_alone() {
     let view = "rename(o);";
     assert_eq!(given(view, "c.constructor.made"), given(view, "c === o"));
     assert_eq!(given("", "c.constructor.made"), given("", "c === o"));
+
+    // One only the local-async pass finds starts a round (`static_tables`): all of them, when
+    // nothing asks before. Set in this process alone, which has no other test.
+    std::env::set_var("VELT_STATICS_ROUND", "1");
+    assert_eq!(given("", "c.constructor.made"), given("", "c === o") + 1);
 }
