@@ -7,7 +7,7 @@ use super::operand::proj;
 use super::{cint, FnLower};
 use crate::atomic::{AtomicCall, Order};
 use crate::vir::{BinOp, Const, Operand, Proj, Rvalue, Ty};
-use velt_sema::hir::TyId;
+use velt_sema::hir::{TyId, TyKind};
 
 /// A tracked object's count word has its count in the low bits, and above them the number of its
 /// slot in its owner's tracked set, 0 in none (std's cycles_slots.velt), 28 bits. One mark may be
@@ -71,19 +71,7 @@ impl FnLower<'_, '_> {
         self.branch(one, last_bb, dec_bb);
         self.switch_to(dec_bb);
         self.assign(c, Rvalue::Use(m));
-        let n = match weak {
-            true => self.without_weak(n),
-            false => n,
-        };
-        let none = Rvalue::Binary(BinOp::Le, n, cint(TRACKED_COUNT, Ty::U64));
-        let none = self.rvalue_temp(Ty::Bool, none);
-        let adopt = self.new_block();
-        self.branch(none, adopt, join);
-        self.switch_to(adopt);
-        let desc = self.cycle_desc_of(p.clone(), ty);
-        let obj = ty::USize::arg(self.as_usize(p.clone()));
-        let desc = ty::USize::arg(self.as_usize(desc));
-        hooks::cycle_adopt(self, Construct::Cycles, obj, desc).emit(self);
+        self.join_set(p.clone(), ty, n, weak);
         self.goto(join);
         self.switch_to(last_bb);
         if weak {
@@ -92,6 +80,70 @@ impl FnLower<'_, '_> {
         last(self);
         self.goto(join);
         self.switch_to(join);
+    }
+
+    /// The variable cell `cell`, whose value is of type `ty`, is about to be released. Where that leaves
+    /// it to a closure, a tracked object in it joins the running task's set as if it were released
+    /// itself: the variable may have been the only holder outside a cycle through that closure
+    /// (`const a = new A(() => a.n)`), and then nothing else of the cycle is released while shared.
+    pub(super) fn held_by_cell(&mut self, cell: Operand, ty: TyId) {
+        let class = match self.cx.kind(ty) {
+            TyKind::Option(e, _) => e,
+            _ => ty,
+        };
+        if self.dead() || self.cx.ty(ty) != Ty::Ptr || !self.cx.tracked_class(class) {
+            return;
+        }
+        // Elsewhere the closure's end releases the object as any holder's does.
+        let Some(only_cells) = self.cx.cells_hold(class) else {
+            return;
+        };
+        let count = Operand::Copy(self.count_place(cell.clone()));
+        let shared = Rvalue::Binary(BinOp::Ne, count, cint(1, Ty::U64));
+        let shared = self.rvalue_temp(Ty::Bool, shared);
+        let done = self.new_block();
+        self.when(shared, done);
+        let at = self.operand_place(cell, Ty::Ptr);
+        let held = Operand::Copy(proj(&at, Proj::Deref(Ty::Ptr)));
+        let held = self.rvalue_temp(Ty::Ptr, Rvalue::Use(held));
+        // Nothing yet, or `null`.
+        let some = self.non_null(held.clone());
+        self.when(some, done);
+        let word = Operand::Copy(self.count_place(held.clone()));
+        let word = self.rvalue_temp(Ty::U64, Rvalue::Use(word));
+        let weak = self.cx.weak_capable(class);
+        if only_cells {
+            // With another holder it is reachable, until that one releases it.
+            let word = match weak {
+                true => self.without_weak(word.clone()),
+                false => word.clone(),
+            };
+            let alone = Rvalue::Binary(BinOp::Eq, word, cint(1, Ty::U64));
+            let alone = self.rvalue_temp(Ty::Bool, alone);
+            self.when(alone, done);
+        }
+        self.join_set(held, class, word, weak);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// The tracked object `p` of class `ty`, whose count word was `n`, joins the running task's set if
+    /// it is in none.
+    fn join_set(&mut self, p: Operand, ty: TyId, n: Operand, weak: bool) {
+        let n = match weak {
+            true => self.without_weak(n),
+            false => n,
+        };
+        let none = Rvalue::Binary(BinOp::Le, n, cint(TRACKED_COUNT, Ty::U64));
+        let none = self.rvalue_temp(Ty::Bool, none);
+        let done = self.new_block();
+        self.when(none, done);
+        let desc = self.cycle_desc_of(p.clone(), ty);
+        let obj = ty::USize::arg(self.as_usize(p));
+        let desc = ty::USize::arg(self.as_usize(desc));
+        hooks::cycle_adopt(self, Construct::Cycles, obj, desc).emit(self);
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// The count word `word` without `RC_WEAK`.

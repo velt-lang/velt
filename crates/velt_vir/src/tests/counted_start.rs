@@ -58,6 +58,7 @@ fn a_build_starts_from_the_last_ones_counted_types() {
         V1,
         TWIN,
         SHAPED,
+        CELLS,
         COLLECTED,
         WEAK_V1,
         WALK_V1,
@@ -131,6 +132,8 @@ fn a_build_after_an_edit_counts_no_less_than_a_first_build() {
         (V1, SHAPED, true),
         (WEAKREF_V1, V1, true),
         (WALK_V1, WALK_V2, true),
+        (V3, CELLS, true),
+        (CELLS, V3, false),
     ];
     // Std's code for a target may note a use of its own: on Windows C calls into its threads.
     for target in [None, Some("x86_64-pc-windows-msvc")] {
@@ -140,7 +143,9 @@ fn a_build_after_an_edit_counts_no_less_than_a_first_build() {
             let (warm, kept, passes) = build_for(to, Some(&left), target);
             // The environments that trace glue walks are found again without the last weak map: a pass.
             let unmapped = usize::from(from == MAPPED);
-            let most = if more { first } else { 1 } + unmapped;
+            // So is that no collection runs code, without the last cycle: each pass asks that anew.
+            let uncollected = usize::from(from == CELLS);
+            let most = if more { first } else { 1 } + unmapped + uncollected;
             let edit = format!("{target:?} after\n{from}\nfor\n{to}");
             assert!(passes <= most, "{passes} passes, {edit}");
             assert!(functions(&cold).len() > 100, "no functions in\n{cold}");
@@ -159,6 +164,36 @@ fn a_build_after_an_edit_counts_no_less_than_a_first_build() {
         }
     }
 }
+
+/// A cycle that only a captured variable holds, there from an edit on: the builds after it start from
+/// the classes such variables hold, which the edited build left, and give the program a first build
+/// gives.
+#[test]
+fn a_cycle_held_by_a_variable_is_kept_from_build_to_build() {
+    let (first, _, _) = build(CELLS, None);
+    let (_, before, _) = build(V3, None);
+    let (edited, mut left, _) = build(CELLS, Some(&before));
+    assert_eq!(functions(&edited), functions(&first));
+    for _ in 0..2 {
+        assert!(left.contains("\nH\n adt A\n"), "{left}");
+        let (again, kept, passes) = build(CELLS, Some(&left));
+        assert_eq!((&again, passes), (&edited, 1));
+        left = kept;
+    }
+}
+
+/// An object that nothing holds but the variable its own closure captured.
+const CELLS: &str = "class A { constructor(public f: () => number, public n: number) {} }
+function one(i: number): number {
+  const a = new A(() => a.n, i);
+  return a.f();
+}
+function main() {
+  let s = 0;
+  for (let i = 0; i < 3; i++) { s += one(i); }
+  console.log(s);
+}
+";
 
 /// The names of the functions of `program`.
 fn functions(program: &str) -> BTreeSet<&str> {
