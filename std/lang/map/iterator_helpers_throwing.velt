@@ -57,26 +57,30 @@ export function iterFilterE<T, E>(
   pick: (x: T, i: number) => bool throws E,
 ): IteratorHelper<T, E> {
   const c = src[MAP_CURSOR]();
+  // (Taken before `pick` runs, which may change the map.)
+  const slot: T[] = [];
   let at = 0;
   return new IteratorHelper<T, E>(
     () => {
       while (src[MAP_ADVANCE](c)) {
+        const x = src[MAP_KEY_AT](c);
         const i = at;
         at++;
         let kept = false;
         try {
-          kept = pick(src[MAP_KEY_AT](c), i);
+          kept = pick(x, i);
         } catch (e) {
           closeAfterError(src);
           throw e;
         }
         if (kept) {
+          keep(slot, x);
           return true;
         }
       }
       return false;
     },
-    () => src[MAP_KEY_AT](c),
+    () => slot[0],
     () => {
       src.return();
     },
