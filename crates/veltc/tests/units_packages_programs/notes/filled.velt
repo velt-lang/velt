@@ -1,0 +1,4 @@
+import { Doubles, runs } from "lib";
+
+const d = new Doubles();
+console.log(runs({ run: (n: number) => n + 1 }), d.run(2));

@@ -15,10 +15,11 @@ pub(crate) fn wanted() -> bool {
 /// What `VELT_UNITS` asks for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Asked {
-    /// Unset or empty: nothing goes by units.
-    Nothing,
     /// `off`, `0`, `no` or `false`: nothing goes by units, and `velt cache warm` makes no unit.
     Off,
+    /// Unset or empty: checks and debug builds go by units where a unit of std on disk serves and
+    /// that pays. Not a release build: what it makes must not depend on whether there is a unit.
+    Nothing,
     /// `auto`: checks and builds of every kind go by units where a unit of std on disk serves.
     Auto,
     /// `always`: as `auto`, also a program that costs more so (`units_pay` isn't asked), for tests
@@ -67,9 +68,17 @@ pub(crate) fn by_units() -> bool {
     Asked::now() == Asked::All
 }
 
-/// Are checks and builds to go by units where a unit of std on disk serves them and that pays
-/// (`VELT_UNITS=auto`, `units_lowering::load`)?
-pub(crate) fn auto() -> bool {
+/// Are checks and builds, a `release` one or not, to go by units where a unit of std on disk serves
+/// them and that pays (`units_lowering::load`)?
+pub(crate) fn auto(release: bool) -> bool {
+    match Asked::now() {
+        Asked::Nothing => !release,
+        _ => auto_asked(),
+    }
+}
+
+/// Does `VELT_UNITS` say so (`auto`, `always`), also for a release build?
+fn auto_asked() -> bool {
     matches!(Asked::now(), Asked::Auto | Asked::Always)
 }
 
@@ -136,7 +145,7 @@ pub(crate) fn with_all_std(
     let (_, files) = target_std_files(opts)?;
     scope.extra_roots.extend(files);
     scope.eager_std = true;
-    scope.units = by_units() || auto();
+    scope.units = by_units() || auto_asked();
     scope.std_stubs = false;
     Ok(scope)
 }
@@ -150,7 +159,7 @@ pub(crate) fn for_units(
     mut scope: CheckScope,
     opts: &BuildOptions,
 ) -> Result<CheckScope, BuildError> {
-    if by_units() || auto() {
+    if by_units() || auto_asked() {
         scope.whole = Some(Box::new(scope.clone()));
     }
     let disk = std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2")

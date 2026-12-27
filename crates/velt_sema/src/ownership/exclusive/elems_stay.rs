@@ -94,17 +94,19 @@ impl<'a, 'm> Keeps<'a, 'm> {
             // A function, method or function value of the program: anything may run.
             E::Call { .. } => false,
             // `xs[i] = v` on an array that may hold the element releases the element it
-            // overwrites; a local assigned drops its old value.
-            E::Assign { place, .. } | E::CompoundAssign { place, .. } => match &place.kind {
-                E::Index { base, .. } => !self.may_hold(base.ty),
-                E::Field { .. } if self.fields => self.plain(place.ty),
-                E::Global(_) if self.places => self.plain(place.ty),
-                // The old value may hold the last reference to what a name refers to.
-                E::Local(..) if self.places => plain(self.cx, place.ty),
-                E::Local(..) => !self.disposes(place.ty),
-                _ if self.places => self.plain(place.ty),
-                _ => true,
-            },
+            // overwrites. Any place assigned drops its old value, which may be the last reference to
+            // an object whose `[Symbol.dispose]()` empties the array.
+            E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
+                let stays = match &place.kind {
+                    E::Index { base, .. } => !self.may_hold(base.ty),
+                    E::Field { .. } if self.fields => self.plain(place.ty),
+                    // The old value may hold the last reference to what a name refers to.
+                    E::Local(..) if self.places => plain(self.cx, place.ty),
+                    _ if self.places => self.plain(place.ty),
+                    _ => true,
+                };
+                stays && !self.disposes(place.ty)
+            }
             E::Local(_, UseMode::Move) => !self.disposes(e.ty),
             // Reads and new values: every kind is named, so that a new one is looked at here.
             E::Lit(_)

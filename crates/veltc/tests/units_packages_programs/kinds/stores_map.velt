@@ -1,0 +1,9 @@
+import { jobs, runJob } from "lib";
+jobs.set("a", () => {
+  throw new RangeError("map");
+});
+try {
+  runJob("a");
+} catch (e) {
+  console.log(e.name, e.message);
+}

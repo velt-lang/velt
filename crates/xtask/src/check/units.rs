@@ -1,5 +1,5 @@
 //! `--part units`: goldens built from std's unit on disk, as `velt cache warm` makes it and a
-//! user's debug builds take it with `VELT_UNITS=auto`. The unit is made here, in the job that uses it, never taken from
+//! user's debug builds take it. The unit is made here, in the job that uses it, never taken from
 //! another run's: one that another commit made could hide what this one breaks.
 
 use std::path::Path;
@@ -92,8 +92,8 @@ fn from_the_unit(goldens: &mut Command, shard: &Shard, modes: Option<&str>, unit
     };
 }
 
-/// Makes the golden test `goldens` build as a user does who asks for the unit where it pays
-/// (`VELT_UNITS=auto`: with nothing set no build takes it), every program again.
+/// Makes the golden test `goldens` build from the unit where it pays, as a user's debug builds do
+/// with nothing set (`VELT_UNITS=auto` has release builds do so too), every program again.
 fn as_users_have_it(goldens: &mut Command) {
     goldens
         .env("VELT_UNITS", "auto")

@@ -57,12 +57,6 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/crossing_closure_reported.velt",
         Kind::Vir("{ data: { undo: () => f64 } }"),
     ),
-    // A layout is named by the function type of one of the equal types: only the names of three
-    // layouts differ.
-    (
-        "golden/lang/narrow_function_or_partial.velt",
-        Kind::Vir("(T) => { n?: f64; w?: string } | { n?: f64; w?: string }::(T) => { n?: f64; w?: string }"),
-    ),
     // With variables a method giving a `Promise<never>` may reject, so it gets a wrapper that
     // gives the interface's promise; without them it can't, and stays as it is. The output is the
     // same.
@@ -109,7 +103,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // order (#2958), so the first layout that differs is `Refused`'s.
     (
         "golden/std/catch_panic.velt",
-        Kind::Vir("Refused | Error | PanicError::Refused"),
+        Kind::Vir("Refused | std/prelude/errors::Error | std/task/panic::PanicError::Refused"),
     ),
     // No promise: `const b: G = a` makes the sets of `F` and `G` one with variables, so the
     // `catch` around `a(1)` may catch an `E2`; without them `F`'s set is `E1` alone, and the
@@ -156,10 +150,11 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/generator_default_typed_value.velt",
         Kind::Rounds,
     ),
-    // Layouts come in another order with variables (#2602).
+    // With variables there is one `option` layout more, and the environments of the closures come
+    // after it, as the glue of the cycle collector is built last (#2602; the output is the same).
     (
         "golden/lang/any_to_iface_literal_union.velt",
-        Kind::Vir("<any as () => any>::{closure#0} env"),
+        Kind::Vir("option"),
     ),
     // Record operations of a proxy with a `get` trap that throws an `Error` and an `ownKeys` trap
     // that throws a `TypeError`, in functions stored as types written without `throws`, which take
@@ -180,7 +175,7 @@ const KNOWN: &[(&str, Kind)] = &[
     ),
     (
         "golden/std/bigint_errors.velt",
-        Kind::Vir("Error | RangeError | PanicError::Error"),
+        Kind::Vir("std/prelude/errors::Error | std/prelude/errors::RangeError | std/task/panic::PanicError::std/prelude/errors::Error"),
     ),
     // A generic function type whose result is a `Promise<T>` written without `throws` (#4785):
     // its promise site is a method's result, which has no variable (`throws::promise_vars`).
@@ -321,13 +316,20 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/finally_shared_exits.velt",
         Kind::Vir("Result<f64, std/prelude/errors::Error>::Ok"),
     ),
+    // `calls` is a `(() => string)[]` whose closures throw nothing, beside others of that type that
+    // throw an `Error`: with variables `calls.map((f) => f())` is known to throw nothing, without
+    // them it throws an `Error`, and so does the program's `main`.
+    (
+        "golden/lang/literal_taken_and_thrown.velt",
+        Kind::Vir("main state"),
+    ),
     (
         "golden/lang/proxy_record_throws_plain.velt",
         Kind::Vir("{ cause?: unknown }"),
     ),
     (
         "golden/std/http_server/handler_mutex_closure_returns.velt",
-        Kind::Vir("IoError | T0 | T1::IoError"),
+        Kind::Vir("std/io/error::IoError | std/net/url/errors::UrlError | std/net/url/errors::UrlError::std/io/error::IoError"),
     ),
     (
         "site_vars_identity/review_sp9.velt",
@@ -349,7 +351,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // are the same).
     (
         "golden/lang/can_throw_async_beside_sync.velt",
-        Kind::Vir("Error | SyntaxError | TypeError::Error"),
+        Kind::Vir("std/prelude/errors::Error | std/prelude/errors::SyntaxError | std/prelude/errors::TypeError::std/prelude/errors::Error"),
     ),
     // `run` is given a function that throws an `Error` at the call: with variables `all`'s array of
     // `() => Promise<T>` holds it too, so the async closures given to `all` are wrapped; without
