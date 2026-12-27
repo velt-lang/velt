@@ -1,17 +1,41 @@
 // check: no leaks
 // A target declared as an interface or an object type may be an instance of any class: every class
 // an `any` is cast to may then stand behind a proxy (#7708).
-interface Named { name: string }
+interface Named {
+  name: string;
+}
+
 type Sized = { name: string; p: number[] };
-class Table implements Named { p: number[] = [1, 2]; name: string = "tbl"; }
-class Other { p: number[] = [3]; name: string = "other"; }
+
+class Table implements Named {
+  p: number[] = [1, 2];
+  name: string = "tbl";
+}
+
+class Other {
+  p: number[] = [3];
+  name: string = "other";
+}
 
 const handler = {
-  get(t: any, k: any, _r: any): any { return k === "name" ? "trap" : Reflect.get(t, k); },
+  get(t: any, k: any, _r: any): any {
+    return k === "name" ? "trap" : Reflect.get(t, k);
+  },
 };
-function named(n: Named): any { const all: any = n; return new Proxy(all, handler); }
-function sized(n: Sized): any { const all: any = n; return new Proxy(all, handler); }
-function generic<T>(x: T): any { return new Proxy(x as any, handler); }
+
+function named(n: Named): any {
+  const all: any = n;
+  return new Proxy(all, handler);
+}
+
+function sized(n: Sized): any {
+  const all: any = n;
+  return new Proxy(all, handler);
+}
+
+function generic<T>(x: T): any {
+  return new Proxy(x as any, handler);
+}
 
 function show(x: any): void {
   if (x instanceof Table) {
@@ -21,5 +45,15 @@ function show(x: any): void {
     console.log("Other", o.name, o.p[0]);
   }
 }
-const all: any[] = [new Table(), named(new Table()), sized(new Table()), sized(new Other()), generic(new Table()), generic(new Other())];
-for (const x of all) { show(x); }
+
+const all: any[] = [
+  new Table(),
+  named(new Table()),
+  sized(new Table()),
+  sized(new Other()),
+  generic(new Table()),
+  generic(new Other()),
+];
+for (const x of all) {
+  show(x);
+}
