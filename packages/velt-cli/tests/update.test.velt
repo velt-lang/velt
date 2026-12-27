@@ -71,10 +71,14 @@ describe("`velt update` and velt's own packages", () => {
     const repo = releases();
     for (const tag of ["v0.6.0", ""]) {
       const s = await machine(repo, tag);
-      const text = app("app", ours("http-server", "v0.6.0"));
+      // By a velt that is no release the older field stays too.
+      const text = app("app", ours("http-server", "v0.6.0")).replace(
+        `version: "0.1.0",`,
+        `version: "0.1.0", velt: "${tag == "" ? "0.1" : "0.6"}",`,
+      );
       s.write("app/package.velt", text);
       s.write("app/src/main.velt", MAIN);
-      expect(await s.ok("app", ["update"])).not.toContain("http-server");
+      expect(await s.ok("app", ["update"])).not.toContain("Updated");
       expect(s.read("app/package.velt")).toBe(text);
     }
   });
@@ -144,12 +148,17 @@ describe("`velt update` and velt's own packages", () => {
       expect(s.read("app/package.velt")).toBe(withPin(pin, "v0.7.0"));
     }
 
-    // Without a package of ours nothing asks for this velt.
-    const own = app("app", "").replace(`version: "0.1.0",`, `version: "0.1.0", velt: "0.6",`);
-    s.write("app/package.velt", own);
-    s.write("app/src/main.velt", `console.log("hi");\n`);
-    expect(await s.ok("app", ["update"])).not.toContain("Updated");
-    expect(s.read("app/package.velt")).toBe(own);
+    // Whatever the project has: with none of velt's packages, and with one that has moved.
+    for (const dependencies of ["", ours("redis", "v0.6.0")]) {
+      const own = (pin: string): string => app("app", dependencies).replace(
+        `version: "0.1.0",`,
+        `version: "0.1.0", velt: "${pin}",`,
+      );
+      s.write("app/package.velt", own("0.6"));
+      s.write("app/src/main.velt", `console.log("hi");\n`);
+      expect(await s.ok("app", ["update"])).toContain(`\`velt\` from "0.6" to "0.7"`);
+      expect(s.read("app/package.velt")).toBe(own("0.7"));
+    }
   });
 
   it("leaves the velt field too when the packages can't be installed", async () => {
@@ -162,6 +171,15 @@ describe("`velt update` and velt's own packages", () => {
     s.write("app/src/main.velt", MAIN);
     expect(await s.fails("app", ["update"])).toContain("v0.9.0");
     expect(s.read("app/package.velt")).toBe(text);
+
+    // Also where there was only the field to change.
+    const own = app("app", `lib: { path: "../nowhere" }`).replace(
+      `version: "0.1.0",`,
+      `version: "0.1.0", velt: "0.6",`,
+    );
+    s.write("app/package.velt", own);
+    expect(await s.fails("app", ["update"])).toContain("nowhere");
+    expect(s.read("app/package.velt")).toBe(own);
   });
 
   it("raises the velt field of the workspace that its members go by, once", async () => {
@@ -215,6 +233,11 @@ describe("`velt update` and velt's own packages", () => {
     s.write("app/package.velt", pinned(old, "0.6"));
     await s.ok("app", ["update"]);
     expect(s.read("app/package.velt")).toBe(pinned(ours("http-server", "v0.7.0"), "0.7"));
+
+    // The same where it was the only package.
+    s.write("app/package.velt", pinned("", "0.6"));
+    await s.ok("app", ["update"]);
+    expect(findPin(s.path("app"))?.requirement.text).toBe("0.7");
   });
 
   it(
