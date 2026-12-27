@@ -4,7 +4,7 @@
 //!
 //! - What the unit saves is the check of the std the program reaches: less than reading the unit
 //!   takes in a program that uses few of std's functions and loads few of its modules
-//!   ([`MANY_STD_MODULES`]). How many functions it uses the last build or check of it tells
+//!   ([`MANY_STD_MODULES`], and those that a whole check loads on the way, [`Used::executor`]). How many functions it uses the last build or check of it tells
 //!   ([`bodies`]), and before the first its load: how many modules of std it has, and for a build
 //!   whether it has `async` code ([`runs_tasks`]). And it saves nothing in one it can't
 //!   serve. ([`little`])
@@ -493,9 +493,15 @@ impl Rounds {
     }
 
     /// How much of std the program used in this check, which looked at the bodies of `looked_at`
-    /// functions and left `left` to the unit; what is known from before where its errors may have
+    /// functions, left `left` to the unit and had the executor's own modules or not; what is known from before where its errors may have
     /// ended it early.
-    fn used(&self, looked_at: usize, left: Option<usize>, ended: bool) -> Option<Used> {
+    fn used(
+        &self,
+        looked_at: usize,
+        left: Option<usize>,
+        executor: bool,
+        ended: bool,
+    ) -> Option<Used> {
         // Where the unit was gone or couldn't serve it, it was a whole one after all. (One by the unit
         // of a program that uses nothing of std doesn't ask what it uses.)
         let by_unit = self.by_unit && (left.is_some() || looked_at == 0);
@@ -508,6 +514,7 @@ impl Rounds {
             true => Some(Used {
                 functions,
                 by_unit,
+                executor,
                 much: self.much,
             }),
             false => self.note.used,
@@ -519,8 +526,8 @@ impl Rounds {
     /// the root file's text doesn't tell. Another note goes. One that can't be written is no matter:
     /// the next build goes by its load alone.
     ///
-    /// `ended`: the check found no errors.
-    pub(super) fn note(self, opts: &BuildOptions, ended: bool) {
+    /// `ended`: the check of `sess` found no errors.
+    pub(super) fn note(self, sess: &Session, opts: &BuildOptions, ended: bool) {
         let Counts { rounds, bodies } = Counts::own().since(of(&START));
         let left = velt_sema::std_bodies_left();
         velt_sema::units_say(format_args!("the check took {rounds} rounds"));
@@ -528,6 +535,11 @@ impl Rounds {
             "it looked at {bodies} functions of std and left {} to its unit",
             left.unwrap_or(0)
         ));
+        let executor =
+            !opts.release && (velt_sema::executor_reached() || bodies::executor_loaded(sess));
+        if executor {
+            velt_sema::units_say(format_args!("it has the executor's own modules"));
+        }
         if all_std::always() {
             return;
         }
@@ -548,7 +560,7 @@ impl Rounds {
             },
         };
         note.last = self.last_whole(rounds, ended);
-        note.used = self.used(bodies, left, ended);
+        note.used = self.used(bodies, left, executor, ended);
         // Does the program go whole the next time, whatever its rounds?
         let little = match note.used {
             Some(used) => {

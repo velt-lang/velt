@@ -99,7 +99,7 @@ fn a_note_reads_back_and_a_damaged_one_is_none() {
             since: 3,
             first,
             last: first.map(|_| 2),
-            used: first.and_then(|_| Used::parse("w+-1076")),
+            used: first.and_then(|_| Used::parse("w+--1076")),
             ..Note::default()
         };
         assert_eq!(Note::parse(&note.text()), Some(note));
@@ -163,20 +163,20 @@ fn a_large_program_asks_what_its_last_whole_check_took() {
 #[test]
 fn either_way_tells_how_much_of_std_the_program_used() {
     let before = Note {
-        used: Used::parse("w--700"),
+        used: Used::parse("w---700"),
         ..Note::default()
     };
     let used = |by_unit, looked_at, left, ended| {
-        let used = counted(by_unit, before.clone()).used(looked_at, left, ended);
+        let used = counted(by_unit, before.clone()).used(looked_at, left, false, ended);
         used.unwrap().text()
     };
-    assert_eq!(used(false, 815, None, true), "w+-815");
-    assert_eq!(used(true, 67, Some(716), true), "u+-716");
-    assert_eq!(used(true, 0, None, true), "u+-0");
+    assert_eq!(used(false, 815, None, true), "w+--815");
+    assert_eq!(used(true, 67, Some(716), true), "u+--716");
+    assert_eq!(used(true, 0, None, true), "u+--0");
     // It looks at more than it leaves where its rounds start over, or most of it is generic.
-    assert_eq!(used(true, 172, Some(57), true), "u+-57");
+    assert_eq!(used(true, 172, Some(57), true), "u+--57");
     // The unit was not there, or was given up on the way.
-    assert_eq!(used(true, 815, None, true), "w+-815");
+    assert_eq!(used(true, 815, None, true), "w+--815");
     // Errors may have ended it before it had them all.
-    assert_eq!(used(false, 67, None, false), "w--700");
+    assert_eq!(used(false, 67, None, false), "w---700");
 }

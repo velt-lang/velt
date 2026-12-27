@@ -12,6 +12,8 @@
 use velt_loader::Loaded;
 use velt_syntax::ast;
 
+use super::Session;
+
 /// How many functions of std a build looks at whole, and leaves to the unit, at least for the unit to
 /// save more than reading it takes. Builds after an edit by the clock (#7066), whole and by the unit
 /// in ms: of 141 functions 94 and 153, 406: 154 and 172, 455: 195 and 224, 558: 177 and 198, 632: 241
@@ -31,27 +33,34 @@ pub(super) struct Used {
     /// How many of its functions, as the way `by_unit` or whole counts them.
     pub(super) functions: usize,
     pub(super) by_unit: bool,
+    /// It has the executor's own modules, not its hooks alone: one that waits for work on the blocking
+    /// pool (`await readFile(…)`), for a process or for an abort signal. A whole build or check loads them
+    /// all, 45,000 lines, though such a program uses few of their functions. Builds after an edit in
+    /// millions of instructions, whole and by the unit: `readFile` 845 and 678, `writeFile` 777 and
+    /// 622, `readDir` 832 and 658, where those of other programs with as many functions cost less
+    /// whole (`readFileSync` 609 and 587, `existsSync` 476 and 535, hello world 264 and 457; #7066).
+    pub(super) executor: bool,
     /// What [`uses_much`] and [`names_much`] said of it.
     pub(super) much: (bool, bool),
 }
 
 impl Used {
-    /// As a note has it: `w` or `u`, a `+` or `-` for each of `much`, and the number.
+    /// As a note has it: `w` or `u`, a `+` or `-` for each of `much` and for `executor`, and the number.
     pub(super) fn text(&self) -> String {
         let sign = |yes| if yes { '+' } else { '-' };
         let way = if self.by_unit { 'u' } else { 'w' };
-        let (uses, names) = (sign(self.much.0), sign(self.much.1));
-        format!("{way}{uses}{names}{}", self.functions)
+        let [uses, names, executor] = [self.much.0, self.much.1, self.executor].map(sign);
+        format!("{way}{uses}{names}{executor}{}", self.functions)
     }
 
     pub(super) fn parse(text: &str) -> Option<Used> {
-        let (marks, number) = text.split_at_checked(3)?;
+        let (marks, number) = text.split_at_checked(4)?;
         let sign = |b: u8| match b {
             b'+' => Some(true),
             b'-' => Some(false),
             _ => None,
         };
-        let &[way, uses, names] = marks.as_bytes() else {
+        let &[way, uses, names, executor] = marks.as_bytes() else {
             return None;
         };
         Some(Used {
@@ -61,6 +70,7 @@ impl Used {
                 b'w' => false,
                 _ => return None,
             },
+            executor: sign(executor)?,
             much: (sign(uses)?, sign(names)?),
         })
     }
@@ -72,8 +82,21 @@ impl Used {
             false => FEW_FOR_BUILD,
         };
         let (n, few) = (self.functions, if self.by_unit { by_unit } else { whole });
-        (n < few).then(|| format!("its last check used {n} functions of std, fewer than {few}"))
+        (n < few && !self.executor)
+            .then(|| format!("its last check used {n} functions of std, fewer than {few}"))
     }
+}
+
+/// Has the check of `sess`, a whole one, loaded the executor's own modules ([`Used::executor`]), whose
+/// code a debug build takes from the prebuilt object (velt_common `prebuilt::private`)?
+pub(super) fn executor_loaded(sess: &Session) -> bool {
+    use velt_common::std_hooks::prebuilt;
+    let own = prebuilt::private(prebuilt::EXECUTOR);
+    let of_it = |f: &velt_common::SourceFile| {
+        let path = f.path.with_extension("");
+        !f.is_unread() && own.iter().any(|m| path.ends_with(m))
+    };
+    (sess.std_files.iter()).any(|&f| of_it(sess.sm.get(f)))
 }
 
 /// Has the code of `loaded` outside std what brings many functions of std into every program that

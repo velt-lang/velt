@@ -119,7 +119,9 @@ reading the unit takes where the program uses few of std's functions. Only a che
 so each leaves the number in a note in the build cache (`rounds/`) for the next, and each way has a
 limit of its own (`units_pay/bodies.rs`), as the two count differently: between them a program stays
 with the way it went. One that loads very many of std's modules goes by the unit whatever it uses of
-them, as a whole build or check loads them all. A first build or check, and one after an edit that
+them, as a whole build or check loads them all. So does one with the executor's own modules (it waits for
+work on the blocking pool, `await readFile(…)`, or for a process): most programs with `async` code call
+the prebuilt executor by its hooks alone, while a whole build of this one loads all of it, 45,000 lines. A first build or check, and one after an edit that
 brings the first regular expression or takes the last away (for a build also `JSON.parse` and
 `JSON.stringify`), goes by the program's load: by the unit where its own code has one, or where the
 load has many of std's modules, for a build together with an `async` function outside std, which
