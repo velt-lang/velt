@@ -42,7 +42,9 @@ export class ConnectionLimit {
    * `conn` asks to be served (`ENTERS`): whether the server may, and it counts then. Its task has
    * ended or its end goes out now (`LEAVES`): a client that sees it may ask again at once, on another
    * connection, and finds the place free. That end is held up by a client that takes nothing
-   * (`STAYS`), or a handler took it over (`TAKEN`): it counts, once, whatever it counted as.
+   * (`STAYS`), or a handler took it over (`TAKEN`): it counts, once, whatever it counted as. Not one
+   * whose handler has closed it already: its place may be another's by now (`makeRoom`), and its task
+   * can say so late, after many others came and went.
    */
   tell(conn: TcpStream, what: u8): bool {
     if (what == ENTERS && this.full() && !this.makeRoom()) {
@@ -51,10 +53,15 @@ export class ConnectionLimit {
     if (this.states.length > 0) {
       this.remove(this.placeOf(conn.id()));
     }
-    if (what != LEAVES) {
+    if (what == TAKEN ? !this.ended(conn) : what != LEAVES) {
       this.add(conn, what == TAKEN ? TAKEN : STAYS);
     }
     return true;
+  }
+
+  /** Whether `conn`, which a handler took over, is closed, and doesn't wait for its client either. */
+  private ended(conn: TcpStream): bool {
+    return conn.peerAddr() == "" && !conn.isLingering();
   }
 
   private full(): bool {
@@ -82,8 +89,8 @@ export class ConnectionLimit {
     let left = this.given == 0 ? 0 : all ? this.states.length as i64 : LOOK_AT;
     for (; left > 0; left--) {
       this.next = (this.next + 1) & this.mask();
-      const conn = this.conns[this.next];
-      if (this.states[this.next] == TAKEN && conn.peerAddr() == "" && !conn.isLingering()) {
+      // Again where one was removed: another may have moved there.
+      while (this.states[this.next] == TAKEN && this.ended(this.conns[this.next])) {
         this.remove(this.next);
       }
     }
