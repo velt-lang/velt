@@ -276,8 +276,8 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
 - **The engine of regular expressions.** `prebuilt.rs` `REGEX`: the plain functions of
   `std/text/regex/engine.velt` on the address of a block that holds a compiled pattern. Positions
   come back as the address of a block of words (`words.velt`), which `RegExp` reads in place and
-  frees. Debug builds link it (a program with one regex compiles 269 functions with it, 695
-  without); a release build compiles the engine in.
+  frees. Native builds link it, debug and release, and debug builds for WebAssembly (a program with one regex compiles 269 functions with it, 695
+  without). A release build for WebAssembly compiles the engine in.
 - **What a hook is lent.** A `&string` stays its caller's. A hook that keeps one (stores it, or hands
   it to a function that does) is inferred to take it, and from source its callers adapt; a program's
   call of an object can't, and both would release the string. `velt cache hooks` refuses such a hook
