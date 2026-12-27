@@ -2,7 +2,7 @@
 // pattern: each in an object of its own, which copies of the regex share or the methods reach through a
 // receiver they may not change.
 
-import { regexClose } from "velt/text/regex/engine";
+import { hookCall } from "velt/lang/intrinsics";
 
 /** A `RegExp`'s `lastIndex`. */
 export class Cursor {
@@ -18,6 +18,6 @@ export class Engine {
   }
 
   [Symbol.dispose]() {
-    regexClose(this.block);
+    hookCall("regex_close", this.block);
   }
 }

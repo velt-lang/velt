@@ -19,17 +19,6 @@
 
 import { Pattern } from "velt/text/regex/pattern";
 import { RegExpError } from "velt/text/regex/errors";
-import {
-  regexAll,
-  regexExec,
-  regexFault,
-  regexNames,
-  regexOpen,
-  regexReplace,
-  regexShape,
-  regexSplit,
-  regexTest,
-} from "velt/text/regex/engine";
 import { sharesProgram } from "velt/text/regex/regexp_compile";
 import { freeWords, slotAt, wordsIn } from "velt/text/regex/words";
 import {
@@ -57,9 +46,10 @@ import { arrayWithCapacity, isExactClass, noInline } from "velt/lang/intrinsics"
 
 /** `pattern` compiled with `flags`, or a `RegExpError`. */
 function opened(pattern: string, flags: string): shared<Engine> {
-  const block = regexOpen(pattern, flags);
+  const block: u64 = hookCall("regex_open", pattern, flags);
   if (block == 0) {
-    throw new RegExpError(regexFault(pattern, flags));
+    const fault: string = hookCall("regex_fault", pattern, flags);
+    throw new RegExpError(fault);
   }
   return shared(new Engine(block));
 }
@@ -69,7 +59,8 @@ function namesOf(block: u64, groups: usize): string[] {
   if (groups == 0) {
     return [];
   }
-  const names = regexNames(block).split(",");
+  const list: string = hookCall("regex_names", block);
+  const names = list.split(",");
   names.pop();
   return names;
 }
@@ -108,7 +99,7 @@ export class RegExp implements Pattern {
     if (typeof pattern === "string") {
       const f = flags ?? "";
       const engine = opened(pattern, f);
-      const shape = regexShape(engine.block);
+      const shape: u64 = hookCall("regex_shape", engine.block);
       this.#engine = engine;
       this.#groups = (shape & 0xffffffff) as usize;
       this.#units = shape >> 32 != 0;
@@ -132,7 +123,7 @@ export class RegExp implements Pattern {
       this.#cursor = shared(new Cursor());
     } else {
       const engine = opened(pattern.#pattern, flags);
-      const shape = regexShape(engine.block);
+      const shape: u64 = hookCall("regex_shape", engine.block);
       this.#engine = engine;
       this.#groups = (shape & 0xffffffff) as usize;
       this.#units = shape >> 32 != 0;
@@ -166,7 +157,7 @@ export class RegExp implements Pattern {
     if (start > s.length) {
       return false;
     }
-    return regexTest(this.#engine.block, s, start as u64, this.sticky);
+    return hookCall("regex_test", this.#engine.block, s, start as u64, this.sticky);
   }
 
   /**
@@ -190,7 +181,7 @@ export class RegExp implements Pattern {
   /** Every non-overlapping match, in order (JS `s.matchAll(re)`, whatever the flags). */
   matchAll(s: string): RegExpMatch[] {
     const stride = 2 * this.#groups + 2;
-    const list = regexAll(this.#engine.block, s, true);
+    const list: u64 = hookCall("regex_all", this.#engine.block, s, true);
     const n = wordsIn(list);
     const out: RegExpMatch[] = arrayWithCapacity(n / stride);
     for (let k: usize = 0; k < n; k += stride) {
@@ -202,7 +193,7 @@ export class RegExp implements Pattern {
 
   /** The text of every match (JS `s.match(re)` with the `g` flag); empty if none. */
   matches(s: string): string[] {
-    const list = regexAll(this.#engine.block, s, false);
+    const list: u64 = hookCall("regex_all", this.#engine.block, s, false);
     const n = wordsIn(list);
     const out: string[] = arrayWithCapacity(n / 2);
     for (let k: usize = 0; k < n; k += 2) {
@@ -226,14 +217,14 @@ export class RegExp implements Pattern {
       this.#cursor.at.store(0);
     }
     if (!this.sticky) {
-      return regexReplace(this.#engine.block, s, replacement, this.global);
+      return hookCall("regex_replace", this.#engine.block, s, replacement, this.global);
     }
     return replaceEachMatch(s, this.replaced(s), (m, s) => m.substitute(s, replacement));
   }
 
   /** Replaces every match, whatever the flags (JS `replaceAll`). */
   replaceAll(s: string, replacement: string): string {
-    return regexReplace(this.#engine.block, s, replacement, true);
+    return hookCall("regex_replace", this.#engine.block, s, replacement, true);
   }
 
   /**
@@ -421,7 +412,7 @@ export class RegExp implements Pattern {
 
   /** The first match at or after `from`, or, when `sticky`, the one that starts there. */
   private execFrom(s: string, from: usize, sticky: bool): RegExpMatch | null {
-    const list = regexExec(this.#engine.block, s, from as u64, sticky);
+    const list: u64 = hookCall("regex_exec", this.#engine.block, s, from as u64, sticky);
     if (list == 0) {
       return null;
     }
@@ -432,7 +423,7 @@ export class RegExp implements Pattern {
 
   /** The texts of `split`: the pieces, each followed by its groups (`""` for one not taken). */
   private pieces(s: string, limit: usize): string[] {
-    const list = regexSplit(this.#engine.block, s, limit as u64);
+    const list: u64 = hookCall("regex_split", this.#engine.block, s, limit as u64);
     const n = wordsIn(list);
     const out: string[] = arrayWithCapacity(n / 2);
     for (let k: usize = 0; k < n; k += 2) {
