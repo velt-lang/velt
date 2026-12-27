@@ -30,6 +30,12 @@ impl Tree {
             tmp: test_dir::TestDir::new(),
         };
         files.iter().for_each(|(rel, text)| tree.write(rel, text));
+        // The setup files are settled (an hour old), so the first check keeps its answer: a manifest
+        // written this instant isn't kept until it is settled (`check_kept::project_settled`).
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        for (rel, _) in files {
+            set_time(&tree.path(rel), old);
+        }
         tree
     }
 
@@ -463,8 +469,39 @@ fn a_program_with_c_libraries_keeps_nothing() {
     assert!(!first.again, "the first check used an answer: {first:?}");
     // Asked again with the same cache: still checked, never the kept answer.
     let second = t.ask("cache", &all);
-    assert!(!second.again, "a C-library program's answer was kept: {second:?}");
+    assert!(
+        !second.again,
+        "a C-library program's answer was kept: {second:?}"
+    );
     assert_eq!(told(&second), told(&t.fresh(&all)), "{all:?}");
+}
+
+#[test]
+fn a_manifest_fresh_at_the_start_is_not_kept() {
+    // A manifest changed at or near the run's start may have changed between resolve() reading it to
+    // build the graph and the stamp being made; so while it is that fresh, the answer isn't kept —
+    // the graph could be of what the file was before (src/commands/check_kept.rs `project_settled`).
+    let all = ask(&[]);
+    // A settled package keeps its answer (the control).
+    Tree::package().kept(&all);
+    // The same package whose `package.velt` was just written: its answer is not kept while fresh.
+    let t = Tree::package();
+    let manifest = std::fs::read_to_string(t.path("app/package.velt")).expect("read");
+    t.write("app/package.velt", &manifest); // rewrites it with the current time
+    let first = t.ask("cache", &all);
+    assert_eq!(first.code, Some(0), "{first:?}");
+    let second = t.ask("cache", &all);
+    assert!(
+        !second.again,
+        "a manifest fresh at the start was kept: {second:?}"
+    );
+    assert_eq!(told(&second), told(&t.fresh(&all)), "{all:?}");
+    // Once it is settled, the answer is kept again.
+    set_time(
+        &t.path("app/package.velt"),
+        SystemTime::now() - Duration::from_secs(3600),
+    );
+    t.kept(&all);
 }
 
 #[test]
