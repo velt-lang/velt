@@ -537,7 +537,7 @@ fn a_counted_field_of_a_replaced_object_is_released_where_the_object_dies() {
     let original = env.pb.finish();
     let mut p = original.clone();
     let aggs = p.aggs.clone();
-    let allocator = Allocator::find(&p);
+    let allocator = Allocator::find(&p, &[]);
     let last = p.funcs.len() - 1;
     assert!(run(&aggs, allocator, &mut p.funcs[last]).replaced, "{p}");
     assert_valid(&p);
@@ -564,7 +564,9 @@ struct VtProgram {
     vtable: StaticId,
 }
 
-fn vt_program(between: impl Fn(&mut FuncBuilder, BlockId, Local, AggId, StaticId)) -> VtProgram {
+fn vt_program(
+    between: impl Fn(&mut FuncBuilder, BlockId, Local, AggId, StaticId) -> BlockId,
+) -> VtProgram {
     vt_program_with(1, false, between)
 }
 
@@ -574,7 +576,7 @@ fn vt_program(between: impl Fn(&mut FuncBuilder, BlockId, Local, AggId, StaticId
 fn vt_program_with(
     keeps: usize,
     hog: bool,
-    between: impl Fn(&mut FuncBuilder, BlockId, Local, AggId, StaticId),
+    between: impl Fn(&mut FuncBuilder, BlockId, Local, AggId, StaticId) -> BlockId,
 ) -> VtProgram {
     let mut env = env();
     let vt = env.pb.agg("Vt object", 16, 8, &[(Ptr, 0), (I64, 8)]);
@@ -659,7 +661,7 @@ fn vt_program_with(
         next
     };
     let b = release_vt(&mut fb, b, q);
-    between(&mut fb, b, w, vt, other);
+    let b = between(&mut fb, b, w, vt, other);
     fb.assign(b, r, Rvalue::Use(copy_place(vf(w, 1))));
     let b = release_vt(&mut fb, b, w);
     fb.ret(b, copy_local(r));
@@ -673,7 +675,8 @@ fn vt_program_with(
 /// Run heap_sroa on `main`; returns what it did and the vtables `main` now names as operands.
 fn vt_run(p: &mut Program) -> (Done, Vec<StaticId>) {
     let aggs = p.aggs.clone();
-    let allocator = Allocator::find(p);
+    let changing = super::super::changing(p);
+    let allocator = Allocator::find(p, &changing);
     let last = p.funcs.len() - 1;
     let done = run(&aggs, allocator, &mut p.funcs[last]);
     assert_valid(p);
@@ -696,7 +699,7 @@ fn vt_run(p: &mut Program) -> (Done, Vec<StaticId>) {
 fn a_drop_through_a_known_vtable_reads_the_vtable_as_a_constant() {
     let VtProgram {
         program, vtable, ..
-    } = vt_program(|_, _, _, _, _| {});
+    } = vt_program(|_, b, _, _, _| b);
     let mut p = program.clone();
     let (done, named) = vt_run(&mut p);
     assert!(done.vtables && !done.replaced, "{p}");
@@ -712,7 +715,7 @@ fn a_drop_through_a_known_vtable_ends_up_inlined_and_the_object_in_locals() {
     // The whole pipeline: the vtable read becomes the static, `vtable_loads` and `constfold`
     // make the call direct, the inliner inlines `drop` (its `keep`, the side effect, with it),
     // and heap_sroa then replaces the object.
-    let VtProgram { program, .. } = vt_program(|_, _, _, _, _| {});
+    let VtProgram { program, .. } = vt_program(|_, b, _, _, _| b);
     let mut p = program.clone();
     crate::optimize(&mut p, crate::OptLevel::Speed);
     assert_valid(&p);
@@ -731,7 +734,7 @@ fn a_drop_made_direct_is_inlined_after_glue_spent_the_budget() {
     // the inliner's budget in the first round, before the drop's call is direct: the call is
     // inlined all the same, so the object is replaced whatever the rest of the program spent (a
     // loop's `DataView` stayed on the heap after a std that grew by a few functions).
-    let VtProgram { program, .. } = vt_program_with(20, true, |_, _, _, _, _| {});
+    let VtProgram { program, .. } = vt_program_with(20, true, |_, b, _, _, _| b);
     let mut p = program.clone();
     crate::optimize(&mut p, crate::OptLevel::Speed);
     assert_valid(&p);
@@ -767,6 +770,7 @@ fn an_object_whose_vtable_word_is_stored_again_keeps_its_vtable_loads() {
         };
         let s = Operand::Const(Const::Static(other), Ptr);
         fb.push(b, Stmt::Assign(place, Rvalue::Use(s)));
+        b
     });
     let mut p = program;
     let (done, named) = vt_run(&mut p);
@@ -787,6 +791,7 @@ fn an_object_filled_again_keeps_its_vtable_loads() {
             len: int(16, U64),
         };
         fb.push(b, fill);
+        b
     });
     let mut p = program;
     let (done, named) = vt_run(&mut p);
@@ -797,7 +802,7 @@ fn an_object_filled_again_keeps_its_vtable_loads() {
 /// `vt_program` without `new`'s zero fill (a class whose fields are all stored), and with a read
 /// of the vtable word into a new local where the fill was when `read` is set.
 fn vt_program_unfilled(read: bool) -> Program {
-    let VtProgram { mut program, .. } = vt_program(|_, _, _, _, _| {});
+    let VtProgram { mut program, .. } = vt_program(|_, b, _, _, _| b);
     let main = program.funcs.last_mut().expect("main");
     let vt = program.aggs.len() as u32 - 1;
     let (w, x) = (Local(1), Local(main.locals.len() as u32));
@@ -840,4 +845,118 @@ fn an_object_read_before_its_vtable_is_stored_keeps_its_vtable_loads() {
     let mut read = vt_program_unfilled(true);
     let (done, _) = vt_run(&mut read);
     assert!(!done.vtables && !done.replaced, "{read}");
+}
+
+/// [`vt_program`] with a call of the method in slot 56 between the releases, of a class with a
+/// second table when `second` (`second_table`): the drop is `_Gobjdrop_1C`, the other table's
+/// `_Gobjdropdisposed_1C`, which only frees. The method does what the drop does before it frees
+/// (`keep(0, w.1)`) and gives the object the other table: a dispose of an object still held.
+fn disposing_program(second: bool) -> VtProgram {
+    let mut vt = vt_program(|fb, b, w, vt, _| {
+        let (t, slot, f) = (fb.local(Ptr), fb.local(Ptr), fb.local(Ptr));
+        let first = Place {
+            local: w,
+            proj: vec![Proj::Deref(Ty::Agg(vt)), Proj::Field(0)],
+        };
+        fb.assign(b, t, Rvalue::Use(copy_place(first)));
+        fb.assign(b, slot, bin(BinOp::PtrAdd, copy_local(t), int(56, I64)));
+        fb.assign(b, f, Rvalue::Use(copy_place(deref(slot, Ptr))));
+        let callee = Callee::ptr(copy_local(f), vec![Ptr], Unit);
+        fb.call(b, callee, vec![copy_local(w)], None)
+    });
+    let p = &mut vt.program;
+    let main = p.funcs.pop().expect("main");
+    let agg = AggId(p.aggs.len() as u32 - 1);
+    let vf = |w: Local, k: u32| Place {
+        local: w,
+        proj: vec![Proj::Deref(Ty::Agg(agg)), Proj::Field(k)],
+    };
+    let ext = |name: &str| {
+        let at = p.externs.iter().position(|e| e.symbol == name);
+        Callee::Extern(ExternId(at.expect(name) as u32))
+    };
+    let (keep, free) = (ext("keep"), ext("velt_heap_free"));
+    let drop = velt_vir::vir::FuncId(p.funcs.len() as u32 - 1);
+    let other = StaticId(vt.vtable.0 + 1);
+    let unit = || Operand::Const(Const::Unit, Unit);
+    let mut mb = FuncBuilder::internal("dispose", &[Ptr], Unit);
+    let (w, y) = (mb.param(0), mb.local(I64));
+    let b = mb.block();
+    mb.assign(b, y, Rvalue::Use(copy_place(vf(w, 1))));
+    let b = mb.call(b, keep, vec![int(0, Ptr), copy_local(y)], None);
+    let s = Operand::Const(Const::Static(other), Ptr);
+    mb.push(b, Stmt::Assign(vf(w, 0), Rvalue::Use(s)));
+    mb.ret(b, unit());
+    let method = velt_vir::vir::FuncId(p.funcs.len() as u32);
+    p.funcs.push(mb.finish());
+    let mut db = FuncBuilder::internal("_Gobjdropdisposed_1C", &[Ptr], Unit);
+    let (w, h) = (db.param(0), db.local(Ptr));
+    let b = db.block();
+    db.assign(b, h, bin(BinOp::PtrAdd, copy_local(w), int(-8, I64)));
+    let args = vec![copy_local(h), int(24, U64), int(8, U64)];
+    let b = db.call(b, free, args, None);
+    db.ret(b, unit());
+    let disposed = velt_vir::vir::FuncId(p.funcs.len() as u32);
+    p.funcs.push(db.finish());
+    if second {
+        p.funcs[drop.0 as usize].symbol = "_Gobjdrop_1C".into();
+    }
+    p.funcs.push(main);
+    for (table, drop) in [(vt.vtable, drop), (other, disposed)] {
+        p.statics[table.0 as usize].relocs =
+            vec![(56, Const::Func(method)), (64, Const::Func(drop))];
+    }
+    assert_valid(p);
+    vt
+}
+
+/// A method called through the table may give the object its class's second one: the call of the
+/// method is direct, for its slot is the same in both, and the drops keep reading the table.
+#[test]
+fn a_drop_after_a_call_that_may_dispose_reads_the_table_the_object_has() {
+    let VtProgram {
+        program, vtable, ..
+    } = disposing_program(true);
+    let mut p = program.clone();
+    let (done, named) = vt_run(&mut p);
+    assert!(done.vtables && !done.replaced, "{p}");
+    // The store in `new` and the read for the method.
+    assert_eq!(named, [vtable, vtable], "{p}");
+    let mut whole = program.clone();
+    crate::optimize(&mut whole, crate::OptLevel::Speed);
+    assert_valid(&whole);
+    for n in [0, 6] {
+        let (r, _, leak, calls) = run_main(&program, &[n]);
+        assert_eq!((leak, &calls[..]), (0, &[format!("keep[{n}]")][..]));
+        for p in [&p, &whole] {
+            let (r1, _, leak1, calls1) = run_main(p, &[n]);
+            assert_eq!((r, leak, &calls), (r1, leak1, &calls1), "{p}");
+        }
+    }
+}
+
+/// Without a call that is given the object its drops are its class's, second table or not; and a
+/// class without one has every read known, whatever is called.
+#[test]
+fn only_a_class_with_a_second_table_keeps_its_drops_reads() {
+    let VtProgram {
+        program, vtable, ..
+    } = vt_program(|_, b, _, _, _| b);
+    let mut dropped = program;
+    let drop = dropped.funcs.len() - 2;
+    dropped.funcs[drop].symbol = "_Gobjdrop_1C".into();
+    let other = &mut dropped.statics[vtable.0 as usize + 1];
+    other.relocs = vec![(64, Const::Func(velt_vir::vir::FuncId(drop as u32 + 1)))];
+    let mut frees = dropped.funcs[drop].clone();
+    frees.symbol = "_Gobjdropdisposed_1C".into();
+    dropped.funcs.insert(drop + 1, frees);
+    assert_eq!(super::super::changing(&dropped).len(), 1);
+    let (done, named) = vt_run(&mut dropped);
+    assert!(done.vtables, "{dropped}");
+    assert_eq!(named, [vtable; 3], "{dropped}");
+
+    let VtProgram { mut program, .. } = disposing_program(false);
+    assert!(super::super::changing(&program).is_empty());
+    let (_, named) = vt_run(&mut program);
+    assert_eq!(named, [vtable; 4], "{program}");
 }

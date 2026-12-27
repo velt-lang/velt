@@ -4,7 +4,8 @@
 //! statement of a lowered program stores into it: no method, function value or glue. The one
 //! other write is a whole object copied from another of the same class (the clone glue,
 //! `obj_clone_body`: `clone()`, a transfer's deep copy), which gives the word
-//! that class's vtable again. velt_opt's `heap_sroa::devirt` reads that vtable as a constant
+//! that class's vtable again. An object disposed of by name while something holds it gets its class's
+//! second table (glue/dispose_keeps.rs), which the program here never does. velt_opt's `heap_sroa::devirt` reads that vtable as a constant
 //! where every allocation a local can hold stored the same one (#1718), so another write would
 //! make it call the wrong drop.
 //!
