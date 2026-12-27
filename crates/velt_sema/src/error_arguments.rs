@@ -27,7 +27,7 @@ use crate::type_defaults::DefaultsOf;
 
 /// The message of each place, before [`merge`] says how many there are.
 const WARNED: &str =
-    "no type names its errors any more: the error written as a type argument here is left out";
+    "no type names its errors any more: the type of the errors written as a type argument here is left out";
 
 /// What a type argument that is no error is told beside it.
 const THROWN: &str = "what is thrown is an `Error` from now on, also where this said another type: look at what `throw` and `reject` are given and at the type a `catch` gives its value";
@@ -169,11 +169,17 @@ impl Ctx<'_> {
     }
 
     /// Did a function with the parameters `params` take the type of its errors as its last type
-    /// argument: one of std's that is given a function or a promise?
+    /// argument: one of std's that is given a function, a promise or an async iterable?
     pub(crate) fn took_errors(&self, params: &[ParamSig]) -> bool {
         let throws = |t: TyId| {
             let t = self.ty.opt_payload(t).unwrap_or(t);
-            matches!(self.ty.kind(t), TyKind::FnPtr { .. } | TyKind::Promise(..))
+            match self.ty.kind(t) {
+                TyKind::FnPtr { .. } | TyKind::Promise(..) => true,
+                TyKind::Adt(d, _) | TyKind::Dyn(d, _) => {
+                    (self.protocol_type(*d)).is_some_and(|n| n.starts_with("Async"))
+                }
+                _ => false,
+            }
         };
         let std = |s: Span| (self.modules.iter()).any(|m| m.is_std && m.file == s.file);
         crate::throws::common::common().types
