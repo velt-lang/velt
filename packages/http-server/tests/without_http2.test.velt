@@ -129,6 +129,51 @@ describe("a server without HTTP/2", () => {
     expect(await speaksHttp2(await serveHttp({ port: 0 }, send))).toBe(false);
   });
 
+  it("tells a method that begins with PRI from the preface", async () => {
+    const said = async (req: HttpRequest, res: HttpResponse) => res.send(`method ${req.method()}`);
+    for (const http2 of [true, false]) {
+      const server = await serveHttp({ port: 0, http2 }, said);
+      try {
+        for (const method of ["PRIVATE", "PROPFIND", "PRI"]) {
+          const got = await answerTo(server.port, GET.replace("GET", method));
+          expect(got.startsWith("HTTP/1.1 200 OK\r\n")).toBe(true);
+          expect(got.endsWith(`\r\n\r\nmethod ${method}`)).toBe(true);
+        }
+      } finally {
+        server.close();
+      }
+    }
+  });
+
+  it("knows the preface, and a method like it, by pieces", async () => {
+    const said = async (req: HttpRequest, res: HttpResponse) => res.send(`method ${req.method()}`);
+    const server = await serveHttp({ port: 0, http2: true }, said);
+    // Another client's answer between two pieces: the server has read the one before by then.
+    const pieces = async (parts: string[]): Promise<TcpStream> => {
+      const c = await connect(`127.0.0.1:${server.port}`);
+      for (const part of parts) {
+        await c.write(part);
+        expect((await answerTo(server.port, GET)).endsWith("method GET")).toBe(true);
+      }
+      return c;
+    };
+    try {
+      const c = await pieces(["PR", "I * HT", "TP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\x04\0\0\0\0\0"]);
+      const first = await c.read();
+      expect(first.length > 9 && first[3] == 4).toBe(true);
+      c.close();
+      const d = await pieces([
+        "PR",
+        "I",
+        "VATE /a HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+      ]);
+      expect((await rest(d)).endsWith("\r\n\r\nmethod PRIVATE")).toBe(true);
+      d.close();
+    } finally {
+      server.close();
+    }
+  });
+
   it("does the same with the option in a variable", async () => {
     const off: bool = Date.now() < 0;
     const server = await serve({ port: 0, http2: off }, (req: Request) => {
