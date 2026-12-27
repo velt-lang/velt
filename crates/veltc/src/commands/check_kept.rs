@@ -16,12 +16,18 @@
 //! - with errors, a program with generated code: `generate::check` gives no inputs then;
 //! - with anything a generator reported: it may have failed for want of something outside the
 //!   program;
-//! - with any diagnostic, a program whose packages have C libraries: a header is recorded once it
-//!   passed.
+//! - a program whose packages have C libraries: a header's search isn't the compiler's own files,
+//!   so the directories looked in (`CPATH` and the like, their order, and that a header of the same
+//!   name isn't in an earlier one) aren't in the key; keeping them is a step of its own (#7066).
 //!
 //! `--fix`, `--perf`, the package's lints, `--ts-compat`, `--std`, `--verbose` and
 //! `--no-generators` run as they do without this, and so does a check with a `VELT_*` variable that
 //! isn't known to leave the answer alone ([`QUIET_ENV`]).
+//!
+//! A file changed to other content of the same length with its modification time put back to the
+//! one a check recorded is taken as unchanged, as a build's stamp takes it (`stamp::file_unchanged`):
+//! the answer may be the one from before the change. An ordinary edit moves the time, so this needs
+//! the time set back by hand; it is the limit every modification-time stamp has.
 
 use std::time::{Duration, SystemTime};
 
@@ -167,12 +173,15 @@ impl Asked {
 
 /// Are the inputs of a check of `opts` that ended with `sess`'s diagnostics all known (module docs)?
 fn inputs_known(sess: &Session, opts: &BuildOptions) -> bool {
+    // A C library's headers are searched by the compiler, not read through `vpm::probe`, and the
+    // search paths aren't in the key, so a header reached through one could change unseen: a program
+    // with C libraries keeps nothing until that search is in the key (#7066).
     let c_libraries = (opts.packages.iter())
         .flat_map(|g| g.packages())
         .any(|p| !p.c_libraries.is_empty());
     let errors = sess.diagnostics.iter().any(|d| d.is_error());
     let generated = errors && sess.declares_generated || !sess.generator_reports.is_empty();
-    !generated && !(c_libraries && !sess.diagnostics.is_empty())
+    !generated && !c_libraries
 }
 
 /// The cache's entry for `answer` with stamp `text`: a line with the hash of all that follows it, one
