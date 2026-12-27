@@ -155,6 +155,7 @@ fn read(root: &Path, opts: OpenOptions, loc: &Locations) -> Option<Opened> {
         let source = (sources.get(&package.name)).filter(|_| package.fetched);
         let source = source.map(String::as_str);
         added.with_std = with_std::tested(&own.name, &own.version, source, &record.registry);
+        added.other_release = with_std::other_release(source);
     }
     graph.set_fetched(fetched);
     Some(Opened {
