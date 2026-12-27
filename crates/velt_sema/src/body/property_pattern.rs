@@ -67,19 +67,27 @@ impl FnCx<'_, '_> {
         {
             return None;
         }
-        Some(self.held_source(e, init, out))
+        Some(self.held_source(e, init, false, out))
     }
 
     /// `init`, checked from `e`, as an expression to read parts of: `e` itself when it is a variable
-    /// or a path of fields, else a hidden temporary holding it.
+    /// or a path of fields, else a hidden temporary holding it. One too for a variable or a field that
+    /// may get another value meanwhile, where a read may run code (`runs`): the parts are the
+    /// object's that was there at the start.
     pub(super) fn held_source(
         &mut self,
         e: &ast::Expr,
         init: hir::Expr,
+        runs: bool,
         out: &mut Vec<hir::Stmt>,
     ) -> ast::Expr {
         if is_path(&init) {
-            return e.clone();
+            // (What owns a resource can't be held twice.)
+            let held = self.keeps_value(&init) || self.cx.owns_resource(init.ty);
+            return match runs && !held {
+                true => self.temp_with(e.clone(), None, out),
+                false => e.clone(),
+            };
         }
         let span = init.span;
         let name = ast::Ident {
@@ -92,6 +100,40 @@ impl FnCx<'_, '_> {
             kind: ast::ExprKind::Ident(name),
             span,
         }
+    }
+
+    /// Is `e` a constant, or `this`, which holds one value for good?
+    fn keeps_value(&self, e: &hir::Expr) -> bool {
+        match &e.kind {
+            H::Local(l, _) => {
+                use super::LocalKind::{Bind, Const, Elem, This, Using};
+                let mutable = self.f.locals[l.0 as usize].mutable;
+                !mutable && matches!(self.local_kind(*l), Const | Using | This | Bind | Elem)
+            }
+            H::Global(d) => self.cx.global(*d).is_some_and(|g| !g.mutable),
+            _ => false,
+        }
+    }
+
+    /// Of a pattern of several names: may reading `fields` of a value of type `ty`, or what is taken apart further in them, run a
+    /// getter: a class's, one of a union's member's, or an interface's?
+    pub(super) fn runs_getters(
+        &mut self,
+        ty: hir::TyId,
+        fields: &[(ast::Ident, ast::Pattern)],
+    ) -> bool {
+        let several = fields.len() > 1 || fields.iter().any(|(_, sub)| apart(sub));
+        several
+            && fields
+                .iter()
+                .any(|(key, sub)| match self.field_of(ty, &key.name) {
+                    Some((_, t)) => self.calls_getters(sub, t),
+                    None => {
+                        self.record_args(ty).is_none()
+                            && key.name != "length"
+                            && !self.is_method_value(ty, &key.name)
+                    }
+                })
     }
 
     /// `kind { k1: p1, k2: p2 } = init;` as `kind p1 = init.k1; kind p2 = init.k2;`.

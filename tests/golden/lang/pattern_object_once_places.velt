@@ -1,0 +1,62 @@
+// check: no leaks
+// A pattern takes its object once: in loops, of `let` names, of a parameter that is assigned after, and of an element. What Node
+// prints.
+
+// loops, let, an interface's getter, a parameter that is assigned, an element
+interface Seen {
+  readonly a: number;
+  b: string;
+  more(): void;
+}
+
+class C implements Seen {
+  constructor(readonly n: number, public b: string, readonly run: () => void) {}
+  get a(): number {
+    this.run();
+    return this.n;
+  }
+  more(): void {}
+}
+
+const xs = [
+  new C(1, "one", () => {
+    xs[0] = new C(8, "other", () => {});
+  }),
+  new C(2, "two", () => {
+    xs.length = 0;
+  }),
+];
+for (const { a, b } of xs) {
+  console.log(a, b);
+}
+
+function by(s: Seen): string {
+  let v = s;
+  const c = new C(3, "three", () => {
+    v = new C(9, "nine", () => {});
+  });
+  v = c;
+  let { a, b } = v;
+  a++;
+  b += "!";
+  return `${a} ${b} ${v.b}`;
+}
+
+console.log(by(xs[0] ?? new C(0, "none", () => {})));
+
+function param(p: C): string {
+  const { a, b } = p;
+  p = new C(0, "zero", () => {});
+  return `${a} ${b} ${p.b}`;
+}
+
+console.log(param(new C(4, "four", () => {})));
+const ys = [
+  new C(5, "five", () => {
+    ys[0] = new C(6, "six", () => {});
+  }),
+];
+const { a, b } = ys[0];
+console.log(a, b, ys[0].b);
+const [{ a: a1, b: b1 }] = ys;
+console.log(a1, b1);
