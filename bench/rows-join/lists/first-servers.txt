@@ -1,0 +1,13 @@
+http_hello first build, empty home           0.6.0  1338.1 (1220.1..1804.6)   0.6.0b  1414.8 (1170.3..1531.8)   new+p  1211.0 (1124.7..1351.8)
+http_hello   velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   new+p     1.0 (1.0..1.0)
+http_hello an edit 0.5 s later               0.6.0   776.1 (754.8..1166.4)   0.6.0b   794.2 (770.9..884.5)   new+p   998.5 (916.1..1061.4)
+http_hello   background work done after, s   0.6.0     2.5 (2.4..3.4)   0.6.0b     2.7 (2.4..2.7)   new+p     6.3 (6.1..7.0)
+http_hello an edit after that                0.6.0   844.4 (729.0..1124.1)   0.6.0b   761.6 (739.3..807.2)   new+p   828.9 (777.6..945.9)
+http_hello   by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   new+p     1.0 (1.0..1.0)
+todo-api   first build, empty home           0.6.0  1562.7 (1426.5..1706.8)   0.6.0b  1577.5 (1357.9..1665.7)   new+p  1253.7 (1186.0..1497.8)
+todo-api     velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   new+p     1.0 (1.0..1.0)
+todo-api   an edit 0.5 s later               0.6.0   822.4 (771.3..921.0)   0.6.0b   826.8 (783.5..922.5)   new+p   983.0 (925.9..1125.3)
+todo-api     background work done after, s   0.6.0     2.8 (2.6..3.0)   0.6.0b     2.8 (2.6..3.0)   new+p     6.0 (5.9..6.7)
+todo-api   an edit after that                0.6.0   844.7 (801.4..910.3)   0.6.0b   836.3 (768.1..1008.9)   new+p   848.3 (737.4..926.6)
+todo-api     by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   new+p     1.0 (1.0..1.0)
+FIRST2END

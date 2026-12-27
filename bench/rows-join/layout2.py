@@ -10,7 +10,7 @@ for l in ('programs.txt','all.txt'):
     if not os.path.exists(tree+'/share/velt/warm/'+l): continue
     for p in open(tree+'/share/velt/warm/'+l).read().split('\n'):
         if p.strip() and not p.startswith('#'): shutil.copy2(tree+'/share/velt/warm/'+p.strip(),w); open(w+'/'+l,'a').write(os.path.basename(p.strip())+'\n')
-os.makedirs(o+'/packages/http-server'); shutil.copytree(tree+'/packages/http-server/src',o+'/packages/http-server/src'); shutil.copy2(tree+'/packages/http-server/package.velt',o+'/packages/http-server/')
+[shutil.copytree(tree+'/share/velt/'+x,o+'/share/velt/'+x) for x in ('templates','playground')]; os.makedirs(o+'/packages/http-server'); shutil.copytree(tree+'/packages/http-server/src',o+'/packages/http-server/src'); shutil.copy2(tree+'/packages/http-server/package.velt',o+'/packages/http-server/')
 shutil.copytree(tree+'/std',o+'/std',ignore=shutil.ignore_patterns('*.test.velt'))
 e={k:v for k,v in os.environ.items() if not k.startswith('VELT_') or k=='VELT_ZIG'}; e['VELT_BUILD_CACHE']='off'
 for what,to in (('hooks','hooks'),('generator-host','generate-host'),('std-snapshot','std-snapshot'),('std-unit','std-unit')):

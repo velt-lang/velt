@@ -13,7 +13,16 @@ a tree per side; `bench.py` renames each to one path for its turn.
 
 Don't set `VELT_STD_OBJECT_STATS` in a measured build: it adds an analysis and hundreds of lines.
 
+`bench2.py` has the check with nothing changed (`again`); `first.py` and `first2.py` a new user's first builds, in an
+empty home; `trees2.sh <name>` the trees of a side with the checkout's own http-server, `<name>+p` at the release's tag;
+`fd3.py`, `fdmax.py` and `linkone.py` what a build waits for when its 64th file is opened, how many it has open, and
+the linker alone.
+
 `lists/`: the rows of 3b99569753 against 0.6.0 (`hh2` http_hello, `cs1` chat-server's check, `td1`
 todo-api, `sm1` the small programs), and the functions in http_hello's executable: `-060` 2,116, as
 many as its build compiled; `-join` 2,831 without those of the prebuilt modules (2,601 compiled in the
 program, the rest from the cache's std objects). `nm <executable>`, names beginning `_V`, `_G` or `_R`.
+
+Later rows: `fx1`, `fx2` the join with room for the open files (4a8f4bb179); `pg1` edf84d6d75 with it; and of 24825087d1
+with it and 5e24a686c6: `nw1` regex, readFile, wordfreq, `nw2` http_hello and todo-api, `nw3` hello, `cs2` and `cs3`
+chat-server, `ag1` and `ag2` the check with nothing changed, `first-*.txt` first builds.

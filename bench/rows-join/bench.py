@@ -14,7 +14,9 @@ def env(c,p,stats=False):
     e.update(HOME=home(c),TMPDIR=D+'/tmp',VELT_ZIG=Z,VELT_UNITS_SAY='1')
     if stats: e['VELT_STD_OBJECT_STATS']='1'
     if p=='chat-server': e['VELT_NATIVE_FROM_SOURCE']='1'
-    if '+' in c: e.update(VELT_UNITS_PACKAGES='all' if '+a' in c else '1',GIT_CONFIG_GLOBAL=D+'/gitconfig-p')
+    if c.endswith('-always'): e['VELT_UNITS']='always'
+    elif c=='new+p': e.update(VELT_UNITS_RELEASE='v0.6.0',GIT_CONFIG_GLOBAL=D+'/gitconfig-new')
+    elif '+' in c: e.update(VELT_UNITS_PACKAGES='all' if '+a' in c else '1',GIT_CONFIG_GLOBAL=D+('/gitconfig-page' if c.startswith('page') else '/gitconfig-p'))
     e.update(XENV); return e
 def left():
     "the velt processes there are"
