@@ -522,6 +522,7 @@ impl Rounds {
     /// `ended`: the check found no errors.
     pub(super) fn note(self, opts: &BuildOptions, ended: bool) {
         let Counts { rounds, bodies } = Counts::own().since(of(&START));
+        let rounds = rounds + if self.by_unit { more_rounds() } else { 0 };
         let left = velt_sema::std_bodies_left();
         velt_sema::units_say(format_args!("the check took {rounds} rounds"));
         velt_sema::units_say(format_args!(
@@ -574,6 +575,14 @@ impl Rounds {
             let _ = std::fs::write(&path, note.text());
         }
     }
+}
+
+/// `VELT_UNITS_MORE_ROUNDS`: how many rounds more a check by the unit counts than it took. For the
+/// tests of the ways a program goes: which ones take many more by the unit than whole changes with
+/// each round one is spared.
+fn more_rounds() -> usize {
+    let more = std::env::var("VELT_UNITS_MORE_ROUNDS").ok();
+    more.and_then(|n| n.parse().ok()).unwrap_or(0)
 }
 
 /// Does code outside std have an `async` function? (An `await` is in one: a module with a top-level

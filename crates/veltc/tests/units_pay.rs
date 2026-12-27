@@ -32,13 +32,9 @@ fn rounds() -> String {
     golden("lang/as_const_tags_in_tuples.velt")
 }
 
-/// A program whose check takes one round whole and three by the unit, which has the errors of std's
-/// functions and what its tasks share from std alone until a round tells it more.
-fn over_twice() -> String {
-    ["weak_field_task_errors", "proxy_trap_throws_string"]
-        .map(|n| golden(&format!("lang/{n}.velt")))
-        .concat()
-}
+/// In a program whose check takes one round whole and counts three by the unit
+/// (`VELT_UNITS_MORE_ROUNDS`): what the way it goes is told by, whatever program takes that many.
+const OVER: &str = "// over twice the rounds by the unit\n";
 
 /// Much of std behind a name nothing expects it of.
 const BEHIND: &str = "const f = async (n: number): Promise<number> => n;\n\
@@ -62,12 +58,25 @@ fn velt_in(
     args: &[&str],
     units: Option<&str>,
 ) -> (bool, String, String) {
+    velt_counting(at, dir, cache, args, units, "0")
+}
+
+/// [`velt_in`], where a check by the unit counts `more` rounds more than it takes.
+fn velt_counting(
+    at: &Path,
+    dir: &Path,
+    cache: &str,
+    args: &[&str],
+    units: Option<&str>,
+    more: &str,
+) -> (bool, String, String) {
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(args)
         .current_dir(at)
         .env("VELT_HOME", dir.join("home"))
         .env("VELT_BUILD_CACHE", dir.join(cache))
         .env("VELT_BUILD_STAMP", "off")
+        .env("VELT_UNITS_MORE_ROUNDS", more)
         .env("VELT_UNITS_SAY", "1");
     // One small program to warm with, and no clang: the rest of a warm-up takes minutes.
     cmd.env("VELT_SHARE", dir.join("share"))
@@ -294,7 +303,8 @@ fn checks_by_unit(dir: &Path, main: &str, texts: &[&str]) -> Vec<bool> {
     let check = |(k, text): (usize, &&str)| {
         let edited = format!("{text}{FETCHES}console.log({k});\n");
         std::fs::write(dir.join(main), edited).unwrap();
-        let (_, _, said) = velt(dir, "cache", &["check", main], None);
+        let more = if text.contains(OVER) { "2" } else { "0" };
+        let (_, _, said) = velt_counting(dir, dir, "cache", &["check", main], None, more);
         assert!(said.contains("the check took"), "{said}");
         said.contains(LOADED)
     };
@@ -307,10 +317,9 @@ fn checks_by_unit(dir: &Path, main: &str, texts: &[&str]) -> Vec<bool> {
 fn a_check_of_over_twice_the_rounds_goes_whole_and_comes_back() {
     let tmp = with_unit();
     let dir = tmp.path();
-    // Rounds whole and by the unit: 1 and 2, 2 and 3, 1 and 3.
+    // Rounds whole and by the unit: 1 and 2, 2 and 3.
     let twice = golden("lang/object_view_of_copy.velt");
     let told = golden("lang/any_literal_shared.velt");
-    let over = over_twice();
     assert_eq!(
         checks_by_unit(dir, "twice.velt", &[twice.as_str(); 3]),
         [true; 3]
@@ -318,10 +327,10 @@ fn a_check_of_over_twice_the_rounds_goes_whole_and_comes_back() {
     let ways = checks_by_unit(dir, "told.velt", &[told.as_str(); 4]);
     assert_eq!(ways, [true, false, true, true]);
     // An edit brings the rounds and the next takes them away.
-    let ways = checks_by_unit(dir, "over.velt", &["", &over, "", "", "", "", ""]);
+    let ways = checks_by_unit(dir, "over.velt", &["", OVER, "", "", "", "", ""]);
     assert_eq!(ways, [true, true, false, false, false, true, true]);
     // The checks that left the unit don't take the build from it.
-    let ways = checks_by_unit(dir, "built.velt", &[&twice, &over, &twice]);
+    let ways = checks_by_unit(dir, "built.velt", &[&twice, OVER, &twice]);
     assert_eq!(ways, [true, true, false]);
     let (ok, _, said) = velt(dir, "cache", &["build", "built.velt", "-o", "b"], None);
     assert!(ok && said.contains(LOADED), "{said}");
@@ -331,7 +340,7 @@ fn a_check_of_over_twice_the_rounds_goes_whole_and_comes_back() {
 #[test]
 fn a_check_with_errors_leaves_its_rounds() {
     let tmp = with_unit();
-    let wrong = over_twice() + "const n: number = \"no\";\n";
+    let wrong = format!("{OVER}const n: number = \"no\";\n");
     let ways = checks_by_unit(tmp.path(), "wrong.velt", &[wrong.as_str(); 3]);
     assert_eq!(ways, [true, false, false]);
 }
