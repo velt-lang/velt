@@ -1,0 +1,7 @@
+<ref *1> Holder { meta: { name: 'meta', holder: [Circular *1] }, n: 1 }
+[
+  <ref *1> {
+    name: 'meta',
+    holder: Holder { meta: [Circular *1], n: 1 }
+  }
+]

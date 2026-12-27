@@ -5,7 +5,7 @@
 
 import { IoError } from "velt/io/error";
 import { BodyStream } from "velt/net/http/fetch/body_stream";
-import { Fetched } from "#http-transport";
+import { FetchedBody } from "velt/net/http/fetch/fetched_body";
 import { NONE } from "velt/net/http/fetch/response_body";
 
 /** A response's body: where it comes from (`source`, response_body.velt), and whether it was read. */
@@ -17,7 +17,7 @@ export class BodyCell {
   bytes: u8[] | null = null;
   stream: BodyStream | null = null;
   /** A fetched response's head and body (also of a HEAD request's, whose source is NONE). */
-  fetched: Fetched | null = null;
+  fetched: FetchedBody | null = null;
   /**
    * Chunks reading the body hold this cell too (`responseChunks`): the response's drop hook
    * leaves the fetched body to them, and this cell's closes it when the last holder goes.

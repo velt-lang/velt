@@ -5,14 +5,13 @@
 // the client asks for it (h2/).
 
 import { TcpStream } from "velt/net";
-import { WebSocketKeepAlive } from "velt/net/websocket";
+import { SocketWatch } from "../websocket/watch";
 import { AbortSignal, catchPanic, PanicError } from "velt/task";
 import { ConnectionLimit } from "../connection_limit";
 import { closeFailedSocket } from "../websocket/failed";
 import { LentValue, statusText } from "velt/net/http";
 import { BadRequest } from "./bad_request";
-import { H2Options } from "../h2/options";
-import { serveH2 } from "../h2/serve";
+import { H2Options, Http2 } from "../h2/options";
 import { linger } from "../linger";
 import { takenOrDropped } from "../unsent";
 import { ReadDeadline } from "../read_deadline";
@@ -45,14 +44,14 @@ export struct Limits {
   maxHeaders: i64;
   /// The limit of `maxConnections`, or null: none.
   connections: shared<Mutex<ConnectionLimit>> | null;
-  webSockets: WebSocketKeepAlive | null;
+  webSockets: SocketWatch | null;
   /// The server's head parts and byte classes, read in place by all its connections on every
   /// worker (`shared`: one copy, not one per connection task).
   parts: shared<HeadParts>;
   classes: shared<u8[]>;
 }
 
-export async function connection<E>(
+export async function connection<E, H extends Http2>(
   conn: TcpStream,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
   maxHead: i64,
@@ -60,13 +59,14 @@ export async function connection<E>(
   idle: i64,
   limits: Limits,
   stopped: AbortSignal,
-  h2: H2Options | null = null,
-  tls: bool = false,
+  h2: H2Options | null,
+  http2: H,
+  tls: bool,
 ): Promise<bool> {
   if (h2 != null && tls) {
     try {
       if ((await conn.alpnProtocol()) == "h2") {
-        await serveH2(conn, [], h2, stopped, handler);
+        await http2.serve(conn, [], h2, stopped, handler);
         return false;
       }
     } catch (e) {
@@ -78,6 +78,8 @@ export async function connection<E>(
   const parser = new Parser(maxHead, maxBody, limits.maxHeaders, limits.classes);
   let open = true;
   let rejected = false;
+  // The client may still be sending when the connection ends.
+  let more = false;
   // When the head being read began to arrive (`Date.now()`), or -1 between requests.
   let headStart: i64 = -1;
   // Nothing was read yet: the connection may still turn out to be HTTP/2.
@@ -164,7 +166,7 @@ export async function connection<E>(
         if (h2 != null && first && parser.available() >= 3) {
           if (parser.buf.utf8Equals("PRI", parser.pos, parser.pos + 3)) {
             waits.close();
-            await serveH2(conn, parser.take(parser.available()), h2, stopped, handler);
+            await http2.serve(conn, parser.take(parser.available()), h2, stopped, handler);
             return false;
           }
           first = false;
@@ -302,7 +304,7 @@ export async function connection<E>(
       }
       if (rejected) {
         conn.shutdown();
-        await linger(conn, Buffer.alloc(16384));
+        more = await linger(conn, Buffer.alloc(16384));
       }
     } catch (e) {
       // The client went away.
@@ -318,6 +320,21 @@ export async function connection<E>(
     // Already gone.
   }
   await takenOrDropped(conn, limits.writeMs);
+  if (more || (!rejected && (parser.available() > 0 || sentMore(conn)))) {
+    // Reset by a `close`, it could lose the answer. It still counts as open (`ConnectionLimit`).
+    conn.closeLingering();
+    return true;
+  }
   conn.close();
   return false;
+}
+
+/** Whether the client sent more than was read. */
+function sentMore(conn: TcpStream): bool {
+  try {
+    return (conn.tryRead(Buffer.alloc(16)) ?? 0) > 0;
+  } catch (e) {
+    // The connection is gone already.
+    return false;
+  }
 }

@@ -1,0 +1,5 @@
+TypeError TypeError TypeError TypeError {"a":{"n":1,"k":2}}
+Boom TypeError TypeError TypeError {"a":{"n":1,"k":2}}
+TypeError Boom TypeError TypeError {"a":{"n":1,"k":2}}
+TypeError TypeError Boom TypeError {"a":{"n":1,"k":2}}
+written written {"a":{"n":6}}

@@ -1,0 +1,18 @@
+// What a pattern gives is module state, and so is each constant that reads it. The function in
+// `Tools` needs a part of std that no other code of the program without `label` does.
+const [FIRST, SECOND]: [string, string] = ["p", "q"];
+const Tools = {
+  first: FIRST,
+  pad: (s: string): string => s.padStart(9, "*"),
+  day: (at: number): string => new Date(at).toISOString().slice(0, 10),
+};
+
+export function label(s: string): string {
+  return Tools.first + Tools.pad(s) + SECOND + Tools.day(0);
+}
+
+const [LOW, HIGH]: [i64, i64] = [1, 2];
+
+export function bits(low: boolean, high: boolean): i64 {
+  return (low ? LOW : 0) | (high ? HIGH : 0);
+}

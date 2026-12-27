@@ -63,14 +63,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, StmtKind, TyId, TyKind,
-};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, LocalDef, TyId, TyKind};
 use crate::key_order::SPREAD_RESULT;
 use crate::object_copies::holders::{Held, Holders};
 use crate::visit_ref as visit;
 
 mod added;
+mod assumed;
 pub(crate) mod early;
 pub(crate) mod early_fills;
 mod frozen;
@@ -78,11 +77,15 @@ mod known;
 mod lists;
 mod only_read;
 mod same_type;
+mod stored;
 mod strings;
 mod tested;
 mod wide;
 
+pub(crate) use assumed::ViewsFound;
+use assumed::{assumed_now, grow, more_than};
 use known::Known;
+use stored::{absent, stored};
 
 /// A write to a field of an object type, or to an interface's member of that name (no type).
 struct Write {
@@ -139,38 +142,44 @@ impl Ctx<'_> {
     /// views of generic casts (`Ctx::generic_cast_views`), aren't known there, and the round that
     /// follows it (its throws sets grew) decides. A check by units stopped so in the round that
     /// first expected views and refused them for good.
-    pub(crate) fn views_changed(&mut self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
+    ///
+    /// A program may need several such rounds: what one assumes (a class that keeps an added field,
+    /// a write that throws) changes the bodies, in which the next finds another class or write.
+    pub(crate) fn views_changed(
+        &mut self,
+        assumed: &mut crate::body::lazy_std::Assumed,
+    ) -> ViewsFound {
         let views = &self.object_impls.views;
         if !self.copies_checked || views.refused || !views.expected && !views.asked() {
-            return false;
+            return ViewsFound::Assumed;
         }
         let (accepted, all, extended) = self.accepted_views();
         // The hooks that keep an added key are demanded in a round that knows of one.
-        let late = !extended.is_empty() && !self.object_impls.views.extends;
+        let extends = !extended.is_empty() && !self.object_impls.views.extends;
         // `extends` may be on for a write that names its object, before a class is found.
         let classes = crate::extra_keys::added_classes(self, &extended);
-        let late = late || classes.iter().any(|c| !assumed.added_classes.contains(c));
-        let tested = self.tested_writes();
-        let new = tested.iter().any(|t| !assumed.view_tests.contains(t));
+        let classes = more_than(&assumed.added_classes, classes);
+        let tests = more_than(&assumed.view_tests, self.tested_writes());
+        let late = extends || !classes.is_empty();
         self.object_impls.views.accepted = accepted;
         self.object_impls.views.extended = extended;
         let any = !self.object_impls.views.accepted.is_empty();
         if self.object_impls.views.expected && !(any && all) {
-            assumed.no_views = true;
-            return true;
+            return assumed_now(&mut assumed.no_views);
         }
-        if any && all && (late || new || !self.object_impls.views.expected) {
-            assumed.views = true;
-            assumed.view_extends |= late;
-            if late {
-                assumed.added_classes = classes;
-            }
-            assumed.view_tests.extend(tested);
-            return true;
+        if any && all && (late || !tests.is_empty() || !self.object_impls.views.expected) {
+            let mut more = !classes.is_empty() || !tests.is_empty();
+            more |= !std::mem::replace(&mut assumed.views, true);
+            more |= late && !std::mem::replace(&mut assumed.view_extends, true);
+            grow(&mut assumed.added_classes, classes);
+            grow(&mut assumed.view_tests, tests);
+            return match more {
+                true => ViewsFound::More,
+                false => ViewsFound::Again,
+            };
         }
         if !any && self.added_keys.hoped_view {
-            assumed.no_views = true;
-            return true;
+            return assumed_now(&mut assumed.no_views);
         }
         if !all {
             // The bodies weren't checked for the others either.
@@ -178,7 +187,7 @@ impl Ctx<'_> {
             self.object_impls.views.extended.clear();
             self.object_impls.views.tested.clear();
         }
-        false
+        ViewsFound::Assumed
     }
 
     /// Once the views are known ([`Self::views_changed`]): must the program be checked again without
@@ -758,36 +767,5 @@ impl Ctx<'_> {
             value: Some(stored(args.last()?)),
             delete: false,
         })
-    }
-}
-
-/// Is `e` what `delete o.f` stores?
-fn absent(e: &Expr) -> bool {
-    matches!(
-        e.kind,
-        E::Call {
-            callee: Callee::Intrinsic(Intrinsic::FieldAbsent),
-            ..
-        }
-    )
-}
-
-/// The type of the value `e` stores, out of the option or the union it is wrapped in, and out of the
-/// temporary it waits in for the test of a frozen mark (`FnCx::frozen_after_value`).
-fn stored(e: &Expr) -> TyId {
-    match &e.kind {
-        E::Block(b) => match b.value.as_deref() {
-            Some(v) => {
-                let init = (b.stmts.iter()).find_map(|s| match (&s.kind, &v.kind) {
-                    (StmtKind::Let { local, init }, E::Local(l, _)) if local == l => init.as_ref(),
-                    _ => None,
-                });
-                stored(init.unwrap_or(v))
-            }
-            None => e.ty,
-        },
-        E::WrapSome(inner) => stored(inner),
-        E::Variant { args, .. } if args.len() == 1 => stored(&args[0]),
-        _ => e.ty,
     }
 }

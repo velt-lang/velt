@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Prebuilt hook objects A/B (Linux): release programs that link prebuilt hook objects, built by
 # two commits' compilers (release velt + release runtime each), each side with a build cache of
-# its own that `velt cache warm` fills fresh from that side's std before anything is measured, so
+# its own that `velt cache warm --all` fills fresh from that side's std before anything is measured, so
 # both link their own prebuilt objects. For changes to how those objects are lowered or chosen
 # (bench/compiler_ab.sh shares one cache between the sides). Rows: instructions (cachegrind,
-# VELT_THREADS=1) of each program's run; `velt cache warm`'s instructions (velt's own only:
-# cachegrind does not follow clang); `velt cache warm`'s wall time, interleaved, best of 3, each
+# VELT_THREADS=1) of each program's run; `velt cache warm --all`'s instructions (velt's own only:
+# cachegrind does not follow clang); `velt cache warm --all`'s wall time, interleaved, best of 3, each
 # run on an empty cache.
 #
 #   bench/prebuilt_hooks_ab.sh BASE_REF HEAD_REF WORK
@@ -31,7 +31,7 @@ for v in base branch; do
   cache=$W/cache-$v; rm -rf "$cache"; mkdir -p "$cache"
   s=$(date +%s%N)
   VELT_STD=$W/$v-src/std VELT_BUILD_CACHE=$cache valgrind --tool=cachegrind --cache-sim=no \
-    --cachegrind-out-file=/dev/null "$W/tc-$v/bin/velt" cache warm > "$W/out/warm-$v.log" 2>&1
+    --cachegrind-out-file=/dev/null "$W/tc-$v/bin/velt" cache warm --all > "$W/out/warm-$v.log" 2>&1
   e=$(date +%s%N)
   ir=$(grep -oP 'I\s+refs:\s+\K[0-9,]+' "$W/out/warm-$v.log" | head -1 | tr -d ,)
   echo "warm $v velt-only-Ir=$ir valgrind-wall=$(( (e - s) / 1000000 ))ms"
@@ -57,7 +57,7 @@ for i in 1 2 3; do
     c=$W/warm-$v-$i
     rm -rf "$c"; mkdir -p "$c"
     s=$(date +%s%N)
-    VELT_STD=$W/$v-src/std VELT_BUILD_CACHE=$c "$W/tc-$v/bin/velt" cache warm > "$W/out/warmwall-$v-$i.log" 2>&1
+    VELT_STD=$W/$v-src/std VELT_BUILD_CACHE=$c "$W/tc-$v/bin/velt" cache warm --all > "$W/out/warmwall-$v-$i.log" 2>&1
     e=$(date +%s%N)
     echo "$v $(( (e - s) / 1000000 ))"
     rm -rf "$c"

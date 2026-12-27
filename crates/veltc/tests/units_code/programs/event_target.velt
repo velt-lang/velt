@@ -1,0 +1,23 @@
+// overrides of an event target's and an event's
+class T2 extends EventTarget {
+  n = 0;
+  override dispatchEvent(e: Event): boolean {
+    this.n++;
+    return super.dispatchEvent(e);
+  }
+}
+
+const t = new T2();
+t.addEventListener("x", (e) => {
+  console.log("got", e.type);
+});
+t.dispatchEvent(new Event("x"));
+console.log(t.n);
+
+class E9 extends Event {
+  override get defaultPrevented(): boolean {
+    return true;
+  }
+}
+
+console.log(t.dispatchEvent(new E9("x")));

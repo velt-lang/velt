@@ -1,0 +1,48 @@
+// callbacks of a map and a set, and their entries as JSON
+class P {
+  n = 0;
+  toJSON(): any {
+    this.n++;
+    return { n: this.n };
+  }
+  toString(): string {
+    this.n += 10;
+    return "P" + this.n;
+  }
+}
+
+class V {
+  n = 0;
+  valueOf(): number {
+    this.n += 100;
+    return this.n;
+  }
+}
+
+class G {
+  c = 0;
+  get v(): number {
+    this.c++;
+    return this.c;
+  }
+}
+
+const p = new P();
+const m = new Map([["a", p]]);
+const st = new Set([p]);
+m.forEach((v) => {
+  v.n++;
+});
+st.forEach((v) => {
+  v.n++;
+});
+console.log(
+  p.n,
+  JSON.stringify([...m]),
+  JSON.stringify([...st]),
+  JSON.stringify(Object.fromEntries(m)),
+  p.n,
+);
+const c = structuredClone({ n: [p.n] });
+c.n.push(1);
+console.log(c.n.length, p.n);

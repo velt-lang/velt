@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Smoke test of an installed toolchain on a machine without a C toolchain (no cc, ld or Xcode):
 # with the bundled linker forced ($VELT_LINKER=bundled), `velt doctor` reports it, a debug build of
-# scripts/smoke-prebuilt.velt links the toolchain's prebuilt hook objects (lib/hooks/), and hello and
+# scripts/smoke-prebuilt.velt links the toolchain's prebuilt hook objects (lib/hooks/), a first check
+# starts from its checked unit of std (lib/std-unit/), and hello and
 # examples/http_hello.velt build in debug and release mode, run and answer a request; hello also
 # builds for wasm32-unknown-unknown; tests/golden/std/fs_dirents.velt lists a directory with its
 # entries' types, which std reads at offsets of each target's own `struct dirent` (the only run
@@ -96,6 +97,15 @@ done
 out=$("$work/prebuilt")
 [ "$out" = "1234.57 356 7" ] || { echo "smoke-prebuilt printed '$out'" >&2; exit 1; }
 echo "ok: shipped objects linked"
+# std checked as a unit of its own (lib/std-unit/): a first check on this machine starts from it.
+# A binary changed after it was packaged (signed, stripped) would never take it, and say nothing.
+step "std's checked unit (shipped)"
+said=$(VELT_BUILD_CACHE="$work/unit-cache" VELT_UNITS=auto VELT_UNITS_SAY=1 \
+    "$velt" check "$http_hello" 2>&1) || { echo "$said" >&2; exit 1; }
+case "$said" in
+*"std's unit loaded from disk"*) echo "ok: std's shipped unit loaded" ;;
+*) echo "a first check did not take the toolchain's unit of std: $said" >&2; exit 1 ;;
+esac
 # A wrong offset of `d_type` or `d_name` (std/fs/fd/darwin.velt, linux.velt) gives other names
 # or types than the golden's.
 step "directory entries (struct dirent's offsets)"
