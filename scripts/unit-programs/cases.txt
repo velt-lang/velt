@@ -1,0 +1,494 @@
+Hand-written programs over a module of std of their own (std/brk/index.velt), whole against the unit.
+
+==== std/brk/index.velt
+// velt/brk: std code whose conclusions a program's class may make untrue
+import { Uint8Array } from "velt/lang/typed_array/uint8_array";
+export class Node {
+  name: string;
+  up: Node | null = null;
+  kids: Node[] = [];
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+export class Walker {
+  nodes: Node[] = [];
+  last: Node | null = null;
+  spare: Node[] = [];
+  root: Node | null = null;
+
+  /** Drops an object of a class with no dispose of std's, in a loop over others. */
+  loopDrop(): string {
+    let out = "";
+    for (const n of this.nodes) {
+      this.last = null;
+      out += n.name;
+    }
+    return out;
+  }
+  loopPop(): string {
+    let out = "";
+    for (const n of this.nodes) {
+      this.spare.pop();
+      out += n.name;
+    }
+    return out;
+  }
+  /** The same with a cursor through links. */
+  climb(from: Node): string {
+    let out = "";
+    let cur: Node | null = from.up;
+    while (cur !== null) {
+      this.last = null;
+      out += cur.name;
+      cur = cur.up;
+    }
+    return out;
+  }
+  descend(): string {
+    let out = "";
+    let cur: Node | null = this.root;
+    while (cur !== null) {
+      this.spare.length = 0;
+      out += cur.name;
+      cur = cur.kids.length > 0 ? cur.kids[0] : null;
+    }
+    return out;
+  }
+  /** The last reference to an object goes with a local. */
+  localLoop(): string {
+    let hold: Node | null = this.last;
+    this.last = null;
+    let out = "";
+    for (const n of this.nodes) {
+      hold = null;
+      out += n.name;
+    }
+    return hold === null ? out : "";
+  }
+  localClimb(from: Node): string {
+    let hold: Node | null = this.last;
+    this.last = null;
+    let out = "";
+    let cur: Node | null = from.up;
+    while (cur !== null) {
+      hold = null;
+      out += cur.name;
+      cur = cur.up;
+    }
+    return hold === null ? out : "";
+  }
+  localNested(): string {
+    let hold: Node | null = this.last;
+    this.last = null;
+    let out = "";
+    for (const n of this.nodes) {
+      for (const k of n.kids) {
+        hold = null;
+        out += n.name + k.name;
+      }
+    }
+    return hold === null ? out : "";
+  }
+  first(): string {
+    const n = this.nodes[0];
+    this.last = null;
+    return n.name;
+  }
+  nested(): string {
+    let out = "";
+    for (const n of this.nodes) {
+      for (const k of n.kids) {
+        this.last = null;
+        out += n.name + k.name;
+      }
+    }
+    return out;
+  }
+}
+
+/** A closure of std's that a method of the class runs again while it runs. */
+export class Again {
+  run: ((n: number) => string) | null = null;
+  touch(n: number): void {}
+  start(first: string[]): (n: number) => string {
+    let held = first;
+    let turns = 0;
+    const f = (n: number): string => {
+      turns += 1;
+      const s = held;
+      let out = "";
+      for (const x of s) {
+        if (n === 0) {
+          this.touch(turns);
+        } else {
+          held = ["new" + String(n) + "-".repeat(20)];
+        }
+        out += x;
+      }
+      return out;
+    };
+    this.run = f;
+    return f;
+  }
+  text(first: string): (n: number) => string {
+    let held = first;
+    const f = (n: number): string => {
+      const s = held;
+      if (n === 0) {
+        this.touch(1);
+      } else {
+        held = "other" + "+".repeat(20) + String(n);
+      }
+      return s;
+    };
+    this.run = f;
+    return f;
+  }
+}
+
+/** A new list that a closure fills, lent to a method that a program may override. */
+export class Lends {
+  each(f: (x: string) => void): void {
+    f("a" + String(1));
+  }
+  #all(): string[] {
+    const out: string[] = [];
+    this.each((x) => {
+      out.push(x);
+    });
+    return out;
+  }
+  narrow(): string[] {
+    return this.#all();
+  }
+}
+
+/** A key reached through the map it is taken out of. */
+export class Keyed {
+  owner: Node | null = null;
+  by: Map<Node, string> = new Map();
+  drop(): string {
+    const o = this.owner;
+    if (o === null) return "none";
+    this.by.delete(o);
+    return o.name;
+  }
+  dropField(): string {
+    this.by.delete(this.owner!);
+    return "done";
+  }
+  each(): string {
+    let out = "";
+    for (const k of this.by.keys()) {
+      this.by.has(k);
+      out += k.name;
+    }
+    return out;
+  }
+}
+
+/** A method that an interface gives the class. */
+export interface Told {
+  told(): void {}
+  gives(f: () => void): void {
+    f();
+  }
+}
+export class Impl implements Told {
+  one: Node = new Node("one" + String(1));
+  list: Node[] = [];
+  byDefault(): string {
+    const n = this.one;
+    this.told();
+    return n.name;
+  }
+  loopDefault(): string {
+    let out = "";
+    for (const n of this.list) {
+      this.told();
+      out += n.name;
+    }
+    return out;
+  }
+  lendDefault(): number {
+    let got: string[] = [];
+    const extra = "e" + String(this.list.length);
+    this.gives(() => {
+      got.push(extra);
+    });
+    return got.length as number;
+  }
+}
+
+/** A copy that a program's class may not make. */
+export function bump(v: Uint8Array): number {
+  const a = v[0];
+  const b = v.slice();
+  b[0] = 9;
+  return (a as number) * 100 + (v[0] as number);
+}
+export function sums(v: Uint8Array): number {
+  let s = 0;
+  for (let i = 0; i < 3; i++) {
+    const b = v.slice();
+    b[0] = (b[0] + 1) as u8;
+    s += v[0] as number;
+  }
+  return s;
+}
+
+export class Iters {
+  items: Node[] = [];
+  [Symbol.iterator](): Iterator<Node> {
+    return this.items.values();
+  }
+  all(): string {
+    let out = "";
+    for (const n of this) {
+      out += n.name;
+    }
+    return out;
+  }
+}
+
+==== cases/again.velt
+import { Again, Keyed, Lends, Node, Walker } from "velt/brk";
+
+function mk(s: string): string { return s + ".".repeat(24); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 60; i++) t.push(mk("junk" + String(i))); const u: Node[] = []; for (let i = 0; i < 60; i++) u.push(new Node(mk("x" + String(i)))); if (t.length === 1) console.log(t, u.length); }
+let hit: (() => void) | null = null;
+class Loud extends Node { [Symbol.dispose](): void { const h = hit; hit = null; if (h !== null) h(); churn(); } }
+
+class More extends Again { override touch(n: number): void { const r = this.run; if (r !== null) { r(1); churn(); } } }
+{ const a = new More(); const f = a.start([mk("one"), mk("two")]); console.log("again", f(0)); }
+
+==== cases/climb.velt
+import { Again, Keyed, Lends, Node, Walker } from "velt/brk";
+
+function mk(s: string): string { return s + ".".repeat(24); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 60; i++) t.push(mk("junk" + String(i))); const u: Node[] = []; for (let i = 0; i < 60; i++) u.push(new Node(mk("x" + String(i)))); if (t.length === 1) console.log(t, u.length); }
+let hit: (() => void) | null = null;
+class Loud extends Node { [Symbol.dispose](): void { const h = hit; hit = null; if (h !== null) h(); churn(); } }
+
+function walker(): Walker {
+  const w = new Walker();
+  for (const s of ["a", "b", "c"]) w.nodes.push(new Node(mk(s)));
+  w.last = new Loud(mk("loud"));
+  w.spare.push(new Loud(mk("loud2")));
+  return w;
+}
+{
+  const w = walker(); const leaf = new Node("leaf"); leaf.up = new Node(mk("p")); leaf.up.up = new Node(mk("q"));
+  hit = () => { leaf.up = null; }; console.log("climb", w.climb(leaf));
+}
+
+==== cases/descend.velt
+import { Again, Keyed, Lends, Node, Walker } from "velt/brk";
+
+function mk(s: string): string { return s + ".".repeat(24); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 60; i++) t.push(mk("junk" + String(i))); const u: Node[] = []; for (let i = 0; i < 60; i++) u.push(new Node(mk("x" + String(i)))); if (t.length === 1) console.log(t, u.length); }
+let hit: (() => void) | null = null;
+class Loud extends Node { [Symbol.dispose](): void { const h = hit; hit = null; if (h !== null) h(); churn(); } }
+
+function walker(): Walker {
+  const w = new Walker();
+  for (const s of ["a", "b", "c"]) w.nodes.push(new Node(mk(s)));
+  w.last = new Loud(mk("loud"));
+  w.spare.push(new Loud(mk("loud2")));
+  return w;
+}
+{
+  const w = walker(); w.last = null; w.root = new Node(mk("r")); w.root.kids.push(new Node(mk("s")));
+  hit = () => { w.root = null; }; console.log("descend", w.descend());
+}
+
+==== cases/dflt.velt
+import { bump, Impl, Iters, Node, sums } from "velt/brk";
+
+function mk(s: string): string { return s + ".".repeat(24); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 60; i++) t.push(mk("junk" + String(i))); const u: Node[] = []; for (let i = 0; i < 60; i++) u.push(new Node(mk("x" + String(i)))); if (t.length === 1) console.log(t, u.length); }
+let hit: (() => void) | null = null;
+class Loud extends Node { [Symbol.dispose](): void { const h = hit; hit = null; if (h !== null) h(); churn(); } }
+
+class My extends Impl { kept: (() => void) | null = null; told(): void { this.one = new Node(mk("two")); this.list.length = 0; churn(); } gives(f: () => void): void { this.kept = f; f(); } }
+const m = new My(); m.one = new Node(mk("mine")); m.list.push(new Node(mk("a"))); m.list.push(new Node(mk("b")));
+console.log("byDefault", m.byDefault()); m.list.push(new Node(mk("c"))); console.log("loopDefault", m.loopDefault()); console.log(m.lendDefault()); churn(); m.kept!(); churn(); console.log("end");
+
+==== cases/drop.velt
+import { Again, Keyed, Lends, Node, Walker } from "velt/brk";
+
+function mk(s: string): string { return s + ".".repeat(24); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 60; i++) t.push(mk("junk" + String(i))); const u: Node[] = []; for (let i = 0; i < 60; i++) u.push(new Node(mk("x" + String(i)))); if (t.length === 1) console.log(t, u.length); }
+let hit: (() => void) | null = null;
+class Loud extends Node { [Symbol.dispose](): void { const h = hit; hit = null; if (h !== null) h(); churn(); } }
+
+class Drops extends Map<Node, string> { host: Keyed | null = null; override delete(k: Node): boolean { const b = super.delete(k); if (this.host !== null) this.host.owner = null; churn(); return b && k.name.length > 3; } override has(k: Node): boolean { this.clear(); churn(); return k.name.length > 3; } }
+{ const d = new Keyed(); const m = new Drops(); m.host = d; d.by = m; d.owner = new Node(mk("own")); m.set(d.owner, "x"); console.log("drop", d.drop()); d.owner = new Node(mk("own2")); console.log("dropField", d.dropField()); m.set(new Node(mk("e1")), "1"); m.set(new Node(mk("e2")), "2"); console.log("each", d.each()); }
+
+==== cases/first.velt
+import { Again, Keyed, Lends, Node, Walker } from "velt/brk";
+
+function mk(s: string): string { return s + ".".repeat(24); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 60; i++) t.push(mk("junk" + String(i))); const u: Node[] = []; for (let i = 0; i < 60; i++) u.push(new Node(mk("x" + String(i)))); if (t.length === 1) console.log(t, u.length); }
+let hit: (() => void) | null = null;
+class Loud extends Node { [Symbol.dispose](): void { const h = hit; hit = null; if (h !== null) h(); churn(); } }
+
+function walker(): Walker {
+  const w = new Walker();
+  for (const s of ["a", "b", "c"]) w.nodes.push(new Node(mk(s)));
+  w.last = new Loud(mk("loud"));
+  w.spare.push(new Loud(mk("loud2")));
+  return w;
+}
+{ const w = walker(); hit = () => { w.nodes[0] = new Node(mk("z")); }; console.log("first", w.first()); }
+
+==== cases/iter.velt
+import { bump, Impl, Iters, Node, sums } from "velt/brk";
+
+function mk(s: string): string { return s + ".".repeat(24); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 60; i++) t.push(mk("junk" + String(i))); const u: Node[] = []; for (let i = 0; i < 60; i++) u.push(new Node(mk("x" + String(i)))); if (t.length === 1) console.log(t, u.length); }
+let hit: (() => void) | null = null;
+class Loud extends Node { [Symbol.dispose](): void { const h = hit; hit = null; if (h !== null) h(); churn(); } }
+
+class It extends Iters { override [Symbol.iterator](): Iterator<Node> { const v = this.items; this.items = []; churn(); return v.values(); } }
+const x = new It(); x.items.push(new Node(mk("a"))); x.items.push(new Node(mk("b"))); console.log(x.all(), x.items.length);
+
+==== cases/localClimb.velt
+import { Again, Keyed, Lends, Node, Walker } from "velt/brk";
+
+function mk(s: string): string { return s + ".".repeat(24); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 60; i++) t.push(mk("junk" + String(i))); const u: Node[] = []; for (let i = 0; i < 60; i++) u.push(new Node(mk("x" + String(i)))); if (t.length === 1) console.log(t, u.length); }
+let hit: (() => void) | null = null;
+class Loud extends Node { [Symbol.dispose](): void { const h = hit; hit = null; if (h !== null) h(); churn(); } }
+
+function walker(): Walker {
+  const w = new Walker();
+  for (const s of ["a", "b", "c"]) w.nodes.push(new Node(mk(s)));
+  w.last = new Loud(mk("loud"));
+  w.spare.push(new Loud(mk("loud2")));
+  return w;
+}
+{
+  const w = walker(); const leaf = new Node("leaf"); leaf.up = new Node(mk("p")); leaf.up.up = new Node(mk("q"));
+  hit = () => { leaf.up = null; }; console.log("localClimb", w.localClimb(leaf));
+}
+
+==== cases/localLoop.velt
+import { Again, Keyed, Lends, Node, Walker } from "velt/brk";
+
+function mk(s: string): string { return s + ".".repeat(24); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 60; i++) t.push(mk("junk" + String(i))); const u: Node[] = []; for (let i = 0; i < 60; i++) u.push(new Node(mk("x" + String(i)))); if (t.length === 1) console.log(t, u.length); }
+let hit: (() => void) | null = null;
+class Loud extends Node { [Symbol.dispose](): void { const h = hit; hit = null; if (h !== null) h(); churn(); } }
+
+function walker(): Walker {
+  const w = new Walker();
+  for (const s of ["a", "b", "c"]) w.nodes.push(new Node(mk(s)));
+  w.last = new Loud(mk("loud"));
+  w.spare.push(new Loud(mk("loud2")));
+  return w;
+}
+{ const w = walker();  hit = () => { w.nodes.length = 0; }; console.log("localLoop", w.localLoop()); }
+
+==== cases/localNested.velt
+import { Again, Keyed, Lends, Node, Walker } from "velt/brk";
+
+function mk(s: string): string { return s + ".".repeat(24); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 60; i++) t.push(mk("junk" + String(i))); const u: Node[] = []; for (let i = 0; i < 60; i++) u.push(new Node(mk("x" + String(i)))); if (t.length === 1) console.log(t, u.length); }
+let hit: (() => void) | null = null;
+class Loud extends Node { [Symbol.dispose](): void { const h = hit; hit = null; if (h !== null) h(); churn(); } }
+
+function walker(): Walker {
+  const w = new Walker();
+  for (const s of ["a", "b", "c"]) w.nodes.push(new Node(mk(s)));
+  w.last = new Loud(mk("loud"));
+  w.spare.push(new Loud(mk("loud2")));
+  return w;
+}
+{ const w = walker(); w.nodes[0].kids.push(new Node(mk("k"))); w.nodes[0].kids.push(new Node(mk("l"))); hit = () => { w.nodes.length = 0; }; console.log("localNested", w.localNested()); }
+
+==== cases/loopDrop.velt
+import { Again, Keyed, Lends, Node, Walker } from "velt/brk";
+
+function mk(s: string): string { return s + ".".repeat(24); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 60; i++) t.push(mk("junk" + String(i))); const u: Node[] = []; for (let i = 0; i < 60; i++) u.push(new Node(mk("x" + String(i)))); if (t.length === 1) console.log(t, u.length); }
+let hit: (() => void) | null = null;
+class Loud extends Node { [Symbol.dispose](): void { const h = hit; hit = null; if (h !== null) h(); churn(); } }
+
+function walker(): Walker {
+  const w = new Walker();
+  for (const s of ["a", "b", "c"]) w.nodes.push(new Node(mk(s)));
+  w.last = new Loud(mk("loud"));
+  w.spare.push(new Loud(mk("loud2")));
+  return w;
+}
+{ const w = walker(); hit = () => { w.nodes.length = 0; }; console.log("loopDrop", w.loopDrop()); }
+
+==== cases/loopPop.velt
+import { Again, Keyed, Lends, Node, Walker } from "velt/brk";
+
+function mk(s: string): string { return s + ".".repeat(24); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 60; i++) t.push(mk("junk" + String(i))); const u: Node[] = []; for (let i = 0; i < 60; i++) u.push(new Node(mk("x" + String(i)))); if (t.length === 1) console.log(t, u.length); }
+let hit: (() => void) | null = null;
+class Loud extends Node { [Symbol.dispose](): void { const h = hit; hit = null; if (h !== null) h(); churn(); } }
+
+function walker(): Walker {
+  const w = new Walker();
+  for (const s of ["a", "b", "c"]) w.nodes.push(new Node(mk(s)));
+  w.last = new Loud(mk("loud"));
+  w.spare.push(new Loud(mk("loud2")));
+  return w;
+}
+{ const w = walker(); w.last = null; hit = () => { w.nodes.length = 0; }; console.log("loopPop", w.loopPop()); }
+
+==== cases/nested.velt
+import { Again, Keyed, Lends, Node, Walker } from "velt/brk";
+
+function mk(s: string): string { return s + ".".repeat(24); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 60; i++) t.push(mk("junk" + String(i))); const u: Node[] = []; for (let i = 0; i < 60; i++) u.push(new Node(mk("x" + String(i)))); if (t.length === 1) console.log(t, u.length); }
+let hit: (() => void) | null = null;
+class Loud extends Node { [Symbol.dispose](): void { const h = hit; hit = null; if (h !== null) h(); churn(); } }
+
+function walker(): Walker {
+  const w = new Walker();
+  for (const s of ["a", "b", "c"]) w.nodes.push(new Node(mk(s)));
+  w.last = new Loud(mk("loud"));
+  w.spare.push(new Loud(mk("loud2")));
+  return w;
+}
+{ const w = walker(); w.nodes[0].kids.push(new Node(mk("k"))); w.nodes[0].kids.push(new Node(mk("l"))); hit = () => { w.nodes.length = 0; }; console.log("nested", w.nested()); }
+
+==== cases/slice.velt
+import { bump, Impl, Iters, Node, sums } from "velt/brk";
+
+function mk(s: string): string { return s + ".".repeat(24); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 60; i++) t.push(mk("junk" + String(i))); const u: Node[] = []; for (let i = 0; i < 60; i++) u.push(new Node(mk("x" + String(i)))); if (t.length === 1) console.log(t, u.length); }
+let hit: (() => void) | null = null;
+class Loud extends Node { [Symbol.dispose](): void { const h = hit; hit = null; if (h !== null) h(); churn(); } }
+
+class Same extends Uint8Array { override slice(a?: number, b?: number): Uint8Array { return this; } }
+const v = new Same([1, 2, 3]); console.log("bump", bump(v)); console.log("sums", sums(new Same([1, 2, 3])));
+
+==== cases/text.velt
+import { Again, Keyed, Lends, Node, Walker } from "velt/brk";
+
+function mk(s: string): string { return s + ".".repeat(24); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 60; i++) t.push(mk("junk" + String(i))); const u: Node[] = []; for (let i = 0; i < 60; i++) u.push(new Node(mk("x" + String(i)))); if (t.length === 1) console.log(t, u.length); }
+let hit: (() => void) | null = null;
+class Loud extends Node { [Symbol.dispose](): void { const h = hit; hit = null; if (h !== null) h(); churn(); } }
+
+class More extends Again { override touch(n: number): void { const r = this.run; if (r !== null) { r(1); churn(); } } }
+{ const a = new More(); const f = a.text(mk("first")); console.log("text", f(0)); }
+
+==== cases/wide.velt
+import { Again, Keyed, Lends, Node, Walker } from "velt/brk";
+
+function mk(s: string): string { return s + ".".repeat(24); }
+function churn(): void { const t: string[] = []; for (let i = 0; i < 60; i++) t.push(mk("junk" + String(i))); const u: Node[] = []; for (let i = 0; i < 60; i++) u.push(new Node(mk("x" + String(i)))); if (t.length === 1) console.log(t, u.length); }
+let hit: (() => void) | null = null;
+class Loud extends Node { [Symbol.dispose](): void { const h = hit; hit = null; if (h !== null) h(); churn(); } }
+
+class Keeps extends Lends { got: ((x: string) => void) | null = null; override each(f: (x: string) => void): void { f(mk("k")); this.got = f; } }
+{ const k = new Keeps(); const w = k.wide(); k.got!(mk("later2")); console.log("wide", w.length, w.join()); }
