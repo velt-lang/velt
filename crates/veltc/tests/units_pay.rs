@@ -282,6 +282,18 @@ fn how_much_of_std_a_program_uses_tells_which_way_it_goes() {
     assert_eq!(builds("edits.velt", &edits), by_unit);
     // No `async` code, and nothing in its text tells that it uses much.
     assert_eq!(builds("much.velt", &[MUCH; 4]), [false, true, true, true]);
+    // All of a server's std, and hardly a function of it.
+    let modules = "console.log(typeof fetch);\n";
+    let first = |command: &str| {
+        std::fs::write(dir.join("modules.velt"), modules).unwrap();
+        let args = [&[command, "modules.velt"][..], &["-o", "out"]].concat();
+        let args = &args[..if command == "build" { 4 } else { 2 }];
+        velt(dir, "cache", args, None).2.contains(LOADED)
+    };
+    for command in ["check", "build"] {
+        assert!(first(command), "{command}");
+        assert_eq!(ways(dir, "modules.velt", command, &[modules; 3]), [true; 3]);
+    }
     // JSON is no reason for a check.
     let edits = [small, regex, regex, small, small, json];
     let by_unit = [false, true, true, false, false, false];
