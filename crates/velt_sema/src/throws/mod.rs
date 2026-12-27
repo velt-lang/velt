@@ -368,7 +368,7 @@ impl Ctx<'_> {
     /// declarations are collected).
     pub(crate) fn throw_groups(&mut self) -> &Groups {
         if self.groups.is_none() {
-            let g = groups::build(self);
+            let g = crate::finalize::known_reports::counted(self, groups::build);
             self.groups = Some(g);
         }
         self.groups.as_ref().expect("ICE: groups built")

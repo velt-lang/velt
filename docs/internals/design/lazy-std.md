@@ -347,6 +347,13 @@ A wrong answer would be an error a program doesn't get, so
 `crates/veltc/tests/std_known.rs` compares the diagnostics of the goldens with and without the
 table: a sample on every pull request, all of them each night (`std-known` in nightly.yml).
 
+A check that nothing lowers makes no program for lowering either (`velt_sema::program::gives_none`),
+where neither the program nor a package of it declares anything from outside (C functions,
+variables and constants, `declare function`): those declarations are all that is read of it then.
+What making it reports is found without it (`finalize::check_slots`) or has the program made
+(`program::asks_nothing`), and a debug compiler stops at a build or a check that shows something else.
+A fault of the compiler in that step, an internal error, shows in `velt build` alone.
+
 ### The editor and full checks
 
 The editor's analysis (`ide::check_for_ide`) checks every body, since hover, go-to-definition and
