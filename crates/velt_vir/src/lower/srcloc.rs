@@ -101,7 +101,7 @@ fn plainly_below<'a>(path: &'a std::path::Path, root: &str) -> Option<(&'a str, 
         .chars()
         .next()
         .is_some_and(|c| c != '.' && !separator(c));
-    more.then_some((text, rel))
+    (more && !rel.ends_with(separator)).then_some((text, rel))
 }
 
 /// `path` with forward slashes.
