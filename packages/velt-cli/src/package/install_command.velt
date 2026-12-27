@@ -30,7 +30,7 @@ import {
   registryOf,
   warnUnusedRegistry,
 } from "./current";
-import { ReleaseTags } from "./release_tags";
+import { ReleaseTags, withMoved } from "./release_tags";
 import { sayNative, sayWarnings } from "./report";
 
 /** `velt install [--locked]`. */
@@ -128,7 +128,8 @@ export async function installCommand(locked: bool, update: bool): Promise<void> 
   const loc = Locations.fromEnv();
   const workspace = workspaceWithoutPackage();
   const roots = workspace == null ? [currentPackage()] : workspace.members.map((m) => m.dir);
-  const tags = update ? ReleaseTags.move(roots, toolchainInfo().releaseTag) : null;
+  const { releaseTag } = toolchainInfo();
+  const tags = update ? ReleaseTags.move(roots, releaseTag) : null;
   let installed: Installed;
   try {
     if (workspace != null) {
@@ -138,10 +139,11 @@ export async function installCommand(locked: bool, update: bool): Promise<void> 
       writeRecord(roots[0], installed, loc, how);
     }
   } catch (e) {
+    const why = withMoved(e, roots, releaseTag);
     if (tags == null) {
-      throw e;
+      throw why;
     }
-    tags.undo(e);
+    tags.undo(why);
   }
   tags?.say();
   sayWarnings(installed);
