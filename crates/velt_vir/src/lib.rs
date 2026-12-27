@@ -519,6 +519,14 @@ fn started(
             Ok(Ok(done)) if done.1.is_empty() => return done,
             // A debug compiler's proof that the seed's types were enough: not to be passed over.
             Ok(Err(refusal)) if lower::not_counted(&refusal) => refusing::ice(refusal.0),
+            other if std::env::var_os("VELT_LOWER_PROFILE").is_some() => {
+                let why = match other {
+                    Ok(Ok(done)) => format!("{:?}", done.1.first()),
+                    Ok(Err(refusal)) => refusal.0,
+                    Err(_) => "an internal error".into(),
+                };
+                eprintln!("velt-lower: without the start: {why}");
+            }
             _ => {}
         }
     }

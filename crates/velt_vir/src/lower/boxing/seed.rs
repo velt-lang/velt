@@ -331,6 +331,65 @@ impl CountedSeed {
         }
     }
 
+    /// TRIAL: what either tells; the closures of generic code by name are kept of both.
+    pub fn union(mut self, o: &CountedSeed) -> CountedSeed {
+        fn sets(a: &mut Vec<BTreeSet<String>>, b: &[BTreeSet<String>]) {
+            a.resize(a.len().max(b.len()), BTreeSet::new());
+            for (a, b) in a.iter_mut().zip(b) {
+                a.extend(b.iter().cloned());
+            }
+        }
+        sets(&mut self.types, &o.types);
+        sets(&mut self.defs, &o.defs);
+        sets(&mut self.unseeded_types, &o.unseeded_types);
+        sets(&mut self.unseeded_defs, &o.unseeded_defs);
+        for m in &o.made {
+            if !self.made.iter().any(|n| n.0 == m.0) {
+                self.made.push(m.clone());
+            }
+        }
+        let bits = |a: &mut Vec<bool>, b: &[bool]| {
+            a.resize(a.len().max(b.len()), false);
+            a.iter_mut().zip(b).for_each(|(a, b)| *a |= b);
+        };
+        bits(&mut self.flags, &o.flags);
+        bits(&mut self.unseeded_flags, &o.unseeded_flags);
+        bits(&mut self.asks, &o.asks);
+        self.any_walked |= o.any_walked;
+        self.collections_run_code |= o.collections_run_code;
+        self.any_call_keys.extend(o.any_call_keys.iter().cloned());
+        self.any_write_keys.extend(o.any_write_keys.iter().cloned());
+        self.no_await_steps &= o.no_await_steps;
+        self.for_build |= o.for_build;
+        for t in &o.iface_tables {
+            if !self.iface_tables.contains(t) {
+                self.iface_tables.push(t.clone());
+            }
+        }
+        if let Some(b) = &o.traced {
+            let a = self.traced.get_or_insert_with(Default::default);
+            a.weak |= b.weak;
+            for (k, of) in &b.envs {
+                match a.envs.iter_mut().find(|(n, _)| n == k) {
+                    Some((_, have)) => {
+                        for c in of {
+                            if !have.contains(c) {
+                                have.push(c.clone());
+                            }
+                        }
+                    }
+                    None => a.envs.push((k.clone(), of.clone())),
+                }
+            }
+            for f in &b.frames {
+                if !a.frames.contains(f) {
+                    a.frames.push(f.clone());
+                }
+            }
+        }
+        self
+    }
+
     /// Whether the lowering this is of started from another one's seed (and wasn't done again
     /// without it).
     pub fn is_started(&self) -> bool {
@@ -601,6 +660,21 @@ impl Cx<'_> {
             }
         }
         let tys = self.seed_types(seed, &defs, &names);
+        // The number of an implementation is each program's own.
+        let mut placed: Vec<(DefId, u32, TyId)> = vec![];
+        for (d, i, t) in &seed.iface_tables {
+            let (Some([d]), Some([t])) = (
+                defs.get(d).map(Vec::as_slice),
+                tys.get(t).map(Vec::as_slice),
+            ) else {
+                continue;
+            };
+            let fit: Vec<u32> = (self.impls_of(*d).iter().copied())
+                .filter(|&i| self.implementor(i, *t).is_some())
+                .collect();
+            let same = fit.contains(i).then_some(*i);
+            placed.extend((same.or(fit.first().copied())).map(|i| (*d, i, *t)));
+        }
         let named = |names: Option<&BTreeSet<String>>, what: Holds| -> Vec<TyId> {
             (names.into_iter().flatten())
                 .filter_map(|n| tys.get(n))
@@ -638,13 +712,8 @@ impl Cx<'_> {
             built.sort_by_key(|t| t.0);
             b.built_classes.set(built);
             let mut tables: FxHashMap<DefId, Vec<(u32, TyId)>> = FxHashMap::default();
-            for (d, i, t) in &seed.iface_tables {
-                if let (Some([d]), Some([t])) = (
-                    defs.get(d).map(Vec::as_slice),
-                    tys.get(t).map(Vec::as_slice),
-                ) {
-                    tables.entry(*d).or_default().push((*i, *t));
-                }
+            for (d, i, t) in placed {
+                tables.entry(d).or_default().push((i, t));
             }
             for of in tables.values_mut() {
                 of.sort_by_key(|&(i, t)| (i, t.0));
