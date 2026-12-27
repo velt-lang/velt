@@ -285,9 +285,14 @@ pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use type_walk::Walked;
 pub use units::at::{units_auto, units_on_disk, units_say, units_shipped};
+pub use units::at::{
+    units_packages_asked, units_with_packages, Again as UnitPackagesAgain, UnitPackages,
+};
 pub use units::codec::content::{Aside, Contents, Near};
+pub use units::made::{have_unit, take_missed as take_missed_unit, MissedUnit};
 pub use units::{
-    left_out_read, set_program_load, take_stubs_refused, units_kept_any, units_std_modules,
+    late_error_planted, left_out_read, set_program_load, take_late_errors, take_stubs_refused,
+    units_kept_any, units_std_modules,
 };
 pub use visit::{init_this_of, is_init_method, rebase_detached_locals};
 

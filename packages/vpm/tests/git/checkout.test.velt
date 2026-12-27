@@ -183,7 +183,7 @@ describe("a checkout of a path", () => {
     mkdirSync(bin);
     // What the repository lacks when the files are checked out.
     const script = `#!/bin/sh\ncase "$*" in *--work-tree=*)
-      for a in "$@"; do [ "$last" = -C ] && repo=$a; last=$a; done
+      prev=""; for a in "$@"; do [ "$prev" = -C ] && repo=$a; prev=$a; done
       '${real}' -C "$repo" rev-list --objects --missing=print ${commit} > '${bin}/listed'
       '${real}' -C "$repo" rev-list --count ${commit} > '${bin}/count';; esac
 exec '${real}' "$@"\n`;

@@ -20,8 +20,12 @@ class Pair {
   constructor(public f: Inc, public g: Inc) {}
 }
 
-const i = counter();
-console.log(await spawn(two(i, i)));
+function given(): Promise<number> {
+  const i = counter();
+  return spawn(two(i, i));
+}
+
+console.log(await given());
 
 function pair(): Pair {
   const f = counter();
@@ -80,8 +84,8 @@ async function boxed(b: { name: string; box: Box }): Promise<number> {
   return b.box.f(b.box.n) * 100 + b.box.f(1);
 }
 
-const box = { name: "b", box: { n: 1, f: counter() } };
-console.log(await spawn(boxed(box)), await spawn(boxed(box)));
+const box = () => ({ name: "b", box: { n: 1, f: counter() } });
+console.log(await spawn(boxed(box())), await spawn(boxed(box())));
 
 // In a subclass, given as its base class, whose type has one place.
 class Held {
@@ -96,29 +100,37 @@ async function more(h: Held): Promise<number> {
   const m = h as More;
   return m.f(1) * 100 + m.g(1);
 }
-const inBoth = counter();
-console.log(await spawn(more(new More(inBoth, inBoth))));
+function moreOf(): More {
+  const f = counter();
+  return new More(f, f);
+}
+console.log(await spawn(more(moreOf())));
 
 // With a property of its own.
-const tagged = counter();
-(tagged as any).tag = "t";
 async function tags(f: Inc, g: Inc): Promise<string> {
   return `${f(1) * 100 + g(1)} ${(f as any).tag} ${(g as any).tag} ${f === g}`;
 }
-console.log(await spawn(tags(tagged, tagged)), (tagged as any).tag, tagged(1));
+async function tagged(): Promise<string> {
+  const f = counter();
+  (f as any).tag = "t";
+  return await spawn(tags(f, f));
+}
+console.log(await tagged());
 
 // Given once, and in a field of another argument.
 async function field(o: { f: Inc }, g: Inc): Promise<number> {
   return o.f(1) * 100 + g(1);
 }
 
-const held = counter();
-console.log(await spawn(field({ f: held }, held)));
+async function held(): Promise<number> {
+  const f = counter();
+  return await spawn(field({ f }, f));
+}
+console.log(await held());
 
 // Given once, by itself.
 async function once(f: Inc): Promise<number> {
   return f(1) * 100 + f(1);
 }
 
-const single = counter();
-console.log(await spawn(once(single)), await spawn(once(single)));
+console.log(await spawn(once(counter())), await spawn(once(counter())));

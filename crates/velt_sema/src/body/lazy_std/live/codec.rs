@@ -35,6 +35,7 @@ crate::units::codec::enums! {
         1 => Iface(f0),
         2 => Kind(f0),
         3 => RefAtomic,
+        4 => AndDynamic,
     }
 }
 

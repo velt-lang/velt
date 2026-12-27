@@ -1,0 +1,70 @@
+import { Item, Base, type Reg, type Src, through, firstOf } from "velt/kept";
+
+const kept: (() => string)[] = [];
+
+class Over extends Base {
+  last: ((i: Item) => string) | null = null;
+  item: Item | null = null;
+  override add(f: () => string): void {
+    kept.push(f);
+  }
+  override wrap(f: () => string): () => string {
+    return () => f() + "!";
+  }
+  override give(i: Item): Item {
+    this.item = i;
+    i.name += "+";
+    return i;
+  }
+  override put(k: string, f: (i: Item) => string): string {
+    this.last = f;
+    return f(new Item(k + "p"));
+  }
+  again(): string {
+    const f = this.last;
+    return f == null ? "" : f(new Item("late"));
+  }
+}
+
+class List implements Reg {
+  fs: (() => string)[] = [];
+  on(f: () => string): void {
+    this.fs.push(f);
+  }
+}
+
+class One implements Src {
+  i = new Item("s" + String(1));
+  get(): Item {
+    const r = this.i;
+    this.i = new Item(r.name + "s");
+    return r;
+  }
+}
+
+function main() {
+  const o = new Over();
+  o.byOverride();
+  const l = new List();
+  o.byIface(l);
+  through(l);
+  o.byObject({
+    on: (f) => {
+      kept.push(f);
+    },
+  });
+  o.byValue((g) => {
+    kept.push(g);
+  });
+  const r = o.byResult();
+  console.log(o.byGive(), o.item?.name, o.byPut(), o.again(), o.again());
+  for (const f of kept) {
+    console.log(f(), f());
+  }
+  for (const f of l.fs) {
+    console.log(f(), f());
+  }
+  console.log(r(), firstOf(new One()));
+}
+
+main();

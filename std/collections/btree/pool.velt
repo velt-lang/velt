@@ -101,8 +101,6 @@ export class Pool<K extends Comparable<K>, V> {
    * slot of each rank (velt/collections/btree/leaf).
    */
   leafOrder: Order[][] = [];
-  /** 32 bytes for reading an order by rank (velt/collections/btree_map `ranks`). */
-  orderScratch: u8[] = new Array<u8>(32).fill(0);
   /** More lines' words for editing (velt/collections/btree/leaf `moveRanks`). */
   scratch2: u16[] = new Array<u16>(32).fill(0);
   scratch3: u16[] = new Array<u16>(32).fill(0);

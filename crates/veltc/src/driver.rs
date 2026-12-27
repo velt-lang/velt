@@ -20,20 +20,26 @@ mod debug_runtime;
 mod executable;
 mod heap_hooks;
 mod host_modules;
+mod last_counted;
 pub(crate) mod memory;
 mod one_go;
 mod optimize;
 mod options;
 mod output;
 pub(crate) mod outside;
+mod packages_left_out;
 mod pipeline;
 mod recover;
 mod sema_stage;
 pub(crate) mod std_known;
 mod std_load;
 mod std_summary;
+pub(crate) mod units_background;
+pub(crate) mod units_dir;
 pub(crate) mod units_key;
 mod units_lowering;
+mod units_memory;
+mod units_net;
 mod units_pay;
 mod verify_stage;
 mod vir_key;
@@ -141,6 +147,8 @@ pub struct Session {
     /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`), whose
     /// load reports again what that one did. The number of diagnostics before that load.
     pub units_unserved: Option<usize>,
+    /// How many errors of a check by units had the program checked again whole (`units_net`).
+    pub(crate) whole_again: Option<usize>,
     /// Which of the session's diagnostics the last load of the program reported: a check thrown
     /// away for a load again (`sema_stage`) takes them out, as that load reports them again.
     pub load_reported: std::ops::Range<usize>,
@@ -213,6 +221,9 @@ pub struct Session {
     /// The program being compiled goes to an object function by function (`one_go`), whose code is
     /// then here.
     one_go: bool,
+    /// The program is wanted as it was lowered: the optimizer leaves it alone.
+    #[cfg(test)]
+    lowered_only: bool,
     ready: Option<velt_codegen_cl::Ready>,
     /// The check's kept check and what it borrows, until the driver hands them over.
     pub(crate) pending_kept: Option<KeptHandover>,
@@ -434,7 +445,9 @@ fn lower_checked(
     // lowering.
     let sm = std::mem::take(&mut sess.sm);
     let located = pipeline::Located(&sm);
+    let last = last_counted::LastCounted::of(sess, opts, dest);
     let seed_in = sess.counted_seed.take();
+    let start = last.as_ref().and_then(|l| l.seed());
     let native_threads = sess.native_threads.clone();
     let asked = std::cell::RefCell::default();
     let lower_opts = velt_vir::LowerOptions {
@@ -457,7 +470,7 @@ fn lower_checked(
         // For builds that keep code (#5249), of which there are none yet; `VELT_UNWIND_PADS=1`.
         pads: false,
         no_cpu_extensions: Backend::of_build(opts) == Backend::Cranelift,
-        counted_seed: seed_in.as_ref(),
+        counted_seed: seed_in.as_ref().or(start),
         jit: dest == VirFor::Jit,
         heap_hooks: heap_hooks::heap_hooks(dest == VirFor::Jit, &target),
         // A native build that links a debug runtime loads std's checking allocator, whose
@@ -498,7 +511,13 @@ fn lower_checked(
                             p
                         })
                     }
-                    Some(hir) => velt_vir::lower_checked(hir, &lower_opts),
+                    Some(hir) => match &last {
+                        Some(last) => velt_vir::lower_started(hir, &lower_opts).map(|(p, seed)| {
+                            last.keep(seed);
+                            p
+                        }),
+                        None => velt_vir::lower_checked(hir, &lower_opts),
+                    },
                     None => return Err(BuildError::Ice("no checked program".into())),
                 },
                 Err(diags) => Err(diags),
