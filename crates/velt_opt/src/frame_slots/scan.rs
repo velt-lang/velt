@@ -93,6 +93,11 @@ impl Frame<'_> {
     /// Type of the frame part `place` names field by field (`(*state as State).f.g`, or the
     /// same through a derived pointer), `None` for other places.
     pub fn part_type(&self, place: &Place) -> Option<Ty> {
+        self.part(&self.whole_part(place)?).map(|(t, _)| t)
+    }
+
+    /// The path of the frame part [`Frame::part_type`] is the type of.
+    fn whole_part(&self, place: &Place) -> Option<Vec<u32>> {
         let base: &[u32] = if place.local == self.param {
             &[]
         } else {
@@ -109,7 +114,7 @@ impl Frame<'_> {
             let Proj::Field(n) = p else { return None };
             path.push(*n);
         }
-        self.part(&path).map(|(t, _)| t)
+        Some(path)
     }
 
     /// Field-by-field walk from the part at `base` down to its first scalar.
@@ -206,11 +211,30 @@ pub(super) struct SlotUse {
     pub in_loop: bool,
 }
 
+/// An access of frame bytes that is not one of a slot.
+#[derive(Debug)]
+pub(super) struct View {
+    range: Range,
+    /// The field it accesses whole, as the type it has in the frame.
+    whole: Option<Vec<u32>>,
+}
+
+impl View {
+    /// Does it access bytes of `s` as something else than `s`?
+    pub fn reinterprets(&self, s: &SlotUse) -> bool {
+        overlaps(self.range, s.range)
+            && !(self.whole.as_ref()).is_some_and(|w| s.path.starts_with(w))
+    }
+}
+
 /// Every slot the function accesses, and the frame ranges whose address is handed out.
 #[derive(Debug, Default)]
 pub(super) struct Facts {
     pub slots: Vec<SlotUse>,
     pub exposed: Vec<Range>,
+    /// Bytes accessed as something else than the fields the frame's type has there: another
+    /// field that shares them, through a reinterpreted view (an enum's payload).
+    pub viewed: Vec<View>,
     /// Some part's address is passed to a call (which may keep it; memory copies do not).
     pub passed_on: bool,
 }
@@ -323,7 +347,10 @@ impl Scanner<'_, '_> {
         }
         match self.frame.target(pl) {
             None => self.ok = false,
-            Some(Target::Other(_)) => {}
+            Some(Target::Other(range)) => {
+                let whole = self.frame.whole_part(pl);
+                self.facts.viewed.push(View { range, whole });
+            }
             Some(Target::Slot {
                 path,
                 ty,
