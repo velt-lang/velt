@@ -80,6 +80,8 @@ def prepare(src, dest):
 
 
 def inject(src, index, limit):
+    flat = limit < 0
+    limit = abs(limit)
     text = src.read_text()
     functions, refs, data = json.loads((index / "index.json").read_text())
     known = set(k for _, k in definition.findall(text))
@@ -98,7 +100,8 @@ def inject(src, index, limit):
             imports[k] = body
             nxt.update(symbol.findall(body))
         pending = nxt.intersection(functions)
-        bound = 3 * bound // 4
+        if not flat:
+            bound = 3 * bound // 4
     if not imports:
         return
     need = set(symbol.findall("\n".join(imports.values())))

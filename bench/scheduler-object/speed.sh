@@ -8,6 +8,10 @@ mkdir -p "hooks-$arm"
 cp -a --reflink=auto install "$arm"
 if [[ $arm == solo ]]; then python3 facts.py specialize; fi
 if [[ $arm == rule ]]; then export IMPORT_OUT="$D/hooks-$arm"; fi
+if [[ $arm == word ]]; then
+    python3 word.py source
+    export IMPORT_OUT="$D/hooks-$arm" FACT_READER=1
+fi
 if [[ $arm == hot || $arm == wide || $arm == solo ]]; then export HOT_OUT="$D/hooks-$arm"; fi
 VELT_HOME="$D/home-$arm" VELT_TRIAL=B VELT_BUILD_CACHE=off IR_DIR="$D/hooks-$arm" \
     SPEED_OBJECT=1 VELT_CLANG="$D/clang.sh" "$arm/bin/veltc" cache hooks --out "$D/$arm/lib/hooks-fast"

@@ -12,10 +12,16 @@ if [[ -n ${IR_DIR:-} && " $* " == *" -x ir "* && " $* " == *" - "* ]]; then
         if [[ -n ${HOT_OUT:-} ]]; then
             python3 "$D/hot.py" prep "$f.ll" "$HOT_OUT"
         elif [[ -n ${IMPORT_OUT:-} ]]; then
+            if [[ -n ${FACT_READER:-} ]]; then
+                python3 "$D/word.py" read "$f.ll"
+            fi
             python3 "$D/imports.py" prepare "$f.ll" "$IMPORT_OUT"
         fi
     elif [[ -n ${IMPORT_LIMIT:-} ]]; then
         python3 "$D/imports.py" inject "$f.ll" "$IMPORT_IN" "$IMPORT_LIMIT"
+        if [[ -n ${FACT_PROGRAM:-} ]]; then
+            python3 "$D/word.py" define "$f.ll" "$FACT_PROGRAM" "${FACT_VALUE:-}"
+        fi
     elif [[ -n ${HOT_IN:-} ]] && grep -qE 'velt_hook_sched_(box|start)"' "$f.ll"; then
         python3 "$D/hot.py" inject "$f.ll" "$HOT_IN"
     fi

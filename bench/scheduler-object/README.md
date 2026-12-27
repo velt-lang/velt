@@ -119,3 +119,49 @@ channel_pipeline http_hello` and `python3 test_facts.py`. The control
 compile-only and use a separate std copy. The `solo` object experiment was
 rejected by the object compiler because it reads a fact that is off. No
 specialized object from it is usable.
+
+## A program constant for handed rejections
+
+The word experiment keeps the general pair. The hook source in a separate
+installation still asks `stdUsed("handedRejections")`. When the answer is
+yes it reads a byte supplied by the program. The reader becomes an LLVM
+load before clang builds the object. Only the unit containing `velt_main`
+defines this constant. Nothing in the runtime implements the reader.
+
+This is a measurement of a proposed compiler change. A separate lowering
+of each fixed input records its facts in advance. The wrapper checks the
+requested value against that output and its control marker. Regenerate
+the probe for changed inputs. A real implementation would use the facts
+from the same lowering and include the value in the unit cache key.
+
+```sh
+export SCHEDULER_PAIR=word VELT_THREADS=1 VELT_JOBS=1
+bash speed.sh word
+python3 facts.py chan_wake channel_pipeline readfile http_hello chat
+python3 test_word.py
+python3 rule.py
+LIMITS=-320 python3 rule.py
+python3 explain.py
+python3 report.py
+```
+
+Negative limits mean a fixed absolute limit at every depth. The comparison
+with the forced imports reads the saved IR. The rule does not consult the
+list in `hot.py`. The async report includes the three busiest calls on the
+plain -O3 comparison build, measured separately with Callgrind.
+
+For build rows, set `ICOUNT` to an absolute path to the Linux instruction
+counter that runs its arguments and reports `icount N instructions` on
+standard error. It uses inherited user-space retired instructions. Each
+row includes the compiler and all children, including the linker. The
+gross count includes the Python IR transformation. A nested counter
+measures just that transformation so the table can also show the
+difference. Both numbers exclude the separate fact discovery pass.
+Use a new COUNT_DIR for a new run. The report reads the default, hardware.
+
+```sh
+export ICOUNT
+chmod +x iclang.sh
+python3 build_counts.py readfile,hello,wordfreq,http_hello,chat old,base,B,160,320,960,flat
+python3 report.py builds
+```

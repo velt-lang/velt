@@ -45,6 +45,21 @@ def probe(names):
         log = root / (name + ".probe.ll")
         run([new, "build", "--release", "--emit=llvm", f], e, f.parent, log)
         text = log.read_text()
+        if "PROBE-control" not in text:
+            # Synchronous channels can link the pair for its thread hook
+            # without a blockOn or finish call. Probe from the exit hook.
+            sync = root / "fact-std-sync"
+            if not sync.exists():
+                shutil.copytree(root / "install/std", sync)
+            path = sync / "lang/hooks/out_hooked.velt"
+            original = (root / "install/std/lang/hooks/out_hooked.velt").read_text()
+            entry = "export function flushForExit(): void {"
+            assert original.count(entry) == 1
+            path.write_text(original.replace("hookCall, inline", "hookCall, inline, stdUsed")
+                            .replace(entry, "\n".join([entry, *marks])))
+            run([new, "build", "--release", "--emit=llvm", f],
+                dict(e, VELT_STD=str(sync)), f.parent, log)
+            text = log.read_text()
         assert "PROBE-control" in text, log
         enabled = [k for k in facts if "PROBE-" + k in text]
         print(name, "enabled", enabled, "absent", sorted(set(facts) - set(enabled)), flush=True)

@@ -8,7 +8,6 @@ from pathlib import Path
 import shutil
 import signal
 import statistics
-import subprocess
 import sys
 import traceback
 
@@ -17,7 +16,8 @@ from build import env, root, run
 
 limits = tuple(map(int, os.getenv("LIMITS", "160,320,960").split(",")))
 programs = [k for k in runs.rows if k != "timers_churn_yield"]
-out = root / "automatic"
+install = os.getenv("SCHEDULER_PAIR", "rule")
+out = root / ("automatic" if install == "rule" else "automatic-word")
 out.mkdir(exist_ok=True)
 
 
@@ -39,7 +39,7 @@ def selected(path, pair):
 
 
 def build(name, limit, half, pair):
-    tag = f"{name}-{limit}"
+    tag = f"{name}-{install}-{limit if limit > 0 else 'flat'}"
     path = out / tag
     if not path.is_file():
         home = out / f"home-{limit}"
@@ -48,9 +48,15 @@ def build(name, limit, half, pair):
         ir = out / (tag + "-ir")
         e = env("B", home, ir)
         if half:
-            e.update(IMPORT_LIMIT=str(limit), IMPORT_IN=str(root / "hooks-rule" / half))
+            e.update(IMPORT_LIMIT=str(limit), IMPORT_IN=str(root / ("hooks-" + install) / half))
+            if install == "word":
+                import facts
+                import word
+                if not (root / (name + ".facts")).exists():
+                    facts.probe([name])
+                e.update(FACT_PROGRAM=name, FACT_VALUE=str(word.answer(name)))
         src = runs.rows[name]
-        run([root / "rule/bin/veltc", "build", "--release", src, "-o", path],
+        run([root / install / "bin/veltc", "build", "--release", src, "-o", path],
             e, src.parent, out / (tag + ".log"))
     assert selected(path, pair) == half, tag
     return path
@@ -74,7 +80,7 @@ def measure(name, limit, half, pair):
 
 def main():
     signal.signal(signal.SIGALRM, runs.expired)
-    before, pair = halves("fast"), halves("rule")
+    before, pair = halves("fast"), halves(install)
     results = {n: {} for n in limits}
     errors = []
     for name in sys.argv[1:] or programs:
