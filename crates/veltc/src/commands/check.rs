@@ -40,6 +40,9 @@ pub fn check_command(args: &CheckArgs) -> ExitCode {
 
 /// A check whose answer may be the last one's, when nothing changed since ([`check_kept`]).
 fn check_or_kept(sess: &mut Session, args: &CheckArgs) -> ExitCode {
+    // Before resolving: a project file changed at or after this, with the build cache's margin, may
+    // have changed between resolve() reading it and the stamp, so its answer isn't kept.
+    let began = std::time::SystemTime::now();
     let resolved = match resolve(args) {
         Ok(resolved) => resolved,
         Err(e) => return report_and_exit(sess, args, Err(e), &[], None),
@@ -58,9 +61,8 @@ fn check_or_kept(sess: &mut Session, args: &CheckArgs) -> ExitCode {
         answer.print();
         return ExitCode::from(answer.code);
     }
-    let began = std::time::SystemTime::now();
     let (opts, scope, same_path) = resolved;
-    let (checked, seen) = driver::check_noted(sess, &opts, &scope);
+    let (checked, seen, project) = driver::check_noted(sess, &opts, &scope);
     report_same_path(sess, &same_path, &opts.input);
     let result = with_same_path(checked, &same_path);
     let code = match &result {
@@ -70,7 +72,7 @@ fn check_or_kept(sess: &mut Session, args: &CheckArgs) -> ExitCode {
     };
     let answer = answer(sess, args, &result, &[], None, code);
     answer.print();
-    asked.keep((sess, &seen), &opts, began, &answer);
+    asked.keep((sess, &seen), &opts, (began, &project), &answer);
     ExitCode::from(code)
 }
 

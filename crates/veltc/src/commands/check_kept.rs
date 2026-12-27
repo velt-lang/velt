@@ -18,7 +18,11 @@
 //!   program;
 //! - a program whose packages have C libraries: a header's search isn't the compiler's own files,
 //!   so the directories looked in (`CPATH` and the like, their order, and that a header of the same
-//!   name isn't in an earlier one) aren't in the key; keeping them is a step of its own (#7066).
+//!   name isn't in an earlier one) aren't in the key; keeping them is a step of its own (#7066);
+//! - a project whose manifest, lockfile or workspace file changed at or near the run's start: the
+//!   graph was resolved before the stamp was made, so one changed in between would be stamped
+//!   against the graph read from what it was before; the next run, when the file is settled, keeps
+//!   it ([`project_settled`]).
 //!
 //! `--fix`, `--perf`, the package's lints, `--ts-compat`, `--std`, `--verbose` and
 //! `--no-generators` run as they do without this, and so does a check with a `VELT_*` variable that
@@ -151,16 +155,20 @@ impl Asked {
     }
 
     /// Keep `answer`, the result of a check of `opts` that began at `began` and read what `sess` and
-    /// `seen` say, if all it was made of is known (module docs).
+    /// `seen` say (`project` the manifests, lockfile and workspace it read), if all it was made of is
+    /// known (module docs) and no project file changed near the start.
     pub fn keep(
         &self,
         (sess, seen): (&Session, &Seen),
         opts: &BuildOptions,
-        began: SystemTime,
+        (began, project): (SystemTime, &Seen),
         answer: &Answer,
     ) {
         let quick = began.elapsed().is_ok_and(|took| took < WORTH);
         if quick && !keeps_all() {
+            return;
+        }
+        if !project_settled(project, began) {
             return;
         }
         let Some(cache) = crate::build_cache::cache().filter(|_| inputs_known(sess, opts)) else {
@@ -169,6 +177,21 @@ impl Asked {
         let text = stamp::check_text(&self.key, &sess.sm, seen, &sess.generator_inputs);
         cache.replace_key(KIND, &self.key, &render(&text, answer));
     }
+}
+
+/// Were the project files (manifests, lockfile, workspace) all settled before the run began: each
+/// read's modification time older than `began` by the build cache's margin? One changed at or after
+/// the start may have changed between resolve() reading it and here, with the graph then built from
+/// what it was before, so the answer isn't kept; the next run, when it is settled, keeps it. (A file
+/// replaced by one with an older time, `mv`, is the limit a modification-time stamp has.)
+fn project_settled(project: &Seen, began: SystemTime) -> bool {
+    /// FAT's 2 s, the coarsest time a file system keeps (`vpm::probe::is_settled`).
+    const MARGIN: u128 = 2_000_000_000;
+    let Ok(began) = began.duration_since(SystemTime::UNIX_EPOCH) else {
+        return false;
+    };
+    let began = began.as_nanos();
+    (project.read.values()).all(|r| r.stat.is_some_and(|(_, time)| time + MARGIN < began))
 }
 
 /// Are the inputs of a check of `opts` that ended with `sess`'s diagnostics all known (module docs)?
