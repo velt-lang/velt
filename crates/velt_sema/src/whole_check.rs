@@ -87,73 +87,16 @@ fn check_renaming(
         false => None,
     };
     let rewrite_start = std::time::Instant::now();
-    let chunks = timings::pass("rewrite: module_chunks", || {
-        module_chunks::split(modules, root)
-    });
-    let modules = chunks.modules.as_deref().unwrap_or(modules);
-    let asserted = timings::pass("rewrite: asserted_targets", || {
-        asserted_targets::rewrite(modules)
-    });
-    let modules = asserted.modules.as_deref().unwrap_or(modules);
-    let mut merge_diags = chunks.diags.clone();
-    merge_diags.extend(timings::pass("rewrite: call_sigs::check", || {
-        call_sigs::check(modules)
-    }));
-    let destructured = timings::pass("rewrite: module_destructure", || {
-        module_destructure::rewrite(modules)
-    });
-    let modules = destructured.as_deref().unwrap_or(modules);
-    let global_ns = timings::pass("rewrite: global_namespaces", || {
-        namespaces::global_namespaces(modules)
-    });
-    let (flat, ns_private, diags) = timings::pass("rewrite: namespaces::flatten", || {
-        namespaces::flatten(modules)
-    });
-    merge_diags.extend(diags);
-    let modules = flat.as_deref().unwrap_or(modules);
-    let (merged, diags) = timings::pass("rewrite: interface_merge", || {
-        interface_merge::rewrite(modules)
-    });
-    merge_diags.extend(diags);
-    let modules = merged.as_deref().unwrap_or(modules);
+    let rewritten = source_rewrites::of(modules, root, std_facts.as_ref());
     // What `call_sigs` reads std's function names from (`units::std_facts::of`).
-    let call_sigs_input = modules;
-    let (callable, diags) = timings::pass("rewrite: call_sigs", || {
-        call_sigs::rewrite(modules, std_facts.as_ref().map(|f| &f.fn_names))
-    });
-    merge_diags.extend(diags);
-    let modules = callable.as_deref().unwrap_or(modules);
-    let lifted = timings::pass("rewrite: generic_arrows", || generic_arrows::lift(modules));
-    let modules = lifted.as_ref().map_or(modules, |l| &l.modules[..]);
-    let overloaded = timings::pass("rewrite: overloads", || overloads::rewrite(modules));
-    let modules = overloaded.as_ref().map_or(modules, |o| &o.modules[..]);
-    let (rewritten, alias_blocked) = timings::pass("rewrite: recursive_aliases", || {
-        recursive_aliases::rewrite(modules)
-    });
-    let modules = rewritten.as_deref().unwrap_or(modules);
-    let (global_props, global_diags, globals) =
-        timings::pass("rewrite: global_this", || global_this::rewrite(modules));
-    merge_diags.extend(global_diags);
-    let modules = globals.as_deref().unwrap_or(modules);
-    let (accessor_diags, accessors) = timings::pass("rewrite: defined_accessors", || {
-        defined_accessors::rewrite(modules)
-    });
-    merge_diags.extend(accessor_diags);
-    let modules = accessors.as_deref().unwrap_or(modules);
-    let (brands, branded) =
-        timings::pass("rewrite: defined_props", || defined_props::rewrite(modules));
-    let modules = branded.as_deref().unwrap_or(modules);
-    let inits = timings::pass("rewrite: init_this", || enum_keys::rewrite(modules));
-    let modules = inits.as_deref().unwrap_or(modules);
-    let copied = timings::pass("rewrite: param_copies", || param_copies::rewrite(modules));
-    if let Some(c) = &copied {
+    let call_sigs_input = rewritten.call_sigs_input(input);
+    let modules = rewritten.modules(input);
+    let (brands, global_ns) = (&rewritten.brands, &rewritten.global_ns);
+    let (lifted, overloaded) = (&rewritten.lifted, &rewritten.overloaded);
+    let closures = &rewritten.closures;
+    if let Some(c) = &rewritten.copied {
         renamed.extend(c.renamed.iter().cloned());
     }
-    let modules = copied.as_ref().map_or(modules, |c| &c.modules[..]);
-    let closures = timings::pass("rewrite: nested_closures", || {
-        nested_closures::rewrite(modules)
-    });
-    let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
     let Some(root_mod) = modules.get(root) else {
         let d = Diagnostic::error("no root module to check", Span::DUMMY);
         return ((None, vec![d]), Default::default());
@@ -178,16 +121,16 @@ fn check_renaming(
             &ctor_reads,
             &record_accessors,
             &(gen_throw, voids, &in_keys),
-            &merge_diags,
+            &rewritten.diags,
             &global_ns,
-            &ns_private,
-            &alias_blocked,
+            &rewritten.ns_private,
+            &rewritten.alias_blocked,
             &lifted,
             &overloaded.as_ref().map(|o| &o.found.methods),
             &brands,
-            &global_props,
-            &chunks.promoted,
-            &asserted.rmw,
+            &rewritten.global_props,
+            &rewritten.chunks.promoted,
+            &rewritten.asserted.rmw,
             &closures,
             &root,
         ];
@@ -207,9 +150,7 @@ fn check_renaming(
     // Where std's unit is kept on disk (`units::disk`), unless the program shapes std's stage.
     let disk = (order.as_ref())
         .and_then(|_| units::disk::path(opts, voids, modules))
-        .filter(|_| {
-            !units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref())
-        });
+        .filter(|_| !units::disk::shaped_by_program(input, brands, global_ns, std_facts.as_ref()));
     if opts.std_stubs && disk.is_none() {
         units::refuse_stubs("std's unit is not this program's");
         return ((None, vec![]), Default::default());
@@ -243,41 +184,22 @@ fn check_renaming(
         cx.wasm32 = opts.wasm32;
         cx.lazy.jit = opts.jit;
         cx.lazy.check_only = opts.check_only;
-        std_known::install(cx, loads, opts, (input, &brands, &global_ns, found));
+        std_known::install(cx, loads, opts, (input, brands, global_ns, found));
         generating::install(cx, gen, generator.as_ref());
         cx.stack_budget = stack_budget;
         // A check that keeps itself records its bodies, for the kept check to check them again.
         cx.body_records = kept::wanted(input).then(Default::default);
         cx.for_reload.source_facts = facts.clone();
-        cx.ns_private = ns_private.clone();
-        cx.global_namespaces = global_ns.clone();
+        rewritten.install(cx, std_facts.as_ref());
         ask_of_program(cx);
         cx.in_keys = in_keys.clone();
-        cx.alias_blocked = alias_blocked.clone();
-        if let Some(l) = &lifted {
-            cx.generic_arrow_fns = l.local_fns.clone();
-            cx.generic_arrow_all = l.all_fns.clone();
-            cx.unsafe_arrow_fns = l.unsafe_fns.clone();
-        }
-        overloads::note(cx, overloaded.as_ref(), std_facts.as_ref());
-        cx.objects.brands = brands.clone();
-        cx.global_props = global_props.clone();
         cx.recovered = (recovered.iter())
             .map(|&(m, src)| (m, collect::exports::words(src)))
             .collect();
-        cx.promoted_consts = chunks.promoted.clone();
-        cx.asserted_rmw = asserted.rmw.clone();
-        if let Some(c) = &closures {
-            cx.kept_nested = c.kept.clone();
-            cx.set_closure_groups(&c.groups);
-        }
     });
     // The rewrites' diagnostics: the program's, taken by the app's copy, not by std's unit.
     let rewrite_diags = on_cx(|cx| {
-        cx.diags.extend(merge_diags.iter().cloned());
-        if let Some(c) = &closures {
-            cx.diags.extend(c.diags.iter().cloned());
-        }
+        rewritten.note_diags(cx);
     });
     // std's unit from disk, with the program's facts installed as in a fresh context. Its AST
     // lives as long as the process: the program built from the check keeps references to it.
@@ -295,7 +217,7 @@ fn check_renaming(
                 (None, false) => units::disk::missing(found),
             };
             // A unit whose check read the program's direct writes is not this program's.
-            let loaded = loaded.filter(|(cx, ..)| !units::disk::direct_writes_differ(cx, &brands));
+            let loaded = loaded.filter(|(cx, ..)| !units::disk::direct_writes_differ(cx, brands));
             match loaded {
                 Some((mut cx, at, bytes)) => {
                     *std_bytes.borrow_mut() = Some(bytes);
@@ -373,9 +295,9 @@ fn check_renaming(
                 o.add_app(&mut cx, modules);
                 let base = o.app_base(&cx);
                 ask_of_program(&mut cx);
-                cx.global_props = global_props.clone();
+                cx.global_props = rewritten.global_props.clone();
                 cx.objects.brands = brands.clone();
-                cx.ns_private = ns_private.clone();
+                cx.ns_private = rewritten.ns_private.clone();
                 cx.global_namespaces = global_ns.clone();
                 overloads::note(&mut cx, overloaded.as_ref(), std_facts.as_ref());
                 cx.recovered = (recovered.iter())
@@ -410,17 +332,14 @@ fn check_renaming(
         let entry = timings::pass(round, || analyze(&mut cx, cx_root, root_mod, opts));
         found_views.set(cx.views_early.found());
         global_this::drop_site_errors(&mut cx);
-        if let Some(o) = &overloaded {
-            overloads::report_misfits(&mut cx.diags, &o.found.sig_spans, &o.found.generic_sigs);
-            overload_adapter::check_identity(&mut cx, &o.found.adapted);
-        }
+        rewritten.check_overloads(&mut cx);
         std_load::report_added(&mut cx);
         (cx, entry)
     };
     // A check with error-set variables that reports anything is checked again without them,
     // for its diagnostics (`FnSites::doubted`); not one that refuses script variables it then
     // moves into `main`, which is checked again anyway (`script_locals`).
-    let given = merge_diags.len() + closures.as_ref().map_or(0, |c| c.diags.len());
+    let given = rewritten.diags.len() + closures.as_ref().map_or(0, |c| c.diags.len());
     let doubt = |cx: &ctx::Ctx| {
         let moves = script_locals::moves_more(cx, &cx.modules[cx.root].ast);
         cx.diags.len() > given && !moves && !throws::first_check_only()
@@ -447,7 +366,7 @@ fn check_renaming(
                 };
                 units::finish_std(&mut std_cx);
                 if let Some(path) = &disk {
-                    if !units::disk::direct_writes_differ(&std_cx, &brands) {
+                    if !units::disk::direct_writes_differ(&std_cx, brands) {
                         *std_bytes.borrow_mut() = Some(units::disk::save(path, &std_cx));
                         // What a check with stubs of std's modules reads before the unit loads:
                         // this program changes nothing of std's rewrites (`shaped_by_program`).
@@ -477,38 +396,7 @@ fn check_renaming(
     let wanted = class_views::wanted(&cx);
     let (program, diags) = program::build_checked(cx, entry, generated);
     if let Some(kept) = kept {
-        let vec = |v: Option<Vec<SourceModule>>| -> kept::Stage {
-            (v.as_ref().map(|m| m.as_ptr()), Box::new(v))
-        };
-        let stages = vec![
-            vec(chunks.modules),
-            vec(asserted.modules),
-            vec(destructured),
-            vec(flat),
-            vec(merged),
-            vec(callable),
-            (
-                lifted.as_ref().map(|l| l.modules.as_ptr()),
-                Box::new(lifted),
-            ),
-            (
-                overloaded.as_ref().map(|o| o.modules.as_ptr()),
-                Box::new(overloaded),
-            ),
-            vec(rewritten),
-            vec(globals),
-            vec(accessors),
-            vec(branded),
-            vec(inits),
-            (
-                copied.as_ref().map(|c| c.modules.as_ptr()),
-                Box::new(copied),
-            ),
-            (
-                closures.as_ref().map(|c| c.modules.as_ptr()),
-                Box::new(closures),
-            ),
-        ];
+        let stages = rewritten.into_stages();
         let loads = loads.map(|l| l.kept.id());
         let sources = gen.map_or(&[][..], |g| g.sources);
         let made = generator.map_or(vec![], generated::Generator::into_modules);
