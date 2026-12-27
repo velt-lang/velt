@@ -19,6 +19,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, set_flags, AdtKind, DefId, Nothing, TyId, TyKind};
 
+use super::record::Say;
 use super::scalar_ty::scalar_ty;
 use super::{ice, Cx};
 use crate::vir::Ty;
@@ -335,7 +336,7 @@ impl<'h> Cx<'h> {
         if let Some(ty) = scalar_ty(self.raw_kind(t)) {
             return ty;
         }
-        match self.kind(t) {
+        match *self.raw_kind(t) {
             // The address of a symbol record (rt_abi.md "Symbols"), never null.
             TyKind::Symbol => Ty::Ptr,
             // A C pointer (#3094), never `NULL`: `Ptr<T> | null` is the same word, 0 for `null`.
@@ -349,12 +350,21 @@ impl<'h> Cx<'h> {
                 hir::Def::Enum(_) => Ty::Agg(self.value_agg(t)),
                 _ => ice("type refers to a non-type definition"),
             },
-            TyKind::Option(inner, _) if self.has_null_niche(inner) => Ty::Ptr,
-            // No payload to store (`void`, `never`, a literal): the option is its present flag.
-            TyKind::Option(inner, _) if self.ty(inner) == Ty::Unit => Ty::Bool,
-            TyKind::Tuple(_) | TyKind::Option(..) | TyKind::Result(..) => {
-                Ty::Agg(self.value_agg(t))
+            TyKind::Option(..) => {
+                // Of `T | null | undefined` the `T | null`, as `kind` has it.
+                let inner =
+                    (self.types.payload(t)).unwrap_or_else(|| ice("an option without a payload"));
+                if self.has_null_niche(inner) {
+                    Ty::Ptr
+                } else if self.ty(inner) == Ty::Unit {
+                    // No payload to store (`void`, `never`, a literal): the option is its present
+                    // flag.
+                    Ty::Bool
+                } else {
+                    Ty::Agg(self.value_agg(t))
+                }
             }
+            TyKind::Tuple(_) | TyKind::Result(..) => Ty::Agg(self.value_agg(t)),
             TyKind::Array(_) => Ty::Agg(self.array_agg()),
             TyKind::Shared(_) | TyKind::Promise(..) => Ty::Ptr,
             TyKind::FnPtr { .. } | TyKind::Closure(_) => Ty::Agg(self.closure_agg()),
@@ -362,7 +372,7 @@ impl<'h> Cx<'h> {
             TyKind::Op(hir::TyOp::ErrSite(_), _) => {
                 ice("an error-set variable reached lowering: sema replaces every one by its set")
             }
-            k => ice(format_args!("type {k:?} cannot be lowered")),
+            ref k => ice(format_args!("type {k:?} cannot be lowered")),
         }
     }
 
@@ -441,9 +451,9 @@ impl<'h> Cx<'h> {
 
     /// Type of field `index` of an object type or tuple.
     pub(super) fn member_ty(&mut self, t: TyId, index: u32) -> TyId {
-        match self.kind(t) {
+        match self.raw_kind(t) {
             TyKind::Tuple(es) => es[index as usize],
-            _ => self.adt_field_tys(t)[index as usize],
+            _ => self.fields_of(t)[index as usize],
         }
     }
 
@@ -531,6 +541,44 @@ impl<'h> Cx<'h> {
 
     /// Field types of a struct/class/anon instance, substituted with its type args.
     pub(super) fn adt_field_tys(&mut self, t: TyId) -> Vec<TyId> {
+        self.fields_of(t).to_vec()
+    }
+
+    /// [`adt_field_tys`](Self::adt_field_tys), worked out once: every field place asks.
+    pub(super) fn fields_of(&mut self, t: TyId) -> std::rc::Rc<[TyId]> {
+        super::record::answer_as(
+            "fields_of",
+            t,
+            |_| {
+                if let Some(known) = self.lay.fields_of.get(&t).cloned() {
+                    // Another answer by now would be a wrong layout.
+                    debug_assert!(
+                        *known == *self.find_fields_of(t),
+                        "ICE: the field types of a type changed in a pass"
+                    );
+                    return known;
+                }
+                let clashes = self.nothing_clashes.len();
+                let tys: std::rc::Rc<[TyId]> = self.find_fields_of(t).into();
+                // Whoever asks for a type whose nothings clash has the error noted, but the
+                // prelude's maps, which keep them apart: neither answers for the others. What a
+                // placeholder stands for is noted by who asks, too. An overload set's go by which
+                // sets' functions are read (`Boxing::set_fns`): `close_boxing` asks under the next
+                // pass's answers. Nothing else here goes by `boxing`.
+                if self.nothing_clashes.len() == clashes
+                    && !self.keeps_nothings_apart()
+                    && !self.mentions_ph(t)
+                    && !self.is_overload_set(t)
+                {
+                    self.lay.fields_of.insert(t, tys.clone());
+                }
+                tys
+            },
+            |tys| tys.as_ref().say(),
+        )
+    }
+
+    fn find_fields_of(&mut self, t: TyId) -> Vec<TyId> {
         let TyKind::Adt(d, args) = self.kind(t) else {
             ice("field types of a non-ADT type")
         };
