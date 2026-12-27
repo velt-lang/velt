@@ -1,0 +1,9 @@
+import { seller, Shop } from "lib";
+
+const m = shared(new Mutex(new Shop()));
+async function main() {
+  const run = (all: boolean) => m.with(seller(all));
+  const counts = await Promise.all([1, 2, 3].map(async (n) => run(n > 1)));
+  console.log(counts.length, m.with((v) => v.sold));
+}
+await main();
