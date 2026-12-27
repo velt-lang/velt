@@ -55,12 +55,15 @@
 //! still holds it or the variable (glue/closure_left.rs).
 
 mod as_error;
+mod body_parts;
 mod call_sites;
 mod callbacks;
 mod carries;
 mod change_messages;
 mod changes;
+mod confined;
 mod containers;
+mod converts;
 mod dyn_fields;
 mod dynamic_classes;
 mod events;
@@ -77,7 +80,10 @@ mod instances;
 mod keyed;
 mod labels;
 mod leftovers;
+mod memo;
 mod module_installs;
+mod named;
+mod passed;
 mod reach;
 mod readers;
 mod record;
@@ -86,8 +92,10 @@ mod rest_branches;
 mod settled;
 mod settles;
 mod share_advice;
+mod shares;
 mod spawned;
 pub(in crate::ownership) mod targets;
+mod traced;
 mod types;
 mod unknown_callees;
 mod untyped_calls;
@@ -100,14 +108,17 @@ mod worker_caught;
 mod worker_held;
 mod worker_implicit;
 mod worker_late;
+mod worker_line;
+mod worker_nested;
 mod worker_places;
 mod worker_roots;
+mod worker_unready;
 mod worker_uses;
 mod worker_writes;
 
 pub(crate) use keyed::components;
 pub(super) use types::subclass_map;
-pub(crate) use types::{subclasses, subclasses_from};
+pub(crate) use types::{subclasses_from, subclasses_now};
 
 use rustc_hash::FxHashMap;
 
@@ -122,6 +133,7 @@ use reports::{report_atomics, report_generators, report_mutated};
 use why::heap_reaches;
 
 pub(crate) use changes::check_crossing_changes;
+pub(crate) use memo::WholeProgram;
 pub(crate) use record::record_changed_captures;
 pub(crate) use spawned::{check_changes_after_handover, check_spawned_changes};
 pub(crate) use worker_roots::app_props;
@@ -152,8 +164,7 @@ pub(crate) struct ValueInstall {
     pub types: Vec<crate::hir::TyId>,
     /// No function the program installs there is known (`installOnWorkers(new App())`).
     pub object: bool,
-    /// The closure of a package's own that is installed there; `types` are those of what it
-    /// captured.
+    /// The closure of a package's own installed there; `types`: of what it captured.
     pub package: Option<crate::hir::DefId>,
 }
 
@@ -166,6 +177,7 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
 /// [`infer_local_async`] over the std code the program has.
 fn infer_local_async_walked(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
+    cx.local_async = WholeProgram::default();
     cx.crossing_callbacks.clear();
     cx.value_installs.clear();
     cx.in_shared.clear();
@@ -376,6 +388,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let (installs, values) = module_installs::named_installs(cx, &g, &p);
     cx.crossing_callbacks.extend(installs);
     cx.value_installs = values;
+    module_installs::labels_in_program(cx);
     let held = worker_held::held(cx, &g, &p.flags, &reported);
     cx.crossing_callbacks.extend(held);
 }

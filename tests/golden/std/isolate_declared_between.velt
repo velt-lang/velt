@@ -1,0 +1,36 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// What the entry does before anything can install is no late change (#5224), also when the
+// install is made by a function called several times; and a variable declared between two
+// installs is there for the later one, which reads it.
+import { Installed, installOnWorkers } from "velt/task";
+
+const table = new Map<string, number>();
+for (const [i, k] of ["a", "b", "c"].entries()) {
+  table.set(k, i);
+}
+
+type Reader = (k: string) => string;
+
+async function read(f: Reader): Promise<string> {
+  return f("b");
+}
+
+async function asked(tag: string): Promise<string> {
+  const inst: Installed<Reader> = installOnWorkers((k: string): string => `${tag} ${table.get(k)}`);
+  const said = await inst.spawnOn(0, read);
+  await inst.release();
+  return said;
+}
+
+for (const tag of ["first", "second"]) {
+  console.log(await asked(tag));
+}
+console.log(await asked("third"));
+
+const one = installOnWorkers((k: string): string => `one ${k}`);
+const greeting = "hello";
+const two = installOnWorkers((k: string): string => `two ${greeting} ${k}`);
+console.log(await one.spawnOn(0, read), await two.spawnOn(0, read));
+await one.release();
+await two.release();

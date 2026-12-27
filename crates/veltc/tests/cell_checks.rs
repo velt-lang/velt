@@ -234,6 +234,53 @@ describe("the cell check", () => {
     }
 }
 
+/// As [`std_check_stops_an_unlocked_use_of_a_guarded_cell`], for the code of a foreign loop, which is
+/// no task: a use with the module lock is right, also of a cell a task has, one without it stops.
+#[test]
+fn std_check_stops_an_unlocked_use_by_a_foreign_loop() {
+    if !cfg!(debug_assertions) || !cfg!(unix) {
+        return;
+    }
+    let src = r#"import { describe, it } from "velt/test";
+import { ForeignLoop, ForeignLoopWake } from "velt/task";
+import { cellNew, cellUse, schedCellUse } from "./sched_cells";
+
+let seen = 0;
+
+describe("the cell check", () => {
+  it("stops a foreign loop's unlocked use of a guarded cell", async () => {
+    await ForeignLoop.run(() => {
+      const c: usize = 0x6000;
+      cellNew(c, "hits", 7);
+      console.log("a task's", cellUse(c, 0, false));
+      seen++;
+      schedCellUse(c);
+      console.log("guarded", cellUse(c, 0, true), cellUse(c, 0, false) !== 0);
+      cellNew(c, "hits", 7);
+      cellUse(c, 8, true);
+      schedCellUse(c);
+      console.log("with the lock");
+      ForeignLoop.runReady();
+      cellUse(c, 0, true);
+      console.log("asked without it", cellUse(c, 0, false) !== 0);
+    }, ForeignLoopWake.none());
+  });
+});
+"#;
+    for threads in ["1", "4"] {
+        let (code, out) = std_white_box("cells_foreign_loop", src, threads);
+        assert_eq!(code, Some(0), "T{threads}: {out}");
+        for part in [
+            "a task's 0\n",
+            "guarded 0 true\n",
+            "with the lock\n",
+            "asked without it true\n",
+        ] {
+            assert!(out.contains(part), "T{threads}: {part:?} not in {out}");
+        }
+    }
+}
+
 /// #2832: a cell guarded by a use under the module lock stops a task that uses it without the
 /// lock (see [`std_check_stops_a_second_task_using_a_cell`] for why white-box).
 #[test]

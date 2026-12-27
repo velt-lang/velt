@@ -142,6 +142,7 @@ questions! {
         weak_crossed,
         arg_free_generic_fns,
         lock_free_callbacks,
+        viewless_callbacks,
         unchecked,
     }
     def_tables {
@@ -149,6 +150,7 @@ questions! {
         cpu_targets: CpuTargets,
         fresh_closures: FreshClosure,
         fn_wrappers: FnWrapped,
+        whole_copies: (DefId, bool, Vec<String>),
         dyn_bounds: Vec<(DefId, Vec<TyId>)>,
     }
     facts {

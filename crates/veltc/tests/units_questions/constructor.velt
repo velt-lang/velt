@@ -1,0 +1,3 @@
+class A {}
+const a: any = new A();
+console.log(a.constructor === A, a.constructor.name);

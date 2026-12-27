@@ -157,6 +157,27 @@ const SCENARIOS: &[(&str, i32, &str, &str, bool)] = &[
         "",
         false,
     ),
+    (
+        "shared",
+        0,
+        "the loop and the tasks pushed all: true\n",
+        "",
+        true,
+    ),
+    (
+        "waits",
+        0,
+        "the tasks go on while the loop waits in C, after an async call: true, between a handler's calls: true\n",
+        "",
+        true,
+    ),
+    (
+        "owned",
+        0,
+        "C's own loop ended: true, the tasks added 20\n",
+        "",
+        true,
+    ),
     ("throw", 1, THROWS, "Uncaught Error: boom", false),
     (
         "misuse-run",

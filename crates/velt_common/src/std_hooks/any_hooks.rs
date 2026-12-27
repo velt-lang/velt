@@ -115,12 +115,20 @@ macro_rules! with_any_hooks {
             /// `(r, e, own, have)`: the keys `extra_key_names` gives set in the record `r`, in their
             /// order: those that aren't of the type to their values.
             extra_into => lang_hooks_extra_into, "extraInto", sig((&mut Record(string, any), &ExtraKeys, &[string], &[string]) -> void), lowered, constructs(SpreadRecord);
+            /// `(e, before, gone)`: the keys of the only object spread that may have some its type lacks
+            /// are the new object's, after its fields `before`, without the keys `gone`.
+            extra_after => lang_hooks_extra_keys, "extraAfter", sig((&mut ExtraKeys, move [string], move [string]) -> void), lowered, constructs(ExtraKeys);
+            /// `(e, gone, fields, from)`: the next part is the object `from` is made of, without the keys
+            /// `gone`; the new object's type's are `fields`.
+            extra_whole => lang_hooks_extra_keys, "extraWhole", sig((&mut ExtraKeys, &[string], &[string], &ExtraKeys) -> void), lowered, constructs(ExtraKeys);
             /// `(e, key)`: whether a key taken gives that field of the new type its value.
             extra_claims => lang_hooks_extra_keys, "extraClaims", sig((&ExtraKeys, &string) -> bool), lowered, constructs(ExtraKeys);
             /// `(e, key)`: that value, which is the field's now.
             extra_claim => lang_hooks_extra_keys, "extraClaim", sig((&mut ExtraKeys, move string) -> any), lowered, constructs(ExtraKeys);
             /// `(e, key)`: that key deleted, or an optional one of the type.
             extra_delete => lang_hooks_extra_keys, "extraDelete", sig((&mut ExtraKeys, move string) -> void), lowered, constructs(ExtraKeys);
+            /// `(e, key)`: an optional key of the type that was absent is written: listed after those of `e`.
+            extra_late => lang_hooks_extra_keys, "extraLate", sig((&mut ExtraKeys, move string) -> void), lowered, constructs(ExtraKeys);
             /// `(e, own, have)`: all the keys of the object, whose type's fields are named `own`
             /// and which has the fields `have`.
             extra_key_names => lang_hooks_extra_keys, "extraKeyNames", sig((&ExtraKeys, &[string], &[string], bool) -> [string]), lowered, constructs(ExtraKeys);
@@ -236,6 +244,9 @@ macro_rules! with_any_hooks {
             class_static_set => lang_hooks_class_statics, "classStaticSet", sig((&any, move string, move any) -> bool), lowered;
             /// The names of the static fields of a class held as `any`.
             class_static_names => lang_hooks_class_statics, "classStaticNames", sig((&any) -> [string]), lowered;
+            /// The keys `for…in` of an `any` visits, where a class has static fields of a base
+            /// class (`velt_sema` `for_in_class.rs`).
+            class_for_in_keys => lang_hooks_class_statics, "classForInKeys", sig((&any) -> [string]);
             /// A static member was written (`velt_sema` `class_statics.rs`).
             class_static_written => lang_hooks_class_statics, "classStaticWritten", sig((&any) -> any);
             /// A static member `any` can't give yet (`velt_sema` `class_statics.rs`).

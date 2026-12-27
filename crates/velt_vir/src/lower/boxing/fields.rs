@@ -47,6 +47,7 @@ fields! {
     any_try_writes
     any_members
     fn_props
+    fn_views
     any_has
     shared_fns
     cycle_walks
@@ -79,6 +80,7 @@ fields! {
     iface_traced
     gen_types
     weak_envs
+    closures_traced
     dyn_to_any
     class_instances
     proxy_roots

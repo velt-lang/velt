@@ -4,7 +4,8 @@
 // such keys don't. Loaded where the program has such a spread (velt_common `Construct::SpreadRecord`).
 
 import type { ExtraKeys } from "velt/lang/hooks/extra_keys";
-import { extraGet, extraKeyNames, indexIn } from "velt/lang/hooks/extra_keys";
+import { extraGet, extraKeyNames } from "velt/lang/hooks/extra_keys";
+import { indexIn } from "velt/lang/hooks/extra_names";
 import { RECORD_SET } from "velt/lang/hooks/keys";
 import { cold } from "velt/lang/intrinsics/decorators";
 

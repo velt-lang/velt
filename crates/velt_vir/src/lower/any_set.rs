@@ -105,7 +105,8 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The value of type `t` the `any` at `*v` holds (taken from it), checked. In a program that
+    /// The value of type `t` the `any` at `*v` holds (taken from it), checked: a view of an object
+    /// where the program could tell a copy (any_view.rs). In a program that
     /// takes refused writes, one of another type leaves the slot as [`ST_REFUSED`], the message of
     /// its `TypeError` in `*v` (#6622).
     pub(super) fn any_set_value(&mut self, v: vir::Local, t: TyId) -> Operand {
@@ -114,7 +115,7 @@ impl FnLower<'_, '_> {
         let avt = self.cx.ty(any);
         let tmp = Place::local(self.copy_to_temp(Operand::Copy(vp.clone()), avt));
         if !self.cx.hir.refusals_caught() {
-            return self.any_unbox_written(&tmp, t);
+            return self.any_unbox_view_kept(&tmp, t);
         }
         let outer = std::mem::replace(
             &mut self.cast_fail,
@@ -125,7 +126,7 @@ impl FnLower<'_, '_> {
                 ..Default::default()
             },
         );
-        let val = self.any_unbox_written(&tmp, t);
+        let val = self.any_unbox_view_kept(&tmp, t);
         self.cast_fail = outer;
         val
     }

@@ -76,7 +76,7 @@ use velt_common::Span;
 pub(crate) use checks::closure_type;
 pub(crate) use fn_types::FnSites;
 pub(crate) use fn_types::FnTypeSeeds;
-pub(crate) use groups::Groups;
+pub(crate) use groups::{operator_methods, Groups};
 pub(crate) use infer::{infer_all, slot_group_final as slot_throws, srcs_final};
 pub(crate) use inits::InitsSeen;
 pub(crate) use promise_sites::written_init_type;
