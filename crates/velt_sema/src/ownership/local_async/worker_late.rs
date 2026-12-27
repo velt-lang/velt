@@ -510,7 +510,7 @@ impl Before {
         let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
             return None;
         };
-        let h = Rc::new(held_calls(cx, f, end, &errors, (all, given)));
+        let h = Rc::new(held_calls(cx, (d, f), end, &errors, (all, given)));
         self.held.insert(d, h.clone());
         Some(h)
     }

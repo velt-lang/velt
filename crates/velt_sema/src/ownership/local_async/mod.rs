@@ -110,6 +110,7 @@ mod worker_callbacks;
 mod worker_caught;
 mod worker_held;
 mod worker_implicit;
+mod worker_kept;
 mod worker_late;
 mod worker_line;
 mod worker_nested;

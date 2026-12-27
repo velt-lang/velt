@@ -42,7 +42,8 @@ use crate::hir::{
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::worker_caught::{says_no_error, Caught};
+use super::worker_caught::Caught;
+use super::worker_kept::may_reject;
 
 /// What becomes of a call's promise (module docs); nothing known: no entry.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,7 +94,7 @@ impl HeldCalls {
 /// `given`: one of the promise it returns may.
 pub(super) fn held_calls(
     cx: &Ctx,
-    f: &FnDef,
+    (def, f): (DefId, &FnDef),
     end: Option<u32>,
     caught: &Caught,
     (all, given): (bool, bool),
@@ -101,6 +102,7 @@ pub(super) fn held_calls(
     let locals = Locals::of(cx, f);
     let mut v = Bodies {
         cx,
+        def,
         changed: locals.changed,
         uses: locals.uses,
         end: end.unwrap_or(u32::MAX),
@@ -253,6 +255,7 @@ const PUSHED: Span = Span {
 
 struct Bodies<'a, 'm> {
     cx: &'a Ctx<'m>,
+    def: DefId,
     /// [`Locals::changed`] and [`Locals::uses`].
     changed: FxHashSet<LocalId>,
     uses: FxHashMap<LocalId, Vec<Span>>,
@@ -381,31 +384,6 @@ impl Bodies<'_, '_> {
         }
     }
 
-    /// May the promise `e` makes reject? Where its type says nothing of errors, an async function
-    /// among what it is made of that shows one, or a call whose function isn't known, may.
-    fn may_reject(&self, e: &Expr) -> bool {
-        let error = self.cx.ty.promise_error(e.ty);
-        if error.is_none_or(|t| !self.cx.no_errors(t)) {
-            return true;
-        }
-        struct Calls<'a, 'm>(&'a Ctx<'m>, bool);
-        impl Visit for Calls<'_, '_> {
-            fn expr(&mut self, e: &Expr) {
-                self.1 |= match &e.kind {
-                    E::Call { callee, .. } => match callee {
-                        Callee::Def(d, _) => !says_no_error(self.0, *d),
-                        Callee::Intrinsic(_) => false,
-                        _ => true,
-                    },
-                    _ => false,
-                };
-            }
-        }
-        let mut calls = Calls(self.cx, false);
-        walk::expr(e, &mut calls);
-        error != Some(self.cx.ty.never) && calls.1
-    }
-
     fn is_list(&self, t: TyId) -> bool {
         matches!(self.cx.ty.kind(t), TyKind::Array(_) | TyKind::Tuple(_))
     }
@@ -520,7 +498,7 @@ impl Bodies<'_, '_> {
                 let caught = self.may_catch(e.span)
                     || !self.caught.thrown.contains(&call_at(e))
                     || (self.given && matches!(how, Held::Returned(_)));
-                if all && caught && self.may_reject(e) {
+                if all && caught && may_reject(self.cx, self.def, e) {
                     return;
                 }
                 let Some((first, rest)) = args.split_first() else {
