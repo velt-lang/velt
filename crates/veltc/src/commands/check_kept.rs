@@ -76,6 +76,8 @@ const QUIET_ENV: &[&str] = &[
     "VELT_SUPPORT_LIB",
     "VELT_UNITS",
     "VELT_UNITS_DISK",
+    "VELT_UNITS_PACKAGES",
+    "VELT_UNITS_RELEASE",
     "VELT_UNITS_SAY",
     "VELT_ZIG",
 ];

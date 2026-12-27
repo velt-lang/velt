@@ -79,6 +79,42 @@ pub fn check_rounds() -> usize {
     ROUNDS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The bodies of std's functions this process has checked (`crate::std_bodies`).
+static STD_BODIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Those the check by std's unit left to the unit, and one; 0 where none did (`crate::std_bodies_left`).
+static STD_BODIES_LEFT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many bodies of std's functions this process has checked so far, each as often as it was.
+pub fn std_bodies() -> usize {
+    STD_BODIES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// How many functions of std the check since [`forget_std_bodies_left`] found the program to use, whose
+/// bodies it left to std's unit; `None` for one that went without the unit. Not the number a whole one
+/// checks: that has a function for each type it is called with, and only those that code it has seen
+/// calls.
+pub fn std_bodies_left() -> Option<usize> {
+    STD_BODIES_LEFT
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .checked_sub(1)
+}
+
+/// Another check starts ([`std_bodies_left`]).
+pub fn forget_std_bodies_left() {
+    STD_BODIES_LEFT.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// One more body of std is checked ([`std_bodies`]).
+pub(crate) fn note_std_body() {
+    STD_BODIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The check by std's unit uses `n` bodies of it ([`std_bodies_left`]).
+pub(crate) fn note_std_bodies_left(n: usize) {
+    STD_BODIES_LEFT.store(n + 1, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Start timing the passes of a check on this thread, when `VELT_SEMA_TIMINGS` is set.
 pub(crate) fn start() {
     let on = std::env::var_os("VELT_SEMA_TIMINGS").is_some();

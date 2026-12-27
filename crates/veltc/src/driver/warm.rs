@@ -79,6 +79,7 @@ fn warm_inner(
             std_stubs: false,
             whole: None,
             check_only: false,
+            modules_read: false,
         };
         let sema_opts = velt_sema::CheckOptions {
             require_main: scope.require_main,

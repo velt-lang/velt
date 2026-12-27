@@ -106,7 +106,7 @@ impl Ctx<'_> {
 
     /// What a function type throws whose own error type is `t`: for a std trap's in a round of the
     /// app's stage without error-set variables, what the seeds give its site
-    /// ([`Self::seed_trap_vars`]), as a whole-program check has in the type. Else `t`.
+    /// ([`Self::seed_unit_vars`]), as a whole-program check has in the type. Else `t`.
     pub(super) fn app_trap_throws(&mut self, t: TyId) -> TyId {
         if self.units_stage != crate::units::Stage::App || self.fn_sites.use_vars {
             return t;
@@ -118,30 +118,38 @@ impl Ctx<'_> {
     }
 
     /// In a round of the app's stage without error-set variables (the sets seeded from the
-    /// round before), std's trap variables, which std's frozen types still hold, stand for what
-    /// the seeds give their sites ([`Self::app_trap_error`]), `never` for a site without a seed:
-    /// their solutions, as `solve_err_vars` gives them in a round with variables, so the passes
-    /// after inference and lowering see solved types. False when there is nothing to solve.
-    pub(crate) fn seed_trap_vars(&mut self) -> bool {
+    /// round before), the variables of the unit's sites, which its frozen types still hold, stand for
+    /// their sets: std's traps' for what the seeds give their sites ([`Self::app_trap_error`]),
+    /// `never` for a site without a seed; a package's for what the unit found of them, which a program
+    /// that stores more is not checked over (`throws::package_vars`). These are their solutions, as
+    /// `solve_err_vars` gives them in a round with variables, so the passes after inference and
+    /// lowering see solved types. False when there is nothing to solve.
+    pub(crate) fn seed_unit_vars(&mut self) -> bool {
         if self.units_stage != crate::units::Stage::App
             || self.fn_sites.use_vars
-            || self.fn_sites.trap_vars.is_empty()
+            || self.fn_sites.vars.is_empty()
         {
             return false;
         }
-        let mut vs: Vec<u32> = self.fn_sites.trap_vars.iter().copied().collect();
-        vs.sort_unstable();
-        for v in vs {
-            let site = self.fn_sites.vars.get(v as usize).copied();
-            let e = self.app_trap_error(site).unwrap_or(self.ty.never);
+        let of_packages = self.fn_sites.trap_vars.len() < self.fn_sites.vars.len();
+        let (reps, sets) = match of_packages {
+            true => self.err_var_sets(),
+            false => Default::default(),
+        };
+        for v in 0..self.fn_sites.vars.len() as u32 {
+            let e = match self.fn_sites.trap_vars.contains(&v) {
+                true => self.app_trap_error(Some(self.fn_sites.vars[v as usize])),
+                false => self.error_union(&sets[reps[v as usize] as usize]),
+            };
             let var = self.ty.intern(TyKind::Op(TyOp::ErrSite(v), vec![]));
+            let e = e.unwrap_or(self.ty.never);
             self.fn_sites.solved.insert(var, e);
         }
         true
     }
 
     /// Does the trap at `span` keep its variable in a round of the app's stage without them, as it
-    /// has in std's frozen types ([`Self::seed_trap_vars`])? The program's own `ProxyHandler<T>`
+    /// has in std's frozen types ([`Self::seed_unit_vars`])? The program's own `ProxyHandler<T>`
     /// is then the type std's `Proxy` takes, not one of the same fields with the seeded sets.
     pub(super) fn frozen_trap_var(&self, span: Span) -> bool {
         self.units_stage == crate::units::Stage::App
