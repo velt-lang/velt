@@ -7,7 +7,6 @@ use std::time::{Duration, SystemTime};
 
 mod no_window;
 mod test_dir;
-mod zig_env;
 
 /// What `velt check` gave: exit code, stdout, stderr without what `VELT_UNITS_SAY` adds, and
 /// whether it was the last check's answer.
@@ -446,40 +445,26 @@ fn a_generator_that_failed_is_run_again() {
 }
 
 #[test]
-fn a_changed_c_header_is_read_again() {
-    // Clang reads the headers.
-    if zig_env::zig("read C headers").is_none() {
-        return;
-    }
-    let t = Tree::package();
-    let wants =
-        |ty: &str| format!("#include \"inner.h\"\nint add_one(int x);\nvoid use_it({ty} x);\n");
-    t.write("app/native/outer.h", &wants("inner_t"));
-    t.write("app/native/inner.h", "typedef int inner_t;\n");
-    t.write(
-        "app/package.velt",
-        "export const pkg: Package = { name: \"app\", version: \"0.1.0\", native: { c: { \
-         one: { system: { default: \"one\" }, headers: [\"native/outer.h\"] } } } };\n",
-    );
-    t.write(
-        "app/src/main.velt",
-        "import { twice } from \"./twice\";\n\
-         declare c(\"one\") function use_it(x: i32): void;\n\
-         export function f(): void {\n// SAFETY: it takes any int.\nunsafe { use_it(1); } }\nconsole.log(twice(4));\n",
-    );
+fn a_program_with_c_libraries_keeps_nothing() {
+    // A C library's headers are searched by the compiler, not read through `vpm::probe`, and the
+    // directories searched aren't in the key, so a program with C libraries keeps no answer and is
+    // checked every time (#7066). An unchecked library needs no header toolchain to show it.
+    let t = Tree::new(&[
+        (
+            "app/package.velt",
+            "export const pkg: Package = { name: \"app\", version: \"0.1.0\", \
+             native: { c: { m: { unchecked: true } } }, allowNative: [\"app\"] };\n",
+        ),
+        ("app/src/main.velt", "console.log(1);\n"),
+    ]);
     let all = ask(&[]);
-    let first = t.kept(&all);
+    let first = t.ask("cache", &all);
     assert_eq!(first.code, Some(0), "{first:?}");
-    t.changed(&all, "a header", || {
-        t.write("app/native/outer.h", &wants("double"))
-    });
-    // A header that refused a declaration isn't recorded: such an answer is never kept.
-    let refused = t.ask("cache", &all);
-    assert!(refused.code == Some(1) && !refused.again, "{refused:?}");
-    t.write("app/native/outer.h", &wants("inner_t"));
-    t.changed(&all, "a header it includes", || {
-        t.write("app/native/inner.h", "typedef double inner_t;\n");
-    });
+    assert!(!first.again, "the first check used an answer: {first:?}");
+    // Asked again with the same cache: still checked, never the kept answer.
+    let second = t.ask("cache", &all);
+    assert!(!second.again, "a C-library program's answer was kept: {second:?}");
+    assert_eq!(told(&second), told(&t.fresh(&all)), "{all:?}");
 }
 
 #[test]
