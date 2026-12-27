@@ -114,7 +114,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   stamp. Without `--no-cache`, a file whose harness is unchanged since all its tests passed, and
   whose tests reach nothing outside the program (the build stamp's `outside` record, per file of a
   harness), is not run: the runner prints its kept report after `running <path> (cached)`; a file
-  whose tests do reach outside prints `running <path> (ran: not cacheable, it uses <what>)`. Kept
+  whose tests do reach outside prints `running <path> (ran: not cacheable, it uses <what>)`, at most
+  three of them and `and <n> more`. Kept
   in `<harness>.test-results.json`.
   The test files that only declare are built as one program. When it doesn't compile, a warning on
   stderr gives its first error on one line and the files are built apart: those the errors are in

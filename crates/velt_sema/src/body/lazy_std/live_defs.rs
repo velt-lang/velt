@@ -12,7 +12,7 @@ pub(crate) fn live_defs(cx: &mut Ctx, unchecked: &FxHashSet<DefId>) -> Option<Fx
     // definition of the app's stage, so lowering checks it builds no std code that walk missed.
     let asked = std::env::var_os("VELT_LIVE_CHECK").is_some_and(|v| v != "0");
     if cx.units && cx.units_stage == crate::units::Stage::App && asked {
-        let mut live = units_walk::units_live_set(cx);
+        let mut live = units_walk::units_live_set(cx).set().clone();
         live.extend((cx.unit_base..cx.info.len() as u32).map(DefId));
         live.extend(cx.entries.keys());
         return Some(live.difference(unchecked).copied().collect());

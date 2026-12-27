@@ -285,6 +285,8 @@ pub(super) fn check_std_headers_for(sess: &mut Session, target: &str) -> Result<
         .extra_roots
         .retain(|f| f.file_name().is_some_and(|n| n == "index.velt"));
     opts.std_c_headers = true;
+    // Their comparison with the headers reads std's declarations from the program.
+    scope.check_only = false;
     driver::check_with(sess, &opts, &scope)
 }
 
@@ -392,6 +394,7 @@ fn std_scope(
         std_stubs: false,
         whole: None,
         check_only: true,
+        modules_read: false,
     };
     Ok((opts, scope, vec![]))
 }
@@ -477,6 +480,7 @@ fn package_scope() -> Result<(PathBuf, CheckScope, Vec<Vec<PathBuf>>), String> {
         std_stubs: false,
         whole: None,
         check_only: true,
+        modules_read: false,
     };
     Ok((input, scope, same_path))
 }

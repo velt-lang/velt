@@ -52,7 +52,10 @@
 //! read and free by. A seed never takes a type out, but it adds what the next version newly
 //! counts, and a lowering done again without it may count fewer.
 
+mod change;
+
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::HookSet;
@@ -73,9 +76,29 @@ use crate::lower::record;
 use crate::lower::Cx;
 use names::Names;
 
-/// The counted types of a lowered program, in a form that outlives its type table.
+/// The counted types of a lowered program, in a form that outlives its type table. Copies share
+/// them: a version of `velt dev` that a reload lowered into the one before has the same.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CountedSeed {
+pub struct CountedSeed(Arc<Counted>);
+
+impl std::ops::Deref for CountedSeed {
+    type Target = Counted;
+
+    fn deref(&self) -> &Counted {
+        &self.0
+    }
+}
+
+/// A seed that others share is copied by the first change to it.
+impl std::ops::DerefMut for CountedSeed {
+    fn deref_mut(&mut self) -> &mut Counted {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+/// What a [`CountedSeed`] holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Counted {
     /// [`Boxing`]'s sets of types, in the order of [`Cx::seed`]'s destructuring.
     types: Vec<BTreeSet<String>>,
     /// How to make the types in `types` that lowering made, instances of generic code (std's
@@ -266,63 +289,6 @@ impl CountedSeed {
         self.defs[CYCLE_CAPABLE].contains(name)
     }
 
-    /// Why values the program lowered as `self` made would not fit code lowered as `next`, the
-    /// next version (`velt dev` restarts then instead of swapping, #2653): a type or class both
-    /// versions have that one counts and the other does not (the old code frees or reads an
-    /// object by a count that is not there), or a program-wide choice such as whether closures
-    /// carry an identity (`fn_identity`, which decides whether a closure has an environment to
-    /// drop), or a type whose values one version made and the other reads: a class with a field of
-    /// another type, a function with another signature (shapes.rs). `None` when every value of the running program is represented the same in `next`.
-    pub fn representation_change(&self, next: &CountedSeed) -> Option<String> {
-        let both = |name: &&String| self.known.contains(*name) && next.known.contains(*name);
-        let sets = (self.types.iter().zip(&next.types).zip(TYPE_SETS))
-            .filter_map(|((a, b), what)| Some((a, b, what?)))
-            .chain((self.defs.iter().zip(&next.defs).zip(DEF_SETS)).map(|((a, b), w)| (a, b, w)))
-            .chain(
-                (self
-                    .unseeded_types
-                    .iter()
-                    .zip(&next.unseeded_types)
-                    .zip(UNSEEDED_SETS))
-                .map(|((a, b), w)| (a, b, w)),
-            )
-            .chain(
-                (self
-                    .unseeded_defs
-                    .iter()
-                    .zip(&next.unseeded_defs)
-                    .zip(UNSEEDED_SETS))
-                .map(|((a, b), w)| (a, b, w)),
-            )
-            .chain([(
-                &self.keeping,
-                &next.keeping,
-                "given properties it doesn't declare",
-            )]);
-        for (before, after, what) in sets {
-            let mut changed: Vec<&String> =
-                before.symmetric_difference(after).filter(both).collect();
-            changed.sort();
-            if let Some(name) = changed.first() {
-                let shown = shown_name(name);
-                return Some(match after.contains(*name) {
-                    true => format!("{shown} is now {what}"),
-                    false => format!("{shown} is no longer {what}"),
-                });
-            }
-        }
-        if self.unseeded_flags != next.unseeded_flags {
-            return Some("whether `object` values can be held weakly changed".to_string());
-        }
-        if self.any_walked != next.any_walked {
-            return Some("the `any` tables' trace slot changed".to_string());
-        }
-        (self.flags.iter().zip(&next.flags).zip(FLAGS))
-            .find(|((a, b), _)| a != b)
-            .map(|(_, what)| format!("{what} changed"))
-            .or_else(|| self.shapes.change(&next.shapes))
-    }
-
     /// Whether building the trace glue made some of what it looks through (late_answers/traces.rs).
     pub(in crate::lower) fn glue_makes_traced(&self) -> bool {
         self.traced.as_ref().is_some_and(|t| t.by_glue)
@@ -342,12 +308,12 @@ impl CountedSeed {
 
     /// A seed that counts these classes, for the tests of who keeps one.
     pub fn for_test(classes: impl Iterator<Item = String>, started: bool) -> CountedSeed {
-        CountedSeed {
+        CountedSeed(Arc::new(Counted {
             defs: vec![classes.collect()],
             flags: vec![false; FLAG_COUNT],
             started,
-            ..CountedSeed::default()
-        }
+            ..Counted::default()
+        }))
     }
 
     /// How many types and definitions it counts.
@@ -380,12 +346,12 @@ pub(in crate::lower) fn without_seed<'a>(
 impl Cx<'_> {
     /// `b` as a seed for the next version of the program.
     pub(in crate::lower) fn seed(&self, b: &Boxing) -> CountedSeed {
-        CountedSeed {
-            keeping: self.keeping_types(),
-            known: self.known_names(),
-            shapes: self.shapes(),
-            ..self.names_in(b, &Names::default())
-        }
+        let mut seed = self.names_in(b, &Names::default());
+        let all = &mut *seed;
+        all.keeping = self.keeping_types();
+        all.known = self.known_names();
+        all.shapes = self.shapes();
+        seed
     }
 
     /// `b` as the start of the program's next build (`crate::lower_started`): the seed without
@@ -517,7 +483,7 @@ impl Cx<'_> {
         let made = made.chain(traced::env_types(env_traced.whole(o)));
         let made = self.made_types(made, names);
         let looks = weak_graph.get() || !env_traced.whole(o).is_empty();
-        CountedSeed {
+        CountedSeed(Arc::new(Counted {
             made,
             types: vec![
                 types(&mut boxes.all(o)),
@@ -569,8 +535,8 @@ impl Cx<'_> {
                 defs(&mut weak_graph_roots.all(o)),
             ],
             unseeded_flags: vec![weak_object.get()],
-            ..CountedSeed::default()
-        }
+            ..Counted::default()
+        }))
     }
 
     /// Every type key and definition name of the program ([`CountedSeed::known`]). Types made
@@ -785,13 +751,4 @@ pub(super) fn flags(b: &Boxing) -> [bool; FLAG_COUNT] {
         b.callable_anys.get(),
         b.fn_views.get(),
     ]
-}
-
-/// A seed name as a restart reason shows it: `class Node` for `adt Node`.
-fn shown_name(name: &str) -> String {
-    match name.split_once(' ') {
-        Some(("adt", n)) => format!("class {n}"),
-        Some(("iface", n)) => format!("interface {n}"),
-        _ => name.to_string(),
-    }
 }
