@@ -135,7 +135,14 @@ impl FnCx<'_, '_> {
         let keys = syn.expr(E::Cond {
             cond: Box::new(syn.name(&is_proxy)),
             then: Box::new(hooks::any_for_in_keys(ty::Any::of(syn.name(&object))).ast(syn.at)),
-            els: Box::new(syn.method(syn.name("Object"), "keys", vec![operand])),
+            els: Box::new(match any && self.inherits_static_fields() {
+                true => {
+                    let module = velt_common::std_module!(lang_hooks_class_statics);
+                    self.cx.demand_std(module);
+                    hooks::class_for_in_keys(ty::Any::of(operand)).ast(syn.at)
+                }
+                false => syn.method(syn.name("Object"), "keys", vec![operand]),
+            }),
         });
         let inner_flag = std::mem::replace(&mut self.proxy_keys_inner, true);
         self.stmt(&decl(&keys_name, None, keys), &mut stmts);

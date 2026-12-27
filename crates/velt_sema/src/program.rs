@@ -140,6 +140,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         extension_impls,
         dyn_bounds,
         lock_free_callbacks,
+        viewless_callbacks,
         gpu_code,
         unchecked,
         entries,
@@ -158,6 +159,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         fn_wrappers,
         added_keys,
         extra_keys,
+        whole_copies,
         extra_sources,
         any_rejecting,
         source_members,
@@ -217,6 +219,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("extension_impls", set(extension_impls)),
         ("dyn_bounds", set(dyn_bounds)),
         ("lock_free_callbacks", set(lock_free_callbacks)),
+        ("viewless_callbacks", set(viewless_callbacks)),
         ("gpu_code", one(gpu_code)),
         ("unchecked", set(unchecked)),
         ("entry_facts", one(entry_facts)),
@@ -241,6 +244,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("fn_wrappers", set(fn_wrappers)),
         ("added_keys", one(added_keys)),
         ("extra_keys", one(extra_keys)),
+        ("whole_copies", set(whole_copies)),
         ("extra_sources", one(extra_sources)),
         ("any_rejecting", one(any_rejecting)),
         ("source_members", one(source_members)),
@@ -280,6 +284,7 @@ fn build(
         crate::key_order_seen::forget_unseen(&mut cx, &instances)
     });
     let type_names = readonly::erase(&mut cx, &mut generated);
+    let erased = cx.info.len();
     let instances = crate::key_order_shapes::shape_orders(&cx, &cx.key_orders);
     cx.key_orders.extend(instances);
     cx.debug_distinct_variants();
@@ -288,8 +293,6 @@ fn build(
         false => module_state::build(&mut cx, entry),
     };
     let type_ops = type_level::lowered_ops(&mut cx);
-    let anon_shapes = anon::concrete_shapes(&cx);
-    let union_shapes = anon::concrete_unions(&cx);
     let dyn_members = any::dyn_members(&mut cx);
     let (array_methods_open, any_call_names) = body::expr::proxy_method_values::finish(&mut cx);
     let closes_delegates = crate::delegate_close::finish(&mut cx, &any_call_names);
@@ -316,6 +319,7 @@ fn build(
     let mut extended = crate::extra_keys::extended(&mut cx);
     let (extra_keys, extra_sources) =
         crate::extra_keys::program_types(&mut cx, &hooks_demanded, &mut extended);
+    let whole_copies = std::mem::take(&mut cx.whole.methods);
     let source_members = match (&dyn_members, extra_keys.is_empty()) {
         (Some(m), false) => crate::extra_keys::source_members(&cx, m, &extra_keys),
         _ => vec![],
@@ -327,6 +331,12 @@ fn build(
     // The walks above substitute the arguments of the types they reach, which interns records
     // no code has (#4883): they get their definitions too.
     finalize::build_late_adts(&mut cx, built);
+    finalize::erase_late_adts(&mut cx, erased);
+    // After them: the objects of one may keep the keys their type lacks (`extra_keys`), and lowering,
+    // which finds a shape's definition here, would take a generic one's instance for it, whose
+    // objects don't (#7591).
+    let anon_shapes = anon::concrete_shapes(&cx);
+    let union_shapes = anon::concrete_unions(&cx);
     let gpu_made = match cx.std_def(velt_common::std_hook!(gpu_code_of)) {
         Some(ctx::Item::Def(d)) => Some(d),
         _ => None,
@@ -363,6 +373,7 @@ fn build(
         generic_called,
         generic_fns,
         lock_free_callbacks,
+        viewless_callbacks,
         fn_views,
         fn_shapes,
         object_impls,
@@ -435,6 +446,7 @@ fn build(
         extension_impls: extension_impls.into_iter().collect(),
         dyn_bounds: dyn_bounds.into_iter().collect(),
         lock_free_callbacks: lock_free_callbacks.into_iter().collect(),
+        viewless_callbacks: viewless_callbacks.into_iter().collect(),
         gpu_code: vec![],
         unchecked: unchecked.into_iter().collect(),
         entries: std::mem::take(&mut cx.entries).into_iter().collect(),
@@ -454,6 +466,7 @@ fn build(
             k
         },
         extra_keys,
+        whole_copies: whole_copies.into_iter().collect(),
         extra_sources,
         any_rejecting,
         source_members,

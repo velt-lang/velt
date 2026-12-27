@@ -59,6 +59,8 @@ macro_rules! with_fault_variant_hooks {
             any_time_or_throw => lang_hooks_any_range, "anyTimeOrThrow", sig((&any) -> void throws RangeError);
             any_empty_pass => lang_hooks_any_range, "anyEmptyPass", sig((&any) -> void);
             any_empty_or_throw => lang_hooks_any_range, "anyEmptyOrThrow", sig((&any) -> void throws TypeError);
+            any_arg_pass => lang_hooks_any_args, "anyArgPass", sig((&any, &string, bool, &any) -> void);
+            any_arg_or_throw => lang_hooks_any_args, "anyArgOrThrow", sig((&any, &string, bool, &any) -> void throws TypeError);
             any_member_pass => lang_hooks_any_range, "anyMemberPass", sig((&any, &string) -> void);
             any_member_or_throw => lang_hooks_any_range, "anyMemberOrThrow", sig((&any, &string) -> void throws TypeError);
             /// `any_delete_proxy`'s.

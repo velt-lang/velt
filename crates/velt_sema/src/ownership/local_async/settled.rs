@@ -8,10 +8,13 @@
 //! when the first of such a cycle is done and found none either; where that one does find a
 //! change, the others are forgotten and walked again when they are asked for.
 
-use rustc_hash::FxHashMap;
+use std::rc::Rc;
 
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use super::targets::Literals;
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, FnDef, TyId};
+use crate::hir::{Def, DefId, FnDef, LocalId, TyId};
 
 use super::changes::{changes, Memo, Roots};
 
@@ -122,6 +125,75 @@ pub(super) fn asking(lits: &std::rc::Rc<super::targets::Literals>) -> Memo {
         held: true,
         settled: Some(Default::default()),
         ..Memo::default()
+    }
+}
+
+/// What the workers' checks ask of each body they look at.
+pub(super) struct Asking {
+    /// As if any field might hold what is stored nowhere: that finds every change there is and
+    /// more, and the fields are read from the whole program (`super::fed`).
+    any: Memo,
+    /// With the fields known, once a body needs it.
+    sure: Option<Memo>,
+}
+
+impl Asking {
+    pub(super) fn new(lits: &Rc<Literals>) -> Asking {
+        Asking {
+            any: Memo {
+                any_field: true,
+                ..asking(lits)
+            },
+            sure: None,
+        }
+    }
+
+    /// Do the locals `roots` of body `f` reach a value that is changed ([`any_change`])? With the
+    /// `modeless` ones and the constants that hold functions ([`Memo::fns`]).
+    pub(super) fn changes(
+        &mut self,
+        cx: &mut Ctx,
+        f: &FnDef,
+        roots: &Roots,
+        (modeless, fns): (&FxHashSet<LocalId>, &FxHashMap<LocalId, DefId>),
+    ) -> bool {
+        let asked = |cx: &mut Ctx, ask: &mut Memo| {
+            ask.modeless.clone_from(modeless);
+            ask.fns.clone_from(fns);
+            any_change(cx, f, roots, ask)
+        };
+        if !asked(cx, &mut self.any) {
+            return false;
+        }
+        let lits = self.any.lits.clone();
+        let sure = self.sure.get_or_insert_with(|| {
+            // Where a new value may get one of the app's: `c.vars` of `new Ctx(app)` is its own.
+            let code: Vec<DefId> = (cx.unit_fns().into_iter())
+                .filter(|&d| !cx.modules[cx.fn_info(d).module].is_std)
+                .collect();
+            let keyed = super::keyed::keyed_fields(cx, &lits, &code);
+            Memo {
+                fed: Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied())),
+                types: self.any.types.clone(),
+                ..asking(&lits)
+            }
+        });
+        asked(cx, sure)
+    }
+
+    /// The memory of the walk for the error, of a body that changes something.
+    pub(super) fn memo(&self, every: bool) -> Memo {
+        let of = self.sure.as_ref().unwrap_or(&self.any);
+        Memo {
+            lits: of.lits.clone(),
+            types: of.types.clone(),
+            held: true,
+            every,
+            fed: of.fed.clone(),
+            modeless: of.modeless.clone(),
+            fns: of.fns.clone(),
+            ..Memo::default()
+        }
     }
 }
 

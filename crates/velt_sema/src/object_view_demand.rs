@@ -40,7 +40,7 @@ pub(crate) struct Views {
     /// could tell the copy (`Ctx::member_pairs`).
     pub members: Vec<TyId>,
     /// The object types dynamic values are given to without a cast (`const r: Row = o`, an
-    /// argument), each with the value's span (`DUMMY`: an argument of a call through `any`): a view only where the program could tell the copy, and
+    /// argument), each with the value's span (`DUMMY`: of a call or a write through `any`): a view only where the program could tell the copy, and
     /// does nothing with the object that a view can't (`Ctx::given_pairs`, #5908).
     pub given: Vec<(TyId, Span)>,
     /// The types that are the only reason for member slots (`FnCx::note_wider_fill`): one whose copy
@@ -103,6 +103,9 @@ pub(crate) struct Views {
     /// for a key known only at run time, and whether it goes through `any`), once its bodies
     /// are checked.
     pub writes: Vec<(Option<TyId>, String, bool)>,
+    /// The names of those through `any` that may add a key to an object
+    /// (`crate::element_flow::added_keys`).
+    pub added_keys: Vec<String>,
     /// The setter calls that write back the value just read, after a part of it changed
     /// (`iface_nested.rs`), by span.
     pub write_backs: Vec<Span>,
@@ -143,6 +146,12 @@ pub(crate) struct Views {
     /// The types of the values the program spreads (`{ ...x }`, a rest pattern,
     /// `FnCx::spread_fields`).
     pub spreads: Vec<TyId>,
+    /// The program's own code converts a dynamic value to object types, or to a type with elements
+    /// of one, other than a `new Proxy(..)` written there.
+    pub unboxed: bool,
+    /// Does a trap of a `new Proxy(..)` take the target as an object type, and has one of them a
+    /// dynamic value for a target? With both, what it held is converted there.
+    pub targets_unboxed: (bool, bool),
     /// The types of `Object.assign`'s sources.
     pub assigned: Vec<TyId>,
     /// Those of `targets` a record is cast to (`crate::record_cast_views`).
@@ -184,7 +193,7 @@ impl Views {
     ) -> hir::ObjectViews {
         // Types that are one once lowered need no view.
         self.accepted.retain(|(s, t)| s != t);
-        // An argument of a call through `any` (`Views::given`) is converted in glue.
+        // The value of a call or a write through `any` (`Views::given`) is converted in glue.
         self.casts.retain(|&at| at != Span::DUMMY);
         let uncopied = self.uncopied;
         if self.accepted.is_empty() {
@@ -226,7 +235,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, uncopied, extended, extends, added_classes, classes, ifaces, frozen, spreads, assigned, records, lost, late, built, record_stopped }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, added_keys, uncopied, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, targets_unboxed, assigned, records, lost, late, built, record_stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -387,7 +396,7 @@ impl Ctx<'_> {
         }
     }
 
-    /// A call through `any` converts an argument to `t`, in glue (`dynamic_write_views`): its
+    /// A call or a write through `any` converts a value to `t`, in glue (`dynamic_write_views`): its
     /// objects are given without a cast, at no place of the program.
     pub(crate) fn note_argument_views(&mut self, t: TyId) {
         let core = self.ty.opt_payload(t).unwrap_or(t);
@@ -544,6 +553,14 @@ impl Ctx<'_> {
     }
 }
 
+impl Views {
+    /// Does the program convert what a dynamic value holds to object types ([`Self::unboxed`]), in a
+    /// trap too?
+    pub(crate) fn unboxes(&self) -> bool {
+        self.unboxed || self.targets_unboxed == (true, true)
+    }
+}
+
 impl FnCx<'_, '_> {
     /// `h`, what a cast in the program's source made of its value: where that is a dynamic value
     /// converted to an object type (or a type parameter, which may be one), a place a view may
@@ -556,6 +573,22 @@ impl FnCx<'_, '_> {
     /// cast (`const r: Row = o`, an argument, a result, a field): one of [`Views::given`].
     pub(crate) fn note_given_view(&mut self, h: &hir::Expr) {
         self.note_view_cast_in(h, Target::Given);
+    }
+
+    /// Is the dynamic value `v` a `new Proxy(..)` written there?
+    fn makes_proxy(&self, v: &hir::Expr) -> bool {
+        match &v.kind {
+            H::Block(b) => b.value.as_ref().is_some_and(|v| self.makes_proxy(v)),
+            H::ToDyn { expr, .. } => match self.cx.ty.kind(expr.ty) {
+                TyKind::Adt(d, _) => self.cx.prelude_adt("Proxy") == Some(*d),
+                _ => false,
+            },
+            H::Call {
+                callee: Callee::Def(d, _),
+                ..
+            } => self.cx.prelude_fn(velt_common::std_hook!(proxy_new_any)) == Some(*d),
+            _ => false,
+        }
     }
 
     /// [`Self::note_view_cast`], `to`: a member of the union the cast is to, each converted where
@@ -595,6 +628,8 @@ impl FnCx<'_, '_> {
         if self.cx.scopes[self.module].is_std || value.span == Span::DUMMY {
             return;
         }
+        let made = self.makes_proxy(value);
+        self.cx.object_impls.views.unboxed |= !made && crate::extra_keys::may_keep(self.cx, h.ty);
         // The elements of an array, a tuple or a record converted (`xs as Row[]`, #5879), which its
         // view converts one at a time (std/lang/hooks/array_view.velt): a view of each object, as
         // one converted by itself.

@@ -1,0 +1,54 @@
+// velt/lang/hooks (internal): the `TypeError`s of built-in methods called through `any` for what
+// their first argument is: a callback that is no function (`v.map(1)`), a regular expression a
+// string's method refuses (`v.replaceAll(/a/, w)`). As any_range.velt's checks, one goes before the
+// call: `anyArgPass` where no `catch` of the calling function takes the error, which finds nothing
+// (the method stops the program then), `anyArgOrThrow` where one does.
+
+import { Set } from "velt/collections/set";
+import { anyCallbackText, anyComparatorError, anyNoRegExpError } from "velt/lang/hooks/any_methods";
+import { anyIsRegExp, anyNeedsGlobalError } from "velt/lang/hooks/any_string_patterns";
+import { noInline, share } from "velt/lang/intrinsics";
+
+/** The check of [`anyArgOrThrow`] where no `catch` takes its error. */
+export function anyArgPass(v: any, name: string, given: bool, a: any): void {}
+
+/**
+ * Throws the `TypeError` of `v.name(a)` for a first argument that an array's, a map's or a set's
+ * method doesn't call, or a string's doesn't search for. Without an argument (`given`) `a` is any
+ * value. Kept out of its callers: in one, it would keep the call it goes before from being compiled in.
+ */
+@noInline
+export function anyArgOrThrow(v: any, name: string, given: bool, a: any): void {
+  // A share of the value, which its text takes (`a` is borrowed, as `anyArgPass` borrows it).
+  const arg: any = given ? share(a) : undefined;
+  if (typeof v === "string") {
+    if (typeof arg === "object" && anyIsRegExp(arg)) {
+      if (name == "replaceAll" || name == "matchAll") {
+        if (!arg.global) {
+          throw new TypeError(anyNeedsGlobalError(name));
+        }
+      } else if (name == "includes" || name == "startsWith" || name == "endsWith") {
+        throw new TypeError(anyNoRegExpError(name));
+      }
+    }
+    return;
+  }
+  if (typeof arg === "function" || typeof v !== "object" || !takesFunction(v, name)) {
+    return;
+  }
+  if (name == "sort") {
+    if (arg !== undefined) {
+      throw new TypeError(anyComparatorError(arg));
+    }
+    return;
+  }
+  throw new TypeError(`${anyCallbackText(arg)} is not a function`);
+}
+
+/** Whether method `name` of `v` is a built-in one that takes a function. */
+function takesFunction(v: any, name: string): bool {
+  if (Array.isArray(v)) {
+    return name != "includes";
+  }
+  return name == "forEach" && (v instanceof Map || v instanceof Set);
+}

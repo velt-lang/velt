@@ -25,13 +25,15 @@ pub fn known_failing() -> HashMap<String, Known> {
 }
 
 /// The mode of a run by units that `VELT_UNITS` (`value`) asks for, as the driver and velt_sema
-/// read it (`crates/veltc/src/driver.rs`, `units::stage2`): `2` with std a unit of its own, `1`
-/// for any other value (std and the program in one context); `None` unset, `off`, `auto` or `always`,
-/// which take std's unit only where the program does the same with it.
+/// read it (`crates/veltc/src/driver/all_std.rs`, `units::stage2`): `2` with std a unit of its own,
+/// `1` with std and the program in one context; `None` for every other value: nothing goes by
+/// units, or (`auto`, `always`) std's unit is taken only where the program does the same with it.
 fn units_mode(value: Option<&std::ffi::OsStr>) -> Option<u8> {
-    let by_units =
-        value.filter(|v| !v.is_empty() && !["auto", "always", "off"].iter().any(|o| v == o));
-    by_units.map(|v| if v == "2" { 2 } else { 1 })
+    match value?.to_str()? {
+        "2" => Some(2),
+        "1" => Some(1),
+        _ => None,
+    }
 }
 
 /// Prints `line`, and appends it to the file `VELT_GOLDEN_REPORT` names (the nightly's job
@@ -257,13 +259,12 @@ fn the_known_failing_list_reads_the_mode_of_a_run_by_units() {
         on_pass("tests/golden/c.velt", one.get("tests/golden/c.velt")),
         OnPass::Fail(_)
     ));
-    // `VELT_UNITS` as the driver reads it: `2`, or any other value for one context.
+    // `VELT_UNITS` as the driver reads it.
     let mode = |s: &str| units_mode(Some(std::ffi::OsStr::new(s)));
     assert_eq!(units_mode(None), None);
     assert_eq!(mode("2"), Some(2));
     assert_eq!(mode("1"), Some(1));
-    assert_eq!(mode("yes"), Some(1));
-    for other in ["auto", "always", "off", ""] {
+    for other in ["auto", "always", "off", "0", "no", "false", ""] {
         assert_eq!(mode(other), None, "{other}");
     }
 }

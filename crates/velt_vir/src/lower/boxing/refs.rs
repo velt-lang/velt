@@ -255,6 +255,11 @@ impl Cx<'_> {
             TyKind::FnPtr { .. } => {
                 let closures = self.traced_closures(b, t);
                 for (def, targs) in closures {
+                    // One that changes a variable is visited whatever it owns (`env_refers`).
+                    let watched = self.hir.closure_changes().get(&def).is_some();
+                    if let (true, Some(m), Some(at)) = (watched, &mut w.memo, w.at) {
+                        m.refer.push(at);
+                    }
                     for (ct, cell) in self.env_owned(def, &targs) {
                         w.later = cell;
                         self.walk_refs(b, ct, w);

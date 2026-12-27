@@ -45,9 +45,8 @@ impl FnCx<'_, '_> {
             return None;
         }
         // A union local, or a field path of one (`o.a.b.issues`), narrowed through its token.
-        let (l, nullable, u) = match self.named_local(object) {
-            Some(l) => {
-                let ty = self.local_ty(l);
+        let (l, nullable, u) = match self.tested_local(object) {
+            Some((l, ty)) => {
                 let u = self.cx.ty.core(ty).unwrap_or(ty);
                 (l, self.cx.ty.opt_payload(ty).is_some(), u)
             }
@@ -70,6 +69,9 @@ impl FnCx<'_, '_> {
             }
             let fty = self.cx.member_field_ty(m, &prop.name)?;
             out.push(Some(self.disc_of(fty)?));
+        }
+        if self.guard_left_one(l) {
+            return None;
         }
         Some((l, nullable, u, out))
     }

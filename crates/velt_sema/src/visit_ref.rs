@@ -179,6 +179,25 @@ pub(crate) fn exprs(b: &Block, f: &mut dyn FnMut(&Expr)) {
     block(b, &mut Exprs(f));
 }
 
+/// Calls `f` on every expression of definition `d`'s own code: a function's body, a module
+/// variable's initializer, the initializers of a type's fields.
+pub(crate) fn def_exprs(cx: &crate::ctx::Ctx, d: crate::hir::DefId, f: &mut dyn FnMut(&Expr)) {
+    use crate::defs::DefInfo;
+    let i = d.0 as usize;
+    match cx.defs.get(i) {
+        Some(Some(crate::hir::Def::Fn(x))) => return exprs(&x.body.block, f),
+        Some(Some(crate::hir::Def::Global(g))) => return exprs_in(&g.init, f),
+        _ => {}
+    }
+    match cx.info.get(i) {
+        Some(DefInfo::Global(g)) => g.init.iter().for_each(|e| exprs_in(e, f)),
+        Some(DefInfo::Adt(a)) => {
+            (a.fields.iter().filter_map(|x| x.default.as_ref())).for_each(|e| exprs_in(e, f));
+        }
+        _ => {}
+    }
+}
+
 /// Calls `f` on every expression of `e` (pre-order, `e` included).
 pub(crate) fn exprs_in(e: &Expr, f: &mut dyn FnMut(&Expr)) {
     struct Exprs<'a>(&'a mut dyn FnMut(&Expr));

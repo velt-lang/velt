@@ -373,6 +373,11 @@ pub struct Program {
     /// word, a nullable reference to std's `ExtraKeys` (std/lang/hooks/extra_keys.velt), which
     /// a conversion fills with the source's other keys and the `any` slots read. Additive.
     pub extra_keys: Vec<DefId>,
+    /// Per class whose instances a literal of such a type spreads (`{ ...p }`), though its type hides
+    /// some of their keys (a `private` field, one a subclass adds; #6860): the method copying them all
+    /// into a new object, an `any`, whether an instance of just that class has a hidden one, and the names of
+    /// those. Additive.
+    pub whole_copies: HashMap<DefId, (DefId, bool, Vec<String>)>,
     /// The object and record types held as `any`, which objects of those types may come from.
     pub extra_sources: Vec<TyId>,
     /// Value types whose promises, whatever they reject with, are one type (a type parameter: all).
@@ -394,6 +399,10 @@ pub struct Program {
     /// lowering takes the module lock before the lock of every other such call in a program
     /// whose functions may have properties. Additive.
     pub lock_free_callbacks: HashSet<DefId>,
+    /// Those known not to convert an `any` to a record, which may be the live view of a declared
+    /// function (`locked_plain.rs`): lowering takes the module lock before the lock of every other such call in a program
+    /// that makes record views and holds functions as `any`. Additive.
+    pub viewless_callbacks: HashSet<DefId>,
     /// The files with a function or a module constant that a shader's text was put in (`gpuCode`,
     /// `crate::gpu::fill`), each with a hash of the texts it got: `velt dev` lowers such a file
     /// again when a function of another one changed them. Additive.

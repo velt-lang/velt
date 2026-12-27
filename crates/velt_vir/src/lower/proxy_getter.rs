@@ -60,6 +60,7 @@ impl FnLower<'_, '_> {
                 lw.call_def(def, targs, pre.collect(), &[])
             });
         }
+        self.refuse_untrapped_slots(&obj, def);
         self.proxy_getter_read(&obj, (name, ret), |lw| {
             let pre = vec![own(lw)];
             lw.call_def(def, targs, pre, &[])

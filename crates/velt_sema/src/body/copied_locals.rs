@@ -60,7 +60,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Does `is` hold for local `l` of this frame, or for a variable it captures, in its frame?
-    fn captured_from(&self, l: LocalId, is: impl Fn(&Frame, LocalId) -> bool) -> bool {
+    pub(super) fn captured_from(&self, l: LocalId, is: impl Fn(&Frame, LocalId) -> bool) -> bool {
         let mut l = l;
         for f in std::iter::once(&self.f).chain(self.outer.iter().rev()) {
             if is(f, l) {
