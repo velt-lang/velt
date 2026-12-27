@@ -84,6 +84,15 @@ fn both_ways_find_the_same_views() {
         "class M { v = 1; m(): number { return this.v; } } class N extends M { u = 2; } type W = { m: () => number; v: number }; function look(x: any): void { keep.push(new M(), new N()); const w = x as W; w.m = () => 5; w.v = 2; }",
         "class M { v = 1; m(): number { return this.v; } } type W = { m: () => number }; function look(x: any): void { keep.push(new M()); const w = x as W | string; if (typeof w !== 'string') { w.m = () => 5; } }",
         "class M { v = 1; m(): number { return this.v; } } type W = { m: () => number }; function of(c: M): W { const a: any = c; return a as W; } function look(x: any): void { const w = of(new M()); w.m = () => 5; keep.push(w, x); }",
+        // A field the object gets at another cast, or through the `any` itself (#7757).
+        "type W = { zz: number }; function look(x: any): void { x.zz = 1; const w = x as W; w.zz = 5; }",
+        "type W = { zz: number; a: number }; function look(x: any): void { x.zz = 1; const w: W = x; console.log(w.zz); }",
+        "type W = { zz: number }; function look(x: any): void { (x as { a: number; zz?: number }).zz = 1; const w = x as W; console.log(w.zz); }",
+        "type W = { zz: number; yy: number }; function look(x: any): void { (x as { zz?: number }).zz = 1; (x as { zz: number; yy?: number }).yy = 1; const w = x as W; w.yy = 2; }",
+        "type W = { zz: number; yy: number }; function look(x: any): void { (x as { zz?: number }).zz = 1; const w = x as W; w.zz = 2; }",
+        "type W = { zz?: number }; function look(x: any): void { x.zz = 1; const w = x as W; x.zz = 2; console.log(w.zz); }",
+        "type W = { zz?: number }; function look(x: any): void { x.zz = 1; const w: W = x; x.zz = 2; console.log(w.zz); }",
+        "type W = { zz: number }; function of(c: A): void { (c as any as { zz?: number }).zz = 1; } function look(x: any): void { of({ a: 1, b: 's' }); const w = x as W; console.log(w.zz); }",
         "type W = { a: number }; const f = Object.freeze({ a: 1 }); function look(x: any): void { keep.push(f); const w = x as W; w.a = 5; }",
     ];
     let mut found = 0;

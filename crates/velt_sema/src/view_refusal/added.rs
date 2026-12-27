@@ -32,16 +32,20 @@ impl Ctx<'_> {
 
     /// The pair of an object of type `s` and the type `t` cast to, of values of the types `from`: a view
     /// that adds a field is one of an object such a cast is of, and one that adds a required field, of
-    /// an object whose type the cast's value says. `Some(false)`: no pair; `Some(true)`: one that is
-    /// no view; `None`: one to look at.
+    /// an object whose type the cast's value says, or of one that gets the field elsewhere
+    /// ([`Known::added`]). `Some(false)`: no pair; `Some(true)`: one that is no view; `None`: one to
+    /// look at.
     pub(super) fn adding_pair(
         &mut self,
         (s, t): (TyId, TyId),
         from: &[Option<TyId>],
         made: &mut FxHashMap<TyId, FxHashSet<TyId>>,
-        known: &mut Known,
+        (uses, known): (&Uses, &mut Known),
     ) -> Option<bool> {
         let required = self.lacks_field_of(s, t, known)?;
+        if required && from.contains(&None) && self.gets_required(s, t, (uses, &mut *known)) {
+            return None;
+        }
         let known: Vec<Option<TyId>> = (from.iter().copied())
             .filter(|f| !required || f.is_some())
             .collect();
@@ -49,20 +53,32 @@ impl Ctx<'_> {
         (!made).then_some(required)
     }
 
-    /// Does the program write each required field of `to` that the object lacks (`fits`), and one of
-    /// them all where it lacks them all?
+    /// May an object of type `s` get each required field of `t` that it lacks elsewhere than at `t`?
+    fn gets_required(&mut self, s: TyId, t: TyId, (uses, known): (&Uses, &mut Known)) -> bool {
+        let s = self.view_core(s);
+        let (Some(have), Some(want)) = (known.fields_of(self, s), known.fields_of(self, t)) else {
+            return false;
+        };
+        let mut lacks = (want.iter()).filter(|w| !w.2 && !have.iter().any(|h| h.0 == w.0));
+        lacks.all(|w| known.added_for(self, (s, t), &w.0, uses))
+    }
+
+    /// Does the program write each required field of `to` that the object, of type `from`, lacks
+    /// (`fits`), and one of them all where it lacks them all? There, or where the object gets it
+    /// elsewhere.
     pub(super) fn adds_written(
         &mut self,
         fits: &[(String, TyId, Fit)],
-        to: TyId,
+        (from, to): (TyId, TyId),
         (uses, known): (&Uses, &mut Known),
     ) -> bool {
         let required = |f: &&(String, TyId, Fit)| matches!(f.2, Fit::Missing { required: true });
         let lacks_all = fits.iter().all(|f| matches!(f.2, Fit::Missing { .. }));
         let all: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
         let mut names = fits.iter().filter(required).map(|f| f.0.as_str());
-        (!lacks_all || known.written(self, to, &all, uses))
-            && names.all(|n| known.written(self, to, &[n], uses))
+        let mut writes =
+            |n: &str| known.written(self, to, &[n], uses) || known.added(self, from, n, uses);
+        (!lacks_all || all.iter().any(|n| writes(n))) && names.all(writes)
     }
 
     /// Has object type `to` a field the object of type `from` lacks: `Some`, whether a required one?
