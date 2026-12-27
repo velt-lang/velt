@@ -16,6 +16,9 @@ export class Walker {
     this.last = null;
     let out = "";
     for (const n of this.leaves) {
+      if (hold !== null) {
+        out += hold.name;
+      }
       hold = null;
       out += n.name;
     }
