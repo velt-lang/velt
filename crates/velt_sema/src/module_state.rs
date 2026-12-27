@@ -495,7 +495,9 @@ fn check_locked_access_of(cx: &mut Ctx) {
     if !state && !props {
         return;
     }
-    if withs.is_empty() && callbacks.is_empty() && cx.c_exports.is_empty() {
+    let c_calls =
+        !(cx.c_exports.is_empty() && cx.c_thunks.is_empty() && cx.any_thread_callbacks.is_empty());
+    if withs.is_empty() && callbacks.is_empty() && !c_calls {
         return;
     }
     // The hooks the values a body handles may run when dropped, formatted or serialised, and
