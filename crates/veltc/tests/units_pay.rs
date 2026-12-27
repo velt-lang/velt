@@ -25,19 +25,18 @@ console.log(await sum(rows));
 /// More of std, for a program that starts with [`LITTLE`].
 const MORE: &str = "console.log(JSON.stringify(rows), \"a-b\".replace(/-/g, \"+\"));\n";
 
-/// Programs whose checks each start over for something else: as one program, the check of it takes
-/// more rounds than the unit pays for, by the unit and whole.
-const ROUNDS: [&str; 3] = [
-    "union_view_two_arguments",
-    "as_const_spread_map_caught",
-    "key_order_spread_field_tried",
-];
-
-/// The program of [`ROUNDS`].
+/// A program whose check takes more rounds than the unit pays for: five, by the unit and whole. Each
+/// test of a program of many rounds has this one.
 fn rounds() -> String {
-    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
-    let text = |n: &str| std::fs::read_to_string(golden.join(format!("{n}.velt"))).unwrap();
-    ROUNDS.map(text).join("\n")
+    golden("lang/as_const_tags_in_tuples.velt")
+}
+
+/// A program whose check takes one round whole and three by the unit, which has the errors of std's
+/// functions and what its tasks share from std alone until a round tells it more.
+fn over_twice() -> String {
+    ["weak_field_task_errors", "proxy_trap_throws_string"]
+        .map(|n| golden(&format!("lang/{n}.velt")))
+        .concat()
 }
 
 /// What a build that starts from std's unit says with `VELT_UNITS_SAY`.
@@ -100,7 +99,7 @@ fn with_unit() -> test_dir::TestDir {
 fn a_program_that_does_not_change_goes_one_way() {
     let tmp = with_unit();
     let dir = tmp.path();
-    let rounds = format!("{LITTLE}{}", rounds());
+    let rounds = format!("{LITTLE}{MORE}{}", rounds());
     // Little of std behind an import and a `catch`, and much of it behind another module.
     let little = "import { join } from \"velt/path\";\ntry {\n  await sleep(1);\n} catch (e) {\n  \
                   console.log(\"no\");\n}\nconsole.log(join(\"a\", \"b\"));\n";
@@ -238,10 +237,10 @@ fn checks_by_unit(dir: &Path, main: &str, texts: &[&str]) -> Vec<bool> {
 fn a_check_of_over_twice_the_rounds_goes_whole_and_comes_back() {
     let tmp = with_unit();
     let dir = tmp.path();
-    // Rounds whole and by the unit: 1 and 2, 2 and 3, 1 and 4.
+    // Rounds whole and by the unit: 1 and 2, 2 and 3, 1 and 3.
     let twice = golden("lang/object_view_of_copy.velt");
-    let told = golden("lang/any_object_field_deleted.velt");
-    let over = golden("lang/any_held_growing_generic.velt");
+    let told = golden("lang/any_literal_shared.velt");
+    let over = over_twice();
     assert_eq!(
         checks_by_unit(dir, "twice.velt", &[twice.as_str(); 3]),
         [true; 3]
@@ -262,9 +261,9 @@ fn a_check_of_over_twice_the_rounds_goes_whole_and_comes_back() {
 #[test]
 fn a_check_with_errors_leaves_its_rounds() {
     let tmp = with_unit();
-    let wrong = golden("lang/any_held_growing_generic.velt") + "const n: number = \"no\";\n";
+    let wrong = over_twice() + "const n: number = \"no\";\n";
     let ways = checks_by_unit(tmp.path(), "wrong.velt", &[wrong.as_str(); 3]);
-    assert!(ways[0], "{ways:?}");
+    assert_eq!(ways, [true, false, false]);
 }
 
 /// A module of some 50 KB that the check of a program goes through.
@@ -295,8 +294,7 @@ fn a_large_program_of_many_rounds_never_goes_by_the_unit() {
     let on_it = ", dependencies: { steps: { path: \"../steps\" } }";
     std::fs::write(app.join("package.velt"), package("app", on_it)).unwrap();
     std::fs::write(app.join("src/steps.velt"), large_module()).unwrap();
-    // Seven rounds, both ways.
-    let many = golden("lang/proxy_catch_throws_chain.velt");
+    let many = rounds();
     for from in ["./steps", "steps"] {
         let main = |name: &str, text: &str| {
             let text = format!(

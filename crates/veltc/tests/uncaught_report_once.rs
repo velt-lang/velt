@@ -5,7 +5,8 @@
 mod no_window;
 mod test_dir;
 
-/// Reads and writes of an `any` run accessors that may throw, in std code that hands nothing on.
+/// Reads and writes of an `any` run accessors that may throw. The JSON code that prints the `any` in the
+/// `catch` ends the program with an error it gets, as no caller of it takes one.
 const SRC: &str = r#"class Shape { get area(): number { throw new RangeError("no area"); } n = 1; }
 const o: any = new Shape();
 const list: any[] = [o, 1, "a"];
@@ -13,6 +14,11 @@ let n = 0;
 for (const v of list) { n += v.n === undefined ? 0 : v.n; }
 o.n = 4;
 console.log(n, "area" in o, Object.keys(o).length, JSON.stringify([1]));
+try {
+  o.area;
+} catch (e: any) {
+  console.log(e.message, list);
+}
 "#;
 
 /// The functions of std in `vir` that call a function whose symbol has `name` in it.
@@ -45,6 +51,8 @@ fn no_std_function_writes_the_report_itself() {
     assert!(out.status.success(), "{err}");
     let calling = std_calling(&vir, "_Guncaught");
     assert!(!calling.is_empty(), "no std function here gets an error");
-    let writing = std_calling(&vir, "uncaughtReport(");
+    // `uncaughtFault` is such a report, made once: of an error the compiler's own checks find.
+    let mut writing = std_calling(&vir, "uncaughtReport(");
+    writing.retain(|f| !f.ends_with("uncaughtFault"));
     assert!(writing.is_empty(), "written out in {writing:?}");
 }
