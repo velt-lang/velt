@@ -526,8 +526,13 @@ fn leave(cx: &mut Ctx, mut of: Of) {
         noted,
         children: frame.children,
     };
-    let Some(outer) = cx.rechecks.last_mut() else {
+    if cx.rechecks.is_empty() {
         return done(cx, node);
+    }
+    #[cfg(test)]
+    super::nested_tests::note(cx, &node);
+    let Some(outer) = cx.rechecks.last_mut() else {
+        return;
     };
     outer.open = outer.open.into_iter().chain(frame.open).min();
     for d in frame.throws_read {

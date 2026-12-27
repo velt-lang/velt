@@ -198,7 +198,7 @@ impl FnCx<'_, '_> {
         if self.error_rules() && read {
             // `e: unknown` is the thrown value whatever is known to throw (a runtime fault too).
             let value = pat.and_then(|p| Some((p, self.catches_value(p, blk)?)));
-            let fault = self.catches_nothing(&srcs);
+            let fault = self.catches_fault(&srcs, blk);
             match (self.cx.common_error(), value) {
                 (Some(t), Some((p, ty))) => {
                     self.note_value_catch(p, blk);
@@ -224,7 +224,7 @@ impl FnCx<'_, '_> {
                         || self.cx.calls_by_value(&srcs)));
         if common {
             if let Some(t) = self.cx.common_error() {
-                let fault = self.catches_nothing(&srcs);
+                let fault = self.catches_fault(&srcs, blk);
                 return self.handler(srcs, pat, blk, (t, fault), span);
             }
         }
@@ -328,6 +328,15 @@ impl FnCx<'_, '_> {
             return;
         };
         self.pass_on(srcs);
+    }
+
+    /// Is what the handler `blk` catches of `srcs` nothing but a fault of Velt's own checks
+    /// (`FnFrame::fault_catch`)? Only a `throw` in it asks: with one error type for all, the
+    /// variable's type says nothing of it. So nothing is found out for a handler without one:
+    /// it takes the bodies of all that the `try` calls, checked inside this one.
+    fn catches_fault(&mut self, srcs: &[ThrowSrc], blk: &ast::Block) -> bool {
+        (!crate::throws::common::common().types || super::rethrow::throws(blk))
+            && self.catches_nothing(srcs)
     }
 
     /// Do `srcs` throw nothing, as known now?

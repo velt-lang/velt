@@ -136,6 +136,8 @@ mod narrow_falsy;
 mod narrow_generic;
 mod narrow_join;
 mod nested_pattern;
+#[cfg(test)]
+mod nested_tests;
 pub(crate) mod never_params;
 mod new_fn_cx;
 mod notes;

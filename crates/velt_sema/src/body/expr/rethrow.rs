@@ -16,6 +16,19 @@ use velt_syntax::ast;
 use crate::body::FnCx;
 use crate::hir::{self, ExprKind as H, TyId, TyKind};
 
+/// Is there a `throw` in `blk`, in a function in it too?
+pub(super) fn throws(blk: &ast::Block) -> bool {
+    struct Throws(bool);
+    impl<'a> velt_syntax::visit::Visit<'a> for Throws {
+        fn stmt(&mut self, s: &'a ast::Stmt) {
+            self.0 |= matches!(s.kind, ast::StmtKind::Throw(_));
+        }
+    }
+    let mut t = Throws(false);
+    velt_syntax::visit::walk_block(blk, &mut t);
+    t.0
+}
+
 impl FnCx<'_, '_> {
     fn type_error_ty(&mut self) -> Option<TyId> {
         let d = self.cx.prelude_adt("TypeError")?;
