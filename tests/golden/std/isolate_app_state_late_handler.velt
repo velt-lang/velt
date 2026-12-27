@@ -7,6 +7,7 @@ let written = "a";
 let held = "a";
 let listed = "a";
 let called = "a";
+let sorted = "a";
 
 async function slow(): Promise<void> {
   await Promise.resolve();
@@ -31,6 +32,16 @@ async function lists(): Promise<void> {
 async function calls(): Promise<void> {
   await slow();
   called = "b";
+}
+
+async function sorts(): Promise<void> {
+  await slow();
+  sorted = "b";
+}
+
+function order(a: number, b: number): number {
+  fails();
+  return a - b;
 }
 
 function fails(): void {
@@ -61,8 +72,15 @@ async function main() {
   try {
     await Promise.all([calls(), s]);
   } catch (e) {}
+  // Called by std, which throws nothing itself.
+  const t = slow().then(() => {
+    [2, 1].sort(order);
+  });
+  try {
+    await Promise.all([sorts(), t]);
+  } catch (e) {}
   const inst = installOnWorkers(
-    (k: string): string => `${written} ${held} ${listed} ${called} ${k}`,
+    (k: string): string => `${written} ${held} ${listed} ${called} ${sorted} ${k}`,
   );
   await slow();
   await slow();
