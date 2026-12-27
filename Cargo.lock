@@ -1396,6 +1396,7 @@ dependencies = [
  "cranelift-module",
  "cranelift-native",
  "cranelift-object",
+ "foldhash",
  "object",
  "postcard",
  "rustc-hash 2.1.3",
