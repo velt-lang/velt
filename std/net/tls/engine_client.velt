@@ -1,0 +1,31 @@
+// velt/net (internal): the client's end of the TLS engine behind a handle
+// (std/net/tls/engine_handle.velt).
+
+import { clientStart } from "velt/net/tls/client_start";
+import * as b from "velt/net/tls/handle_block";
+import { HandlePipe } from "velt/net/tls/handle_pipe";
+import { HeldEngine, hold } from "velt/net/tls/held_engine";
+import { TlsEngine } from "velt/net/tls/tls_engine";
+
+/**
+ * A connection to `serverName` whose certificate is checked against the built-in roots and the PEM
+ * certificates of `ca`, offering the comma-separated protocols of `alpn`: its handle, with the
+ * ClientHello to send. Options it can't take are the connection's failure (`errorCode`), whose
+ * message names `who`.
+ */
+export function openClient(serverName: string, ca: string, alpn: string, who: string): u64 {
+  const h = b.newBlock();
+  let held = new HeldEngine(null);
+  try {
+    const protocols = alpn == "" ? ([] as string[]) : alpn.split(",");
+    // A copy: the name stays the caller's, which only lends it (`tls_open_client`).
+    const start = clientStart(serverName.clone(), ca, protocols, who, true, true, true);
+    const engine = new TlsEngine(null, HandlePipe.of(h));
+    engine.startClient(start);
+    held = new HeldEngine(engine);
+    held.client = start;
+  } catch (e) {
+    held.fail(e);
+  }
+  return hold(h, held);
+}

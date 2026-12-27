@@ -1,0 +1,38 @@
+// A WebSocket server and a client of the web: TLS, `fetch`, JSON messages.
+import { serve } from "http-server";
+import { isWebSocketRequest, upgradeWebSocket } from "http-server/websocket";
+import { connectWebSocket, WebSocket } from "velt/net/websocket";
+
+type Message = { type: "say"; text: string } | { type: "leave" };
+
+async function session(ws: WebSocket) {
+  let m = await ws.receive();
+  while (m != null) {
+    const said = JSON.parse<Message>(m.text);
+    if (said.type == "leave") {
+      break;
+    }
+    await ws.send(JSON.stringify(said));
+    m = await ws.receive();
+  }
+  await ws.close();
+}
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req) => {
+    if (!isWebSocketRequest(req)) {
+      return new Response("a WebSocket's address", { status: 426 });
+    }
+    const up = upgradeWebSocket(req);
+    spawn(session(up.socket));
+    return up.response;
+  });
+  const ws = await connectWebSocket(`ws://127.0.0.1:${server.port}/`);
+  await ws.send(JSON.stringify({ type: "leave" }));
+  await ws.close();
+  if (process.argv.length > 5) {
+    const page = await fetch("https://localhost/");
+    console.log(page.status, await page.text());
+  }
+  server.close();
+}

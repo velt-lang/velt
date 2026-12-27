@@ -7,6 +7,7 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::key::is_key;
+use super::open_spread::Open;
 use super::provider::Provider;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, DefId, ExprKind as H, TyId};
@@ -56,7 +57,8 @@ struct TagAttrs {
 }
 
 impl FnCx<'_, '_> {
-    /// The attributes of intrinsic element `el` (tag `tag`), spread sources bound in `lets`;
+    /// The attributes of intrinsic element `el` (tag `tag`), spread sources bound in `lets`, and
+    /// those that may give other names noted in `open`;
     /// `None` if the tag is not in `JSX.IntrinsicElements` (reported).
     pub(super) fn intrinsic_attrs(
         &mut self,
@@ -64,14 +66,17 @@ impl FnCx<'_, '_> {
         el: &ast::JsxElement,
         tag: &str,
         tag_span: Span,
-        lets: &mut Vec<hir::Stmt>,
+        (lets, open): (&mut Vec<hir::Stmt>, &mut Open),
     ) -> Option<Vec<Attr>> {
         let tag_attrs = self.tag_attrs(p, tag, tag_span).ok()?;
         let mut out: Vec<Attr> = vec![];
         for a in el.attrs.iter().filter(|a| !is_key(a)) {
             match a {
                 ast::JsxAttr::Spread { expr, span } => {
-                    for (name, h, _) in self.spread_source(expr, lets) {
+                    let fields = self.spread_source(expr, lets);
+                    let names = fields.iter().map(|f| f.0.clone()).collect();
+                    self.open_spread(names, open, lets);
+                    for (name, h, _) in fields {
                         let Ok(fty) = self.attr_field(p, tag_attrs.as_ref(), &name, *span) else {
                             continue;
                         };
@@ -89,6 +94,7 @@ impl FnCx<'_, '_> {
                 }
                 ast::JsxAttr::Named { name, value, span } => {
                     let (n, name_span) = attr_name(name);
+                    open.written([n.clone()]);
                     let Ok(fty) = self.attr_field(p, tag_attrs.as_ref(), &n, name_span) else {
                         self.attr_value(p, value, None, *span);
                         continue;

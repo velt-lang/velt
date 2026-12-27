@@ -17,6 +17,7 @@ import {
 import { ByteReader } from "velt/net/tls/byte_reader";
 import { ByteWriter } from "velt/net/tls/byte_writer";
 import { SCHEMES, X25519 } from "velt/net/tls/client_hello";
+import { DONE12, SEND12 } from "velt/net/tls/client_steps";
 import { CertificateVerifier } from "velt/net/tls/verifier";
 import {
   exchangeKey,
@@ -46,14 +47,6 @@ const WAIT_HELLO_DONE = 2;
 const WAIT_CCS = 3;
 const WAIT_FINISHED = 4;
 const DONE = 5;
-
-/**
- * What the engine must do after a message: send `keyExchange` in plaintext, a ChangeCipherSpec,
- * then `finished` under `writeCipher`, and keep reading.
- */
-export const SEND12 = 4;
-/** The server's Finished is checked: the handshake is done. */
-export const DONE12 = 5;
 
 /** The client's side of a TLS 1.2 handshake, from the ServerHello on. */
 export class ClientHandshake12 {
