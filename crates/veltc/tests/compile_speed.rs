@@ -362,8 +362,8 @@ fn cache_warm_compiles_the_warm_up_programs_once() {
         )
     };
     std::fs::write(warm.join("server/package.velt"), package("warm")).unwrap();
-    // Without the package its servers use none of them is built.
-    let http = dir.join("packages/http-server");
+    // Without the package its servers use none of them is built; this one stands in for it.
+    let http = dir.join("packages").join("http-server");
     std::fs::create_dir_all(&http).unwrap();
     std::fs::write(http.join("package.velt"), package("http-server")).unwrap();
     let program = "function main() {\n  const m = new Map<string, number>();\n  m.set(\"a\", 1);\n  console.log(m.get(\"a\"));\n}\n";
