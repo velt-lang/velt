@@ -197,6 +197,7 @@ impl<'h> Cx<'h> {
             class_built: |t| TyId => cx.class_built(None, t);
             class_loaded: |n| String => cx.class_loaded(&n);
             class_named: |n| String => cx.class_named(&n);
+            collection_method_throws: |t| TyId => cx.collection_method_throws(t);
             class_order: |d| DefId => cx.class_order(d);
             fn_named: |n| String => cx.fn_named(&n);
             generated_code: |d| DefId => cx.generated_code(d);
@@ -334,6 +335,7 @@ impl<'h> Cx<'h> {
             tracks_caller: |d| DefId => cx.tracks_caller(d);
             type_error_def: |()| () => cx.lw().type_error_def();
             uncopied: |t| TyId => cx.uncopied(t);
+            unkept_sources: |t| TyId => cx.unkept_sources(t);
             lazy_tuple: |t| TyId => cx.lazy_tuple(t);
             unwind_pads: |()| () => cx.unwind_pads();
             value_of_method: |d| DefId => cx.value_of_method(d);

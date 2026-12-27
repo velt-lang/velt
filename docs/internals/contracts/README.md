@@ -365,9 +365,10 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
 - A callee only borrows a `Ptr` argument for the duration of the call: it carries the
   argument's address, or one computed from it, out of the call only through a `Ptr` result,
   never by storing it in memory (module state, memory it was given, an aggregate it returns
-  through its out-pointer). The Cranelift backend relies on this to share stack slots
-  (`velt_codegen_cl` `function/slots`): a local whose address a call receives is live up to the
-  call, or up to the last use of a `Ptr` the call returns.
+  through its out-pointer). Both backends rely on this to let locals share stack slots
+  (`velt_vir::slots`: `velt_codegen_cl` `function/slots`, `velt_codegen_llvm`
+  `function/lifetimes.rs`): a local whose address a call receives is live up to the call, or up
+  to the last use of a `Ptr` the call returns.
 - A function's out-pointer (its last param, which lowering names `ret.out`) points to memory
   the caller has not initialized: the callee writes its whole result there before it reads it,
   so a call that passes `&x` there writes all of `x` (lowering passes a local of the result's type).
@@ -495,6 +496,6 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   share statics under `.s<n>`; Cranelift declares it as `Hidden` or `Import` data under its
   symbol and defines only the `Export` one.
 - `fingerprint` (both modes) prints a named static's symbol and linkage with its contents.
-- Lowering never names a static; only the std cache does (release builds that find objects of
-  `@noInline` functions in it or set `VELT_STD_OBJECT=1`, and debug builds that find objects in
+- Lowering never names a static; only the std cache does (release builds with
+  `VELT_STD_OBJECT` set to `1` or `noinline`, and debug builds that find objects in
   it); without it every static is `Internal`.

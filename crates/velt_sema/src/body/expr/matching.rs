@@ -486,7 +486,10 @@ impl FnCx<'_, '_> {
             }
             (_, Some(e)) if !super::ops::untyped(rhs) => e,
             // `(a ?? xs[i]) || b`: `undefined` past the end (`past_end`).
-            _ if self.value_asked(rhs) => self.cx.ty.option_of(payload, Nothing::Undefined),
+            _ if self.value_asked(rhs) => {
+                let n = self.asked_nothing(rhs);
+                self.cx.ty.option_of(payload, n)
+            }
             // `x ?? (c ? y : null)`: a default that may be nothing makes the result an option
             // too, as in TypeScript.
             _ => match nothing_branch(rhs) {

@@ -64,6 +64,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         extension_impls,        // "implementations"
         dyn_bounds,             // "implementations"
         lock_free_callbacks: _, // Per function.
+        viewless_callbacks: _,  // Per function.
         gpu_code: _, // Text in the functions' bodies: the files it changed are lowered again.
         unchecked,   // "reached std"
         hooks_demanded, // "flags"
@@ -82,6 +83,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         fn_wrappers: _, // Per function.
         added_keys,   // "dynamic members"
         extra_keys,   // "type tables"
+        whole_copies, // "type tables"
         extra_sources, // "type tables"
         any_rejecting, // "type tables"
         source_members, // "type tables"
@@ -182,6 +184,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     keys.sort_unstable();
     // The object types whose objects keep the keys their type lacks: one more field each.
     let extra = h.sorted_names(extra_keys.iter().copied());
+    let whole = h.sorted_names(whole_copies.keys().copied());
     let mut sources = h.tys(extra_sources);
     sources.sort_unstable();
     // Whose promises have the layout of one that rejects.
@@ -194,7 +197,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let symbols: Vec<(&str, &str)> = (symbol_members.iter())
         .map(|(n, d)| (n.as_str(), h.name(*d)))
         .collect();
-    let extra = (extra, sources, members, rejecting, symbols);
+    let extra = ((extra, whole), sources, members, rejecting, symbols);
     let type_tables = finish((unordered(anon), unordered(unions), ops, keys, extra));
 
     let mut counted = h.tys(counted_objects);
@@ -256,11 +259,14 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         .map(|&(s, t)| (h.ty(s), h.ty(t)))
         .collect();
     let uncopied: Vec<u64> = object_views.uncopied.iter().map(|&t| h.ty(t)).collect();
+    let unkept: Vec<(u64, u64)> = (object_views.unkept.iter())
+        .map(|&(s, t)| (h.ty(s), h.ty(t)))
+        .collect();
     let extended = h.sorted_names(object_views.extended.iter().copied());
     let tested: Vec<(u64, u64, &String)> = (object_views.tested.iter())
         .map(|(s, t, f)| (h.ty(*s), h.ty(*t), f))
         .collect();
-    let views = (views, objects, tested, uncopied, extended);
+    let views = (views, objects, tested, (uncopied, unkept), extended);
     let dynamic = finish((
         members,
         array_methods_open,

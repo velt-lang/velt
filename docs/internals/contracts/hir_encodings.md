@@ -1377,6 +1377,10 @@ doesn't hold, so a std global is the same definition in every program (#2943).
   every slot). A slot is never read from its initializer's stored data (a module constant table's
   `table_read`). `velt_main` touches the state before calling `main` (sync or async), so every
   initializer runs first, as in Node.
+- A slot of the program (not std's) that no lowered function reads, and whose initializer does
+  nothing but make its value, is left out (velt_vir `lower/module_state/unread.rs`): it stays zero,
+  and neither `drop` nor a worker's copy looks at it. An error that only lowering finds in what
+  it would have made isn't reported, as in a function nothing calls. `velt dev` keeps every slot.
 - The root file's slots when its top-level statements are the entry `main` (#1438): slots
   `ModuleState::deferred..` (the root module is evaluated last, so they are the last ones).
   `init` stops before them; `main` holds `Intrinsic::InitSlots(from, to)` statements (no args,
@@ -2520,7 +2524,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
   slot, every conversion to a proxiable type makes a view instead (typed proxies). At a type of
   `uncopied` an object that becomes no view is not copied either: the conversion fails, as a write
-  to the copy would be lost.
+  to the copy would be lost. So does the read of a view's part, an object of type `s`, as a `t` for a
+  pair `(s, t)` of `unkept` (a cast the program writes still copies it).
   An object literal with accessors where an object type or a fields-only interface is expected is
   such a pair too, of the literal's struct and that type, accepted without `view_refusal.rs`
   (velt_sema `object_view_cast.rs`): the check counts its program as one that makes proxies
@@ -2620,6 +2625,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `installOnWorkers`): each worker gets its own copy of `value`, made with its isolate's copy of
   module state. A boundary of its own for the ownership passes (`local_async`, `boundary`).
 
+- `Intrinsic::WholeSource(x, into, k...)` (additive, #6860), `(borrow T, L, string literal...) -> T`:
+  the class instance `x`, which a literal of type `L` spreads and whose type `T` hides some of its
+  keys; `into` stands for that type alone. The variable it initializes is a source of the
+  literal's `SpreadLit::kept`: the hidden keys are read here, but for the `k` that an object rest
+  took, where objects of `L` keep such keys. Nothing is stored.
 - `Intrinsic::KeyOrderSet(x, w)` (additive, #1593), `(borrow T, u64) -> void`: generated code's
   `__setKeyOrder(x, w)`, which stores `w` as the word of `x` (encoded as `KeyOrderWord` gives
   it); nothing for a type whose objects carry none. `JSON.parse<T>`'s reader sets the order of

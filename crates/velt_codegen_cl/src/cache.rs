@@ -6,9 +6,14 @@
 //! machine however many programs contain it (std's functions and generic instances); the key
 //! covers the target and every setting, and Cranelift rejects entries of another version.
 
+use std::hash::BuildHasher;
+use std::sync::{Mutex, PoisonError};
+
 use cranelift_codegen::control::ControlPlane;
 use cranelift_codegen::isa::TargetIsa;
 use cranelift_codegen::{CompiledCode, Context};
+use foldhash::quality::RandomState;
+use rustc_hash::FxHashMap;
 
 use crate::CodegenResult;
 
@@ -98,6 +103,55 @@ pub(crate) fn compile_cached(
     Ok((stencil.apply_params(&ctx.func.params), false))
 }
 
+/// The code of a program's functions by their IR, while it is compiled: a generic function's instances
+/// and closures often are the same IR (a quarter of a server's functions). For the functions stored
+/// under the key of their lowered code (ready.rs), which aren't in a [`CodeCache`].
+#[derive(Default)]
+pub(crate) struct Twins {
+    made: Mutex<FxHashMap<Twin, Vec<u8>>>,
+    /// Another in every process, so no source can be written to hash as another does.
+    seed: RandomState,
+}
+
+/// What functions of the same IR have in common: its hash, how many instructions, blocks, values and
+/// stack slots it has, and whether it is for the baseline CPU.
+type Twin = (u64, [usize; 4], bool);
+
+impl Twins {
+    /// `ctx`'s function compiled, and whether the program has another of the same IR whose code this
+    /// is. `baseline`: whether `isa` is that of the start-up code.
+    pub(crate) fn compile(
+        &self,
+        (isa, baseline): (&dyn TargetIsa, bool),
+        ctx: &mut Context,
+        symbol: &str,
+    ) -> CodegenResult<(CompiledCode, bool)> {
+        use cranelift_codegen::incremental_cache::{serialize_compiled, try_finish_recompile};
+        let dfg = &ctx.func.dfg;
+        let counts = [
+            dfg.num_insts(),
+            dfg.num_blocks(),
+            dfg.num_values(),
+            ctx.func.stencil.sized_stack_slots.len(),
+        ];
+        let key = (self.seed.hash_one(&ctx.func.stencil), counts, baseline);
+        let made = || self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = made().get(&key).cloned();
+        if let Some(code) = found.and_then(|b| try_finish_recompile(&ctx.func, &b).ok()) {
+            return Ok((code, true));
+        }
+        let mut plane = ControlPlane::default();
+        let stencil = ctx
+            .compile_stencil(isa, &mut plane)
+            .map_err(|e| failed(&ctx.func, symbol, e))?;
+        let (stencil, blob) = serialize_compiled(stencil);
+        if let Ok(blob) = blob {
+            made().insert(key, blob);
+        }
+        Ok((stencil.apply_params(&ctx.func.params), false))
+    }
+}
+
 /// The keys [`compile_cached`] makes: BLAKE3 of what Cranelift's own key hashes. Different from
 /// those of `compile_with_cache` (SHA-256), so an old entry is never taken for a new one.
 const KEY_KIND: &[u8] = b"velt-blake3-1";
@@ -158,7 +212,6 @@ fn failed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
     #[derive(Default)]
     struct Map(Mutex<std::collections::HashMap<Vec<u8>, Vec<u8>>>);
@@ -216,16 +269,53 @@ mod tests {
     #[test]
     fn the_key_holds_what_cranelifts_key_holds() {
         use sha2::Digest as _;
-        let f = empty_fn();
-        for isa in [
-            isa(false, None),
-            isa(true, None),
-            isa(false, Some("x86-64-v3")),
-        ] {
-            let ours: [u8; 32] = sha2::Sha256::digest(key_bytes(&*isa, &f)).into();
-            let theirs = cranelift_codegen::incremental_cache::compute_cache_key(&*isa, &f);
-            assert_eq!(format!("CacheKeyHash:{ours:?}"), theirs.to_string());
+        for f in [empty_fn(), full_fn()] {
+            for isa in [
+                isa(false, None),
+                isa(true, None),
+                isa(false, Some("x86-64-v3")),
+            ] {
+                let ours: [u8; 32] = sha2::Sha256::digest(key_bytes(&*isa, &f)).into();
+                let theirs = cranelift_codegen::incremental_cache::compute_cache_key(&*isa, &f);
+                assert_eq!(format!("CacheKeyHash:{ours:?}"), theirs.to_string());
+            }
         }
+    }
+
+    /// A function with numbers of every size in its IR: constants, a slot, a load, a branch.
+    fn full_fn() -> cranelift_codegen::ir::Function {
+        use cranelift_codegen::ir::{
+            types, AbiParam, Function, InstBuilder, MemFlags, Signature, StackSlotData,
+            StackSlotKind, UserFuncName,
+        };
+        use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+        let mut sig = Signature::new(cranelift_codegen::isa::CallConv::SystemV);
+        sig.params.push(AbiParam::new(types::I64));
+        sig.returns.push(AbiParam::new(types::I64));
+        let mut f = Function::with_name_signature(UserFuncName::user(0, 7), sig);
+        let mut ctx = FunctionBuilderContext::new();
+        let mut b = FunctionBuilder::new(&mut f, &mut ctx);
+        let (entry, then, last) = (b.create_block(), b.create_block(), b.create_block());
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        let slot =
+            b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 24, 3));
+        let p = b.block_params(entry)[0];
+        let big = b.ins().iconst(types::I64, 0x0123_4567_89ab_cdef);
+        let float = b.ins().f64const(-2.5);
+        let small = b.ins().iconst(types::I8, 3);
+        b.ins().stack_store(small, slot, 5);
+        b.ins().stack_store(float, slot, 8);
+        let read = b.ins().load(types::I64, MemFlags::trusted(), p, -40);
+        let sum = b.ins().iadd(read, big);
+        b.ins().brif(sum, then, &[], last, &[]);
+        b.switch_to_block(then);
+        b.ins().jump(last, &[]);
+        b.switch_to_block(last);
+        b.ins().return_(&[sum]);
+        b.seal_all_blocks();
+        b.finalize();
+        f
     }
 
     /// The flags and the CPU's features are in the key: code built for other settings is a miss.

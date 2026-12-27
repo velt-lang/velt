@@ -135,3 +135,37 @@ fn what_types_hold_is_found_once_for_all_closures() {
         "{few} types looked into for 5 closures, {many} for 40"
     );
 }
+
+/// `n` closures that each hand an object of a ring of classes to a function, in a program that asks
+/// of every closure whether it changes what it captured (one is in `shared`).
+fn closures_over_a_ring(n: usize) -> String {
+    let mut out = String::new();
+    for i in 0..12 {
+        let (a, b) = ((i + 1) % 12, i * 7 % 12);
+        out += &format!("class C{i} {{ n: C{a} | null = null; m: C{b}[] = []; v = {i}; }}\n");
+    }
+    out += "function read(c: C0, k: number): number { const d = c.n; return d === null ? k : d.v + c.v; }\n";
+    out += "function main() {\n  const c = new C0();\n  const run = shared((x: number) => x + 1);\n  let sum = run(1);\n  const fs: ((k: number) => number)[] = [];\n";
+    for i in 0..n {
+        out += &format!("  fs.push((k: number) => read(c, k) + {i});\n");
+    }
+    out + "  for (const f of fs) { sum += f(1); }\n  console.log(sum);\n}\nmain();\n"
+}
+
+/// Whether a value is shared by all who hold it is a fact of its type: it is found once, not for
+/// each expression of each closure.
+#[test]
+fn a_closure_searches_no_type_again() {
+    let _serial = serial();
+    let work = |n: usize| {
+        let start = check_work().type_search;
+        let loaded = load_src(&closures_over_a_ring(n));
+        let (program, diags) = loaded.check();
+        assert!(program.is_some(), "{}", loaded.render(&diags));
+        check_work().type_search - start
+    };
+    let (small, large) = (work(20), work(60));
+    let each = (large - small) / 40;
+    eprintln!("type_search: {small} with 20 closures, {large} with 60: {each} each");
+    assert!(each < 12, "{each} types searched for each closure");
+}

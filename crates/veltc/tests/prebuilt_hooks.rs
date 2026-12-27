@@ -400,7 +400,7 @@ fn an_edited_std_file_retires_the_object() {
     assert_eq!(text(&stale.stdout), FIRST_OUT.replace("-42", "~42"));
 }
 
-/// `velt cache warm` stores the object of every prebuilt hook module, also one no warm-up
+/// `velt cache warm --all` stores the object of every prebuilt hook module, also one no warm-up
 /// program calls: a first build of a program calling the hooks finds it, in debug and release,
 /// for the default CPU and `--cpu native`.
 #[test]
@@ -536,10 +536,12 @@ const ALONE: &[(&str, &str, &str)] = &[
 fn a_program_reaching_one_module_links_its_object() {
     use velt_common::std_hooks::{prebuilt, HOOKS};
     let tested = |m: &str| m == "lang_hooks_prebuilt_probe" || ALONE.iter().any(|(t, ..)| *t == m);
-    // The executor's object needs others': tests/prebuilt_executor_native.rs.
+    // The executor's object needs others' (tests/prebuilt_executor_native.rs), and programs reach the
+    // TLS engine's with it (tests/prebuilt_tls.rs).
     let native = |m: &'static str| {
         let object = prebuilt::object_of(m, false);
-        object != prebuilt::EXECUTOR && prebuilt::for_target(object, false, false)
+        ![prebuilt::EXECUTOR, prebuilt::TLS].contains(&object)
+            && prebuilt::for_target(object, false, false)
     };
     for h in (HOOKS.iter()).filter(|h| h.prebuilt && native(h.module_entry)) {
         assert!(tested(h.module_entry), "add {} to ALONE", h.module_entry);
@@ -579,7 +581,7 @@ fn a_program_reaching_one_module_links_its_object() {
     }
 }
 
-/// `velt cache warm` with the copied std and the build cache `dir/cache`.
+/// `velt cache warm --all` with the copied std and the build cache `dir/cache`.
 fn warm(dir: &Path) {
     let share = dir.join("share");
     std::fs::create_dir_all(share.join("warm")).unwrap();
@@ -589,7 +591,7 @@ fn warm(dir: &Path) {
     )
     .unwrap();
     let warm = no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(["cache", "warm"])
+        .args(["cache", "warm", "--all"])
         .current_dir(dir)
         .env("VELT_UNITS", "off")
         .env("VELT_STD", std_in(dir))

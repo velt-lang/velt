@@ -22,7 +22,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xc0";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xc9";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -94,7 +94,7 @@ unit_fields! {
         any_unknown_views, literal_this_ifaces, objects, brands, brand_keys, generic_brands, unique_symbols,
         record_views, field_only, field_only_of, primitive_guards, writes_undefined,
         nothing_slots, shaped, laid_out, counted_objects, disposed_explicitly, changes_held, closure_changes, weak_crossed,
-        lock_free_callbacks,
+        lock_free_callbacks, viewless_callbacks,
         module_scripts, state_refused, lazy, unions, recursive_unions, generic_recursive,
         recursive_union_insts, alias_names, generic_overrides, getter_only_setters,
         abstract_methods, defined_setters, defaults_checked, fills, default_throws, object_impls,
@@ -161,7 +161,7 @@ unit_fields! {
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, element_movers, tag_written, cause_written, cause_given, any_reasons, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walk, asking, erase_twins, without_readonly, short_texts,
-        prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
+        prelude_classes, adt_defs, local_async, ordered_classes, key_order_seen, erasure,
         written_literals,
         // The program's constants are not known while std is checked.
         symbol_members, list_view_holders,
@@ -186,7 +186,7 @@ unit_fields! {
         recursive,
         // The app's alone: empty in std's unit.
         jsx, once_diags, poisoned, added_defs, union_written, decl_spelling,
-        shared_shapes, never_seen, kept_lists,
+        shared_shapes, never_seen, kept_lists, whole,
     ],
 }
 
@@ -233,6 +233,11 @@ mod fresh {
         }
     }
 
+    impl Fresh for crate::body::expr::kept_lists::KeptLists {
+        fn shape(&self) -> String {
+            self.len().to_string()
+        }
+    }
     impl Fresh for crate::throws::recursive_types::Recursive {
         fn shape(&self) -> String {
             format!("{} {}", self.same.len(), self.wrapping.len())

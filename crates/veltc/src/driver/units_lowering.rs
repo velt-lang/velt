@@ -91,9 +91,9 @@ pub(super) fn load_check(
 }
 
 /// Load the program with `load`, in the scope `by_units` where std's unit on disk pays
-/// ([`units_pay::pays`]),
-/// which `scope` then is. Only the program's own load tells; its root file's text tells it of most
-/// programs before ([`units_pay::loads_for_unit`]), and only one guessed wrong is loaded twice.
+/// ([`units_pay::pays`]), which `scope` then is. Only the program's own load tells; its root file's
+/// text tells it of most programs before ([`units_pay::loads_for_unit`]), and only one guessed
+/// wrong is loaded twice.
 fn load_where_it_pays(
     sess: &mut Session,
     opts: &BuildOptions,
@@ -114,12 +114,20 @@ fn load_where_it_pays(
         sess.units_unserved = None;
     };
     let note = units_pay::Note::of(opts, scope);
-    if units_pay::loads_for_unit(opts, &note) {
+    let pays = |sess: &mut Session, scope: &CheckScope, loaded: &velt_loader::Loaded| {
+        let mut note = note.clone();
+        // What a check's note tells of rounds is of one unit, whose key only a load tells.
+        if units_pay::asks_rounds(scope, loaded) {
+            note = note.of_std(super::units_key::units_std_key(sess, &by_units, loaded));
+        }
+        units_pay::pays(sess, scope, &note, loaded)
+    };
+    if units_pay::loads_for_unit(opts, scope, &note) {
         // Loaded for the unit at once. What it reports it reports again below, as the load of a
         // whole-program check does.
         let loaded = load(sess, opts, &by_units);
         if let (Ok(loaded), None) = (loaded, sess.units_unserved) {
-            if units_pay::pays(sess, scope, &note, &loaded) {
+            if pays(sess, scope, &loaded) {
                 *scope = by_units;
                 return Ok(loaded);
             }
@@ -129,11 +137,11 @@ fn load_where_it_pays(
     }
     let loaded = load(sess, opts, scope)?;
     // One with syntax errors ends at them: nothing of it is checked.
-    if sess.has_errors() || !units_pay::pays(sess, scope, &note, &loaded) {
+    if sess.has_errors() || !pays(sess, scope, &loaded) {
         return Ok(loaded);
     }
     if !served(sess, &by_units, &loaded) {
-        velt_sema::units_say(format_args!("no std unit on disk for these std sources"));
+        all_std::say_unserved();
         return Ok(loaded);
     }
     again(sess);

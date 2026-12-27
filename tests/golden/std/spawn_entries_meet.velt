@@ -1,0 +1,116 @@
+// check: no leaks
+// check: only with VELT_THREADS=4
+// check: also with VELT_THREADS=8
+// An async method that `spawn` calls is a task of its own, on copies of what it is given, whichever
+// entry it is reached through: those a compiler makes to call another one pass on what the method is
+// (#7362). Each four tasks meet: every one waits, without giving its thread away, until all run.
+type Item = { n: number };
+
+const here = new Atomic<i64>(0);
+
+function meet(): void {
+  const round = here.add(1) / 4;
+  while (here.load() < (round + 1) * 4) {}
+}
+
+interface Go {
+  go(x: Item, k: number): Promise<number>;
+}
+
+// A subclass overrides it.
+class Base implements Go {
+  by = 1;
+  async go(x: Item, k: number): Promise<number> {
+    meet();
+    x.n += this.by;
+    await null;
+    return x.n + k;
+  }
+}
+
+class Sub extends Base {
+  override async go(x: Item, k: number): Promise<number> {
+    meet();
+    x.n += 10;
+    return x.n + k;
+  }
+}
+
+// Fewer parameters than the interface's.
+class Fewer implements Go {
+  by = 100;
+  async go(x: Item): Promise<number> {
+    meet();
+    x.n += this.by;
+    return x.n;
+  }
+}
+
+class Idle implements Go {
+  async go(x: Item): Promise<number> {
+    return x.n;
+  }
+}
+
+async function short(x: Item): Promise<number> {
+  meet();
+  x.n += 50;
+  return x.n;
+}
+
+async function four(what: string, make: (i: number) => Go): Promise<void> {
+  const items: Item[] = [{ n: 0 }, { n: 1 }, { n: 2 }, { n: 3 }];
+  const goes = items.map((_, i) => make(i));
+  const tasks = goes.map((g, i) => spawn(g.go(items[i], 1000)));
+  const got = await Promise.all(tasks);
+  console.log(what, got.join(" "), "given", items.map((x) => x.n).join(" "));
+}
+
+async function main(): Promise<void> {
+  await four("overridden", (i) => (i === 3 ? new Sub() : new Base()));
+  await four("subclass", () => new Sub());
+  await four("fewer", () => new Fewer());
+  await four(
+    "literal",
+    (i) => ({
+      async go(x: Item, k: number): Promise<number> {
+        meet();
+        x.n += i;
+        return x.n + k;
+      },
+    }),
+  );
+  // A property that holds a function.
+  const held = {
+    by: 7,
+    go: async (x: Item, k: number): Promise<number> => {
+      meet();
+      x.n += 7;
+      return x.n + k;
+    },
+  };
+  await four("property", () => held);
+  const bases = [new Base(), new Sub(), new Base(), new Sub()];
+  const values = bases.map((b) => b.go.bind(b));
+  const items: Item[] = [{ n: 0 }, { n: 1 }, { n: 2 }, { n: 3 }];
+  const tasks = values.map((f, i) => spawn(f(items[i], 1000)));
+  console.log(
+    "bound",
+    (await Promise.all(tasks)).join(" "),
+    "given",
+    items.map((x) => x.n).join(" "),
+  );
+  // A function given for one that takes more.
+  const fns: ((x: Item, k: number) => Promise<number>)[] = [short, async (x) => await short(x)];
+  const more = items.map((x, i) => spawn(fns[i % 2](x, 1000)));
+  console.log(
+    "shorter",
+    (await Promise.all(more)).join(" "),
+    "given",
+    items.map((x) => x.n).join(" "),
+  );
+  // Nothing is lost for one that may change nothing.
+  console.log(await spawn((new Idle() as Go).go(items[1], 0)));
+}
+
+await main();

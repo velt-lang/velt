@@ -1,0 +1,14 @@
+Cannot assign to read only property 'name' of object '#<Object>' true n
+written given false
+Cannot assign to read only property 'name' of object '#<Object>' true given
+Cannot assign to read only property 'name' of object '#<Object>' Cannot assign to read only property 'name' of object '#<Object>' Cannot assign to read only property 'name' of object '#<Object>'
+Cannot assign to read only property 'id' of object '#<Object>' 1
+Cannot add property more, object is not extensible undefined
+Cannot assign to read only property 'name' of object '#<Object>' true true
+written given true false
+Cannot assign to read only property 'name' of object '#<Object>' n
+any { list: [ 1, 2 ], name: 'n' } { tags: [ 'a' ], id: 1 } { inner: { list: [ 1 ], name: 'in' }, label: 'out' }
+Cannot assign to read only property 'f' of object '#<Object>'
+Cannot assign to read only property 'd' of object '#<Object>'
+Cannot assign to read only property 'n' of object '#<Object>'
+3 1 [ { xs: [ 1 ], n: 1 }, { xs: [], n: 9 } ] true false

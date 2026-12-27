@@ -390,8 +390,8 @@ with_outside_hooks! {
     /// `(job, ctx)`: `job(ctx, cx)` run on worker 0 as a task of its own, from any thread
     /// (sched_foreign.velt `post`): a `NativeCallback`'s queued calls.
     sched_post => lang_hooks_sched, "schedPost", sig((usize, usize) -> void), prebuilt;
-    /// `velt_main`'s root task run to its end: `(poll, state, stay)`.
-    sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize, u64) -> void), lowered, prebuilt;
+    /// `velt_main`'s root task run to its end: `(poll, state)`.
+    sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize) -> void), lowered, prebuilt;
     /// Natively, in a program that lends the first thread to a foreign loop (#2187 step 9,
     /// sched_foreign_loop.velt): `(failed, finish, state)`, the root of `main`'s `MainFailed` and
     /// `MainFinish` and its state, before `schedBlockOn` runs it.
@@ -402,10 +402,12 @@ with_outside_hooks! {
     /// Before a call of a C function the program declares (or calls through a `CFunction`), in
     /// such a program: the module lock that a foreign loop's code holds goes, so the loop never
     /// waits in C with it (#4942).
-    sched_foreign_before_c => lang_hooks_sched_foreign_loop, "beforeC", sig(() -> void), lowered;
-    /// `velt_main`'s root on a JS host (sched_host.velt): `(poll, state, size, finish, stay)`;
+    sched_foreign_before_c => lang_hooks_sched_foreign_loop, "beforeC", sig(() -> u8), lowered;
+    /// After that call returned, with what `beforeC` answered: the loop's code holds the lock again.
+    sched_foreign_after_c => lang_hooks_sched_foreign_loop, "afterC", sig((u8) -> void), lowered;
+    /// `velt_main`'s root on a JS host (sched_host.velt): `(poll, state, size, finish)`;
     /// the turns the host drives run it.
-    sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize, u64) -> void), lowered, prebuilt;
+    sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize) -> void), lowered, prebuilt;
     /// A host promise on a JS host: `(id)`, the leaf of the glue's promise `id`.
     sched_host_promise => lang_hooks_sched_host, "schedHostPromise", sig((u32) -> usize), lowered, prebuilt;
     /// A spawn from an initial state: `(poll, drop, state, size, align, result_size, result_drop,
@@ -416,10 +418,12 @@ with_outside_hooks! {
     sched_finish => lang_hooks_sched, "schedFinish", sig((i32) -> void), lowered, prebuilt;
     /// A boxed promise of an initial state: `(poll, drop, state, size, align)`, lazy.
     sched_box => lang_hooks_sched, "schedBox", sig((usize, usize, usize, u64, u64) -> usize), lowered, prebuilt;
-    /// Is a lazy promise one that the task that made it runs (`schedBox`'s mark, `schedCallStays`'s)?
+    /// Is a lazy promise one that the task that made it runs (`schedBox`'s mark)?
     sched_stays => lang_hooks_sched_node_transfer, "schedPromiseStays", sig((usize) -> bool), lowered, prebuilt;
-    /// The promise of a call that a function returns is one that this task runs, if it is lazy.
-    sched_call_stays => lang_hooks_sched_node_transfer, "schedCallStays", sig((usize) -> void), lowered, prebuilt;
+    /// The promise of a call that a function returns is one that a new task may run, if it is lazy.
+    sched_call_free => lang_hooks_sched_node_transfer, "schedCallFree", sig((usize) -> void), lowered, prebuilt;
+    /// Is it one marked so?
+    sched_free => lang_hooks_sched_node_transfer, "schedPromiseFree", sig((usize) -> bool), lowered, prebuilt;
     /// A promise started now (`(f, result_drop, rejecting)`), and one its owner gives up
     /// without cancelling it (`(f, quiet_drop)`).
     sched_start => lang_hooks_sched, "schedStart", sig((usize, usize, bool) -> void), lowered, prebuilt;
@@ -726,6 +730,15 @@ with_outside_hooks! {
     /// The target of a proxy, or the value itself (`Object.getPrototypeOf`, `object_prototypes.rs`):
     /// also in a program that makes no proxy, whose casts make views.
     proxy_target_of => lang_hooks_proxy_walk, "proxyTargetOf", sig((move any) -> any);
+    /// `Object.prototype.toString.call(v)` of an `any` where proxies exist: the tag a proxy's own
+    /// `[Symbol.toStringTag]` gives, `""` for none (`velt_sema` `object_own.rs`).
+    proxy_tag => lang_hooks_proxy_walk, "proxyTag", sig((move any) -> string);
+    /// The same where an error has nowhere to go: it ends the process as uncaught.
+    proxy_tag_uncaught => lang_hooks_proxy_walk, "proxyTagUncaught", sig((move any) -> string);
+    /// `tag`, a class's own, but for a proxy whose `get` trap gave none.
+    proxy_own_tag => lang_hooks_proxy_walk, "proxyOwnTag", sig((move any, move string) -> string);
+    /// `tag`, a `Date`'s, an `Error`'s or a `RegExp`'s, but for a proxy.
+    proxy_kind_tag => lang_hooks_proxy_walk, "proxyKindTag", sig((&any, move string) -> string);
     /// `Array.isArray(o)` of an `any` where proxies exist (`object_builtins.rs`, `dynamic*.rs`).
     any_is_array_proxy => lang_hooks_proxy, "anyIsArrayProxy", sig((&any) -> bool);
     /// `o[k] = v` of an `any` with a key that may be a symbol (`velt_sema` `dynamic_write.rs`).

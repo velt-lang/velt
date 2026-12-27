@@ -40,6 +40,7 @@ fn node(d: u32, from: u32, own: &[u32], children: Vec<Node>) -> Node {
         id: d,
         at: at(from),
         defs: (0, 0),
+        views: 0,
         open: false,
         noted: closures(own, vec![]),
         children,

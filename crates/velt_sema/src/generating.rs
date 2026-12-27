@@ -14,6 +14,10 @@ use crate::{FALLBACK_STACK_BUDGET, SEMA_STACK_BUDGET, SEMA_STACK_BYTES};
 pub enum Checked {
     Program(Box<hir::Program>),
     Demand(generated::Demand),
+    /// Nothing: each error the check reports was found in the program's own code before any
+    /// generated code was read, so they are the program's whatever was generated for it
+    /// (`crate::rounds::refused`).
+    Refused,
     /// Code generated during the check needs a check of its own (`generated::phase`
     /// `needs_rewrite`): the driver checks again with everything generated so far.
     Again,
@@ -177,7 +181,7 @@ pub(crate) fn program_or_demand_error(
 ) -> (Option<hir::Program>, Diagnostics) {
     match out {
         Some(Checked::Program(p)) => (Some(*p), diags),
-        Some(Checked::Again) => (None, diags),
+        Some(Checked::Again | Checked::Refused) => (None, diags),
         Some(Checked::Demand(d)) => {
             for r in &d.requests {
                 diags.push(Diagnostic::error(

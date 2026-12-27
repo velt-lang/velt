@@ -3,8 +3,11 @@
 // takes on its first access of module state and keeps until the end of that poll, and at the
 // start of every later poll (it is touched, flag `TOUCHED`); code
 // outside a task (worker 0's synchronous `main` once the executor runs) keeps it until it hands
-// over to the tasks. So a task's code between two `await`s runs alone with respect to every other
-// task that uses module state, as in Node, on whichever worker it runs.
+// over to the tasks. A foreign loop's code does so at each `runReady()` and call of C, and has it
+// again after (`lend`, `takeBack`); a task made by code outside one that holds the lock is touched
+// from its start, as its callback may use a closure that code took from module state. So a task's
+// code between two `await`s runs alone with respect to every other task that uses module state, as
+// in Node, on whichever worker it runs.
 //
 // The blocks are module_blocks.velt's, reached with the lock held (or before any worker runs):
 // made by the thread that reaches one first, and dropped at a normal end with the debug counters
@@ -26,7 +29,7 @@
 // outside a task), as any access does. A program without the executor reaches neither: it has
 // one thread, and its blocks no lock (module_blocks.velt).
 
-import { atomicAddress, hookCall, noInline } from "velt/lang/intrinsics";
+import { atomicAddress, atomicSpinHint, hookCall, noInline } from "velt/lang/intrinsics";
 import * as r from "#reactor";
 import * as ib from "./sched_isolate_blocks";
 import { isolated } from "./sched_isolate_pin";
@@ -43,6 +46,11 @@ export const E_LOCK_WAIT: usize = t.E_QLOCK + 4;
 
 /** The lock: 0 free, 1 held, 2 held with threads waiting. */
 const LOCK = new Atomic<u32>(0);
+
+/** The lock's word, for the view of the workers (sched_debug.velt). */
+export function lockWord(): u32 {
+  return LOCK.load("relaxed");
+}
 
 /**
  * How this thread holds the lock: not, for a `with` callback (`withStart`), for its task's poll,
@@ -311,11 +319,93 @@ export function leave(): void {
   }
 }
 
+/**
+ * A task finished and what it held is dropped: the lock goes, held since its poll or taken by a
+ * drop (a `[Symbol.dispose]` that uses module state), which runs between polls: kept as outside a
+ * task then, no other worker's task would get it.
+ */
+export function ended(): void {
+  if (HELD.get() !== NOT_HELD) {
+    HELD.set(NOT_HELD);
+    unlock();
+  }
+}
+
 /** Code outside a task hands over to the tasks: the lock it holds goes. */
 export function handOver(): void {
   if (HELD.get() === OUTSIDE) {
     HELD.set(NOT_HELD);
     unlock();
+  }
+}
+
+/** Does code outside a task hold the lock? What it queues runs in a task of its own, touched then. */
+export function heldOutside(): bool {
+  return HELD.get() === OUTSIDE;
+}
+
+/**
+ * `handOver`, until `takeBack`: whether code outside a task held the lock (1). A foreign loop's code
+ * goes on after it (its `runReady()`, a call of C), and may use what it reached in module state, a
+ * closure it took from there: as a task that reached module state holds the lock in all its later
+ * polls, it holds it then.
+ */
+export function lend(): u8 {
+  if (HELD.get() !== OUTSIDE) {
+    return 0;
+  }
+  HELD.set(NOT_HELD);
+  unlock();
+  return 1;
+}
+
+/** The end of the `lend` that answered `had`: those that wait for the lock have their turn first. */
+export function takeBack(had: u8): void {
+  if (had !== 0 && HELD.get() === NOT_HELD) {
+    if (WAITING.load("seqcst") !== 0) {
+      letWaitersGo();
+    }
+    lock();
+    HELD.set(OUTSIDE);
+  }
+}
+
+/** The threads in `lockSlow`, and how many times one of them took the lock. */
+const WAITING = new Atomic<u32>(0);
+const TAKEN = new Atomic<u32>(0);
+/** The loop's thread waits for `TAKEN` to change (`letWaitersGo`). */
+const GIVES_WAY = new Atomic<u32>(0);
+
+/**
+ * Until as many as wait for the lock now took it: a loop that never waits in C would take it again
+ * before one woken by its `lend` runs, turn after turn.
+ */
+@noInline
+function letWaitersGo(): void {
+  const from = TAKEN.load("seqcst") as u64;
+  const all = WAITING.load("seqcst") as u64;
+  // One that waits leaves only by taking the lock, which is free now or in a poll that ends.
+  let spins = 0;
+  while (true) {
+    const now = TAKEN.load("seqcst");
+    if (((now as u64 + 0x100000000 - from) & 0xffffffff) >= all || WAITING.load("seqcst") === 0) {
+      break;
+    }
+    if (spins < 100) {
+      spins++;
+      atomicSpinHint();
+      continue;
+    }
+    GIVES_WAY.store(1, "seqcst");
+    r.wordWait(atomicAddress(TAKEN), now);
+  }
+  GIVES_WAY.store(0, "seqcst");
+}
+
+/** Code that ran as the first run of a task made outside one is over: the lock it took is the maker's. */
+export function firstRunDone(): void {
+  if (HELD.get() === IN_POLL) {
+    HELD.set(OUTSIDE);
   }
 }
 
@@ -333,11 +423,20 @@ function lockSlow(a: usize): void {
   if (e !== 0) {
     m.store32(e + E_LOCK_WAIT, 1);
   }
+  WAITING.add(1, "seqcst");
   while (true) {
     const s = m.load32(a);
     if (s === 0) {
       // Taken as contended: the unlock wakes one waiter, which takes it the same way.
       if (m.cas32(a, 0, 2) === 0) {
+        // In this order: `letWaitersGo` sleeps on `TAKEN`, so it changes last, before the look at
+        // whether it sleeps. The other way round it could count this thread as one still to come, and
+        // miss its wake.
+        WAITING.sub(1, "seqcst");
+        TAKEN.add(1, "seqcst");
+        if (GIVES_WAY.load("seqcst") !== 0) {
+          r.wordWake(atomicAddress(TAKEN));
+        }
         if (e !== 0) {
           m.store32(e + E_LOCK_WAIT, 0);
         }
