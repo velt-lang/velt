@@ -12,16 +12,6 @@ function unitAt(s: string, at: u64): number {
   return (strLen(s) == strByteLen(s) ? at : hookCall("regex_unit", s, at) as u64) as number;
 }
 
-/** The first match's index for `search`, consuming its block of slots. */
-export function indexOfMatch(s: string, list: u64): number {
-  if (list == 0) {
-    return -1;
-  }
-  const start = slotAt(list, 0) as u64;
-  freeWords(list);
-  return unitAt(s, start);
-}
-
 /** The texts for `split` and non-global `match`, consuming their block of slots. */
 export function textsOf(s: string, list: u64): string[] {
   const n = wordsIn(list);
@@ -65,4 +55,13 @@ export function groupTexts(m: RegExpMatch): string[] {
     out.push(c ?? "");
   }
   return out;
+}
+
+/** The names of the `groups` groups of the pattern in `block`. */
+export function namesOf(block: u64, groups: usize): string[] {
+  const names: string[] = arrayWithCapacity(groups);
+  for (let g: usize = 0; g < groups; g++) {
+    names.push(hookCall("regex_name", block, g as u64));
+  }
+  return names;
 }

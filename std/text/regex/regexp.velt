@@ -31,7 +31,7 @@ import {
   splitting,
 } from "velt/text/regex/exec_calls";
 import { CURSOR, REPLACE_CALLING } from "velt/text/regex/keys";
-import { groupTexts, indexOfMatch, matchOf, textsOf } from "velt/text/regex/match_of";
+import { groupTexts, matchOf, namesOf, textsOf } from "velt/text/regex/match_of";
 import { classNameOf, RegExpInspect } from "velt/text/regex/regexp_inspect";
 import { RegExpMatch } from "velt/text/regex/regexp_match";
 import { own } from "velt/lang/intrinsics/decorators";
@@ -50,15 +50,6 @@ function opened(pattern: string, flags: string): shared<Cursor> {
     throw new RegExpError(fault);
   }
   return shared(new Cursor(block));
-}
-
-/** The names of the `groups` groups of the pattern in `block`. */
-function namesOf(block: u64, groups: usize): string[] {
-  const names: string[] = arrayWithCapacity(groups);
-  for (let g: usize = 0; g < groups; g++) {
-    names.push(hookCall("regex_name", block, g as u64));
-  }
-  return names;
 }
 
 /** The bits of `flags` (flag_words.velt), all of them for flags JavaScript refuses. */
@@ -324,7 +315,7 @@ export class RegExp implements Pattern {
     if (!isExactClass(this)) {
       return searchByExec(this, s) as number;
     }
-    return indexOfMatch(s, hookCall("regex_exec", this.#cursor.block, s, 0 as u64, this.sticky));
+    return hookCall("regex_search", this.#cursor.block, s, this.sticky) as number;
   }
 
   /** JS `re[Symbol.split](s, limit)`, which `s.split(re, limit)` calls: `[]` for 0. */
