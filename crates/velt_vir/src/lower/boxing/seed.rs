@@ -76,6 +76,7 @@ use crate::lower::ask::Known;
 use crate::lower::record;
 use crate::lower::Cx;
 use names::Names;
+use starter::modules_of;
 pub use starter::packages_of;
 
 /// The counted types of a lowered program, in a form that outlives its type table. Copies share
@@ -141,6 +142,8 @@ pub struct Counted {
     pub(in crate::lower) started: bool,
     /// It is what other programs share (starter.rs), not what an earlier build of this one counted.
     pub(in crate::lower) borrowed: bool,
+    /// The modules of packages the program loaded, of a build (starter.rs).
+    modules: BTreeSet<String>,
     /// The implementation tables of each interface (its name) that the trace glue dispatches on:
     /// their implementation's index and type. Not compared: no live value carries them.
     iface_tables: Vec<(String, u32, String)>,
@@ -361,7 +364,9 @@ impl Cx<'_> {
     /// `b` as the start of the program's next build (`crate::lower_started`): the seed without
     /// what only tells two versions apart.
     pub(in crate::lower) fn start(&self, b: &Boxing) -> CountedSeed {
-        self.names_in(b, &self.numbered_names())
+        let mut seed = self.names_in(b, &self.numbered_names());
+        seed.modules = modules_of(self.hir.all_defs(record::between()));
+        seed
     }
 
     /// The names of what `b` holds.

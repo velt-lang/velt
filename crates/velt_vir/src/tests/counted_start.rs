@@ -40,7 +40,7 @@ fn build_for(src: &str, last: Option<&str>, target: Option<&str>) -> (String, St
 
 /// Views of records read through `any`: instances shared by shape, whose types have placeholders
 /// (lower/shape/). They have no name another build knows.
-const SHAPED: &str = "type A = { a: number; b: string };
+pub(super) const SHAPED: &str = "type A = { a: number; b: string };
 type B = { c: string; d: number };
 function main() {
   const ra: any = [{ a: 1, b: \"x\" }];
@@ -98,7 +98,7 @@ fn a_build_whose_first_pass_missed_an_error_gives_the_same_program() {
 
 /// `P` is counted in the first version, which links two of them. In the second one nothing
 /// shares one, but the glue that its counting brings does, so its count is its own reason.
-const LINKED: &str = "interface I { next(): I | null; id: number }
+pub(super) const LINKED: &str = "interface I { next(): I | null; id: number }
 class P implements I { id = 1; q: I | null = null; next(): I | null { return this.q; } }
 function main() {
   const p = new P();
@@ -106,7 +106,7 @@ function main() {
   p.q = r; r.q = p; console.log(p.next()?.next()?.id);
 }
 ";
-const UNLINKED: &str = "interface I { next(): I | null; id: number }
+pub(super) const UNLINKED: &str = "interface I { next(): I | null; id: number }
 class P implements I { id = 1; q: I | null = null; next(): I | null { return this.q; } }
 function main() {
   const p = new P();
@@ -183,7 +183,8 @@ fn a_cycle_held_by_a_variable_is_kept_from_build_to_build() {
 }
 
 /// An object that nothing holds but the variable its own closure captured.
-const CELLS: &str = "class A { constructor(public f: () => number, public n: number) {} }
+pub(super) const CELLS: &str =
+    "class A { constructor(public f: () => number, public n: number) {} }
 function one(i: number): number {
   const a = new A(() => a.n, i);
   return a.f();
@@ -196,7 +197,7 @@ function main() {
 ";
 
 /// The names of the functions of `program`.
-fn functions(program: &str) -> BTreeSet<&str> {
+pub(super) fn functions(program: &str) -> BTreeSet<&str> {
     let named = program.lines().filter(|l| l.starts_with("fn#"));
     (named.filter_map(|l| l.split_once('(')?.0.rsplit(' ').next())).collect()
 }
@@ -220,7 +221,7 @@ fn a_build_after_an_edit_never_makes_a_read_exclusive() {
 
 /// A lock that says nothing of a program's weak references and proxies keeps no program from
 /// starting: its value has none of them.
-const LOCKED: &str = "class Settings { n: number = 1; }
+pub(super) const LOCKED: &str = "class Settings { n: number = 1; }
 class Item { name: string = \"a\"; }
 function main() {
   const lock = new RwLock(new Settings());
@@ -235,7 +236,7 @@ function main() {
 
 /// A weak map, whose trace glue looks into closures' environments and generators' frames; and a lock
 /// whose value has a function, so that its read is exclusive by its shape.
-const MAPPED: &str = "class Item { name: string = \"a\"; }
+pub(super) const MAPPED: &str = "class Item { name: string = \"a\"; }
 class Handler { run: () => number = () => 1; }
 function* names(item: Item): Generator<string> { yield item.name; yield \"end\"; }
 function main() {
@@ -253,7 +254,7 @@ const FOUND_EARLY: &str = include_str!("../../../../tests/golden/lang/any_view_c
 
 /// Shared arrays of types that only lowering makes: maps, functions, promises, object types and
 /// unions at the type a generic function is called with.
-const MADE: &str = "class Holder<T> { items: T[]; constructor(items: T[]) { this.items = items; } }
+pub(super) const MADE: &str = "class Holder<T> { items: T[]; constructor(items: T[]) { this.items = items; } }
 function count<T>(x: T): number {
   const maps: Map<string, T>[] = [];
   const m = new Holder(maps);
@@ -307,7 +308,7 @@ function main() {
 ";
 
 /// [`PROXIED`] without its only proxy.
-const UNPROXIED: &str = "function main() {
+pub(super) const UNPROXIED: &str = "function main() {
   const seen: string[] = [];
   const state = { a: { b: 1 } };
   console.log(state.a.b, seen.length);
@@ -315,7 +316,7 @@ const UNPROXIED: &str = "function main() {
 ";
 
 /// A program that makes a proxy.
-const PROXIED: &str = "function main() {
+pub(super) const PROXIED: &str = "function main() {
   const seen: string[] = [];
   const state = new Proxy({ a: { b: 1 } }, {
     get(t, k) { seen.push(String(k)); return (t as any)[k]; },

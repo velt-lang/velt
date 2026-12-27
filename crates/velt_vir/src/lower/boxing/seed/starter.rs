@@ -15,7 +15,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use velt_sema::hir::{self, AdtKind, Def};
+use velt_sema::hir::{self, Def};
 
 use super::traced::TracedSeed;
 use super::wanted::BETWEEN;
@@ -76,14 +76,28 @@ fn in_all<'a>(
         .collect()
 }
 
-/// The packages whose classes `program` has, std left out: whose starter it may have use for.
-pub fn packages_of(program: &hir::Program) -> BTreeSet<&str> {
-    let classes = program.defs.iter().filter_map(|d| match d {
-        Def::Adt(a) if a.kind == AdtKind::Class => a.name.split_once("::"),
-        _ => None,
+/// The modules `defs` are of, std's left out. (A definition of the program's own file names none.)
+pub(super) fn modules_of(defs: &[Def]) -> BTreeSet<String> {
+    let mut last = "";
+    let modules = defs.iter().filter_map(|d| {
+        let name = match d {
+            Def::Adt(a) => &a.name,
+            Def::Fn(f) => &f.name,
+            _ => return None,
+        };
+        let (module, _) = name.split_once("::")?;
+        let new = module != last && !is_of(module, "std");
+        last = module;
+        new.then(|| module.to_string())
     });
-    let packages = classes.map(|(module, _)| module.split_once('/').map_or(module, |m| m.0));
-    packages.filter(|&p| p != "std").collect()
+    modules.collect()
+}
+
+/// The packages `program` has modules of, std left out: whose starter it may have use for.
+pub fn packages_of(program: &hir::Program) -> BTreeSet<String> {
+    let modules = modules_of(&program.defs).into_iter();
+    let packages = modules.map(|m| m.split_once('/').map_or(m.clone(), |(p, _)| p.to_string()));
+    packages.collect()
 }
 
 impl CountedSeed {
@@ -94,22 +108,35 @@ impl CountedSeed {
         Some(seed)
     }
 
+    /// Whether a starter for `package` is one for `program`: it uses no more of the package than all of
+    /// the starter's programs. What else it used would be missing: another pass, after a longer first
+    /// one than a build from nothing has.
+    pub fn is_start_of(&self, package: &str, program: &hir::Program) -> bool {
+        let modules = modules_of(&program.defs);
+        let mut of = modules.iter().filter(|m| is_of(m, package));
+        of.all(|m| self.modules.contains(m))
+    }
+
     /// What the next program that uses `package` starts from, of the seeds the builds of `programs`
-    /// left; empty when none of them uses it. One that doesn't adds the types of std it counts.
+    /// left. A program that doesn't use it adds the types of std it counts, and one that uses more of it
+    /// than another only says what is common to all of them. Empty when none is left.
     pub fn starter(package: &str, programs: &[CountedSeed]) -> CountedSeed {
-        let of_package = |def: &String| {
-            let path = def
-                .split_once(' ')
-                .and_then(|(_, name)| name.split_once("::"));
-            path.is_some_and(|(path, _)| is_of(path, package))
+        let of_package = |s: &CountedSeed| -> BTreeSet<String> {
+            let modules = s.modules.iter().filter(|m| is_of(m, package));
+            modules.cloned().collect()
         };
-        let uses = |s: &&CountedSeed| s.defs.iter().flatten().any(of_package);
-        let using: Vec<&CountedSeed> = programs.iter().filter(uses).collect();
-        let Some(first) = using.first() else {
+        let using: Vec<&CountedSeed> = (programs.iter())
+            .filter(|s| !of_package(s).is_empty())
+            .collect();
+        let common = in_all(&using, |s| Some(&s.modules));
+        let common: BTreeSet<String> = common.into_iter().filter(|m| is_of(m, package)).collect();
+        let more = |s: &CountedSeed| !of_package(s).is_subset(&common);
+        let Some(first) = using.iter().find(|s| !more(s)) else {
             return CountedSeed::default();
         };
+        let adding: Vec<&CountedSeed> = programs.iter().filter(|s| !more(s)).collect();
         let types_of = |i: usize| {
-            let each = programs.iter().filter_map(|s| s.types.get(i)).flatten();
+            let each = adding.iter().filter_map(|s| s.types.get(i)).flatten();
             let mut names: BTreeSet<String> =
                 (each.filter(|n| shared_type(n, package)).cloned()).collect();
             // An object type is written as its members, whoever's it is: a single program's is its own.
@@ -120,7 +147,7 @@ impl CountedSeed {
             names
         };
         let defs_of = |i: usize| {
-            let each = programs.iter().filter_map(|s| s.defs.get(i)).flatten();
+            let each = adding.iter().filter_map(|s| s.defs.get(i)).flatten();
             (each.filter(|n| shared_def(n, package)).cloned()).collect()
         };
         let types = (0..first.types.len()).map(|i| match i {
@@ -134,7 +161,7 @@ impl CountedSeed {
         });
         let mut made: Vec<(String, super::Made, Vec<String>)> = vec![];
         let mut known: BTreeSet<&String> = BTreeSet::new();
-        for one in programs.iter().flat_map(|s| &s.made) {
+        for one in adding.iter().flat_map(|s| &s.made) {
             let (name, _, parts) = one;
             let mut names = parts.iter().chain([name]);
             let std_only = names.all(|n| shared_type(n, package));
@@ -171,6 +198,7 @@ impl CountedSeed {
             asks: vec![],
             started: false,
             borrowed: true,
+            modules: common,
             keeping: BTreeSet::new(),
             known: Default::default(),
             shapes: Default::default(),
@@ -205,11 +233,21 @@ fn traced_in_all(all: &[&CountedSeed]) -> Option<TracedSeed> {
 mod tests {
     use super::*;
 
-    /// The seed of a program whose sets of types and classes these are, with a flag and a name.
-    fn of(types: &[&str], classes: &[&str], flag: bool, key: &str) -> CountedSeed {
-        let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
-        let mut seed = CountedSeed::for_test(classes.iter().map(|n| n.to_string()), true);
+    fn set(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    /// The seed of a program of these modules, whose sets of types and classes these are, with a flag
+    /// and a name.
+    fn of(
+        modules: &[&str],
+        types: &[&str],
+        classes: &[&str],
+        (flag, key): (bool, &str),
+    ) -> CountedSeed {
+        let mut seed = CountedSeed::for_test(set(classes).into_iter(), true);
         let all = &mut *seed;
+        all.modules = set(modules);
         all.defs.resize(6, BTreeSet::new());
         all.defs[LOCK_DEFS] = set(classes);
         all.types = vec![BTreeSet::new(); 14];
@@ -228,19 +266,30 @@ mod tests {
     #[test]
     fn a_starter_has_what_the_programs_share_and_no_name_of_one() {
         let one = of(
+            &["web", "web/x", "mine/a"],
             &["string[]", "Mine[]", "{ a: f64 }", "{ b: f64 }"],
             &["adt web/x::Conn", "adt std/a::B", "adt Mine"],
-            true,
-            "one",
+            (true, "one"),
         );
-        let two = of(
-            &["{ a: f64 }", "std/a::B<two::T>"],
-            &["adt web/x::Conn", "adt Mine"],
-            false,
-            "two",
+        // Uses more of the package.
+        let more = of(
+            &["web", "web/x", "web/socket"],
+            &["{ a: f64 }", "std/s::Frame[]"],
+            &[
+                "adt web/x::Conn",
+                "adt web/socket::Socket",
+                "adt std/s::Frame",
+            ],
+            (false, "two"),
         );
-        let plain = of(&["std/r::Match[]"], &["adt std/r::Match"], false, "three");
-        let start = CountedSeed::starter("web", &[one, two, plain.clone()]);
+        let plain = of(
+            &[],
+            &["std/r::Match[]"],
+            &["adt std/r::Match"],
+            (false, "three"),
+        );
+        let start = CountedSeed::starter("web", &[one.clone(), more.clone(), plain.clone()]);
+        assert_eq!(names(&start.modules), ["web", "web/x"]);
         assert_eq!(
             names(&start.types[0]),
             ["std/r::Match[]", "string[]", "{ a: f64 }"]
@@ -260,9 +309,11 @@ mod tests {
         let read = CountedSeed::starter_from_text(&start.to_text()).unwrap();
         assert_eq!(read.to_text(), start.to_text());
         assert!(read.borrowed && start.borrowed);
-        // No program uses the package: no starter.
-        assert!(CountedSeed::starter("web", &[plain]).is_empty());
+        // No program uses the package, or each uses something else of it: no starter.
+        assert!(CountedSeed::starter("web", &[plain.clone()]).is_empty());
         assert!(CountedSeed::starter("web", &[]).is_empty());
+        let other = of(&["web", "web/files"], &[], &[], (true, "one"));
+        assert!(CountedSeed::starter("web", &[more, other, plain]).is_empty());
     }
 
     #[test]

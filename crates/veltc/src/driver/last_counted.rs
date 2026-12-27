@@ -127,8 +127,8 @@ fn starter_for(
     target: &str,
     program: &hir::Program,
 ) -> Option<CountedSeed> {
-    let packages = velt_vir::packages_of(program);
-    (packages.into_iter()).find_map(|p| starter_of(cache, target, p))
+    (velt_vir::packages_of(program).iter())
+        .find_map(|p| starter_of(cache, target, p).filter(|s| s.is_start_of(p, program)))
 }
 
 /// Leaves what the debug builds of `programs` for this machine counted for the first build of any other

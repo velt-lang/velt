@@ -173,6 +173,22 @@ fn a_first_build_starts_from_the_warm_ups_servers() {
     assert_eq!(machine.run("first.velt", &more).0, "2 1 more\n");
 }
 
+/// A start would lack what a program uses of the package beyond the warm-up's servers: such a program is
+/// built from nothing.
+#[test]
+fn a_program_that_uses_more_of_the_package_starts_from_nothing() {
+    let machine = Machine::new();
+    let more = "export function more(): number { return 1; }\n";
+    let root = machine.dir.path();
+    write(&root.join("packages/http-server/src/more/index.velt"), more);
+    let uses = "import { more } from \"http-server/more\";\n".to_string() + FIRST;
+    let uses = uses.replace("b.n);", "b.n, more());");
+    machine.velt(&["cache", "warm"]);
+    let (printed, passes) = machine.run("more.velt", &uses);
+    assert_eq!(printed, "2 2 1\n");
+    assert!(passes >= 2, "{passes}");
+}
+
 /// Its warm-up counts a class of the package that [`FIRST`] doesn't share. That is in the first build
 /// alone: after an edit the program is the one a build from nothing gives.
 #[test]
