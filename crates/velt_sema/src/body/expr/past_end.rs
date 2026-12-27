@@ -13,6 +13,8 @@
 //! An operand that is the value of such an expression is asked for too: the `xs[i]` of
 //! `(ws[0] || xs[i]) || d` and of `(c ? xs[i] : d) || e`.
 //!
+//! So is a copy of a tested place that may have been cleared since (`(s?.next ?? s)?.tags`).
+//!
 //! Any other array (`line.split(" ")[2]`) is read by std's `[ARRAY_GET]` (`checked_array_read`).
 
 use velt_common::Span;
@@ -107,8 +109,23 @@ impl FnCx<'_, '_> {
             _ if super::optional_chain::in_optional_chain(e) => {
                 self.index_reads.values.insert(e.span);
             }
+            // A copy of a tested place that may have been cleared since.
+            E::Ident(_) if self.narrowed_copy(e) => {
+                self.index_reads.values.insert(e.span);
+            }
             _ => {}
         }
+    }
+
+    /// The nothing that the read noted as the value of `e` may be: that of the variable, for a copy
+    /// of a tested place, or the `undefined` past the end.
+    pub(super) fn asked_nothing(&mut self, e: &ast::Expr) -> Nothing {
+        let l = match strip_parens(e).kind {
+            E::Ident(_) => self.named_local(strip_parens(e)),
+            _ => None,
+        };
+        l.and_then(|l| self.cx.ty.nothing_of(self.local_ty(l)))
+            .unwrap_or(Nothing::Undefined)
     }
 
     /// May the value of `e` be a read that `ask_values` noted?

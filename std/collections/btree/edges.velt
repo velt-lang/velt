@@ -14,6 +14,14 @@
 import { F, Pool, Window } from "velt/collections/btree/pool";
 import { slotAtRank } from "velt/collections/btree/leaf";
 
+// `t.compareTo` the key in `edge` (`minKey` or `maxKey`), which must leave the map as it is.
+function keyOrder<K extends Comparable<K>, V>(p: Pool<K, V>, t: K, edge: K[]): i64 {
+  const edits = p.edits;
+  const c = t.compareTo(edge[0]);
+  p.unchangedSince(edits);
+  return c;
+}
+
 /**
  * Where `t` (window `win`) lies against the smallest and the largest key: -1 below the smallest,
  * 1 above the largest, 0 between them (or when the map is empty, or keys have no words: no prefix
@@ -31,10 +39,10 @@ export function edgeOrder<K extends Comparable<K>, V>(p: Pool<K, V>, t: K, win: 
     return 1;
   }
   if (a == p.minWindow[0] || a == p.maxWindow[0]) {
-    if (a == p.minWindow[0] && b <= p.minWindow[1] && t.compareTo(p.minKey[0]) < 0) {
+    if (a == p.minWindow[0] && b <= p.minWindow[1] && keyOrder(p, t, p.minKey) < 0) {
       return -1;
     }
-    if (a == p.maxWindow[0] && b >= p.maxWindow[1] && p.maxKey[0].compareTo(t) < 0) {
+    if (a == p.maxWindow[0] && b >= p.maxWindow[1] && keyOrder(p, t, p.maxKey) > 0) {
       return 1;
     }
   }
@@ -131,8 +139,8 @@ export function isEdge<K extends Comparable<K>, V>(p: Pool<K, V>, key: K, win: W
     return false;
   }
   const [a, b] = win;
-  if (a == p.minWindow[0] && b == p.minWindow[1] && key.compareTo(p.minKey[0]) == 0) {
+  if (a == p.minWindow[0] && b == p.minWindow[1] && keyOrder(p, key, p.minKey) == 0) {
     return true;
   }
-  return a == p.maxWindow[0] && b == p.maxWindow[1] && key.compareTo(p.maxKey[0]) == 0;
+  return a == p.maxWindow[0] && b == p.maxWindow[1] && keyOrder(p, key, p.maxKey) == 0;
 }

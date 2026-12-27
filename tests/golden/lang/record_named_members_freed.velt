@@ -1,0 +1,13 @@
+// check: no leaks
+// A record with named members beside its index signature that holds itself is freed, also where
+// nothing else of the program is on a cycle (#7605).
+interface Meta {
+  name?: string;
+  [key: string]: unknown;
+}
+
+for (let i = 0; i < 100; i++) {
+  const m: Meta = { name: "m" + i, content: "c" };
+  m["self"] = m;
+}
+console.log("done");

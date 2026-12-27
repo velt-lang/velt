@@ -343,6 +343,10 @@ impl<'p> Digests<'p> {
                 Some((self.name(u.def)?, args?))
             })
             .collect();
+        let copied = match p.whole_copies.get(&d) {
+            None => None,
+            Some((m, own, hidden)) => Some((self.name(*m)?, *own, hidden)),
+        };
         let targets = p.cpu_targets.get(&d);
         Some(hashed((
             sets,
@@ -351,6 +355,7 @@ impl<'p> Digests<'p> {
             fresh,
             wraps,
             bounds,
+            copied,
             decorators?,
         )))
     }

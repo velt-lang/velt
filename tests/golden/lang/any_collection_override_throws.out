@@ -1,0 +1,26 @@
+get RangeError: get
+has RangeError: has
+set RangeError: set
+delete RangeError: delete
+add RangeError: add
+set has RangeError: has
+new Bag RangeError: set
+new Tags RangeError: add
+spread a,1,x,y
+Reflect.has true
+Reflect.get 1
+Reflect.ownKeys 0
+own true
+record get 1undefined
+record has false
+record set true
+record keys x,bad
+record delete true
+record text {"bad":2}[object Object]
+typed {"q":1,"bad":2}true2q,1,bad,2
+clone 2
+proxy q,bad2
+deleted q,z
+Symbol.for true
+keyFor bad
+parsed {"bad":{"a":[1,{"bad":2}]}}2

@@ -59,7 +59,8 @@ pub(super) struct Roles {
     variant: Option<DefId>,
 }
 
-/// A function's `@variant`: the function its calls take when every condition holds.
+/// One `@variant` of a function: the function its calls take when every condition holds. The first
+/// one that passes, in the order written, is taken.
 #[derive(Clone, Debug)]
 pub(crate) struct Variant {
     pub plain: DefId,
@@ -88,8 +89,9 @@ pub(crate) enum VariantTest {
     StartsWith(String),
     /// An object literal without this property and without a spread, or no argument.
     Lacks(String),
-    /// An object literal without a spread whose property `.0` is one of the string literals `.1`.
-    FieldIn(String, Vec<String>),
+    /// An object literal without a spread whose property `.0` is one of the literals `.1` (strings
+    /// and `true` or `false`).
+    FieldIn(String, Vec<ConstTree>),
 }
 
 impl VariantTest {
@@ -109,10 +111,15 @@ impl VariantTest {
                     .any(|p| matches!(p, ast::ObjectProp::Spread(_)));
                 !spread
                     && props.iter().any(|p| match p {
-                        ast::ObjectProp::KeyValue(k, v) if k.name == *name => matches!(
-                            &v.kind,
-                            ast::ExprKind::Lit(ast::Lit::Str(s)) if values.contains(s)
-                        ),
+                        ast::ObjectProp::KeyValue(k, v) if k.name == *name => {
+                            values.iter().any(|want| match (want, &v.kind) {
+                                (ConstTree::Str(w), ast::ExprKind::Lit(ast::Lit::Str(s))) => w == s,
+                                (ConstTree::Bool(w), ast::ExprKind::Lit(ast::Lit::Bool(b))) => {
+                                    w == b
+                                }
+                                _ => false,
+                            })
+                        }
                         _ => false,
                     })
             }
@@ -326,7 +333,8 @@ fn placed(
     true
 }
 
-/// Records `@variant("plain", ...when)` on function `d` (signature `sig`): `plain` is a top-level
+/// Records each `@variant("plain", ...when)` on function `d` (signature `sig`), in the order
+/// written: `plain` is a top-level
 /// function of the same module with as many parameters and type parameters as `d`, which is a
 /// top-level function and not a generator; each condition names a parameter (`arg`) and one test
 /// (`startsWith`, `lacks`, or `field` with `oneOf`). The call that takes `plain` is checked
@@ -338,9 +346,14 @@ pub(super) fn variant(cx: &mut Ctx, roles: Roles, d: DefId, sig: &ast::FnSig) {
     let Some(uses) = cx.decorator_uses.get(&DecoratorTarget::Def(d)) else {
         return;
     };
-    let Some(u) = uses.iter().find(|u| u.def == role).cloned() else {
-        return;
-    };
+    let uses: Vec<Decorator> = uses.iter().filter(|u| u.def == role).cloned().collect();
+    for u in uses {
+        one_variant(cx, u, d, sig);
+    }
+}
+
+/// Records the `@variant` `u` on function `d` ([`variant`]).
+fn one_variant(cx: &mut Ctx, u: Decorator, d: DefId, sig: &ast::FnSig) {
     let fail = |cx: &mut Ctx, msg: String| cx.err(msg, u.span);
     let (kind, module, n, generics) = {
         let f = cx.fn_info(d);
@@ -394,8 +407,11 @@ pub(super) fn variant(cx: &mut Ctx, roles: Roles, d: DefId, sig: &ast::FnSig) {
                 let mut values = vec![];
                 for v in vs {
                     match v {
-                        ConstTree::Str(v) => values.push(v.clone()),
-                        _ => return fail(cx, "`@variant`'s `oneOf` lists strings".into()),
+                        ConstTree::Str(_) | ConstTree::Bool(_) => values.push(v.clone()),
+                        _ => {
+                            let msg = "`@variant`'s `oneOf` lists strings, `true` or `false`";
+                            return fail(cx, msg.into());
+                        }
                     }
                 }
                 VariantTest::FieldIn(f.clone(), values)
@@ -428,11 +444,11 @@ pub(super) fn variant(cx: &mut Ctx, roles: Roles, d: DefId, sig: &ast::FnSig) {
     if t.kind != FnKind::Free
         || t.params.len() != n
         || t.generics.len() != generics
-        || t.variant.is_some()
+        || !t.variants.is_empty()
     {
         return fail(cx, format!("`@variant`'s `{plain}` must be a top-level function with the same parameters and type parameters"));
     }
-    cx.fn_info_mut(d).variant = Some(Variant {
+    cx.fn_info_mut(d).variants.push(Variant {
         plain: target,
         when,
     });

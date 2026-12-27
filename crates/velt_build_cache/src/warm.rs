@@ -13,18 +13,78 @@ pub(crate) const WARM: &str = "warm";
 const HOOKS: &str = "hooks";
 const SWEPT: &str = "swept";
 const OBJECTS: &str = "-objects";
+const ALL: &str = "-all";
 const OUT: &str = "out-";
+const HELD: &str = "held";
 
-/// The marker that `toolchain` warmed the cache, release objects too or not; its lock has the
-/// extension `lock`.
-pub fn warm_marker(root: &Path, toolchain: &Key, objects: bool) -> PathBuf {
-    let kind = if objects { OBJECTS } else { "" };
+/// What a warm-up filled the cache with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Warmed {
+    /// Compiled functions, without clang.
+    Code,
+    /// Objects optimized by LLVM that debug builds link.
+    Objects,
+    /// Those of every warm-up program, and what release and WebAssembly builds link.
+    All,
+}
+
+/// The marker that `toolchain` warmed the cache with `what`; its lock has the extension `lock`.
+pub fn warm_marker(root: &Path, toolchain: &Key, what: Warmed) -> PathBuf {
+    let kind = match what {
+        Warmed::Code => "",
+        Warmed::Objects => OBJECTS,
+        Warmed::All => ALL,
+    };
     root.join(WARM).join(format!("{}{kind}", toolchain.hex()))
 }
 
 /// Where this process's warm-up puts the programs it compiles.
 pub fn warm_out(root: &Path) -> PathBuf {
     root.join(WARM).join(format!("{OUT}{}", std::process::id()))
+}
+
+/// [`warm_out`] made, and held until the file given back is dropped. What warm-ups that were killed
+/// left is removed: a directory nobody holds.
+pub fn hold_warm_out(root: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    /// A directory another warm-up has made and not taken yet is younger.
+    const UNTAKEN: std::time::Duration = std::time::Duration::from_secs(60);
+    let out = warm_out(root);
+    for e in std::fs::read_dir(root.join(WARM))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let dir = e.path();
+        if dir == out || !e.file_name().to_string_lossy().starts_with(OUT) {
+            continue;
+        }
+        // Its lock is kept while it is removed, so its owner, if it is only just taking it, sees that.
+        let held = std::fs::File::open(dir.join(HELD));
+        let left = match &held {
+            Ok(held) => held.try_lock().is_ok(),
+            Err(_) => {
+                let made = e.metadata().and_then(|m| m.modified()).ok();
+                made.and_then(|t| t.elapsed().ok())
+                    .is_some_and(|a| a > UNTAKEN)
+            }
+        };
+        if left {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+    // Between the file and its lock another warm-up may take it for one left behind.
+    loop {
+        std::fs::create_dir_all(&out)?;
+        let held = match std::fs::File::create(out.join(HELD)) {
+            Ok(held) => held,
+            Err(_) if !out.exists() => continue,
+            Err(e) => return Err(e),
+        };
+        held.lock()?;
+        if out.join(HELD).exists() {
+            return Ok((out, held));
+        }
+    }
 }
 
 /// The directory of the prebuilt hook modules' manifests.
@@ -47,7 +107,8 @@ pub(crate) fn is_ours(dir: &Path) -> bool {
     // A lock, or a file being written, has an extension.
     let hash = |name: &str| {
         let name = name.split('.').next().unwrap_or_default();
-        is_hex(name.strip_suffix(OBJECTS).unwrap_or(name), 64)
+        let kind = [OBJECTS, ALL].iter().find_map(|k| name.strip_suffix(k));
+        is_hex(kind.unwrap_or(name), 64)
     };
     let hook = |name: &str, is_dir: bool| !is_dir && (name == SWEPT || hash(name));
     all(dir, |name, is_dir| match is_dir {
@@ -58,4 +119,32 @@ pub(crate) fn is_ours(dir: &Path) -> bool {
                 || pid.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a killed warm-up left goes at the next one; what a running one holds stays.
+    #[test]
+    fn what_killed_warm_ups_left_is_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = |pid: &str| root.join(WARM).join(format!("{OUT}{pid}"));
+        for pid in ["1", "2"] {
+            std::fs::create_dir_all(dir(pid)).unwrap();
+            std::fs::write(dir(pid).join(HELD), "").unwrap();
+            std::fs::write(dir(pid).join("warm"), "a program").unwrap();
+        }
+        // Made just now, not taken yet.
+        std::fs::create_dir_all(dir("3")).unwrap();
+        let running = std::fs::File::open(dir("2").join(HELD)).unwrap();
+        running.lock().unwrap();
+        let (out, held) = hold_warm_out(root).unwrap();
+        assert!(!dir("1").exists());
+        assert!(dir("2").is_dir() && dir("3").is_dir() && out.is_dir());
+        drop((running, held));
+        hold_warm_out(root).unwrap();
+        assert!(!dir("2").exists());
+    }
 }

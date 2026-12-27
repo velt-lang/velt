@@ -11,15 +11,17 @@
 //! the variables it changes ([`FnLower::watch`]), and once it has released what it copied,
 //! one that something else still holds is in use where it was made. Two closures over one variable
 //! that cross together, their maker done, share one variable there too, and a closure nothing else
-//! holds moves: neither is reported. Nor is an arrow in a field of its object that changes only that
-//! object, where it is handed over as what it is (`FnLower::xfer_handed`): the two hold each other, also
-//! where nothing else holds either, which the counts don't tell (#7219). Nor is a plain closure in what the program gives its own `spawn`,
+//! holds moves: neither is reported. A closure and what it captured may hold each other (an arrow in a
+//! field of its object), so before a report std counts the references without those from what the
+//! watched objects themselves lead to (transfer_held.velt), by the trace glue in the descriptor. An arrow
+//! in a field of its object that changes only that object is not asked about where it is handed over
+//! as what it is (`FnLower::xfer_handed`). Nor is a plain closure in what the program gives its own `spawn`,
 //! where the type of its place tells of it (`FnLower::xfer_given`), not one reached through an `any`
 //! or `unknown` (`Glue::UntoldTransfer`): the task works on a copy, as documented.
 //!
 //! The closure's transfer and clone entries say so to std's map with one call each (`xferWatch`),
 //! with a static descriptor: which captured variables the closure changes, how a reference to each
-//! is given back, and the text of the report. All the rest is std's (std/lang/hooks/transfer_watch.velt),
+//! is given back and what each leads to, and the text of the report. All the rest is std's (std/lang/hooks/transfer_watch.velt),
 //! once for the program: a program pays some 200 bytes for each closure that changes something, and
 //! one in which nothing leaves its task nothing.
 
@@ -29,7 +31,7 @@ use super::Glue;
 use crate::lower::operand::proj;
 use crate::lower::{cfunc, cint, unit, Cx, FnLower, Work};
 use crate::vir::{
-    BinOp, Const, Local, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
+    BinOp, Const, FuncId, Local, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
 
 // The descriptor (std's transfer_watch.velt `D_*` and `V_*`).
@@ -40,8 +42,10 @@ const OWN: u64 = 8;
 const RING: u64 = 16;
 const SELF: u64 = 32;
 const COUNT: u64 = 64;
-const VARS: usize = 24;
-const VAR_SIZE: usize = 24;
+const TRACE: usize = 24;
+const VARS: usize = 32;
+const VAR_SIZE: usize = 32;
+const VAR_TRACE: usize = 24;
 const TRACKED: u64 = 1 << 32;
 const LOCKED: u64 = 1 << 33;
 const CELL: u64 = 1 << 34;
@@ -54,6 +58,10 @@ const LONGEST: usize = 0xffff;
 const HOLD: i128 = 0;
 const ALONE_ASKED: i128 = 1;
 
+/// What a descriptor is, as `Cx::watch_descs` tells them apart: its bytes, and the functions in it by
+/// where their address goes.
+pub(in crate::lower) type DescKey = (Vec<u8>, Vec<(u32, FuncId)>);
+
 /// A captured variable the closure changes itself.
 struct Changed {
     field: u32,
@@ -61,6 +69,8 @@ struct Changed {
     name: String,
     at: String,
     release: Work,
+    /// The trace glue of what is watched; `None` where that leads to nothing.
+    trace: Option<Work>,
     flags: u64,
 }
 
@@ -107,7 +117,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             return None;
         }
         let mut head = changed.len() as u64 * COUNT;
-        // An arrow in a field of its object: the two hold each other (#7219).
+        // An arrow in a field of its object: it changes the task's copy of the object, as a method would.
         let own = alone && !texts.is_empty() && texts.iter().all(|(name, _)| name == "this");
         let flags = [
             (is_async, ASYNC),
@@ -119,7 +129,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         ];
         head |= (flags.iter().filter(|f| f.0)).fold(0, |all, f| all | f.1);
         let env = self.cx.env_agg(def, targs);
-        Some(self.cx.watch_desc(head, env, (&file, &texts), &changed))
+        let trace = (self.cx.env_refers(def, targs)).then(|| Work::EnvTrace(def, targs.to_vec()));
+        Some((self.cx).watch_desc(head, (env, trace), (&file, &texts), &changed))
     }
 
     /// The captured variables closure `def` changes itself (`Program::closure_changes`, `texts`);
@@ -144,6 +155,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     name,
                     at,
                     release: Work::Glue(Glue::CellRelease, ty),
+                    trace: (self.cx.refers(ty)).then_some(Work::Glue(Glue::WeakBoxTrace, ty)),
                     flags: CELL,
                 });
             }
@@ -164,6 +176,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     name,
                     at,
                     release: Work::Glue(glue, ty),
+                    trace: (self.cx.object_refers(ty)).then_some(Work::Glue(Glue::Trace, ty)),
                     flags,
                 });
             }
@@ -268,7 +281,7 @@ impl Cx<'_> {
     fn watch_desc(
         &mut self,
         head: u64,
-        env: crate::vir::AggId,
+        (env, trace): (crate::vir::AggId, Option<Work>),
         (file, texts): (&str, &[(String, String)]),
         changed: &[Changed],
     ) -> StaticId {
@@ -297,6 +310,9 @@ impl Cx<'_> {
         let word = text(&mut bytes, file, "", 0);
         put(&mut bytes, 16, word);
         let mut fns = vec![];
+        if let Some(t) = trace {
+            fns.push((TRACE as u32, self.func(t)));
+        }
         for (i, c) in changed.iter().enumerate() {
             let from = VARS + VAR_SIZE * i;
             let offset = self.aggs[env.0 as usize].fields[c.field as usize].1;
@@ -307,14 +323,17 @@ impl Cx<'_> {
             );
             let word = text(&mut bytes, &c.name, &c.at, from);
             put(&mut bytes, from + 16, word);
-            fns.push(self.func(c.release.clone()));
+            fns.push((from as u32, self.func(c.release.clone())));
+            if let Some(t) = &c.trace {
+                fns.push(((from + VAR_TRACE) as u32, self.func(t.clone())));
+            }
         }
         let key = (bytes, fns);
         if let Some(&id) = self.watch_descs.get(&key) {
             return id;
         }
-        let relocs = (key.1.iter().enumerate())
-            .map(|(i, f)| ((VARS + VAR_SIZE * i) as u32, Const::Func(*f)))
+        let relocs = (key.1.iter())
+            .map(|&(at, f)| (at, Const::Func(f)))
             .collect();
         let id = StaticId(self.statics.len() as u32);
         self.statics.push(StaticData {

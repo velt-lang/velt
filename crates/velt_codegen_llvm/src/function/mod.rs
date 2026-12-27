@@ -334,11 +334,21 @@ pub(crate) fn emit_function(
         ),
         None => (define_prefix(function, how)?, definition_params(function)?),
     };
+    let name = global_name(&function.symbol);
+    // Several objects of a link define it ([`crate::SHARED`]): COFF's linkers keep one of them
+    // only from a comdat (Mach-O has none, and ELF's weak symbols do without).
+    let coff = target.os == crate::target::Os::Windows;
+    let comdat = match coff && how == Definition::Own && function.symbol.ends_with(crate::SHARED) {
+        true => {
+            let _ = writeln!(out, "${} = comdat any", name.trim_start_matches('@'));
+            " comdat"
+        }
+        false => "",
+    };
     let _ = writeln!(
         out,
-        "{} {}({}) {attrs}{}{}{features}{personality}{define_dbg} {{",
+        "{} {name}({}) {attrs}{}{}{features}{comdat}{personality}{define_dbg} {{",
         prefix,
-        global_name(&function.symbol),
         params,
         allocator_group(function),
         inline_attrs(
