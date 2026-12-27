@@ -43,6 +43,8 @@ pub(super) struct FnChecked {
     pub(super) nested: Vec<(String, Span)>,
     pub(super) reused: FxHashSet<(Span, LocalId)>,
     pub(super) boxed: FxHashSet<LocalId>,
+    /// A closure it makes that has no entry in [`Tables::captures`].
+    pub(super) unlisted: Option<DefId>,
     pub(super) going: going::Going,
 }
 
@@ -101,6 +103,7 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
         loops: vec![],
         soft: input.soft.clone(),
         reused: FxHashSet::default(),
+        unlisted: None,
     };
     // A silent pass first (only bodies creating an escaping closure can need a cell): a
     // variable found to need a shared cell late in the body is no move error earlier either.
@@ -124,5 +127,6 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
         nested: m.nested,
         reused: m.reused,
         boxed: m.boxed,
+        unlisted: m.unlisted,
     }
 }

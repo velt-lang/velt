@@ -1,0 +1,1 @@
+{ name: 'a', list: [ 1, 2 ] } { name: 'b', list: [ 3 ] }

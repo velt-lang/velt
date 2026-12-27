@@ -239,6 +239,11 @@ pub(crate) fn used(path: &Path, meta: &fs::Metadata) -> SystemTime {
         .unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
+/// The sidecar of the file entry at `path`, as it is on disk.
+pub(crate) fn sidecar_of(path: &Path) -> Option<fs::Metadata> {
+    fs::metadata(sidecar(path)).ok()
+}
+
 /// Is there no file entry whose file is `path`: neither it nor its sidecar? Most of what a build asks
 /// for has none (std's functions that no warm-up program has), and then there is nothing to check,
 /// to wait for or to remove, so no lock to take. A store writes the file first: one in progress has
