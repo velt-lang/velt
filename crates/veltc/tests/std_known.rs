@@ -67,7 +67,7 @@ impl Toolchain {
             .env("VELT_BUILD_CACHE", self.dir.path().join("cache"))
             .env("VELT_STD_KNOWN_TRACE", "1")
             .env_remove("VELT_STD_KNOWN")
-            .env_remove("VELT_UNITS")
+            .env("VELT_UNITS", "off")
             .env_remove("VELT_STD_SUMMARY_EAGER")
             .env_remove("VELT_CHECK_ALL_STD")
             .env_remove("VELT_EAGER_STD");

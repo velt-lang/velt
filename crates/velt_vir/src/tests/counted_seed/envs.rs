@@ -1,4 +1,4 @@
-//! The closures a function value may hold, in a seed (lower/boxing/seed_envs.rs).
+//! The closures a function value may hold, in a seed (lower/boxing/seed/traced.rs).
 
 use super::lower;
 

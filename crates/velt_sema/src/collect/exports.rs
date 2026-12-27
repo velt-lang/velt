@@ -45,6 +45,8 @@ pub(crate) struct Memo {
     /// The standard library's modules by path ([`std_module`]), and how many modules the check
     /// had when they were listed (generated ones are added during it).
     std_paths: (usize, FxHashMap<String, usize>),
+    /// In the check of a unit: its classes that a program can extend (`ownership::by_program`).
+    pub(crate) extendable: Option<Rc<FxHashSet<DefId>>>,
     /// How many modules the check had when they were looked through, and whether any of them
     /// exports a namespace ([`namespace_module`]).
     exports_namespaces: Option<(usize, bool)>,
@@ -56,6 +58,7 @@ impl Memo {
         self.names.clear();
         self.cut_names.clear();
         self.tables.clear();
+        self.extendable = None;
     }
 }
 

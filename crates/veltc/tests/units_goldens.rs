@@ -222,6 +222,13 @@ fn std_s_functions_held_as_any_refuse_no_conversion() {
     ]);
 }
 
+/// A function of std that hides a parameter, which the program doesn't reach, hides none in it: the
+/// program's closure passed where a type lists more parameters is no dynamic value.
+#[test]
+fn std_s_hidden_parameters_are_not_the_program_s() {
+    run_by_units(&["std/closure_beside_rest_branch"]);
+}
+
 /// Calls through `any` that std makes for the program throw what the program's do.
 #[test]
 fn std_s_calls_through_any_throw_the_program_s_errors() {
@@ -671,12 +678,12 @@ fn std_supports_by_units_what_it_does_whole() {
     assert!(said.into_inner() > 0, "no golden was refused anything");
 }
 
-/// What a program gets with `VELT_UNITS=auto`: std's unit from the disk `velt cache warm` left it on,
-/// where that costs less than a whole check. With nothing set none goes by units. A small program is checked whole whatever it does, so
-/// these load much of std (a `Response`) beside a `Proxy`, whose target has the class `constructor`
+/// What a program gets with nothing set: std's unit from the disk `velt cache warm` left it on, where
+/// that costs less than a whole check. A small program is checked whole whatever it does, so these
+/// load much of std (a `Response`) beside a `Proxy`, whose target has the class `constructor`
 /// gives, and whose `has` trap is asked for each field of a descriptor.
 #[test]
-fn a_program_that_asks_for_it_has_the_unit_and_node_s_answers_of_a_proxy() {
+fn a_program_has_the_unit_and_node_s_answers_of_a_proxy() {
     let dir = test_dir::TestDir::new();
     let (file, disk) = (dir.path().join("main.velt"), dir.path().join("units"));
     let velt = |args: &[&str], mode: Option<&str>| {
@@ -715,13 +722,13 @@ fn a_program_that_asks_for_it_has_the_unit_and_node_s_answers_of_a_proxy() {
         let src = format!("{program}console.log(await new Response(\"read\").text());\n");
         std::fs::write(&file, &src).unwrap();
         let want = format!("{prints}read\n");
-        let (out, said) = velt(&["run", "main.velt"], Some("auto"));
+        let (out, said) = velt(&["run", "main.velt"], None);
         assert!(
             said.contains("std's unit loaded from disk"),
             "{src}\n{said}"
         );
         assert_eq!(out, want, "{src}");
-        let (out, said) = velt(&["run", "main.velt"], None);
+        let (out, said) = velt(&["run", "main.velt"], Some("off"));
         assert!(!said.contains("loaded from disk"), "{src}\n{said}");
         assert_eq!(out, want, "{src}");
     }

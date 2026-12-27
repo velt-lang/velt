@@ -334,23 +334,26 @@ pub(super) fn borrowed_locals(
 
 /// May the callee of a call keep its arguments? A function value or interface method can
 /// (`super::patch::fixed_callee`), and with [`KeptFns::on`] so can any method with fixed modes
-/// (an override reached through `super` or a class type).
+/// (an override reached through `super` or a class type), and one a program may override.
 pub(super) fn may_keep_args(cx: &Ctx, callee: &Callee, args: &[Expr]) -> bool {
     if super::patch::fixed_callee(cx, callee, args) {
         return true;
     }
-    cx.kept_fns.on
-        && matches!(
-            super::patch::call_target(cx, callee, args),
-            Some(super::patch::Target::Fn(m)) if cx.has_fixed_modes(m)
-        )
+    match super::patch::call_target(cx, callee, args) {
+        Some(super::patch::Target::Fn(m)) => {
+            cx.kept_fns.on && cx.has_fixed_modes(m) || super::by_program::may_override(cx, m)
+        }
+        _ => false,
+    }
 }
 
 /// Bit `k`: argument `k` of a direct call is a function value lent to the callee
-/// (`FnInfo::lent_fn_params`), which never keeps it, whatever its modes.
+/// (`FnInfo::lent_fn_params`), which never keeps it, whatever its modes. A program's override may.
 pub(super) fn lent_args(cx: &Ctx, callee: &Callee) -> u64 {
     match callee {
-        Callee::Def(d, _) => cx.fn_info(*d).lent_fn_params,
+        Callee::Def(d, _) if !super::by_program::may_override(cx, *d) => {
+            cx.fn_info(*d).lent_fn_params
+        }
         _ => 0,
     }
 }
