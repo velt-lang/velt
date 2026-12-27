@@ -1,10 +1,17 @@
 // vpm (internal): the `git` command, which fetches repositories with the machine's credentials and
-// SSH keys. It never prompts, and never sees the repository of the program that started velt.
+// SSH keys. It never prompts, and never looks for a repository: it is told which one to use, and starts
+// in an empty directory of its own. So a dependency is fetched the same way wherever velt is started,
+// with the user's configuration.
 
+import { randomBytes } from "velt/crypto";
+import { hexEncode } from "velt/encoding";
+import { mkdirSync, rmSync } from "velt/fs";
 import { IoError } from "velt/io";
-import { platform } from "velt/os";
+import { platform, tmpdir } from "velt/os";
+import { dirname, join } from "velt/path";
 import { envAll } from "velt/process";
 import { ExecOptions, ExecResult, execSync } from "velt/process/child";
+import { absolute, fromHost } from "../files/paths";
 import { VpmError } from "../vpm_error";
 
 // Git's variables that point it at a repository (`git rev-parse --local-env-vars`): set inside a
@@ -35,12 +42,12 @@ function isLocal(name: string): bool {
 }
 
 /** The environment git runs in: this program's without `LOCAL_ENV`, and `extra`. */
-function options(extra: Map<string, string>, input: string): ExecOptions {
+function environment(extra: Map<string, string>): ExecOptions {
   extra.set("GIT_TERMINAL_PROMPT", "0");
   extra.set("LC_ALL", "C");
   const all = Object.entries(envAll());
   if (!all.some(([name, _]): bool => isLocal(name))) {
-    return { env: extra, input };
+    return { env: extra };
   }
   const env = new Map<string, string>();
   for (const [name, value] of all) {
@@ -51,11 +58,57 @@ function options(extra: Map<string, string>, input: string): ExecOptions {
   for (const [name, value] of extra) {
     env.set(name, value);
   }
-  return { env, clearEnv: true, input };
+  return { env, clearEnv: true };
 }
 
-/** What git printed, or its error as a `VpmError`. */
-function run(args: string[], opts: ExecOptions): string throws VpmError {
+// Git for Windows writes no path past 260 characters without `core.longpaths`, and a fetch into the
+// cache's scratch repository writes its objects there
+// (`<cache>/git/<url>/.fetch-<commit>-<pid>/repo/objects/…`). `safe.bareRepository`: a repository is
+// used where it is named, not where one is found (git 2.38; an older one ignores it).
+const SETTINGS = ["-c", "core.longpaths=true", "-c", "safe.bareRepository=explicit"];
+
+/** A new empty directory, in the system's directory for temporary files. */
+function emptyDirectory(): string throws VpmError {
+  const dir = join(fromHost(tmpdir()), `velt-git-${hexEncode(randomBytes(12))}`);
+  try {
+    // Not `recursive`: that would take one that is there.
+    mkdirSync(dir);
+  } catch (e) {
+    throw new VpmError(`cannot create \`${dir}\`: ${(e as Error).message}`);
+  }
+  return dir;
+}
+
+/**
+ * Runs git with the repository at `repo` (`null`: none), started in an empty directory: what git
+ * printed, or its error as a `VpmError`. `extra` is added to the environment.
+ */
+function run(
+  repo: string | null,
+  args: string[],
+  extra: Map<string, string>,
+  input: string,
+): string throws VpmError {
+  const cwd = emptyDirectory();
+  // Above it git doesn't look for one either.
+  extra.set("GIT_CEILING_DIRECTORIES", dirname(cwd));
+  // `-C <repo> --git-dir=.` not `--git-dir=<repo>`: Git for Windows refuses a `--git-dir` path of
+  // about 220 characters or more, which a git dependency in a deep cache reaches. With `-C` the
+  // repository is still named, not discovered, and git in a directory that is no repository with
+  // `--git-dir=.` looks no further, so nothing of the folder velt was started in has a say.
+  const named = repo == null ? [] : ["-C", absolute(repo), "--git-dir=."];
+  try {
+    return ran([...SETTINGS, ...named, ...args], { ...environment(extra), input, cwd });
+  } finally {
+    try {
+      rmSync(cwd, { recursive: true, force: true });
+    } catch (e) {
+      // Only litter.
+    }
+  }
+}
+
+function ran(args: string[], opts: ExecOptions): string throws VpmError {
   let out: ExecResult;
   try {
     out = execSync("git", args, opts);
@@ -82,36 +135,25 @@ function run(args: string[], opts: ExecOptions): string throws VpmError {
   throw new VpmError(last);
 }
 
-function inDirectory(dir: string | null): string[] {
-  return dir == null ? [] : ["-C", dir];
-}
-
-// Git for Windows writes no path past 260 characters without it, and a fetch into the cache's
-// scratch repository writes its objects there (`<cache>/git/<url>/.fetch-<commit>-<pid>/repo/objects/…`).
-const LONG_PATHS = ["-c", "core.longpaths=true"];
-
 /**
- * Runs git (in `dir`, when given) with the user's configuration: credential helpers, `insteadOf`,
- * SSH commands, which talking to a repository needs; and long paths on Windows. `input` is its
- * standard input.
+ * Runs git (with the repository at `repo`, when given) with the user's configuration: credential
+ * helpers, `insteadOf`, SSH commands, which talking to a repository needs. A path in `args` is an
+ * absolute one. `input` is its standard input.
  */
 export function git(
-  dir: string | null,
+  repo: string | null,
   args: string[],
   input: string = "",
 ): string throws VpmError {
-  return run(
-    [...LONG_PATHS, ...inDirectory(dir), ...args],
-    options(new Map<string, string>(), input),
-  );
+  return run(repo, args, new Map<string, string>(), input);
 }
 
 /**
- * Runs git in `dir` with velt's configuration alone: what checks a commit out, so the files and the
- * lock's checksum are the same on every machine, whatever `core.autocrlf` or filters the user's
- * configuration sets.
+ * Runs git with the repository at `repo` and velt's configuration alone: what checks a commit out, so
+ * the files and the lock's checksum are the same on every machine, whatever `core.autocrlf` or
+ * filters the user's configuration sets.
  */
-export function gitOwn(dir: string, args: string[]): string throws VpmError {
+export function gitOwn(repo: string, args: string[]): string throws VpmError {
   const windows = platform() == "win32";
   const env = new Map<string, string>();
   env.set("GIT_CONFIG_NOSYSTEM", "1");
@@ -119,14 +161,6 @@ export function gitOwn(dir: string, args: string[]): string throws VpmError {
   // On Windows symbolic links are written as plain files holding the text git stores: Git for
   // Windows would write their targets with `\`, which the checksum would see, and making links
   // needs a permission many Windows machines don't grant.
-  const own = [
-    "-c",
-    "core.autocrlf=false",
-    "-c",
-    "core.eol=lf",
-    "-c",
-    `core.symlinks=${!windows}`,
-    ...LONG_PATHS,
-  ];
-  return run([...own, ...inDirectory(dir), ...args], options(env, ""));
+  const own = ["-c", "core.autocrlf=false", "-c", "core.eol=lf", "-c", `core.symlinks=${!windows}`];
+  return run(repo, [...own, ...args], env, "");
 }

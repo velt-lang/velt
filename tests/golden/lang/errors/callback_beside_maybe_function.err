@@ -1,0 +1,6 @@
+callback_beside_maybe_function.velt:11:57: error: cannot use `q` here: this call may modify `p` through another argument
+callback_beside_maybe_function.velt:11:54: may be modified through this argument
+callback_beside_maybe_function.velt:18:62: error: cannot use `done` here: this call may modify `c` through another argument
+callback_beside_maybe_function.velt:18:59: may be modified through this argument
+callback_beside_maybe_function.velt:26:54: error: cannot use `done` here: this call may modify `t` through another argument
+callback_beside_maybe_function.velt:26:51: may be modified through this argument

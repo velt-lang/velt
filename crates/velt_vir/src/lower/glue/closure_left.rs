@@ -15,9 +15,8 @@
 //! field of its object), so before a report std counts the references without those from what the
 //! watched objects themselves lead to (transfer_held.velt), by the trace glue in the descriptor. An arrow
 //! in a field of its object that changes only that object is not asked about where it is handed over
-//! as what it is (`FnLower::xfer_handed`). Nor is a plain closure in what the program gives its own `spawn`,
-//! where the type of its place tells of it (`FnLower::xfer_given`), not one reached through an `any`
-//! or `unknown` (`Glue::UntoldTransfer`): the task works on a copy, as documented.
+//! as what it is (`FnLower::xfer_handed`). What the program gives its own `spawn` is reported as
+//! anything else (`FnLower::xfer_given`).
 //!
 //! The closure's transfer and clone entries say so to std's map with one call each (`xferWatch`),
 //! with a static descriptor: which captured variables the closure changes, how a reference to each
@@ -34,7 +33,7 @@ use crate::vir::{
     BinOp, Const, FuncId, Local, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
 
-// The descriptor (std's transfer_watch.velt `D_*` and `V_*`).
+// The descriptor (std's transfer_watch_entry.velt `D_*` and `V_*`).
 const ASYNC: u64 = 1;
 const ALONE: u64 = 2;
 const CARRIES: u64 = 4;

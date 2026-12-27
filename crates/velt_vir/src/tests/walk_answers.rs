@@ -82,8 +82,13 @@ fn trace_glue_asks_about_each_type_once_per_pass() {
     for a in &many {
         *times.entry(a).or_default() += 1;
     }
-    let again = times.values().filter(|&&n| n > 1).count();
-    assert_eq!(again, 0, "types answered more than once in a pass");
+    // One that other code asked about before the glue was built is asked about again with the closures
+    // the pass made (late_answers/traces.rs), however many types there are.
+    let again: Vec<_> = times.iter().filter(|(_, &n)| n > 1).collect();
+    assert!(
+        again.len() <= 1,
+        "answered more than once in a pass: {again:?}"
+    );
     // The program asks about its function types at all: each has at least one answer.
     let asked = many.iter().filter(|(_, q, _)| *q == "refers").count();
     assert!(asked >= 40, "{asked} answers for 40 function types");

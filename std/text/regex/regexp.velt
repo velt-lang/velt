@@ -18,7 +18,9 @@
 // `isExactClass(this)` is false they take the steps of exec_calls.velt.
 
 import { Pattern } from "velt/text/regex/pattern";
-import { compileRegExp, sharesProgram } from "velt/text/regex/regexp_compile";
+import { RegExpError } from "velt/text/regex/errors";
+import { sharesProgram } from "velt/text/regex/regexp_compile";
+import { freeWords, shapeOf, slotAt, wordsIn } from "velt/text/regex/words";
 import {
   foundByExec,
   matchAllByExec,
@@ -28,28 +30,40 @@ import {
   splitByExec,
   splitting,
 } from "velt/text/regex/exec_calls";
-import { find, findAll } from "velt/text/regex/find";
 import { CURSOR, REPLACE_CALLING } from "velt/text/regex/keys";
-import { past, positionOf, textOf } from "velt/text/regex/offsets";
+import { past, textOf } from "velt/text/regex/offsets";
 import { groupTexts, matchOf } from "velt/text/regex/match_of";
-import { Program } from "velt/text/regex/program";
-import { RegExpInspect } from "velt/text/regex/regexp_inspect";
+import { classNameOf, RegExpInspect } from "velt/text/regex/regexp_inspect";
 import { RegExpMatch } from "velt/text/regex/regexp_match";
 import { own } from "velt/lang/intrinsics/decorators";
-import { INSPECT } from "velt/lang/hooks/keys";
+import { INSPECT, SET_LAST_INDEX } from "velt/lang/hooks/keys";
 import { flagsText, sourceText } from "velt/text/regex/source_text";
-import {
-  escapePattern,
-  replaceEachMatch,
-  replaceMatches,
-  splitMatches,
-} from "velt/text/regex/replace";
-import { lookExec, lookTest, YES } from "velt/text/regex/quick";
-import { Cursor, cursorCopy, keepTables, memoryOf } from "velt/text/regex/cursor";
-import { Search } from "velt/text/regex/search";
+import { escapePattern, replaceEachMatch } from "velt/text/regex/replace";
+import { Cursor } from "velt/text/regex/cursor";
 // The string methods that take a regex (compiler hooks).
 import "velt/text/regex/string_methods";
-import { arrayWithCapacity, isExactClass, noInline, strByteLen } from "velt/lang/intrinsics";
+import { arrayWithCapacity, hookCall, isExactClass, noInline } from "velt/lang/intrinsics";
+
+/** `pattern` compiled with `flags`, or a `RegExpError`. */
+function opened(pattern: string, flags: string): shared<Cursor> {
+  const block: u64 = hookCall("regex_open", pattern, flags);
+  if (block == 0) {
+    const fault: string = hookCall("regex_fault", pattern, flags);
+    throw new RegExpError(fault);
+  }
+  return shared(new Cursor(block));
+}
+
+/** The names of the `groups` groups of the pattern in `block`. */
+function namesOf(block: u64, groups: usize): string[] {
+  if (groups == 0) {
+    return [];
+  }
+  const list: string = hookCall("regex_names", block);
+  const names = list.split(",");
+  names.pop();
+  return names;
+}
 
 /** A compiled regular expression: `new RegExp("(\\d+)-(\\d+)", "g")`. */
 export class RegExp implements Pattern {
@@ -64,11 +78,12 @@ export class RegExp implements Pattern {
   readonly global: bool;
   /** `y`: `test`/`exec` only match starting exactly at the start position. */
   readonly sticky: bool;
-  // The program never changes once compiled: copies of the regex share it, from any thread
-  // (`shared`: an atomic count, read in place). The searches only read it, and the automatons
-  // they make are given it, not keeping it (dfa.velt), so reading it costs no copy (#3883).
-  #prog: shared<Program>;
+  // Its groups, not counting the whole match, and whether it matches code units (no `u` flag).
+  #groups: usize;
+  #units: bool;
   #names: string[];
+  // `lastIndex`, and the block of the compiled pattern. The pattern never changes, and copies of the
+  // regex share it, from any thread (#3883), and start with what its searches learned.
   #cursor: shared<Cursor>;
   /** The pattern as given, which `new RegExp(re, flags)` compiles again for other `i m s u v`. */
   #pattern: string;
@@ -82,33 +97,38 @@ export class RegExp implements Pattern {
   constructor(pattern: string | RegExp, flags?: string) {
     if (typeof pattern === "string") {
       const f = flags ?? "";
-      const names: string[] = [];
-      this.#prog = shared(compileRegExp(pattern, f, names));
-      this.#names = names;
+      const cursor = opened(pattern, f);
+      const shape = shapeOf(cursor.block);
+      this.#groups = (shape & 0xffffffff) as usize;
+      this.#units = shape >> 32 != 0;
+      this.#names = namesOf(cursor.block, this.#groups);
       this.#pattern = pattern.clone();
       this.source = sourceText(pattern);
       this.flags = flagsText(f);
-      this.#cursor = shared(new Cursor());
+      this.#cursor = cursor;
     } else if (flags === undefined || sharesProgram(pattern.flags, flags)) {
       // The same program, shared: a copy, or flags that differ only in `d g y` (the copy `split`
       // and `matchAll` run on, #3817). Read into a local first: a deep copy runs this on one
       // regex from several threads at once (`clone`), and passing a field of `pattern` to a call
       // would count `pattern` up and down, which is not atomic (std/shared_fn_regex_counted).
       const cursor = pattern.#cursor;
-      this.#prog = pattern.#prog;
+      this.#cursor = shared(new Cursor(hookCall("regex_copy", cursor.block)));
+      this.#groups = pattern.#groups;
+      this.#units = pattern.#units;
       this.#names = pattern.#names.clone();
       this.#pattern = pattern.#pattern;
       this.source = pattern.source;
       this.flags = flags === undefined ? pattern.flags : flagsText(flags);
-      this.#cursor = cursorCopy(cursor);
     } else {
-      const names: string[] = [];
-      this.#prog = shared(compileRegExp(pattern.#pattern, flags, names));
-      this.#names = names;
+      const cursor = opened(pattern.#pattern, flags);
+      const shape = shapeOf(cursor.block);
+      this.#groups = (shape & 0xffffffff) as usize;
+      this.#units = shape >> 32 != 0;
+      this.#names = namesOf(cursor.block, this.#groups);
       this.#pattern = pattern.#pattern;
       this.source = pattern.source;
       this.flags = flagsText(flags);
-      this.#cursor = shared(new Cursor());
+      this.#cursor = cursor;
     }
     this.global = this.flags.includes("g");
     this.sticky = this.flags.includes("y");
@@ -134,16 +154,7 @@ export class RegExp implements Pattern {
     if (start > s.length) {
       return false;
     }
-    const prog = this.#prog;
-    const sticky = this.sticky;
-    const at = lookTest(prog, this.#cursor, s, positionOf(s, start, prog.units), sticky);
-    if (at < 0) {
-      return at == YES;
-    }
-    const m = this.memory(0);
-    const found = find(prog, m, s, at as usize, sticky);
-    this.keep(m);
-    return found;
+    return hookCall("regex_test", this.#cursor.block, s, start as u64, this.sticky);
   }
 
   /**
@@ -166,28 +177,26 @@ export class RegExp implements Pattern {
 
   /** Every non-overlapping match, in order (JS `s.matchAll(re)`, whatever the flags). */
   matchAll(s: string): RegExpMatch[] {
-    const prog = this.#prog;
-    const stride = 2 * (prog.groups as usize) + 2;
-    const m = this.memory(stride);
-    findAll(prog, m, s);
-    this.keep(m);
-    const out: RegExpMatch[] = arrayWithCapacity(m.found.length / stride);
-    for (let at: usize = 0; at < m.found.length; at += stride) {
-      out.push(matchOf(this.#names, s, m.found, at));
+    const stride = 2 * this.#groups + 2;
+    const list: u64 = hookCall("regex_all", this.#cursor.block, s, true);
+    const n = wordsIn(list);
+    const out: RegExpMatch[] = arrayWithCapacity(n / stride);
+    for (let k: usize = 0; k < n; k += stride) {
+      out.push(matchOf(this.#names, s, list, k));
     }
+    freeWords(list);
     return out;
   }
 
   /** The text of every match (JS `s.match(re)` with the `g` flag); empty if none. */
   matches(s: string): string[] {
-    const prog = this.#prog;
-    const m = this.memory(2);
-    findAll(prog, m, s);
-    this.keep(m);
-    const out: string[] = arrayWithCapacity(m.found.length / 2);
-    for (let at: usize = 0; at < m.found.length; at += 2) {
-      out.push(textOf(s, m.found[at] as usize, m.found[at + 1] as usize));
+    const list: u64 = hookCall("regex_all", this.#cursor.block, s, false);
+    const n = wordsIn(list);
+    const out: string[] = arrayWithCapacity(n / 2);
+    for (let k: usize = 0; k < n; k += 2) {
+      out.push(textOf(s, slotAt(list, k) as usize, slotAt(list, k + 1) as usize));
     }
+    freeWords(list);
     return out;
   }
 
@@ -205,14 +214,14 @@ export class RegExp implements Pattern {
       this.#cursor.at.store(0);
     }
     if (!this.sticky) {
-      return replaceMatches(this.#prog, this.#names, s, replacement, this.global);
+      return hookCall("regex_replace", this.#cursor.block, s, replacement, this.global);
     }
     return replaceEachMatch(s, this.replaced(s), (m, s) => m.substitute(s, replacement));
   }
 
   /** Replaces every match, whatever the flags (JS `replaceAll`). */
   replaceAll(s: string, replacement: string): string {
-    return replaceMatches(this.#prog, this.#names, s, replacement, true);
+    return hookCall("regex_replace", this.#cursor.block, s, replacement, true);
   }
 
   /**
@@ -286,7 +295,7 @@ export class RegExp implements Pattern {
         break;
       }
       if (m.end == m.index) {
-        this.#cursor.at.store(past(s, m.end, this.#prog.units));
+        this.#cursor.at.store(past(s, m.end, this.#units));
       }
       out.push(m);
     }
@@ -312,12 +321,12 @@ export class RegExp implements Pattern {
       return splitByExec(this, s, limit);
     }
     const n = limit == null ? -1 : limit as i64;
-    return n == 0 ? [] : splitMatches(this.#prog, s, n > 0 ? n as usize : 0);
+    return n == 0 ? [] : this.pieces(s, n > 0 ? n as usize : 0);
   }
 
   /** JS `s.split(re, limit)`: captured groups are included in the result; `limit` 0 = none. */
   split(s: string, limit: usize = 0): string[] {
-    return splitMatches(this.#prog, s, limit);
+    return this.pieces(s, limit);
   }
 
   /**
@@ -340,6 +349,11 @@ export class RegExp implements Pattern {
     this.#cursor.at.store(typeof value === "number" ? value : Number(value));
   }
 
+  /** `lastIndex = value` of a number: the compiler calls it, so that no `any` is made of one. */
+  [SET_LAST_INDEX](value: number) {
+    this.#cursor.at.store(value);
+  }
+
   /** The cursor: its `lastIndex` is the regex's own, whatever a subclass declares. */
   [CURSOR](): shared<Cursor> {
     return this.#cursor;
@@ -356,16 +370,15 @@ export class RegExp implements Pattern {
    */
   [INSPECT](): RegExpInspect {
     const at = this.#cursor.at.load();
-    if (isExactClass(this)) {
-      return { text: this.toString(), lastIndex: at };
+    if (!isExactClass(this)) {
+      return { text: `${classNameOf(this)} ${this.toString()}`, lastIndex: at };
     }
-    const o: object = this;
-    return { text: `${o.constructor.name} ${this.toString()}`, lastIndex: at };
+    return { text: this.toString(), lastIndex: at };
   }
 
   /** Number of capture groups (not counting the whole match). */
   get groupCount(): usize {
-    return this.#prog.groups as usize;
+    return this.#groups;
   }
 
   /** `s` with every regex metacharacter escaped, for building patterns from text. */
@@ -388,39 +401,34 @@ export class RegExp implements Pattern {
     }
   }
 
-  /** A search with `slots` capture slots, as the next call of this regex. */
-  private memory(slots: usize): Search {
-    return memoryOf(this.#cursor, this.#prog, slots);
-  }
-
-  /** Keeps the tables of `m`'s automatons for the next calls. */
-  private keep(m: Search): void {
-    keepTables(this.#cursor, m);
-  }
-
   /** Called, not inlined, as `test`. */
   @noInline
   private execAt(s: string, from: usize): RegExpMatch | null {
-    const prog = this.#prog;
-    if (from > s.length) {
+    return from > s.length ? null : this.execFrom(s, from, this.sticky);
+  }
+
+  /** The first match at or after `from`, or, when `sticky`, the one that starts there. */
+  private execFrom(s: string, from: usize, sticky: bool): RegExpMatch | null {
+    const list: u64 = hookCall("regex_exec", this.#cursor.block, s, from as u64, sticky);
+    if (list == 0) {
       return null;
     }
-    const stride = 2 * (prog.groups as usize) + 2;
-    const sticky = this.sticky;
-    // The slots of a search off the kept tables (quick.velt), when the program has one.
-    const fill = prog.quick && !sticky ? stride : 0;
-    const slots: i64[] = arrayWithCapacity(fill);
-    for (let k: usize = 0; k < fill; k++) {
-      slots.push(-1);
+    const m = matchOf(this.#names, s, list, 0);
+    freeWords(list);
+    return m;
+  }
+
+  /** The texts of `split`: the pieces, each followed by its groups (`""` for one not taken). */
+  private pieces(s: string, limit: usize): string[] {
+    const list: u64 = hookCall("regex_split", this.#cursor.block, s, limit as u64);
+    const n = wordsIn(list);
+    const out: string[] = arrayWithCapacity(n / 2);
+    for (let k: usize = 0; k < n; k += 2) {
+      const from = slotAt(list, k);
+      out.push(from < 0 ? "" : textOf(s, from as usize, slotAt(list, k + 1) as usize));
     }
-    const at = lookExec(prog, this.#cursor, s, positionOf(s, from, prog.units), sticky, slots);
-    if (at < 0) {
-      return at == YES ? matchOf(this.#names, s, slots, 0) : null;
-    }
-    const m = this.memory(stride);
-    const found = find(prog, m, s, at as usize, sticky);
-    this.keep(m);
-    return found ? matchOf(this.#names, s, m.slots, 0) : null;
+    freeWords(list);
+    return out;
   }
 
   // The built-in `exec` of an object of a subclass: as `exec`, and for the regex a `split` is
@@ -439,11 +447,7 @@ export class RegExp implements Pattern {
 
   // `execAt` as a sticky regex: the match that starts exactly at `from`.
   private execStuck(s: string, from: usize): RegExpMatch | null {
-    const prog = this.#prog;
-    const m = this.memory(2 * (prog.groups as usize) + 2);
-    const found = find(prog, m, s, positionOf(s, from, prog.units), true);
-    this.keep(m);
-    return found ? matchOf(this.#names, s, m.slots, 0) : null;
+    return this.execFrom(s, from, true);
   }
 
   // The matches `replace` replaces, setting `lastIndex` as JS does.
@@ -469,7 +473,7 @@ export class RegExp implements Pattern {
       if (m == null) {
         break;
       }
-      at = (m.end == m.index ? past(s, m.end, this.#prog.units) : m.end) as usize;
+      at = (m.end == m.index ? past(s, m.end, this.#units) : m.end) as usize;
       out.push(m);
     }
     return out;

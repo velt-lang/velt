@@ -21,9 +21,17 @@ impl Moves<'_> {
                 _ => {}
             }
         }
+        self.ahead.extend(&locals);
         self.scope(locals, st, |m, st| {
             for s in &b.stmts {
                 m.stmt(s, st);
+                match &s.kind {
+                    StmtKind::Let { local, .. } => _ = m.ahead.remove(&(local.0 as usize)),
+                    StmtKind::LetPat { pat, .. } => {
+                        pat_indices(pat).iter().for_each(|l| _ = m.ahead.remove(l))
+                    }
+                    _ => {}
+                }
             }
             if let Some(v) = &b.value {
                 m.expr(v, st);

@@ -102,6 +102,17 @@ const MUCH_OF_STD: &str = "import type { Cookie } from \"velt/net/http\";\n\
                            const c = { name: \"a\", value: \"b\" } as Cookie;\n\
                            console.log(c.name);\n";
 
+/// A program that loads much of std, awaits a value, and has something for the lint to say.
+const LINTED: &str = "import type { Cookie } from \"velt/net/http\";\n\
+                      class Node {\n  parent: Node | null = null;\n  kids: Node[] = [];\n}\n\
+                      function leaf(): Node {\n  const root = new Node();\n  const kid = new Node();\n  \
+                      kid.parent = root;\n  root.kids.push(kid);\n  return kid;\n}\n\
+                      function sum(xs: number[]): number {\n  let total = 0;\n  \
+                      xs.forEach((x) => { total += x; });\n  return total;\n}\n\
+                      async function main() {\n  await null;\n  \
+                      const c = { name: \"a\", value: \"b\" } as Cookie;\n  \
+                      console.log(c.name, leaf().parent === null, sum([1, 2]));\n}\n";
+
 /// Errors of every stage of the check, in two functions, one in a call of std.
 const WRONG: &str = r#"import type { Cookie } from "velt/net/http";
 import { parse } from "velt/encoding/json";
@@ -169,19 +180,76 @@ fn a_unit_of_the_same_std_target_and_compiler_serves_a_check_and_no_other_does()
     let (served, ok, said) = on.check(MUCH_OF_STD, &[]);
     assert!(served && ok, "{said}");
 
-    // A build of a program without `async` code doesn't go by units.
+    // So does a build, for a program that loads very many of std's modules, whatever it uses of them;
+    // without `async` code no other one goes by units.
     let dir = test_dir::TestDir::new();
-    std::fs::write(dir.path().join("main.velt"), MUCH_OF_STD).unwrap();
-    let vir = on
-        .command(&["build", "main.velt", "--emit", "vir"], dir.path())
-        .envs([("VELT_UNITS", "auto"), ("VELT_UNITS_SAY", "1")])
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&vir.stderr).into_owned();
-    assert!(
-        vir.status.success() && !said.contains("std's unit loaded"),
-        "{said}"
-    );
+    let built = |src: &str| {
+        std::fs::write(dir.path().join("main.velt"), src).unwrap();
+        let vir = on
+            .command(&["build", "main.velt", "--emit", "vir"], dir.path())
+            .envs([("VELT_UNITS", "auto"), ("VELT_UNITS_SAY", "1")])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&vir.stderr).into_owned();
+        assert!(vir.status.success(), "{src}: {said}");
+        (said.contains("std's unit loaded"), said)
+    };
+    let (by_unit, said) = built(MUCH_OF_STD);
+    assert!(by_unit, "{said}");
+    for small in &SMALL[..2] {
+        let (by_unit, said) = built(small);
+        assert!(!by_unit, "{small}: {said}");
+    }
+
+    // One whose modules the lint reads after it is whole: std's are stubs in the unit's. It has the
+    // findings of a whole one, asked for by a flag and by the package, and a plain one is served.
+    let dir = test_dir::TestDir::new();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    let main = dir.path().join("src/main.velt");
+    let said = |args: &[&str], units: &str| {
+        // (`--fix` writes it.)
+        std::fs::write(&main, LINTED).unwrap();
+        // (With a home, so with the answers and the notes that checks keep.)
+        let home = dir.path().join("home");
+        let cache = home.join("build-cache");
+        let env = [("VELT_UNITS", units), ("VELT_UNITS_SAY", "1")];
+        let env = env.map(|(k, v)| (k, std::ffi::OsString::from(v)));
+        let kept = [("VELT_HOME", home), ("VELT_BUILD_CACHE", cache)];
+        let env = env.into_iter().chain(kept.map(|(k, v)| (k, v.into())));
+        let out = on.command(args, dir.path()).envs(env).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        // (The first check: after it `--perf` builds the program, which may go by units.)
+        let check = err.split("the check took").next().unwrap();
+        let served = check.contains("std's unit loaded");
+        let err: Vec<&str> = (err.lines().filter(|l| !l.starts_with("velt-units: "))).collect();
+        let out = String::from_utf8_lossy(&out.stdout).into_owned();
+        let fixed = std::fs::read_to_string(&main).unwrap();
+        (served, format!("{out}{}\n{fixed}", err.join("\n")))
+    };
+    let file = "src/main.velt";
+    assert!(said(&["check", file], "auto").0);
+    let perf = ["check", "--perf", file];
+    let fix = ["check", "--perf", "--fix=review", file];
+    let lint = "import type { Package } from \"velt/package\";\n\
+                export const pkg: Package = {\n  name: \"app\",\n  version: \"0.1.0\",\n  \
+                lint: { perf: \"warn\" },\n};\n";
+    let cases = [
+        (&perf[..], "perf(foreach-capture)"),
+        (&fix, "perf(cycle-capable)"),
+        (&["check"], "perf(foreach-capture)"),
+    ];
+    for (args, finding) in cases {
+        if args.len() == 1 {
+            std::fs::write(dir.path().join("package.velt"), lint).unwrap();
+        }
+        let whole = said(args, "off").1;
+        assert!(whole.contains(finding), "{args:?}: {whole}");
+        for units in ["auto", "auto", "always"] {
+            let (served, found) = said(args, units);
+            assert!(!served, "{args:?}: {found}");
+            assert_eq!(found, whole, "{args:?}, {units}");
+        }
+    }
 
     // Another target's std has other modules.
     let other = match cfg!(windows) {
