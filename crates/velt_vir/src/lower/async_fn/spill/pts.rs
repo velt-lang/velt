@@ -2,7 +2,7 @@
 //! address may be stored in `x` or in memory reached through `x`. The sets are sparse: most
 //! locals hold no address, and the ones that do hold a few.
 
-use super::flow::{stmt_acc, term_acc, Acc};
+use super::flow::{Acc, Accesses};
 use crate::vir::{Function, Operand, Place, Proj, Stmt, Terminator};
 
 /// A small set of local indexes, kept sorted.
@@ -87,17 +87,15 @@ fn addr_srcs(pts: &[Set], p: &Place) -> Set {
 /// Points-to sets. `MemCopy`/`MemCopyDyn` copy pointers between the pointed-to locals. Calls
 /// create no such pointers: borrows never escape a Velt callee (no returned references, no
 /// stored borrowed params), and the runtime copies what it keeps (`fut_box`, `spawn`).
-pub(super) fn points_to(f: &Function) -> Vec<Set> {
+pub(super) fn points_to(f: &Function, accs: &Accesses) -> Vec<Set> {
     let mut pts = vec![Set::default(); f.locals.len()];
-    let mut accs = vec![];
     let mut changed = true;
     while changed {
         changed = false;
-        for b in &f.blocks {
-            for st in &b.stmts {
-                accs.clear();
-                stmt_acc(st, &mut accs);
-                changed |= flow(&mut pts, &accs);
+        for (i, b) in f.blocks.iter().enumerate() {
+            let mut units = accs.units(i);
+            for (st, accs) in b.stmts.iter().zip(&mut units) {
+                changed |= flow(&mut pts, accs);
                 if let Stmt::MemCopy {
                     dst: Operand::Copy(d),
                     src: Operand::Copy(s),
@@ -112,11 +110,10 @@ pub(super) fn points_to(f: &Function) -> Vec<Set> {
                     changed |= copy_pointees(&mut pts, d, s);
                 }
             }
-            if !matches!(b.term, Terminator::Call { .. }) {
-                accs.clear();
-                term_acc(&b.term, &mut accs);
-                changed |= flow(&mut pts, &accs);
-            }
+            let term = units
+                .next()
+                .filter(|_| !matches!(b.term, Terminator::Call { .. }));
+            changed |= term.is_some_and(|accs| flow(&mut pts, accs));
         }
     }
     pts

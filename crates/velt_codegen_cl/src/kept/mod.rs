@@ -23,7 +23,6 @@ pub(crate) mod stored;
 
 pub use refs::Refs;
 pub use shape::call_shape;
-pub(crate) use shape::has_out_pointer;
 pub use stored::Stored;
 
 /// Where a build finds the functions compiled before and leaves those it compiles. The caller
