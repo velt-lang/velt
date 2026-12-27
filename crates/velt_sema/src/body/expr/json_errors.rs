@@ -14,6 +14,7 @@ use crate::units::asked::Question;
 use velt_common::Span;
 use velt_syntax::{ast, visit};
 
+use super::proxy_field_errors::{GETTER_THROWS, OWN_GETTER_THROWS, OWN_JSON_THROWS};
 use crate::body::FnCx;
 use crate::defs::{DefInfo, FnSource, ThrowSrc};
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
@@ -55,13 +56,6 @@ impl<'a> visit::Visit<'a> for MayThrow {
         };
     }
 }
-
-/// The bits of `object_copies.trap_proxies` for [`FnCx::find_json_code`]'s answers, over those of
-/// the traps (`proxy_field_errors`): an own `toJSON` that may throw, a getter of an object that
-/// may, and one of an object or a class.
-const OWN_JSON_THROWS: u16 = 1 << 14;
-const OWN_GETTER_THROWS: u16 = 1 << 13;
-const GETTER_THROWS: u16 = 1 << 12;
 
 /// What the code gives objects that `JSON.stringify` runs and that may throw, as the bits above: a
 /// member `toJSON` of an object's own (in an object literal, as a class's field, by an assignment,

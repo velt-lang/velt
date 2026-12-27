@@ -79,6 +79,41 @@ mod tests {
         }
     }
 
+    /// The walk answers each question for itself.
+    #[test]
+    fn each_question_is_answered_on_its_own() {
+        use crate::body::expr::proxy_field_errors::{
+            GETTER_ONLY, GETTER_THROWS, OWN_GETTER_THROWS, OWN_JSON_THROWS, RECEIVERS,
+        };
+        let plain = "function plain(n: number): number { return n; }\n";
+        let ask = |text: &str| {
+            let modules = [module(0, "main", &format!("{plain}{text}"))];
+            let mut cx = Ctx::new(&modules, 0);
+            let f = cx.source_facts();
+            (f.bits, f.only_called.len(), f.wrapped.marked())
+        };
+        assert_eq!(ask(""), (0, 0, 0));
+        for (text, bits) in [
+            ("class A { get a(): number { return 1; } }", GETTER_ONLY),
+            (
+                "class A { get a(): number { throw 1; } set a(n: number) { console.log(n); } }",
+                GETTER_THROWS,
+            ),
+            (
+                "const o = { get a() { throw 1; }, set a(n: number) { console.log(n); } };",
+                GETTER_THROWS | OWN_GETTER_THROWS,
+            ),
+            ("const o = { toJSON() { throw 1; } };", OWN_JSON_THROWS),
+            ("Reflect.get({}, \"a\", {});", RECEIVERS),
+        ] {
+            assert_eq!(ask(text), (bits, 0, 0), "{text}");
+        }
+        let called = "function twice(f: () => number): number { return f() + f(); }";
+        assert_eq!(ask(called), (0, 1, 0));
+        let wraps = "function kept<T>(v: T): T { return v as any as T; }";
+        assert_eq!(ask(wraps), (0, 0, 1));
+    }
+
     /// A module generated in the middle of the check has functions too: what the walk before it found
     /// is no answer about them.
     #[test]

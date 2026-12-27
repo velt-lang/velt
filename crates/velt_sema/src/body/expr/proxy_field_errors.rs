@@ -23,6 +23,37 @@ use crate::defs::{DefInfo, FnKind};
 use crate::hir::{self, DefId};
 use crate::resolve::TyEnv;
 
+/// The bits of [`FnCx::program_facts`]: the lowest are [`TRAPS`]' and [`REFUSING`]'s
+/// (`FnCx::find_traps`), and each other question has one here, so that no two share one.
+///
+/// A `Reflect.get` or `Reflect.set` with a receiver (`literal_receiver`).
+pub(crate) const RECEIVERS: u16 = 1 << 11;
+/// A getter that may throw, of an object or a class (`json_errors`).
+pub(crate) const GETTER_THROWS: u16 = 1 << 12;
+/// A getter that may throw, of an object.
+pub(crate) const OWN_GETTER_THROWS: u16 = 1 << 13;
+/// An object's own `toJSON` that may throw.
+pub(crate) const OWN_JSON_THROWS: u16 = 1 << 14;
+/// A property with only a getter (`getter_only`).
+pub(crate) const GETTER_ONLY: u16 = 1 << 15;
+
+const _: () = {
+    let bits = [
+        RECEIVERS,
+        GETTER_THROWS,
+        OWN_GETTER_THROWS,
+        OWN_JSON_THROWS,
+        GETTER_ONLY,
+    ];
+    let mut taken = (1 << (TRAPS.len() + REFUSING.len())) - 1;
+    let mut i = 0;
+    while i < bits.len() {
+        assert!(taken & bits[i] == 0, "two questions share a bit");
+        taken |= bits[i];
+        i += 1;
+    }
+};
+
 /// [`FnCx::program_facts`] of the program, found if no body asked yet.
 pub(crate) fn settle_program_facts(cx: &mut Ctx) {
     let env = TyEnv::new(cx.root, &[]);

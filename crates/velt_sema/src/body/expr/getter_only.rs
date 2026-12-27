@@ -3,11 +3,8 @@
 
 use velt_syntax::ast;
 
+use super::proxy_field_errors::GETTER_ONLY;
 use crate::body::FnCx;
-
-/// The bit of `object_copies.trap_proxies` for the answer, over those of the traps
-/// (`proxy_field_errors`).
-pub(super) const GETTER_ONLY: u16 = 1 << 15;
 
 impl FnCx<'_, '_> {
     /// Has a class or an object literal of the program's own code a getter without a setter of the

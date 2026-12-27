@@ -14,11 +14,9 @@
 use velt_syntax::ast;
 
 use super::iface_object::Written;
+use super::proxy_field_errors::RECEIVERS;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, TyId, TyKind};
-
-/// The bit of `object_copies.trap_proxies` for [`FnCx::passes_receivers`], below `GETTER_ONLY`'s.
-const RECEIVERS: u16 = 1 << 14;
 
 /// The names of the hidden fields start with these (as a private field's, so that no key, copy or
 /// text of the literal has them).
@@ -93,9 +91,8 @@ impl FnCx<'_, '_> {
     }
 }
 
-/// Finds a `Reflect.get(o, k, receiver)` or `Reflect.set(o, k, v, receiver)`, or one with a
+/// Looks for a `Reflect.get(o, k, receiver)` or `Reflect.set(o, k, v, receiver)`, or one with a
 /// spread, which may give it.
-/// Looks for a `Reflect.get` or `Reflect.set` with a receiver.
 #[derive(Default)]
 pub(super) struct Find(bool);
 

@@ -308,6 +308,12 @@ impl<'a> Visit<'a> for Found<'a> {
 }
 
 impl Wrapped {
+    /// How many parameters are marked.
+    #[cfg(test)]
+    pub(crate) fn marked(&self) -> usize {
+        self.marked.len()
+    }
+
     /// The functions that may give back a wrapper: those that make one, and those that name one of
     /// these, by any of its names.
     pub(crate) fn of(found: Found, std: FxHashSet<FileId>) -> Self {
