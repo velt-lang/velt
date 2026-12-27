@@ -1,0 +1,115 @@
+// check: no leaks
+// An object that only a variable held, and a closure of the object captured the variable: nothing ever
+// released the object itself, only the variable, so that is where the collector learns of it.
+class Item {
+  constructor(public f: () => number, public n: number) {}
+}
+
+class Special extends Item {
+  extra: string[] = ["x"];
+}
+
+class Timer {
+  ticks = 0;
+  #onTick: () => void;
+  constructor(onTick: () => void) {
+    this.#onTick = onTick;
+  }
+  tick(): void {
+    this.ticks++;
+    this.#onTick();
+  }
+}
+
+function own(i: number): number {
+  const a = new Item(() => a.n, i);
+  return a.f();
+}
+
+function later(i: number): number {
+  let a: Item | null = null;
+  a = new Item(() => (a === null ? 0 : a.n), i);
+  return a.f();
+}
+
+function timer(): number {
+  const t = new Timer(() => {
+    if (t.ticks > 2) {
+      done = t.ticks;
+    }
+  });
+  let done = 0;
+  while (done === 0) {
+    t.tick();
+  }
+  return done;
+}
+
+function derived(i: number): number {
+  const s: Item = new Special(() => s.n + (s instanceof Special ? s.extra.length : 0), i);
+  return s.f();
+}
+
+function pair(i: number): number {
+  const a = new Item(() => b.n, i);
+  const b = new Item(() => a.n, i + 1);
+  return a.f() * b.f();
+}
+
+function replaced(i: number): number {
+  let a: Item | null = null;
+  a = new Item(() => (a === null ? 0 : a.n), i);
+  a = new Item(() => (a === null ? 0 : a.n + 1), i);
+  return a.f();
+}
+
+function outlives(i: number): () => number {
+  const a = new Item(() => a.n, i);
+  return () => a.f() + a.n;
+}
+
+function loop(n: number): number {
+  let sum = 0;
+  for (let k = 0; k < n; k++) {
+    const a = new Item(() => a.n + k, k);
+    sum += a.f();
+  }
+  return sum;
+}
+
+async function waits(i: number): Promise<number> {
+  const a = new Item(() => a.n, i);
+  await Promise.resolve();
+  return a.f();
+}
+
+function never(i: number): number {
+  let a: Item | null = null;
+  const f = (): number => (a === null ? i : a.n);
+  const n = f();
+  if (i < 0) {
+    a = new Item(f, i);
+  }
+  return n;
+}
+
+function thrown(i: number): number {
+  try {
+    const a = new Item(
+      () => {
+        throw new Error(`n ${a.n}`);
+      },
+      i,
+    );
+    return a.f();
+  } catch (e) {
+    return e instanceof Error ? e.message.length : -1;
+  }
+}
+
+let sum = 0;
+for (let i = 0; i < 300; i++) {
+  sum += own(i) + later(i) + timer() + derived(i) + pair(i) + replaced(i) + never(i) + thrown(i);
+  sum += outlives(i)() + (await waits(i));
+}
+console.log(sum, loop(100));

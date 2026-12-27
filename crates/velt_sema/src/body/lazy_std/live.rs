@@ -77,7 +77,7 @@ pub(crate) struct Live {
     impl_methods_of: usize,
     /// The implementations, `all_methods` and `texts_generic` when
     /// [`class_methods::open_methods`] last ran.
-    methods_opened: Option<(usize, bool, bool)>,
+    methods_opened: Option<(usize, bool, bool, bool)>,
     /// The operand types of the text conversions in live code ([`class_methods::note_texts`]).
     text_types: FxHashSet<TyId>,
     /// One of them holds a type parameter: every class's `toString()` is live.
@@ -192,6 +192,8 @@ enum Gate {
     /// a type parameter): lowering calls `velt/sync/epoch` only for those
     /// ([`roots::ref_atomic`]). An `Atomic` of a number or a `bool` needs none of it.
     RefAtomic,
+    /// Besides one of the others an `any`: lowering calls the function for such a value held as one.
+    AndDynamic,
 }
 
 /// What walking live code found.
@@ -408,6 +410,7 @@ fn walk_set(cx: &mut Ctx) {
             if !cx.lazy.live.waiting.contains(&d) {
                 super::check_found(cx, d);
             }
+            guards::read_members(cx, d);
             let start = w.start();
             let (thrown, refs) = (w.thrown.len(), w.refs.len());
             let (formats, targs, prints) = (w.formats.len(), w.targs.len(), w.prints.len());
@@ -604,10 +607,13 @@ fn open_gates(cx: &mut Ctx) {
         Gate::Iface(d) => live.ifaces.contains(&d),
         Gate::Kind(bit) => live.kinds & bit != 0,
         Gate::RefAtomic => live.ref_atomic,
+        Gate::AndDynamic => false,
     };
+    let dynamic = live.kinds & DYNAMIC != 0;
+    let waits = |g: &Gate| matches!(g, Gate::AndDynamic) && !dynamic;
     let (now, still): (Vec<_>, Vec<_>) = gated
         .into_iter()
-        .partition(|(_, gates)| gates.iter().any(open));
+        .partition(|(_, gates)| gates.iter().any(open) && !gates.iter().any(waits));
     cx.lazy.live.gated = still;
     for (d, _) in now {
         mark(cx, d);
@@ -733,6 +739,8 @@ mod own_json;
 mod std_uses;
 pub(crate) use std_uses::{mark_hooks, note_facts, note_new_facts, walk_again};
 
+#[path = "live_changes.rs"]
+mod changes;
 #[path = "live_collections.rs"]
 mod collections;
 #[path = "live_constructs.rs"]
@@ -743,6 +751,8 @@ mod defs;
 mod dynamic;
 #[path = "live_extra_keys.rs"]
 mod extra_keys;
+#[path = "live_guards.rs"]
+mod guards;
 #[path = "live_impls.rs"]
 mod impls;
 #[path = "live_kept.rs"]

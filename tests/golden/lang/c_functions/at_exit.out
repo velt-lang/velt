@@ -1,0 +1,3 @@
+on a thread of C's 2: SyntaxError
+0 0 3: SyntaxError
+at exit 1: SyntaxError

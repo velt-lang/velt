@@ -21,6 +21,35 @@ use super::Boxing;
 use crate::lower::record;
 use crate::lower::Cx;
 
+impl Boxing {
+    /// Adds what `b` has of what [`Cx::trace_facts`] notes, in its order.
+    pub(in crate::lower) fn add_traced(&mut self, b: &Boxing) {
+        let o = record::between();
+        let mut envs = self.env_traced.whole(o).clone();
+        for (key, closures) in b.env_traced.whole(o) {
+            let of = envs.entry(key.clone()).or_default();
+            of.extend(closures.iter().cloned());
+            of.sort_by_key(|(d, ts)| (d.0, ts.iter().map(|t| t.0).collect::<Vec<_>>()));
+            of.dedup();
+        }
+        self.closures_traced.set(!envs.is_empty());
+        self.env_traced.set(envs);
+        let mut classes = self.built_classes.whole(o).clone();
+        classes.extend(b.built_classes.whole(o));
+        classes.sort_by_key(|t| t.0);
+        classes.dedup();
+        self.built_classes.set(classes);
+        let mut tables = self.iface_traced.whole(o).clone();
+        for (i, impls) in b.iface_traced.whole(o) {
+            let of = tables.entry(*i).or_default();
+            of.extend(impls);
+            of.sort_by_key(|&(index, t)| (index, t.0));
+            of.dedup();
+        }
+        self.iface_traced.set(tables);
+    }
+}
+
 impl Cx<'_> {
     /// Record that values of `t` are weak keys or weak map values.
     pub(in crate::lower) fn note_weak_seed(&mut self, t: TyId) {
@@ -46,6 +75,9 @@ impl Cx<'_> {
     /// Record that dynamic values hold values of the concrete type `t` (an `any` table).
     pub(in crate::lower) fn note_dyn_type(&mut self, t: TyId) {
         self.facts.dyn_types.insert(t);
+        if matches!(self.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_)) {
+            self.facts.fn_held.set();
+        }
     }
 
     /// Fill `Boxing::any_held` from the `any` tables this pass built.
@@ -140,6 +172,9 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return vec![];
         };
+        if b.is_none() {
+            self.asks_early(crate::lower::late_answers::traces::Early::Hierarchy(t));
+        }
         record::answer("hierarchy", t, |o| {
             let built = b.unwrap_or(&self.boxing).built_classes.whole(o).clone();
             (built.into_iter())
@@ -213,6 +248,21 @@ impl Cx<'_> {
         out
     }
 
+    /// What the trace glue asks about values whose static type doesn't say what they hold, as the
+    /// pass has made it so far, into `next`: the closures of each function type, and the classes and
+    /// the implementations that have a table.
+    pub(in crate::lower) fn trace_facts(&mut self, next: &mut Boxing) {
+        next.env_traced.set(self.closures_by_key());
+        let traced = !next.env_traced.whole(record::between()).is_empty();
+        next.closures_traced.set(traced);
+        let mut classes: Vec<TyId> = (self.facts.vtable_types.iter().copied())
+            .filter(|&t| self.is_class(t))
+            .collect();
+        classes.sort_by_key(|t| t.0);
+        next.built_classes.set(classes);
+        next.iface_traced.set(self.iface_tables());
+    }
+
     /// Fill `next`'s weak-capable types from this pass's seeds.
     pub(super) fn close_weak(&mut self, next: &mut Boxing) {
         // In a program with weak maps, the trace glue looks into the environments of the
@@ -224,19 +274,7 @@ impl Cx<'_> {
         // releases stay plain, and a transfer asks through them what holds a closure (std's
         // transfer_held.velt): nothing is weakly held for either.
         if next.weak_graph.get() || self.collects_cycles() || self.watches_closures() {
-            next.env_traced.set(self.closures_by_key());
-            let traced = !next.env_traced.whole(record::between()).is_empty();
-            next.closures_traced.set(traced);
-        }
-        // What the trace glue asks of an object whose static type doesn't say its class, also in a
-        // program with the cycle collector or a closure a transfer may report.
-        if next.weak_graph.get() || self.collects_cycles() || self.watches_closures() {
-            let mut classes: Vec<TyId> = (self.facts.vtable_types.iter().copied())
-                .filter(|&t| self.is_class(t))
-                .collect();
-            classes.sort_by_key(|t| t.0);
-            next.built_classes.set(classes);
-            next.iface_traced.set(self.iface_tables());
+            self.trace_facts(next);
         }
         if next.weak_graph.get() {
             let envs = !next.env_traced.whole(record::between()).is_empty();

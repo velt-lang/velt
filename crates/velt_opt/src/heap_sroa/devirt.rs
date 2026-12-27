@@ -15,15 +15,19 @@
 //!   fill but the one right after an allocation covers it;
 //! - the calls given the object are calls through its class's vtable or through a function
 //!   value, and only `new` writes an object's vtable: no method or function changes it (the
-//!   contract in docs/internals/contracts/rt_abi.md, "The vtable word").
+//!   contract in docs/internals/contracts/rt_abi.md, "The vtable word"), but for an object that is
+//!   disposed of while something holds it, whose table is another for its drop alone: which reads
+//!   stay `S` then is told by `second_table`.
 
+use rustc_hash::FxHashSet;
 use velt_vir::vir::{
     Callee, Const, Function, Local, Operand, Place, Proj, Rvalue, StaticId, Stmt, Terminator, Ty,
 };
 
+use super::second_table::Reads;
 use super::webs::{moved, Webs};
 use super::Allocator;
-use crate::visit::{stmt_operands, stmt_operands_mut, term_operands_mut};
+use crate::visit::{stmt_operands, stmt_operands_mut, term_operands, term_operands_mut};
 
 #[cfg(test)]
 thread_local! {
@@ -85,22 +89,62 @@ pub(super) fn run(allocator: Allocator, func: &mut Function, webs: &Webs) -> boo
             }
         }
     }
+    let kept = second_tables(allocator, func, &vtable_of);
     let mut changed = false;
     let mut fold = |op: &mut Operand| {
         let Operand::Copy(p) = op else { return };
-        let first = matches!(p.proj.as_slice(), [Proj::Deref(Ty::Agg(_)), Proj::Field(0)]);
-        if let (true, Some(s)) = (first, groups(p.local, &vtable_of)) {
+        if let (true, Some(s)) = (is_first(p), groups(p.local, &vtable_of)) {
             *op = Operand::Const(Const::Static(s), Ty::Ptr);
             changed = true;
         }
     };
-    for block in &mut func.blocks {
-        for s in &mut block.stmts {
-            stmt_operands_mut(s, &mut fold);
+    for (bi, block) in func.blocks.iter_mut().enumerate() {
+        let end = block.stmts.len();
+        for (i, s) in block.stmts.iter_mut().enumerate() {
+            if !kept.contains(&(bi, i)) {
+                stmt_operands_mut(s, &mut fold);
+            }
         }
-        term_operands_mut(&mut block.term, &mut fold);
+        if !kept.contains(&(bi, end)) {
+            term_operands_mut(&mut block.term, &mut fold);
+        }
     }
     changed
+}
+
+/// Is `p` the first field of the object a local points to?
+fn is_first(p: &Place) -> bool {
+    matches!(p.proj.as_slice(), [Proj::Deref(Ty::Agg(_)), Proj::Field(0)])
+}
+
+/// The statements (block, index; a terminator's is the number of statements) whose read of an
+/// object's first field may find its class's second table.
+fn second_tables(
+    allocator: Allocator,
+    func: &Function,
+    vtable_of: &[Option<StaticId>],
+) -> FxHashSet<(usize, usize)> {
+    let mut kept = FxHashSet::default();
+    for &c in allocator.changing {
+        let ours = |l: Local| vtable_of.get(l.0 as usize) == Some(&Some(c.table));
+        if !(0..vtable_of.len() as u32).any(|l| ours(Local(l))) {
+            continue;
+        }
+        let first = |p: &Place| is_first(p) && ours(p.local);
+        let reads = Reads::of(func, c, &first, &ours);
+        for (bi, block) in func.blocks.iter().enumerate() {
+            let mut see = |at: usize, s: Option<&Stmt>, op: &Operand| {
+                if matches!(op, Operand::Copy(p) if first(p)) && !reads.known(s) {
+                    kept.insert((bi, at));
+                }
+            };
+            for (i, s) in block.stmts.iter().enumerate() {
+                stmt_operands(s, &mut |op| see(i, Some(s), op));
+            }
+            term_operands(&block.term, &mut |op| see(block.stmts.len(), None, op));
+        }
+    }
+    kept
 }
 
 /// Whether `stmts`, the block after an allocation, store `vtable` into the object's first field
