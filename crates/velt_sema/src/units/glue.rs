@@ -47,6 +47,33 @@ pub(crate) fn may_check_again(cx: &Ctx, d: DefId) -> bool {
         || cx.unit_sums.typed_throws.contains_key(&d)
 }
 
+impl Ctx<'_> {
+    /// Library function `d`, whose body is being checked, dispatches over the program's classes: it is
+    /// the program's glue.
+    pub(crate) fn note_dispatch(&mut self, d: DefId) {
+        self.glue_bodies.insert(d);
+        if self.units_stage == super::Stage::Std {
+            self.unit_sums.dispatches.insert(d);
+        }
+    }
+}
+
+/// The program has more modules of std than when the bodies of `Ctx::unit_glue` were checked: those
+/// that depend on it are to be checked again. A dispatch does, over the classes of those modules, and
+/// so may what a body asked (`asked`). A body that is glue for its calls through `any` alone
+/// does not: whether they throw is told by the program's own code (`throws::any_calls`).
+fn forget_for_modules(cx: &mut Ctx, asked: &[DefId]) {
+    let stays = |d: &DefId| {
+        cx.glue_bodies.contains(d)
+            && !cx.unit_sums.dispatches.contains(d)
+            && asked.binary_search(d).is_err()
+    };
+    let mut kept: FxHashSet<DefId> = cx.unit_glue.iter().copied().filter(stays).collect();
+    let closures: Vec<DefId> = kept.iter().flat_map(|&d| closures_of(cx, d)).collect();
+    kept.extend(closures.into_iter().filter(|c| cx.unit_glue.contains(c)));
+    cx.unit_glue = kept;
+}
+
 /// Where the declaration is whose body `source` has.
 fn address(source: FnSource) -> usize {
     match source {
@@ -63,7 +90,7 @@ pub(super) fn check(cx: &mut Ctx, app: u32) {
 }
 
 /// [`check`]; `again`: a body checked already is checked again when the walk loads more std
-/// modules (the dispatches are over the classes of those), else only the bodies the walk
+/// modules and it depends on them ([`forget_for_modules`]), else only the bodies the walk
 /// reaches anew are. Whether any was checked.
 fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
     let asked = super::asked::answered_otherwise(cx);
@@ -100,7 +127,7 @@ fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
         let live = crate::body::lazy_std::units_live_set(cx);
         if again && cx.lazy.units_loaded_memo != loaded {
             loaded = cx.lazy.units_loaded_memo.clone();
-            cx.unit_glue.clear();
+            forget_for_modules(cx, &asked);
         }
         let reached: Vec<DefId> = (glue.iter().copied())
             .filter(|d| live.contains(d) && !cx.unit_glue.contains(d))
