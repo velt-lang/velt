@@ -122,7 +122,7 @@ fn closures_into_a_deep_chain(functions: usize, from: &[usize]) -> String {
 }
 
 /// More calls than fit the stack of a check, one in another.
-const DEEP: usize = 16_000;
+const DEEP: usize = 80_000;
 
 /// A chain of calls longer than the stack: the walk that reaches its end keeps nothing of the way
 /// there, so those after it don't go down that far again.
