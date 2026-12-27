@@ -174,4 +174,20 @@ fn errors_in_a_package_of_another_release_end_with_what_to_change() {
     let through = "note: `http-server`, which `between` needs, is the package of velt v0.1.0, and \
                    this is velt v0.2.0: name a `between` made for velt v0.2.0 in package.velt\n";
     assert!(said.contains(through), "{said}");
+
+    // Named in the workspace's file, for its members.
+    let ws = dir.join("ws");
+    put(
+        &ws.join("velt.workspace.velt"),
+        &format!(
+            "export const workspace: Workspace = {{ members: [\"*\"], dependencies: {{ {} }} }};\n",
+            at("v0.1.0")
+        ),
+    );
+    manifest(&ws.join("app"), "app", "\"http-server\": \"workspace\"");
+    put(&ws.join("app/src/main.velt"), PROGRAM);
+    let (code, said) = velt(&ws.join("app"), &home, "v0.2.0", &["check"]);
+    assert_eq!(code, Some(1), "{said}");
+    let there = last.replace("in package.velt", "in velt.workspace.velt");
+    assert!(said.contains(&there), "{said}");
 }
