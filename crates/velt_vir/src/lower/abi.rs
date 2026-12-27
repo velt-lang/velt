@@ -120,7 +120,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             part_stores: None,
             plain_tuples: FxHashSet::default(),
             instance: None,
-            transfer_call: false,
+            spawning: Default::default(),
             proxy_recv: None,
             super_call: false,
             tla_site: None,
