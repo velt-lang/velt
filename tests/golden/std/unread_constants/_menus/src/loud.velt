@@ -1,0 +1,8 @@
+// A constant whose evaluation shows is evaluated, read or not.
+function said(what: string): { what: string } {
+  console.log("said", what);
+  return { what };
+}
+
+const Loud = said("menus");
+export const Louder = { Loud };
