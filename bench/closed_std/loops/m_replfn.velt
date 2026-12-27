@@ -1,0 +1,11 @@
+function main() {
+  const s = "the year 2024 and 1999, then 7 more and 12-34".repeat(4);
+  let n = 0;
+  const re = /(\d+)-?(\d*)/g;
+  const one = /(\d+)-?(\d*)/;
+  for (let i = 0; i < 40000; i++) {
+    n += s.replace(re, (m) => m + "!").length;
+  }
+  console.log(n);
+}
+main();

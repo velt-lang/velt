@@ -1,0 +1,2 @@
+cd /home/user/b9; for n in $*; do for c in base rf; do i=/dev/null; [ $n = regex-redux ] && i=sp/f1; [ $c = base ] && [ -s sp/$n.base.ins ] && continue; (VELT_THREADS=1 valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null sp/$n.$c < $i 2>&1 >/dev/null | awk '/I *refs:/{gsub(",","",$NF);print $NF}' > sp/$n.$c.ins) & [ $(jobs -r | wc -l) -ge 4 ] && wait -n; done; done; wait
+for n in $*; do awk -v n=$n 'NR==1{a=$1}NR==2{printf "%-15s %8.1f M -> %8.1f M %+.2f%%\n",n,a/1e6,$1/1e6,($1/a-1)*100}' sp/$n.base.ins sp/$n.rf.ins; done

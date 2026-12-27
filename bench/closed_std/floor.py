@@ -4,7 +4,7 @@ import sys; NN,KIND,PROGS,TG=int(sys.argv[1]),sys.argv[2],sys.argv[3].split(',')
 import os,glob; D='/home/user/b9'; R=glob.glob(D+'/r060/*/bin/velt')[0]
 os.environ['SIDES']=os.environ.get('SIDES') or f'0.6.0={R} 0.6.0b={R} '+' '.join(f'{x}={D}/pk/{x}/bin/velt' for x in ('base','A','B','all'))
 exec(open(D+'/bench.py').read().replace("if __name__=='__main__': main()",'')); import random
-P['replace']=('small/replace.velt',0); L=list(SIDES); CUT=('A','B','all','sig'); stamp=str(int(time.time()))[-6:]
+P.update({k:(f'small/{k}.velt',0) for k in ('replace','throw','caught')}); L=list(SIDES); CUT=('A','B','all','sig'); stamp=str(int(time.time()))[-6:]
 e0=env
 def env(c,p,stats=False):
     e=e0(c,p,stats); e.pop('VELT_UNITS_SAY',None)
