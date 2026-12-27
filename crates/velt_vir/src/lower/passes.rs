@@ -165,6 +165,8 @@ pub(super) fn lower_program_kept<'h>(
         lower_profile::start_pass();
         let pass_start = std::time::Instant::now();
         let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
+        // Before anything asks what throws: instances that share a body have one answer.
+        cx.shapes.wanted = shape::wanted(opts.shapes);
         // Types are asked for from here on, which depend on what throws.
         cx.counted_missed = std::mem::take(&mut handed.counted_missed);
         let seed = opts.counted_seed.filter(|_| pass == 0);
@@ -197,7 +199,6 @@ pub(super) fn lower_program_kept<'h>(
         cx.report_sites = opts.cycle_sites || (opts.debug_report && debug_counted());
         cx.cycle_facts = cx.report_sites || cx.collects_cycles();
         cx.glue_slots.keep_all = want_seed || glue::demand_off();
-        cx.shapes.wanted = shape::wanted(opts.shapes);
         cx.finds_keys_in_tables = opts.shapes;
         cx.shapes.on = cx.shapes.wanted;
         cx.locs = locs.or_else(|| {

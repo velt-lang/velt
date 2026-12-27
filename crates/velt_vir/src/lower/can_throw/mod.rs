@@ -98,6 +98,8 @@ struct Made {
 pub(super) struct CanThrow {
     /// By definition: does it throw whatever its type arguments are?
     fns: Vec<bool>,
+    /// Do instances of one shape share a body (shape/mod.rs), and so an answer?
+    shapes: bool,
     /// The types of the functions a generic function is given and calls.
     by: FxHashMap<DefId, Vec<TyId>>,
     slots: FxHashSet<(DefId, u32)>,
@@ -154,6 +156,7 @@ impl CanThrow {
         solver.shapes = shapes;
         let mut c = solver.solve(missed);
         c.standing = standing;
+        c.shapes = shapes;
         c
     }
 

@@ -62,6 +62,9 @@ impl Cx<'_> {
 
     pub(in crate::lower) fn can_throw(&mut self, o: Overview<'_>) -> Rc<CanThrow> {
         if let Some(c) = &self.can_throw {
+            if c.shapes != self.shapes.wanted {
+                ice("what can throw was asked before it was known whether shapes are shared");
+            }
             return c.clone();
         }
         let start = std::time::Instant::now();
