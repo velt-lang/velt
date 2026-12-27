@@ -1,6 +1,7 @@
 // `velt update` moves velt's own packages to the release of the velt that runs, and says so.
 
 import { describe, expect, it } from "velt/test";
+import { findPin } from "vpm";
 import { Upstream } from "../../vpm/tests/git/_upstream";
 import { buildProgram } from "../../vpm/tests/support/build_program";
 import { Sandbox } from "./support/sandbox";
@@ -113,5 +114,69 @@ describe("`velt update` and velt's own packages", () => {
       expect(s.read(`ws/${name}/package.velt`)).toBe(app(name, ours("http-server", "v0.7.0")));
     }
     expect(await s.out("ws/two", ["run"])).toBe("new\n");
+  });
+
+  it("raises the velt field too, so that the launcher goes on with this velt", async () => {
+    const repo = releases();
+    const withPin = (pin: string, tag: string): string => app(
+      "app",
+      ours("http-server", tag),
+    ).replace(`version: "0.1.0",`, `version: "0.1.0", velt: "${pin}", // pinned`);
+    const s = await machine(repo, "v0.7.0");
+    s.write("app/src/main.velt", MAIN);
+    s.write("app/package.velt", withPin("0.6", "v0.6.0"));
+    const said = await s.ok("app", ["update"]);
+    expect(said).toContain("Updated `http-server` from v0.6.0 to v0.7.0 in package.velt\n");
+    expect(said).toContain(`Updated \`velt\` from "0.6" to "0.7" in package.velt\n`);
+    expect(s.read("app/package.velt")).toBe(withPin("0.7", "v0.7.0"));
+    expect(findPin(s.path("app"))?.requirement.text).toBe("0.7");
+    expect(await s.ok("app", ["update"])).not.toContain("Updated");
+
+    // An app whose package was moved before, and which can't be built since.
+    s.write("app/package.velt", withPin("0.6", "v0.7.0"));
+    expect(await s.ok("app", ["update"])).toContain(`\`velt\` from "0.6" to "0.7"`);
+    expect(s.read("app/package.velt")).toBe(withPin("0.7", "v0.7.0"));
+
+    // A field that accepts this velt, and one for a newer velt.
+    for (const pin of [">=0.6, <0.8", "0.8"]) {
+      s.write("app/package.velt", withPin(pin, "v0.6.0"));
+      expect(await s.ok("app", ["update"])).not.toContain("`velt`");
+      expect(s.read("app/package.velt")).toBe(withPin(pin, "v0.7.0"));
+    }
+
+    // Without a package of ours nothing asks for this velt.
+    const own = app("app", "").replace(`version: "0.1.0",`, `version: "0.1.0", velt: "0.6",`);
+    s.write("app/package.velt", own);
+    s.write("app/src/main.velt", `console.log("hi");\n`);
+    expect(await s.ok("app", ["update"])).not.toContain("Updated");
+    expect(s.read("app/package.velt")).toBe(own);
+  });
+
+  it("leaves the velt field too when the packages can't be installed", async () => {
+    const s = await machine(releases(), "v0.9.0");
+    const text = app("app", ours("http-server", "v0.6.0")).replace(
+      `version: "0.1.0",`,
+      `version: "0.1.0", velt: "0.6",`,
+    );
+    s.write("app/package.velt", text);
+    s.write("app/src/main.velt", MAIN);
+    expect(await s.fails("app", ["update"])).toContain("v0.9.0");
+    expect(s.read("app/package.velt")).toBe(text);
+  });
+
+  it("raises the velt field of the workspace that its members go by, once", async () => {
+    const s = await machine(releases(), "v0.7.0");
+    const root = (
+      pin: string,
+    ): string => `// all\nexport const workspace: Workspace = { members: ["*"], velt: "${pin}" };\n`;
+    s.write("ws/velt.workspace.velt", root("0.6"));
+    for (const name of ["one", "two"]) {
+      s.write(`ws/${name}/package.velt`, app(name, ours("http-server", "v0.6.0")));
+      s.write(`ws/${name}/src/main.velt`, MAIN);
+    }
+    const said = await s.ok("ws", ["update"]);
+    expect(said.split(`\`velt\` from "0.6" to "0.7" in velt.workspace.velt\n`).length).toBe(2);
+    expect(s.read("ws/velt.workspace.velt")).toBe(root("0.7"));
+    expect(s.read("ws/one/package.velt")).toBe(app("one", ours("http-server", "v0.7.0")));
   });
 });

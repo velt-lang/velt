@@ -43,7 +43,12 @@ export type OlderPackage = {
 };
 
 /** A manifest with the tags of velt's own packages moved, and what there was to say of them. */
-export type ReleaseTags = { text: string; packages: OlderPackage[] };
+export type ReleaseTags = {
+  text: string;
+  packages: OlderPackage[];
+  /** Is one of them at the release's tag now, moved or not? It needs the velt of that release. */
+  atRelease: bool;
+};
 
 /** The version of a release's tag (`v1.2.3`), or null for any other. */
 function releaseOf(tag: string): Version | null {
@@ -71,8 +76,9 @@ export function withReleaseTags(text: string, releaseTag: string): ReleaseTags t
   const packages: OlderPackage[] = [];
   const release = releaseOf(releaseTag);
   if (release == null) {
-    return { text, packages };
+    return { text, packages, atRelease: false };
   }
+  let atRelease = false;
   const changes: Change[] = [];
   try {
     const dependencies = parseManifest(text).get("dependencies");
@@ -83,13 +89,17 @@ export function withReleaseTags(text: string, releaseTag: string): ReleaseTags t
         continue;
       }
       const older = tag.kind == DataKind.Str ? releaseOf(tag.str) : null;
+      const directory = (dep.get("path")?.str ?? name).replace(/^packages\//, "");
+      if (older != null && older.compare(release) == 0 && RELEASED.includes(directory)) {
+        atRelease = true;
+      }
       if (older == null || older.compare(release) >= 0) {
         continue;
       }
-      const directory = (dep.get("path")?.str ?? name).replace(/^packages\//, "");
       const moved = MOVED.get(directory) ?? null;
       if (RELEASED.includes(directory)) {
         changes.push({ lo: tag.span.lo, hi: tag.span.hi, text: stringLiteral(releaseTag) });
+        atRelease = true;
       } else if (moved == null) {
         continue;
       }
@@ -98,5 +108,5 @@ export function withReleaseTags(text: string, releaseTag: string): ReleaseTags t
   } catch (e) {
     throw new VpmError(`${MANIFEST_FILE}: ${(e as Error).message}`);
   }
-  return { text: apply(text, changes), packages };
+  return { text: apply(text, changes), packages, atRelease };
 }
