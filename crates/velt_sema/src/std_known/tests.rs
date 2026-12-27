@@ -383,10 +383,13 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
         !has(&all, "holdsCode") && !has(&all, "throughValue"),
         "{all:?}"
     );
+    let extends = "extend string { shout(): string { return this + \"!\"; } }\nfunction main() { console.log(\"a\".shout()); }";
+    assert_eq!(skipped(extends, &known), Vec::<String>::new());
+    // What std can't come to run changes nothing.
     for (why, src) in [
         (
-            "an `extend` block",
-            "extend string { shout(): string { return this + \"!\"; } }\nfunction main() { console.log(\"a\".shout()); }",
+            "an `extend` block of the program's own class",
+            "class Mine { n = 1; }\nextend Mine { twice(): number { return this.n * 2; } }\nfunction main() { console.log(new Mine().twice()); }",
         ),
         (
             "a C function that is given a function",
@@ -407,15 +410,6 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
         (
             "a C function, and an exported one",
             "import { export as exported, Ptr } from \"velt/ffi\";\ndeclare c(\"c\") function put(p: Ptr<void>): i32;\n@exported(\"mine\") function mine(): void {}\nfunction main() {}",
-        ),
-    ] {
-        assert_eq!(skipped(src, &known), Vec::<String>::new(), "{why}");
-    }
-    // What std can't come to run changes nothing.
-    for (why, src) in [
-        (
-            "an `extend` block of the program's own class",
-            "class Mine { n = 1; }\nextend Mine { twice(): number { return this.n * 2; } }\nfunction main() { console.log(new Mine().twice()); }",
         ),
         (
             "C functions given numbers, pointers and places for them",
