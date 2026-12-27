@@ -1,0 +1,5 @@
+const names = ["Ada", "Linus"];
+console.log("good morning", names.length);
+for (const n of names) {
+  console.log(`hi ${n}`);
+}

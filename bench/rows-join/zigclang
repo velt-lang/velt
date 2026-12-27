@@ -1,0 +1,3 @@
+#!/bin/sh
+# VELT_CLANG for 0.6.0: the clang of the pinned zig ($VELT_ZIG)
+exec "$VELT_ZIG" clang "$@"

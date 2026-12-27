@@ -7,6 +7,7 @@ B={'map_walks':('map_walks',[('r < 200; r++','r < 4000; r++')]),'weakmap_handler
 base={k:os.environ[k] for k in ('PATH','LANG') if k in os.environ}
 def build(c,n,f):
     o=f'{W}/{n}.{c}'; e=dict(base,HOME=f'{D}/H/{c.split("@")[0]}',TMPDIR=D+'/tmp',VELT_ZIG=Z)
+    if c.endswith('z'): e['VELT_CLANG']=D+'/zigclang'
     if '@' in c: e['VELT_STD']=os.environ['STD_'+c.split('@')[1]]
     q=subprocess.run([SIDES[c],'build','--release',f,'-o',o],env=e,capture_output=True,text=True); assert q.returncode==0,(c,n,q.stderr[-1500:]); return o
 def refs(o):

@@ -1,0 +1,11 @@
+import { exists, readFile } from "velt/fs";
+
+async function main() {
+  const path = process.argv[2] ?? "package.velt";
+  if (!(await exists(path))) {
+    console.log("no file");
+    return;
+  }
+  const text = await readFile(path);
+  console.log(text.length, text.split("\n").length);
+}

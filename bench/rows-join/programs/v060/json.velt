@@ -1,0 +1,4 @@
+type Item = { name: string; price: number; tags: string[] };
+const item = JSON.parse<Item>('{"name":"pen","price":2.5,"tags":["a","b"]}');
+console.log(item.name, item.price);
+console.log(JSON.stringify(item));

@@ -1,0 +1,15 @@
+type Seen = { name: string; times: number };
+
+const text = "to be or not to be that is the question";
+const times = new Map<string, number>();
+for (const part of text.toUpperCase().split(" ")) {
+  times.set(part, (times.get(part) ?? 0) + 1);
+}
+const all: Seen[] = [];
+for (const [name, n] of times) {
+  all.push({ name: name.clone(), times: n });
+}
+all.sort((a, b) => b.times - a.times);
+for (const s of all.slice(0, 3)) {
+  console.log(`${s.name}: ${s.times}`);
+}

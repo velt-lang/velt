@@ -1,0 +1,6 @@
+const line = "id=42; name=Ada; id=7";
+const pair = /(\w+)=(\w+)/g;
+for (let m = pair.exec(line); m != null; m = pair.exec(line)) {
+  console.log(m[1], m[2]);
+}
+console.log(/^id/.test(line), line.replace(/;\s*/g, "|"), line.split(/;\s*/).length);
