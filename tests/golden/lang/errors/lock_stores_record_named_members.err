@@ -1,0 +1,2 @@
+lock_stores_record_named_members.velt:17:1
+error: `outside` is still used after `with` stored it in the locked value, which got a copy

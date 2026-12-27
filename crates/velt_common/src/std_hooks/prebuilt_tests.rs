@@ -109,7 +109,8 @@ fn anything_else_is_refused() {
 
 /// Every prebuilt entry passes, its symbol finds it again, and its module is one that
 /// programs load only on demand (a module the prelude loads has nothing to save; the
-/// executor's are the loader's executor modules, `velt_loader` `more.rs`).
+/// executor's are the loader's executor modules, `velt_loader` `more.rs`, and the TLS engine's
+/// come with the TLS client and server).
 #[test]
 fn the_table_s_prebuilt_entries() {
     for (i, h) in HOOKS.iter().enumerate().filter(|(_, h)| h.prebuilt) {
@@ -117,7 +118,8 @@ fn the_table_s_prebuilt_entries() {
         assert_eq!(of_symbol(&symbol(h)), Some(i));
         assert!(
             super::super::ON_DEMAND_MODULES.contains(&h.module().as_str())
-                || object_of(h.module_entry, true) == EXECUTOR,
+                || object_of(h.module_entry, true) == EXECUTOR
+                || TLS_MODULES.contains(&h.module_entry),
             "{}: {} is not loaded on demand",
             h.name,
             h.module()
@@ -203,6 +205,35 @@ fn the_executor_is_one_object() {
         .filter(|h| EXECUTOR_MODULES.contains(&h.module_entry))
     {
         assert!(h.prebuilt, "{}", h.name);
+    }
+}
+
+/// One object serves the TLS engine's modules, in native debug builds only: a release build compiles
+/// the engine into the program, and WebAssembly has no sockets.
+#[test]
+fn the_tls_engine_is_one_object_of_debug_builds() {
+    for m in TLS_MODULES {
+        assert_eq!(object_of(m, false), TLS, "{m}");
+        assert_eq!(for_target(m, false, false), *m == TLS, "{m}");
+        assert!(
+            !for_target(m, true, false) && !for_target(m, true, true),
+            "{m}"
+        );
+        assert!(of_module(m).next().is_some(), "{m}");
+    }
+    assert!(linked_in(TLS, false, false) && !linked_in(TLS, false, true));
+    assert!(linked_in("lang_hooks_process_argv", false, true));
+    let served = of_object(TLS, false, false).count();
+    assert_eq!(
+        served,
+        HOOKS.iter().filter(|h| h.name.starts_with("tls_")).count()
+    );
+    for other in calls_objects(TLS, false) {
+        assert!(
+            for_target(other, false, false) && linked_in(other, false, false),
+            "{other}"
+        );
+        assert!(calls_objects(other, false).is_empty(), "{other}");
     }
 }
 

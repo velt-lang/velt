@@ -7,6 +7,7 @@
 // ClientKeyExchange, Finished and request records as the capture did, whose master secret matched
 // the server's key log; and it must accept OpenSSL's ChangeCipherSpec and Finished, and open its
 // reply. Run by `velt test std/`.
+import { ClientHandshake } from "velt/net/tls/client_handshake";
 import { x25519PublicKey } from "velt/crypto/x25519";
 import { hexDecode, hexEncode } from "velt/encoding/hex";
 import { IoError } from "velt/io/error";
@@ -421,19 +422,21 @@ async function replay(trace: string[], server: string, chunk: usize = 1000000): 
   const out = new Outcome();
   try {
     const e = new TlsEngine(t);
-    await e.handshake(
-      {
-        random: hexDecode("5a".repeat(32)),
-        sessionId: hexDecode("3c".repeat(32)),
-        publicKey: x25519PublicKey(hexDecode(X25519_PRIVATE)),
-        serverName: "",
-        alpn: [],
-        fixed: hexDecode(trace[0]),
-        fixedRetry: null,
-        suites: SUITES.slice(),
-        retryKey: hexDecode(P256_PRIVATE),
-      },
-      hexDecode(X25519_PRIVATE),
+    await e.connect(
+      new ClientHandshake(
+        {
+          random: hexDecode("5a".repeat(32)),
+          sessionId: hexDecode("3c".repeat(32)),
+          publicKey: x25519PublicKey(hexDecode(X25519_PRIVATE)),
+          serverName: "",
+          alpn: [],
+          fixed: hexDecode(trace[0]),
+          fixedRetry: null,
+          suites: SUITES.slice(),
+          retryKey: hexDecode(P256_PRIVATE),
+        },
+        hexDecode(X25519_PRIVATE),
+      ),
     );
     const s = new TlsStream(e);
     await s.write(REQUEST);
@@ -720,19 +723,21 @@ describe("the TLS 1.2 client against OpenSSL", () => {
       const trace = aes128Trace();
       const t = new Playback(hexDecode(trace[1]), 1000000);
       const e = new TlsEngine(t);
-      await e.handshake(
-        {
-          random: hexDecode("5a".repeat(32)),
-          sessionId: hexDecode("3c".repeat(32)),
-          publicKey: x25519PublicKey(hexDecode(X25519_PRIVATE)),
-          serverName: "",
-          alpn: [],
-          fixed: hexDecode(trace[0]),
-          fixedRetry: null,
-          suites: SUITES.slice(),
-          retryKey: hexDecode(P256_PRIVATE),
-        },
-        hexDecode(X25519_PRIVATE),
+      await e.connect(
+        new ClientHandshake(
+          {
+            random: hexDecode("5a".repeat(32)),
+            sessionId: hexDecode("3c".repeat(32)),
+            publicKey: x25519PublicKey(hexDecode(X25519_PRIVATE)),
+            serverName: "",
+            alpn: [],
+            fixed: hexDecode(trace[0]),
+            fixedRetry: null,
+            suites: SUITES.slice(),
+            retryKey: hexDecode(P256_PRIVATE),
+          },
+          hexDecode(X25519_PRIVATE),
+        ),
       );
       // The Finished went at sequence number 0: one more record, then the limit.
       e.out.writeLimit = 2;

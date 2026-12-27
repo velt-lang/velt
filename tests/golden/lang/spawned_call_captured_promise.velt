@@ -1,0 +1,237 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=8
+// An async closure that captured a promise, called for a task (#7486): the task awaits the promise,
+// also where the one that made it is done with it. By itself, in a record, a tuple or a class, as an
+// `any` or `unknown`, as an optional variable, a task's own or a `sleep`; settled, pending and rejecting; awaited by several tasks, and by both sides.
+type R = { p: Promise<number>; n: number };
+
+async function soon(n: number): Promise<number> {
+  await yieldNow();
+  return n;
+}
+
+async function later(n: number): Promise<number> {
+  await sleep(1);
+  return n;
+}
+
+async function fails(n: number): Promise<number> {
+  await sleep(1);
+  throw new Error(`failed ${n}`);
+}
+
+class Held {
+  constructor(public p: Promise<number>) {}
+}
+
+class Loose {
+  v: unknown = null;
+}
+
+function made(p: Promise<number>): (k: number) => Promise<number> {
+  return async (k) => (await p) + k;
+}
+
+function generic<T>(p: Promise<T>): (k: number) => Promise<string> {
+  return async (k) => `${await p} ${k}`;
+}
+
+type Call = (k: number) => Promise<number>;
+
+// Handed on by the task it was given to.
+async function on(run: Call): Promise<number> {
+  return await spawn(run(1));
+}
+
+async function onHeld(run: Call, p: Promise<number>): Promise<number> {
+  const n = await spawn(run(1));
+  return n + (await p);
+}
+
+async function onTwice(run: Call): Promise<number> {
+  return await spawn(on(run));
+}
+
+async function text(p: Promise<string[]>, k: number): Promise<string[]> {
+  return [...(await p), `${k}`];
+}
+
+async function onText(run: (k: number) => Promise<string[]>): Promise<string[]> {
+  return await spawn(run(1));
+}
+
+async function words(n: number): Promise<string[]> {
+  await sleep(1);
+  return [`w${n}`, `v${n}`];
+}
+
+async function main(): Promise<void> {
+  {
+    const p = later(1);
+    const run = async (k: number): Promise<number> => (await p) + k;
+    console.log("pending", await spawn(run(1)));
+  }
+  {
+    const p = Promise.resolve(2);
+    const run = async (): Promise<number> => await p;
+    console.log("settled", await spawn(run()));
+  }
+  {
+    const p = soon(3);
+    const run = async (k: number): Promise<number> => (await p) + k;
+    const t = spawn(run(1));
+    console.log("awaited here too", await t, await p);
+  }
+  {
+    const p = later(4);
+    const run = async (k: number): Promise<number> => (await p) + k;
+    const all = [spawn(run(1)), spawn(run(2)), spawn(run(3))];
+    console.log("several tasks", (await Promise.all(all)).join());
+  }
+  console.log("made for it", await spawn(made(later(5))(1)), await spawn(made(soon(5))(2)));
+  console.log(
+    "generic",
+    await spawn(generic(Promise.resolve("a"))(1)),
+    await spawn(generic(soon(6))(2)),
+  );
+  {
+    const r: R = { p: later(7), n: 1 };
+    const run = async (k: number): Promise<number> => (await r.p) + r.n + k;
+    console.log("record", await spawn(run(1)));
+  }
+  {
+    const t: [Promise<number>, number] = [soon(8), 1];
+    const run = async (k: number): Promise<number> => (await t[0]) + t[1] + k;
+    console.log("tuple", await spawn(run(1)));
+  }
+  {
+    const h = new Held(later(1));
+    const run = async (k: number): Promise<number> => (await h.p) + k;
+    console.log("class", await spawn(run(1)));
+  }
+  {
+    const b = new Loose();
+    b.v = later(2);
+    const run = async (k: number): Promise<number> => (await (b.v as Promise<number>)) + k;
+    console.log("unknown in a class", await spawn(run(1)));
+  }
+  {
+    const p: any = later(3);
+    const run = async (k: number): Promise<number> => (await p) + k;
+    console.log("any", await spawn(run(1)));
+  }
+  {
+    const p: unknown = Promise.resolve(4);
+    const run = async (k: number): Promise<number> => (await (p as Promise<number>)) + k;
+    console.log("unknown", await spawn(run(1)));
+  }
+  {
+    const r: { v: any } = { v: soon(5) };
+    const run = async (k: number): Promise<number> => (await r.v) + k;
+    console.log("any in a record", await spawn(run(1)));
+  }
+  {
+    const list = [later(6), soon(7)];
+    const run = async (k: number): Promise<number> => (await list[0]) * 10 + (await list[1]) + k;
+    console.log("list", await spawn(run(1)));
+  }
+  {
+    let p = later(1);
+    p = later(8);
+    const run = async (k: number): Promise<number> => (await p) + k;
+    console.log("assigned", await spawn(run(1)));
+  }
+  {
+    const p = spawn(later(9));
+    const run = async (k: number): Promise<number> => (await p) + k;
+    console.log("a task's", await spawn(run(1)));
+  }
+  {
+    const p = sleep(1);
+    const run = async (k: number): Promise<number> => {
+      await p;
+      return k;
+    };
+    console.log("sleep", await spawn(run(1)));
+  }
+  {
+    const p = Promise.all([later(1), soon(2)]);
+    const run = async (k: number): Promise<number> => (await p)[1] + k;
+    console.log("all", await spawn(run(1)));
+  }
+  {
+    const p = later(1).then((v) => ({ v, list: [v, 2] }));
+    const run = async (k: number): Promise<number> => (await p).list[1] + k;
+    console.log("an object", await spawn(run(1)), await spawn(run(2)));
+  }
+  for (const p of [null, later(9)]) {
+    const run = async (k: number): Promise<number> => (p === null ? 0 : await p) + k;
+    console.log("null or one", await spawn(run(1)));
+  }
+  {
+    const p = later(10);
+    const runs = [async (k: number): Promise<number> => (await p) * k];
+    console.log("function value", await spawn(runs[0](2)));
+  }
+  {
+    const p = later(11);
+    const inner = async (): Promise<number> => await p;
+    const run = async (k: number): Promise<number> => (await inner()) + k;
+    console.log("through a closure", await spawn(run(1)));
+  }
+  {
+    const p = later(12);
+    const run = async (q: Promise<number>): Promise<number> => (await p) + (await q);
+    console.log("given too", await spawn(run(p)));
+  }
+  {
+    const p = fails(1);
+    const run = async (k: number): Promise<number> => (await p) + k;
+    try {
+      console.log(await spawn(run(1)));
+    } catch (e) {
+      console.log("rejected", (e as Error).message);
+    }
+  }
+  {
+    const p = later(13);
+    const q = p;
+    console.log("to a second task", await spawn(on(made(p))), await q);
+  }
+  {
+    const p = soon(14);
+    const q = p;
+    await p;
+    console.log("settled, to a second", await spawn(on(made(p))), await q);
+  }
+  {
+    const p = later(15);
+    const [q, r] = [p, p];
+    console.log("held by the first", await spawn(onHeld(made(p), q)), await r);
+  }
+  {
+    const p = later(16);
+    const q = p;
+    console.log("to a third", await spawn(onTwice(made(p))), await q);
+  }
+  {
+    const p = words(17);
+    const q = p;
+    const run = async (k: number): Promise<string[]> => await text(p, k);
+    console.log("a list", (await spawn(onText(run))).join(), (await q).join());
+  }
+  let sum = 0;
+  const all: Promise<number>[] = [];
+  for (let i = 0; i < 50; i++) {
+    const p = i % 2 === 0 ? soon(i) : later(i);
+    const run = async (k: number): Promise<number> => (await p) + k;
+    all.push(spawn(run(1)));
+  }
+  for (const n of await Promise.all(all)) {
+    sum += n;
+  }
+  console.log("fifty", sum);
+}
+
+main();

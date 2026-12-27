@@ -178,6 +178,8 @@ impl FnLower<'_, '_> {
         self.cx.note_std_use(ASKS);
         let (ret, throws) = (call.2, call.3);
         let fut = self.temp(Ty::Ptr);
+        // Whichever function it is: what follows an answer is on one of two ways.
+        let done_with = self.let_go_now();
         let outer = self.asked_word();
         let outer = Operand::Copy(Place::local(self.copy_to_temp(outer, Ty::U64)));
         let entry = self.as_usize(call.0.clone());
@@ -198,12 +200,17 @@ impl FnLower<'_, '_> {
         // The callee keeps a share of each: the copies are released before the task starts.
         self.push_scope(ScopeKind::Temps);
         let (mut vals, at): (Vec<_>, Vec<usize>) = given.into_iter().unzip();
-        self.transfer_copies(&mut on, &mut vals);
+        self.transfer_copies(&mut on, &mut vals, &done_with);
         let mut out = (vec![], vec![]);
         for ((v, _), i) in vals.into_iter().zip(at) {
             self.push_borrow((args, i), v, spread, None, &mut out);
         }
         let open = Self::open_of(&mut on);
+        // Until the spawn released the rest of what it was given (spawn.rs). A function that is not
+        // async is given nothing for another task.
+        let given: Vec<TyId> = args.iter().map(|a| a.ty).collect();
+        let promises = self.promise_given(on.ty(), &given);
+        self.call_handing(promises);
         let first = self.spawned_first(on);
         // The new task starts from the empty async context (context.rs).
         let context = self.cx.context_frame_ty().is_some();

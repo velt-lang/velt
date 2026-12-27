@@ -13,7 +13,7 @@
 //   sched_wake.velt `schedule`), up to `LEND_MAX` per turn: the sleeper is not woken for them.
 //   The rest, and pinned and anchored ones, go to its inbox, which wakes it. With `WAKE_HELPER`
 //   tasks queued after its turn, it wakes a sleeper, which borrows half (sched_spread.velt
-//   `borrow`). Not while tasks stay on their worker (`E_STAY`).
+//   `borrow`).
 // - Any parking worker may hold the role of the worker that waits for Node's timers
 //   (sched_order_wait.velt `wait`, before this park), one asleep on its word too: its word wait is
 //   timed to the order's time like a reactor wait.
@@ -189,8 +189,7 @@ export function helped(e: usize, g: usize): void {
   const queued = q.len(e);
   q.unlock(e, mode);
   m.swap(e + t.E_QUEUED, queued);
-  // Not while tasks stay on their worker: a helper would borrow nothing (sched_spread.velt).
-  if (queued >= WAKE_HELPER && m.ld(g + t.E_STAY) === 0) {
+  if (queued >= WAKE_HELPER) {
     wakeSleeper(e, g);
   }
 }
@@ -215,8 +214,7 @@ export function turn(e: usize, w: usize, outer: usize): void {
     m.store32(b + io.IO_RLOCK, 0);
     return;
   }
-  // Not while tasks stay on their worker (sched_spread.velt `stay`): no task runs off its home.
-  const lends = w !== e && m.load32(w + t.E_PARK) === 1 && m.ld(t.main() + t.E_STAY) === 0;
+  const lends = w !== e && m.load32(w + t.E_PARK) === 1;
   if (lends) {
     m.st(e + E_LEAD_FOR, w);
     m.st(e + E_LENT, 0);

@@ -92,11 +92,7 @@ function run(
   const cwd = emptyDirectory();
   // Above it git doesn't look for one either.
   extra.set("GIT_CEILING_DIRECTORIES", dirname(cwd));
-  // `-C <repo> --git-dir=.` not `--git-dir=<repo>`: Git for Windows refuses a `--git-dir` path of
-  // about 220 characters or more, which a git dependency in a deep cache reaches. With `-C` the
-  // repository is still named, not discovered, and git in a directory that is no repository with
-  // `--git-dir=.` looks no further, so nothing of the folder velt was started in has a say.
-  const named = repo == null ? [] : ["-C", absolute(repo), "--git-dir=."];
+  const named = repo == null ? [] : [`--git-dir=${absolute(repo)}`];
   try {
     return ran([...SETTINGS, ...named, ...args], { ...environment(extra), input, cwd });
   } finally {
