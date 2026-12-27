@@ -15,8 +15,8 @@ repo=$(pwd)
 out=${2:-$repo/crates/velt_link/startup_order/linux.txt}
 here=$repo/bench/startup_order
 work=$(mktemp -d)
-trap 'kill -- -$pid 2>/dev/null || true; rm -rf "$work"' EXIT
-pid=0
+pid=
+trap '[ -z "$pid" ] || kill -- -$pid 2>/dev/null || true; rm -rf "$work"' EXIT
 port=$((20000 + RANDOM % 20000))
 cat > "$work/package.velt" <<EOF
 import type { Package } from "velt/package";
@@ -44,4 +44,5 @@ curl -sf "http://127.0.0.1:$port/json" > /dev/null
 sleep 5
 kill -TERM -- -$pid
 wait $pid 2>/dev/null || true
+pid=
 python3 -I "$here/order.py" "$work/hello" "$work/lackey.log" "$out"
