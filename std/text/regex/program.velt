@@ -79,6 +79,8 @@ export class Program {
   plain: bool = true;
   /** Capture groups, not counting the whole match. */
   groups: u32 = 0;
+  /** Their names, `""` for one without (engine.velt). */
+  names: string[] = [];
   /** Characters are UTF-16 code units (no `u` flag): a pair of the subject is two. */
   units: bool = false;
   /** Every match starts at the start of the subject (`^` without the `m` flag). */
