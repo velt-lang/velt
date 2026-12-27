@@ -1,4 +1,4 @@
 used again a closure that changes captured `n` went to another task, and the closure is still held by the task that made it: each would change a copy of its own. Return what the task computes and use that, share what changes (a `shared(new Mutex(...))` or an `Atomic`), or keep this work on one task
 given again a closure that changes captured `n` went to another task, and the closure is still held by the task that made it: each would change a copy of its own. Return what the task computes and use that, share what changes (a `shared(new Mutex(...))` or an `Atomic`), or keep this work on one task
 not used again 2
-a copy 11
+at a typed place a closure that changes captured `n` went to another task, and the closure is still held by the task that made it: each would change a copy of its own. Return what the task computes and use that, share what changes (a `shared(new Mutex(...))` or an `Atomic`), or keep this work on one task
