@@ -7,6 +7,14 @@ async function fails() {
     throw new RangeError("no");
 }
 const early = Date.now() > 0;
+function maybe(there) {
+    return there ? three() : null;
+}
+class Three {
+    next() {
+        return three();
+    }
+}
 class Queue {
     last = Promise.resolve();
     ran = 0;
@@ -53,6 +61,15 @@ class Forms {
         three()
     ]);
     unread = three();
+    there = maybe(early);
+    none = maybe(!early);
+    source = new Three();
+    sources = [
+        {
+            next: async ()=>"s"
+        },
+        new Three()
+    ];
     constructor(own){
         this.own = own;
     }
@@ -85,6 +102,7 @@ async function main() {
             console.log(String(e));
         }
         console.log(await f.caught, await f.both);
+        console.log(await f.there, f.none, await f.source.next(), await f.sources[0].next());
     }
     const m = new More("c");
     m.failed.catch(()=>{});

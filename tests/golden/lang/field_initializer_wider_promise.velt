@@ -1,3 +1,4 @@
+// check: no leaks
 // A field's initializer gives a promise of a wider type than the one it makes: the field holds the
 // promise, as the constructor's body would have it.
 async function three(): Promise<number> {
@@ -9,6 +10,20 @@ async function fails(): Promise<number> {
 }
 
 const early = Date.now() > 0;
+
+function maybe(there: boolean): Promise<number> | null {
+  return there ? three() : null;
+}
+
+interface Source<S> {
+  next(): Promise<S>;
+}
+
+class Three implements Source<number> {
+  next(): Promise<number> {
+    return three();
+  }
+}
 
 class Queue {
   private last: Promise<unknown> = Promise.resolve();
@@ -39,6 +54,10 @@ class Forms<T> {
   caught: Promise<unknown> = fails().catch((e) => String(e));
   both: Promise<unknown> = Promise.all([three(), three()]);
   unread: Promise<unknown> = three();
+  there: Promise<unknown> | null = maybe(early);
+  none: Promise<unknown> | null = maybe(!early);
+  source: Source<unknown> = new Three();
+  sources: Source<unknown>[] = [{ next: async () => "s" }, new Three()];
   constructor(public own: T) {}
 }
 
@@ -67,6 +86,7 @@ async function main() {
       console.log(String(e));
     }
     console.log(await f.caught, await f.both);
+    console.log(await f.there, f.none, await f.source.next(), await f.sources[0].next());
   }
   const m = new More("c");
   m.failed.catch(() => {});
