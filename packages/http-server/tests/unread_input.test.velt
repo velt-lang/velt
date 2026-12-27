@@ -6,7 +6,7 @@ import { readDirSync } from "velt/fs";
 import { connect, connectTls, listen, TcpStream } from "velt/net";
 import { platform } from "velt/os";
 import { channel } from "velt/sync";
-import { AbortController } from "velt/task";
+import { AbortController, workerCount } from "velt/task";
 import { afterAll, beforeAll, describe, expect, it } from "velt/test";
 import { NoHttp2 } from "../src/h2/options";
 import { connection, Limits } from "../src/http1/connection";
@@ -237,8 +237,8 @@ describe("connections that wait for their clients to close", () => {
         other!.close();
         most = Math.max(most, descriptors() - before - strangers.length);
       }
-      // The server's ends, and the few the process opens for itself meanwhile.
-      expect(most <= MAX + 8).toBe(true);
+      // The server's ends, and what the process opens for itself meanwhile, on each worker too.
+      expect(most <= MAX + 8 + (workerCount() as number)).toBe(true);
     } finally {
       for (const c of strangers) {
         c.close();
