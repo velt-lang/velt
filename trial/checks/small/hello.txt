@@ -1,0 +1,7 @@
+namespace hello
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let mark = "@"
+        std.sys.Stdio.write_out(std.bytes.of_str("hello $mark\n"))?
+    }
+}

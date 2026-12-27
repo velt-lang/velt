@@ -1,0 +1,25 @@
+namespace words
+fn count_line(line: str, mut counts: Map<str, u64>) {
+    for w in std.text.split_views(line, " ") {
+        if w.len() > 0 {
+            let n = counts.lookup(w) ?? 0
+            counts.insert(move w.to_owned(), n + 1)
+        }
+    }
+}
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let mark = "@"
+        let text = std.sys.Fs.read_text("text.txt")?
+        let counts = Map.new<str, u64>()
+        let lines = std.text.split_views(text, "\n")
+        for line in lines { count_line(line, mut counts) }
+        let all: Vec<(str, u64)> = []
+        for k in counts.keys_view() { all.push((k.clone(), counts.lookup(k) ?? 0)) }
+        all.sort_by { (a: (str, u64), b: (str, u64)) -> std.Ordering => if a.1 != b.1 { b.1.cmp(a.1) } else { a.0.cmp(b.0) } }
+        let out = ""
+        for i in 0..5 { let r = all[i]; let k = r.0.clone(); let n = r.1; out.push("$k $n\n") }
+        out.push("$mark\n")
+        std.sys.Stdio.write_out(std.bytes.of_str(out))?
+    }
+}

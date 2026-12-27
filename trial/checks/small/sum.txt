@@ -1,0 +1,13 @@
+namespace sum
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let mark = "@"
+        let text = std.sys.Fs.read_text("numbers.txt")?
+        let sum: f64 = 0.0
+        for line in std.text.split_views(text, "\n") {
+            if line.len() > 0 { sum = sum + std.num.parse_f64(line)? }
+        }
+        let whole = sum.to_u64()
+        std.sys.Stdio.write_out(std.bytes.of_str("$whole\n$mark\n"))?
+    }
+}

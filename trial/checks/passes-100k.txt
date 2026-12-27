@@ -1,0 +1,187 @@
+velt-sema: round 1 starts: first
+fork-pass: global_this::check_sites | N=1 1.0 | N=2w 1.4 | N=4 2.8 | N=4w 3.0
+fork-pass: fits_made::strip_unmade | N=1 3.6 | N=2w 3.2 | N=4 3.7 | N=4w 3.7
+fork-pass: module_scripts::declare | N=1 1.1 | N=2w 1.6 | N=4 2.8 | N=4w 2.7
+fork-pass: any_defaults::arrows | N=1 1.9 | N=2w 2.2 | N=4 3.3 | N=4w 3.4
+fork-pass: make_dynamic_impls | N=1 1.4 | N=2w 1.7 | N=4 2.8 | N=4w 2.7
+fork-pass: iface_method_values::check | N=1 0.7 | N=2w 1.7 | N=4 3.8 | N=4w 2.6
+fork-pass: any_nested_unions::check | N=1 0.7 | N=2w 1.3 | N=4 2.5 | N=4w 2.4
+fork-pass: check_adapter_writes | N=1 0.7 | N=2w 1.5 | N=4 3.3 | N=4w 2.7
+fork-pass: check_adapted_array_reads | N=1 0.7 | N=2w 1.5 | N=4 2.9 | N=4w 2.9
+fork-pass: absent_fields::check | N=1 0.8 | N=2w 1.4 | N=4 3.0 | N=4w 2.7
+fork-pass: ctor_reads::check | N=1 2.9 | N=2w 2.9 | N=4 3.7 | N=4w 3.7
+fork-pass: undefined_tests::strip_unless_needed | N=1 15.8 | N=2w 15.1 | N=4 8.8 | N=4w 9.8
+fork-pass: fresh_returns::check | N=1 0.7 | N=2w 1.1 | N=4 2.3 | N=4w 2.3
+fork-pass: generic_override_sites::check | N=1 0.5 | N=2w 1.6 | N=4 2.5 | N=4w 2.5
+fork-pass: generic_fns::mark_shared_values | N=1 16.2 | N=2w 13.3 | N=4 11.9 | N=4w 8.2
+fork-pass: any_iface_sites::check | N=1 0.8 | N=2w 1.2 | N=4 2.7 | N=4w 2.5
+fork-pass: added_define_fns::check | N=1 0.7 | N=2w 1.3 | N=4 2.6 | N=4w 2.6
+fork-pass: type_level::instances::reach | N=1 0.8 | N=2w 1.4 | N=4 2.2 | N=4w 2.4
+fork-pass: hooks::check_shapes | N=1 1.6 | N=2w 2.1 | N=4 3.0 | N=4w 2.6
+fork-pass: ownership_passes | N=1 1067.9 | N=2w 767.2 | N=4 774.4 | N=4w 669.7
+fork-pass: ownership::demote_local_closures | N=1 20.7 | N=2w 17.4 | N=4 12.7 | N=4w 14.3
+fork-pass: ownership::infer_local_async | N=1 289.3 | N=2w 311.7 | N=4 262.9 | N=4w 228.6
+fork-pass: ownership::infer_modes | N=1 224.1 | N=2w 120.7 | N=4 84.5 | N=4w 77.5
+fork-pass: throws::infer_all | N=1 55.7 | N=2w 38.0 | N=4 29.3 | N=4w 33.9
+fork-pass: ownership::check_crossing_changes | N=1 33.1 | N=2w 25.4 | N=4 25.6 | N=4w 23.6
+fork-pass: hooks::check_throws | N=1 1.5 | N=2w 1.9 | N=4 2.9 | N=4w 3.5
+fork-pass: record_keys::check_instantiations | N=1 65.4 | N=2w 72.7 | N=4 69.1 | N=4w 55.3
+fork-pass: json::check_json_types | N=1 61.7 | N=2w 54.7 | N=4 52.3 | N=4w 53.3
+fork-pass: undefined_args::check_instantiations | N=1 35.0 | N=2w 39.4 | N=4 34.3 | N=4w 26.9
+fork-pass: ownership::check_leases | N=1 22.7 | N=2w 17.9 | N=4 11.6 | N=4w 11.3
+fork-pass: ownership::soften_moves | N=1 45.8 | N=2w 28.3 | N=4 25.3 | N=4w 25.1
+fork-pass: ownership::validate_moves | N=1 44.1 | N=2w 33.2 | N=4 25.5 | N=4w 20.9
+fork-pass: moves::check_all | N=1 79.7 | N=2w 96.7 | N=4 81.3 | N=4w 69.5
+fork-pass: atomic_copies::check | N=1 20.8 | N=2w 16.6 | N=4 15.4 | N=4w 7.8
+fork-pass: thread_locals::check | N=1 1.0 | N=2w 1.7 | N=4 3.6 | N=4w 3.6
+fork-pass: ownership::check_exclusive | N=1 240.0 | N=2w 154.8 | N=4 179.6 | N=4w 118.5
+fork-pass: ownership::check_boundaries | N=1 69.8 | N=2w 48.9 | N=4 32.0 | N=4w 29.6
+fork-pass: ownership::check_spawned_changes | N=1 15.3 | N=2w 12.1 | N=4 10.4 | N=4w 11.7
+fork-pass: ownership::check_changes_after_handover | N=1 21.5 | N=2w 14.6 | N=4 9.8 | N=4w 10.3
+fork-pass: ownership::check_locked | N=1 49.0 | N=2w 32.4 | N=4 20.7 | N=4w 21.3
+fork-pass: ownership::record_changed_captures | N=1 80.4 | N=2w 58.9 | N=4 72.2 | N=4w 56.0
+fork-pass: ownership::check_many_threads | N=1 28.1 | N=2w 18.2 | N=4 13.6 | N=4w 13.0
+fork-pass: object_copies::check | N=1 2.5 | N=2w 3.3 | N=4 4.8 | N=4w 4.7
+fork-pass: replaced_holders::check | N=1 20.7 | N=2w 16.6 | N=4 15.3 | N=4w 10.7
+fork-pass: gpu::check | N=1 1.2 | N=2w 2.0 | N=4 4.2 | N=4w 4.2
+velt-sema: passes in order (>= 1 ms)
+velt-sema:   rewrite: asserted_targets              21.0 ms
+velt-sema:   rewrite: call_sigs::check              19.9 ms
+velt-sema:   rewrite: call_sigs                      1.3 ms
+velt-sema:   rewrite: generic_arrows                23.1 ms
+velt-sema:   rewrite: overloads                      1.6 ms
+velt-sema:   rewrite: global_this                   18.8 ms
+velt-sema:   rewrite: defined_accessors             20.7 ms
+velt-sema:   rewrite: defined_props                 24.3 ms
+velt-sema:   rewrite: init_this                     40.3 ms
+velt-sema:   rewrite: param_copies                  20.2 ms
+velt-sema:   rewrite: nested_closures               29.9 ms
+velt-sema:   source rewrites                       222.9 ms
+velt-sema:   source scans                           22.2 ms
+velt-sema:   app: collect_app                      134.9 ms
+velt-sema:   app: std_known::plan_unit               1.7 ms
+velt-sema:   bodies: program                        16.5 ms
+velt-sema:   bodies: program                        59.2 ms
+velt-sema:   bodies: program                         1.1 ms
+velt-sema:   bodies: program                         1.0 ms
+velt-sema:   bodies: program                         1.0 ms
+velt-sema:   bodies: program                         1.2 ms
+velt-sema:   bodies: program                        25.8 ms
+velt-sema:   bodies: program                        17.9 ms
+velt-sema:   bodies: program                        49.7 ms
+velt-sema:   app: check_added                     1121.6 ms
+velt-sema:   bodies: std                             4.1 ms
+velt-sema:   bodies: std                             3.1 ms
+velt-sema:   bodies: std                             4.7 ms
+velt-sema:   bodies: std                             4.5 ms
+velt-sema:   bodies: std                            18.3 ms
+velt-sema:   bodies: std                             3.9 ms
+velt-sema:   app: glue::check                      150.6 ms
+velt-sema:   units: app                           1413.3 ms
+velt-sema:   demand::may_reach                       1.4 ms
+velt-sema:   demand::collect                         2.2 ms
+velt-sema:   generated::demand                       5.5 ms
+velt-sema:   generated::phase                       20.1 ms
+velt-sema:   fits_made::strip_unmade                 1.3 ms
+velt-sema:   undefined_tests::strip_unless_needed        4.9 ms
+velt-sema:   generic_fns::mark_shared_values         7.5 ms
+velt-sema:   instantiation_cycles::check             1.9 ms
+velt-sema:   ownership::demote_local_closures       13.1 ms
+velt-sema:   ownership::infer_local_async          350.4 ms
+velt-sema:   ownership::infer_modes                188.5 ms
+velt-sema:   throws::infer_all                      34.4 ms
+velt-sema:   ownership::check_crossing_changes       13.6 ms
+velt-sema:   record_keys::check_instantiations       45.1 ms
+velt-sema:   json::check_json_types                 59.1 ms
+velt-sema:   struct_tuples::check_instantiations        6.1 ms
+velt-sema:   undefined_args::check_instantiations       25.1 ms
+velt-sema:   ownership::check_leases                21.1 ms
+velt-sema:   ownership::soften_moves                21.2 ms
+velt-sema:   ownership::validate_moves              27.2 ms
+velt-sema:   moves::check_all                       63.8 ms
+velt-sema:   ownership::clone_reused                 5.6 ms
+velt-sema:   atomic_copies::check                   13.4 ms
+velt-sema:   ownership::check_exclusive            155.6 ms
+velt-sema:   ownership::check_boundaries            45.2 ms
+velt-sema:   ownership::check_spawned_changes       13.3 ms
+velt-sema:   ownership::check_changes_after_handover       12.3 ms
+velt-sema:   ownership::check_locked                39.5 ms
+velt-sema:   ownership::record_changed_captures       60.3 ms
+velt-sema:   ownership::check_many_threads          17.7 ms
+velt-sema:   weak_threads::check                    16.7 ms
+velt-sema:   ownership_passes                    15597.2 ms
+velt-sema:   fn_hiding::check                        2.8 ms
+velt-sema:   replaced_holders::check                11.6 ms
+velt-sema:   round: first                        28538.4 ms
+velt-sema:   demand::may_reach                       1.9 ms
+velt-sema:   demand::collect                         1.6 ms
+velt-sema:   demand::propagate                       1.2 ms
+velt-sema:   generated::instances                    5.9 ms
+velt-sema:   check                               28854.9 ms
+velt-sema: totals
+velt-sema:   check                               28854.9 ms  x1
+velt-sema:   round: first                        28538.4 ms  x1
+velt-sema:   ownership_passes                    15597.2 ms  x1
+velt-sema:   units: app                           1413.3 ms  x1
+velt-sema:   app: check_added                     1121.6 ms  x1
+velt-sema:   bodies: program                      1078.4 ms  x11395
+velt-sema:   ownership::infer_local_async          350.4 ms  x1
+velt-sema:   source rewrites                       222.9 ms  x1
+velt-sema:   ownership::infer_modes                188.5 ms  x1
+velt-sema:   ownership::check_exclusive            155.6 ms  x1
+velt-sema:   app: glue::check                      150.6 ms  x1
+velt-sema:   app: collect_app                      134.9 ms  x1
+velt-sema:   moves::check_all                       63.8 ms  x1
+velt-sema:   ownership::record_changed_captures       60.3 ms  x1
+velt-sema:   json::check_json_types                 59.1 ms  x1
+velt-sema:   ownership::check_boundaries            45.2 ms  x1
+velt-sema:   record_keys::check_instantiations       45.1 ms  x1
+velt-sema:   rewrite: init_this                     40.3 ms  x1
+velt-sema:   ownership::check_locked                39.5 ms  x1
+velt-sema:   bodies: std                            38.5 ms  x6
+velt-sema:   throws::infer_all                      34.4 ms  x1
+velt-sema:   rewrite: nested_closures               29.9 ms  x1
+velt-sema:   ownership::validate_moves              27.2 ms  x1
+velt-sema:   undefined_args::check_instantiations       25.1 ms  x1
+velt-sema:   rewrite: defined_props                 24.3 ms  x1
+velt-sema:   rewrite: generic_arrows                23.1 ms  x1
+velt-sema:   source scans                           22.2 ms  x1
+velt-sema:   ownership::soften_moves                21.2 ms  x1
+velt-sema:   ownership::check_leases                21.1 ms  x1
+velt-sema:   rewrite: asserted_targets              21.0 ms  x1
+velt-sema:   rewrite: defined_accessors             20.7 ms  x1
+velt-sema:   rewrite: param_copies                  20.2 ms  x1
+velt-sema:   generated::phase                       20.1 ms  x1
+velt-sema:   rewrite: call_sigs::check              19.9 ms  x1
+velt-sema:   rewrite: global_this                   18.8 ms  x1
+velt-sema:   ownership::check_many_threads          17.7 ms  x1
+velt-sema:   weak_threads::check                    16.7 ms  x1
+velt-sema:   ownership::check_crossing_changes       13.6 ms  x1
+velt-sema:   atomic_copies::check                   13.4 ms  x1
+velt-sema:   ownership::check_spawned_changes       13.3 ms  x1
+velt-sema:   ownership::demote_local_closures       13.1 ms  x1
+velt-sema:   ownership::check_changes_after_handover       12.3 ms  x1
+velt-sema:   replaced_holders::check                11.6 ms  x1
+velt-sema:   generic_fns::mark_shared_values         7.5 ms  x1
+velt-sema:   struct_tuples::check_instantiations        6.1 ms  x1
+velt-sema:   generated::instances                    5.9 ms  x1
+velt-sema:   ownership::clone_reused                 5.6 ms  x1
+velt-sema:   generated::demand                       5.5 ms  x1
+velt-sema:   undefined_tests::strip_unless_needed        4.9 ms  x1
+velt-sema:   demand::collect                         3.7 ms  x2
+velt-sema:   demand::may_reach                       3.3 ms  x2
+velt-sema:   fn_hiding::check                        2.8 ms  x1
+velt-sema:   demand::propagate                       2.2 ms  x2
+velt-sema:   instantiation_cycles::check             1.9 ms  x1
+velt-sema:   app: std_known::plan_unit               1.7 ms  x1
+velt-sema:   rewrite: overloads                      1.6 ms  x1
+velt-sema:   rewrite: call_sigs                      1.3 ms  x1
+velt-sema:   fits_made::strip_unmade                 1.3 ms  x1
+velt-sema:   mark: no program made                   0.0 ms  x1
+velt: parse      234.836 ms
+velt: sema     28858.613 ms
+velt: total    29093.449 ms
+velt: 50104 std lines loaded
+velt: 99805 other lines loaded
+velt: 1 sema rounds
+exit 0

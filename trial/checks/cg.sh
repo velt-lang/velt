@@ -1,0 +1,3 @@
+# cg.sh <name> <dir>
+H=/home/user/rows/h-inst-b17fk; cd $2
+env -i PATH=/usr/bin:/bin HOME=$H TMPDIR=/home/user/rows/tmp LANG=C.UTF-8 VELT_SEMA_THREADS=1 valgrind --tool=callgrind --cache-sim=yes --callgrind-out-file=/home/user/rows/cg/$1.out --dump-before='velt_sema::body::added_bodies::check_bodies_from*' --dump-after='velt_sema::body::added_bodies::check_bodies_from*' --dump-before='velt_sema::analysis::ownership_passes*' --dump-after='velt_sema::analysis::ownership_passes*' /home/user/rows/b17fk/bin/veltc check main.velt > /home/user/rows/cg/$1.log 2>&1; echo "exit $?" >> /home/user/rows/cg/$1.log

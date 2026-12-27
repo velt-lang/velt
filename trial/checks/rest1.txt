@@ -1,0 +1,80 @@
+velt-sema:   rewrite: asserted_targets               8.1 ms
+velt-sema:   rewrite: call_sigs::check               6.2 ms
+velt-sema:   rewrite: call_sigs                      1.1 ms
+velt-sema:   rewrite: generic_arrows                 8.7 ms
+velt-sema:   rewrite: overloads                      1.3 ms
+velt-sema:   rewrite: recursive_aliases              1.2 ms
+velt-sema:   rewrite: global_this                    6.2 ms
+velt-sema:   rewrite: defined_accessors              6.5 ms
+velt-sema:   rewrite: defined_props                  7.2 ms
+velt-sema:   rewrite: init_this                     12.2 ms
+velt-sema:   rewrite: param_copies                   6.1 ms
+velt-sema:   rewrite: nested_closures                7.8 ms
+velt-sema:   source rewrites                        73.5 ms
+velt-sema:   source scans                            5.9 ms
+velt-sema:   app: collect_app                      132.5 ms
+velt-sema:   app: std_known::plan_unit               1.4 ms
+velt-sema:   bodies: program                        17.7 ms
+velt-sema:   bodies: program                        55.9 ms
+velt-sema:   bodies: program                         1.1 ms
+velt-sema:   bodies: program                         1.0 ms
+velt-sema:   bodies: program                         1.1 ms
+velt-sema:   bodies: program                        27.9 ms
+velt-sema:   bodies: program                        25.0 ms
+velt-sema:   bodies: program                         2.1 ms
+velt-sema:   bodies: program                         1.0 ms
+velt-sema:   bodies: program                         1.0 ms
+velt-sema:   bodies: program                         2.4 ms
+velt-sema:   bodies: program                        58.9 ms
+velt-sema:   app: check_added                     1345.6 ms
+velt-sema:   bodies: std                             5.8 ms
+velt-sema:   bodies: std                             4.7 ms
+velt-sema:   bodies: std                             7.0 ms
+velt-sema:   bodies: std                             7.0 ms
+velt-sema:   bodies: std                            23.1 ms
+velt-sema:   bodies: std                             4.6 ms
+velt-sema:   app: glue::check                      221.3 ms
+velt-sema:   units: app                           1705.7 ms
+velt-sema:   demand::may_reach                       2.1 ms
+velt-sema:   demand::collect                         2.6 ms
+velt-sema:   demand::propagate                       1.3 ms
+velt-sema:   generated::demand                       7.3 ms
+velt-sema:   generated::phase                       26.7 ms
+velt-sema:   fits_made::strip_unmade                 2.0 ms
+velt-sema:   ctor_reads::check                       1.2 ms
+velt-sema:   undefined_tests::strip_unless_needed       13.3 ms
+velt-sema:   generic_fns::mark_shared_values        12.6 ms
+velt-sema:   instantiation_cycles::check             2.8 ms
+velt-sema:   ownership::demote_local_closures       16.2 ms
+velt-sema:   ownership::infer_local_async          224.6 ms
+velt-sema:   ownership::infer_modes                170.6 ms
+velt-sema:   throws::infer_all                      38.5 ms
+velt-sema:   ownership::check_crossing_changes       18.8 ms
+velt-sema:   record_keys::check_instantiations       45.3 ms
+velt-sema:   json::check_json_types                 47.9 ms
+velt-sema:   struct_tuples::check_instantiations        6.2 ms
+velt-sema:   undefined_args::check_instantiations       30.3 ms
+velt-sema:   ownership::check_leases                20.0 ms
+velt-sema:   ownership::soften_moves                25.1 ms
+velt-sema:   ownership::validate_moves              34.8 ms
+velt-sema:   moves::check_all                       50.8 ms
+velt-sema:   ownership::clone_reused                 5.2 ms
+velt-sema:   atomic_copies::check                   16.1 ms
+velt-sema:   ownership::check_exclusive            199.8 ms
+velt-sema:   ownership::check_boundaries            69.3 ms
+velt-sema:   ownership::check_spawned_changes       16.3 ms
+velt-sema:   ownership::check_changes_after_handover       17.5 ms
+velt-sema:   ownership::check_locked                44.0 ms
+velt-sema:   ownership::record_changed_captures       81.8 ms
+velt-sema:   ownership::check_many_threads          19.5 ms
+velt-sema:   weak_threads::check                    22.6 ms
+velt-sema:   ownership_passes                     1221.5 ms
+velt-sema:   fn_hiding::check                        1.3 ms
+velt-sema:   replaced_holders::check                16.9 ms
+velt-sema:   round: first                         3048.9 ms
+velt-sema:   demand::may_reach                       2.3 ms
+velt-sema:   demand::collect                         2.5 ms
+velt-sema:   demand::propagate                       1.6 ms
+velt-sema:   generated::instances                    7.8 ms
+velt-sema:   check                                3200.6 ms
+velt-sema:   check                                3200.6 ms  x1

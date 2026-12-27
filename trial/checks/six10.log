@@ -1,0 +1,41 @@
+hello  check    first  | 0.6.0    117 | b17     66 | other    284
+hello  check    edit   | 0.6.0    113 | b17     64 | other     93
+hello  debug    first  | 0.6.0    175 | b17    132 | other    609
+hello  debug    edit   | 0.6.0    135 | b17    114 | other    264
+hello  release  first  | 0.6.0    234 | b17    166 | other    630
+hello  release  edit   | 0.6.0    203 | b17    158 | other    279
+hello  run debug       | 0.6.0    3.0 (10 KB) | b17    2.1 (211 KB) | other    1.7 (412 KB)
+hello  run release     | 0.6.0    2.4 (1289 KB) | b17    2.1 (179 KB) | other    1.6 (134 KB)
+words  check    first  | 0.6.0    121 | b17    138 | other    281
+words  check    edit   | 0.6.0    105 | b17    112 | other    109
+words  debug    first  | 0.6.0    185 | b17    385 | other    876
+words  debug    edit   | 0.6.0    177 | b17    346 | other    336
+words  release  first  | 0.6.0    870 | b17   2767 | other   1831
+words  release  edit   | 0.6.0    822 | b17   2870 | other   1315
+words  run debug       | 0.6.0  203.9 (121 KB) | b17  145.2 (1327 KB) | other  233.1 (628 KB)
+words  run release     | 0.6.0  159.8 (2915 KB) | b17  116.8 (896 KB) | other   48.5 (198 KB)
+sum    check    first  | 0.6.0    128 | b17    237 | other    294
+sum    check    edit   | 0.6.0    128 | b17    107 | other    121
+sum    debug    first  | 0.6.0    177 | b17    298 | other    731
+sum    debug    edit   | 0.6.0    161 | b17    295 | other    301
+sum    release  first  | 0.6.0    322 | b17   1388 | other    756
+sum    release  edit   | 0.6.0    333 | b17   1313 | other    348
+sum    run debug       | 0.6.0  106.2 (65 KB) | b17   65.2 (719 KB) | other   45.6 (578 KB)
+sum    run release     | 0.6.0   76.1 (1462 KB) | b17   44.7 (527 KB) | other   25.6 (196 KB)
+sort   check    first  | 0.6.0    109 | b17     70 | other    284
+sort   check    edit   | 0.6.0    102 | b17     66 | other     88
+sort   debug    first  | 0.6.0    143 | b17    144 | other    686
+sort   debug    edit   | 0.6.0    141 | b17    142 | other    257
+sort   release  first  | 0.6.0    399 | b17    394 | other   1189
+sort   release  edit   | 0.6.0    398 | b17    392 | other    786
+sort   run debug       | 0.6.0  333.3 (63 KB) | b17  325.5 (257 KB) | other  828.2 (497 KB)
+sort   run release     | 0.6.0  112.5 (1314 KB) | b17   96.2 (195 KB) | other  367.8 (148 KB)
+http   check    first  | 0.6.0    457 | b17    257 | other      -
+http   check    edit   | 0.6.0    433 | b17    258 | other   2986
+http   debug    first  | 0.6.0    848 | b17    864 | other      -
+http   debug    edit   | 0.6.0    856 | b17    787 | other    642
+http   release  first  | 0.6.0   6009 | b17   3588 | other      -
+http   release  edit   | 0.6.0   6069 | b17   3435 | other   1252
+http   run debug       | 0.6.0  250.6 (2226 KB) | b17  234.4 (2722 KB) | other  245.0 (2127 KB)
+http   run release     | 0.6.0  216.2 (4662 KB) | b17  213.5 (1441 KB) | other  206.0 (768 KB)
+all exit codes 0, outputs the same

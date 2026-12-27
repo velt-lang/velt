@@ -1,0 +1,16 @@
+namespace sort
+@derive(Copy) struct Item { id: i64, score: i64 }
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let mark = "@"
+        let items = Vec.new<Item>()
+        let x: i64 = 12345
+        for i in 0..1000000 {
+            x = (x * 1103515245 + 12345) % 2147483648
+            items.push(Item { id: i.to_i64(), score: x })
+        }
+        items.sort_by { (a: Item, b: Item) -> std.Ordering => a.score.cmp(b.score) }
+        let (a, b, c) = (items[0].score, items[500000].score, items[999999].score)
+        std.sys.Stdio.write_out(std.bytes.of_str("$a $b $c\n$mark\n"))?
+    }
+}

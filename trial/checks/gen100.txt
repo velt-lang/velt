@@ -1,0 +1,80 @@
+fork-trial: check_bodies itself took 2376.7 ms; 12752 bodies, 2006958 bytes of source, the largest 14078; defs 23323
+fork-trial: the checked bodies encoded: 4828430 bytes, median 157, largest 94305, in 42.9 ms
+fork-trial: bodies run 0 N=1 items 12752: wall 1956.7 ms (first fork to last end), forks 1.2 ms (last began at 1.3), ends reaped at 1971.8; each 1955 ms; cpu 1955.2 ms, faults 27227, failed 0
+fork-trial: bodies run 0 N=2 items 12752: wall 933.1 ms (first fork to last end), forks 2.6 ms (last began at 2.7), ends reaped at 946.2; each 925/930 ms; cpu 1854.5 ms, faults 47009, failed 0
+fork-trial: bodies run 0 N=4 items 12752: wall 540.3 ms (first fork to last end), forks 3.5 ms (last began at 3.6), ends reaped at 549.5; each 511/510/516/537 ms; cpu 2049.0 ms, faults 74796, failed 0
+fork-trial: bodies run 1 N=1 items 12752: wall 1561.0 ms (first fork to last end), forks 0.8 ms (last began at 1.0), ends reaped at 1575.8; each 1560 ms; cpu 1501.6 ms, faults 26960, failed 0
+fork-trial: bodies run 1 N=2 items 12752: wall 814.9 ms (first fork to last end), forks 1.7 ms (last began at 1.8), ends reaped at 821.8; each 814/808 ms; cpu 1614.1 ms, faults 46581, failed 0
+fork-trial: bodies run 1 N=4 items 12752: wall 480.7 ms (first fork to last end), forks 2.9 ms (last began at 3.0), ends reaped at 491.6; each 472/476/471/478 ms; cpu 1888.9 ms, faults 75207, failed 0
+fork-trial: bodies run 2 N=1 items 12752: wall 1401.3 ms (first fork to last end), forks 0.7 ms (last began at 0.8), ends reaped at 1410.8; each 1400 ms; cpu 1392.7 ms, faults 27420, failed 0
+fork-trial: bodies run 2 N=2 items 12752: wall 849.7 ms (first fork to last end), forks 1.7 ms (last began at 1.8), ends reaped at 862.0; each 849/844 ms; cpu 1690.2 ms, faults 46464, failed 0
+fork-trial: bodies run 2 N=4 items 12752: wall 495.3 ms (first fork to last end), forks 3.5 ms (last began at 3.6), ends reaped at 500.7; each 494/469/468/474 ms; cpu 1875.2 ms, faults 75312, failed 0
+fork-trial: check_bodies itself took 1243.9 ms; 3526 bodies, 2536460 bytes of source, the largest 2685; defs 26891
+fork-trial: the checked bodies encoded: 5629742 bytes, median 821, largest 3584, in 32.4 ms
+fork-trial: bodies run 0 N=1 items 3526: wall 1136.0 ms (first fork to last end), forks 1.1 ms (last began at 1.3), ends reaped at 1143.5; each 1135 ms; cpu 1133.7 ms, faults 24216, failed 0
+fork-trial: bodies run 0 N=2 items 3526: wall 646.0 ms (first fork to last end), forks 2.2 ms (last began at 2.3), ends reaped at 655.4; each 645/644 ms; cpu 1288.0 ms, faults 40925, failed 0
+fork-trial: bodies run 0 N=4 items 3526: wall 370.2 ms (first fork to last end), forks 3.1 ms (last began at 3.2), ends reaped at 380.9; each 369/369/368/367 ms; cpu 1470.3 ms, faults 61789, failed 0
+fork-trial: bodies run 1 N=1 items 3526: wall 2007.4 ms (first fork to last end), forks 1.0 ms (last began at 1.3), ends reaped at 2020.8; each 2006 ms; cpu 2005.4 ms, faults 24232, failed 0
+fork-trial: bodies run 1 N=2 items 3526: wall 689.0 ms (first fork to last end), forks 2.2 ms (last began at 2.3), ends reaped at 698.0; each 688/687 ms; cpu 1364.9 ms, faults 41485, failed 0
+fork-trial: bodies run 1 N=4 items 3526: wall 299.8 ms (first fork to last end), forks 3.5 ms (last began at 3.5), ends reaped at 309.1; each 299/298/297/296 ms; cpu 1182.5 ms, faults 62157, failed 0
+fork-trial: bodies run 2 N=1 items 3526: wall 1050.1 ms (first fork to last end), forks 0.9 ms (last began at 1.0), ends reaped at 1057.1; each 1049 ms; cpu 1043.7 ms, faults 24232, failed 0
+fork-trial: bodies run 2 N=2 items 3526: wall 552.2 ms (first fork to last end), forks 2.0 ms (last began at 2.1), ends reaped at 560.5; each 551/550 ms; cpu 1099.3 ms, faults 41506, failed 0
+fork-trial: bodies run 2 N=4 items 3526: wall 348.2 ms (first fork to last end), forks 3.2 ms (last began at 3.3), ends reaped at 356.9; each 347/346/346/345 ms; cpu 1384.0 ms, faults 61924, failed 0
+velt-sema:   rewrite: asserted_targets               7.0 ms
+velt-sema:   rewrite: call_sigs::check               6.2 ms
+velt-sema:   rewrite: call_sigs                      1.3 ms
+velt-sema:   rewrite: generic_arrows                 8.0 ms
+velt-sema:   rewrite: overloads                      1.3 ms
+velt-sema:   rewrite: global_this                    7.1 ms
+velt-sema:   rewrite: defined_accessors              6.0 ms
+velt-sema:   rewrite: defined_props                  6.9 ms
+velt-sema:   rewrite: init_this                     13.3 ms
+velt-sema:   rewrite: param_copies                   6.4 ms
+velt-sema:   rewrite: nested_closures                9.5 ms
+velt-sema:   source rewrites                        74.6 ms
+velt-sema:   source scans                            6.5 ms
+velt-sema:   collect::collect                      125.5 ms
+velt-sema:   decorators::check                       1.7 ms
+velt-sema:   bodies: program                         1.1 ms
+velt-sema:   bodies: program                       133.2 ms
+velt-sema:   bodies: program                         2.2 ms
+velt-sema:   bodies: program                        54.6 ms
+velt-sema:   bodies: std                             3.0 ms
+velt-sema:   bodies: program                         1.3 ms
+velt-sema:   bodies: program                         2.3 ms
+velt-sema:   bodies: program                         1.6 ms
+velt-sema:   bodies: program                         1.6 ms
+velt-sema:   bodies: program                         1.2 ms
+velt-sema:   bodies: program                         1.5 ms
+velt-sema:   bodies: std                             1.2 ms
+velt-sema:   bodies: program                         1.2 ms
+velt-sema:   bodies: program                         2.4 ms
+velt-sema:   bodies: program                         1.0 ms
+velt-sema:   bodies: program                         1.1 ms
+velt-sema:   bodies: program                        68.2 ms
+velt-sema:   expansive_types::check_early            1.1 ms
+velt-sema:   bodies: std                             1.5 ms
+velt-sema:   bodies: std                             1.9 ms
+velt-sema:   bodies: std                             1.3 ms
+velt-sema:   bodies: std                             2.7 ms
+velt-sema:   bodies: std                             1.1 ms
+velt-sema:   bodies: std                             1.1 ms
+velt-sema:   bodies: std                            85.5 ms
+velt-sema:   bodies: std                            41.7 ms
+velt-sema:   bodies: std                             3.1 ms
+velt-sema:   bodies: std                             4.1 ms
+velt-sema:   bodies: std                             1.4 ms
+velt-sema:   body::check_bodies                   2376.7 ms
+velt-sema:   demand::may_reach                       1.3 ms
+velt-sema:   demand::collect                         1.8 ms
+velt-sema:   demand::propagate                       1.1 ms
+velt-sema:   generated::demand                       4.9 ms
+velt-sema:   generated::keys                        28.6 ms
+velt-sema:   generated::collect                     32.2 ms
+velt-sema:   bodies: program                         2.0 ms
+velt-sema:   bodies: std                             1.0 ms
+velt-sema:   bodies: program                         1.0 ms
+velt-sema:   bodies: program                         1.7 ms
+velt-sema:   bodies: program                         1.2 ms
+velt-sema:   bodies: program                         1.2 ms
+velt-sema:   bodies: program                         1.3 ms
