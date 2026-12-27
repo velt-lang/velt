@@ -28,23 +28,27 @@ import {
   masterSecretWith,
   prepareSecret,
 } from "velt/net/tls/key_schedule";
-import { ClientHandshake12, DONE12 } from "velt/net/tls/client_handshake12";
+import { ClientHandshake12 } from "velt/net/tls/client_handshake12";
+import {
+  ClientSteps,
+  DONE12,
+  FINISHED_DONE,
+  HANDSHAKE_KEYS,
+  KEEP_READING,
+  SEND_RETRY,
+} from "velt/net/tls/client_steps";
 import { AES_256_GCM_SHA384, hashLength, RecordCipher } from "velt/net/tls/record_cipher";
+import {
+  CERTIFICATE,
+  CERTIFICATE_REQUEST,
+  CERTIFICATE_VERIFY,
+  ENCRYPTED_EXTENSIONS,
+  FINISHED,
+  SERVER_HELLO,
+} from "velt/net/tls/message_types";
 import { groupName, parseServerHello } from "velt/net/tls/server_hello";
 import { CertificateVerifier } from "velt/net/tls/verifier";
 import { TranscriptHash } from "velt/net/tls/transcript_hash";
-
-// Handshake message types.
-
-export const CLIENT_HELLO: u8 = 1;
-export const SERVER_HELLO: u8 = 2;
-export const NEW_SESSION_TICKET: u8 = 4;
-export const ENCRYPTED_EXTENSIONS: u8 = 8;
-export const CERTIFICATE: u8 = 11;
-export const CERTIFICATE_REQUEST: u8 = 13;
-export const CERTIFICATE_VERIFY: u8 = 15;
-export const FINISHED: u8 = 20;
-export const KEY_UPDATE: u8 = 24;
 
 // Where the handshake is: what the next message from the server must be.
 const WAIT_SERVER_HELLO = 0;
@@ -54,27 +58,8 @@ const WAIT_CERTIFICATE_VERIFY = 3;
 const WAIT_FINISHED = 4;
 const DONE = 5;
 
-/** What the engine must do after a message. */
-export const KEEP_READING = 0;
-/** Send `retryHello` (after a ChangeCipherSpec in compatibility mode), keep reading. */
-export const SEND_RETRY = 1;
-/** Switch to the handshake traffic keys (`clientHandshake`, `serverHandshake`), keep reading. */
-export const HANDSHAKE_KEYS = 2;
-/** Send `lastFlight` under the client's handshake keys, then switch to the application keys. */
-export const FINISHED_DONE = 3;
-
-/** Checks a KeyUpdate message `m` (RFC 8446 §4.6.3): its length, then `request_update`. */
-export function checkKeyUpdate(m: u8[]) {
-  if (m.length != 5) {
-    throw new TlsFailure(DECODE_ERROR, `a KeyUpdate of ${m.length} bytes`);
-  }
-  if (m[4] > 1) {
-    throw new TlsFailure(ILLEGAL_PARAMETER, `a KeyUpdate with request_update ${m[4]}`);
-  }
-}
-
 /** The client's side of one handshake. */
-export class ClientHandshake {
+export class ClientHandshake implements ClientSteps {
   private input: HelloInput;
   private privateKey: u8[];
   /** The group of the key share sent last. */
@@ -102,6 +87,8 @@ export class ClientHandshake {
   retryHello: u8[];
   /** The client's last flight (Certificate when asked for, Finished), after `FINISHED_DONE`. */
   lastFlight: u8[];
+  /** A ChangeCipherSpec went out already (before the second ClientHello). */
+  ccsSent: bool = false;
   /** The rest of the handshake when the server chose TLS 1.2, else null. */
   tls12: ClientHandshake12 | null;
   // What verifies the server's certificates; null to keep them unchecked.
@@ -138,6 +125,11 @@ export class ClientHandshake {
     return m;
   }
 
+  /** Whether middlebox compatibility is on (RFC 8446 §D.4): the session id was not empty. */
+  compat(): bool {
+    return this.input.sessionId.length > 0;
+  }
+
   /** Whether the server's Finished was checked. */
   done(): bool {
     return this.state == DONE;
@@ -164,6 +156,18 @@ export class ClientHandshake {
   ccs(): RecordCipher | null {
     const t = this.tls12;
     return t == null ? null : t.ccs();
+  }
+
+  keyExchange12(): u8[] {
+    return this.tls12!.keyExchange!;
+  }
+
+  writeCipher12(): RecordCipher {
+    return this.tls12!.writeCipher!;
+  }
+
+  finished12(): u8[] {
+    return this.tls12!.finished!;
   }
 
   /** Handles the server's handshake message `m` (with its 4-byte header): what to do next. */

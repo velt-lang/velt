@@ -3,7 +3,7 @@
 
 import { utf8Encode } from "velt/encoding/utf8";
 import { ByteWriter } from "velt/net/tls/byte_writer";
-import { CERTIFICATE, CERTIFICATE_VERIFY } from "velt/net/tls/client_handshake";
+import { CERTIFICATE, CERTIFICATE_VERIFY } from "velt/net/tls/message_types";
 import { ServerKey } from "velt/net/tls/server_key";
 import { signWith } from "velt/net/tls/server_signer";
 
