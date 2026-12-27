@@ -341,6 +341,8 @@ impl Ctx<'_> {
         let mut known = known.into_inner();
         crate::check_work::add_view_pairs(pairs.len());
         let mut found: FxHashSet<(TyId, TyId)> = FxHashSet::default();
+        // Those of `Ctx::got_elsewhere`, which no cast makes: what the casts to the type are of says nothing.
+        let mut got: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         let mut out: Vec<(TyId, TyId)> = vec![];
         let mut all = true;
         let mut next = 0;
@@ -377,7 +379,7 @@ impl Ctx<'_> {
             };
             let may = from
                 && self.view_object(t)
-                && !unmade(self, &mut known)
+                && (got.contains(&(s, t)) || !unmade(self, &mut known))
                 && !self.may_hold_frozen(s, &mut known)
                 && !self.may_hold_frozen(t, &mut known);
             // (Told already, where it is of a record of `any`, which holds objects of any type.)
@@ -400,6 +402,16 @@ impl Ctx<'_> {
                 let mut seen: Vec<_> = seen.into_iter().collect();
                 seen.sort_unstable();
                 self.within_records((s, t), &seen, &mut known, &mut pairs);
+                for m in self.held_as_any(&seen, &mut known) {
+                    let may = match every {
+                        true => (0..sources.len()).collect(),
+                        false => index.fitting(self, m, (&uses, &mut known)),
+                    };
+                    let may = may.into_iter().map(|i| sources[i]);
+                    let more = self.got_elsewhere(may, m, (&uses, &mut known));
+                    got.extend(more.iter().map(|p| (self.view_core(p.0), p.1)));
+                    pairs.extend(more);
+                }
                 out.extend(seen.into_iter().filter(|p| found.insert(*p)));
             } else {
                 all &= !getter;
