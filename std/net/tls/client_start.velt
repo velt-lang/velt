@@ -1,0 +1,77 @@
+// velt/net (internal): what a TLS client starts its handshake with: the checks of its options, the
+// verifier of the server's certificate, and fresh randoms and keys. For `startTls`
+// (std/net/tls/start_tls.velt) and the reactor's client (std/net/tls/engine_client.velt).
+
+import { randomBytes } from "velt/crypto/random";
+import { x25519PublicKey } from "velt/crypto/x25519";
+import { CryptoError } from "velt/crypto/errors";
+import { utf8Encode } from "velt/encoding/utf8";
+import { IoError } from "velt/io/error";
+import { ClientHandshake } from "velt/net/tls/client_handshake";
+import { preferredSuites } from "velt/net/tls/client_hello";
+import { dnsServerNameOk } from "velt/net/tls/server_name";
+import { CertificateVerifier, ipAddressBytes, trustAnchors } from "velt/net/tls/verifier";
+
+/**
+ * A client handshake with `serverName` that offers the protocols of `alpn`. With `verify` the
+ * server's certificate is checked against the certificates of `ca` (PEM) and, with
+ * `builtinRoots`, the built-in roots, and must be for `serverName` with `checkName`. `who` names
+ * the caller in the `EINVAL` of a name or a `ca` it can't take.
+ */
+export function clientStart(
+  serverName: string,
+  ca: string,
+  alpn: string[],
+  who: string,
+  verify: bool,
+  checkName: bool,
+  builtinRoots: bool,
+): ClientHandshake throws CryptoError | IoError {
+  let verifier: CertificateVerifier | null = null;
+  if (verify) {
+    if (checkName) {
+      if (serverName == "") {
+        throw new IoError(
+          "EINVAL",
+          `${who}: \`serverName\` is needed to check the server's certificate (or pass \`verify: false\` to encrypt without checking it)`,
+        );
+      }
+      for (const c of utf8Encode(serverName)) {
+        if (c >= 0x80) {
+          throw new IoError(
+            "EINVAL",
+            `${who}: the server name "${serverName}" is not ASCII; give an internationalized name in its "xn--" form`,
+          );
+        }
+      }
+      if (ipAddressBytes(serverName) == null && !dnsServerNameOk(serverName)) {
+        throw new IoError(
+          "EINVAL",
+          `${who}: the server name "${serverName}" is neither a DNS name nor an IP address`,
+        );
+      }
+    }
+    const now = Math.floor((Date.now() as number) / 1000) as i64;
+    if (!builtinRoots && ca == "") {
+      throw new IoError("EINVAL", `${who}: \`ca\` is needed when \`builtinRoots\` is false`);
+    }
+    const anchors = trustAnchors(ca);
+    verifier = new CertificateVerifier(anchors, serverName, checkName, now, builtinRoots);
+  }
+  const key = randomBytes(32);
+  return new ClientHandshake(
+    {
+      random: randomBytes(32),
+      sessionId: randomBytes(32),
+      publicKey: x25519PublicKey(key),
+      serverName: serverName,
+      alpn: alpn,
+      fixed: null,
+      fixedRetry: null,
+      suites: preferredSuites(),
+      retryKey: null,
+      verifier: verifier ?? undefined,
+    },
+    key,
+  );
+}

@@ -1,0 +1,117 @@
+// check: no leaks
+// check: also with VELT_THREADS=8
+// Object signals: a `Proxy` whose `set` trap calls the subscribers, closures in a `Set`, written
+// by the first task (a write through `any`) while tasks on every worker load data, compute and
+// hand results back. The signals are the first task's own; a function's properties, which the
+// tasks count in too, are shared.
+
+type Listener = () => void;
+
+function signal<T extends object>(target: T, subs: Set<Listener>): T {
+  return new Proxy(target as any, {
+    get: (o: any, key: any) => o[key],
+    set: (o: any, key: any, value: any) => {
+      o[key] = value;
+      for (const s of subs) {
+        s();
+      }
+      return true;
+    },
+  }) as T;
+}
+
+interface State {
+  name: string;
+  count: number;
+  rows: Row[];
+}
+
+interface Row {
+  id: number;
+  label: string;
+}
+
+function stats(): number {
+  return 0;
+}
+
+async function load(n: number): Promise<Row[]> {
+  const rows: Row[] = [];
+  for (let i = 0; i < 40; i++) {
+    rows.push({ id: n * 100 + i, label: `row ${n}.${i}` });
+    if (i % 8 === 0) {
+      await yieldNow();
+    }
+  }
+  const f: any = stats;
+  f.loads = (f.loads as number) + 1;
+  return rows;
+}
+
+// A signal of the task's own, with subscribers of its own.
+async function own(n: number): Promise<{ runs: number; last: string }> {
+  const subs = new Set<Listener>();
+  const state = signal<State>({ name: "", count: 0, rows: [] }, subs);
+  let runs = 0;
+  let last = "";
+  subs.add(() => {
+    runs++;
+  });
+  subs.add(() => {
+    last = `${state.name}/${state.count}`;
+  });
+  for (let i = 0; i < 60; i++) {
+    state.name = `t${n}`;
+    state.count = state.count + 1;
+    Reflect.set(state, "count", state.count + 1);
+    if (i % 9 === 0) {
+      await yieldNow();
+    }
+  }
+  subs.clear();
+  return { runs, last };
+}
+
+async function main(): Promise<void> {
+  const f: any = stats;
+  f.loads = 0;
+  const subs = new Set<Listener>();
+  const state = signal<State>({ name: "", count: 0, rows: [] }, subs);
+  let renders = 0;
+  const seen: string[] = [];
+  subs.add(() => {
+    renders++;
+  });
+  subs.add(() => {
+    seen.push(`${state.name}:${state.rows.length}`);
+  });
+  const loads: Promise<Row[]>[] = [];
+  const owns: Promise<{ runs: number; last: string }>[] = [];
+  for (let i = 0; i < 16; i++) {
+    loads.push(spawn(load(i)));
+    owns.push(spawn(own(i)));
+  }
+  for (let i = 0; i < loads.length; i++) {
+    for (let k = 0; k < 50; k++) {
+      state.name = `load ${i}.${k}`;
+      state.count += 1;
+    }
+    state.rows = await loads[i];
+    const all: any = state;
+    all.rows[0].label = "first";
+  }
+  let runs = 0;
+  let last = "";
+  for (const o of owns) {
+    const r = await o;
+    runs += r.runs;
+    last = r.last;
+  }
+  // The subscribers hold the signal that holds them.
+  subs.clear();
+  console.log("renders", renders, "seen", seen.length, seen[seen.length - 1]);
+  console.log("rows", state.rows[0].label, state.rows[39].id, "count", state.count);
+  console.log("own", runs, last, "loads", f.loads);
+}
+
+await main();

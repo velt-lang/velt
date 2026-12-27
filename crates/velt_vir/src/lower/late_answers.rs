@@ -127,7 +127,7 @@ impl Cx<'_> {
     }
 
     /// Lowers `f` again for `work`, with the answers there are now.
-    fn lower_again(&mut self, f: FuncId, work: &Work) {
+    pub(super) fn lower_again(&mut self, f: FuncId, work: &Work) {
         self.funcs[f.0 as usize] = None;
         record::forget(f);
         self.build_now(f, work);

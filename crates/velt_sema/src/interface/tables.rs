@@ -64,6 +64,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         extension_impls,        // "implementations"
         dyn_bounds,             // "implementations"
         lock_free_callbacks: _, // Per function.
+        viewless_callbacks: _,  // Per function.
         gpu_code: _, // Text in the functions' bodies: the files it changed are lowered again.
         unchecked,   // "reached std"
         hooks_demanded, // "flags"
@@ -258,11 +259,14 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         .map(|&(s, t)| (h.ty(s), h.ty(t)))
         .collect();
     let uncopied: Vec<u64> = object_views.uncopied.iter().map(|&t| h.ty(t)).collect();
+    let unkept: Vec<(u64, u64)> = (object_views.unkept.iter())
+        .map(|&(s, t)| (h.ty(s), h.ty(t)))
+        .collect();
     let extended = h.sorted_names(object_views.extended.iter().copied());
     let tested: Vec<(u64, u64, &String)> = (object_views.tested.iter())
         .map(|(s, t, f)| (h.ty(*s), h.ty(*t), f))
         .collect();
-    let views = (views, objects, tested, uncopied, extended);
+    let views = (views, objects, tested, (uncopied, unkept), extended);
     let dynamic = finish((
         members,
         array_methods_open,
