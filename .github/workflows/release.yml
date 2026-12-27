@@ -80,6 +80,7 @@ jobs:
             guided: true
           - target: aarch64-apple-darwin
             os: macos-15
+            guided: true
           - target: x86_64-apple-darwin
             os: macos-15-intel
             guided: true
