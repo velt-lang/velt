@@ -9,6 +9,7 @@
 //! A toolchain carries a unit of its std in a directory of its own, which is only read: the driver
 //! names it for the key it is kept under ([`units_shipped`]).
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -97,9 +98,11 @@ enum Packages {
 /// What a check by units does with the packages of the program.
 struct Which {
     /// Those of the package store ([`UnitPackages::of_check`]).
-    stored: std::collections::BTreeSet<String>,
+    stored: BTreeSet<String>,
     /// The unit of this check is std's alone.
     left_out: bool,
+    /// The modules of packages that are in the unit of this check, where not all are ([`take_part`]).
+    part: Option<BTreeSet<String>>,
     /// The unit of this check has packages in it.
     used: bool,
     /// Is this check to be made again, over std's unit alone?
@@ -120,8 +123,9 @@ pub enum Again {
 /// has one thread that checks, and the language server's checks take no units. One made in the middle
 /// of another puts that one's back ([`UnitPackages`]).
 static WHICH: std::sync::Mutex<Which> = std::sync::Mutex::new(Which {
-    stored: std::collections::BTreeSet::new(),
+    stored: BTreeSet::new(),
     left_out: false,
+    part: None,
     used: false,
     again: Again::No,
 });
@@ -139,11 +143,12 @@ pub struct UnitPackages {
 impl UnitPackages {
     /// Those of the package store whose files nobody edits, by name (vpm
     /// `PackageGraph::stored`); with `left_out` none, std's unit alone.
-    pub fn of_check(stored: Option<std::collections::BTreeSet<String>>, left_out: bool) -> Self {
+    pub fn of_check(stored: Option<BTreeSet<String>>, left_out: bool) -> Self {
         let which = &mut *which();
         let check = Which {
             stored: stored.unwrap_or_default(),
             left_out,
+            part: None,
             used: false,
             again: Again::No,
         };
@@ -176,7 +181,14 @@ pub(crate) fn note_packages(used: bool) {
 /// This check's unit is std's alone: there is none on disk with the packages in it, and no check
 /// waits for one to be made.
 pub(crate) fn leave_out_packages() {
-    which().left_out = true;
+    let mut which = which();
+    (which.left_out, which.part) = (true, None);
+}
+
+/// This check's unit has `modules` of the packages in it, by their paths, and the others are checked with the
+/// program: there is no unit on disk with all of them, and one with these (`disk::part`).
+pub(crate) fn take_part(modules: BTreeSet<String>) {
+    which().part = Some(modules);
 }
 
 /// The check that ended is to be made again over std's unit alone, whose answer stands, when its
@@ -196,8 +208,13 @@ pub(crate) fn check_again_for_errors() {
 fn ask_again(again: Again, why: std::fmt::Arguments) {
     let mut w = which();
     if w.used && w.again == Again::No {
-        w.again = again;
+        // With a part of the packages in the unit it says nothing of the unit with all of them.
+        let part = w.part.is_some() && again == Again::ForTheProgram;
+        w.again = if part { Again::ForErrors } else { again };
         drop(w);
+        if part {
+            super::made::refuse_part();
+        }
         units_say(format_args!(
             "the packages are checked with the program: {why}"
         ));
@@ -236,8 +253,9 @@ pub(crate) fn making() -> bool {
 }
 
 /// Which of `modules` are of the unit checked before the program's: std's, and with [`packages`]
-/// those of the packages it is for. A package that imports a file of the program has none (the tests in a
-/// package's own directory, which name its files by their paths): then std's alone.
+/// those of the packages it is for, or a part of them ([`take_part`]). A package that imports a file of the
+/// program has none (the tests in a package's own directory, which name its files by their paths): then std's
+/// alone. So has a part that imports a module left outside.
 pub(crate) fn first_unit(modules: &[crate::SourceModule]) -> Vec<bool> {
     let std = || modules.iter().map(|m| m.is_std).collect();
     let which = which();
@@ -245,8 +263,9 @@ pub(crate) fn first_unit(modules: &[crate::SourceModule]) -> Vec<bool> {
         return std();
     };
     let is = |name: &String| of == Packages::All || which.stored.contains(name);
+    let within = |m: &crate::SourceModule| which.part.as_ref().is_none_or(|p| p.contains(&m.path));
     let first: Vec<bool> = (modules.iter())
-        .map(|m| m.is_std || m.package.as_ref().is_some_and(is))
+        .map(|m| m.is_std || m.package.as_ref().is_some_and(is) && within(m))
         .collect();
     let program: rustc_hash::FxHashSet<&str> = (modules.iter().zip(&first))
         .filter(|(_, first)| !**first)
@@ -254,7 +273,10 @@ pub(crate) fn first_unit(modules: &[crate::SourceModule]) -> Vec<bool> {
         .collect();
     let apart = (modules.iter().zip(&first))
         .filter(|(m, first)| **first && !m.is_std)
-        .all(|(m, _)| (m.imports.iter()).all(|(_, to)| !program.contains(to.as_str())));
+        .all(|(m, _)| {
+            let mut to = m.imports.iter().map(|(_, to)| to).chain(&m.jsx_runtime);
+            to.all(|to| !program.contains(to.as_str()))
+        });
     match apart {
         true => first,
         false => std(),

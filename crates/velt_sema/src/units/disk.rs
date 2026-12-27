@@ -86,6 +86,65 @@ fn packages_key(modules: &[SourceModule]) -> Option<u128> {
     Some(a << 64 | b)
 }
 
+/// At most so many units on disk are looked at for one with a part of the packages: the last used ones.
+const LOOKED_AT: usize = 16;
+
+/// The modules of packages, by their paths, of the unit on disk that has the most of this program's in it and
+/// none it doesn't have, when there is none at `all`, the [`path`] of the unit with all of them. The others are
+/// checked with the program then (`at::take_part`).
+///
+/// The names a unit has at its head only say where to look: the unit is this program's when its file has the name that
+/// [`path`] gives for those modules *as this program loaded them*, as with any unit. A part whose
+/// modules import one outside it is none (`at::first_unit`).
+///
+/// No part is tried again for a program that was refused with one ([`super::made::refuse_part`]).
+pub(crate) fn part(
+    all: &Path,
+    opts: CheckOptions,
+    voids: bool,
+    modules: &[SourceModule],
+) -> Option<std::collections::BTreeSet<String>> {
+    let (std, _) = all.file_stem()?.to_str()?.split_once('-')?;
+    if super::made::part_refused(all) {
+        return None;
+    }
+    let mut units: Vec<(std::time::SystemTime, PathBuf)> = (std::fs::read_dir(all.parent()?)
+        .ok()?)
+    .flatten()
+    .filter(|e| {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        name.starts_with(&format!("{std}-")) && name.ends_with(".unit")
+    })
+    .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+    .collect();
+    units.sort_unstable_by(|a, b| b.cmp(a));
+    let mine: rustc_hash::FxHashMap<&str, bool> = (modules.iter())
+        .map(|m| (m.path.as_str(), !m.is_std && m.package.is_some()))
+        .collect();
+    let mut parts: Vec<(std::collections::BTreeSet<String>, PathBuf)> = (units.into_iter())
+        .take(LOOKED_AT)
+        .filter_map(|(_, path)| {
+            let paths = codec::unit_module_paths(&bytes::open(&path)?)?;
+            // One of std's that the program lacks is asked for as with any unit ([`load`]).
+            let known: Vec<(String, bool)> = (paths.into_iter())
+                .filter(|p| !p.starts_with("std/"))
+                .map(|p| Some((mine.get(p.as_str()).copied()?, p)))
+                .map(|p| p.map(|(of_package, p)| (p, of_package)))
+                .collect::<Option<_>>()?;
+            let part = known.into_iter().filter(|(_, of)| *of).map(|(p, _)| p);
+            Some((part.collect(), path))
+        })
+        .filter(|(part, _): &(std::collections::BTreeSet<String>, _)| !part.is_empty())
+        .collect();
+    // The same choice each time, whichever was used last.
+    parts.sort_unstable_by(|(a, p), (b, q)| (b.len(), p).cmp(&(a.len(), q)));
+    parts.into_iter().find_map(|(part, at)| {
+        super::at::take_part(part.clone());
+        (path(opts, voids, modules).as_deref() == Some(&at)).then_some(part)
+    })
+}
+
 /// Can the program change what is made of the modules of the unit checked before it? Then its check
 /// neither loads that unit from disk nor keeps the one it makes: the key ([`path`]) is of the
 /// unit's sources, not of what a program adds to them. A program does when it

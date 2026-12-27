@@ -563,6 +563,7 @@ fn lowest_priority() -> bool {
 /// Starts `cmd` to work on after this process and the command that ran it ended.
 #[cfg(not(windows))]
 pub(crate) fn spawn_detached(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    cmd.env(crate::build_cache::IN_BACKGROUND, "1");
     detach(cmd);
     cmd.spawn()
 }
@@ -573,6 +574,7 @@ pub(crate) fn spawn_detached(cmd: &mut Command) -> std::io::Result<std::process:
 /// somebody else's may let nothing out, and then `cmd` works on for as long as that lasts.
 #[cfg(windows)]
 pub(crate) fn spawn_detached(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    cmd.env(crate::build_cache::IN_BACKGROUND, "1");
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
     let flags = detach();

@@ -65,6 +65,26 @@ pub(crate) fn miss_packages(path: &Path) {
     *missed = Some(MissedUnit::at(path));
 }
 
+/// Where it is noted that a part of the packages in the unit doesn't do for a program whose unit with all of
+/// them is `all`: beside the marks of units, which go after a day (veltc `units_dir`).
+fn part_note(all: &Path) -> PathBuf {
+    all.with_extension("part.mark")
+}
+
+/// A check with a part of the packages in its unit is to be made again ([`super::at::check_again`]): the
+/// next one of such a program doesn't try.
+pub(super) fn refuse_part() {
+    let missed = MISSED_PACKAGES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(all) = &*missed {
+        let _ = std::fs::write(part_note(&all.path), "");
+    }
+}
+
+/// Was a program with these packages checked twice for a part of them ([`refuse_part`])?
+pub(super) fn part_refused(all: &Path) -> bool {
+    part_note(all).exists()
+}
+
 /// The unit with the program's packages that the last check by units would have started from
 /// ([`miss_packages`]). Clears the answer.
 pub fn take_missed_packages() -> Option<MissedUnit> {

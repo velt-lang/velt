@@ -15,7 +15,8 @@
 //! **It runs nothing of a package**: no generator (`BuildOptions::no_generators`), no native build; one with
 //! native code is left out. The program made up is never run either.
 //!
-//! **No command waits for it.** It works detached, at the lowest priority and on half of the cores; one at
+//! **No command waits for it, nor is slower for it.** It works detached, at the lowest priority and on half of
+//! the cores, and steps aside for each build and check somebody waits for ([`alone`]); one at
 //! a time for a build cache, by a lock that the system takes back however it ends, and who doesn't get it
 //! ends at once. Not in CI nor with `VELT_CACHE_WARM=off` ([`super::warm::wanted_in_background`]), nor on a machine
 //! without the memory or on its battery, as for units.
@@ -27,6 +28,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command as Child, ExitCode, Stdio};
+use std::time::{Duration, Instant};
 
 use velt_build_cache::Key;
 use vpm::graph::{GraphPackage, PackageGraph};
@@ -234,8 +236,8 @@ fn of_project(root: &Path, project: &Path, out: &Path) -> Result<(), String> {
             Err(why) => format!("failed: {why}"),
         };
         say(format_args!("compiling `{name}` ahead: {said}"));
-        // The disk is full, most likely: the next one tries again.
-        if done.is_err_and(|why| why.contains(driver::NOT_STORED)) {
+        // The disk is full, most likely, or there was no time: the next one tries again.
+        if done.is_err_and(|why| why.contains(driver::NOT_STORED) || why == BUSY) {
             continue;
         }
         std::fs::write(&marker, format!("{said}\n{name}\n"))
@@ -318,6 +320,8 @@ fn build(project: &Path, package: &str, dir: &Path) -> Result<Vec<String>, Strin
             .args([project.as_os_str(), package.as_ref(), dir.as_os_str()])
             .arg(what.name())
             .env("VELT_BUILD_STAMP", "off")
+            // Also of `velt cache warm-packages` itself, which would step aside for its own.
+            .env(crate::build_cache::IN_BACKGROUND, "1")
             // What it counts is to be its own, not an older start's too.
             .env(driver::COUNTED_START, "off")
             // What a process that makes a unit was started with (`driver::units_background`).
@@ -327,25 +331,27 @@ fn build(project: &Path, package: &str, dir: &Path) -> Result<Vec<String>, Strin
             .stdin(Stdio::null())
             .stdout(Stdio::null());
         let mut lock = None;
+        if std::env::var_os("VELT_UNITS_PACKAGES").is_none_or(|v| v.is_empty()) {
+            cmd.env("VELT_UNITS_PACKAGES", "1");
+        }
         if let (What::Unit, Some(units)) = (what, &units) {
             // Nobody makes a unit beside it.
             lock = driver::units_background::lock(units);
             cmd.env("VELT_UNITS", "2")
-                .env("VELT_UNITS_PACKAGES", "1")
                 .env("VELT_UNITS_DISK", units)
                 .env("VELT_UNITS_MAKE", "1");
         }
-        let out = cmd.output().map_err(|e| format!("cannot start it: {e}"))?;
-        let said = String::from_utf8_lossy(&out.stderr);
+        let ended = alone(&mut cmd, dir);
+        drop(lock);
+        let (success, said) = ended?;
         if asked_to_say() {
             eprint!("{said}");
         }
-        drop(lock);
         if let Some(lost) = said.lines().find(|l| l.contains(driver::NOT_STORED)) {
             return Err(lost.to_string());
         }
         let now = without(dir);
-        if out.status.success() || what == What::Unit {
+        if success || what == What::Unit {
             done = Some(what);
         } else if now.len() == left_out.len() {
             let first = said.lines().find(|l| l.contains("error"));
@@ -358,6 +364,53 @@ fn build(project: &Path, package: &str, dir: &Path) -> Result<Vec<String>, Strin
         false => Err("too many of its functions don't compile so".into()),
     }
 }
+
+/// Runs `cmd` to its end while nobody compiles anything he waits for: it is ended when somebody does, and
+/// begun again once he is done. What it had put in the cache by then stays, whole. Did it succeed, and what
+/// did it say?
+fn alone(cmd: &mut Child, dir: &Path) -> Result<(bool, String), String> {
+    /// How soon it is ended.
+    const LOOKS: Duration = Duration::from_millis(10);
+    /// Somebody who works on and on has it another time.
+    const MOST_TIMES: usize = 50;
+    const MOST_WAIT: Duration = Duration::from_secs(10 * 60);
+    let root = crate::build_cache::root().ok_or("the build cache is off")?;
+    let said = dir.join("said.txt");
+    for _ in 0..MOST_TIMES {
+        let waits = Instant::now();
+        while velt_build_cache::is_at_work(&root) {
+            if waits.elapsed() > MOST_WAIT {
+                return Err(BUSY.into());
+            }
+            std::thread::sleep(LOOKS * 5);
+        }
+        let no = |e: std::io::Error| format!("cannot start it: {e}");
+        cmd.stderr(std::fs::File::create(&said).map_err(no)?);
+        let mut child = cmd.spawn().map_err(no)?;
+        let ended = loop {
+            if let Some(status) = child.try_wait().map_err(no)? {
+                break Some(status);
+            }
+            if velt_build_cache::is_at_work(&root) {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(LOOKS);
+        };
+        if let Some(status) = ended {
+            let said = std::fs::read(&said).unwrap_or_default();
+            return Ok((
+                status.success(),
+                String::from_utf8_lossy(&said).into_owned(),
+            ));
+        }
+    }
+    Err(BUSY.into())
+}
+
+/// Why nothing was made for now: other commands compile all the time.
+const BUSY: &str = "the machine is busy with other builds";
 
 /// The file beside the programs with the functions left out of them, one a line.
 const WITHOUT: &str = "without.txt";

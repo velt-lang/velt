@@ -72,10 +72,26 @@ const all = await run({ size: 3 }, async (n) => {
   return n + 1;
 });
 all[0].n += 1;
-console.log(counted(all), all[1].name);
+console.log(counted(all), all[1].name, JSON.stringify("end"));
 "#;
 
-const PRINTS: &str = "8 Error: no two\n";
+/// Uses std alone: an error that is thrown, caught and printed.
+const STD: &str = r#"async function fails(n: number): Promise<number> {
+  await sleep(1);
+  if (n > 0) {
+    throw new Error("no");
+  }
+  return n;
+}
+
+try {
+  console.log(await fails(1));
+} catch (e) {
+  console.log(`${e}`, JSON.stringify("end"));
+}
+"#;
+
+const PRINTS: &str = "8 Error: no two \"end\"\n";
 
 fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -104,8 +120,9 @@ impl Machine {
         write(&at("lib/src/shelf.velt"), SHELF);
         let on = "dependencies: { lib: { path: \"../lib\" } }";
         write(&at("app/package.velt"), &manifest("app", on));
-        // No program to warm std with: its unit alone is made.
+        // One program to warm std with, which counts what std shares in most programs.
         write(&at("share/velt/warm/programs.txt"), "");
+        write(&at("share/velt/warm/users/std.velt"), STD);
         machine
     }
 
@@ -156,12 +173,6 @@ impl Machine {
     }
 }
 
-/// How often the build that `said` this lowered its program.
-fn passes(said: &str) -> usize {
-    let pass = |l: &&str| l.starts_with("velt-lower: pass ") && l.contains(" blocks, ");
-    said.lines().filter(pass).count()
-}
-
 /// How many functions the build that `said` this compiled.
 fn compiled(said: &str) -> usize {
     let line = said
@@ -174,6 +185,9 @@ fn compiled(said: &str) -> usize {
     number(of + 1) - number(of - 1)
 }
 
+/// A pass of lowering found types to count that it had not begun with: another follows.
+const FOUND_LATE: &str = " grew: ";
+
 const WITHOUT_UNIT: &str = "no unit on disk with the program's packages";
 
 #[test]
@@ -182,14 +196,17 @@ fn a_first_build_finds_what_was_made_of_the_package() {
     machine.done(&["cache", "warm"]);
     let (printed, cold) = machine.first("cold.velt", APP);
     assert_eq!(printed, PRINTS);
-    assert!(cold.contains(WITHOUT_UNIT) && passes(&cold) >= 2, "{cold}");
+    assert!(
+        cold.contains(WITHOUT_UNIT) && cold.contains(FOUND_LATE),
+        "{cold}"
+    );
 
     let said = machine.done(&["cache", "warm-packages"]);
     assert!(said.contains("compiling `lib` ahead: done"), "{said}");
     let (printed, warm) = machine.first("warm.velt", APP);
     assert_eq!(printed, PRINTS);
     assert!(!warm.contains(WITHOUT_UNIT), "{warm}");
-    assert_eq!(passes(&warm), 1, "{warm}");
+    assert!(!warm.contains(FOUND_LATE), "{warm}");
     let program = compiled(&warm);
     assert!(program * 3 < compiled(&cold), "{program}: {warm}");
 
@@ -199,7 +216,7 @@ fn a_first_build_finds_what_was_made_of_the_package() {
     let shelf = machine.dir.path().join("lib/src/shelf.velt");
     write(&shelf, &SHELF.replace("n += s.n;", "n += s.n * 2;"));
     let (printed, edited) = machine.first("edited.velt", APP);
-    assert_eq!(printed, "16 Error: no two\n");
+    assert_eq!(printed, "16 Error: no two \"end\"\n");
     assert!(edited.contains(WITHOUT_UNIT), "{edited}");
     let said = machine.done(&["cache", "warm-packages"]);
     assert!(said.contains("compiling `lib` ahead: done"), "{said}");

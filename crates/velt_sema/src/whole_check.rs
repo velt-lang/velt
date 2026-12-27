@@ -210,22 +210,37 @@ fn check_renaming(
     let mut order = (opts.units && units::stage2()).then(|| units::Order::of(modules, root));
     let found = [null_proto, record_accessors, ctor_reads, gen_throw, voids];
     // Where std's unit is kept on disk (`units::disk`), unless the program shapes std's stage.
-    let shaped = order.is_some()
-        && units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref());
-    let path = || units::disk::path(opts, voids, modules).filter(|_| !shaped);
-    let mut disk = order.as_ref().and_then(|_| path());
+    let path = |order: &Option<units::Order>| {
+        let shaped =
+            || units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref());
+        order.as_ref().filter(|_| !shaped())?;
+        units::disk::path(opts, voids, modules)
+    };
+    let mut disk = path(&order);
     // No check waits for the unit with the program's packages to be made: until it is on disk
     // they are checked with the program, over std's unit.
     let packages = |o: &Option<units::Order>| o.as_ref().is_some_and(|o| o.has_packages(modules));
     let kept = disk.as_ref().is_some_and(|p| p.is_file());
     if packages(&order) && !kept && !units::at::making() {
-        units::at::units_say(format_args!(
-            "no unit on disk with the program's packages: checked over std's unit"
-        ));
         disk.iter().for_each(|p| units::made::miss_packages(p));
-        units::at::leave_out_packages();
+        let part = (disk.as_ref()).and_then(|all| units::disk::part(all, opts, voids, modules));
+        // What is left outside the unit is the program's then, and may shape what is in it.
         order = order.map(|_| units::Order::of(modules, root));
-        disk = order.as_ref().and_then(|_| path());
+        disk = path(&order).filter(|_| part.is_some());
+        match (&part, &disk) {
+            (Some(part), Some(_)) => units::at::units_say(format_args!(
+                "a unit on disk has {} modules of the program's packages: the others are checked with it",
+                part.len()
+            )),
+            _ => {
+                units::at::units_say(format_args!(
+                    "no unit on disk with the program's packages: checked over std's unit"
+                ));
+                units::at::leave_out_packages();
+                order = order.map(|_| units::Order::of(modules, root));
+                disk = path(&order);
+            }
+        }
     }
     // A check without units is one made in the middle of another (std's error table, a generator).
     if opts.units {

@@ -626,6 +626,7 @@ fn lower_checked(
 
 /// Full build per `opts.emit`, run on a large-stack thread.
 pub fn build(sess: &mut Session, opts: &BuildOptions) -> Result<Artifact, BuildError> {
+    let _at_work = crate::build_cache::at_work();
     on_pipeline_thread(sess, |sess| {
         let built = build_on_current_thread(sess, opts);
         // `velt run` goes on to the program, which holds up no build.
@@ -680,6 +681,7 @@ pub fn check_with(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(), BuildError> {
+    let _at_work = crate::build_cache::at_work();
     on_pipeline_thread(sess, |sess| recover::check_recovering(sess, opts, scope))
 }
 
