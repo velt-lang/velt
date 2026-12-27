@@ -1,4 +1,5 @@
-//! The writes to a field that an expression makes, as [`super`] reads them.
+//! The writes to a field that an expression makes, as [`super`] reads them; and the values made
+//! dynamic for one use alone.
 
 use super::Write;
 use crate::ctx::Ctx;
@@ -113,4 +114,23 @@ fn stored(e: &Expr) -> TyId {
         E::Variant { args, .. } if args.len() == 1 => stored(&args[0]),
         _ => e.ty,
     }
+}
+
+/// The operands of `e` made an `any` for it alone: of a cast, a comparison or a print.
+pub(super) fn spent_dynamics(e: &Expr) -> impl Iterator<Item = &Expr> {
+    let args = match &e.kind {
+        E::Call {
+            callee:
+                Callee::Intrinsic(
+                    Intrinsic::AnyTo
+                    | Intrinsic::AnyStrictEq
+                    | Intrinsic::AnyLooseEq
+                    | Intrinsic::Print
+                    | Intrinsic::PrintErr,
+                ),
+            args,
+        } => args.as_slice(),
+        _ => &[],
+    };
+    args.iter().filter(|a| matches!(a.kind, E::ToDyn { .. }))
 }
