@@ -98,10 +98,59 @@ fn of_the_names_std_calls_the_same_are_refused() {
         );
     }
     src += "const { hit } = g;\nconsole.log(g.hit(), typeof hit);\n";
-    let whole = run(&src, "off");
-    let refused = whole.2.matches("error: the value of property").count();
-    assert!(refused < names.len() / 2, "{}", whole.2);
-    assert_eq!(run(&src, "2"), whole);
+    // A program with an error in it has the class `Error`, whose `cause` it doesn't name.
+    let throws = "try {\n  throw new Error(\"x\");\n} catch (e) {\n  console.log(\"caught\");\n}\n";
+    for src in [src.clone(), src + throws] {
+        let whole = run(&src, "off");
+        let refused = whole.2.matches("error: the value of property").count();
+        assert!(refused < names.len() / 2, "{}", whole.2);
+        assert_eq!(run(&src, "2"), whole);
+    }
+}
+
+/// The `cause` of an error in programs that don't name it: one std gives (`e as Mine` that fails), one
+/// of options that came as text, and an `AbortError`, whose class has a `cause` of its own. The code the
+/// walk by units leaves out is not needed for any.
+#[test]
+fn a_cause_the_program_does_not_name_is_there() {
+    let given = r#"class Mine extends Error { extra = 1; }
+class Other extends Error {}
+function pick(n: number): Error { return n > 0 ? new Mine("m") : new Other("o"); }
+const key = "ca" + "use";
+try {
+  const m = pick(0) as Mine;
+  console.log(m.extra);
+} catch (e) {
+  console.log(e);
+  const a: any = e;
+  console.log(a[key]);
+}
+"#;
+    let options = r#"const options = JSON.parse('{"ca' + 'use":{"code":7}}') as ErrorOptions;
+const e = new Error("x", options);
+console.log(e);
+const a: any = e;
+console.log(a["ca" + "use"]);
+"#;
+    let abort = r#"const c = new AbortController();
+c.abort();
+console.log(c.signal.reason, c.signal.aborted);
+const d = new AbortController();
+d.abort("mine");
+console.log(d.signal.reason);
+try { c.signal.throwIfAborted(); } catch (e) { console.log(e.name, e.message); }
+const a: any = c.signal.reason;
+console.log(a["ca" + "use"]);
+"#;
+    for (src, prints) in [
+        (given, "Other [Error]: o\n"),
+        (options, "Error: x\n{ code: 7 }\n"),
+        (abort, "AbortError This operation was aborted\nundefined\n"),
+    ] {
+        let whole = run(src, "off");
+        assert!(whole.0 == Some(0) && whole.1.ends_with(prints), "{whole:?}");
+        assert_eq!(run(src, "2"), whole);
+    }
 }
 
 /// Options given on through an `any`, in a program whose types have optional fields only: any object
