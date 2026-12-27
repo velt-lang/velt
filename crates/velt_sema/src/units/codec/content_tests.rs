@@ -77,12 +77,6 @@ class AaFirst { items: Map<string, number[]> = new Map(); one(): number { return
 interface AaSecond { two(a: AaFirst, b: [string, bigint]): Set<string> }
 ";
 
-/// An `any` the programs make a text of: std's code for that is checked only where there is one.
-const HELD: &str = "
-const heldAsAny: any = [1];
-console.log(`${heldAsAny}`);
-";
-
 /// Made of the program: its classes, each with its text.
 const BY_CLASS: &str = "std/lang/hooks/any_text::anyText";
 
@@ -99,9 +93,13 @@ fn on_sema_stack(f: impl FnOnce() + Send) {
 
 #[test]
 fn a_definition_says_the_same_in_another_program() {
+    // Std's code for the text of an `any` is checked only where a program has one.
+    let first = "    const shapes:";
+    let held = "    const held: any = [1];\n    console.log(`${held}`);\n";
+    let src = SRC.replacen(first, &format!("{held}{first}"), 1);
     let (a, b) = (
-        programs::ok_src(&format!("{SRC}{HELD}")),
-        programs::ok_src(&format!("{SRC}{HELD}{BEFORE}")),
+        programs::ok_src(&src),
+        programs::ok_src(&format!("{src}{BEFORE}")),
     );
     on_sema_stack(|| {
         let (mut ca, mut cb) = (Contents::default(), Contents::default());
