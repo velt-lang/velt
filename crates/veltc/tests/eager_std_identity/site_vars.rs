@@ -316,13 +316,20 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/finally_shared_exits.velt",
         Kind::Vir("Result<f64, std/prelude/errors::Error>::Ok"),
     ),
+    // `calls` is a `(() => string)[]` whose closures throw nothing, beside others of that type that
+    // throw an `Error`: with variables `calls.map((f) => f())` is known to throw nothing, without
+    // them it throws an `Error`, and so does the program's `main`.
+    (
+        "golden/lang/literal_taken_and_thrown.velt",
+        Kind::Vir("main state"),
+    ),
     (
         "golden/lang/proxy_record_throws_plain.velt",
         Kind::Vir("{ cause?: unknown }"),
     ),
     (
         "golden/std/http_server/handler_mutex_closure_returns.velt",
-        Kind::Vir("IoError | T0 | T1::IoError"),
+        Kind::Vir("std/io/error::IoError | std/net/url/errors::UrlError | std/net/url/errors::UrlError::std/io/error::IoError"),
     ),
     (
         "site_vars_identity/review_sp9.velt",
