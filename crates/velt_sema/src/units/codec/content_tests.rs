@@ -164,6 +164,13 @@ fn a_changed_definition_says_something_else() {
     shares.shares_captures = !shares.shares_captures;
     let now = said(&shares);
     assert!(now.0 != was.0 && now.1 != was.1, "shared captures");
+    let mut goes = f.clone();
+    goes.let_go.push((f.span, f.params[0].local));
+    let now = said(&goes);
+    assert!(
+        now.0 != was.0 && now.1 == was.1,
+        "what a `spawn` lets go of"
+    );
     let first = f.params[0].local.0 as usize;
     let effects: [fn(&mut hir::LocalDef); 3] = [
         |l| l.mutable = !l.mutable,

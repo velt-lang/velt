@@ -441,9 +441,13 @@ reaches it through one of the places above, never through a runtime hook of its 
   the transfer ends, a closure in it that changes a captured variable, itself or through a
   closure it captured, panics while the task that made it still holds the closure or the variable
   (`Program::closure_changes`, velt_vir `lower/glue/closure_left.rs`). Held is enough, also where
-  the task doesn't use it again. A closure and an object, a list or a variable that holds it hold each
-  other: references from what the closure itself leads to don't count as held
-  (`std/lang/hooks/transfer_held.velt`, #7219). A variable the closure alone owns lies in its environment: then it is
+  the task doesn't use it again; but what it names on no path after a `spawn` is let go of there
+  (`FnDef::let_go`, velt_sema `moves/going.rs`), a pattern's hidden variable too; one in a cell stays
+  and only isn't counted (`xferDone`). Not one whose end the program may see (velt_vir
+  `lower/end_seen.rs`), nor one a name, a loop or a closure refers into. A closure and an object, a
+  list or a variable that holds it hold each other: references from what the closure itself leads to
+  don't count as held (`std/lang/hooks/transfer_held.velt`, #7219). A variable the closure alone owns
+  lies in its environment: then it is
   the closure that is asked about. A change is also one a captured object's method makes (`m.set(k, v)`),
   unless the analysis saw the closure cross. What a spawned call
   captured, and the object a method is called on, are asked about whatever the arguments are (#7455): `spawn(run(1))` and `spawn(run(counter()))`
