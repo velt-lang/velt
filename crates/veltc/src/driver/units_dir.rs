@@ -20,7 +20,7 @@ const YOUNG: Duration = Duration::from_secs(60);
 const LEFT_BEHIND: Duration = Duration::from_secs(60 * 60);
 
 /// Is `dir` the build cache's own directory of units, not one `VELT_UNITS_DISK` names?
-pub(super) fn is_own(dir: &Path) -> bool {
+pub(crate) fn is_own(dir: &Path) -> bool {
     crate::build_cache::root().is_some_and(|root| {
         dir == crate::build_cache::with_limit(&root, u64::MAX).own_dir("std-unit")
     })

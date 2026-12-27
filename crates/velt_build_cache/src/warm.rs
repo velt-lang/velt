@@ -16,6 +16,9 @@ const OBJECTS: &str = "-objects";
 const ALL: &str = "-all";
 const OUT: &str = "out-";
 const HELD: &str = "held";
+const PACKAGE: &str = "-package";
+const PACKAGES_LOCK: &str = "packages.lock";
+const AT_WORK: &str = "at-work.lock";
 
 /// What a warm-up filled the cache with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +39,48 @@ pub fn warm_marker(root: &Path, toolchain: &Key, what: Warmed) -> PathBuf {
         Warmed::All => ALL,
     };
     root.join(WARM).join(format!("{}{kind}", toolchain.hex()))
+}
+
+/// The marker that what programs use of a package was compiled, or failed to be; `key` is of the package's
+/// contents and of who compiled it.
+pub fn package_marker(root: &Path, key: &Key) -> PathBuf {
+    root.join(WARM).join(format!("{}{PACKAGE}", key.hex()))
+}
+
+/// What the one who compiles packages into the cache holds, once its directory is there.
+pub fn packages_lock(root: &Path) -> std::io::Result<std::fs::File> {
+    let dir = root.join(WARM);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::File::create(dir.join(PACKAGES_LOCK))
+}
+
+/// Held by each command somebody waits for while it compiles, so that who compiles packages in the background steps
+/// aside ([`is_at_work`]). It waits for nothing and fails at nothing: without the directory, which a warm-up
+/// makes, or on a file system without locks there is none.
+pub fn at_work(root: &Path) -> Option<std::fs::File> {
+    let path = root.join(WARM).join(AT_WORK);
+    let file = (std::fs::File::options().create(true).append(true)).open(path);
+    let file = file.ok()?;
+    // Who asks holds it for a moment.
+    (0..100).find_map(|_| match file.try_lock_shared() {
+        Ok(()) => Some(true),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            std::thread::yield_now();
+            None
+        }
+        Err(std::fs::TryLockError::Error(_)) => Some(false),
+    })?;
+    Some(file)
+}
+
+/// Does a command compile that somebody waits for ([`at_work`])?
+pub fn is_at_work(root: &Path) -> bool {
+    let path = root.join(WARM).join(AT_WORK);
+    let file = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(path);
+    file.is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
 }
 
 /// Where this process's warm-up puts the programs it compiles.
@@ -107,12 +152,14 @@ pub(crate) fn is_ours(dir: &Path) -> bool {
     // A lock, or a file being written, has an extension.
     let hash = |name: &str| {
         let name = name.split('.').next().unwrap_or_default();
-        let kind = [OBJECTS, ALL].iter().find_map(|k| name.strip_suffix(k));
+        let kind = [OBJECTS, ALL, PACKAGE]
+            .iter()
+            .find_map(|k| name.strip_suffix(k));
         is_hex(kind.unwrap_or(name), 64)
     };
     let hook = |name: &str, is_dir: bool| !is_dir && (name == SWEPT || hash(name));
     all(dir, |name, is_dir| match is_dir {
-        false => hash(name),
+        false => [PACKAGES_LOCK, AT_WORK].contains(&name) || hash(name),
         true => {
             let pid = name.strip_prefix(OUT);
             (name == HOOKS && all(&dir.join(name), hook))

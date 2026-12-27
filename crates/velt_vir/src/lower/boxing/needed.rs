@@ -39,7 +39,7 @@ impl Cx<'_> {
     }
 
     /// What this pass's facts ask for by themselves, with values held as the pass held them.
-    fn needed(&mut self) -> Boxing {
+    pub(in crate::lower) fn needed(&mut self) -> Boxing {
         // Closing notes more of some facts, and where shares come from for the messages.
         let kept = (
             self.facts.clone(),
