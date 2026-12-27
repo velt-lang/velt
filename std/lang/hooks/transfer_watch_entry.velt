@@ -46,7 +46,7 @@ const V_FROM: u64 = 40;
 const COUNT_BITS: u64 = 0x0fff_ffff_ffff_ffff;
 const TRACKED_BITS: u64 = 0x3_ffff_ffff;
 
-// What `locked` asks for.
+/** What `locked` asks for. */
 export const HOLD: usize = 0;
 const ALONE: usize = 1;
 export const GIVE: usize = 2;
