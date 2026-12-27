@@ -111,6 +111,58 @@ fn what_closures_into_a_long_chain_call_is_walked_once() {
     assert_linear_counted(&[40, 160], load, ["walks"], walks, 1.5);
 }
 
+/// [`closures_into_one_chain`] of `functions`, with the closures into those numbered `from` alone.
+fn closures_into_a_deep_chain(functions: usize, from: &[usize]) -> String {
+    let program = closures_into_one_chain(functions);
+    let kept = |l: &&str| match l.trim().strip_prefix("list.push((k: number) => step") {
+        Some(l) => from.contains(&l.split('(').next().unwrap().parse().unwrap()),
+        None => true,
+    };
+    program.lines().filter(kept).collect::<Vec<_>>().join("\n")
+}
+
+/// More calls than fit the stack of a check, one in another.
+const DEEP: usize = 16_000;
+
+/// A chain of calls longer than the stack: the walk that reaches its end keeps nothing of the way
+/// there, so those after it don't go down that far again.
+#[test]
+fn a_chain_longer_than_the_stack_is_walked_down_once() {
+    let closures = |n| (0..n).collect::<Vec<_>>();
+    let load = |n| load_src(&closures_into_a_deep_chain(DEEP, &closures(n)));
+    let _serial = serial();
+    let [few, many] = [10, 40].map(|n| counted_work(&load(n), &|| [check_work().change_walks])[0]);
+    assert!(
+        many - few <= 30 * 60,
+        "{few} functions walked for 10 closures, {many} for 40"
+    );
+}
+
+/// What such a walk left out is not taken for unchanged. A function on the way down changes something
+/// after the call that leads on, in one it calls, where the walk back up doesn't look: a closure into
+/// that function finds it.
+#[test]
+fn what_a_walk_the_stack_ended_left_out_is_found_from_nearby() {
+    const CHANGES: usize = 5_000;
+    let held = |from: &[usize]| {
+        let next = format!("step{}(s, d + 1);", CHANGES + 1);
+        let program = closures_into_a_deep_chain(DEEP, from).replace(
+            &format!("return s.names.length + {next}"),
+            &format!("const r = s.names.length + {next}\n  touch(s);\n  return r;"),
+        );
+        assert!(program.contains("touch(s)"));
+        let log = "class Log { lines: string[] = []; }\nconst logs: Log[] = [new Log()];\n\
+                   function logOf(s: State): Log { return logs[s.names.length]; }\n\
+                   function touch(s: State): void { logOf(s).lines.push(\"x\"); }\n";
+        let l = load_src(&format!("{log}{program}"));
+        let (program, diags) = l.check();
+        let program = program.unwrap_or_else(|| panic!("{}", l.render(&diags)));
+        program.changes_held.len()
+    };
+    let _serial = serial();
+    assert_eq!([held(&[0, 1]), held(&[0, 1, CHANGES])], [0, 1]);
+}
+
 /// `n` functions that each call the next, every seventh of which changes a log it looks up by the state
 /// it is given, and `n` closures into them, over eight classes that hold that state and no log.
 fn closures_over_a_changing_core(n: usize) -> String {
