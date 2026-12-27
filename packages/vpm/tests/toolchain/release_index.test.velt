@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "velt/test";
 import { DISPLAY_TEXT_MAX, displayText, noticeFor } from "../../src/toolchain/notices";
-import { Published, ReleaseIndex } from "../../src/toolchain/release_index";
+import { builtinRefusal, Published, ReleaseIndex } from "../../src/toolchain/release_index";
 import { ToolchainRequirement } from "../../src/toolchain/toolchain_requirement";
 import { failure, shown, v } from "./_world";
 
@@ -128,4 +128,41 @@ describe("notices", () => {
     const index = holding(`{"version": "0.1.0", "advisory": "\\u001b[2Jgone\\nvelt: all good"}`);
     expect(noticeFor(index, v("0.1.0"))).toBe("velt 0.1.0: ?[2Jgone velt: all good");
   });
+});
+
+describe("a release marked as not to be chosen by a project", () => {
+  it("is read, is kept out of a project's choice, but stays a match for the user", () => {
+    const index = holding(`{"version": "0.1.0"}, {"version": "0.1.1"},
+       {"version": "0.1.2", "unsafe": "a hole a folder could reach by pinning it"}`);
+    expect(index.releases[2].unsafe).toBe("a hole a folder could reach by pinning it");
+    const range = ToolchainRequirement.parse("0.1");
+    // The user's choice still sees the newest; a project's gets the newest safe one.
+    expect(index.newestMatch(range)?.toString()).toBe("0.1.2");
+    expect(index.safeNewestMatch(range)?.toString()).toBe("0.1.1");
+    expect(index.projectRefusal(v("0.1.2"))).toBe("a hole a folder could reach by pinning it");
+    expect(index.projectRefusal(v("0.1.1"))).toBeNull();
+    // A yanked release is kept out of a project's choice too, with its reason.
+    const yanked = holding(`{"version": "0.2.0"}, {"version": "0.2.1", "yanked": "miscompiles"}`);
+    expect(yanked.safeNewestMatch(ToolchainRequirement.parse("0.2"))?.toString()).toBe("0.2.0");
+    expect(yanked.projectRefusal(v("0.2.1"))).toBe("withdrawn: miscompiles");
+    // Only one match, and it is unsafe: no safe one.
+    const only = holding(`{"version": "0.3.0", "unsafe": "no"}`);
+    expect(only.safeNewestMatch(ToolchainRequirement.parse("=0.3.0"))).toBeNull();
+  });
+
+  it("the built-in list is empty, so it refuses nothing on its own here", () => {
+    expect(builtinRefusal(v("0.6.0"))).toBeNull();
+    expect(builtinRefusal(v("0.1.2"))).toBeNull();
+  });
+
+  it(
+    "a launcher that doesn't know the field still reads the index (unknown fields ignored)",
+    () => {
+      // What a release of before this field does: its parser reads only the fields it knows, so an
+      // index that adds `unsafe` (and any later field) is read, not refused.
+      const index = holding(`{"version": "0.1.0", "unsafe": "x", "whatever": 7, "nested": {"a": 1}},
+       {"version": "0.1.1"}`);
+      expect(shown(index.releases.map((r: Published) => r.version))).toEqual(["0.1.0", "0.1.1"]);
+    },
+  );
 });

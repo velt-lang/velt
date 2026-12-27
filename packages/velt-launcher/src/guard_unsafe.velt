@@ -1,0 +1,100 @@
+// velt-launcher: a project may not be given a release that is marked as not to be chosen by one (a
+// pin, or the version a lock records for a pin). The mark comes from the signed release index or from
+// the launcher's own built-in list, so a launcher offline, or reading an index written before the mark,
+// still refuses it. The user's own `+<version>` or `$VELT_TOOLCHAIN` may still name it.
+
+import { Version } from "registry-core";
+import {
+  builtinRefusal,
+  cachedIndex,
+  ReleaseIndex,
+  Toolchain,
+  ToolchainRequirement,
+  VpmError,
+} from "vpm";
+import { Context } from "./context";
+import { Selection, Wanted } from "./select";
+
+/** Why `version` may not be chosen by a project, from `index` (the built-in list without one). */
+function refusal(index: ReleaseIndex | null, version: Version): string | null {
+  return index != null ? index.projectRefusal(version) : builtinRefusal(version);
+}
+
+/** The version `wanted` would run, without installing: its own, or the newest it accepts. */
+function targetVersion(ctx: Context, wanted: Wanted, index: ReleaseIndex | null): Version | null {
+  if (wanted.kind == "toolchain") {
+    return wanted.toolchain.version;
+  }
+  const installed = wanted.requirement.best(ctx.root.versions());
+  const published = index == null ? null : index.newestMatch(wanted.requirement);
+  return newer(installed, published);
+}
+
+/** The newest installed version `req` accepts that is not refused. */
+function safeInstalled(
+  ctx: Context,
+  req: ToolchainRequirement,
+  index: ReleaseIndex | null,
+): Version | null {
+  let best: Version | null = null;
+  for (const v of ctx.root.versions()) {
+    if (req.matches(v) && refusal(index, v) == null && (best == null || v.compare(best) > 0)) {
+      best = v;
+    }
+  }
+  return best;
+}
+
+/** The newer of two versions, either of which may be null. */
+function newer(a: Version | null, b: Version | null): Version | null {
+  if (a == null) {
+    return b;
+  }
+  if (b == null) {
+    return a;
+  }
+  return a.compare(b) >= 0 ? a : b;
+}
+
+/**
+ * `selection` unchanged when the user or the default chose it, or it is safe. When a project chose a
+ * refused version: the newest safe release the pin accepts instead (with a note), or — when none is
+ * safe — a stop that says why and how the user, not the project, can still name it.
+ */
+export function guardUnsafe(ctx: Context, selection: Selection): Selection throws VpmError {
+  if (!selection.fromProject) {
+    return selection;
+  }
+  const index = cachedIndex(ctx.root);
+  const target = targetVersion(ctx, selection.wanted, index);
+  if (target == null) {
+    return selection;
+  }
+  const why = refusal(index, target);
+  if (why == null) {
+    return selection;
+  }
+  const req = selection.projectRequirement;
+  const safe =
+    req == null
+      ? null
+      : newer(index == null ? null : index.safeNewestMatch(req), safeInstalled(ctx, req, index));
+  const insist = `run it yourself with \`velt +${target} <command>\` or \`VELT_TOOLCHAIN=${target}\``;
+  if (safe != null) {
+    console.error(
+      `velt: the project asks for velt ${target} (${why}); running ${safe} instead. To use ${target}, ${insist}.`,
+    );
+    return {
+      wanted: { kind: "toolchain", toolchain: Toolchain.ofVersion(safe) },
+      reason: `${selection.reason}, ${safe} in its place (${why})`,
+      byPin: false,
+      fromProject: true,
+      projectRequirement: req,
+    };
+  }
+  const range = req == null ? `${target}` : `\`${req.text}\``;
+  throw new VpmError(
+    `the project asks for velt ${target} (${why}), and no other velt it accepts (${range}) may be ` +
+      `chosen by a project; change the \`velt\` field of its package.velt, or ${insist}`,
+  );
+}

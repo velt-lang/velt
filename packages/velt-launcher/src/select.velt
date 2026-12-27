@@ -20,6 +20,13 @@ export type Selection = {
   reason: string;
   /** Whether a package's pin selected it, and not the version its lock records. */
   byPin: bool;
+  /**
+   * Whether the folder chose it (a pin, or the version its lock records for a pin), not the user
+   * (`+<x>`, `$VELT_TOOLCHAIN`) or the default. A folder may not choose a release marked unsafe.
+   */
+  fromProject: bool;
+  /** The requirement a pin wrote, for finding a safe release within it; null unless `fromProject`. */
+  projectRequirement: ToolchainRequirement | null;
 };
 
 /**
@@ -49,7 +56,13 @@ function chosen(text: string): Wanted throws VpmError {
 /** `chosen` for what the user wrote at `where`. */
 function chosenAt(text: string, where: string, reason: string): Selection throws VpmError {
   try {
-    return { wanted: chosen(text), reason, byPin: false };
+    return {
+      wanted: chosen(text),
+      reason,
+      byPin: false,
+      fromProject: false,
+      projectRequirement: null,
+    };
   } catch (e) {
     throw new VpmError(`${where}: ${e.message}`);
   }
@@ -82,12 +95,16 @@ export function select(ctx: Context): Selection throws VpmError {
         wanted: { kind: "toolchain", toolchain: Toolchain.ofVersion(locked) },
         reason: `velt.lock.json, with ${pinReason(pin)}`,
         byPin: false,
+        fromProject: true,
+        projectRequirement: pin.requirement,
       };
     }
     return {
       wanted: { kind: "requirement", requirement: pin.requirement },
       reason: pinReason(pin),
       byPin: true,
+      fromProject: true,
+      projectRequirement: pin.requirement,
     };
   }
   const toolchain = ctx.root.default();
@@ -98,7 +115,13 @@ export function select(ctx: Context): Selection throws VpmError {
         `\`velt toolchain default <version>\` (${ctx.root.toolchainsDir} has the toolchains)`,
     );
   }
-  return { wanted: { kind: "toolchain", toolchain }, reason: "the default", byPin: false };
+  return {
+    wanted: { kind: "toolchain", toolchain },
+    reason: "the default",
+    byPin: false,
+    fromProject: false,
+    projectRequirement: null,
+  };
 }
 
 /** The installed toolchain that satisfies `wanted`, or null. */

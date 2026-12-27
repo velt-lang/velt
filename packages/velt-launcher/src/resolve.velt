@@ -1,10 +1,18 @@
 // velt-launcher: from a selection to a toolchain that is there, installing it when it is missing.
 
 import { Version } from "registry-core";
-import { Toolchain, ToolchainRequirement, veltExe, VpmError } from "vpm";
+import {
+  builtinRefusal,
+  Published,
+  ReleaseIndex,
+  Toolchain,
+  ToolchainRequirement,
+  veltExe,
+  VpmError,
+} from "vpm";
 import { AUTO_INSTALL_VAR, Context } from "./context";
 import { install } from "./install";
-import { newestPublished } from "./published";
+import { newestPublished, releaseIndex } from "./published";
 import { installed, Selection, Wanted, wantedText } from "./select";
 
 /** A toolchain ready to run. */
@@ -23,7 +31,9 @@ export async function resolve(
   const { wanted, reason } = selection;
   const newer = await newerForUpdate(ctx, selection);
   const toolchain =
-    newer ?? installed(ctx.root, wanted) ?? await installWanted(ctx, wanted, reason);
+    newer ??
+    installed(ctx.root, wanted) ??
+    (await installWanted(ctx, wanted, reason, selection.fromProject));
   return { toolchain, prefix: ctx.root.prefix(toolchain), reason };
 }
 
@@ -59,6 +69,7 @@ async function installWanted(
   ctx: Context,
   wanted: Wanted,
   reason: string,
+  fromProject: bool,
 ): Promise<Toolchain> throws VpmError {
   if (wanted.kind == "toolchain" && wanted.toolchain.version == null) {
     const exe = veltExe(ctx.root.prefix(wanted.toolchain));
@@ -76,7 +87,7 @@ async function installWanted(
   }
   const version =
     wanted.kind == "requirement"
-      ? await versionFor(ctx, wanted.requirement, reason)
+      ? await versionFor(ctx, wanted.requirement, reason, fromProject)
       : wanted.toolchain.version;
   if (version == null) {
     throw new VpmError("ICE: a link has no version");
@@ -84,15 +95,26 @@ async function installWanted(
   return await installNow(ctx, version, reason);
 }
 
-/** The version to install for `requirement`: the one it names, or the newest published. */
+/**
+ * The version to install for `requirement`: the one it names, or the newest published. For a project's
+ * own requirement, the newest the index does not mark as not to be chosen by a project, so a pin can't
+ * bring in an unsafe release even on a machine with no cached index yet (`guard_unsafe.velt`).
+ */
 async function versionFor(
   ctx: Context,
   requirement: ToolchainRequirement,
   reason: string,
+  fromProject: bool,
 ): Promise<Version> throws VpmError {
   const exact = requirement.exactVersion();
   if (exact != null) {
+    if (fromProject) {
+      await refuseExactIfUnsafe(ctx, exact, requirement, reason);
+    }
     return exact;
+  }
+  if (fromProject) {
+    return await safeVersionFor(ctx, requirement, reason);
   }
   try {
     return await newestPublished(ctx, requirement);
@@ -101,6 +123,89 @@ async function versionFor(
       `no installed velt matches \`${requirement.text}\` (${reason}), and ${e.message}`,
     );
   }
+}
+
+/** The newest published version `requirement` accepts that a project may run; throws when none does. */
+async function safeVersionFor(
+  ctx: Context,
+  requirement: ToolchainRequirement,
+  reason: string,
+): Promise<Version> throws VpmError {
+  let index: ReleaseIndex;
+  try {
+    index = await releaseIndex(ctx);
+  } catch (e) {
+    throw new VpmError(
+      `no installed velt matches \`${requirement.text}\` (${reason}), and the list of published ` +
+        `versions is unavailable: ${e.message}`,
+    );
+  }
+  const safe = index.safeNewestMatch(requirement);
+  const any = index.newestMatch(requirement);
+  if (safe != null) {
+    if (any != null && any.compare(safe) != 0) {
+      const why = index.projectRefusal(any) ?? "not to be chosen by a project";
+      console.error(
+        `velt: the project asks for \`${requirement.text}\`, whose newest match velt ${any} is ` +
+          `${why}; installing ${safe} instead. To use ${any}, run \`velt +${any} <command>\` or ` +
+          `$VELT_TOOLCHAIN=${any}.`,
+      );
+    }
+    return safe;
+  }
+  if (any != null) {
+    throw projectRefused(requirement, any, index.projectRefusal(any), reason);
+  }
+  const listed = index.releases
+    .filter((r: Published): bool => r.yanked == null)
+    .map((r: Published): string => r.version.toString())
+    .join(", ");
+  throw new VpmError(
+    `no published velt matches \`${requirement.text}\` (${reason}); the published versions are ` +
+      (listed == "" ? "none" : listed),
+  );
+}
+
+/**
+ * Throws when a project's exact `version` may not be run: the built-in list, or the index when the
+ * built-in list doesn't name it and the index can be fetched. Offline with nothing built in, it goes
+ * ahead — the launcher can't know, and the version is one the project named exactly.
+ */
+async function refuseExactIfUnsafe(
+  ctx: Context,
+  version: Version,
+  requirement: ToolchainRequirement,
+  reason: string,
+): Promise<void> throws VpmError {
+  let why = builtinRefusal(version);
+  if (why == null) {
+    let index: ReleaseIndex;
+    try {
+      index = await releaseIndex(ctx);
+    } catch (e) {
+      // The list of releases is unavailable: the built-in list is all this launcher can go by.
+      return;
+    }
+    why = index.projectRefusal(version);
+  }
+  if (why != null) {
+    throw projectRefused(requirement, version, why, reason);
+  }
+}
+
+/** The error for a `version` a project may not be given. */
+function projectRefused(
+  requirement: ToolchainRequirement,
+  version: Version,
+  why: string | null,
+  reason: string,
+): VpmError {
+  const reasonText = why ?? "not to be chosen by a project";
+  return new VpmError(
+    `the project asks for velt ${version} (${reasonText}), which may not be chosen by a project ` +
+      `(${reason}); change the \`velt\` field of its package.velt, or name the version yourself ` +
+      `with \`velt +${version} <command>\` or $VELT_TOOLCHAIN=${version}`,
+  );
 }
 
 async function installNow(

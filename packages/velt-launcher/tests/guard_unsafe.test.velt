@@ -1,0 +1,145 @@
+// A project (a pin, or the version a lock records for one) may not be given a release the index marks
+// as not to be chosen by a project, nor a yanked one; the user's own `+<version>` or `$VELT_TOOLCHAIN`
+// still may. Without the rule each refusal here would run the refused release.
+
+import { mkdirSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { afterEach, describe, expect, it } from "velt/test";
+import { Machine } from "./support/machine";
+import { closeOpenReleases, Releases } from "./support/releases";
+
+afterEach(closeOpenReleases);
+
+/** Releases 0.1.0, 0.1.1 and 0.1.2, with 0.1.2 marked `unsafe` in the index. */
+async function withUnsafeNewest(): Promise<Releases> {
+  const releases = await Releases.of(["0.1.0", "0.1.1", "0.1.2"]);
+  releases.entries([
+    `{"version": "0.1.0"}`,
+    `{"version": "0.1.1"}`,
+    `{"version": "0.1.2", "unsafe": "a hole a folder could reach by pinning it"}`,
+  ]);
+  return releases;
+}
+
+describe("a release the index marks as not for projects", () => {
+  it("is not the one a project's range pin runs; the newest safe one is", async () => {
+    const releases = await withUnsafeNewest();
+    const m = await Machine.with(releases);
+    const a = m.package("a", "0.1");
+    const ran = await m.run(join(a, "src"), ["run"]);
+    expect(ran.code).toBe(0);
+    expect(m.ranBy(ran.out)).toBe("0.1.1");
+    expect(ran.err).toContain("velt 0.1.2 is");
+    expect(ran.err).toContain("installing 0.1.1 instead");
+    releases.close();
+  });
+
+  it("stops a project's exact pin to it, and says how the user can still name it", async () => {
+    const releases = await withUnsafeNewest();
+    const m = await Machine.with(releases);
+    // Warm the cached index: a safe install writes it, so the exact pin is judged offline.
+    await m.ok(m.package("safe", "0.1.1"), ["run"]);
+    const bad = m.package("bad", "=0.1.2");
+    const failed = await m.fails(bad, ["run"]);
+    expect(failed).toContain("velt 0.1.2");
+    expect(failed).toContain("velt +0.1.2");
+    expect(failed).toContain("VELT_TOOLCHAIN");
+    releases.close();
+  });
+
+  it("the user's own +<version> runs it", async () => {
+    const releases = await withUnsafeNewest();
+    const m = await Machine.with(releases);
+    const a = m.package("a", "0.1");
+    const ran = await m.run(a, ["+0.1.2", "run"]);
+    expect(ran.code).toBe(0);
+    expect(m.ranBy(ran.out)).toBe("0.1.2");
+    releases.close();
+  });
+
+  it("$VELT_TOOLCHAIN runs it", async () => {
+    const releases = await withUnsafeNewest();
+    const m = await Machine.with(releases);
+    const a = m.package("a", "0.1");
+    const ran = await m.run(a, ["run"], { VELT_TOOLCHAIN: "0.1.2" });
+    expect(ran.code).toBe(0);
+    expect(m.ranBy(ran.out)).toBe("0.1.2");
+    releases.close();
+  });
+
+  it("is refused even when it is the only one the pin accepts", async () => {
+    const releases = await Releases.of(["0.1.0", "0.1.2"]);
+    releases.entries([
+      `{"version": "0.1.0"}`,
+      `{"version": "0.1.2", "unsafe": "a hole a folder could reach by pinning it"}`,
+    ]);
+    const m = await Machine.with(releases);
+    const only = m.package("only", "0.1.2");
+    const failed = await m.fails(only, ["run"]);
+    expect(failed).toContain("velt 0.1.2");
+    expect(failed).toContain("may not be chosen by a project");
+    expect(failed).toContain("velt +0.1.2");
+    releases.close();
+  });
+});
+
+describe("a yanked release", () => {
+  it(
+    "is refused for a project's exact pin, though the launcher would let the user name it",
+    async () => {
+      const releases = await Releases.of(["0.1.0", "0.1.1"]);
+      releases.entries([
+        `{"version": "0.1.0"}`,
+        `{"version": "0.1.1", "yanked": "miscompiles; use 0.1.0"}`,
+      ]);
+      const m = await Machine.with(releases);
+      // Warm the cached index with a safe install.
+      await m.ok(m.package("safe", "0.1.0"), ["run"]);
+      const bad = m.package("bad", "=0.1.1");
+      expect(await m.fails(bad, ["run"])).toContain("velt 0.1.1");
+      // The user may still name it.
+      const ran = await m.run(bad, ["+0.1.1", "run"]);
+      expect(ran.code).toBe(0);
+      expect(m.ranBy(ran.out)).toBe("0.1.1");
+      releases.close();
+    },
+  );
+});
+
+describe("the rule is not slipped by", () => {
+  afterEach(closeOpenReleases);
+
+  /** 0.1.0 safe, 0.1.2 unsafe in the index. */
+  async function releases(): Promise<Releases> {
+    const r = await Releases.of(["0.1.0", "0.1.2"]);
+    r.entries([`{"version": "0.1.0"}`, `{"version": "0.1.2", "unsafe": "no"}`]);
+    return r;
+  }
+
+  it("a lockfile version without a pin (the lock alone chooses no toolchain)", async () => {
+    const r = await releases();
+    const m = await Machine.with(r);
+    const app = m.package("app", null);
+    writeFileSync(join(app, "velt.lock.json"), `{"velt": "0.1.2"}\n`);
+    const ran = await m.run(app, ["run"]);
+    expect(ran.code).not.toBe(0);
+    expect(ran.err).toContain("no velt toolchain is selected");
+    r.close();
+  });
+
+  it("a nested package's own pin", async () => {
+    const r = await releases();
+    const m = await Machine.with(r);
+    const inner = join(m.package("app", null), "inner");
+    mkdirSync(join(inner, "src"), { recursive: true });
+    writeFileSync(
+      join(inner, "package.velt"),
+      `export const pkg: Package = { name: "inner", version: "0.1.0", velt: "=0.1.2" };\n`,
+    );
+    writeFileSync(join(inner, "src/main.velt"), "console.log(1);\n");
+    const failed = await m.run(inner, ["run"]);
+    expect(failed.code).not.toBe(0);
+    expect(failed.err).toContain("may not be chosen by a project");
+    r.close();
+  });
+});

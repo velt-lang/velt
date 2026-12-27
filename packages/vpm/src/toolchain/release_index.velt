@@ -8,7 +8,8 @@
 //     "revoked_keys": ["<hex>"],
 //     "releases": [ { "version": "0.1.0" },
 //                   { "version": "0.1.1", "yanked": "miscompiles closures; use 0.1.2" },
-//                   { "version": "0.1.2", "advisory": "…", "security": true } ] }
+//                   { "version": "0.1.2", "advisory": "…", "security": true },
+//                   { "version": "0.1.3", "unsafe": "…" } ] }
 //
 // `generated` is when it was written (Unix seconds), `launcher` the newest launcher's version (optional).
 // Fields this launcher doesn't know are ignored, so later ones can be added without breaking it; a higher
@@ -24,6 +25,24 @@ const FORMAT: f64 = 1;
 /** The largest whole number a JSON number holds exactly. */
 const MAX_WHOLE: f64 = 9007199254740991;
 
+/**
+ * Versions a project may not choose, known to this launcher itself, beside the index's `unsafe` marks:
+ * so a launcher offline, or one reading an index written before the mark, still refuses them. Empty
+ * here; entries are added just before a release. Each is a full version.
+ */
+const BUILTIN_UNSAFE: string[] = [];
+
+/** Whether `version` is in [`BUILTIN_UNSAFE`]. */
+function builtinUnsafe(version: Version): bool {
+  return BUILTIN_UNSAFE.some((v: string): bool => {
+    try {
+      return Version.parse(v).compare(version) == 0;
+    } catch (e) {
+      return false;
+    }
+  });
+}
+
 /** A version in the index. */
 export type Published = {
   version: Version;
@@ -33,6 +52,12 @@ export type Published = {
   advisory: string | null;
   /** Whether that problem is a security one. */
   security: bool;
+  /**
+   * Why a project may not choose this version (a hole a folder could reach by pinning it); null when
+   * there is none. A requirement, exact or not, does not select it; only the user's own `+<version>`
+   * or `$VELT_TOOLCHAIN` does, and then with a clear line.
+   */
+  unsafe: string | null;
 };
 
 /** The index of releases. */
@@ -110,6 +135,47 @@ export class ReleaseIndex {
     }
     return best;
   }
+
+  /**
+   * The newest release `requirement` accepts that a project may run: neither yanked nor unsafe (the
+   * index's mark or [`BUILTIN_UNSAFE`]). Null when none does. Used where a project's pin chose the
+   * toolchain, not the user.
+   */
+  safeNewestMatch(requirement: ToolchainRequirement): Version | null {
+    let best: Version | null = null;
+    for (const r of this.releases) {
+      if (r.yanked == null && r.unsafe == null && !builtinUnsafe(r.version)) {
+        if (requirement.matches(r.version)) {
+          best = r.version;
+        }
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Why a project may not be given `version`, or null: the index's `unsafe` mark, a `yanked` one, or
+   * that it is in [`BUILTIN_UNSAFE`]. A version the index doesn't list is unsafe only when it is built in.
+   */
+  projectRefusal(version: Version): string | null {
+    for (const r of this.releases) {
+      if (r.version.compare(version) == 0) {
+        if (r.unsafe != null) {
+          return r.unsafe;
+        }
+        if (r.yanked != null) {
+          return `withdrawn: ${r.yanked}`;
+        }
+        break;
+      }
+    }
+    return builtinUnsafe(version) ? "known to be unsafe" : null;
+  }
+}
+
+/** Why a project may not be given `version` by this launcher without an index (built-in list only). */
+export function builtinRefusal(version: Version): string | null {
+  return builtinUnsafe(version) ? "known to be unsafe" : null;
 }
 
 function bad(why: string): VpmError {
@@ -195,5 +261,6 @@ function published(entry: JsonValue | null): Published throws VpmError {
     yanked: textOf(entry, "yanked", version),
     advisory: textOf(entry, "advisory", version),
     security: security?.asBool() ?? false,
+    unsafe: textOf(entry, "unsafe", version),
   };
 }

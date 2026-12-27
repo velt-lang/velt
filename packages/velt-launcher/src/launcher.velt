@@ -12,6 +12,7 @@ import { fromHost, Root, VpmError } from "vpm";
 import { toolchainCommand } from "./commands/toolchain_command";
 import { contextOf } from "./context";
 import { sayNotice } from "./notice";
+import { guardUnsafe } from "./guard_unsafe";
 import { resolve } from "./resolve";
 import { runToolchain } from "./run_toolchain";
 import { select } from "./select";
@@ -46,7 +47,7 @@ async function run(exe: string, args: string[]): Promise<i32> throws VpmError {
     await toolchainCommand(ctx, rest.slice(1));
     return 0;
   }
-  const resolved = await resolve(ctx, select(ctx));
+  const resolved = await resolve(ctx, guardUnsafe(ctx, select(ctx)));
   sayNotice(ctx, resolved.toolchain);
   return runToolchain(ctx, resolved, plus == null ? 1 : 2);
 }

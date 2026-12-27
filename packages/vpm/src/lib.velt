@@ -42,7 +42,7 @@ export {
   signedSums,
   signedText,
 } from "./toolchain/release_file";
-export { Published, ReleaseIndex } from "./toolchain/release_index";
+export { builtinRefusal, Published, ReleaseIndex } from "./toolchain/release_index";
 export { fetchIndex } from "./toolchain/index_trust";
 export { cachedIndex, displayText, noticeFor } from "./toolchain/notices";
 export { signerOf } from "./toolchain/signature";
