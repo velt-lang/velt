@@ -62,6 +62,9 @@ pub(crate) struct Early {
     found: Option<Found>,
     /// The question is asked now, before throws are inferred.
     asking: bool,
+    /// While it is: may this accessor throw (`Ctx::accessor_fn_throws`)? Asked for each pair of types that
+    /// may be a view, and each time all that the accessor calls would be looked at.
+    throwing: FxHashMap<DefId, bool>,
     /// Who asked whether views are expected, and was told no.
     doubt: Cell<Option<&'static str>>,
     /// Who asked whether an object may gain keys through one, and was told no.
@@ -88,6 +91,16 @@ impl Early {
     /// The question is asked now, before throws are inferred, or no longer.
     pub(super) fn ask_now(&mut self, now: bool) {
         self.asking = now;
+        self.throwing.clear();
+    }
+
+    /// Whether accessor `f` may throw, where that is known (`throwing`).
+    pub(crate) fn throws(&self, f: DefId) -> Option<bool> {
+        self.throwing.get(&f).copied()
+    }
+
+    pub(crate) fn note_throws(&mut self, f: DefId, may: bool) {
+        self.throwing.insert(f, may);
     }
 
     pub(crate) fn asking(&self) -> bool {
@@ -210,9 +223,9 @@ pub(crate) fn decide(cx: &mut Ctx) {
 /// The question itself.
 fn ask(cx: &mut Ctx) -> Found {
     crate::object_copies::note_view_uses(cx);
-    cx.views_early.asking = true;
+    cx.views_early.ask_now(true);
     let (accepted, all, extended) = cx.accepted_views();
-    cx.views_early.asking = false;
+    cx.views_early.ask_now(false);
     match accepted.is_empty() || !all {
         true => Found::None,
         false => Found::Views {
