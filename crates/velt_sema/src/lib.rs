@@ -165,6 +165,7 @@ mod kept_reload;
 mod kept_scans;
 mod key_groups;
 mod known;
+mod known_classes;
 mod known_locks;
 mod known_weak;
 mod layout_merge;
