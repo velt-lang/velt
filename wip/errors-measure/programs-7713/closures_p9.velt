@@ -1,0 +1,97 @@
+// Closures: map / filter / reduce chains over a 1M-element array with capturing arrow
+// functions, plus a stored (escaping) closure called in a loop.
+function makeScaler(k: i64): (x: i64) => i64 {
+  return (x) => x * k + 1;
+}
+
+function pad0(n: number): number {
+  const seen = new Map<string, number>();
+  for (let j = 0; j < n; j++) { seen.set("k" + j, j * 1); }
+  let t = 0;
+  for (const [k, v] of seen) { t += v + k.length; }
+  return t;
+}
+function pad1(n: number): number {
+  const seen = new Map<string, number>();
+  for (let j = 0; j < n; j++) { seen.set("k" + j, j * 2); }
+  let t = 0;
+  for (const [k, v] of seen) { t += v + k.length; }
+  return t;
+}
+function pad2(n: number): number {
+  const seen = new Map<string, number>();
+  for (let j = 0; j < n; j++) { seen.set("k" + j, j * 3); }
+  let t = 0;
+  for (const [k, v] of seen) { t += v + k.length; }
+  return t;
+}
+function pad3(n: number): number {
+  const seen = new Map<string, number>();
+  for (let j = 0; j < n; j++) { seen.set("k" + j, j * 4); }
+  let t = 0;
+  for (const [k, v] of seen) { t += v + k.length; }
+  return t;
+}
+function pad4(n: number): number {
+  const seen = new Map<string, number>();
+  for (let j = 0; j < n; j++) { seen.set("k" + j, j * 5); }
+  let t = 0;
+  for (const [k, v] of seen) { t += v + k.length; }
+  return t;
+}
+function pad5(n: number): number {
+  const seen = new Map<string, number>();
+  for (let j = 0; j < n; j++) { seen.set("k" + j, j * 6); }
+  let t = 0;
+  for (const [k, v] of seen) { t += v + k.length; }
+  return t;
+}
+function pad6(n: number): number {
+  const seen = new Map<string, number>();
+  for (let j = 0; j < n; j++) { seen.set("k" + j, j * 7); }
+  let t = 0;
+  for (const [k, v] of seen) { t += v + k.length; }
+  return t;
+}
+function pad7(n: number): number {
+  const seen = new Map<string, number>();
+  for (let j = 0; j < n; j++) { seen.set("k" + j, j * 8); }
+  let t = 0;
+  for (const [k, v] of seen) { t += v + k.length; }
+  return t;
+}
+function pad8(n: number): number {
+  const seen = new Map<string, number>();
+  for (let j = 0; j < n; j++) { seen.set("k" + j, j * 9); }
+  let t = 0;
+  for (const [k, v] of seen) { t += v + k.length; }
+  return t;
+}
+function main() {
+  if (process.env.PADS != undefined) { console.log(pad0(3) + pad1(3) + pad2(3) + pad3(3) + pad4(3) + pad5(3) + pad6(3) + pad7(3) + pad8(3)); }
+
+  const xs: i64[] = [];
+  for (let i = 0; i < 1000000; i++) {
+    xs.push(i);
+  }
+  let total = 0;
+  for (let round = 0; round < 20; round++) {
+    const k = round + 3;
+    const m = round % 5 + 2;
+    total += xs
+      .map((x) => x * k)
+      .filter((x) => x % m == 0)
+      .reduce((acc, x) => (acc + x) % 1000000007, 0);
+    xs.forEach((x) => {
+      total = (total + x * m) % 1000000007;
+    });
+  }
+  console.log(total);
+
+  const scale = makeScaler(7);
+  let acc = 0;
+  for (let i = 0; i < 20000000; i++) {
+    acc = scale(acc + i) % 1000003;
+  }
+  console.log(acc);
+}
