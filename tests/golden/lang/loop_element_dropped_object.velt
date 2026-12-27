@@ -39,7 +39,25 @@ class Bag {
 class Cell<T> {
   constructor(public v: T | null) {}
 }
+class Animal {
+  legs = 4;
+}
+class Sub<T> extends Animal {
+  constructor(public v: T) {
+    super();
+  }
+}
+class Kind<K> {
+  constructor(public kind: K) {}
+}
+class Listed<T> extends Kind<string> {
+  constructor(public all: T[]) {
+    super("listed");
+  }
+}
 class Owner {
+  animal: Animal | null = new Sub<Loud>(loud());
+  sort: Kind<string> | null = new Listed<Loud>([loud()]);
   static kept: Item | null = null;
   last: Item | null = loud();
   item: Item = loud();
@@ -279,6 +297,24 @@ class List {
     return out;
   }
 
+  subclass(): string {
+    let out = "";
+    for (const it of this.items) {
+      o.animal = null;
+      out += it.name;
+    }
+    return out;
+  }
+
+  genericBase(): string {
+    let out = "";
+    for (const it of this.items) {
+      o.sort = null;
+      out += it.name;
+    }
+    return out;
+  }
+
   literal(): string {
     let out = "";
     for (const it of this.items) {
@@ -423,6 +459,10 @@ ready();
 console.log("inside", list.inside());
 ready();
 console.log("generic", list.generic());
+ready();
+console.log("subclass", list.subclass());
+ready();
+console.log("genericBase", list.genericBase());
 ready();
 console.log("literal", list.literal());
 ready();
