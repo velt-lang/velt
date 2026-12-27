@@ -1,0 +1,102 @@
+// vpm: velt's own packages in a `package.velt`. A release of velt tags its repository, and a package
+// of it is written for the velt of its tag, so `velt update` moves such a dependency to the tag of the velt
+// that runs. Nothing but the tag's text changes.
+
+import { DataKind, MANIFEST_FILE, parseManifest, Version } from "registry-core";
+import { VpmError } from "../vpm_error";
+import { apply, Change, stringLiteral } from "./edit";
+
+/** Where velt's packages are released. */
+const REPOSITORY = "https://github.com/velt-lang/velt";
+
+/** Where the packages of `MOVED` are. */
+export const DATABASES: string = "https://github.com/velt-lang/db";
+
+/** The packages in this repository's `packages`, which a release has. */
+export const RELEASED: string[] = [
+  "cloudflare",
+  "gui",
+  "host-cloudflare",
+  "http-server",
+  "registry-conformance",
+  "registry-core",
+  "registry-server",
+  "velt-cli",
+  "velt-launcher",
+  "vpm",
+  "web",
+];
+
+/** Those an older release had there, by their directory, and what they are called now. */
+const MOVED: Map<string, string> = new Map<string, string>([
+  ["postgres", "velt/db/postgres"],
+  ["redis", "velt/db/redis"],
+  ["sqlite", "velt/db/sqlite"],
+]);
+
+/** A dependency on a package of an older release, called `name` in the manifest. */
+export type OlderPackage = {
+  name: string;
+  tag: string;
+  /** What it is called where it has moved to, or null when it has the new tag now. */
+  moved: string | null;
+};
+
+/** A manifest with the tags of velt's own packages moved, and what there was to say of them. */
+export type ReleaseTags = { text: string; packages: OlderPackage[] };
+
+/** The version of a release's tag (`v1.2.3`), or null for any other. */
+function releaseOf(tag: string): Version | null {
+  if (!tag.startsWith("v")) {
+    return null;
+  }
+  try {
+    return Version.parse(tag.slice(1));
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Whether `url` is velt's repository, however its address is written. */
+function isOurs(url: string): bool {
+  return url.toLowerCase().replace(/\/+$/, "").replace(/\.git$/, "") == REPOSITORY;
+}
+
+/**
+ * The manifest `text` with each package of velt's repository that is at the tag of an older release at
+ * `releaseTag` instead (`v0.7.0`; "", a velt that is no release, changes nothing). A branch, a commit, a
+ * path, another repository and a package that this release doesn't have stay as they are.
+ */
+export function withReleaseTags(text: string, releaseTag: string): ReleaseTags throws VpmError {
+  const packages: OlderPackage[] = [];
+  const release = releaseOf(releaseTag);
+  if (release == null) {
+    return { text, packages };
+  }
+  const changes: Change[] = [];
+  try {
+    const dependencies = parseManifest(text).get("dependencies");
+    for (const name of dependencies?.keys ?? []) {
+      const dep = dependencies?.get(name) ?? null;
+      const tag = dep?.get("tag") ?? null;
+      if (dep == null || tag == null || !isOurs(dep.get("git")?.str ?? "")) {
+        continue;
+      }
+      const older = tag.kind == DataKind.Str ? releaseOf(tag.str) : null;
+      if (older == null || older.compare(release) >= 0) {
+        continue;
+      }
+      const directory = (dep.get("path")?.str ?? name).replace(/^packages\//, "");
+      const moved = MOVED.get(directory) ?? null;
+      if (RELEASED.includes(directory)) {
+        changes.push({ lo: tag.span.lo, hi: tag.span.hi, text: stringLiteral(releaseTag) });
+      } else if (moved == null) {
+        continue;
+      }
+      packages.push({ name, tag: tag.str, moved });
+    }
+  } catch (e) {
+    throw new VpmError(`${MANIFEST_FILE}: ${(e as Error).message}`);
+  }
+  return { text: apply(text, changes), packages };
+}
