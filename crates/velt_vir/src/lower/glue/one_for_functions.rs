@@ -33,11 +33,10 @@ impl Glue {
                 | Glue::DynShare
                 | Glue::DynFormat
                 | Glue::DynTransfer
-                | Glue::UntoldClone
-                | Glue::UntoldTransfer
                 | Glue::QueuedDrop
                 | Glue::Transfer
                 | Glue::TransferRoot
+                | Glue::TransferResult
                 | Glue::ManyCheck
                 | Glue::ManyCheckStrict
                 | Glue::ManyCheckScoped

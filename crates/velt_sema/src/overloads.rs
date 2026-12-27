@@ -16,10 +16,14 @@
 //!
 //! A value use of `f` (`const g = f`) is the implementation.
 
+mod modules;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
+
+use modules::{base_has_signature, exported_sets, Classes, Own, Told};
 
 use crate::ctx::Ctx;
 use crate::SourceModule;
@@ -40,6 +44,14 @@ pub(crate) fn sig_of(def_name: &str) -> Option<&str> {
 /// The modules after the rewrite, with what the checker needs to know about it.
 pub(crate) struct Rewritten {
     pub modules: Vec<SourceModule>,
+    /// The names among [`Found::methods`] of std's; `None` when std has no overloads at all.
+    pub std_methods: Option<FxHashSet<String>>,
+    pub found: Found,
+}
+
+/// What the rewrite found in one module, or in all.
+#[derive(Default)]
+pub(crate) struct Found {
     /// The span of every signature (and of its body's statements) with the span of its name:
     /// an error there is TS2394, reported at the name.
     pub sig_spans: FxHashMap<Span, Span>,
@@ -48,10 +60,17 @@ pub(crate) struct Rewritten {
     pub generic_sigs: FxHashSet<Span>,
     /// Names of overloaded methods (a method call with one of them may need resolving).
     pub methods: FxHashSet<String>,
-    /// The names among them of std's; `None` when std has no overloads at all.
-    pub std_methods: Option<FxHashSet<String>>,
     /// The implementation parameters signatures pass adapters for (`crate::overload_adapter`).
     pub adapted: FxHashSet<crate::overload_adapter::Adapted>,
+}
+
+impl Found {
+    fn add(&mut self, other: &Found) {
+        self.sig_spans.extend(&other.sig_spans);
+        self.generic_sigs.extend(&other.generic_sigs);
+        self.methods.extend(other.methods.iter().cloned());
+        self.adapted.extend(other.adapted.iter().cloned());
+    }
 }
 
 /// The modules with their overload signatures made functions, or `None` when there are none
@@ -65,78 +84,79 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
     let classes: Classes = (own.iter())
         .flat_map(|o| o.classes.iter().cloned())
         .collect();
+    // Modules without overloads that import none stay as they are.
+    let work: Vec<(usize, &SourceModule, Told)> = (modules.iter().zip(&own).enumerate())
+        .filter_map(|(i, (m, own))| {
+            let told = Told::of(m, own, &sets, &classes);
+            (own.any || !told.imported.is_empty()).then_some((i, m, told))
+        })
+        .collect();
+    let made = crate::kept_scans::map("overloads: made", &work, |(_, m, told)| {
+        rewrite_one(m, told)
+    });
     let mut out = Rewritten {
         modules: vec![],
-        sig_spans: FxHashMap::default(),
-        generic_sigs: FxHashSet::default(),
-        methods: FxHashSet::default(),
         std_methods: None,
-        adapted: FxHashSet::default(),
+        found: Found::default(),
     };
-    for (m, own) in modules.iter().zip(&own) {
+    let mut made = (work.iter().map(|w| w.0)).zip(&made).peekable();
+    for (i, (m, own)) in modules.iter().zip(&own).enumerate() {
         // Apart, to tell std's overloaded methods from the program's.
-        let others = std::mem::take(&mut out.methods);
         if m.is_std && own.any {
             out.std_methods.get_or_insert_default();
         }
-        let local: FxHashMap<String, usize> =
-            own.fns.iter().map(|(n, k, _)| (n.clone(), *k)).collect();
-        // Items without overloads that import none stay as they are.
-        let target = |imp: &ast::Import| match imp.from.is_empty() {
-            true => Some(&local),
-            false => (m.imports.iter())
-                .find(|(spec, _)| *spec == imp.from)
-                .and_then(|(_, path)| sets.get(path)),
-        };
-        let imported = |imp: &ast::Import| {
-            target(imp).is_some_and(|t| imp.names.iter().any(|n| t.contains_key(&n.name.name)))
-        };
-        if !own.any && !own.imports(m).any(|(_, imp)| imported(imp)) {
-            out.methods.extend(others);
+        let Some((_, made)) = made.next_if(|(at, _)| *at == i) else {
             out.modules.push(m.clone());
             continue;
-        }
-        let mut items = vec![];
-        for item in &m.ast.items {
-            let mut item = item.clone();
-            match &mut item.kind {
-                ast::ItemKind::Function(f) if !f.overloads.is_empty() => {
-                    for (k, sig) in std::mem::take(&mut f.overloads).into_iter().enumerate() {
-                        out.sig_spans.insert(sig.span, sig.name.span);
-                        if crate::overload_erasure::erasure_fits(&sig, &f.sig) {
-                            out.generic_sigs.insert(sig.name.span);
-                        }
-                        note_adapted(&mut out, &sig, &f.sig);
-                        let decl = signature_fn(sig, k, &f.sig.name.name, false, &f.sig);
-                        items.push(ast::Item {
-                            kind: ast::ItemKind::Function(decl),
-                            exported: item.exported,
-                            span: item.span,
-                        });
-                    }
-                }
-                ast::ItemKind::Class(d) | ast::ItemKind::Struct(d) => {
-                    let base = d.extends.as_ref().and_then(type_name);
-                    methods(&mut d.methods, base, &classes, &mut out);
-                }
-                ast::ItemKind::Extend(x) => methods(&mut x.methods, None, &classes, &mut out),
-                ast::ItemKind::Interface(d) => crate::iface_overloads::rewrite(d, &mut out),
-                ast::ItemKind::Import(imp) => {
-                    if let Some(target) = target(imp) {
-                        add_sig_names(&mut imp.names, target);
-                    }
-                }
-                _ => {}
-            }
-            items.push(item);
-        }
+        };
+        let (module, found) = &**made;
         if let Some(std) = out.std_methods.as_mut().filter(|_| m.is_std) {
-            std.extend(out.methods.iter().cloned());
+            std.extend(found.methods.iter().cloned());
         }
-        out.methods.extend(others);
-        out.modules.push(m.with_items(items));
+        out.found.add(found);
+        out.modules.push(module.clone());
     }
     Some(out)
+}
+
+/// The module `m`, which has overloads or imports some, rewritten, and what was found in it.
+fn rewrite_one(m: &SourceModule, told: &Told) -> (SourceModule, Found) {
+    let mut out = Found::default();
+    let mut items = vec![];
+    for (at, item) in m.ast.items.iter().enumerate() {
+        let mut item = item.clone();
+        match &mut item.kind {
+            ast::ItemKind::Function(f) if !f.overloads.is_empty() => {
+                for (k, sig) in std::mem::take(&mut f.overloads).into_iter().enumerate() {
+                    out.sig_spans.insert(sig.span, sig.name.span);
+                    if crate::overload_erasure::erasure_fits(&sig, &f.sig) {
+                        out.generic_sigs.insert(sig.name.span);
+                    }
+                    note_adapted(&mut out, &sig, &f.sig);
+                    let decl = signature_fn(sig, k, &f.sig.name.name, false, &f.sig);
+                    items.push(ast::Item {
+                        kind: ast::ItemKind::Function(decl),
+                        exported: item.exported,
+                        span: item.span,
+                    });
+                }
+            }
+            ast::ItemKind::Class(d) | ast::ItemKind::Struct(d) => {
+                let base = d.extends.as_ref().and_then(type_name);
+                methods(&mut d.methods, base, &told.bases, &mut out);
+            }
+            ast::ItemKind::Extend(x) => methods(&mut x.methods, None, &told.bases, &mut out),
+            ast::ItemKind::Interface(d) => crate::iface_overloads::rewrite(d, &mut out),
+            ast::ItemKind::Import(imp) => {
+                if let Some((_, target)) = told.imported.iter().find(|(i, _)| *i == at) {
+                    add_sig_names(&mut imp.names, target);
+                }
+            }
+            _ => {}
+        }
+        items.push(item);
+    }
+    (m.with_items(items), out)
 }
 
 /// Notes in `cx` what [`rewrite`] found: std's alone in std's stage of a check by units
@@ -149,7 +169,7 @@ pub(crate) fn note(
 ) {
     let names = match found {
         Some(o) if cx.units_stage == crate::units::Stage::Std => o.std_methods.as_ref(),
-        Some(o) => Some(&o.methods),
+        Some(o) => Some(&o.found.methods),
         None => None,
     };
     if let Some(names) = names {
@@ -239,96 +259,12 @@ fn has_overloads(item: &ast::Item) -> bool {
     }
 }
 
-/// Per class name, what [`Class`] says of it.
-type Classes = FxHashMap<String, Class>;
-
-/// The number of signatures of each of a class's overloaded methods, and the name of its base class.
-type Class = (FxHashMap<String, usize>, Option<String>);
-
-/// What one module has of overloads and of what may bring them.
-struct Own {
-    /// Does an item have overloads ([`has_overloads`])?
-    any: bool,
-    /// Its overloaded functions: the name, the number of signatures, and is it exported?
-    fns: Vec<(String, usize, bool)>,
-    /// Its classes, for [`Classes`].
-    classes: Vec<(String, Class)>,
-    /// Where its imports are.
-    imports: Vec<usize>,
-}
-
-impl Own {
-    fn of(module: &ast::Module) -> Own {
-        let mut own = Own {
-            any: module.items.iter().any(has_overloads),
-            fns: vec![],
-            classes: vec![],
-            imports: vec![],
-        };
-        for (at, item) in module.items.iter().enumerate() {
-            match &item.kind {
-                ast::ItemKind::Function(f) if !f.overloads.is_empty() => {
-                    let name = f.sig.name.name.clone();
-                    own.fns.push((name, f.overloads.len(), item.exported));
-                }
-                ast::ItemKind::Class(d) => {
-                    let counts = d
-                        .methods
-                        .iter()
-                        .filter(|m| !m.decl.overloads.is_empty())
-                        .map(|m| (m.decl.sig.name.name.clone(), m.decl.overloads.len()))
-                        .collect();
-                    let base = d.extends.as_ref().and_then(type_name);
-                    own.classes.push((d.name.name.clone(), (counts, base)));
-                }
-                ast::ItemKind::Import(_) => own.imports.push(at),
-                _ => {}
-            }
-        }
-        own
-    }
-
-    /// The imports of `m`, whose this is.
-    fn imports<'a>(
-        &'a self,
-        m: &'a SourceModule,
-    ) -> impl Iterator<Item = (&'a ast::Item, &'a ast::Import)> {
-        self.imports.iter().filter_map(|&at| {
-            let item = m.ast.items.get(at)?;
-            match &item.kind {
-                ast::ItemKind::Import(imp) => Some((item, imp)),
-                _ => None,
-            }
-        })
-    }
-}
-
 /// The name a class type is written with (`B` of `B<T>` or `ns.B`).
 fn type_name(t: &ast::TypeExpr) -> Option<String> {
     match &t.kind {
         ast::TypeExprKind::Named { path, .. } => path.last().map(|i| i.name.clone()),
         _ => None,
     }
-}
-
-/// Does a base class along the chain from `base` have at least `k + 1` signatures of method
-/// `name` (so that signature `k` overrides one)?
-fn base_has_signature<'a>(
-    classes: &'a Classes,
-    mut base: Option<&'a str>,
-    name: &str,
-    k: usize,
-) -> bool {
-    for _ in 0..64 {
-        let Some((counts, next)) = base.and_then(|b| classes.get(b)) else {
-            return false;
-        };
-        if counts.get(name).is_some_and(|&n| n > k) {
-            return true;
-        }
-        base = next.as_deref();
-    }
-    false
 }
 
 /// The signatures of `methods` as methods of their own, after the implementations. A
@@ -338,7 +274,7 @@ fn methods(
     methods: &mut Vec<ast::Method>,
     base: Option<String>,
     classes: &Classes,
-    out: &mut Rewritten,
+    out: &mut Found,
 ) {
     let mut added = vec![];
     for m in methods.iter_mut() {
@@ -372,65 +308,6 @@ fn methods(
         }
     }
     methods.extend(added);
-}
-
-/// Per module path, the overloaded functions it exports (with their signature counts),
-/// following re-exports.
-fn exported_sets(
-    modules: &[SourceModule],
-    own: &[std::sync::Arc<Own>],
-) -> FxHashMap<String, FxHashMap<String, usize>> {
-    let mut sets: FxHashMap<String, FxHashMap<String, usize>> = FxHashMap::default();
-    // Every overloaded function of each module (an export list `export { f }` names local ones).
-    let mut locals: FxHashMap<String, FxHashMap<String, usize>> = FxHashMap::default();
-    for (m, own) in modules.iter().zip(own) {
-        for (name, n, exported) in &own.fns {
-            let of = |sets: &mut FxHashMap<String, FxHashMap<String, usize>>| {
-                let set = sets.entry(m.path.clone()).or_default();
-                set.insert(name.clone(), *n);
-            };
-            of(&mut locals);
-            if *exported {
-                of(&mut sets);
-            }
-        }
-    }
-    // Re-exports, until nothing changes (chains of them are short).
-    loop {
-        let mut changed = false;
-        for (m, own) in modules.iter().zip(own) {
-            for (_, imp) in own.imports(m).filter(|(item, _)| item.exported) {
-                let source = match imp.from.is_empty() {
-                    true => locals.get(&m.path).cloned(),
-                    false => m
-                        .imports
-                        .iter()
-                        .find(|(spec, _)| *spec == imp.from)
-                        .and_then(|(_, path)| sets.get(path).cloned()),
-                };
-                let Some(source) = source else { continue };
-                let mut found = vec![];
-                if imp.all {
-                    found.extend(source.iter().map(|(n, c)| (n.clone(), *c)));
-                }
-                for n in &imp.names {
-                    if let Some(c) = source.get(&n.name.name) {
-                        let alias = n.alias.as_ref().unwrap_or(&n.name);
-                        found.push((alias.name.clone(), *c));
-                    }
-                }
-                let set = sets.entry(m.path.clone()).or_default();
-                for (n, c) in found {
-                    if set.insert(n, c) != Some(c) {
-                        changed = true;
-                    }
-                }
-            }
-        }
-        if !changed {
-            return sets;
-        }
-    }
 }
 
 /// `{ f, g as h }` with `target`'s overloaded `f` also brings `f#0`, `f#1`, ...
@@ -598,7 +475,7 @@ pub(crate) fn signature_fn(
 }
 
 /// Records the parameters of implementation `imp` that signature `sig` passes adapters for.
-fn note_adapted(out: &mut Rewritten, sig: &ast::FnSig, imp: &ast::FnSig) {
+fn note_adapted(out: &mut Found, sig: &ast::FnSig, imp: &ast::FnSig) {
     let name = &imp.name.name;
     for (i, (p, ip)) in sig.params.iter().zip(&imp.params).enumerate() {
         if crate::overload_adapter::rest_adapter(p, ip, name, sig.span).is_some() {

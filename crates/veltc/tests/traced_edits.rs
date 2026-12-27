@@ -47,9 +47,9 @@ fn build(dir: &Path, file: &str, src: &str) -> (String, usize) {
     (String::from_utf8(ran.stdout).unwrap(), passes)
 }
 
-/// The object [`build`] made: beside the executable, `main.exe.o`, on Windows `main.o`.
+/// The object [`build`] made: beside the executable, `main.exe.o`, on Windows `main.obj`.
 fn object(dir: &Path, app: &str) -> Vec<u8> {
-    let named = ["main.exe.o", "main.o"].map(|n| dir.join(app).join(n));
+    let named = ["main.exe.o", "main.obj"].map(|n| dir.join(app).join(n));
     std::fs::read(named.iter().find(|p| p.exists()).unwrap()).unwrap()
 }
 
