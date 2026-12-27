@@ -71,6 +71,20 @@ fn passes(out: &Output) -> usize {
     err.lines().filter(pass).count()
 }
 
+/// The files of the cache's entries of `kind`.
+fn files(root: &Path, kind: &str) -> Vec<PathBuf> {
+    let mut found = vec![];
+    for e in std::fs::read_dir(root).unwrap() {
+        let path = e.unwrap().path();
+        if path.is_dir() {
+            found.extend(files(&path, kind));
+        } else if path.components().any(|c| c.as_os_str() == kind) {
+            found.push(path);
+        }
+    }
+    found
+}
+
 struct Machine {
     dir: test_dir::TestDir,
     /// `VELT_COUNTED_START=off`: every build is from nothing.
@@ -171,6 +185,15 @@ fn a_first_build_starts_from_the_warm_ups_servers() {
     assert_eq!(machine.run("first.velt", &edited), ("3 3\n".into(), 1));
     let more = WARMED.replace("m.v)", "m.v, \"more\")");
     assert_eq!(machine.run("first.velt", &more).0, "2 1 more\n");
+
+    // Half of a start, or one that isn't what was written, is none.
+    let starts = files(&machine.dir.path().join("cache"), "counted-start");
+    assert!(!starts.is_empty(), "the warm-up left a start");
+    for f in &starts {
+        let bytes = std::fs::read(f).unwrap();
+        std::fs::write(f, &bytes[..bytes.len() / 2]).unwrap();
+    }
+    assert_eq!(machine.run("damaged.velt", FIRST), (cold, passes));
 }
 
 /// A start would lack what a program uses of the package beyond the warm-up's servers: such a program is
