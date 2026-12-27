@@ -4,7 +4,7 @@
 // with the older velt, which can't build that package.
 
 import { line, status } from "../terminal/style";
-import { MANIFEST_FILE, Version } from "registry-core";
+import { MANIFEST_FILE, Version, WORKSPACE_FILE } from "registry-core";
 import { readFileSync } from "velt/fs";
 import { basename, dirname, join } from "velt/path";
 import {
@@ -15,6 +15,7 @@ import {
   VpmError,
   withRaisedPin,
   withReleaseTags,
+  Workspace,
   writeAtomic,
 } from "vpm";
 
@@ -33,6 +34,19 @@ function read(path: string): string throws VpmError {
   } catch (e) {
     throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
   }
+}
+
+/**
+ * The files that say what the package at `root` depends on: its own, and its workspace's, which has what
+ * its members call `"workspace"`.
+ */
+function manifestsOf(root: string): string[] throws VpmError {
+  const own = [join(root, MANIFEST_FILE)];
+  const workspace = Workspace.find(root);
+  if (workspace == null || workspace.memberAt(root) == null) {
+    return own;
+  }
+  return [...own, join(workspace.root, WORKSPACE_FILE)];
 }
 
 /**
@@ -58,11 +72,13 @@ export function withMoved(why: VpmError, roots: string[], releaseTag: string): V
   const notes: string[] = [];
   for (const root of roots) {
     try {
-      const { packages } = withReleaseTags(read(join(root, MANIFEST_FILE)), releaseTag);
-      for (const p of packages) {
-        const note = p.moved == null ? "" : `\n${movedNote(p, p.moved, MANIFEST_FILE, first)}`;
-        if (note != "" && !notes.includes(note)) {
-          notes.push(note);
+      for (const path of manifestsOf(root)) {
+        const file = basename(path);
+        for (const p of withReleaseTags(read(path), releaseTag, file).packages) {
+          const note = p.moved == null ? "" : `\n${movedNote(p, p.moved, file, first)}`;
+          if (note != "" && !notes.includes(note)) {
+            notes.push(note);
+          }
         }
       }
     } catch (e) {
@@ -86,13 +102,17 @@ export class ReleaseTags {
     const tags = new ReleaseTags(releaseTag);
     // All are read before one is written: a manifest with a mistake changes none.
     for (const root of roots) {
-      const path = join(root, MANIFEST_FILE);
-      const original = read(path);
-      const { text, packages, atRelease } = withReleaseTags(original, releaseTag);
-      if (packages.length > 0) {
-        tags.manifests.push({ path, original, text, packages, raised: null });
+      let needsRelease = false;
+      for (const path of manifestsOf(root)) {
+        const original = read(path);
+        const { text, packages, atRelease } = withReleaseTags(original, releaseTag, basename(path));
+        // A workspace's file is that of each of its members.
+        if (packages.length > 0 && !tags.manifests.some((m) => m.path == path)) {
+          tags.manifests.push({ path, original, text, packages, raised: null });
+        }
+        needsRelease = needsRelease || atRelease;
       }
-      if (atRelease) {
+      if (needsRelease) {
         tags.raise(root);
       }
     }
