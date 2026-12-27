@@ -266,6 +266,7 @@ use velt_common::{Diagnostic, Diagnostics, Span};
 pub fn node_global_names() -> impl Iterator<Item = &'static str> {
     body::expr::NODE_GLOBALS.iter().map(|(n, _)| *n)
 }
+pub use body::expr::made_up::program_is_made_up;
 #[cfg(debug_assertions)]
 pub use check_work::compare_views;
 pub use check_work::{check_work, CheckWork};
