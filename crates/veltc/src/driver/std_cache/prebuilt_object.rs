@@ -11,7 +11,8 @@
 //! std cache's objects are, and compiled by LLVM into one object.
 //!
 //! Refused (no object, and builds load the module as before): an entry point whose signature is
-//! not what `prebuilt.rs` says crosses, and code with state a program shares with it, which a
+//! not what `prebuilt.rs` says crosses, or that keeps a string it was lent
+//! ([`keeps_no_argument`]), and code with state a program shares with it, which a
 //! copy in the object would split in two: module state (`velt_module_state`, the executor's
 //! module hooks and the blocks of module_blocks.velt: [`holds_no_module_state`]), thread-local
 //! values (`velt_tls_*`), static atomics (process statics such as `STR_EPOCH` among them) and
@@ -33,6 +34,7 @@ use velt_common::hook_sig::{Mode, Sig, T};
 use velt_common::std_hooks::{prebuilt, HOOKS};
 use velt_vir::vir::{self, Callee, Const, Linkage, Operand, Terminator, Ty};
 
+use super::prebuilt_crossing::{crosses, keeps_no_argument};
 use crate::driver::heap_hooks::ObjectHeap;
 use crate::driver::sema_stage::check_program;
 use crate::driver::{BuildOptions, CheckScope, Session};
@@ -124,6 +126,7 @@ fn world(
     let checked = check_program(&mut sess, &opts, &scope);
     let hir =
         checked.map_err(|_| format!("its world does not check:\n{}", sess.render_diagnostics()))?;
+    keeps_no_argument(&hir, &hooks)?;
     let names = state_names(&hir);
     let mut own = own_state(&names, prebuilt::private(module_entry));
     own.extend(own_state(&names, prebuilt::copied(module_entry)));
@@ -589,31 +592,6 @@ fn calls_nothing_else(program: &vir::Program, calls: &[String]) -> Result<(), St
         Some((_, f)) => Err(format!("its code calls `{}`, defined outside it", f.symbol)),
         None => Ok(()),
     }
-}
-
-/// Was a hook of signature `sig` lowered as `prebuilt.rs` says it crosses: each number or `bool`
-/// a scalar, each `&string` and `&mut string` the caller's address, a `string` result through a
-/// trailing out-pointer?
-fn crosses(sig: &velt_common::hook_sig::FnSig, params: &[Ty], ret: Ty) -> bool {
-    let out = sig.ret == T::Str;
-    if params.len() != sig.params.len() + usize::from(out) {
-        return false;
-    }
-    // A `bool` as `Ty::Bool`, a number as a number.
-    let scalar = |ty: &T, t: Ty| match ty {
-        T::Bool => t == Ty::Bool,
-        _ => !matches!(t, Ty::Ptr | Ty::Unit | Ty::V128 | Ty::Agg(_) | Ty::Bool),
-    };
-    let each = sig.params.iter().zip(params).all(|(p, &t)| match p.mode {
-        Mode::Borrow | Mode::BorrowMut => t == Ty::Ptr,
-        _ => scalar(&p.ty, t),
-    });
-    let result = match sig.ret {
-        T::Str => params.last() == Some(&Ty::Ptr) && ret == Ty::Unit,
-        T::Void | T::Never => ret == Ty::Unit,
-        _ => scalar(&sig.ret, ret),
-    };
-    each && result
 }
 
 /// The ids of the state declared in `private` (the module's private modules): its constants'

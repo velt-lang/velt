@@ -28,7 +28,8 @@ import { wordsOf } from "velt/text/regex/words";
 export function regexOpen(pattern: string, flags: string): u64 {
   try {
     const names: string[] = [];
-    const prog = compileRegExp(pattern, flags, names);
+    // Copies: the parser keeps what it is given, and a hook only borrows its strings.
+    const prog = compileRegExp(pattern.clone(), flags.clone(), names);
     prog.names = names;
     return blockOf(shared(prog));
   } catch (e) {
@@ -39,7 +40,7 @@ export function regexOpen(pattern: string, flags: string): u64 {
 /** What is wrong with `pattern` or `flags`, which `regexOpen` refused: compiled once more for it. */
 export function regexFault(pattern: string, flags: string): string {
   try {
-    compileRegExp(pattern, flags, []);
+    compileRegExp(pattern.clone(), flags.clone(), []);
   } catch (e) {
     return e.message;
   }

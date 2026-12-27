@@ -3,3 +3,6 @@ a#b# [ '3', '44' ]
 [ '1', '22' ] [ '', '', '' ] 1
 a2b33
 SyntaxError: Invalid regular expression: /(/g: Unterminated group SyntaxError: Invalid flags supplied to RegExp constructor 'gg'
+SyntaxError: Invalid regular expression: /(a pattern that is too long to hold/g: Unterminated group SyntaxError: Invalid flags supplied to RegExp constructor 'gggggggggggggggggggggggggggggg'
+0:undefined,22:38,61:undefined 145 10 71 0 0:undefined,23:38,62:undefined 145 10 72 0
+7 7 42 aé, ,12, ,b undefined 8 42 aé, ,12, ,b

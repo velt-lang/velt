@@ -1,7 +1,11 @@
 // check: no leaks
-// The engine behind a `RegExp` is a block with an address, shared by the copies and freed with the
-// last: a copy, one given to a task, clones, one dropped early, a subclass's, one that fails to
-// compile, and one kept in a WeakMap under a key that goes.
+// The engine behind a `RegExp` is a block with an address, one for each copy, freed with its regex: a
+// copy, one given to a task, clones, one dropped early, a subclass's, one that fails to compile, one
+// kept in a WeakMap under a key that goes, and one a module keeps and replaces. A pattern too long to
+// be held in place (over 22 bytes) is lent to the engine, and so are flags, a subject and a replacement.
+const kinds = /(?<word>[a-zé]+)|(?<digits>\d+)|(?<space>\s+)/g;
+let current = new RegExp("first-of-the-module-(\\d+)");
+
 class Digits extends RegExp {
   constructor() {
     super("\\d+", "g");
@@ -21,7 +25,9 @@ function copies(i: number): number {
   const c = new RegExp(a);
   const d = new RegExp(a, "gi");
   const e = structuredClone(a);
-  return `A${i}bcd`.replace(d, "").length + (b.exec(`xa${i}é`)?.index ?? 9) + (c.test("a") ? 1 : 0) +
+  return `A${i}bcd`.replace(d, "").length +
+    (b.exec(`xa${i}é`)?.index ?? 9) +
+    (c.test("a") ? 1 : 0) +
     (e.exec(`a${i}z`)?.groups?.rest.length ?? 9);
 }
 
@@ -61,16 +67,39 @@ function refused(pattern: string, flags: string): string {
   }
 }
 
+function long(i: number): string {
+  const word = "é".repeat(20) + i;
+  const re = new RegExp(`(${word})|(?<other>${"xyz".repeat(12)}+)`, "gimsu");
+  const text = `${word} ${"xyz".repeat(12)}zz ${word}`;
+  const all = [...text.matchAll(re)].map((m) => `${m.index}:${m.groups?.other?.length}`);
+  const by = text.replace(re, "[$<other>, a replacement of its own length]");
+  return `${all} ${by.length} ${text.split(re).length} ${re.source.length} ${text.search(re)}`;
+}
+
+function ofTheModule(i: number): string {
+  const was = current.exec(`first-of-the-module-${i} next-of-the-module-${i}`);
+  current = new RegExp("next-of-the-module-(\\d+)", "y");
+  current.lastIndex = `first-of-the-module-${i} `.length;
+  const now = current.exec(`first-of-the-module-${i} next-of-the-module-${i}`);
+  return `${was?.[1]} ${now?.[1]} ${current.lastIndex} ${"aé 12 b".match(kinds)}`;
+}
+
 async function main() {
   let n = 0;
   for (let i = 0; i < 5; i++) {
     n += copies(i);
   }
   console.log(n, await tasks(), kept());
-  console.log("a1b22".replace(new Digits(), "#"), [..."3 44".matchAll(new Digits())].map((m) => m[0]));
+  console.log(
+    "a1b22".replace(new Digits(), "#"),
+    [..."3 44".matchAll(new Digits())].map((m) => m[0]),
+  );
   console.log("a1b22".match(new Digits()), "a1b22".split(new Digits()), "é1".search(new Digits()));
   console.log("a1b22".replace(/\d/g, (d) => `${Number(d) + 1}`));
   console.log(refused("(", "g"), refused("a", "gg"));
+  console.log(refused("(a pattern that is too long to hold", "g"), refused("a", "g".repeat(30)));
+  console.log(long(1), long(22));
+  console.log(ofTheModule(7), ofTheModule(8));
 }
 
 main();
