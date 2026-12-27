@@ -131,7 +131,7 @@ fn program(
 fn drops_left(original: &Program) -> usize {
     let mut p = original.clone();
     let main = p.funcs.len() - 1;
-    let (aggs, allocator) = (p.aggs.clone(), Allocator::find(&p));
+    let (aggs, allocator) = (p.aggs.clone(), Allocator::find(&p, &[]));
     let signatures = crate::callgraph::signatures(&p);
     let fold = crate::constfold::Program::of(&signatures);
     for _ in 0..2 {

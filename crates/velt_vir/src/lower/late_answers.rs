@@ -28,6 +28,8 @@ use super::boxing::Boxing;
 use super::{record, Cx, VtableKey, Work};
 use crate::vir::{FuncId, StaticId};
 
+pub(super) mod traces;
+
 /// How often a pass goes over its late answers: what the functions lowered again reach may bring
 /// another one. What is left after that takes a pass, as before.
 const TIMES: usize = 4;

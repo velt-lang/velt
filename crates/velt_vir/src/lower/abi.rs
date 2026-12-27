@@ -121,7 +121,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             part_stores: None,
             plain_tuples: FxHashSet::default(),
             instance: None,
-            transfer_call: false,
+            spawning: Default::default(),
             proxy_recv: None,
             super_call: false,
             tla_site: None,
@@ -354,7 +354,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .name
             .starts_with(super::any_proxy::PRELUDE_REFLECT_METHODS);
         let mut pick = |c: &hir::Expr| lw.const_cond(c);
-        let scan = FlagScan::run_picking(hir_prog, &f.body, Some(&mut pick));
+        let scan = FlagScan::run_picking(hir_prog, &f.body, &f.let_go, Some(&mut pick));
         lw.ref_bindings = scan.ref_bindings.iter().copied().collect();
         let found = super::frame_envs::scan(hir_prog, f);
         (lw.frame_closures, lw.direct_siblings) = (found.frame, found.siblings);
@@ -642,6 +642,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 );
             }
         }
+        // Without a flag it couldn't be told on which paths one went: a param that the function owns
+        // only since it assigns it (changed_params.rs) has none. It stays.
+        let told =
+            |l: hir::LocalId| !scan.flagged[l.0 as usize] || self.info[l.0 as usize].flag.is_some();
+        let go = f.let_go.iter().copied().filter(|x| told(x.1)).collect();
+        self.spawning.let_go = go;
     }
 
     pub(super) fn lower_body(&mut self, f: &FnDef) {

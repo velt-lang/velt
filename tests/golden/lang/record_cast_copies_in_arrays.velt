@@ -1,0 +1,15 @@
+// check: no leaks
+// The same of the objects in arrays.
+interface User { name: string; tags: Record<string, string> }
+interface Team { lead: User; members: User[]; spare: User | null }
+function rename(u: User): void { u.name = u.name.toUpperCase(); }
+const mock: any = { name: "a", tags: { x: "1" } };
+const mocks: any = [{ name: "m", tags: { y: "2" } }];
+const team = JSON.parse('{"lead":{"name":"b","tags":{}},"members":[{"name":"c","tags":{"k":"v"}}],"spare":null}') as Team;
+rename(team.lead);
+rename(team.members[0]);
+const one = mock as User;
+const many = mocks as User[];
+console.log(team.lead.name, team.members[0].name, team.spare === null, one.tags.x, many[0].tags.y);
+const bare: any = { lead: mock, members: mocks, spare: mock };
+console.log((bare as Team).lead.tags.x, (bare as Team).members[0].name);

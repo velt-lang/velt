@@ -1,32 +1,30 @@
-// A closure forwarding a borrowed callback to a parameter that may keep it (a generic `T`)
-// must own a copy of the callback (#167). An interface method's callback parameter can be
-// kept (`Direct.register`); a closure's parameters may alias each other, so capturing `cb`
-// while `k` is borrowed by the same call is an error, not a closure that outlives its frame.
+// A closure forwarding a borrowed value to a parameter that may keep it (a generic `T`) must own a
+// copy of it (#167). A closure's parameters may be one value: capturing `other` while `k` is
+// borrowed by the same call is an error, not a closure that outlives its frame. So it is for a
+// callback beside a type parameter, which may be a function. (Beside an interface without a call
+// signature: lang/closure_forward_kept_fixed.)
+type Fn = (n: i64) => void;
+
 interface Keeper<T> {
   keep(x: T): void;
 }
 
-interface Registry {
-  register(k: Keeper<(n: i64) => void>, cb: (n: i64) => void): void;
-}
-
-class K implements Keeper<(n: i64) => void> {
-  keep(x: (n: i64) => void) {
+class K implements Keeper<Fn> {
+  keep(x: Fn) {
     x(1);
   }
 }
 
-class Direct implements Registry {
-  register(k: Keeper<(n: i64) => void>, cb: (n: i64) => void) {
-    k.keep((n) => cb(n + 1));
-  }
+function make<T extends Keeper<Fn>>(): (k: T, cb: Fn) => void {
+  return (k: T, cb: Fn) => {
+    k.keep((n) => cb(n * 2));
+  };
 }
 
 function main() {
-  const viaClosure = (k: Keeper<(n: i64) => void>, cb: (n: i64) => void) => {
-    k.keep((n) => cb(n * 2));
+  const viaTwo = (k: Keeper<Fn>, other: Keeper<Fn>) => {
+    k.keep((n) => other.keep((m) => console.log(m + n)));
   };
-  const kept = new Direct();
-  console.log("unreachable", kept != kept);
-  viaClosure(new K(), (n) => console.log(n));
+  viaTwo(new K(), new K());
+  make<K>()(new K(), (n) => console.log(n));
 }

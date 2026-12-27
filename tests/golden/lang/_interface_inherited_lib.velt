@@ -1,0 +1,21 @@
+// The generic classes of a library, for interface_inherited_generic_method.velt.
+export interface Store<T> {
+  read(id: number): T | undefined;
+  write(id: number, value: T): void;
+}
+
+export abstract class Table<Id, Row, Note> {
+  notes: Note[] = [];
+  protected ids: Id[] = [];
+  protected rows: Row[] = [];
+  read(id: Id): Row | undefined {
+    const at = this.ids.indexOf(id);
+    return at < 0 ? undefined : this.rows[at];
+  }
+  write(id: Id, value: Row): void {
+    this.ids.push(id);
+    this.rows.push(value);
+  }
+}
+
+export class Memory<T> extends Table<number, T, string> implements Store<T> {}

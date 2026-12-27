@@ -1,0 +1,15 @@
+// A type with an operator implements the interface of velt/ops only where the program loads that
+// module, and then what its operators throw is what those of BigInt do.
+import { vec2f, Vec2f } from "velt/gpu";
+export function half(v: Vec2f): Vec2f {
+  return v / vec2f(2, 2);
+}
+export function unit(v: Vec2f): Vec2f {
+  return v.normalize();
+}
+export function div(a: bigint, b: bigint): bigint {
+  return a / b;
+}
+export function big(a: bigint): string {
+  return `${div(a, BigInt(0))}`;
+}

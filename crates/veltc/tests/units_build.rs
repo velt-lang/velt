@@ -781,3 +781,24 @@ fn a_build_by_units_stops_glue_for_a_type_growing_through_any_as_a_whole_program
         want.replace("\r\n", "\n")
     );
 }
+
+/// An error that only the lowering finds is shown when a whole-program build has it too, once.
+#[test]
+fn an_error_of_the_lowering_is_a_whole_build_s() {
+    let mut program = "type P0 = { a: number; b: number };\n".to_string();
+    for n in 1..=28 {
+        program += &format!("type P{n} = {{ l: P{0}; r: P{0} }};\n", n - 1);
+    }
+    program += "function far(p: P28): number {\n  return p.l.r.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.a;\n}\nconst f = far;\nconsole.log(f.length);\n";
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), program).unwrap();
+    let built = velt_by_units(dir.path(), &["build", "main.velt", "-o", "main"]);
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert_eq!(built.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("built whole-program: lowering reports"),
+        "{stderr}"
+    );
+    let errors = stderr.lines().filter(|l| l.contains(": error: ")).count();
+    assert_eq!(errors, 1, "{stderr}");
+}

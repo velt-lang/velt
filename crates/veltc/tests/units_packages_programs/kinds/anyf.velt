@@ -1,0 +1,11 @@
+import { callAny, anyKeys, Point } from "lib";
+console.log(
+  callAny((n: number) => {
+    if (n > 0) {
+      throw new RangeError("any");
+    }
+    return n;
+  }),
+  callAny((n: number) => n + 1),
+  anyKeys(new Point(3, 4)),
+);

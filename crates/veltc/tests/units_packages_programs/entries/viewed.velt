@@ -1,0 +1,5 @@
+import { Flags, set } from "lib";
+
+const r: Record<string, string | number> = { p: 1 };
+const o = r as unknown as Flags;
+console.log(set(o), r["p"], o.p);
