@@ -1,8 +1,6 @@
-// velt/text (internal): the groups of a match that is known to be there (the automaton found
-// its ends, dfa.velt), read off in one pass when the program never has to choose: at every
-// split the next character says which way goes on (hints.velt), and no span has to give
-// back. It keeps no stack and counts no steps; where the program does have to choose, it
-// stops, and the groups are the backtracker's work.
+// velt/text (internal): one path from a known start. After the automaton has found the
+// match, read its groups up to the known end. Before a search, try the preferred path at
+// the first candidate. In either case a failure leaves the choice to the full matcher.
 
 import {
   addressLoad,
@@ -32,6 +30,17 @@ import {
  * and ends at `end` (all of them: a group the match does not enter is -1); false, with `slots`
  * in any state, when the program has to choose. */
 export function straight(prog: Program, s: string, start: usize, end: usize, slots: i64[]): bool {
+  return read(prog, s, start, end, slots, false);
+}
+
+/** Try the first path from `start` with no known end. A greedy span takes everything it
+ * can. At a split try the first alternative unless its first character already rules it out.
+ * Success is final: no higher-priority alternative was skipped. Failure proves nothing. */
+export function preferred(prog: Program, s: string, start: usize, slots: i64[]): bool {
+  return read(prog, s, start, strByteLen(s), slots, true);
+}
+
+function read(prog: Program, s: string, start: usize, end: usize, slots: i64[], first: bool): bool {
   // Every group has its slots, so a save is a store.
   if (prog.hintAt.length == 0 || slots.length != 2 * (prog.groups as usize) + 2) {
     return false;
@@ -83,6 +92,14 @@ export function straight(prog: Program, s: string, start: usize, end: usize, slo
       // SAFETY: `hintAt` has one entry per instruction (hints.velt), and it is not empty here.
       const hint = unsafe { addressLoad<u32>(hintAt + 4 * pc) } as usize;
       const next = pos < end ? byteAt(base, pos) as usize : 0x80;
+      if (first) {
+        // A split always names two instructions. An ASCII literal cannot start at the
+        // end, on a non-ASCII byte, or on a different ASCII byte.
+        const literal = (prog.code[3 * a] & OP_MASK) == OP_CHAR;
+        const c = prog.code[3 * a + 1];
+        pc = literal && c < 0x80 && next != (c as usize) ? b : a;
+        continue;
+      }
       if (hint == 0 || next >= 0x80) {
         return false;
       }
@@ -112,7 +129,7 @@ export function straight(prog: Program, s: string, start: usize, end: usize, slo
     switch (op) {
       case OP_CHAR: {
         // Only ASCII is read here; anything else is the backtracker's.
-        if (pos >= end || byteAt(base, pos) as usize != a) {
+        if (a >= 0x80 || pos >= end || byteAt(base, pos) as usize != a) {
           return false;
         }
         pos++;
@@ -133,7 +150,7 @@ export function straight(prog: Program, s: string, start: usize, end: usize, slo
       }
       case OP_SPAN: {
         // A span that might have to give back is a choice.
-        if (b == 0) {
+        if (!first && b == 0) {
           return false;
         }
         pos = spanEnd(prog, base, pos, end, a);
@@ -148,7 +165,7 @@ export function straight(prog: Program, s: string, start: usize, end: usize, slo
         break;
       }
       default: {
-        return op == OP_MATCH && pos == end;
+        return op == OP_MATCH && (first || pos == end);
       }
     }
   }
