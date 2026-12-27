@@ -45,10 +45,10 @@ pub(super) struct LocMap {
     /// standard-library file.
     shown: Vec<String>,
     /// Byte offset of the start of each line, per file: of a file whose text is read on its first
-    /// use (std's files a check by units has stubs of), made on the first location asked of it.
+    /// use (most of std's), made on the first location asked of it.
     line_starts: Vec<std::sync::OnceLock<Vec<u32>>>,
-    /// The files whose texts are read on their first use and were not when the tables were made.
-    unread: Vec<Option<SourceFile>>,
+    /// The files whose texts are read on their first use: a copy shares the text.
+    later: Vec<Option<SourceFile>>,
     /// The spare blanks of each file's text, which its columns leave out.
     rooms: Vec<Room>,
     /// Paths (per `FileId`) that belong to the standard library.
@@ -78,6 +78,40 @@ fn line_starts_of(text: &str) -> Vec<u32> {
     out
 }
 
+/// The line starts of `f`, or `f` to find them in when they are asked for: of a file whose text a copy
+/// shares.
+fn lines_of(f: &SourceFile) -> (std::sync::OnceLock<Vec<u32>>, Option<SourceFile>) {
+    match f.src.is_empty() {
+        true => (Default::default(), Some(f.copy())),
+        false => (line_starts_of(f.text()).into(), None),
+    }
+}
+
+/// `path` as text, and what of it is below the directory `root`, where the text tells: `root`, a
+/// separator and more, with nothing to skip in between (`//`, `/./`).
+fn plainly_below<'a>(path: &'a std::path::Path, root: &str) -> Option<(&'a str, &'a str)> {
+    if root.is_empty() {
+        return None;
+    }
+    let separator = std::path::is_separator;
+    let text = path.to_str()?;
+    let rel = text.strip_prefix(root.strip_suffix(separator).unwrap_or(root))?;
+    let rel = rel.strip_prefix(separator)?;
+    let more = rel
+        .chars()
+        .next()
+        .is_some_and(|c| c != '.' && !separator(c));
+    more.then_some((text, rel))
+}
+
+/// `path` with forward slashes.
+fn slashed(path: &str) -> String {
+    match path.contains('\\') {
+        true => path.replace('\\', "/"),
+        false => path.to_string(),
+    }
+}
+
 /// Where the source map holds the code generated for std's modules (veltc `GENERATED_DIR`).
 const GENERATED_STD: &str = "<generated>/std/";
 
@@ -86,7 +120,7 @@ impl LocMap {
     pub(super) fn new(sm: &SourceMap, std_root: Option<&std::path::Path>) -> LocMap {
         let mut files = vec![];
         let mut line_starts = vec![];
-        let mut unread = vec![];
+        let mut later = vec![];
         let mut rooms = vec![];
         let mut std_files = vec![];
         let mut shown = vec![];
@@ -96,8 +130,22 @@ impl LocMap {
         // the path it was given, which a canonical root (Windows' `\\?\C:\…`) doesn't prefix:
         // a file the root doesn't prefix as it is is compared canonically too. A std file the
         // root prefixes costs no call.
-        let canonical_root = std_root.and_then(|r| std::fs::canonicalize(r).ok());
+        let canonical_root = std::cell::OnceCell::new();
+        let canonical_root =
+            || (canonical_root.get_or_init(|| std::fs::canonicalize(std_root?).ok())).as_ref();
+        let root_text = std_root.and_then(std::path::Path::to_str);
         for (_, f) in sm.files() {
+            // Nearly every file: one below the root, by its text alone.
+            if let Some((path, rel)) = root_text.and_then(|r| plainly_below(&f.path, r)) {
+                shown.push(slashed(&["std/", rel].concat()));
+                files.push(slashed(path));
+                std_files.push(true);
+                rooms.push(f.room().clone());
+                let (starts, file) = lines_of(f);
+                line_starts.push(starts);
+                later.push(file);
+                continue;
+            }
             let path = f.path.display().to_string().replace('\\', "/");
             let in_std = std_root
                 .and_then(|r| {
@@ -107,7 +155,7 @@ impl LocMap {
                         .map(std::path::Path::to_path_buf)
                 })
                 .or_else(|| {
-                    let root = canonical_root.as_ref()?;
+                    let root = canonical_root()?;
                     let file = std::fs::canonicalize(&f.path).ok()?;
                     file.strip_prefix(root)
                         .ok()
@@ -119,14 +167,9 @@ impl LocMap {
                 None => path.clone(),
             });
             files.push(path);
-            let starts = std::sync::OnceLock::new();
-            if f.is_unread() {
-                unread.push(Some(f.copy()));
-            } else {
-                let _ = starts.set(line_starts_of(f.text()));
-                unread.push(None);
-            }
+            let (starts, file) = lines_of(f);
             line_starts.push(starts);
+            later.push(file);
             rooms.push(f.room().clone());
             // Code a std generator wrote for a std module (`<generated>/std/…`, veltc's
             // generated modules) is std's too: an error it throws is reported at the user's
@@ -137,7 +180,7 @@ impl LocMap {
             files,
             shown,
             line_starts,
-            unread,
+            later,
             rooms,
             std_files,
         }
@@ -146,7 +189,7 @@ impl LocMap {
     /// Where each line of file `i` starts.
     fn starts(&self, i: usize) -> Option<&[u32]> {
         Some(self.line_starts.get(i)?.get_or_init(|| {
-            let file = self.unread.get(i).and_then(Option::as_ref);
+            let file = self.later.get(i).and_then(Option::as_ref);
             file.map_or_else(|| vec![0], |f| line_starts_of(f.text()))
         }))
     }
@@ -400,6 +443,39 @@ pub(super) fn panic_words(msg: &str) -> String {
 mod tests {
     use super::*;
     use velt_common::FileId;
+
+    /// The short way says what the long one does, or nothing.
+    #[test]
+    fn a_path_plainly_below_a_directory_is_split_as_a_path_is() {
+        let roots = ["/a/std", "/a/std/", "a", ".", "/", ""];
+        let ends = [
+            "x.velt",
+            "b/x.velt",
+            "/x.velt",
+            "./x.velt",
+            "../x.velt",
+            "b//x.velt",
+            "b\\x.velt",
+            "",
+        ];
+        let mut plain = 0;
+        for root in roots {
+            for between in ["/", "//", "", "2/"] {
+                for end in ends {
+                    let text = format!("{root}{between}{end}");
+                    let path = std::path::Path::new(&text);
+                    let Some((whole, rel)) = plainly_below(path, root) else {
+                        continue;
+                    };
+                    plain += 1;
+                    let by_path = path.strip_prefix(root).unwrap();
+                    assert_eq!((whole, Some(rel)), (&text[..], by_path.to_str()), "{root}");
+                }
+            }
+        }
+        assert!(plain >= 8, "{plain}");
+        assert_eq!(slashed("a\\b/c"), "a/b/c");
+    }
 
     /// Every text of up to nine of these: line ends beside each other, across the words the search
     /// takes, and bytes one bit from a line end (`\u{8a}` holds 0x8a, a vertical tab is 0x0b).
