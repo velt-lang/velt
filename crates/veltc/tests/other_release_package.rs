@@ -7,7 +7,7 @@ mod velt_cli;
 
 use std::path::Path;
 
-/// Where our packages are released; [`velt`] fetches it from a directory of the test's.
+/// Where our packages are released (the text of vpm `with_std::REPOSITORY`); [`velt`] fetches it from a directory of the test's.
 const OURS: &str = "https://github.com/velt-lang/velt";
 
 const GOOD: &str = "export function route(path: string): string {\n  return `to ${path}`;\n}\n";
@@ -45,6 +45,8 @@ fn velt(app: &Path, home: &Path, release: &str, args: &[&str]) -> (Option<i32>, 
         .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
         .env("VELT_BUILD_CACHE", home.join("build-cache"))
         .env("VELT_UNITS_RELEASE", release)
+        // However quick a check is, its answer is kept.
+        .env("VELT_CHECK_KEEP", "always")
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&o.stderr).into_owned();
@@ -73,6 +75,14 @@ fn errors_in_a_package_of_another_release_begin_with_what_to_change() {
     let slash = if path.starts_with('/') { "" } else { "/" };
     let config = format!("[url \"file://{slash}{path}\"]\n\tinsteadOf = {OURS}\n");
     put(&home.join("gitconfig"), &config);
+    // Also as the packages that this velt's release has elsewhere, or nowhere.
+    for name in ["redis", "registry-cloudflare"] {
+        manifest(&ours.join("packages").join(name), name, "");
+        put(&ours.join("packages").join(name).join("src/lib.velt"), OLD);
+    }
+    git(&ours, &["add", "-A"]);
+    git(&ours, &["commit", "-q", "-m", "others"]);
+    git(&ours, &["tag", "v0.1.2"]);
     let at = |tag: &str| format!("\"http-server\": {{ git: \"{OURS}\", tag: \"{tag}\" }}");
     let app = dir.join("app");
     let write = |tag: &str, code: &str| {
@@ -98,6 +108,9 @@ fn errors_in_a_package_of_another_release_begin_with_what_to_change() {
         assert!(!said[..from].contains("error"), "{args:?}\n{said}");
         assert_eq!(said.matches(HINT).count(), 1, "{args:?}\n{said}");
     }
+    // Asked again with nothing changed, when the last answer may be used.
+    let (_, again) = velt(&app, &home, "v0.2.0", &["check"]);
+    assert!(again.contains(first), "{again}");
     // A velt that is no release has none to name.
     let (code, said) = velt(&app, &home, "", &["check"]);
     assert!(code == Some(1) && !said.contains(HINT), "{said}");
@@ -116,6 +129,29 @@ fn errors_in_a_package_of_another_release_begin_with_what_to_change() {
     let (code, said) = velt(&app, &home, "v0.2.0", &["check"]);
     assert!(code == Some(1) && said.contains("main.velt:3:"), "{said}");
     assert!(!said.contains(HINT), "{said}");
+
+    // No tag of ours has these now: none is named.
+    for (name, says) in [
+        (
+            "redis",
+            "note: `redis` of velt v0.1.2 has moved to https://github.com/velt-lang/db and is now \
+             `velt/db/redis`: take this entry out of package.velt, run `velt add velt/db/redis`, \
+             and import from \"velt/db/redis\"\n",
+        ),
+        (
+            "registry-cloudflare",
+            "note: `registry-cloudflare` is the package of velt v0.1.2, and this is velt v0.2.0, \
+             which has no such package\n",
+        ),
+    ] {
+        let place = format!("git: \"{OURS}\", tag: \"v0.1.2\", path: \"packages/{name}\"");
+        manifest(&app, "app", &format!("\"{name}\": {{ {place} }}"));
+        let code = PROGRAM.replace("http-server", name);
+        put(&app.join("src/main.velt"), &code);
+        let (code, said) = velt(&app, &home, "v0.2.0", &["check"]);
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains(says) && !said.contains("tag:"), "{said}");
+    }
 
     // Needed through two packages: the one in the program's own package.velt is named.
     let (between, inner) = (dir.join("between"), dir.join("inner"));
