@@ -1,0 +1,27 @@
+// velt/probe: std code that runs a method of its own under a lock
+export class State {
+  list: string[] = ["a" + String(1)];
+  n = 0;
+}
+
+export class Guard {
+  state: shared<Mutex<State>> = shared(new Mutex<State>(new State()));
+  seen(s: State): void {}
+  kept(s: State): string[] {
+    return [];
+  }
+  run(): number {
+    const st = this.state;
+    return st.with((s): number => {
+      this.seen(s);
+      return s.n;
+    });
+  }
+  out(): string[] {
+    const st = this.state;
+    return st.with((s): string[] => this.kept(s));
+  }
+  async go(): Promise<number> {
+    return this.run();
+  }
+}

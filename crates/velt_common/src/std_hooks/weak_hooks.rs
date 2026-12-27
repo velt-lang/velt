@@ -4,12 +4,12 @@
 //! and prebuilt; and the table of function properties (fn_props.velt, #2196), another process-wide
 //! table in std, lowered for `Construct::FnProps`; and the table of live views (views.velt), lowered
 //! for `Construct::View`. Kept apart from the rest of the table
-//! ([`super`]), which [`with_weak_hooks`] gives to `with_transfer_hooks!` with these rows after it.
+//! ([`super`]), which [`with_weak_hooks`] gives to `with_cell_hooks!` with these rows after it.
 
-/// `with_transfer_hooks!` over the rows given, then the weak core's.
+/// `with_cell_hooks!` over the rows given, then the weak core's.
 macro_rules! with_weak_hooks {
     ($($rows:tt)*) => {
-        with_transfer_hooks! {
+        with_cell_hooks! {
             $($rows)*
             // weak.velt: the weak core (#3145; design/weak-refs.md, rt_abi.md "Weak references").
             /// A weakly held object's cold release: `(obj)`, true when that was the last reference

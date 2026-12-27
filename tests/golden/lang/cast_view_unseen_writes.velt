@@ -1,0 +1,78 @@
+// check: no leaks
+// An object that nothing but the casts of it sees takes any write its type at the cast allows, also
+// where a function casts its parameter and each call gives it a new object: a copy can't be told
+// from the object there (#7243).
+interface Opts {
+  x: number | string;
+  n: number;
+}
+function normalize(o: unknown): Opts {
+  const r = o as Opts;
+  r.x = String(r.x);
+  return r;
+}
+console.log(normalize({ x: 1, n: 2, z: 3 }).x === "1");
+const once = { x: 5, n: 1 };
+console.log(normalize(once).x === "5");
+
+// Through another function, an arrow function, a method and what makes the object.
+interface Range {
+  lo: number | null;
+  hi: number;
+}
+class Source {
+  lo = 1;
+  hi = 2;
+  step = 1;
+  constructor(hi: number) {
+    this.hi = hi;
+  }
+}
+class Opener {
+  opened = 0;
+  open(o: unknown): Range {
+    const r = o as Range;
+    r.lo = null;
+    this.opened++;
+    return r;
+  }
+}
+const opener = new Opener();
+const through = (o: unknown): Range => opener.open(o);
+const make = (hi: number): Source => new Source(hi);
+console.log(through(new Source(3)).lo, through(make(4)).hi);
+console.log(opener.open({ lo: 1, hi: 5, k: 0 }).lo, opener.opened);
+
+interface Link {
+  v: number;
+  next: Link | null;
+}
+class Chain {
+  v = 1;
+  next = { v: 2, next: null, k: 1 };
+  k = 0;
+}
+function cut(o: unknown): string {
+  const l = o as Link;
+  l.next = null;
+  return JSON.stringify(l);
+}
+console.log(cut(new Chain()));
+
+// The object is new, but what it holds isn't: that write arrives.
+interface Holder {
+  m: { n: number };
+  x: number | string;
+}
+const inner = { n: 1, k: 2 };
+function fill(o: unknown): void {
+  const h = o as Holder;
+  h.m.n = 3;
+  h.x = 9;
+}
+fill({ m: inner, x: 1 });
+console.log(inner.n);
+function text(o: unknown): void {
+  (o as Holder).x = "text";
+}
+text({ m: { n: 1 }, x: 1 });

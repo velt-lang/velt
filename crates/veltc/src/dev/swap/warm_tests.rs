@@ -13,6 +13,7 @@ use super::warm_harness::{mutate, Rng};
 
 mod bodies;
 mod c_constants;
+mod closures;
 mod copied_constants;
 mod differential;
 mod found;
@@ -366,6 +367,7 @@ function twice(n: number): number { return n * 2; }
             kept_lowering: None,
             dev_program: None,
             ahead: Default::default(),
+            closures: Default::default(),
         };
         assert!(carried.kept.is_some(), "a dev build keeps its check");
         write(dir.path(), &[("main.velt", &src.replace("n * 2", "n * 3"))]);

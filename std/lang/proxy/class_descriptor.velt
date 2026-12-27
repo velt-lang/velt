@@ -1,0 +1,62 @@
+// velt/lang/proxy (internal): `Reflect.getOwnPropertyDescriptor` of the members of a class held as
+// `any` that are not enumerable (#7414).
+
+import { classLength, classMember, classMembers } from "velt/lang/hooks/class_own";
+import { share } from "velt/lang/intrinsics";
+import { PropertyDescriptor } from "velt/lang/proxy/descriptor";
+
+// The kinds a class lists its members with (class_own.velt `classMembers`).
+/** `m`. */
+const METHOD: u8 = 0x6d;
+/** `r`: a method that `any` can't give. */
+const REFUSED: u8 = 0x72;
+/** `g`. */
+const GETTER: u8 = 0x67;
+/** `s`. */
+const SETTER: u8 = 0x73;
+
+/**
+ * The property `k` of the class `f`, one that is not enumerable; `undefined` for any other, and for
+ * a function that isn't a class with static members.
+ */
+export function classDescriptor(f: any, k: string): PropertyDescriptor | undefined {
+  const of = classMembers(f);
+  if (of === "" || Object.keys(f).includes(k)) {
+    return undefined;
+  }
+  const kind = classMember(of, k);
+  if (kind === METHOD) {
+    return { value: f[k], writable: true, enumerable: false, configurable: true };
+  }
+  if (kind !== 0) {
+    const held = share(f);
+    const read = (): any => held[k];
+    if (kind === REFUSED) {
+      // Stops the program where it is called, not where a proxy asks for every key's descriptor.
+      return { value: read, writable: true, enumerable: false, configurable: true };
+    }
+    const write = (v: any): void => {
+      held[k] = v;
+    };
+    return {
+      get: kind === SETTER ? undefined : read,
+      set: kind === GETTER ? undefined : write,
+      enumerable: false,
+      configurable: true,
+    };
+  }
+  if (k === "length") {
+    return { value: classLength(of), writable: false, enumerable: false, configurable: true };
+  }
+  if (k === "name") {
+    return { value: f.name, writable: false, enumerable: false, configurable: true };
+  }
+  if (k === "prototype") {
+    // An object that compares, and stops the program where it is shown.
+    // (A static member may have the name `name`.)
+    const name = typeof f.name === "string" ? f.name as string : "class";
+    const value = new ObjectPrototype(`class:${name}`, "", "", false, null);
+    return { value: value, writable: false, enumerable: false, configurable: false };
+  }
+  return undefined;
+}

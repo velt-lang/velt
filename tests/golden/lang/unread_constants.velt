@@ -1,0 +1,10 @@
+// check: no leaks
+// Module constants nothing reads are left out where making them does nothing (#7647); the others
+// keep their order and their effects.
+import { Table, later, overwrite, shown, viaPoint } from "./_unread_constants/kit";
+import * as kit from "./_unread_constants/kit";
+
+console.log(Table({ label: "x" }));
+console.log(later(), viaPoint(), shown());
+overwrite();
+console.log(shown(), kit.point2.y, kit.Leaf({ label: "k" }));

@@ -183,7 +183,7 @@ fn check_renaming(
             &ns_private,
             &alias_blocked,
             &lifted,
-            &overloaded.as_ref().map(|o| &o.methods),
+            &overloaded.as_ref().map(|o| &o.found.methods),
             &brands,
             &global_props,
             &chunks.promoted,
@@ -415,8 +415,8 @@ fn check_renaming(
         found_views.set(cx.views_early.found());
         global_this::drop_site_errors(&mut cx);
         if let Some(o) = &overloaded {
-            overloads::report_misfits(&mut cx.diags, &o.sig_spans, &o.generic_sigs);
-            overload_adapter::check_identity(&mut cx, &o.adapted);
+            overloads::report_misfits(&mut cx.diags, &o.found.sig_spans, &o.found.generic_sigs);
+            overload_adapter::check_identity(&mut cx, &o.found.adapted);
         }
         std_load::report_added(&mut cx);
         (cx, entry)
@@ -468,6 +468,7 @@ fn check_renaming(
         *std_snap.borrow_mut() = Some(std_cx);
         stage.set(units::Stage::App);
     }
+    units::take_late_errors();
     let (cx, entry, generated) = match rounds::run(
         &new_cx,
         &doubt,
@@ -476,7 +477,13 @@ fn check_renaming(
         generator.as_ref(),
     ) {
         Ok(done) => done,
-        Err(stopped) => return *stopped,
+        Err(stopped) => {
+            if opts.units {
+                let ((out, diags), _) = &*stopped;
+                units::note_late_errors(out.as_ref(), diags);
+            }
+            return *stopped;
+        }
     };
     // Not with std as a unit of its own: a kept check reloads over the load's module order.
     let kept = (kept::wanted(input) && order.is_none()).then(|| kept::detach(cx.clone()));
