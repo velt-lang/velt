@@ -122,9 +122,12 @@ foreach ($d in @("templates", "playground")) {
 }
 # The programs `velt cache warm` compiles std into the build cache with.
 $WarmDir = Join-Path $Repo "share/velt/warm"
-foreach ($p in Get-Content (Join-Path $WarmDir "programs.txt")) {
-    if ($p.Trim() -and -not $p.StartsWith("#")) {
-        Copy-Item (Join-Path $WarmDir $p.Trim()) (Join-Path $Out "share\velt\warm")
+foreach ($List in @("programs.txt", "all.txt")) {
+    foreach ($p in Get-Content (Join-Path $WarmDir $List)) {
+        if ($p.Trim() -and -not $p.StartsWith("#")) {
+            Copy-Item (Join-Path $WarmDir $p.Trim()) (Join-Path $Out "share\velt\warm")
+            Add-Content (Join-Path $Out "share\velt\warm\$List") (Split-Path -Leaf $p.Trim())
+        }
     }
 }
 if (Test-Path $StdDir -PathType Container) {
@@ -151,6 +154,13 @@ if (Test-Path $StdDir -PathType Container) {
     if ($HooksExit -eq 0) {
         & (Join-Path $Out "bin\veltc.exe") cache std-snapshot --out (Join-Path $Out "lib\std-snapshot")
         if ($LASTEXITCODE -ne 0) { $HooksExit = $LASTEXITCODE; Write-Warning "velt cache std-snapshot failed" }
+    }
+    # std checked as a unit of its own (veltc driver/units_key.rs), so that a first check or build
+    # does not check std. It fails where no unit comes out. Its key has the length of the executable:
+    # what changes that (signing, `strip`) has to come before this.
+    if ($HooksExit -eq 0) {
+        & (Join-Path $Out "bin\veltc.exe") cache std-unit --out (Join-Path $Out "lib\std-unit")
+        if ($LASTEXITCODE -ne 0) { $HooksExit = $LASTEXITCODE; Write-Warning "velt cache std-unit failed" }
     }
     if ($null -ne $SavedStd) { $env:VELT_STD = $SavedStd }
     if ($null -ne $SavedCache) { $env:VELT_BUILD_CACHE = $SavedCache } else { Remove-Item Env:VELT_BUILD_CACHE -ErrorAction SilentlyContinue }

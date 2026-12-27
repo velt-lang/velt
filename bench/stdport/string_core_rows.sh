@@ -18,7 +18,7 @@
 # Prints `kind name side Ir output-head`; ONLY (a regular expression over the row names) narrows
 # the run rows, and COMPILE=0 leaves the compile rows out (to run subsets side by side). WARM=1
 # measures as an installed toolchain builds: each side's build cache (WORKDIR/cache-<side>) is on
-# and filled first with `velt cache warm` (std's objects and the prebuilt hook objects, which a
+# and filled first with `velt cache warm --all` (std's objects and the prebuilt hook objects, which a
 # toolchain ships), where by default it is off and every std module a program reaches is compiled
 # into it.
 set -euo pipefail
@@ -70,7 +70,7 @@ for side in base head; do
     # std's objects (a std-only change measured with one compiler), and its warm marker names the
     # compiler alone.
     export VELT_BUILD_CACHE=$WORK/cache-$side
-    VELT_HOME=$home VELT_STD=$tree/std "$velt" cache warm >/dev/null 2>&1
+    VELT_HOME=$home VELT_STD=$tree/std "$velt" cache warm --all >/dev/null 2>&1
   fi
   for r in "${rows[@]}"; do
     if [ -n "${ONLY:-}" ] && ! [[ $r =~ $ONLY ]]; then

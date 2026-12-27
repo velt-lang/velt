@@ -1,0 +1,115 @@
+// requires: unix
+// check: no leaks
+// check: also with VELT_THREADS=8
+// A callback a foreign loop's code queues (a microtask, a `then`, a timer) takes its turn with the
+// tasks that use the same variables, and so does the loop's code itself, also after a `runReady()`.
+// Tasks and loop share a list here through a closure in module state, as a toolkit's handlers do.
+import { ForeignLoop, ForeignLoopWake, workerCount } from "velt/task";
+
+type Push = (s: string) => void;
+
+const kept: Push[] = [];
+
+let done = 0;
+
+async function user(n: number): Promise<void> {
+  for (let k = 0; k < n; k++) {
+    kept[0]!(`task ${k}`);
+    if (k % 7 === 0) {
+      await yieldNow();
+    }
+  }
+  done++;
+}
+
+/** Four tasks of `n` pushes each, on other threads than this one where there are any. */
+function users(n: number): Promise<void>[] {
+  const all: Promise<void>[] = [];
+  const others = workerCount() - 1;
+  for (let i = 0; i < 4; i++) {
+    all.push(spawn(user(n), { worker: others === 0 ? 0 : 1 + (i as i64 % others) }));
+  }
+  return all;
+}
+
+function queue(how: string, push: Push): void {
+  switch (how) {
+    case "microtask":
+      queueMicrotask(() => push("m"));
+      break;
+    case "then": {
+      const _ = Promise.resolve("p").then((n) => push(n));
+      break;
+    }
+    case "timer": {
+      // timing: any delay does: its callback is what this checks.
+      const _ = setTimeout(() => push("t"), 0);
+      break;
+    }
+    default:
+      push("d");
+  }
+}
+
+/**
+ * The loop's code: takes the closure once, and uses it between its turns, until the tasks are done.
+ * How often it did.
+ */
+function runLoop(how: string, tasks: number): number {
+  const push = kept[0]!;
+  let n = 0;
+  while (n < 2000 || done < tasks) {
+    for (let k = 0; k < 20; k++) {
+      queue(how, push);
+      n++;
+    }
+    ForeignLoop.runReady();
+  }
+  return n;
+}
+
+async function shared(how: string, tasks: number): Promise<void> {
+  const names: string[] = [];
+  let last = "";
+  kept[0] = (s) => {
+    names.push(s);
+    last = s;
+  };
+  done = 0;
+  const each = 5000;
+  const all = tasks === 0 ? [] : users(each);
+  const own = await ForeignLoop.run(() => runLoop(how, tasks), ForeignLoopWake.none());
+  for (const t of all) {
+    await t;
+  }
+  // timing: what the loop queued last runs first; a run that lost some prints false.
+  await sleep(20);
+  console.log(how, tasks, names.length === own + tasks * each, last !== "");
+}
+
+/** Without a loop: the task that made the closure, and those that take it from module state. */
+async function plain(): Promise<void> {
+  const names: string[] = [];
+  kept[0] = (s) => {
+    names.push(s);
+  };
+  const all = users(5000);
+  for (let k = 0; k < 5000; k++) {
+    names.push("own");
+    if (k % 5 === 0) {
+      await yieldNow();
+    }
+  }
+  for (const t of all) {
+    await t;
+  }
+  console.log("no loop", names.length === 25000);
+}
+
+async function main(): Promise<void> {
+  for (const how of ["microtask", "then", "timer", "direct"]) {
+    await shared(how, 0);
+    await shared(how, 4);
+  }
+  await plain();
+}

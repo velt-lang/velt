@@ -1,0 +1,64 @@
+// check: no leaks
+// A second type predicate on an `unknown` that another one made a union: its type where it is
+// `true`. Where it is `false` the value may still be of that type (`isBig` is `false` for a small
+// one), so every member is left.
+type Num = { kind: "a"; v: number };
+type Msg = Num | { kind: "b"; s: string } | { kind: "c"; n?: number };
+
+function isMsg(x: unknown): x is Msg {
+  return typeof x === "object" && x !== null && "kind" in x;
+}
+
+function isBig(x: Msg): x is Num {
+  return x.kind === "a" && x.v > 10;
+}
+
+function isNum(x: unknown): x is Num {
+  return isMsg(x) && x.kind === "a";
+}
+
+function use(x: Msg): string {
+  return "<" + x.kind + ">";
+}
+
+function rest(x: unknown): string {
+  if (!isMsg(x)) {
+    return "no";
+  }
+  if (isBig(x)) {
+    return "big" + x.v;
+  }
+  return x.kind + use(x);
+}
+
+function negated(x: unknown): string {
+  if (!isMsg(x)) {
+    return "no";
+  }
+  if (!isBig(x)) {
+    return use(x);
+  } else {
+    x.v++;
+  }
+  return "big" + x.v;
+}
+
+function both(x: unknown): string {
+  if (!isMsg(x)) {
+    return "no";
+  }
+  const text = isNum(x) && isBig(x) ? x.v + "!" : x.kind;
+  return text + (!isNum(x) || !isBig(x) ? use(x) : x.v);
+}
+
+const all: unknown[] = [
+  { kind: "a", v: 2 },
+  { kind: "a", v: 20 },
+  { kind: "b", s: "q" },
+  { kind: "c" },
+  { kind: "c", n: 1 },
+  5,
+];
+for (const x of all) {
+  console.log(rest(x), both(x), negated(x));
+}

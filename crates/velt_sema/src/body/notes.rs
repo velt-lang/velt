@@ -148,6 +148,7 @@ lists! {
     thread_local_uses: (Option<DefId>, velt_common::Span) = thread_local_uses;
     fresh_checks: crate::fresh_returns::FreshCheck = fresh_checks;
     fn_hiding: crate::fn_hiding::Event = fn_hiding;
+    whole_into: crate::object_copies::whole_copies::Into = whole.into;
     copies: crate::object_copies::Copy = object_copies.copies;
     writes: crate::object_copies::Write = object_copies.writes;
     seen: (TyId, velt_common::Span, crate::object_copies::Seen) = object_copies.seen;
@@ -337,6 +338,9 @@ pub(crate) struct Node {
     pub(super) at: Lens,
     /// How many definitions there were when its check started, and when it ended.
     pub(super) defs: (usize, usize),
+    /// How many function types were waiting for their conversion function when its check started
+    /// (`expr/dynamic_fn_views.rs`).
+    pub(super) views: usize,
     /// It read something whose type was not known yet (`recheck::read_open`).
     pub(super) open: bool,
     pub(super) noted: Noted,
@@ -378,6 +382,7 @@ impl Node {
             id: self.id,
             at: self.at,
             defs: self.defs,
+            views: self.views,
             open: self.open,
             noted: Noted::default(),
             children: self.children.iter().map(Node::bare).collect(),

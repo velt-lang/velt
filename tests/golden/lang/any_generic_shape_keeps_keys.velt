@@ -1,0 +1,98 @@
+// An object converted from an `any` keeps the keys its type lacks, as in Node (#5360), also where
+// the type is an instance of a generic object type that the program writes nowhere else: the
+// checker makes the definition of its shape late, and lowering took the generic one's instance,
+// whose objects don't keep keys (#7591).
+interface Mod<T> {
+  default: T;
+}
+
+// Written as `Mod<T>` is.
+interface Also<U> {
+  default: U;
+}
+
+interface Opt<T> {
+  a?: T;
+  b: number;
+}
+
+interface Nest<T> {
+  id: string;
+  inner: Mod<T>;
+}
+
+interface Pair<A, B> {
+  first: A;
+  second: B;
+}
+
+type D = { default: any };
+
+function asMod<T>(x: any): Mod<T> {
+  return x as Mod<T>;
+}
+
+function asAlso<T>(x: any): Also<T> {
+  return x as Also<T>;
+}
+
+function asOpt<T>(x: any): Opt<T> {
+  return x as Opt<T>;
+}
+
+function asNest<T>(x: any): Nest<T> {
+  return x as Nest<T>;
+}
+
+function asPair<A, B>(x: any): Pair<A, B> {
+  return x as Pair<A, B>;
+}
+
+function asMods<T>(x: any): Mod<T>[] {
+  return x as Mod<T>[];
+}
+
+function pick<T>(mod: T | Mod<T>): T {
+  return (mod as Mod<T>).default;
+}
+
+class Holder<T> {
+  held: Mod<T>;
+  constructor(x: any) {
+    this.held = x as Mod<T>;
+  }
+}
+
+async function later<T>(x: any): Promise<Mod<T>> {
+  await null;
+  return x as Mod<T>;
+}
+
+function show(what: string, v: unknown): void {
+  console.log(what, JSON.stringify(v));
+}
+
+async function main() {
+  const u: any = { default: 2, k: 6 };
+  const d: D = u;
+  show("written", d);
+  show("unknown", asMod<unknown>(u));
+  show("any", asMod<any>(u));
+  show("number", asMod<number>({ default: 3, k: "n" } as any));
+  show("string", asMod<string>({ default: "s", k: [1] } as any));
+  show("another generic type", asAlso<unknown>(u));
+  show("optional, there", asOpt<unknown>({ a: 1, b: 2, c: 3 } as any));
+  show("optional, absent", asOpt<unknown>({ b: 2, c: 3 } as any));
+  show("nested", asNest<unknown>({ id: "x", inner: { default: null, deep: true }, more: 1 } as any));
+  show("two parameters", asPair<unknown, string>({ first: [1], second: "t", third: 3 } as any));
+  show("array", asMods<unknown>([{ default: 1, k: 1 }, { default: "b", l: 2 }] as any));
+  show("in a class", new Holder<unknown>(u).held);
+  show("later", await later<unknown>(u));
+  console.log(pick<unknown>({ default: 4, k: 5 } as unknown));
+  const kept = asMod<unknown>(u);
+  console.log(Object.keys(kept).join(), "k" in kept, (kept as any).k);
+  const copy = { ...kept };
+  show("spread", copy);
+}
+
+main();

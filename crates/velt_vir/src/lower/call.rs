@@ -8,7 +8,7 @@ use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 use super::arg_moves::PartOp;
 pub(super) use super::copied_args::transferred;
 use super::operand::proj;
-use super::spawn_args::SpawnedOn;
+use super::spawn_args::GivenArgs;
 use super::stabilize::ArgReach;
 use super::view_unswitch::plain::FLOAT_INDEX;
 use super::{ice, unit, FnLower, LkMode, Work};
@@ -178,7 +178,7 @@ impl FnLower<'_, '_> {
         let sup = std::mem::take(&mut self.super_call);
         if f.self_ty.is_some() && !args.is_empty() && pre.is_empty() && !sup {
             let rty = self.sub(args[0].ty);
-            if self.cx.is_class(rty) && self.cx.proxiable(rty) {
+            if self.cx.is_class(rty) && self.cx.proxiable(rty) && !self.slots_call(def) {
                 if let Some(name) = self.accessor_name(def, args.len()) {
                     let v = self.proxy_accessor_call((def, targs), args, (&name, ret));
                     return match apart.then(|| self.cx.apart_ty(ret)).flatten() {
@@ -575,17 +575,17 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// The arguments of a call with the borrow ABI; `spawned` gets those of one that starts a task.
     pub(super) fn borrow_args(
         &mut self,
         args: &[hir::Expr],
         modes: Option<&[PassMode]>,
         receiver_mut: bool,
-        spawned: Option<&mut SpawnedOn>,
+        mut spawned: Option<&mut GivenArgs>,
     ) -> (Vec<Operand>, Vec<Ty>) {
         let transfer = spawned.is_some();
         let mut out = (vec![], vec![]);
-        // A spawned call's arguments: handed over once all are evaluated (spawn_args.rs).
-        let (mut given, mut tied) = (vec![], false);
+        let mut tied = false;
         if transfer {
             self.start_given();
         }
@@ -605,20 +605,19 @@ impl FnLower<'_, '_> {
             // its read-only data, not a new array (sema rejects every use that could write or
             // keep a table, and an array with `cap == 0` owns no buffer to free).
             let table = match (mode, transfer) {
-                (Some(PassMode::Borrow), false) if self.inline_table(a) => self.table_read(a),
-                _ => None,
+                (Some(PassMode::Borrow), false) if self.inline_table(a) => {
+                    self.table_read(a).map(Operand::Copy)
+                }
+                _ => self.passed_on(a),
             };
             self.view_widen = self.converted_early(a, &args[i + 1..]);
-            let v = if let Some(p) = table {
-                Operand::Copy(p)
+            let v = if let Some(v) = table {
+                v
             } else if self.moved_arg(a) {
                 self.own_moved_arg(a)
             } else {
                 let sibling = args.len() > 1 && self.sibling_container(args, i);
-                let reach = ArgReach {
-                    sibling,
-                    ..ArgReach::default()
-                };
+                let reach = ArgReach::beside(sibling);
                 let v = self.stable_borrow_in(a, &args[i + 1..], true, reach);
                 match mode {
                     // A value the callee modifies stays where it is; a frozen one changes for
@@ -637,7 +636,7 @@ impl FnLower<'_, '_> {
                 }
             };
             self.view_widen = false;
-            if transfer {
+            if let Some(given) = &mut spawned {
                 let apart = self.given_apart(&v, a.ty, owned);
                 tied |= apart.is_none();
                 given.push(((apart.unwrap_or(v), a.ty), i));
@@ -649,13 +648,15 @@ impl FnLower<'_, '_> {
         }
         let owned = self.temps_owned();
         self.finish_borrows(outer);
-        if let Some(on) = spawned {
+        if let Some(given) = spawned {
+            // The values as they are, for the entry that is asked (async_fn/ask.rs).
             tied |= self.temps_owned() > owned;
-            let (mut vals, at): (Vec<_>, Vec<usize>) = given.into_iter().unzip();
+            let vals: Vec<_> = given.iter().map(|(v, _)| v.clone()).collect();
             self.end_given(&vals, &never, tied);
-            self.transfer_copies(on, &mut vals);
-            for ((v, _), i) in vals.into_iter().zip(at) {
-                self.push_borrow((args, i), v, spread, None, &mut out);
+            for ((v, _), i) in given.iter() {
+                let mode = modes.and_then(|m| m.get(*i).copied());
+                let copies = (mode != Some(PassMode::BorrowMut)).then_some(any_mut);
+                self.push_borrow((args, *i), v.clone(), spread, copies, &mut out);
             }
         }
         self.keep_never(never);
@@ -665,7 +666,7 @@ impl FnLower<'_, '_> {
     /// Argument `i` of `args`, lowered to `v`, as `borrow_args` passes it, and its parameter's
     /// type; `spread`: the last one's elements are arguments of their own; `copies`: the callee
     /// doesn't modify it, and whether it modifies another.
-    fn push_borrow(
+    pub(super) fn push_borrow(
         &mut self,
         (args, i): (&[hir::Expr], usize),
         v: Operand,

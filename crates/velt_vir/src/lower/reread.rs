@@ -6,8 +6,10 @@ use std::rc::Rc;
 use velt_common::FileId;
 use velt_sema::hir::{self, DefId};
 
+#[cfg(debug_assertions)]
 use super::super::index_order::AssignedFields;
 use super::super::known_calls::KnownCalls;
+#[cfg(debug_assertions)]
 use super::super::module_state::Reassigned;
 use super::super::record::between;
 use super::super::Cx;

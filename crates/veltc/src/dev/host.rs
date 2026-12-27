@@ -164,6 +164,9 @@ fn compile_and_load(
         .map_err(|e| BuildError::Failed(format!("code generation failed: {e}")));
     sess.timings.push(("jit", start.elapsed()));
     sess.record_details("jit", &steps);
+    if loaded.is_ok() {
+        driver::library_runs();
+    }
     // What the reload loop's first splice changes (`swap::Carried::dev_program`).
     if loaded.is_ok() && sess.kept_lowering.is_some() {
         sess.dev_program = Some(program);

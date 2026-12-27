@@ -269,7 +269,7 @@ pub(crate) fn ship(hooks: &Path, target: &str) -> Vec<(String, Result<(), String
     // Not the test module of prebuilt hooks (std/lang/hooks/prebuilt_probe.velt: no std code
     // calls it, so no program would link its object).
     let wasm = velt_codegen_llvm::is_wasm(target);
-    let host = super::prebuilt_object::js_host(target);
+    let host = js_host(target);
     let mut modules: Vec<&'static str> = (HOOKS.iter())
         .filter(|h| h.prebuilt && h.module_entry != "lang_hooks_prebuilt_probe")
         .map(|h| prebuilt::object_of(h.module_entry, wasm))
@@ -457,6 +457,12 @@ fn hash_of(path: &Path, size: u64, time: u128) -> Option<String> {
         (SEEN.lock().ok()?).insert(path.to_path_buf(), (size, time, h.clone()));
     }
     Some(h)
+}
+
+/// Is `target` a JS host's (wasm32-unknown-unknown), whose executor's object also serves the
+/// turns the host drives (`prebuilt::HOST_MODULES`)?
+pub(super) fn js_host(target: &str) -> bool {
+    target.trim() == "wasm32-unknown-unknown"
 }
 
 #[cfg(test)]

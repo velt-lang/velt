@@ -183,6 +183,18 @@ export function last(xs: number[]): number { return xs[2]; }
     }
 }
 
+/// A function made for a cast has the place of the cast, which a longer text before it moves: the
+/// line tables are compared with a cold build's.
+#[test]
+fn the_function_of_a_cast_after_an_edited_text_moves_with_it() {
+    let src = "interface Module { default: () => string; [key: string]: any; }
+function pick(m: Module): string { return \"a\" + m.default(); }
+function main() { console.log(pick({ default: () => \"d\", x: 1 })); }
+";
+    let edits = [("\"a\"", "\"a longer one\""), ("\"a longer one\"", "\"\"")];
+    assert_eq!(taken(src, &edits), [true, true]);
+}
+
 /// The names of hidden locals have the place in them that they are made for: one after an edited
 /// text is named by where that place is now.
 #[test]
