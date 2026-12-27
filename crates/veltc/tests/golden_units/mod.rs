@@ -23,6 +23,20 @@ const KNOWN: &[&str] = &[
     ": no unit for that",
 ];
 
+/// What a build says that finds std's unit, but none with the program's packages in it.
+const NO_PACKAGES: &str = "no unit on disk with the program's packages";
+
+/// What a build says of having found no unit with its packages.
+fn lacks_packages(stderr: &str) -> Option<String> {
+    let l = stderr.lines().find(|l| l.contains(NO_PACKAGES))?;
+    Some(format!("{l} (SERVERS in crates/xtask/src/check/units.rs)"))
+}
+
+/// Does this run have a unit with `http-server` in it, too (`cargo xtask check --part units` makes it)?
+fn packages_made() -> bool {
+    std::env::var_os("VELT_GOLDEN_PACKAGES").is_some()
+}
+
 /// A program with an error that only the lowering finds.
 const LOWERING: &str = "an error of the lowering, asked of a whole-program build";
 
@@ -176,7 +190,10 @@ pub fn took(rel: &str, mode: Option<&str>, stderr: &str, built: bool) -> Option<
         return None;
     }
     let mode = mode.unwrap_or("debug");
-    let how = how(stderr, built);
+    let how = match lacks_packages(stderr).filter(|_| packages_made()) {
+        Some(why) => How::Whole(why),
+        None => how(stderr, built),
+    };
     let (as_, failure) = match how {
         How::Unit => ("from std's unit".into(), None),
         How::Known(k) => (format!("without it: {}", k.trim_start_matches(": ")), None),
@@ -275,6 +292,10 @@ fn a_build_without_the_unit_fails_unless_its_reason_is_known() {
         how(&refused, true),
         How::Whole("built whole-program: no body".into())
     );
+    // Over std's unit, as none has the program's packages: a fault where one was made for them.
+    let lacks = format!("velt-units: {NO_PACKAGES}: checked over std's unit\n{loaded}");
+    assert_eq!(how(&lacks, true), How::Unit);
+    assert!(lacks_packages(&lacks).is_some() && lacks_packages(loaded).is_none());
     // An error of the lowering: the program's when a whole-program build has it too, else a fault.
     let error = format!("{loaded}velt-units: built whole-program: lowering reports `no`\n");
     assert_eq!(how(&error, false), How::Known(LOWERING));

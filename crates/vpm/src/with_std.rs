@@ -6,6 +6,12 @@
 //! So only a package of the registry we publish to counts, where a version is one content for good, or
 //! one from our repository at the tag of the running velt's own release: the tests ran on that commit's.
 //! A velt that is no release has none from the repository.
+//!
+//! One from anywhere else (a directory, a branch, another release's tag) counts when its files are those
+//! that were tested, byte for byte ([`has_tested_contents`]): the ones of the source tree this velt was
+//! built from. They are read each time a check looks for its unit, and nothing is remembered of them by
+//! their sizes or times; and what the program loaded of them is held against that
+//! ([`crate::PackageGraph::stored`]).
 
 use std::sync::OnceLock;
 
@@ -15,6 +21,20 @@ use crate::locations::DEFAULT_REGISTRY;
 const REPOSITORY: &str = "https://github.com/velt-lang/velt";
 
 static RELEASE: OnceLock<String> = OnceLock::new();
+
+/// The contents of `http-server` that were tested ([`crate::tested_files::of_all`]).
+static HTTP_SERVER: OnceLock<String> = OnceLock::new();
+
+/// The `http-server` with the contents `sum` was tested with the running velt; none where it is empty.
+pub fn set_http_server(sum: &str) {
+    let _ = HTTP_SERVER.set(sum.to_string());
+}
+
+/// Was the package `name` with the contents `sum` tested?
+pub(crate) fn has_tested_contents(name: &str, sum: &str) -> bool {
+    let tested = HTTP_SERVER.get().map_or("", String::as_str);
+    !tested.is_empty() && tested == sum && TESTED.iter().any(|t| t.name == name)
+}
 
 /// The running velt is the release of `tag` (`v1.2.3`), or none (empty).
 pub fn set_release(tag: &str) {
@@ -80,7 +100,7 @@ fn tested_in(
         return WithStd::Refused("this version of it was not tested in std's unit");
     };
     let Some(source) = source else {
-        return WithStd::Refused("its files can be edited");
+        return WithStd::Refused("its files are not those that were tested");
     };
     let Some(git) = source.strip_prefix("git+") else {
         return match source == "registry" && registry == DEFAULT_REGISTRY {
