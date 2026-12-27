@@ -1,0 +1,6 @@
+// velt/generate (internal): under a JS host (`#generate-input`' default variant) no generator host runs.
+
+/** The end of input, at once. */
+export function readSome(p: usize, n: usize): i64 {
+  return 0;
+}

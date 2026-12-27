@@ -1,0 +1,51 @@
+// velt/generate (internal): the generator host's read of its standard input on Windows
+// (`#generate-input`' win32 variant): the compiler gives it a pipe, whose closed end is the end of
+// input. std/process/stdin_win32.velt reads it for programs, a console's too.
+
+import { Ptr } from "velt/ffi/ptr";
+import { addressLoad } from "velt/lang/intrinsics";
+
+/** C's `OVERLAPPED`, which is never passed. */
+declare c type _OVERLAPPED;
+
+declare c("c") function GetStdHandle$generate(which: u32): Ptr<void> | null;
+declare c("c") function ReadFile$generate(
+  handle: Ptr<void> | null,
+  buf: Ptr<u8> | null,
+  count: u32,
+  read: Ptr<u32> | null,
+  overlapped: Ptr<_OVERLAPPED> | null,
+): i32;
+declare c("c") function GetLastError$generate(): u32;
+
+/** `STD_INPUT_HANDLE` ((DWORD)-10). */
+const STD_INPUT_HANDLE: u32 = 0xfffffff6;
+
+/** `ERROR_BROKEN_PIPE`, `ERROR_HANDLE_EOF`: the writer is gone. */
+const BROKEN_PIPE: u32 = 109;
+const HANDLE_EOF: u32 = 38;
+
+/**
+ * Reads up to `n` bytes to `p`, which has room for them: their count, 0 at the end, or the error's
+ * number, negated. `p` has room for `n` + 8 bytes: the count is written after them.
+ */
+export function readSome(p: usize, n: usize): i64 {
+  const count = p + n;
+  // SAFETY: no precondition; the caller's buffer has room for `n` bytes and the count after them.
+  const ok = unsafe {
+    ReadFile$generate(
+      GetStdHandle$generate(STD_INPUT_HANDLE),
+      Ptr.orNull<u8>(p),
+      n as u32,
+      Ptr.orNull<u32>(count),
+      null,
+    )
+  };
+  if (ok === 0) {
+    // SAFETY: no precondition.
+    const e = unsafe { GetLastError$generate() };
+    return e === BROKEN_PIPE || e === HANDLE_EOF ? 0 : -(e as i64);
+  }
+  // SAFETY: the DWORD the call wrote.
+  return unsafe { addressLoad<u32>(count) } as i64;
+}

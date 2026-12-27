@@ -437,6 +437,13 @@ export const imports: Imports = {
     wasi: "./process/stdin_posix.velt",
     default: "./process/stdin_none.velt",
   },
+  /** The generator host's read of what the compiler asks it (std/generate/input.velt), a pipe. */
+  "#generate-input": {
+    win32: "./generate/input_win32.velt",
+    native: "./generate/input_posix.velt",
+    wasi: "./generate/input_posix.velt",
+    default: "./generate/input_none.velt",
+  },
   /**
    * velt/process/child's child processes: with the executor in Velt (native builds) its own
    * (child_sched.velt), which `#child-os` serves: `posix_spawn` with the exit and pipes on its

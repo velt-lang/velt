@@ -3,10 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
 use velt_common::{Diagnostic, Diagnostics, Span};
 use velt_sema::generated::{spell, Demand, GenInstance};
 
+use super::input::Fields;
 use super::{cache, host, process, Declaring, Described, Generated, GeneratedText};
 use crate::driver::Session;
 
@@ -93,16 +93,6 @@ pub(super) fn run(
     let request_names: Vec<String> = (demand.requests.iter().enumerate())
         .map(|(i, r)| format!("{prefix}{i}_{}", demand.functions[r.function].function))
         .collect();
-    let types = model_json(&demand.model);
-    let functions: Vec<Value> = (demand.functions.iter().zip(&fn_keys))
-        .map(|(f, key)| {
-            json!({
-                "generator": key,
-                "function": f.function,
-                "params": f.params.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(),
-            })
-        })
-        .collect();
     let mut written: Vec<(String, Written)> = (demand.requests.iter().zip(&request_names))
         .map(|(r, name)| {
             let w = Written {
@@ -117,28 +107,30 @@ pub(super) fn run(
     let mut outputs = vec![];
     let mut generator_files: Vec<String> = vec![];
     for host in hosts.into_iter().map(HostPlan::sorted) {
-        let requests: Vec<Value> = (demand.requests.iter().zip(&request_names))
-            .filter(|(r, _)| host.imports.iter().any(|(k, _)| *k == fn_keys[r.function]))
-            .map(|(r, name)| {
-                json!({
-                    "name": name,
-                    "generator": fn_keys[r.function],
-                    "function": demand.functions[r.function].function,
-                    "typeArgs": r.type_args,
-                })
-            })
-            .collect();
         let Some(first) = (demand.requests.iter())
             .find(|r| host.imports.iter().any(|(k, _)| *k == fn_keys[r.function]))
         else {
             continue;
         };
-        let input = json!({
-            "prefix": prefix,
-            "types": types,
-            "functions": functions,
-            "requests": requests,
-        });
+        let mut input = Fields::default();
+        input.text(&prefix);
+        input.model(&demand.model);
+        input.count(demand.functions.len());
+        for (f, key) in demand.functions.iter().zip(&fn_keys) {
+            input.text(key);
+            input.text(&f.function);
+            input.texts(f.params.iter().map(|(n, _)| n.as_str()));
+        }
+        let requests: Vec<_> = (demand.requests.iter().zip(&request_names))
+            .filter(|(r, _)| host.imports.iter().any(|(k, _)| *k == fn_keys[r.function]))
+            .collect();
+        input.count(requests.len());
+        for (r, name) in requests {
+            input.text(name);
+            input.text(&fn_keys[r.function]);
+            input.text(&demand.functions[r.function].function);
+            input.nums(&r.type_args);
+        }
         let src = host.source();
         let f = &demand.functions[first.function];
         let failing = Failing {
@@ -146,7 +138,7 @@ pub(super) fn run(
             instance: instance_display(demand, &f.function, &first.type_args),
             at: first.at,
         };
-        let (out, files) = run_host(sess, &host, &src, input, packages, failing)?;
+        let (out, files) = run_host(sess, &host, &src, &input, packages, failing)?;
         outputs.push(out);
         for f in files {
             if !generator_files.contains(&f) {
@@ -430,7 +422,7 @@ fn run_host(
     sess: &mut Session,
     plan: &HostPlan,
     src: &str,
-    mut input: Value,
+    input: &Fields,
     packages: Option<&vpm::PackageGraph>,
     failing: Failing,
 ) -> Option<(HostOutput, Vec<String>)> {
@@ -441,7 +433,7 @@ fn run_host(
     } = failing;
     let host_root = plan.dir.join("__velt_generate_host.velt");
     // The key leaves out the marker, which is new for every run.
-    let key = cache::output_key(&host_root, src, &input.to_string());
+    let key = cache::output_key(&host_root, src, input.as_str());
     if let Some((entry, files)) = key.as_ref().and_then(cache::cached_output) {
         if let Some(out) = split_marker(entry) {
             return Some((out, files));
@@ -453,8 +445,7 @@ fn run_host(
         return None;
     }
     let marker = new_marker();
-    input["marker"] = Value::String(marker.clone());
-    let input = input.to_string();
+    let input = input.marked(&marker);
     let verbose = sess.verbose;
     let ran = host::run(&host_root, src, &plan.entries, packages, (&input, verbose));
     match ran {
@@ -517,64 +508,6 @@ fn new_marker() -> String {
         h.finish()
     };
     format!("{:016x}{:016x}", word(1), word(2))
-}
-
-fn model_json(m: &velt_sema::generated::model::Model) -> Value {
-    let opt = |o: Option<u32>| o.map_or(-1, i64::from);
-    Value::Array(
-        m.types
-            .iter()
-            .map(|t| {
-                json!({
-                    "kind": t.kind,
-                    "display": t.display,
-                    "qualifiedName": t.qualified_name,
-                    "spelling": t.spelling,
-                    "repr": t.repr,
-                    "args": t.args,
-                    "arms": t.arms,
-                    "armOrder": t.arm_order,
-                    "fields": t.fields.iter().map(|f| json!({
-                        "name": f.name,
-                        "type": f.ty,
-                        "optional": f.optional,
-                        "readonly": f.readonly,
-                        "private": f.private,
-                        "esPrivate": f.es_private,
-                        "hasDefault": f.has_default,
-                        "isGetter": f.getter,
-                        "stdPrivate": f.std_private,
-                        "via": f.via.map_or(-1, i64::from),
-                        "at": f.at,
-                    })).collect::<Vec<_>>(),
-                    "keyOrder": t.key_order,
-                    "perObject": t.per_object,
-                    "base": opt(t.base),
-                    "subclasses": t.subclasses,
-                    "genericSubclasses": t.generic_subclasses,
-                    "members": t.members.iter().map(|m| json!({
-                        "name": m.name,
-                        "value": m.value,
-                    })).collect::<Vec<_>>(),
-                    "literal": t.literal,
-                    "mayBeProxy": t.may_be_proxy,
-                    "keepsKeys": t.keeps_keys,
-                    "hasProperties": t.has_properties,
-                    "classValue": t.class_value,
-                    "dynamic": t.dynamic,
-                    "privateField": t.private_field,
-                    "ctorAccess": t.ctor_access,
-                    "factories": t.factories,
-                    "methods": t.methods.iter().map(|m| json!({
-                        "name": m.name,
-                        "params": m.params,
-                        "ret": m.ret,
-                    })).collect::<Vec<_>>(),
-                    "at": opt(t.at),
-                })
-            })
-            .collect(),
-    )
 }
 
 /// Read the host's records (`#<marker> <kind> <args…> <length>\n<text>\n`) wherever they

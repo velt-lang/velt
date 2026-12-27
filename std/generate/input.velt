@@ -1,0 +1,106 @@
+// velt/generate (internal): what the compiler asks the generator host (`Input`), read from standard
+// input. It is a row of fields without names, in the order crates/veltc/src/generate/input.rs writes
+// them: a number is its digits and a newline; a text is the number of its bytes, then the bytes; a
+// list is the number of its items, then the items. A host is compiled for each package's generators,
+// so it reads this and not JSON, whose parser was a quarter of what a host compiles (#7066).
+
+import { Ptr } from "velt/ffi/ptr";
+import { addressLoad } from "velt/lang/intrinsics";
+import { textAt } from "velt/process/args_text";
+import { readSome } from "#generate-input";
+
+declare c("c") function realloc$generate(p: Ptr<u8> | null, size: usize): Ptr<u8> | null;
+
+/** Bytes asked for at first; the buffer doubles. */
+const CHUNK: usize = 65536;
+
+/** The fields of the compiler's input, read one after another. */
+export class Input {
+  /** Where the next field starts, and where the input ends: C memory that lives as long as the host. */
+  #at: usize = 0;
+  #end: usize = 0;
+
+  /** Reads standard input to its end. */
+  constructor() {
+    let buf: usize = 0;
+    let room: usize = 0;
+    let length: usize = 0;
+    while (true) {
+      if (room - length < CHUNK) {
+        room = room === 0 ? 2 * CHUNK : 2 * room;
+        // SAFETY: `buf` is realloc's own, or null at first; the result is checked. 8 bytes more than
+        // is read, which Windows' variant writes a count to.
+        const grown = unsafe { realloc$generate(Ptr.orNull<u8>(buf), room + 8) };
+        if (grown === null) {
+          throw new Error("no memory for the generators' input");
+        }
+        buf = Ptr.addressOf(grown);
+      }
+      const got = readSome(buf + length, room - length);
+      if (got < 0) {
+        throw new Error(`the generators' input can't be read (error ${-got})`);
+      }
+      if (got === 0) {
+        break;
+      }
+      length += got as usize;
+    }
+    this.#at = buf;
+    this.#end = buf + length;
+  }
+
+  /** The next field, a number. */
+  num(): i64 {
+    let n: i64 = 0;
+    let sign: i64 = 1;
+    while (this.#at < this.#end) {
+      // SAFETY: inside the input.
+      const c = unsafe { addressLoad<u8>(this.#at) };
+      this.#at += 1;
+      if (c === 10) {
+        return sign * n;
+      }
+      if (c === 45) {
+        sign = -1;
+      } else {
+        n = n * 10 + (c as i64 - 48);
+      }
+    }
+    throw new Error("the generators' input ends too early");
+  }
+
+  /** The next field, yes or no. */
+  flag(): bool {
+    return this.num() !== 0;
+  }
+
+  /** The next field, a text. */
+  text(): string {
+    const n = this.num() as usize;
+    if (n > this.#end - this.#at) {
+      throw new Error("the generators' input ends too early");
+    }
+    const from = this.#at;
+    this.#at += n;
+    // SAFETY: `n` bytes of the input.
+    return n === 0 ? "" : unsafe { textAt(from, n) };
+  }
+
+  /** The next field, a list of numbers. */
+  nums(): i64[] {
+    const out: i64[] = [];
+    for (let left = this.num(); left > 0; left--) {
+      out.push(this.num());
+    }
+    return out;
+  }
+
+  /** The next field, a list of texts. */
+  texts(): string[] {
+    const out: string[] = [];
+    for (let left = this.num(); left > 0; left--) {
+      out.push(this.text());
+    }
+    return out;
+  }
+}

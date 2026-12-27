@@ -1,0 +1,27 @@
+// velt/generate (internal): the generator host's read of its standard input on macOS, Linux and WASI
+// (`#generate-input`' native variant). std/process/stdin_posix.velt reads the same descriptor for
+// programs; this one says an error by its number, so a host doesn't compile the texts of all of them.
+
+import { Ptr } from "velt/ffi/ptr";
+import { keepOsError, lastOsError } from "velt/os/rt";
+
+declare c("c") function read$generate(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
+
+/** `EINTR`, the same on macOS and Linux. */
+const EINTR: i32 = 4;
+
+/** Reads up to `n` bytes to `p`, which has room for them: their count, 0 at the end, `-errno`. */
+export function readSome(p: usize, n: usize): i64 {
+  while (true) {
+    // SAFETY: `p` has room for `n` bytes (the caller's buffer).
+    const got = unsafe { read$generate(0, Ptr.orNull<u8>(p), n) };
+    if (got >= 0) {
+      return got as i64;
+    }
+    keepOsError();
+    const e = lastOsError();
+    if (e !== EINTR) {
+      return -(e as i64);
+    }
+  }
+}

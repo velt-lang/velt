@@ -15,6 +15,7 @@
 mod cache;
 pub(crate) mod editor;
 mod host;
+mod input;
 mod process;
 mod run;
 mod shipped;

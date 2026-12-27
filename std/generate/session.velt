@@ -1,7 +1,9 @@
 // velt/generate (internal): one run of the generator host (`Session`).
 
+import { byteLength } from "velt/ffi/str_bytes";
 import { Model } from "velt/generate/model";
 import { Pending } from "velt/generate/pending";
+import { writeStr } from "velt/lang/hooks/stdout";
 
 /** One run of the host: the model, the instances generated and queued, the output. */
 export class Session {
@@ -59,6 +61,6 @@ export class Session {
    * cannot start one: generators never see the marker.
    */
   frame(header: string, text: string): void {
-    process.stdout.write(`\n#${this.#marker} ${header} ${Buffer.byteLength(text)}\n${text}\n`);
+    writeStr(1, `\n#${this.#marker} ${header} ${byteLength(text)}\n${text}\n`);
   }
 }
