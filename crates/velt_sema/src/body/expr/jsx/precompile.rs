@@ -20,6 +20,7 @@ use super::children::real_children;
 use super::escape::escape_html;
 use super::intrinsic_tag;
 use super::key::is_key;
+use super::open_spread::Open;
 use super::provider::{Precompile, Provider};
 use super::text_run::{TextPart, Textness};
 use crate::body::places::set_place_mode;
@@ -176,10 +177,11 @@ impl FnCx<'_, '_> {
         t: &mut Template,
     ) -> bool {
         // Precompiled elements have no spreads, so nothing is bound here.
-        let mut lets = vec![];
+        let (mut lets, mut open) = (vec![], Open::default());
+        let to = (&mut lets, &mut open);
         let attrs = match pc.automatic {
             true => self.automatic_template_attrs(p, el, tag, tag_span),
-            false => self.intrinsic_attrs(p, el, tag, tag_span, &mut lets),
+            false => self.intrinsic_attrs(p, el, tag, tag_span, to),
         };
         let Some(attrs) = attrs else {
             self.jsx_loose(p, el);

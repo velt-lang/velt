@@ -5,6 +5,7 @@
 // transport (in one piece and a byte at a time), and what the client writes must be the trace's
 // records byte for byte: its Finished, its application data, its close_notify. Tampered and
 // broken server flights must fail with the right alert.
+import { ClientHandshake } from "velt/net/tls/client_handshake";
 import "velt/lang/typed_array/bytes_view";
 import { hkdfExpandSha256 } from "velt/crypto/hkdf";
 import { sha256 } from "velt/crypto/sha256";
@@ -182,19 +183,21 @@ class Playback implements ByteStream {
 // The client's handshake against `server` (the server's bytes), as in the trace.
 async function handshake(t: Playback): Promise<TlsStream> {
   const e = new TlsEngine(t);
-  await e.handshake(
-    {
-      random: [],
-      sessionId: [],
-      publicKey: [],
-      serverName: "",
-      alpn: [],
-      fixed: hexDecode(CLIENT_HELLO),
-      fixedRetry: null,
-      suites: TRACE_SUITES.slice(),
-      retryKey: null,
-    },
-    hexDecode(CLIENT_PRIVATE),
+  await e.connect(
+    new ClientHandshake(
+      {
+        random: [],
+        sessionId: [],
+        publicKey: [],
+        serverName: "",
+        alpn: [],
+        fixed: hexDecode(CLIENT_HELLO),
+        fixedRetry: null,
+        suites: TRACE_SUITES.slice(),
+        retryKey: null,
+      },
+      hexDecode(CLIENT_PRIVATE),
+    ),
   );
   return new TlsStream(e);
 }
@@ -337,19 +340,21 @@ async function retried(server: string): Promise<[string, string]> {
   const e = new TlsEngine(t);
   let message = "";
   try {
-    await e.handshake(
-      {
-        random: payload(32),
-        sessionId: sid,
-        publicKey: payload(32),
-        serverName: "example.com",
-        alpn: [],
-        fixed: null,
-        fixedRetry: null,
-        suites: TRACE_SUITES.slice(),
-        retryKey: null,
-      },
-      hexDecode(CLIENT_PRIVATE),
+    await e.connect(
+      new ClientHandshake(
+        {
+          random: payload(32),
+          sessionId: sid,
+          publicKey: payload(32),
+          serverName: "example.com",
+          alpn: [],
+          fixed: null,
+          fixedRetry: null,
+          suites: TRACE_SUITES.slice(),
+          retryKey: null,
+        },
+        hexDecode(CLIENT_PRIVATE),
+      ),
     );
   } catch (err) {
     message = err instanceof IoError ? err.message : `${err}`;

@@ -1,0 +1,4 @@
+interface Size { w: number; h: number }
+const m = new Map<string, any>();
+m.set("a", JSON.parse('{"w":1,"h":2}'));
+console.log((m.get("a") as Size).w);

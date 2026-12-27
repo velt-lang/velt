@@ -222,7 +222,7 @@ impl FnCx<'_, '_> {
         let callee = synth(ast::ExprKind::Ident(name), span);
         let plan = Plan::one((0..listed).map(Arg::Param).collect());
         let arrow = wrapper(callee, shape, &plan, false, span);
-        let mut none = self.closure(&arrow, Some(exp), true);
+        let mut none = self.adapting_closure(&arrow, (exp, from), true);
         self.mark_converts(&mut none, from, exp);
         self.mark_wraps(&mut none, hir::FnWrapped::Local(local));
         self.pop_scope();

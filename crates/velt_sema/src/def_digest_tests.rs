@@ -173,7 +173,7 @@ fn what_is_said_beside_a_definition_counts() {
         let was = digest(&p);
         assert_eq!(was, digest(&p));
         type Change = Box<dyn Fn(&mut Program)>;
-        let sets: [fn(&mut Program) -> &mut super::DefSet; 11] = [
+        let sets: [fn(&mut Program) -> &mut super::DefSet; 12] = [
             |p| &mut p.assigned_objects,
             |p| &mut p.kept_closures,
             |p| &mut p.freezable,
@@ -184,6 +184,7 @@ fn what_is_said_beside_a_definition_counts() {
             |p| &mut p.weak_crossed,
             |p| &mut p.arg_free_generic_fns,
             |p| &mut p.lock_free_callbacks,
+            |p| &mut p.viewless_callbacks,
             |p| &mut p.unchecked,
         ];
         assert_eq!(sets.len(), sets_of_defs(&p).len());

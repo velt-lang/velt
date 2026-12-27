@@ -1,0 +1,48 @@
+// `Partial`, `Required`, `Readonly`, `Pick` and `Omit` of an object type with named members beside
+// an index signature keep both (#7634).
+interface Meta {
+  name?: string;
+  size: number;
+  [key: string]: unknown;
+}
+
+const some: Partial<Meta> = { name: "a", other: true };
+console.log(some.name, some.size, some.other, JSON.stringify(some));
+some.size = 2;
+some["more"] = [1];
+console.log(JSON.stringify(some));
+
+const all: Required<Meta> = { name: "b", size: 1, other: null };
+console.log(all.name.length, all.size + 1, JSON.stringify(all));
+
+function shown(m: Readonly<Meta>): string {
+  return `${m.name} ${m.size} ${m["other"]}`;
+}
+const meta: Meta = { size: 4, other: "x" };
+console.log(shown(meta), shown({ name: "c", size: 5 }));
+
+const picked: Pick<Meta, "name" | "size"> = { size: 6 };
+picked.name = "d";
+console.log(picked.name, picked.size + 1, JSON.stringify(picked));
+const key: Pick<Meta, "other"> = { other: "o" };
+console.log(key.other);
+
+const rest: Omit<Meta, "name"> = { anything: 1, size: "a string here" };
+rest["b"] = 2;
+console.log(JSON.stringify(rest), Object.keys(rest).length);
+
+// The values have a type too: `Partial` adds `undefined` to it.
+type Counts = { total: number; [key: string]: number };
+const counts: Partial<Counts> = { a: 1, b: undefined };
+console.log(counts.total, counts.a, "b" in counts);
+const read: Readonly<Counts> = { total: 3, a: 1 };
+let sum = 0;
+for (const k of Object.keys(read)) {
+  sum += read[k];
+}
+console.log(sum, read.total * 2);
+
+function update(m: Meta, by: Partial<Meta>): Meta {
+  return { ...m, ...by, size: by.size ?? m.size };
+}
+console.log(JSON.stringify(update(meta, { name: "e" })));

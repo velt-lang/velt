@@ -1377,6 +1377,10 @@ doesn't hold, so a std global is the same definition in every program (#2943).
   every slot). A slot is never read from its initializer's stored data (a module constant table's
   `table_read`). `velt_main` touches the state before calling `main` (sync or async), so every
   initializer runs first, as in Node.
+- A slot of the program (not std's) that no lowered function reads, and whose initializer does
+  nothing but make its value, is left out (velt_vir `lower/module_state/unread.rs`): it stays zero,
+  and neither `drop` nor a worker's copy looks at it. An error that only lowering finds in what
+  it would have made isn't reported, as in a function nothing calls. `velt dev` keeps every slot.
 - The root file's slots when its top-level statements are the entry `main` (#1438): slots
   `ModuleState::deferred..` (the root module is evaluated last, so they are the last ones).
   `init` stops before them; `main` holds `Intrinsic::InitSlots(from, to)` statements (no args,
@@ -2520,7 +2524,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
   slot, every conversion to a proxiable type makes a view instead (typed proxies). At a type of
   `uncopied` an object that becomes no view is not copied either: the conversion fails, as a write
-  to the copy would be lost.
+  to the copy would be lost. So does the read of a view's part, an object of type `s`, as a `t` for a
+  pair `(s, t)` of `unkept` (a cast the program writes still copies it).
   An object literal with accessors where an object type or a fields-only interface is expected is
   such a pair too, of the literal's struct and that type, accepted without `view_refusal.rs`
   (velt_sema `object_view_cast.rs`): the check counts its program as one that makes proxies
