@@ -34,6 +34,7 @@ velt build main.velt
       ├─ velt_vir::lower_checked (+ verify)           → vir::Program (with source locations)
       │    (`velt dev`: velt_vir::lower_seeded, with LowerOptions::counted_seed: the previous
       │     version's counted types in, the new version's out; design/dev-warm-front-end.md;
+      │     debug builds: velt_vir::lower_started, the last build's from the build cache;
       │     `velt check --perf`: velt_vir::lower_with_cycle_sites, the cycle-capable entries
       │     for the `perf/cycle-capable` lint, design/cycles.md "The lint")
       ├─ velt_opt::optimize                           → vir::Program (release: all passes)

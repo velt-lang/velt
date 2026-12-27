@@ -25,6 +25,8 @@ mod control;
 mod counted_kinds;
 mod counted_needed;
 mod counted_seed;
+mod counted_start;
+mod counted_start_reads;
 mod cpu_checks;
 mod ctor_name_const;
 mod drop_chain;

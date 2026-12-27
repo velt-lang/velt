@@ -17,7 +17,9 @@ use crate::vir::{Operand, Place, Proj, Terminator, Ty};
 impl FnLower<'_, '_> {
     /// Place of field `index` of a value of concrete type `ty` stored at `base`.
     pub(super) fn field_place(&mut self, base: &Place, ty: TyId, index: u32) -> Place {
-        if matches!(self.cx.kind(ty), TyKind::Adt(..) | TyKind::Tuple(_)) && self.cx.proxiable(ty) {
+        if matches!(self.cx.raw_kind(ty), TyKind::Adt(..) | TyKind::Tuple(_))
+            && self.cx.proxiable(ty)
+        {
             self.proxy_field_guard(base, ty, index);
         }
         self.unguarded_field_place(base, ty, index)
