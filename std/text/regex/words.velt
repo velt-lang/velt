@@ -11,6 +11,16 @@ import {
   rawRealloc,
 } from "velt/lang/intrinsics";
 
+/** Where a compiled pattern's block (engine_block.velt) says its shape. */
+export const SHAPE: usize = 32;
+
+/** The groups of the pattern compiled in the block `h`, not counting the whole match, and bit 32: it
+ * matches code units. */
+export function shapeOf(h: u64): u64 {
+  // SAFETY: an open block, whose word never changes.
+  return unsafe { addressLoad<u64>(h as usize + SHAPE) };
+}
+
 /** The bytes before a block's words. */
 const HEAD: usize = 16;
 

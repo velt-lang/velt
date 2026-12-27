@@ -23,9 +23,10 @@ import {
 import { DfaTables, grew } from "velt/text/regex/dfa_tables";
 import { Program } from "velt/text/regex/program";
 import { Search } from "velt/text/regex/search";
+import { SHAPE } from "velt/text/regex/words";
 
-// The words of a block: the lock and the number of calls (32 bits each), then a value in each. A
-// block fills a cache line, so that no two regexes write to one.
+// The words of a block: the lock and the number of calls (32 bits each), then a value in each, and the
+// pattern's shape (words.velt `SHAPE`), which the program reads in place. A block fills a cache line, so that no two regexes write to one.
 const LOCK: usize = 0;
 const CALLS: usize = 4;
 const PROGRAM: usize = 8;
@@ -35,10 +36,12 @@ const SIZE: usize = 64;
 
 /** A new block of `prog`. */
 export function blockOf(prog: shared<Program>): u64 {
+  const shape = (prog.groups as u64) | (prog.units ? 0x100000000 : 0);
   const h = rawAlloc(SIZE);
   // SAFETY: a new block, each of whose words holds nothing yet.
   unsafe {
     addressStore<u64>(h + LOCK, 0);
+    addressStore<u64>(h + SHAPE, shape);
     slotStore<shared<Program>>(h + PROGRAM, prog);
     slotStore<shared<DfaTables> | null>(h + ENDS, null);
     slotStore<shared<DfaTables> | null>(h + STARTS, null);
@@ -46,15 +49,22 @@ export function blockOf(prog: shared<Program>): u64 {
   return h as u64;
 }
 
-/** A new block of the program of `h`, for a copy of its regex. */
+/** A new block of the program of `h`, for a copy of its regex: the tables its automatons worked out so
+ * far are the copy's too (#3883). */
 export function copyOf(h: u64): u64 {
   const own = programOf(h);
   const mine = own;
+  const learns = own.automaton;
   // SAFETY: the block `h` still owns it.
   unsafe {
     slotForget(own);
   }
-  return blockOf(mine);
+  const copy = blockOf(mine);
+  if (learns) {
+    putAt(copy as usize, ENDS, endsKept(h));
+    putAt(copy as usize, STARTS, startsKept(h));
+  }
+  return copy;
 }
 
 /** Drops what the block `h` holds, and the block. */
