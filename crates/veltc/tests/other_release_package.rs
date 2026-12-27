@@ -1,5 +1,5 @@
 //! A package of velt's repository at another release's tag than the running velt's (driver
-//! `other_release`): when it has errors, one line before them says what to write in package.velt.
+//! `other_release`): when it has errors, one line after them says what to write in package.velt.
 
 mod no_window;
 mod test_dir;
@@ -56,7 +56,7 @@ fn velt(app: &Path, home: &Path, release: &str, args: &[&str]) -> (Option<i32>, 
 const HINT: &str = "is the package of velt";
 
 #[test]
-fn errors_in_a_package_of_another_release_begin_with_what_to_change() {
+fn errors_in_a_package_of_another_release_end_with_what_to_change() {
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
     let (ours, home) = (dir.join("ours"), dir.join("home"));
@@ -91,8 +91,8 @@ fn errors_in_a_package_of_another_release_begin_with_what_to_change() {
     };
 
     write("v0.1.0", PROGRAM);
-    let first = "note: `http-server` is the package of velt v0.1.0, and this is velt v0.2.0: \
-                 write `tag: \"v0.2.0\"` for it in package.velt\n\n";
+    let last = "\n\nnote: `http-server` is the package of velt v0.1.0, and this is velt v0.2.0: \
+                 write `tag: \"v0.2.0\"` for it in package.velt, or run `velt update`\n";
     for args in [
         &["check"][..],
         &["build", "src/main.velt"],
@@ -100,17 +100,16 @@ fn errors_in_a_package_of_another_release_begin_with_what_to_change() {
     ] {
         let (code, said) = velt(&app, &home, "v0.2.0", args);
         assert_eq!(code, Some(1), "{args:?}\n{said}");
-        let from = said.find("note: `http-server`").unwrap_or(said.len());
-        let errors = said[from..]
-            .strip_prefix(first)
+        let (errors, after) = said
+            .split_once(last)
             .unwrap_or_else(|| panic!("{args:?}\n{said}"));
         assert!(errors.contains("lib.velt:2:"), "{args:?}\n{said}");
-        assert!(!said[..from].contains("error"), "{args:?}\n{said}");
+        assert!(!after.contains("error"), "{args:?}\n{said}");
         assert_eq!(said.matches(HINT).count(), 1, "{args:?}\n{said}");
     }
     // Asked again with nothing changed, when the last answer may be used.
     let (_, again) = velt(&app, &home, "v0.2.0", &["check"]);
-    assert!(again.contains(first), "{again}");
+    assert!(again.contains(last), "{again}");
     // A velt that is no release has none to name.
     let (code, said) = velt(&app, &home, "", &["check"]);
     assert!(code == Some(1) && !said.contains(HINT), "{said}");
