@@ -1,0 +1,31 @@
+export class Item {
+  constructor(public n: number) {}
+}
+
+export class Shop {
+  items: Item[] = [new Item(1)];
+  sold = 0;
+}
+
+/** What `with` is given: it puts what the lock holds into `out`. */
+export function storer(out: Item[]): (v: Shop) => void {
+  return (v) => {
+    out.push(v.items[0]);
+  };
+}
+
+/** One of two, and it calls another closure of the package's. */
+export function seller(all: boolean): (v: Shop) => number {
+  const count = (v: Shop, n: number): number => {
+    v.sold += n;
+    return v.sold;
+  };
+  return all ? (v) => count(v, v.items.length) : (v) => count(v, 1);
+}
+
+/** It keeps what the program gives it in the lock. */
+export function stocker(item: Item): (v: Shop) => void {
+  return (v) => {
+    v.items.push(item);
+  };
+}
