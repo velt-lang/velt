@@ -68,6 +68,9 @@ pub(super) struct Settled {
     /// The walks that found none and read one still under way: which, in the order they ended.
     open: Vec<Key>,
     opened: FxHashMap<Key, usize>,
+    /// Was a walk cut short? With [`Memo::deep`] the stack did that, and nothing of the way down is
+    /// kept: the walks after it end at [`MAX_DEPTH`], or each would go down there again.
+    was_cut: bool,
 }
 
 impl Settled {
@@ -146,6 +149,7 @@ impl Settled {
 
     /// The walk under way was cut short.
     pub(super) fn cut(&mut self) {
+        self.was_cut = true;
         self.read(0);
     }
 
@@ -227,9 +231,10 @@ pub(super) fn checks() -> bool {
     cfg!(debug_assertions) && *ON.get_or_init(|| std::env::var_os("VELT_CHANGES_CHECK").is_some())
 }
 
-/// Does a walk end `depth` calls down? With [`Memo::deep`] only where the stack does.
+/// Does a walk end `depth` calls down? With [`Memo::deep`] only where the stack does, until it did.
 pub(super) fn too_deep(cx: &Ctx, depth: u32, memo: &Memo) -> bool {
-    match memo.deep {
+    let was_cut = memo.settled.as_ref().is_some_and(|s| s.was_cut);
+    match memo.deep && !was_cut {
         true => crate::body::returns::stack_exhausted(cx),
         false => depth > MAX_DEPTH,
     }
@@ -277,9 +282,14 @@ fn check_shared(cx: &mut Ctx, key: Key, depth: u32, n: usize, memo: &Memo) {
         ..Memo::default()
     };
     let walked = changes_kept(cx, key, depth, &mut own);
+    // One that the stack ended may have missed the change.
+    if own.settled.is_some_and(|s| s.was_cut) {
+        return;
+    }
     let name = &cx.fn_info(key.0).name;
+    // Not where: in a recursion that depends on the function it was entered by.
     assert!(
-        walked == shared,
+        walked.is_some() == shared.is_some(),
         "ICE: what `{name}` changes of its argument {} is {shared:?} for another type, {walked:?} for its own",
         key.1
     );
@@ -454,6 +464,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A walk cut short finds no change, which is not kept: neither of the function it ended in nor of
+    /// those on the way there.
+    #[test]
+    fn what_a_walk_cut_short_found_is_not_known() {
+        let mut s = Settled::default();
+        s.enter(key(0), 0);
+        s.enter(key(1), 1);
+        s.enter(key(2), 2);
+        s.leave(None);
+        s.enter(key(3), 2);
+        s.cut();
+        s.leave(None);
+        s.leave(None);
+        s.leave(None);
+        let mut known = |d| {
+            let answer = s.by_type.borrow().get(&key(d)).copied();
+            s.known(&key(d), 0, answer)
+        };
+        assert_eq!([0, 1, 3].map(&mut known), [None, None, None]);
+        // Done before the end was met.
+        assert_eq!(known(2), Some(None));
     }
 
     /// A cycle without a change is walked once, whoever asks.
