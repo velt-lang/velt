@@ -2,7 +2,15 @@
 // of it is written for the velt of its tag, so `velt update` moves such a dependency to the tag of the velt
 // that runs. Nothing but the tag's text changes.
 
-import { DataKind, MANIFEST_FILE, parseManifest, Version } from "registry-core";
+import {
+  DataKind,
+  MANIFEST_FILE,
+  parseData,
+  parseManifest,
+  Version,
+  WORKSPACE_FILE,
+  workspaceShape,
+} from "registry-core";
 import { VpmError } from "../vpm_error";
 import { apply, Change, stringLiteral } from "./edit";
 
@@ -63,11 +71,15 @@ function isOurs(url: string): bool {
 }
 
 /**
- * The manifest `text` with each package of velt's repository that is at the tag of an older release at
+ * The `text` of a `package.velt`, or with `file` of the workspace's file, with each package of velt's repository that is at the tag of an older release at
  * `releaseTag` instead (`v0.7.0`; "", a velt that is no release, changes nothing). A branch, a commit, a
  * path, another repository and a package that this release doesn't have stay as they are.
  */
-export function withReleaseTags(text: string, releaseTag: string): ReleaseTags throws VpmError {
+export function withReleaseTags(
+  text: string,
+  releaseTag: string,
+  file: string = MANIFEST_FILE,
+): ReleaseTags throws VpmError {
   const packages: OlderPackage[] = [];
   const release = releaseOf(releaseTag);
   if (release == null) {
@@ -75,7 +87,8 @@ export function withReleaseTags(text: string, releaseTag: string): ReleaseTags t
   }
   const changes: Change[] = [];
   try {
-    const dependencies = parseManifest(text).get("dependencies");
+    const data = file == WORKSPACE_FILE ? parseData(text, workspaceShape()) : parseManifest(text);
+    const dependencies = data.get("dependencies");
     for (const name of dependencies?.keys ?? []) {
       const dep = dependencies?.get(name) ?? null;
       const tag = dep?.get("tag") ?? null;
@@ -96,7 +109,7 @@ export function withReleaseTags(text: string, releaseTag: string): ReleaseTags t
       packages.push({ name, tag: tag.str, moved });
     }
   } catch (e) {
-    throw new VpmError(`${MANIFEST_FILE}: ${(e as Error).message}`);
+    throw new VpmError(`${file}: ${(e as Error).message}`);
   }
   return { text: apply(text, changes), packages };
 }

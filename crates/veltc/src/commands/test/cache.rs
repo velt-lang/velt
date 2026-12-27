@@ -67,7 +67,7 @@ impl Harness {
 
     /// What the tests of the file at `index` reach, for the runner to show (`the network`).
     pub fn uncacheable(&self, index: usize) -> Option<String> {
-        outside::of_file(self.record.as_deref()?, index)
+        outside::of_file(self.record.as_deref()?, index).map(|all| first_few(&all))
     }
 
     /// Whether the report of the file at `index` may be kept and used.
@@ -110,6 +110,18 @@ impl Harness {
     }
 }
 
+/// The first three of the reasons in `all`, and how many more there are: a server's tests reach dozens
+/// of C functions. Those said in words (`the file system`) come before the functions' names.
+fn first_few(all: &str) -> String {
+    const SHOWN: usize = 3;
+    let mut reasons: Vec<&str> = all.split(", ").collect();
+    reasons.sort_by_key(|r| r.contains('`'));
+    match reasons.len().checked_sub(SHOWN) {
+        None | Some(0) => reasons.join(", "),
+        Some(more) => format!("{} and {more} more", reasons[..SHOWN].join(", ")),
+    }
+}
+
 /// `<exe>.test-results.json`.
 fn results_path(exe: &Path) -> PathBuf {
     let mut name = exe.file_name().unwrap_or_default().to_os_string();
@@ -144,6 +156,18 @@ fn is_passed_report(v: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn at_most_three_reasons_are_named() {
+        assert_eq!(first_few("the clock"), "the clock");
+        assert_eq!(first_few("a, b, c"), "a, b, c");
+        assert_eq!(first_few("a, b, c, d"), "a, b, c and 1 more");
+        assert_eq!(first_few("a, b, c, d, e"), "a, b, c and 2 more");
+        assert_eq!(
+            first_few("a C function `a`, a C function `b`, the clock, the file system"),
+            "the clock, the file system, a C function `a` and 1 more"
+        );
+    }
 
     #[test]
     fn kept_reports_are_read_back_under_their_key_only() {

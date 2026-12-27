@@ -1,4 +1,4 @@
-//! What is said before the errors of a program when some are in a package of velt's repository that
+//! What is said after the errors of a program when some are in a package of velt's repository that
 //! is at another release's tag than this velt's: such a package was written for that release's
 //! language, and after an update of velt it is its tag in package.velt that has to change, not the
 //! files the errors name.
@@ -25,14 +25,17 @@ pub(super) fn of(opts: &BuildOptions) -> Vec<OtherRelease> {
         .filter_map(|p| {
             let vpm::with_std::OtherRelease { tag, velt, now } = p.other_release.as_ref()?;
             let name = &p.name;
+            let file = written_in(packages, name);
+            // By its `velt` field the project may be an older velt's, which a plain `velt update` is then.
+            let update = format!("velt +{} update", velt.trim_start_matches('v'));
             let of = format!("is the package of velt {tag}, and this is velt {velt}");
             let says = match (needed_through(packages, &p.root), now) {
                 (None, Now::Released) => {
-                    format!("`{name}` {of}: write `tag: \"{velt}\"` for it in package.velt")
+                    format!("`{name}` {of}: write `tag: \"{velt}\"` for it in {file}, or run `{update}`")
                 }
                 (None, Now::Moved(to)) => format!(
                     "`{name}` of velt {tag} has moved to {DATABASES} and is now `{to}`: take this \
-                     entry out of package.velt, run `velt add {to}`, and import from \"{to}\""
+                     entry out of {file}, run `{update}`, then `velt add {to}`, and import from \"{to}\""
                 ),
                 (None, Now::Gone) => format!("`{name}` {of}, which has no such package"),
                 (Some(by), _) => format!(
@@ -43,6 +46,21 @@ pub(super) fn of(opts: &BuildOptions) -> Vec<OtherRelease> {
             Some(OtherRelease { root, says })
         })
         .collect()
+}
+
+/// The file that names the program's own dependency `name`: its workspace's, for one it calls `"workspace"`.
+fn written_in(packages: &[GraphPackage], name: &str) -> &'static str {
+    let of_workspace = || {
+        let root = &packages.first()?.root;
+        let workspace = vpm::workspace::Workspace::find(root).ok()??;
+        let member = workspace.member_at(root)?;
+        let dependency = member.manifest.dependencies.get(name)?;
+        Some(dependency.is_workspace())
+    };
+    match of_workspace() {
+        Some(true) => vpm::workspace::WORKSPACE_FILE,
+        _ => vpm::manifest::MANIFEST_FILE,
+    }
 }
 
 /// The dependency in the program's own package.velt that brings the package at `root` with it;
