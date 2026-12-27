@@ -8,6 +8,7 @@ use crate::hir::{
     StmtKind as S, TyId, TyKind,
 };
 
+use super::super::super::changes::in_library;
 use super::super::super::reach::bindings;
 use super::super::body::locals_of;
 use super::super::touched::{
@@ -582,11 +583,12 @@ impl Build<'_, '_> {
                 }
                 // What the call does with them, once all are there.
                 if let Callee::Indirect(c) = callee {
-                    if let E::Local(l, _) = unshared(c).kind {
+                    if let Some((Whose::Local(l), fields)) = place(self.cx, c) {
                         let at = self.step();
-                        self.flow.called.push((l, at));
                         // Calling one reads what it captured.
-                        if let Some(k) = self.flow.closures.get(&l).copied() {
+                        let own = fields.is_empty();
+                        self.flow.called.push((l, fields, at));
+                        if let Some(k) = self.flow.closures.get(&l).copied().filter(|_| own) {
                             self.captures(k);
                         }
                     }
@@ -595,6 +597,9 @@ impl Build<'_, '_> {
                     self.argument(callee, args, i, a);
                 }
                 let call = self.step();
+                if let Some((l, k)) = self.on_workers(callee, args) {
+                    self.flow.on_workers.push((l, k, call));
+                }
                 if first {
                     made.at = call;
                     self.flow.calls.insert(e.span, made);
@@ -667,6 +672,33 @@ impl Build<'_, '_> {
             }
             _ => self.operands(e),
         }
+    }
+
+    /// The install and the task's closure of a call of `Installed.spawnOn`.
+    fn on_workers(
+        &self,
+        callee: &Callee,
+        args: &[Expr],
+    ) -> Option<(LocalId, (DefId, Option<LocalId>))> {
+        let Callee::Def(d, _) = callee else {
+            return None;
+        };
+        let Some(Def::Fn(f)) = &self.cx.defs[d.0 as usize] else {
+            return None;
+        };
+        let own = f.self_ty.is_some() && in_library(self.cx, *d);
+        if !own || !f.name.contains("spawnOn") {
+            return None;
+        }
+        let Some((Whose::Local(l), fields)) = place(self.cx, args.first()?) else {
+            return None;
+        };
+        let task = args[1..].iter().find_map(|a| match unshared(a).kind {
+            E::Closure(k) => Some((k, None)),
+            E::Local(x, _) => self.flow.closures.get(&x).map(|k| (*k, Some(x))),
+            _ => None,
+        });
+        task.filter(|_| fields.is_empty()).map(|k| (l, k))
     }
 
     fn assigned(&mut self, at: Option<(Whose, Vec<String>)>, adds: bool) {

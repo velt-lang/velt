@@ -137,8 +137,11 @@ pub(super) struct Flow {
     parts: FxHashMap<LocalId, (Whose, Vec<String>)>,
     /// The closures `const`s and variables are declared with.
     closures: FxHashMap<LocalId, DefId>,
-    /// The calls of functions in locals (`f()`): which local, and where.
-    called: Vec<(LocalId, Node)>,
+    /// The calls of functions in locals (`f()`) or in fields of them (`app.run()`): which, and where.
+    called: Vec<(LocalId, Vec<String>, Node)>,
+    /// The tasks started with what is installed on the workers (`inst.spawnOn(0, async (f) => …)`): the
+    /// install's local, the task's closure, with the local that has it, and where.
+    on_workers: Vec<(LocalId, (DefId, Option<LocalId>), Node)>,
     /// Does it wait for something, so that what it changes may change after the call returned?
     pub late: bool,
     loops: Vec<Loop>,
@@ -520,7 +523,7 @@ pub(super) fn place(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
 }
 
 /// The name of field `index` of type `ty`; of a tuple, its number.
-fn member(cx: &Ctx, ty: TyId, index: u32) -> String {
+pub(super) fn member(cx: &Ctx, ty: TyId, index: u32) -> String {
     let name = field_name(cx, ty, index);
     match name.is_empty() {
         true => index.to_string(),
