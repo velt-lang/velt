@@ -349,6 +349,7 @@ impl FnLower<'_, '_> {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             ice("new of a non-class type")
         };
+        self.note_proxied(ty, args);
         self.cycle_safepoint(ty);
         let obj = self.alloc_object_raw(ty);
         self.own_half_built(obj.clone(), ty);

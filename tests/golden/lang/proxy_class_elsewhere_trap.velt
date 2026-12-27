@@ -1,0 +1,24 @@
+// What a `get` trap answers for a field of the class, a proxy of a plain object made elsewhere (#7708): Node reads its
+// traps, Velt stops with a `TypeError` that names the ways out.
+class Table {
+  p: number[] = [1, 2];
+  name: string = "tbl";
+}
+
+function given(): any {
+  return new Proxy({ value: null } as any, {
+    get(_t: any, _k: any, _r: any): any {
+      return "far";
+    },
+  });
+}
+
+type Hold = { t: Table };
+const p: any = new Proxy({} as any, {
+  get(_t: any, _k: any, _r: any): any {
+    return given();
+  },
+});
+const hold = p as Hold;
+console.log("start");
+console.log(hold.t.name);
