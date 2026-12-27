@@ -389,6 +389,18 @@ fn converts_by(
     parts.into_iter().any(|p| converts_by(cx, p, is, seen))
 }
 
+/// The types that a dynamic value in a field of an object cast to one of `targets` is converted to, with
+/// those of its parts ([`converts_by`]).
+pub(crate) fn held_by_fields(cx: &mut Ctx, targets: &[TyId]) -> FxHashSet<TyId> {
+    let mut held = FxHashSet::default();
+    for &t in targets {
+        for (_, field, _) in cx.view_fields(t).into_iter().flatten() {
+            converts_by(cx, field, &mut |_, _| false, &mut held);
+        }
+    }
+    held
+}
+
 /// Is a value holding frozen object `f` converted to a dynamic type?
 fn made_dynamic(cx: &mut Ctx, f: &Frozen, seen: &[(TyId, Span, Seen)]) -> bool {
     let mut is = |cx: &mut Ctx, x: TyId| related(cx, x, f.from) || related(cx, x, f.to);
