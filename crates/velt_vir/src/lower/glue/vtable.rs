@@ -392,7 +392,8 @@ impl Cx<'_> {
         let mut entries = vec![];
         for (slot, &m) in self.adt_def(d).vtable.iter().enumerate() {
             let targs = self.method_targs(m, cls);
-            entries.push((slot as i128, self.self_entry(m, targs)));
+            let entry = self.class_slot_entry((d, slot as u32), (m, targs));
+            entries.push((slot as i128, entry));
         }
         entries.push((SLOT_DROP, self.func(Work::Glue(Glue::ObjDrop, cls))));
         if self.dispose_of(d).is_some() {
@@ -417,7 +418,9 @@ impl Cx<'_> {
         if !tracked && traces && self.exact_refers(cls) {
             entries.push((SLOT_TRACE, self.func(Work::Glue(Glue::ObjTrace, cls))));
         }
-        let name = self.type_name(cls);
+        // What the report of an uncaught error shows (entry.rs): a standard library class stands for
+        // the error Node throws.
+        let name = (self.std_error_class(d)).unwrap_or_else(|| self.type_name(cls));
         let mut entries: Vec<(i128, Const)> = entries
             .into_iter()
             .map(|(slot, f)| (slot, Const::Func(f)))

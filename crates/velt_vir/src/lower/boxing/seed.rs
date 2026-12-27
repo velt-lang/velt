@@ -63,6 +63,7 @@ use velt_sema::hir::{DefId, Nothing, TyId, TyKind};
 
 mod made;
 mod names;
+mod proxies;
 mod text;
 mod traced;
 mod wanted;
@@ -153,7 +154,7 @@ pub struct Counted {
     /// Every type key and definition name the program has, counted or not: a name whose
     /// counting differs between two versions matters only when both have it (a new class has no
     /// live objects yet).
-    known: FxHashSet<String>,
+    pub(crate) known: FxHashSet<String>,
     /// The program's types and signatures, compared only.
     shapes: Shapes,
 }
@@ -189,6 +190,8 @@ struct ProxySeed {
     anywhere: bool,
     roots: BTreeSet<String>,
     types: BTreeSet<String>,
+    /// The names of the fields of `types`' (`Standing::shapes`).
+    shapes: BTreeSet<Vec<String>>,
     traced: BTreeSet<String>,
     /// The hooks of std the program called for.
     hooks: HookSet,
@@ -523,6 +526,7 @@ impl Cx<'_> {
                 anywhere,
                 roots: defs(&mut proxy_roots.all(o)),
                 types: types(&mut proxy_types.all(o)),
+                shapes: self.field_names_of(proxy_types.all(o)),
                 traced: types(&mut proxy_traced.all(o)),
                 hooks: self.hir.hooks_demanded().set().clone(),
             }),
@@ -692,12 +696,9 @@ impl Cx<'_> {
                 with_weak(&mut b, traced, &tys);
             }
         }
-        let hooks = self.hir.hooks_demanded().set();
-        let class = self.find_proxy_class();
-        let proxies = (seed.proxies.as_ref()).filter(|p| class.is_some() && p.hooks.within(hooks));
-        if let Some(p) = proxies {
+        if let Some((p, class)) = self.seeded_proxies(seed) {
             b.proxies_anywhere.set(p.anywhere);
-            b.proxy_class.set(class);
+            b.proxy_class.set(Some(class));
             (b.proxy_roots).extend(named_defs(Some(&p.roots), HoldsDefs::Roots));
             (b.proxy_types).extend(named(Some(&p.types), Holds::Proxiable));
             (b.proxy_traced).extend(named(Some(&p.traced), Holds::Any));

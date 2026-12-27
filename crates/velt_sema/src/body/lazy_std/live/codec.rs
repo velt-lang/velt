@@ -24,7 +24,7 @@ crate::units::codec::structs! {
     Followed { types, adts }
     Walk {
         promises, refs, types, texts, conversions, into_any, any_written, formats, prints_float,
-        hidden, prints, thrown, ifaces, kinds, generators, async_host, host_text, constructs,
+        hidden, prints, asserts, thrown, ifaces, kinds, generators, async_host, host_text, constructs,
         tasks, module_state, stub_calls, program, std_noted, std_guarded, targs, asked_records,
         exports, given, sets_left, set_read, last_type, fn_address,
     }

@@ -546,7 +546,7 @@ fn hover_and_definition_in_generators() {
         ("c);", "const c: i64", Some((14, 13))),
         (
             "pages(2)",
-            "function pages(n: i64): AsyncGenerator<string, never>",
+            "function pages(n: i64): AsyncGenerator<string>",
             Some((6, 16)),
         ),
     ];

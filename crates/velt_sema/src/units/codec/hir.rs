@@ -673,7 +673,8 @@ enums! {
         281 => AnyHasAccessor,
         282 => SpreadExtra,
         283 => WholeSource,
-        // The next new one is 284 (a tag is a `u16`, #4702).
+        284 => PromiseRejects,
+        // The next new one is 285 (a tag is a `u16`, #4702).
     }
 }
 

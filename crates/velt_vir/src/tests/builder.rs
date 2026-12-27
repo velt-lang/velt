@@ -292,8 +292,8 @@ impl PB {
     }
 
     /// Where an error was thrown and the uncaught report (velt_common `std_hooks.rs`
-    /// `set_thrown_at`, `thrown_at`, `uncaught_report`), which a hand-built program has no std
-    /// for: the slot forwards to externs the interpreter keeps it with
+    /// `set_thrown_at`, `fill_thrown_at`, `thrown_at`, `uncaught_report`), which a hand-built
+    /// program has no std for: the slot forwards to externs the interpreter keeps it with
     /// (`velt_test_set_thrown_at`, `velt_test_thrown_at`); the report has nothing to wait for
     /// on one thread. Tests of the hooks themselves are goldens (lang/uncaught_*).
     fn uncaught_hooks(&mut self) {
@@ -320,6 +320,11 @@ impl PB {
         let loc = f.param("loc", ptr, PassMode::Copy);
         let body = vec![se(call(set, vec![f.cp(loc)], t.unit))];
         self.add_fn(f.build(body));
+        let fill = extern_fn(self, "velt_test_fill_thrown_at", vec![ptr], t.unit);
+        let mut f = FB::new(velt_common::std_hook!(fill_thrown_at), t.unit);
+        let loc = f.param("loc", ptr, PassMode::Copy);
+        let body = vec![se(call(fill, vec![f.cp(loc)], t.unit))];
+        self.add_fn(f.build(body));
         let get = extern_fn(self, "velt_test_thrown_at", vec![], ptr);
         let f = FB::new(velt_common::std_hook!(thrown_at), ptr);
         let body = vec![ret(Some(call(get, vec![], ptr)))];
@@ -328,11 +333,17 @@ impl PB {
         self.add_fn(f.build(vec![]));
         let u32 = self.types.intern(TyKind::Int(IntTy::U32));
         let write = extern_fn(self, "velt_test_write_str", vec![u32, t.str], t.unit);
-        let mut f = FB::new(velt_common::std_hook!(uncaught_write), t.unit);
-        let text = f.param("text", t.str, PassMode::Borrow);
-        let stream = int(2, u32);
-        let body = vec![se(call(write, vec![stream, f.bw(text)], t.unit))];
-        self.add_fn(f.build(body));
+        let reports = [
+            velt_common::std_hook!(uncaught_write),
+            velt_common::std_hook!(uncaught_fault),
+        ];
+        for hook in reports {
+            let mut f = FB::new(hook, t.unit);
+            let text = f.param("text", t.str, PassMode::Borrow);
+            let stream = int(2, u32);
+            let body = vec![se(call(write, vec![stream, f.bw(text)], t.unit))];
+            self.add_fn(f.build(body));
+        }
     }
 
     /// A string's `==`, key hash and order and a boolean's text (velt_common `std_hooks.rs`
@@ -559,6 +570,7 @@ impl PB {
             dyn_members: None,
             generator_throw: false,
             nothing_slots: false,
+            named_errors: Default::default(),
             any_calls_throw: false,
             refusals_caught: false,
             proxy_field_errors: false,
@@ -576,6 +588,7 @@ impl PB {
             extension_impls: Default::default(),
             dyn_bounds: Default::default(),
             lock_free_callbacks: Default::default(),
+            ends_uncaught: Default::default(),
             viewless_callbacks: Default::default(),
             gpu_code: vec![],
             any_fn_views: vec![],
@@ -600,6 +613,7 @@ impl PB {
             whole_copies: Default::default(),
             extra_sources: Default::default(),
             any_rejecting: Default::default(),
+            any_held: None,
             source_members: Default::default(),
             symbol_members: Default::default(),
         }

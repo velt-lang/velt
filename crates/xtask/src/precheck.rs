@@ -257,16 +257,14 @@ pub fn run(root: &Path, sel: &Selection, reason: &str) -> Result<(), String> {
         failures: vec![],
         timings: vec![],
     };
-    // `cargo fmt` names the whole workspace `--all`.
-    let fmt_args = match &sel.rustfmt {
-        Crates::Workspace => Some(vec!["--all".to_string()]),
-        other => other.args(),
-    };
-    if let Some(packages) = fmt_args {
-        let mut fmt = cargo(&["fmt", "--check"]);
-        fmt.args(&packages);
-        let fix = format!("run `cargo fmt {}`", packages.join(" "));
-        r.step("cargo fmt --check", &mut fmt, fix);
+    match &sel.rustfmt {
+        Crates::None => {}
+        Crates::Workspace => format(&mut r, &[], "run `cargo fmt --all`"),
+        Crates::Packages(p) => {
+            let names: Vec<String> = p.iter().cloned().collect();
+            let fix = format!("run `cargo fmt -p {}`", names.join(" -p "));
+            format(&mut r, &names, &fix);
+        }
     }
     if sel.velt_fmt {
         velt_fmt(&mut r);
@@ -300,6 +298,18 @@ pub fn run(root: &Path, sel: &Selection, reason: &str) -> Result<(), String> {
         );
     }
     summary(&r, start.elapsed().as_secs_f64())
+}
+
+/// `cargo fmt --check` of `crates` (none: the workspace), in pieces (`crate::rustfmt`).
+fn format(r: &mut Runner, crates: &[String], fix: &str) {
+    let name = "cargo fmt --check";
+    println!("\x1b[36m==> {name}\x1b[0m");
+    let start = Instant::now();
+    if !crate::rustfmt::check(r.root, crates) {
+        r.fail(name, fix);
+    }
+    r.timings
+        .push((name.to_string(), start.elapsed().as_secs_f64()));
 }
 
 /// `velt fmt --check std examples packages`, with this checkout's `velt` (built first: a no-op

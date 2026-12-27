@@ -157,9 +157,11 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         extension_impls,
         dyn_bounds,
         lock_free_callbacks,
+        ends_uncaught,
         viewless_callbacks,
         gpu_code,
         unchecked,
+        named_errors,
         entries,
         entry_facts,
         hooks_demanded,
@@ -179,6 +181,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         whole_copies,
         extra_sources,
         any_rejecting,
+        any_held,
         source_members,
         symbol_members,
     } = p;
@@ -236,9 +239,11 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("extension_impls", set(extension_impls)),
         ("dyn_bounds", set(dyn_bounds)),
         ("lock_free_callbacks", set(lock_free_callbacks)),
+        ("ends_uncaught", set(ends_uncaught)),
         ("viewless_callbacks", set(viewless_callbacks)),
         ("gpu_code", one(gpu_code)),
         ("unchecked", set(unchecked)),
+        ("named_errors", set(named_errors)),
         ("entry_facts", one(entry_facts)),
         (
             "entries",
@@ -264,6 +269,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("whole_copies", set(whole_copies)),
         ("extra_sources", one(extra_sources)),
         ("any_rejecting", one(any_rejecting)),
+        ("any_held", one(any_held)),
         ("source_members", one(source_members)),
         ("symbol_members", one(symbol_members)),
     ]
@@ -334,6 +340,16 @@ fn build(
     let any_rejecting = (std::mem::take(&mut cx.fn_sites.rejecting).into_iter())
         .map(|t| cx.erase_type(t))
         .collect();
+    let any_held = match cx.ty.table.one_error {
+        Some(_) => crate::any_held::held(&mut cx, dyn_members.as_ref()),
+        None => None,
+    };
+    let any_held = any_held.map(|ts| {
+        let mut ts: Vec<_> = ts.into_iter().map(|t| cx.erase_type(t)).collect();
+        ts.sort_unstable_by_key(|t| t.0);
+        ts.dedup();
+        ts
+    });
     let c_callbacks = c_callbacks(&cx);
     let string_sites = cx.string_sites();
     let code_written = crate::ownership::code_written(&cx);
@@ -349,6 +365,7 @@ fn build(
         true => cx.symbol_members().to_vec(),
         false => vec![],
     };
+    let named_errors = cx.hook_errors();
     // The walks above substitute the arguments of the types they reach, which interns records
     // no code has (#4883): they get their definitions too.
     finalize::build_late_adts(&mut cx, built);
@@ -364,6 +381,7 @@ fn build(
     };
     let gpu_printed = std::mem::take(&mut cx.gpu.printed);
     let kept_closures = crate::ownership::kept_closures(&cx);
+    let ends_uncaught = crate::throws::common::ends_uncaught(&cx);
     // By units std's unit has recorded the closures of all of std: those the program doesn't have
     // would make it report where it has nothing to report.
     let mut closure_changes = std::mem::take(&mut cx.closure_changes);
@@ -467,9 +485,11 @@ fn build(
         extension_impls: extension_impls.into_iter().collect(),
         dyn_bounds: dyn_bounds.into_iter().collect(),
         lock_free_callbacks: lock_free_callbacks.into_iter().collect(),
+        ends_uncaught: ends_uncaught.into_iter().collect(),
         viewless_callbacks: viewless_callbacks.into_iter().collect(),
         gpu_code: vec![],
         unchecked: unchecked.into_iter().collect(),
+        named_errors: named_errors.into_iter().collect(),
         entries: std::mem::take(&mut cx.entries).into_iter().collect(),
         entry_facts: std::mem::take(&mut cx.entry.facts),
         hooks_demanded,
@@ -490,6 +510,7 @@ fn build(
         whole_copies: whole_copies.into_iter().collect(),
         extra_sources,
         any_rejecting,
+        any_held,
         source_members,
         symbol_members,
         added_keys: {

@@ -1,19 +1,19 @@
 // A generator method that throws nothing may give an `Iterator<i64>` where the interface is
-// implemented with an error type (#6614).
+// implemented by a method that throws (#6614).
 class Read extends Error {
   constructor(msg: string) {
     super(msg);
   }
 }
 
-class Steps implements Iterable<i64, Read> {
+class Steps implements Iterable<i64> {
   *[Symbol.iterator](): Iterator<i64> {
     yield 1;
     yield 2;
   }
 }
 
-function sum(xs: Iterable<i64, Read>): i64 {
+function sum(xs: Iterable<i64>): i64 {
   let t: i64 = 0;
   for (const x of xs) t += x;
   return t;

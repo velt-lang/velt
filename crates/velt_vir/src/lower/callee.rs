@@ -44,9 +44,14 @@ impl super::Cx<'_> {
             | (TyKind::Shared(x), TyKind::Shared(y))
             | (TyKind::Ptr(x), TyKind::Ptr(y)) => self.match_ty(*x, *y, binds),
             (TyKind::Result(a, b), TyKind::Result(c, d))
-            | (TyKind::Map(a, b), TyKind::Map(c, d))
-            | (TyKind::Promise(a, b), TyKind::Promise(c, d)) => {
+            | (TyKind::Map(a, b), TyKind::Map(c, d)) => {
                 self.match_ty(*a, *c, binds) && self.match_ty(*b, *d, binds)
+            }
+            // (Whether it may reject is found too, as for a function type below.)
+            (TyKind::Promise(a, b), TyKind::Promise(c, d)) => {
+                let written = self.hir.types().one_error.is_none()
+                    || matches!(self.raw_kind(*b), TyKind::Param(_));
+                self.match_ty(*a, *c, binds) && (!written || self.match_ty(*b, *d, binds))
             }
             // A function type's error type: a type parameter of an `extend` target, also where
             // it wrote none (sema's collect/ext_fn_errors.rs).
@@ -225,12 +230,17 @@ impl FnLower<'_, '_> {
             self.cx.meets(def, &targs, None, "its function type");
         }
         let adapt = (wanted != own).then_some(wanted).flatten();
-        let thunk = self.cx.func(Work::Thunk(ThunkKind::Env(adapt), def, targs));
+        let kind = ThunkKind::Env(adapt);
+        let thunk = self.cx.func(Work::Thunk(kind, def, targs.clone()));
         self.cx.note_fn_value(def, thunk);
         let a = self.cx.closure_agg();
+        let env = match adapt {
+            Some(_) => self.adapted_env(def, targs),
+            None => cint(0, Ty::Ptr),
+        };
         self.rvalue_temp(
             Ty::Agg(a),
-            Rvalue::Aggregate(a, vec![super::cfunc(thunk), cint(0, Ty::Ptr)]),
+            Rvalue::Aggregate(a, vec![super::cfunc(thunk), env]),
         )
     }
 

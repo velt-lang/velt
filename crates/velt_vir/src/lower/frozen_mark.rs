@@ -560,7 +560,7 @@ impl FnLower<'_, '_> {
     /// its error type does (velt_sema `json_trap_src`, #5424); any other error is as above
     /// (`any_error_into`).
     pub(super) fn json_fault(&mut self, call: impl FnOnce(&mut Self) -> Operand) -> Operand {
-        if self.user_body && self.cx.hir.proxy_field_errors() && self.error_leaves() {
+        if self.user_body && self.cx.trap_errors() && self.error_leaves() {
             return call(self);
         }
         let via = match self.user_throws() {
@@ -613,7 +613,11 @@ impl FnLower<'_, '_> {
     }
 
     fn fault_as(&mut self, via: UncaughtVia, call: impl FnOnce(&mut Self) -> Operand) -> Operand {
-        if self.routes_type_error() {
+        // With one error type for all such a call is one of a function that throws, as any other:
+        // can_throw/ has seen it, and the error leaves this function.
+        let one = self.cx.hir.types().one_error.is_some()
+            && (self.throws.is_some() || self.never_throws.is_some());
+        if one || self.routes_type_error() {
             return call(self);
         }
         self.push_scope(ScopeKind::Uncaught);
@@ -640,11 +644,15 @@ impl FnLower<'_, '_> {
         self.branch(hit, yes, no);
         self.switch_to(yes);
         let obj = self.downcast_value(Operand::Copy(p), (any, et), true, false);
-        self.uncaught_glue = UncaughtVia::Glue;
+        let via = std::mem::replace(&mut self.uncaught_glue, UncaughtVia::Glue);
         self.uncaught_error(obj, et);
-        self.uncaught_glue = UncaughtVia::StdErrorGlue;
+        self.uncaught_glue = via;
         self.switch_to(no);
-        self.terminate(vir::Terminator::Unreachable);
+        match self.uncaught_glue {
+            UncaughtVia::StdErrorGlue => self.terminate(vir::Terminator::Unreachable),
+            // (Were can_throw/ wrong of the function too, the program ends, without its value.)
+            _ => self.panic_msg("Uncaught error"),
+        }
     }
 
     pub(super) fn pop_uncaught(&mut self) {

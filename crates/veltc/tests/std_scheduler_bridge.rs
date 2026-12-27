@@ -545,7 +545,7 @@ async function parent(self: string) {
   try {
     await exec("velt-no-such-program");
   } catch (err) {
-    console.log(`missing ${err.code} ${err.message == "spawn velt-no-such-program ENOENT"}`);
+    console.log(`missing ${(err as any).code} ${err.message == "spawn velt-no-such-program ENOENT"}`);
   }
 }
 
@@ -621,7 +621,7 @@ async function main(): Promise<i32> {
     const r = await exec(argv()[0].clone(), ["x"], { cwd: "/usr\0x" });
     console.log(`ran ${r.code} ${r.stdout.trim()}`);
   } catch (err) {
-    console.log(`throws ${err.code} ${err.message.endsWith(": nul byte found in provided data")}`);
+    console.log(`throws ${(err as any).code} ${err.message.endsWith(": nul byte found in provided data")}`);
   }
   return 0;
 }
@@ -652,13 +652,13 @@ async function main() {
     await a.sendTextTo("hi", "[::1]:9");
     console.log("sent");
   } catch (e) {
-    console.log(`send ${e.code}`);
+    console.log(`send ${(e as any).code}`);
   }
   a.close();
   try {
     await lookup("a\0b");
   } catch (e) {
-    console.log(`lookup ${e.code} ${e.message.replace("\0", " ")}`);
+    console.log(`lookup ${(e as any).code} ${e.message.replace("\0", " ")}`);
   }
 }
 "#,

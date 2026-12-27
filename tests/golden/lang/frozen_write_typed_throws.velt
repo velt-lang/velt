@@ -35,7 +35,7 @@ function execute(log: string[], name: string): string {
   try {
     run(log, name);
     return "+OK";
-  } catch (e) {
+  } catch (e: any) {
     const detail = e.detail;
     return detail != null ? `-${detail}` : `-${e.message}`;
   }

@@ -736,6 +736,9 @@ class S<T> extends B {
   console.log(b);
 }
 ";
+    // A promise whose rejection has it as the cause.
+    let promise = "async function f(n: number): Promise<number> {\n  if (n > 0) throw new Error(\"x\");\n  return n;\n}\n\
+                   async function main() {\n  const p = f(1);\n  const o: any = { p };\n  try {\n    await p;\n  } catch (e) {\n    e.cause = o;\n  }\n  console.log(o);\n}\n";
     // (source, an array type is live (`None`: std's `any` code has some), a live type can hold
     // itself); a `Map`'s code has arrays.
     for (src, arrays, cycles) in [
@@ -755,6 +758,7 @@ class S<T> extends B {
         (gsub, Some(false), true),
         (gmade, Some(false), true),
         (gnum, Some(false), false),
+        (promise, None, true),
     ] {
         let p = ok_src_prebuilt(src);
         assert!(checked(&p, plain), "{plain} is unchecked: {src}");
@@ -827,7 +831,7 @@ fn a_printed_float_without_the_prebuilt_printer_checks_it() {
 fn line_breaking_is_checked_once_a_container_may_be_printed_at_the_top_level() {
     // `console.log`'s line breaking (std/lang/hooks/inspect_layout.velt): lowering calls it after
     // each top-level value that may hold containers (velt_vir `format_top_inspect`), so it is
-    // checked once live code prints one, makes text of one, or the program throws one; not for a
+    // checked once live code prints one or makes text of one; not for a
     // class nothing prints, a printed number, or std's own throws and nested printing.
     let layout = "std/lang/hooks/inspect_layout::inspectLayout";
     let checked = |p: &Program| {
@@ -841,7 +845,6 @@ fn line_breaking_is_checked_once_a_container_may_be_printed_at_the_top_level() {
         ("console.log(new P());", true),
         ("console.log([1, 2, 3]);", true),
         ("const s = `${new P()}`;\n  console.log(s.length);", true),
-        ("throw new P();", true),
         ("const p = new P();\n  console.log(p.x);", false),
         ("console.log(1.5);", false),
         ("console.log(\"text\");", false),

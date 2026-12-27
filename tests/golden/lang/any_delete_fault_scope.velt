@@ -1,8 +1,6 @@
-// A refused `delete` through `any` in a program that defines no properties is a runtime fault, as
-// a proxy's own `TypeError`s are (#3917): a `catch` of the same function takes it, and a caller's
-// doesn't, so the program stops with Node's `Uncaught TypeError: ...`, exit 1. That is where Velt
-// differs from Node, whose caller's `catch` takes it ("caller Cannot delete property ...").
-// A program that defines properties throws it as any error: lang/any_delete_defined_caller_catch.
+// A refused `delete` through `any` in a program that defines no properties throws a `TypeError`, to a
+// `catch` of the function or of its caller, as in one that does (lang/any_delete_defined_caller_catch,
+// #3917).
 function local(o: any): string {
   try {
     delete o.length;

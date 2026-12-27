@@ -22,6 +22,7 @@ import {
   setSymmetricDifference,
   setUnion,
 } from "./set_algebra";
+import { visitElements } from "velt/lang/map/visit";
 import { keyWalk } from "velt/lang/map/walk";
 import { SetPairWalk } from "./set_pair_walk";
 
@@ -141,10 +142,8 @@ export class Set<T> implements Iterable<T>, ReadonlySetLike<T> {
   }
 
   /** Visits the elements in insertion order, borrowing them. */
-  forEach<E>(f: (value: T) => void throws E) throws E {
-    this.items.forEach((_present, key) => {
-      f(key);
-    });
+  forEach(f: (value: T) => void) {
+    visitElements(this.items, f);
   }
 
   // The set algebra follows ES2025 (std/collections/set_algebra.velt): it reads this set's own

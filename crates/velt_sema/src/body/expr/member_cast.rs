@@ -347,6 +347,9 @@ impl FnCx<'_, '_> {
                 .or_else(|h| self.bounded_param_cast(h, target, span))
                 .unwrap_or_else(|h| self.cast_error(h, target, span)),
         };
+        if self.cx.dynamic(target).is_some() {
+            self.f.generic_tested.remove(&h.span);
+        }
         self.note_view_cast(&h);
         if let Some(site) = site {
             self.cx.note_cast_site(h.span, site);
@@ -402,6 +405,9 @@ impl FnCx<'_, '_> {
             return Ok(self.with_temps_value(vec![stmt], unit));
         }
         if self.cx.dynamic(inner.ty).is_some() {
+            if let Ok(h) = self.dynamic_as_class(inner.clone(), target, span) {
+                return Ok(h);
+            }
             if let Ok(h) = self.coerce_dynamic(inner.clone(), target, true) {
                 return Ok(h);
             }

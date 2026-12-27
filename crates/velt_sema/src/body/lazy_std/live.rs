@@ -221,6 +221,8 @@ pub(crate) struct Walk {
     /// and not inspected (`console.log`): one that may hold containers needs the line breaking's
     /// hooks ([`super::live_constructs::may_hold_containers`]).
     prints: Vec<(TyId, bool)>,
+    /// It has a type assertion that may fail, which throws a `TypeError` lowering makes.
+    asserts: bool,
     /// The types the program (std throws in nearly every one) throws, printed when not caught.
     thrown: Vec<TyId>,
     /// The interfaces whose methods it calls on a type parameter's value.
@@ -418,12 +420,19 @@ fn walk_set(cx: &mut Ctx) {
                 pending.push(d);
                 continue;
             }
+            if std::mem::take(&mut w.asserts) || std_uses::joins_symbols(cx, d, &w, (targs, prints))
+            {
+                std_uses::live_type_error(cx, &mut w);
+            }
             crate::body::recheck::once_done::no_orphans(cx, d, &w.refs[refs..]);
+            sets::leave_out_errors(cx, d, &mut w, targs);
             crate::std_known::leave_out(cx, d, &mut w.refs, refs);
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
+            class_methods::forget_cause(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
             extra_keys::note_dynamic(cx, d, &mut w, start.2);
             let program = program_code(cx, d);
+            std_uses::note_thrown(cx, d, &mut w.std_noted);
             let boxed = sets::boxed(cx, &w, (start.2, prints));
             sets::note_held(
                 cx,
@@ -535,6 +544,7 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     // `any` slots of object types read std's table of them.
     let bit = |on: bool, c: Construct| if on { c.bit() } else { 0 };
     cx.lazy.live.present |= bit(cx.added_props, Construct::AddedProps);
+    cx.settle_refusals();
     cx.lazy.live.present |= bit(cx.write_refusals, Construct::Refusals);
     if w.async_host {
         let settled = hook_class(cx, hook_index::host_settled);
@@ -667,7 +677,18 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
                 _ => 0,
             };
             cx.lazy.live.present |= bit;
-            todo.extend(crate::types::contents(&kind));
+            let one = cx.ty.table.one_error;
+            match &kind {
+                // Every function type says the one error type for all: whatever makes the error that
+                // one throws is live code, which has its class.
+                TyKind::FnPtr {
+                    params,
+                    ret,
+                    throws,
+                    ..
+                } if one == Some(*throws) => todo.extend(params.iter().chain([ret])),
+                k => todo.extend(crate::types::contents(k)),
+            }
             if cx.lazy.live.makes_proxies {
                 todo.extend(cx.union_members(t).into_iter().flatten());
             }
@@ -692,7 +713,7 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
                 cx.lazy.live.present |= Construct::View.bit();
             }
         }
-        adts.extend(cx.lazy.subclasses.get(&d).into_iter().flatten().copied());
+        adts.extend(std_uses::subclasses(cx, d));
         for m in class_methods::with_class(cx, d) {
             if loaded_for(cx, m, Some(d)) && !crate::std_known::unseen(cx, m) {
                 mark(cx, m);
@@ -702,34 +723,6 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
     }
 }
 
-/// The module of function `f`.
-fn fn_module(cx: &Ctx, f: DefId) -> Option<usize> {
-    match cx.info.get(f.0 as usize) {
-        Some(DefInfo::Fn(i)) => Some(i.module),
-        _ => None,
-    }
-}
-
-/// May method `m` of `owner` (a class or struct, if any) be live in a walk
-/// of std's unit ([`Live::units_loaded`])? Lazy std has an extension's or implementation's
-/// methods only once it loaded their module: `std/test/suite`'s `extend<T> T` gives every type a
-/// `[SETTLE]` method, which a program that never imports `velt/test` hasn't. A class's own
-/// methods are in its module, which is there with it.
-pub(super) fn loaded_for(cx: &Ctx, m: DefId, owner: Option<DefId>) -> bool {
-    let loaded = &cx.lazy.live.units_loaded;
-    if loaded.is_empty() {
-        return true;
-    }
-    let Some(module) = fn_module(cx, m) else {
-        return true;
-    };
-    let owner_module = owner.and_then(|o| match cx.info.get(o.0 as usize) {
-        Some(DefInfo::Adt(a)) => Some(a.module),
-        _ => None,
-    });
-    owner_module == Some(module) || loaded.get(module).copied().unwrap_or(true)
-}
-
 #[path = "live_again.rs"]
 mod again;
 #[path = "live_own_json.rs"]
@@ -737,7 +730,7 @@ mod own_json;
 
 #[path = "live_std_uses.rs"]
 mod std_uses;
-pub(crate) use std_uses::{mark_hooks, note_facts, note_new_facts, walk_again};
+pub(crate) use std_uses::{mark_hooks, never_made, note_facts, note_new_facts, walk_again};
 
 #[path = "live_changes.rs"]
 mod changes;
@@ -760,6 +753,7 @@ pub(crate) mod kept;
 pub(crate) use again::{mark_live, reach_again};
 pub(crate) use class_methods::by_owner as methods_by_owner;
 pub(crate) use defs::live_defs;
+pub(super) use defs::{fn_module, loaded_for};
 #[path = "live_methods.rs"]
 mod class_methods;
 #[path = "live_roots.rs"]

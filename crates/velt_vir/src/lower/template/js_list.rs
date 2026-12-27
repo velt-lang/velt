@@ -11,8 +11,8 @@ use velt_sema::hir::{TyId, TyKind};
 
 use super::super::glue::Glue;
 use super::super::operand::proj;
-use super::super::{cint, unit, FnLower, ScopeKind};
-use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use super::super::{cint, FnLower, ScopeKind};
+use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
     /// Append `String(x)` of the value at `place` (#757): JS's `Array.prototype.toString` for
@@ -134,20 +134,30 @@ impl FnLower<'_, '_> {
     pub(super) fn push_js_array(&mut self, buf: &Operand, place: &Place, ty: TyId, e: TyId) {
         if self.reaches_itself(ty) {
             let a = self.addr(place.clone());
-            self.call_glue(Glue::JsText, ty, vec![a, buf.clone()]);
+            let (err, at) = self.text_error_slot();
+            let threw = self.call_glue(Glue::JsText, ty, vec![a, buf.clone(), at]);
+            self.text_threw(err, |_| threw);
             return;
         }
         self.push_js_array_inline(buf, place, ty, e);
     }
 
     /// The body of `Glue::JsText` for array type `ty`: the array at `*p` appended to the
-    /// builder `buf`.
-    pub(in crate::lower) fn js_text_body(&mut self, p: crate::vir::Local, buf: Operand, ty: TyId) {
+    /// builder `buf`; true when an element's text threw, with the error in `*err`.
+    pub(in crate::lower) fn js_text_body(
+        &mut self,
+        p: crate::vir::Local,
+        (buf, err): (Operand, Operand),
+        ty: TyId,
+    ) {
         let place = self.deref_param(p, ty);
-        if let TyKind::Array(e) = self.cx.kind(ty) {
-            self.push_js_array_inline(&buf, &place, ty, e);
-        }
-        self.terminate(Terminator::Return(unit()));
+        let is = |threw| Operand::Const(Const::Bool(threw), Ty::Bool);
+        self.text_catching(err, is(true), |lw| {
+            if let TyKind::Array(e) = lw.cx.kind(ty) {
+                lw.push_js_array_inline(&buf, &place, ty, e);
+            }
+            lw.terminate(Terminator::Return(is(false)));
+        });
     }
 
     /// The elements joined with ",", each as [`push_js_element`](Self::push_js_element) writes it.

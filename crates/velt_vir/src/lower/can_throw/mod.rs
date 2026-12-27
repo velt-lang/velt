@@ -20,16 +20,20 @@
 //! - A generator's errors come out of the steps of who reads it: a generator type is as a
 //!   function type, its values the generators of the functions that give it.
 
+mod array_views;
 mod ask;
+mod held;
 #[cfg(test)]
 mod missing;
-#[cfg(test)]
-pub(crate) use missing::ignoring_errors_of;
+mod promises;
 mod scan;
+mod settlers;
 mod shapes;
 mod solve;
+mod standing;
 #[cfg(debug_assertions)]
 mod stored;
+mod traps;
 mod types;
 
 use std::cell::RefCell;
@@ -38,10 +42,14 @@ use std::collections::BTreeSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, Program, TyId, TyKind, TyTable};
 
-use types::{alike, fill};
+use types::{alike, fill, may_be_view};
 
+pub(super) use ask::explains;
+#[cfg(test)]
+pub(crate) use missing::{ignoring_errors_of, lost_misses};
 pub(super) use scan::finally_may_throw;
 pub(super) use shapes::AnsweredShapes;
+pub(super) use standing::Standing;
 
 /// How long a chain of functions given to functions is followed.
 const CHAIN: u32 = 12;
@@ -55,13 +63,22 @@ enum Source {
     Fn(DefId, Vec<TyId>),
     /// An `await` of a call of this async function, whose body throws where it does.
     Body(DefId),
-    /// A call through a slot of an interface.
+    /// An `await` of a promise of this value type, whoever made it.
+    Promise(TyId),
+    /// An operation on an `any` that may run an accessor or a trap of the program.
+    Getter,
+    /// The text of an object, which its `toString` may write.
+    Text,
+    /// A call through a slot of an interface, or of a class (of the class that has it first).
     Slot(DefId, u32),
     /// What gives the class's fields their first values, for these type arguments (`None`: the
     /// class's own parameters).
     Inits(DefId, Option<Vec<TyId>>),
     /// A call of a value of this function type, or a step of a generator of this type.
     Value(TyId),
+    /// An operation on an array of this type, whose elements are of a type parameter: where such
+    /// an array may be a view of a proxy, it may run a trap (`Scan::arrays`).
+    Viewed(TyId),
 }
 
 /// A function made a value, or the generator a generator function's call gives.
@@ -81,51 +98,127 @@ struct Made {
 pub(super) struct CanThrow {
     /// By definition: does it throw whatever its type arguments are?
     fns: Vec<bool>,
+    /// Do instances of one shape share a body (shape/mod.rs), and so an answer?
+    shapes: bool,
     /// The types of the functions a generic function is given and calls.
     by: FxHashMap<DefId, Vec<TyId>>,
     slots: FxHashSet<(DefId, u32)>,
+    /// The functions whose address goes to code that calls them as ones that throw nothing (a
+    /// future's poll, a callback of C): what one throws is uncaught.
+    plain: FxHashSet<DefId>,
+    /// May an accessor of an object the program has a view of throw?
+    views: bool,
+    /// May a trap of a proxy the program makes throw?
+    traps: bool,
+    /// Does a proxy run code of the program at all?
+    trapped: bool,
+    /// May a function throw that an `any` can hold, or a member of what one holds?
+    held: bool,
+    /// May what writes an object's text throw?
+    texts: bool,
     /// The async functions whose body may throw: the promise of any other never rejects, whatever
-    /// its type says.
+    /// its type says. And the generator functions whose steps may.
     bodies: FxHashSet<DefId>,
     /// The closures, each with its function type in its own terms.
     closures: FxHashMap<DefId, TyId>,
     /// The functions that may throw and are made values.
     made: Vec<Made>,
-    /// The function types asked about so far.
+    /// The function types whose values std's prebuilt objects (velt_common `std_hooks/prebuilt.rs`)
+    /// take out of memory the program puts them in, or the other way round: with one error type for
+    /// all, they throw, in the program and in the object, which know nothing of each other's
+    /// functions.
+    raw: Vec<TyId>,
+    /// The value types of the promises that may reject, some in type parameters (promises.rs);
+    /// `None`: any.
+    promises: Option<Vec<TyId>>,
+    /// What a proxy may stand in for, by which this was found.
+    standing: Standing,
+    /// May a field's read or write throw at all in this program? Else `standing` says nothing.
+    runs_traps: bool,
+    /// The array types whose values may be views of a proxy with a trap that throws, some in type
+    /// parameters.
+    arrays: Vec<TyId>,
+    /// The function types asked about so far, and the array types.
     values: RefCell<FxHashMap<TyId, bool>>,
 }
 
 impl CanThrow {
-    /// Are the two one answer? Not looked at: `values`, the questions asked so far.
+    /// Are the two one answer? Not looked at: `values`, the questions asked so far, and by what a
+    /// proxy may stand in for they were found.
     pub(super) fn same(&self, other: &CanThrow) -> bool {
         let CanThrow {
             fns,
+            shapes,
             by,
             slots,
+            plain,
+            views,
+            traps,
+            trapped,
+            held,
+            texts,
             bodies,
             closures,
             made: _,
+            raw,
+            promises,
+            standing: _,
+            runs_traps,
+            arrays,
             values: _,
         } = self;
         let made = |m: &[Made]| m.iter().map(|m| format!("{m:?}")).collect::<BTreeSet<_>>();
-        (fns, by, slots, bodies, closures)
+        let types = |t: &[TyId]| t.iter().copied().collect::<FxHashSet<_>>();
+        let of_values = |p: &Option<Vec<TyId>>| p.as_deref().map(types);
+        (fns, shapes, by, slots, plain, bodies, closures)
             == (
                 &other.fns,
+                &other.shapes,
                 &other.by,
                 &other.slots,
+                &other.plain,
                 &other.bodies,
                 &other.closures,
             )
+            && (views, traps, trapped, held, texts, runs_traps)
+                == (
+                    &other.views,
+                    &other.traps,
+                    &other.trapped,
+                    &other.held,
+                    &other.texts,
+                    &other.runs_traps,
+                )
+            && types(raw) == types(&other.raw)
+            && types(arrays) == types(&other.arrays)
+            && of_values(promises) == of_values(&other.promises)
             && made(&self.made) == made(&other.made)
     }
 
-    /// Of `p`, where the functions `missed` throw whatever is found in them.
-    pub(super) fn of(p: &Program, types: &mut TyTable, missed: &BTreeSet<DefId>) -> CanThrow {
-        solve::Solver::new(p, types).solve(missed)
+    /// Of `p`, where the functions `missed` throw whatever is found in them, and a proxy may stand
+    /// in for `standing`.
+    pub(super) fn of(
+        p: &Program,
+        types: &mut TyTable,
+        missed: &BTreeSet<DefId>,
+        standing: Standing,
+        shapes: bool,
+    ) -> CanThrow {
+        let mut solver = solve::Solver::new(p, types, &standing);
+        solver.shapes = shapes;
+        let mut c = solver.solve(missed);
+        c.standing = standing;
+        c.shapes = shapes;
+        c
     }
 
     fn throws(&self, d: DefId) -> bool {
         self.fns.get(d.0 as usize).copied().unwrap_or(true)
+    }
+
+    /// May a value of type `t` be one that crosses between a program and an object ([`Self::raw`])?
+    fn crosses(&self, p: &Program, types: &TyTable, t: TyId) -> bool {
+        (self.raw.iter()).any(|&r| alike(p, types, r, t, &mut vec![]))
     }
 
     /// Does a value of function type `t` (of lowering's types) throw?
@@ -151,12 +244,18 @@ impl CanThrow {
         if let Some(&known) = self.values.borrow().get(&t) {
             return known;
         }
+        if matches!(types.kind(t), TyKind::Array(_)) {
+            return may_be_view(p, types, &self.arrays, t);
+        }
         let given = p.generator_throw && matches!(types.kind(t), TyKind::Adt(..));
         if chain > CHAIN || given {
             return true;
         }
         if !seen.insert(t) {
             return false;
+        }
+        if self.crosses(p, types, t) {
+            return true;
         }
         self.made.iter().any(|m| {
             let mut binds = vec![];
@@ -186,14 +285,44 @@ impl CanThrow {
         out
     }
 
-    /// Do both give every function the first knows the same answers?
-    pub(super) fn same_answers(&self, new: &CanThrow) -> bool {
-        new.fns.get(..self.fns.len()) == Some(&self.fns[..])
-            && self.by == new.by
-            && self.slots == new.slots
-            && self.bodies == new.bodies
-            && self.closures == new.closures
-            && self.made == new.made
+    /// Is `d` a closure the program makes?
+    pub(super) fn knows_closure(&self, d: DefId) -> bool {
+        self.closures.contains_key(&d)
+    }
+
+    /// What `new` answers otherwise than this of a function this knows, by name, if anything.
+    /// `p` is the program of `new`. A closure is known to the function that makes it alone, which is
+    /// lowered again where it makes others now.
+    pub(super) fn other_answers(&self, new: &CanThrow, p: &Program) -> Option<&'static str> {
+        let own = |d: &DefId| {
+            let made = |f: &velt_sema::hir::FnDef| f.name.contains("::{closure#");
+            matches!(p.def(*d), velt_sema::hir::Def::Fn(f) if made(f))
+        };
+        let same_closures = (self.closures.iter())
+            .all(|(d, t)| new.closures.get(d).map_or(own(d), |now| now == t))
+            && (new.closures.keys())
+                .all(|d| self.closures.contains_key(d) || d.0 as usize >= self.fns.len() || own(d));
+        let same = [
+            (
+                "functions",
+                new.fns.get(..self.fns.len()) == Some(&self.fns[..]),
+            ),
+            ("calls of what is given", self.by == new.by),
+            ("slots", self.slots == new.slots),
+            ("plain functions", self.plain == new.plain),
+            ("accessors", self.views == new.views),
+            ("traps", self.traps == new.traps),
+            ("arrays that may be views", self.arrays == new.arrays),
+            ("a proxy's code", self.trapped == new.trapped),
+            ("members of an `any`", self.held == new.held),
+            ("texts", self.texts == new.texts),
+            ("async functions", self.bodies == new.bodies),
+            ("closures", same_closures),
+            ("function values", self.made == new.made),
+            ("values of the hooks", self.raw == new.raw),
+            ("promises", self.promises == new.promises),
+        ];
+        same.into_iter().find(|(_, same)| !same).map(|(of, _)| of)
     }
 }
 
@@ -203,9 +332,10 @@ impl std::fmt::Display for CanThrow {
         let known = self.values.borrow();
         write!(
             f,
-            "{} of {} functions, {} of {} function types called, {} made values",
+            "{} of {} functions, {} slots, {} of {} function types called, {} made values",
             self.fns.iter().filter(|y| **y).count(),
             self.fns.len(),
+            self.slots.len(),
             known.values().filter(|y| **y).count(),
             known.len(),
             self.made.len(),

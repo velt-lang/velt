@@ -93,7 +93,7 @@ impl Followed {
                     if let Some(a) = cx.adt(d) {
                         todo.extend(names_cause::field_types(cx, d).into_iter().chain(a.base));
                     }
-                    adts.extend(cx.lazy.subclasses.get(&d).into_iter().flatten());
+                    adts.extend(super::std_uses::subclasses(cx, d));
                 }
             }
         }

@@ -1,0 +1,130 @@
+// Expected output: Node 22 running tsc's es2022 output of this program.
+// check: no leaks
+// What the hook of a value a generator holds with `using` throws while the generator is closed
+// early (`break`, `return`, `return()`, a destructuring) reaches the `catch` around it; where an
+// error is what leaves the loop, that one goes on, as in JavaScript.
+class S {
+  n: string;
+  constructor(n: string) {
+    this.n = n;
+  }
+  [Symbol.dispose]() {
+    console.log("dispose", this.n);
+    throw new Error("s" + this.n);
+  }
+}
+
+function* h(): Generator<number> {
+  using r = new S("h");
+  yield 1;
+  yield 2;
+}
+
+function* two(): Generator<number> {
+  using a = new S("a");
+  using b = new S("b");
+  yield 1;
+  yield 2;
+}
+
+function* d(): Generator<number> {
+  yield* h();
+}
+
+function ret(f: () => Generator<number>): number {
+  for (const x of f()) {
+    return x;
+  }
+  return 0;
+}
+
+function run(name: string, f: () => Generator<number>) {
+  try {
+    for (const x of f()) {
+      console.log(name, x);
+      break;
+    }
+    console.log("on");
+  } catch (e: unknown) {
+    console.log("break", String(e));
+  }
+  try {
+    const i = f();
+    for (const x of i) {
+      console.log(name, x);
+      break;
+    }
+    console.log("on");
+  } catch (e: unknown) {
+    console.log("held", String(e));
+  }
+  try {
+    const i = f();
+    i.next();
+    i.return(undefined);
+    console.log("on");
+  } catch (e: unknown) {
+    console.log("return", String(e));
+  }
+  try {
+    for (const x of f()) {
+      throw new Error("body" + x);
+    }
+  } catch (e: unknown) {
+    console.log("throw", String(e));
+  }
+  try {
+    console.log(ret(f));
+  } catch (e: unknown) {
+    console.log("ret", String(e));
+  }
+  try {
+    for (const x of f()) {
+      console.log(x);
+    }
+  } catch (e: unknown) {
+    console.log("end", String(e));
+  }
+  try {
+    const [x] = f();
+    console.log(x);
+  } catch (e: unknown) {
+    console.log("pattern", String(e));
+  }
+}
+
+try {
+  for (const x of h()) {
+    console.log(x);
+    break;
+  }
+  console.log("on");
+} catch (e: unknown) {
+  console.log("direct h", String(e));
+}
+try {
+  for (const x of d()) {
+    console.log(x);
+    break;
+  }
+  console.log("on");
+} catch (e: unknown) {
+  console.log("direct d", String(e));
+}
+try {
+  for (const x of h()) {
+    throw new Error("mine" + x);
+  }
+} catch (e: unknown) {
+  console.log("direct throw", String(e));
+}
+try {
+  const [x] = h();
+  console.log(x);
+} catch (e: unknown) {
+  console.log("direct pattern", String(e));
+}
+run("h", h);
+run("two", two);
+run("d", d);
+console.log("end");

@@ -95,7 +95,6 @@ table! {
     lang_hooks => "lang/hooks",
     lang_hooks_adapt => "lang/hooks/adapt",
     lang_hooks_any_array_methods => "lang/hooks/any_array_methods",
-    lang_hooks_any_generator_plain => "lang/hooks/any_generator_plain",
     lang_hooks_any_elements => "lang/hooks/any_elements",
     lang_hooks_any_generator_view => "lang/hooks/any_generator_view",
     lang_hooks_any_generators => "lang/hooks/any_generators",
@@ -128,6 +127,7 @@ table! {
     lang_hooks_stack => "lang/hooks/stack",
     lang_hooks_many_walk => "lang/hooks/many_walk",
     lang_hooks_error => "lang/hooks/error",
+    lang_hooks_thrown => "lang/hooks/thrown",
     lang_hooks_fn_props => "lang/hooks/fn_props",
     lang_hooks_added_props => "lang/hooks/added_props",
     lang_hooks_extra_keys => "lang/hooks/extra_keys",
@@ -240,6 +240,7 @@ table! {
     /// The compile-time decorators the compiler acts on (`@inline`, `@intrinsic`; #2203).
     lang_intrinsics_decorators => "lang/intrinsics/decorators",
     lang_promise_aggregate_error => "lang/promise/aggregate_error",
+    lang_promise_settle => "lang/promise/settle",
     lang_proxy => "lang/proxy",
     lang_proxy_array => "lang/proxy/array",
     lang_proxy_array_apply => "lang/proxy/array_apply",
@@ -251,9 +252,9 @@ table! {
     lang_suppressed_error => "lang/suppressed_error",
     /// The prelude `Map`'s internals (std/lang/map/*.velt).
     lang_map => "lang/map",
+    lang_map_gone => "lang/map/gone",
     lang_map_iterator_helper => "lang/map/iterator_helper",
     lang_map_iterator_helpers => "lang/map/iterator_helpers",
-    lang_map_iterator_helpers_throwing => "lang/map/iterator_helpers_throwing",
     lang_map_iterator_slices => "lang/map/iterator_slices",
     lang_math_fma_check => "lang/math/fma_check",
     lang_record => "lang/record",
@@ -558,8 +559,11 @@ fn names_one_of(modules: &[&str], name: &str) -> bool {
 /// module's does (#4712; sema `note_cast_fault`, lowering's `type_error_routed`): the array
 /// view's and the typed record view's checks at a caught conversion convert their elements
 /// inside a `try` (#5294).
-pub const CAST_CATCH_MODULES: [&str; 2] =
-    ["std/lang/hooks/array_view", "std/lang/hooks/any_record"];
+pub const CAST_CATCH_MODULES: [&str; 3] = [
+    "std/lang/hooks/array_view",
+    "std/lang/hooks/any_record",
+    "std/lang/hooks/thrown",
+];
 
 /// The import specifier of table entry `name`: `std_specifier!(jsx)` is `"velt/jsx"`.
 #[macro_export]

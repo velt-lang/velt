@@ -1,7 +1,7 @@
 //! ES2025's iterator helpers on a `Map`'s or a `Set`'s iterator, a generator and the
 //! `IteratorHelper` they make (`it.map(f)`, `it.filter(f)`, `it.take(n)`, `it.reduce(f)`, …), and a join of such an
 //! iterator with an array (`b ? m.keys() : []`). The helpers are functions of
-//! std/lang/map/iterator_helpers.velt (`iterator_helpers_throwing.velt`, `iterator_slices.velt`),
+//! std/lang/map/iterator_helpers.velt and iterator_slices.velt,
 //! which no program loads up front: a call of one demands its module (`Ctx::demand_std`) and is a
 //! call of its function with the receiver first (`it.map(f)` is `iterMap(it, f)`), so a program
 //! that calls none pays nothing for them. The classes declare no such methods, so the call reaches
@@ -46,11 +46,7 @@ impl FnCx<'_, '_> {
             let helper = self.open_helper(recv);
             return Ok(self.method_call_at(helper, prop, &[], args, None, span, false));
         }
-        // A helper that throws reads through the `E` form, whose callback throws what it does
-        // (or nothing): `E | F` of two parameters does not reduce to `E` when `F` is `never`,
-        // and `E` is not inferred from a helper's `never`.
-        let throws = !self.throws_nothing(recv.ty);
-        let Some(hook) = iter_hooks::helper(&prop.name, args.len(), throws) else {
+        let Some(hook) = iter_hooks::helper(&prop.name, args.len()) else {
             return Err(recv);
         };
         if prop.name == "flatMap" && self.flat_maps_strings(recv.ty, args) {
@@ -144,8 +140,7 @@ impl FnCx<'_, '_> {
                 rest: false,
             })
         };
-        let base = f.trim_end_matches('E');
-        match (base, args) {
+        match (f, args) {
             ("iterTake" | "iterDrop", [n, ..]) => {
                 self.expr(n, Some(f64_), super::Want::Move);
             }
@@ -164,7 +159,7 @@ impl FnCx<'_, '_> {
             }
             _ => {}
         }
-        if let Some(extra) = args.get(if base == "iterReduce" { 2 } else { 1 }..) {
+        if let Some(extra) = args.get(if f == "iterReduce" { 2 } else { 1 }..) {
             self.check_args_loose(extra);
         }
     }
@@ -174,12 +169,12 @@ impl FnCx<'_, '_> {
         matches!(self.cx.ty.kind(t), TyKind::Adt(d, _) if Some(*d) == self.cx.generator_class())
     }
 
-    /// Is `t` the prelude's `MapIterator<T>`, `SetIterator<T>` or `IteratorHelper<T, E>`?
+    /// Is `t` the prelude's `MapIterator<T>`, `SetIterator<T>` or `IteratorHelper<T>`?
     pub(in crate::body) fn is_iterator_value(&self, t: TyId) -> bool {
         self.is_std_iterator(t) || self.is_iterator_helper(t)
     }
 
-    /// Is `t` std's `IteratorHelper<T, E>` (none is, while its module is not loaded)?
+    /// Is `t` std's `IteratorHelper<T>` (none is, while its module is not loaded)?
     pub(in crate::body) fn is_iterator_helper(&self, t: TyId) -> bool {
         matches!(self.cx.ty.kind(t), TyKind::Adt(d, _)
             if Some(*d) == self.cx.prelude_adt(CLASS))
@@ -241,14 +236,11 @@ impl FnCx<'_, '_> {
     }
 
     /// `h`, a std iterator or an array of `elem`, as an `IteratorHelper<elem>` that reads it live
-    /// (a join's arm): an `IteratorHelper` of `elem` that throws nothing as it is.
+    /// (a join's arm): an `IteratorHelper` of `elem` as it is.
     pub(in crate::body) fn joined_helper(&mut self, h: hir::Expr, elem: TyId) -> hir::Expr {
         let span = h.span;
         if self.is_iterator_helper(h.ty) {
-            if self.throws_nothing(h.ty) {
-                return h;
-            }
-            return self.std_helper_call(&HOOKS[ix::join_iter], h, &[], span);
+            return h;
         }
         if self.is_std_iterator(h.ty) {
             // Open: a map's iterator has no `return()`, so a loop left early leaves it.
@@ -257,14 +249,5 @@ impl FnCx<'_, '_> {
         let arr = self.cx.ty.array(elem);
         let h = self.coerce(h, arr);
         self.std_helper_call(&HOOKS[ix::join_array], h, &[], span)
-    }
-
-    /// Does the std iterator `t`'s `next()` throw nothing (a map's or a set's iterator, an
-    /// `IteratorHelper<T, never>`)?
-    fn throws_nothing(&self, t: TyId) -> bool {
-        match self.cx.ty.kind(t) {
-            TyKind::Adt(_, args) => args.get(1).is_none_or(|e| *e == self.cx.ty.never),
-            _ => false,
-        }
     }
 }

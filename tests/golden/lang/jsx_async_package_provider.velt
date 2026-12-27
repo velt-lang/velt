@@ -24,7 +24,7 @@ async function label(n: number): Promise<string> {
   return `#${n}`;
 }
 
-function arity<P, E>(f: (p: P) => Promise<string, E>, p: P): number {
+function arity<P, E>(f: (p: P) => Promise<string>, p: P): number {
   return 1;
 }
 

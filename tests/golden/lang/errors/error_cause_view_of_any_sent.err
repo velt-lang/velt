@@ -1,0 +1,2 @@
+error_cause_view_of_any_sent.velt:19:5: error: this async closure modifies captured `byViewOfAnyValueN`, so it must stay on the task that created it
+error_cause_view_of_any_sent.velt:32:5: error: this async closure modifies captured `byViewInLoopN`, so it must stay on the task that created it

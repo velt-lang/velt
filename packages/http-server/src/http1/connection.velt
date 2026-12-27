@@ -76,9 +76,9 @@ function sayHttp2(limits: Limits) {
   }
 }
 
-export async function connection<E, H extends Http2>(
+export async function connection<H extends Http2>(
   conn: TcpStream,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
   maxHead: i64,
   maxBody: i64,
   idle: i64,

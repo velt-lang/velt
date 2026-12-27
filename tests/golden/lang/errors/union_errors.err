@@ -3,7 +3,7 @@ union_errors.velt:10:12: error: no field `length` on type `string | i64`
 union_errors.velt:14:12: error: no method named `meow` found for type `string | Cat`
 `string | Cat` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
 union_errors.velt:17:10: error: function `h` must return a value of type `string` on every path
-union_errors.velt:27:10: error: this `typeof` test is always false: no member of `string | i64` is a "boolean"
+union_errors.velt:27:10: warning: this `typeof` test is always false: no member of `string | i64` is a "boolean"
 union_errors.velt:31:10: error: `typeof` never returns "strng"
 union_errors.velt:39:18: error: mismatched types
 expected i64, found string | i64

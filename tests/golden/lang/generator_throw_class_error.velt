@@ -21,7 +21,7 @@ function* throwsAfter(n: number): Generator<number> {
   }
 }
 
-function* declared(n: number): Generator<number, AppErr> {
+function* declared(n: number): Generator<number> throws AppErr {
   yield n;
   throw new AppErr(`declared ${n}`);
 }

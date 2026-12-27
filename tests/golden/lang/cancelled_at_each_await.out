@@ -1,4 +1,4 @@
-0 0 stopped ga a
+0 0 stopped yga ga c q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 gsg gsg
 0 1 stopped l1 l2 b a yga ga
 0 2 stopped yga ga c l1 l2 b a
 0 3 stopped yga ga c q l1 l2 b a gb
@@ -13,8 +13,8 @@
 0 12 stopped yga ga c q ygb gb ygc gc gf sg e1 f1 d1 sg e2 d2 q2 l1 l2 gsg b a
 0 13 stopped yga ga c q ygb gb ygc gc gf sg e1 f1 d1 sg gsg e2 d2 q2 l1 l2 gsg b a
 0 14 stopped yga ga c q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 q2 l1 l2 gsg gsg b a
-0 15 stopped yga ga c q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 a b q2 l1 l2 gsg gsg
-0 16 stopped sp1 sp2 p1sp1 p2sp2 yga ga c q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 gsg gsg
+0 15 stopped yga ga c q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 a b q2 l1 l2 gsg gsg sp1 sp2 p1sp1 p2sp2
+0 16 stopped yga ga c q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 gsg gsg
 0 17 stopped yga ga c q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 gsg gsg
 0 18 stopped yga ga c q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 gsg gsg
 0 19 stopped yga ga c q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 gsg gsg
@@ -32,7 +32,7 @@
 0 31 stopped yga ga c q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 gsg gsg
 0 32 stopped yga ga c q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 gsg gsg
 0 33 stopped yga ga c q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 gsg gsg
-1 0 stopped ga a
+1 0 stopped yga ga q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 c gsg gsg
 1 1 stopped l1 l2 b a yga ga
 1 2 stopped yga ga c l1 l2 b a
 1 3 stopped yga ga q l1 l2 c b a gb
@@ -47,8 +47,8 @@
 1 12 stopped yga ga q ygb gb ygc gc gf sg e1 f1 d1 sg e2 d2 q2 l1 l2 c gsg b a
 1 13 stopped yga ga q ygb gb ygc gc gf sg e1 f1 d1 sg gsg e2 d2 q2 l1 l2 c gsg b a
 1 14 stopped yga ga q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 q2 l1 l2 c gsg gsg b a
-1 15 stopped yga ga q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 a b q2 l1 l2 c gsg gsg
-1 16 stopped sp1 sp2 p1sp1 p2sp2 yga ga q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 c gsg gsg
+1 15 stopped yga ga q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 a b q2 l1 l2 c gsg gsg sp1 sp2 p1sp1 p2sp2
+1 16 stopped yga ga q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 c gsg gsg
 1 17 stopped yga ga q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 c gsg gsg
 1 18 stopped yga ga q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 c gsg gsg
 1 19 stopped yga ga q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 c gsg gsg
@@ -66,7 +66,7 @@
 1 31 stopped yga ga q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 c gsg gsg
 1 32 stopped yga ga q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 c gsg gsg
 1 33 stopped yga ga q ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2 c gsg gsg
-2 0 stopped ga a
+2 0 stopped yga ga c ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b l1 l2 q gsg gsg
 2 1 stopped l1 l2 b a yga ga
 2 2 stopped yga ga c l1 l2 b a
 2 3 stopped yga ga c q l1 l2 b a gb
@@ -81,8 +81,8 @@
 2 12 stopped yga ga c ygb gb ygc gc gf sg e1 f1 d1 sg e2 d2 l1 l2 q gsg b a
 2 13 stopped yga ga c ygb gb ygc gc gf sg e1 f1 d1 sg gsg e2 d2 l1 l2 q gsg b a
 2 14 stopped yga ga c ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 l1 l2 q gsg gsg b a
-2 15 stopped yga ga c ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 a b l1 l2 q gsg gsg
-2 16 stopped sp1 sp2 p1sp1 p2sp2 yga ga c ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b l1 l2 q gsg gsg
+2 15 stopped yga ga c ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 a b l1 l2 q gsg gsg sp1 sp2 p1sp1 p2sp2
+2 16 stopped yga ga c ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b l1 l2 q gsg gsg
 2 17 stopped yga ga c ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b l1 l2 q gsg gsg
 2 18 stopped yga ga c ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b l1 l2 q gsg gsg
 2 19 stopped yga ga c ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b l1 l2 q gsg gsg
@@ -100,7 +100,7 @@
 2 31 stopped yga ga c ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b l1 l2 q gsg gsg
 2 32 stopped yga ga c ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b l1 l2 q gsg gsg
 2 33 stopped yga ga c ygb gb ygc gc gf sg e1 f1 d1 sg e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b l1 l2 q gsg gsg
-3 0 stopped ga a
+3 0 stopped yga ga c q ygb gb ygc gc gf e1 f1 d1 e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2
 3 1 stopped l1 l2 b a yga ga
 3 2 stopped yga ga c l1 l2 b a
 3 3 stopped yga ga c q l1 l2 b a gb
@@ -111,8 +111,8 @@
 3 8 stopped yga ga c q ygb gb ygc gc gf e1 f1 d1 d2 q2 l1 l2 b a
 3 9 stopped yga ga c q ygb gb ygc gc gf e1 f1 d1 e2 d2 q2 l1 l2 b a
 3 10 stopped yga ga c q ygb gb ygc gc gf e1 f1 d1 e2 f2 d2 q2 l1 l2 b a
-3 11 stopped yga ga c q ygb gb ygc gc gf e1 f1 d1 e2 f2 d2 a b q2 l1 l2
-3 12 stopped sp1 sp2 p1sp1 p2sp2 yga ga c q ygb gb ygc gc gf e1 f1 d1 e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2
+3 11 stopped yga ga c q ygb gb ygc gc gf e1 f1 d1 e2 f2 d2 a b q2 l1 l2 sp1 sp2 p1sp1 p2sp2
+3 12 stopped yga ga c q ygb gb ygc gc gf e1 f1 d1 e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2
 3 13 stopped yga ga c q ygb gb ygc gc gf e1 f1 d1 e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2
 3 14 stopped yga ga c q ygb gb ygc gc gf e1 f1 d1 e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2
 3 15 stopped yga ga c q ygb gb ygc gc gf e1 f1 d1 e2 f2 d2 sp1 sp2 p1sp1 p2sp2 a b q2 l1 l2

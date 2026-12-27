@@ -22,7 +22,7 @@ async function hear(signal: AbortSignal, what: string, heard: Heard): Promise<vo
   });
 }
 
-async function* oneThenWait(signal: AbortSignal): AsyncGenerator<u8[], never> {
+async function* oneThenWait(signal: AbortSignal): AsyncGenerator<u8[]> {
   yield utf8Encode("one");
   await signal.whenAborted();
 }

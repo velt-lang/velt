@@ -54,6 +54,7 @@ mod repeat_rust;
 mod requeue_tests;
 #[cfg(test)]
 mod root_tests;
+mod rustfmt;
 mod sweep;
 mod timing_lint;
 mod train_steps;
