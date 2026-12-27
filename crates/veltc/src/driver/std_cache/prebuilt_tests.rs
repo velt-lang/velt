@@ -24,6 +24,7 @@ fn finder(dir: &Path) -> Finder {
         debug_runtime: false,
         heap: crate::driver::heap_hooks::ObjectHeap::Hooks,
         release: false,
+        says_reach: false,
         entries: Default::default(),
     }
 }

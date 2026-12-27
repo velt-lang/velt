@@ -40,16 +40,16 @@
 //! the functions whose address its code takes, the words of its own it writes): `velt dev`
 //! keeps such a module compiled into its program ([`jit`]).
 //!
-//! **Pinned.** Once sema has called the object's entry points, the build has to link it: a build
-//! that links takes the object found out of the cache's reach at once ([`pin`]: a hard link or a
-//! copy in a temporary directory the build holds), so another build's garbage collection or
-//! `velt clean --cache` between the check and the link cannot fail the build. An object that
-//! cannot be pinned is a miss, and the build loads the module.
+//! **Pinned.** Once sema has called the object's entry points, the build has to link it, so it
+//! takes the object out of the cache's reach at once ([`pin`]: a hard link or a copy in a temporary
+//! directory it holds): no garbage collection or `velt clean --cache` can fail the build between
+//! the check and the link. An object that cannot be pinned is a miss.
 //!
 //! **Which builds.** Executables built with the std cache on (`std_cache::wanted`, not with
 //! `VELT_STD_OBJECT=0`) or for WebAssembly (the objects its builds link, `prebuilt::for_target`), and
 //! `velt check` and `velt dev`'s JIT, which look the objects up as a debug build would and link
-//! nothing; the JIT calls them in a shared library it loads ([`jit`]). Not a source generator host.
+//! nothing; the JIT calls them in a shared library it loads ([`jit`]). A source generator's host
+//! takes those that say what they reach (`reach` lines, `outside::object_reaches`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -84,7 +84,7 @@ pub(crate) struct Found {
     /// What of it a running program holds (`held` lines): `velt dev` keeps such a module
     /// compiled into the program.
     pub held: Vec<String>,
-    /// What each entry reaches outside the object (`reach` lines), for a source generator's host.
+    /// The `reach` lines.
     pub reach: Vec<String>,
     /// It is the toolchain's (`shipped`), found there by this build.
     pub shipped: bool,
@@ -133,8 +133,7 @@ pub(crate) struct Finder {
     heap: ObjectHeap,
     /// A release build.
     release: bool,
-    /// The build is a source generator's host: it takes only objects that say what they reach.
-    says_reach: bool,
+    pub(crate) says_reach: bool,
     /// The entries of the executor's object beside its hooks ([`Finder::entry`]).
     entries: std::sync::OnceLock<std::collections::HashSet<String>>,
 }
@@ -219,13 +218,6 @@ impl Finder {
         })
     }
 
-    /// The finder of a source generator's host: what its generators reach has to be known
-    /// (`driver::check_generator_host`), so an object that doesn't say it is a miss.
-    pub(crate) fn of_generator_host(mut self) -> Finder {
-        self.says_reach = true;
-        self
-    }
-
     /// Does the build link the object that serves hook `index` (`prebuilt::object_of`, looked up
     /// once per object)? Only an object for the build's target does (`prebuilt::for_target`).
     pub(crate) fn linked(&self, index: usize) -> bool {
@@ -252,12 +244,9 @@ impl Finder {
                 Some(library) => (self.in_library(library, object)).ok_or(None),
                 None => self.find(object).map_err(Some),
             };
-            let found = match found {
-                Ok(f) if self.says_reach && f.reach.is_empty() => {
-                    Err(Some("it doesn't say what it reaches".into()))
-                }
-                found => found,
-            };
+            let says = |f: &Found| !self.says_reach || !f.reach.is_empty();
+            let unsaid = || Some("it doesn't say what it reaches".to_string());
+            let found = found.and_then(|f| says(&f).then_some(f).ok_or_else(unsaid));
             if super::stats() {
                 let what = match &found {
                     Ok(f) if f.shipped => "object found (shipped)".to_string(),

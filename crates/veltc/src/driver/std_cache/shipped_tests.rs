@@ -94,7 +94,7 @@ fn a_manifest_reads_back_and_names_nothing_of_the_machine() {
     assert_eq!(Manifest::parse(&unknown), None);
     // Another form is no manifest.
     assert_eq!(
-        Manifest::parse(&text.replacen("module 3", "module 2", 1)),
+        Manifest::parse(&text.replacen("module 4", "module 3", 1)),
         None
     );
     assert_eq!(Manifest::parse(&format!("{text}what\n")), None);

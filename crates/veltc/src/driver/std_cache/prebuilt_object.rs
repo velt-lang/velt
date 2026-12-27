@@ -53,7 +53,6 @@ pub(super) struct Built {
     /// What of the object a running program holds ([`held`]): `velt dev` keeps such a module
     /// compiled into the program (`prebuilt_jit.rs`).
     pub held: Vec<String>,
-    /// What each entry reaches outside the object (`outside::object_reaches`).
     pub reach: Vec<String>,
 }
 
@@ -213,7 +212,6 @@ fn world(
         let hooks = prebuilt::of_module(other).map(|(_, h)| (h, prebuilt::symbol(h)));
         calls.extend(declare(&mut program, hooks)?);
     }
-    // Before the optimizer inlines what is known by its name.
     let reach = crate::driver::outside::object_reaches(&program, &own_names);
     // What the two say of themselves is one: they differ in the pads alone.
     let mut plain = with_entries.then(|| super::prebuilt_pair::without_pads(&program));

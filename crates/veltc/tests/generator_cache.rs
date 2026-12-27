@@ -912,10 +912,7 @@ fn run_with_objects(dir: &Path, cache: &Path, hooks: &str) -> Result<String, Str
         .expect("run velt");
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     match out.status.success() {
-        true => Ok(format!(
-            "{}{err}",
-            String::from_utf8_lossy(&out.stdout)
-        )),
+        true => Ok(format!("{}{err}", String::from_utf8_lossy(&out.stdout))),
         false => Err(err),
     }
 }
@@ -991,7 +988,11 @@ export function hello(req: InstanceRequest, out: Output): void {{
         }
         let linked = said(linked);
         assert_eq!(whole == "runs", name == "pure", "{name}: {whole}");
-        assert_eq!(whole.contains("cannot reach"), name != "pure", "{name}: {whole}");
+        assert_eq!(
+            whole.contains("cannot reach"),
+            name != "pure",
+            "{name}: {whole}"
+        );
         assert_eq!((&filled, &linked), (&whole, &whole), "{name}");
     }
 }

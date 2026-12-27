@@ -360,10 +360,10 @@ fn prebuilt_finder(
     let host = sess.generator_build;
     match (scope.prebuilt && !(host && scope.jit), scope.jit) {
         (false, _) => None,
-        (true, false) if host => {
-            std_cache::Finder::for_build(opts).map(std_cache::Finder::of_generator_host)
-        }
-        (true, false) => std_cache::Finder::for_build(opts),
+        (true, false) => std_cache::Finder::for_build(opts).map(|mut f| {
+            f.says_reach = host;
+            f
+        }),
         (true, true) => std_cache::Finder::for_jit(opts, sess.verbose),
     }
 }
