@@ -52,7 +52,7 @@ pub(super) fn sema_stage(
                 (None, vec![], true)
             }
             None => {
-                let stored = opts.packages.as_ref().map(vpm::PackageGraph::stored);
+                let stored = stored(sess, opts, loaded);
                 say_kept_out(opts, stored.as_ref(), left_out);
                 let packages = velt_sema::UnitPackages::of_check(stored, left_out);
                 let (hir, refused) = sema_once(sess, opts, &scope, loaded);
@@ -118,6 +118,24 @@ pub(super) fn sema_stage(
         *loaded = load_modules(sess, opts, &scope)?;
         super::all_std::settled(sess)?;
     }
+}
+
+/// The packages that may be in std's unit, of a program whose files are `loaded`
+/// (`vpm::PackageGraph::stored`).
+fn stored(
+    sess: &Session,
+    opts: &BuildOptions,
+    loaded: &loader::Loaded,
+) -> Option<BTreeSet<String>> {
+    let graph = opts.packages.as_ref()?;
+    if !velt_sema::units_packages_asked() {
+        return None;
+    }
+    let files = (loaded.modules.iter())
+        .filter(|m| m.package.is_some())
+        .map(|m| sess.sm.get(m.file));
+    let files: Vec<_> = files.map(|f| (f.path.as_path(), f.text())).collect();
+    Some(graph.stored(&files))
 }
 
 /// Tells of each package that has the name of a tested one why it is checked with the program, where

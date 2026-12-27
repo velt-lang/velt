@@ -5,12 +5,13 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use velt_common::std_hooks::HookSet;
 use velt_sema::hir::{Nothing, TyKind};
 
 use super::traced::{KeyName, TracedSeed};
-use super::{CountedSeed, Made, ProxySeed, FLAG_COUNT};
+use super::{Counted, CountedSeed, Made, ProxySeed, FLAG_COUNT};
 
 /// Can `name` stand on a line?
 fn one_line(name: &str) -> bool {
@@ -38,7 +39,7 @@ impl CountedSeed {
     /// The seed as text ([`CountedSeed::from_text`]): what `Cx::with_seed` reads of it.
     pub fn to_text(&self) -> String {
         // Every field, so that a new one cannot be forgotten here.
-        let CountedSeed {
+        let Counted {
             types,
             made,
             defs,
@@ -61,7 +62,7 @@ impl CountedSeed {
             for_build: _,
             asks,
             started: _,
-        } = self;
+        } = &**self;
         let mut out = String::new();
         let mut set = |kind: char, names: &BTreeSet<String>| {
             let _ = writeln!(out, "{kind}");
@@ -154,7 +155,7 @@ impl CountedSeed {
 
     /// The seed [`CountedSeed::to_text`] wrote; `None` for any other text, or one cut off.
     pub fn from_text(text: &str) -> Option<CountedSeed> {
-        let mut seed = CountedSeed::default();
+        let mut seed = Counted::default();
         // The set names go into, and the name of the type that follows.
         let mut set: Option<&mut BTreeSet<String>> = None;
         let mut made: Option<String> = None;
@@ -241,7 +242,7 @@ impl CountedSeed {
                     seed.any_walked = bits.pop()?;
                     seed.flags = bits;
                     seed.for_build = true;
-                    return Some(seed);
+                    return Some(CountedSeed(Arc::new(seed)));
                 }
                 _ => return None,
             }

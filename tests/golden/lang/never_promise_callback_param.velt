@@ -1,0 +1,25 @@
+// check: no leaks
+// A generic interface given an object whose promise never settles: the type parameter is what a
+// callback's written parameter says, also for objects in an array (#7199).
+interface Src<T> {
+  next: () => Promise<T>;
+  on?: (x: T) => void;
+}
+
+function nev(): Promise<never> {
+  return new Promise(() => {});
+}
+
+function map<T, U>(s: Src<T>, x: T, f: (x: T) => U): U {
+  s.on?.(x);
+  return f(x);
+}
+
+function last<T>(xs: Src<T>[], d: T): T {
+  return xs.length > 1 ? d : d;
+}
+
+const n = map({ next: () => nev(), on: (x: number) => console.log("on", x) }, 3, (n) => n + 1);
+console.log(n.toFixed(1));
+console.log(last([{ next: () => nev() }], 3).toFixed(1));
+console.log(last([{ next: () => Promise.resolve("a") }, { next: () => nev() }], "b").toUpperCase());

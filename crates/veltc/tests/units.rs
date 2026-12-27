@@ -770,3 +770,14 @@ fn a_get_message_override_of_error_is_checked_whole_program_by_units() {
         );
     }
 }
+
+/// An override of a `Map` method that throws, in a program that has a record through `any`: std's
+/// own maps throw nothing for it, also where std's bodies are checked before the program is seen.
+#[test]
+fn std_s_own_maps_throw_nothing_an_override_does_by_units_too() {
+    for units in [false, true] {
+        let out = check_golden("lang/any_collection_override_throws.velt", units);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "by units: {units}\n{said}");
+    }
+}

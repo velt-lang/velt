@@ -642,10 +642,15 @@ fn with_the_build_cache_off_the_key_reads_every_std_file_each_time() {
 /// the std bodies the app's check checked again (`VELT_UNITS_GLUE_TRACE`): whether it passed,
 /// whether std's unit came from disk, and those bodies' names.
 fn glue_checked_again(disk: &std::path::Path, src: &str) -> (bool, bool, Vec<String>) {
+    glue_again_in("check", disk, src)
+}
+
+/// [`glue_checked_again`] of `velt check` or `velt build`.
+fn glue_again_in(command: &str, disk: &std::path::Path, src: &str) -> (bool, bool, Vec<String>) {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(["check", "main.velt"])
+        .args([command, "main.velt"])
         .current_dir(dir.path())
         .env("VELT_UNITS", "2")
         .env("VELT_UNITS_DISK", disk)
@@ -733,6 +738,37 @@ console.log(g(), await all[0]());
     assert!(said.contains("std's unit loaded from disk"), "{said}");
     assert!(!said.contains("whole-program"), "{said}");
     assert!(!said.contains("can't serve"), "{said}");
+}
+
+/// A build of a program that may throw an error has std's methods of an `any`, whose calls of the
+/// program's functions throw what those do. Checking them brings in more of std's modules, which
+/// changes only the bodies with a dispatch over classes: the others are checked once. Before, they were
+/// once for each time modules came in, twice here and three times with `readFile`.
+#[test]
+fn std_s_methods_of_an_any_are_checked_once_for_a_program() {
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let src = r#"import { readFile } from "velt/fs";
+console.log(await readFile("main.velt"));
+"#;
+    let (ok, _, _) = glue_again_in("build", &disk, src);
+    assert!(ok);
+    let (ok, loaded, again) = glue_again_in("build", &disk, src);
+    assert!(ok && loaded, "std's unit was not loaded");
+    let times = |name: &str| again.iter().filter(|n| *n == name).count();
+    let of_any = |n: &&String| {
+        n.contains("any_array_methods::anyArr_") || n.contains("any_string_patterns::anyStr_")
+    };
+    let methods: Vec<&String> = again.iter().filter(of_any).collect();
+    assert!(methods.len() > 5, "{again:?}");
+    for m in methods {
+        assert_eq!(times(m), 1, "{m}: {again:?}");
+    }
+    // The text of an `any`, by its class.
+    assert!(
+        times("std/lang/hooks/any_text::anyText") > 1,
+        "a dispatch was not checked again for the modules that came in: {again:?}"
+    );
 }
 
 /// A syntax error in a program whose check would go by std's unit: loaded again for a whole check,

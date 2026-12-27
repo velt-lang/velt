@@ -472,6 +472,9 @@ impl FnLower<'_, '_> {
         }
         // A number of another numeric type (any_number.rs).
         if !self.any_number_convert(p, ty, desc.clone(), out, done) {
+            if !views {
+                self.refuse_other_proxy(p, (from, ty));
+            }
             self.drop_refused(p, from);
             self.any_type_error(desc, ty);
         }
@@ -485,7 +488,7 @@ impl FnLower<'_, '_> {
     /// (`cast_fail.drop`, any_errors.rs `cast_failed`) any more, and the failures from here on have
     /// an end of their own (`CastFail::site`), as one made before lets go of the value:
     /// `any_unbox_rest_here` sets both back after the conversion.
-    fn drop_refused(&mut self, p: &Place, from: TyId) {
+    pub(super) fn drop_refused(&mut self, p: &Place, from: TyId) {
         if self.any_memo.is_some() {
             self.drop_glue(p.clone(), from);
             (self.cast_fail.drop).take_if(|(q, t)| q == p && *t == from);

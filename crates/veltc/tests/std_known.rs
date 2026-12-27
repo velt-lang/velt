@@ -97,8 +97,9 @@ impl Toolchain {
             .env("VELT_UNITS_MAKE", "1")
             .env_remove("VELT_UNITS_FREEZE");
         let (_, (code, out, said)) = answer(c.arg(file).output().unwrap());
-        let (units, rest): (Vec<&str>, Vec<&str>) =
-            said.lines().partition(|l| l.starts_with("velt-units: "));
+        let (units, rest): (Vec<&str>, Vec<&str>) = said
+            .split('\n')
+            .partition(|l| l.starts_with("velt-units: "));
         let served = units.iter().any(|l| l.contains("loaded from disk"));
         (served, (code, out, rest.join("\n")))
     }

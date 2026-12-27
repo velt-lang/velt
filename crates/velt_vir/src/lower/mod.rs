@@ -525,9 +525,8 @@ struct FnLower<'c, 'h> {
     view_writes: Option<Vec<(Operand, TyId, array_view::ViewFlush)>>,
     /// The next array dropped is a view's mirror, never a view itself (`Glue::MirrorDrop`).
     mirror_drop: bool,
-    /// While an `AnyTo` with a text is lowered: the words its `TypeError` starts with
-    /// (any_errors.rs).
-    any_context: Option<String>,
+    any_context: Option<String>, // Lowering an `AnyTo` with a text: how its `TypeError` starts.
+    origins: proxy_close::Origins, // What the `const`s of type `any` hold: proxy_close/origin.rs.
     cast_fail: any_errors::CastFail, // Where a failed conversion goes: any_errors.rs `cast_failed`.
     field_write: bool, // Converting what a write through `any` stores in an object's field.
     live_tag: Option<live_tags::LiveTag>, // The tag of the union matched: live_tags.rs.

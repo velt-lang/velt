@@ -401,6 +401,7 @@ table! {
     test => "test",
     test_registry => "test/registry",
     test_run => "test/run",
+    text_regex_engine => "text/regex/engine",
     text_regex_regexp => "text/regex/regexp",
     text_regex_regexp_inspect => "text/regex/regexp_inspect",
     text_regex_regexp_match => "text/regex/regexp_match",

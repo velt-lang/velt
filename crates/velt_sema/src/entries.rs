@@ -23,6 +23,9 @@ pub(crate) struct EntryFacts {
     /// In a check by units: the objects whose functions the program doesn't call though the build
     /// could link them ([`conflict`]).
     off: Vec<&'static str>,
+    /// In a check by units: what [`unit_links`] said of each object asked about, for as long as
+    /// `off` is what it was.
+    links: std::cell::RefCell<Vec<(&'static str, bool)>>,
     /// In a check by units: the hooks of the executor's object lowering may call, once the program
     /// calls one of it ([`take_from_unit`]).
     executor_hooks: Vec<DefId>,
@@ -157,8 +160,20 @@ fn hook_of(name: &str) -> Option<usize> {
     by_name.get(name).copied()
 }
 
-/// In a check by units, does the build link `object` and those it calls for this program?
-fn unit_links(cx: &Ctx, object: &str) -> bool {
+/// In a check by units, does the build link `object` and those it calls for this program? The walk
+/// of what is live asks it of nearly every function of std it reaches.
+fn unit_links(cx: &Ctx, object: &'static str) -> bool {
+    let told = |&(o, links): &(&str, bool)| (o == object).then_some(links);
+    if let Some(links) = cx.entry.links.borrow().iter().find_map(told) {
+        return links;
+    }
+    let links = all_linked(cx, object);
+    cx.entry.links.borrow_mut().push((object, links));
+    links
+}
+
+/// [`unit_links`], looked up.
+fn all_linked(cx: &Ctx, object: &str) -> bool {
     let Some(linked) = cx.unit_objects.and_then(|l| l.prebuilt) else {
         return false;
     };
@@ -268,6 +283,7 @@ pub(crate) fn conflict(cx: &mut Ctx, live: &FxHashSet<DefId>) -> bool {
         off.join(", ")
     ));
     cx.entry.off.extend(off);
+    cx.entry.links.get_mut().clear();
     let gone: Vec<DefId> = (cx.entries.iter())
         .filter(|(&d, &kind)| !unit_links(cx, object_of(cx, d, kind)))
         .map(|(&d, _)| d)

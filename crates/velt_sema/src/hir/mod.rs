@@ -164,7 +164,7 @@ pub enum Entry {
     Hook,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Program {
     pub types: TyTable,
     /// Indexed by `DefId`.

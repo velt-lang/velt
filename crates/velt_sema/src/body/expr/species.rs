@@ -43,7 +43,7 @@ impl FnCx<'_, '_> {
         // where a library checked on its own sees none: the program's may extend `T`).
         if self.cx.scopes[self.module].is_library {
             if let Some(d) = self.body_def {
-                self.cx.glue_bodies.insert(d);
+                self.cx.note_dispatch(d);
             }
         }
         let subs = self.class_subclasses(rty).unwrap_or_default();

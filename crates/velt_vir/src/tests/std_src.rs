@@ -24,17 +24,28 @@ pub fn check_src_for(src: &str, target: Option<&str>) -> hir::Program {
 pub fn check_src_map(src: &str, target: Option<&str>) -> (hir::Program, velt_common::SourceMap) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let std = manifest.join("../../std");
-    let mut sm = velt_common::SourceMap::new();
-    let mut diags = vec![];
-    let opts = velt_loader::LoadOptions {
-        std_root: Some(std),
-        root_source: Some(src.to_string()),
-        target: target.map(str::to_string),
-        ..Default::default()
-    };
     let root = manifest.join("src/tests/main.velt");
-    let loaded = velt_loader::load_program(&mut sm, &root, opts, &mut diags)
-        .unwrap_or_else(|e| panic!("load: {e}"));
+    let load = |preload: &[String]| {
+        let (mut sm, mut diags) = (velt_common::SourceMap::new(), vec![]);
+        let opts = velt_loader::LoadOptions {
+            std_root: Some(std.clone()),
+            root_source: Some(src.to_string()),
+            target: target.map(str::to_string),
+            preload,
+            ..Default::default()
+        };
+        let loaded = velt_loader::load_program(&mut sm, &root, opts, &mut diags)
+            .unwrap_or_else(|e| panic!("load: {e}"));
+        (loaded, sm, diags)
+    };
+    let (mut loaded, mut sm, mut diags) = load(&[]);
+    // `RegExp` calls its engine by role, and nothing here serves a module that the check demands: it
+    // is loaded for the program, whose source has it then (as with `--release`).
+    let regexp = velt_common::std_module!(text_regex_regexp);
+    if loaded.modules.iter().any(|m| m.path == regexp) {
+        let engine = velt_common::std_module!(text_regex_engine).to_string();
+        (loaded, sm, diags) = load(&[engine]);
+    }
     assert!(
         diags.iter().all(|d| !d.is_error()),
         "load:\n{diags:#?}\n{src}"
