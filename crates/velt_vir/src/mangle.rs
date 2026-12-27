@@ -93,6 +93,20 @@ pub fn type_segment(spelling: &str) -> String {
     segment(&format!("{start}~{:032x}", hash128(spelling)))
 }
 
+/// `spelling` in a name that is no symbol: whole, or for a long one its start and the hash, as
+/// [`type_segment`] has it.
+pub(crate) fn short_spelling(spelling: String) -> String {
+    if spelling.len() <= LONG_TYPES {
+        return spelling;
+    }
+    let start = (spelling
+        .char_indices()
+        .take_while(|(i, _)| *i < TYPES_START)
+        .last())
+    .map_or(0, |(i, _)| i);
+    format!("{}~{:032x}", &spelling[..start], hash128(&spelling))
+}
+
 /// The 128-bit FNV-1a hash of `text`.
 fn hash128(text: &str) -> u128 {
     const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;

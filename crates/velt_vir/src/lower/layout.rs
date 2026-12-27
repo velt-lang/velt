@@ -29,8 +29,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, AdtKind, DefId, PassMode, TyId, TyKind};
 
+use super::types::UNION_VIEW_VARIANT;
 use super::{ice, Cx};
 use crate::lower::record::Overview;
+use crate::mangle::short_spelling;
 use crate::vir::{AggId, AggLayout, Ty};
 
 #[derive(Default)]
@@ -323,25 +325,47 @@ impl Cx<'_> {
             align = align.max(l.align);
         }
         self.lay.views.insert(t, views);
+        let (name, _) = self.tagged_names(t);
         self.push_agg(AggLayout {
-            name: self.type_name(t),
+            name,
             size: size.next_multiple_of(align),
             align,
             fields: vec![(tag, 0)],
         })
     }
 
-    fn variant_views(&mut self, t: TyId, tag: Ty) -> Vec<AggId> {
+    /// What the layout of a tagged enum/result `t` is called, and each of its variants. A union
+    /// goes by its members at `t`'s type arguments: its definition may be a generic one
+    /// (`string | T` at `T = number`) or, where the program writes `string | number` anywhere, that
+    /// one, and a function's fingerprint has the name in it, which must not change with what else
+    /// the program holds. The members are in the order of their tags: `velt dev` keeps a value over
+    /// a reload when its layout's name is the same. A long text is cut: in a syntax tree that is one
+    /// union of its nodes each member spells them all.
+    fn tagged_names(&mut self, t: TyId) -> (String, Vec<String>) {
         let names: Vec<String> = match self.kind(t) {
-            TyKind::Adt(d, _) => self
-                .enum_def(d)
-                .variants
-                .iter()
+            TyKind::Adt(d, _) => (self.enum_def(d).variants.iter())
                 .map(|v| v.name.clone())
                 .collect(),
             _ => vec!["Ok".into(), "Err".into()],
         };
-        let base = self.type_name(t);
+        if !self.is_union(t) {
+            return (self.type_name(t), names);
+        }
+        let mut members = vec![];
+        for (i, name) in names.into_iter().enumerate() {
+            members.push(match name == UNION_VIEW_VARIANT {
+                true => name,
+                false => {
+                    let member = self.variant_tys(t, i as u32)[0];
+                    short_spelling(self.type_key(member))
+                }
+            });
+        }
+        (short_spelling(members.join(" | ")), members)
+    }
+
+    fn variant_views(&mut self, t: TyId, tag: Ty) -> Vec<AggId> {
+        let (base, names) = self.tagged_names(t);
         let mut views = vec![];
         for (i, vname) in names.into_iter().enumerate() {
             let mut tys = vec![tag];
@@ -560,3 +584,7 @@ impl Cx<'_> {
         a
     }
 }
+
+#[cfg(test)]
+#[path = "union_name_tests.rs"]
+mod union_name_tests;
