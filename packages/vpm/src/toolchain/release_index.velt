@@ -8,7 +8,8 @@
 //     "revoked_keys": ["<hex>"],
 //     "releases": [ { "version": "0.1.0" },
 //                   { "version": "0.1.1", "yanked": "miscompiles closures; use 0.1.2" },
-//                   { "version": "0.1.2", "advisory": "…", "security": true } ] }
+//                   { "version": "0.1.2", "advisory": "…", "security": true },
+//                   { "version": "0.1.3", "not_for_projects": "use 0.1.2" } ] }
 //
 // `generated` is when it was written (Unix seconds), `launcher` the newest launcher's version (optional).
 // Fields this launcher doesn't know are ignored, so later ones can be added without breaking it; a higher
@@ -24,6 +25,28 @@ const FORMAT: f64 = 1;
 /** The largest whole number a JSON number holds exactly. */
 const MAX_WHOLE: f64 = 9007199254740991;
 
+/**
+ * Versions a project may not be given, known to this launcher itself, beside the index's
+ * `not_for_projects` field: so a launcher offline, or one reading an index written before a version was
+ * marked, still leaves it out. Empty here; a full version is added just before a release when one is
+ * needed. Passed to the queries below so the whole list is one value a test can stand in for.
+ */
+export const BUILTIN_NOT_FOR_PROJECTS: string[] = [];
+
+/** The reason a version carries when only the built-in list leaves it out. */
+const BUILTIN_REASON: string = "not to be chosen by a project";
+
+/** Whether `version` is one of `builtin` (full versions, as text; unparseable entries are skipped). */
+function builtinHas(version: Version, builtin: string[]): bool {
+  return builtin.some((v: string): bool => {
+    try {
+      return Version.parse(v).compare(version) == 0;
+    } catch (e) {
+      return false;
+    }
+  });
+}
+
 /** A version in the index. */
 export type Published = {
   version: Version;
@@ -33,6 +56,12 @@ export type Published = {
   advisory: string | null;
   /** Whether that problem is a security one. */
   security: bool;
+  /**
+   * Why a project may not be given this version, or null.
+   * A pin does not select it, and the version its lock records is not installed or run; the user's own
+   * `+<version>` or `$VELT_TOOLCHAIN` still names it. Unlike `yanked`, it holds for a lock too.
+   */
+  notForProjects: string | null;
 };
 
 /** The index of releases. */
@@ -110,6 +139,47 @@ export class ReleaseIndex {
     }
     return best;
   }
+
+  /**
+   * The newest release `requirement` accepts that a project may be given: as [`newestMatch`], but also
+   * leaving out one marked `not_for_projects` here or named in `builtin`. Null when none remains. Used
+   * where a project's pin, not the user, chose the toolchain.
+   */
+  newestProjectMatch(requirement: ToolchainRequirement, builtin: string[]): Version | null {
+    const exact = requirement.exactVersion();
+    let best: Version | null = null;
+    for (const r of this.releases) {
+      const yankOk = r.yanked == null || (exact != null && exact.compare(r.version) == 0);
+      const held = r.notForProjects != null || builtinHas(r.version, builtin);
+      if (yankOk && !held && requirement.matches(r.version)) {
+        best = r.version;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Why a project may not be given `version`, or null: the index's `not_for_projects` field, else a
+   * place in `builtin`. A yanked release is not held back here — a lock may still build it; only the
+   * mark keeps a project off a version. A version the index doesn't list is held only when `builtin`
+   * names it.
+   */
+  projectRefusal(version: Version, builtin: string[]): string | null {
+    for (const r of this.releases) {
+      if (r.version.compare(version) == 0) {
+        if (r.notForProjects != null) {
+          return r.notForProjects;
+        }
+        break;
+      }
+    }
+    return builtinHas(version, builtin) ? BUILTIN_REASON : null;
+  }
+}
+
+/** Why a project may not be given `version` by this launcher without an index: the built-in list only. */
+export function builtinProjectRefusal(version: Version, builtin: string[]): string | null {
+  return builtinHas(version, builtin) ? BUILTIN_REASON : null;
 }
 
 function bad(why: string): VpmError {
@@ -195,5 +265,6 @@ function published(entry: JsonValue | null): Published throws VpmError {
     yanked: textOf(entry, "yanked", version),
     advisory: textOf(entry, "advisory", version),
     security: security?.asBool() ?? false,
+    notForProjects: textOf(entry, "not_for_projects", version),
   };
 }

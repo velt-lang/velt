@@ -1,6 +1,7 @@
 // vpm (internal): the scratch repository a checkout is made from: one commit, fetched alone.
 
 import { rmSync } from "velt/fs";
+import { absolute } from "../files/paths";
 import { VpmError } from "../vpm_error";
 import { AskingFailed } from "./asking_failed";
 import { git, gitOwn } from "./run_git";
@@ -33,11 +34,12 @@ export class ScratchRepo {
       throw new VpmError(`cannot remove \`${dir}\`: ${(e as Error).message}`);
     }
     // No template: hooks from the user's `init.templateDir` would run at the checkout.
-    git(null, ["init", "-q", "--bare", "--template=", dir]);
+    git(null, ["init", "-q", "--bare", "--template=", absolute(dir)]);
     // A named remote: git notes on it that objects left out can be asked for.
     git(dir, ["remote", "add", "--", "origin", url]);
     const filter = partial ? ["--filter=blob:none"] : [];
-    git(dir, ["fetch", "-q", "--depth", "1", "--no-tags", ...filter, "origin", commit]);
+    const alone = ["--recurse-submodules=no", "--depth", "1", "--no-tags"];
+    git(dir, ["fetch", "-q", ...alone, ...filter, "origin", commit]);
     const repo = new ScratchRepo(dir, commit);
     if (partial) {
       // Each object the commit names and the repository lacks, as `?<id>`.
@@ -91,8 +93,9 @@ export class ScratchRepo {
 
   /** Checks `paths` (git's path specs) of the commit out into the directory `tree`. */
   checkOut(tree: string, paths: string[]): void throws VpmError {
-    const noHooks = `core.hooksPath=${this.#dir}/no-hooks`;
-    const args = ["-c", noHooks, `--work-tree=${tree}`, "checkout", "-q", "-f", this.#commit, "--"];
+    const noHooks = `core.hooksPath=${absolute(this.#dir)}/no-hooks`;
+    const into = `--work-tree=${absolute(tree)}`;
+    const args = ["-c", noHooks, into, "checkout", "-q", "-f", this.#commit, "--"];
     gitOwn(this.#dir, [...args, ...paths]);
   }
 }

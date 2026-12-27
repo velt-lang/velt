@@ -312,3 +312,45 @@ fn std_s_unit_on_disk_is_the_same_whatever_program_saved_it() {
         assert!(bytes == &units[0].1, "program {i} saved another std unit");
     }
 }
+
+/// A unit from disk has no source of std's constructors: what one calls on `this`, which a class of the
+/// program may override, is kept in the unit (`Summaries::ctor_calls`), so a field read before it has a
+/// value reads as `undefined` by it too.
+#[test]
+fn a_unit_from_disk_knows_what_std_s_constructors_call() {
+    const SRC: &str = r#"
+class Failed extends Error {
+  code = 1;
+}
+class Noted extends Map<string, number> {
+  seen: string[] = [];
+  override set(k: string, v: number): this {
+    console.log(k, this.seen === undefined);
+    return super.set(k, v);
+  }
+}
+new Noted([["a", 1]]).set("b", 2);
+console.log(new Failed("m").message);
+"#;
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    std::fs::write(dir.path().join("main.velt"), SRC).unwrap();
+    for loaded in [None, Some(true)] {
+        let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["run", "main.velt"])
+            .current_dir(dir.path())
+            .env("VELT_UNITS", "2")
+            .env("VELT_UNITS_DISK", &disk)
+            .env("VELT_UNITS_MAKE", "1")
+            .env("VELT_BUILD_STAMP", "off")
+            .env_remove("VELT_UNITS_FREEZE");
+        let ran = cmd.output().unwrap();
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert_eq!(from_disk(&ran), loaded, "{said}");
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            "a true\nb false\nm\n",
+            "{said}"
+        );
+    }
+}

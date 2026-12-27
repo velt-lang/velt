@@ -89,6 +89,10 @@ fn keeps_param(cx: &Ctx, p: Param, root: Param, memo: &mut FxHashMap<Param, bool
         return b && p != root;
     }
     memo.insert(p, true);
+    // A program's override may.
+    if crate::ownership::by_program::may_override(cx, p.0) {
+        return true;
+    }
     let b = match cx.defs.get(p.0 .0 as usize) {
         Some(Some(Def::Fn(f))) if !f.is_async && !f.is_generator => {
             (f.params.get(p.1)).is_none_or(|x| keeps_value(cx, f, x.local, root, memo))

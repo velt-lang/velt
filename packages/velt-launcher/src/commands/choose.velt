@@ -1,8 +1,9 @@
 // velt-launcher: `velt toolchain default`, `which`, `link` and `unlink`.
 
-import { Toolchain, VpmError } from "vpm";
+import { displayText, Toolchain, VpmError } from "vpm";
 import { Context } from "../context";
-import { installed, select, wantedText } from "../select";
+import { installText, refusedAdvice } from "../guard_project";
+import { installedForSelection, refusedHere, select, wantedText } from "../select";
 
 export function showDefault(ctx: Context): void throws VpmError {
   const toolchain = ctx.root.default();
@@ -22,20 +23,34 @@ export function setDefault(ctx: Context, text: string): void throws VpmError {
 
 /** The toolchain the current directory selects, and why. */
 export function which(ctx: Context): void throws VpmError {
-  const { wanted, reason } = select(ctx);
-  const toolchain = installed(ctx.root, wanted);
+  const selection = select(ctx);
+  const { wanted, reason } = selection;
+  const toolchain = installedForSelection(ctx, selection);
   if (toolchain != null) {
     console.log(`${toolchain} (${reason})`);
     console.log(ctx.root.prefix(toolchain));
     return;
   }
+  const refused = refusedHere(ctx, selection);
+  if (refused != null) {
+    const { version, why } = refused;
+    const byLock =
+      wanted.kind == "toolchain" && selection.projectRequirement?.exactVersion() == null;
+    console.log(
+      `${version} (${reason}): a project isn't given this version (${displayText(why)}); ` +
+        refusedAdvice(version, byLock),
+    );
+    return;
+  }
   const text = wantedText(wanted);
+  const req = selection.projectRequirement;
+  const toInstall = wanted.kind == "requirement" && req != null ? installText(ctx, req) : text;
   const next =
     wanted.kind == "toolchain" && wanted.toolchain.version == null
       ? "its link is broken"
       : ctx.autoInstall
         ? "the next velt command installs it"
-        : `\`velt toolchain install ${text}\` installs it`;
+        : `\`velt toolchain install ${toInstall}\` installs it`;
   console.log(`${text} (${reason}): not installed; ${next}`);
 }
 

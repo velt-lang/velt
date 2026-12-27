@@ -1,0 +1,30 @@
+// A write through a wider name of a field of literals, of a value the object's own field can't hold,
+// is a `TypeError` where it is made, which a `catch` takes; the object keeps its value (#7508).
+class Item {
+  kind: "a" | "b" = "a";
+  t: 1 | 2 = 1;
+}
+
+function put(o: { kind: string; t: number }, kind: string, t: number): string {
+  try {
+    o.kind = kind;
+    o.t = t;
+    return "kept";
+  } catch (e) {
+    return e instanceof TypeError ? e.message : "another error";
+  }
+}
+
+const item = new Item();
+const wide = item as any as { kind: string; t: number };
+console.log(put(wide, "b", 2), item.kind, item.t);
+console.log(put(wide, "zzz", 1), item.kind, item.t);
+console.log(put(wide, "a", 7), item.kind, item.t);
+
+const either = item as any as { kind: string | number; t: number };
+try {
+  either.kind = 5;
+} catch (e) {
+  console.log(e instanceof TypeError);
+}
+console.log(item.kind);

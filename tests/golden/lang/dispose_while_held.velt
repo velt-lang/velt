@@ -1,0 +1,229 @@
+// A `[Symbol.dispose]` runs when the last holder of its object lets go, also where the holder is a
+// local nothing reads any more: `const hold = this.last; this.last = null; …` keeps the object
+// until `hold` dies, in a release build too.
+class Leaf {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+class Loud extends Leaf {
+  [Symbol.dispose](): void {
+    console.log(`  disposed ${this.name}`);
+  }
+}
+
+// No subclass, no base: its drop calls the hook itself.
+class Plain {
+  id: i32;
+  constructor(id: i32) {
+    this.id = id;
+  }
+  [Symbol.dispose](): void {
+    console.log(`  disposed plain ${this.id}`);
+  }
+}
+
+// Holds one with a hook, and has none itself.
+class Box {
+  inner: Loud;
+  constructor(name: string) {
+    this.inner = new Loud(name);
+  }
+}
+
+class Holder {
+  last: Leaf | null = null;
+  plain: Plain | null = null;
+  box: Box | null = null;
+  leaves: Leaf[] = [];
+  lists: Leaf[][] = [];
+  byName: Map<string, Leaf> = new Map();
+
+  field(): void {
+    const hold = this.last;
+    this.last = null;
+    console.log("field");
+  }
+
+  exact(): void {
+    const hold = this.plain;
+    this.plain = null;
+    console.log("exact");
+  }
+
+  inside(): void {
+    const hold = this.box;
+    this.box = null;
+    console.log("inside");
+  }
+
+  assigned(): void {
+    let hold: Leaf | null = this.last;
+    this.last = null;
+    console.log("assigned: held");
+    hold = null;
+    console.log("assigned: after");
+  }
+
+  condition(c: bool): void {
+    let hold: Leaf | null = this.last;
+    this.last = null;
+    if (c) {
+      console.log("condition: held");
+      hold = null;
+    }
+    console.log("condition: after");
+  }
+
+  loop(n: number): void {
+    let hold: Leaf | null = this.last;
+    this.last = null;
+    for (let i = 0; i < n; i++) {
+      console.log(`loop ${i}`);
+      hold = null;
+    }
+    console.log("loop: after");
+  }
+
+  tested(): void {
+    const hold = this.last;
+    this.last = null;
+    console.log("tested");
+    if (hold !== null) {
+      console.log("tested: there");
+    }
+  }
+
+  element(): void {
+    const hold = this.leaves[0];
+    this.leaves[0] = new Leaf("other");
+    console.log("element");
+  }
+
+  length(): void {
+    const hold = this.leaves[0];
+    this.leaves.length = 0;
+    console.log("length");
+  }
+
+  list(): void {
+    const hold = this.lists[0];
+    this.lists.length = 0;
+    console.log("list");
+  }
+
+  entry(): void {
+    const hold = this.byName.get("k");
+    this.byName.delete("k");
+    console.log("entry");
+  }
+
+  closure(): void {
+    const hold = this.last;
+    const clear = () => {
+      this.last = null;
+    };
+    clear();
+    console.log("closure");
+  }
+
+  finally(): void {
+    const hold = this.last;
+    try {
+      this.last = null;
+      console.log("finally: try");
+    } finally {
+      console.log("finally: end");
+    }
+  }
+
+  throws(): void {
+    const hold = this.last;
+    this.last = null;
+    console.log("throws");
+    throw new Error("out");
+  }
+
+  using(): void {
+    const hold = this.last;
+    using plain = new Plain(9);
+    this.last = null;
+    console.log("using");
+  }
+
+  async waits(): Promise<void> {
+    const hold = this.last;
+    this.last = null;
+    console.log("waits: before");
+    await Promise.resolve();
+    console.log("waits: after");
+  }
+}
+
+// What the hook does is seen by the code after it: the first turn empties the list it runs over.
+class Walker {
+  leaves: Leaf[] = [];
+  last: Leaf | null = null;
+  local(): string {
+    let hold: Leaf | null = this.last;
+    this.last = null;
+    let out = "";
+    for (const n of this.leaves) {
+      hold = null;
+      out += n.name;
+    }
+    return hold === null ? out : "";
+  }
+}
+
+const walked = new Walker();
+class Clears extends Leaf {
+  [Symbol.dispose](): void {
+    walked.leaves.length = 0;
+  }
+}
+
+const h = new Holder();
+h.last = new Loud("a");
+h.field();
+h.plain = new Plain(1);
+h.exact();
+h.box = new Box("b");
+h.inside();
+h.last = new Loud("c");
+h.assigned();
+h.last = new Loud("d");
+h.condition(true);
+h.last = new Loud("e");
+h.condition(false);
+h.last = new Loud("f");
+h.loop(2);
+h.last = new Loud("g");
+h.tested();
+h.leaves = [new Loud("h")];
+h.element();
+h.leaves = [new Loud("i")];
+h.length();
+h.lists = [[new Loud("j")]];
+h.list();
+h.byName.set("k", new Loud("k"));
+h.entry();
+h.last = new Loud("l");
+h.closure();
+h.last = new Loud("m");
+h.finally();
+h.last = new Loud("n");
+try {
+  h.throws();
+} catch (e) {
+  console.log(`caught ${(e as Error).message}`);
+}
+h.last = new Loud("o");
+h.using();
+h.last = new Loud("p");
+await h.waits();
+walked.leaves = [new Leaf("a1"), new Leaf("b2")];
+walked.last = new Clears("x");
+console.log(walked.local());
