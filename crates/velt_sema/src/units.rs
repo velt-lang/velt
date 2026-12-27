@@ -47,6 +47,17 @@ pub(crate) enum Stage {
     App,
 }
 
+static OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Is the check at work one of packages over std's finished unit, whose outcome is a unit too?
+pub(crate) fn over() -> bool {
+    OVER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn begin_over() {
+    OVER.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// What a finished unit's check keeps for a later unit's: each pass's summary of the unit's
 /// bodies, which the later unit's check starts from instead of reading those bodies again.
 #[derive(Clone, Default)]
@@ -404,6 +415,9 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         crate::field_inference::converted_partials(cx);
     });
     cx.unit_sums.declared_now = false;
+    if cx.makes_unit() {
+        modes::declared_over(cx);
+    }
     if cx.units_stage == Stage::Both {
         cx.thaw_defs();
     }
@@ -707,6 +721,14 @@ impl Order {
             let key = |m: usize| (!modules[m].is_std, &modules[m].path);
             key(a).cmp(&key(b))
         });
+        Order { std, app, root }
+    }
+
+    /// TRIAL: std's modules first and the packages' as the program's.
+    pub(crate) fn over_std(self, modules: &[crate::SourceModule]) -> Order {
+        let (std, app): (Vec<usize>, Vec<usize>) =
+            self.std.iter().partition(|&&m| modules[m].is_std);
+        let root = app[0];
         Order { std, app, root }
     }
 

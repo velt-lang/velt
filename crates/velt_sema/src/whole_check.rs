@@ -317,6 +317,21 @@ fn check_renaming(
             cx.diags.extend(c.diags.iter().cloned());
         }
     });
+    // TRIAL: the unit with the packages is made over std's finished one.
+    let mut over: Option<std::path::PathBuf> = None;
+    let mut full = disk.clone();
+    if std::env::var_os("VELT_UNITS_OVER").is_some() && packages(&order) && units::at::making() {
+        if let Some(all) = disk.clone().filter(|p| !p.is_file()) {
+            let alone = units::disk::path(opts, voids, &[], &digests).filter(|p| p.is_file());
+            if let Some((alone, o)) = alone.and_then(|a| Some((a, order.take()?))) {
+                order = Some(o.over_std(modules));
+                over = Some(all);
+                units::begin_over();
+                full = Some(alone);
+            }
+        }
+    }
+    let disk = full;
     // std's unit from disk, with the program's facts installed as in a fresh context. Its AST
     // lives as long as the process: the program built from the check keeps references to it.
     let loaded_std = match (&disk, order.take()) {
@@ -515,6 +530,7 @@ fn check_renaming(
                         units::made::refuse("the program writes a member std reads".into());
                     }
                     if !differs {
+                        dump_unit(&std_cx);
                         *std_bytes.borrow_mut() = Some(units::disk::save(path, &std_cx));
                         // What a check with stubs of std's modules reads before the unit loads:
                         // this program changes nothing of std's rewrites (`shaped_by_program`).
@@ -528,6 +544,64 @@ fn check_renaming(
                 std_cx
             }
         };
+        if let Some(all) = &over {
+            let t = std::time::Instant::now();
+            *std_snap.borrow_mut() = Some(std_cx);
+            stage.set(units::Stage::App);
+            let run = rounds::run(&new_cx, &|_: &ctx::Ctx| false, &assumed, false, None);
+            let mut cx = match run {
+                Ok((cx, _, _)) => cx,
+                Err(stopped) => {
+                    for d in stopped.0 .1.iter().take(5) {
+                        eprintln!("OVER stopped: {}", d.message);
+                    }
+                    return *stopped;
+                }
+            };
+            eprintln!(
+                "OVER checked {:.0} ms, {} diags, defs {}..{}",
+                t.elapsed().as_secs_f64() * 1e3,
+                cx.diags.len(),
+                cx.unit_base,
+                cx.defs.len()
+            );
+            for d in cx.diags.iter().filter(|d| d.is_error()).take(5) {
+                eprintln!("OVER error: {}", d.message);
+            }
+            let t = std::time::Instant::now();
+            let r = &cx.unit_sums.raised;
+            eprintln!("OVER raised: fns {} slots {} throws {} demoted {} vtables {} added {} fills {} fixed {} shares {} callers {} | glue {}", r.fns.len(), r.slots.len(), r.throws.len(), r.demoted.len(), r.vtables.len(), r.added.len(), r.added_fills.len(), r.fixed.len(), r.shares.len(), r.callers.len(), cx.unit_glue.len());
+            for d in r
+                .fns
+                .keys()
+                .chain(r.throws.keys())
+                .chain(r.callers.iter())
+                .take(12)
+            {
+                eprintln!("OVER raised {}", cx.fn_info(*d).name);
+            }
+            for d in r.slots.keys().take(12) {
+                eprintln!(
+                    "OVER raised slot {}.{}",
+                    cx.iface(d.0).map_or("?".into(), |i| i.name.clone()),
+                    d.1
+                );
+            }
+            for d in cx.unit_glue.iter().take(12) {
+                eprintln!("OVER glue {}", cx.fn_info(*d).name);
+            }
+            units::modes::declared_of_raised(&mut cx);
+            cx.thaw_defs();
+            units::raised::apply(&mut cx);
+            cx.units_stage = units::Stage::Std;
+            units::finish_std(&mut cx);
+            eprintln!("OVER finished {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
+            let t = std::time::Instant::now();
+            dump_unit(&cx);
+            units::disk::save(all, &cx);
+            eprintln!("OVER saved {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
+            return ((None, vec![]), Default::default());
+        }
         // The program itself is nobody's to check now, nor its generators to run.
         if units::made::makes_only_packages() {
             return ((None, vec![]), Default::default());
@@ -616,4 +690,22 @@ fn check_renaming(
 /// parameter would get a lifetime of its own).
 fn on_cx<'m, F: Fn(&mut ctx::Ctx<'m>)>(f: F) -> F {
     f
+}
+
+/// TRIAL: every definition of a unit as text, one line each, by name (`VELT_UNITS_DUMP=<file>`).
+fn dump_unit(cx: &ctx::Ctx) {
+    let Some(to) = std::env::var_os("VELT_UNITS_DUMP") else {
+        return;
+    };
+    let mut out = String::new();
+    use std::fmt::Write;
+    for i in 0..cx.info.len() {
+        let name = match &cx.info[i] {
+            crate::defs::DefInfo::Fn(f) => f.name.clone(),
+            _ => String::new(),
+        };
+        let _ = writeln!(out, "{i} {name} INFO {:?}", cx.info[i]);
+        let _ = writeln!(out, "{i} {name} DEF {:?}", cx.defs[i]);
+    }
+    let _ = std::fs::write(to, out);
 }

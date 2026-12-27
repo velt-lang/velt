@@ -456,6 +456,8 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> LiveSet {
     cx.units_walk.facts = now;
     let set = match cx.objects.endless {
         true => FxHashSet::default(),
+        // A unit has all there is, whatever a program will reach of it.
+        false if cx.makes_unit() => (0..cx.info.len() as u32).map(DefId).collect(),
         false => walk_units_live_set(cx),
     };
     let base = program_base(cx);
@@ -547,7 +549,7 @@ pub(crate) fn walks(cx: &Ctx, d: DefId) -> bool {
 /// in any other check: every body there is the program's.
 pub(crate) fn walk_base(cx: &Ctx) -> Option<u32> {
     match cx.units_stage {
-        crate::units::Stage::App => Some(cx.unit_base),
+        crate::units::Stage::App => Some(cx.unit_base).filter(|_| !cx.makes_unit()),
         crate::units::Stage::Both if cx.program_walk && cx.both_std_end > 0 => {
             Some(cx.both_std_end)
         }
@@ -601,7 +603,7 @@ pub(crate) fn program_walk<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T 
 /// to: in a check by units, with the state the program's walk ended in, as the check's own has
 /// nothing of it ([`units_live_set`]).
 pub(in crate::body::lazy_std) fn as_walked<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T {
-    if !cx.units || cx.units_stage == crate::units::Stage::Std {
+    if !cx.units || cx.makes_unit() {
         return f(cx);
     }
     program_walk(cx, |cx| {

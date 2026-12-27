@@ -90,7 +90,7 @@ pub(crate) fn install<'m>(
     // std's unit in a check by units holds no generated module, not even one generated for a
     // std module's declarations: what it holds would then depend on what was built before
     // (`units::Order`). The app's copies of it get them, installed again for the app.
-    let std_unit = cx.units_stage == crate::units::Stage::Std;
+    let std_unit = cx.makes_unit();
     if !std_unit {
         add_sources(cx, Some(gen));
     }

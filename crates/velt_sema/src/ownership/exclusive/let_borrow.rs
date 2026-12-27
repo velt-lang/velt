@@ -71,8 +71,7 @@ pub(super) fn check_fn(
     body: &mut Block,
     out: &mut Vec<Diagnostic>,
 ) {
-    let says = col.cx.units_stage == crate::units::Stage::Std
-        && std::env::var_os("VELT_UNITS_OPEN").is_some();
+    let says = col.cx.makes_unit() && std::env::var_os("VELT_UNITS_OPEN").is_some();
     let before = says.then(|| body.clone());
     check_body(col, col.locals, shared, body, out);
     if let Some(before) = before {
@@ -311,6 +310,18 @@ pub(super) fn check_let(
         uses.push(u);
     }
     let hit = uses.into_iter().find(changes)?;
+    if std::env::var_os("VELT_LB").is_some() && locals[l.0 as usize].name == "h" {
+        eprintln!(
+            "LB {text} by_value {by_value}: {} {:?} named {} place {:?} reads {:?} at {:?} hook {}",
+            hit.text,
+            hit.access,
+            hit.named,
+            hit.place,
+            arg_stores.get(&hit.span),
+            hit.span,
+            hook_reads.contains(&hit.span)
+        );
+    }
     let name = &locals[l.0 as usize].name;
     let d = changed_while_borrowed(&hit.text, hit.access, hit.span, name, &text, at);
     Some((d, by_value))
@@ -611,7 +622,7 @@ impl<'c> crate::value_params::Calls<'c> for Checking<'c, '_> {
 /// In the check of a unit none has a name: a program's class may have a method of the name that hands
 /// its param to a function value, which only a method without a name is taken for.
 fn method_name<'c>(cx: &'c crate::ctx::Ctx, callee: &Callee, args: &[Expr]) -> Option<&'c str> {
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.makes_unit() {
         return None;
     }
     let iface = |d, slot: &u32| {
