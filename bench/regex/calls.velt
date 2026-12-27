@@ -1,0 +1,48 @@
+// One regex per loop. Vary only the capture boundaries, keeping the language the same.
+// calls METHOD WIDTH POSITION GROUPS ITERATIONS (calls.py).
+function main() {
+  const method = process.argv[2];
+  const width = parseInt(process.argv[3]);
+  const where = process.argv[4];
+  const groups = process.argv[5];
+  const count = parseInt(process.argv[6]);
+  const digits = "2024-12";
+  const pad = "x".repeat(width - digits.length);
+  const s =
+    where == "issue"
+      ? "the year 2024 and 1999, then 7 more and 12-34".repeat(4)
+      : where == "early" ? digits + pad : where == "late" ? pad + digits : "x".repeat(width);
+  const pattern =
+    groups == "none"
+      ? "\\d+-?\\d*"
+      : groups == "one"
+        ? "(\\d+)-?\\d*"
+        : groups == "named"
+          ? "(?<year>\\d+)-?\\d*"
+          : groups == "four" ? "((\\d+)(-?)(\\d*))" : "(\\d+)-?(\\d*)";
+  const re = new RegExp(pattern, method == "matchG" || method == "matchAll" ? "g" : "");
+  let sum = 0;
+  if (method == "exec") {
+    for (let i = 0; i < count; i++) {
+      const m = re.exec(s);
+      if (m != null) {
+        sum += m[0].length + m.index;
+      }
+    }
+  } else if (method == "search") {
+    for (let i = 0; i < count; i++) {
+      sum += s.search(re) as number;
+    }
+  } else if (method == "matchAll") {
+    for (let i = 0; i < count; i++) {
+      for (const m of s.matchAll(re)) {
+        sum += m.index;
+      }
+    }
+  } else {
+    for (let i = 0; i < count; i++) {
+      sum += (s.match(re) ?? []).length;
+    }
+  }
+  console.log(sum);
+}
