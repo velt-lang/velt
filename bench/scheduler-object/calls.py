@@ -15,7 +15,8 @@ work = runs.work
 
 def profile(name, path):
     out = work / (name + ".calls")
-    if out.exists() and "totals:" in out.read_text():
+    log = work / (name + ".call-log")
+    if out.exists() and "totals:" in out.read_text() and "panic:" not in log.read_text():
         return
     sym = work / (path.name + ".sym")
     objects = [Path(str(path) + ".entry.o"), *sorted(work.glob(path.name + ".cgu*.o")),
@@ -26,17 +27,17 @@ def profile(name, path):
     subprocess.run(["cc", "-pie", "-Wl,--gc-sections", *objects,
                     runs.root / "install/lib/libvelt_support.a", "-lm", "-pthread", "-ldl",
                     "-o", sym], check=True)
-    with (work / (name + ".call-log")).open("wb") as stream:
+    with log.open("wb") as stream:
         subprocess.run(["timeout", "-k5", "600", "valgrind", "--tool=callgrind",
                         "--callgrind-out-file=" + str(out), str(sym)],
-                       cwd=work, stdout=stream, stderr=stream, check=True)
+                       env=runs.run_env(name), cwd=work, stdout=stream, stderr=stream, check=True)
 
 
 def aggregate():
     total = Counter()
     for path in sorted(work.glob("*.calls")):
         data = path.read_text()
-        if "totals:" not in data:
+        if "totals:" not in data or "panic:" in path.with_suffix(".call-log").read_text():
             continue
         symbols = {}
         callee = ""

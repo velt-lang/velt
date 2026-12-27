@@ -19,13 +19,13 @@ inputs = dict(readfile="small/readfile.velt", wordfreq="small/wordfreq.velt",
 
 
 def env(arm, home, ir=None):
-    trial = "B" if arm in ("B", "split", "auto", "fast", "hot", "wide") else "base"
+    trial = "B" if arm in ("B", "split", "auto", "fast", "hot", "wide", "solo") else "base"
     e = dict(os.environ, VELT_HOME=str(home), VELT_BUILD_CACHE=str(home / "cache"),
              VELT_BUILD_STAMP="off", VELT_CACHE_WARM="off", VELT_NATIVE_FROM_SOURCE="1",
              VELT_CLANG=str(root / "clang.sh"), VELT_TRIAL=trial)
     if arm == "auto":
         e.update(VELT_UNITS="auto")
-    if arm in ("hot", "wide"):
+    if arm in ("hot", "wide", "solo"):
         e.update(HOT_IN=str(root / ("hooks-" + arm)))
     if ir:
         ir.mkdir(parents=True, exist_ok=True)
@@ -68,6 +68,9 @@ def warm(split=False):
 
 
 def row(name, arms, n):
+    if "solo" in arms:
+        import facts
+        facts.verify(name)
     results = {a: ([], []) for a in arms}
     for i in range(-1, n):
         for a in arms[i % len(arms):] + arms[:i % len(arms)]:
@@ -136,7 +139,7 @@ def warmed(arm):
 
 
 def compiler(arm):
-    if arm in ("fast", "hot", "wide"):
+    if arm in ("fast", "hot", "wide", "solo"):
         return root / arm / "bin/veltc"
     if arm == "old":
         return old

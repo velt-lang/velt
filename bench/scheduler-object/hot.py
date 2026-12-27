@@ -37,7 +37,7 @@ def prepare(src, dest):
     text = src.read_text()
     bodies = {k: v for v, k in re.findall(
         r'^(define [^@\n]+(' + symbols + r')\(.*?^\})', text, re.S | re.M)}
-    wide = dest.name == "hooks-wide"
+    wide = dest.name in ("hooks-wide", "hooks-solo")
     validate(bodies, wide)
     globals_ = {k: v for v, k in re.findall(
         r'^((' + symbols + r') = [^\n]*)', text, re.M)}

@@ -71,6 +71,12 @@ def requests(p, name, count, log):
     return elapsed * 1e6 / (count - 100)
 
 
+def run_env(name):
+    if name == "timers_churn_yield":
+        return dict(os.environ, VELT_THREADS="4")
+    return os.environ
+
+
 def sample(name, path, cg=False, count=1100):
     tag = f"{path.name}-{count}" if name in servers else path.name
     capture = work / (tag + ".cg")
@@ -82,7 +88,8 @@ def sample(name, path, cg=False, count=1100):
     log = work / (tag + (".cg.txt" if cg else ".txt"))
     with log.open("wb") as stream:
         start = time.perf_counter()
-        p = subprocess.Popen(cmd, start_new_session=True, cwd=work, stdout=stream, stderr=stream)
+        p = subprocess.Popen(cmd, start_new_session=True, cwd=work, stdout=stream, stderr=stream,
+                             env=run_env(name))
         assert p.pid > 1
         try:
             if name in servers:

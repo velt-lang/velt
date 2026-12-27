@@ -84,3 +84,38 @@ The lines containing `STD-BODY` give the module path and function name.
 Clang traces are replayed separately three times. Each pass with a named function
 is charged to its module once. The figures include inlined bodies at their callers
 and exclude passes that cannot be assigned to a function.
+
+## Imports by size
+
+The rule experiment starts with the same IR as the clean -O3 pair. It uses
+`opt -passes=mem2reg,simplifycfg` to count instructions only. The wrapper gives
+clang the original bodies. Every directly referenced definition under the
+limit is available for inlining. At each subsequent call depth the budget
+falls to three quarters of its previous value. Local names that can now be
+referenced across modules have hidden visibility in the object. The program
+gets no extra definition of mutable data. The harness checks which half of
+the pair was linked before taking an instruction count.
+
+After the preceding measurements use the following commands.
+
+```sh
+bash speed.sh rule
+LIMITS=320 python3 rule.py chan_wake
+python3 rule.py
+bash memory.sh
+python3 size.py B fast hot
+```
+
+The single-worker group excludes `timers_churn_yield`, which pins work to
+workers 1, 2 and 3. Use four workers for that separate probe. For a build
+count run `chmod +x cgclang.sh` and `python3 count.py chat old base B`.
+This counts the compiler process and the pinned clang invocations separately.
+It serializes clang under Cachegrind. The linker and Python are outside those
+counts. Preserve the warmed SQLite artifacts when copying both trees.
+
+To see the facts the full program notes, use `python3 facts.py chan_wake
+channel_pipeline http_hello` and `python3 test_facts.py`. The control
+`python3 break_facts.py` removes the check and must fail. These probes are
+compile-only and use a separate std copy. The `solo` object experiment was
+rejected by the object compiler because it reads a fact that is off. No
+specialized object from it is usable.

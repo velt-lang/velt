@@ -11,7 +11,11 @@ if [[ -n ${IR_DIR:-} && " $* " == *" -x ir "* && " $* " == *" - "* ]]; then
         sed -i '/^attributes /s/ minsize optsize//g' "$f.ll"
         if [[ -n ${HOT_OUT:-} ]]; then
             python3 "$D/hot.py" prep "$f.ll" "$HOT_OUT"
+        elif [[ -n ${IMPORT_OUT:-} ]]; then
+            python3 "$D/imports.py" prepare "$f.ll" "$IMPORT_OUT"
         fi
+    elif [[ -n ${IMPORT_LIMIT:-} ]]; then
+        python3 "$D/imports.py" inject "$f.ll" "$IMPORT_IN" "$IMPORT_LIMIT"
     elif [[ -n ${HOT_IN:-} ]] && grep -qE 'velt_hook_sched_(box|start)"' "$f.ll"; then
         python3 "$D/hot.py" inject "$f.ll" "$HOT_IN"
     fi

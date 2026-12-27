@@ -7,6 +7,7 @@ import sys
 
 from build import compiler, env, root, run
 import runs
+import facts
 
 signal.signal(signal.SIGALRM, runs.expired)
 arm = sys.argv[1]
@@ -17,6 +18,8 @@ pair = next((root / arm / "lib/hooks").glob("*/lang_hooks_sched.o")).read_bytes(
 assert pair.startswith(b"veltpair")
 plain = pair[16:16 + int.from_bytes(pair[8:16], "little")]
 for name in sys.argv[2:] or ("await_deep", "fanout_all", "chan_wake"):
+    if arm == "solo":
+        facts.verify(name)
     src = runs.rows[name]
     path = runs.work / (name + "-" + arm)
     e = env(arm, home, root / ("ir-" + path.name))
