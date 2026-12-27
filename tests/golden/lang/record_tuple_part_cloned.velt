@@ -1,0 +1,20 @@
+// check: no leaks
+// The same tuple cloned by `structuredClone` and taken out by a pattern.
+type P = { c: string; n?: number };
+type D = { list: [P | null, number]; tag?: string };
+const raw: any = JSON.parse('{"list":[{"c":"x","z":1},7]}');
+const d = raw as D;
+d.tag = "t";
+raw.list[0].c = "y";
+const list = structuredClone(d.list);
+const { list: l2, ...rest } = d;
+console.log(
+  JSON.stringify(d.list),
+  JSON.stringify(list),
+  l2[0]?.c,
+  JSON.stringify(rest),
+  JSON.stringify(raw),
+);
+const copy = list;
+raw.list[0] = null;
+console.log(d.list[0] === null, copy[0]?.c, d === raw);

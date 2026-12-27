@@ -4,13 +4,15 @@
 //! also with many locals held across it.
 
 use super::super::{DONE, PLACEHOLDER};
-use super::flow::{live_in_at, maybe_written, Bits, Susp, Universe, WORDS};
+use super::flow::{live_in_at, maybe_written, Accesses, Bits, Susp, Universe, WORDS};
 use super::overlap::{interference, interference_reference, LIVE_VISITS, ROW_UNIONS};
 use crate::lower::successors;
 use crate::vir::{
     BasicBlock, BlockId, Callee, Const, FuncId, Function, Linkage, Local, LocalDecl, Operand,
     Place, Proj, Rvalue, Stmt, Terminator, Ty,
 };
+
+mod many_awaits;
 
 fn func(locals: usize, blocks: Vec<BasicBlock>) -> Function {
     let decl = |ty| LocalDecl {
@@ -173,7 +175,7 @@ fn per_local_liveness_matches_the_dense_fixpoint() {
         let f = random_fn(seed, 1 + seed as usize % 23, 2 + seed as usize % 70);
         let all: Vec<usize> = (0..f.blocks.len()).collect();
         assert_eq!(
-            live_in_at(&f, &all, &Bits::new(f.locals.len())),
+            live_in_at(&f, &Accesses::of(&f), &all, &Bits::new(f.locals.len())),
             dense_liveness(&f),
             "seed {seed}"
         );
@@ -184,7 +186,7 @@ fn per_local_liveness_matches_the_dense_fixpoint() {
 fn liveness_is_reported_only_for_the_queried_blocks() {
     let f = random_fn(7, 20, 30);
     let full = dense_liveness(&f);
-    let got = live_in_at(&f, &[3, 11], &Bits::new(f.locals.len()));
+    let got = live_in_at(&f, &Accesses::of(&f), &[3, 11], &Bits::new(f.locals.len()));
     for (b, live) in got.iter().enumerate() {
         let want = if b == 3 || b == 11 { &full[b][..] } else { &[] };
         assert_eq!(live, want, "block {b}");
@@ -242,7 +244,7 @@ fn maybe_written_matches_the_edge_fixpoint() {
         };
         let mut all = Bits::new(n);
         (0..n).for_each(|l| all.set(l));
-        let got = maybe_written(&f, &s, &Universe::of_set(n, &all));
+        let got = maybe_written(&f, &Accesses::of(&f), &s, &Universe::of_set(n, &all));
         let got: Vec<Vec<usize>> = got.iter().map(|b| b.iter().collect()).collect();
         assert_eq!(got, edge_fixpoint_written(&f, &s), "seed {seed}");
     }
@@ -267,7 +269,10 @@ fn maybe_written_over_a_subset_is_the_full_analysis_restricted() {
             }
         }
         let (ua, us) = (Universe::of_set(n, &all), Universe::of_set(n, &sub));
-        let (wa, ws) = (maybe_written(&f, &s, &ua), maybe_written(&f, &s, &us));
+        let (wa, ws) = (
+            maybe_written(&f, &Accesses::of(&f), &s, &ua),
+            maybe_written(&f, &Accesses::of(&f), &s, &us),
+        );
         for b in 0..nb {
             for l in sub.iter() {
                 let i = us.index(l).unwrap();
@@ -496,9 +501,9 @@ fn interference_matches_all_pairs_over_the_swept_liveness() {
         (0..n)
             .filter(|l| seed % 3 == 0 && l % 4 == 2)
             .for_each(|l| starts.set(l));
-        let pts = super::pts::points_to(&f);
-        let got = interference(&f, &pts, &spilled, &s, &starts);
-        let want = interference_reference(&f, &pts, &spilled, &s, &starts);
+        let pts = super::pts::points_to(&f, &Accesses::of(&f));
+        let got = interference(&f, &Accesses::of(&f), &pts, &spilled, &s, &starts);
+        let want = interference_reference(&f, &Accesses::of(&f), &pts, &spilled, &s, &starts);
         for a in 0..n {
             for b in 0..n {
                 assert_eq!(
