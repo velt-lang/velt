@@ -143,3 +143,48 @@ function main() { console.log(text(new P()), run([1])); }
         "{whole}"
     );
 }
+
+/// Two classes of one name, in two functions or two files, of which the second alone is lowered: the
+/// first one's `<toString>` takes the second's number when a closure is added, and has another name.
+#[test]
+fn classes_of_one_name_are_told_apart_when_their_numbers_move() {
+    let class = |text: &str| {
+        format!(
+            "class P {{ toString(radix?: number): string {{ return `{text}${{radix ?? 0}}`; }} }}"
+        )
+    };
+    let first = "const p = new P(); return p.toString(2).length;";
+    let second = "const l: P[] = [new P()]; return `${l}` + l.join();";
+    let rest = "function apply(f: (x: number) => number, x: number): number { return f(x); }
+function run(xs: number[]): number {
+  const one = apply((x) => x + xs.length, 2);
+  return one;
+}
+function main() { console.log(first(), second(), run([1])); }
+";
+    let (a, b) = (class("a"), class("b"));
+    let nested = format!(
+        "function first(): number {{ {a} {first} }}\nfunction second(): string {{ {b} {second} }}\n{rest}"
+    );
+    let main =
+        format!("import {{ first }} from \"./a\";\nimport {{ second }} from \"./b\";\n{rest}");
+    let a = format!("{a}\nexport function first(): number {{ {first} }}\n");
+    let b = format!("{b}\nexport function second(): string {{ {second} }}\n");
+    for files in [
+        vec![("main.velt", nested.as_str())],
+        vec![("main.velt", main.as_str()), ("a.velt", &a), ("b.velt", &b)],
+    ] {
+        let mut d = Differential::start(&files).expect("builds");
+        let added = files[0].1.replace(
+            "  return one;",
+            "  const two = apply((x) => x * 2 + xs.length, one);\n  return two;",
+        );
+        let out = d.reload(&[("main.velt", &added)]);
+        assert!(matches!(out, Reload::Warm), "{out:?}");
+        let whole = d.whole.clone().unwrap_or_default();
+        assert!(
+            whole.contains("a function made after the bodies"),
+            "{whole}"
+        );
+    }
+}
