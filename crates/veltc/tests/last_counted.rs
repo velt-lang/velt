@@ -78,8 +78,6 @@ fn a_second_debug_build_lowers_the_program_once() {
     assert_eq!(run(dir, SHARED), ("1 1\n".into(), 1));
     // Edits that share nothing new: what the version before counted stays counted.
     assert_eq!(run(dir, ALONE), ("2\n".into(), 1));
-    // The closure is new: what a collection looks through is known after a pass.
-    assert_eq!(run(dir, SHARED), ("1 1\n".into(), 2));
     assert_eq!(run(dir, SHARED), ("1 1\n".into(), 1));
 }
 
@@ -175,7 +173,8 @@ fn a_second_build_gives_the_code_of_the_first() {
                 .output()
                 .unwrap();
             lowerings(&out);
-            std::fs::read(dir.path().join("out.o")).unwrap()
+            let object = if cfg!(windows) { "out.obj" } else { "out.o" };
+            std::fs::read(dir.path().join(object)).unwrap()
         };
         let first = object();
         assert!(object() == first, "{program}: another code");
@@ -270,8 +269,10 @@ fn a_part_of_std_the_program_has_left_stays_for_one_build() {
         let (printed, large, _) = build(dir, &app, to);
         let (first, size, passes) = build(dir, &format!("new{i}"), to);
         assert_eq!(printed, first);
-        // In bytes: how large the rest is depends on the support library's debug information.
-        assert!(large > size + 50_000, "{large} for {size}: nothing to end");
+        // In bytes: how large the rest is depends on the support library's debug information. The
+        // code the edits leave is 580,000, 140,000 and 31,000 bytes, and on Windows the program
+        // grows by the code alone: its symbols and debug information stand beside it.
+        assert!(large > size + 20_000, "{large} for {size}: nothing to end");
         assert_eq!(build(dir, &app, to), (first.clone(), size, passes));
         // And that build leaves a start again.
         assert_eq!(build(dir, &app, to), (first, size, 1));
@@ -418,8 +419,13 @@ fn a_chain_of_edits_prints_what_first_builds_print() {
         assert!(size * 100 <= least * 105, "step {step}: {size} for {least}");
         once += usize::from(edit.2 == 1);
     }
-    // Not the edits that add a closure, half of them: a collection looks through it.
-    assert!(once >= 20, "{once} of 60 builds lowered the program once");
+    assert!(once >= 30, "{once} of 60 builds lowered the program once");
+}
+
+/// The object [`build`] made: beside the executable, `main.exe.o`, on Windows `main.obj`.
+fn object(dir: &Path, app: &str) -> Vec<u8> {
+    let named = ["main.exe.o", "main.obj"].map(|n| dir.join(app).join(n));
+    std::fs::read(named.iter().find(|p| p.exists()).unwrap()).unwrap()
 }
 
 /// What the version before had more: a cycle a closure is on, functions and objects held as `any`, a
@@ -469,19 +475,14 @@ fn programs_built_after_another_version_print_what_first_builds_print() {
             let src =
                 std::fs::read_to_string(goldens.join(program).with_extension("velt")).unwrap();
             s.spawn(move || {
-                // Beside the executable: `main.exe.o`, on Windows `main.o`.
-                let object = |app: &str| {
-                    let named = ["main.exe.o", "main.o"].map(|n| dir.join(app).join(n));
-                    std::fs::read(named.iter().find(|p| p.exists()).unwrap()).unwrap()
-                };
                 // At one path, which the code has.
                 let app = format!("app{i}");
                 let first = build(dir, &app, &src).0;
-                let code = object(&app);
+                let code = object(dir, &app);
                 build(dir, &app, &format!("{src}{MORE}"));
                 assert_eq!(build(dir, &app, &src).0, first, "{program}");
                 assert_eq!(build(dir, &app, &src).0, first, "{program}");
-                assert!(object(&app) == code, "{program}: another code");
+                assert!(object(dir, &app) == code, "{program}: another code");
             });
         }
     });
