@@ -17,6 +17,7 @@
 
 pub mod c_headers;
 pub mod contents;
+pub mod file_state;
 pub mod git;
 pub mod graph;
 pub mod host;

@@ -1,0 +1,3 @@
+[{"c":"y","z":1},8]true {"list":[{"c":"y","z":1},8],"tag":"t"}
+true {"list":[null,8],"tag":"t"}
+{"list":[{"c":"new","n":2},1],"tag":"t"} 2

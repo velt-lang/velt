@@ -1,0 +1,2 @@
+structured_clone_record_named_members.velt:13:29
+error: `structuredClone` cannot copy a value of type `unknown` (inside `Meta`)

@@ -29,15 +29,7 @@ impl Cx<'_> {
         if !self.needs_drop(t) {
             return false;
         }
-        let any = match self.program_disposes {
-            Some(any) => any,
-            None => {
-                let any = self.program_has_dispose(o);
-                self.program_disposes = Some(any);
-                any
-            }
-        };
-        if !any || self.drop_runs_no_code(t) {
+        if !self.program_has_ends(o) || self.drop_runs_no_code(t) {
             return false;
         }
         // In code shared by several types, one answer has to do for all of them.
@@ -108,6 +100,18 @@ impl Cx<'_> {
 
     pub(super) fn in_std(&self, f: &hir::FnDef) -> bool {
         (self.locs.as_ref()).is_some_and(|l| l.is_std(f.span))
+    }
+
+    /// [`program_has_dispose`](Self::program_has_dispose), asked once.
+    pub(super) fn program_has_ends(&mut self, o: Overview<'_>) -> bool {
+        match self.program_disposes {
+            Some(any) => any,
+            None => {
+                let any = self.program_has_dispose(o);
+                self.program_disposes = Some(any);
+                any
+            }
+        }
     }
 
     /// Has the program a class or struct whose drop runs such code, or a generator?

@@ -79,8 +79,8 @@ pub struct CBuildRequest<'a> {
 pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     let name = &req.manifest.package.name;
     let _lock = lock_bundle(req.out)?;
-    let key = key(&req)?;
     let key_file = req.out.with_extension("key");
+    let key = current_key(&req, &|path| std::fs::read(path))?;
     let recorded = std::fs::read_to_string(&key_file).ok();
     if recorded.as_deref() == Some(key.as_str()) {
         if let Ok(lib) = NativeLib::open(req.out, req.origin.clone()) {
@@ -165,11 +165,49 @@ fn clean(dir: &Path) -> Result<(), String> {
     }
 }
 
+/// The [`key`] of `req` now. Beside the bundle's is kept what it was made of with each file's state
+/// (its size and times, [`crate::file_state`]) for its contents: while that is the same, the files
+/// (sqlite's are 10 MB, asked for by every build, one with nothing changed too) aren't read again.
+fn current_key(
+    req: &CBuildRequest,
+    read: &dyn Fn(&Path) -> std::io::Result<Vec<u8>>,
+) -> Result<String, String> {
+    let of_states = || {
+        key(req, &|path| {
+            let state = crate::file_state::of(path);
+            state.map(String::into_bytes).ok_or_else(String::new)
+        })
+        .ok()
+    };
+    let states_file = req.out.with_extension("states");
+    let states = of_states();
+    let known = std::fs::read_to_string(&states_file).unwrap_or_default();
+    if let (Some(states), Some((of, key))) = (&states, known.trim_end().split_once(' ')) {
+        if of == states && key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(key.to_string());
+        }
+    }
+    let found = key(req, &|path| {
+        read(path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))
+    })?;
+    // Not of files that changed while they were read. Not written: they are read again next time.
+    if let Some(states) = states.filter(|s| of_states().as_ref() == Some(s)) {
+        if let Some(dir) = states_file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = crate::json_file::write_atomic(&states_file, &format!("{states} {found}\n"));
+    }
+    Ok(found)
+}
+
 /// A hash of everything a bundle is built from: this build's flags and zig's version, the target,
 /// the package's name and version, each library's name, sources, definitions, crate, include
 /// directories and links for the target, and every file under `native/`, whichever of them the
-/// sources include; for each crate, the versions of cargo and rustc that build it.
-fn key(req: &CBuildRequest) -> Result<String, String> {
+/// sources include, as `read` gives it; for each crate, the versions of cargo and rustc that build it.
+fn key(
+    req: &CBuildRequest,
+    read: &dyn Fn(&Path) -> Result<Vec<u8>, String>,
+) -> Result<String, String> {
     let mut h = Sha256::new();
     let mut add = |bytes: &[u8]| {
         h.update((bytes.len() as u64).to_le_bytes());
@@ -225,17 +263,11 @@ fn key(req: &CBuildRequest) -> Result<String, String> {
     // velt.h's functions are inline: a library built against one copy of it has its table's
     // layout compiled in.
     if let Some(dir) = req.velt_h {
-        let path = dir.join(VELT_H);
-        let bytes =
-            std::fs::read(&path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
-        add(&bytes);
+        add(&read(&dir.join(VELT_H))?);
     }
     for file in native_files(req.root)? {
         add(file.as_bytes());
-        let path = req.root.join(&file);
-        let bytes =
-            std::fs::read(&path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
-        add(&bytes);
+        add(&read(&req.root.join(&file))?);
     }
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
