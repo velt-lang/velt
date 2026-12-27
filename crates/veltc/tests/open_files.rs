@@ -54,31 +54,46 @@ fn waiting(limit: Option<libc::rlim_t>) -> (usize, Vec<i32>, String) {
 
 /// The size of the table of `child`, and the files it has open.
 fn table(child: &Child) -> (usize, Vec<i32>) {
-    let of = format!("/proc/{}", child.id());
-    let status = std::fs::read_to_string(format!("{of}/status")).unwrap();
-    let size = (status.lines())
-        .find_map(|l| l.strip_prefix("FDSize:"))
-        .unwrap();
-    let open = std::fs::read_dir(format!("{of}/fd")).unwrap();
+    (size_of(child.id()), files_of(child.id()))
+}
+
+/// The files the process `id` has open.
+fn files_of(id: u32) -> Vec<i32> {
+    let open = std::fs::read_dir(format!("/proc/{id}/fd")).unwrap();
     let number = |e: std::io::Result<std::fs::DirEntry>| e.unwrap().file_name();
     let open = open.map(|e| number(e).to_str().unwrap().parse().unwrap());
-    (size.trim().parse().unwrap(), open.collect())
+    open.collect()
+}
+
+/// The size of the table of the process `id`.
+fn size_of(id: u32) -> usize {
+    let status = std::fs::read_to_string(format!("/proc/{id}/status")).unwrap();
+    let size = (status.lines()).find_map(|l| l.strip_prefix("FDSize:"));
+    size.unwrap().trim().parse().unwrap()
 }
 
 #[test]
 fn the_table_is_large_from_the_start() {
     let (size, open, _) = waiting(None);
     assert!(size >= 256, "room for {size} files");
-    // What made it large is closed again.
-    assert!(open.iter().all(|&n| n < 64), "{open:?}");
+    // What made it large is closed again. (Files of this process may be open there too.)
+    let own = files_of(std::process::id());
+    let left: Vec<_> = (open.iter().filter(|n| **n >= 64 && !own.contains(n))).collect();
+    assert!(left.is_empty(), "{left:?} of {open:?}, {own:?} here");
 }
 
-/// A limit under it takes what there is, without a word.
+/// A limit under it takes what there is, without a word. (The build begins with a table of the size
+/// this process has, where that has many files open.)
 #[test]
 fn a_low_limit_is_no_error() {
+    let own = size_of(std::process::id());
     for limit in [64, 256] {
         let (size, _, said) = waiting(Some(limit));
-        assert!(size <= limit as usize, "room for {size} files of {limit}");
+        let most = own.max(limit as usize);
+        assert!(
+            size <= most,
+            "room for {size} files of {limit}, {own} before"
+        );
         assert!(
             !said.contains("error") && !said.contains("warning"),
             "{said}"

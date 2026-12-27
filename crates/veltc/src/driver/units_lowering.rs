@@ -92,7 +92,8 @@ pub(super) fn load_check(
     opts: &BuildOptions,
     scope: &mut CheckScope,
 ) -> Result<velt_loader::Loaded, BuildError> {
-    if sess.generator_build || scope.units || !all_std::auto(false) || all_std::wanted() {
+    let whole = sess.generator_build || scope.modules_read;
+    if whole || scope.units || !all_std::auto(false) || all_std::wanted() {
         return super::load_modules(sess, opts, scope);
     }
     let by_units = all_std::auto_units(scope.clone());

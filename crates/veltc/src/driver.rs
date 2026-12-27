@@ -103,6 +103,9 @@ pub struct CheckScope {
     pub whole: Option<Box<CheckScope>>,
     /// Nothing lowers the checked program (`velt check`: `velt_sema::CheckOptions::check_only`).
     pub check_only: bool,
+    /// The loaded modules are read after the check ([`check_with_modules`]). Such a check never goes
+    /// by units: std's modules may be stubs then, without the items a second look at them needs.
+    pub modules_read: bool,
 }
 
 /// What a successful build produced.
@@ -710,8 +713,10 @@ pub fn check_with_modules(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(loader::Loaded, Result<(), BuildError>), BuildError> {
+    let mut scope = scope.whole.as_deref().unwrap_or(scope).clone();
+    scope.modules_read = true;
     on_pipeline_thread(sess, |sess| {
-        recover::check_recovering_loaded(sess, opts, scope)
+        recover::check_recovering_loaded(sess, opts, &scope)
     })
 }
 

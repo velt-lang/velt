@@ -392,6 +392,7 @@ fn std_scope(
         std_stubs: false,
         whole: None,
         check_only: true,
+        modules_read: false,
     };
     Ok((opts, scope, vec![]))
 }
@@ -477,6 +478,7 @@ fn package_scope() -> Result<(PathBuf, CheckScope, Vec<Vec<PathBuf>>), String> {
         std_stubs: false,
         whole: None,
         check_only: true,
+        modules_read: false,
     };
     Ok((input, scope, same_path))
 }
