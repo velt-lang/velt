@@ -513,9 +513,15 @@ pub(crate) fn answer_statics(cx: &mut Ctx, classes: &[DefId]) {
     let (found, rest): (Vec<_>, Vec<_>) =
         (all.into_iter()).partition(|l| classes.contains(&l.class));
     cx.literal_hosts.unanswered = rest;
+    let mut made = vec![];
     for late in found {
-        finish_class_object(cx, &late);
+        if finish_class_object(cx, &late) {
+            // The walk over the live code may have read the object as it was.
+            crate::body::lazy_std::walk_again(cx, late.global);
+            made.push(late.global);
+        }
     }
+    crate::body::lazy_std::walk_bodies_again(cx, made);
     cx.fn_value_depth = depth;
 }
 
