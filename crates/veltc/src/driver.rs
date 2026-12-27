@@ -675,23 +675,29 @@ pub fn check_with(
     on_pipeline_thread(sess, |sess| recover::check_recovering(sess, opts, scope))
 }
 
-/// [`check_with`], with what the check looked at, as a stamped build notes it: for `velt check`,
-/// which keeps its answer until something of that changes (`commands/check_kept.rs`).
+/// [`check_with`], with what the check looked at, as a stamped build notes it, and separately the
+/// project files (manifests, lockfile, workspace) it noted: for `velt check`, which keeps its answer
+/// until something of that changes, but not when a project file changed near the run's start
+/// (`commands/check_kept.rs`).
 pub fn check_noted(
     sess: &mut Session,
     opts: &BuildOptions,
     scope: &CheckScope,
-) -> (Result<(), BuildError>, vpm::probe::Seen) {
+) -> (Result<(), BuildError>, vpm::probe::Seen, vpm::probe::Seen) {
     let mut seen = vpm::probe::Seen::default();
+    let mut project = vpm::probe::Seen::default();
     let checked = on_pipeline_thread(sess, |sess| {
         let (checked, noted) = vpm::probe::record(|| {
-            stamp::note_project(opts);
+            // The project files on their own, then folded back in so the stamp still has them.
+            let (_, noted) = vpm::probe::record(|| stamp::note_project(opts));
+            vpm::probe::merge(noted.clone());
+            project = noted;
             recover::check_recovering(sess, opts, scope)
         });
         seen = noted;
         checked
     });
-    (checked, seen)
+    (checked, seen, project)
 }
 
 /// [`check_with`] that also returns the loaded modules, for a lint of them (`velt check
