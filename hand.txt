@@ -1,0 +1,12 @@
+THE PACKAGES' SWITCH BY HAND, for the downloaded velt of the trial run (about 5 minutes). No variables set, not in CI, on mains.
+1. velt new app --template api   then   cd app   (package.velt must name http-server with  tag: "v…",  the downloaded velt's release; from a branch build it says branch: "main" and then no package goes into the unit: say so and stop).
+2. PowerShell:  $env:VELT_UNITS_SAY=1     macOS:  export VELT_UNITS_SAY=1
+3. velt build            expect "no unit on disk with the program's packages" and at the end "making the unit in the background" (or why not: memory, battery). The prompt comes back at once.
+4. Wait 15 s. In the build cache (velt doctor says where), folder v5/std-unit/own: one *.unit with a '-' in its name, about 26 MB; no *.tmp, no *.mark; no velt or veltc process left.
+5. Add a line console.log("x"); to src/main.velt; velt build          expect "std's unit loaded from disk", nothing of "no unit on disk", nothing being made. Time it, five times with another edit each.
+6. The same five edits with VELT_UNITS_PACKAGES=off: the times beside those of 5 (Linux: 943 against 1,104 ms).
+7. Write a type error into src/server.velt; velt check: the error once, the same words with VELT_UNITS=off. Take it out: no error.
+8. velt run, one request to it, the answer; stop it.
+9. Delete the *-*.unit, start two  velt build  at once: both right, one maker, step 4 holds again.
+10. Close the terminal window right after a build that starts a maker: the unit is there 15 s later all the same (or none and no *.tmp: say which).
+Send: velt --version, machine, the lines of 3 and 5, the times of 5 and 6, and whatever wasn't as written here.

@@ -1,0 +1,12 @@
+Scripts for trying the packages' unit (#7760) and for comparing answers of two compilers (#7747).
+They expect everything under /home/user/r (R in env.sh); nothing here is meant for main.
+env.sh     environment of all of them (lines for tools that aren't there can go)
+lay3.sh    <worktree> <cargo dir> <profile dir> <out>: a toolchain as scripts/package.sh lays it out. Needs the
+           0.6.0 download in $R/v6/dl, libvelt_support.a in $R/keep. For the trial take out  --package http-server=...
+trial.sh   the ten steps of hand.txt on Linux: toolchain in pay/trel, home pay/th
+hand.txt   the same steps for a person on Windows or macOS
+q3.sh      the tests of the rule which packages count
+oc/one.sh  <program>: VIR of tmp/v.main against tmp/v.new; "same" or DIFF ("rc 124" is its timeout: run it again)
+oc/list2   the programs
+pay/rows.py  times of three toolchains in turn
+pay/gitconfig  velt's repository from a clone in pay/ours that has the tags
