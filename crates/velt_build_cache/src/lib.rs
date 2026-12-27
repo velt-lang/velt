@@ -14,7 +14,8 @@
 //!   counted as the disk space its files take (whole blocks). A hit marks its entry used (at
 //!   most once per [`TOUCH_EVERY`]), and [`Cache::collect_garbage_if_due`], called when a build or
 //!   check ends, removes the entries used least recently once the cache outgrows the limit, down
-//!   to three quarters of it, and the directories of other layout versions. The processes sharing
+//!   to three quarters of it, and the directories of other layout versions. Under the limit a build
+//!   looks at no entry, however many there are, but for one look a day. The processes sharing
 //!   the cache count together what they store (`limit`). The limit holds between builds: one that
 //!   runs may take the cache past it, and what it stored last is the last to go.
 //! - Ownership: the root holds a [`MARKER`] (`CACHEDIR.TAG`, which backup tools skip) from the
@@ -27,6 +28,7 @@
 //! Nothing here can fail a build: an entry that cannot be read is a miss, and one that cannot be
 //! written is just not cached.
 
+mod collect;
 mod files;
 mod form;
 mod hosts;
@@ -67,8 +69,6 @@ pub const TOUCH_EVERY: Duration = Duration::from_secs(60 * 60);
 /// A file entry whose path was handed out ([`Cache::path_of`]) this recently is not collected: the
 /// build that asked may still have to link it.
 pub const HANDED_OUT: Duration = Duration::from_secs(60 * 60);
-/// How often [`Cache::collect_garbage_if_due`] looks at the cache's size.
-const GC_EVERY: Duration = Duration::from_secs(60 * 60);
 /// What `gc-stamp` holds; its time is the last collection's. Not empty: on Windows, writing
 /// nothing over an empty file leaves its time as it was, and every later build collected.
 const STAMP: &[u8] = b"collected
@@ -158,6 +158,9 @@ pub struct Cache {
     /// How many [`Batch`]es are open: while any is, small entries are written when the last
     /// closes.
     batches: AtomicUsize,
+    /// The files of large and file entries looked at.
+    #[cfg(test)]
+    looked_at: AtomicU64,
 }
 
 /// An open batch of writes ([`Cache::batch`]): the last one dropped writes what they held.
@@ -195,6 +198,8 @@ impl Cache {
             home: false,
             marked: Default::default(),
             batches: AtomicUsize::new(0),
+            #[cfg(test)]
+            looked_at: AtomicU64::new(0),
         }
     }
 
@@ -314,7 +319,7 @@ impl Cache {
         }
         // A new cache's count starts with it; one without a count is measured.
         if !self.dir.exists() {
-            limit::start(&self.dir);
+            limit::start(&self.dir, true);
         }
         let marker = self.root.join(MARKER);
         if marker.exists() {
@@ -501,139 +506,6 @@ impl Cache {
             .collect()
     }
 
-    /// [`Self::collect_garbage`] when this process stored anything and the cache is over its limit,
-    /// as the processes sharing it count together, or the last collection was more than an hour
-    /// ago. A collection another process has started is waited for, then looked at again. Where the
-    /// count can't be kept, only the hourly look is left. A root that isn't marked as a cache is left
-    /// alone, its count too: a collection there finds nothing, whatever the root holds.
-    pub fn collect_garbage_if_due(&self) -> Option<(Usage, Usage)> {
-        let grown = self.grown.swap(0, Ordering::Relaxed) + self.own_grown();
-        if grown == 0 && self.written() == 0 {
-            return None;
-        }
-        self.mark();
-        if !self.is_cache() {
-            return None;
-        }
-        let stamp = self.dir.join("gc-stamp");
-        let collected = || fs::metadata(&stamp).and_then(|m| m.modified()).ok();
-        if collected().is_none() {
-            // The other layouts' directories go now, and the clock starts.
-            self.remove_other_layouts();
-            let _ = fs::write(&stamp, STAMP);
-        }
-        let due = |size: &Option<limit::Size>| {
-            size.is_some_and(|size| size.is_over(self.limit))
-                || collected().is_some_and(|t| t.elapsed().unwrap_or_default() > GC_EVERY)
-        };
-        let size = limit::add(&self.dir, grown);
-        // A cache without a count is measured, once: by the process that could start one.
-        let measure = size.is_none() && limit::start(&self.dir);
-        if !measure && !due(&size) {
-            return None;
-        }
-        let _collecting = limit::collecting(&self.dir);
-        let size = limit::read(&self.dir);
-        if !measure && !due(&size) {
-            return None;
-        }
-        let _ = fs::write(&stamp, STAMP);
-        let (before, after) = self.collect_garbage(self.limit);
-        limit::settle(&self.dir, size, before.bytes, after.bytes);
-        Some((before, after))
-    }
-
-    /// Remove other layout versions and leftover temporary files; then, if the cache takes more
-    /// than `limit` bytes, the entries used least recently until it takes at most three quarters
-    /// of it, but for the files handed out in the last hour ([`HANDED_OUT`]). Packs that hold much
-    /// unreferenced data are rewritten. Returns the usage before and
-    /// after.
-    pub fn collect_garbage(&self, limit: u64) -> (Usage, Usage) {
-        if !self.is_cache() {
-            return (Usage::default(), Usage::default());
-        }
-        self.remove_other_layouts();
-        let before = self.usage();
-        // (time of last use in minutes, bytes) of every entry.
-        let mut items: Vec<(u32, u64)> = Vec::new();
-        let now = SystemTime::now();
-        for kind in self.kinds() {
-            // A shard rewrite that stopped (or whose rename failed) leaves its temporary files.
-            for path in files::files_in(&self.dir.join(&kind)) {
-                let old = fs::metadata(&path)
-                    .and_then(|m| m.modified())
-                    .is_ok_and(|t| now.duration_since(t).unwrap_or_default() > STALE_TEMP);
-                if files::is_temp(&path) && old {
-                    let _ = fs::remove_file(&path);
-                }
-            }
-            for (_, entries) in self.packs(&kind).scan() {
-                let record = pack::RECORD as u64;
-                let sizes = entries
-                    .values()
-                    .map(|e| (e.time, u64::from(e.len) + record));
-                items.extend(sizes);
-            }
-            for path in self.entry_files(&kind) {
-                let Ok(meta) = fs::metadata(&path) else {
-                    continue;
-                };
-                let used = files::used(&path, &meta);
-                if files::is_temp(&path) {
-                    if now.duration_since(used).unwrap_or_default() > STALE_TEMP {
-                        let _ = fs::remove_file(&path);
-                    }
-                    continue;
-                }
-                // A sidecar goes with its file (and counts as overhead).
-                if !files::is_sidecar(&path) {
-                    items.push((minutes(used), files::disk_size(&meta)));
-                }
-            }
-        }
-        let hosts = hosts::all(&self.root);
-        items.extend(hosts.iter().map(|h| (minutes(h.used), h.bytes)));
-        let mut cutoff = 0;
-        if before.bytes > limit {
-            // What the files take beyond their entries (partly used blocks, index files) stays
-            // whatever is removed, so the entries must fit in the rest.
-            let mut left: u64 = items.iter().map(|i| i.1).sum();
-            let overhead = before.bytes.saturating_sub(left);
-            let target = (limit / 4 * 3).saturating_sub(overhead);
-            items.sort_unstable();
-            for (time, size) in items {
-                if left <= target {
-                    break;
-                }
-                left = left.saturating_sub(size);
-                cutoff = time + 1;
-            }
-        }
-        for kind in self.kinds() {
-            let packs = self.packs(&kind);
-            for n in 0..pack::SHARDS {
-                let _ = packs.compact(n, cutoff);
-            }
-            let handed_out = self.files_dir(&kind);
-            for path in self.entry_files(&kind) {
-                let used = fs::metadata(&path).map(|m| files::used(&path, &m));
-                if files::is_sidecar(&path) || !used.is_ok_and(|t| minutes(t) < cutoff) {
-                    continue;
-                }
-                match path.starts_with(&handed_out) {
-                    true => files::collect_file(&handed_out, &path),
-                    false => drop(fs::remove_file(&path)),
-                }
-            }
-        }
-        for host in hosts.iter().filter(|h| minutes(h.used) < cutoff) {
-            hosts::collect(&host.dir);
-        }
-        #[cfg(test)]
-        limit_tests::others_store();
-        (before, self.usage())
-    }
-
     /// Directories of other layout versions under the root (`v1`, ...).
     fn remove_other_layouts(&self) {
         let Ok(entries) = fs::read_dir(&self.root) else {
@@ -647,34 +519,6 @@ impl Cache {
                 let _ = fs::remove_dir_all(e.path());
             }
         }
-    }
-
-    /// Entries and the disk space of the cache.
-    pub fn usage(&self) -> Usage {
-        let mut usage = Usage::default();
-        for host in hosts::all(&self.root) {
-            usage.entries += 1;
-            usage.bytes += host.bytes;
-        }
-        for kind in self.kinds() {
-            let packs = self.packs(&kind);
-            usage.bytes += packs.disk_bytes();
-            usage.entries += packs
-                .scan()
-                .iter()
-                .map(|(_, e)| e.len() as u64)
-                .sum::<u64>();
-            for path in self.entry_files(&kind) {
-                if files::is_temp(&path) {
-                    continue;
-                }
-                if let Ok(meta) = fs::metadata(&path) {
-                    usage.entries += u64::from(!files::is_sidecar(&path));
-                    usage.bytes += files::disk_size(&meta);
-                }
-            }
-        }
-        usage
     }
 
     /// Remove every entry (all layout versions) and what else the cache made in its root, then

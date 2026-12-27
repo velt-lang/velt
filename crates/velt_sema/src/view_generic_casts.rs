@@ -294,7 +294,7 @@ impl Ctx<'_> {
 
     /// The types an identity test of a `t` compares: `t` out of its option, or its union's
     /// members.
-    fn compared_parts(&mut self, t: TyId, seen: &mut FxHashSet<TyId>) -> Vec<TyId> {
+    pub(crate) fn compared_parts(&mut self, t: TyId, seen: &mut FxHashSet<TyId>) -> Vec<TyId> {
         if !seen.insert(t) {
             return vec![];
         }

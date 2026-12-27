@@ -106,6 +106,8 @@ pub(crate) struct Views {
     /// The names of those through `any` that may add a key to an object
     /// (`crate::element_flow::added_keys`).
     pub added_keys: Vec<String>,
+    /// The names of those of them that go through an `any` itself, not to an entry of a record.
+    pub any_writes: Vec<String>,
     /// The setter calls that write back the value just read, after a part of it changed
     /// (`iface_nested.rs`), by span.
     pub write_backs: Vec<Span>,
@@ -127,6 +129,10 @@ pub(crate) struct Views {
     /// Those of them the program writes to, or to an object within
     /// (`hir::ObjectViews::uncopied`).
     pub uncopied: Vec<TyId>,
+    /// The pairs of an object's type and a type a record of `any` gives its parts, where the program
+    /// may have put such an object into one, could tell a copy, and no view works
+    /// (`hir::ObjectViews::unkept`).
+    pub unkept: Vec<(TyId, TyId)>,
     /// The object types among them that a write through a view adds a field to, which keep the
     /// keys their type lacks (`crate::extra_keys`, #5791).
     pub extended: Vec<TyId>,
@@ -146,8 +152,19 @@ pub(crate) struct Views {
     /// The types of the values the program spreads (`{ ...x }`, a rest pattern,
     /// `FnCx::spread_fields`).
     pub spreads: Vec<TyId>,
+    /// The program's own code converts a dynamic value to object types, or to a type with elements
+    /// of one, other than a `new Proxy(..)` written there.
+    pub unboxed: bool,
+    /// Does a trap of a `new Proxy(..)` take the target as an object type, and has one of them a
+    /// dynamic value for a target? With both, what it held is converted there.
+    pub targets_unboxed: (bool, bool),
     /// The types of `Object.assign`'s sources.
     pub assigned: Vec<TyId>,
+    /// The object types dynamic values are converted to whose values, or one within them, the
+    /// program compares by identity (`cfg === raw`, a key of a `Set`).
+    pub compared: Vec<TyId>,
+    /// `JSON.parse` gives a value as an `any`, whose objects are records of `any`.
+    pub parsed: bool,
     /// Those of `targets` a record is cast to (`crate::record_cast_views`).
     pub records: Vec<TyId>,
     /// The writes a round before found that go to a copy of a record, by the span of the field
@@ -189,13 +206,14 @@ impl Views {
         self.accepted.retain(|(s, t)| s != t);
         // The value of a call or a write through `any` (`Views::given`) is converted in glue.
         self.casts.retain(|&at| at != Span::DUMMY);
-        let uncopied = self.uncopied;
+        let (uncopied, unkept) = (self.uncopied, self.unkept);
         if self.accepted.is_empty() {
             (self.casts, self.getters) = Default::default();
         }
         if self.accepted.is_empty() && self.literal_casts.is_empty() {
             return hir::ObjectViews {
                 uncopied,
+                unkept,
                 extended,
                 strings,
                 ..hir::ObjectViews::default()
@@ -210,6 +228,7 @@ impl Views {
             casts: self.casts,
             getters: self.getters,
             uncopied,
+            unkept,
             extended,
             anywhere: self.literals_anywhere,
             strings,
@@ -229,7 +248,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, added_keys, uncopied, extended, extends, added_classes, classes, ifaces, frozen, spreads, assigned, records, lost, late, built, record_stopped }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, any_writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, added_keys, uncopied, unkept, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, targets_unboxed, assigned, compared, parsed, records, lost, late, built, record_stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -530,7 +549,9 @@ impl Ctx<'_> {
     /// with its target by its instantiations instead (`Ctx::generic_cast_views`).
     pub(crate) fn instantiated_view_targets(&mut self) -> Vec<TyId> {
         if !self.object_impls.views.generic
-            || self.object_impls.sources.is_empty() && !self.holds_lists_as_any()
+            || self.object_impls.sources.is_empty()
+                && !self.holds_lists_as_any()
+                && self.held_records().is_empty()
         {
             return vec![];
         }
@@ -547,6 +568,14 @@ impl Ctx<'_> {
     }
 }
 
+impl Views {
+    /// Does the program convert what a dynamic value holds to object types ([`Self::unboxed`]), in a
+    /// trap too?
+    pub(crate) fn unboxes(&self) -> bool {
+        self.unboxed || self.targets_unboxed == (true, true)
+    }
+}
+
 impl FnCx<'_, '_> {
     /// `h`, what a cast in the program's source made of its value: where that is a dynamic value
     /// converted to an object type (or a type parameter, which may be one), a place a view may
@@ -559,6 +588,22 @@ impl FnCx<'_, '_> {
     /// cast (`const r: Row = o`, an argument, a result, a field): one of [`Views::given`].
     pub(crate) fn note_given_view(&mut self, h: &hir::Expr) {
         self.note_view_cast_in(h, Target::Given);
+    }
+
+    /// Is the dynamic value `v` a `new Proxy(..)` written there?
+    fn makes_proxy(&self, v: &hir::Expr) -> bool {
+        match &v.kind {
+            H::Block(b) => b.value.as_ref().is_some_and(|v| self.makes_proxy(v)),
+            H::ToDyn { expr, .. } => match self.cx.ty.kind(expr.ty) {
+                TyKind::Adt(d, _) => self.cx.prelude_adt("Proxy") == Some(*d),
+                _ => false,
+            },
+            H::Call {
+                callee: Callee::Def(d, _),
+                ..
+            } => self.cx.prelude_fn(velt_common::std_hook!(proxy_new_any)) == Some(*d),
+            _ => false,
+        }
     }
 
     /// [`Self::note_view_cast`], `to`: a member of the union the cast is to, each converted where
@@ -598,6 +643,8 @@ impl FnCx<'_, '_> {
         if self.cx.scopes[self.module].is_std || value.span == Span::DUMMY {
             return;
         }
+        let made = self.makes_proxy(value);
+        self.cx.object_impls.views.unboxed |= !made && crate::extra_keys::may_keep(self.cx, h.ty);
         // The elements of an array, a tuple or a record converted (`xs as Row[]`, #5879), which its
         // view converts one at a time (std/lang/hooks/array_view.velt): a view of each object, as
         // one converted by itself.
@@ -636,15 +683,13 @@ impl FnCx<'_, '_> {
             let from = self.cx.ty.opt_payload(from).unwrap_or(from);
             self.cx.view_record(from).is_some()
         });
-        if record {
-            // A copy is built from the entries, which lowering reads through the member slots
-            // (`Ctx::build_records`).
-            if self.cx.object_impls.views.built {
-                self.cx.note_dyn_members(self.body_def);
-            }
-            if !self.cx.object_impls.views.records.contains(&core) {
-                self.cx.object_impls.views.records.push(core);
-            }
+        // A copy of a record is built from the entries, which lowering reads through the member
+        // slots (`Ctx::build_records`).
+        if self.cx.object_impls.views.built {
+            self.cx.note_dyn_members(self.body_def);
+        }
+        if record && !self.cx.object_impls.views.records.contains(&core) {
+            self.cx.object_impls.views.records.push(core);
         }
         // `v as { n: number; tag?: string }` of a `v: T`: the objects it converts are those `T`
         // is where the function is instantiated (`Ctx::generic_cast_views`, #4984).

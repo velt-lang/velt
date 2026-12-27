@@ -5,6 +5,7 @@
 // ClientHellos and P-256 key go in, the server's records come from a fake transport, and the
 // client's Finished must be the trace's byte for byte: it is a MAC over the transcript that
 // restarts with message_hash(ClientHello1) (RFC 8446 §4.4.1) and over the P-256 shared secret.
+import { ClientHandshake } from "velt/net/tls/client_handshake";
 import { p256PublicKey } from "velt/crypto/p256";
 import { hexDecode, hexEncode } from "velt/encoding/hex";
 import { IoError } from "velt/io/error";
@@ -144,19 +145,21 @@ function server(): string {
 // The client's handshake against `server`, with the trace's ClientHellos and keys.
 async function handshake(t: Playback): Promise<TlsStream> {
   const e = new TlsEngine(t);
-  await e.handshake(
-    {
-      random: [],
-      sessionId: [],
-      publicKey: [],
-      serverName: "",
-      alpn: [],
-      fixed: hexDecode(HRR_CLIENT_HELLO),
-      fixedRetry: hexDecode(HRR_CLIENT_HELLO_2),
-      suites: TRACE_SUITES.slice(),
-      retryKey: hexDecode(HRR_P256_PRIVATE),
-    },
-    hexDecode(HRR_X25519_PRIVATE),
+  await e.connect(
+    new ClientHandshake(
+      {
+        random: [],
+        sessionId: [],
+        publicKey: [],
+        serverName: "",
+        alpn: [],
+        fixed: hexDecode(HRR_CLIENT_HELLO),
+        fixedRetry: hexDecode(HRR_CLIENT_HELLO_2),
+        suites: TRACE_SUITES.slice(),
+        retryKey: hexDecode(HRR_P256_PRIVATE),
+      },
+      hexDecode(HRR_X25519_PRIVATE),
+    ),
   );
   return new TlsStream(e);
 }
