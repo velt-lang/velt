@@ -71,7 +71,8 @@ pub struct Analysis {
 /// being checked, `modules[root]` need not define `main`, and no HIR is built.
 ///
 /// With `load` (`crate::LoadFn`), the std modules the program's code needs but the program did not
-/// load are added as they are in `velt check`. Without, such a module stays out, as with a std root
+/// load are added as they are in `velt check`, and std's bodies nothing reaches aren't checked, so
+/// that no query answers in them, unless `modules[root]` is one of std's. Without, such a module stays out, as with a std root
 /// that lacks it: its hooks are not checked, and the program's own code is analysed as with them.
 /// `velt check`'s lint rules and `--ts-compat` call it so, on a program loaded with std on demand,
 /// since they read only the program's own code.
@@ -155,10 +156,12 @@ fn analyze(
         cx.fn_sites = crate::throws::FnSites::new(seeds.clone(), last);
         cx.stack_budget = stack_budget;
         cx.held_borrows = held_borrows;
-        // Everything is checked. With a load callback, what is reached is still worked out, for
-        // one demand set with `velt check`.
+        // With a load callback std is checked as in `velt check`: the bodies that are reached, and
+        // nothing that lowering alone needs. Not where the document is one of std's own files,
+        // whose every body is checked.
         cx.lazy.on = loads.is_some() && cx.lazy.on;
-        cx.lazy.check_all = true;
+        cx.lazy.check_all = loads.is_none() || modules.get(root).is_some_and(|m| m.is_std);
+        cx.lazy.check_only = !cx.lazy.check_all;
         cx.loads = loads;
         cx.global_namespaces = global_ns.clone();
         cx.ns_private = ns_private.clone();
