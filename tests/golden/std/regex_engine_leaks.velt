@@ -1,0 +1,76 @@
+// check: no leaks
+// The engine behind a `RegExp` is a block with an address, shared by the copies and freed with the
+// last: a copy, one given to a task, clones, one dropped early, a subclass's, one that fails to
+// compile, and one kept in a WeakMap under a key that goes.
+class Digits extends RegExp {
+  constructor() {
+    super("\\d+", "g");
+  }
+}
+
+class Rule {
+  re: RegExp;
+  constructor(re: RegExp) {
+    this.re = re;
+  }
+}
+
+function copies(i: number): number {
+  const a = new RegExp("a" + i + "(?<rest>.*)", "g");
+  const b = a;
+  const c = new RegExp(a);
+  const d = new RegExp(a, "gi");
+  const e = structuredClone(a);
+  return `A${i}bcd`.replace(d, "").length + (b.exec(`xa${i}é`)?.index ?? 9) + (c.test("a") ? 1 : 0) +
+    (e.exec(`a${i}z`)?.groups?.rest.length ?? 9);
+}
+
+async function used(r: Rule, text: string): Promise<number> {
+  await null;
+  return text.split(r.re).length;
+}
+
+async function tasks(): Promise<number> {
+  const rule = new Rule(/[,;]\s*/);
+  const all: Promise<number>[] = [];
+  for (let i = 0; i < 8; i++) {
+    all.push(spawn(used(new Rule(rule.re), "a, b;c")));
+  }
+  let sum = rule.re.test("a") ? 1 : 0;
+  for (const p of all) {
+    sum += await p;
+  }
+  return sum + (await spawn(used(rule, "q")));
+}
+
+function kept(): string {
+  const of = new WeakMap<Rule, RegExp>();
+  const held = new Rule(/x/);
+  for (let i = 0; i < 3; i++) {
+    of.set(new Rule(/y/), new RegExp("z" + i));
+  }
+  of.set(held, /(k)(v)?/);
+  return "kv k".replace(of.get(held)!, "$2$1") + of.has(new Rule(/x/));
+}
+
+function refused(pattern: string, flags: string): string {
+  try {
+    return new RegExp(pattern, flags).source;
+  } catch (e) {
+    return `${e}`;
+  }
+}
+
+async function main() {
+  let n = 0;
+  for (let i = 0; i < 5; i++) {
+    n += copies(i);
+  }
+  console.log(n, await tasks(), kept());
+  console.log("a1b22".replace(new Digits(), "#"), [..."3 44".matchAll(new Digits())].map((m) => m[0]));
+  console.log("a1b22".match(new Digits()), "a1b22".split(new Digits()), "é1".search(new Digits()));
+  console.log("a1b22".replace(/\d/g, (d) => `${Number(d) + 1}`));
+  console.log(refused("(", "g"), refused("a", "gg"));
+}
+
+main();
