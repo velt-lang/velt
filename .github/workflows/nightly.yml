@@ -636,6 +636,13 @@ jobs:
   # nights show is not found here: `every_golden` without a shard finds it, by hand.
   asked-goldens:
     if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'asked')
+    # A night's third in three parts (in one job it outgrew 90 minutes, 2026-12-27). Each compares its
+    # own goldens and writes down what it found, for `asked-goldens-together`.
+    name: asked-goldens (${{ matrix.part }}/3)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -648,10 +655,41 @@ jobs:
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
       - name: every third golden, by what its functions asked
+        env:
+          PART: ${{ matrix.part }}
         run: |
-          export VELT_GOLDEN_SHARD="$(( $(date -u +%s) / 86400 % 3 + 1 ))/3"
+          # Every ninth golden, so that the three parts are the night's third: 1, 4 and 7 of 9 are 1 of 3.
+          export VELT_GOLDEN_SHARD="$(( $(date -u +%s) / 86400 % 3 + 1 + 3 * (PART - 1) ))/9"
+          export VELT_ASKED_CODES="$RUNNER_TEMP/asked-$PART.tsv"
           echo "goldens $VELT_GOLDEN_SHARD"
           cargo test --workspace --test asked -- --ignored --nocapture every_golden
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: asked-goldens-${{ matrix.part }}
+          path: ${{ runner.temp }}/asked-${{ matrix.part }}.tsv
+          retention-days: 7
+
+  # What the three parts found, compared with each other: the two goldens that differ may be of two
+  # parts. Also when a part failed, with what the others wrote.
+  asked-goldens-together:
+    needs: asked-goldens
+    if: ${{ !cancelled() && needs.asked-goldens.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          tools: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: asked-goldens-*
+          path: ${{ runner.temp }}/asked
+          merge-multiple: true
+      - run: cargo test --workspace --test asked -- --ignored --nocapture goldens_compared_apart
+        env:
+          VELT_ASKED_CODES: ${{ runner.temp }}/asked
 
   # One issue per golden that failed by units on main (scripts/golden-units-failures.py reads the
   # failed legs' logs): an open issue carrying the golden's marker gets a comment, else an issue
