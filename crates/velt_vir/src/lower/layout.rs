@@ -32,6 +32,7 @@ use velt_sema::hir::{self, AdtKind, DefId, PassMode, TyId, TyKind};
 use super::types::UNION_VIEW_VARIANT;
 use super::{ice, Cx};
 use crate::lower::record::Overview;
+use crate::mangle::short_spelling;
 use crate::vir::{AggId, AggLayout, Ty};
 
 #[derive(Default)]
@@ -338,7 +339,8 @@ impl Cx<'_> {
     /// (`string | T` at `T = number`) or, where the program writes `string | number` anywhere, that
     /// one, and a function's fingerprint has the name in it, which must not change with what else
     /// the program holds. The members are in the order of their tags: `velt dev` keeps a value over
-    /// a reload when its layout's name is the same.
+    /// a reload when its layout's name is the same. A long text is cut: in a syntax tree that is one
+    /// union of its nodes each member spells them all.
     fn tagged_names(&mut self, t: TyId) -> (String, Vec<String>) {
         let names: Vec<String> = match self.kind(t) {
             TyKind::Adt(d, _) => (self.enum_def(d).variants.iter())
@@ -355,11 +357,11 @@ impl Cx<'_> {
                 true => name,
                 false => {
                     let member = self.variant_tys(t, i as u32)[0];
-                    self.type_key(member)
+                    short_spelling(self.type_key(member))
                 }
             });
         }
-        (members.join(" | "), members)
+        (short_spelling(members.join(" | ")), members)
     }
 
     fn variant_views(&mut self, t: TyId, tag: Ty) -> Vec<AggId> {
