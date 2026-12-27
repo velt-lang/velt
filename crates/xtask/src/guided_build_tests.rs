@@ -165,7 +165,7 @@ fn a_profile_that_cannot_guide_the_build_ends_it() {
     assert!(ok, "{said}");
     // The guided compiler overflows its stack.
     tools.builds("exit 134");
-    refused("ended with 134");
+    refused("a larger stack is needed");
     // What LLVM says of a function that isn't the one counted.
     tools.tool(
         "bin/cargo",

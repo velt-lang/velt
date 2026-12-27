@@ -194,6 +194,23 @@ class Velt:
             fail(f"velt {' '.join(map(str, args))} ended with {p.returncode}:\n{(p.stderr or p.stdout)[-3000:]}")
         return took
 
+    def takes(self, length, link=".trim()"):
+        """Does a chain of as many method calls check? Or, with `link` " + s", a sum of as many terms?"""
+        file = self.work / "long.velt"
+        write(file, f"function main() {{\n  const s = \"x\";\n  console.log(s{link * length});\n}}\n")
+        return subprocess.run([str(self.exe), "check", str(file)], cwd=self.tree, env=self.env,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=LIMIT).returncode == 0
+
+    def longest(self, most, link=".trim()"):
+        """About the longest such chain that checks, up to `most`."""
+        low, high = 0, most
+        if self.takes(most, link):
+            return most
+        while high - low > most // 50:
+            middle = (low + high) // 2
+            low, high = (middle, high) if self.takes(middle, link) else (low, middle)
+        return low
+
     def build(self, path, *flags, env=None):
         return self.run("build", *flags, self.tree / path, "-o", self.work / f"program{EXE}", env=env)
 
@@ -362,9 +379,9 @@ def build(profile, rustc_args):
     if unfit:
         fail(f"the profile doesn't fit the code ({len(unfit)} warnings): {unfit[0]}")
     velt = Velt(target_dir() / host() / "release" / f"velt{EXE}", target_dir() / "depth", [])
-    long = velt.work / "long.velt"
-    write(long, f"function main() {{\n  const s = \"x\";\n  console.log(s{'.trim()' * TERMS});\n}}\n")
-    velt.run("check", long)
+    if not velt.takes(TERMS):
+        fail(f"the guided velt checks a chain of about {velt.longest(TERMS)} method calls, not {TERMS}: "
+             "a larger stack is needed (SEMA_STACK_BYTES, crates/velt_sema/src/sema_stack.rs)")
     print(f"guided build: {target_dir() / host() / 'release' / f'velt{EXE}'}", flush=True)
 
 
@@ -402,6 +419,9 @@ def measure(plain, guided, rounds):
             print(f"| {path} | {k} | {a:.0f} | {b:.0f} | {g:.0f} | {gains[-1]:+.1%} |")
     print(f"\nMiddle row {statistics.median(gains):+.1%}, best {min(gains):+.1%}, worst {max(gains):+.1%}. "
           f"{velts['guided'].from_unit} of {velts['guided'].runs} runs started from std's unit.")
+    print(f"\nLongest chain that checks, tried up to {4 * TERMS}:")
+    for what, link in (("method calls", ".trim()"), ("terms of a sum", " + s")):
+        print(f"{what}: plain {velts['plain'].longest(4 * TERMS, link)}, guided {velts['guided'].longest(4 * TERMS, link)}.")
 
 
 def main():
