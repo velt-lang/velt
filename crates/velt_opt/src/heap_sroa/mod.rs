@@ -82,6 +82,9 @@ pub(crate) struct Allocator {
     pub alloc: ExternId,
     /// `velt_heap_free(p: ptr, size: u64, align: u64)`.
     pub free: ExternId,
+    /// Some object of the program may get another vtable than its construction's: that of one
+    /// whose dispose has run (velt_vir glue/dispose_keeps.rs), whose drop is `_Gobjdropdisposed`.
+    pub vtables_change: bool,
 }
 
 impl Allocator {
@@ -97,6 +100,8 @@ impl Allocator {
         Some(Allocator {
             alloc: find("velt_heap_alloc", &[Ty::U64, Ty::U64], Ty::Ptr)?,
             free: find("velt_heap_free", &[Ty::Ptr, Ty::U64, Ty::U64], Ty::Unit)?,
+            vtables_change: (program.funcs.iter())
+                .any(|f| f.symbol.starts_with("_Gobjdropdisposed")),
         })
     }
 }

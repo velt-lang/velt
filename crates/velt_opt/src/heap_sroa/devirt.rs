@@ -15,7 +15,9 @@
 //!   fill but the one right after an allocation covers it;
 //! - the calls given the object are calls through its class's vtable or through a function
 //!   value, and only `new` writes an object's vtable: no method or function changes it (the
-//!   contract in docs/internals/contracts/rt_abi.md, "The vtable word").
+//!   contract in docs/internals/contracts/rt_abi.md, "The vtable word"). In a program where an
+//!   object may be disposed of while something holds it, one does
+//!   (`Allocator::vtables_change`), and no read is taken for `S`.
 
 use velt_vir::vir::{
     Callee, Const, Function, Local, Operand, Place, Proj, Rvalue, StaticId, Stmt, Terminator, Ty,
@@ -36,6 +38,9 @@ thread_local! {
 pub(super) fn run(allocator: Allocator, func: &mut Function, webs: &Webs) -> bool {
     #[cfg(test)]
     if OFF.with(|off| off.get()) {
+        return false;
+    }
+    if allocator.vtables_change {
         return false;
     }
     let mut vtable_of = webs.vtable_of.clone();

@@ -264,6 +264,7 @@ fn a_param_that_is_returned_is_no_new_object() {
     let allocator = Allocator {
         alloc: env.alloc,
         free: env.free,
+        vtables_change: false,
     };
     let aggs = env.pb.finish().aggs;
     assert!(copy_of(&aggs, allocator, &f).is_none());

@@ -307,7 +307,10 @@ afterwards: no method, function value, glue (drop, clone, transfer, equality) or
 The one other write is a copy: the clone glue (`obj_clone_body`, `_Gobjclone_*`, for `clone()`
 and a transfer's deep copy) copies a whole object onto a new object of the same class, so the word
 is that class's vtable again (and `devirt` keeps the loads of a local whose object is stored
-whole). `velt_opt`'s `heap_sroa::devirt` depends on this: where every allocation a local can hold
+whole). In a program that disposes of objects by an explicit `x[Symbol.dispose]()`, an
+object still held afterwards gets its class's table without the dispose
+(velt_vir `glue/dispose_keeps.rs`), whose drop is a `_Gobjdropdisposed_*`: `devirt` does nothing
+in a program that has one. `velt_opt`'s `heap_sroa::devirt` depends on this: where every allocation a local can hold
 stores the same vtable first, it reads that vtable as a constant, so the drop through it becomes
 a direct call (#1718). A change that writes the word later must change `devirt` with it.
 `velt_vir`'s test `tests/vtable_word.rs` checks a lowered program for other writes into the word:
