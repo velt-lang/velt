@@ -163,6 +163,8 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
 7. **Link** (`velt_link`): the toolchain's bundled lld with a link kit for the target, else the
    system linker (MSVC `link.exe`, or `cc`), with velt_support's archive ([Linking](linking.md)).
 
+The compiler of a release is built guided by a profile ([The guided build](guided-build.md)).
+
 The **runtime** is std: native programs have no Rust runtime since #2196 M5, only
 `velt_support`'s archive (mimalloc, which std's heap hooks call, and the compiler helpers). The
 standard library does its own I/O (file system, sockets, timers, processes) on its executor's

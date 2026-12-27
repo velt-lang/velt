@@ -599,6 +599,13 @@ the pipeline without publishing, run the workflow by hand (Actions → release �
 builds and smoke-tests the archives and keeps them as workflow artifacts, and checks that the
 signing key matches the key velt is built with.
 
+**The guided build.** Where the matrix of `release.yml` says `guided: true`, the released compiler is
+built guided by a profile that the same job makes ([how, and what it
+brings](docs/internals/guided-build.md)). A failed training command, or a profile that is empty,
+stale or doesn't fit, fails the job: a release never gets a plain build where a guided one was
+meant. To release without it, set `guided: false` there. A run by hand takes `guided` (targets, `all`
+or `none`) and `measure` (times the guided compiler against a plain one).
+
 **Signing.** `scripts/release-sign.sh` signs `SHA256SUMS` and `releases.json` with the release
 key, the secret `VELT_RELEASE_SIGNING_KEY` (an Ed25519 private key, PEM) of the GitHub
 environment `release` (Settings → Environments), which allows only `main` and tags `v*` to use
