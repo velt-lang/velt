@@ -937,13 +937,13 @@ fn what_a_generator_reaches_is_the_same_through_prebuilt_objects() {
         ("random", "", "Math.random().toString()"),
         (
             "uuid",
-            "import { randomUUID } from \"velt/crypto\";",
-            "randomUUID()",
+            "import { uuidv4 } from \"velt/random/uuid\";",
+            "uuidv4()",
         ),
         (
             "file",
             "import { readFileSync } from \"velt/fs\";",
-            "readFileSync(\"gen.velt\", \"utf8\")",
+            "readFileSync(\"gen.velt\")",
         ),
         (
             "exists",
@@ -954,7 +954,7 @@ fn what_a_generator_reaches_is_the_same_through_prebuilt_objects() {
         (
             "pure",
             "",
-            "JSON.stringify([\"b\", \"a\"].sort().map((s) => s.toUpperCase() + (1.5).toFixed(2)))",
+            "[\"b\", \"a\"].sort().map((s) => s.toUpperCase() + (1.5).toFixed(2)).join(\",\")",
         ),
     ];
     for (name, import, value) in cases {
@@ -991,6 +991,7 @@ export function hello(req: InstanceRequest, out: Output): void {{
         }
         let linked = said(linked);
         assert_eq!(whole == "runs", name == "pure", "{name}: {whole}");
+        assert_eq!(whole.contains("cannot reach"), name != "pure", "{name}: {whole}");
         assert_eq!((&filled, &linked), (&whole, &whole), "{name}");
     }
 }
