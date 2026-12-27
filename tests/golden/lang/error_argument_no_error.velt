@@ -1,0 +1,77 @@
+// A type that is no error, written where a promise named its errors, is left out with the warning, which
+// says that what is thrown is an `Error` now: the program does what it did.
+import * as task from "velt/task";
+import { TaskScope as Scope, TaskScope, taskScope, timeout } from "velt/task";
+
+interface Failure {
+  message: string;
+  describe(): string;
+}
+
+async function unknowns(n: number): Promise<number, unknown> {
+  return n;
+}
+
+async function anys(n: number): Promise<number, any> {
+  return n + 1;
+}
+
+async function texts(n: number): Promise<number, string> {
+  return n + 2;
+}
+
+async function maybe(n: number): Promise<number, Error | null> {
+  return n + 3;
+}
+
+async function described(n: number): Promise<number, Failure> {
+  return n + 4;
+}
+
+// A type parameter that is a value's type as well.
+function first<T, E>(p: Promise<T, E>, other: E): Promise<T> {
+  console.log("other", other);
+  return p;
+}
+
+class Load<T, E> {
+  last: E | null = null;
+  constructor(public done: Promise<T, E>) {}
+}
+
+function sum<E>(xs: Iterable<number, E>, other: E): number {
+  let all = 0;
+  for (const x of xs) {
+    all += x;
+  }
+  console.log("other", other);
+  return all;
+}
+
+async function main() {
+  console.log(await unknowns(1), await anys(1), await texts(1), await maybe(1), await described(1));
+  console.log(await first(texts(5), "text"), await new Load<number, string>(texts(6)).done);
+  console.log(sum([1, 2], "none"));
+
+  // Calls of std that took the errors last.
+  const inScope = async (scope: TaskScope<string>): Promise<number> => await scope.spawn(texts(7));
+  console.log(
+    await taskScope<number, string>(inScope),
+    await timeout<number, unknown>(texts(8), 1000),
+  );
+  // Its type by another name.
+  const renamed = async (scope: Scope<Error>): Promise<number> => await scope.spawn(texts(8));
+  const named = async (scope: task.TaskScope<unknown>): Promise<number> => await scope.spawn(texts(9));
+  console.log(await taskScope(renamed), await task.taskScope(named));
+  const one = (x: number): number => x + 1;
+  console.log([1, 2].map<number, string>(one), [1, 2].reduce<number, any>((a, x) => a + x, 0));
+
+  // A promise rejected with a text gives it to who asks for one.
+  const p = new Promise<number, string>((resolve, reject) => reject("no"));
+  console.log(await p.catch((e: string) => e.length));
+  const { promise, reject } = Promise.withResolvers<number, string>();
+  reject("nothing");
+  console.log(await promise.catch((e: string) => e.length));
+}
+
+main();

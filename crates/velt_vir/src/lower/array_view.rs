@@ -36,6 +36,7 @@
 //!
 //! A program without such a conversion has no view types and compiles as before.
 
+mod checked;
 mod flush;
 
 use rustc_hash::FxHashSet;
@@ -264,37 +265,6 @@ impl FnLower<'_, '_> {
         self.switch_to(no);
     }
 
-    /// After the view `v` (a box of the view type `ty`, which took the `any` at `p`) is made by
-    /// a conversion whose `TypeError` a `catch` takes (any_errors.rs `cast_error_caught`): its
-    /// elements converted now (`arrayViewCheck`), and the first that is not an element its
-    /// conversion's `TypeError` (#5294). Converted when a read reached it, an element's
-    /// `TypeError` came from std's view code, which stops the program, past that `catch`.
-    fn array_view_checked(&mut self, v: &Operand, p: &Place, ty: TyId) {
-        let e = self.elem_ty(ty);
-        let payload = self.cx.payload_ty(ty);
-        let pp = self.operand_place(v.clone(), Ty::Ptr);
-        let (_, obj) = self.array_view_of_hdr(&proj(&pp, Proj::Deref(payload)));
-        let msg = hooks::array_view_check(self, [e], ty::ArrayView::arg(obj))
-            .emit(self)
-            .place();
-        let tag = self.any_tag_of(Operand::Copy(proj(&msg, Proj::Field(1))));
-        let undef = cint(super::any::TAG_UNDEFINED as i128, Ty::U64);
-        let ok = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, undef));
-        let (fine, failed) = (self.new_block(), self.new_block());
-        self.branch(ok, fine, failed);
-        self.switch_to(failed);
-        // The view holds the `any` it took: it goes with the view, not as the conversion's.
-        let held = (self.cast_fail.drop).take_if(|(q, _)| q == p);
-        let vp = self.operand_place(v.clone(), Ty::Ptr);
-        self.drop_glue(vp, ty);
-        self.cast_failed_with(msg.clone());
-        self.cast_fail.drop = held.or(self.cast_fail.drop.take());
-        self.switch_to(fine);
-        // An `undefined` given back as `any` may still hold a block of its own.
-        let any = self.cx.any_ty();
-        self.drop_glue(msg, any);
-    }
-
     /// The view of type `ty` of the array the `any` at `p` holds (moved in): the array's live
     /// view of that type (a new reference to it; the `any` is released), or a new one, which
     /// becomes its live view.
@@ -372,7 +342,7 @@ impl FnLower<'_, '_> {
         let view = || ty::ArrayView::arg(v.clone());
         // Where a `catch` of this function takes a `TypeError`, an element that is not of the
         // view's type throws it here (#5314); converted in std's code it would stop the program.
-        let caught = self.user_body && self.cast_error_caught();
+        let caught = self.user_body && self.cast_error_taken();
         match sync {
             ViewSync::Store(i) => self.view_store_sync(v.clone(), e, i, caught),
             ViewSync::All if caught => {

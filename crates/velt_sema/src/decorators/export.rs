@@ -431,6 +431,9 @@ fn declared_c(cx: &Ctx, name: &str) -> Option<Span> {
     })
 }
 
+pub(crate) const NO_EXCEPTIONS: &str =
+    "C has no exceptions: catch the error in the function and return a result C can read";
+
 /// After throws inference: an exported function that may throw is an error, since C has no
 /// exceptions to receive one.
 pub(crate) fn throws(cx: &mut Ctx) {
@@ -447,7 +450,7 @@ pub(crate) fn throws(cx: &mut Ctx) {
                 format!("the `@export` function `{name}` may throw `{shown}`, which can't reach C"),
                 span,
             )
-            .with_note("C has no exceptions: catch the error in the function and return a result C can read"),
+            .with_note(NO_EXCEPTIONS),
         );
     }
 }

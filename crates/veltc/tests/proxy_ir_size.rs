@@ -117,7 +117,11 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// view.velt's `viewGet` (822), and an array's methods take the rest (92,290 on Windows before,
 /// 96,090 with it). `Reflect.get` asks a proxy at one place: at two, the traps' read is compiled
 /// twice (2,700 lines, 98,468 in all).
-const READ_BUDGET: usize = 96_100;
+/// About 8,900 more since an error is one type for every function (#7066): `p.a as number` may throw
+/// out of `main`, which reports it as Node does (std's `uncaughtHeader`, about 1,100), and an error
+/// is held as `any`, whose tables for std's eleven error classes are some 5,000 lines. 104,913 on
+/// Linux (Windows counts about 4,700 more).
+const READ_BUDGET: usize = 110_000;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
@@ -189,8 +193,11 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// Linux (78,361 before). 1,653 more on Windows since std's callers of `joinedText`
 /// (std/lang/string/text_parts.velt) always have it inlined, so that a program is the same whatever
 /// the build cache holds (#7569): 83,475 there. LLVM inlined it on Linux before too, which stays at 79,021.
-/// A real build links them prebuilt.
-const PRINTS_ANY_BUDGET: usize = 84_200;
+/// A real build links them prebuilt. About 2,830 more since `a.a` of a `null` throws (#7066), where it
+/// ended the program by a panic: std's `keyTypeError` makes the `TypeError` (555 lines), whose class
+/// comes along (`errorText` 315, the rest of `Error` about 390), and `main` reports what nobody catches
+/// (1,467): 86,304 on Windows, 81,853 on Linux.
+const PRINTS_ANY_BUDGET: usize = 87_000;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
@@ -555,25 +562,25 @@ console.log(r.a);
     assert!(functions_of("setTimeout(() => console.log(1), 1);\n", "sched") > 0);
 }
 
-/// A generator that calls through `any`, given to an iterable type that names no error: what it
-/// throws ends the program (std/lang/iterator/uncaught.velt).
-const ENDS: &str = "const api: any = { check: (k: number) => { if (k < 0) throw new Error(\"a\"); return k; } };
+/// A generator that calls through `any`, given to an iterable type: what it throws is thrown where
+/// the values are read.
+const READ_AS_ITERABLE: &str = "const api: any = { check: (k: number) => { if (k < 0) throw new Error(\"a\"); return k; } };
 function* each(n: number): Generator<number> { for (let i = 0; i < n; i++) yield api.check(i) as number; }
 function sum(xs: Iterable<number>): number { let s = 0; for (const x of xs) s += x; return s; }
 try { api.check(-2); } catch (e) { console.log(\"caught\"); }
 console.log(sum(each(3)));
 ";
 
-/// Reporting that error needs no task, so a program without async code gets no executor for it
-/// (about 210 KB of a release executable, #6680).
+/// That needs no task, so a program without async code gets no executor for it (about 210 KB of a
+/// release executable, #6680).
 #[test]
-fn a_generator_that_ends_the_program_brings_no_executor() {
+fn a_generator_read_as_an_iterable_brings_no_executor() {
     let run = "P4langP5hooksP10sched__run";
-    let ir = release_ir(ENDS);
-    assert!(ir.contains("endUncaught"), "nothing ends the program");
+    let ir = release_ir(READ_AS_ITERABLE);
     assert!(!ir.contains(run), "the executor in a program without tasks");
     // The same name in a program with one: the test looks for the right one.
-    let task = format!("{ENDS}async function later() {{ await sleep(1); }}\nlater();\n");
+    let task =
+        format!("{READ_AS_ITERABLE}async function later() {{ await sleep(1); }}\nlater();\n");
     assert!(release_ir(&task).contains(run), "no executor for a task");
 }
 

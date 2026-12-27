@@ -84,10 +84,10 @@ impl FnLower<'_, '_> {
         // as uncaught, as in a program whose calls through `any` throw nothing.
         // So does what a proxy's trap threw while `JSON.stringify` wrote it (`json_fault`), and
         // what a promise rejects with that is held as an `any` (promise_payloads.rs).
-        let kept = std::env::var("VELT_COMMON_ERRORS").is_ok_and(|v| v.contains("keep"));
+        let kept = self.cx.hir.types().one_error.is_some();
         let leaves_any = (kept
-            || self.cx.hir.any_calls_throw()
-            || self.cx.hir.proxy_field_errors()
+            || self.cx.any_calls_throw()
+            || self.cx.trap_errors()
             || !self.cx.rejecting.is_empty())
             && self.cx.hir.any_impl().is_some()
             && from == self.cx.any_ty();
@@ -104,7 +104,12 @@ impl FnLower<'_, '_> {
             return;
         }
         let Some(to) = self.throws else {
-            if self.cx.cur_def.is_some_and(|d| self.cx.missed.contains(&d)) {
+            // C takes no error, and neither does glue, where any function may throw the one error
+            // type of all. (A function's own code is lowered again where the answer was wrong.)
+            let ends = |d: hir::DefId| self.cx.hir.ends_uncaught().contains(&d);
+            let glue = self.never_throws.is_none() && self.cx.hir.types().one_error.is_some();
+            let missed = |d| self.cx.missed.contains(&d);
+            if glue || self.cx.cur_def.is_some_and(|d| ends(d) || missed(d)) {
                 return self.uncaught_error(err, from);
             }
             let name = match self.cx.cur_def.map(|d| self.cx.hir.def(d)) {
@@ -131,6 +136,7 @@ impl FnLower<'_, '_> {
         self.throws = self.cx.fn_throws(def, targs);
         self.never_throws = match self.throws {
             Some(_) => None,
+            None if self.cx.is_view_fn(def) => None,
             None => self.cx.type_throws(def, targs),
         };
         self.asked_from = self.cx.user_site;
@@ -149,13 +155,29 @@ impl FnLower<'_, '_> {
         self.throws
     }
 
+    /// With `VELT_CAN_THROW=why`: this function was found to throw nothing, and what `from` names
+    /// can go nowhere in it.
+    pub(super) fn say_lost(&self, from: &str) {
+        if self.never_throws.is_some() && super::can_throw::explains() {
+            let name = |d| self.cx.fn_def(d).name.as_str();
+            let of = self.cx.cur_def.map_or("?", name);
+            eprintln!("can_throw: uncaught in {of}: {from}");
+        }
+    }
+
     /// [`own_error`](Self::own_error) for a question: would such an error leave the function? With
     /// one error type for every function the type doesn't say, and what is found is the answer.
     pub(super) fn may_leave(&mut self, err: Option<TyId>) -> Option<TyId> {
         match self.cx.hir.types().one_error {
-            Some(_) => self.throws,
+            Some(_) => self.leaves_to(),
             None => self.own_error(err),
         }
+    }
+
+    /// The error type of this function, where it was found to throw: not that of an async function
+    /// whose promise has room for an error, for others of its type, but which never rejects.
+    pub(super) fn leaves_to(&self) -> Option<TyId> {
+        self.throws.filter(|_| self.never_throws.is_none())
     }
 
     /// Is `from` an error only a program's override of a method of `Map` or `Set` throws, in a std
@@ -165,21 +187,35 @@ impl FnLower<'_, '_> {
     fn of_own_collection(&mut self, from: TyId, to: Option<TyId>) -> bool {
         let std = matches!(self.cx.cur_def.map(|d| self.cx.hir.def(d)), Some(hir::Def::Fn(f))
             if f.name.starts_with("std/"));
-        std && !to.is_some_and(|t| self.takes_error(t, from))
+        // The one error type of all is every function's: it doesn't tell an override's error.
+        let one = self.cx.hir.types().one_error == Some(from);
+        std && !one
+            && !to.is_some_and(|t| self.takes_error(t, from))
             && self.cx.collection_method_throws(from)
     }
 
     /// An error that leaves a module state initializer (`ScopeKind::Uncaught`): print
     /// `Uncaught …` and end the process with 1.
     pub(super) fn uncaught_error(&mut self, err: Operand, from: TyId) {
+        if self.throws.is_none() {
+            self.say_lost("an error reported as uncaught");
+        }
         let vt = self.cx.ty(from);
         let p = match vt {
             Ty::Unit => Place::local(self.temp(Ty::U8)),
             _ => Place::local(self.copy_to_temp(err, vt)),
         };
-        // A frozen write's error: the report is out of line (frozen_mark.rs `frozen_fault`).
-        if self.uncaught_glue != UncaughtVia::Inline {
-            if self.uncaught_glue == UncaughtVia::StdErrorGlue && from == self.cx.any_ty() {
+        // Out of line: a frozen write's error (frozen_mark.rs `frozen_fault`), and every error where
+        // all have one type (it may arrive as an `any` too): one may come after almost every call,
+        // and written out at each, the report was half of a large program.
+        // Not of a module-level value's initializer that a reload runs again: that one goes on after
+        // the report, in its own code ([`Self::exit_initializer`]).
+        let one = self.cx.hir.types().one_error.is_some() && !self.in_module_slot;
+        if one || self.uncaught_glue != UncaughtVia::Inline {
+            // (Nor does one get here that the program threw: can_throw/ says so of this function.)
+            let std = self.uncaught_glue == UncaughtVia::StdErrorGlue
+                || self.leaves_to().is_none() && !self.in_try() && !self.user_throws();
+            if std && from == self.cx.any_ty() {
                 return self.uncaught_std_error(p);
             }
             let at = self.addr(p);
@@ -188,11 +224,15 @@ impl FnLower<'_, '_> {
                 .func(super::Work::Glue(super::glue::Glue::Uncaught, from));
             return self.call(vir::Callee::Func(f), vec![at], None, true);
         }
+        // What the report itself calls may throw by its type: that is reported by a call, not by
+        // another report written out here.
+        let via = std::mem::replace(&mut self.uncaught_glue, UncaughtVia::Glue);
         self.report_uncaught(&p, from);
         if vt != Ty::Unit {
             self.drop_glue(p, from);
         }
         self.exit_initializer();
+        self.uncaught_glue = via;
     }
 
     /// `uncaught(e)` (`Intrinsic::Uncaught`): [`Self::uncaught_error`] of `e`, by the glue of its
@@ -453,22 +493,12 @@ impl FnLower<'_, '_> {
         if !tracked && self.panic_suffix().is_empty() {
             return;
         }
-        let p = self.thrown_at();
-        let unset = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(
-                vir::BinOp::Eq,
-                Operand::Copy(Place::local(p)),
-                cint(0, Ty::Ptr),
-            ),
-        );
-        let (set_bb, done) = (self.new_block(), self.new_block());
-        self.branch(unset, set_bb, done);
-        self.switch_to(set_bb);
-        let at = self.panic_at();
-        self.set_thrown_at(at);
-        self.goto(done);
-        self.switch_to(done);
+        let at = match self.cast_fail.loc {
+            Some(held) => Operand::Copy(Place::local(held)),
+            None => self.panic_at(),
+        };
+        use super::hook_calls::{self as hooks, ty, HookTy};
+        hooks::fill_thrown_at(self, ty::OrNull::<ty::Ptr>::arg(at)).emit(self);
     }
 
     pub(super) fn try_stmt(

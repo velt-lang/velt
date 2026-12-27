@@ -372,7 +372,7 @@ impl FnLower<'_, '_> {
     /// `await AsyncGeneratorReturn(g)`: request the close (`CLOSE_BIT`, a no-op once done),
     /// then poll `g` until its cleanup finished. With `flag` (the call's type is
     /// `Promise<bool>`, std's `[GENERATOR_RETURN_VALUE]`), true when a `return` in a `finally`
-    /// ended the close.
+    /// ended the close. What a `finally` or a disposal threw is thrown here.
     pub(in crate::lower) fn agen_close(&mut self, g: &hir::Expr, flag: bool) -> Operand {
         if self.dead() {
             return unit();
@@ -406,10 +406,8 @@ impl FnLower<'_, '_> {
         let gty = self.sub(g.ty);
         let te = self.cx.gen_value_args(gty);
         // With an error type of its own for each function, std's `return()` has none.
-        let caught = |s: &crate::lower::Scope| matches!(s.kind, ScopeKind::Try { .. });
-        let nowhere = self.cx.hir.types().one_error.is_none()
-            && self.throws.is_none()
-            && !self.scopes.iter().any(caught);
+        let nowhere =
+            self.cx.hir.types().one_error.is_none() && self.throws.is_none() && !self.in_try();
         if nowhere {
             self.push_scope(ScopeKind::Uncaught);
         }

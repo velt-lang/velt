@@ -48,6 +48,7 @@ mod any_glue;
 mod any_has;
 mod any_has_builtin;
 mod any_iface;
+mod any_iface_adapters;
 mod any_index_key;
 mod any_index_match;
 mod any_json_value;
@@ -145,7 +146,7 @@ mod callers_own;
 mod can_throw;
 pub(crate) use boxing::not_counted;
 #[cfg(test)]
-pub(crate) use can_throw::ignoring_errors_of;
+pub(crate) use can_throw::{ignoring_errors_of, lost_misses};
 mod cell_fields;
 mod cells;
 mod cfg;
@@ -357,8 +358,10 @@ mod takes_out;
 mod tell;
 mod template;
 mod tested_element;
+mod text_errors;
 mod this_fn;
 mod thread_local;
+mod thrown_value;
 mod too_large;
 mod track_caller;
 mod tracked;
@@ -765,8 +768,7 @@ struct FnLower<'c, 'h> {
     for_heads: Vec<velt_sema::for_head::ForHead>,
     /// How many loop conditions the code is in (async_fn/suspend.rs `awaits_anew`).
     loop_conds: u32,
-    /// The object the target being formed again lies in, read before the right-hand side, by the
-    /// address of its HIR expression (assign_target.rs `place_after`).
+    /// The object the target formed again lies in, by its HIR expression (assign_target.rs).
     pinned_base: Option<(usize, Place)>,
     /// The body of a function of a user module (not the standard library's).
     user_body: bool,
@@ -777,12 +779,10 @@ struct FnLower<'c, 'h> {
     record_fill: u32,
     /// In `any_object_fill`: no value is a union of number literals' (`any_holds_literal_member`).
     copied_members: bool,
-    /// The conversion being made takes a string as an object with its `length`
-    /// (`ObjectViews::strings`), until `any_string_fill` asks.
+    /// The conversion takes a string as an object with its `length`, until `any_string_fill` asks.
     string_site: bool,
     string_fill: bool, // The object `any_object_fill` makes is of a string.
-    /// What a conversion may take of the innermost loop over a shared array (loop_element.rs).
-    element: Option<loop_element::Element>,
+    element: Option<loop_element::Element>, // Of the innermost loop over a shared array.
     /// In `Glue::AnyUnbox`, the address of its memo's word (any_memo.velt), shared with callees.
     any_memo: Option<vir::Local>,
     /// In `Glue::AnyItemsFit`, the address of its note of the value it looks into (any_fits.rs).

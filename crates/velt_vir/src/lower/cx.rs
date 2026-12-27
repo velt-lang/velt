@@ -11,6 +11,8 @@ pub(super) struct Cx<'h> {
     /// The functions lowering found an error to leave that the answers said throw nothing, and
     /// those of the passes before, which the answers count (`FnLower::own_error`).
     pub(super) missed: std::collections::BTreeSet<DefId>,
+    /// What a proxy may stand in for in this pass, by which `can_throw` is found.
+    pub(super) standing: super::can_throw::Standing,
     pub(super) counted_missed: std::collections::BTreeSet<DefId>,
     pub(super) answered_shapes: super::can_throw::AnsweredShapes,
     pub(super) instances_throw: FxHashMap<(DefId, Vec<TyId>), bool>,

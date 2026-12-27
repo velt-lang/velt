@@ -572,13 +572,20 @@ fn thrower_fingerprint(lines: usize, mode: Mode) -> Fingerprint {
     };
     let v = crate::lower_with(&hir, &opts);
     let f = super::user_fn(&v, "f");
-    let set = crate::mangle::mangle(velt_common::std_hook!(set_thrown_at));
-    let records = super::frozen_uncaught::calls(&v, f).contains(&set);
-    assert!(records, "`f` records no location:\n{v}");
+    let calls = super::frozen_uncaught::calls(&v, f);
+    // Its own throw's place, and that of its calls of `g` where `g` recorded none: one call each.
+    for (hook, times) in [
+        (velt_common::std_hook!(set_thrown_at), 1..),
+        (velt_common::std_hook!(fill_thrown_at), 2..),
+    ] {
+        let hook = crate::mangle::mangle(hook);
+        let n = calls.iter().filter(|c| **c == hook).count();
+        assert!(times.contains(&n), "{n} calls of {hook} in `f`:\n{v}");
+    }
     Canon::new(&v, mode).function(f)
 }
 
-/// Lowered code hands `setThrownAt` the location itself: a temporary computed before the call
+/// Lowered code hands `setThrownAt` and `fillThrownAt` the location itself: a temporary computed before the call
 /// would hold it, and moving a line would change every function that throws.
 #[test]
 fn moving_a_throw_to_another_line_changes_no_hot_reload_fingerprint() {

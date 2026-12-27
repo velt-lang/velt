@@ -39,7 +39,7 @@ function main() {
   viaAny(p);
   console.log(p);
   try {
-    throw new Sub();
+    throw new Sub() as any;
   } catch (e) {
     console.log(e);
   }

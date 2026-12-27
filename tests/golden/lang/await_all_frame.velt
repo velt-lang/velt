@@ -41,9 +41,9 @@ async function main(): Promise<void> {
   console.log("settled", a.join(","));
   const b = await Promise.all([now(1), later(2), now(3)].slice());
   console.log("waited", b.join(","));
-  const ok: Promise<number, Failed>[] = [maybe(1), maybe(2)];
+  const ok: Promise<number>[] = [maybe(1), maybe(2)];
   console.log("fulfilled", (await Promise.all(ok)).join(","));
-  const bad: Promise<number, Failed>[] = [maybe(1), maybe(-2), maybe(3)];
+  const bad: Promise<number>[] = [maybe(1), maybe(-2), maybe(3)];
   try {
     await Promise.all(bad);
     console.log("not reached");

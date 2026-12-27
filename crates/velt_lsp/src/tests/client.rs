@@ -34,6 +34,11 @@ impl Client {
         Client::start_with(json!({ "capabilities": {} }))
     }
 
+    /// [`Self::start`] with the repository's std: a program that throws has an `Error`.
+    pub fn start_with_std() -> Client {
+        Client::start_on(json!({ "capabilities": {} }), super::demand::real_loader())
+    }
+
     /// Start a server and complete the handshake with `initialize` params `init`.
     pub fn start_with(init: Value) -> Client {
         Client::start_on(init, TestLoader)

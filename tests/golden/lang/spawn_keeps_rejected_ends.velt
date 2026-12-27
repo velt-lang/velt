@@ -1,0 +1,70 @@
+// check: no leaks
+// What a rejected promise's error holds ends where the rejection is read, not where a later `spawn` lets
+// go of the object the promise is in: a value in its `cause`, the value thrown itself, a field of an
+// error class of the program, one of an `AggregateError`.
+class R {
+  constructor(public name: string) {}
+  [Symbol.dispose](): void {
+    console.log("  ends:", this.name);
+  }
+}
+
+class Lost extends Error {
+  r = new R("a field of the program's error");
+}
+
+/** A closure that changes what it captures: only then is anything let go of early. */
+function counter(): () => number {
+  let count = 0;
+  return () => ++count;
+}
+
+async function cause(n: number): Promise<number> {
+  if (n > 0) {
+    throw new Error("x", { cause: new R("a cause") });
+  }
+  return n;
+}
+
+async function value(n: number): Promise<number> {
+  if (n > 0) {
+    const thrown: any = new R("the value thrown");
+    throw thrown;
+  }
+  return n;
+}
+
+async function own(n: number): Promise<number> {
+  if (n > 0) {
+    throw new Lost("l");
+  }
+  return n;
+}
+
+async function several(n: number): Promise<number> {
+  if (n > 0) {
+    throw new AggregateError([new R("one of several")], "m");
+  }
+  return n;
+}
+
+type Held = { next: () => number; result: Promise<number> };
+
+async function kept(make: (n: number) => Promise<number>): Promise<void> {
+  const h: Held = { next: counter(), result: make(1) };
+  console.log("read", (await Promise.allSettled([h.result]))[0].status);
+  const next = h.next;
+  const run = async (n: number): Promise<number> => n + next();
+  console.log("spawned", await spawn(run(1)));
+  console.log("the block ends");
+}
+
+for (const make of [cause, value, own, several]) {
+  await kept(make);
+  console.log("after it");
+}
+try {
+  throw new Error("y", { cause: "a cause that is read" });
+} catch (e) {
+  console.log((e as Error).cause);
+}

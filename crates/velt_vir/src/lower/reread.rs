@@ -41,11 +41,28 @@ pub(super) fn others(old: &hir::Program, new: &hir::Program, files: &[FileId]) -
     all
 }
 
+/// The numbers of functions of `old` that are other functions' in `new`: made by the passes after the
+/// bodies' check, they come after an added closure ([`others`]). Not a closure's, which is lowered again
+/// with its function, whatever its name is now.
+pub(super) fn moved(old: &hir::Program, new: &hir::Program) -> Vec<DefId> {
+    (old.defs.iter().zip(&new.defs).enumerate())
+        .filter(|(_, (was, now))| match was {
+            hir::Def::Fn(was) => {
+                let same = matches!(now, hir::Def::Fn(f) if f.name == was.name);
+                !same && !was.name.contains("::{closure#")
+            }
+            _ => false,
+        })
+        .map(|(i, _)| DefId(i as u32))
+        .collect()
+}
+
 impl Cx<'_> {
     /// Makes the answers those of the program at hand, in which the definitions `again` may be
     /// others ([`others`]). `Ok(false)`: a callee does something else by itself, and what callees
     /// store is to be found again from what each does. Not the same answers: which.
-    pub(super) fn read_again(&mut self, again: &[DefId]) -> Result<bool, String> {
+    /// `moved`: numbers of other functions now ([`moved`]).
+    pub(super) fn read_again(&mut self, again: &[DefId], moved: &[DefId]) -> Result<bool, String> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
         if let Some(r) = self.reassigned_slots.as_mut() {
@@ -76,8 +93,8 @@ impl Cx<'_> {
             self.field_writes = Some(was);
         }
         if let Some(mut was) = self.value_params.take() {
-            let same =
-                Rc::get_mut(&mut was).is_some_and(|w| w.read_again(hir.program(between()), again));
+            let same = Rc::get_mut(&mut was)
+                .is_some_and(|w| w.read_again(hir.program(between()), again, moved));
             if !same {
                 return differs("which params may reach a function value");
             }

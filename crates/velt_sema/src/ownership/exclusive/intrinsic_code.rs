@@ -179,6 +179,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::DropMayDispose
         | I::GeneratorClosing
         | I::ModuleStateUsed
+        | I::PromiseRejects
         | I::MayAlias
         | I::IsUnique
         | I::DropDisposed

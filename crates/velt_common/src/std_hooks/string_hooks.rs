@@ -29,10 +29,10 @@ macro_rules! with_string_hooks {
             /// `regex_args.rs`): a function taking fewer of JavaScript's arguments converts as any
             /// function value does.
             replace_string_calling => lang_hooks_string, "replaceCalling",
-                sig(<A>(&mut string, &mut string, &Fn((string, f64, string) -> string throws A)) -> string throws A);
+                sig((&mut string, &mut string, &Fn((string, f64, string) -> string throws any)) -> string throws any);
             /// `s.replaceAll(from, (match, offset, string) => …)` with a string pattern.
             replace_all_string_calling => lang_hooks_string, "replaceAllCalling",
-                sig(<A>(&mut string, &mut string, &Fn((string, f64, string) -> string throws A)) -> string throws A);
+                sig((&mut string, &mut string, &Fn((string, f64, string) -> string throws any)) -> string throws any);
             /// `String(b)`, `${b}`, `b.toString()` and `"a" + b` of a boolean: the literal `"true"`
             /// or `"false"` (static, nothing allocated), which lowering calls (`stringify.rs`).
             bool_text => lang_hooks_string, "boolText", sig((bool) -> string), lowered,

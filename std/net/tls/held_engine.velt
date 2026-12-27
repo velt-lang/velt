@@ -30,7 +30,7 @@ export class HeldEngine {
   }
 
   /** Records failure `e`, unless there was one before. */
-  fail(e: unknown) {
+  fail(e: Error) {
     if (this.code != "") {
       return;
     }

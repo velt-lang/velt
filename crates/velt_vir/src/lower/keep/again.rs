@@ -226,6 +226,7 @@ impl<'h> Cx<'h> {
             finally_may_throw: |d| DefId => cx.finally_may_throw(d);
             instance_throws: |d, ts| DefId, Vec<TyId> => cx.instance_throws(d, &ts);
             slot_can_throw: |d, slot| DefId, u32 => cx.slot_can_throw(d, slot);
+            promise_rejects: |t| TyId => cx.promise_rejects(t);
             value_throws: |t| TyId => cx.value_throws(t);
             fields_of: |t| TyId => cx.adt_field_tys(t);
             closure_parent: |d| DefId => cx.closure_parent(d);
@@ -240,12 +241,17 @@ impl<'h> Cx<'h> {
             has_cycle_roots: |()| () => cx.lw().has_cycle_roots();
             traces_any: |()| () => cx.traces_any();
             never_taken: |()| () => cx.lw().never_taken();
+            views_throw: |()| () => cx.views_throw();
+            proxy_traps: |()| () => cx.proxy_traps();
+            texts_throw: |()| () => cx.texts_throw();
+            held_throws: |()| () => cx.held_throws();
             cpu_check: |d| DefId => cx.cpu_check(d);
             debug_info: |()| () => cx.debug.is_some();
             debug_std: |()| () => cx.debug_std;
             entry_no_steps: |()| () => cx.entry_takes_no_steps();
             has_primitives: |()| () => cx.has_primitives();
             no_await_steps: |()| () => cx.takes_no_steps();
+            plain_fn: |d| DefId => cx.plain_fn(d);
             primitive_below: |d| DefId => cx.primitive_below(d);
             rest_closure: |d| DefId => cx.rest_closure(d);
             sketches: |()| () => cx.sketches();

@@ -18,7 +18,7 @@ function* nums(): Iterator<i64> {
   yield 1;
 }
 
-function drain(it: Iterator<i64, Read>) {
+function drain(it: Iterator<i64>) {
   console.log(it.next());
 }
 

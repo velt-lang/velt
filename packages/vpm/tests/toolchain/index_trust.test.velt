@@ -43,7 +43,7 @@ class World {
   /** Fetches the index the server has: the error, or "no error". */
   async fetch(): Promise<string> {
     const notes = this.notes;
-    return await failureOf(async (): Promise<void, Error> => {
+    return await failureOf(async (): Promise<void> => {
       const trust = trustIn(this.keys, this.series, this.root);
       await fetchIndex(
         this.root,

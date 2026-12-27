@@ -140,9 +140,7 @@ impl FnLower<'_, '_> {
         Some(LiveTag {
             place: at,
             tag,
-            none: format!(
-                "TypeError: the object is no `{text}` any more: its `{name}` was written"
-            ),
+            none: format!("the object is no `{text}` any more: its `{name}` was written"),
         })
     }
 
@@ -152,8 +150,10 @@ impl FnLower<'_, '_> {
     pub(super) fn no_live_member(&mut self, live: &LiveTag, skip: Option<BlockId>) {
         match skip {
             Some(join) => self.goto(join),
+            // (Counted: can_throw/ `asks_tag`.)
+            None if self.throw_type_error(&live.none) => {}
             None => {
-                self.panic_msg(&live.none);
+                self.panic_msg(&format!("TypeError: {}", live.none));
                 self.terminate(Terminator::Unreachable);
             }
         }

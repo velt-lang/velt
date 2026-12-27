@@ -1,0 +1,8 @@
+0 code 1
+1 caught TypeError | type assertion failed: the value is not of type `A` | cause b
+2 caught TypeError | type assertion failed: the value is not of type `A` | cause other
+0 A
+1 B b
+2 caught TypeError | type assertion failed: the value is not of type `A | B` | cause other
+code 1
+outer TypeError type assertion failed: the value is not of type `A`

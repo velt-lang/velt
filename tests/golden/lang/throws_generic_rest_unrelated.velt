@@ -2,7 +2,7 @@
 // through its own values only: a call through an unrelated function type with no known site
 // (`h(true)` in `g2`), through one of the same shape (`cb` in `plain`, `(x: string) => number`
 // like the factory's instance) and through another rest alias whose values never throw (`viaOther`)
-// throws nothing, each declaring `throws never`. Velt-only (`throws never`).
+// prints what those return.
 class E1 extends Error {
   constructor(m: string) {
     super(m);
@@ -28,15 +28,15 @@ function other(): Other<[string], number> {
   return Object.assign(f, { tag: "o" });
 }
 
-function plain(cb: (x: string) => number): number throws never {
+function plain(cb: (x: string) => number): number {
   return cb("abc");
 }
 
-function viaOther(o: Other<[string], number>): number throws never {
+function viaOther(o: Other<[string], number>): number {
   return o("abcd");
 }
 
-function g2(hs: Array<(x: boolean) => string>): void throws never {
+function g2(hs: Array<(x: boolean) => string>): void {
   for (const h of hs) {
     console.log(h(true));
   }

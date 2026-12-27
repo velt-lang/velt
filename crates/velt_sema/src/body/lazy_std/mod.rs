@@ -68,7 +68,7 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
 
 pub(crate) use live::roots::{finish_kept, named_by_module};
 pub(crate) use live::{
-    mark_hooks, note_facts, note_new_facts, program_notes, walk_again, OWN_JSON_MODULE,
+    mark_hooks, never_made, note_facts, note_new_facts, program_notes, walk_again, OWN_JSON_MODULE,
 };
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS, FN_METHODS, OWN_TO_JSON};
 pub(crate) use units_defs::{

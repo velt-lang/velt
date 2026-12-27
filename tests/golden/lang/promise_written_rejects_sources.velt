@@ -65,11 +65,11 @@ function make(mode: number): () => string {
   if (mode === 1) error = new Error("boom");
   return () => {
     if (mode === 0) return "ok";
-    throw error;
+    throw error as any;
   };
 }
 const thrower: (s: string) => number = (s) => {
-  if (s === "x") throw "str " + s;
+  if (s === "x") throw ("str " + s) as any;
   return s.length;
 };
 
@@ -120,7 +120,7 @@ async function main() {
   for (const f of fns) {
     try {
       console.log(f());
-    } catch (e) {
+    } catch (e: any) {
       console.log("caught", e === null ? "null" : (e as Error).message);
     }
   }

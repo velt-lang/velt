@@ -1,0 +1,48 @@
+// A method that isn't `async` may implement one that returns a promise: what it throws before it
+// returns the promise is thrown by the call, also where nothing awaits it, as in JavaScript.
+class E extends Error {}
+
+interface Load {
+  load(x: number): Promise<number>;
+}
+
+class Sync implements Load {
+  load(x: number): Promise<number> {
+    if (x < 0) {
+      throw new E("negative");
+    }
+    return Promise.resolve(x);
+  }
+}
+
+class Async implements Load {
+  async load(x: number): Promise<number> {
+    if (x < 0) {
+      throw new E("rejected");
+    }
+    return x;
+  }
+}
+
+async function main(): Promise<void> {
+  const all: Load[] = [new Sync(), new Async()];
+  for (const l of all) {
+    try {
+      const p = l.load(-1);
+      console.log("a promise");
+      await p;
+    } catch (e) {
+      console.log("caught", e instanceof E, (e as Error).message);
+    }
+    console.log(await l.load(2));
+  }
+}
+
+const direct = new Sync();
+try {
+  direct.load(-1);
+  console.log("no throw");
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+main();

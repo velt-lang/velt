@@ -187,6 +187,7 @@ pub(super) fn on_container(i: Intrinsic) -> OnContainer {
         | I::DropMayDispose
         | I::GeneratorClosing
         | I::ModuleStateUsed
+        | I::PromiseRejects
         | I::MayAlias
         | I::IsUnique
         | I::DropDisposed

@@ -397,7 +397,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   over an embedded generator closes it as `return()` does, not as a drop. With
   `Program::generator_throw`, a `Yield` or `yield*` inside a `try` with a `catch` may throw an
   `any` (what `throw()` passes in), and the catch types include it. No
-  `finally` block of a generator contains a `Yield`, can throw, or contains a `Break` /
+  `finally` block of a generator contains a `Yield` or a `Break` /
   `Continue` whose target loop is outside it (sema).
 - The `Generator` class's methods (prelude) use `Intrinsic::GeneratorResume` (`bool`, throws
   `E`), `GeneratorResumeWith` (`next(value)`; the value `Borrow`), `GeneratorThrow` (`u32`
@@ -783,6 +783,11 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   Payload variants exist only in compiler-generated enums (unions).
 
 ## Errors
+In a program every error is of the class `Error` ([design](../design/errors.md)): `throws` is
+`Some(Error)` or `None`, a catch local is an `Error`, and whether a function's code has a place for
+an error is velt_vir's `can_throw`. The rules below for unions and other classes hold for std's own
+functions with a written clause.
+
 - `FnDef::throws` is the function's error type: one type, or a union (canonical, see "Union
   types") when several can be thrown. It may mention type params (`function run<E>(f: () => T
   throws E): T throws E`); after substitution, `Some(Never)` — or a union whose members are all
@@ -1044,13 +1049,12 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   or logical assignment, `++`/`--`, and the writes `Object.assign`, `Object.defineProperty` and
   destructuring make): `if (IsFrozen(o)) frozenWriteError("f")` (`frozenDefineError` for a
   definition), std/lang/hooks/frozen.velt, Node's `TypeError`. A call of one of that file's
-  functions from a user module's body is a runtime fault (q105): sema adds it to no throws set,
-  and lowering throws its `TypeError` to the innermost `catch` of the same function that takes
-  one, and anywhere else ends the process with Node's `Uncaught TypeError: …` report, as for a
-  call through `any` that holds no function (#1422). A write through `any` (`AnySet`), or through
+  functions from a user module's body throws its `TypeError` like any other error: to a `catch` around
+  it, or one further up the calls, and where there is none the process ends with Node's
+  `Uncaught TypeError: …` report, as for a call through `any` that holds no function (#1422). A write through `any` (`AnySet`), or through
   a record view of an object an `any` holds (`RecordViewSet`), reaches a freezable type's object
   through its write glue, which tests the mark too: the field is left as it was and the write's
-  call site throws the same `TypeError` as a runtime fault (a type a program writes only that way is
+  call site throws the same `TypeError` (a type a program writes only that way is
   freezable too). An `AnySet` of type `bool` (std's `anyTrySet`, the write `Reflect.set` makes) is
   `false` there instead. A key with only a getter refuses a write the same way (#6177). Of type `string`
   it is the message. The test before a typed write is
@@ -2033,9 +2037,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   #5489). Where the type that takes the promise is not known (a field of a returned object, the
   right side of `??`, a closure in a field or an array), every `Promise<T>` of that type written
   without an error type does (`Ctx::seed_loose_promises`); where that gives a compile error, the
-  program is checked again without it. A comparator of a typed array's `sort` or `toSorted` that
-  throws `any` through what it calls sorts through `sortDynamic` / `toSortedDynamic`
-  (std/prelude/sort.velt), found by a check of the program and applied by the next one. The call
+  program is checked again without it. What a comparator throws leaves its `sort` or `toSorted`, with
+  the array as it was (std/lang/sort/stable.velt). The call
   slots then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a
   call in a user function throws as `throw` does and any other caller reports as uncaught. In
   another program the slots run a throwing function so that its error ends the process with
@@ -2550,14 +2553,12 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   (`AnySet`, `AnySetIndex`, `AnyCall`, `AnyApply`) converts a value to a member's or a parameter's
   type the same way (#5444): sema lists those function types too, where they are written without
   `throws` (`dynamic_write_views.rs`). A union with one function member converts such a function
-  to that member. For an `F` returning a `Generator<T, any>` or an `AsyncGenerator<T, any>` the
-  closure passes the result through std's `anyGenerator` or `anyAsyncGenerator`
-  (std/lang/hooks/any_generator_view.velt), as a generator's results are laid out by its error
-  type. `F` may be a `Generator<T, E>` or an `AsyncGenerator<T, E>` itself (#5864): a cast of an
-  `any` to it, or to a type holding it, passes a generator of another type through the same
-  function, or through `anyGeneratorPlain` or `anyAsyncGeneratorPlain`
-  (any_generator_plain.velt) where `E` is `never`; a value that is no generator is the cast's
-  `TypeError`. Empty in a program without such conversions.
+  to that member. For an `F` returning a `Generator<T>` or an `AsyncGenerator<T>` the closure
+  passes the result through std's `anyGenerator` or `anyAsyncGenerator`
+  (std/lang/hooks/any_generator_view.velt), as a generator's results are laid out by its element
+  type. `F` may be a `Generator<T>` or an `AsyncGenerator<T>` itself (#5864): a cast of an `any`
+  to it, or to a type holding it, passes a generator of another type through the same function; a
+  value that is no generator is the cast's `TypeError`. Empty in a program without such conversions.
 
 ## Object built-ins (issue #925)
 
@@ -2823,7 +2824,8 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
 - `AsyncGeneratorReturn`: std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)):
   Promise<bool>` (`Promise<void>` where sema builds it, `for await`), only as the operand of `await`
   — close it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if
-  the `yield` were a `return`; one at an `await` is cancelled. True: a `return` ended it.
+  the `yield` were a `return`; one at an `await` is cancelled. True: a `return` ended it. Rejects
+  with what a `finally` or a disposal threw.
 
 ## Absent definitions (additive)
 

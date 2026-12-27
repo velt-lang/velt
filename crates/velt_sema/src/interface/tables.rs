@@ -64,9 +64,11 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         extension_impls,        // "implementations"
         dyn_bounds,             // "implementations"
         lock_free_callbacks: _, // Per function.
+        ends_uncaught: _,       // Per function.
         viewless_callbacks: _,  // Per function.
         gpu_code: _, // Text in the functions' bodies: the files it changed are lowered again.
         unchecked,   // "reached std"
+        named_errors: _, // Read by a test only.
         hooks_demanded, // "flags"
         entries: _,  // stubs of std's, as `unchecked`
         entry_facts: _,
@@ -86,6 +88,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         whole_copies, // "type tables"
         extra_sources, // "type tables"
         any_rejecting, // "type tables"
+        any_held,     // "type tables"
         source_members, // "type tables"
         symbol_members, // "type tables"
     } = h.p;
@@ -190,6 +193,9 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     // Whose promises have the layout of one that rejects.
     let mut rejecting = h.tys(any_rejecting);
     rejecting.sort_unstable();
+    // What an `any` can hold.
+    let mut held = any_held.as_ref().map(|t| h.tys(t));
+    held.iter_mut().for_each(|h| h.sort_unstable());
     let mut members: Vec<(&str, hir::ThisUse)> = (source_members.iter())
         .map(|&(d, this)| (h.name(d), this))
         .collect();
@@ -197,7 +203,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let symbols: Vec<(&str, &str)> = (symbol_members.iter())
         .map(|(n, d)| (n.as_str(), h.name(*d)))
         .collect();
-    let extra = ((extra, whole), sources, members, rejecting, symbols);
+    let extra = ((extra, whole), sources, members, (rejecting, held), symbols);
     let type_tables = finish((unordered(anon), unordered(unions), ops, keys, extra));
 
     let mut counted = h.tys(counted_objects);

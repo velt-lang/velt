@@ -1,0 +1,49 @@
+// A thrown value that is no `Error` is caught whatever it is: the program itself makes no text of
+// one before the `throw`, which must write `Shown`'s by its method and doesn't end on a function.
+class Counted {
+  name: string = "x";
+}
+
+class Shown {
+  toString(): string {
+    return "shown";
+  }
+}
+
+class Disposed {
+  n: number = 1;
+  [Symbol.dispose]() {}
+}
+
+function fail(v: any) {
+  throw v;
+}
+
+function main() {
+  try {
+    fail(() => 1);
+  } catch {
+    console.log("a function");
+  }
+  for (const v of [
+    new Counted() as any,
+    new Shown() as any,
+    { a: 1 } as any,
+    [1, 2] as any,
+    5 as any,
+    new Disposed() as any,
+  ]) {
+    try {
+      fail(v);
+    } catch (e: unknown) {
+      console.log(e);
+    }
+    try {
+      fail(v);
+    } catch (e) {
+      console.log(String(e));
+    }
+  }
+}
+
+main();
