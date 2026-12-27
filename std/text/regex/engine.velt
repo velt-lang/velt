@@ -29,7 +29,7 @@ import { past } from "velt/text/regex/past";
 import { placesOf } from "velt/text/regex/replacement";
 import { Search } from "velt/text/regex/search";
 import { flagsText, sourceText } from "velt/text/regex/source_text";
-import { wordsOf } from "velt/text/regex/words";
+import { freeWords, slotAt, wordsOf } from "velt/text/regex/words";
 
 /** The block of `pattern` compiled with `flags`, or 0 (`regexFault` says why). */
 export function regexOpen(pattern: string, flags: string): u64 {
@@ -159,6 +159,17 @@ export function regexExec(h: u64, s: string, from: u64, sticky: bool): u64 {
     slotForget(prog);
   }
   return found;
+}
+
+/** The code unit where the first match in `s` starts (at 0 when `sticky`), or -1. */
+export function regexSearch(h: u64, s: string, sticky: bool): i64 {
+  const list = regexExec(h, s, 0, sticky);
+  if (list == 0) {
+    return -1;
+  }
+  const at = slotAt(list, 0) as usize;
+  freeWords(list);
+  return unitOf(s, at) as i64;
 }
 
 function execIn(prog: Program, h: u64, s: string, from: usize, sticky: bool): u64 {

@@ -106,6 +106,8 @@ macro_rules! with_string_hooks {
             regex_test => text_regex_engine, "regexTest", sig((u64, &string, u64, bool) -> bool), prebuilt;
             /// The first such match's slots.
             regex_exec => text_regex_engine, "regexExec", sig((u64, &string, u64, bool) -> u64), prebuilt;
+            /// Where the first match starts, a code unit, or -1.
+            regex_search => text_regex_engine, "regexSearch", sig((u64, &string, bool) -> i64), prebuilt;
             /// Every match's slots, with or without the groups'.
             regex_all => text_regex_engine, "regexAll", sig((u64, &string, bool) -> u64), prebuilt;
             /// The string with its first or every match replaced by a text.
