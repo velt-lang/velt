@@ -178,14 +178,14 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   object is `<exe>.o` (`.obj`), the others `<exe>.cgu<N>.o` beside it, and all are linked; objects
   of higher-numbered units from an earlier build are removed. With `$VELT_CODEGEN_UNITS` unset,
   the split depends on the program only (not on the machine or the clang,
-  `velt_codegen_llvm/src/units/mod.rs`): one unit below 80 000 VIR statements; above, one unit
+  `velt_codegen_llvm/src/units/mod.rs`): one unit below 80 000 VIR statements, and two more for
+  the executor in a program with tasks (from 16 000 statements of it); above, one unit
   per 24 000 statements of std's code and one per 4 000 of the program's own and its packages',
   each function in the unit (of its kind) a hash of its call-chain group's first symbol picks,
   so a unit's contents depend on its own functions and an edit recompiles the units of the
   functions it changed (after inlining, which past the inliner's knee changes library functions
   too). `$VELT_CODEGEN_GROUPS` = N takes N such units, `0` the
-  contiguous split by size instead (one per 16 000, at most 4; above 800 000 statements, one
-  per 200 000, at most 16). `$VELT_CODEGEN_UNITS` = N overrides both (N contiguous units, at
+  contiguous split by size instead (4; above 800 000 statements, one per 200 000, at most 16). `$VELT_CODEGEN_UNITS` = N overrides both (N contiguous units, at
   most the core count; `1`: no split).
   `--emit obj` always writes one object and removes none. The object defines `velt_main` and no C
   `main` (crates/velt_support/NATIVE_LIBS.md says how to link it).
@@ -512,7 +512,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `generate-host/` (source generators' hosts, counted and collected by the time of their `lock`) and the
   marker (the root too when it is then empty); layout `v5/<kind>/` (keys are BLAKE3 hashes)
   with kinds `cl` (Cranelift compiled functions, Cranelift's incremental-cache key with the
-  Cranelift version), `stdfn` (the std cache below: objects of single std functions, file
+  Cranelift version), `fn` (compiled functions of debug builds by their lowered code,
+  docs/internals/design/build-architecture.md "Caches that exist"; `VELT_KEPT_FUNCTIONS=off`
+  builds without them), `stdfn` (the std cache below: objects of single std functions, file
   entries), `stdeh` (the exceptions' personality's object, for a release build that links std
   objects naming it while its own code has no pads), `stdhook` (prebuilt hook modules, below),
   `stdhooklib` (their library for `velt dev`, below), `llvm`
@@ -1056,9 +1058,12 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     `VELT_LLVM_OPT` (clang `-O` level of release builds, default 3), `VELT_CODEGEN_UNITS` (codegen
     units of LLVM release builds; default from the program's size), `VELT_CPU` (above),
     `VELT_JOBS` (above).
-  - `VELT_BUILD_CACHE`, `VELT_BUILD_CACHE_SIZE`, `VELT_BUILD_STAMP`, `VELT_STD_OBJECT`,
+  - `VELT_BUILD_CACHE`, `VELT_BUILD_CACHE_SIZE`, `VELT_BUILD_STAMP`, `VELT_KEPT_FUNCTIONS`,
+    `VELT_STD_OBJECT`,
     `VELT_STD_OBJECT_FILL`, `VELT_STD_OBJECT_MIN_MISSES`, `VELT_STD_OBJECT_STATS`,
     `VELT_PREBUILT_HOOKS`, `VELT_CACHE_WARM` (above).
+  - `VELT_KEPT_COMPARE` (a directory: each debug build writes there what the keys of its functions
+    are made of, for `scripts/kept-compare.py`; it takes no function from the cache's `fn`).
   - `VELT_GENERATOR_TIMEOUT` (seconds one run of the source generators may take before it is
     stopped; default 30, `0`: no limit).
   - `VELT_EAGER_STD` (set: load up front the standard-library modules otherwise loaded when the
