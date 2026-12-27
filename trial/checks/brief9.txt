@@ -1,0 +1,20 @@
+FOR BRIEF 9 (pass it to whoever has it): the run that was going has ended, exit 0. callgrind with cache simulation, installed state, one thread, trial compiler on 3bdd0410ff. svc = service 99,053 lines; cls = gen.py's classes, 103,160 lines.
+INSTRUCTIONS: svc 8,994 M, cls 6,976 M. (valgrind itself runs a check a little otherwise; not the numbers of a hardware counter.)
+
+WHERE, own cost by the function's name, % of instructions svc / cls:
+memory made and freed 10.0 / 10.6
+hash tables 6.0 / 6.2
+memcpy, memset, memcmp 5.4 / 6.0
+clones 1.8 / 1.7
+text and formatting 1.7 / 1.4
+sorting, btrees 0.5 / 0.4
+the checker's own code 74.7 / 73.6
+A LOWER BOUND for all but the last: what the compiler inlined (hashing, small clones, drops) counts as the checker's own. Drops show as 0 for that reason, so say nothing about them from this.
+BY PART, svc: before the bodies (parse, rewrites, collecting) 1,959 M; bodies, glue::check and the first ownership passes to modes 5,462 M; the later ownership passes about 1,380 M; the end 194 M. Memory's share is highest in the later passes, 14 to 15 %; memcpy's before the bodies, 11 %.
+CACHE: L1 data misses 207 M of 4,168 M accesses (5.0 %) in svc, 109 M in cls. The last level is useless here: the simulator took this host's 277 MB. No cycles per instruction: there is no perf on this machine.
+UPPER BOUNDS, calculated: all memory work free: 10 %. All hash tables free: 6 %, more with the inlined part. No single table or function of the general kind is over 5 %: the largest are memcpy 4.4-4.8 %, HashMap<String, LocalId>::get 1.3 %, HashMap<TyId, ()>::insert 1.2 %. By the brief's own rule I'd make no trial of a flat table from these numbers alone; a hardware counter or a build without inlining the maps should confirm the hidden part first.
+
+A REAL FIND BESIDE IT, no new form needed: body/lazy_std/live_circular.rs, `held`, GROWS WITH THE SQUARE of the program. It asks whether an object that is printed can hold itself. For every interface value it goes through all types put into an `any` and, for each, all implementations of the program (lines 185-193).
+Service of 19,727 lines: 23 M instructions. Of 99,053: 287 M: 5 times the lines, 12.4 times the work. At 100,000 it is 3.2 % of the instructions but 27 % OF ALL L1 DATA MISSES of the check, so its share of the time is probably larger; I have not timed it. It runs inside glue::check's walk (138-257 ms), and I expect it to be a good part of that. In cls it doesn't show.
+MEND, not tried: go through the implementations of that interface only (one list by interface, made once), or keep the answer for each interface. The answer stays the same set; the order of the list is what to watch.
+Files: the script cg.sh and the reader cat.py go to claude/fork-bodies-trial, trial/checks. I can make the mend as a small pull request before 17:15Z if you want it: say so.
