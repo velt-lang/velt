@@ -524,6 +524,10 @@ pub struct FnDef {
     /// (another reference, or the cell of a `LocalDef::boxed` capture) instead of copying them.
     /// False for everything else, including async closures that may run on another thread.
     pub shares_captures: bool,
+    /// An async closure that leaves its task only as what the program gives its own `spawn`, which
+    /// copies the environment there: its calls share the by-value captures as with
+    /// `shares_captures` (#7736). For the rest it is one that leaves its task.
+    pub calls_share: bool,
     /// The locals no path uses after a `spawn`, by the span of the call it is given. Lowering lets go of them as it hands the
     /// call over, so what they hold isn't held by the task that made it (velt_sema `moves::going`).
     pub let_go: Vec<(Span, LocalId)>,

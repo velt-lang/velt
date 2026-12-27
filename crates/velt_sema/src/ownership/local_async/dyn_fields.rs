@@ -109,7 +109,7 @@ impl Propagation {
     fn cross_fn_field(&mut self, g: &Graph, key: &FieldKey, w: Why) -> bool {
         let mut changed = false;
         for n in g.fn_fields.nodes_of(key) {
-            if self.flags[n] & CROSSES == 0 {
+            if self.flags[n] & CROSSES == 0 || self.carries[n] && self.elsewhere_too(n, Some(w)) {
                 self.set(n, CROSSES, Some(w));
                 changed = true;
             }

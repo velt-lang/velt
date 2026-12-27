@@ -31,5 +31,5 @@ pub fn intrinsic(i: I) -> bool {
 /// Does function `f` copy its captures for each call, as for a call on another thread? An async
 /// closure that does not share them (velt_vir `async_fn/ctor.rs` `clone_keeping_identity`).
 pub fn copies_captures(f: &hir::FnDef) -> bool {
-    f.is_async && !f.captures.is_empty() && !f.shares_captures
+    f.is_async && !f.captures.is_empty() && !f.shares_captures && !f.calls_share
 }

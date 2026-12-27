@@ -180,7 +180,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // path it does not follow. A function in `shared(...)` (the strict walk) is called on a
         // copy of its environment, which this entry makes (`answer_call_copy`): only a captured
         // variable's cell, which a copy still shares, stops it there.
-        let shares = lw.cx.fn_def(def).shares_captures;
+        let shares = lw.cx.fn_def(def).shares_captures || lw.cx.fn_def(def).calls_share;
         let local_cells = shares && !cells.is_empty();
         let local = shares
             && caps

@@ -227,7 +227,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// How many captures each call of closure `def` copies ([`take_capture`](Self::take_capture)).
     fn copied_captures(&mut self, def: DefId) -> usize {
         let f = self.cx.fn_def(def);
-        if f.is_generator || f.shares_captures {
+        if f.is_generator || f.shares_captures || f.calls_share {
             return 0;
         }
         let mut n = 0;
@@ -290,8 +290,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             // A generator sees the objects the closure captured, as in JS: its state never
             // leaves this thread (glue/transfer.rs), so the generators of one closure may share
             // them. So do the calls of a local async closure, which never leaves its task
-            // (sema ownership/local_async).
-            PassMode::Owned if f.is_generator || f.shares_captures => {
+            // (sema ownership/local_async), and of one that leaves it only by a `spawn`, which gave the
+            // task an environment of its own.
+            PassMode::Owned if f.is_generator || f.shares_captures || f.calls_share => {
                 self.share_value(Operand::Copy(slot), ty)
             }
             PassMode::Owned => self.clone_keeping_identity(Operand::Copy(slot), ty),

@@ -692,6 +692,7 @@ impl FB {
             self_ty: self.self_ty,
             captures: self.captures,
             shares_captures: false,
+            calls_share: false,
             let_go: vec![],
             body: Body {
                 locals: self.locals,

@@ -18,7 +18,7 @@
 use crate::ctx::Ctx;
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
 
-use super::graph::{Boundary, Graph, Node, Why, CROSSES};
+use super::graph::{Boundary, Graph, Node, Why, CROSSES, ELSEWHERE};
 use super::{types, Propagation};
 
 /// Is `t` an error's class: `Error`, or one that extends it?
@@ -115,6 +115,13 @@ impl Propagation {
     pub(super) fn may_add(&self, n: usize, w: Option<Why>) -> bool {
         self.carries[n] && self.flags[n] & CROSSES == 0
             || self.why[n].is_some_and(|old| old.error) && !w.is_some_and(|w| w.error)
+            || self.carries[n] && self.elsewhere_too(n, w)
+    }
+
+    /// Is it news of node `n`, which crosses, that it crosses for `w`: not as what the program gives
+    /// its own `spawn`, the only way known so far?
+    pub(super) fn elsewhere_too(&self, n: usize, w: Option<Why>) -> bool {
+        self.flags[n] & (CROSSES | ELSEWHERE) == CROSSES && !w.is_some_and(|w| w.own_spawn())
     }
 
     /// The value of node `n` crosses for `w`, as what flows into the crossing node `to`, if one:

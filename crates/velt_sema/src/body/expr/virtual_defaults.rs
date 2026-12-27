@@ -391,6 +391,7 @@ fn fill_body(cx: &mut Ctx, def: DefId, m: DefId, positions: &[usize], trailing: 
         self_ty: Some(this_sig.ty),
         captures: vec![],
         shares_captures: false,
+        calls_share: false,
         let_go: vec![],
         body: hir::Body {
             locals: frame.locals,

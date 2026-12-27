@@ -198,6 +198,21 @@ impl Ctx<'_> {
         }
     }
 
+    /// Does async closure `d` leave its task only by the program's own `spawn` (`FnDef::calls_share`)?
+    /// One of a finished unit stays as it is: its calls copy what it captured.
+    pub(crate) fn let_calls_share(&mut self, d: DefId, share: bool) {
+        let written = matches!(&self.defs[d.0 as usize], Some(crate::hir::Def::Fn(f))
+            if f.is_async && !f.is_generator && f.calls_share != share);
+        if !written || self.is_frozen(d) {
+            return;
+        }
+        // As in [`Self::raise_shares`].
+        crate::body::lazy_std::note_replaced(self, &[d]);
+        if let Some(crate::hir::Def::Fn(f)) = &mut self.defs[d.0 as usize] {
+            f.calls_share = share;
+        }
+    }
+
     /// Interface slot `(iface, slot)` takes `mut_this` and `params`: written, or kept when the
     /// interface is frozen.
     pub(crate) fn raise_slot(

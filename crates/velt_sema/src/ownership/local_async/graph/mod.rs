@@ -104,6 +104,8 @@ pub(super) type Dispatched = (Vec<DefId>, Vec<Option<usize>>, Span, Home);
 /// Node flags.
 pub(super) const CROSSES: u8 = 1;
 pub(super) const STORED: u8 = 4;
+/// Crosses other than as what the program gives its own `spawn`, or perhaps so.
+pub(super) const ELSEWHERE: u8 = 16;
 
 /// The call passing an argument into a parameter: its span, and whose code it is in.
 pub(super) type Site = Option<(Span, Home)>;

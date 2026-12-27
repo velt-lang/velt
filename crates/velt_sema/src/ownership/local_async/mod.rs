@@ -125,7 +125,7 @@ use rustc_hash::FxHashMap;
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, TyId, TyKind};
 
-use graph::{Boundary, Graph, Home, Node, Why, CROSSES, STORED};
+use graph::{Boundary, Graph, Home, Node, Why, CROSSES, ELSEWHERE, STORED};
 use hits::resolve_hits;
 use instances::instances;
 pub(in crate::ownership::local_async) use labels::{reaches, with_why};
@@ -193,9 +193,11 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let carries = carries::functions(cx, &g, &below);
     let mut p = Propagation::new(cx, &g, carries);
     p.error_ty = as_error::class(cx);
+    p.along = true;
     for &(n, f, why) in &g.seeds {
         p.set(n, f, why);
     }
+    p.along = false;
     // The values that settle promises: each crosses once its `transfer` may run off its task.
     let openers = settles::openers(cx, &g);
     p.settlers = settles::literals(&openers);
@@ -308,6 +310,8 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             break;
         }
     }
+    // What the last matches found to cross elsewhere too, with all it holds.
+    p.run(cx, &g);
     let leaves = !p.roots.is_empty() || p.flags.iter().any(|f| f & CROSSES != 0);
     record::record_closure_changes(cx, &g, &p.flags, leaves);
     let reported = callbacks::check_crossing_callbacks(cx, &g, &p.flags);
@@ -319,6 +323,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         let why = p.why[n];
         let local = p.flags[n] & CROSSES == 0;
         finish(cx, c, local, why);
+        cx.let_calls_share(c, !local && p.flags[n] & (ELSEWHERE | STORED) == 0);
         // A standard-library function that runs it on other threads: spawns it, from the user's
         // call (`serve`'s handler). A sync closure sent on a channel runs on the receiving task, on
         // a copy of what it captured, so a change it makes would be lost (#2772). One the program
@@ -541,6 +546,8 @@ struct Propagation {
     packages: Vec<bool>,
     /// What is set now crosses by its type alone.
     by_type: bool,
+    /// What is set now is one of the graph's seeds, or crosses along its edges.
+    along: bool,
 }
 
 impl Propagation {
@@ -591,6 +598,7 @@ impl Propagation {
                 })
                 .collect(),
             by_type: false,
+            along: false,
         }
     }
 
@@ -608,6 +616,9 @@ impl Propagation {
             std: w.std && !self.packages[n],
             ..w
         });
+        if f == CROSSES && !(self.along && why.is_some_and(|w| w.own_spawn())) {
+            self.put(n, ELSEWHERE, None);
+        }
         if let (CROSSES, false, Some(at)) = (f, self.by_type, self.settlers.get_mut(&n)) {
             // Along the graph, which has one node for all promises.
             if *at != settles::As::Any {
@@ -666,6 +677,7 @@ impl Propagation {
     }
 
     fn run(&mut self, cx: &Ctx, g: &Graph) {
+        self.along = true;
         while let Some((n, f)) = self.work.pop() {
             let why = match f {
                 CROSSES => self.why[n],
@@ -681,7 +693,7 @@ impl Propagation {
                 self.root(cx, g, n, f, w);
             }
             for &(m, site) in &g.srcs[n] {
-                if f == CROSSES && self.stays_wired(cx, g, m, n) {
+                if matches!(f, CROSSES | ELSEWHERE) && self.stays_wired(cx, g, m, n) {
                     continue;
                 }
                 match why {
@@ -707,6 +719,7 @@ impl Propagation {
                 }
             }
         }
+        self.along = false;
     }
 
     /// A crossing node's value takes what it reaches with it: its type is a root of the

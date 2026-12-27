@@ -116,6 +116,11 @@ impl Why {
             || self.in_library && self.boundary == Boundary::Spawn
     }
 
+    /// Is it what the program gives its own `spawn`, which copies what is still shared there?
+    pub(super) fn own_spawn(&self) -> bool {
+        self.boundary == Boundary::Spawn && !self.in_library && !self.library
+    }
+
     /// Does `self` tell more of a node that crosses for `old`: it hands the value over, `old`
     /// doesn't?
     pub(super) fn replaces(&self, old: &Why) -> bool {

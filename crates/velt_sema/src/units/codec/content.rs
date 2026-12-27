@@ -184,13 +184,14 @@ fn signature(f: &FnDef, w: &mut Writer) {
         self_ty,
         captures,
         shares_captures,
+        calls_share,
         let_go: _, // Of the body.
         body: Body { locals, block: _ },
         throws,
         span: _,
     } = f;
     (*generics, *is_async, *is_generator).enc(w);
-    shares_captures.enc(w);
+    (*shares_captures, *calls_share).enc(w);
     params.len().enc(w);
     for Param { local, ty, mode } in params {
         (*local).enc(w);

@@ -1,0 +1,85 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=8
+// An async closure that some `spawn` runs is called on its own task too: there it uses the objects it
+// captured themselves, as in Node (#7736). A task gets copies, as before, whichever calls it.
+type Job = (n: number) => Promise<number>;
+
+function later(f: () => number): Job {
+  return async (n) => f() + n;
+}
+
+// Not async: runs on the task that calls it, as what it returns does.
+function begun(f: () => number): Promise<number> {
+  return later(f)(1);
+}
+
+// Never called; its `spawn` runs a closure of `later`.
+async function other(): Promise<number> {
+  return await spawn(later(() => 1)(1));
+}
+
+function adder(o: { n: number; log: number[] }): Job {
+  return async (n) => {
+    const seen = o.log.length;
+    await null;
+    return seen * 100 + o.n + n;
+  };
+}
+
+class Link {
+  next: Link | null = null;
+  constructor(public v: number) {}
+}
+
+function reader(root: Link, names: string[]): Job {
+  return async (n) => {
+    let sum = n;
+    for (let round = 0; round < 12; round++) {
+      let at: Link | null = root;
+      while (at !== null) {
+        sum += at.v;
+        at = at.next;
+      }
+      sum += names.slice().length;
+      if (round % 4 === 0) await null;
+    }
+    return sum;
+  };
+}
+
+async function main() {
+  const v = { n: 1 };
+  await spawn(begun(() => ++v.n));
+  console.log("begun", v.n);
+
+  // Called at home, spawned, and called at home again.
+  const o = { n: 1, log: [1] };
+  const job = adder(o);
+  const first = job(1);
+  o.n = 10;
+  o.log.push(2);
+  const away = spawn(job(1));
+  const second = job(1);
+  console.log("adder", await first, await second, (await away) > 0);
+
+  // Many tasks and this one read the same objects at once.
+  const root = new Link(1);
+  for (let i = 2; i < 9; i++) {
+    const l = new Link(i);
+    l.next = root.next;
+    root.next = l;
+  }
+  const names = ["a", "b"];
+  const read = reader(root, names);
+  const tasks: Promise<number>[] = [];
+  for (let i = 0; i < 12; i++) tasks.push(spawn(read(i)));
+  const here = [read(100), read(200)];
+  let sum = 0;
+  for (const p of here) sum += await p;
+  for (const t of tasks) sum += await t;
+  root.v = 11;
+  names.push("c");
+  console.log("reader", sum, await read(0), await spawn(read(0)));
+}
+main();
