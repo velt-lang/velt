@@ -1,8 +1,7 @@
 //! Whether every test in a loop is a counter's, so that none of them narrows a pointer the loop
 //! reads through (the module doc's "no test of the loop narrows a type").
 
-use std::collections::{HashMap, HashSet};
-
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_vir::vir::{
     AggLayout, BinOp, Function, Operand, Place, Rvalue, Stmt, Terminator, Ty, UnOp,
 };
@@ -111,8 +110,8 @@ pub(super) fn counted(aggs: &[AggLayout], func: &Function, usage: &Usage, lp: &L
 /// gives it the same comparison of that iteration's values). No pointer writes one: `counted`
 /// is asked only of a quiet loop, and a loop that assigns a local whose address is taken is not
 /// quiet (`LoopFacts::of`), so such a `bool` never gets here.
-fn kept(func: &Function, usage: &Usage, lp: &Loop) -> HashMap<u32, (usize, usize)> {
-    let mut kept = HashMap::new();
+fn kept(func: &Function, usage: &Usage, lp: &Loop) -> FxHashMap<u32, (usize, usize)> {
+    let mut kept = FxHashMap::default();
     for (bi, block) in func.blocks.iter().enumerate() {
         if !lp.body[bi] {
             continue;
@@ -131,9 +130,9 @@ fn kept(func: &Function, usage: &Usage, lp: &Loop) -> HashMap<u32, (usize, usize
 
 /// The locals the loop assigns that depend, through its assignments, on a local it computes
 /// from itself.
-fn changing(func: &Function, lp: &Loop) -> HashSet<u32> {
+fn changing(func: &Function, lp: &Loop) -> FxHashSet<u32> {
     // Per local the loop assigns: the locals its assignments there read.
-    let mut deps: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut deps: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
     let mut add = |dest: &Place, ops: Vec<&Operand>| {
         let list = deps.entry(dest.local.0).or_default();
         list.extend(ops.iter().filter_map(|op| match op {
@@ -168,8 +167,8 @@ fn changing(func: &Function, lp: &Loop) -> HashSet<u32> {
     // Drop the locals none of whose reads is a local still in the graph, until none is left
     // to drop: those left reach a cycle (a local computed from itself).
     let keys: Vec<u32> = deps.keys().copied().collect();
-    let mut outs: HashMap<u32, usize> = HashMap::new();
-    let mut users: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut outs: FxHashMap<u32, usize> = FxHashMap::default();
+    let mut users: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
     for &k in &keys {
         let mut n = 0;
         for &d in &deps[&k] {
@@ -180,7 +179,7 @@ fn changing(func: &Function, lp: &Loop) -> HashSet<u32> {
         }
         outs.insert(k, n);
     }
-    let mut alive: HashSet<u32> = keys.iter().copied().collect();
+    let mut alive: FxHashSet<u32> = keys.iter().copied().collect();
     let mut work: Vec<u32> = keys.iter().copied().filter(|k| outs[k] == 0).collect();
     while let Some(k) = work.pop() {
         if !alive.remove(&k) {

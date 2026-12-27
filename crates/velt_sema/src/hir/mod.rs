@@ -49,8 +49,7 @@ mod stmt;
 mod table;
 mod ty_op;
 
-use std::collections::{HashMap, HashSet};
-
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 pub use const_array::{ConstArray, ConstElem};
@@ -177,10 +176,10 @@ pub struct Program {
     /// `optional`, `presence`) that lowering sees: no type parameters, and none replaced by a
     /// twin before lowering (readonly erasure). Lowering maps every instance of a generic
     /// anonymous def onto these, so one shape is one type (velt_vir `Cx::canon`).
-    pub anon_shapes: HashMap<Vec<(String, TyId, bool, bool)>, DefId>,
+    pub anon_shapes: FxHashMap<Vec<(String, TyId, bool, bool)>, DefId>,
     /// The concrete union def of each member list after readonly erasure (deduplicated, sorted
     /// by type id), for generic unions and unions erasure made alike (velt_vir `Cx::canon`).
-    pub union_shapes: HashMap<Vec<TyId>, DefId>,
+    pub union_shapes: FxHashMap<Vec<TyId>, DefId>,
     /// Object types lowering counts from its first pass (hir_encodings.md "Sharing").
     pub counted_objects: Vec<TyId>,
     /// The object types (`Def::Adt`) some field of which is assigned somewhere in the program
@@ -188,16 +187,16 @@ pub struct Program {
     /// one needs one counted object (hir_encodings.md "Sharing"); a share of another may copy it
     /// field by field. A fact of the whole program, kept out of the definitions so a definition's
     /// checked form doesn't depend on what else the program does (#2943).
-    pub assigned_objects: HashSet<DefId>,
+    pub assigned_objects: FxHashSet<DefId>,
     /// The class fields (class, field index) that may hold nothing when read: `this` escapes a
     /// constructor before it assigns them (velt_sema `ctor_reads`). Only fields of a class
     /// instance, `Map`, function or type parameter, listed for every subclass too. Lowering
     /// tests the slot at every read, and stops with a `TypeError` where it holds nothing (a
     /// type parameter only where it is one of those types); stores aren't tested. Additive.
-    pub unset_fields: HashSet<(DefId, u32)>,
+    pub unset_fields: FxHashSet<(DefId, u32)>,
     /// Closures lent to a callee that may keep them (velt_sema `ownership/kept_closures.rs`): where
     /// functions are compared, all it keeps of one is one function (#1417). Additive.
-    pub kept_closures: HashSet<DefId>,
+    pub kept_closures: FxHashSet<DefId>,
     /// The object types (`Def::Adt`) whose values may be frozen at run time (#2623): a type `Object.freeze`
     /// is given a value of that the program writes, or whose values reach `Object.isFrozen`, and the types
     /// sharing its storage (`same_layout`). Each is a counted object (hir_encodings.md "Sharing") with a
@@ -205,16 +204,16 @@ pub struct Program {
     /// and read by `Intrinsic::IsFrozen`; sema checks each field write `o.f = v` of one against the mark.
     /// It may be weak-capable (its weak release masks the mark), never lock-set. A fact of the whole
     /// program, kept out of the definitions (#2943).
-    pub freezable: HashSet<DefId>,
+    pub freezable: FxHashSet<DefId>,
     /// The classes the program calls `x[Symbol.dispose]()` on (`body/expr/dispose_call.rs`).
-    pub disposed_explicitly: HashSet<DefId>,
+    pub disposed_explicitly: FxHashSet<DefId>,
     /// The closures that change what they captured, and the classes' `clone()`s that may change
     /// their object (all but the standard library's that don't). Made when the program puts a
     /// function in `shared(...)` (`crate::ownership::local_async::record`): each call of one runs
     /// on a copy of what it captured, so a change would be lost, and the many-threads check panics
     /// on it (velt_vir glue/many.rs). A fact of the whole program (it follows the program's
     /// fields), kept out of the definitions (#2943).
-    pub changes_held: HashSet<DefId>,
+    pub changes_held: FxHashSet<DefId>,
     /// Closures that change what they captured, each with the variables it changes and the first
     /// place it does (none, for one that only calls a closure that does). The check keeps such a
     /// closure on the task that made it wherever it sees it cross; on a way it doesn't follow (a
@@ -222,7 +221,7 @@ pub struct Program {
     /// other task reports one that is still held there, or whose variable is (velt_vir
     /// glue/closure_left.rs). `false`: a plain closure of a library, or of a program in which
     /// nothing leaves its task, only reported with an async one that changes something through it.
-    pub closure_changes: HashMap<DefId, (bool, Vec<(String, Span)>)>,
+    pub closure_changes: FxHashMap<DefId, (bool, Vec<(String, Span)>)>,
     /// One of those reported by itself changes `this` alone: an arrow in a field of its object. The
     /// two hold each other, so the transfer says how it is handed over (velt_vir transfer_map.rs).
     pub own_object_changes: bool,
@@ -239,20 +238,20 @@ pub struct Program {
     /// Code known where it is called counts too when it changes a param it only borrows (a
     /// closure's, one written through an upcast): the caller may hold the same object in another
     /// param, and no mode tells it (#5375).
-    pub runs_code: HashSet<DefId>,
-    pub code_written: HashSet<DefId>,
+    pub runs_code: FxHashSet<DefId>,
+    pub code_written: FxHashSet<DefId>,
     /// Such code may write an array or a tuple, which no definition names in `code_written`.
     pub code_writes_values: bool,
     /// The classes and interfaces whose values a value crossing to another task, a lock or a
     /// copy may hold (`crate::weak_threads`): a `weak` field in one of them would not check. For
     /// the `perf/cycle-capable` lint's fix (velt_vir `CycleEdge::Field`); nothing lowers by it.
-    pub weak_crossed: HashSet<DefId>,
+    pub weak_crossed: FxHashSet<DefId>,
     /// The library functions (std's, a package's) whose checked bodies sema writes for this
     /// program: a dispatch over the program's classes (`String(x)`, `x + ""`, `x.constructor`,
     /// `Object.prototype.toString` of an `any`; velt_sema `dynamic_class_match_where`). They are
     /// the program's glue, the same in no two programs: a cache of checked or compiled library
     /// code leaves them to each program (#2943).
-    pub glue_bodies: HashSet<DefId>,
+    pub glue_bodies: FxHashSet<DefId>,
     /// The program calls `Object.create(null)`: a record may have no prototype (its map is
     /// marked, std/prelude/map.velt `[RECORD_MARK_NULL_PROTO]`), which printing and cloning look at.
     pub null_proto_records: bool,
@@ -265,13 +264,13 @@ pub struct Program {
     pub record_fills: bool,
     /// What each function says of itself as a value, by `FnDef::span`: a closure made from another to fit a
     /// function type has the span of the one it stands for, so it reads the same. Additive.
-    pub fn_shapes: HashMap<velt_common::Span, FnShape>,
+    pub fn_shapes: FxHashMap<velt_common::Span, FnShape>,
     /// The program's module state (module-level `let`s), `None` when it has none
     /// (hir_encodings.md "Module state").
     pub module_state: Option<ModuleState>,
     /// Every deferred type (`TyKind::Op`) with concrete arguments that an instantiation of a
     /// generic definition reaches, and the type it reduces to (no `Op` in it).
-    pub type_ops: HashMap<TyId, TyId>,
+    pub type_ops: FxHashMap<TyId, TyId>,
     /// `impls` index of `impl<T> any for T` (hir_encodings.md "any and unknown"), if used.
     pub any_impl: Option<u32>,
     /// The prelude's `unknown` interface when `any_impl` is set: `Dyn(unknown, [])` is the
@@ -285,16 +284,16 @@ pub struct Program {
     /// a write a proxy's trap or a view's source refuses, a read whose trap throws, a
     /// `JSON.stringify` of a value whose `toJSON` does, a closed handle given to C. A call of a
     /// function value isn't one: its type says what it throws. Additive.
-    pub throwing_ops: HashSet<Span>,
+    pub throwing_ops: FxHashSet<Span>,
     /// The spans of the `super.m(args)` calls (hir_encodings.md "Classes"): each is a
     /// `Callee::Def` call of the base implementation with `this` as `args[0]`, which JavaScript
     /// makes without reading `m` from `this` (so no proxy trap runs, typed proxies, #823).
-    pub super_calls: HashSet<Span>,
+    pub super_calls: FxHashSet<Span>,
     /// The methods and accessors of each struct / class / object type by name, own ones before
     /// inherited ones, when the program reads or calls a member of an `any`
     /// (`Intrinsic::AnyGet`, `AnyIndex`, `AnyCall`, `AnyApply`); `None` otherwise, and then
     /// the `any` tables have no member slots (hir_encodings.md "any and unknown").
-    pub dyn_members: Option<HashMap<DefId, Vec<DynMember>>>,
+    pub dyn_members: Option<FxHashMap<DefId, Vec<DynMember>>>,
     /// The program can hold an array method under another name (`proxy_method_values.rs`).
     pub array_methods_open: bool,
     /// The literal names the program's own code calls through `any`, where lowering starts, and,
@@ -338,33 +337,33 @@ pub struct Program {
     /// Interface upcasts (hir_encodings.md "Interface intersections and upcasts"): per
     /// interface whose values convert to other interfaces (`Upcast` of a `Dyn(A)` to a
     /// `Dyn(B)`), the targets, in table order. Additive.
-    pub upcasts: HashMap<DefId, Vec<DefId>>,
+    pub upcasts: FxHashMap<DefId, Vec<DefId>>,
     /// Per implementation (`impls` index) of an interface in `upcasts`: the implementation of
     /// each target for the same type, in `upcasts` order. Additive.
-    pub upcast_impls: HashMap<u32, Vec<u32>>,
+    pub upcast_impls: FxHashMap<u32, Vec<u32>>,
     /// Gated functions (`@targetFeature`) and the CPU extension each is compiled for
     /// (#1330): lowering gives the VIR function its target.
-    pub cpu_targets: HashMap<DefId, CpuTargets>,
+    pub cpu_targets: FxHashMap<DefId, CpuTargets>,
     /// Names of structural types for messages: aliases' and field-only interfaces'. Additive.
-    pub type_names: HashMap<TyId, String>,
+    pub type_names: FxHashMap<TyId, String>,
     /// The generic interface methods called with type arguments of their own through tables:
     /// only their vtable slots hold instantiation tables (hir_encodings.md). Additive.
-    pub generic_dyn_methods: HashSet<String>,
+    pub generic_dyn_methods: FxHashSet<String>,
     /// The generic function types' interfaces whose method doesn't mention the interface's type parameters
     /// and whose own type parameters are bounded only by string types: all their instances share one list
     /// of a call's type arguments, and an instance converts to another as the same value where sema opens
     /// it (hir_encodings.md "Generic function values"). Additive.
-    pub arg_free_generic_fns: HashSet<DefId>,
+    pub arg_free_generic_fns: FxHashSet<DefId>,
     /// Closures each evaluation of which is a new function value where JavaScript has one
     /// function, and the conversions of function values to other function types (#943,
     /// [`FreshClosure`], hir_encodings.md "Generic function values"). Additive.
-    pub fresh_closures: HashMap<DefId, FreshClosure>,
+    pub fresh_closures: FxHashMap<DefId, FreshClosure>,
     /// Closures sema made around a function value to fit another function type (a callback
     /// taking fewer parameters, a parameter wider than the type's, a result dropped, a function
     /// that doesn't throw where one may), with the function each stands for ([`FnWrapped`],
     /// hir_encodings.md "Function wrappers", #2688): `===`, `Object.is` and `Set` / `Map` keys
     /// see that function, as in JavaScript, where the conversion is the same object. Additive.
-    pub fn_wrappers: HashMap<DefId, FnWrapped>,
+    pub fn_wrappers: FxHashMap<DefId, FnWrapped>,
     /// The keys `Object.defineProperty` adds to `object` / `any` values, sorted. Additive.
     pub added_keys: Vec<String>,
     /// The object types whose objects keep the keys their type lacks, sorted (#5360): the
@@ -377,7 +376,7 @@ pub struct Program {
     /// some of their keys (a `private` field, one a subclass adds; #6860): the method copying them all
     /// into a new object, an `any`, whether an instance of just that class has a hidden one, and the names of
     /// those. Additive.
-    pub whole_copies: HashMap<DefId, (DefId, bool, Vec<String>)>,
+    pub whole_copies: FxHashMap<DefId, (DefId, bool, Vec<String>)>,
     /// The object and record types held as `any`, which objects of those types may come from.
     pub extra_sources: Vec<TyId>,
     /// Value types whose promises, whatever they reject with, are one type (a type parameter: all).
@@ -391,18 +390,18 @@ pub struct Program {
     /// their type parameters: such an impl fits a type only where they hold, and a type without
     /// an impl of its own (or a base class's) gets the most specific that fits (A over B when
     /// A's target is an instance of B's and not the reverse, or only A has bounds). Additive.
-    pub extension_impls: HashMap<u32, Vec<ImplBound>>,
+    pub extension_impls: FxHashMap<u32, Vec<ImplBound>>,
     /// Per interface, the `extend` bounds its values meet themselves (hir_encodings.md). Additive.
-    pub dyn_bounds: HashMap<DefId, Vec<(DefId, Vec<TyId>)>>,
+    pub dyn_bounds: FxHashMap<DefId, Vec<(DefId, Vec<TyId>)>>,
     /// The `with` / `read` / `write` callbacks (closures and named functions, by `DefId`) that
     /// never reach a function's properties held as `any` (hir_encodings.md "Module state"):
     /// lowering takes the module lock before the lock of every other such call in a program
     /// whose functions may have properties. Additive.
-    pub lock_free_callbacks: HashSet<DefId>,
+    pub lock_free_callbacks: FxHashSet<DefId>,
     /// Those known not to convert an `any` to a record, which may be the live view of a declared
     /// function (`locked_plain.rs`): lowering takes the module lock before the lock of every other such call in a program
     /// that makes record views and holds functions as `any`. Additive.
-    pub viewless_callbacks: HashSet<DefId>,
+    pub viewless_callbacks: FxHashSet<DefId>,
     /// The files with a function or a module constant that a shader's text was put in (`gpuCode`,
     /// `crate::gpu::fill`), each with a hash of the texts it got: `velt dev` lowers such a file
     /// again when a function of another one changed them. Additive.
@@ -410,10 +409,10 @@ pub struct Program {
     /// Standard-library functions and module constants that no checked code reaches, left
     /// unchecked (hir_encodings.md "Unchecked definitions"): each has a stub definition (an
     /// empty body, a `void` constant) that lowering never builds or reads. Additive.
-    pub unchecked: HashSet<DefId>,
+    pub unchecked: FxHashSet<DefId>,
     /// Std's functions the build calls in its prebuilt object, and whether each takes its caller's
     /// site (hir_encodings.md "Entries"), and the facts that object notes. Additive.
-    pub entries: HashMap<DefId, Entry>,
+    pub entries: FxHashMap<DefId, Entry>,
     pub entry_facts: Vec<String>,
     /// The hooks lowering may call (velt_common `hook_demand.rs`): those the constructs of live
     /// code demand, and those no construct lists (hir_encodings.md "Unchecked definitions").
@@ -422,7 +421,7 @@ pub struct Program {
     /// The live definitions, in a debug compiler or with `VELT_LIVE_CHECK=1`: lowering asserts
     /// that each function it builds is one (hir_encodings.md "Unchecked definitions"). `None`
     /// otherwise. Additive.
-    pub live: Option<HashSet<DefId>>,
+    pub live: Option<FxHashSet<DefId>>,
     /// The functions `(f: any) => T` converting a function held as `any` to the function type
     /// `T` (their result type) inside a conversion lowering makes (hir_encodings.md). Additive.
     pub any_fn_views: Vec<DefId>,
@@ -432,10 +431,10 @@ pub struct Program {
     /// docs/internals/design/source-generators.md): `(function, concrete type arguments)` →
     /// the generated, non-generic definition lowering builds for that instance instead of the
     /// function's own body (which it never builds). Additive.
-    pub generated: HashMap<(DefId, Vec<TyId>), DefId>,
+    pub generated: FxHashMap<(DefId, Vec<TyId>), DefId>,
     /// Every use of a compile-time decorator, by what it is written on, in source order
     /// (hir_encodings.md "Decorators"). Empty in a program without decorators. Additive.
-    pub decorators: HashMap<DecoratorTarget, Vec<Decorator>>,
+    pub decorators: FxHashMap<DecoratorTarget, Vec<Decorator>>,
     /// The functions C calls (`@export("c_name")`), in the order sema checked them. Empty in a
     /// program without. Additive.
     pub c_exports: Vec<CExport>,

@@ -3,9 +3,7 @@
 //! through it and the edges of that cycle the source writes, a class's field or a closure's
 //! capture. Computed only when asked (`LowerOptions::cycle_sites`).
 
-use std::collections::HashSet;
-
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::back_links::{FieldKey, FieldUse};
 use velt_sema::closure_sites::{ClosureSites, Stored};
@@ -31,7 +29,7 @@ impl Cx<'_> {
         let mut sites: Option<Sites> = None;
         let mut out = vec![];
         for (c, comp) in comps.iter().enumerate() {
-            let members: HashSet<usize> = comp.iter().copied().collect();
+            let members: FxHashSet<usize> = comp.iter().copied().collect();
             for &i in comp {
                 let decl = match g.nodes[i] {
                     Node::Ty(t) if !self.counted(t) => continue,
@@ -121,7 +119,7 @@ impl Cx<'_> {
     fn held_back(
         &mut self,
         g: &super::cycles::Graph,
-        members: &HashSet<usize>,
+        members: &FxHashSet<usize>,
         edges: &[Vec<usize>],
         a: TyId,
         target: TyId,

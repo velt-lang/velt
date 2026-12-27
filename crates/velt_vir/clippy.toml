@@ -1,0 +1,5 @@
+# std's `HashMap` and `HashSet` hash with SipHash, which a compiler's tables pay for at every question.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "use `rustc_hash::FxHashMap`" },
+    { path = "std::collections::HashSet", reason = "use `rustc_hash::FxHashSet`" },
+]

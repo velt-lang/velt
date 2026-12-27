@@ -89,10 +89,10 @@ pub(super) fn cyclic_components(
 /// when there is none.
 pub(super) fn cycle_through(
     from: usize,
-    comp: &std::collections::HashSet<usize>,
+    comp: &rustc_hash::FxHashSet<usize>,
     edges: &[Vec<usize>],
 ) -> Vec<usize> {
-    let mut prev: std::collections::HashMap<usize, usize> = Default::default();
+    let mut prev: rustc_hash::FxHashMap<usize, usize> = Default::default();
     let mut queue = std::collections::VecDeque::from([from]);
     while let Some(v) = queue.pop_front() {
         for &w in edges.get(v).map_or(&[][..], |e| &e[..]) {

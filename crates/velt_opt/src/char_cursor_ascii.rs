@@ -36,8 +36,7 @@
 //! reads and length still branched on the form in every iteration, and LLVM vectorized nothing:
 //! bench/strings ran 980M instructions, against v0.6.0's 829M. With a copy per form, it runs 753M.
 
-use std::collections::HashMap;
-
+use rustc_hash::FxHashMap;
 use velt_vir::vir::{
     BinOp, BlockId, Function, Local, LocalDecl, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
     UnOp,
@@ -257,7 +256,7 @@ struct Slicer<'f> {
     /// The statements, each after those it reads.
     order: Vec<(usize, usize)>,
     /// Per local sliced, its statement.
-    seen: HashMap<Local, (usize, usize)>,
+    seen: FxHashMap<Local, (usize, usize)>,
     /// The locals whose computation is being sliced.
     visiting: Vec<Local>,
 }
@@ -277,7 +276,7 @@ impl<'f> Slicer<'f> {
             lp,
             holder,
             order: vec![],
-            seen: HashMap::new(),
+            seen: FxHashMap::default(),
             visiting: vec![],
         }
     }
@@ -554,14 +553,14 @@ fn copy(
 /// The blocks of `site`'s test: where it passes, to `pass[0]` when the form's test is true (or
 /// there is none) and to `pass[1]` when it is false; to `fail` otherwise. Returns the first.
 fn test(func: &mut Function, site: &Site, pass: [BlockId; 2], fail: BlockId) -> BlockId {
-    let mut fresh: HashMap<Local, Local> = HashMap::new();
+    let mut fresh: FxHashMap<Local, Local> = FxHashMap::default();
     let mut stmts = vec![];
     for &(b, s) in &site.slice {
         let Stmt::Assign(dest, rv) = &func.blocks[b].stmts[s] else {
             unreachable!("ICE: a sliced statement is an assignment");
         };
         let (dest, mut rv) = (dest.local, rv.clone());
-        let op = |op: &mut Operand, fresh: &HashMap<Local, Local>, func: &Function| match op {
+        let op = |op: &mut Operand, fresh: &FxHashMap<Local, Local>, func: &Function| match op {
             Operand::Copy(p) if p.proj.is_empty() => {
                 // A local the loop does not assign stays itself.
                 p.local = fresh.get(&p.local).copied().unwrap_or(p.local);

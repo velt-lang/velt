@@ -251,7 +251,7 @@ impl Cx<'_> {
         let (g, comps, edges) = self.cycle_graph(witness);
         let mut witnesses = vec![];
         for comp in comps.iter().filter(|_| witness) {
-            let members: std::collections::HashSet<usize> = comp.iter().copied().collect();
+            let members: rustc_hash::FxHashSet<usize> = comp.iter().copied().collect();
             for &i in comp {
                 if matches!(g.nodes[i], Node::Ty(t) if !self.counted(t)) {
                     continue;

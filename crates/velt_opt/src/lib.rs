@@ -125,8 +125,7 @@
 //! `interp` (feature `interp`) is a reference interpreter used to check that optimization
 //! preserves behaviour.
 
-use std::collections::HashSet;
-
+use rustc_hash::FxHashSet;
 use velt_vir::vir;
 
 mod addr_forward;
@@ -244,7 +243,7 @@ fn with_bodies(funcs: &mut [vir::Function]) -> impl Iterator<Item = &mut vir::Fu
 /// The functions whose bodies the per-function passes leave alone ([`optimize_served`]): by
 /// symbol, as functions are renumbered and cloned while the program is optimized.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Served<'a>(Option<&'a HashSet<String>>);
+pub(crate) struct Served<'a>(Option<&'a FxHashSet<String>>);
 
 impl<'s> Served<'s> {
     /// Whether the per-function passes optimize `f`'s body.
@@ -315,7 +314,7 @@ pub fn optimize_served(
     program: &mut vir::Program,
     level: OptLevel,
     t: &mut PassTimings,
-    served: &HashSet<String>,
+    served: &FxHashSet<String>,
 ) {
     optimize_with(program, level, t, Served(Some(served)));
 }

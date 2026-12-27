@@ -70,8 +70,7 @@
 
 pub(crate) mod elements;
 
-use std::collections::HashMap;
-
+use rustc_hash::FxHashMap;
 use velt_vir::vir::{
     AggLayout, BasicBlock, Function, Local, LocalDecl, Operand, Place, Proj, Rvalue, Stmt,
     Terminator, Ty,
@@ -108,7 +107,7 @@ pub(crate) fn run(aggs: &[AggLayout], kinds: &Kinds, func: &mut Function) -> boo
                 LoopFacts {
                     quiet: false,
                     counted: false,
-                    defs: Defs::new(),
+                    defs: Defs::default(),
                 }
             }
         })
@@ -129,7 +128,7 @@ pub(crate) fn run(aggs: &[AggLayout], kinds: &Kinds, func: &mut Function) -> boo
     // Per loop (index into `loops`): the places read in front of it, and per operand that
     // reads one (block, operand number in the block's visiting order): which.
     let mut hoists: Vec<Vec<Place>> = vec![vec![]; loops.len()];
-    let mut uses: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
+    let mut uses: FxHashMap<(usize, usize), (usize, usize)> = FxHashMap::default();
     for (bi, block) in func.blocks.iter().enumerate() {
         if !reads[bi] {
             continue;
@@ -536,7 +535,7 @@ fn loops_of(func: &Function, preds: &[Vec<usize>], doms: &Dominators) -> (Vec<Lo
 
 /// Per local a loop assigns: `Some((src, sites))` when every assignment in it is a copy of the
 /// local `src` (made at the statements `sites`), `None` for any other assignment.
-type Defs = HashMap<u32, Option<(Local, Vec<(usize, usize)>)>>;
+type Defs = FxHashMap<u32, Option<(Local, Vec<(usize, usize)>)>>;
 
 /// What one loop writes.
 struct LoopFacts {
@@ -559,7 +558,7 @@ impl LoopFacts {
         lp: &Loop,
     ) -> LoopFacts {
         let mut quiet = true;
-        let mut defs = Defs::new();
+        let mut defs = Defs::default();
         let writes_memory = |p: &Place| {
             (p.proj.iter().any(|x| matches!(x, Proj::Deref(_)))
                 && !elements::is_element_store(elem, p))

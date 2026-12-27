@@ -12,7 +12,7 @@ pub(super) fn optimize_stage(
     opts: &BuildOptions,
     program: &mut vir::Program,
 ) -> Result<(), BuildError> {
-    optimize_serving(sess, opts, program, &std::collections::HashSet::new())
+    optimize_serving(sess, opts, program, &rustc_hash::FxHashSet::default())
 }
 
 /// [`optimize_stage`] of a program whose functions `served` names become declarations once it is
@@ -22,7 +22,7 @@ pub(super) fn optimize_serving(
     sess: &mut Session,
     opts: &BuildOptions,
     program: &mut vir::Program,
-    served: &std::collections::HashSet<String>,
+    served: &rustc_hash::FxHashSet<String>,
 ) -> Result<(), BuildError> {
     #[cfg(test)]
     if sess.lowered_only {

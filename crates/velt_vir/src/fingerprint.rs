@@ -78,7 +78,7 @@ pub fn is_state_layout(name: &str) -> bool {
 }
 
 /// The prints of statics by how far down they were reached ([`Canon::static_print`]).
-type Printed = std::collections::HashMap<(StaticId, usize), Fingerprint>;
+type Printed = rustc_hash::FxHashMap<(StaticId, usize), Fingerprint>;
 
 /// Canonical spellings of one program's aggregates and statics, computed once.
 pub struct Canon<'p> {
@@ -750,9 +750,9 @@ pub fn has_entry(symbol: &str) -> bool {
 
 /// Each prebuilt hook's function (its mangled qualified name) to its entry point's symbol in its
 /// module's object ([`Canon::function_hooks_as_entries`]).
-fn hook_entries() -> &'static std::collections::HashMap<String, String> {
+fn hook_entries() -> &'static rustc_hash::FxHashMap<String, String> {
     use velt_common::std_hooks::{prebuilt, HOOKS};
-    static ENTRIES: std::sync::OnceLock<std::collections::HashMap<String, String>> =
+    static ENTRIES: std::sync::OnceLock<rustc_hash::FxHashMap<String, String>> =
         std::sync::OnceLock::new();
     ENTRIES.get_or_init(|| {
         (HOOKS.iter())

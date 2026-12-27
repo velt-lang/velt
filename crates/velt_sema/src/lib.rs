@@ -105,8 +105,6 @@ mod generic_spread;
 mod global_this;
 mod gpu;
 mod hand_back;
-#[cfg(test)]
-mod hasher_tests;
 mod holds_promise;
 mod hook_calls;
 mod hooks;

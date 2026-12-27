@@ -55,7 +55,7 @@ pub(in crate::driver) struct Served {
 impl Served {
     /// The symbols of the functions served, which the optimizer leaves to the inliner
     /// (`velt_opt::optimize_served`): their bodies are dropped once it is done.
-    pub fn symbols(&self) -> HashSet<String> {
+    pub fn symbols(&self) -> rustc_hash::FxHashSet<String> {
         (self.entries.iter()).map(|(s, _, _)| s.clone()).collect()
     }
 }

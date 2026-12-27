@@ -532,7 +532,7 @@ fn with_unique_locs(mut p: Program) -> Program {
 fn random_programs_keep_statement_locations() {
     for seed in 0..400 {
         let original = with_unique_locs(program(seed));
-        let known: std::collections::HashSet<SrcLoc> = original
+        let known: rustc_hash::FxHashSet<SrcLoc> = original
             .funcs
             .iter()
             .flat_map(|f| f.locs.iter().flatten().flatten().copied())

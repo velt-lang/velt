@@ -23,8 +23,7 @@
 //! copy into a pointer the function did not see constructed; lowering writes object fields
 //! through the object's aggregate, and fills only the objects it allocates.
 
-use std::collections::{HashMap, HashSet};
-
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir;
 
 use crate::vir::{self, AggId, Const, Operand, Place, Proj, Rvalue, Stmt, Ty};
@@ -201,7 +200,7 @@ fn lowered() -> (hir::Program, vir::Program) {
 
 /// The aggregates of the classes lowering gives a vtable header (`has_header`), by name, and the
 /// names that are ambiguous (a class with a header and one without share them).
-fn headed_aggs(h: &hir::Program, v: &vir::Program) -> (HashSet<AggId>, Vec<String>) {
+fn headed_aggs(h: &hir::Program, v: &vir::Program) -> (FxHashSet<AggId>, Vec<String>) {
     let class = |d: hir::DefId| match h.def(d) {
         hir::Def::Adt(a) if a.kind == hir::AdtKind::Class => Some(a),
         _ => None,
@@ -216,13 +215,13 @@ fn headed_aggs(h: &hir::Program, v: &vir::Program) -> (HashSet<AggId>, Vec<Strin
         d
     };
     let defs = (0..h.defs.len() as u32).map(hir::DefId);
-    let roots: HashSet<hir::DefId> = defs
+    let roots: FxHashSet<hir::DefId> = defs
         .clone()
         .filter(|&d| class(d).is_some_and(|a| a.base.is_some() || !a.vtable.is_empty()))
         .map(root)
         .collect();
     let short = |n: &str| n.rsplit([':', '.', '/']).next().unwrap_or(n).to_string();
-    let (mut headed, mut plain) = (HashSet::new(), HashSet::new());
+    let (mut headed, mut plain) = (FxHashSet::default(), FxHashSet::default());
     for d in defs {
         if let Some(a) = class(d) {
             match roots.contains(&root(d)) {
@@ -231,7 +230,7 @@ fn headed_aggs(h: &hir::Program, v: &vir::Program) -> (HashSet<AggId>, Vec<Strin
             };
         }
     }
-    let (mut aggs, mut ambiguous) = (HashSet::new(), Vec::new());
+    let (mut aggs, mut ambiguous) = (FxHashSet::default(), Vec::new());
     for (i, a) in v.aggs.iter().enumerate() {
         let Some(n) = a.name.strip_suffix(crate::OBJECT_AGG_SUFFIX) else {
             continue;
@@ -248,7 +247,7 @@ fn headed_aggs(h: &hir::Program, v: &vir::Program) -> (HashSet<AggId>, Vec<Strin
 /// The object `p` writes into, if its last pointer step is to an object of `headed`: `Some((a,
 /// true))` for the whole object, `Some((a, false))` for its word (only offset-0 projections
 /// after the step).
-fn written(p: &Place, headed: &HashSet<AggId>) -> Option<(AggId, bool)> {
+fn written(p: &Place, headed: &FxHashSet<AggId>) -> Option<(AggId, bool)> {
     let i = p
         .proj
         .iter()
@@ -274,25 +273,28 @@ fn written(p: &Place, headed: &HashSet<AggId>) -> Option<(AggId, bool)> {
 struct Found {
     stray: Vec<String>,
     constructions: usize,
-    built: HashSet<AggId>,
+    built: FxHashSet<AggId>,
 }
 
-fn check(v: &vir::Program, headed: &HashSet<AggId>) -> Found {
+fn check(v: &vir::Program, headed: &FxHashSet<AggId>) -> Found {
     let mut found = Found {
         stray: Vec::new(),
         constructions: 0,
-        built: HashSet::new(),
+        built: FxHashSet::default(),
     };
     for f in &v.funcs {
         // Constructions: in one block, `memset x, 0, n`, `o = x` (any number of copies), then
         // one `(*o).0 = static#s`: the object's first and only store into its word there.
-        let (mut allowed, mut fills, mut objects) =
-            (HashSet::new(), HashSet::new(), HashSet::new());
+        let (mut allowed, mut fills, mut objects) = (
+            FxHashSet::default(),
+            FxHashSet::default(),
+            FxHashSet::default(),
+        );
         let mut next_id = 0usize;
         for (bi, b) in f.blocks.iter().enumerate() {
-            let mut object_of: HashMap<vir::Local, usize> = HashMap::new();
+            let mut object_of: FxHashMap<vir::Local, usize> = FxHashMap::default();
             // Objects filled and not stored into yet, with the fill's statement.
-            let mut unstored: HashMap<usize, usize> = HashMap::new();
+            let mut unstored: FxHashMap<usize, usize> = FxHashMap::default();
             for (si, s) in b.stmts.iter().enumerate() {
                 match s {
                     Stmt::MemSet {
@@ -373,7 +375,7 @@ fn only_construction_stores_an_objects_vtable_word() {
     let (headed, ambiguous) = headed_aggs(&h, &v);
     // Every class of `SRC` with a vtable is checked, `VwBase` (never built itself) included,
     // and `VwBox` (no vtable) is not.
-    let names: HashSet<String> = headed
+    let names: FxHashSet<String> = headed
         .iter()
         .map(|a| v.aggs[a.0 as usize].name.clone())
         .collect();
@@ -388,7 +390,7 @@ fn only_construction_stores_an_objects_vtable_word() {
     );
     let found = check(&v, &headed);
     // The constructions of the five classes `SRC` builds (VwBase never is).
-    let built: HashSet<String> = found
+    let built: FxHashSet<String> = found
         .built
         .iter()
         .map(|a| v.aggs[a.0 as usize].name.clone())
@@ -409,7 +411,7 @@ fn only_construction_stores_an_objects_vtable_word() {
 
 /// The position of the first construction's store into an object's word in `v`: (function,
 /// block, statement, the stored place).
-fn construction(v: &vir::Program, headed: &HashSet<AggId>) -> (usize, usize, usize, Place) {
+fn construction(v: &vir::Program, headed: &FxHashSet<AggId>) -> (usize, usize, usize, Place) {
     v.funcs
         .iter()
         .enumerate()

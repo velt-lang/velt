@@ -3,9 +3,9 @@
 //! a list has a method of its name. What gives everything there is of something says so:
 //! `all`, [`Whole::program`].
 
-use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{std_hooks::HookSet, Span};
 use velt_sema::hir::{
     CExport, CpuTargets, Decorator, DecoratorTarget, Def, DefId, DynMember, FnShape, FnWrapped,
@@ -20,22 +20,22 @@ use super::record::{self, Overview, Said, Say};
 pub(super) struct Whole<'h>(&'h Program);
 
 /// A set of the program.
-pub(super) struct SetOf<'h, T>(&'static str, &'h HashSet<T>);
+pub(super) struct SetOf<'h, T>(&'static str, &'h FxHashSet<T>);
 
 /// A set of definitions: what sema found out about each, which counts as a part of the definition.
 /// Whether it has one is the question "def" about that one, whose answer has it
 /// (`velt_sema::Digests::of`).
 #[derive(Clone, Copy)]
-pub(super) struct DefSet<'h>(&'static str, &'h HashSet<DefId>);
+pub(super) struct DefSet<'h>(&'static str, &'h FxHashSet<DefId>);
 
 /// A table by definition, as [`DefSet`].
-pub(super) struct DefTable<'h, V>(&'h HashMap<DefId, V>);
+pub(super) struct DefTable<'h, V>(&'h FxHashMap<DefId, V>);
 
 /// A table of the program.
-pub(super) struct TableOf<'h, K, V>(&'static str, &'h HashMap<K, V>);
+pub(super) struct TableOf<'h, K, V>(&'static str, &'h FxHashMap<K, V>);
 
 /// A table of the program by implementation (`Program::impls`), whose numbers are the program's.
-pub(super) struct ImplTable<'h, V>(&'static str, &'h HashMap<u32, V>);
+pub(super) struct ImplTable<'h, V>(&'static str, &'h FxHashMap<u32, V>);
 
 /// A list of the program.
 pub(super) struct ListOf<'h, T>(&'static str, &'h [T]);

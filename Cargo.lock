@@ -1592,6 +1592,7 @@ dependencies = [
  "mimalloc",
  "notify",
  "object",
+ "rustc-hash 2.1.3",
  "serde_json",
  "sha2",
  "tempfile",

@@ -339,7 +339,7 @@ fn a_std_module_loaded_for_one_version_only_is_reached_std() {
         Def::Global(g) => Some(g.name.clone()),
         _ => None,
     };
-    let unchecked: std::collections::HashSet<String> = (before.unchecked.iter())
+    let unchecked: rustc_hash::FxHashSet<String> = (before.unchecked.iter())
         .filter_map(|d| name(&before, d.0 as usize))
         .collect();
     after.unchecked = (0..after.defs.len())

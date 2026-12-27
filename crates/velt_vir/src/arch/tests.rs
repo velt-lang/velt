@@ -2,11 +2,11 @@
 //! classes, the C-name index) are current. `VELT_BLESS=1` (what `cargo xtask gen-arch` sets)
 //! rewrites them instead of failing.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::{c_index, class_tail, vector_file, ArchOp, Llvm, CLASS_MARKER, ROWS};
 use crate::simd::{CpuArch, Ext};
+use rustc_hash::FxHashSet;
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -28,8 +28,8 @@ fn bless() -> bool {
 
 #[test]
 fn every_row_names_its_extern_once() {
-    let mut symbols = HashSet::new();
-    let mut methods = HashSet::new();
+    let mut symbols = FxHashSet::default();
+    let mut methods = FxHashSet::default();
     for (i, r) in ROWS.iter().enumerate() {
         let op = ArchOp(i as u16);
         assert!(symbols.insert(op.symbol()), "{} twice", op.symbol());

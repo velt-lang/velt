@@ -243,7 +243,7 @@ impl ArchOp {
     pub fn of_symbol(symbol: &str) -> Option<ArchOp> {
         symbol.strip_prefix("velt_arch_")?;
         // Every row's symbol, made once: the verifier and both backends ask for each extern.
-        static BY_SYMBOL: std::sync::LazyLock<std::collections::HashMap<String, ArchOp>> =
+        static BY_SYMBOL: std::sync::LazyLock<rustc_hash::FxHashMap<String, ArchOp>> =
             std::sync::LazyLock::new(|| {
                 (ROWS.iter().enumerate())
                     .map(|(i, r)| (symbol_of(r), ArchOp(i as u16)))
