@@ -1,0 +1,159 @@
+// check: no leaks
+// A function value lengthens, in place, the very text it goes with: a field, a module variable, an
+// element, a captured variable, the text a `replace` searches or looks for, and a map's key. Who holds
+// the text through a parameter sees the old one, as in JavaScript.
+class Tree {
+  label = "";
+  names: string[] = [];
+}
+
+function made(n: number): string {
+  let s = "";
+  for (let i = 0; i < n; i++) {
+    s += String.fromCharCode(97 + (i % 26));
+  }
+  return s;
+}
+
+function end(s: string): string {
+  return `${s.length}:${s.slice(-6)}`;
+}
+
+function own(text: string, words: (t: string) => string): string {
+  const before = end(text);
+  const r = words(text);
+  const pad = made(60);
+  return `${before}|${end(r)}|${end(text)}|${pad.length}`;
+}
+
+function field(tree: Tree, words: (t: string) => string): string {
+  const r = words(tree.label);
+  return `${end(r)}|${end(tree.label)}|${own(tree.label, words)}|${end(tree.label)}`;
+}
+
+function element(tree: Tree, words: (t: string) => string): string {
+  return `${own(tree.names[0], words)}|${end(tree.names[0])}`;
+}
+
+function load(key: string, f: (k: string) => string): string {
+  const r = f(key);
+  const pad = made(70);
+  return `${end(key)}|${end(r)}|${pad.length}`;
+}
+
+const g = new Tree();
+let text = made(48);
+let from = made(41);
+
+function growsText(t: string): string {
+  text += "x";
+  text += made(200);
+  return t;
+}
+
+function main(): void {
+  g.label = made(45);
+  const grows = (t: string): string => {
+    for (let i = 0; i < 5; i++) {
+      g.label += "x";
+    }
+    g.label += made(200);
+    return t;
+  };
+  console.log(field(g, grows));
+  console.log(own(g.label, grows), end(g.label));
+
+  console.log(
+    own(text, (t) => {
+      text += "x";
+      return t;
+    }),
+    end(text),
+  );
+  console.log(own(text, growsText), end(text));
+  console.log(
+    own(text, (t) => {
+      text = "";
+      return t + "!";
+    }),
+    end(text),
+  );
+
+  g.names = [made(44), made(3)];
+  console.log(
+    element(g, (t) => {
+      g.names[0] += "x";
+      g.names[0] += made(150);
+      return t;
+    }),
+  );
+
+  let s = made(50);
+  console.log(
+    own(s, (t) => {
+      s += "x";
+      return t + s.length;
+    }),
+    end(s),
+  );
+  console.log(
+    own(s, (t) => {
+      s += "y";
+      s += made(300);
+      return t + s.length;
+    }),
+    end(s),
+  );
+
+  text = made(26) + "-" + made(26) + "-" + made(5);
+  from = "-".concat(made(0));
+  console.log(
+    text.replace(from, (m) => {
+      text += "x";
+      return m + text.length;
+    }),
+    end(text),
+  );
+  console.log(
+    text.replaceAll(from, (m) => {
+      text += made(90);
+      return m + text.length;
+    }),
+    end(text),
+  );
+  from = made(41);
+  text = made(41) + "-" + made(41);
+  console.log(
+    text.replaceAll(from, (m) => {
+      from += "x";
+      from += made(80);
+      return `<${m.length}>`;
+    }),
+    end(from),
+  );
+  let local = made(41) + "+" + made(41);
+  let part = made(41);
+  console.log(
+    local.replaceAll(part, (m) => {
+      local += "x";
+      part += made(80);
+      return `<${m.length}>`;
+    }),
+    end(local),
+    end(part),
+  );
+
+  let key = made(47);
+  const sizes = new Map<string, number>([[key, 1]]);
+  console.log(
+    load(key, (k) => {
+      key += "x";
+      key += made(100);
+      return k + (sizes.get(k) ?? 0);
+    }),
+    end(key),
+    sizes.has(key),
+  );
+}
+
+main();
