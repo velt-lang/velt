@@ -55,7 +55,15 @@ pub fn link_executable(
     }
     // A link that fails half-way must not leave a stamp that matches the old executable.
     let _ = std::fs::remove_file(&stamp_path);
-    let tmp = temporary_output(exe);
+    let own_dir = names_its_output(target).then(|| temporary_output(exe));
+    let tmp = match &own_dir {
+        Some(dir) => {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
+            dir.join(exe.file_name().unwrap_or_default())
+        }
+        None => temporary_output(exe),
+    };
     let linked = velt_link::link(&velt_link::LinkRequest {
         target,
         objects: &objects,
@@ -71,16 +79,28 @@ pub fn link_executable(
     if linked.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
+    if let Some(dir) = own_dir {
+        let _ = std::fs::remove_dir_all(dir);
+    }
     linked?;
     // Best effort: without a stamp the next build just links again.
     let _ = std::fs::write(&stamp_path, stamp(&key, exe));
     Ok(Linked::Linked)
 }
 
+/// Whether the linkers for `target` put the name of the file they write into the program: on
+/// macOS in its signature, and lld in its UUID too. There the linker writes a file with the
+/// executable's own name, in a directory [`temporary_output`] names, so the program doesn't
+/// depend on the process that built it.
+fn names_its_output(target: &str) -> bool {
+    velt_link::TargetOs::from_triple(target) == Some(velt_link::TargetOs::MacOs)
+}
+
 /// `<dir>/<stem>.link-<pid>-<n>` beside `<dir>/<stem>.<ext>`: where the linker writes `exe`
-/// before it is renamed into place. Without a `.` after the stem, the linkers that name a debug
-/// file after their output (`link.exe`, `lld-link`: `<stem>.pdb`) name it as for `exe`, so the
-/// program finds it.
+/// before it is renamed into place, or on macOS the directory it writes it in
+/// ([`names_its_output`]). Without a `.` after the stem, the linkers that name a debug file after
+/// their output (`link.exe`, `lld-link`: `<stem>.pdb`) name it as for `exe`, so the program finds
+/// it.
 fn temporary_output(exe: &Path) -> PathBuf {
     let stem = exe.file_stem().unwrap_or_default().to_string_lossy();
     exe.with_file_name(format!("{stem}.link-{}", unique()))
