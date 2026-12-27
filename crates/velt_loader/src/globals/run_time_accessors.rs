@@ -2,23 +2,11 @@
 //! sema makes a proxy of a record (velt_sema's `body/expr/run_time_accessors.rs`).
 
 use velt_syntax::ast;
-use velt_syntax::visit::{self, Visit};
+use velt_syntax::visit::Visit;
 
-/// Whether `module` may hold such a literal: an accessor whose key is an expression, or a `[key]`
-/// that names no constant of a known value and no enum the module declares at its top, or whose
-/// name a function of the module declares again. (An imported one may be known to sema: then
-/// `Proxy` is loaded, and nothing uses it.)
-pub(super) fn has_run_time_accessor(module: &ast::Module) -> bool {
-    let mut find = Find::default();
-    visit::walk_module(module, &mut find);
-    find.expression
-        || find.roots.iter().any(|root| {
-            !declares(module, root) || find.params.contains(root) || find.local(module, root)
-        })
-}
-
+/// Looks for such a literal.
 #[derive(Default)]
-struct Find<'a> {
+pub(super) struct Find<'a> {
     /// An accessor has an expression as its key.
     expression: bool,
     /// The first names of the accessors' `[key]`s and `[E.A]`s.
@@ -54,6 +42,17 @@ impl<'a> Visit<'a> for Find<'a> {
 }
 
 impl<'a> Find<'a> {
+    /// Whether `module`, which this walked, may hold such a literal: an accessor whose key is an
+    /// expression, or a `[key]` that names no constant of a known value and no enum the module
+    /// declares at its top, or whose name a function of the module declares again. (An imported one
+    /// may be known to sema: then `Proxy` is loaded, and nothing uses it.)
+    pub(super) fn may_have_one(&self, module: &'a ast::Module) -> bool {
+        self.expression
+            || self.roots.iter().any(|root| {
+                !declares(module, root) || self.params.contains(root) || self.local(module, root)
+            })
+    }
+
     fn property(&mut self, p: &'a ast::ObjectProp) {
         match p {
             ast::ObjectProp::KeyValue(k, v) if k.name.starts_with('[') && is_accessor(v) => {

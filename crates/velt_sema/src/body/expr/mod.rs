@@ -265,6 +265,7 @@ mod literal_receiver;
 mod literal_reserved_keys;
 mod literal_this;
 mod literal_this_result;
+pub(crate) mod own_facts;
 mod protected;
 mod species;
 mod timer_task;

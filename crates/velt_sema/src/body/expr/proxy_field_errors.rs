@@ -50,10 +50,8 @@ impl FnCx<'_, '_> {
         let all = match self.cx.object_copies.trap_proxies {
             Some(all) => all,
             None => {
-                self.find_traps()
-                    | self.find_getter_only()
-                    | self.find_json_code()
-                    | self.find_receivers()
+                let own = self.cx.source_facts().bits;
+                self.find_traps() | own | self.find_json_code(own)
             }
         };
         self.cx.object_copies.trap_proxies = Some(all);

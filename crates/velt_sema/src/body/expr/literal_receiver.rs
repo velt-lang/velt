@@ -33,19 +33,6 @@ impl FnCx<'_, '_> {
         self.program_has_traps() || self.program_facts(RECEIVERS) != 0
     }
 
-    /// Whether a `Reflect.get` or `Reflect.set` of the program's own code has a receiver, looked
-    /// for once: [`RECEIVERS`] or 0.
-    pub(super) fn find_receivers(&self) -> u16 {
-        let mut find = Find(false);
-        for m in self.cx.modules.iter().filter(|m| !m.is_std) {
-            velt_syntax::visit::walk_module(&m.ast, &mut find);
-        }
-        match find.0 {
-            true => RECEIVERS,
-            false => 0,
-        }
-    }
-
     /// The hidden field of the member `name`, written `w`, that the literal stores as a function of
     /// type `stored` (its `this` first): the function with `this` an `any` (module docs).
     pub(super) fn receiver_member(
@@ -108,7 +95,16 @@ impl FnCx<'_, '_> {
 
 /// Finds a `Reflect.get(o, k, receiver)` or `Reflect.set(o, k, v, receiver)`, or one with a
 /// spread, which may give it.
-struct Find(bool);
+/// Looks for a `Reflect.get` or `Reflect.set` with a receiver.
+#[derive(Default)]
+pub(super) struct Find(bool);
+
+impl Find {
+    /// [`RECEIVERS`] or 0.
+    pub(super) fn bits(&self) -> u16 {
+        u16::from(self.0) * RECEIVERS
+    }
+}
 
 impl<'a> velt_syntax::visit::Visit<'a> for Find {
     fn expr(&mut self, e: &'a ast::Expr) {

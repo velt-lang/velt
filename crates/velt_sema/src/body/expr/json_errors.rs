@@ -67,8 +67,9 @@ const GETTER_THROWS: u16 = 1 << 12;
 /// member `toJSON` of an object's own (in an object literal, as a class's field, by an assignment,
 /// or under the text `"toJSON"`), and a getter (in an object literal, or by
 /// `Object.defineProperty`).
-struct OwnCode {
-    found: u16,
+#[derive(Default)]
+pub(super) struct OwnCode {
+    pub(super) found: u16,
     /// A member read may throw too: there is a getter that throws (found by a first walk).
     reads: bool,
 }
@@ -175,20 +176,20 @@ impl<'a> visit::Visit<'a> for OwnCode {
 }
 
 impl FnCx<'_, '_> {
-    /// What [`OwnCode`] finds, looked for once per check with the program's traps
-    /// ([`Self::program_facts`]).
-    pub(super) fn find_json_code(&self) -> u16 {
-        let walk = |reads: bool| {
-            let mut find = OwnCode { found: 0, reads };
-            for m in self.cx.modules.iter().filter(|m| !m.is_std) {
-                visit::walk_module(&m.ast, &mut find);
-            }
-            find.found
-        };
-        match walk(false) {
-            found if found & GETTER_THROWS != 0 => walk(true),
-            found => found,
+    /// What [`OwnCode`] finds over what the first walk `found` ([`Self::program_facts`]): where there
+    /// is a getter that throws, a member read may throw as well.
+    pub(super) fn find_json_code(&self, found: u16) -> u16 {
+        if found & GETTER_THROWS == 0 {
+            return 0;
         }
+        let mut find = OwnCode {
+            found: 0,
+            reads: true,
+        };
+        for m in self.cx.modules.iter().filter(|m| !m.is_std) {
+            visit::walk_module(&m.ast, &mut find);
+        }
+        find.found
     }
 
     /// A call at `span` that writes a value of `targs`' type as JSON, outside a `try` with a
