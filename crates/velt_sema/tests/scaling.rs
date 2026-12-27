@@ -27,6 +27,8 @@ mod copy_flow;
 mod crossing_rounds;
 #[path = "scaling/dropped_interfaces.rs"]
 mod dropped_interfaces;
+#[path = "scaling/early_views.rs"]
+mod early_views;
 #[path = "scaling/held_stores.rs"]
 mod held_stores;
 #[path = "scaling/held_types.rs"]
