@@ -32,6 +32,21 @@ impl FnLower<'_, '_> {
         if let hir::ExprKind::If { cond, then, els } = &p.kind {
             return self.spawn_if(cond, [then, els], worker, ty, detached, handled);
         }
+        // One in an argument of `p` has its own.
+        let outer = self.start_going(p);
+        let v = self.spawn_call(p, worker, ty, detached, handled);
+        self.spawning.going = outer;
+        v
+    }
+
+    fn spawn_call(
+        &mut self,
+        p: &hir::Expr,
+        worker: Option<&hir::Expr>,
+        ty: TyId,
+        detached: bool,
+        handled: bool,
+    ) -> Operand {
         let pty = self.sub(ty);
         let slot = self.cx.promise_slot(pty);
         let st = self.cx.ty(slot);

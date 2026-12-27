@@ -426,7 +426,7 @@ impl FnLower<'_, '_> {
         // Each binding records whether it names a tuple (pattern.rs `bind_local`).
         let v = match (apart, &init.kind) {
             // A parameter that is only this pattern: nothing else names it.
-            (true, hir::ExprKind::Local(l, _)) => {
+            (true, hir::ExprKind::Local(l, _)) if self.hidden_as(*l, "#param") => {
                 let kind = hir::ExprKind::Local(*l, UseMode::Move);
                 self.consume(&hir::Expr {
                     kind,
@@ -478,18 +478,21 @@ impl FnLower<'_, '_> {
         self.own_rest(sp, ty, Rc::new(pat.clone()));
     }
 
+    /// Is `l` a variable the compiler made, whose name starts with `prefix`, that owns its value?
+    fn hidden_as(&self, l: hir::LocalId, prefix: &str) -> bool {
+        let info = &self.info[l.0 as usize];
+        let name = info
+            .vir
+            .and_then(|v| self.locals[v.0 as usize].name.as_deref());
+        info.droppable && name.is_some_and(|n| n.starts_with(prefix))
+    }
+
     /// Is the value `init`, of type `ty`, let go of once a pattern has taken its parts, and not at the
     /// end of the block? One no name holds, in a program where a closure in it may go to another task
     /// and is reported if this one still holds it (closure_left.rs): `const { inc } = counter()`.
     fn let_go_apart(&mut self, init: &hir::Expr, ty: TyId) -> bool {
         let named = match &init.kind {
-            hir::ExprKind::Local(l, _) => {
-                let info = &self.info[l.0 as usize];
-                let name = info
-                    .vir
-                    .and_then(|v| self.locals[v.0 as usize].name.as_deref());
-                !(info.droppable && name.is_some_and(|n| n.starts_with("#param")))
-            }
+            hir::ExprKind::Local(l, _) => !self.hidden_as(*l, "#"),
             _ => local_place(init) || self.rooted_in_slot(init),
         };
         !named
