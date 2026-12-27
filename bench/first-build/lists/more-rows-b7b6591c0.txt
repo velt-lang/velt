@@ -1,0 +1,23 @@
+0.6.0: warm-up 9.2 s, after the install 0.0 s, home 16 MB
+std: warm-up 6.7 s, after the install 0.0 s, home 15 MB
+r1: warm-up 6.1 s, after the install 8.3 s, home 47 MB
+http_hello   at once    0.6.0    693 (624..737)  std    809 (777..833)  r1    868 (825..1032)
+http_hello   alone      0.6.0    824 (812..875)  std    839 (789..935)  r1    802 (765..873)
+http_hello   empty      0.6.0    984 (917..1023)  std    892 (861..928)  r1    880 (799..948)
+http_hello   check      0.6.0    374 (340..401)  std    326 (311..367)  r1    192 (183..240)
+http_hello   check edit 0.6.0    365 (326..386)  std    211 (201..221)  r1    187 (181..213)
+http_hello   build edit 0.6.0    628 (574..630)  std    562 (530..622)  r1    550 (520..636)
+regex-server at once    0.6.0    729 (641..804)  std   1045 (944..1126)  r1   1126 (962..1395)
+regex-server alone      0.6.0    879 (834..1012)  std   1047 (944..1066)  r1   1062 (902..1322)
+regex-server empty      0.6.0   1064 (936..1113)  std   1123 (973..1245)  r1   1144 (958..1307)
+regex-server check      0.6.0    390 (345..404)  std    359 (323..382)  r1    232 (203..282)
+regex-server check edit 0.6.0    374 (335..394)  std    230 (209..238)  r1    234 (197..253)
+regex-server build edit 0.6.0    659 (590..685)  std    635 (602..700)  r1    718 (561..803)
+todo-api     at once    0.6.0    757 (707..790)  std    963 (926..973)  r1   1185 (959..1293)
+todo-api     alone      0.6.0    975 (963..1013)  std   1010 (911..1064)  r1    961 (895..1019)
+todo-api     empty      0.6.0   1219 (1146..1330)  std   1116 (1032..1185)  r1   1041 (995..1061)
+todo-api     check      0.6.0    419 (389..440)  std    370 (360..413)  r1    260 (251..275)
+todo-api     check edit 0.6.0    390 (371..424)  std    256 (251..293)  r1    249 (244..264)
+todo-api     build edit 0.6.0    719 (692..759)  std    694 (641..814)  r1    687 (652..707)
+MORE2END
+END

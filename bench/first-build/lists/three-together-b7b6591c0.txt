@@ -1,0 +1,26 @@
+0.6.0: warm-up 8.8 s, after the install 0.0 s, home 16 MB
+0.6.0: warm-up 8.8 s, after the install 0.0 s, home 16 MB
+std: warm-up 7.3 s, after the install 0.0 s, home 15 MB
+std: warm-up 6.4 s, after the install 0.0 s, home 15 MB
+r1: warm-up 7.3 s, after the install 8.2 s, home 47 MB
+r1: warm-up 6.5 s, after the install 8.0 s, home 47 MB
+http_hello   (b)  0.6.0    643 (626..680)  std    762 (737..866)  r1    557 (517..583)
+http_hello   (c)  0.6.0    593 (591..639)  std    581 (574..629)  r1    524 (509..571)
+    0.6.0 sema 235.493 lower 129.879 codegen 108.373 link 11.995 total 594.359 ['1482 of 2116']
+    std sema 341.841 lower 177.782 codegen 19.950 link 20.802 total 711.047 ['1249 of 1977']
+    r1 sema 242.866 lower 150.153 codegen 21.325 link 21.979 total 549.409 ['1966 of 2016']
+0.6.0: warm-up 8.7 s, after the install 0.0 s, home 16 MB
+std: warm-up 5.9 s, after the install 0.0 s, home 15 MB
+r1: warm-up 5.9 s, after the install 8.0 s, home 47 MB
+regex-server (b)  0.6.0    644 (621..671)  std    928 (899..959)  r1    598 (551..660)
+regex-server (c)  0.6.0    603 (572..609)  std    750 (721..794)  r1    624 (575..705)
+    0.6.0 sema 243.052 lower 130.946 codegen 109.269 link 12.158 total 605.672 ['1488 of 2141']
+    std sema 373.429 lower 287.849 codegen 23.564 link 20.459 total 862.380 ['1854 of 2652']
+    r1 sema 255.986 lower 162.352 codegen 23.293 link 22.983 total 572.334 ['2612 of 2681']
+todo-api     (b)  0.6.0    682 (647..734)  std    825 (785..879)  r1    598 (567..643)
+todo-api     (c)  0.6.0    638 (601..703)  std    667 (634..755)  r1    621 (572..636)
+    0.6.0 sema 255.726 lower 136.589 codegen 117.975 link 12.202 total 630.976 ['1579 of 2254']
+    std sema 339.158 lower 206.218 codegen 22.499 link 20.857 total 748.048 ['1567 of 2320']
+    r1 sema 248.225 lower 155.977 codegen 19.095 link 21.351 total 558.692 ['2231 of 2333']
+FIVE2END
+END

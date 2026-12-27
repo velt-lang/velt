@@ -1,0 +1,13 @@
+0.6.0: warm-up 8.8 s, after the install 0.0 s, home 16 MB
+0.6.0: warm-up 8.7 s, after the install 0.0 s, home 16 MB
+std: warm-up 5.8 s, after the install 0.0 s, home 15 MB
+std: warm-up 6.2 s, after the install 0.0 s, home 15 MB
+r1: warm-up 5.9 s, after the install 7.4 s, home 47 MB
+r1: warm-up 6.1 s, after the install 7.6 s, home 47 MB
+regex-server (b)  0.6.0    649 (615..709)  std    934 (901..1008)  r1    623 (575..672)
+regex-server (c)  0.6.0    604 (571..693)  std    780 (726..846)  r1    607 (574..703)
+    0.6.0 sema 267.342 lower 131.382 codegen 113.171 link 11.950 total 645.335 ['1489 of 2141']
+    std sema 397.740 lower 297.645 codegen 25.607 link 21.556 total 914.875 ['1853 of 2652']
+    r1 sema 270.735 lower 166.767 codegen 24.403 link 21.666 total 596.947 ['2613 of 2681']
+FIVE2END
+END
