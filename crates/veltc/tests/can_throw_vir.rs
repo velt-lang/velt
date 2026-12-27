@@ -193,3 +193,39 @@ try { await r.text(); console.log(\"no\"); } catch (e) { console.log(\"caught\")
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "a\ncaught\n", "{err}");
 }
+
+/// Under WASI std's writer has the types of its `write` and `errno` in common with functions of the
+/// program: that these throw says nothing of a string's buffer, whose hook ends the program with what
+/// standard output holds where the string is too long.
+#[test]
+fn a_string_s_buffer_throws_nothing_under_wasi() {
+    let dir = test_dir::TestDir::new();
+    let src = "function drive(write: (fd: i32, p: usize, n: usize) => isize, last: () => i32): i32 {
+  return write(1, 2, 3) > 0 ? last() : 0;
+}
+const n = process.argv.length as i32;
+try {
+  console.log(drive((fd, p, n) => { if (fd > 0) { throw new Error(\"write\"); } return 1; }, () => 1));
+} catch (e) {
+  console.log(`${e}`);
+}
+try {
+  console.log(drive(() => 1, () => { if (n > 0) { throw new RangeError(\"last\"); } return 1; }));
+} catch (e) {
+  console.log(`${e}`);
+}
+";
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "--target", "wasm32-wasip1"])
+        .args(["--emit", "vir"])
+        .current_dir(dir.path())
+        .env("VELT_CAN_THROW", "strict")
+        .output()
+        .unwrap();
+    // Lowering stops at a builder made by a hook that may throw (`Call::emit_at`).
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    let vir = String::from_utf8_lossy(&out.stdout);
+    assert!(vir.contains("strbufNew"), "std's hook isn't in the program");
+}

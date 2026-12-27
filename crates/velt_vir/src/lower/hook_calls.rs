@@ -597,6 +597,14 @@ impl<R> Call<R> {
     /// already (a builder's, which its pushes take too): no second address of it.
     #[inline]
     pub(super) fn emit_at(self, lw: &mut FnLower<'_, '_>, dest: Operand) {
+        // In a release compiler too: called as one that doesn't, a hook that throws would leave its
+        // error in the builder.
+        if self.ends_by_throwing(lw) {
+            ice(format_args!(
+                "`{}`, whose caller takes no error, may throw",
+                lw.cx.fn_def(self.def).name
+            ));
+        }
         debug_assert!(
             matches!(self.ret(lw).1, Ty::Agg(_)),
             "ICE: `emit_at` of a hook whose result is no aggregate"
