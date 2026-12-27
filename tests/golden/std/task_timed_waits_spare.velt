@@ -1,0 +1,75 @@
+// check: only with VELT_THREADS=1 VELT_RESCUE=1
+// Waits for input with a time limit made on a spare worker: a long poll of the only worker has the
+// monitor hand the tasks behind it to a spare, whose timer list their waits go on. The spares are
+// asked to retire once it is calm again; one with such a wait stays, as the wait has to end on the
+// worker whose list it is in. If it retired, they would end on worker 0, and the program would stop.
+// timing: the monitor counts ticks of its clock before it moves tasks and before it asks to retire.
+import { streamPair, TcpStream } from "velt/net";
+
+const PAIRS = 16;
+
+// A new socket counts as readable until a read finds nothing.
+function drain(s: TcpStream): void {
+  const buf: u8[] = [0, 0, 0, 0, 0, 0, 0, 0];
+  while ((s.tryRead(buf) ?? 0) > 0) {}
+}
+
+async function limited(s: TcpStream): Promise<number> {
+  drain(s);
+  const ready = await s.readableWithin(60000);
+  drain(s);
+  return ready ? 1 : 0;
+}
+
+async function plain(s: TcpStream): Promise<number> {
+  drain(s);
+  await s.readable();
+  drain(s);
+  return 1;
+}
+
+function spin(ms: number): void {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {}
+}
+
+async function pause(times: number): Promise<void> {
+  for (let i = 0; i < times; i++) {
+    await sleep(5);
+  }
+}
+
+async function main(): Promise<void> {
+  const here: TcpStream[] = [];
+  const there: TcpStream[] = [];
+  const waits: Promise<number>[] = [];
+  for (let i = 0; i < PAIRS; i++) {
+    const [a, b] = streamPair();
+    here.push(a);
+    there.push(b);
+    waits.push(spawn(i % 2 === 0 ? limited(a) : plain(a)));
+  }
+  // One long poll with the tasks queued: the monitor gives them to the spares.
+  spin(300);
+  // Calm: the spares are asked to retire.
+  await pause(60);
+  for (let i = 0; i < PAIRS; i += 2) {
+    await there[i].write("x");
+    await pause(2);
+  }
+  for (let i = 1; i < PAIRS; i += 2) {
+    await there[i].write("x");
+    await pause(2);
+  }
+  let sum = 0;
+  for (const w of waits) {
+    sum += await w;
+  }
+  for (let i = 0; i < PAIRS; i++) {
+    here[i].close();
+    there[i].close();
+  }
+  console.log(`ok ${sum}`);
+}
+
+main();
