@@ -367,7 +367,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// uncaught.
     pub(super) fn push_error_text(&mut self, buf: &Operand, ep: &Place, err: TyId) {
         if self.cx.is_union(err) {
-            if self.common_error_root(err).is_some() {
+            if self.common_error_root(err).is_some() && self.makes_errors() {
                 return self.push_union_error_header(buf, ep, err);
             }
             let done = self.new_block();
@@ -384,12 +384,29 @@ impl<'c, 'h> FnLower<'c, 'h> {
             return;
         }
         if self.error_root(err).is_some() {
-            self.push_error_or_thrown(buf, ep, err);
+            match self.makes_errors() {
+                true => self.push_error_or_thrown(buf, ep, err),
+                // Never reached: the class's name alone, without its tables and std's header.
+                false => {
+                    let name = self.error_shown_class(err);
+                    self.push_text(buf, &name);
+                }
+            }
         } else if self.cx.is_dynamic(err) {
             self.push_dynamic_thrown(buf, ep, err);
         } else {
             self.push_thrown_value(buf, ep, err);
         }
+    }
+
+    /// Does any code of the program make an `Error`? If none does, the hook that writes one's header is
+    /// a stub (`Program::unchecked`), and no value of an error type exists. A type says otherwise: a
+    /// call through a function value may throw by it (`TyTable::one_error`), whatever the program's
+    /// functions do. Nor does an error come from std's prebuilt objects: only numbers, `bool`s and
+    /// strings cross to one, and its entry points throw nothing (velt_common `std_hooks/prebuilt.rs`).
+    fn makes_errors(&self) -> bool {
+        let header = (self.cx).std_hook(velt_common::std_hook!(uncaught_header));
+        !self.cx.hir.unchecked().contains(&header)
     }
 
     /// The `Error` class every member of the union `err` extends, when they all do (the errors
@@ -433,12 +450,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// (`RangeError: outer`), else the value as [`push_thrown_value`](Self::push_thrown_value)
     /// writes it, appended to the builder at `buf`.
     fn push_dynamic_thrown(&mut self, buf: &Operand, ep: &Place, err: TyId) {
-        // In a program no code of which makes an `Error` the header is a stub
-        // (`Program::unchecked`): the value is none.
-        let root = self.cx.prelude_error().filter(|_| {
-            let header = self.cx.std_hook(velt_common::std_hook!(uncaught_header));
-            !self.cx.hir.unchecked().contains(&header)
-        });
+        // In a program no code of which makes an `Error` the value is none.
+        let root = (self.cx.prelude_error()).filter(|_| self.makes_errors());
         let Some(root) = root else {
             return self.push_thrown_value(buf, ep, err);
         };
