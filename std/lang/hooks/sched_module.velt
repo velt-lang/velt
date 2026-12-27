@@ -47,6 +47,11 @@ export const E_LOCK_WAIT: usize = t.E_QLOCK + 4;
 /** The lock: 0 free, 1 held, 2 held with threads waiting. */
 const LOCK = new Atomic<u32>(0);
 
+/** The lock's word, for the view of the workers (sched_debug.velt). */
+export function lockWord(): u32 {
+  return LOCK.load("relaxed");
+}
+
 /**
  * How this thread holds the lock: not, for a `with` callback (`withStart`), for its task's poll,
  * outside a task. An access needs it held for the poll or outside a task: `HELD < IN_POLL` is the
