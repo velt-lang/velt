@@ -6,7 +6,15 @@
 // (velt_common `std_hooks::text_faults`, #4372): a `catch` of the function that calls
 // `JSON.stringify` takes it; anywhere else it ends the program with Node's `Uncaught …` report.
 
-import { noInline, rawAlloc, rawFree, slotStore, slotTake, stdUsed } from "velt/lang/intrinsics";
+import {
+  noInline,
+  noteStdUse,
+  rawAlloc,
+  rawFree,
+  slotStore,
+  slotTake,
+  stdUsed,
+} from "velt/lang/intrinsics";
 import { JSON_DEPTH, JSON_FAULTED } from "velt/encoding/json/deep";
 
 /** An object that contains itself. */
@@ -38,6 +46,7 @@ export function jsonFault(code: u64): void {
 /** Keeps `e`, what the program's code called for `JSON.stringify` threw, when none is kept. */
 @noInline
 export function jsonThrew(e: any): void {
+  noteStdUse("jsonThrown");
   if (jsonFaulted()) {
     return;
   }
@@ -51,34 +60,34 @@ export function jsonThrew(e: any): void {
   jsonFault(p as u64);
 }
 
-/** The error kept, which no longer is. */
-function taken(): any {
+/** Throws the error kept, which no longer is. */
+@noInline
+export function jsonThrow(): never {
   JSON_DEPTH.set(JSON_DEPTH.get() - JSON_FAULTED);
   const f = FAULT.get();
   if (f == JSON_CIRCULAR) {
-    return new TypeError("Converting circular structure to JSON");
+    throw new TypeError("Converting circular structure to JSON");
   }
   // Only a program that can hold a bigint as `any` keeps this one (velt/encoding/json/any): the
   // others carry none of its text.
   if (stdUsed("anyBigint") && f == JSON_BIGINT) {
-    return new TypeError("Do not know how to serialize a BigInt");
+    throw new TypeError("Do not know how to serialize a BigInt");
   }
-  if (f == JSON_TOO_DEEP) {
-    return new RangeError("Maximum call stack size exceeded");
+  // Only a program whose own code runs in the writers keeps an error of its own.
+  if (stdUsed("jsonThrown") && f != JSON_TOO_DEEP) {
+    throw thrown(f as usize);
   }
-  const p = f as usize;
-  // SAFETY: `p` is the block `jsonThrew` made, holding its error; nothing reads it again.
+  throw new RangeError("Maximum call stack size exceeded");
+}
+
+/** The error in the block `p`, which `jsonThrew` made. */
+function thrown(p: usize): any {
+  // SAFETY: `p` holds the error `jsonThrew` stored; nothing reads it again.
   unsafe {
     const e = slotTake<any>(p);
     rawFree(p, ANY_BYTES);
     return e;
   }
-}
-
-/** Throws the error kept. */
-@noInline
-export function jsonThrow(): never {
-  throw taken();
 }
 
 /**

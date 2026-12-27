@@ -179,7 +179,11 @@ impl FnLower<'_, '_> {
         };
         // A frozen write's error: the report is out of line (frozen_mark.rs `frozen_fault`).
         if self.uncaught_glue != UncaughtVia::Inline {
-            if self.uncaught_glue == UncaughtVia::StdErrorGlue && from == self.cx.any_ty() {
+            // `JSON.stringify`'s is no `any` in a program whose code throws nothing in it.
+            if self.uncaught_glue == UncaughtVia::StdErrorGlue
+                && self.cx.hir.any_impl().is_some()
+                && from == self.cx.any_ty()
+            {
                 return self.uncaught_std_error(p);
             }
             let at = self.addr(p);

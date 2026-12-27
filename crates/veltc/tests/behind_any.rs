@@ -49,6 +49,7 @@ fn a_small_program_checks_little_of_std() {
         ("a Record", 480, "const r: Record<string, number> = { a: 1 };\nr[\"b\"] = 2;\nconsole.log(r[\"a\"]);\n"),
         ("a regular expression", 1190, "console.log(/a(b+)/.exec(\"abb\")?.[1] ?? \"\");\n"),
         ("lastIndex set", 1190, "const re = /a(b+)/g;\nre.lastIndex = 1;\nconsole.log(re.exec(\"abb\")?.[1] ?? \"\");\n"),
+        ("JSON both ways", 665, "type P = { x: number; y: string };\nconst p = JSON.parse<P>(\"{\\\"x\\\":1,\\\"y\\\":\\\"b\\\"}\");\nconsole.log(JSON.stringify(p));\n"),
         ("a Date", 290, "const d = new Date(0);\nconsole.log(d.toISOString());\n"),
     ];
     for (what, more, source) in programs {
