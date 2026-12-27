@@ -629,9 +629,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_background_warm_up_has_the_lowest_priority() {
-        let mut nice = Command::new("nice");
-        detach(&mut nice);
-        let said = nice.output().unwrap().stdout;
+        // (`nice` alone says it too, but not on macOS.)
+        let mut shell = Command::new("sh");
+        shell.args(["-c", "ps -o nice= -p $$"]);
+        detach(&mut shell);
+        let said = shell.output().unwrap().stdout;
         assert_eq!(String::from_utf8_lossy(&said).trim(), "19");
     }
 

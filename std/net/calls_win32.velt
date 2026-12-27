@@ -203,6 +203,11 @@ export function strerror(e: i32): Ptr<u8> {
   return unsafe { ptrFromAddress<u8>(buf) };
 }
 
+/** No limit is known here. */
+export function sysconf$net(name: i32): i64 {
+  return -1;
+}
+
 export function close$net(fd: i32): i32 {
   // SAFETY: a socket of the caller's, not used after.
   return unsafe { closesocket$win(fd as usize) };
