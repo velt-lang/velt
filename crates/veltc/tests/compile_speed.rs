@@ -348,26 +348,16 @@ fn outputs_written_without_a_stamp_are_a_change() {
     assert_eq!(text(&run_copy(&exe, "obj").stdout), "BBBB\n");
 }
 
-/// The program is one of those the warm-up builds as a user's is built (`share/velt/warm/server`),
+/// The program is one of those the warm-up builds as a user's is built (`share/velt/warm/users`),
 /// for this machine's CPU and for the default one. Of the listed ones it keeps std's objects alone.
 #[test]
 fn cache_warm_compiles_the_warm_up_programs_once() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     let warm = dir.join("share/velt/warm");
-    std::fs::create_dir_all(warm.join("server/src")).unwrap();
-    let package = |name: &str| {
-        format!(
-            "import type {{ Package }} from \"velt/package\";\nexport const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\" }};\n"
-        )
-    };
-    std::fs::write(warm.join("server/package.velt"), package("warm")).unwrap();
-    // Without the package its servers use none of them is built; this one stands in for it.
-    let http = dir.join("packages").join("http-server");
-    std::fs::create_dir_all(&http).unwrap();
-    std::fs::write(http.join("package.velt"), package("http-server")).unwrap();
+    std::fs::create_dir_all(warm.join("users")).unwrap();
     let program = "function main() {\n  const m = new Map<string, number>();\n  m.set(\"a\", 1);\n  console.log(m.get(\"a\"));\n}\n";
-    std::fs::write(warm.join("server/src/map.velt"), program).unwrap();
+    std::fs::write(warm.join("users/map.velt"), program).unwrap();
     let cache = dir.join("cache");
     let env = [
         (
