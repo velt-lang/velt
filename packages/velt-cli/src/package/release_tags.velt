@@ -35,11 +35,15 @@ function read(path: string): string throws VpmError {
   }
 }
 
-/** What to do about the package `p` of an older release, which has moved to `moved`. `file` has it. */
-function movedNote(p: OlderPackage, moved: string, file: string): string {
+/**
+ * What to do about the package `p` of an older release, which has moved to `moved`. `file` has it, and `first`
+ * is a command that has to run before the new one is added, or null.
+ */
+function movedNote(p: OlderPackage, moved: string, file: string, first: string | null): string {
+  const run = first == null ? "run" : `run \`${first}\`, then`;
   return (
     `note: \`${p.name}\` of velt ${p.tag} has moved to ${DATABASES} and is now \`${moved}\`: take ` +
-    `this entry out of ${file}, run \`velt add ${moved}\`, and import from "${moved}"`
+    `this entry out of ${file}, ${run} \`velt add ${moved}\`, and import from "${moved}"`
   );
 }
 
@@ -49,12 +53,14 @@ function movedNote(p: OlderPackage, moved: string, file: string): string {
  * this velt's, "" for one that is no release.
  */
 export function withMoved(why: VpmError, roots: string[], releaseTag: string): VpmError {
+  // Nothing was changed, the `velt` field neither: by it a plain `velt add` may be an older velt's.
+  const first = `velt +${releaseTag.slice(1)} update`;
   const notes: string[] = [];
   for (const root of roots) {
     try {
       const { packages } = withReleaseTags(read(join(root, MANIFEST_FILE)), releaseTag);
       for (const p of packages) {
-        const note = p.moved == null ? "" : `\n${movedNote(p, p.moved, MANIFEST_FILE)}`;
+        const note = p.moved == null ? "" : `\n${movedNote(p, p.moved, MANIFEST_FILE, first)}`;
         if (note != "" && !notes.includes(note)) {
           notes.push(note);
         }
@@ -166,7 +172,7 @@ export class ReleaseTags {
         if (p.moved == null) {
           status("Updated", `\`${p.name}\` from ${p.tag} to ${this.releaseTag} in ${file}`);
         } else {
-          line(movedNote(p, p.moved, file));
+          line(movedNote(p, p.moved, file, null));
         }
       }
       if (m.raised != null) {
