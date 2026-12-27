@@ -200,6 +200,23 @@ fn imported_functions_are_declared_never_defined() {
     assert!(ir.contains("declare hidden i64 @\"a\"(i64)"), "{ir}");
 }
 
+/// A small program calling one of the executor object's entries keeps its own functions
+/// separate from std after the executor's bodies have left the program.
+#[test]
+fn a_small_program_importing_executor_entries_keeps_std_apart() {
+    let mut p = program();
+    p.funcs[1].symbol = "_V3stdP2fsN4read".into();
+    assert!(!by_content(&p));
+    p.funcs[0].linkage = Linkage::Import;
+    p.funcs[0].blocks.clear();
+    p.funcs[0].symbol = format!("{}_V3stdP4langP5hooksP5schedN4poll", velt_vir::ENTRY_PREFIX);
+    assert!(by_content(&p));
+    let plan = crate::units::plan_groups(&p, crate::units::GroupCount::BySize);
+    let owner = |id| plan.units.iter().position(|u| u.defines.contains(&id));
+    assert_ne!(owner(1).unwrap(), owner(3).unwrap());
+    assert_eq!(owner(0), None);
+}
+
 /// `n` internal functions of 1 000 statements each (weight 1 001).
 fn sized(n: usize) -> Program {
     sized_with_executor(n, 0)

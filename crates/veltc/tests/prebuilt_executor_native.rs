@@ -296,6 +296,32 @@ fn a_program_that_reads_a_file_checks_little_of_std() {
     assert!(checked <= 600, "{checked} bodies of std checked");
 }
 
+/// Editing only the caller must leave a unit of std in the LLVM cache, even when the
+/// imported executor puts the remaining code below the usual threshold for a split.
+#[test]
+fn a_release_edit_reuses_std_beside_the_executor() {
+    if !SHARES {
+        return;
+    }
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let args = ["--release", "--backend", "llvm"];
+    let (built, first) = velt(dir, READS, &args, &[]);
+    assert!(linked(&built), "{built}");
+    assert_eq!(text(&first.stdout), "true\n");
+    let edit = READS.replace("console.log(", "console.log(\"edit\"); console.log(");
+    let (built, second) = velt(dir, &edit, &args, &[]);
+    assert!(linked(&built), "{built}");
+    assert_eq!(text(&second.stdout), "edit\ntrue\n");
+    let hits = built
+        .lines()
+        .find(|l| l.starts_with("velt: codegen") && l.contains("codegen units from"))
+        .and_then(|l| l.split_once('(')?.1.split_once(" of "))
+        .and_then(|(hits, _)| hits.parse::<usize>().ok());
+    assert!(hits.is_some_and(|n| n > 0), "{built}");
+}
+
 /// The object says nothing of an error's `cause` to a program that links it, and the program keeps
 /// the causes it gives, whatever way of the executor's an error takes.
 #[test]

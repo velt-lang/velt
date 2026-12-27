@@ -10,8 +10,9 @@
 //! from the build cache. The changed functions are those whose code changed after inlining: in a
 //! program past the inliner's knee (`velt_opt::inline`), as nearly every split one is, library
 //! functions too, so an edit of examples/http_hello's entry file recompiles between a quarter and
-//! most of its units. A small program with tasks has the executor in units of their own, and all
-//! else in one (`plan_executor`). The contiguous split below (`plan_apart`, `VELT_CODEGEN_GROUPS=0`, or
+//! most of its units. A small program with tasks also uses groups when it imports the executor's
+//! entries. Otherwise the executor gets units of its own and the rest stays together
+//! (`plan_executor`). The contiguous split below (`plan_apart`, `VELT_CODEGEN_GROUPS=0`, or
 //! `plan` with `VELT_CODEGEN_UNITS`) cuts units of similar size:
 //! - placement (`place`) keeps call chains together: mutually recursive functions and small
 //!   callees go to the unit of their first caller, larger callees next to it, and units are
@@ -154,9 +155,11 @@ pub(crate) fn unit_count(program: &vir::Program, requested: Option<usize>) -> us
     count.min(program.funcs.len()).max(1)
 }
 
-/// Is `program` large enough for units by content ([`plan_groups`]) when no count is requested?
+/// Use units by content ([`plan_groups`]) when no count is requested. Linking the executor's
+/// object can take a program below the size threshold. Keep std separate from the user's code
+/// then too, or even a change to a string in main recompiles the rest of std.
 pub(crate) fn by_content(program: &vir::Program) -> bool {
-    statements(program) >= ONE_UNIT_BELOW
+    statements(program) >= ONE_UNIT_BELOW || velt_vir::imports_executor(program)
 }
 
 /// Is `program` split by [`plan_executor`] when no count is requested?

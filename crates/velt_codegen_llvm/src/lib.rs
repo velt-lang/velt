@@ -215,9 +215,9 @@ pub fn emit_objects_cached(
     cache: Option<&dyn CodeCache>,
 ) -> Result<(Vec<Vec<u8>>, CacheStats), String> {
     let triple = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
-    // A large program is split by content (`units::plan_groups`), into units by its size
+    // Large programs and those importing the executor are split by content (`units::plan_groups`)
     // (`VELT_CODEGEN_GROUPS` names another count, or `0` for the contiguous split of
-    // `units::plan_apart`, for comparisons); a small one into the executor and the rest
+    // `units::plan_apart`, for comparisons). Other small programs go into the executor and the rest
     // (`units::plan_executor`) or not at all.
     let groups = match std::env::var("VELT_CODEGEN_GROUPS").as_deref() {
         Ok("size") | Err(_) => Some(units::GroupCount::BySize),

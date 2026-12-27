@@ -19,12 +19,15 @@ inputs = dict(readfile="small/readfile.velt", wordfreq="small/wordfreq.velt",
 
 
 def env(arm, home, ir=None):
+    trial = "B" if arm in ("B", "split", "auto") else "base"
     e = dict(os.environ, VELT_HOME=str(home), VELT_BUILD_CACHE=str(home / "cache"),
              VELT_BUILD_STAMP="off", VELT_CACHE_WARM="off", VELT_NATIVE_FROM_SOURCE="1",
-             VELT_CLANG=str(root / "clang.sh"), VELT_TRIAL=arm)
+             VELT_CLANG=str(root / "clang.sh"), VELT_TRIAL=trial)
+    if arm == "auto":
+        e.update(VELT_UNITS="auto")
     if ir:
         ir.mkdir(parents=True, exist_ok=True)
-        e.update(IR_DIR=str(ir), VELT_STD_OBJECT_STATS="1")
+        e.update(IR_DIR=str(ir), VELT_STD_OBJECT_STATS="1", VELT_UNITS_SAY="1")
     return e
 
 
@@ -40,17 +43,26 @@ def run(cmd, e, cwd, log):
     return ms
 
 
-def warm():
-    h = root / "warm"
+def warm(split=False):
+    dest_root = root / ("split" if split else "install")
+    exe = dest_root / "bin/veltc"
+    h = root / ("split-warm" if split else "warm")
+    prefix = "split-" if split else ""
     h.mkdir(exist_ok=True)
     e = env("B", h)
     for action in ("hooks", "generator-host", "std-snapshot", "std-unit"):
         dest = "generate-host" if action == "generator-host" else action
-        run([new, "cache", action, "--out", root / "install/lib" / dest],
+        run([exe, "cache", action, "--out", dest_root / "lib" / dest],
             dict(e, VELT_BUILD_CACHE="off", IR_DIR=str(root / "hooks")),
-            root, root / (action + ".log"))
-    run([new, "cache", "warm"], dict(e, VELT_CACHE_WARM="on"), root, root / "warm.log")
-    run([new, "install"], e, root / "new/bench/chat/velt", root / "install.log")
+            root, root / (prefix + action + ".log"))
+    run([exe, "cache", "warm"], dict(e, VELT_CACHE_WARM="on"), root, root / (prefix + "warm.log"))
+    if split:
+        return
+    cli = new.with_name("velt")
+    run([new, "build", "--release", "-o", cli], env("base", root / "cli-home"),
+        Path(os.environ["S"]) / "packages/velt-cli", root / "cli.log")
+    run([cli, "install"], e, root / "new/bench/chat/velt", root / "install.log")
+    run([cli, "install"], e, root / "new/examples", root / "http-install.log")
 
 
 def row(name, arms, n):
@@ -64,16 +76,16 @@ def row(name, arms, n):
             home = root / "row-home"
             if home.exists():
                 shutil.rmtree(home)
-            template = root / ("old-warm" if is_old else "warm")
+            template = warmed(a)
             subprocess.run(["cp", "-a", "--reflink=auto", template, home], check=True)
             out = root / f"{name}-{a}"
             ir = root / f"ir-{name}-{a}" if i < 0 else None
             if ir and ir.exists():
                 shutil.rmtree(ir)
             e = env(a, home, ir)
-            exe = old if is_old else new
+            exe = compiler(a)
             cmd = [exe, "build", "--release", f, "-o", out]
-            if i < 0 and not is_old:
+            if i < 0:
                 cmd += ["--timings", "-v"]
             try:
                 for k, kind in enumerate(("first", "edit")):
@@ -105,12 +117,30 @@ def row(name, arms, n):
             print(name, a, *(f"{min(t):.1f}/{statistics.median(t):.1f}" for t in times), flush=True)
 
 
+def warmed(arm):
+    if arm == "old":
+        return root / "old-warm"
+    return root / ("split-warm" if arm in ("split", "auto") else "warm")
+
+
+def compiler(arm):
+    if arm == "old":
+        return old
+    if arm in ("split", "auto"):
+        return root / "split/bin/veltc"
+    return new
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "old-warm":
         h = root / "old-warm"
         h.mkdir(exist_ok=True)
         run([old, "cache", "warm"], dict(env("old", h), VELT_CACHE_WARM="on"),
             root, root / "old-warm.log")
+    elif sys.argv[1] == "split-warm":
+        shutil.copytree(root / "install", root / "split", symlinks=True)
+        shutil.copy2(Path(os.environ["CARGO_TARGET_DIR"]) / "release/velt", compiler("split"))
+        warm(split=True)
     elif sys.argv[1] == "warm":
         (root / "hooks").mkdir(exist_ok=True)
         warm()

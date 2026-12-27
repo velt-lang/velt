@@ -1,26 +1,38 @@
-"""Time the check inside a release build. Use --timings without object statistics."""
-from pathlib import Path
+"""Time release edits with --timings and no object statistics, alternating the arms."""
 import re
+import shutil
 import statistics
 import subprocess
+import sys
 
-from build import env, inputs, new, root, run
+from build import compiler, env, inputs, root, run, warmed
 
-source = root / "new" / inputs["readfile"]
-totals = {"base": [], "B": []}
-for n in range(10):
-    for a in (["base", "B"] if n % 2 == 0 else ["B", "base"]):
-        home = root / "check-home"
-        if home.exists():
-            import shutil
-            shutil.rmtree(home)
-        subprocess.run(["cp", "-a", "--reflink=auto", root / "warm", home], check=True)
-        log = root / f"timings-{n}-{a}.log"
-        run([new, "build", "--release", "--timings", source, "-o", root / "check-out"],
-            env(a, home), source.parent, log)
-        output = log.read_text()
-        times = re.findall(r"^velt: sema(?: \([^)]+\))?\s+([\d.]+) ms", output, re.M)
-        assert times, output
-        totals[a].append(sum(map(float, times)))
-for a, t in totals.items():
-    print(a, min(t), statistics.median(t), t)
+arms = sys.argv[1].split(",")
+for name in sys.argv[2:]:
+    totals = {a: {} for a in arms}
+    for n in range(-1, 5):
+        for a in arms[n % len(arms):] + arms[:n % len(arms)]:
+            home = root / f"check-{a}-home"
+            if n < 0:
+                if home.exists():
+                    shutil.rmtree(home)
+                template = warmed(a)
+                subprocess.run(["cp", "-a", "--reflink=auto", template, home], check=True)
+            source = root / ("old" if a == "old" else "new") / inputs[name]
+            src = source.read_text()
+            log = root / f"timings-{name}-{n}-{a}.log"
+            try:
+                if n >= 0:
+                    source.write_text(src.replace("console.log(", f'console.log("edit{n}"); console.log(', 1))
+                run([compiler(a), "build", "--release", "--timings", source, "-o", root / "check-out"],
+                    env(a, home), source.parent, log)
+            finally:
+                source.write_text(src)
+            if n >= 0:
+                entries = re.findall(r"^velt: (\S.*?)\s+([\d.]+) ms", log.read_text(), re.M)
+                assert entries, log
+                for stage, ms in entries:
+                    totals[a].setdefault(stage, []).append(float(ms))
+    for a, times in totals.items():
+        print(name, a, *(f"{k} {min(t):.1f}/{statistics.median(t):.1f}"
+                         for k, t in times.items()), flush=True)

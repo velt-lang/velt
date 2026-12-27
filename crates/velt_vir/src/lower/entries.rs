@@ -14,6 +14,20 @@ use crate::vir::{
 /// What the symbol of an entry starts with, before the function's own.
 pub const PREFIX: &str = "velt_obj_";
 
+/// Does the native program import the executor's object, through a plain entry or a hook?
+/// A check by units may leave only the latter (`hooks_to_externs`).
+pub fn imports_executor(program: &crate::vir::Program) -> bool {
+    program
+        .funcs
+        .iter()
+        .any(|f| f.linkage == Linkage::Import && f.symbol.starts_with(PREFIX))
+        || program.externs.iter().any(|e| {
+            prebuilt::of_symbol(&e.symbol).is_some_and(|i| {
+                prebuilt::object_of(HOOKS[i].module_entry, false) == prebuilt::EXECUTOR
+            })
+        })
+}
+
 impl Cx<'_> {
     /// Queues every function that can be an entry (`LowerOptions::entries`).
     pub(super) fn seed_entries(&mut self) {

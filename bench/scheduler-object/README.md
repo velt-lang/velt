@@ -19,7 +19,17 @@ python3 build.py rows 3 http_hello,chat
 bash speed.sh
 python3 runs.py
 python3 trace.py ir-readfile-B/first
-python3 check.py
+python3 check.py old,base,B readfile
+```
+
+For the split experiment, first prepare `install` with the original B trial, then
+rebuild the compiler with the change to `units::by_content`. The two new arms use
+that compiler with the regular settings and with `VELT_UNITS=auto`.
+
+```sh
+python3 build.py split-warm
+python3 build.py rows 5 readfile,hello,wordfreq old,base,split,auto
+python3 check.py old,base,split,auto readfile hello wordfreq
 ```
 
 The two compilers use their own examples, chat server, SQLite and HTTP package.
