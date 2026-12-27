@@ -95,14 +95,16 @@ mod tests {
     #[test]
     fn a_path_taken_as_it_is_is_what_normalize_makes_of_it() {
         let parts = ["", ".", "..", "a", ".b", "..c", "d.", "é"];
+        // Without a drive a path isn't absolute on Windows.
+        let root = if cfg!(windows) { "C:" } else { "" };
         let mut taken = 0;
         for x in parts {
             for y in parts {
                 for z in parts {
                     for p in [
-                        format!("/{x}/{y}/{z}"),
-                        format!("/{x}/{y}"),
-                        format!("/{x}"),
+                        format!("{root}/{x}/{y}/{z}"),
+                        format!("{root}/{x}/{y}"),
+                        format!("{root}/{x}"),
                     ] {
                         let p = Path::new(&p);
                         assert_eq!(absolute(p).as_os_str(), normalize(p).as_os_str(), "{p:?}");
