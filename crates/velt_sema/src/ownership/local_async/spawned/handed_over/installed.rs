@@ -7,22 +7,25 @@
 //! ```
 //!
 //! What counts is what a function among the installed values captured: a field written, an array that
-//! grew, or the variable given another value, where the function is certain to read that part, never
-//! sets it, and the install is certain to be used after the change. A change once the install has done
-//! its work is none, as in Node. Module variables are [`super::super::super::worker_late`]'s.
+//! grew, or the variable given another value, where the function is certain to read that part and never
+//! sets it, and a task certain to be started after the change is certain to call that function: of an
+//! installed object the very one (`app.run(1)`). A change once the install has done its work is none, as
+//! in Node. Module variables are [`super::super::super::worker_late`]'s.
 
 use super::super::super::callbacks::assigned_captures;
 use super::super::body::InitOf;
+use super::super::flow::member;
 use super::*;
 
 /// Functions called through `const`s, one from another, that are followed.
 const MAX_THROUGH: usize = 4;
 
 /// Who goes on with a copy.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum By {
+#[derive(Clone, Copy)]
+pub(super) enum By<'a> {
     Task,
-    Workers,
+    /// Those of a task that calls the function at these fields of what was installed.
+    Workers(&'a [String]),
 }
 
 /// The value `e`, a call of `installOnWorkers`, installs.
@@ -45,28 +48,41 @@ pub(super) fn value<'e>(cx: &Ctx, e: &'e Expr) -> Option<&'e Expr> {
 impl Body<'_, '_> {
     pub(super) fn installed(&mut self, x: &Expr, at: Span) {
         let mut fns = vec![];
-        self.functions(x, 0, &mut fns);
-        for k in fns {
+        self.functions(x, 0, &[], &mut fns);
+        for (k, fields) in fns {
             let mut given = self.captured_by(k);
             given.extend(self.through(k, false));
-            self.missed(given, at, By::Workers);
+            self.missed(given, at, By::Workers(&fields));
         }
     }
 
-    /// The closures of this body that `x` is or holds: written there, or in a `const` it names.
-    fn functions(&self, x: &Expr, depth: usize, out: &mut Vec<DefId>) {
+    /// The closures of this body that `x`, at `fields` of the value, is or holds, each with the fields
+    /// up to it: written there, or in a `const` it names.
+    fn functions(
+        &self,
+        x: &Expr,
+        depth: usize,
+        fields: &[String],
+        out: &mut Vec<(DefId, Vec<String>)>,
+    ) {
         match &unshared(x).kind {
-            E::Closure(k) if !out.contains(k) => out.push(*k),
+            E::Closure(k) => out.push((*k, fields.to_vec())),
             E::Local(l, _) if depth < MAX_THROUGH && !self.flow.reassigned(*l) => {
                 let mut init = None;
                 walk::block(&self.f.body.block, &mut InitOf(*l, &mut init));
                 if let Some(e) = init {
-                    self.functions(&e, depth + 1, out);
+                    self.functions(&e, depth + 1, fields, out);
                 }
             }
-            // What it returns may be anything.
-            E::Call { .. } => {}
-            _ => walk::children(unshared(x), &mut |p| self.functions(p, depth, out)),
+            E::AdtLit { fields: parts, .. } => {
+                for (i, p) in parts.iter().enumerate() {
+                    let mut to = fields.to_vec();
+                    to.push(member(self.cx, unshared(x).ty, i as u32));
+                    self.functions(p, depth, &to, out);
+                }
+            }
+            // An element may be another one, and what a call returns anything.
+            _ => {}
         }
     }
 
@@ -134,7 +150,7 @@ impl Body<'_, '_> {
                 (whole || self.flow.follows(v, at, c, &all))
                     && match by {
                         By::Task => self.flow.at_once(at, c),
-                        By::Workers => self.flow.used_after(at, c),
+                        By::Workers(fields) => self.called_after(at, c, fields),
                     }
                     && self.reads_only(into, rest)
             });
@@ -150,6 +166,21 @@ impl Body<'_, '_> {
                 self.say_missed((&name, ty), &rest, &c, (at, by));
             }
         }
+    }
+
+    /// Is a task certain to be started after the change `c` with what was installed at `at`, and to
+    /// call the function at `fields` of that?
+    fn called_after(&mut self, at: Span, c: &Later, fields: &[String]) -> bool {
+        self.flow.started_after(at, c).into_iter().any(|k| {
+            let param = match &self.cx.defs[k.0 as usize] {
+                Some(Def::Fn(f)) => f.params.first().map(|p| p.local),
+                _ => None,
+            };
+            let flow = self.touched.flow(self.cx, k);
+            param
+                .zip(flow)
+                .is_some_and(|(p, f)| f.calls_member(p, fields))
+        })
     }
 
     /// Is the function certain to read `fields` of what it captured as `into`, and never to set it?
@@ -202,7 +233,7 @@ impl Body<'_, '_> {
                 "spawned here",
                 "the `spawn`",
             ),
-            By::Workers => (
+            By::Workers(_) => (
                 format!("`{name}` is changed after the install that gave each worker a copy of it: the workers go on with {old}"),
                 "installed on the workers here",
                 "the install",
