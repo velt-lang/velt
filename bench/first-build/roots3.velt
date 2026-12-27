@@ -1,0 +1,35 @@
+// The exports of http-server as values, and the variants `serve` and `serveHttp` name, as a compiler
+// that made this up would take them: here each by the options that choose it.
+import {
+  contentType,
+  evaluateConditions,
+  ifRangeMatches,
+  isUpgradeRequest,
+  parseRange,
+  resolveUnder,
+  serve,
+  serveFile,
+  serveHttp,
+  upgradeConnection,
+} from "http-server";
+
+async function plain(handler: (req: Request) => Promise<Response>) {
+  const server = await serve({ port: 0 }, handler);
+}
+
+function main() {
+  const some = process.argv.length > 99;
+  const roots = [
+    contentType != null,
+    evaluateConditions != null,
+    ifRangeMatches != null,
+    isUpgradeRequest != null,
+    parseRange != null,
+    resolveUnder != null,
+    upgradeConnection != null,
+  ];
+  if (some) {
+    spawn(plain(async (req) => new Response("")));
+  }
+  console.log(roots.length);
+}
