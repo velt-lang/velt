@@ -12,19 +12,26 @@ use crate::ctx::Ctx;
 use crate::units::at::units_say;
 use crate::units::codec;
 use crate::{CheckOptions, SourceModule};
+use bytes::Bytes;
+
+pub(crate) mod bytes;
 
 /// Where std's unit for this check is kept: `None` when the driver gave no key or
 /// units are not kept (`super::at`). `voids`: the program keeps the `void` members of its unions
 /// (`Ctx::void_members_kept`), which a type of a package in the unit may have, and none of std's.
 /// `modules` are the check's, after the source rewrites.
 pub(crate) fn path(opts: CheckOptions, voids: bool, modules: &[SourceModule]) -> Option<PathBuf> {
-    let std_key = opts.std_key?;
-    let voids = voids && super::at::packages();
+    let packages = packages_key(modules);
+    let std_key = match packages {
+        Some(_) => super::at::own_key(opts.std_key?),
+        None => opts.std_key?,
+    };
+    let voids = voids && super::at::may_have_packages();
     let mut h = rustc_hash::FxHasher::default();
     std::hash::Hash::hash(&(std_key, opts.eager_std, opts.jit, voids), &mut h);
     std::hash::Hash::hash(codec::FORMAT.as_slice(), &mut h);
     let key = std::hash::Hasher::finish(&h);
-    let packages = packages_key(modules).map_or(String::new(), |k| format!("-{k:032x}"));
+    let packages = packages.map_or(String::new(), |k| format!("-{k:032x}"));
     super::at::path(std_key, &format!("{key:016x}{packages}.unit"))
 }
 
@@ -54,9 +61,6 @@ pub(crate) fn missing(found: [bool; 5]) -> String {
 /// `None` for a check whose unit is std's alone.
 fn packages_key(modules: &[SourceModule]) -> Option<u128> {
     use std::hash::{Hash, Hasher};
-    if !super::at::packages() {
-        return None;
-    }
     let first = super::at::first_unit(modules);
     let mut packages: Vec<&SourceModule> = (modules.iter().zip(first))
         .filter(|(m, first)| *first && !m.is_std)
@@ -109,7 +113,7 @@ pub(crate) fn shaped_by_program(
     facts: Option<&super::std_facts::StdFacts>,
 ) -> bool {
     let unit = super::at::first_unit(modules);
-    let packages = super::at::packages();
+    let packages = super::at::may_have_packages();
     // A module a rewrite added (`module_chunks`) is the program's.
     let outside = |m: usize| packages && !unit.get(m).copied().unwrap_or(false);
     let why = match () {
@@ -174,7 +178,7 @@ pub(crate) unsafe fn load<'m>(
     modules: &[&'m SourceModule],
 ) -> Option<(Ctx<'m>, Vec<usize>, OnDisk)> {
     let t = std::time::Instant::now();
-    let bytes = std::rc::Rc::new(std::fs::read(path).ok()?);
+    let bytes = std::rc::Rc::new(bytes::open(path)?);
     let by_path: rustc_hash::FxHashMap<&str, usize> = (modules.iter().enumerate())
         .map(|(i, m)| (m.path.as_str(), i))
         .collect();
@@ -200,7 +204,7 @@ pub(crate) unsafe fn load<'m>(
         opened: Some(opened),
     };
     let at = at?;
-    super::made::have(true);
+    super::made::have_at(path);
     note_used(path);
     Some((cx, at, on_disk))
 }
@@ -219,7 +223,7 @@ fn note_used(path: &Path) {
 /// std's unit as [`load`] read it or [`save`] wrote it, to decode again for a later round of the
 /// app's check, which costs less than copying the context (`units: copy std`).
 pub(crate) struct OnDisk {
-    bytes: std::rc::Rc<Vec<u8>>,
+    bytes: std::rc::Rc<Bytes>,
     /// What the first decode found, which the later ones share: the declarations are decoded once
     /// however many rounds there are.
     opened: Option<codec::Opened>,
@@ -249,7 +253,8 @@ impl OnDisk {
 /// so a check that reads it meanwhile reads the old unit or the new one. Not in a toolchain's
 /// directory (`at::read_only`). Gives the unit as it is there.
 pub(crate) fn save(path: &Path, cx: &Ctx) -> OnDisk {
-    let bytes = std::rc::Rc::new(codec::encode_unit(cx));
+    super::at::say_taken(cx);
+    let bytes = std::rc::Rc::new(Bytes::from(codec::encode_unit(cx)));
     if super::at::read_only(path) {
         return OnDisk {
             bytes,
@@ -260,9 +265,12 @@ pub(crate) fn save(path: &Path, cx: &Ctx) -> OnDisk {
     let written = path
         .parent()
         .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
-        && std::fs::write(&tmp, bytes.as_slice()).is_ok()
+        && std::fs::write(&tmp, &**bytes).is_ok()
         && std::fs::rename(&tmp, path).is_ok();
-    super::made::have(written);
+    match written {
+        true => super::made::have_at(path),
+        false => super::made::have(false),
+    }
     match written {
         true => super::at::units_say(format_args!("std's unit written to disk")),
         false => _ = std::fs::remove_file(&tmp),

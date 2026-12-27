@@ -1,0 +1,5 @@
+import { box, boxOf } from "lib";
+
+const b = { value: 2, get: () => 3 };
+const s = { value: "a", get: () => "b" };
+console.log(box(b), boxOf<number>(b), boxOf<string>(s));

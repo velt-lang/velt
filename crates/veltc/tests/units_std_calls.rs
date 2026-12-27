@@ -276,31 +276,46 @@ async function main(): Promise<void> {
 await main();
 "#;
 
-/// Must the program's tasks stay on the worker that made them (`schedBlockOn`'s last argument)?
-fn stays(code: &str) -> bool {
+/// Has the program code that writes a property through `any` (the write entries of its types' tables)?
+fn writes_through_any(code: &str) -> bool {
+    assert!(code.contains(" velt_main("), "a program's code");
+    code.lines()
+        .any(|l| l.starts_with("fn#") && l.contains(" _Ganyset_"))
+}
+
+/// The arguments `velt_main` gives the executor: the root task and its state, nothing that says where
+/// the program's tasks run.
+fn block_on_args(code: &str) -> usize {
     let main = function(code, "velt_main").join("\n");
     let (_, call) = main
         .split_once("schedBlockOn(")
         .expect("a program of tasks");
-    let args = call.split_once(')').unwrap().0;
-    match args.rsplit(", ").next().unwrap() {
-        "0_u64" => false,
-        "1_u64" => true,
-        other => panic!("stay is `{other}`"),
+    call.split_once(')').unwrap().0.split(", ").count()
+}
+
+/// No write through `any` keeps a program's tasks on one worker, neither its own nor one of std's
+/// (`tests/std_scheduler_any.rs` runs them on several).
+#[test]
+fn a_write_through_any_leaves_the_program_its_workers() {
+    for write in ["", "api.find.used = true;"] {
+        let src = CASTS.replace("$WRITE", write);
+        for units in ["off", "2"] {
+            assert_eq!(block_on_args(&code(&src, units)), 2, "{units}: {write}");
+        }
     }
 }
 
-/// Tasks stay on their worker only where the program may give one of its functions a property: a
-/// write of std's own that the program doesn't have took it the other cores.
+/// Types have the code of a write through `any`, and functions room for properties, only where the
+/// program may make such a write: one of std's own that the program doesn't have gave it both.
 #[test]
-fn a_write_of_std_leaves_the_program_its_workers() {
+fn a_write_of_std_is_none_the_program_makes_through_any() {
     let src = CASTS.replace("$WRITE", "");
     for units in ["off", "2"] {
-        assert!(!stays(&code(&src, units)), "{units}");
+        assert!(!writes_through_any(&code(&src, units)), "{units}");
     }
     let src = CASTS.replace("$WRITE", "api.find.used = true;");
     for units in ["off", "2"] {
-        assert!(stays(&code(&src, units)), "{units}");
+        assert!(writes_through_any(&code(&src, units)), "{units}");
     }
 }
 

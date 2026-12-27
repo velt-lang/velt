@@ -8,6 +8,7 @@
 mod answers;
 mod build;
 pub(crate) mod check;
+mod check_kept;
 mod clean;
 pub mod cpu;
 mod discarded_output;
@@ -70,6 +71,9 @@ fn execute_command(cmd: Command) -> ExitCode {
             eprintln!("velt: wrote the generator host to {}", dir.display());
         }),
         Command::MakeStdUnit { mark } => crate::driver::units_background::make_std(&mark),
+        Command::MakePackagesUnit { mark, program } => {
+            crate::driver::units_background::make_packages(&mark, &program)
+        }
         Command::CacheHookLibrary {
             target,
             key,

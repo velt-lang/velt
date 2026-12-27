@@ -6,27 +6,53 @@
 //! checks the ones its code reaches again, over every class, as a whole-program check has them
 //! (#2943). So are std's functions whose check asked something of the whole program that this
 //! program answers otherwise ([`super::asked`]). The unit keeps their source for it ([`sources`]),
-//! which it keeps of no other body.
+//! which it keeps of no other body of std's.
 
 use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
-use crate::defs::{BodyState, FnSource};
+use crate::defs::{BodyState, DefInfo, FnSource};
 use crate::hir::DefId;
 
 /// The declarations, by address, whose bodies std's unit keeps: those of its functions that are
 /// the program's glue or ask something of the program, and of those whose types name what their calls throw (a
 /// `catch` variable's, a `Promise<T, E>`'s), which are the program's when it makes them throw
-/// more (`Ctx::std_types_grown`).
+/// more (`Ctx::std_types_grown`). With packages in the unit, those of all their functions, classes
+/// and interfaces: the passes over the program's own code read them as they read the program's
+/// (`collect::static_this::uses_this`).
 pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
+    let package = |m: usize| !cx.modules[m].is_std;
+    let of_packages = cx.info.iter().filter_map(|d| match d {
+        DefInfo::Fn(f) if package(f.module) => f.source.get().map(address),
+        DefInfo::Adt(a) if package(a.module) => a.decl.get().map(|d| std::ptr::from_ref(d).addr()),
+        DefInfo::Iface(i) if package(i.module) => {
+            i.decl.get().map(|d| std::ptr::from_ref(d).addr())
+        }
+        _ => None,
+    });
     (cx.glue_bodies.iter())
         .chain(cx.unit_sums.typed_throws.keys())
         .chain(cx.unit_sums.asked.keys())
-        .filter_map(|&d| match cx.try_fn(d)?.source.get()? {
-            FnSource::Decl(decl) => Some(decl as *const _ as usize),
-            FnSource::Default(_, body) => Some(body as *const _ as usize),
-        })
+        .filter_map(|&d| cx.try_fn(d)?.source.get().map(address))
+        .chain(of_packages)
         .collect()
+}
+
+/// Is `d` a function of std's unit whose body may be checked again for a program: glue, one that asked
+/// something of the whole program, or one that gave a type the errors of its calls? No other is
+/// ([`check_again`]), and what relies on a unit's body asks this (`ownership::by_program`).
+pub(crate) fn may_check_again(cx: &Ctx, d: DefId) -> bool {
+    cx.unit_sums.asked.contains_key(&d)
+        || cx.glue_bodies.contains(&d)
+        || cx.unit_sums.typed_throws.contains_key(&d)
+}
+
+/// Where the declaration is whose body `source` has.
+fn address(source: FnSource) -> usize {
+    match source {
+        FnSource::Decl(decl) => std::ptr::from_ref(decl).addr(),
+        FnSource::Default(_, body) => std::ptr::from_ref(body).addr(),
+    }
 }
 
 /// Check std's bodies that are the program's glue and that its code reaches, once the bodies of
@@ -129,6 +155,11 @@ fn check_again(cx: &mut Ctx, d: DefId) {
         let name = cx.try_fn(d).map_or("?", |f| f.name.as_str());
         eprintln!("velt-units: glue checked again: {name}");
     }
+    debug_assert!(
+        cx.units_stage != super::Stage::App || may_check_again(cx, d),
+        "ICE: `{}` is checked again, which its unit doesn't know may be",
+        cx.fn_info(d).name
+    );
     cx.thaw_def(d);
     cx.unit_glue.insert(d);
     let old = closures_of(cx, d);
@@ -169,6 +200,31 @@ fn check_again(cx: &mut Ctx, d: DefId) {
         Some(all) => all.extend(checked),
         None => crate::body::lazy_std::walk_bodies_again(cx, checked),
     }
+}
+
+/// A function of the unit being checked makes closure `d`, of whose captures the move check knows
+/// nothing. It is one the unit doesn't list ([`Ctx::of_unit`]) or one whose body has an error; the
+/// first is a fault of the compiler: a variable that two such closures take over would be let go of
+/// twice. A debug compiler stops; a released one checks the program again whole.
+pub(crate) fn check_listed(cx: &Ctx, d: DefId) {
+    if cx.of_unit(d) {
+        return;
+    }
+    let name = cx.try_fn(d).map_or("?", |f| f.name.as_str());
+    let what = format!("closure `{name}` is made by the program's unit, which doesn't list it");
+    if cfg!(debug_assertions) && !unlisted_planted() {
+        panic!("ICE: {what}");
+    }
+    super::refuse_stubs(&what);
+}
+
+/// A fault to plant in a debug compiler, which then goes on as a released one does
+/// (`veltc/tests/units_unlisted.rs`): with `VELT_UNITS_UNLISTED` the closures made again after a
+/// check was rolled back are not listed.
+pub(crate) fn unlisted_planted() -> bool {
+    static PLANTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(debug_assertions)
+        && *PLANTED.get_or_init(|| std::env::var_os("VELT_UNITS_UNLISTED").is_some())
 }
 
 /// [`closures_of`], for the self-check of the walk alone, which reads no body otherwise.

@@ -5,6 +5,11 @@
 //! too; a toolchain carries the one of its own std (`units_key`). This is for an edited std and a
 //! compiler run from its checkout.
 //!
+//! The same for the unit of std with the packages of a program ([`want_packages`],
+//! [`make_packages`]), where a program is to start from one (`VELT_UNITS_PACKAGES`): a check that
+//! finds std's unit and none with its packages goes over std's, and has the other made. It is of
+//! the packages' files and versions, so another version of one makes another unit.
+//!
 //! **One at a time.** Whoever makes a unit holds a lock of the system's on [`LOCK`] in the units'
 //! directory, which goes with the process however it ends; who doesn't get it ends at once.
 //!
@@ -18,7 +23,7 @@
 //! not at all. Files of makers that were killed are removed by a later one ([`super::units_dir`]).
 //!
 //! Not in CI, nor with `VELT_CACHE_WARM=off` or `VELT_UNITS=off`, nor on a machine without the
-//! memory for it ([`super::units_memory`]); and not in a cache `VELT_BUILD_CACHE` names, which
+//! memory for it ([`super::units_memory`]) or on its battery ([`super::units_power`]); and not in a cache `VELT_BUILD_CACHE` names, which
 //! tests make for themselves by the dozen, unless `VELT_CACHE_WARM` is `on`.
 
 use std::ffi::OsString;
@@ -37,6 +42,9 @@ pub(super) const TIME_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// How long a mark that says a maker was started keeps others from starting: it has ended by then.
 const STARTED_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// How long one does whose maker reached its time limit: a machine this slow isn't kept busy.
+const SLOW_FOR: Duration = Duration::from_secs(60 * 60);
 
 /// How long a mark that says the unit could not be made does.
 pub(super) const REFUSED_FOR: Duration = Duration::from_secs(24 * 60 * 60);
@@ -83,6 +91,33 @@ pub(super) fn want_std(key: Option<u64>, what: Lacks) {
     });
 }
 
+/// This build would have started from the unit `missed`, of std and the packages of the program
+/// `input`: it went over std's unit, and the packages were checked with the program. Makes nothing
+/// where the packages are not to be in a unit (`velt_sema::units_packages_asked`).
+pub(super) fn want_packages(input: &Path, missed: velt_sema::MissedUnit) {
+    let Some(dir) = super::all_std::units_dir() else {
+        return;
+    };
+    let dir = vpm::relpath::absolute(&dir);
+    let mark = Mark(dir.join(format!("{}.mark", missed.name())));
+    let args = vec![
+        "cache".into(),
+        "make-packages-unit".into(),
+        "--mark".into(),
+        mark.0.clone().into_os_string(),
+        "--program".into(),
+        vpm::relpath::absolute(input).into_os_string(),
+    ];
+    // With no unit of std there is no check over one, which finds this one missing: one of the two
+    // is wanted at most.
+    *wanted() = Some(Wanted {
+        mark,
+        key: 0,
+        what: Lacks::Unit(missed),
+        args,
+    });
+}
+
 fn wanted() -> std::sync::MutexGuard<'static, Option<Wanted>> {
     WANTED.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -109,6 +144,9 @@ fn start(unit: &Wanted) -> Result<(), String> {
         return Err("$VELT_BUILD_CACHE is set, and $VELT_CACHE_WARM is not `on`".into());
     }
     super::units_memory::enough()?;
+    if !asked {
+        super::units_power::on_mains()?;
+    }
     let exe = std::env::current_exe().map_err(|e| format!("cannot find this velt: {e}"))?;
     let dir = unit.mark.dir()?;
     // The build cache knows its own directories by their names.
@@ -128,13 +166,19 @@ fn start(unit: &Wanted) -> Result<(), String> {
         return Err("another velt made it meanwhile".into());
     }
     let mut cmd = Command::new(exe);
+    // With `VELT_UNITS=2` no packages go into the unit unless that is said, and this command may go by
+    // the default (velt_sema `units::at`).
+    let packages = set("VELT_UNITS_PACKAGES").unwrap_or_else(|| "1".into());
     cmd.args(&unit.args)
         .env("VELT_UNITS", "2")
+        .env("VELT_UNITS_PACKAGES", packages)
         .env("VELT_UNITS_DISK", dir)
         .env("VELT_UNITS_MAKE", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    let jobs = std::env::var_os("VELT_JOBS");
+    crate::commands::warm::half_the_cores(&mut cmd, jobs.as_deref());
     crate::commands::warm::work_in(&mut cmd, dir);
     crate::commands::warm::detach(&mut cmd);
     cmd.spawn().map(drop).map_err(|e| {
@@ -153,8 +197,49 @@ pub(crate) fn make_std(mark: &Path) -> Result<(), String> {
         let of_program = crate::commands::warm::unit_program(&dir)?;
         let made = check(&of_program.join("main.velt"), None);
         let _ = std::fs::remove_dir_all(&of_program);
-        Ok(made && velt_sema::have_unit())
+        Ok(match made && velt_sema::have_unit() {
+            true => Made::Yes,
+            false => Made::No("std's check failed, or its unit could not be written".into()),
+        })
     })
+}
+
+/// `velt cache make-packages-unit --mark <file> --program <file>`: make the unit of std and the packages
+/// of `program`, by a check of it, with the environment [`start`] gave. A program with errors makes
+/// it too, as its packages are checked first. It is refused for a day only for what a package or the
+/// program is; else (a program that can't be loaded now, a full disk) a later command tries again once the
+/// mark is old.
+pub(crate) fn make_packages(mark: &Path, program: &Path) -> Result<(), String> {
+    let unit = mark.with_extension("unit");
+    let mark = Mark(mark.to_path_buf());
+    // Not the program itself, whose generators the command that lacked the unit has run.
+    velt_sema::make_only_with_packages();
+    make(&mark, || {
+        check(program, None);
+        // One that was there and doesn't load is none.
+        let made = velt_sema::have_packages_unit() && unit.is_file();
+        match (made, velt_sema::refused_packages()) {
+            (true, _) => Ok(Made::Yes),
+            // The unit is of what the files hold now: a package was edited since the command that
+            // lacked this one. What they held then may come back, and has it made then.
+            _ if velt_sema::have_packages_unit() => Ok(Made::Another),
+            // Something only the program can answer: a check says it again each time.
+            (false, Some(why)) => Ok(Made::No(why)),
+            // Nothing is known against the packages: the program has errors, the disk is full.
+            (false, None) => Ok(Made::Later),
+        }
+    })
+}
+
+/// How the making of a unit ended.
+enum Made {
+    Yes,
+    /// The unit of other contents, which the packages' files have by now.
+    Another,
+    /// It can't be made, and why.
+    No(String),
+    /// It may be, another time.
+    Later,
 }
 
 /// Checks `program`, making the unit it lacks. In this process: the time limit ends all of it.
@@ -169,7 +254,7 @@ fn check(program: &Path, target: Option<&str>) -> bool {
 
 /// Makes a unit by `f`, which says whether it is there then: alone, within the time limit, and with
 /// the mark that says how it ended.
-fn make(mark: &Mark, f: impl FnOnce() -> Result<bool, String>) -> Result<(), String> {
+fn make(mark: &Mark, f: impl FnOnce() -> Result<Made, String>) -> Result<(), String> {
     let dir = mark.dir()?;
     let file = std::fs::File::create(dir.join(LOCK))
         .map_err(|e| format!("cannot create a lock in `{}`: {e}", dir.display()))?;
@@ -178,16 +263,18 @@ fn make(mark: &Mark, f: impl FnOnce() -> Result<bool, String>) -> Result<(), Str
         mark.remove();
         return Ok(());
     }
-    let limit = mark.clone();
+    let slow = mark.clone();
     std::thread::spawn(move || {
         std::thread::sleep(TIME_LIMIT);
-        limit.refuse();
+        // The machine is busy or slow: tried again later.
+        slow.write(SLOW, "it took more than five minutes");
         std::process::exit(1);
     });
     let made = f();
     match &made {
-        Ok(true) => mark.remove(),
-        Ok(false) | Err(_) => mark.refuse(),
+        Ok(Made::Yes | Made::Another) => mark.remove(),
+        Ok(Made::No(why)) | Err(why) => mark.refuse(why),
+        Ok(Made::Later) => {}
     }
     // One `VELT_UNITS_DISK` named is its owner's to clean.
     if super::units_dir::is_own(dir) {
@@ -217,12 +304,15 @@ struct Mark(PathBuf);
 enum Found {
     None,
     /// It says why nothing starts.
-    Stands(&'static str),
+    Stands(String),
     Old,
 }
 
 /// How the text of a mark begins that says the unit could not be made.
 const REFUSED: &str = "refused";
+
+/// The same where it took too long.
+const SLOW: &str = "slow";
 
 const STARTED: &str = "another velt was started for it";
 
@@ -234,7 +324,7 @@ impl Mark {
     /// Makes the mark for a maker about to start, unless one stands.
     fn start(&self) -> Result<(), String> {
         match self.found() {
-            Found::Stands(why) => return Err(why.into()),
+            Found::Stands(why) => return Err(why),
             // When two find it old, the second may take away the mark the first made: then both
             // start, and the lock lets one work.
             Found::Old => self.remove(),
@@ -260,25 +350,37 @@ impl Mark {
         let Ok(age) = modified.elapsed() else {
             return Found::Old;
         };
-        let refused = std::fs::read_to_string(&self.0).is_ok_and(|t| t.starts_with(REFUSED));
-        match refused {
+        let text = std::fs::read_to_string(&self.0).unwrap_or_default();
+        match text.starts_with(REFUSED) {
             true if age < REFUSED_FOR => {
-                Found::Stands("it could not be made when that was tried within the last day")
+                let why = text.lines().nth(2).unwrap_or("no reason is noted");
+                let tried = "it could not be made when that was tried within the last day";
+                Found::Stands(format!("{tried}: {why}"))
             }
-            false if age < STARTED_FOR => Found::Stands(STARTED),
+            false if text.starts_with(SLOW) => match age < SLOW_FOR {
+                true => Found::Stands("making it took too long within the last hour".into()),
+                false => Found::Old,
+            },
+            false if age < STARTED_FOR => Found::Stands(STARTED.into()),
             _ => Found::Old,
         }
     }
 
-    /// Says that the unit could not be made, in the mark that stands. One that is gone (the cache was
+    /// Says that the unit could not be made and `why`, in the mark that stands. One that is gone (the cache was
     /// cleaned meanwhile, with what the maker worked on) stays gone: the next command tries again.
-    fn refuse(&self) {
+    fn refuse(&self, why: &str) {
+        self.write(REFUSED, why);
+    }
+
+    /// How it ended (its first line) and `why`, in the mark that stands.
+    fn write(&self, how: &str, why: &str) {
         let file = std::fs::OpenOptions::new()
             .write(true)
             .truncate(true)
             .open(&self.0);
         let version = crate::commands::version::version_line();
-        let text = format!("{REFUSED}\n{version}\n");
+        let why = why.replace(['\n', '\r'], " ");
+        let text = format!("{how}\n{version}\n{why}\n");
         let _ = file.and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()));
     }
 
@@ -306,14 +408,21 @@ mod tests {
         // The maker was killed, or the machine switched off: nothing waits for it for long.
         aged(&mark, STARTED_FOR + Duration::from_secs(1));
         assert_eq!(mark.start(), Ok(()));
-        mark.refuse();
+        mark.refuse("two\nlines");
         aged(&mark, STARTED_FOR + Duration::from_secs(1));
-        assert!(mark.start().is_err_and(|e| e.contains("last day")));
+        assert!(mark
+            .start()
+            .is_err_and(|e| e.ends_with("last day: two lines")));
         aged(&mark, REFUSED_FOR + Duration::from_secs(1));
+        assert_eq!(mark.start(), Ok(()));
+        mark.write(SLOW, "why");
+        aged(&mark, STARTED_FOR + Duration::from_secs(1));
+        assert!(mark.start().is_err_and(|e| e.ends_with("last hour")));
+        aged(&mark, SLOW_FOR + Duration::from_secs(1));
         assert_eq!(mark.start(), Ok(()));
         // Cleaned away while the maker worked: a maker that fails then leaves none.
         mark.remove();
-        mark.refuse();
+        mark.refuse("late");
         assert_eq!(mark.start(), Ok(()));
         // Another unit has a mark of its own.
         assert_eq!(Mark(dir.path().join("b.mark")).start(), Ok(()));

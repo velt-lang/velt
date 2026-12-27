@@ -1,0 +1,3 @@
+interface Size { w: number; h: number }
+function read<T>(s: string): T { const v = JSON.parse(s); return v as T; }
+console.log(read<Size>('{"w":1,"h":2}').w);

@@ -80,6 +80,25 @@ fn whole(cx: &Ctx) -> Vec<DefId> {
     cx.whole.to.iter().filter_map(def).collect()
 }
 
+/// [`keepers`] of `targets`, and the types of the objects the program writes such a key to or a view
+/// adds one to ([`extended`]).
+pub(crate) fn own_keepers(
+    cx: &mut Ctx,
+    targets: Targets,
+    held: Vec<TyId>,
+    written: &[Option<String>],
+    keyed: bool,
+) -> FxHashSet<DefId> {
+    let mut own = match targets.types.is_empty() {
+        true => FxHashSet::default(),
+        false => keepers(cx, targets, held, written, keyed),
+    };
+    let views = cx.object_impls.views.extended.clone();
+    own.extend(extended(cx));
+    cx.object_impls.views.extended = views;
+    with_spreads(cx, own).0
+}
+
 /// The twin `readonly::erase` gives `d`, also one holding read-only arrays.
 pub(crate) fn twin_of(cx: &Ctx, d: DefId) -> Option<DefId> {
     let t = cx.readonly_twins.get(&d).map(|t| t.0);
@@ -276,8 +295,20 @@ pub(crate) fn added_classes(cx: &Ctx, types: &[TyId]) -> Vec<String> {
 }
 
 impl Ctx<'_> {
-    /// May a view add a field to an instance of class `d` ([`added_classes`])?
+    /// May a view add a field to an instance of class `d` ([`added_classes`])? A `no` is noted: the
+    /// round may find that one does (`crate::view_refusal::early`).
+    #[track_caller]
     pub(crate) fn may_gain_field(&self, d: DefId) -> bool {
+        let may = self.gains_field(d);
+        if !may {
+            let who = std::panic::Location::caller();
+            crate::view_refusal::early::told_no_field(self, d, who);
+        }
+        may
+    }
+
+    /// [`Self::may_gain_field`], for who leaves the noting to others.
+    pub(crate) fn gains_field(&self, d: DefId) -> bool {
         let names = &self.object_impls.views.added_classes;
         !names.is_empty()
             && (self.adt(d)).is_some_and(|a| names.binary_search(&a.qual_name).is_ok())
@@ -285,6 +316,7 @@ impl Ctx<'_> {
 
     /// May an object of type `d` have keys its type lacks that a spread of it copies? A class's
     /// instance where no class extends it: the copy has the fields of the type written.
+    #[track_caller]
     pub(crate) fn spreads_extra_keys(&self, d: DefId) -> bool {
         may_get_keys(self, d)
             || self.may_gain_field(d) && crate::ownership::subclasses_now(self, d).is_empty()

@@ -61,9 +61,9 @@ pub(crate) struct Ctx<'m> {
     pub unit_base: u32,
     /// Where the program's modules start, by units ([`Ctx::in_first_unit`]).
     pub app_modules: usize,
-    /// In a check of both units in one context (`VELT_UNITS=1`), where std's definitions end
-    /// once its bodies are checked (`crate::units::check_definitions`): the live walk takes the
-    /// program to start there (`body::lazy_std::walk_base`). 0 before, and in every other check.
+    /// [`Ctx::note_package_vars`].
+    pub package_var_sets: Vec<usize>,
+    /// Where std's definitions end, with both units in one context (`lazy_std::walk_base`). Else 0.
     pub both_std_end: u32,
     /// An analysis whose answer is the program's, not std's own, is running in a check of both
     /// units in one context: the live walk applies to it (`body::lazy_std::walk_base`).
@@ -269,8 +269,7 @@ pub(crate) struct Ctx<'m> {
     /// The classes that declare a `valueOf()` of their own, found when there were this many
     /// definitions (body/expr/concat_sub_value_of.rs).
     pub value_of_classes: (usize, Vec<DefId>),
-    /// The classes of the program that declare a `[Symbol.toPrimitive]`, found when there were
-    /// this many definitions (body/expr/to_primitive_text.rs).
+    /// The same of a `[Symbol.toPrimitive]` (body/expr/to_primitive_text.rs).
     pub to_primitive_classes: (usize, Vec<DefId>),
     /// The functions that may run code of the program not known where they are called, and the
     /// classes whose conversion to text, a number or JSON may run a hook (`toString`, `valueOf`,
@@ -289,6 +288,7 @@ pub(crate) struct Ctx<'m> {
     pub var_union_matches: bool,
     pub module_slots: Vec<DefId>, // module state, in initialization order (module_state.rs)
     pub lock_free_callbacks: FxHashSet<DefId>, // locked_props.rs
+    pub viewless_callbacks: FxHashSet<DefId>, // locked_plain.rs
     pub module_scripts: Vec<DefId>, // imported modules' top-level statements (module_scripts.rs)
     pub promoted_consts: FxHashSet<Span>, // `const`s kept in module state (module_chunks.rs)
     pub asserted_rmw: FxHashSet<Span>, // `e! op= v` / `e!++` whose read is `e!` (asserted_targets.rs)
@@ -670,7 +670,7 @@ pub(crate) struct Ctx<'m> {
     /// Functions hidden into types listing fewer parameters, and widenings (`crate::fn_hiding`).
     pub fn_hiding: Vec<crate::fn_hiding::Event>,
     /// The functions listing the values of objects with keys their types lack (`body/expr/kept_lists.rs`).
-    pub(crate) kept_lists: Vec<crate::body::expr::kept_lists::KeptList>,
+    pub(crate) kept_lists: crate::body::expr::kept_lists::KeptLists,
     /// Objects converted by copying their fields, and telling writes (`crate::object_copies`).
     pub object_copies: crate::object_copies::Copies,
     pub(crate) whole: crate::object_copies::whole_copies::Whole, // Copies of instances that hide keys.

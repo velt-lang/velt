@@ -60,11 +60,15 @@ pub(super) fn alias_groups(
 
 /// Can one value be of type `a` and of type `b` at once (so params of those types may be the
 /// same object)? Not instances of two classes neither of which extends the other, nor an array
-/// and a class instance; anything else (object types, which are structural, interfaces, `any`,
-/// type parameters, unions) may be.
-fn may_be_same_value(cx: &Ctx, a: TyId, b: TyId) -> bool {
+/// and a class instance, nor a function and a value of a type no function has; anything else
+/// (object types, which are structural and which an `any` makes of an array too, interfaces,
+/// `any`, type parameters, unions) may be.
+fn may_be_same_value(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
     if a == b {
         return true;
+    }
+    if is_function(cx, a) && never_function(cx, b) || is_function(cx, b) && never_function(cx, a) {
+        return false;
     }
     let class = |t: TyId| cx.class_of(t).map(|(d, _)| d);
     match (class(a), class(b)) {
@@ -72,6 +76,33 @@ fn may_be_same_value(cx: &Ctx, a: TyId, b: TyId) -> bool {
         (Some(_), None) => !matches!(cx.ty.kind(b), TyKind::Array(_)),
         (None, Some(_)) => !matches!(cx.ty.kind(a), TyKind::Array(_)),
         (None, None) => true,
+    }
+}
+
+/// Is `t` a function type (`| null` looked through)?
+fn is_function(cx: &Ctx, t: TyId) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::Option(inner, _) => is_function(cx, *inner),
+        TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
+        _ => false,
+    }
+}
+
+/// Is no value of type `t` a function? An object type, an interface or a class without a call
+/// signature: a function converts to none, also not one with properties. (An `any` that holds
+/// one gives an object type its properties, which no call of the function goes through.) An
+/// array, a text. Not `any`, `unknown`, `object` and `Function`, a type parameter, or a union
+/// one of whose members may be a function.
+fn never_function(cx: &mut Ctx, t: TyId) -> bool {
+    if let Some(members) = cx.union_members(t) {
+        return members.into_iter().all(|m| m != t && never_function(cx, m));
+    }
+    match *cx.ty.kind(t) {
+        TyKind::Option(inner, _) => never_function(cx, inner),
+        TyKind::Adt(..) => !cx.is_callable_object(t) && cx.c_fn_pointee(t).is_none(),
+        TyKind::Dyn(..) => cx.dynamic(t).is_none() && cx.generic_sig(t).is_none(),
+        TyKind::Array(_) | TyKind::Str => true,
+        _ => false,
     }
 }
 
