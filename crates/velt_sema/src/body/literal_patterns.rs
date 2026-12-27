@@ -367,19 +367,7 @@ impl FnCx<'_, '_> {
                         },
                         span,
                     );
-                    let d = mk(
-                        E::Cast {
-                            expr: value.clone(),
-                            ty: ast::TypeExpr {
-                                kind: ast::TypeExprKind::Named {
-                                    path: vec![ident("any", span)],
-                                    args: vec![],
-                                },
-                                span,
-                            },
-                        },
-                        span,
-                    );
+                    let d = super::pattern_defaults::as_any((**value).clone());
                     let cond = E::Cond {
                         cond: Box::new(test),
                         then: Box::new(d),

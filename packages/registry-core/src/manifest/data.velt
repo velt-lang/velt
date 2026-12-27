@@ -15,7 +15,7 @@ export enum DataKind {
 /** One data value. */
 export class Data {
   readonly kind: DataKind;
-  /** A string's value. */
+  /** A string's value, or a number as it is written, its type suffix with it (`4n`). */
   readonly str: string;
   /** A boolean's value. */
   readonly bool: bool;

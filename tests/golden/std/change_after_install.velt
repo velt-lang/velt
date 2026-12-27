@@ -1,0 +1,82 @@
+// error: a variable that a function installed on the workers captured is changed after the install,
+// and the workers used after that: each has a copy, with the old value, where Node has the one
+// variable. Also through a function in a `const` the installed one or a task's closure calls.
+import { installOnWorkers } from "velt/task";
+
+type Handler = (n: number) => number;
+
+class Config {
+  v = 1;
+}
+
+async function field(): Promise<number> {
+  const cfg = new Config();
+  const inst = installOnWorkers((n: number): number => n + cfg.v);
+  cfg.v = 7;
+  return await inst.spawnOn(0, async (h: Handler): Promise<number> => h(1));
+}
+
+async function named(): Promise<number> {
+  const plain = { v: 1 };
+  const handler = (n: number): number => n + plain.v;
+  const inst = installOnWorkers(handler);
+  plain.v += 7;
+  return await inst.spawnOn(0, async (h: Handler): Promise<number> => h(1));
+}
+
+async function grown(): Promise<number> {
+  const xs = [1, 2];
+  const inst = installOnWorkers((n: number): number => n + xs.length);
+  xs.push(3);
+  return await inst.spawnOn(0, async (h: Handler): Promise<number> => h(1));
+}
+
+async function assigned(): Promise<number> {
+  let k = 1;
+  const inst = installOnWorkers((n: number): number => n + k);
+  k = 5;
+  return await inst.spawnOn(0, async (h: Handler): Promise<number> => h(1));
+}
+
+async function inObject(): Promise<number> {
+  const held = new Config();
+  const app = { run: (n: number): number => n + held.v };
+  const inst = installOnWorkers(app);
+  held.v = 7;
+  return await inst.spawnOn(0, async (a: { run: Handler }): Promise<number> => a.run(1));
+}
+
+// Another function of the object is replaced, or this one only after the install.
+async function stillThere(): Promise<number> {
+  const kept = new Config();
+  const inner = { run: (n: number): number => n + kept.v };
+  const app = { inner, other: (): number => 1 };
+  app.other = (): number => 2;
+  const inst = installOnWorkers(app);
+  kept.v = 7;
+  inner.run = (n: number): number => n;
+  const more = 1;
+  return await inst.spawnOn(0, async (a): Promise<number> => a.inner.run(more));
+}
+
+async function throughConst(): Promise<number> {
+  const far = new Config();
+  const read = (): number => far.v;
+  const inst = installOnWorkers((n: number): number => n + read());
+  far.v = 7;
+  return await inst.spawnOn(0, async (h: Handler): Promise<number> => h(1));
+}
+
+async function task(): Promise<number> {
+  const late = new Config();
+  const read = (): number => late.v;
+  const t = spawn(async (): Promise<number> => {
+    await Promise.resolve();
+    return read();
+  });
+  late.v = 7;
+  return await t;
+}
+
+console.log(await field(), await named(), await grown(), await assigned());
+console.log(await inObject(), await stillThere(), await throughConst(), await task());
