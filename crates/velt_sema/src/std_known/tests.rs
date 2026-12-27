@@ -89,6 +89,14 @@ let counted = 0;
 export function usesState(): number { counted++; return counted; }
 export function reachesState(n: number): number { return usesState() + n; }
 export function callsReaching(n: number): number { return reachesState(n); }
+export class Counts { [Symbol.dispose](): void { counted++; } }
+export function endsCounts(n: number): number { const c = new Counts(); c[Symbol.dispose](); return n; }
+export function callsEnding(n: number): number { return endsCounts(n); }
+export function callsResuming(n: number): number { return resumes(n); }
+// The check follows no drop in a body of std's: this one is left out.
+export function dropsCounts(n: number): number { const c = new Counts(); return n; }
+export function* countsUp(): Generator<number> { yield usesState(); }
+export function resumes(n: number): number { const g = countsUp(); g.next(); return n; }
 export function makes(n: number): number[] { return [n]; }
 export function makesToo(n: number): number[] { return makes(n); }
 export function givesBack(xs: number[]): number[] { return xs; }
@@ -306,6 +314,8 @@ fn a_function_is_skipped_unless_a_program_could_tell() {
         // What it throws is known, but its body is looked at: it uses module state.
         ("usesState", closed, &[]),
         ("reachesState", closed, &[]),
+        ("endsCounts", closed, &[]),
+        ("callsEnding", closed, &[]),
         // Or it holds code of the program.
         ("generic", closed, &[]),
         // In std, a call through `any` throws nothing but in the modules `any_calls` lists.
@@ -480,9 +490,10 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
 /// The functions of the tests' module that take only texts, numbers and booleans, if anything, and
 /// run nothing that has a value of a type that says too little of it (`throwsOne` makes an error,
 /// whose `cause` is an `unknown`).
-const PLAIN_ONES: [&str; 7] = [
+const PLAIN_ONES: [&str; 8] = [
     "awaitsOwn",
     "callsPlain",
+    "dropsCounts",
     "makes",
     "makesToo",
     "one",
@@ -738,16 +749,35 @@ fn a_check_loads_no_hook_module_of_the_table_s_std() {
 #[test]
 fn state_std_reaches_is_told_under_a_lock() {
     let known = open(table("function main() {}"));
-    let src = "import { callsReaching } from \"velt/probe\";\n\
-               function main() { new Mutex(1).with((x) => { console.log(callsReaching(x)); }); }";
     let opts = CheckOptions {
         check_only: true,
         ..CheckOptions::default()
     };
-    let l = load(src);
-    let (with, ()) = checked(&l, opts, Some(&known), || ());
-    let (without, ()) = checked(&l, opts, None, || ());
-    assert_eq!(with, without);
-    let through = "(through `callsReaching` -> `reachesState` -> `usesState`)";
-    assert!(with.len() == 1 && with[0].contains(through), "{with:?}");
+    for (name, through) in [
+        (
+            "callsReaching",
+            "(through `callsReaching` -> `reachesState` -> `usesState`)",
+        ),
+        (
+            "endsCounts",
+            "(through `endsCounts` -> `Counts.[Symbol.dispose]`)",
+        ),
+        ("callsEnding", "(through `callsEnding` -> `endsCounts`"),
+        ("resumes", "(through `resumes`"),
+        ("callsResuming", "(through `callsResuming` -> `resumes`"),
+        ("dropsCounts", ""),
+    ] {
+        let l = load(&format!(
+            "import {{ {name} }} from \"velt/probe\";\n\
+             function main() {{ new Mutex(1).with((x) => {{ console.log({name}(x)); }}); }}"
+        ));
+        let (with, ()) = checked(&l, opts, Some(&known), || ());
+        let (without, ()) = checked(&l, opts, None, || ());
+        assert_eq!(with, without, "{name}");
+        assert!(
+            without.iter().all(|e| e.contains(through)),
+            "{name}: {without:?}"
+        );
+        assert_eq!(without.is_empty(), through.is_empty(), "{name}");
+    }
 }
