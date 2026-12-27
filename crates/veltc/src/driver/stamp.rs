@@ -262,8 +262,9 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
         };
         files.entry(OsString::from(path)).or_insert(read);
     }
-    let shown = |path: &OsString| Path::new(path).display().to_string();
-    let mut lines: Vec<(String, String)> = vec![];
+    let shown = |path: &OsString| path.to_string_lossy().into_owned();
+    let seen_paths = seen.listed.len() + seen.probed.len() + seen.resolved.len();
+    let mut lines: Vec<(String, String)> = Vec::with_capacity(files.len() + seen_paths);
     for (path, read) in &files {
         let time = read
             .stat
@@ -271,13 +272,15 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
         lines.push((format!("file {}{time}", read.hash), shown(path)));
     }
     for (dir, hash) in &seen.listed {
-        lines.push((format!("dir {hash}"), shown(dir)));
+        lines.push((["dir ", hash].concat(), shown(dir)));
     }
     for (path, kind) in &seen.probed {
-        lines.push((format!("probe {}", kind.letter()), shown(path)));
+        let mut head = String::from("probe ");
+        head.push(kind.letter());
+        lines.push((head, shown(path)));
     }
     for (path, hash) in &seen.resolved {
-        lines.push((format!("real {hash}"), shown(path)));
+        lines.push((["real ", hash].concat(), shown(path)));
     }
     for line in generator_lookups {
         if let Some((head, path)) = line.split_once('\t') {
@@ -336,11 +339,30 @@ fn write_entries(s: &mut String, lines: &[(String, String)]) {
     for dir in &dirs {
         let _ = writeln!(s, "d {dir}");
     }
+    // The numbers' text is made once for a run, and the parts are appended as they are: a large
+    // package has 10,000 entries, and formatting each cost as much as finding them.
+    let mut number: Option<(usize, String)> = None;
+    s.reserve(
+        (named
+            .iter()
+            .map(|(head, _, path)| head.len() + path.len() + 2))
+        .sum(),
+    );
     for (head, short, path) in &named {
-        let _ = match short {
-            Some((n, name)) => writeln!(s, "{head}\t~{n}/{name}"),
-            None => writeln!(s, "{head}\t{path}"),
-        };
+        s.push_str(head);
+        s.push('\t');
+        match short {
+            Some((n, name)) => {
+                let (_, text) = match number.take() {
+                    Some(last) if last.0 == *n => number.insert(last),
+                    _ => number.insert((*n, format!("~{n}/"))),
+                };
+                s.push_str(text);
+                s.push_str(name);
+            }
+            None => s.push_str(path),
+        }
+        s.push('\n');
     }
     let _ = writeln!(s, "end {}", lines.len());
 }
