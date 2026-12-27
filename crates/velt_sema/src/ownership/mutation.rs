@@ -262,6 +262,14 @@ impl Dispatch {
         out
     }
 
+    /// The interface slot group `g` is of.
+    pub(super) fn slot_of(&self, g: usize) -> Option<(DefId, usize)> {
+        match &self.groups[g] {
+            Group::Iface { iface, slot, .. } => Some((*iface, *slot)),
+            Group::Vtable(_) => None,
+        }
+    }
+
     /// The methods of group `g`.
     pub(super) fn members(&self, g: usize) -> &[DefId] {
         let (Group::Vtable(methods) | Group::Iface { methods, .. }) = &self.groups[g];

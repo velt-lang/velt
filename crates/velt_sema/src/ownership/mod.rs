@@ -33,6 +33,7 @@ pub(crate) mod local_closures;
 pub(crate) mod locked;
 mod many;
 mod mutation;
+mod notes;
 mod patch;
 mod shares;
 mod soft;
@@ -53,6 +54,7 @@ pub(crate) use cells::{
 pub(crate) use exclusive::check_exclusive;
 pub(crate) use hidden_entries::sync_hidden_entries;
 pub(crate) use infer::infer_modes;
+pub(crate) use notes::early;
 pub(crate) use kept_closures::kept_closures;
 pub(crate) use kept_fns::{creates_no_closure, KeptFns};
 pub(crate) use leases::check_leases;

@@ -267,7 +267,7 @@ fn awaited_calls(b: &mut Block) -> FxHashSet<Span> {
 /// Per argument of a call with fixed modes (`this` first): is the callee's parameter declared
 /// with a type that is not a function type (a generic `T` instantiated with one), so that the
 /// callee may keep a function passed there?
-fn generic_params(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Vec<bool> {
+pub(super) fn generic_params(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Vec<bool> {
     let Some(Target::Iface(iface, slot)) = call_target(cx, callee, args) else {
         return vec![];
     };
@@ -574,7 +574,7 @@ fn keep_root(cx: &mut Ctx, e: &Expr) -> bool {
 }
 
 /// The module constant place `e` is rooted at, if any.
-fn global_root(cx: &Ctx, e: &Expr) -> Option<String> {
+pub(super) fn global_root(cx: &Ctx, e: &Expr) -> Option<String> {
     match &e.kind {
         E::Global(d) => Some(cx.global(*d).map(|g| g.name.clone()).unwrap_or_default()),
         E::Field { base, .. }
@@ -658,6 +658,6 @@ fn callbacks(cx: &mut Ctx, args: &mut [Expr], own: u64, errors: &mut Vec<Diagnos
 }
 
 /// Is `e` read out of a `shared`, or derived from such a read (`derived`)?
-fn frozen_part(cx: &Ctx, e: &Expr) -> bool {
+pub(super) fn frozen_part(cx: &Ctx, e: &Expr) -> bool {
     super::derived::roots(cx, e).frozen
 }

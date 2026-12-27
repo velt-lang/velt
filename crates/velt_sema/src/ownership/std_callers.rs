@@ -133,7 +133,7 @@ pub(crate) fn of_unit(cx: &Ctx) -> Calls {
 }
 
 /// [`StdCallers::added`].
-fn added(cx: &Ctx) -> FxHashMap<DefId, Vec<DefId>> {
+pub(super) fn added(cx: &Ctx) -> FxHashMap<DefId, Vec<DefId>> {
     let mut out: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
     let fields = &cx.unit_sums.calls.get().fields;
     for i in cx.impls.iter().skip(cx.unit_sums.impls as usize) {
@@ -147,7 +147,7 @@ fn added(cx: &Ctx) -> FxHashMap<DefId, Vec<DefId>> {
 }
 
 /// The std functions that call `d`: of those the program has, as std's unit has them.
-fn callers_in_std(cx: &Ctx, added: Option<&FxHashMap<DefId, Vec<DefId>>>, d: DefId) -> Vec<DefId> {
+pub(super) fn callers_in_std(cx: &Ctx, added: Option<&FxHashMap<DefId, Vec<DefId>>>, d: DefId) -> Vec<DefId> {
     let mut out: Vec<DefId> = (cx.unit_sums.calls.get().callers.get(&d).into_iter())
         .chain(added.and_then(|a| a.get(&d)))
         .flatten()

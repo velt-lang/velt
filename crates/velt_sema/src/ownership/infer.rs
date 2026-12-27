@@ -33,6 +33,14 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
         .filter(|d| cx.defs[d.0 as usize].is_some())
         .collect();
     let dispatch = super::mutation::Dispatch::new(cx);
+    let ways: &[super::notes::Way] = match super::notes::on() {
+        true if std::env::var_os("VELT_NOTES_TIME").is_some() => &super::notes::Way::ALL[..1],
+        true => &super::notes::Way::ALL,
+        false => &[],
+    };
+    let trials: Vec<_> =
+        ways.iter().map(|w| super::notes::run(cx, &fns, &dispatch, *w)).collect();
+    let began = std::time::Instant::now();
     super::kept_fns::find_parents(cx, &fns);
     settle(cx, &fns, &dispatch, None);
     // A program that keeps borrowed function values runs again under the rules that make
@@ -66,6 +74,10 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
             sync_params(cx, d, f);
             false
         });
+    }
+    let today = began.elapsed().as_secs_f64() * 1000.0;
+    for t in trials {
+        super::notes::compare(cx, t, today);
     }
 }
 
@@ -256,7 +268,7 @@ fn moved_roots(
 }
 
 /// Does place `e` lie inside a class instance (a field reached through one)?
-fn through_class(cx: &Ctx, e: &Expr) -> bool {
+pub(super) fn through_class(cx: &Ctx, e: &Expr) -> bool {
     let mut cur = e;
     loop {
         cur = match &cur.kind {
@@ -605,7 +617,7 @@ fn shares_param(
     shares || next.into_iter().any(|(g, i)| shares_param(cx, g, i, seen))
 }
 
-fn current_mode(e: &Expr) -> Option<UseMode> {
+pub(super) fn current_mode(e: &Expr) -> Option<UseMode> {
     match e.kind {
         E::Local(_, m)
         | E::Field { mode: m, .. }

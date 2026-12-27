@@ -262,6 +262,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
 /// closure or `const me = this` borrowing ([`retry_sharing`]). The instantiation sites it found, and
 /// how many definitions there were then; `None` when the program is checked again anyway.
 fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::Uses)>, usize)> {
+    ownership::early(cx);
     timings::pass("ownership::demote_local_closures", || {
         ownership::demote_local_closures(cx)
     });

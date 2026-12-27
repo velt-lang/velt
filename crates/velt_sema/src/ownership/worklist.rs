@@ -48,7 +48,20 @@ impl Worklist {
         from: Option<&FxHashSet<DefId>>,
     ) -> Worklist {
         let reads: Vec<Vec<DefId>> = fns.iter().map(|&d| reads_of(cx, d)).collect();
-        let order = callees_first(fns, &reads, dispatch);
+        Self::from_reads(fns, &reads, dispatch, from, false)
+    }
+
+    pub(super) fn from_reads(
+        fns: &[DefId],
+        reads: &[Vec<DefId>],
+        dispatch: &Dispatch,
+        from: Option<&FxHashSet<DefId>>,
+        back: bool,
+    ) -> Worklist {
+        let mut order = callees_first(fns, reads, dispatch);
+        if back {
+            order.reverse();
+        }
         let at: FxHashMap<DefId, usize> = fns.iter().copied().zip(0..).collect();
         let mut readers: FxHashMap<DefId, Vec<usize>> = FxHashMap::default();
         for (p, d) in order.iter().enumerate() {
@@ -57,7 +70,7 @@ impl Worklist {
                 readers.entry(r).or_default().push(p);
             }
         }
-        let reads_itself = (fns.iter().zip(&reads))
+        let reads_itself = (fns.iter().zip(reads))
             .filter(|(d, r)| r.binary_search(d).is_ok())
             .map(|(d, _)| *d)
             .collect();

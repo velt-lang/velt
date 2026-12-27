@@ -353,7 +353,7 @@ impl Collector<'_, '_> {
 }
 
 /// Is `a` a variable as it is, no part of it?
-fn is_whole(a: &Expr) -> bool {
+pub(super) fn is_whole(a: &Expr) -> bool {
     match &a.kind {
         E::Local(..) => true,
         E::Upcast(x) | E::Cast(x) => is_whole(x),
@@ -395,7 +395,7 @@ pub(super) fn in_root_memory(e: &Expr) -> bool {
     }
 }
 
-fn borrowing_bindings(p: &Pat, out: &mut Vec<LocalId>) {
+pub(super) fn borrowing_bindings(p: &Pat, out: &mut Vec<LocalId>) {
     match &p.kind {
         PatKind::Binding(l, UseMode::Borrow | UseMode::BorrowMut) => out.push(*l),
         PatKind::Variant { args: ps, .. } | PatKind::Tuple(ps) | PatKind::Or(ps) => {
