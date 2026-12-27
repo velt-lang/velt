@@ -471,7 +471,8 @@ fn checksum(bytes: &[u8]) -> u64 {
 /// Runs on a thread with sema's stack (`SEMA_STACK_BYTES`): decoding nests as deep as the
 /// unit's expressions, the fragments are decoded right there (`velt_syntax::with_stack_of`),
 /// and the unit's decode stack is sema's (`with_decode_stack`). A unit whose checksum does not
-/// match is `None`.
+/// match is `None`: with a thread to spare it is taken while this one decodes, which ends on
+/// damaged bytes too, and nothing decoded is used before the sum is known.
 ///
 /// # Safety
 ///
@@ -483,9 +484,34 @@ pub(crate) unsafe fn decode_unit<'m>(
 ) -> Option<(Ctx<'m>, Opened)> {
     let sealed = bytes.strip_prefix(FORMAT.as_slice())?;
     let (sum, rest) = sealed.split_at_checked(8)?;
-    if u64::from_le_bytes(sum.try_into().ok()?) != checksum(rest) {
-        return None;
-    }
+    let sum = u64::from_le_bytes(sum.try_into().ok()?);
+    let is_whole = || sum == checksum(rest);
+    // SAFETY: as the caller of this function promises.
+    let decoded = || unsafe { decode_sealed(bytes, rest, arena, modules) };
+    std::thread::scope(|s| {
+        let summing = (crate::par::threads() > 1).then(|| {
+            let thread = std::thread::Builder::new().name("velt-unit-sum".into());
+            thread.spawn_scoped(s, is_whole)
+        });
+        let Some(Ok(summing)) = summing else {
+            return is_whole().then(decoded).flatten();
+        };
+        let decoded = decoded();
+        decoded.filter(|_| summing.join().is_ok_and(|whole| whole))
+    })
+}
+
+/// [`decode_unit`] of `bytes`, whose part after the checksum is `rest`.
+///
+/// # Safety
+///
+/// As [`decode_unit`]'s.
+unsafe fn decode_sealed<'m>(
+    bytes: &std::rc::Rc<Bytes>,
+    rest: &[u8],
+    arena: &Arena,
+    modules: Vec<&'m SourceModule>,
+) -> Option<(Ctx<'m>, Opened)> {
     let mut head = Reader::bare(rest, &[]);
     let n = head.len();
     let nfiles = head.len();
