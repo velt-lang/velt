@@ -63,19 +63,19 @@ fn served(src: &str, prints: &str, disk: &Path) -> bool {
 /// What a build or check that starts from std's unit says with `VELT_UNITS_SAY`.
 const LOADED: &str = "std's unit loaded from disk";
 
-/// Programs without `async` code, small and with much of std.
-const PLAIN: &[(&str, &str)] = &[
-    ("console.log(\"hi\");\n", "hi"),
-    (
-        r#"import { join } from "velt/path";
+/// A small program without `async` code.
+const PLAIN: &[(&str, &str)] = &[("console.log(\"hi\");\n", "hi")];
+
+/// One with much of std: JSON and a regular expression.
+const MUCH: &[(&str, &str)] = &[(
+    r#"import { join } from "velt/path";
 import { readFileSync, existsSync } from "velt/fs";
 const m = new Map<string, number>([["a", 1]]);
 const text = existsSync("main.velt") ? readFileSync(join(".", "main.velt")) : "";
 console.log(m.size, text.length > 0, JSON.stringify({ a: [1, 2] }), "a-b".replace(/-/g, "+"));
 "#,
-        "1 true {\"a\":[1,2]} a+b",
-    ),
-];
+    "1 true {\"a\":[1,2]} a+b",
+)];
 
 /// Every form that makes a program's own code `async`, with some of std.
 const TASKS: &[(&str, &str)] = &[
@@ -94,17 +94,16 @@ const TASKS: &[(&str, &str)] = &[
     ("await sleep(1);\nconsole.log(JSON.stringify(4));\n", "4"),
 ];
 
-/// Programs with `async` code that load too little of std for the unit to save what reading it takes.
-const LITTLE: &[(&str, &str)] = &[
-    ("await sleep(1);\nconsole.log(1);\n", "1"),
-    (
-        "const f = async (n: number): Promise<number> => n;\nf(2).then((n) => console.log(n));\n",
-        "2",
-    ),
+/// Programs with `async` code that load too few modules of std for a first build to expect that the
+/// unit saves what reading it takes. How much of them they use tells the ones after it
+/// (`units_pay.rs`).
+const LITTLE: &[&str] = &[
+    "await sleep(1);\nconsole.log(1);\n",
+    "const f = async (n: number): Promise<number> => n;\nf(2).then((n) => console.log(n));\n",
 ];
 
 #[test]
-fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there() {
+fn a_build_starts_from_stds_unit_where_the_program_has_much_of_std_and_only_there() {
     let tmp = test_dir::TestDir::new();
     let disk = tmp.path().join("units");
     // No unit on disk: the build is the whole program's.
@@ -114,10 +113,10 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
         .output()
         .unwrap();
     assert!(made.status.success(), "{made:?}");
-    for (src, prints) in TASKS {
+    for (src, prints) in TASKS.iter().chain(MUCH) {
         assert!(served(src, prints, &disk), "without the unit: {src}");
     }
-    for (src, prints) in PLAIN.iter().chain(LITTLE) {
+    for (src, prints) in PLAIN {
         assert!(!served(src, prints, &disk), "from the unit: {src}");
     }
 
@@ -133,6 +132,11 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
         assert!(out.status.success(), "{args:?}: {said}");
         said.contains(LOADED)
     };
+    for (k, src) in LITTLE.iter().enumerate() {
+        let name = format!("little{k}.velt");
+        std::fs::write(tmp.path().join(&name), src).unwrap();
+        assert!(!loads(&["build", &name, "-o", "little"], None), "{src}");
+    }
     let release = ["build", "--release", "main.velt", "-o", "main"];
     let vir = ["build", "--emit=vir", "main.velt"];
     let made = |units: Option<&str>| {

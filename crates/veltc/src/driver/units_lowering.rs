@@ -109,11 +109,11 @@ fn load_where_it_pays(
         if sess.has_errors() {
             return Ok(loaded);
         }
-        let mut why = units_pay::none_wanted(scope, &loaded);
+        let mut note = units_pay::Note::of(opts, scope);
+        let mut why = units_pay::none_wanted(scope, &note, &loaded);
         if why.is_none() {
             by_units.units = true;
             let key = super::units_key::units_std_key(sess, &by_units, &loaded);
-            let mut note = units_pay::Note::of(opts, scope);
             if scope.check_only {
                 note = note.of_std(key);
             }
@@ -141,7 +141,7 @@ fn load_where_it_pays(
     let pays = |sess: &mut Session, scope: &CheckScope, loaded: &velt_loader::Loaded| {
         let mut note = note.clone();
         // What a check's note tells of rounds is of one unit, whose key only a load tells.
-        if units_pay::asks_rounds(scope, loaded) {
+        if units_pay::asks_rounds(scope, &note, loaded) {
             note = note.of_std(super::units_key::units_std_key(sess, &by_units, loaded));
         }
         units_pay::pays(sess, scope, &note, loaded)
