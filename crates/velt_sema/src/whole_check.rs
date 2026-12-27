@@ -183,7 +183,7 @@ fn check_renaming(
             &ns_private,
             &alias_blocked,
             &lifted,
-            &overloaded.as_ref().map(|o| &o.methods),
+            &overloaded.as_ref().map(|o| &o.found.methods),
             &brands,
             &global_props,
             &chunks.promoted,
@@ -411,8 +411,8 @@ fn check_renaming(
         found_views.set(cx.views_early.found());
         global_this::drop_site_errors(&mut cx);
         if let Some(o) = &overloaded {
-            overloads::report_misfits(&mut cx.diags, &o.sig_spans, &o.generic_sigs);
-            overload_adapter::check_identity(&mut cx, &o.adapted);
+            overloads::report_misfits(&mut cx.diags, &o.found.sig_spans, &o.found.generic_sigs);
+            overload_adapter::check_identity(&mut cx, &o.found.adapted);
         }
         std_load::report_added(&mut cx);
         (cx, entry)

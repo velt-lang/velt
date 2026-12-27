@@ -171,6 +171,9 @@ pub struct Summaries {
     /// callers, and those of fields' defaults, by class (`generated::demand::kept_calls`).
     pub(crate) leading_calls: Vec<crate::generated::demand::kept_calls::Call>,
     pub(crate) leading_field_calls: Vec<(crate::hir::DefId, crate::hir::DefId)>,
+    /// Which of the unit's definitions may add to the demand of generated functions
+    /// (`generated::demand::of_unit`).
+    pub(crate) demand: crate::generated::demand::of_unit::Kept,
     /// The unit's host functions (declared with `@host`), for the app's check that each is
     /// declared with the same types everywhere (`collect::host_sig::same_imports`).
     pub(crate) host_fns: Vec<crate::hir::DefId>,
@@ -295,7 +298,7 @@ codec::structs! {
         json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, called, called_computed, any_types, any_seen, asked, impls, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised, known,
         converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, value_of_classes, gives_options, places, slots,
-        generated_fns, leading_calls, leading_field_calls, host_fns, closures, private_fns, shares_lock, union_uses,
+        generated_fns, leading_calls, leading_field_calls, demand, host_fns, closures, private_fns, shares_lock, union_uses,
     }
     Users { fns, outside, }
 }
@@ -501,6 +504,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.shares_lock = crate::lock_copies::in_unit(cx);
     cx.unit_sums.union_uses = crate::union_views::uses(cx);
     crate::generated::demand::kept_calls::keep(cx);
+    crate::generated::demand::of_unit::keep(cx);
     // std's own order: the app's is made anew, over the modules it links.
     cx.module_slots.clear();
     (cx.made, cx.checked) = Default::default();

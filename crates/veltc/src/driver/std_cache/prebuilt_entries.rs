@@ -58,6 +58,7 @@ pub(in crate::driver::std_cache) const FACTS: &[&str] = &[
     "Date",
     "anyBigint",
     "askedSymbol",
+    "catchesPanics",
     "datePrimitive",
     "foreignLoop",
     "isolates",
@@ -65,6 +66,7 @@ pub(in crate::driver::std_cache) const FACTS: &[&str] = &[
     "reactorTls",
     "recordAccessors",
     "stringTag",
+    "watchedClosures",
 ];
 
 /// `Err` where the world's code reads (`read`) a fact its code doesn't note (`noted`): the object
