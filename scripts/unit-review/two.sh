@@ -1,0 +1,2 @@
+export CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=$RV/target2 CARGO_PROFILE_DEV_DEBUG=0 VELT_ZIG=$RV/mem/zigx/ziglang/zig VELT_HOME=$RV/home/ej; cd $RV/px
+for i in 1 15; do VELT_UNITS_SHARD=$i/16 timeout 3000 cargo test --workspace --test units_keeps -- --ignored --nocapture std_s_unit_lends_nothing_in_any_golden > ../two.$i.log 2>&1; echo "$i/16 exit $? $(date -u +%T) $(grep -E '^[0-9]+ files, ' ../two.$i.log)"; done

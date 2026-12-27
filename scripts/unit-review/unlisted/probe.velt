@@ -1,0 +1,23 @@
+// velt/probe: two closures of std that take over one variable
+import { share } from "velt/lang/intrinsics";
+
+/** A getter and a setter of `f`'s member `k`. */
+export function described(f: any, k: string): any {
+  if (Object.hasOwn(f, "never")) {
+    return undefined;
+  }
+  const held = share(f);
+  const read = (): any => held[k];
+  const write = (v: any): void => {
+    held[k] = v;
+  };
+  return { get: read, set: write };
+}
+
+/** [`described`], for a program's trap. */
+export function property(f: any, k: string): any {
+  if (Object.hasOwn(f, "never")) {
+    return undefined;
+  }
+  return described(f, k);
+}

@@ -1,0 +1,96 @@
+export class Item {
+  constructor(public n: number) {}
+}
+export class Shop {
+  items: Item[] = [new Item(1), new Item(2)];
+  last: Item | null = null;
+  n = 0;
+}
+export function under(m: Mutex<Shop>, f: (v: Shop) => void): void {
+  m.with(f);
+}
+export function under2(m: Mutex<Shop>, f: (v: Shop) => void): void {
+  under(m, f);
+}
+export function wrapped(m: Mutex<Shop>, f: (v: Shop) => void): void {
+  m.with((v) => {
+    f(v);
+  });
+}
+export function gives<T>(m: Mutex<Shop>, f: (v: Shop) => T): T {
+  return m.with(f);
+}
+export function writes<T>(m: RwLock<Shop>, f: (v: Shop) => T): T {
+  return m.write(f);
+}
+export class Door {
+  constructor(private m: Mutex<Shop>, private f: (v: Shop) => void) {}
+  open(): void {
+    this.m.with(this.f);
+  }
+  openWrapped(): void {
+    this.m.with((v) => this.f(v));
+  }
+}
+export class Room {
+  m: Mutex<Shop> = new Mutex<Shop>(new Shop());
+  enter(f: (v: Shop) => void): void {
+    this.m.with(f);
+  }
+}
+export async function later(m: Mutex<Shop>, f: (v: Shop) => void): Promise<number> {
+  await sleep(1);
+  m.with((v) => f(v));
+  return m.with((v) => v.n);
+}
+export function storer(out: Item[]): (v: Shop) => void {
+  return (v) => {
+    out.push(v.items[0]);
+  };
+}
+export function put(m: Mutex<Shop>, it: Item): void {
+  m.with((v) => {
+    v.last = it;
+  });
+}
+export function first(m: Mutex<Shop>): number {
+  return m.with((v) => v.items[0].n * 100 + (v.last == null ? 0 : v.last.n) * 10 + v.n);
+}
+export function num(m: Mutex<Shop>, x: any): number {
+  return m.with((v) => v.n + Number(x));
+}
+export function each(m: Mutex<Shop>, x: any): string {
+  return m.with((v) => Object.values(x).length + " " + v.n);
+}
+export function keyed(m: Mutex<Shop>, x: any, k: string): string {
+  return m.with((v) => `${x[k]} ${v.n}`);
+}
+export function helped(m: Mutex<Shop>, x: any): string {
+  const show = () => text(x);
+  return m.with((v) => show() + v.n);
+}
+function text(x: any): string {
+  return "" + x;
+}
+export class Slot {
+  held: any = null;
+}
+export function drop(m: Mutex<Slot>): void {
+  m.with((v) => {
+    v.held = null;
+  });
+}
+export function dropT<T>(m: Mutex<T[]>): void {
+  m.with((v) => {
+    v.pop();
+  });
+}
+export function peek(m: RwLock<Shop>, out: Item[]): number {
+  return m.read((v) => {
+    out.push(v.items[0]);
+    return v.items[0].n;
+  });
+}
+export function peekAny(m: RwLock<Shop>, x: any): string {
+  return m.read((v) => `${v.n} ${x}`);
+}

@@ -1,0 +1,15 @@
+import { property } from "velt/probe";
+
+class Box {
+  text = "a text long enough to be counted";
+  size = 3;
+}
+
+const box: any = new Box();
+const seen: any = new Proxy(box, {});
+const f = ((t: any, k: string) => property(t, k)) as (t: any, k: string) => any;
+for (let i = 0; i < 5; i++) {
+  const d: any = property(box, "size");
+  d.set(d.get() + 1);
+}
+console.log(box.size, box.text, typeof seen);

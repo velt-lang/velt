@@ -1,0 +1,22 @@
+import { property } from "velt/probe";
+
+class Box {
+  text = "a text long enough to be counted";
+  size = 3;
+}
+
+const box: any = new Box();
+const seen: any = new Proxy(box, {});
+function pick(f: (t: any) => number): string;
+function pick(f: (t: any) => any): string;
+function pick(f: any): string {
+  return typeof f;
+}
+pick(function* (t: any) {
+  yield property(t, "size");
+});
+for (let i = 0; i < 5; i++) {
+  const d: any = property(box, "size");
+  d.set(d.get() + 1);
+}
+console.log(box.size, box.text, typeof seen);
