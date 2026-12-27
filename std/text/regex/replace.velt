@@ -218,7 +218,8 @@ export function replaceMatches(
 
 /** JavaScript's `s.split(re, limit)`: where the pieces between the matches of `prog` start and end,
  * each followed by the match's groups (-1 for one that did not take part); at most `limit` pairs (0:
- * any number), in a block (words.velt). An empty match where the last piece ended, or at the end, splits nothing. */
+ * any number), in a block (words.velt). An empty match where the last piece ended, or at the end,
+ * splits nothing. */
 export function splitPlaces(prog: Program, s: string, limit: usize): u64 {
   const m = new Search(2 * (prog.groups as usize) + 2);
   const len = strByteLen(s);

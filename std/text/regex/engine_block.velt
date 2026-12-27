@@ -26,7 +26,8 @@ import { Search } from "velt/text/regex/search";
 import { SHAPE } from "velt/text/regex/words";
 
 // The words of a block: the lock and the number of calls (32 bits each), then a value in each, and the
-// pattern's shape (words.velt `SHAPE`), which the program reads in place. A block fills a cache line, so that no two regexes write to one.
+// pattern's shape (words.velt `SHAPE`), which the program reads in place. A block fills a cache line,
+// so that no two regexes write to one.
 const LOCK: usize = 0;
 const CALLS: usize = 4;
 const PROGRAM: usize = 8;
