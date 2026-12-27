@@ -2,7 +2,8 @@
 //! f`, #7208). An instance can't hold a method of its own yet, and the cast is a copy, which
 //! would take the write without a word: the write stops with a `TypeError`. Only where the value
 //! cast is known to be an instance of a class with that method, in the assignment or in the `const`
-//! it assigns through; a read through such a cast is as it was.
+//! it assigns through; elsewhere the view of the instance refuses it (`view_refusal/tested.rs`). A
+//! read through such a cast is as it was.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -55,7 +56,8 @@ impl FnCx<'_, '_> {
             .demand_std(velt_common::std_module!(lang_hooks_frozen));
         self.cx.write_refusals = true;
         let said = format!(
-            "Cannot assign to '{}': a method can't be replaced on an instance of {} (not supported yet)",
+            "Cannot assign to '{0}': a method can't be replaced on an instance of {1} \
+             (not supported yet). Declare '{0}' as a field that holds a function",
             prop.name,
             self.cx.display(class)
         );
