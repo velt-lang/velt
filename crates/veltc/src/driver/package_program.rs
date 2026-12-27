@@ -228,8 +228,9 @@ fn variants_of(f: &FnDecl) -> Vec<String> {
 }
 
 /// The text of the program for the entry imported as `entry`; `None` where it would name nothing. With
-/// `plain` only the first variant of a function that has some, which is the one its simplest calls take.
-pub(crate) fn text(entry: &str, roots: &Roots, plain: bool) -> Option<String> {
+/// `plain` only the first variant of a function that has some, which is the one its simplest calls take;
+/// not the functions `without` names, as [`function_of`] gives them.
+pub(crate) fn text(entry: &str, roots: &Roots, plain: bool, without: &[String]) -> Option<String> {
     if roots.functions.is_empty() {
         return None;
     }
@@ -244,8 +245,12 @@ pub(crate) fn text(entry: &str, roots: &Roots, plain: bool) -> Option<String> {
             false if plain => all.truncate(1),
             _ => all.insert(0, format!("r{i}")),
         }
-        for (j, function) in all.iter().enumerate() {
+        for function in &all {
             let call = &root.call;
+            let j = function.split_once('$').map_or("", |(_, v)| v);
+            if without.contains(&format!("u{i}_{j}")) {
+                continue;
+            }
             // One line each: an error says which of them it is of.
             calls.push_str(&format!(
                 "async function u{i}_{j}() {{ await {function}{call}; }}\n"
@@ -258,6 +263,12 @@ pub(crate) fn text(entry: &str, roots: &Roots, plain: bool) -> Option<String> {
          async function fails(): Promise<void, Error> {{\n  throw new Error(\"\");\n}}\n\n{calls}\n\
          function main() {{\n  if (process.argv.length > 99) {{\n{starts}  }}\n}}\n"
     ))
+}
+
+/// The name of the function that `line` of the program is, if it is one of the calls.
+pub(crate) fn function_of(line: &str) -> Option<&str> {
+    let (name, _) = line.strip_prefix("async function ")?.split_once('(')?;
+    name.starts_with('u').then_some(name)
 }
 
 /// The functions of `package`'s main entry, for a program `main` that `graph` has a place for. Nothing

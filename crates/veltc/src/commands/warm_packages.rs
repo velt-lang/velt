@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command as Child, ExitCode, Stdio};
 
 use velt_build_cache::Key;
-use vpm::PackageGraph;
+use vpm::graph::{GraphPackage, PackageGraph};
 
 use super::project::Project;
 use super::warm;
@@ -197,7 +197,7 @@ fn of_project(root: &Path, project: &Path, out: &Path) -> Result<(), String> {
         return Ok(());
     };
     let graph = &opened.graph;
-    let fixed = graph.stored(&[]);
+    let fixed = fixed(graph);
     let Some(own) = graph.packages().first() else {
         return Ok(());
     };
@@ -226,10 +226,18 @@ fn of_project(root: &Path, project: &Path, out: &Path) -> Result<(), String> {
         let done = build(project, name, &dir);
         let _ = std::fs::remove_dir_all(&dir);
         let said = match &done {
-            Ok(()) => "done".to_string(),
+            Ok(without) if without.is_empty() => "done".to_string(),
+            Ok(without) => format!(
+                "done but for {}, which don't compile so",
+                without.join(", ")
+            ),
             Err(why) => format!("failed: {why}"),
         };
         say(format_args!("compiling `{name}` ahead: {said}"));
+        // The disk is full, most likely: the next one tries again.
+        if done.is_err_and(|why| why.contains(driver::NOT_STORED)) {
+            continue;
+        }
         std::fs::write(&marker, format!("{said}\n{name}\n"))
             .map_err(|e| format!("cannot write `{}`: {e}", marker.display()))?;
     }
@@ -237,6 +245,21 @@ fn of_project(root: &Path, project: &Path, out: &Path) -> Result<(), String> {
         driver::units_dir::keep_newest(&units);
     }
     Ok(())
+}
+
+/// The packages whose contents are fixed: those that may be in std's unit, and what was fetched and depends on
+/// nothing else. With `VELT_UNITS_PACKAGES=all` every one (tests).
+fn fixed(graph: &PackageGraph) -> BTreeSet<String> {
+    let every = std::env::var_os("VELT_UNITS_PACKAGES").is_some_and(|v| v == "all");
+    let mut fixed = graph.stored(&[]);
+    let packages = graph.packages();
+    let fetched = |p: &GraphPackage| {
+        let all = with_dependencies(graph, &p.root);
+        all.is_some_and(|all| all.iter().all(|&i| packages[i].fetched))
+    };
+    let more = packages.iter().filter(|p| every || fetched(p));
+    fixed.extend(more.map(|p| p.name.clone()));
+    fixed
 }
 
 /// Where in `graph` the package at `root` and all it depends on are; `None` when one isn't there.
@@ -254,7 +277,7 @@ fn with_dependencies(graph: &PackageGraph, root: &Path) -> Option<Vec<usize>> {
 
 /// The key of what is compiled of the packages `all`: this compiler, std, their files and what the
 /// program's own package, `own`, defines in them.
-fn key_of(graph: &PackageGraph, all: &[usize], own: &vpm::graph::GraphPackage) -> Option<Key> {
+fn key_of(graph: &PackageGraph, all: &[usize], own: &GraphPackage) -> Option<Key> {
     let mut key = velt_build_cache::KeyHasher::new();
     key.part(crate::build_cache::compiler_identity().hex().as_bytes());
     key.part(velt_loader::std_root()?.as_os_str().as_encoded_bytes());
@@ -273,12 +296,23 @@ fn key_of(graph: &PackageGraph, all: &[usize], own: &vpm::graph::GraphPackage) -
 }
 
 /// Makes all there is to make of the program of `package` in `dir`, by a velt of its own each: a package
-/// that can't be in a unit still has its functions compiled.
-fn build(project: &Path, package: &str, dir: &Path) -> Result<(), String> {
+/// that can't be in a unit still has its functions compiled. A function whose call has an error is left out
+/// ([`WITHOUT`]): those, for whoever asks.
+fn build(project: &Path, package: &str, dir: &Path) -> Result<Vec<String>, String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot find this velt: {e}"))?;
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
     let units = driver::all_std::units_dir();
-    for what in What::ALL {
+    // Each round leaves out what the last one refused, so that there is an end.
+    const ROUNDS: usize = 4;
+    let steps = What::ALL
+        .into_iter()
+        .flat_map(|w| std::iter::repeat_n(w, ROUNDS));
+    let mut done = None;
+    let mut left_out = without(dir);
+    for what in steps {
+        if done == Some(what) {
+            continue;
+        }
         let mut cmd = Child::new(&exe);
         cmd.args(["cache", "warm-package"])
             .args([project.as_os_str(), package.as_ref(), dir.as_os_str()])
@@ -307,16 +341,61 @@ fn build(project: &Path, package: &str, dir: &Path) -> Result<(), String> {
             eprint!("{said}");
         }
         drop(lock);
-        if !out.status.success() && what != What::Unit {
+        if let Some(lost) = said.lines().find(|l| l.contains(driver::NOT_STORED)) {
+            return Err(lost.to_string());
+        }
+        let now = without(dir);
+        if out.status.success() || what == What::Unit {
+            done = Some(what);
+        } else if now.len() == left_out.len() {
             let first = said.lines().find(|l| l.contains("error"));
             return Err(first.unwrap_or("the build failed").trim().to_string());
         }
+        left_out = now;
     }
-    Ok(())
+    match done == What::ALL.last().copied() {
+        true => Ok(left_out),
+        false => Err("too many of its functions don't compile so".into()),
+    }
+}
+
+/// The file beside the programs with the functions left out of them, one a line.
+const WITHOUT: &str = "without.txt";
+
+fn without(dir: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(dir.join(WITHOUT)).unwrap_or_default();
+    text.lines().map(str::to_string).collect()
+}
+
+/// Notes the functions of the program `main` whose calls `sess` has errors for: each is on a line of its
+/// own. `false` when an error is of none.
+fn leave_out(sess: &Session, dir: &Path, main: &Path) -> bool {
+    let mut left_out = without(dir);
+    let before = left_out.len();
+    let errors = sess.diagnostics.iter().filter(|d| d.is_error());
+    for span in errors.filter_map(|d| d.labels.first()).map(|l| l.span) {
+        let file = sess.sm.get(span.file);
+        let at = file.text().get(..span.lo as usize);
+        let Some(at) = at.filter(|_| file.path == main) else {
+            continue;
+        };
+        let line = file.text().lines().nth(at.matches('\n').count());
+        let name = line.and_then(package_program::function_of);
+        if let Some(name) = name.filter(|n| !left_out.iter().any(|l| l == n)) {
+            left_out.push(name.to_string());
+        }
+    }
+    let text = left_out.join("\n");
+    left_out.len() > before && std::fs::write(dir.join(WITHOUT), text).is_ok()
 }
 
 /// `velt cache warm-package`: makes the program of one package up and builds it.
 pub fn warm_package_command(args: &PackageArgs) -> ExitCode {
+    std::thread::spawn(|| {
+        std::thread::sleep(driver::units_background::TIME_LIMIT);
+        eprintln!("error: it takes more than five minutes");
+        std::process::exit(1);
+    });
     let mut sess = Session::new();
     match one(args, &mut sess) {
         Ok(()) => ExitCode::SUCCESS,
@@ -352,8 +431,8 @@ fn one(args: &PackageArgs, sess: &mut Session) -> Result<(), String> {
             roots.left_out
         ));
     }
-    let text =
-        package_program::text(&args.package, &roots, plain).ok_or("it exports no function")?;
+    let text = package_program::text(&args.package, &roots, plain, &without(&args.dir))
+        .ok_or("it exports no function")?;
     std::fs::write(&main, text).map_err(|e| format!("cannot write `{}`: {e}", main.display()))?;
     let build = BuildArgs {
         input: Some(main.clone()),
@@ -377,8 +456,12 @@ fn one(args: &PackageArgs, sess: &mut Session) -> Result<(), String> {
             false => Err(velt_sema::refused_packages().unwrap_or("no unit was made".into())),
         };
     }
-    driver::build(sess, &opts).map_err(|e| match e {
-        driver::BuildError::Diagnostics => "it has errors".to_string(),
+    let built = driver::build(sess, &opts);
+    built.map_err(|e| match e {
+        driver::BuildError::Diagnostics => {
+            leave_out(sess, &args.dir, &main);
+            "it has errors".to_string()
+        }
         driver::BuildError::Failed(why) | driver::BuildError::Ice(why) => why,
     })?;
     let start = match plain {

@@ -42,7 +42,7 @@ use velt_sema::units_say;
 const LOCK: &str = "making.lock";
 
 /// A maker ends itself after this long.
-pub(super) const TIME_LIMIT: Duration = Duration::from_secs(5 * 60);
+pub(crate) const TIME_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// How long a mark that says a maker was started keeps others from starting: it has ended by then.
 const STARTED_FOR: Duration = Duration::from_secs(10 * 60);

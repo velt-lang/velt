@@ -1,17 +1,20 @@
 //! What a program that uses a package starts from when no build of it has been before: the counted
-//! types of other programs that use it, those `velt cache warm` builds (veltc's
-//! `driver/last_counted.rs`). A server's first build then lowers it once, where it took two or three
-//! passes to find what std and the server package share in every server.
+//! types of a program the compiler made up that calls what the package exports, and those of std that other
+//! programs without the package count (veltc's `commands/warm_packages.rs`, `driver/last_counted.rs`). A first
+//! build then lowers the program once, where it took two or three passes to find what std and the package
+//! share in every program that uses it.
 //!
 //! What it has too much is not left for the next build: that starts from what the program asks for by
 //! itself (`Cx::needed`). A type may stay that the program asks for only since it is counted
 //! (`usize[]`, in a server that reads no files).
 //!
 //! It holds no name of those programs: a type one of them counts is taken when all it names is std's
-//! or the package's, an object type only when every one counts it. What it has too much is counted
+//! or the package's, an object type only when every one that uses the package counts it: one made up has none of its
+//! own. What it has too much is counted
 //! without need (`crate::lower_started`). So what would bring a part of std, or make the program
 //! another one, is taken only where all of them have it (flags, the names std asks for, shaped records), or not at
-//! all: proxies, locks, weak references, the `await` steps left out, and what the programs asked for.
+//! all: proxies, locks, weak references, the `await` steps left out, and what the programs asked for. And one
+//! that names a part of std the program doesn't use is no start for it (`CountedSeed::is_start_of`).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
