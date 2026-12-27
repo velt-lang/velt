@@ -29,6 +29,7 @@ const ENTRIES: &[&str] = &[
     ".transfer_value(",
     ".transfer_as_copy(",
     ".transfer_spawned(",
+    ".transfer_captured(",
     ".transfer_copy(",
     ".reader_copy(",
     ".reader_keep(",
@@ -244,6 +245,12 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     (
         "spawn_args.rs",
         "transfer_given",
+        ".transfer_captured(",
+        Through(".transfer_given("),
+    ),
+    (
+        "spawn_args.rs",
+        "transfer_given",
         ".transfer_spawned(",
         Through(".transfer_given("),
     ),
@@ -294,6 +301,12 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         "transfer_as_copy",
         ".transfer_value(",
         Through(".transfer_as_copy("),
+    ),
+    (
+        "transfer_map.rs",
+        "transfer_captured",
+        ".transfer_value(",
+        Through(".transfer_captured("),
     ),
     (
         "transfer_map.rs",
