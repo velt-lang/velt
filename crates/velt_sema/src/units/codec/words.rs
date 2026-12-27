@@ -106,7 +106,7 @@ mod tests {
         let mut r = Reader::new(&bytes, &files);
         let whole = Words::dec(&mut r);
         assert_eq!(u32::dec(&mut r), 9, "what follows is read after it");
-        let (bytes, files) = (Rc::new(bytes), Rc::new(files));
+        let (bytes, files) = (Rc::new(bytes.into()), Rc::new(files));
         let arena = Arena::default();
         // SAFETY: what is decoded is dropped in this function, before `arena`.
         let mut r = unsafe { Reader::over_unit(&bytes, 0, &files, &arena) };
@@ -120,7 +120,7 @@ mod tests {
             assert!(back.iter().eq(all.iter()));
             assert_eq!((back.len(), back.get(4)), (4, None));
         }
-        let short = Rc::new(bytes[..bytes.len() - 6].to_vec());
+        let short = Rc::new(bytes[..bytes.len() - 6].to_vec().into());
         // SAFETY: as above.
         let mut r = unsafe { Reader::over_unit(&short, 0, &files, &arena) };
         assert!(

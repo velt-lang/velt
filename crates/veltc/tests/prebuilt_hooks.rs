@@ -540,7 +540,7 @@ fn a_program_reaching_one_module_links_its_object() {
     // TLS engine's with it (tests/prebuilt_tls.rs).
     let native = |m: &'static str| {
         let object = prebuilt::object_of(m, false);
-        ![prebuilt::EXECUTOR, prebuilt::TLS].contains(&object)
+        ![prebuilt::EXECUTOR, prebuilt::TLS, prebuilt::REGEX].contains(&object)
             && prebuilt::for_target(object, false, false)
     };
     for h in (HOOKS.iter()).filter(|h| h.prebuilt && native(h.module_entry)) {

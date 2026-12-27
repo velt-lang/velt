@@ -1,0 +1,12 @@
+import { Plugin, use } from "lib";
+
+class A extends Plugin {
+  override run(x: number): number {
+    if (x > 0) {
+      throw new RangeError("r");
+    }
+    return x;
+  }
+}
+
+console.log(use(new A()));

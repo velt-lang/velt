@@ -13,10 +13,7 @@
 //! into direct writes, the address itself is often dead, but the direct writes may sit on only
 //! some paths (a callee that writes its out-pointer only on success, read by the caller only on
 //! success). Removing the dead `&x` would leave `x` read before it is (syntactically) assigned,
-//! so an `x` that some path from the entry still reads first gets a zero initialization in the entry
-//! block instead ([`read_unassigned`]). Only such an `x`: Cranelift keeps the address of a slot the
-//! entry block writes for the whole function, in a register or spilled, and a function whose cold
-//! ways each had one lost the registers of its loops to them (#7066).
+//! so a still-read `x` gets a zero initialization in the entry block instead.
 //!
 //! A `bool` read in no block but behind an assignment there (the result of `a && b` once its own
 //! branch is threaded away) keeps no other store: `t = c; branch c` is an empty block then, which
@@ -25,11 +22,11 @@
 //! A local holding a source variable for debuggers (`LocalDecl::debug`, only in debug builds)
 //! is live: a debugger reads it.
 
-use velt_vir::vir::{AggLayout, Function, Local, Place, Proj, Rvalue, Stmt, Terminator, Ty};
+use velt_vir::vir::{AggLayout, Function, Local, Place, Proj, Rvalue, Stmt, Ty};
 
 use crate::locals::Usage;
 use crate::srclocs::{prepend_stmts, retain_stmts};
-use crate::visit::{derefs, places_mut, stmt_places, successors, term_places, PlaceUse};
+use crate::visit::{derefs, places_mut, stmt_places, term_places, PlaceUse};
 
 /// Remove dead stores and unused locals; returns whether anything changed.
 pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
@@ -131,9 +128,9 @@ fn remove_dead_stores(aggs: &[AggLayout], func: &mut Function) -> bool {
         });
     }
     let params = func.params.len();
-    addressed_live.retain(|l| l.0 as usize >= params);
-    let inits: Vec<Stmt> = read_unassigned(func, addressed_live)
+    let inits: Vec<Stmt> = addressed_live
         .into_iter()
+        .filter(|l| l.0 as usize >= params)
         .filter_map(|l| zero_init(aggs, l, func.locals[l.0 as usize].ty))
         .filter(|s| !func.blocks[0].stmts.contains(s))
         .collect();
@@ -144,68 +141,6 @@ fn remove_dead_stores(aggs: &[AggLayout], func: &mut Function) -> bool {
         prepend_stmts(func, 0, inits);
     }
     changed
-}
-
-/// Those of `locals` that a path from the entry reads before anything assigns them. As for the
-/// verifier (velt_vir `verify/init.rs`), a write of a part assigns a local, and so does taking its
-/// address; a call's result does on its normal way only.
-fn read_unassigned(func: &Function, locals: Vec<Local>) -> Vec<Local> {
-    let mut found = vec![];
-    for chunk in locals.chunks(64) {
-        let bit = |l: Local| chunk.iter().position(|c| *c == l).map_or(0, |i| 1u64 << i);
-        let mut index = vec![0u64; func.locals.len()];
-        for &l in chunk {
-            index[l.0 as usize] = bit(l);
-        }
-        // Per block, the locals a way to its start leaves unassigned.
-        let mut open = vec![0u64; func.blocks.len()];
-        let mut read = 0;
-        open[0] = u64::MAX >> (64 - chunk.len());
-        let mut work = vec![0usize];
-        while let Some(bi) = work.pop() {
-            let mut now = open[bi];
-            for s in &func.blocks[bi].stmts {
-                let mut assigned = 0;
-                stmt_places(s, &mut |p, use_| {
-                    let of = index[p.local.0 as usize];
-                    match use_ {
-                        PlaceUse::Read => read |= now & of,
-                        _ if derefs(p) => read |= now & of,
-                        _ => assigned |= of,
-                    }
-                });
-                now &= !assigned;
-            }
-            let term = &func.blocks[bi].term;
-            let mut result = 0;
-            term_places(term, &mut |p, use_| {
-                let of = index[p.local.0 as usize];
-                match use_ {
-                    PlaceUse::Read => read |= now & of,
-                    _ if derefs(p) => read |= now & of,
-                    _ => result |= of,
-                }
-            });
-            let unwind = match term {
-                Terminator::Call { unwind, .. } => *unwind,
-                _ => None,
-            };
-            for t in successors(term) {
-                let left = if unwind == Some(t) {
-                    now
-                } else {
-                    now & !result
-                };
-                let at = &mut open[t.0 as usize];
-                if left & !*at != 0 {
-                    *at |= left;
-                    work.push(t.0 as usize);
-                }
-            }
-        }
-        found.extend(chunk.iter().copied().filter(|l| read & bit(*l) != 0));
-    }
-    found
 }
 
 /// Removes the stores into a `bool` local that nothing reads before the next one, for a local whose
@@ -341,50 +276,7 @@ fn remove_unused_locals(func: &mut Function) -> bool {
 mod tests {
     use super::*;
     use crate::testkit::builder::*;
-    use velt_vir::vir::{BinOp, BlockId, Callee, ExternId};
-
-    /// `&x` is dead in a block on one way (an inlined callee's result slot), which then writes `x`
-    /// and reads it. Nothing on the other way touches it, so the entry block writes nothing; it does
-    /// where the block the ways meet in reads `x` too (`met`), or the way itself does first (`early`).
-    #[test]
-    fn a_local_is_zeroed_in_the_entry_only_where_a_path_reads_it_unassigned() {
-        for (met, early) in [(false, false), (true, false), (false, true)] {
-            let mut pb = ProgramBuilder::new();
-            let pair = pb.agg("pair", 16, 8, &[(Ty::I64, 0), (Ty::I64, 8)]);
-            let mut fb = FuncBuilder::export("f", &[Ty::Bool], Ty::I64);
-            let cold = fb.param(0);
-            let (x, at, sum) = (
-                fb.local(Ty::Agg(pair)),
-                fb.local(Ty::Ptr),
-                fb.local(Ty::I64),
-            );
-            let (b, way, meet) = (fb.block(), fb.block(), fb.block());
-            fb.assign(b, sum, Rvalue::Use(int(7, Ty::I64)));
-            fb.branch(b, cold, way, meet);
-            let read = |fb: &mut FuncBuilder, b: BlockId| {
-                let more = bin(BinOp::Add, copy_local(sum), copy_place(field(x, 0)));
-                fb.assign(b, sum, more);
-            };
-            if early {
-                read(&mut fb, way);
-            }
-            fb.assign(way, at, Rvalue::AddrOf(Place::local(x)));
-            fb.push(way, Stmt::Assign(field(x, 0), Rvalue::Use(int(1, Ty::I64))));
-            read(&mut fb, way);
-            fb.goto(way, meet);
-            if met {
-                read(&mut fb, meet);
-            }
-            fb.ret(meet, copy_local(sum));
-            pb.add(fb.finish());
-            let mut p = pb.finish();
-            assert!(run(&p.aggs, &mut p.funcs[0]));
-            let zeroed = |s: &Stmt| matches!(s, Stmt::Assign(to, _) if !to.proj.is_empty());
-            let entry = p.funcs[0].blocks[0].stmts.iter().any(zeroed);
-            assert_eq!(entry, met || early, "met {met}, early {early}:\n{p}");
-            crate::testkit::validate::assert_valid(&p);
-        }
-    }
+    use velt_vir::vir::{BinOp, BlockId, Callee, ExternId, Terminator, Ty};
 
     /// `t = c; branch c` with `t` read in another block behind a store of its own: the first store
     /// goes. One a later block reads stays, as does the store a read behind it needs.

@@ -16,7 +16,9 @@ pub(super) fn check_recovering(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(), BuildError> {
-    check_recovering_loaded(sess, opts, scope).and_then(|(loaded, checked)| {
+    check_recovering_loaded(sess, opts, scope).and_then(|(mut loaded, checked)| {
+        // Nothing else keeps it: what is forgotten is never dropped.
+        loaded.state.save_snapshot();
         // The command ends here, and with it the process: freeing the syntax trees and the checked
         // program (`check_recovering_once`) node by node was 2% of a large package's check.
         std::mem::forget(loaded);

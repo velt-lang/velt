@@ -43,6 +43,20 @@ export class ToolchainRequirement {
     return this.#req.matches(version);
   }
 
+  /** Whether it names a version newer than `version`, whatever pre-release either is. */
+  namesNewerThan(version: Version): bool {
+    const own = [version.major, version.minor, version.patch];
+    // The numbers alone: a pre-release's or build's own would be read as further versions.
+    for (const named of this.text.replace(/[-+][0-9A-Za-z.-]+/g, "").match(/\d+(\.\d+)*/g) ?? []) {
+      const parts = named.split(".").map((n) => parseInt(n, 10));
+      const at = own.findIndex((n, i) => (parts[i] ?? 0.0) != (n as f64));
+      if (at >= 0 && (parts[at] ?? 0.0) > (own[at] as f64)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** The newest of `versions` that builds the package, or null. */
   best(versions: Version[]): Version | null {
     let best: Version | null = null;

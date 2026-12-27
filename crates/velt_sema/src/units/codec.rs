@@ -46,6 +46,7 @@ pub(crate) mod lazy_value;
 mod tables;
 #[cfg(test)]
 mod tests;
+mod types;
 pub(crate) mod unit;
 #[cfg(test)]
 mod unit_tests;
@@ -54,6 +55,7 @@ pub(crate) mod words;
 
 use std::rc::Rc;
 
+use crate::units::disk::bytes::Bytes;
 use rustc_hash::FxHashMap;
 use velt_common::FileId;
 
@@ -266,7 +268,7 @@ pub(crate) struct Reader<'a> {
 /// What a unit's tables decoded on demand read from: the whole encoding, its file table and
 /// fragments (`DefTable`'s codec).
 pub(crate) struct Src {
-    pub(crate) bytes: Rc<Vec<u8>>,
+    pub(crate) bytes: Rc<Bytes>,
     pub(crate) files: Rc<Vec<FileId>>,
     pub(crate) frags: Rc<Frags>,
     /// The stack address the unit's readers stop at: the decode stack the unit was opened with
@@ -363,7 +365,7 @@ impl<'a> Reader<'a> {
         files: &'a [FileId],
         arena: &'a Arena,
     ) -> Reader<'a> {
-        let owned = Rc::new(bytes.to_vec());
+        let owned = Rc::new(Bytes::from(bytes.to_vec()));
         let files_rc = Rc::new(files.to_vec());
         match Frags::read(&owned, 0, files_rc, Some(arena as *const Arena)) {
             Some(frags) => {
@@ -387,7 +389,7 @@ impl<'a> Reader<'a> {
     ///
     /// As [`Reader::with_arena`]'s, for every value decoded from it, then or later.
     pub(crate) unsafe fn over_unit(
-        bytes: &'a Rc<Vec<u8>>,
+        bytes: &'a Rc<Bytes>,
         pos: usize,
         files: &'a Rc<Vec<FileId>>,
         arena: &'a Arena,
@@ -410,7 +412,7 @@ impl<'a> Reader<'a> {
     ///
     /// As [`Reader::with_arena`]'s, of the arena `frags` decode into.
     pub(crate) unsafe fn over_frags(
-        bytes: &'a Rc<Vec<u8>>,
+        bytes: &'a Rc<Bytes>,
         files: &'a Rc<Vec<FileId>>,
         frags: Rc<Frags>,
     ) -> Reader<'a> {
@@ -585,6 +587,9 @@ pub(crate) trait Codec: Sized {
     fn enc(&self, w: &mut Writer);
     /// The value, or (once the reader failed) any value.
     fn dec(r: &mut Reader) -> Self;
+    /// How many entries each list in it holds, `at` being its place (`unit::saved_lists`): of a
+    /// struct's fields, not of a list's entries.
+    fn lists(&self, _at: &str, _out: &mut Vec<(String, usize)>) {}
 }
 
 /// `Codec` for structs: `Name { field, … }`, in declaration order (`Name<'_> { … }` for one
@@ -600,6 +605,13 @@ macro_rules! structs {
             fn dec(r: &mut $crate::units::codec::Reader) -> Self {
                 // Struct expression fields are evaluated in the order written.
                 $ty { $($f: $crate::units::codec::Codec::dec(r)),* }
+            }
+            fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+                let $ty { $($f),* } = self;
+                $(
+                    let at_field = format!("{at}.{}", stringify!($f));
+                    $crate::units::codec::Codec::lists($f, &at_field, out);
+                )*
             }
         }
     )*};
