@@ -125,6 +125,7 @@ impl Ctx<'_> {
             self.arity_error(&decl.name.name, decl.generics.len(), args.len(), t);
             return self.ty.error;
         }
+        self.error_param_args(DefaultsOf::Alias(a), &mut args);
         let args = [outer, args].concat();
         if let Some(own) = self.recursive_union(a, args.clone(), t.span) {
             return own;

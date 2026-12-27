@@ -10,7 +10,8 @@
 //! files are not the user's to mend, the driver leaves one line ([`one_a_package`]).
 //!
 //! A type parameter there that nothing else says ([`error_only`]: the `E` of
-//! `transaction<T, E>(f: () => Promise<T, E>): Promise<T> throws DbError | E`) is `Error`.
+//! `transaction<T, E>(f: () => Promise<T, E>): Promise<T> throws DbError | E`) is `Error`. One of a
+//! class, an interface or an alias: `crate::error_params`.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -22,6 +23,7 @@ use crate::ctx::{Ctx, Item};
 use crate::defs::{DefInfo, ParamSig};
 use crate::hir::{TyId, TyKind};
 use crate::resolve::TyEnv;
+use crate::type_defaults::DefaultsOf;
 
 /// The message of each place, before [`merge`] says how many there are.
 const WARNED: &str =
@@ -51,6 +53,16 @@ fn takes(name: &str) -> Option<usize> {
         "TaskScope" => 0,
         _ => return None,
     })
+}
+
+/// Of the type arguments `args` of std's type `name`, the one that names its errors, which it takes no
+/// more.
+pub(crate) fn named_errors<'a>(name: &str, args: &'a [TypeExpr]) -> Option<&'a TypeExpr> {
+    match (takes(name), crate::ts_protocol::is_protocol(name)) {
+        (Some(n), _) if args.len() == n + 1 => args.last(),
+        (None, true) => args.get(1),
+        _ => None,
+    }
 }
 
 /// The note for std's type `name` written with `args`, one more than it takes: the exact type to
@@ -198,16 +210,26 @@ impl Ctx<'_> {
         if names.is_empty() {
             return;
         }
-        let error = self.common_error();
-        let Some(error) = error else { return };
+        // One that must extend a class is that class.
+        let mut errors = vec![];
+        for n in names {
+            let bound = sig.generics.iter().find(|g| g.name.name == n);
+            let error = match bound.and_then(|g| g.bounds.first()) {
+                Some(b) => Some(self.resolve_type(b, env)),
+                None => self.common_error(),
+            };
+            errors.extend(error.map(|e| (n, e)));
+        }
         let at = |n: &String| env.params.iter().rposition(|p| p == n);
         if let Some(defaults) = defaults {
             defaults.resize(env.params.len(), None);
-            for i in names.iter().filter_map(at) {
-                defaults[i] = Some(error);
+            for (n, error) in &errors {
+                if let Some(i) = at(n) {
+                    defaults[i] = Some(*error);
+                }
             }
         }
-        env.locals.extend(names.into_iter().map(|n| (n, error)));
+        env.locals.extend(errors);
     }
 
     /// Is `item` a type that std declares?
@@ -234,7 +256,15 @@ impl Ctx<'_> {
                 thrown: 0,
                 all: 0,
                 std_type: &|n, at| {
-                    (self.lookup_type_item_at(module, n, at)).is_none_or(|i| self.item_of_std(i))
+                    (self.lookup_type_path_at(module, n, at)).is_none_or(|i| self.item_of_std(i))
+                },
+                error_param: &|n, at, k| {
+                    let of = match self.lookup_type_path_at(module, n, at) {
+                        Some(Item::Alias(a)) => DefaultsOf::Alias(a),
+                        Some(Item::Def(d)) => DefaultsOf::Def(d),
+                        None => return false,
+                    };
+                    self.is_error_param(of, k)
                 },
             };
             let params = sig.params.iter().map(|p| &p.ty);
@@ -261,7 +291,9 @@ struct Mentions<'m> {
     thrown: usize,
     all: usize,
     /// Is the type of this name here std's?
-    std_type: &'m dyn Fn(&str, Span) -> bool,
+    std_type: &'m dyn Fn(&[ast::Ident], Span) -> bool,
+    /// Does this type argument of the type of this name only name errors (`crate::error_params`)?
+    error_param: &'m dyn Fn(&[ast::Ident], Span, usize) -> bool,
 }
 
 impl Mentions<'_> {
@@ -285,16 +317,19 @@ impl Mentions<'_> {
 impl<'a> Visit<'a> for Mentions<'_> {
     fn ty(&mut self, t: &'a TypeExpr) {
         match &t.kind {
-            K::Named { path, args } if path.len() == 1 => {
-                let name = path[0].name.as_str();
-                self.all += usize::from(args.is_empty() && name == self.name);
-                let errors = match (takes(name), crate::ts_protocol::is_protocol(name)) {
-                    (Some(n), _) if args.len() == n + 1 => args.last(),
-                    (None, true) => args.get(1),
-                    _ => None,
-                };
-                if let Some(e) = errors.filter(|_| (self.std_type)(name, t.span)) {
+            K::Named { path, args } => {
+                let name = path.last().map_or("", |p| p.name.as_str());
+                let own = path.len() == 1 && args.is_empty() && name == self.name;
+                self.all += usize::from(own);
+                let errors = named_errors(name, args);
+                if let Some(e) = errors.filter(|_| (self.std_type)(path, t.span)) {
                     self.as_errors += self.within(e);
+                } else {
+                    for (i, a) in args.iter().enumerate() {
+                        if (self.error_param)(path, t.span, i) {
+                            self.as_errors += self.within(a);
+                        }
+                    }
                 }
             }
             K::Function {

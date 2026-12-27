@@ -77,6 +77,8 @@ pub(crate) struct DeferredArguments {
     pub return_types: Vec<ReturnTypeCheck>,
     /// Those that named a std type's errors (`error_arguments`).
     pub errors: Vec<crate::error_arguments::ErrorArgument>,
+    /// Type parameters of the program's types that only name errors.
+    pub error_params: crate::error_params::ErrorParams,
 }
 
 /// Is `t` a type TypeScript writes for "returns nothing" (`void`, `undefined`, `unknown`,
