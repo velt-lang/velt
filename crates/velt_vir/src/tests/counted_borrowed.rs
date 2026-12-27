@@ -5,7 +5,9 @@
 
 use crate::{lower_started, CountedSeed, LowerOptions};
 
-use super::counted_seed::{reads, writes, COLLECTED, V3, WALK_V2, WEAK_V2};
+use super::counted_seed::{
+    lower, reads, writes, COLLECTED, V3, WALK_V1, WALK_V2, WEAK_V1, WEAK_V2,
+};
 use super::counted_start::{
     build, functions, LOCKED, MAPPED, PROXIED, SHAPED, UNLINKED, UNPROXIED,
 };
@@ -36,7 +38,11 @@ fn as_start(left: &str) -> Option<String> {
 
 #[test]
 fn a_start_that_does_not_fit_changes_only_what_is_counted() {
+    // Those of the last two would make a read of another program's lock exclusive: as they'd leave them if
+    // their own lock weren't.
+    let left = [WEAK_V1, WALK_V1].map(|p| (p, lower(p, None).1.to_text()));
     let starts = [COLLECTED, LOCKED, MAPPED, PROXIED, SHAPED].map(|p| (p, build(p, None).1));
+    let starts: Vec<_> = starts.into_iter().chain(left).collect();
     for to in [V3, UNLINKED, LOCKED, UNPROXIED, WEAK_V2, WALK_V2] {
         let hir = check_src(to);
         let (right, leaves) = build_from(&hir, None);
