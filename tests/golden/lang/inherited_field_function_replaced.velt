@@ -1,0 +1,30 @@
+// A function read from a field through the class an instance extends gives the object's variable another value
+// while it runs: it goes on with what it captured.
+class Base {
+  cb: (s: string) => string = (s) => s;
+}
+
+class X extends Base {}
+
+function churn(): number {
+  const k: string[] = [];
+  for (let i = 0; i < 40; i++) {
+    k.push("cellcellcellcellcellcell" + String(i));
+  }
+  return k.length;
+}
+
+function local(tag: string): void {
+  let w = new X();
+  const again = () => {
+    w = new X();
+  };
+  w.cb = (s) => {
+    again();
+    churn();
+    return s + tag;
+  };
+  console.log((w as Base).cb("a"));
+}
+
+local("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" + String(1));

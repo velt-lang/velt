@@ -1,0 +1,64 @@
+// check: no leaks
+// A callback that the object beside it holds: a call that changes the object, and puts another in its
+// place, leaves the closure the one it was given.
+interface Keeper<T> {
+  keep(x: T): void;
+}
+
+type Fn = (n: number) => void;
+
+class Last implements Keeper<Fn> {
+  held: Fn = (n) => console.log("first " + n.toString());
+  names: string[] = ["a"];
+  keep(x: Fn) {
+    this.held = x;
+    this.names = [];
+  }
+}
+
+type Obj = { f: Fn; n: number };
+
+function reset(o: Obj, cb: Fn): void {
+  const s = "new " + o.n.toString();
+  o.f = (n) => console.log(s + n.toString());
+  o.n += 1;
+  cb(o.n);
+}
+
+const viaObj = (o: Obj, cb: Fn): void => {
+  reset(o, cb);
+  cb(5);
+};
+const viaClosure = (k: Keeper<Fn>, cb: Fn) => {
+  k.keep((n) => console.log("other " + n.toString()));
+  cb(1);
+  k.keep(cb);
+  cb(2);
+};
+const viaArr = (a: Fn[], cb: Fn): void => {
+  clear(a, cb);
+  cb(6);
+};
+
+function clear(a: Fn[], cb: Fn): void {
+  a.length = 0;
+  for (let i = 0; i < 4; i++) {
+    const t = "x" + i.toString();
+    a.push((n) => console.log(t + n.toString()));
+  }
+  cb(4);
+}
+
+function main() {
+  const l = new Last();
+  const tag = "made " + l.names.length.toString();
+  l.held = (n) => console.log(tag + n.toString());
+  viaClosure(l, l.held);
+  l.held(3);
+  const o: Obj = { f: (n) => console.log(tag + ":" + n.toString()), n: 1 };
+  viaObj(o, o.f);
+  o.f(9);
+  const a: Fn[] = [(n) => console.log(tag + "!" + n.toString())];
+  viaArr(a, a[0]);
+  a[3](8);
+}

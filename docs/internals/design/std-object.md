@@ -176,6 +176,9 @@ A debug build (`std_cache/serve.rs`):
 - links what it finds. A miss stays in the program and Cranelift compiles it with the rest, so a
   build costs the same or less. A debug build never starts clang, which may not be installed, and
   stores nothing: `velt cache warm` stores objects (`VELT_STD_OBJECT_FILL`, with clang present);
+- looks only for functions an object was stored of, by their symbols (`std_cache/made.rs`): a server
+  reaches thousands of std's functions, and working out the key of each took longer than all the
+  objects save;
 - serves more than a release build: small functions and those marked `@inline` too, and functions
   that call through a pointer, since a debug build specializes no closures. An object is compiled
   with the small functions it calls (`select::Depth::Small`);
