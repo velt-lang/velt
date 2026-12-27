@@ -11,8 +11,8 @@ const PARALLEL_MIN_ITEMS: usize = 256;
 /// Functions a worker takes at a time.
 const CHUNK: usize = 16;
 
-/// `work` on every item, each thread with its own state (`state()`); the states when done, the
-/// calling thread's first.
+/// `work` on every item, each thread with its own state (`state()`); the states when done, in any
+/// order.
 pub(crate) fn for_each<T, S>(
     items: &mut [T],
     state: impl Fn() -> S + Sync,
@@ -46,41 +46,21 @@ where
         return vec![s];
     }
     let queue = Mutex::new(items.chunks_mut(CHUNK));
-    let run = || {
+    let states = Mutex::new(Vec::with_capacity(workers));
+    velt_common::workers::run_on(workers - 1, &|| {
         let mut s = state();
         loop {
             let next = queue.lock().unwrap_or_else(PoisonError::into_inner).next();
             let Some(chunk) = next else {
-                return s;
+                break;
             };
             chunk.iter_mut().for_each(|item| work(&mut s, item));
         }
-    };
-    std::thread::scope(|scope| {
-        // A thread that cannot start leaves its share to the others (the calling thread works
-        // too, so every item gets done).
-        let spawned: Vec<_> = (1..workers)
-            .filter_map(|_| {
-                std::thread::Builder::new()
-                    .name("velt-opt".into())
-                    .stack_size(WORKER_STACK_BYTES)
-                    .spawn_scoped(scope, run)
-                    .ok()
-            })
-            .collect();
-        let mut states = vec![run()];
-        for handle in spawned {
-            match handle.join() {
-                Ok(s) => states.push(s),
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
-        states
-    })
+        let mut states = states.lock().unwrap_or_else(PoisonError::into_inner);
+        states.push(s);
+    });
+    (states.into_inner()).unwrap_or_else(PoisonError::into_inner)
 }
-
-/// Stack of a worker thread: passes walk blocks with loops, not recursion, but leave room.
-const WORKER_STACK_BYTES: usize = 32 << 20;
 
 #[cfg(test)]
 mod tests {

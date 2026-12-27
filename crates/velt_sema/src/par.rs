@@ -11,9 +11,7 @@
 //! it is the machine's available parallelism, at most [`MAX_THREADS`].
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::OnceLock;
-
-use crate::SEMA_STACK_BYTES;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// The most threads a pass uses by default: the per-function work of one pass is a few
 /// milliseconds to tens of them, which more threads than this do not split usefully.
@@ -51,36 +49,19 @@ where
         return items.iter().map(f).collect();
     }
     let next = AtomicUsize::new(0);
-    let work = || {
+    let parts: Mutex<Vec<Vec<(usize, R)>>> = Mutex::new(Vec::with_capacity(n));
+    // The checking thread works too (and alone when no worker comes).
+    velt_common::workers::run_on(n - 1, &|| {
         let mut done = vec![];
         loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some(item) = items.get(i) else { break };
             done.push((i, f(item)));
         }
-        done
-    };
-    let mut parts: Vec<Vec<(usize, R)>> = Vec::with_capacity(n);
-    std::thread::scope(|s| {
-        // The workers recurse over the HIR like the checking thread: the same stack.
-        let spawned: Vec<_> = (1..n)
-            .filter_map(|_| {
-                std::thread::Builder::new()
-                    .name("velt-sema-worker".into())
-                    .stack_size(SEMA_STACK_BYTES)
-                    .spawn_scoped(s, work)
-                    .ok()
-            })
-            .collect();
-        // The checking thread works too (and alone when no worker could be started).
-        parts.push(work());
-        for handle in spawned {
-            match handle.join() {
-                Ok(part) => parts.push(part),
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
+        let mut parts = parts.lock().unwrap_or_else(PoisonError::into_inner);
+        parts.push(done);
     });
+    let parts = parts.into_inner().unwrap_or_else(PoisonError::into_inner);
     let mut out: Vec<Option<R>> = (0..items.len()).map(|_| None).collect();
     for (i, r) in parts.into_iter().flatten() {
         out[i] = Some(r);

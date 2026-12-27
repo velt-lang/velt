@@ -3,12 +3,10 @@
 //! slice's order, so what is built from them doesn't depend on the number of threads.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// The most threads `VELT_JOBS` may ask for, per core: each worker reserves a large stack.
 const MAX_JOBS_PER_CORE: usize = 4;
-
-/// Stack of a worker thread.
-const WORKER_STACK_BYTES: usize = 32 << 20;
 
 /// The number of threads the compiler works on: `VELT_JOBS` when it is a positive number (at
 /// most 4 per core), else the machine's available parallelism.
@@ -52,39 +50,23 @@ where
             .collect();
     }
     let next = AtomicUsize::new(0);
-    let run = || {
+    let results = Mutex::new(Vec::with_capacity(chunks));
+    velt_common::workers::run_on(workers - 1, &|| {
         let mut done = Vec::new();
         loop {
             let c = next.fetch_add(1, Ordering::Relaxed);
             if c >= chunks {
-                return done;
+                break;
             }
             let start = c * chunk;
             let end = (start + chunk).min(items.len());
             done.push((c, work(start, &items[start..end])));
         }
-    };
-    let mut results = std::thread::scope(|scope| {
-        // A thread that cannot start leaves its share to the others (the calling thread works
-        // too, so every chunk gets done).
-        let spawned: Vec<_> = (1..workers)
-            .filter_map(|_| {
-                std::thread::Builder::new()
-                    .name("velt-worker".into())
-                    .stack_size(WORKER_STACK_BYTES)
-                    .spawn_scoped(scope, run)
-                    .ok()
-            })
-            .collect();
-        let mut results = run();
-        for handle in spawned {
-            match handle.join() {
-                Ok(done) => results.extend(done),
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
-        results
+        let mut results = results.lock().unwrap_or_else(PoisonError::into_inner);
+        results.extend(done);
     });
+    let mut results: Vec<(usize, R)> =
+        (results.into_inner()).unwrap_or_else(PoisonError::into_inner);
     results.sort_unstable_by_key(|&(c, _)| c);
     results.into_iter().map(|(_, r)| r).collect()
 }
