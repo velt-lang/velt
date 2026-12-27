@@ -105,6 +105,22 @@ has the compiler's executable, the contents of every std file, the build's condi
 scans found and the unit's format; it is written beside its place and renamed there. A file that
 fails its checksum is none.
 
+**A unit with a part of the packages.** A program may load more of its packages than the unit on disk has: two entries of a package, or two packages. It takes the
+unit with the most of its modules, and checks the others with its own (`velt_sema` `units/disk.rs`
+`part`). The names at a unit's head only say where to look. The unit is the program's when its file has the
+name that the key of *those modules as this program loaded them* gives: their code after the rewrites and
+`define`s, what their imports lead to, and std. So it is what a check of them would make, as with a unit of all
+of them. Then:
+
+- no module in the unit imports one outside it (`at::first_unit`): there is no cycle through both;
+- the modules left outside count as the program's wherever a program may change what the unit's code was checked
+  with: what is asked before a unit is loaded (`disk::shaped_by_program`: interfaces added to, class names
+  std looks up, symbol brands, global namespaces, keys written directly) and after the check
+  (`units/fit.rs`). Then the packages are checked with the program, and the next check doesn't try;
+- the top levels run in the order of the imports, which doesn't depend on the unit.
+
+The unit with all of them is made in the background, and serves from then on.
+
 An error a check by units finds after the bodies' check (locks, moves, what is thrown, what crosses
 to another thread) rests on what the unit and the program make together, so the program is checked
 once more, whole, and that check's errors are shown (veltc `driver/units_net.rs`). A program without
