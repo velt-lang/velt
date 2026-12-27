@@ -1,0 +1,401 @@
+velt_sema, http_hello after an edit: calls and own instructions (thousands): 0.6.0 | b15 | b15 with the unit
+       0        0 |  1382995    64672 |   762850    35853  velt_sema::visit_ref::expr::<velt_sema::visit_ref::exprs::Exprs>
+ 1615186    77789 |  1007882    48162 |   285203    13861  velt_sema::visit::expr::<velt_sema::visit::Exprs>
+       0        0 |   606583    40406 |   234392    16163  <hashbrown::map::HashMap<alloc::string::String, velt_sema::hir::LocalId, rustc_hash::FxBuildHasher>>::get::<str>
+       0        0 |        0        0 |   362933    32515  <velt_common::Span as velt_sema::units::codec::Codec>::dec
+  321405    16209 |   547475    29238 |   599769    32162  <hashbrown::map::HashMap<velt_sema::hir::TyId, (), rustc_hash::FxBuildHasher>>::insert
+   57371    11231 |    79999    31261 |    23184    10622  <velt_sema::body::FnCx>::expr
+ 1044809    35072 |   730031    25571 |   506982    18221  <velt_sema::hir::TyKind as core::clone::Clone>::clone
+    6189     6878 |    10272    23374 |     3135     6519  <velt_sema::body::FnCx>::args_in_rounds
+       0        0 |        0        0 |       10    21473  velt_sema::body::lazy_std::live::units_walk::walk_units_live_set
+       0        0 |        0        0 |   164635    19634  <alloc::vec::Vec<velt_sema::hir::TyId> as velt_sema::units::codec::Codec>::dec
+       0        0 |        0        0 |   210759    18401  <alloc::string::String as velt_sema::units::codec::Codec>::dec
+    6189     5505 |    10272    17267 |     3135     5115  <velt_sema::body::FnCx>::check_call
+       0        0 |    79999    16679 |    23184     4880  <velt_sema::body::FnCx>::expr::{closure#2}
+       0        0 |   219394    15664 |   109063     8207  velt_sema::visit_ref::block::<velt_sema::visit_ref::exprs::Exprs>
+   11633     1086 |    33255     3199 |   125029    15646  velt_sema::throws::own_now
+  198375     6267 |   479368    14957 |   138529     4938  <velt_sema::ctx::Ctx>::union_def
+  452780    11884 |   559614    14776 |   135807     3553  velt_sema::ast_walk::children
+       0        0 |        1     5109 |        1    14225  velt_sema::module_state::check_locked_access_of
+   11428     1244 |    32925     3306 |   124660    12915  velt_sema::throws::def_now
+       3     1680 |       26    12796 |        1      492  velt_sema::collect::collect_items
+   28068     4762 |    32492    12683 |     9337     3669  <velt_sema::body::FnCx>::try_coerce_value
+       0        0 |        0        0 |        1    12373  velt_sema::units::codec::unit::decode_unit
+  165373    10213 |   101415    11844 |    28811     3436  <velt_sema::ownership::evidence::Collector as velt_sema::visit::VisitMut>::expr
+       0        0 |    32540    11497 |     9342     3342  <velt_sema::body::FnCx>::try_coerce_as_is
+   62644     6168 |    82878    11248 |    21363     2827  <velt_sema::json::Walk>::expr
+       0        0 |   125344    10801 |   112312     9688  <velt_sema::value_params::Scan>::expr
+  524259    17621 |   319601    10733 |    88004     2972  velt_sema::visit::stmt::<velt_sema::visit::Exprs>
+       0        0 |        0        0 |    47626    10613  <velt_sema::hir::const_array::ConstElem as velt_sema::units::codec::Codec>::dec
+  977215    13396 |   745665    10468 |   484597     6972  core::ptr::drop_glue::<velt_sema::hir::TyKind>
+   96678     6311 |   138332    10367 |    65062     5127  <velt_sema::hir::table::TyTable>::intern
+   14029     7855 |    19932    10113 |     9323     8426  velt_sema::moves::state::join
+  225940     6386 |   355574    10025 |   117877     3332  <velt_sema::hir::table::TyTable>::payload
+       0        0 |       16     3050 |       17     9929  <velt_sema::ctx::Ctx>::unit_fns
+       0        0 |   133998     9327 |    61812     4342  velt_sema::visit_ref::expr::<velt_sema::ownership::locked::summary::Walk<velt_sema::ownership::locked::facts::Remembered>>
+   23281     5695 |    32802     9282 |     9867     2816  <velt_sema::body::FnCx>::local_expr
+       0        0 |        1     8487 |        1     9247  velt_sema::ownership::local_async::graph::build
+       0        0 |   166564     6484 |   221012     8732  <velt_sema::ownership::local_async::targets::Scan as velt_sema::visit_ref::Visit>::expr
+  132549     7143 |   149836     8442 |    75555     4339  <velt_sema::ctx::Ctx>::canon_depth
+    4750       71 |   696257     8355 |   266532     6133  <velt_sema::ctx::Ctx>::fn_info
+       0        0 |   255221     8190 |   169193     5435  <velt_sema::any_iface_sites::scan::Scanner>::expr
+  163195    11687 |    95705     8021 |    25767     2184  velt_sema::ownership::patch::patch_calls::{closure#0}
+       0        0 |        0        0 |     8906     7813  <velt_sema::defs::FnInfo as velt_sema::units::codec::Codec>::dec
+       0        0 |        4     7680 |        4     4595  velt_sema::any_iface_sites::collect
+   75199     5190 |   101144     7638 |    32053     2456  <velt_sema::moves::Moves>::expr
+       2     7625 |        2     7638 |        2     1684  velt_sema::ownership::infer::fixpoint
+       0        0 |       32     7617 |       34      246  velt_sema::body::lazy_std::units_defs::walked
+  177015    12167 |   151087     7534 |    56424     3024  <velt_sema::ctx::Ctx>::is_copy_depth
+       0        0 |        1     7356 |        0        0  velt_sema::key_order_seen::observed
+    8198     1401 |    12845     7228 |     3161     2181  <velt_sema::ownership::exclusive::Checker>::check_call
+    7075      877 |    20760     2140 |    56543     7113  velt_sema::throws::srcs_now_in
+       0        0 |   118180     5211 |   157148     6931  velt_sema::visit_ref::expr::<velt_sema::ownership::local_async::targets::Scan>
+    2888     3190 |     5701     6565 |     4921     5782  core::slice::sort::stable::quicksort::quicksort::<velt_sema::hir::DefId, <velt_sema::hir::DefId as core::cmp::PartialOrd>::lt>
+       0        0 |   192614     6553 |   136911     4670  velt_sema::visit_ref::expr::<velt_sema::visit_ref::primitive_guards::Guards>
+       0        0 |    81421     6505 |    71936     5851  <velt_sema::ownership::exclusive::stores::scan::Scan as velt_sema::visit_ref::Visit>::expr
+       0        0 |        0        0 |       10     6289  velt_sema::body::lazy_std::live::units_walk::walk_units_on
+       3     1694 |        3     3841 |        3     6244  velt_sema::inst_sites::collect_with
+    5844     2448 |     8031     6207 |     1442     1136  <velt_sema::body::FnCx>::binary_checked
+   96961     2575 |   224258     6061 |    63464     1730  <velt_sema::ctx::Ctx>::union_members
+   20153     2288 |    29688     6029 |     8254     1651  <velt_sema::body::FnCx>::ident_expr
+    7585     3364 |    10353     5996 |     2189     1152  <velt_sema::body::FnCx>::binary
+       0        0 |        1     5602 |        1     5922  velt_sema::ownership::local_async::infer_local_async_walked
+       0        0 |    83698     5888 |    73403     5188  <velt_sema::replaced_holders::Effects>::note
+   43239     4255 |    54978     5747 |    55288     5857  <velt_sema::ownership::local_async::graph::Graph>::node
+   19802      852 |    57683     2471 |   137120     5747  <velt_sema::defs::ThrowSrc as core::clone::Clone>::clone
+   18408     2414 |    35320     5702 |     2951      422  <velt_sema::ctx::Ctx>::resolve_form
+       0        0 |        0        0 |    85863     5610  <velt_sema::hir::ExprKind as velt_sema::units::codec::Codec>::dec
+   88805     5407 |    89111     5583 |    20372     1284  <velt_sema::nested_closures::scan::Scan>::expr
+       0        0 |   175455     5508 |    58485     1844  <velt_sema::names_cause::Named as velt_syntax::visit::Visit>::expr
+  265209     9024 |   146763     5075 |   154907     5507  core::ptr::drop_glue::<velt_sema::hir::ExprKind>
+       0        0 |      122      115 |     1508     5502  core::slice::sort::unstable::quicksort::quicksort::<velt_sema::hir::TyId, <velt_sema::hir::TyId as core::cmp::PartialOrd>::lt>
+       0        0 |    42652     5450 |    14118     1824  <velt_sema::ctx::Ctx>::match_pair
+       1     7857 |        1     4530 |        1     5427  velt_sema::undefined_args::check_instantiations
+       0        0 |   116926     5412 |    62145     2885  <velt_sema::ownership::locked::facts::Remembered as velt_sema::ownership::locked::facts::Facts>::inert
+       0        0 |   163020     5396 |    42542     1397  velt_sema::ownership::boundary::handed_from::{closure#1}
+       0        0 |   114900     5336 |   101600     4716  velt_sema::visit_ref::expr::<velt_sema::replaced_holders::implicit::weak_entries::Find>
+   99799     3486 |   150158     5278 |    45276     1607  <velt_sema::body::assigned::Walk>::expr
+       0        0 |   151042     5250 |    81821     3022  <velt_sema::hir::TyKind as core::hash::Hash>::hash::<rustc_hash::FxHasher>
+       0        0 |     2670     5244 |      590     1232  velt_sema::body::driver::check_fn
+       0        0 |   133712     5160 |    37207     1431  <velt_sema::body::FnCx>::written_out
+       0        0 |     8004     4923 |     6814     5138  <hashbrown::raw::RawTable<(velt_sema::hir::TyId, u128)>>::reserve_rehash::<hashbrown::map::make_hasher<velt_sema::hir::TyId, u128, rustc_hash::FxBuild
+    6430      431 |    92551     5135 |    60303     3413  <velt_sema::ctx::Ctx>::mentions_err_var
+       0        0 |        0        0 |      591     4949  velt_sema::entries::unit_links
+       0        0 |    80958     4948 |    41803     2713  velt_sema::ownership::locked::regions::reach::<velt_sema::ownership::locked::facts::Remembered>
+       0        0 |   159105     4753 |    32741     1157  <velt_sema::ctx::def_table::DefTable<core::option::Option<velt_sema::hir::Def>>>::at_mut
+  163195     7428 |    95705     4718 |    25182     1373  velt_sema::ownership::infer::moved_roots::{closure#0}
+       1     1779 |        1     1152 |        1     4647  velt_sema::finalize::build_defs
+       0        0 |        3     4146 |        3     4647  velt_sema::generated::demand::may_reach
+  107412     3006 |   158391     4626 |    75153     2243  <velt_sema::hir::TyKind as core::cmp::PartialEq>::eq
+       0        0 |   161082     4582 |    41734     1184  velt_sema::ownership::patch::call_reads
+       0        0 |    56634     2531 |   102659     4578  velt_sema::visit_ref::expr::<velt_sema::ownership::local_async::fed::Stores>
+       0        0 |      146      677 |       71     4497  <velt_sema::ctx::Ctx>::sites_within
+       0        0 |     5810       81 |    61326     4482  velt_sema::body::lazy_std::units_defs::exists
+       0        0 |        1     3228 |        1     4461  velt_sema::program::build
+       1      223 |        1     3141 |        1     4455  velt_sema::replaced_holders::check
+       1     2389 |        1     4425 |        1     3776  velt_sema::record_keys::check_instantiations
+       0        0 |    37294     4422 |    10491     1271  <velt_sema::types::Types>::map_in
+       0        0 |    80702     2446 |   145069     4390  <velt_sema::ownership::local_async::fed::Stores as velt_sema::visit_ref::Visit>::expr
+       0        0 |    70258     4361 |    22258     1382  velt_sema::body::lazy_std::live::walk::walk_expr
+    8019      730 |    43188     3930 |    47278     4302  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&velt_sema::hir::TyId>
+       0        0 |        0        0 |    19314     4295  <velt_sema::module_state::facts::Facts as velt_sema::units::codec::Codec>::dec
+   11947      601 |    54895     4247 |    17307     2288  <velt_sema::ctx::Ctx>::std_def
+       0        0 |    83691     4189 |    21731     1609  <velt_sema::module_state::facts::FactsOf as velt_sema::visit::VisitMut>::expr
+       0        0 |       27     4134 |        0        0  velt_sema::decorators::export::declared_c
+       0        0 |    80702     4116 |    20914     1072  velt_sema::ownership::shares::soften_moves::{closure#1}
+       0        0 |      216      738 |     1154     4092  core::slice::sort::stable::quicksort::quicksort::<(&velt_sema::hir::DefId, &velt_sema::module_state::facts::Facts), <[(&velt_sema::hir::DefId, &velt_s
+      39       54 |     1491     4080 |      640     1777  <velt_sema::body::frame::Frame as core::clone::Clone>::clone
+       1     3699 |        1     4015 |        1     2958  velt_sema::moves::check_all
+       0        0 |    81159     3993 |    21103     1222  velt_sema::ownership::validate::validate_moves::{closure#1}
+  101920     3560 |   104483     3979 |    78117     2915  velt_sema::types::children
+       0        0 |        5     2592 |       18     3970  velt_sema::body::lazy_std::live::walk_set
+  112157     3087 |   119486     3952 |    65005     2148  <velt_sema::ctx::Ctx>::subst
+       0        0 |        0        0 |    82134     3935  <velt_sema::ctx::scope::Item as velt_sema::units::codec::Codec>::dec
+   55404     2889 |    66909     3827 |    67752     3919  <velt_sema::ownership::local_async::graph::Walk>::value
+       0        0 |        3     3808 |        3     3890  velt_sema::ownership::local_async::graph::dynamic::untraced_nodes
+    1860      152 |     6696     3861 |      564      118  velt_sema::collect::exports::any_exported_namespace
+       0        0 |   113360     3858 |    43825     1536  velt_sema::body::expr::kept_casts::tested_operand
+       5        0 |   118025     3852 |    73515     3235  <velt_sema::ctx::Ctx>::prelude_adt
+   63370     3047 |    83008     3831 |    73161     3365  velt_sema::inst_sites::add_site
+   61052     2780 |    80702     3786 |    71609     3358  velt_sema::undefined_args::fn_facts::{closure#2}
+       0        0 |     2559       15 |   617945     3708  velt_sema::sema_stack::stack_address
+       0        0 |    83597     3641 |    73361     3219  <velt_sema::ownership::exclusive::reentrant::Given as velt_sema::visit_ref::Visit>::expr
+       0        0 |        1     3248 |        1     3639  velt_sema::ownership::exclusive::stores::param_stores
+    3014     1930 |     4300     3615 |      936      765  <velt_sema::body::FnCx>::simple_decl
+   63379     1909 |    84730     3612 |    21050      901  <velt_sema::body::assign_ends::Walk>::expr
+       0        0 |   164669     2470 |   137126     3608  <velt_sema::ctx::def_table::DefTable<core::option::Option<velt_sema::hir::Def>>>::fill
+       3      645 |       26     3606 |        1      263  velt_sema::body::added_bodies::check_bodies_from
+   63718     2632 |    86279     3583 |    84626     3511  <velt_sema::visit::TypeMap as velt_sema::visit::VisitMut>::expr
+       0        0 |    13559     3549 |    12255     3134  <velt_sema::struct_tuples::carry::State>::add_edge
+   13197      966 |    17705     3540 |     4551     1085  <velt_sema::body::FnCx>::stmt
+       0        0 |     4395     3527 |     4398     3529  <velt_sema::replaced_holders::implicit::Implicit>::hooks_reached
+    7917     1062 |    22959     3527 |     2281      272  velt_sema::collect::exports::lookup
+   61052     2386 |    80702     3508 |    20914     1030  velt_sema::ownership::validate::keep_moved_constants::{closure#0}
+       0        0 |        1     3502 |        1     1958  <velt_sema::ownership::locked::summary::Summaries>::compute_with
+   88484     3366 |    88378     3364 |    19853      756  velt_sema::generic_arrows::local::expr_has
+       0        0 |   101473     3353 |    59957     2151  <alloc::collections::btree::map::IntoIter<velt_sema::units::asked::Question, alloc::collections::btree::set_val::SetValZST>>::dying_next
+       0        0 |        0        0 |    54637     3330  <velt_sema::module_state::facts::Edge as velt_sema::units::codec::Codec>::dec
+    2621      153 |    71104     3304 |      225       13  <velt_sema::ctx::Ctx>::known_symbol
+   88511     3281 |    88415     3281 |    19445      722  velt_sema::collect::nested::walk_expr
+       0        0 |    81518     3258 |    71974     2885  <velt_sema::replaced_holders::Scan as velt_sema::visit_ref::Visit>::expr
+   45402     2064 |    74723     3239 |    27267     1216  velt_sema::moves::expr::place_path
+   28659     1350 |    77596     3236 |    46963     2481  <velt_sema::ctx::Ctx>::class_of
+       0        0 |    11185     3219 |    10618     3058  velt_sema::value_params::part_of
+       0        0 |   121332     3215 |    28345      633  <velt_sema::ctx::scope_items::ScopeItems>::get
+  111818     5039 |    71929     3210 |    19585      894  velt_sema::visit::expr::<velt_sema::ownership::evidence::Collector>
+       0        0 |        1     3205 |        1     1724  velt_sema::ownership::exclusive::check_exclusive
+       0        0 |    29226     3197 |     8712      925  <velt_sema::body::FnCx>::fresh_depth
+       0        0 |    19291      967 |    55408     3195  core::ptr::drop_glue::<alloc::vec::Vec<velt_sema::defs::ThrowSrc>>
+    8402     1662 |    11235     3194 |     3240      965  <velt_sema::moves::Moves>::block
+   57654     2212 |    80353     3165 |    23258      915  <velt_sema::body::FnCx>::collapse_option
+   70479     1484 |   111972     3139 |    32999      926  <velt_sema::types::Types>::intern
+       0        0 |        0        0 |     8043     3136  <velt_sema::hir::FnDef as velt_sema::units::codec::Codec>::dec
+       0        0 |     7301     3134 |     1883      759  <velt_sema::body::FnCx>::stmts_in_scope
+   28068     2393 |    32540     3101 |     9342      891  <velt_sema::body::FnCx>::try_coerce
+       0        0 |    80859     3073 |    24044      914  <velt_sema::body::FnCx>::flatten_hidden_nothings
+    2934      206 |    52558     3062 |    46251     2693  <velt_sema::replaced_holders::implicit::Implicit>::reach
+       0        0 |    81518     3056 |    71974     2774  <velt_sema::weak_threads::Found as velt_sema::visit_ref::Visit>::expr
+       0        0 |        0        0 |    41543     3038  <std::collections::hash::set::HashSet<velt_sema::hir::TyId, rustc_hash::FxBuildHasher> as velt_sema::units::codec::Codec>::dec
+  163195     5875 |    68047     3033 |    17220      785  velt_sema::visit::expr::<velt_sema::ownership::infer::Flip>
+   28068     1675 |    32492     3022 |     9337      911  <velt_sema::body::FnCx>::try_coerce_typed
+       0        0 |    15190     1683 |    27598     3004  <hashbrown::map::HashMap<alloc::string::String, velt_sema::ctx::scope::Item, rustc_hash::FxBuildHasher>>::insert
+    9621     1542 |    23766     3003 |    56016     1835  velt_sema::body::driver::ensure_body
+    5183     1804 |     5943     2995 |     2174     1101  <velt_sema::body::FnCx>::member_value
+    5480     1112 |     7562     2995 |     1620      642  <velt_sema::body::frame::Frame>::new
+   62594     2173 |    82860     2983 |    21615      782  <velt_sema::ownership::validate::Validator>::check
+       1      873 |        1     1852 |        1     2897  velt_sema::readonly::erase
+       0        0 |    64654     2896 |    17130      780  velt_sema::visit_ref::expr::<velt_sema::ownership::exclusive::uses::Names>
+       0        0 |    52860     2891 |    21004     1158  velt_sema::types::collect_params_in
+       0        0 |        0        0 |    69332     2891  <velt_sema::hir::Expr as velt_sema::units::codec::Codec>::dec
+    4388     1491 |     9021     2889 |      529      179  velt_sema::collect::sigs::fill_sig
+       0        0 |        2     2881 |        2     2633  velt_sema::value_params::of_parts
+   61639     2091 |    81510     2869 |    21271      749  <velt_sema::ownership::exclusive::Checker as velt_sema::visit::VisitMut>::expr
+       0        0 |    80157     2837 |    23235     1805  <velt_sema::body::FnCx>::note_key_uses
+     926       29 |    80832     2829 |    71739     2511  velt_sema::inst_sites::collect_with::{closure#6}
+       0        0 |    82878     2823 |    19079      782  velt_sema::names_cause::find_given::{closure#0}
+       0        0 |        0        0 |        1     2792  <hashbrown::map::HashMap<velt_sema::hir::DefId, velt_sema::module_state::facts::Facts, rustc_hash::FxBuildHasher> as core::clone::Clone>::clone
+   77025     2311 |    92774     2783 |    28931      868  <velt_sema::body::FnCx>::after_receiver
+   30153     1062 |    82933     2765 |    48265     1749  <alloc::vec::Vec<(velt_sema::hir::DefId, alloc::vec::Vec<velt_sema::hir::TyId>)> as core::clone::Clone>::clone
+       0        0 |     1419     2752 |      583      850  velt_sema::body::recheck::drop_notes
+       0        0 |    83771     2745 |    25529      833  velt_sema::body::lazy_std::live::walk::note_ty
+       0        0 |    43479      970 |   128510     2744  velt_sema::throws::slot_generators::sayable
+       0        0 |    79999     2720 |    23184      788  <velt_sema::body::FnCx>::missing_in_call
+       0        0 |    61508     2714 |    61537     2669  velt_sema::visit::expr::<velt_sema::union_layouts::Renumber>
+   11701     1457 |    18170     2714 |     5875      927  <velt_sema::moves::Moves>::operands
+   43910     1951 |    62086     2714 |    62323     2679  velt_sema::visit::expr::<velt_sema::visit::TypeMap>
+       0        0 |     3324     2695 |      609      537  velt_sema::moves::check_all::{closure#8}
+   44280     1763 |    67533     2672 |    23883      965  <velt_sema::ownership::exclusive::uses::Collector>::place_of
+       0        0 |    81518     2672 |    71974     2352  <velt_sema::promise_copies::Collect as velt_sema::visit_ref::Visit>::expr
+   62554     1943 |    85942     2669 |    25358      791  <velt_sema::body::FnCx>::std_number
+       0        0 |    59535     2647 |    14813      675  velt_sema::visit::expr::<velt_sema::module_state::facts::FactsOf>
+   12505      709 |    55024     2644 |    17929      932  <velt_sema::body::FnCx>::named_local
+       0        0 |    59440     2642 |    52125     2320  velt_sema::visit_ref::expr::<velt_sema::ownership::exclusive::reentrant::Given>
+    3839      316 |    22083     1991 |    28259     2641  <alloc::collections::btree::map::BTreeMap<velt_sema::hir::DefId, alloc::collections::btree::set_val::SetValZST>>::insert
+       0        0 |    85666     2610 |    83732     2548  <velt_sema::union_layouts::Renumber as velt_sema::visit::VisitMut>::expr
+    7859      976 |    24013     2594 |     2281      266  velt_sema::collect::exports::table
+       0        0 |    85560     2592 |        0        0  velt_sema::key_order_seen::visit
+       0        0 |    96001     2304 |   107766     2586  <alloc::raw_vec::RawVec<velt_sema::hir::TyId>>::grow_one
+       0        0 |    28748     2581 |    19102     1790  velt_sema::visit_ref::block::<velt_sema::visit_ref::primitive_guards::Guards>
+       0        0 |    57091     2575 |    14209      655  velt_sema::visit_ref::expr::<velt_sema::moves::elements::element_writes::ByRef>
+       0        0 |    57450     2572 |    50800     2273  velt_sema::visit_ref::expr::<velt_sema::replaced_holders::Scan>
+       0        0 |    57450     2572 |    50800     2273  velt_sema::visit_ref::expr::<velt_sema::weak_threads::Found>
+       0        0 |    57450     2572 |    50800     2273  velt_sema::visit_ref::expr::<velt_sema::promise_copies::Collect>
+   41921     1891 |    57442     2572 |    14377      659  velt_sema::visit::expr::<velt_sema::ownership::exclusive::Checker>
+       0        0 |    57353     2567 |    50762     2271  velt_sema::visit_ref::expr::<velt_sema::ownership::exclusive::stores::scan::Scan>
+       0        0 |        1     1962 |        1     2563  velt_sema::module_state::facts::scan
+   32448     2739 |    44089     2549 |    14531      928  <velt_sema::moves::Moves>::use_path
+       0        0 |        0        0 |       61     2548  velt_sema::units::glue::check_again
+       0        0 |    57199     2546 |    11798      538  velt_sema::visit_ref::expr::<velt_sema::ownership::exclusive::cursor_params::Shape>
+    3406      668 |     6227     2543 |     1620      708  core::ptr::drop_glue::<velt_sema::body::frame::Frame>
+       0        0 |    56634     2531 |    14020      642  velt_sema::visit_ref::expr::<velt_sema::ownership::shares::kept_places::Walk>
+   41921     1850 |    57436     2492 |    14375      639  velt_sema::visit::expr::<velt_sema::ownership::exclusive::let_borrow::Lets>
+    6381      621 |     9591     1125 |    15118     2463  velt_sema::collect::lookup::lookup_method
+   41536      847 |   122471     2446 |    41773      850  <velt_sema::ctx::Ctx>::record_view
+       0        0 |    37558      897 |    69521     2434  <core::option::Option<&std::collections::hash::set::HashSet<velt_sema::hir::DefId, rustc_hash::FxBuildHasher>>>::map_or_else::<bool, velt_sema::inst_s
+    1992      939 |     8160     2433 |      346      182  velt_sema::collect::nested::item_bodies
+   23592     1647 |    33723     2433 |    10176      752  <velt_sema::body::FnCx>::note_refused_read
+       0        0 |    10305     2116 |    10805     2404  <velt_sema::ownership::local_async::graph::Walk>::call
+   94758     2535 |    89831     2402 |    30037      809  velt_sema::ownership::patch::call_target
+   30153     2053 |    34389     2388 |    21731     1674  <velt_sema::dispatch::Dispatch>::targets
+      46       19 |      114      256 |      101     2388  <alloc::vec::Vec<velt_sema::hir::TyId> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<velt_sema::hir::TyId, core::iter::adapters::copied::Co
+       0        0 |        1     2363 |        1     2118  velt_sema::struct_tuples::carry::carry
+       0        0 |        0        0 |    27674     2354  <alloc::vec::Vec<core::option::Option<velt_sema::hir::TyId>> as velt_sema::units::codec::Codec>::dec
+   17688     1868 |    21967     2351 |     9246     1200  <velt_sema::ctx::Ctx>::field_of
+       0        0 |    14019     2325 |     3557      640  <velt_sema::body::FnCx>::widening_name
+       0        0 |    10619     2319 |     3669      927  <velt_sema::body::FnCx>::call_unnoted
+       0        0 |       63     1180 |       65     2315  velt_sema::body::lazy_std::units_defs::defs_of_modules
+       0        0 |        0        0 |    51512     2298  velt_sema::visit::expr::<velt_sema::union_views::Arms>
+       0        0 |        0        0 |        3     2296  <velt_sema::ctx::Ctx>::std_code
+   62643     1406 |    86048     2292 |    25461     1291  <velt_sema::body::FnCx>::is_std_api_value
+       0        0 |    51160     2273 |    13358      607  velt_sema::visit_ref::expr::<velt_sema::ownership::exclusive::elems_stay::Keeps>
+    2744     3257 |     3151     2273 |     1209      936  <velt_sema::body::FnCx>::method_call_at
+       0        0 |    21838     2271 |    21838     2271  <velt_sema::body::FnCx>::any_node
+       0        0 |    82491     2254 |    24057      659  <velt_sema::body::FnCx>::note_assigning
+       1     1360 |        1     2251 |        1      592  velt_sema::ownership::infer::infer_modes
+   28905     1169 |    32962     2206 |    33089     2248  <velt_sema::ownership::local_async::graph::Walk>::unknown
+       0        0 |    80702     2213 |    20914      574  <velt_sema::ownership::shares::kept_places::Walk as velt_sema::visit_ref::Visit>::expr
+    4440      877 |     9071     2209 |      541      128  velt_sema::collect::sigs::params
+       0        0 |    34699     2209 |     9126      587  <velt_sema::body::FnCx>::never_at
+       0        0 |    10477     2197 |     1672      383  <velt_sema::body::notes::Noted>::take
+       0        0 |    49082     2185 |    15139      687  velt_sema::visit_ref::expr::<velt_sema::body::lazy_std::live::walk::Guarded>
+       0        0 |        4     2176 |        4     1470  velt_sema::any_iface_sites::callers_of
+       0        0 |    32602     2163 |     9864      677  <velt_sema::body::FnCx>::narrowed_to_nothing
+       0        0 |     4736     2141 |      980      452  <velt_sema::body::FnCx>::new
+       0        0 |    80529     2139 |    17335      458  <velt_sema::ownership::exclusive::cursor_params::Shape as velt_sema::visit_ref::Visit>::expr
+       0        0 |        0        0 |    25115     2125  <velt_sema::defs::ThrowSrc as velt_sema::units::codec::Codec>::dec
+   15549      484 |    29169     1132 |    59462     2121  <velt_sema::ctx::Ctx>::error_union_of
+       0        0 |   129888     2112 |    96973     1582  velt_sema::visit_ref::pat::<velt_sema::ownership::locked::summary::Walk<velt_sema::ownership::locked::facts::Remembered>>
+   31776     2367 |    26896     2107 |     8356      663  <velt_sema::ownership::exclusive::uses::Nested as velt_sema::visit::VisitMut>::expr
+  122104     4042 |   161404     2103 |    41828      545  velt_sema::ownership::worklist::reads_of::{closure#0}::{closure#0}
+       0        0 |    69393     2100 |    19059      573  <velt_sema::body::FnCx>::primitive_bound
+       0        0 |        0        0 |     1640     2096  <velt_sema::ctx::scope_items::ScopeItems as velt_sema::units::codec::Codec>::dec
+       0        0 |    25849     2055 |    26289     2090  <hashbrown::map::HashMap<(velt_sema::hir::TyId, bool), (), rustc_hash::FxBuildHasher>>::insert
+    4015      492 |    17151     1705 |    20692     2085  <velt_sema::replaced_holders::implicit::Implicit>::reach_in
+   23588     1217 |    33559     2082 |    10148      646  <velt_sema::body::FnCx>::downcast_narrowed
+    9570      852 |    21206     2058 |     2024      217  <velt_sema::ctx::Ctx>::lookup_type_item_at
+    5874     1416 |    10619     2056 |     3669      753  <velt_sema::body::FnCx>::call
+       0        0 |        2        0 |        2     2046  velt_sema::object_copies::units_reached::reached
+       0        0 |   255221     2042 |   169193     1354  <velt_sema::any_iface_sites::scan::Scanner>::exprs::<core::array::iter::IntoIter<&velt_sema::hir::Expr, 1>>::{closure#0}
+       0        0 |    81510     2033 |    21271      569  velt_sema::ownership::boundary::check_boundaries::{closure#0}
+       0        0 |    46905     2033 |    10888      484  velt_sema::visit_ref::expr::<velt_sema::ownership::exclusive::cursor_lets::borrowed_consts::Consts>
+    1277      559 |     1750     2028 |      681      772  <velt_sema::ctx::Ctx>::union_with
+   61052      794 |    80702     2020 |    20914      523  velt_sema::json::collect::{closure#5}
+       1     5700 |        1     1996 |        1      391  velt_sema::ownership::locked::check_locked
+       0        0 |        0        0 |    72717     1972  <velt_sema::union_views::Arms as velt_sema::visit::VisitMut>::expr
+       0        0 |    17319     1970 |     9972     1206  velt_sema::ownership::locked::summary::call_flows::<velt_sema::hir::Expr>
+       0        0 |    78413     1960 |     9770      293  <velt_sema::ctx::def_table::DefTable<velt_sema::defs::DefInfo>>::at_mut
+   41921     1444 |    57450     1959 |    14385      503  velt_sema::visit::expr::<velt_sema::ownership::many::closure_consts::Lets>
+       0        0 |    57353     1955 |    50762     1730  velt_sema::visit_ref::expr::<velt_sema::atomic_copies::LetBindings>
+       1       73 |        2      580 |        2     1946  velt_sema::instantiation_cycles::collect
+   27524     1496 |    31742     1935 |     9093      568  <velt_sema::body::FnCx>::coerce
+       1     2415 |        1     1935 |        1      642  velt_sema::json::check_json_types
+    2745      119 |    33535     1932 |    15750      523  velt_sema::collect::exports::std_module
+       0        0 |    56634     1928 |    14020      489  velt_sema::visit_ref::expr::<velt_sema::ownership::validate::borrowed_names::Names>
+       0        0 |        1     1926 |        1     1645  velt_sema::weak_threads::instantiations
+       0        0 |    95705     1913 |    25182      514  <velt_sema::ownership::infer::Flip as velt_sema::visit::VisitMut>::expr
+       0        0 |    39833     1912 |    35448     1699  <velt_sema::value_params::Scan>::block::{closure#0}
+       0        0 |        0        0 |        1     1908  velt_sema::ownership::locked::of_unit::and_callers
+       0        0 |    55427     1881 |    13436      466  velt_sema::visit_ref::expr::<velt_sema::ownership::local_closures::closure_lets::Lets>
+       0        0 |    11418     1879 |    10512     1567  <velt_sema::struct_tuples::carry::State>::reads
+       0        0 |    81510     1870 |    21271      480  velt_sema::ownership::locked::callbacks::calls_in::<velt_sema::ownership::locked::callbacks::find::{closure#0}>::{closure#0}
+       0        0 |    11452     1867 |    10525     1549  <velt_sema::dispatch::Rounds>::read
+       0        0 |    78480     1413 |    23445     1866  <velt_sema::ctx::def_table::DefTable<velt_sema::defs::DefInfo>>::fill
+       0        0 |    33905     1640 |    29148     1864  <velt_sema::ctx::Ctx>::class_extends
+   26425     1282 |    37332     1852 |    10821      567  <velt_sema::body::FnCx>::lookup_local
+       0        0 |    86065     1849 |    21260      456  <velt_sema::body::record_writes::Writes as velt_syntax::visit::Visit>::expr
+       0        0 |    53902     1848 |    14504      496  <velt_sema::ctx::Ctx>::has_literal_member
+       0        0 |    35725     1847 |    20296     1098  velt_sema::ownership::locked::links::sources::<velt_sema::ownership::locked::facts::Remembered>
+   12018     1230 |    19156     1843 |     3116      395  <core::iter::adapters::chain::Chain<core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<velt_sema::hir::DefId>, velt_sema::ownership::
+       0        0 |        1     1834 |        1      343  velt_sema::json::collect
+       0        0 |        0        0 |    19053     1832  <alloc::vec::Vec<velt_sema::defs::ThrowSrc> as velt_sema::units::codec::Codec>::dec
+     372      509 |      899     1822 |       72      167  velt_sema::collect::imports::resolve_imports
+    8306     1177 |    12569     1821 |     3641      514  <alloc::vec::Vec<velt_sema::defs::ParamSig> as core::clone::Clone>::clone
+    5022     1104 |     5890     1801 |     2127      665  <velt_sema::body::FnCx>::member
+       0        0 |      393      475 |     1004     1801  velt_sema::finalize::adt_def
+    5594     1289 |     6395     1790 |     2451      685  <velt_sema::body::FnCx>::field_access
+       0        0 |        1     1787 |        1      470  velt_sema::throws::infer::fixpoint
+       0        0 |        0        0 |        5     1784  velt_sema::body::lazy_std::live::roots::seed_units_named
+       0        0 |    24997     1705 |    25470     1778  velt_sema::ownership::local_async::types::carries_fn_in
+       0        0 |     5039     1769 |        0        0  velt_sema::body::lazy_std::stubs::fn_stub
+    6191      582 |    10281     1766 |     3136      434  <velt_sema::body::FnCx>::solve_slots
+       0        0 |        0        0 |    13884     1748  <alloc::vec::Vec<velt_sema::hir::Expr> as velt_sema::units::codec::Codec>::dec
+       0        0 |     4369      386 |    20071     1745  <hashbrown::map::HashMap<velt_sema::hir::DefId, velt_sema::module_state::facts::Facts, rustc_hash::FxBuildHasher>>::insert
+       0        0 |        0        0 |     3280     1744  <velt_sema::defs::GlobalSrc as velt_sema::units::codec::Codec>::dec
+       0        0 |        2     1654 |        2     1737  velt_sema::ownership::local_async::call_sites::forward
+       0        0 |        5     1735 |        4     1031  velt_sema::inst_sites::for_each_init_of
+   86667     1748 |    85444     1729 |    18991      384  <velt_sema::body::literal_hosts::Finder as velt_syntax::visit::Visit>::expr
+   40669     1712 |   123197     1728 |    46643      645  velt_sema::types::collect_params
+       1      322 |        2     1411 |        3     1709  <velt_sema::ownership::local_async::targets::Literals>::scan
+       0        0 |    25048      225 |    57548     1692  <velt_sema::ctx::def_table::DefTable<core::option::Option<velt_sema::hir::Def>>>::holds
+       0        0 |    69646     1685 |    21770      536  <velt_sema::body::lazy_std::live::walk::Guarded as velt_sema::visit_ref::Visit>::expr
+       0        0 |        0        0 |      250     1680  <std::collections::hash::set::HashSet<velt_sema::hir::DefId, rustc_hash::FxBuildHasher> as velt_sema::units::codec::Codec>::dec
+       0        0 |    71064     1678 |    36485     1417  velt_sema::shared_shapes::std_def
+       0        0 |    28857     1660 |    22956     1347  velt_sema::struct_tuples::stored_types
+       0        0 |        1      792 |        2     1649  velt_sema::collect::exports::import_targets
+       0        0 |        0        0 |    12367     1633  <velt_sema::hir::stmt::Block as velt_sema::units::codec::Codec>::dec
+       0        0 |    12245     1620 |     5383      695  velt_sema::visit_ref::block::<velt_sema::ownership::locked::summary::Walk<velt_sema::ownership::locked::facts::Remembered>>
+       0        0 |    82289     1619 |    24009      512  <velt_sema::body::FnCx>::per_branch_expr
+       0        0 |     6607     1609 |     5269     1453  <alloc::collections::btree::map::BTreeMap<_, _, _> as core::clone::Clone>::clone::clone_subtree::<usize, alloc::vec::Vec<(velt_common::Span, velt_sema
+       0        0 |    45774     1608 |    21296      768  <velt_sema::ownership::locked::dispatch::Dispatch>::resolve::{closure#0}
+       0        0 |    36182     1214 |    47727     1599  velt_sema::visit_ref::stmt::<velt_sema::ownership::local_async::targets::Scan>
+       0        0 |        0        0 |    10119     1595  <velt_sema::defs::FieldInfo as velt_sema::units::codec::Codec>::dec
+       0        0 |        1     1577 |        1      336  velt_sema::analysis::ownership_passes::{closure#12}
+     819      468 |     1096     1530 |     1078     1575  core::slice::sort::stable::drift::sort::<velt_sema::hir::DefId, <velt_sema::hir::DefId as core::cmp::PartialOrd>::lt>
+       0        0 |    21838     1574 |    21838     1574  <velt_sema::body::FnCx>::any_node_end
+       0        0 |        0        0 |    24716     1560  <velt_sema::hir::ops::Lit as velt_sema::units::codec::Codec>::dec
+   10777      728 |    12334     1548 |     4625      581  <velt_sema::body::FnCx>::dynamic_get
+       0        0 |    80765     1543 |    70846     1352  velt_sema::extra_keys::with_spreads::{closure#0}
+       0        0 |    47008     1542 |    28662     1042  <alloc::collections::btree::map::IntoIter<usize, velt_sema::moves::state::Captured>>::dying_next
+    9304     2371 |     6804     1541 |     2027      542  velt_sema::ownership::fn_values::borrowed_fn_locals
+       0        0 |        0        0 |        1     1534  <velt_sema::units::codec::frags::Frags>::read
+       0        0 |    31630     1521 |     7778      408  <velt_sema::body::FnCx>::holds_f32
+       0        0 |    37439     1519 |    10923      451  velt_sema::ownership::evidence::callback_of
+       0        0 |     4237     1515 |      780      283  velt_sema::body::recheck::leave
+       0        0 |    34718     1514 |    10661      479  velt_sema::body::guard_views::view_facts
+       0        0 |    79647     1513 |    24571      467  velt_sema::body::tuple_cast_reads::is_view
+       0        0 |        0        0 |    19316     1513  <alloc::vec::Vec<(velt_sema::hir::DefId, velt_sema::hir::TyId)> as velt_sema::units::codec::Codec>::dec
+   14220      836 |    27611     1503 |     2471      102  <velt_sema::types::Types>::primitive
+       6      950 |        6     1500 |        6      274  <std::collections::hash::map::HashMap<velt_sema::hir::DefId, usize, rustc_hash::FxBuildHasher> as core::iter::traits::collect::FromIterator<(velt_sema
+       0        0 |    12810     1492 |     3208      374  <velt_sema::body::FnCx>::arg_order::{closure#5}
+   30243     3846 |    41132     1481 |    13102      494  <velt_sema::ctx::Ctx>::match_ty
+       0        0 |     5726     1479 |     1593      426  <velt_sema::body::notes::Lists>::swap
+       0        0 |    45616     1478 |    14943      660  <velt_sema::moves::state::State>::overlaps
+    3066      261 |     9420     1478 |      351       62  velt_sema::collect::declare::bind
+       0        0 |        0        0 |       22     1477  velt_sema::body::lazy_std::live::units_walk::loaded::import_closure
+       0        0 |    32492     1471 |     9337      421  <velt_sema::body::FnCx>::union_bound_value
+   24808      730 |    47807     1471 |     8978      259  velt_sema::body::expr::ops::untyped
+  143007     8195 |    25198     1261 |    29579     1468  <velt_sema::hir::ExprKind as core::clone::Clone>::clone
+    4222      249 |     6648      704 |     1218     1466  velt_sema::ownership::exclusive::aliasing_params
+       0        0 |        0        0 |    13822     1450  <velt_sema::defs::Generics as velt_sema::units::codec::Codec>::dec
+       0        0 |    81518     1447 |    21279      377  velt_sema::ownership::many::check_many_threads::{closure#0}
+       0        0 |    90122     1446 |    88000     1411  velt_sema::readonly::erase::{closure#7}
+       0        0 |        2     1445 |        2      331  velt_sema::ownership::boundary::handed_from
+       0        0 |     8140     1438 |     7181      941  <alloc::vec::Vec<velt_sema::hir::local_def::LocalDef> as core::clone::Clone>::clone
+       1     1567 |        1     1424 |        1      935  velt_sema::weak_threads::check
+   20698      715 |    39789     1417 |     9786      350  <velt_sema::body::forward_consts::Walker>::expr
+       0        0 |     6269     1413 |     1605      442  <velt_sema::body::FnCx>::fn_call
+       0        0 |      151       15 |    14293     1404  <hashbrown::map::HashMap<velt_common::Span, velt_sema::hir::fresh::FnShape, rustc_hash::FxBuildHasher>>::insert
+       0        0 |    28992     1404 |     8220      386  <core::slice::iter::Iter<usize> as core::iter::traits::double_ended::DoubleEndedIterator>::try_rfold::<usize, &mut core::iter::traits::iterator::Itera
+       0        0 |     2803      265 |    14822     1399  <hashbrown::map::HashMap<velt_common::Span, velt_sema::hir::fresh::FnShape, std::hash::random::RandomState>>::insert
+       0        0 |        0        0 |    17976     1399  <alloc::vec::Vec<(alloc::string::String, velt_common::Span)> as velt_sema::units::codec::Codec>::dec
+       0        0 |   244546     1398 |    63829      378  velt_sema::assigned_fields::assigned_in::{closure#0}
+    7947      341 |    32979     1397 |     9178      533  <velt_sema::ctx::Ctx>::lookup_item
+    6560      322 |     8919     1388 |     2668      421  <velt_sema::body::FnCx>::test_operand
+    5794      756 |     9787     1374 |     2606      401  <velt_sema::body::FnCx>::narrow_state
+   14481     1793 |    11441     1366 |     3200      353  <velt_sema::body::FnCx>::lit
+       0        0 |        0        0 |    18454     1362  <velt_sema::hir::local_def::LocalDef as velt_sema::units::codec::Codec>::dec
+   16902      886 |    28147     1354 |     7959      390  <velt_sema::body::FnCx>::param_site
+       0        0 |    21256     1346 |     5955      392  core::ptr::drop_glue::<velt_sema::body::scopes::Scope>
+   28189     1110 |    32645     1343 |     9378      385  <velt_sema::body::FnCx>::fn_bound_value
+       0        0 |        0        0 |    15591     1342  <velt_sema::hir::stmt::StmtKind as velt_sema::units::codec::Codec>::dec
+       0        0 |    26821     1336 |    21913     1108  velt_sema::ownership::locked::regions::children
+       0        0 |        0        0 |    16792     1324  velt_sema::visit_ref::expr::<velt_sema::ownership::locked::summary::Walk<velt_sema::ownership::locked::facts::TypeFacts>>
+       0        0 |    13727     1320 |    11628     1165  <hashbrown::map::HashMap<&str, velt_sema::hir::DefId, rustc_hash::FxBuildHasher>>::get::<str>
+    3086      602 |     5426     1058 |     6736     1314  core::slice::sort::shared::smallsort::sort8_stable::<velt_sema::hir::TyId, <[velt_sema::hir::TyId]>::sort_by_key<u32, <velt_sema::ownership::local_asy
+   16826      885 |    25512     1308 |     7157      378  <velt_sema::body::FnCx>::site_of_value
+       0        0 |        0        0 |     2893     1302  <velt_sema::body::lazy_std::live::Walk as velt_sema::units::codec::Codec>::dec
+       0        0 |    22380     1282 |    22762     1302  <hashbrown::raw::RawTable<((velt_sema::hir::TyId, bool), ())>>::reserve_rehash::<hashbrown::map::make_hasher<(velt_sema::hir::TyId, bool), (), rustc_h
+    6094      547 |     8390     1296 |     1906      310  <velt_sema::ownership::exclusive::let_borrow::Lets>::scan
+       0        0 |    30894     1296 |     8322      368  <alloc::vec::Vec<velt_sema::ownership::exclusive::uses::Use> as core::clone::Clone>::clone
+       0        0 |        0        0 |    17343     1292  <alloc::vec::Vec<alloc::string::String> as velt_sema::units::codec::Codec>::dec
+       0        0 |    13900     1278 |    10233      867  <velt_sema::ownership::locked::summary::Walk<velt_sema::ownership::locked::facts::Remembered>>::add_alias
+       0        0 |     8329     1277 |     4072      545  <velt_sema::ownership::locked::links::Links<velt_sema::hir::LocalId>>::given
+       0        0 |        0        0 |    12156     1276  <alloc::vec::Vec<velt_sema::defs::ParamSig> as velt_sema::units::codec::Codec>::dec
+       0        0 |     4667     1271 |      703      252  velt_sema::body::lazy_std::live::walk::walk_code
+       2     5095 |        3      648 |       18     1271  velt_sema::body::lazy_std::reach
+       0        0 |    32551     1269 |     9342      364  <velt_sema::body::FnCx>::set_as_fns
+       0        0 |    29273     1267 |     8437      597  <velt_sema::moves::Moves>::kept_borrows
+       0        0 |     7578     1261 |     2766      436  velt_sema::ownership::locked::summary::unknown_flows::<velt_sema::hir::Expr>
+    5005      870 |     6952     1093 |     7082     1260  <velt_sema::ownership::local_async::graph::Walk>::pass_to_params
+   10350      923 |    15640     1260 |     4256      358  <velt_sema::ownership::exclusive::uses::Collector>::direct
+       0        0 |    16780     1259 |    14000     1090  velt_sema::visit_ref::block::<velt_sema::replaced_holders::implicit::weak_entries::Find>
+       0        0 |    44032     1256 |    12139      347  <velt_sema::body::FnCx>::open_held
+       0        0 |    13573     1253 |    12269     1010  velt_sema::struct_tuples::carry::read
+    4232      686 |    13441     1252 |     4938      320  core::ptr::drop_glue::<velt_sema::nested_closures::scan::Scan>
+       0        0 |   119622     1250 |    65134      591  <velt_sema::types::Types>::subst
+    3367      353 |     4736     1248 |      980      257  core::ptr::drop_glue::<velt_sema::body::FnCx>
+       0        0 |    14530     1247 |     1989      350  velt_sema::body::once_errors::field_defaults
+       0        0 |    44069     1244 |    13996      396  <velt_sema::body::FnCx>::is_never_param
+       0        0 |        0        0 |    16910     1241  <velt_sema::defs::ParamSig as velt_sema::units::codec::Codec>::dec
+    4866     1093 |     8011     1238 |     2793      515  <velt_sema::body::FnCx>::fn_callable
+    2923      885 |     3450     1234 |     1919      718  <velt_sema::body::FnCx>::member_call

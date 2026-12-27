@@ -1,0 +1,316 @@
+ Ir 4187M I1mr 75.5M D1 64.8M Bm 50.3M functions 10880
+   2931k  3.9%  Ir    31.3M  Bm    245k  <velt_sema::body::FnCx>::expr
+   2590k  3.4%  Ir    23.4M  Bm    445k  <velt_sema::body::FnCx>::args_in_rounds
+   1857k  2.5%  Ir    17.3M  Bm    367k  <velt_sema::body::FnCx>::check_call
+   1351k  1.8%  Ir    16.7M  Bm    216k  <velt_sema::body::FnCx>::expr::{closure#2}
+   1312k  1.7%  Ir     9.5M  Bm     72k  <velt_sema::body::FnCx>::local_expr
+   1099k  1.5%  Ir    11.5M  Bm     37k  <velt_sema::body::FnCx>::try_coerce_as_is
+   1087k  1.4%  Ir    12.7M  Bm     40k  <velt_sema::body::FnCx>::try_coerce_value
+    740k  1.0%  Ir     6.2M  Bm     66k  <velt_sema::body::FnCx>::binary_checked
+    712k  0.9%  Ir     6.0M  Bm     71k  <velt_sema::body::FnCx>::binary
+    709k  0.9%  Ir     5.3M  Bm    212k  velt_sema::body::driver::check_fn
+    630k  0.8%  Ir     6.1M  Bm     83k  <velt_sema::body::FnCx>::ident_expr
+    574k  0.8%  Ir     4.1M  Bm     54k  <velt_sema::body::frame::Frame as core::clone::Clone>::clone
+    538k  0.7%  Ir     2.6M  Bm     70k  core::ptr::drop_glue::<velt_sema::body::frame::Frame>
+    513k  0.7%  Ir     3.6M  Bm    102k  <velt_sema::body::FnCx>::simple_decl
+    481k  0.6%  Ir   186.1M  Bm   2574k  __memcpy_avx_unaligned_erms
+    464k  0.6%  Ir     3.5M  Bm     99k  <velt_sema::body::FnCx>::stmt
+    402k  0.5%  Ir     3.1M  Bm    107k  <velt_sema::body::FnCx>::stmts_in_scope
+    384k  0.5%  Ir     2.3M  Bm     71k  <velt_sema::body::FnCx>::call_unnoted
+    383k  0.5%  Ir    50.1M  Bm    406k  <alloc::raw_vec::RawVecInner>::finish_grow
+    383k  0.5%  Ir     3.0M  Bm      4k  <velt_sema::body::frame::Frame>::new
+    377k  0.5%  Ir     5.1M  Bm     16k  <velt_sema::ctx::Ctx>::mentions_err_var
+    364k  0.5%  Ir    40.4M  Bm    329k  <hashbrown::map::HashMap<alloc::string::String, velt_sema::hir::LocalId, rustc_hash::FxBuildHasher>>::get::<str>
+    359k  0.5%  Ir     3.0M  Bm     68k  <velt_vir::lower::FnLower>::call_def
+    348k  0.5%  Ir    14.2M  Bm    132k  _mi_malloc_generic
+    340k  0.5%  Ir     3.0M  Bm     22k  <velt_sema::body::FnCx>::member_value
+    336k  0.4%  Ir     9.8M  Bm    142k  <velt_vir::lower::FnLower>::expr
+    316k  0.4%  Ir     7.5M  Bm    136k  <velt_sema::ctx::Ctx>::is_copy_depth
+    297k  0.4%  Ir     2.7M  Bm      3k  <velt_sema::body::FnCx>::missing_in_call
+    287k  0.4%  Ir     3.2M  Bm     67k  <velt_sema::body::FnCx>::fresh_depth
+    285k  0.4%  Ir     2.3M  Bm     58k  <velt_sema::body::FnCx>::method_call_at
+    284k  0.4%  Ir    13.1M  Bm    134k  <velt_vir::lower::FnLower>::into_parts
+    277k  0.4%  Ir     4.5M  Bm     60k  <velt_vir::lower::FnLower>::call_known
+    276k  0.4%  Ir     3.1M  Bm      3k  <velt_sema::body::FnCx>::try_coerce
+    272k  0.4%  Ir     2.1M  Bm     10k  <velt_sema::body::FnCx>::new
+    270k  0.4%  Ir     2.3M  Bm     12k  <velt_sema::body::FnCx>::is_std_api_value
+    268k  0.4%  Ir     2.5M  Bm     47k  <velt_vir::lower::FnLower>::lower_args
+    260k  0.3%  Ir     1.2M  Bm     43k  core::ptr::drop_glue::<velt_sema::body::FnCx>
+    258k  0.3%  Ir    25.6M  Bm    342k  <velt_sema::hir::TyKind as core::clone::Clone>::clone
+    254k  0.3%  Ir     3.0M  Bm     28k  <velt_sema::body::FnCx>::try_coerce_typed
+    253k  0.3%  Ir     2.8M  Bm     43k  velt_sema::body::recheck::drop_notes
+    251k  0.3%  Ir     1.8M  Bm     20k  <velt_sema::ctx::Ctx>::has_literal_member
+    250k  0.3%  Ir     2.4M  Bm     37k  <velt_sema::body::FnCx>::note_refused_read
+    250k  0.3%  Ir     2.1M  Bm     49k  <velt_sema::body::FnCx>::call
+    244k  0.3%  Ir     3.0M  Bm     49k  velt_sema::body::driver::ensure_body
+    243k  0.3%  Ir     5.5M  Bm     74k  <velt_sema::ctx::Ctx>::match_pair
+    242k  0.3%  Ir    10.4M  Bm     52k  <velt_sema::hir::table::TyTable>::intern
+    241k  0.3%  Ir    35.6M  Bm    503k  __memcmp_avx2_movbe
+    230k  0.3%  Ir     8.4M  Bm     23k  <velt_sema::ctx::Ctx>::canon_depth
+    230k  0.3%  Ir     5.2M  Bm     24k  <velt_sema::body::FnCx>::written_out
+    225k  0.3%  Ir     1.8M  Bm     19k  <velt_sema::body::FnCx>::member
+    225k  0.3%  Ir    20.7M  Bm     93k  mi_theap_malloc_zero_aligned_at_generic
+    225k  0.3%  Ir     2.1M  Bm     58k  <velt_vir::lower::FnLower>::lower_fn
+    224k  0.3%  Ir     3.2M  Bm      7k  <velt_sema::body::FnCx>::collapse_option
+    222k  0.3%  Ir    10.0M  Bm     49k  <velt_sema::hir::table::TyTable>::payload
+    219k  0.3%  Ir    17.9M  Bm     65k  <hashbrown::raw::RawTableInner>::fallible_with_capacity::<alloc::alloc::Global>
+    217k  0.3%  Ir     2.3M  Bm     44k  <velt_sema::body::FnCx>::widening_name
+    214k  0.3%  Ir    12.4M  Bm     42k  <core::str::pattern::StrSearcher>::new
+    210k  0.3%  Ir     1.9M  Bm      8k  <velt_sema::body::FnCx>::coerce
+    209k  0.3%  Ir    14.5M  Bm     25k  mi_theap_malloc_zero_aligned_at_overalloc
+    209k  0.3%  Ir     1.8M  Bm     30k  <velt_sema::body::FnCx>::solve_slots
+    208k  0.3%  Ir     2.4M  Bm     41k  <velt_sema::body::FnCx>::narrowed_to_nothing
+    207k  0.3%  Ir    34.9M  Bm    110k  _mi_theap_realloc_zero
+    202k  0.3%  Ir     2.3M  Bm     22k  <velt_sema::body::FnCx>::downcast_narrowed
+    200k  0.3%  Ir     1.9M  Bm     19k  <velt_sema::body::FnCx>::lookup_local
+    199k  0.3%  Ir     4.6M  Bm    111k  <velt_sema::hir::TyKind as core::cmp::PartialEq>::eq
+    198k  0.3%  Ir     2.8M  Bm      4k  <velt_sema::body::FnCx>::after_receiver
+    198k  0.3%  Ir     3.1M  Bm      1k  <velt_sema::body::FnCx>::flatten_hidden_nothings
+    196k  0.3%  Ir     7.6M  Bm    136k  velt_sema::ownership::infer::fixpoint
+    195k  0.3%  Ir     1.4M  Bm     30k  <velt_sema::body::FnCx>::fn_call
+    191k  0.3%  Ir     2.8M  Bm     54k  <velt_sema::body::FnCx>::note_key_uses
+    189k  0.2%  Ir     1.8M  Bm     10k  <velt_sema::body::FnCx>::field_access
+    189k  0.2%  Ir    18.9M  Bm    175k  alloc::fmt::format::format_inner
+    188k  0.2%  Ir     5.7M  Bm     99k  <velt_sema::ctx::Ctx>::resolve_form
+    180k  0.2%  Ir     2.7M  Bm      1k  <velt_sema::body::FnCx>::std_number
+    178k  0.2%  Ir     5.9M  Bm    144k  mi_page_queue_find_free_ex
+    174k  0.2%  Ir     1.6M  Bm     27k  <velt_vir::lower::FnLower>::call_value
+    174k  0.2%  Ir     1.5M  Bm     17k  velt_sema::body::recheck::leave
+    173k  0.2%  Ir     1.2M  Bm     23k  <velt_sema::body::FnCx>::member_call
+    171k  0.2%  Ir     3.9M  Bm     82k  velt_sema::body::expr::kept_casts::tested_operand
+    170k  0.2%  Ir     1.4M  Bm     33k  <velt_sema::body::FnCx>::lit
+    167k  0.2%  Ir    16.1M  Bm    108k  mi_realloc_aligned
+    164k  0.2%  Ir     2.1M  Bm     18k  <velt_sema::body::FnCx>::primitive_bound
+    162k  0.2%  Ir    19.8M  Bm    518k  core::fmt::write
+    160k  0.2%  Ir    50.1M  Bm    107k  _mi_page_malloc_zero
+    159k  0.2%  Ir     1.6M  Bm     15k  <velt_vir::lower::cx::Cx>::build_now
+    159k  0.2%  Ir     5.3M  Bm    108k  <velt_sema::hir::TyKind as core::hash::Hash>::hash::<rustc_hash::FxHasher>
+    156k  0.2%  Ir    15.0M  Bm    116k  <velt_sema::ctx::Ctx>::union_def
+    154k  0.2%  Ir     2.2M  Bm      4k  <velt_sema::body::notes::Noted>::take
+    154k  0.2%  Ir     1.9M  Bm     48k  <velt_vir::lower::FnLower>::consume
+    154k  0.2%  Ir     1.2M  Bm     27k  <velt_sema::body::FnCx>::fn_callable
+    151k  0.2%  Ir     1.5M  Bm     28k  <velt_sema::body::FnCx>::holds_f32
+    141k  0.2%  Ir     4.0M  Bm     11k  <velt_sema::ctx::Ctx>::subst
+    139k  0.2%  Ir   104.8M  Bm    223k  mi_free
+    138k  0.2%  Ir     1.2M  Bm      5k  <velt_sema::body::FnCx>::callback_adapter
+    136k  0.2%  Ir     1.4M  Bm     26k  <velt_sema::body::FnCx>::test_operand
+    135k  0.2%  Ir     4.4M  Bm     59k  <velt_sema::types::Types>::map_in
+    135k  0.2%  Ir     1.1M  Bm      8k  <velt_sema::ctx::Ctx>::subst_known
+    135k  0.2%  Ir     1.1M  Bm     12k  <velt_sema::defs::FnInfo as core::clone::Clone>::clone
+    133k  0.2%  Ir     8.0M  Bm    115k  _mi_theap_malloc_zero
+    131k  0.2%  Ir     2.3M  Bm     13k  <velt_sema::body::FnCx>::note_assigning
+    131k  0.2%  Ir     0.9M  Bm      1k  <velt_vir::lower::FnLower>::bare
+    130k  0.2%  Ir     1.2M  Bm     30k  <velt_sema::body::FnCx>::def_method_call
+    129k  0.2%  Ir     2.3M  Bm      2k  <velt_sema::body::FnCx>::any_node
+    129k  0.2%  Ir    14.8M  Bm     18k  <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+    128k  0.2%  Ir     1.1M  Bm     11k  <velt_sema::body::FnCx>::method_call_on
+    126k  0.2%  Ir    88.3M  Bm    570k  mi_theap_malloc_aligned
+    124k  0.2%  Ir     3.9M  Bm      5k  mi_good_size
+    123k  0.2%  Ir    19.7M  Bm     87k  __memset_avx2_unaligned_erms
+    122k  0.2%  Ir     1.0M  Bm     36k  <velt_sema::body::FnCx>::cast_narrowed
+    120k  0.2%  Ir     0.7M  Bm      9k  <velt_sema::body::FnCx>::args_told_apart::<<velt_sema::body::FnCx>::check_call::{closure#7}>
+    119k  0.2%  Ir     1.5M  Bm     18k  <velt_sema::body::notes::Lists>::swap
+    119k  0.2%  Ir     0.8M  Bm      3k  <velt_sema::body::FnCx>::untyped_use
+    116k  0.2%  Ir     1.6M  Bm      8k  <velt_vir::lower::cx::Cx>::func_in
+    116k  0.2%  Ir     1.2M  Bm     19k  <velt_vir::lower::FnLower>::stmt
+    115k  0.2%  Ir     1.8M  Bm     31k  <alloc::vec::Vec<velt_sema::defs::ParamSig> as core::clone::Clone>::clone
+    115k  0.2%  Ir     0.9M  Bm      9k  <velt_sema::body::FnCx>::without_namespace
+    113k  0.1%  Ir     7.2M  Bm     91k  <velt_sema::ownership::exclusive::Checker>::check_call
+    113k  0.1%  Ir     1.0M  Bm     19k  <velt_sema::body::FnCx>::late_const_decl
+    112k  0.1%  Ir     1.2M  Bm      5k  <velt_sema::body::FnCx>::generic_key_string
+    112k  0.1%  Ir     0.9M  Bm     17k  velt_sema::body::driver::ensure_global
+    111k  0.1%  Ir     0.8M  Bm      4k  <velt_sema::body::FnCx>::kind_name_value
+    110k  0.1%  Ir     1.0M  Bm      6k  <velt_sema::body::FnCx>::check_call::{closure#7}
+    110k  0.1%  Ir     0.7M  Bm     22k  <velt_sema::body::FnCx>::call_throws
+    109k  0.1%  Ir     0.8M  Bm     15k  <velt_sema::body::FnCx>::place_assign
+    109k  0.1%  Ir     1.2M  Bm     19k  <velt_sema::body::FnCx>::string_read
+    108k  0.1%  Ir     0.7M  Bm     26k  <velt_sema::body::FnCx>::var_decl
+    108k  0.1%  Ir    13.0M  Bm    158k  mi_bin
+    108k  0.1%  Ir     1.5M  Bm      2k  <velt_sema::body::FnCx>::dynamic_get
+    106k  0.1%  Ir     1.3M  Bm     39k  core::ptr::drop_glue::<velt_sema::body::scopes::Scope>
+    106k  0.1%  Ir     1.4M  Bm      7k  <velt_sema::body::FnCx>::param_site
+    105k  0.1%  Ir     2.6M  Bm     40k  <velt_sema::body::FnCx>::named_local
+    104k  0.1%  Ir     0.8M  Bm     16k  <velt_sema::body::FnCx>::assign_target
+    103k  0.1%  Ir     1.5M  Bm      0k  <velt_sema::body::FnCx>::union_bound_value
+    103k  0.1%  Ir     1.5M  Bm      6k  <velt_sema::ctx::Ctx>::match_ty
+    103k  0.1%  Ir     1.1M  Bm      0k  <velt_sema::body::FnCx>::primitive_bound_value
+    103k  0.1%  Ir     1.3M  Bm     31k  <velt_sema::body::FnCx>::site_of_value
+    101k  0.1%  Ir     3.2M  Bm     30k  <velt_sema::ctx::Ctx>::class_of
+    100k  0.1%  Ir     1.6M  Bm      6k  <velt_sema::body::FnCx>::any_node_end
+     99k  0.1%  Ir     0.7M  Bm     22k  <velt_sema::body::FnCx>::cast
+     97k  0.1%  Ir     3.3M  Bm     12k  <core::fmt::Formatter>::pad
+     97k  0.1%  Ir     0.6M  Bm      8k  <velt_sema::body::FnCx>::expr_kind::{closure#2}
+     96k  0.1%  Ir     2.4M  Bm     22k  <velt_sema::ctx::Ctx>::record_view
+     95k  0.1%  Ir     0.7M  Bm     20k  <velt_sema::body::FnCx>::expr_stmt
+     95k  0.1%  Ir     1.4M  Bm     23k  <velt_sema::body::FnCx>::narrow_state
+     95k  0.1%  Ir     0.5M  Bm     20k  velt_sema::body::returns::ret_of
+     95k  0.1%  Ir     1.7M  Bm     39k  velt_sema::body::guard_views::view_facts
+     95k  0.1%  Ir     0.7M  Bm     10k  <velt_sema::body::FnCx>::operands_hinted
+     94k  0.1%  Ir    29.2M  Bm    201k  <hashbrown::map::HashMap<velt_sema::hir::TyId, (), rustc_hash::FxBuildHasher>>::insert
+     93k  0.1%  Ir     2.6M  Bm     42k  <core::iter::adapters::cloned::Cloned<core::iter::adapters::filter::Filter<core::iter::adapters::chain::Chain<core::iter
+     93k  0.1%  Ir     1.3M  Bm      3k  <velt_sema::body::FnCx>::open_held
+     92k  0.1%  Ir     0.9M  Bm      7k  <velt_sema::body::FnCx>::pop_scope
+     92k  0.1%  Ir     0.8M  Bm     13k  <velt_vir::lower::FnLower>::block_stmts
+     92k  0.1%  Ir     0.7M  Bm     20k  <velt_sema::body::FnCx>::ternary
+     91k  0.1%  Ir     1.2M  Bm      5k  <velt_sema::body::FnCx>::flat_type
+     89k  0.1%  Ir     1.1M  Bm     28k  <velt_vir::lower::FnLower>::lower_body
+     89k  0.1%  Ir     0.8M  Bm     17k  <velt_sema::body::FnCx>::wrapper_errors
+     88k  0.1%  Ir     0.5M  Bm      0k  <velt_sema::body::FnCx>::rec_local
+     87k  0.1%  Ir     4.2M  Bm     39k  <velt_vir::lower::cx::Cx>::boxed
+     86k  0.1%  Ir     3.1M  Bm     17k  <velt_sema::types::Types>::intern
+     86k  0.1%  Ir     1.3M  Bm      0k  <velt_sema::body::FnCx>::set_as_fns
+     86k  0.1%  Ir     1.3M  Bm      1k  <velt_sema::body::FnCx>::fn_bound_value
+     86k  0.1%  Ir    18.2M  Bm     99k  <alloc::string::String as core::fmt::Write>::write_str
+     85k  0.1%  Ir     0.6M  Bm     11k  <velt_vir::lower::FnLower>::field_expr
+     85k  0.1%  Ir     0.7M  Bm     19k  <velt_sema::body::FnCx>::iface_nested_write
+     85k  0.1%  Ir     1.7M  Bm     18k  <velt_vir::lower::FnLower>::pop_scope
+     85k  0.1%  Ir     8.4M  Bm     50k  <velt_sema::ctx::Ctx>::fn_info
+     84k  0.1%  Ir     6.1M  Bm     24k  <velt_sema::ctx::Ctx>::union_members
+     83k  0.1%  Ir     2.9M  Bm     22k  velt_sema::collect::sigs::fill_sig
+     83k  0.1%  Ir    69.8M  Bm    444k  <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+     82k  0.1%  Ir     1.6M  Bm     14k  <velt_sema::body::FnCx>::per_branch_expr
+     82k  0.1%  Ir     0.5M  Bm     13k  <velt_sema::body::FnCx>::copy_init
+     80k  0.1%  Ir     1.1M  Bm     13k  <velt_sema::body::FnCx>::resolve_method
+     79k  0.1%  Ir     0.7M  Bm     12k  <velt_sema::body::FnCx>::rejects_through_promise
+     78k  0.1%  Ir     3.2M  Bm     35k  velt_sema::ownership::exclusive::check_exclusive
+     78k  0.1%  Ir     0.8M  Bm      8k  <velt_sema::body::FnCx>::flow_into
+     77k  0.1%  Ir     1.5M  Bm     33k  velt_sema::body::expr::ops::untyped
+     77k  0.1%  Ir     8.1M  Bm    110k  <velt_vir::lower::cx::Cx>::ty
+     77k  0.1%  Ir     1.4M  Bm     22k  <velt_sema::ctx::Ctx>::lookup_item
+     76k  0.1%  Ir     0.5M  Bm      9k  <velt_sema::body::FnCx>::assign_as
+     76k  0.1%  Ir     0.7M  Bm     12k  <velt_sema::ctx::Ctx>::is_function_ty
+     75k  0.1%  Ir     0.5M  Bm      3k  <velt_sema::body::FnCx>::named_call
+     74k  0.1%  Ir     0.6M  Bm     14k  <velt_sema::body::FnCx>::bigint_beside_any
+     73k  0.1%  Ir     0.9M  Bm     11k  <velt_sema::ctx::Ctx>::enum_base
+     73k  0.1%  Ir     0.8M  Bm      5k  <velt_vir::lower::FnLower>::binop
+     73k  0.1%  Ir     1.0M  Bm     19k  <velt_sema::body::FnCx>::narrowing
+     73k  0.1%  Ir     0.7M  Bm      7k  <velt_sema::body::FnCx>::is_unsure_copy
+     72k  0.1%  Ir     0.6M  Bm     14k  <velt_sema::body::FnCx>::throw_src_shown
+     71k  0.1%  Ir     0.5M  Bm     12k  <velt_sema::types::Types>::subst_branded
+     70k  0.1%  Ir     4.4M  Bm     44k  <velt_vir::lower::cx::Cx>::adt_field_tys
+     70k  0.1%  Ir     1.0M  Bm      9k  <velt_vir::lower::cx::Cx>::in_mode
+     70k  0.1%  Ir     0.7M  Bm     13k  <velt_sema::body::FnCx>::narrowed_variants
+     70k  0.1%  Ir     0.8M  Bm      8k  <velt_sema::body::FnCx>::left_out_slots
+     70k  0.1%  Ir     1.3M  Bm     14k  <hashbrown::map::HashMap<&str, velt_sema::hir::DefId, rustc_hash::FxBuildHasher>>::get::<str>
+     69k  0.1%  Ir     1.2M  Bm      7k  <velt_sema::body::FnCx>::unbrand
+     69k  0.1%  Ir     0.6M  Bm      1k  <velt_sema::body::FnCx>::mix_numbers
+     69k  0.1%  Ir     3.9M  Bm      2k  <velt_sema::ctx::Ctx>::prelude_adt
+     69k  0.1%  Ir     0.5M  Bm      8k  <velt_sema::body::FnCx>::dynamic_method_call_plain
+     67k  0.1%  Ir     0.6M  Bm     20k  <velt_sema::body::FnCx>::stmts_into
+     67k  0.1%  Ir     0.5M  Bm     16k  <velt_sema::body::FnCx>::fn_target
+     66k  0.1%  Ir     0.9M  Bm     23k  velt_common::std_hooks::text_faults::is_text_fault
+     66k  0.1%  Ir     1.2M  Bm     15k  <velt_sema::ctx::Ctx>::decl_site
+     66k  0.1%  Ir     0.4M  Bm     11k  <velt_sema::body::FnCx>::returned
+     65k  0.1%  Ir     2.2M  Bm     30k  <velt_sema::body::FnCx>::never_at
+     65k  0.1%  Ir     1.4M  Bm     15k  <core::slice::iter::Iter<usize> as core::iter::traits::double_ended::DoubleEndedIterator>::try_rfold::<usize, &mut core:
+     65k  0.1%  Ir     2.0M  Bm     16k  <alloc::vec::Vec<alloc::string::String> as core::clone::Clone>::clone
+     64k  0.1%  Ir     0.8M  Bm      7k  <velt_vir::lower::FnLower>::lit
+     64k  0.1%  Ir     1.1M  Bm     14k  <velt_sema::body::FnCx>::member_path
+     64k  0.1%  Ir     2.1M  Bm     15k  <velt_sema::ctx::Ctx>::lookup_type_item_at
+     64k  0.1%  Ir     0.5M  Bm     26k  core::ptr::drop_glue::<velt_sema::body::expr::callable::Callable>
+     64k  0.1%  Ir     0.6M  Bm      5k  <velt_sema::body::FnCx>::json_value_operands
+     63k  0.1%  Ir     1.0M  Bm     14k  velt_sema::body::moved_const::copied_value
+     63k  0.1%  Ir     8.0M  Bm     99k  velt_sema::ownership::patch::patch_calls::{closure#0}
+     63k  0.1%  Ir     0.6M  Bm     18k  <velt_loader::Loader>::import_anew
+     63k  0.1%  Ir     5.0M  Bm     49k  <velt_vir::lower::FnLower>::terminate
+     63k  0.1%  Ir     0.7M  Bm      1k  <velt_sema::body::FnCx>::f32_places
+     62k  0.1%  Ir     0.9M  Bm     19k  <hashbrown::map::HashMap<alloc::string::String, velt_sema::hir::LocalId, rustc_hash::FxBuildHasher>>::insert
+     62k  0.1%  Ir     2.4M  Bm     30k  <velt_sema::ctx::Ctx>::field_of
+     62k  0.1%  Ir     0.5M  Bm     16k  <velt_sema::body::FnCx>::logical_operands
+     62k  0.1%  Ir     1.7M  Bm     28k  velt_sema::types::collect_params
+     62k  0.1%  Ir     0.3M  Bm      1k  <hashbrown::map::HashMap<alloc::string::String, velt_common::Span, rustc_hash::FxBuildHasher>>::get::<alloc::string::Str
+     62k  0.1%  Ir     0.5M  Bm     13k  <velt_sema::body::FnCx>::expand_spreads
+     61k  0.1%  Ir     0.8M  Bm      2k  <velt_sema::body::FnCx>::routed_param_arg
+     61k  0.1%  Ir     0.5M  Bm      9k  <velt_sema::body::FnCx>::assign_as::{closure#0}
+     61k  0.1%  Ir     0.5M  Bm     12k  <velt_vir::lower::FnLower>::expr_m2
+     60k  0.1%  Ir     0.8M  Bm     27k  <velt_sema::body::FnCx>::ask_values
+     60k  0.1%  Ir     0.6M  Bm      5k  <velt_sema::body::FnCx>::per_use_fn
+     60k  0.1%  Ir     8.0M  Bm     54k  mi_theap_umalloc
+     60k  0.1%  Ir     0.5M  Bm      6k  <velt_sema::body::FnCx>::open_error_slots
+     59k  0.1%  Ir    11.8M  Bm    181k  <velt_sema::ownership::evidence::Collector as velt_sema::visit::VisitMut>::expr
+     59k  0.1%  Ir     0.7M  Bm     17k  <velt_loader::Loader>::add
+     59k  0.1%  Ir     0.5M  Bm      6k  <velt_vir::lower::FnLower>::finish
+     58k  0.1%  Ir     1.2M  Bm      9k  <velt_sema::body::FnCx>::is_never_param
+     58k  0.1%  Ir     0.9M  Bm      9k  <velt_sema::ctx::Ctx>::lookup_item_at
+     58k  0.1%  Ir     1.4M  Bm      3k  <velt_sema::ctx::def_table::DefTable<velt_sema::defs::DefInfo>>::fill
+     58k  0.1%  Ir     0.7M  Bm     10k  <velt_sema::body::FnCx>::trusted_value
+     58k  0.1%  Ir     0.6M  Bm     18k  <velt_vir::lower::FnLower>::part_moves_read_later
+     57k  0.1%  Ir     1.1M  Bm     13k  <velt_sema::body::FnCx>::never_slots
+     57k  0.1%  Ir     1.2M  Bm     11k  <velt_vir::lower::cx::Cx>::find_tracked
+     57k  0.1%  Ir     1.2M  Bm     19k  <velt_sema::body::FnCx>::local_hides
+     57k  0.1%  Ir     0.3M  Bm      2k  velt_sema::body::expr::tuple_rest_lit::holds_literal
+     57k  0.1%  Ir     0.6M  Bm     20k  <velt_sema::body::FnCx>::narrow
+     57k  0.1%  Ir     0.7M  Bm     14k  <velt_sema::body::FnCx>::eq_facts
+     56k  0.1%  Ir     0.9M  Bm      0k  _mi_bin
+     56k  0.1%  Ir    47.6M  Bm    957k  <velt_vir::verify::FnCheck>::run
+     56k  0.1%  Ir     2.8M  Bm     36k  <velt_vir::lower::FnLower>::new_block
+     56k  0.1%  Ir     0.7M  Bm      8k  <velt_sema::body::FnCx>::dynamic_receiver
+     56k  0.1%  Ir     1.1M  Bm     11k  <velt_sema::body::FnCx>::adt_of
+     55k  0.1%  Ir     0.5M  Bm      3k  core::ptr::drop_glue::<velt_sema::body::notes::Lists>
+     55k  0.1%  Ir     0.7M  Bm     13k  core::ptr::drop_glue::<velt_sema::resolve::TyEnv>
+     55k  0.1%  Ir     0.9M  Bm      6k  <velt_vir::lower::cx::Cx>::generated_instance
+     54k  0.1%  Ir     0.8M  Bm     19k  <velt_vir::lower::FnLower>::later_each
+     54k  0.1%  Ir     4.9M  Bm     46k  <hashbrown::raw::RawTable<(alloc::string::String, bool)>>::reserve_rehash::<hashbrown::map::make_hasher<alloc::string::S
+     54k  0.1%  Ir    10.5M  Bm    238k  core::ptr::drop_glue::<velt_sema::hir::TyKind>
+     53k  0.1%  Ir     2.0M  Bm     25k  <velt_sema::ctx::Ctx>::union_with
+     53k  0.1%  Ir     0.5M  Bm     16k  <velt_sema::body::FnCx>::decl_keeping_arms
+     53k  0.1%  Ir     0.9M  Bm     21k  <velt_vir::lower::work::Work as core::hash::Hash>::hash::<rustc_hash::FxHasher>
+     53k  0.1%  Ir     3.2M  Bm     71k  velt_vir::lower::never_operand::operands
+     52k  0.1%  Ir     0.6M  Bm     48k  ???
+     52k  0.1%  Ir     0.4M  Bm     10k  <alloc::vec::Vec<velt_sema::hir::TyId> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<velt_sema::hir::TyId, co
+     52k  0.1%  Ir     0.7M  Bm     23k  <velt_sema::body::FnCx>::bare_nothing_for
+     52k  0.1%  Ir     0.4M  Bm      2k  <velt_sema::body::FnCx>::is_three_state
+     52k  0.1%  Ir     3.9M  Bm      0k  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&velt_sema::hir::TyId>
+     51k  0.1%  Ir     0.7M  Bm      6k  <velt_sema::body::FnCx>::receiver_expr
+     51k  0.1%  Ir     0.3M  Bm      2k  <core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::ops::range::Range<usize>, <velt_sema::body::F
+     51k  0.1%  Ir    11.2M  Bm     17k  <velt_vir::lower::cx::Cx>::find_canon
+     51k  0.1%  Ir     5.1M  Bm     50k  <velt_vir::lower::FnLower>::push_stmt
+     51k  0.1%  Ir     0.4M  Bm      9k  <velt_sema::body::FnCx>::narrowed_field
+     50k  0.1%  Ir     5.5M  Bm     79k  <velt_loader::Loader>::resolve_imports
+     50k  0.1%  Ir    12.5M  Bm     54k  <hashbrown::raw::RawTable<(u32, ())>>::reserve_rehash::<hashbrown::map::make_hasher<u32, (), rustc_hash::FxBuildHasher>:
+     50k  0.1%  Ir     0.5M  Bm     10k  <velt_sema::body::FnCx>::check_operands
+     50k  0.1%  Ir     0.5M  Bm      9k  <velt_vir::lower::FnLower>::stable_borrow_in
+     50k  0.1%  Ir     0.7M  Bm      9k  <velt_vir::lower::cx::Cx>::one_for_functions
+     49k  0.1%  Ir     1.6M  Bm      9k  mi_page_extend_free.isra.0
+     49k  0.1%  Ir     3.7M  Bm     57k  <core::str::pattern::StrSearcher as core::str::pattern::ReverseSearcher>::next_match_back
+     49k  0.1%  Ir     0.4M  Bm     18k  velt_sema::body::places::set_place_mode
+     49k  0.1%  Ir     0.4M  Bm      7k  <velt_vir::lower::FnLower>::finish_call
+     49k  0.1%  Ir     1.1M  Bm     17k  <velt_vir::lower::cx::Cx>::counted_in
+     49k  0.1%  Ir     7.8M  Bm     59k  <velt_vir::lower::srcloc::LocMap>::loc
+     49k  0.1%  Ir     0.5M  Bm      3k  <velt_sema::ctx::Ctx>::match_through_impl
+     49k  0.1%  Ir    14.8M  Bm    498k  velt_sema::ast_walk::children
+     49k  0.1%  Ir     0.9M  Bm      7k  <alloc::vec::Vec<alloc::vec::Vec<velt_sema::defs::Bound>> as core::clone::Clone>::clone
+     48k  0.1%  Ir     0.5M  Bm      7k  <velt_sema::types::Types>::without_error_types_in
+     48k  0.1%  Ir     0.8M  Bm     18k  mi_arenas_page_alloc_fresh
+     48k  0.1%  Ir     4.0M  Bm     59k  velt_sema::types::children
+     48k  0.1%  Ir     0.5M  Bm     11k  <velt_sema::body::FnCx>::note_never_args
+     48k  0.1%  Ir     1.9M  Bm     39k  <velt_vir::lower::FnLower>::diverges
+     48k  0.1%  Ir    15.7M  Bm    505k  velt_sema::visit_ref::block::<velt_sema::visit_ref::exprs::Exprs>
+     48k  0.1%  Ir     1.2M  Bm     10k  <hashbrown::map::HashMap<&str, (), rustc_hash::FxBuildHasher>>::contains_key::<str>
+     48k  0.1%  Ir     7.1M  Bm    205k  velt_vir::lower::cfg::successors
+     48k  0.1%  Ir     0.7M  Bm      6k  <core::iter::adapters::filter_map::FilterMap<core::iter::adapters::filter::Filter<core::ops::range::Range<usize>, <velt_
+     47k  0.1%  Ir     0.6M  Bm     12k  <velt_sema::body::FnCx>::restore_narrowing
+     47k  0.1%  Ir     0.3M  Bm      2k  <velt_sema::ctx::Ctx>::bind_stored_fn
+     47k  0.1%  Ir     1.7M  Bm      9k  <velt_vir::lower::cx::Cx>::needs_drop
+     46k  0.1%  Ir     0.7M  Bm     12k  <velt_sema::body::FnCx>::without_trap_vars
+     46k  0.1%  Ir     9.4M  Bm    139k  <veltc::driver::one_go::key::Parts>::of
+     46k  0.1%  Ir     0.6M  Bm     16k  <velt_loader::Loader>::pick_file
+     46k  0.1%  Ir     1.2M  Bm     18k  <velt_sema::types::Types>::subst
+     46k  0.1%  Ir     0.3M  Bm      5k  <velt_sema::body::FnCx>::dynamic_method_call
+     46k  0.1%  Ir     0.4M  Bm     10k  <velt_sema::body::FnCx>::block_narrowed_ending
+     46k  0.1%  Ir     0.4M  Bm     12k  <velt_vir::lower::FnLower>::let_value
+top 10: 19 %
+top 30: 30 %
+top 100: 48 %
+top 300: 68 %
+top 1000: 89 %
+sorts                  238 fns  I1mr   0.0M  0.1%  Ir     23M  Bm  0.3M
+Ctx::clone               1 fns  I1mr   0.0M  0.0%  Ir      0M  Bm  0.0M
+drop glue                0 fns  I1mr   0.0M  0.0%  Ir      0M  Bm  0.0M
+hashbrown              609 fns  I1mr   2.2M  2.9%  Ir    215M  Bm  1.5M
+malloc/free            211 fns  I1mr   3.0M  4.0%  Ir    477M  Bm  2.2M
+memcpy etc              14 fns  I1mr   0.8M  1.1%  Ir    242M  Bm  3.2M
+velt_sema             5399 fns  I1mr  55.6M 73.6%  Ir   1884M  Bm 26.1M
+velt_vir              2153 fns  I1mr  10.0M 13.3%  Ir    585M  Bm  8.6M
+velt_hir                 0 fns  I1mr   0.0M  0.0%  Ir      0M  Bm  0.0M
+cranelift/regalloc     709 fns  I1mr   0.1M  0.1%  Ir     19M  Bm  0.2M
