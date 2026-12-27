@@ -335,16 +335,25 @@ function time(f: usize): void {
   if (at !== 0) {
     m.st(at + W_TPREV, f);
   }
-  m.st(f + W_TIMED, 1);
+  m.st(f + W_TIMED, b);
 }
 
-/** Takes waiter `f` out of the timer list. */
+/**
+ * Takes waiter `f` out of the timer list, which has to be this worker's: from another worker the
+ * list would be changed under its own, or keep `f` after it is freed.
+ */
 @inline("always")
 function untime(f: usize): void {
-  if (m.ld(f + W_TIMED) === 0) {
+  const list = m.ld(f + W_TIMED);
+  if (list === 0) {
     return;
   }
   const b = io.io();
+  if (list !== b) {
+    panic(
+      "ICE: internal error in the scheduler: a wait with a time limit ended on another worker than its own",
+    );
+  }
   const prev = m.ld(f + W_TPREV);
   const next = m.ld(f + W_TNEXT);
   if (prev === 0) {

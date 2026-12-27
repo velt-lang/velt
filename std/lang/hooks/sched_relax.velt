@@ -8,10 +8,11 @@
 // 1. It asks each spare to retire (`E_RETIRED` `R_ASKED`, and a wake). A spare answers at its
 //    park. Its pending sleeps go with their tasks to worker 0 when the tasks may move
 //    (sched_sleep_carry.velt `carryHome`); it declines when its timer block still holds anything
-//    (tasks anchored to it for good, or a sleep fired or due, wait for those timers), else it
-//    retires (`R_RETIRED`). A retired spare runs no task: it hands its inbox and
-//    queue to worker 0, which becomes the tasks' home, and sleeps in its reactor, whose events
-//    (sockets registered there) it still delivers, the woken tasks going to worker 0 the same way.
+//    (tasks anchored to it for good, or a sleep fired or due, wait for those timers), or its list
+//    a wait for I/O with a time limit (`timedWaits`), else it retires (`R_RETIRED`). A retired
+//    spare runs no task: it hands its inbox and queue to worker 0, which becomes the tasks' home,
+//    and sleeps in its reactor, whose events (sockets registered there) it still delivers, the
+//    woken tasks going to worker 0 the same way.
 // 2. With every spare retired it asks worker 0 to relax (`E_RELAX`); worker 0 does so between two
 //    polls (`relax`): the locks back to lazy, its queue its own again, lazy (`LAZY_WATCH`).
 //
@@ -25,7 +26,7 @@
 // lazy worker 0 is homed there at once (sched_wake.velt `schedule`); a task never follows a
 // socket to a retired spare (sched_io_table.velt `join`).
 
-import { noInline, stdUsed } from "velt/lang/intrinsics";
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as pr from "./process";
 import * as ex from "./sched_exit";
 import * as io from "./sched_io";
@@ -250,7 +251,7 @@ export function retiredLook(e: usize): void {
       // that comes meanwhile, or waits here for a sleep an offered task carries, may wait on a
       // retired spare: the loop serves its list on every pass and never sleeps on it, and the
       // request goes on to the sleep's worker once one holds it (sched_sleep_move.velt `one`).
-      if (keeps(e) && (m.ld(e + t.E_UNREF) !== 0 || !sc.carryHome(e, g))) {
+      if (timedWaits(e) || (keeps(e) && (m.ld(e + t.E_UNREF) !== 0 || !sc.carryHome(e, g)))) {
         m.cas32(e + t.E_RETIRED, t.R_ASKED, t.R_DECLINED);
         continue;
       }
@@ -289,6 +290,15 @@ export function retiredLook(e: usize): void {
     }
     m.st32(e + t.E_DISPATCH, 0);
   }
+}
+
+/**
+ * Does spare `e` hold a wait for I/O with a time limit? It is in this worker's timer list, which no
+ * other worker may touch: its task, anchored here for good, has to end the wait here.
+ */
+@inline("always")
+function timedWaits(e: usize): bool {
+  return m.ld(m.ld(e + t.E_IO) + io.IO_TIMERS) !== 0;
 }
 
 /**
