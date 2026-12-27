@@ -14,6 +14,24 @@ class Mem implements Store {
   get(k: string): number { return this.vals.get(k) ?? 0; }
   set(k: string, v: number): void { this.vals.set(k, v); }
 }
+interface Speaks { say(): string; }
+function changer(t: C): () => number { return () => { t.v += 1; return t.v; }; }
+class Loud implements Speaks { say(): string { return "a"; } }
+async function speaker<S extends Speaks>(s: S): Promise<(c: WebCtx<Cfg>) => Promise<string>> { return async (c: WebCtx<Cfg>) => s.say() + c.vars.v; }
+class Mid<V> {
+  added: { route: WebRoute<V> }[] = [];
+  arounds: ((c: WebCtx<V>, next: WebRoute<V>) => Promise<string>)[] = [];
+  vars: () => V;
+  constructor(vars: () => V) { this.vars = vars; }
+  get(route: WebRoute<V>): void { this.added.push({ route }); }
+  around(m: (c: WebCtx<V>, next: WebRoute<V>) => Promise<string>): void { this.arounds.push(m); }
+  handler(): Handler {
+    let run = this.added[0].route;
+    for (const m of this.arounds) { const inner = run; run = async (c: WebCtx<V>) => await m(c, inner); }
+    const done = run; const vars = this.vars;
+    return async (n: number) => this.added.length > 0 ? await done(new WebCtx<V>(vars())) : "";
+  }
+}
 function addTo<K, V>(m: Map<K, V>, k: K, v: V): void { m.set(k, v); }
 function fillWith<M extends Map<string, number>>(m: M): void { m.set("z", 9); }
 function fillStore(s: Store): void { s.set("z", 9); }
@@ -303,4 +321,22 @@ fn a_method_that_only_reads_or_runs_before_the_install_is_accepted() {
         "const m = new Map<string, number>([[\"a\", 1]]); installOnWorkers(async (n: number) => \"\" + m.size); const own = new Map(m); own.set(\"b\", 2); addTo(own, \"c\", 3);",
     ];
     check(false, bodies.into_iter().map(|b| (b, program(b))));
+}
+
+/// What only a function given to `spawnOn` has is copied when that is called, and a value of a type
+/// parameter is one of what bounds it.
+#[test]
+fn what_an_install_did_not_copy_may_change() {
+    let refused = [
+        "const c: Cfg = { v: 1 }; const w = installOnWorkers({ get: async (n: number): Promise<string> => \"\" + c.v }); c.v = 2; await w.spawnOn(0, async (x): Promise<string> => await x.get(1));",
+    ];
+    check(true, refused.into_iter().map(|b| (b, program(b))));
+    let accepted = [
+        "const say = await speaker(new Loud()); const app = new Mid<Cfg>(() => ({ v: 1 })); app.around(async (c, next) => { c.vars.v = 2; return await next(c); }); app.get(async (c) => \"\" + c.vars.v); app.get(say); const h = app.handler(); installOnWorkers((n: number) => h(n));",
+        "const w = installOnWorkers({ n: 1 }); const c: Cfg = { v: 1 }; c.v = 2; console.log(await w.spawnOn(0, async (x): Promise<number> => c.v + x.n));",
+        "const at = installOnWorkers({ n: 1 }); const f = changer(new C()); console.log(f()); const p = Promise.resolve(() => 4); console.log(await at.spawnOn(0, async (x) => (await p)()));",
+        "const at = installOnWorkers({ n: 1 }); const c = new C(); const f = changer(c); console.log(f(), c.v); const run = (h: () => number) => at.spawnOn(0, async (x) => h()); console.log(await run((): number => 4));",
+        "const w = installOnWorkers({ n: 1 }); const c = new C(); c.set(2); const job = async (): Promise<number> => c.get(); console.log(await w.spawnOn(0, async (x): Promise<number> => await job()));",
+    ];
+    check(false, accepted.into_iter().map(|b| (b, program(b))));
 }

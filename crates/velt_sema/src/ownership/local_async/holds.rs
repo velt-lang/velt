@@ -59,6 +59,11 @@ pub(super) struct Holds {
     traced: FxHashSet<DefId>,
     /// What installed values, their captures and the program's module variables hold.
     own: Found,
+    /// What an install copied of them: not what only a function given to `spawnOn` captured, which is
+    /// copied when that is called.
+    copied: Found,
+    /// The program's closures, with the types of what each captured, but for those copied.
+    uncopied: Vec<(DefId, Vec<TyId>)>,
     /// What a package's module variables hold.
     kept: Found,
     /// What std's module variables hold.
@@ -98,6 +103,7 @@ pub(super) struct Holds {
 #[derive(Clone, Copy, PartialEq)]
 enum Set {
     Own,
+    Copied,
     Kept,
     KeptStd,
     KeptVars,
@@ -186,9 +192,11 @@ impl Holds {
         let mut out = Holds {
             made,
             closures,
+            uncopied: captures.clone(),
             captures,
             traced: FxHashSet::default(),
             own: Found::default(),
+            copied: Found::default(),
             kept: Found::default(),
             kept_std: Found::default(),
             kept_vars: Found::default(),
@@ -234,6 +242,7 @@ impl Holds {
     /// Something that holds a value of type `t` is installed.
     pub(super) fn add_installed(&mut self, cx: &mut Ctx, t: TyId) {
         self.add_all(cx, vec![t], Set::Own);
+        self.add_all(cx, vec![t], Set::Copied);
         self.add(cx, t);
     }
 
@@ -241,11 +250,16 @@ impl Holds {
     pub(super) fn add_traced(&mut self, cx: &mut Ctx, t: Traced) {
         self.traced.extend(&t.fns);
         self.own.ids.extend(&t.fns);
+        self.copied.ids.extend(&t.fns);
+        self.add_all(cx, t.types.clone(), Set::Copied);
         self.add_all(cx, t.types, Set::Own);
     }
 
-    /// The workers' code starts with function `f`.
-    pub(super) fn add_root(&mut self, cx: &mut Ctx, f: DefId) {
+    /// The workers' code starts with function `f`, installed or (`spawned`) given to `spawnOn`.
+    pub(super) fn add_root(&mut self, cx: &mut Ctx, f: DefId, spawned: bool) {
+        if !spawned {
+            self.copied.ids.insert(f);
+        }
         if !self.traced.contains(&f) {
             self.add_captures(cx, f);
         }
@@ -280,6 +294,7 @@ impl Holds {
     /// The workers' code reads the program's module variable of type `t`.
     pub(super) fn add_variable(&mut self, cx: &mut Ctx, t: TyId) {
         self.add_all(cx, vec![t], Set::Own);
+        self.add_all(cx, vec![t], Set::Copied);
     }
 
     /// A library's code may find a value of type `t`.
@@ -305,6 +320,7 @@ impl Holds {
     fn set(&mut self, set: Set) -> &mut Found {
         match set {
             Set::Own => &mut self.own,
+            Set::Copied => &mut self.copied,
             Set::Kept => &mut self.kept,
             Set::KeptStd => &mut self.kept_std,
             Set::KeptVars => &mut self.kept_vars,
@@ -478,6 +494,30 @@ impl Holds {
         self.own.ids.contains(&g)
     }
 
+    /// Those of `fns`, which the workers' code runs, that an install may have copied.
+    pub(super) fn copied(&mut self, cx: &mut Ctx, mut fns: Vec<DefId>) -> Vec<DefId> {
+        let mut waiting = std::mem::take(&mut self.uncopied);
+        loop {
+            let (got, rest): (Vec<_>, _) =
+                (waiting.into_iter()).partition(|(d, _)| self.may_be_copied(cx, *d));
+            if got.is_empty() {
+                break;
+            }
+            let held = got.into_iter().flat_map(|(_, held)| held).collect();
+            self.add_all(cx, held, Set::Copied);
+            waiting = rest;
+        }
+        fns.retain(|&d| self.may_be_copied(cx, d));
+        fns
+    }
+
+    fn may_be_copied(&self, cx: &mut Ctx, g: DefId) -> bool {
+        self.copied.ids.contains(&g)
+            || !self.unmade.contains(&g)
+                && (Self::held(&self.made, &self.copied, cx, g)
+                    || self.kept(cx, g, Set::Kept, Set::KeptStd))
+    }
+
     /// May a worker find the program's function `g`?
     pub(super) fn on_worker(&self, cx: &mut Ctx, g: DefId) -> bool {
         self.own.ids.contains(&g) || self.found_by_type(cx, g)
@@ -505,6 +545,7 @@ impl Holds {
     fn holds(&self, cx: &mut Ctx, set: Set, g: DefId) -> bool {
         let found = match set {
             Set::Own => &self.own,
+            Set::Copied => &self.copied,
             Set::Kept => &self.kept,
             Set::KeptStd => &self.kept_std,
             Set::KeptVars => &self.kept_vars,
