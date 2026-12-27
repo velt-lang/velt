@@ -254,6 +254,9 @@ pub struct Session {
     /// (`crate::generate`): a changed generator rebuilds the program. The C headers of its
     /// constants and C functions too (`native::read_c_constants`, `native::c_stamp_inputs`).
     pub generator_inputs: Vec<String>,
+    /// The program or a package of it declares generated functions (`crate::generate`; std's own
+    /// aside): a check that ends with errors doesn't say in `generator_inputs` what their generators read.
+    pub declares_generated: bool,
     /// This builds a source generator host, whose generators must not reach outside the
     /// program (no I/O, clock, randomness or native code: [`check_generator_host`]).
     pub generator_build: bool,
@@ -670,6 +673,25 @@ pub fn check_with(
     scope: &CheckScope,
 ) -> Result<(), BuildError> {
     on_pipeline_thread(sess, |sess| recover::check_recovering(sess, opts, scope))
+}
+
+/// [`check_with`], with what the check looked at, as a stamped build notes it: for `velt check`,
+/// which keeps its answer until something of that changes (`commands/check_kept.rs`).
+pub fn check_noted(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    scope: &CheckScope,
+) -> (Result<(), BuildError>, vpm::probe::Seen) {
+    let mut seen = vpm::probe::Seen::default();
+    let checked = on_pipeline_thread(sess, |sess| {
+        let (checked, noted) = vpm::probe::record(|| {
+            stamp::note_project(opts);
+            recover::check_recovering(sess, opts, scope)
+        });
+        seen = noted;
+        checked
+    });
+    (checked, seen)
 }
 
 /// [`check_with`] that also returns the loaded modules, for a lint of them (`velt check
