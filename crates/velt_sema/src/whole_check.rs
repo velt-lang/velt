@@ -456,11 +456,18 @@ fn check_renaming(
     // The check checked again, kept while that one runs: when that one reports an error this
     // one did not, this one's diagnostics stay the program's (`throws::adds_errors`).
     if opts.units && units::stage2() {
+        // The facts kept in the directory of units say that std's own unit is there too. With only
+        // one `with_packages` there, as a toolchain has std's, every program without those packages
+        // would look for it there and find none.
+        let facts_stay = |with_packages: bool| {
+            let std_alone = || units::disk::path(opts, voids, &[]);
+            !with_packages || std_alone().is_some_and(|p| p.is_file())
+        };
         let std_cx = match loaded_std {
             Some(cx) => {
                 // Loaded by a check of all of std: the facts kept with the unit are missing or
                 // damaged, or the check would have had stubs.
-                if !opts.std_stubs {
+                if !opts.std_stubs && facts_stay(packages(&order)) {
                     let methods = overloaded.as_ref().and_then(|o| o.std_methods.as_ref());
                     units::std_facts::keep(opts, call_sigs_input, input, methods);
                 }
@@ -494,14 +501,8 @@ fn check_renaming(
                         *std_bytes.borrow_mut() = Some(units::disk::save(path, &std_cx));
                         // What a check with stubs of std's modules reads before the unit loads:
                         // this program changes nothing of std's rewrites (`shaped_by_program`).
-                        // Not without the unit (a full disk), which checks would look for then: nor
-                        // for one with packages where std's own isn't there, as a toolchain has it.
-                        let std_alone = || units::disk::path(opts, voids, &[]);
-                        let own = match with_packages {
-                            true => std_alone().is_some_and(|p| p.is_file()),
-                            false => true,
-                        };
-                        if path.is_file() && own {
+                        // Not without the unit (a full disk), which checks would look for then.
+                        if path.is_file() && facts_stay(with_packages) {
                             let methods = overloaded.as_ref().and_then(|o| o.std_methods.as_ref());
                             units::std_facts::keep(opts, call_sigs_input, input, methods);
                         }
