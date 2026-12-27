@@ -1,17 +1,8 @@
-error_type_argument_left.velt:8:37: error: type `PromiseSettledResult` takes 1 type argument(s) but 2 were supplied
-write `PromiseSettledResult<number>`: every error is an `Error`, and a `catch` tests its class
-error_type_argument_left.velt:12:33: error: type `Promise` takes 1 type argument(s) but 2 were supplied
-write `Promise<number>`
-error_type_argument_left.velt:18:17: error: type `Promise` takes 1 type argument(s) but 2 were supplied
-error_type_argument_left.velt:23:24: error: type `Promise` takes 1 type argument(s) but 2 were supplied
-write `Promise<T>`
-error_type_argument_left.velt:27:37: error: an error isn't named in a generator's or an iterator's type
+error_type_argument_left.velt:8:33: error: type `Promise` takes 1 type argument(s) but 3 were supplied
+error_type_argument_left.velt:12:38: error: the type of a generator's return value isn't kept yet
+error_type_argument_left.velt:16:37: error: an error isn't named in a generator's or an iterator's type
+error_type_argument_left.velt:25:36: error: cannot find type `Missing` in this scope
+error_type_argument_left.velt:27:5: error: expected 1 type argument(s), found 2
+error_type_argument_left.velt:28:5: error: expected 1 type argument(s), found 2
+error_type_argument_left.velt:29:5: error: expected 1 type argument(s), found 3
 write `Generator<number>`
-error_type_argument_left.velt:32:36: error: cannot find type `Missing` in this scope
-error_type_argument_left.velt:33:16: error: type `PromiseWithResolvers` takes 1 type argument(s) but 2 were supplied
-write `PromiseWithResolvers<void>`
-error_type_argument_left.velt:33:53: error: `Promise.withResolvers` takes 1 type argument(s) but 2 were supplied
-write `Promise.withResolvers<void>`
-error_type_argument_left.velt:35:9: error: expected 1 type argument(s), found 2
-error_type_argument_left.velt:35:49: error: type `TaskScope` takes 0 type argument(s) but 1 were supplied
-write `TaskScope`: every error is an `Error`

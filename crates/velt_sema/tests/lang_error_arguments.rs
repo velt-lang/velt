@@ -60,29 +60,39 @@ function main() { console.log(a, b); }",
     assert_eq!(places(&err), 1, "{err}");
 }
 
-/// What is no error there is refused, and so is a type parameter that something else says too.
+/// What is no error there is left out too, and so is a type parameter that something else says: the
+/// warning says what is thrown now.
 #[test]
-fn what_is_no_error_is_refused() {
-    for (arg, program) in [
+fn what_is_no_error_is_warned_of_too() {
+    let thrown = "what is thrown is an `Error` from now on";
+    for (arg, no_error, program) in [
         (
             "Promise<number, string>",
+            true,
             "async function f(): Promise<number, string> { return 1; }",
         ),
         (
             "Promise<number, Failed | string>",
+            true,
             "async function f(): Promise<number, Failed | string> { return 1; }",
         ),
         (
             "Promise<T, E>",
+            true,
             "function f<T, E>(p: Promise<T, E>, e: E): void {}",
         ),
-        ("Promise<T, E>", "type Load<T, E> = () => Promise<T, E>;"),
+        (
+            "Promise<number, Failed>",
+            false,
+            "async function f(): Promise<number, Failed> { return 1; }",
+        ),
     ] {
-        let err = err_src(&format!(
-            "class Failed extends Error {{}} {program} function main() {{}}"
+        let said = err_src(&format!(
+            "class Failed extends Error {{}} {program} function main() {{}} const wrong: number = \"\";"
         ));
-        let refused = "error: type `Promise` takes 1 type argument(s) but 2 were supplied";
-        assert!(err.contains(refused), "{arg}: {err}");
-        assert!(!err.contains("warning: "), "{arg}: {err}");
+        assert!(said.contains("no type names its errors"), "{arg}: {said}");
+        assert_eq!(said.contains(thrown), no_error, "{arg}: {said}");
+        let errors = said.lines().filter(|l| l.contains(": error: ")).count();
+        assert_eq!(errors, 1, "{arg}: {said}");
     }
 }

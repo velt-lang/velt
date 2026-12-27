@@ -1,38 +1,33 @@
 // std's types and functions that took the type of the errors as their last type argument take none any
-// more. An error there is left out with a warning (lang/error_argument_warned); what is no error, or a
-// type parameter that something else says too, is refused, with what to write.
-import { TaskScope, taskScope } from "velt/task";
+// more. One is left out with a warning (lang/error_argument_warned, lang/error_argument_no_error). What
+// never was one is refused: a type for what a generator returns, one more than there ever were, and one
+// too many in a call of a function that never took errors, the program's own among them.
 
 class Failed extends Error {}
 
-async function outcomes(rs: Promise<PromiseSettledResult<number, string>[]>): Promise<number> {
-  return (await rs).length;
-}
-
-async function read(n: number): Promise<number, Failed | string> {
+async function read(n: number): Promise<number, Failed, Failed> {
   return n;
 }
 
-class Store<T, E> {
-  constructor(public held: T) {}
-  async load(): Promise<T, E> {
-    return this.held;
-  }
-}
-
-function both<T, E>(p: Promise<T, E>, last: E): Promise<T> {
-  return p;
+function* texts(): Generator<number, string> {
+  yield 1;
 }
 
 function* some(): Generator<number, Failed | string> {
   yield 1;
 }
 
+function same<T>(x: T): T {
+  return x;
+}
+
 async function main() {
   const made = new Promise<number, Missing>((resolve) => resolve(1));
-  const ready: PromiseWithResolvers<void, number> = Promise.withResolvers<void, number>();
-  ready.resolve();
-  await taskScope<number, string>(async (scope: TaskScope<string>): Promise<number> => 1);
+  console.log(
+    structuredClone<number, Failed>(1),
+    same<number, Failed>(1),
+    [1].map<number, Failed, Failed>((x) => x),
+  );
 }
 
 main();
