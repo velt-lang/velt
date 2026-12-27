@@ -750,7 +750,7 @@ mod defs;
 #[path = "live_dynamic.rs"]
 mod dynamic;
 #[path = "live_extra_keys.rs"]
-mod extra_keys;
+pub(crate) mod extra_keys;
 #[path = "live_guards.rs"]
 mod guards;
 #[path = "live_impls.rs"]
