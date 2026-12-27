@@ -7,6 +7,7 @@ import { ownPath } from "../toolchain/own_path";
 import { setEnv } from "velt/process";
 import { becomeProgram } from "vpm";
 import { CLI_VAR } from "./cli_var";
+import { faultOf } from "./ended_by_fault";
 import { checkOptions } from "./own_arguments";
 
 /** Runs `velt <command> <args>` in the compiler. Its exit code is the answer, where it returns. */
@@ -21,7 +22,13 @@ export async function runCompilerCommand(command: string, args: string[]): Promi
   }
   setEnv(CLI_VAR, ownPath());
   // Unchanged arguments are passed on byte for byte: a program's need not be UTF-8.
-  return plan.changed
-    ? becomeProgram(compilerPath(), [command, ...plan.args])
-    : becomeProgram(compilerPath(), [], 1);
+  const code =
+    plan.changed
+      ? becomeProgram(compilerPath(), [command, ...plan.args])
+      : becomeProgram(compilerPath(), [], 1);
+  const fault = faultOf(command, code);
+  if (fault != null) {
+    console.error(fault);
+  }
+  return code;
 }

@@ -85,6 +85,10 @@ function nativeJson(native: NativeConfig): string {
       fields.push(`"crate":${quote(crate)}`);
     }
     buildListsJson(fields, lib.sources, lib.defines, lib.includes);
+    const threads = lib.threads;
+    if (threads != null) {
+      fields.push(`"threads":${threads}`);
+    }
     if (lib.platforms.length > 0) {
       const platforms: string[] = [];
       for (const [condition, platform] of lib.platforms) {
@@ -137,6 +141,8 @@ export class Manifest {
   define: Map<string, string> = new Map();
   native: NativeConfig | null = null;
   allowNative: AllowNative[] = [];
+  /** The size of each C library's pool, by library: over the packages' own `threads`. */
+  nativeThreads: Map<string, i32> = new Map();
   tsCompat: string[] = [];
   lint: LintConfig | null = null;
   /** `build` was given; `cpu` is its one field. */
@@ -227,6 +233,10 @@ export class Manifest {
     }
     if (this.allowNative.length > 0) {
       out.push(`"allowNative":[${this.allowNative.map(allowNativeJson).join(",")}]`);
+    }
+    if (this.nativeThreads.size > 0) {
+      const sizes = [...this.nativeThreads].map(([lib, n]): string => `${quote(lib)}:${n}`);
+      out.push(`"nativeThreads":{${sizes.join(",")}}`);
     }
     if (this.tsCompat.length > 0) {
       out.push(`"tsCompat":${strings(this.tsCompat)}`);

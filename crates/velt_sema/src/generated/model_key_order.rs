@@ -8,7 +8,7 @@ use crate::hir::{AdtKind, DefId};
 
 impl Builder {
     /// May an object of type `d` have keys the type lacks, of `d` or what `readonly::erase` makes
-    /// it?
+    /// it? A class's instances are asked about before (`Ctx::may_gain_field`, which notes a no).
     pub(super) fn keeps_keys(&mut self, cx: &mut Ctx, d: DefId) -> bool {
         let keepers = (self.keepers).get_or_insert_with(|| crate::body::lazy_std::live_keepers(cx));
         keepers.contains(&d) || twin_of(cx, d).is_some_and(|t| keepers.contains(&t))

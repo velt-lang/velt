@@ -132,10 +132,11 @@ pub(super) fn share_fix(cx: &Ctx, name: &str, ty: TyId) -> String {
             "share the object the method runs on (create it as `shared(new Mutex(…))` and change it with `.with(…)`), pass what the handler needs as values, {rest}"
         );
     }
+    let shown = cx.display(ty);
     match cx.ty.kind(ty) {
-        TyKind::Adt(..) => format!(
-            "share the object, `const {name} = shared(new Mutex(new {}(…)))` changed with `{name}.with(…)`, {rest}",
-            cx.display(ty)
+        // (Not an object type written as its fields, which `new` can't make.)
+        TyKind::Adt(..) if !shown.starts_with('{') => format!(
+            "share the object, `const {name} = shared(new Mutex(new {shown}(…)))` changed with `{name}.with(…)`, {rest}"
         ),
         _ => format!(
             "share the value, `const {name} = shared(new Mutex(…))` changed with `{name}.with(…)`, {rest}"

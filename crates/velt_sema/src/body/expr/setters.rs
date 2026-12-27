@@ -166,6 +166,39 @@ impl FnCx<'_, '_> {
         self.proxy_field_src(obj.ty, true, span);
         let h = self.method_call_on(obj, &key, &[], args, None, span);
         self.note_range_fault(&h);
+        self.number_written(h)
+    }
+
+    /// The setter call `h`; of `RegExp`'s `lastIndex` with a number, the call of its method for one
+    /// instead: the setter takes any value, and `re.lastIndex = 0` alone would make the program
+    /// one with an `any`. A setter a subclass overrides is called by its slot, and stays.
+    fn number_written(&mut self, mut h: hir::Expr) -> hir::Expr {
+        let hir::ExprKind::Call {
+            callee: hir::Callee::Def(d, _),
+            args,
+        } = &mut h.kind
+        else {
+            return h;
+        };
+        let owner = match &self.cx.info[d.0 as usize] {
+            crate::defs::DefInfo::Fn(f) if self.cx.modules[f.module].is_std => f.owner,
+            _ => None,
+        };
+        let typed = owner.and_then(|o| self.cx.adt(o)).and_then(|a| {
+            let of = a.methods.get(member_key("lastIndex", true).as_str())?;
+            let number = a.methods.get(velt_common::std_key!(set_last_index))?;
+            (of.def == *d).then_some(number.def)
+        });
+        let (Some(typed), [_, value]) = (typed, &mut args[..]) else {
+            return h;
+        };
+        let hir::ExprKind::ToDyn { expr: number, .. } = &mut value.kind else {
+            return h;
+        };
+        if number.ty == self.cx.ty.f64 {
+            *value = (**number).clone();
+            *d = typed;
+        }
         h
     }
 

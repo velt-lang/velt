@@ -43,6 +43,7 @@ mod demanded;
 mod hook_stubs;
 mod literal_method;
 mod live;
+mod live_set;
 mod number_text;
 mod record_conversions;
 mod sched_lists;
@@ -65,7 +66,7 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
     cx.lazy.stubs.hook_of(d)
 }
 
-pub(crate) use live::roots::finish_kept;
+pub(crate) use live::roots::{finish_kept, named_by_module};
 pub(crate) use live::{
     mark_hooks, note_facts, note_new_facts, program_notes, walk_again, OWN_JSON_MODULE,
 };
@@ -253,6 +254,8 @@ pub(crate) struct Lazy {
     modules: Vec<Mode>,
     /// Per class: the classes that extend it directly.
     subclasses: FxHashMap<DefId, Vec<DefId>>,
+    /// The checked std functions that read a member of an `any` and aren't live (yet).
+    member_readers: FxHashSet<DefId>,
     /// The hooks the bodies checked asked for ([`ask_hook`]), by their index in the table.
     asked_hooks: Vec<usize>,
     /// Does checked code of a non-std module give a type parameter a type holding a record with
@@ -318,7 +321,7 @@ pub(crate) struct Lazy {
     stubs: hook_stubs::Stubs,
     /// In a check by units, the last [`units_live_set`] with the numbers of definitions and of
     /// definition records it was found for: asked again with none added, it is the same.
-    pub(crate) units_live_memo: Option<(usize, usize, FxHashSet<DefId>)>,
+    pub(crate) units_live_memo: Option<(usize, usize, live_set::LiveSet)>,
     /// The constructs the walk of [`units_live_memo`](Self::units_live_memo) found in that code.
     pub(crate) units_live_constructs: velt_common::std_hooks::ConstructSet,
     /// The modules lazy std would have loaded for the program, by module index, found by that
@@ -347,6 +350,7 @@ impl Lazy {
             modules: vec![],
             asked_hooks: vec![],
             subclasses: FxHashMap::default(),
+            member_readers: FxHashSet::default(),
             user_record: false,
             own_record: false,
             generic_any: false,
@@ -743,7 +747,7 @@ mod tests;
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Lazy {
-        on, check_all, jit, check_only, modules, asked_hooks, subclasses, user_record, own_record, generic_any,
+        on, check_all, jit, check_only, modules, asked_hooks, subclasses, member_readers, user_record, own_record, generic_any,
         record_conversion, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, tag_named, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,

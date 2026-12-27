@@ -1,0 +1,9 @@
+import { use, I } from "lib";
+
+class A implements I {
+  go(): number {
+    throw new RangeError("i");
+  }
+}
+
+console.log(use(new A()), use({ go: () => 2 }));

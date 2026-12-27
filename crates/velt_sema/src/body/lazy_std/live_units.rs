@@ -4,6 +4,7 @@
 
 use rustc_hash::FxHashSet;
 
+use super::super::live_set::LiveSet;
 use super::roots::{seed_units, seed_units_named};
 use super::{fn_module, mark, Live};
 use crate::ctx::Ctx;
@@ -421,7 +422,7 @@ fn class_value(cx: &Ctx, d: DefId) -> bool {
 /// are told after the first walks, and one no code reads, which is initialized all the same, is live
 /// from then on, with what its initializer reaches. Asked each time the answer is, so what is looked
 /// up in a list comes last: hardly ever is a slot left by then.
-fn slots_told(cx: &Ctx, set: &FxHashSet<DefId>) -> bool {
+fn slots_told(cx: &Ctx, set: &LiveSet) -> bool {
     let base = program_base(cx);
     let walked = cx.units_walk.state.as_ref();
     let loaded =
@@ -437,7 +438,7 @@ fn slots_told(cx: &Ctx, set: &FxHashSet<DefId>) -> bool {
 ///
 /// None in a program with a type without end (`expansive_types::check_early`), which is refused
 /// for it: the walk would follow the type.
-pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
+pub(crate) fn units_live_set(cx: &mut Ctx) -> LiveSet {
     // The passes that ask (generated code's demand, local async, `any`'s members) ask after the
     // bodies are checked: the walk's answer changes only with definitions added since
     // (`Lazy::units_live_memo`) and with what a pass found of the whole program ([`facts`]).
@@ -447,7 +448,7 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         if (*defs, *info) == sizes && cx.units_walk.facts == now && !slots_told(cx, set) {
             let set = set.clone();
             if walk_check() {
-                check_kept(cx, &set);
+                check_kept(cx, set.set());
             }
             return set;
         }
@@ -461,11 +462,31 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     let mut std_defs: Vec<usize> = (set.iter())
         .filter(|d| d.0 < base)
         .map(|d| d.0 as usize)
+        .chain(packages_defs(cx))
         .collect();
     std_defs.sort_unstable();
+    std_defs.dedup();
+    // (Their information is read: the walk was in them.)
+    let fns = std_defs.iter().filter(|&&i| match &cx.info[i] {
+        DefInfo::Fn(f) => cx.modules[f.module].is_std,
+        _ => false,
+    });
+    crate::timings::note_std_bodies_left(fns.count());
     cx.units_walk.defs = Some(((sizes.0, sizes.1, set.len()), std_defs));
+    let set = LiveSet::new(set);
     cx.lazy.units_live_memo = Some((sizes.0, sizes.1, set.clone()));
     set
+}
+
+/// The definitions of the packages in the unit ([`walks`]).
+fn packages_defs(cx: &Ctx) -> Vec<usize> {
+    let unit = &cx.modules[..cx.app_modules.min(cx.modules.len())];
+    if unit.iter().all(|m| m.is_std) {
+        return vec![];
+    }
+    (0..cx.unit_base as usize)
+        .filter(|&i| cx.of_unit_package(DefId(i as u32)))
+        .collect()
 }
 
 /// The units walk leaves the bodies `held` unread, though live, until they are checked for the
@@ -509,10 +530,12 @@ pub(crate) fn prepare_walk(cx: &mut Ctx) {
 /// Does an analysis whose answer depends on the std code a program has read definition `d`'s
 /// body? In the app's stage of a check by units std's unit holds all of std, of which only what
 /// lazy std would have checked is the program's ([`units_live_set`], found by
-/// [`prepare_walk`]); otherwise every body the check has.
+/// [`prepare_walk`]) and every body of the packages checked with it, which a whole-program check
+/// has checked whether or not the program reaches them; otherwise every body the check has.
 pub(crate) fn walks(cx: &Ctx, d: DefId) -> bool {
     walk_base(cx).is_none_or(|base| {
         d.0 >= base
+            || cx.of_unit_package(d)
             || (cx.lazy.units_live_memo.as_ref()).is_none_or(|(_, _, live)| live.contains(&d))
     })
 }
@@ -621,6 +644,8 @@ pub(crate) struct UnitsWalk {
     /// The unit's definitions of each kind (`units::kind`), each with its module, told once
     /// (`super::super::defs_of`).
     pub(in crate::body::lazy_std) by_kind: std::cell::OnceCell<ByKind>,
+    /// The hooks every walk seeds (`roots::seed_hooks`), looked up once.
+    pub(super) listed_hooks: std::cell::OnceCell<std::rc::Rc<Vec<super::roots::ListedHook>>>,
     /// How many modules were looked through for a `cause` and whether one names it
     /// (`class_methods::note_cause_again`).
     pub(super) cause_seen: (usize, bool),

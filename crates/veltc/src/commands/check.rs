@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use super::check_kept::{self, Answer};
 use super::lint;
 use super::project::Project;
 use super::test::discover;
@@ -30,8 +31,49 @@ pub fn check_command(args: &CheckArgs) -> ExitCode {
     }
     let mut sess = Session::new();
     sess.verbose = args.verbose;
+    if check_kept::applies(args) {
+        return check_or_kept(&mut sess, args);
+    }
     let (result, lint) = check_and_lint(&mut sess, args, false);
     report_and_exit(&sess, args, result, &lint, None)
+}
+
+/// A check whose answer may be the last one's, when nothing changed since ([`check_kept`]).
+fn check_or_kept(sess: &mut Session, args: &CheckArgs) -> ExitCode {
+    // Before resolving: a project file changed at or after this, with the build cache's margin, may
+    // have changed between resolve() reading it and the stamp, so its answer isn't kept.
+    let began = std::time::SystemTime::now();
+    let resolved = match resolve(args) {
+        Ok(resolved) => resolved,
+        Err(e) => return report_and_exit(sess, args, Err(e), &[], None),
+    };
+    let package = lint::Package::around(&resolved.0.input);
+    let asked = match package.lints(args) {
+        true => None,
+        false => check_kept::asked(args, &resolved.0, &resolved.1),
+    };
+    let Some(asked) = asked else {
+        let (result, lint) = check_resolved(sess, args, resolved, &package, false);
+        return report_and_exit(sess, args, result, &lint, None);
+    };
+    if let Some(answer) = asked.kept() {
+        check_kept::say_used();
+        answer.print();
+        return ExitCode::from(answer.code);
+    }
+    let (opts, scope, same_path) = resolved;
+    let (checked, seen, project) = driver::check_noted(sess, &opts, &scope);
+    report_same_path(sess, &same_path, &opts.input);
+    let result = with_same_path(checked, &same_path);
+    let code = match &result {
+        Ok(()) => 0,
+        Err(BuildError::Diagnostics) => 1,
+        Err(_) => return report_and_exit(sess, args, result, &[], None),
+    };
+    let answer = answer(sess, args, &result, &[], None, code);
+    answer.print();
+    asked.keep((sess, &seen), &opts, (began, &project), &answer);
+    ExitCode::from(code)
 }
 
 /// The check's outcome and its lint findings: `--ts-compat`'s, or the `perf/…` rules' when
@@ -56,11 +98,25 @@ fn check_and_lint(
         let ran = |code: &str| code.starts_with("ts-compat/");
         return (result, velt_lint::finish(diags, &sess.sm, &linted, &ran));
     }
-    let (opts, scope, same_path) = match resolve(args) {
+    let resolved = match resolve(args) {
         Ok(r) => r,
         Err(e) => return (Err(e), vec![]),
     };
-    let package = lint::Package::around(&opts.input);
+    let package = lint::Package::around(&resolved.0.input);
+    check_resolved(sess, args, resolved, &package, fixing)
+}
+
+/// What a check is of ([`resolve`]).
+type Resolved = (driver::BuildOptions, CheckScope, Vec<Vec<PathBuf>>);
+
+/// [`check_and_lint`] of what `args` resolved to, in `package`.
+fn check_resolved(
+    sess: &mut Session,
+    args: &CheckArgs,
+    (opts, scope, same_path): Resolved,
+    package: &lint::Package,
+    fixing: bool,
+) -> (Result<(), BuildError>, Vec<Diagnostic>) {
     if args.std || !(fixing || package.lints(args)) {
         let checked = driver::check_with(sess, &opts, &scope);
         report_same_path(sess, &same_path, &opts.input);
@@ -70,7 +126,7 @@ fn check_and_lint(
         Ok((loaded, checked)) => {
             report_same_path(sess, &same_path, &opts.input);
             let checked = with_same_path(checked, &same_path);
-            let findings = lint::findings(sess, args, &opts, &loaded, checked.is_ok(), &package);
+            let findings = lint::findings(sess, args, &opts, &loaded, checked.is_ok(), package);
             (checked, findings)
         }
         Err(e) => (Err(e), vec![]),
@@ -98,8 +154,31 @@ fn report_and_exit(
     if args.verbose {
         eprint!("{}", sess.render_timings());
     }
+    if let Some(fixed) = fixed.filter(|_| !args.json) {
+        report_fixed(fixed);
+    }
+    answer(sess, args, &result, lint, fixed, 0).print();
+    let lint_errors = lint.iter().any(Diagnostic::is_error);
+    match result {
+        Ok(()) if lint_errors => ExitCode::from(1),
+        Ok(()) => ExitCode::SUCCESS,
+        Err(BuildError::Failed(_)) if args.json => ExitCode::from(1),
+        Err(e) => super::build::failure_code(&e),
+    }
+}
+
+/// What a check that ended in `result` prints of its diagnostics and `lint`'s, with exit code `code`.
+fn answer(
+    sess: &Session,
+    args: &CheckArgs,
+    result: &Result<(), BuildError>,
+    lint: &[Diagnostic],
+    fixed: Option<&lint::Fixed>,
+    code: u8,
+) -> Answer {
+    let (mut out, mut err) = (String::new(), String::new());
     if args.json {
-        let failure = match &result {
+        let failure = match result {
             Err(BuildError::Failed(msg)) => Some(msg.as_str()),
             _ => None,
         };
@@ -108,24 +187,15 @@ fn report_and_exit(
             report["fixed"] =
                 json!({"fixes": fixed.fixes, "files": fixed.files, "undone": fixed.undone});
         }
-        println!("{report}");
+        out = format!("{report}\n");
     } else {
-        if let Some(fixed) = fixed {
-            report_fixed(fixed);
-        }
-        super::build::report(sess, false);
-        report_findings(sess, lint);
+        err = super::build::reported(sess);
+        err.push_str(&findings_text(sess, lint));
         if result.is_ok() && !lint.iter().any(Diagnostic::is_error) {
-            print!("{}", crate::native::render_native(&sess.native));
+            out = crate::native::render_native(&sess.native);
         }
     }
-    let lint_errors = lint.iter().any(Diagnostic::is_error);
-    match result {
-        Ok(()) if lint_errors => ExitCode::from(1),
-        Ok(()) => ExitCode::SUCCESS,
-        Err(BuildError::Failed(_)) if args.json => ExitCode::from(1),
-        Err(e) => super::build::failure_code(&e),
-    }
+    Answer { out, err, code }
 }
 
 /// `velt check --fix`: check and lint, apply the fixes `mode` picks, then check and lint again
@@ -215,6 +285,8 @@ pub(super) fn check_std_headers_for(sess: &mut Session, target: &str) -> Result<
         .extra_roots
         .retain(|f| f.file_name().is_some_and(|n| n == "index.velt"));
     opts.std_c_headers = true;
+    // Their comparison with the headers reads std's declarations from the program.
+    scope.check_only = false;
     driver::check_with(sess, &opts, &scope)
 }
 
@@ -234,24 +306,25 @@ fn check_scope(
     with_same_path(checked, same_path)
 }
 
-/// The lint findings on stderr, after the check's diagnostics.
-fn report_findings(sess: &Session, lint: &[Diagnostic]) {
+/// The lint findings, after the check's diagnostics.
+fn findings_text(sess: &Session, lint: &[Diagnostic]) -> String {
     let rendered: Vec<String> = lint.iter().map(|d| d.render(&sess.sm)).collect();
-    if !rendered.is_empty() {
-        // A blank line after the check's diagnostics, as between them.
-        if !sess.diagnostics.is_empty() {
-            eprintln!();
-        }
-        eprintln!("{}", rendered.join("\n\n"));
+    if rendered.is_empty() {
+        return String::new();
     }
+    // A blank line after the check's diagnostics, as between them.
+    let blank = if sess.diagnostics.is_empty() {
+        ""
+    } else {
+        "\n"
+    };
+    format!("{blank}{}\n", rendered.join("\n\n"))
 }
 
 /// The file (inside its package, if any) and its imports, or the current package's modules,
 /// resolved like `velt build` (package dependencies are installed if needed); plus, for a
 /// package, its [`same_path_groups`].
-fn resolve(
-    args: &CheckArgs,
-) -> Result<(driver::BuildOptions, CheckScope, Vec<Vec<PathBuf>>), BuildError> {
+fn resolve(args: &CheckArgs) -> Result<Resolved, BuildError> {
     if let Some(target) = &args.target {
         check_target(target)?;
     }
@@ -321,6 +394,7 @@ fn std_scope(
         std_stubs: false,
         whole: None,
         check_only: true,
+        modules_read: false,
     };
     Ok((opts, scope, vec![]))
 }
@@ -406,6 +480,7 @@ fn package_scope() -> Result<(PathBuf, CheckScope, Vec<Vec<PathBuf>>), String> {
         std_stubs: false,
         whole: None,
         check_only: true,
+        modules_read: false,
     };
     Ok((input, scope, same_path))
 }

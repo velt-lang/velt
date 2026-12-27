@@ -11,7 +11,7 @@ velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|revi
 velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [-v]
 velt check --std [--json] [-v]
 velt dev   [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--locked] [-v] [--timings] [-- <program args>...]
-velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--jobs <n> | -j <n>] [--no-cache] [--no-fallback] [--watch]
+velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--jobs <n> | -j <n>] [--no-cache] [--no-fallback] [--watch] [-v]
 velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] --no-run [--json]
 velt new   <name> [--template app|cli|api|websocket|lib] [--lib]
 velt init  [--template <t>] [--name <name>] [--force]
@@ -114,7 +114,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   stamp. Without `--no-cache`, a file whose harness is unchanged since all its tests passed, and
   whose tests reach nothing outside the program (the build stamp's `outside` record, per file of a
   harness), is not run: the runner prints its kept report after `running <path> (cached)`; a file
-  whose tests do reach outside prints `running <path> (ran: not cacheable, it uses <what>)`. Kept
+  whose tests do reach outside prints `running <path> (ran: not cacheable, it uses <what>)`, at most
+  three of them and `and <n> more`. Kept
   in `<harness>.test-results.json`.
   The test files that only declare are built as one program. When it doesn't compile, a warning on
   stderr gives its first error on one line and the files are built apart: those the errors are in
@@ -814,6 +815,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   an uncaught error prints `Uncaught <Type>[: <message>] at <throw location>` and exits 1.
 - `run` builds then executes the program with inherited stdio and **exits with the program's exit
   code**. Compiler errors → exit code 1, nothing executed. Internal compiler errors → 101.
+  On Windows `velt` prints `velt: the compiler ended with 0x<NTSTATUS>` on stderr when `veltc`'s exit
+  code is 0xC0000000 or more (a fault, which says nothing itself), but not for Ctrl-C (0xC000013A) nor
+  for `run`, `dev` and `test`, whose code may be the program's; the exit code stays the same.
   Arguments after the file (or after `--`) are the program's, so `velt run a.velt --help` passes
   `--help` to the program.
 - Diagnostics go to stderr as `Diagnostic::render` output.
@@ -941,6 +945,18 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   (`std-known`, as `cache std-snapshot` writes a toolchain's) when neither the cache's nor the
   toolchain's is of the std as it is now, and prints `velt: std's functions are known (<s>s)`;
   a std that doesn't check is only noted.
+  std's unit (velt_sema `units`), which it makes first where the toolchain's own doesn't serve, is
+  also made without it: a debug build (`velt build`, `run`, `test`) or a `velt check` that would
+  start from one and finds none for its std starts `velt cache make-std-unit --mark <file>`
+  (internal), detached as above, as the last thing it does
+  (`velt run`: before it runs the program). Nothing is printed of it but with `VELT_UNITS_SAY=1`.
+  One runs at a time, one is started per compiler and std in ten minutes (three, when each ended
+  without a word, as one that is killed), and a unit that could not be made is tried again after a
+  day. None is started when `$CI` is set, with
+  `VELT_CACHE_WARM=off` or `VELT_UNITS=off`, when `$VELT_BUILD_CACHE` is set and
+  `VELT_CACHE_WARM` is not `on`, or without the memory for it (2 GB available, within the
+  limits of a container; macOS: 8 GB in the machine), or while the machine runs on its
+  battery and `VELT_CACHE_WARM` is not `on`.
 - `cache hooks --out <dir> [--target <triple>]` (additive, #3262; for packaging a release, not in
   `velt help`): compiles the object of every prebuilt hook module from the std this `velt` finds,
   for `<triple>` (default: the host) and its default CPU, and writes `<dir>/<triple>/<module
@@ -1080,6 +1096,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     `VELT_PREBUILT_HOOKS`, `VELT_CACHE_WARM` (above).
   - `VELT_KEPT_COMPARE` (a directory: each debug build writes there what the keys of its functions
     are made of, for `scripts/kept-compare.py`; it takes no function from the cache's `fn`).
+  - `VELT_UNITS`: with nothing set `velt check` and debug builds start from std's checked unit where
+    there is one for this compiler and std (the toolchain's `lib/std-unit`, or what `velt cache warm`
+    left) and the program costs less so, and say and do the same as without. `off`: they never do, and `velt cache warm` makes none. `auto`: release
+    builds do too. The other values are for tests (`docs/internals/design/build-architecture.md`).
   - `VELT_GENERATOR_TIMEOUT` (seconds one run of the source generators may take before it is
     stopped; default 30, `0`: no limit).
   - `VELT_EAGER_STD` (set: load up front the standard-library modules otherwise loaded when the

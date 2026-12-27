@@ -1,0 +1,16 @@
+// A body asks whether an instance has a key that only a view adds to it: the program is checked again
+// with the classes that get one, though it makes a proxy itself.
+interface Extra {
+  name: string;
+  note?: string;
+}
+class Box {
+  name = "box";
+}
+const proxy: any = new Proxy({ q: 1 }, {});
+console.log(proxy.q);
+const b = new Box();
+const a: any = b;
+console.log("note" in b);
+(a as Extra).note = "n";
+console.log("note" in b);

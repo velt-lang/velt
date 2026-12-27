@@ -56,6 +56,12 @@ impl AddedKeys {
         }
     }
 
+    /// Does a body noted here make such a write? Which objects of the program get the key is known
+    /// with the program: a package that does isn't checked before it, in std's unit (`units::fit`).
+    pub(crate) fn writes(&self) -> bool {
+        !self.known.is_empty() || !self.generic.is_empty()
+    }
+
     /// Is a member of the value of the cast at `span` assigned to?
     pub(crate) fn expects(&self, span: Span) -> bool {
         self.casts.contains_key(&span)

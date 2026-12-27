@@ -5,12 +5,13 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use velt_common::std_hooks::HookSet;
 use velt_sema::hir::{Nothing, TyKind};
 
 use super::traced::{KeyName, TracedSeed};
-use super::{CountedSeed, Made, ProxySeed, FLAG_COUNT};
+use super::{Counted, CountedSeed, Made, ProxySeed, FLAG_COUNT};
 
 /// Can `name` stand on a line?
 fn one_line(name: &str) -> bool {
@@ -38,12 +39,13 @@ impl CountedSeed {
     /// The seed as text ([`CountedSeed::from_text`]): what `Cx::with_seed` reads of it.
     pub fn to_text(&self) -> String {
         // Every field, so that a new one cannot be forgotten here.
-        let CountedSeed {
+        let Counted {
             types,
             made,
             defs,
             flags,
             any_walked,
+            in_cells: [in_any_cell, in_cells_only],
             collections_run_code,
             any_call_keys,
             any_write_keys,
@@ -60,7 +62,7 @@ impl CountedSeed {
             for_build: _,
             asks,
             started: _,
-        } = self;
+        } = &**self;
         let mut out = String::new();
         let mut set = |kind: char, names: &BTreeSet<String>| {
             let _ = writeln!(out, "{kind}");
@@ -72,6 +74,8 @@ impl CountedSeed {
         defs.iter().for_each(|s| set('d', s));
         set('c', any_call_keys);
         set('w', any_write_keys);
+        set('H', in_any_cell);
+        set('L', in_cells_only);
         unseeded_types.iter().for_each(|s| set('u', s));
         unseeded_defs.iter().for_each(|s| set('v', s));
         if let Some(ProxySeed {
@@ -145,7 +149,7 @@ impl CountedSeed {
 
     /// The seed [`CountedSeed::to_text`] wrote; `None` for any other text, or one cut off.
     pub fn from_text(text: &str) -> Option<CountedSeed> {
-        let mut seed = CountedSeed::default();
+        let mut seed = Counted::default();
         // The set names go into, and the name of the type that follows.
         let mut set: Option<&mut BTreeSet<String>> = None;
         let mut made: Option<String> = None;
@@ -165,6 +169,8 @@ impl CountedSeed {
                 }
                 "c" => set = Some(&mut seed.any_call_keys),
                 "w" => set = Some(&mut seed.any_write_keys),
+                "H" => set = Some(&mut seed.in_cells[0]),
+                "L" => set = Some(&mut seed.in_cells[1]),
                 "u" => {
                     seed.unseeded_types.push(BTreeSet::new());
                     set = seed.unseeded_types.last_mut();
@@ -225,7 +231,7 @@ impl CountedSeed {
                     seed.any_walked = bits.pop()?;
                     seed.flags = bits;
                     seed.for_build = true;
-                    return Some(seed);
+                    return Some(CountedSeed(Arc::new(seed)));
                 }
                 _ => return None,
             }

@@ -1,0 +1,44 @@
+field
+  disposed a
+exact
+  disposed plain 1
+inside
+  disposed b
+assigned: held
+  disposed c
+assigned: after
+condition: held
+  disposed d
+condition: after
+condition: after
+  disposed e
+loop 0
+  disposed f
+loop 1
+loop: after
+tested
+tested: there
+  disposed g
+element
+  disposed h
+length
+  disposed i
+list
+  disposed j
+entry
+  disposed k
+closure
+  disposed l
+finally: try
+finally: end
+  disposed m
+throws
+  disposed n
+caught out
+using
+  disposed plain 9
+  disposed o
+waits: before
+waits: after
+  disposed p
+a1

@@ -447,8 +447,12 @@ impl Ctx<'_> {
 
     /// The pairs of `sources` and the types elements are converted to (`Views::elements`) that a
     /// write to an element, or to an object within one, tells from copies: only then is a view
-    /// made.
-    pub(crate) fn element_pairs(&mut self, sources: &[TyId]) -> Vec<(TyId, TyId)> {
+    /// made. `may`: which of them may be a view at a type.
+    pub(crate) fn element_pairs(
+        &mut self,
+        sources: &[TyId],
+        may: &mut dyn FnMut(&mut Self, TyId) -> Vec<usize>,
+    ) -> Vec<(TyId, TyId)> {
         let views = &self.object_impls.views;
         let (mut elements, writes) = (views.elements.clone(), views.element_writes.clone());
         // Those of an array in a field too (`{ rows: Row[] }`).
@@ -462,7 +466,7 @@ impl Ctx<'_> {
                 continue;
             }
             let known = &mut told;
-            for &s in sources {
+            for s in may(self, t).into_iter().map(|i| sources[i]) {
                 if [t, s]
                     .iter()
                     .any(|&x| self.holds_written(x, &writes, known))
