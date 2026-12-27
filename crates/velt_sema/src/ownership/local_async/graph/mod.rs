@@ -439,6 +439,7 @@ impl Walk<'_, '_> {
     }
 
     fn block(&mut self, b: &Block, to: To) {
+        velt_common::work_counts::add(velt_common::work_counts::Work::CheckedBlocks, 1);
         for s in &b.stmts {
             self.stmt(s);
         }

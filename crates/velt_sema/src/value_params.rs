@@ -398,6 +398,7 @@ impl Scan<'_, '_> {
     }
 
     fn block(&mut self, b: &Block) {
+        velt_common::work_counts::add(velt_common::work_counts::Work::CheckedBlocks, 1);
         b.stmts.iter().for_each(|s| self.stmt(s));
         if let Some(e) = &b.value {
             self.expr(e);

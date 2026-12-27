@@ -311,6 +311,7 @@ impl Bodies<'_, '_> {
     /// The statements of one block, last first, so that a local's later `await` is known at its
     /// `const`. `tail`: the block's value is what the body returns.
     fn block(&mut self, b: &Block, tail: bool) {
+        velt_common::work_counts::add(velt_common::work_counts::Work::CheckedBlocks, 1);
         let mut live = Live::default();
         if let Some(e) = &b.value {
             if e.span.lo < self.end {

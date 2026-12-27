@@ -45,6 +45,7 @@ pub(crate) trait MutWalk {
     }
 
     fn block(&mut self, b: &mut ast::Block) {
+        velt_common::work_counts::add(velt_common::work_counts::Work::SourceBlocks, 1);
         for s in &mut b.stmts {
             self.stmt(s);
         }

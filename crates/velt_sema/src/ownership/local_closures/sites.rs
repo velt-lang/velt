@@ -126,6 +126,7 @@ impl<'a, 'm> Sites<'a, 'm> {
     }
 
     pub(super) fn block(&mut self, b: &Block) {
+        velt_common::work_counts::add(velt_common::work_counts::Work::CheckedBlocks, 1);
         let mark = self.held.len();
         for s in &b.stmts {
             match &s.kind {

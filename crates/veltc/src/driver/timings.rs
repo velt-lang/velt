@@ -18,6 +18,7 @@ impl Session {
 
     /// What this command's compiler did, in whole numbers (`velt_common::work_counts`), with
     /// `VELT_COUNTS=1`: a line each, `velt-counts: <number> <what>`. Empty without.
+    /// All but the rounds are of the whole process, which for a command is the same.
     pub fn render_counts(&self) -> String {
         if std::env::var_os("VELT_COUNTS").is_none_or(|v| v.is_empty()) {
             return String::new();

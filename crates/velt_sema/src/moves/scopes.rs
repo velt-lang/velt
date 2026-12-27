@@ -13,6 +13,7 @@ use crate::ownership::derived::pat_locals;
 
 impl Moves<'_> {
     pub(super) fn block(&mut self, b: &Block, st: &mut Flow) {
+        velt_common::work_counts::add(velt_common::work_counts::Work::CheckedBlocks, 1);
         let mut locals = vec![];
         for s in &b.stmts {
             match &s.kind {

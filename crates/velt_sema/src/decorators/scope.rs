@@ -308,6 +308,7 @@ impl Walk {
 
     /// Block `b`: what it declares anywhere in it is in scope all over it.
     fn block(&mut self, b: &ast::Block) {
+        velt_common::work_counts::add(velt_common::work_counts::Work::SourceBlocks, 1);
         let scope = self.scope();
         self.region(b.span, scope);
         for s in &b.stmts {

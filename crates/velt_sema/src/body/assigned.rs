@@ -185,6 +185,7 @@ impl<'a> Walk<'a, '_> {
     }
 
     fn block(&mut self, b: &'a ast::Block) {
+        velt_common::work_counts::add(velt_common::work_counts::Work::SourceBlocks, 1);
         b.stmts.iter().for_each(|s| self.stmt(s));
     }
 

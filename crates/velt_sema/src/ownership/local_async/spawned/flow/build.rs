@@ -166,6 +166,7 @@ impl Build<'_, '_> {
     }
 
     fn block(&mut self, b: &Block) {
+        velt_common::work_counts::add(velt_common::work_counts::Work::CheckedBlocks, 1);
         for s in &b.stmts {
             self.stmt(s);
         }

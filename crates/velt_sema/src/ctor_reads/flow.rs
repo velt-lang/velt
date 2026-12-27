@@ -111,6 +111,7 @@ impl ReadFlow {
     }
 
     pub fn block(&mut self, b: &hir::Block, mut set: Set) -> Set {
+        velt_common::work_counts::add(velt_common::work_counts::Work::CheckedBlocks, 1);
         for st in &b.stmts {
             set = self.stmt(st, set);
         }

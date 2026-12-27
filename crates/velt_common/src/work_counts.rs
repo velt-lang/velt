@@ -3,8 +3,8 @@
 //! them for a set of programs against a table, so that a change which makes the compiler do more is
 //! seen (#7816). Counted in a debug-built compiler only: in a released one [`add`] is nothing.
 //!
-//! What walks a program counts where all walks come by, in the visitors, so a new walk is counted
-//! without being named.
+//! What walks a program with a visitor is counted there, so a new such walk is counted without being
+//! named. A walk with a function of its own for blocks counts in it: a new one adds that line.
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -16,8 +16,13 @@ pub enum Work {
     /// Blocks of statements in source files a walk of the syntax tree came by: also of a walk that
     /// starts at a function.
     SourceBlocks,
+    /// Expressions in source files a visitor came by: also of a question asked for one expression,
+    /// which walks what is in it.
+    SourceExprs,
     /// Blocks of checked bodies a walk came by.
     CheckedBlocks,
+    /// Expressions of checked bodies a visitor came by, as `SourceExprs`.
+    CheckedExprs,
     /// Functions lowered.
     Lowered,
     /// Lines of LLVM's text given to clang.
@@ -25,10 +30,12 @@ pub enum Work {
 }
 
 impl Work {
-    pub const ALL: [Work; 5] = [
+    pub const ALL: [Work; 7] = [
         Work::SourceItems,
         Work::SourceBlocks,
+        Work::SourceExprs,
         Work::CheckedBlocks,
+        Work::CheckedExprs,
         Work::Lowered,
         Work::ClangLines,
     ];
@@ -37,7 +44,9 @@ impl Work {
         match self {
             Work::SourceItems => "source items walked",
             Work::SourceBlocks => "source blocks walked",
+            Work::SourceExprs => "source expressions walked",
             Work::CheckedBlocks => "checked blocks walked",
+            Work::CheckedExprs => "checked expressions walked",
             Work::Lowered => "functions lowered",
             Work::ClangLines => "lines to clang",
         }

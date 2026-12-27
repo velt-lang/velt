@@ -103,6 +103,7 @@ impl Plain<'_, '_> {
     }
 
     fn block(&mut self, b: &Block) -> bool {
+        velt_common::work_counts::add(velt_common::work_counts::Work::CheckedBlocks, 1);
         b.stmts.iter().all(|s| self.statement(&s.kind))
             && b.value.as_ref().is_none_or(|v| self.value(v))
     }

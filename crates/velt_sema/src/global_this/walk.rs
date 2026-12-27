@@ -307,6 +307,7 @@ impl<'a> Walk<'a> {
     }
 
     fn block(&mut self, b: &mut ast::Block) {
+        velt_common::work_counts::add(velt_common::work_counts::Work::SourceBlocks, 1);
         self.with_scope(|w| w.stmts(&mut b.stmts));
     }
 

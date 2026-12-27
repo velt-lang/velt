@@ -144,6 +144,7 @@ impl Scan {
     }
 
     pub(super) fn block(&mut self, b: &ast::Block) {
+        velt_common::work_counts::add(velt_common::work_counts::Work::SourceBlocks, 1);
         b.stmts.iter().for_each(|s| self.stmt(s));
     }
 

@@ -91,6 +91,7 @@ pub(crate) fn stmt<V: Visit + ?Sized>(s: &Stmt, v: &mut V) {
 }
 
 pub(crate) fn expr<V: Visit + ?Sized>(e: &Expr, v: &mut V) {
+    work_counts::add(Work::CheckedExprs, 1);
     v.expr(e);
     match &e.kind {
         E::Lit(_) | E::ConstArray(_) | E::Global(_) | E::FnRef(..) | E::Closure(_) => {}

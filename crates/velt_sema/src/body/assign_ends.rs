@@ -264,6 +264,7 @@ impl<'a> Walk<'a> {
     }
 
     fn block(&mut self, b: &'a ast::Block) {
+        velt_common::work_counts::add(velt_common::work_counts::Work::SourceBlocks, 1);
         self.within(b.span.hi, |w| b.stmts.iter().for_each(|s| w.stmt(s)));
     }
 

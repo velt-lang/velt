@@ -259,6 +259,7 @@ impl Rw {
     /// The statements of a block: its capturing nested functions become closure constants,
     /// placed as described in the module docs; then everything inside is rewritten.
     fn block(&mut self, stmts: &mut Vec<ast::Stmt>, locals: &FxHashSet<String>) {
+        velt_common::work_counts::add(velt_common::work_counts::Work::SourceBlocks, 1);
         let mut locals = std::borrow::Cow::Borrowed(locals);
         let groups_before = self.groups.len();
         if stmts

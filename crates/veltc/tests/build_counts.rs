@@ -8,8 +8,9 @@
 //! - `rounds`: how often the check of the whole program started;
 //! - `std lines` and `std functions`: what it loaded of std, and the bodies of std it checked, each as
 //!   often as it did;
-//! - `items` and `blocks` of the source, and `checked` blocks: how many its walks came by. A walk more
-//!   over the program adds what the program has;
+//! - `items`, `blocks` and `exprs` of the source, and `checked` blocks and `chk exprs`: how many its
+//!   walks came by. A walk more over the program adds what the program has, a question more that is
+//!   asked of each expression and looks at what is in it adds expressions alone;
 //! - `lowered`: the functions lowered, each as often as it was;
 //! - `to clang`: lines of LLVM's text, in a release build.
 //!
@@ -20,7 +21,8 @@
 //!     VELT_BUILD_COUNTS=write cargo test --workspace --test build_counts
 //!
 //! They are the same on every machine: the compiler is an installed one with nothing in its build
-//! cache, and all is for one target. `whole` is a command that checks std with the program; `first`
+//! cache, and all is for one target. Building a program's own source generator is counted with the
+//! program (`generator`); std's come built with a toolchain. `whole` is a command that checks std with the program; `first`
 //! one that starts from the unit of std a toolchain has, the first command after the installation;
 //! `edited` the same again after one, with a function more in the program. A unit is for one target and
 //! a release build needs a clang for it, so all but `whole` checks and debug builds are counted on x86-64
@@ -42,13 +44,15 @@ const TARGET: &str = "x86_64-unknown-linux-gnu";
 const ROOM: usize = 1;
 
 /// The counters, as the compiler names them, and the table's columns.
-const COUNTERS: [(&str, &str); 8] = [
+const COUNTERS: [(&str, &str); 10] = [
     ("rounds", "rounds"),
     ("std lines loaded", "std lines"),
     ("std functions checked", "std functions"),
     ("source items walked", "items"),
     ("source blocks walked", "blocks"),
+    ("source expressions walked", "exprs"),
     ("checked blocks walked", "checked"),
+    ("checked expressions walked", "chk exprs"),
     ("functions lowered", "lowered"),
     ("lines to clang", "to clang"),
 ];
@@ -56,12 +60,13 @@ const COUNTERS: [(&str, &str); 8] = [
 type Counts = [usize; COUNTERS.len()];
 
 /// The programs, by name: a file of the repository, or `None` for one of [`generated`].
-const PROGRAMS: [(&str, Option<&str>); 8] = [
+const PROGRAMS: [(&str, Option<&str>); 9] = [
     ("hello", None),
     ("read_file", None),
     ("regex", None),
     ("json_service", None),
     ("classes", None),
+    ("generator", None),
     ("wordfreq", Some("examples/wordfreq.velt")),
     ("http_hello", Some("examples/http_hello.velt")),
     ("chat", Some("examples/apps/chat/src/main.velt")),
@@ -75,6 +80,9 @@ fn root() -> PathBuf {
 fn put(dir: &Path, name: &str, file: Option<&str>) -> PathBuf {
     let program = dir.join(file.unwrap_or("main.velt"));
     std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    if name == "generator" {
+        std::fs::write(dir.join("fields.velt"), FIELDS).unwrap();
+    }
     let Some(file) = file else {
         std::fs::write(&program, generated(name)).unwrap();
         return program;
@@ -101,9 +109,19 @@ fn generated(name: &str) -> String {
         "regex" => "console.log(/a(b+)/.exec(\"abb\")?.[1] ?? \"\");\n".into(),
         "json_service" => json_service(40),
         "classes" => classes(400),
+        "generator" => "export declare generated(\"./fields\") function fields<T>(): string;\n\
+                        class Point {\n  x = 1;\n  y = 2;\n}\n\
+                        console.log(fields<Point>());\n"
+            .into(),
         _ => panic!("no program {name}"),
     }
 }
+
+/// The source generator of the program `generator`.
+const FIELDS: &str = "import { InstanceRequest, Output } from \"velt/generate\";\n\
+                      export function fields(req: InstanceRequest, out: Output): void {\n\
+                      \x20 const names = req.model.type(req.args[0]).fields.map((f) => f.name);\n\
+                      \x20 out.line(`return ${out.literal(names.join())};`);\n}\n";
 
 /// `n` kinds of records that are read from JSON, changed and written.
 fn json_service(n: usize) -> String {
@@ -402,7 +420,8 @@ fn the_compiler_does_no_more_for_a_program_than_the_table_says() {
         wrong.is_empty(),
         "the compiler does more or less than build_counts/table.txt says. If that is what the change \
          is for, say so in its description and write the table again (VELT_BUILD_COUNTS=write cargo \
-         test --workspace --test build_counts):\n{}",
+         test --workspace --test build_counts). If the change has nothing to do with it, the table may \
+         be behind main, by changes that each stayed within the {ROOM} %: write it again on main:\n{}",
         wrong.join("\n")
     );
 }
@@ -410,7 +429,9 @@ fn the_compiler_does_no_more_for_a_program_than_the_table_says() {
 /// The test finds what it is for: one round more, a walk more, a count that is gone.
 #[test]
 fn a_count_that_grows_is_found() {
-    let was: Counts = [2, 30_000, 1_000, 5_000, 8_000, 9_000, 700, 0];
+    let was: Counts = [
+        2, 30_000, 1_000, 5_000, 8_000, 40_000, 9_000, 60_000, 700, 0,
+    ];
     assert_eq!(differs(&was, &was), None);
     let with = |i: usize, n: usize| {
         let mut now = was;
@@ -422,7 +443,8 @@ fn a_count_that_grows_is_found() {
     assert_eq!(with(1, 30_300), None, "within the room");
     assert!(with(1, 30_301).is_some());
     assert!(with(3, 5_051).is_some());
-    assert!(with(7, 1).is_some());
+    assert!(with(5, 40_401).is_some());
+    assert!(with(9, 1).is_some());
 
     let rows: Rows = vec![("hello".into(), "check whole".into(), was)];
     assert_eq!(read(&written(&rows)), rows);
@@ -430,7 +452,7 @@ fn a_count_that_grows_is_found() {
     let said: String = (COUNTERS.iter().zip(1..))
         .map(|((name, _), n)| format!("velt-counts: {n} {name}\n"))
         .collect();
-    assert_eq!(counts_in(&said).unwrap(), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(counts_in(&said).unwrap(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     let less = said.replace("functions lowered", "functions");
     assert!(counts_in(&less).unwrap_err().contains("functions lowered"));
 }

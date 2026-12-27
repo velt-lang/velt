@@ -1,56 +1,63 @@
-program       command               rounds     std lines std functions         items        blocks       checked       lowered      to clang
-hello         check whole                1         31514             2            13          2560          5612             0             0
-hello         check first                1        287788             0            23            24           476             0             0
-hello         check edited               1         31514             0            48            50           529             0             0
-hello         build whole                1         34636           367           385          3777         46765           295             0
-hello         build first                1        287788             0            27            28         22228           295             0
-hello         build edited               1         34565             0            56            58         22283           295             0
-hello         release whole              1         34636           367           385          3777         46765           295         29551
-read_file     check whole                1         74347           379          4508          8002         83209             0             0
-read_file     check first                1        287788             0            51            25          3256             0             0
-read_file     check edited               1         35970             0            77            52          3312             0             0
-read_file     build whole                1         90038          3149          5859         15734        497932          3747             0
-read_file     build first                1        287788            31            65           130        183045          3776             0
-read_file     build edited               1         75052            31            98           165        183104          3776             0
-read_file     release whole              1         90038          3149          5859         15734        497932          3909        355303
-regex         check whole                1         46851           183           541          4761         42765             0             0
-regex         check first                1        287788             0            26            27          1516             0             0
-regex         check edited               1         41710             0            54            56          1570             0             0
-regex         build whole                1         55770          1419          1220          9472        246532          1732             0
-regex         build first                1        287788            24            30           102        133481          1794             0
-regex         build edited               1         48667            24            62           136        133540          1794             0
-regex         release whole              1         55770          1419          1220          9472        246532          1738        433418
-json_service  check whole                1         44018           170          2492          9697         46609             0             0
-json_service  check first                1        287788             0          2550          6550         21276             0             0
-json_service  check edited               1         41013             0          2581          6582         21330             0             0
-json_service  build whole                1         57403          1537          5028         31144        440224          1852             0
-json_service  build first                1        287788            30          4182         22743        293615          1885             0
-json_service  build edited               1         48283            30          5615         39682        283045          1885             0
-json_service  release whole              1         57403          1537          5028         31144        440224          2090        346761
-classes       check whole                1         31514             2          8037         27784         60061             0             0
-classes       check first                1        287788             0         10851         33652         62532             0             0
-classes       check edited               1         31514             0         10877         33679         62585             0             0
-classes       build whole                1         40579           504         10343         35316        124241          1953             0
-classes       build first                1        287788             0         12459         38460         95397          1953             0
-classes       build edited               1         36402             0         12489         38491         95452          1953             0
-classes       release whole              1         40579           504         10343         35316        124241          1953        210358
-wordfreq      check whole                1         36682           141           596          3808         29988             0             0
-wordfreq      check first                1        287788             0           112           275          5594             0             0
-wordfreq      check edited               1         31514             0           140           304          5648             0             0
-wordfreq      build whole                1         43002           771           973          6018        111358          1065             0
-wordfreq      build first                1        287788             0           128           311         45023          1065             0
-wordfreq      build edited               1         38643             0           160           344         45079          1065             0
-wordfreq      release whole              1         43002           771           973          6018        111358          1067        102377
-http_hello    check whole                1        130250           978         21551         68766        375581             0             0
-http_hello    check first                1        287788             0         21949         56099        202792             0             0
-http_hello    check edited               1        126270             0         21980         56132        202864             0             0
-http_hello    build whole                1        150166          5196         28467         92397       1259995          9595             0
-http_hello    build first                1        287788            43         27683         69134        594419          9568             0
-http_hello    build edited               1        144029            43         27032         67605        579576          9568             0
-http_hello    release whole              1        150166          5196         28467         92397       1259995         10436       1046588
-chat          check whole                1        132647          1063         25490         80263        468497             0             0
-chat          check first                1        287788             2         24316         63292        276025             0             0
-chat          check edited               1        128145             2         24473         65026        267140             0             0
-chat          build whole                1        198956          6198         32571        106456       1723259         15178             0
-chat          build first                1        287788            43         30505         77206        821081         15172             0
-chat          build edited               1        169223            43         30101         79044        783377         15172             0
+program       command               rounds     std lines std functions         items        blocks         exprs       checked     chk exprs       lowered      to clang
+hello         check whole                1         31514             2            13          8391         16732          5640          7303             0             0
+hello         check first                1        287788             0            23            56           108           482          1221             0             0
+hello         check edited               1         31514             0            48            84           192           538          1368             0             0
+hello         build whole                1         34636           367           385         11482         35509         52023        392242           295             0
+hello         build first                1        287788             0            27            60           124         26517        156676           295             0
+hello         build edited               1         34565             0            56            92           220         26576        156841           295             0
+hello         release whole              1         34636           367           385         11482         35509         52023        392242           295         29551
+read_file     check whole                1         74347           379          4508         22568         49268         87270        660636             0             0
+read_file     check first                1        287788             0            51            79           344          3540         23827             0             0
+read_file     check edited               1         35970             0            77           108           431          3599         23986             0             0
+read_file     build whole                1         90038          3149          5859         44297        198202        536067       5193106          3747             0
+read_file     build first                1        287788            31            65           417          1699        210391       1892726          3776             0
+read_file     build edited               1         75052            31            98           454          1810        210454       1892903          3776             0
+read_file     release whole              1         90038          3149          5859         44297        198202        536067       5193106          3909        355303
+regex         check whole                1         46851           183           541         14453         43041         45198        437421             0             0
+regex         check first                1        287788             0            26            59           390          1556         11481             0             0
+regex         check edited               1         41710             0            54            90           483          1613         11631             0             0
+regex         build whole                1         55770          1419          1220         27564        133418        269335       2836766          1732             0
+regex         build first                1        287788            24            30           311          1474        155332       1490293          1794             0
+regex         build edited               1         48667            24            62           347          1582        155395       1490470          1794             0
+regex         release whole              1         55770          1419          1220         27564        133418        269335       2836766          1738        433418
+json_service  check whole                1         44018           170          2492         20028         87362         49029        332737             0             0
+json_service  check first                1        287788             0          2550          7674         64887         22974        170065             0             0
+json_service  check edited               1         41013             0          2581          7708         64989         23031        170212             0             0
+json_service  build whole                1         57403          1537          5028         56833        335453        476636       4164244          1852             0
+json_service  build first                1        287788            30          4182         30379        222812        324089       2557265          1885             0
+json_service  build edited               1         48283            30          5615         47320        383173        313523       2448830          1885             0
+json_service  release whole              1         57403          1537          5028         56833        335453        476636       4165102          2090        346761
+classes       check whole                1         31514             2          8037         36817        257634         64492        479847             0             0
+classes       check first                1        287788             0         10851         36886        319426         66941        528980             0             0
+classes       check edited               1         31514             0         10877         36915        319513         66997        529127             0             0
+classes       build whole                1         40579           504         10343         47312        340021        137198       1145836          1953             0
+classes       build first                1        287788             0         12459         41694        364258        106897        838440          1953             0
+classes       build edited               1         36402             0         12489         41727        364357        106956        838605          1953             0
+classes       release whole              1         40579           504         10343         47312        340021        137198       1145836          1953        210358
+generator     check whole                2         31514          1332          1919         36816        137123        231635       2296304          2133             0
+generator     check first                2        287788          1330          1946         28489        120522        226493       2290167          2133             0
+generator     check edited               1         31514             0           111           124           292           658          1560             0             0
+generator     build whole                2         34636          1697          2295         39909        155906        278021       2681250          2429             0
+generator     build first                2        287788          1330          1962         28500        120558        252534       2445642          2429             0
+generator     build edited               1         34565             0           131           140           336         26702        157053           296             0
+generator     release whole              2         34636          1697          2295         39909        155906        278021       2681250          2429         29576
+wordfreq      check whole                1         36682           141           596         11285         30737         31581        271111             0             0
+wordfreq      check first                1        287788             0           112           346          2747          6241         52368             0             0
+wordfreq      check edited               1         31514             0           140           377          2840          6298         52518             0             0
+wordfreq      build whole                1         43002           771           973         16896         74386        122284       1209314          1065             0
+wordfreq      build first                1        287788             0           128           382          3099         53188        455635          1065             0
+wordfreq      build edited               1         38643             0           160           417          3204         53248        455803          1065             0
+wordfreq      release whole              1         43002           771           973         16896         74386        122284       1209314          1067        102377
+http_hello    check whole                1        130250           978         21551        104469        797937        391346       3212511             0             0
+http_hello    check first                1        287788             0         21949         63309        690320        214255       1979007             0             0
+http_hello    check edited               1        126270             0         21980         63344        690425        214330       1979211             0             0
+http_hello    build whole                1        150166          5196         28467        150365       1175069       1334327      12931408          9595             0
+http_hello    build first                1        287788            43         27683         76656        848367        648637       6172996          9568             0
+http_hello    build edited               1        144029            43         27032         75129        829486        633798       6015663          9568             0
+http_hello    release whole              1        150166          5196         28467        150365       1175069       1334327      12931438         10436       1046588
+chat          check whole                1        132647          1063         25490        118036        922589        486783       4014032             0             0
+chat          check first                1        287788             2         24316         71638        764910        289772       2589001             0             0
+chat          check edited               1        128145             2         24473         73374        780016        280890       2503696             0             0
+chat          build whole                1        198956          6198         32571        175267       1380435       1815832      18728667         15178             0
+chat          build first                1        287788            43         30505         85854        931515        889198       8906224         15172             0
+chat          build edited               1        169223            43         30101         87694        942362        851498       8482804         15172             0

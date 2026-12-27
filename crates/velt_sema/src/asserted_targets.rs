@@ -204,6 +204,7 @@ impl Rewrite {
     }
 
     fn block(&mut self, b: &mut ast::Block) {
+        velt_common::work_counts::add(velt_common::work_counts::Work::SourceBlocks, 1);
         b.stmts.iter_mut().for_each(|s| self.stmt(s));
     }
 

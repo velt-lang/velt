@@ -13,6 +13,7 @@ use crate::hir::{self, StmtKind as S};
 
 impl FnCx<'_, '_> {
     pub fn block(&mut self, b: &ast::Block) -> hir::Block {
+        velt_common::work_counts::add(velt_common::work_counts::Work::SourceBlocks, 1);
         self.block_narrowed(b, &[])
     }
 

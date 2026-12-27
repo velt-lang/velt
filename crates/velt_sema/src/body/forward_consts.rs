@@ -310,6 +310,7 @@ impl<'a> Walker<'a> {
     }
 
     fn block(&mut self, stmts: &[ast::Stmt]) {
+        velt_common::work_counts::add(velt_common::work_counts::Work::SourceBlocks, 1);
         let names = block_names(stmts);
         self.bind(&names);
         for s in stmts {

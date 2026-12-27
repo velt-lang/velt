@@ -90,6 +90,7 @@ fn fn_has(f: &ast::FnDecl, t: &Scan) -> bool {
 }
 
 fn block_has(b: &ast::Block, t: &Scan) -> bool {
+    velt_common::work_counts::add(velt_common::work_counts::Work::SourceBlocks, 1);
     b.stmts.iter().any(|x| stmt_has(x, t))
 }
 
@@ -296,6 +297,7 @@ impl<'t, 'm> Rewriter<'t, 'm> {
     }
 
     fn block(&mut self, b: &mut ast::Block) {
+        velt_common::work_counts::add(velt_common::work_counts::Work::SourceBlocks, 1);
         for s in &mut b.stmts {
             self.stmt(s);
         }
