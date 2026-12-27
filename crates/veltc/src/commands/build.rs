@@ -263,16 +263,20 @@ fn warn_debug_runtime() {
 
 /// Print a session's diagnostics (and timings with `-v`) to stderr.
 pub fn report(sess: &Session, verbose: bool) {
-    let diags = sess.render_diagnostics();
-    if !diags.is_empty() {
-        eprintln!("{diags}");
-    }
-    for r in &sess.reports {
-        eprint!("{r}");
-    }
+    eprint!("{}", reported(sess));
     if verbose {
         eprint!("{}", sess.render_timings());
     }
+}
+
+/// The text of `sess`'s diagnostics and reports, as [`report`] prints it.
+pub(super) fn reported(sess: &Session) -> String {
+    let mut text = sess.render_diagnostics();
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    text.extend(sess.reports.iter().map(String::as_str));
+    text
 }
 
 /// Print a build failure (diagnostics are already printed) and map it to an exit code.

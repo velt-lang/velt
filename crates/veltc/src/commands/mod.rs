@@ -8,6 +8,7 @@
 mod answers;
 mod build;
 pub(crate) mod check;
+mod check_kept;
 mod clean;
 pub mod cpu;
 mod discarded_output;
