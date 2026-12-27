@@ -274,12 +274,21 @@ fn an_error_keeps_its_cause_beside_the_object() {
     let dir = tmp.path();
     fill(dir);
     let goldens = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/std");
-    for name in ["error_cause_through_executor", "error_cause_unnamed"] {
+    for name in [
+        "error_cause_through_executor",
+        "error_cause_unnamed",
+        "error_cause_printed",
+    ] {
         let read = |end: &str| std::fs::read_to_string(goldens.join(format!("{name}.{end}")));
         let (served, ran) = velt(dir, &read("velt").unwrap(), &[], &[]);
         assert_eq!(
             text(&ran.stdout),
             read("out").unwrap().replace('\r', ""),
+            "{name}"
+        );
+        assert_eq!(
+            text(&ran.stderr),
+            read("stderr").unwrap_or_default().replace('\r', ""),
             "{name}"
         );
         assert_eq!(linked(&served), SHARES, "{served}");
