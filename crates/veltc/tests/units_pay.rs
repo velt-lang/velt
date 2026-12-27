@@ -66,6 +66,11 @@ try {
 }
 "#;
 
+/// Much of std behind a name nothing expects it of.
+const BEHIND: &str = "const f = async (n: number): Promise<number> => n;\n\
+                      const c = new AbortController();\nc.abort();\n\
+                      console.log(await f(1), c.signal.aborted);\n";
+
 /// What a build that starts from std's unit says with `VELT_UNITS_SAY`.
 const LOADED: &str = "std's unit loaded from disk";
 
@@ -137,15 +142,14 @@ fn a_program_that_does_not_change_goes_one_way() {
     let tmp = with_unit();
     let dir = tmp.path();
     let rounds = golden("lang/proxy_rest_throws.velt");
-    // Little of std behind an import and a `catch`, and much of it behind another module.
+    // Few of std's modules behind an import and a `catch`, but many of its functions, and many modules
+    // behind a name the text of a root file isn't asked for.
     let little = "import { join } from \"velt/path\";\ntry {\n  await sleep(1);\n} catch (e) {\n  \
                   console.log(\"no\");\n}\nconsole.log(join(\"a\", \"b\"));\n";
-    let behind = "const f = async (n: number): Promise<number> => n;\n\
-                  console.log(await f(1), \"a-b\".replace(/-/g, \"+\"));\n";
     for (name, text, first, then) in [
         ("rounds", rounds.as_str(), true, false),
-        ("little", little, false, false),
-        ("behind", behind, true, true),
+        ("little", little, false, true),
+        ("behind", BEHIND, true, true),
     ] {
         let main = format!("{name}.velt");
         std::fs::write(dir.join(&main), text).unwrap();
@@ -239,15 +243,58 @@ fn a_first_build_counts_the_rounds_of_the_program_s_last_check() {
     }
 }
 
+/// Which of the runs of `command` on `texts`, one after another, start from the unit, and that each
+/// loads its program once.
+fn ways(dir: &Path, main: &str, command: &str, texts: &[&str]) -> Vec<bool> {
+    let run = |(k, text): (usize, &&str)| {
+        std::fs::write(dir.join(main), format!("{text}console.log({k});\n")).unwrap();
+        let mut args = vec![command, main];
+        if command == "build" {
+            args.extend(["-o", "out"]);
+        }
+        let (ok, _, said) = velt(dir, "cache", &args, None);
+        assert!(ok && !said.contains("loaded again"), "{main} {k}: {said}");
+        said.contains(LOADED)
+    };
+    texts.iter().enumerate().map(run).collect()
+}
+
+/// Much of std, without `async` code, a regular expression or JSON.
+const MUCH: &str = "const a = new Uint8Array([1, 2]);\n\
+                    console.log(a, new Map([[\"a\", new Date(0)]]), structuredClone({ a: [1] }));\n\
+                    console.log(new URL(\"https://a.b/c?d=1\").searchParams.get(\"d\"));\n";
+
+/// How many functions of std a program used tells the next build of it which way to go, and the next
+/// check; a regular expression or JSON tells the first, and the one after an edit that brings it or
+/// takes it away.
+#[test]
+fn how_much_of_std_a_program_uses_tells_which_way_it_goes() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let builds = |name: &str, texts: &[&str]| ways(dir, name, "build", texts);
+    let checks = |name: &str, texts: &[&str]| ways(dir, name, "check", texts);
+    let small = "const n = [1, 2].map((x) => x + 1).length;\nconsole.log(n);\n";
+    let regex = "console.log(\"a-b\".replace(/-/g, \"+\"));\n";
+    let json = "console.log(JSON.stringify({ n: [1] }));\n";
+    assert_eq!(builds("small.velt", &[small; 3]), [false; 3]);
+    let edits = [small, regex, regex, small, small, json, json, small];
+    let by_unit = [false, true, true, false, false, true, true, false];
+    assert_eq!(builds("edits.velt", &edits), by_unit);
+    // No `async` code, and nothing in its text tells that it uses much.
+    assert_eq!(builds("much.velt", &[MUCH; 4]), [false, true, true, true]);
+    // JSON is no reason for a check.
+    let edits = [small, regex, regex, small, small, json];
+    let by_unit = [false, true, true, false, false, false];
+    assert_eq!(checks("edits.velt", &edits), by_unit);
+}
+
 /// A program whose syntax errors end the build is loaded once: std's unit has nothing to give it.
 #[test]
 fn a_program_with_syntax_errors_is_loaded_once() {
     let tmp = with_unit();
     let dir = tmp.path();
-    let behind = "const f = async (n: number): Promise<number> => n;\n\
-                  console.log(await f(1), \"a-b\".replace(/-/g, \"+\"));\n";
-    std::fs::write(dir.join("good.velt"), behind).unwrap();
-    std::fs::write(dir.join("bad.velt"), format!("{behind}const = 1;\n")).unwrap();
+    std::fs::write(dir.join("good.velt"), BEHIND).unwrap();
+    std::fs::write(dir.join("bad.velt"), format!("{BEHIND}const = 1;\n")).unwrap();
     let (ok, _, said) = velt(dir, "cache", &["build", "good.velt"], None);
     assert!(ok && said.contains("loaded again"), "{said}");
     let (ok, _, said) = velt(dir, "cache", &["build", "bad.velt"], None);
