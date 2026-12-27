@@ -722,34 +722,6 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
     }
 }
 
-/// The module of function `f`.
-fn fn_module(cx: &Ctx, f: DefId) -> Option<usize> {
-    match cx.info.get(f.0 as usize) {
-        Some(DefInfo::Fn(i)) => Some(i.module),
-        _ => None,
-    }
-}
-
-/// May method `m` of `owner` (a class or struct, if any) be live in a walk
-/// of std's unit ([`Live::units_loaded`])? Lazy std has an extension's or implementation's
-/// methods only once it loaded their module: `std/test/suite`'s `extend<T> T` gives every type a
-/// `[SETTLE]` method, which a program that never imports `velt/test` hasn't. A class's own
-/// methods are in its module, which is there with it.
-pub(super) fn loaded_for(cx: &Ctx, m: DefId, owner: Option<DefId>) -> bool {
-    let loaded = &cx.lazy.live.units_loaded;
-    if loaded.is_empty() {
-        return true;
-    }
-    let Some(module) = fn_module(cx, m) else {
-        return true;
-    };
-    let owner_module = owner.and_then(|o| match cx.info.get(o.0 as usize) {
-        Some(DefInfo::Adt(a)) => Some(a.module),
-        _ => None,
-    });
-    owner_module == Some(module) || loaded.get(module).copied().unwrap_or(true)
-}
-
 #[path = "live_again.rs"]
 mod again;
 #[path = "live_own_json.rs"]
@@ -780,6 +752,7 @@ pub(crate) mod kept;
 pub(crate) use again::{mark_live, reach_again};
 pub(crate) use class_methods::by_owner as methods_by_owner;
 pub(crate) use defs::live_defs;
+pub(super) use defs::{fn_module, loaded_for};
 #[path = "live_methods.rs"]
 mod class_methods;
 #[path = "live_roots.rs"]
