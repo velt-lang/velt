@@ -63,18 +63,24 @@ const MOST_ROUNDS: usize = 3;
 /// How many whole builds after one by the unit that took too many rounds the unit is tried again.
 const TRY_AGAIN: usize = 20;
 
-/// The bytes of a program's source, with its packages' ([`own_size`]), above which it goes by the
+/// The bytes of a program's source ([`own_size`]), above which it goes by the
 /// unit only after a whole build or check of at most [`MOST_ROUNDS`] rounds.
 const LARGE_PROGRAM: usize = 40_000;
 
 /// Does a build or check of `loaded` in `scope` cost less from std's unit than whole (module docs)?
 /// `VELT_UNITS_SAY` tells why not.
-pub(super) fn pays(sess: &Session, scope: &CheckScope, note: &Note, loaded: &Loaded) -> bool {
+pub(super) fn pays(
+    sess: &Session,
+    opts: &BuildOptions,
+    scope: &CheckScope,
+    note: &Note,
+    loaded: &Loaded,
+) -> bool {
     if all_std::always() {
         return true;
     }
     let std = std_loaded(loaded);
-    let size = own_size(sess, loaded);
+    let size = own_size(sess, opts, loaded);
     let why = if let Some(why) = little(scope, note, loaded) {
         why
     } else if let Some(why) = note.many_rounds(scope.check_only) {
@@ -184,12 +190,16 @@ fn names_much(scope: &CheckScope, text: &str) -> bool {
         && !has(&["get message("])
 }
 
-/// The bytes of the program's source files and its packages', but for those the measurements above
-/// had: the server's and the databases' drivers, whose checks take few rounds.
-fn own_size(sess: &Session, loaded: &Loaded) -> usize {
-    let measured = |p: &String| p == "http-server" || p.starts_with("velt/db/");
+/// The bytes of the program's source files, and of its packages' whose files can be edited. The others
+/// are in the unit once one was made with them (`vpm::PackageGraph::stored`).
+fn own_size(sess: &Session, opts: &BuildOptions, loaded: &Loaded) -> usize {
+    let packages = opts.packages.iter().flat_map(|g| g.packages());
+    let fetched: Vec<&str> = (packages.filter(|p| p.fetched))
+        .map(|p| p.name.as_str())
+        .collect();
+    let fixed = |p: &String| fetched.contains(&p.as_str());
     let own =
-        (loaded.modules.iter()).filter(|m| !m.is_std && !m.package.as_ref().is_some_and(measured));
+        (loaded.modules.iter()).filter(|m| !m.is_std && !m.package.as_ref().is_some_and(fixed));
     own.map(|m| sess.sm.get(m.file).text().len()).sum()
 }
 
@@ -478,7 +488,7 @@ impl Rounds {
                     bodies::uses_much(scope.check_only, loaded),
                     bodies::names_much(scope.check_only, &text),
                 ),
-                large: own_size(sess, loaded) > LARGE_PROGRAM,
+                large: own_size(sess, opts, loaded) > LARGE_PROGRAM,
             }
         })
     }

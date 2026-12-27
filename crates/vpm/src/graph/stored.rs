@@ -1,27 +1,55 @@
-//! Which packages of a graph may be checked with std, in its unit (`crate::with_std`).
+//! Which packages of a graph have fixed contents: a debug build or a check may have them checked with
+//! std, in std's unit, before the program that uses them (velt_sema `units::at`, #7066).
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::{canonical, GraphPackage, PackageGraph};
-use crate::tested_files;
 use crate::tree_stamp::TreeKind;
-use crate::with_std::{has_tested_contents, WithStd};
+
+/// Why a package is checked with the program.
+const EDITED: &str = "its files can be edited";
+const CHANGED: &str = "a file of it is not as velt.lock.json has it";
+const TWICE: &str = "the program has two packages of its name";
+const NEEDS: &str = "a package it depends on is checked with the program";
 
 impl PackageGraph {
-    /// The names of the packages that may be checked with std, in its unit, before the program: those
-    /// that were tested so, in the version and from where they were (`crate::with_std`), whose files
-    /// stay as the lock has them ([`Self::is_as_locked`]), and whose dependencies all are such
-    /// packages. Another one of such a name, from a directory say, is one when its files are those that
-    /// were tested ([`Self::has_tested_files`]).
+    /// The names of the packages that may be checked with std, in its unit, before the program: every one
+    /// that was fetched, from a registry or a git repository, whose files are as the lock has them
+    /// ([`Self::is_as_locked`]), and whose dependencies all are such packages.
     ///
-    /// None is another workspace member, path dependency or link, or what depends on one. A name two
-    /// packages have is left out. `loaded`: the files the program loaded, with their texts.
-    pub fn stored(&self, loaded: &[(&Path, &str)]) -> std::collections::BTreeSet<String> {
-        let mut is: Vec<bool> = (self.packages.iter())
-            .map(|p| match p.with_std {
-                WithStd::Tested if p.fetched && (!p.checkout || self.is_as_locked(p)) => true,
-                WithStd::Unlisted => false,
-                _ => self.has_tested_files(p, loaded),
+    /// None is another workspace member, path dependency or link, or what depends on one: an edit would
+    /// have the unit made again. Nor a name two packages have, as when two versions of one are there.
+    ///
+    /// Who made a package plays no part, and what it calls itself or its version doesn't either: the unit
+    /// is kept under the code the check gets (velt_sema `units::disk`), so other code under the same
+    /// version has another unit, and a file changed after this looked at it is that code.
+    pub fn stored(&self) -> BTreeSet<String> {
+        let kept_out = self.kept_out();
+        (self.packages.iter().zip(kept_out))
+            .filter(|(_, why)| why.is_none())
+            .map(|(p, _)| p.name.clone())
+            .collect()
+    }
+
+    /// The packages that the program depends on and that are checked with it, each with why.
+    pub fn said_kept_out(&self) -> Vec<(&str, &'static str)> {
+        let all = self.packages.iter().zip(self.kept_out());
+        // The first is the program's own.
+        (all.skip(1))
+            .filter_map(|(p, why)| Some((p.name.as_str(), why?)))
+            .collect()
+    }
+
+    /// Why each package isn't one of [`Self::stored`].
+    fn kept_out(&self) -> Vec<Option<&'static str>> {
+        let named = |name: &str| self.packages.iter().filter(|p| p.name == name).count();
+        let mut why: Vec<Option<&str>> = (self.packages.iter())
+            .map(|p| match () {
+                _ if !p.fetched => Some(EDITED),
+                _ if named(&p.name) > 1 => Some(TWICE),
+                _ if p.checkout && !self.is_as_locked(p) => Some(CHANGED),
+                _ => None,
             })
             .collect();
         let at = |root: &Path| {
@@ -31,68 +59,23 @@ impl PackageGraph {
             .map(|p| p.dependencies.values().map(|root| at(root)).collect())
             .collect();
         loop {
-            let before = is.clone();
-            for (i, needs) in needs.iter().enumerate() {
-                is[i] &= needs.iter().all(|n| n.is_some_and(|n| before[n]));
+            let before = why.clone();
+            for (why, needs) in why.iter_mut().zip(&needs) {
+                let all = (needs.iter()).all(|n| n.is_some_and(|n| before[n].is_none()));
+                if why.is_none() && !all {
+                    *why = Some(NEEDS);
+                }
             }
-            if is == before {
-                break;
+            if why == before {
+                return why;
             }
         }
-        let named = |name: &str| self.packages.iter().filter(|p| p.name == name).count();
-        (self.packages.iter().zip(is))
-            .filter(|(p, is)| *is && named(&p.name) == 1)
-            .map(|(p, _)| p.name.clone())
-            .collect()
-    }
-
-    /// Why a package that has the name of a tested one is checked with the program: its name, and what
-    /// is said of it. Of `stored`, the answer of [`Self::stored`].
-    pub fn kept_out(
-        &self,
-        stored: &std::collections::BTreeSet<String>,
-    ) -> Vec<(&str, &'static str)> {
-        (self.packages.iter())
-            .filter_map(|p| match p.with_std {
-                _ if stored.contains(&p.name) => None,
-                WithStd::Refused(why) => Some((p.name.as_str(), why)),
-                WithStd::Tested => Some((
-                    p.name.as_str(),
-                    "a file of it was changed, or it depends on a package that was not tested",
-                )),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Has the package the files that were tested, and no others, and did the program load each of its
-    /// modules as it was then? One changed since the load, or one that isn't among them (a test's, by its
-    /// path), is not what was tested.
-    fn has_tested_files(&self, package: &GraphPackage, loaded: &[(&Path, &str)]) -> bool {
-        let Some(files) = tested_files::of(&package.root) else {
-            return false;
-        };
-        if !has_tested_contents(&package.name, &tested_files::of_all(&files)) {
-            return false;
-        }
-        let below = |path: &Path| {
-            let rel =
-                (path.strip_prefix(&package.root)).or_else(|_| path.strip_prefix(&package.key));
-            let parts = rel.ok()?.components();
-            let parts: Option<Vec<&str>> = parts.map(|c| c.as_os_str().to_str()).collect();
-            Some(parts.unwrap_or_default().join("/"))
-        };
-        (loaded.iter()).all(|(path, text)| {
-            below(path).is_none_or(|name| {
-                let at = files.binary_search_by(|f| f.0.as_str().cmp(&name));
-                at.is_ok_and(|i| files[i].1 == tested_files::sum(text.as_bytes()))
-            })
-        })
     }
 
     /// Is the git checkout that has `package` in the lock, and each of its files as when the lock's
     /// checksum was made ([`crate::tree_stamp::Fetched::verify`])? One edited in place is checked with
-    /// the program, or refused.
+    /// the program, or refused. (A registry's package was read, and compared with the lock, when the
+    /// project was opened.)
     fn is_as_locked(&self, package: &GraphPackage) -> bool {
         (self.fetched.iter())
             .filter(|tree| tree.kind == TreeKind::Tree)
@@ -127,31 +110,35 @@ mod tests {
         assert!(stored(&[("app", false, &[])]).is_empty());
     }
 
-    /// One that isn't tested, or that depends on one that isn't, stays out, and so does a git
-    /// checkout the lock doesn't have. Why is said of those with a tested one's name.
+    /// Whose a package is plays no part. One of two versions stays out, and so does what depends on it, or
+    /// it would import a module of the program; and a git checkout the lock doesn't have. Why is said.
     #[test]
-    fn only_packages_that_were_tested_are_checked_with_std() {
+    fn each_package_that_stays_out_is_said_with_why() {
         let mut g = marked(&[
-            ("velt/a", true, &[]),
-            ("velt/b", true, &["velt/a"]),
-            ("velt/c", true, &[]),
-            ("velt/d", true, &[]),
-            ("velt/e", true, &[]),
+            ("app", false, &[]),
+            ("theirs", true, &[]),
+            ("twice", true, &[]),
+            ("needs-twice", true, &["twice"]),
+            ("checkout", true, &[]),
+            ("local", false, &[]),
         ]);
-        g.packages[0].with_std = WithStd::Unlisted;
-        g.packages[3].checkout = true;
-        g.packages[4].with_std = WithStd::Refused("why");
-        let stored = g.stored(&[]);
-        assert_eq!(stored.iter().collect::<Vec<_>>(), ["velt/c"]);
-        let out = g.kept_out(&stored);
-        let names: Vec<&str> = out.iter().map(|o| o.0).collect();
-        assert_eq!(names, ["velt/b", "velt/d", "velt/e"]);
-        assert_eq!(out[2].1, "why");
+        g.packages[4].checkout = true;
+        let elsewhere = std::env::temp_dir().join("stored-another-twice");
+        g.add("twice", &elsewhere, Default::default()).fetched = true;
+        assert_eq!(g.stored().iter().collect::<Vec<_>>(), ["theirs"]);
+        let said = [
+            ("twice", TWICE),
+            ("needs-twice", NEEDS),
+            ("checkout", CHANGED),
+            ("local", EDITED),
+            ("twice", TWICE),
+        ];
+        assert_eq!(g.said_kept_out(), said);
     }
 
-    /// A listed package from a git repository, whose tree the lock has with a checksum: checked with
-    /// std while each file is as it was, and not once one is edited in place, added or removed, nor
-    /// when the lock has another checksum. One that isn't listed never is.
+    /// A package from a git repository, whose tree the lock has with a checksum: checked with std while
+    /// each file is as it was, and not once one is edited in place, added or removed, nor when the lock
+    /// has another checksum.
     #[test]
     fn a_locked_checkout_is_stored_until_a_file_of_it_changes() {
         let tmp = tempfile::tempdir().unwrap();
@@ -161,7 +148,7 @@ mod tests {
         let file = server.join("src/lib.velt");
         std::fs::write(&file, "export const n = 1;\n").unwrap();
         let graph = |checksum: &str| {
-            let mut g = marked(&[("app", false, &[]), ("http-server", true, &[])]);
+            let mut g = marked(&[("app", false, &[]), ("server", true, &[])]);
             let mut p = g.packages.pop().unwrap();
             (p.root, p.key, p.checkout) = (server.clone(), canonical(&server), true);
             g.packages.push(p);
@@ -175,12 +162,9 @@ mod tests {
             g
         };
         let locked = crate::git::tree_checksum(&tree).unwrap();
-        let is = |g: &PackageGraph| g.stored(&[]).contains("http-server");
+        let is = |g: &PackageGraph| g.stored().contains("server");
         assert!(is(&graph(&locked)));
         assert!(!is(&graph("sha256:0")), "locked to other files");
-        let mut unlisted = graph(&locked);
-        unlisted.packages[1].with_std = WithStd::Unlisted;
-        assert!(!is(&unlisted));
         let mut unlocked = graph(&locked);
         unlocked.fetched.clear();
         assert!(!is(&unlocked));
@@ -197,74 +181,19 @@ mod tests {
         assert!(!is(&graph(&locked)), "a file less");
     }
 
-    /// One from a directory counts by its files, and by what the program loaded of them: a module that
-    /// was changed between the two, or that isn't one of them, is not what was tested.
-    #[test]
-    fn a_package_with_the_tested_files_is_stored_as_it_was_loaded() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (root, text) = (tmp.path().join("server"), "export const n = 1;\n");
-        std::fs::create_dir_all(root.join("src")).unwrap();
-        std::fs::write(root.join("package.velt"), "").unwrap();
-        std::fs::write(root.join("src/lib.velt"), text).unwrap();
-        let graph = |name: &str| {
-            let mut g = marked(&[("app", false, &[]), (name, false, &[])]);
-            let mut p = g.packages.pop().unwrap();
-            (p.root, p.key) = (root.clone(), canonical(&root));
-            p.with_std = WithStd::Refused("its files are not those that were tested");
-            g.packages.push(p);
-            g
-        };
-        let is = |name: &str, loaded: &[(&str, &str)]| {
-            let loaded: Vec<_> = loaded.iter().map(|(p, t)| (root.join(p), *t)).collect();
-            let loaded: Vec<_> = loaded.iter().map(|(p, t)| (p.as_path(), *t)).collect();
-            graph(name).stored(&loaded).contains(name)
-        };
-        let lib = ("src/lib.velt", text);
-        assert!(!is("http-server", &[lib]), "none was tested");
-        let files = crate::tested_files::of(&root).unwrap();
-        crate::with_std::set_http_server(&crate::tested_files::of_all(&files));
-        assert!(is("http-server", &[lib]) && is("http-server", &[]));
-        assert!(!is("http-client", &[lib]), "of another name");
-        assert!(!is(
-            "http-server",
-            &[("src/lib.velt", "export const n = 2;\n")]
-        ));
-        assert!(!is("http-server", &[lib, ("tests/a.velt", "")]));
-        let app = tmp.path().join("app/main.velt");
-        assert!(
-            is("http-server", &[lib, (app.to_str().unwrap(), "")]),
-            "the program's own"
-        );
-        std::fs::write(root.join("src/more.velt"), "").unwrap();
-        assert!(!is("http-server", &[lib]), "a file more");
-    }
-
-    /// A link is none of the tested files, wherever it leads.
-    #[cfg(unix)]
-    #[test]
-    fn a_package_with_a_link_has_no_contents() {
-        let tmp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(tmp.path().join("src")).unwrap();
-        std::fs::write(tmp.path().join("package.velt"), "").unwrap();
-        assert!(crate::tested_files::of(tmp.path()).is_some());
-        std::os::unix::fs::symlink("../package.velt", tmp.path().join("src/a.velt")).unwrap();
-        assert!(crate::tested_files::of(tmp.path()).is_none());
-    }
-
-    /// A graph of packages that all count as tested: name, fetched, dependencies.
+    /// A graph of packages: name, fetched, dependencies.
     fn marked(packages: &[(&str, bool, &[&str])]) -> PackageGraph {
         let root =
             |name: &str| std::env::temp_dir().join(format!("stored-{}", name.replace('/', ".")));
         let mut g = PackageGraph::default();
         for (name, fetched, needs) in packages {
             let needs = needs.iter().map(|n| (n.to_string(), root(n))).collect();
-            let p = g.add(name, &root(name), needs);
-            (p.fetched, p.with_std) = (*fetched, WithStd::Tested);
+            g.add(name, &root(name), needs).fetched = *fetched;
         }
         g
     }
 
     fn stored(packages: &[(&str, bool, &[&str])]) -> Vec<String> {
-        marked(packages).stored(&[]).into_iter().collect()
+        marked(packages).stored().into_iter().collect()
     }
 }

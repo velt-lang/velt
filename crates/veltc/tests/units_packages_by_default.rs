@@ -1,7 +1,6 @@
 //! The unit of std with a program's packages, with nothing set (velt_sema `units::at`, veltc
-//! `driver::units_background`, #7066): a program that depends on a listed package
-//! (vpm `with_std.rs`), fetched from its repository, has the unit made by its builds and starts from
-//! it. The other tests of such units name the packages (`VELT_UNITS_PACKAGES`), which the maker's
+//! `driver::units_background`, #7066): a program that depends on packages fetched from their
+//! repositories, whoever made them, has the unit made by its builds and starts from it. The other tests of such units name the packages (`VELT_UNITS_PACKAGES`), which the maker's
 //! process would get too.
 
 mod no_window;
@@ -17,12 +16,13 @@ const STARTED: &str = "making the unit in the background";
 const LACKS: &str = "no unit on disk with the program's packages";
 
 /// A program with async code, whose debug build starts from std's unit.
-const PROGRAM: &str = r#"import { route } from "http-server";
+const PROGRAM: &str = r#"import { near } from "near";
 import { twice } from "other";
+import { route } from "router";
 
 async function main() {
   await sleep(1);
-  console.log(JSON.stringify([route("/a"), twice(2)]));
+  console.log(JSON.stringify([route("/a"), twice(2), near(1)]));
 }
 "#;
 
@@ -36,8 +36,18 @@ fn manifest(dir: &Path, name: &str, rest: &str) {
     put(&dir.join("package.velt"), &text);
 }
 
-/// Where our packages are released; a [`build`] fetches it from a directory of the test's.
-const OURS: &str = "https://github.com/velt-lang/velt";
+/// `git args` in `dir`.
+fn git(dir: &Path, args: &[&str]) {
+    let o = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+}
 
 /// A repository with the package `name`, tagged as a release has it: its address.
 fn repository(dir: &Path, name: &str, code: &str) -> String {
@@ -50,15 +60,7 @@ fn repository(dir: &Path, name: &str, code: &str) -> String {
         &["tag", "v0.1.0"],
         &["tag", "v0.0.9"],
     ] {
-        let o = std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(["-c", "commit.gpgsign=false"])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(o.status.success(), "{o:?}");
+        git(dir, args);
     }
     let path = dir.display().to_string().replace('\\', "/");
     let slash = if path.starts_with('/') { "" } else { "/" };
@@ -66,19 +68,14 @@ fn repository(dir: &Path, name: &str, code: &str) -> String {
 }
 
 /// What a build of `app` says, once there is the memory for a maker: other tests' may have it.
-fn build(app: &Path, home: &Path, ours: &str) -> String {
-    let config = format!("[url \"{ours}\"]\n\tinsteadOf = {OURS}\n");
-    put(&home.join("gitconfig"), &config);
+fn build(app: &Path, home: &Path) -> String {
     let start = Instant::now();
     loop {
         let o = unit_makers::at_work_under_load(&mut velt_cli::command())
             .args(["build", "src/main.velt", "-o", "app.out"])
             .current_dir(app)
             .env("VELT_HOME", home)
-            .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
             .env("VELT_BUILD_CACHE", home.join("build-cache"))
-            // A velt built for tests is no release.
-            .env("VELT_UNITS_RELEASE", "v0.1.0")
             // In a cache of the test's own only when asked.
             .env("VELT_CACHE_WARM", "on")
             .env("VELT_UNITS_SAY", "1")
@@ -134,71 +131,85 @@ fn is_refused(mark: &Path) -> bool {
     std::fs::read_to_string(mark).is_ok_and(|t| t.starts_with("refused"))
 }
 
-/// With nothing set, the builds of a program make the unit with its listed package, and start from it.
-/// A package that isn't listed is checked with the program, and keeps the listed one from nothing.
+/// With nothing set, the builds of a program make the unit with its fetched packages, and start from
+/// it. A package whose files can be edited is checked with the program, and keeps the others from
+/// nothing.
 #[test]
-fn a_listed_package_gets_into_the_unit_with_nothing_set() {
+fn a_fetched_package_gets_into_the_unit_with_nothing_set() {
     let _turn = unit_turn::turn();
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
-    let server = "export function route(path: string): string {\n  return `to ${path}`;\n}\n";
-    let other = "export function twice(n: number): number {\n  return n * 2;\n}\n";
-    let ours = repository(&dir.join("http-server"), "http-server", server);
-    let theirs = repository(&dir.join("other"), "other", other);
-    let other = format!("other: {{ git: \"{theirs}\", branch: \"main\" }}");
+    let route = "export function route(path: string): string {\n  return `to ${path}`;\n}\n";
+    let twice = "export function twice(n: number): number {\n  return n * 2;\n}\n";
+    let near = "export function near(n: number): number {\n  return n + 1;\n}\n";
+    let router = repository(&dir.join("router"), "router", route);
+    let other = repository(&dir.join("other"), "other", twice);
+    manifest(&dir.join("near"), "near", "");
+    put(&dir.join("near/src/lib.velt"), near);
     let (app, home) = (dir.join("app"), dir.join("home"));
-    let depend = |server: &str| {
-        let needs = format!(", dependencies: {{ \"http-server\": {{ {server} }}, {other} }}");
-        manifest(&app, "app", &needs);
+    let depend = |how: &str| {
+        let router = format!("router: {{ git: \"{router}\", {how} }}");
+        let rest = format!(
+            "other: {{ git: \"{other}\", branch: \"main\" }}, near: {{ path: \"../near\" }}"
+        );
+        manifest(
+            &app,
+            "app",
+            &format!(", dependencies: {{ {router}, {rest} }}"),
+        );
         let _ = std::fs::remove_file(app.join("velt.lock.json"));
     };
-    depend(&format!("git: \"{OURS}\", tag: \"v0.1.0\""));
+    depend("tag: \"v0.1.0\"");
     put(&app.join("src/main.velt"), PROGRAM);
     let units =
         velt_build_cache::Cache::new(&home.join("build-cache"), u64::MAX).own_dir("std-unit");
-    let first = build(&app, &home, &ours);
+    let first = build(&app, &home);
     if first.contains("the machine has") {
         eprintln!("skipped: {first}");
         return;
     }
     assert!(first.contains(STARTED), "{first}");
     assert_eq!(made(&units, false).len(), 1, "std's unit");
-    let second = build(&app, &home, &ours);
+    let second = build(&app, &home);
     assert!(
         second.contains(LACKS) && second.contains(STARTED),
         "{second}"
     );
-    assert_eq!(made(&units, true).len(), 1, "the unit with the package");
-    let third = build(&app, &home, &ours);
-    assert!(third.contains("std's unit loaded from disk"), "{third}");
-    assert!(
-        !third.contains(LACKS) && !third.contains(STARTED),
-        "{third}"
-    );
+    assert_eq!(made(&units, true).len(), 1, "the unit with the packages");
+    let served = |said: &str| {
+        assert!(said.contains("std's unit loaded from disk"), "{said}");
+        assert!(!said.contains(LACKS) && !said.contains(STARTED), "{said}");
+        let why = "`near` is checked with the program: its files can be edited";
+        assert!(said.contains(why), "{said}");
+        assert_eq!(
+            said.matches("is checked with the program").count(),
+            1,
+            "{said}"
+        );
+    };
+    served(&build(&app, &home));
     let exe = app.join("app.out");
     let o = no_window::command(exe.to_str().unwrap()).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "[\"to /a\",4]");
-    // The same files from a commit that is no release's, whose version is the last release's, and from
-    // a repository that isn't ours: checked with the program, and none is made for them.
-    for (server, why) in [
-        (
-            format!("git: \"{OURS}\", branch: \"main\""),
-            "it is not at a release's tag",
-        ),
-        (
-            format!("git: \"{OURS}\", tag: \"v0.0.9\""),
-            "it is of another release than this velt",
-        ),
-        (
-            format!("git: \"{ours}\", tag: \"v0.1.0\""),
-            "it is from another repository",
-        ),
-    ] {
-        depend(&server);
-        let said = build(&app, &home, &ours);
-        let kept_out = format!("`http-server` is checked with the program: {why}");
-        assert!(said.contains(&kept_out), "{said}");
-        assert!(!said.contains(LACKS) && !said.contains(STARTED), "{said}");
-        assert!(said.contains("std's unit loaded from disk"), "{said}");
+    assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "[\"to /a\",4,2]");
+    // The same files under another tag, and from a branch: the unit is of the code.
+    for how in ["tag: \"v0.0.9\"", "branch: \"main\""] {
+        depend(how);
+        served(&build(&app, &home));
     }
+    // The branch has moved on under the same version: another unit, and what the new code does.
+    put(
+        &dir.join("router/src/lib.velt"),
+        &route.replace("to ${", "on to ${"),
+    );
+    git(&dir.join("router"), &["commit", "-q", "-a", "-m", "on"]);
+    depend("branch: \"main\"");
+    let moved = build(&app, &home);
+    assert!(moved.contains(LACKS) && moved.contains(STARTED), "{moved}");
+    assert_eq!(made(&units, true).len(), 2, "a unit for each code");
+    served(&build(&app, &home));
+    let o = no_window::command(exe.to_str().unwrap()).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout).trim(),
+        "[\"on to /a\",4,2]"
+    );
 }

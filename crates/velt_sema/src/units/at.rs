@@ -64,7 +64,7 @@ pub(crate) fn stage2() -> bool {
     AUTO.get().is_some() || std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2")
 }
 
-/// The packages of the package store that the program depends on ([`UnitPackages`]) are checked with
+/// The packages with fixed contents that the program depends on ([`UnitPackages`]) are checked with
 /// std, in its unit, before the program (#7066 part B): where checks and builds start from std's unit
 /// by themselves ([`units_auto`]), and with `VELT_UNITS_PACKAGES=1`; not with `off`.
 /// That unit is kept under a key of the packages' code too (`disk::packages_key`), so another
@@ -222,6 +222,11 @@ pub(crate) fn again() -> bool {
 /// unit's.
 pub fn units_with_packages() -> bool {
     may_have_packages()
+}
+
+/// Does this process say why a package is checked with the program? With `all` none is for what it is.
+pub fn units_packages_say() -> bool {
+    packages() == Some(Packages::Stored) && !quiet()
 }
 
 /// May this process's checks have packages in std's unit (`VELT_UNITS_PACKAGES`)?

@@ -386,23 +386,23 @@ them with `VELT_UNITS_SHARD=<i>/<n>` and `--ignored`.
 
 #### Packages in std's unit
 
-A program's listed packages (`crates/vpm/src/with_std.rs`,
-`PackageGraph::stored`) are checked with std, in one unit, before the program (velt_sema
+A program's packages with fixed contents (`PackageGraph::stored`) are checked with std, in one unit, before the program (velt_sema
 `units::at`), where a check or debug build starts from std's unit. `VELT_UNITS_PACKAGES=off` leaves
 them out. That unit is made in the background by the first check or build that lacks it
 (`driver/units_background.rs`), which goes over std's unit meanwhile: about 8 s of work at the lowest
 priority and 26 MB of the cache for each set of package versions and of what a program imports of
 them. A program that changes what a package's code was checked with is checked over std's
 unit alone, its packages with it (`units::fit`): the driver notes that for its next checks
-(`driver/packages_left_out.rs`). A package nobody listed is checked with the program always. Of the packages in velt's own repository
-those at the tag of the running velt's own release count (`vpm::with_std::set_release`): two releases may
-have a package under one version with other code, and the tests ran on this one's. `http-server` from
-anywhere else (a directory, a branch, another tag) counts when its files are those of the source
-tree this velt was built from, byte for byte: `crates/veltc/build.rs` makes their checksum, and each check
-that looks for the unit reads and compares them (`PackageGraph::stored`), then what the program loaded
-of them with that. Nothing is remembered by a file's size and time. One changed, added or missing file, or
-Windows' line endings, and the package is checked with the program. In CI
-`cargo xtask check --part units` builds the goldens of `http_server` from such a unit.
+(`driver/packages_left_out.rs`).
+
+Which packages those are is told by where they are from, never by a name: every one from a registry or a
+git repository whose files are as the lock has them, and whose dependencies are such packages too. A
+package from a directory, a linked one and a checkout with an edited file are checked with the
+program, since each edit would have the unit made again; `VELT_UNITS_PACKAGES=all` takes them as well, for tests. What
+makes a package unfit for a unit is asked of its code (`units::fit`). In CI
+`cargo xtask check --part units` builds the goldens of `http_server` from such a unit. The last used units
+stay, six besides std's own and 200 MB in all (`driver/units_dir.rs`), so with more servers than that
+at work some are made again.
 
 **The key** is std's, and the package's files as the check reads them (`units::disk::packages_key`):
 the files this program loads. Those follow from the entries it imports, so programs with the same

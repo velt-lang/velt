@@ -40,11 +40,8 @@ pub struct GraphPackage {
     /// Fetched from a git repository: the commit's whole tree is here, its C headers too, where
     /// a registry archive doesn't ship them.
     pub checkout: bool,
-    /// Whether the package is one of those tested in std's unit (`crate::with_std`,
-    /// [`PackageGraph::stored`]).
-    pub with_std: crate::with_std::WithStd,
     /// The package is one of velt's repository at another release's tag than this velt's.
-    pub other_release: Option<crate::with_std::OtherRelease>,
+    pub other_release: Option<crate::releases::OtherRelease>,
     /// The package's `jsx.importSource`, as written.
     pub jsx_import_source: Option<String>,
     /// The package's `define` (name → literal source); the root package's apply to the build.
@@ -167,7 +164,6 @@ impl PackageGraph {
             has_native_code: false,
             fetched: false,
             checkout: false,
-            with_std: Default::default(),
             other_release: None,
             jsx_import_source: None,
             define: BTreeMap::new(),

@@ -38,9 +38,8 @@ pub(crate) const USERS: &[Users] = &[
         // (`std_scheduler_net`), a plain `serve` that must build no TLS server
         // (`std_scheduler_tls`), the server a client's `fetch` must not wait for
         // (`fetch_idle_exit`), a release server whose start-up functions come first
-        // (`startup_order`), edits of a server built again (`traced_edits`), what the unit of
-        // std with the package keeps of it (`units_packages_lists`), and a copy of it that is checked in
-        // that unit (`units_packages_by_contents`).
+        // (`startup_order`), edits of a server built again (`traced_edits`), and what the unit of
+        // std with the package keeps of it (`units_packages_lists`).
         binaries: &[
             "std_tests",
             "bench_programs",
@@ -56,7 +55,6 @@ pub(crate) const USERS: &[Users] = &[
             "startup_order",
             "traced_edits",
             "units_packages_lists",
-            "units_packages_by_contents",
         ],
     },
     // `--host` builds (`workers`, `cloudflare` and `workerd` copy it beside their fixtures) and

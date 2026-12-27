@@ -149,7 +149,7 @@ impl Gate<'_> {
                 .current_dir(self.root)
                 .env("VELT_UNITS_DISK", &unit)
                 .env("VELT_UNITS", "2")
-                .env("VELT_UNITS_PACKAGES", "1")
+                .env("VELT_UNITS_PACKAGES", "all")
                 .env("VELT_UNITS_MAKE", "1");
             match installed {
                 true => packages.env("VELT_BUILD_CACHE", &cache),
@@ -160,8 +160,11 @@ impl Gate<'_> {
                 &mut packages,
             )?;
         }
-        // Which a server's build without it then fails for.
-        goldens.env("VELT_GOLDEN_PACKAGES", "1");
+        // Which a server's build without it then fails for. (The goldens have the package by its path,
+        // where its files can be edited: only `all` takes such a one.)
+        goldens
+            .env("VELT_GOLDEN_PACKAGES", "http_server/")
+            .env("VELT_UNITS_PACKAGES", "all");
         from_the_unit(&mut goldens, shard, modes, &unit);
         let which = match shard {
             Shard::Sample => "the day's sample".to_string(),

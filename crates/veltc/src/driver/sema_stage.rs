@@ -52,8 +52,8 @@ pub(super) fn sema_stage(
                 (None, vec![], true)
             }
             None => {
-                let stored = stored(sess, opts, loaded);
-                say_kept_out(opts, stored.as_ref(), left_out);
+                let stored = stored(opts);
+                say_kept_out(opts, left_out);
                 let packages = velt_sema::UnitPackages::of_check(stored, left_out);
                 let (hir, refused) = sema_once(sess, opts, &scope, loaded);
                 let next = packages.left_out_next();
@@ -120,34 +120,22 @@ pub(super) fn sema_stage(
     }
 }
 
-/// The packages that may be in std's unit, of a program whose files are `loaded`
-/// (`vpm::PackageGraph::stored`).
-fn stored(
-    sess: &Session,
-    opts: &BuildOptions,
-    loaded: &loader::Loaded,
-) -> Option<BTreeSet<String>> {
+/// The packages of the program that may be in std's unit (`vpm::PackageGraph::stored`).
+fn stored(opts: &BuildOptions) -> Option<BTreeSet<String>> {
     let graph = opts.packages.as_ref()?;
     if !velt_sema::units_packages_asked() {
         return None;
     }
-    let files = (loaded.modules.iter())
-        .filter(|m| m.package.is_some())
-        .map(|m| sess.sm.get(m.file));
-    let files: Vec<_> = files.map(|f| (f.path.as_path(), f.text())).collect();
-    Some(graph.stored(&files))
+    Some(graph.stored())
 }
 
-/// Tells of each package that has the name of a tested one why it is checked with the program, where
-/// packages may be in std's unit (`VELT_UNITS_SAY`).
-fn say_kept_out(opts: &BuildOptions, stored: Option<&BTreeSet<String>>, left_out: bool) {
-    let (Some(graph), Some(stored)) = (&opts.packages, stored) else {
-        return;
-    };
-    if left_out || !velt_sema::units_packages_asked() {
+/// Tells why a package of the program is checked with it, where packages may be in std's unit
+/// (`VELT_UNITS_SAY`).
+fn say_kept_out(opts: &BuildOptions, left_out: bool) {
+    if left_out || !velt_sema::units_packages_say() {
         return;
     }
-    for (name, why) in graph.kept_out(stored) {
+    for (name, why) in opts.packages.iter().flat_map(|g| g.said_kept_out()) {
         velt_sema::units_say(format_args!("`{name}` is checked with the program: {why}"));
     }
 }
