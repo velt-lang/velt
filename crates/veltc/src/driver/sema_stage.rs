@@ -37,7 +37,9 @@ pub(super) fn sema_stage(
     // The errors of a check by units that a whole one has to have too.
     let mut doubted: Option<Doubted> = None;
     let noted = LeftOut::of(sess, opts, &scope);
-    let mut left_out = noted.left_out();
+    // A generator host checks the generator itself, even when it comes from a package
+    // the outer check keeps with std. Only std is prepared for the host.
+    let mut left_out = sess.generator_build || noted.left_out();
     loop {
         let mut again = false;
         let mut diags_before = sess.diagnostics.len();
