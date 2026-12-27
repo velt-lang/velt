@@ -39,6 +39,12 @@ on:
         description: "stress-rt: minutes per OS (the scheduled run: 20; a soak: 60)."
         type: number
         default: 20
+      body_order_shards:
+        description: 'body-order: JSON list of shards to repeat, e.g. ["8/12"]. Empty runs all.'
+        type: string
+      body_order_seed:
+        description: 'body-order: numeric seed to replay (default is the run ID).'
+        type: string
       bench_baseline:
         description: >-
           bench: `accept` stores this run's counts as the baseline without comparing (after an
@@ -756,7 +762,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/12", "2/12", "3/12", "4/12", "5/12", "6/12", "7/12", "8/12", "9/12", "10/12", "11/12", "12/12"]
+        shard: ${{ fromJSON(inputs.only == 'body-order' && inputs.body_order_shards || '["1/12","2/12","3/12","4/12","5/12","6/12","7/12","8/12","9/12","10/12","11/12","12/12"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -773,6 +779,7 @@ jobs:
           VELT_GOLDEN_SHARD: ${{ matrix.shard }}
           # A manual run for a change to the checker lowers every program both ways.
           VELT_BODY_ORDER: ${{ inputs.only == 'body-order' && 'all' || 'nightly' }}
+          VELT_BODY_SEED: ${{ inputs.body_order_seed || github.run_id }}
           VELT_STD: ${{ github.workspace }}/std
         run: |
           tar -xf orders.tar
