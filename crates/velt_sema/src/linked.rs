@@ -78,7 +78,9 @@ fn reach(cx: &Ctx, edges: &ModuleEdges) -> Vec<bool> {
     out
 }
 
-/// The modules each module's code names, of the definitions from `from` on (module docs).
+/// The modules each module's code names, of the definitions from `from` on (module docs), and of
+/// std's bodies checked again for the program (`Ctx::unit_glue`), which may name state of a module
+/// that the unit's own don't: `v.constructor` reads the objects of the classes.
 fn named(cx: &Ctx, from: usize) -> ModuleEdges {
     let mut names = Names {
         cx,
@@ -92,8 +94,11 @@ fn named(cx: &Ctx, from: usize) -> ModuleEdges {
         e.0.extend(names.defs.drain());
         e.1.extend(names.tys.drain());
     };
-    for (i, d) in cx.defs.iter().enumerate().skip(from) {
-        let Some(Def::Fn(f)) = d else { continue };
+    let again = (cx.unit_glue.iter().map(|d| d.0 as usize)).filter(|&i| i < from);
+    for i in again.chain(from..cx.defs.len()) {
+        let Some(Some(Def::Fn(f))) = cx.defs.get(i) else {
+            continue;
+        };
         let Some(DefInfo::Fn(fi)) = cx.info.get(i) else {
             continue;
         };

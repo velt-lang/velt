@@ -270,6 +270,28 @@ fn reads(e: &hir::Expr, f: &mut dyn FnMut(DefId, velt_common::Span)) {
     crate::visit::expr(&mut e, &mut V(f));
 }
 
+/// In a build by units: the live constants of std's modules, those made for the program too (a class's
+/// object), that are kept in module state and have no slot there, as the program doesn't link their
+/// module (`crate::linked`). Nothing should read one, and each use would evaluate it again and find
+/// another object: lowering refuses one it meets (`hir::Program::unchecked`), and the program is
+/// built whole.
+pub(crate) fn without_slot(cx: &mut Ctx) -> Vec<DefId> {
+    if !cx.units || cx.units_stage != crate::units::Stage::App {
+        return vec![];
+    }
+    let live = crate::body::lazy_std::units_live_set(cx);
+    let slots: FxHashSet<DefId> = cx.module_slots.iter().copied().collect();
+    let kept = |d: DefId| {
+        cx.global(d)
+            .is_some_and(|g| g.stored && cx.modules[g.module].is_std)
+    };
+    let own = (cx.unit_base..cx.info.len() as u32).map(DefId);
+    (live.iter().copied().filter(|d| d.0 < cx.unit_base))
+        .chain(own)
+        .filter(|&d| !slots.contains(&d) && kept(d))
+        .collect()
+}
+
 /// The program's module state, with each slot's global marked (`GlobalDef::is_slot`); the root
 /// file's slots are initialized by its top-level statements (`entry`, [`defer_root`]).
 pub(crate) fn build(cx: &mut Ctx, entry: Option<DefId>) -> Option<hir::ModuleState> {

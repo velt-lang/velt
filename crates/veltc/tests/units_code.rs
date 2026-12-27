@@ -23,7 +23,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 /// Goldens for every run, and an example: a proxy, overrides of std's classes, iterables, a cast, frozen values.
-const GOLDENS: [&str; 11] = [
+const GOLDENS: [&str; 12] = [
+    // A std body checked again for the program, which names constants of modules it links for that alone.
+    "lang/any_constructor_one_object",
     "lang/error_cause",
     "lang/instanceof_class_chains",
     "lang/operators_index",
