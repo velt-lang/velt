@@ -76,6 +76,7 @@ pub(crate) use units_defs::{
     units_unreached_hooks, walked,
 };
 
+pub(crate) use live::extra_keys::keeps_keys;
 pub(crate) use live::kept::{kept_check, walks as std_walks};
 pub(crate) use live::Walk;
 pub(crate) use live::{
