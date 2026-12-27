@@ -420,7 +420,7 @@ fn walk_set(cx: &mut Ctx) {
                 pending.push(d);
                 continue;
             }
-            if std::mem::take(&mut w.asserts) {
+            if std::mem::take(&mut w.asserts) || std_uses::joins_symbols(cx, d, &w.targs[targs..]) {
                 std_uses::live_type_error(cx, &mut w);
             }
             crate::body::recheck::once_done::no_orphans(cx, d, &w.refs[refs..]);

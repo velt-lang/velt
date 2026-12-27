@@ -5,7 +5,7 @@
 use super::{def_name, live_classes, OWN_TO_JSON};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{DefId, TyKind};
+use crate::hir::{DefId, TyId, TyKind};
 
 /// Record the `noteStdUse` names a walk found, and the definitions whose `if (stdUsed(name) …)`
 /// blocks it left out: such a definition is walked again, whole, once live code notes its name
@@ -44,7 +44,8 @@ pub(super) fn note_std_uses(cx: &mut Ctx, noted: Vec<String>, guarded: Vec<(Stri
 }
 
 /// What `throw new TypeError(message)` makes live, for the one lowering writes where a type assertion of
-/// the program fails (velt_vir `throw_type_error`): the program may have no other error.
+/// the program fails, or where a symbol is joined ([`joins_symbols`]; velt_vir `throw_type_error`): the
+/// program may have no other error.
 pub(super) fn live_type_error(cx: &mut Ctx, w: &mut super::Walk) {
     let Some(class) = cx.prelude_adt("TypeError") else {
         return;
@@ -54,6 +55,31 @@ pub(super) fn live_type_error(cx: &mut Ctx, w: &mut super::Walk) {
     w.formats.push(t);
     w.thrown.push(t);
     w.refs.extend(cx.adt(class).and_then(|a| a.ctor));
+}
+
+/// May live definition `d` join an array with a symbol in it (`xs.join()`, `xs.toString()`)? Lowering
+/// writes that join in the program's code and throws the `TypeError` there (velt_vir
+/// template/symbol_join.rs). `targs`: the type arguments `d` gives, the elements' type among them, or
+/// that of the generic function which joins them.
+pub(super) fn joins_symbols(cx: &mut Ctx, d: DefId, targs: &[TyId]) -> bool {
+    cx.ty.table.one_error.is_some()
+        && super::program_code(cx, d)
+        && targs.iter().any(|&t| holds_symbol(cx, t, 0))
+}
+
+/// Can a value of type `t` be a symbol, or an array, a tuple or a union with one?
+fn holds_symbol(cx: &mut Ctx, t: TyId, depth: u32) -> bool {
+    if depth > 16 {
+        return false;
+    }
+    let parts = match cx.ty.kind(t) {
+        TyKind::Symbol => return true,
+        TyKind::Option(x, _) | TyKind::Array(x) | TyKind::Shared(x) => vec![*x],
+        TyKind::Tuple(xs) => xs.clone(),
+        TyKind::Adt(..) => cx.union_members(t).unwrap_or_default(),
+        _ => return false,
+    };
+    parts.into_iter().any(|x| holds_symbol(cx, x, depth + 1))
 }
 
 /// Notes the facts std's prebuilt object notes in its code, which no walk sees (`crate::entries`).
