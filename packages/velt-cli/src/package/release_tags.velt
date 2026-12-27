@@ -1,0 +1,85 @@
+// velt-cli: `velt update` moves velt's own packages to this velt's release, in the `package.velt` of
+// each package it updates, and says what it changed.
+
+import { line, status } from "../terminal/style";
+import { MANIFEST_FILE } from "registry-core";
+import { readFileSync } from "velt/fs";
+import { basename, join } from "velt/path";
+import { DATABASES, OlderPackage, VpmError, withReleaseTags, writeAtomic } from "vpm";
+
+type Edited = { path: string; original: string; text: string; packages: OlderPackage[] };
+
+/** The manifests of an update with velt's own packages in them. */
+export class ReleaseTags {
+  private readonly releaseTag: string;
+  private readonly manifests: Edited[] = [];
+
+  private constructor(releaseTag: string) {
+    this.releaseTag = releaseTag;
+  }
+
+  /** Moves them in the packages at `roots` to `releaseTag`, "" for a velt that is no release. */
+  static move(roots: string[], releaseTag: string): ReleaseTags throws VpmError {
+    const tags = new ReleaseTags(releaseTag);
+    // All are read before one is written: a manifest with a mistake changes none.
+    for (const root of roots) {
+      const path = join(root, MANIFEST_FILE);
+      let original = "";
+      try {
+        original = readFileSync(path);
+      } catch (e) {
+        throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
+      }
+      const { text, packages } = withReleaseTags(original, releaseTag);
+      if (packages.length > 0) {
+        tags.manifests.push({ path, original, text, packages });
+      }
+    }
+    try {
+      for (const m of tags.manifests) {
+        if (m.text != m.original) {
+          writeAtomic(m.path, m.text);
+        }
+      }
+    } catch (e) {
+      tags.undo(e);
+    }
+    return tags;
+  }
+
+  /** Puts the manifests back as they were, since `why`, which is thrown. */
+  undo(why: VpmError): never throws VpmError {
+    let left = "";
+    for (const m of this.manifests) {
+      try {
+        if (m.text != m.original) {
+          writeAtomic(m.path, m.original);
+        }
+      } catch (e) {
+        left += `\n\`${m.path}\` still has the new tags: ${(e as Error).message}`;
+      }
+    }
+    throw left == "" ? why : new VpmError(why.message + left);
+  }
+
+  /** A line for each package that was moved, and for each that is somewhere else now. */
+  say(): void {
+    for (const m of this.manifests) {
+      // In a workspace, whose.
+      const file =
+        this.manifests.length == 1
+          ? MANIFEST_FILE
+          : `${basename(m.path.slice(0, -(MANIFEST_FILE.length as i64) - 1))}/${MANIFEST_FILE}`;
+      for (const { name, tag, moved } of m.packages) {
+        if (moved == null) {
+          status("Updated", `\`${name}\` from ${tag} to ${this.releaseTag} in ${file}`);
+        } else {
+          line(
+            `note: \`${name}\` of velt ${tag} has moved to ${DATABASES} and is now \`${moved}\`: take ` +
+              `this entry out of ${file}, run \`velt add ${moved}\`, and import from "${moved}"`,
+          );
+        }
+      }
+    }
+  }
+}
