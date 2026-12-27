@@ -20,18 +20,20 @@ def prep():
         # sqlite's C library, which any first program with it builds, is no part of the rows
         n=TREE[c]+'/bench/chat/velt/native.velt'; open(n,'w').write('import { open } from "'+('sqlite' if c[0]=='0' else 'velt/db/sqlite')+'";\nconst db = open(":memory:");\ndb.close();\nconsole.log("ok");\n')
         q=subprocess.run([CF[c][0],'build',n,'-o',D+'/tr/native'],cwd=os.path.dirname(n),env=E(c),capture_output=True,text=True); os.replace(n,D+'/tmp/native.velt'); assert q.returncode==0,q.stderr[-600:]
-        if c.endswith('+p'):
+        if c[-2:] in ('+p','+h'):
             # the unit with a program's packages, made by hand: one check of each server that waits for it
-            for p in SV:
-                f=CF[c][1](p); t=time.time(); q=subprocess.run([CF[c][0],'check',f],cwd=os.path.dirname(f),env={**E(c),'VELT_UNITS_MAKE':'1','VELT_UNITS_SAY':'1'},capture_output=True,text=True); assert q.returncode==0,q.stderr[-600:]
+            for p in (SV if c.endswith('+p') else ['chat-server']):
+                f=CF[c][1](p); t=time.time(); q=subprocess.run([CF[c][0],'check',f],cwd=os.path.dirname(f),env={**E(c),'VELT_UNITS':'2','VELT_UNITS_DISK':glob.glob(home(c)+'/.velt/build-cache/v5/std-unit/own',include_hidden=True)[0],'VELT_UNITS_MAKE':'1','VELT_UNITS_SAY':'1'},capture_output=True,text=True); assert q.returncode==0,q.stderr[-600:]
                 print(c,p,'unit made by hand',round(time.time()-t,1),'s',[l for l in q.stderr.splitlines() if 'velt-units' in l][-2:],flush=True)
+            for p in (SV if c.endswith('+p') else ['chat-server']):
+                f=CF[c][1](p); q=subprocess.run([CF[c][0],'build',f,'-o',D+'/tr/made'],cwd=os.path.dirname(f),env={**E(c),'VELT_UNITS_SAY':'1'},capture_output=True,text=True); print(c,p,'then',[l for l in q.stderr.splitlines() if 'velt-units' in l],flush=True)
             print(c,'units',[(os.path.basename(f)[-14:],os.path.getsize(f)) for f in glob.glob(home(c)+'/**/*.unit',recursive=True,include_hidden=True)],flush=True)
         shutil.copytree(home(c),home(c)+'-warm',symlinks=True)
 if os.environ.get('ONLY'): P={k:P[k] for k in os.environ['ONLY'].split(',')}
 _E=E
 def E(c,*a):
     "a head whose name ends in +u: std's unit on (VELT_UNITS=auto)"
-    e=_E(c,*a); return {**e,'VELT_UNITS':'auto'} if c.endswith('+u') else {**e,'VELT_UNITS_PACKAGES':'all'} if c.endswith('+p') else e
+    e=_E(c,*a); return {**e,'VELT_UNITS':'auto'} if c.endswith('+u') else {**e,'VELT_UNITS_PACKAGES':'all'} if c.endswith('+p') else {**e,'VELT_UNITS_PACKAGES':'1'} if c.endswith('+h') else {**e,'VELT_UNITS':'always'} if c.endswith('+a') else e
 def pct(a,b): return f'{(a/b-1)*100:+.0f}%'
 def clock():
     for p in P:

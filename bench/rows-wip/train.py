@@ -1,8 +1,8 @@
 """train.py <packaged velt> <home> <set 1|2>: what a user does with velt, on programs no row measures: checks, debug builds, builds after an edit, release builds, the language server"""
 import subprocess,os,sys,glob,re,time,json,random
-D='/home/user/b9'; T=D+'/tb15'; V,H,SET=sys.argv[1:4]; SET=int(SET); os.makedirs(H,exist_ok=True)
+D='/home/user/b9'; T=D+'/'+os.environ.get('TREE','tb15'); V,H,SET=sys.argv[1:4]; SET=int(SET); os.makedirs(H,exist_ok=True)
 E={k:os.environ[k] for k in ('PATH','LLVM_PROFILE_FILE') if k in os.environ}; E.update(HOME=H)
-G=sorted(glob.glob(T+'/tests/golden/**/*.velt',recursive=True)); G=[g for g in G if os.path.exists(g[:-5]+'.out')]; random.Random(SET).shuffle(G)
+G=sorted(glob.glob(T+'/tests/golden/**/*.velt',recursive=True)); G=[g for g in G if os.path.exists(g[:-5]+'.out')]; random.Random(1).shuffle(G); G=G[(SET-1)*50:]  # nothing shared between the sets
 AP={1:['log-pipeline/src/main','notes-cli/src/main','markdown/src/main','bank'],2:['redis-clone/src/main','shop-api/src/main','actors/src/main','parallel-stats/src/main']}[SET]
 apps=[f for a in AP for f in ([f'{T}/examples/{a}.velt'] if a=='bank' else [f'{T}/examples/apps/{a}.velt']) if os.path.exists(f)]
 apps+=[T+'/packages/velt-cli/src/main.velt'] if SET==1 else [T+'/packages/vpm/src/main.velt'] if os.path.exists(T+'/packages/vpm/src/main.velt') else []
