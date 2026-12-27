@@ -49,5 +49,5 @@ export unsafe async function nativeCall<T>(
   });
   using pending = new Pending(p, n);
   await parkAfterWake<T>(h);
-  return h.claim()!;
+  return h.given();
 }

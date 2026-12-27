@@ -149,12 +149,15 @@ impl Hidden {
     /// The accessors and methods that the read, write or call `i` of a member of an `any` with
     /// `args` may run.
     pub(crate) fn members(&self, cx: &Ctx, i: I, args: &[Expr]) -> Vec<DefId> {
-        match i {
-            I::AnyGet | I::AnyCall | I::AnySet => {
-                self.member(cx, i, args).into_iter().map(|t| t.0).collect()
-            }
-            _ => vec![],
+        match Hidden::reads_member(i) {
+            true => self.member(cx, i, args).into_iter().map(|t| t.0).collect(),
+            false => vec![],
         }
+    }
+
+    /// Does `i` read, write or call a member of an `any`?
+    pub(crate) fn reads_member(i: I) -> bool {
+        matches!(i, I::AnyGet | I::AnyCall | I::AnySet)
     }
 
     /// The accessors and methods `x.key`, `x.key = v` or `x.key(…)` of an `any` may run.
@@ -246,10 +249,10 @@ impl Hidden {
     }
 }
 
-/// The functions a program's own are among, without those of a finished unit, which are std's
-/// (`crate::units`): asking one of those which module it is in would decode it.
+/// The functions a program's own are among: from the unit's end on, and those of its packages in
+/// std's unit.
 fn own_fns<'a>(cx: &'a Ctx) -> impl Iterator<Item = DefId> + 'a {
-    (cx.fn_defs.iter().copied()).filter(|d| d.0 >= cx.unit_base)
+    (cx.fn_defs.iter().copied()).filter(|&d| d.0 >= cx.unit_base || cx.of_unit_package(d))
 }
 
 /// The types of the values the program makes an `any` of, and of those it makes interface values of.

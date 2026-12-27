@@ -1,0 +1,41 @@
+import { Holder, Item } from "velt/looked";
+
+let held = new Holder();
+
+function holder(): Holder {
+  held = new Holder();
+  return held;
+}
+function replace(): void {
+  held.one = new Item("new" + String(2));
+}
+
+const target = { a: 1, b: 2 };
+const loud = new Proxy(target, {
+  ownKeys(t: any): (string | symbol)[] {
+    replace();
+    return Reflect.ownKeys(t);
+  },
+  get(t: any, key: string | symbol, receiver: any): any {
+    replace();
+    return Reflect.get(t, key, receiver);
+  },
+  has(t: any, key: string | symbol): boolean {
+    replace();
+    return Reflect.has(t, key);
+  },
+});
+
+class Text {
+  n: number = 1;
+  toJSON(): string {
+    replace();
+    return "json";
+  }
+}
+
+function main() {
+  console.log(holder().keys(loud), holder().entries(loud), holder().has(loud), holder().read(loud));
+  console.log(holder().json(new Text()), holder().json(loud));
+}
+main();

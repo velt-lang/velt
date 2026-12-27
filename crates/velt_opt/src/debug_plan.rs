@@ -16,6 +16,18 @@ pub struct DebugPlan {
     done: Vec<bool>,
 }
 
+/// What [`DebugPlan::asked`] found for one function.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Asked {
+    /// It has been through the passes already.
+    pub done: bool,
+    /// What every call of it passes, where that is known.
+    pub facts: String,
+    /// The functions its calls may turn into calls of, those the program has: its code depends on
+    /// them and their declarations. Which call turns into which goes by their symbols.
+    pub makes: Vec<FuncId>,
+}
+
 impl DebugPlan {
     /// The plan for `program`. The compiler's helpers are inlined here, std's heap hooks and the
     /// functions they inline go through the passes, and the wrappers the hooks need are added.
@@ -61,6 +73,24 @@ impl DebugPlan {
             numrep_cleanup(aggs, func, t);
         }
         t.time("heap_calls", || self.heap.run(id, func, externs));
+    }
+
+    /// What [`DebugPlan::run`] goes by for `func` (function `id` as it is given to it) besides
+    /// `func` itself and the declarations it names: what the rest of the program says of it. The
+    /// same answers and the same function make the same code.
+    pub fn asked(&self, id: FuncId, func: &Function) -> Asked {
+        let calls = func.blocks.iter().filter_map(|b| match &b.term {
+            Terminator::Call { callee, .. } => Some(callee),
+            _ => None,
+        });
+        let calls: Vec<&Callee> = calls.collect();
+        let mut makes = self.env.twins(&calls);
+        makes.extend(self.heap.answers(id, &calls));
+        Asked {
+            done: self.done.get(id.0 as usize) == Some(&true),
+            facts: self.env.facts(func),
+            makes,
+        }
     }
 
     /// [`DebugPlan::run`] over function `id` in `program` now: whoever needs it whole before the

@@ -21,7 +21,7 @@ impl FnLower<'_, '_> {
         args: &[hir::Expr],
         ty: TyId,
     ) -> Operand {
-        let transfer = std::mem::take(&mut self.transfer_call);
+        let transfer = std::mem::take(&mut self.spawning.transfer_call);
         self.note_call_use(callee, args);
         match callee {
             hir::Callee::Intrinsic(i) => self.intrinsic(*i, args, ty),
