@@ -182,6 +182,29 @@ pub(super) fn note_cause_again(cx: &mut Ctx) {
     }
 }
 
+/// Drops, of the types `types[from..]` that walking `d` found, the `unknown` of an error's `cause` when
+/// `d` is of the errors' module, whose only `unknown` that is, and the program names none. By units
+/// `Error`'s table has the accessors whatever the program does, as a class of std's overrides them; a
+/// value there comes from code that converts it, which makes `unknown` live itself (as in
+/// `names_cause::field_types`).
+pub(super) fn forget_cause(cx: &Ctx, d: DefId, types: &mut Vec<TyId>, from: usize) {
+    if types.len() <= from || cx.lazy.live.std_noted.contains(CAUSE_NAMED) {
+        return;
+    }
+    let of_errors = match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => cx.modules[f.module].path == ERRORS,
+        _ => false,
+    };
+    if of_errors {
+        let found = types.split_off(from);
+        let cause = |t: &TyId| cx.dynamic(*t) == Some(crate::any::Dynamic::Unknown);
+        types.extend(found.into_iter().filter(|t| !cause(t)));
+    }
+}
+
+/// The module of `Error`, its `ErrorOptions` and what holds its `cause`.
+const ERRORS: &str = "std/prelude/errors";
+
 /// Bring the methods of the implementations up to date ([`named_only`]).
 fn note_impl_methods(cx: &mut Ctx) {
     let live = &mut cx.lazy.live;

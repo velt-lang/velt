@@ -418,6 +418,7 @@ fn walk_set(cx: &mut Ctx) {
             crate::body::recheck::once_done::no_orphans(cx, d, &w.refs[refs..]);
             crate::std_known::leave_out(cx, d, &mut w.refs, refs);
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
+            class_methods::forget_cause(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
             extra_keys::note_dynamic(cx, d, &mut w, start.2);
             let program = program_code(cx, d);
