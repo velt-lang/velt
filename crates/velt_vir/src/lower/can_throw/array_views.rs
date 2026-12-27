@@ -1,11 +1,58 @@
 //! std's functions of a view of an array (std/lang/hooks/array_view.velt), which run a proxy's traps
 //! where the view's original is one.
 
-use velt_sema::hir::{self, Def, DefId, TyId, TyKind, TyTable};
+use std::collections::BTreeSet;
+
+use velt_sema::hir::{self, Def, DefId, Mentions, Program, TyId, TyKind, TyTable};
 
 use super::solve::{is_std, Solver};
+use super::types::open;
 use super::Source;
 use crate::lower::Cx;
+
+/// The array types a value of which may be a view, by their elements: a number type, `bool` or `string`
+/// by its name, and `None` for all others together, whose types lowering may have under other numbers.
+/// Lowering tests the values of these types alone (`Boxing::array_views`), and what throws goes by the
+/// same: a program with a `Proxy` whose trap throws and no view of a `f32[]` pays nothing for one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::lower) struct Viewed(BTreeSet<Option<String>>);
+
+impl Viewed {
+    /// Notes the array type `t` of `types`.
+    pub(in crate::lower) fn note(&mut self, types: &TyTable, t: TyId) {
+        if let TyKind::Array(e) = types.kind(t) {
+            self.0.insert(scalar(types, *e));
+        }
+    }
+
+    /// Notes an array type that is known by nothing but its being one.
+    pub(in crate::lower) fn note_other(&mut self) {
+        self.0.insert(None);
+    }
+
+    /// May a value of the array type `t` be a view? One of elements that aren't known whole, a type
+    /// parameter's or anything's (`types::fill`), may where any array may.
+    pub(super) fn may(&self, p: &Program, types: &TyTable, t: TyId) -> bool {
+        match types.kind(t) {
+            _ if self.0.is_empty() => false,
+            TyKind::Array(e) => {
+                types.may_mention(*e, Mentions::PARAM)
+                    || open(p, types, types.kind(*e))
+                    || self.0.contains(&scalar(types, *e))
+            }
+            _ => true,
+        }
+    }
+}
+
+fn scalar(types: &TyTable, e: TyId) -> Option<String> {
+    match types.kind(e) {
+        k @ (TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str) => {
+            Some(format!("{k:?}"))
+        }
+        _ => None,
+    }
+}
 
 impl Solver<'_, '_> {
     /// What the stable sort of an array that is a view calls instead, for the sort's own type

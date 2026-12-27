@@ -1,6 +1,7 @@
 //! Function types as the solver compares them: with the type parameters of the generic
 //! definition they are written in, filled in where a call or a value says by what.
 
+use super::array_views::Viewed;
 use velt_sema::hir::{AdtKind, Def, DefId, Mentions, Program, TyId, TyKind, TyTable};
 
 /// How deep types are compared and filled in: what is below may be anything.
@@ -24,7 +25,15 @@ pub(super) fn alike(
 
 /// May an array of the type `t` be a view, where those of the types `views` may, some of them in
 /// type parameters?
-pub(super) fn may_be_view(p: &Program, types: &TyTable, views: &[TyId], t: TyId) -> bool {
+pub(super) fn may_be_view(
+    p: &Program,
+    types: &TyTable,
+    (views, viewed): (&[TyId], &Viewed),
+    t: TyId,
+) -> bool {
+    if !viewed.may(p, types, t) {
+        return false;
+    }
     views.contains(&t) || (views.iter()).any(|&v| alike(p, types, v, t, &mut vec![]))
 }
 
@@ -89,17 +98,8 @@ impl Alike<'_> {
         xs.len() == ys.len() && (xs.iter().zip(ys)).all(|(x, y)| self.ty(*x, *y, binds, depth + 1))
     }
 
-    /// May the type be any other once its parameters are known?
     fn open(&self, k: &TyKind) -> bool {
-        match k {
-            TyKind::Param(_) | TyKind::Op(..) | TyKind::Error => true,
-            // A union of parameters may be left with one member.
-            TyKind::Adt(d, args) => {
-                !args.is_empty() && matches!(self.p.def(*d), Def::Enum(e) if e.is_union)
-            }
-            TyKind::Option(e, _) => self.open(self.types.kind(*e)),
-            _ => false,
-        }
+        open(self.p, self.types, k)
     }
 
     /// Is class `d` the class `base` or one that extends it?
@@ -160,6 +160,17 @@ fn bind(binds: &mut Binds, n: u32, t: TyId) {
             binds.resize(n + 1, None);
         }
         binds[n].get_or_insert(t);
+    }
+}
+
+/// May a type of the kind `k` be any other once its parameters are known?
+pub(super) fn open(p: &Program, types: &TyTable, k: &TyKind) -> bool {
+    match k {
+        TyKind::Param(_) | TyKind::Op(..) | TyKind::Error => true,
+        // A union of parameters may be left with one member.
+        TyKind::Adt(d, args) => !args.is_empty() && matches!(p.def(*d), Def::Enum(e) if e.is_union),
+        TyKind::Option(e, _) => open(p, types, types.kind(*e)),
+        _ => false,
     }
 }
 

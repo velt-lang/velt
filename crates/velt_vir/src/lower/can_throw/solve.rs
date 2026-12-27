@@ -11,7 +11,7 @@ use super::super::array_view_ops::STABLE_SORT;
 use super::promises::Walked;
 use super::settlers::{reject_param, Makers};
 use super::types::{alike, fill, may_be_view, Binds};
-use super::{may_throw, scan, CanThrow, Made, Source, Standing, CHAIN};
+use super::{may_throw, scan, CanThrow, Made, Source, Standing, Viewed, CHAIN};
 
 /// How many function types a generic function may throw by; one with more throws.
 const MOST: usize = 24;
@@ -67,6 +67,7 @@ pub(super) struct Solver<'p, 't> {
     loose_eq: Option<DefId>,
     /// The array types whose values may be views of a proxy (`Scan::arrays`).
     arrays: Vec<TyId>,
+    viewed: Viewed,
     /// Do instances of one shape share a body in this build (shape/mod.rs)?
     pub(super) shapes: bool,
     /// Does the program have std's `Proxy`?
@@ -113,6 +114,7 @@ impl<'p, 't> Solver<'p, 't> {
                 })
                 .map(|i| DefId(i as u32)),
             arrays: vec![],
+            viewed: standing.arrays.clone(),
             shapes: false,
             proxies: (p.defs.iter())
                 .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
@@ -174,6 +176,7 @@ impl<'p, 't> Solver<'p, 't> {
                 }
             }
             self.arrays = w.from_any;
+            (self.arrays).retain(|&t| self.viewed.may(p, &p.types, t));
         }
         self.out.runs_traps = traps || !self.views.is_empty();
         for (i, def) in p.defs.iter().enumerate() {
@@ -338,7 +341,7 @@ impl<'p, 't> Solver<'p, 't> {
         w.views = Some(&self.views);
         w.never_proxies = Some(&self.never_proxies);
         w.loose_eq = self.loose_eq;
-        w.arrays = Some(&self.arrays);
+        w.arrays = Some((&self.arrays, &self.viewed));
         w.walked = (self.p.types.one_error.is_some()).then(|| Walked {
             makers: self.makers,
             ..Walked::default()
@@ -628,7 +631,7 @@ impl<'p, 't> Solver<'p, 't> {
             return;
         }
         if matches!(self.types.kind(t), TyKind::Array(_)) {
-            if may_be_view(self.p, self.types, &self.arrays, t) {
+            if may_be_view(self.p, self.types, (&self.arrays, &self.viewed), t) {
                 self.edge(Node::Getter, Node::Value(t));
             }
             return;

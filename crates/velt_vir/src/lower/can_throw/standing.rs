@@ -9,7 +9,7 @@ use std::rc::Rc;
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, AdtKind, Def, DefId, Program, TyId, TyKind};
 
-use super::CanThrow;
+use super::{CanThrow, Viewed};
 use crate::lower::boxing::Boxing;
 use crate::lower::record::{self, Overview};
 use crate::lower::Cx;
@@ -22,6 +22,8 @@ pub(in crate::lower) struct Standing {
     /// The object types, by the names of their fields, sorted: what is asked of here are the
     /// checker's types, which lowering has under others of the same fields.
     pub shapes: BTreeSet<Vec<String>>,
+    /// The arrays that may be views.
+    pub arrays: Viewed,
 }
 
 fn shape(a: &hir::AdtDef) -> Vec<String> {
@@ -80,9 +82,14 @@ impl Cx<'_> {
 
     /// What may be a proxy in a pass that starts from the counted types `b`.
     fn standing_of(&self, b: &Boxing, o: Overview<'_>) -> Standing {
+        let mut arrays = Viewed::default();
+        for &t in b.array_views.all(o) {
+            arrays.note(&self.types, t);
+        }
         Standing {
             roots: b.proxy_roots.all(o).copied().collect(),
             shapes: self.field_names_of(b.proxy_types.all(o)),
+            arrays,
         }
     }
 

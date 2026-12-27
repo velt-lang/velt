@@ -211,6 +211,9 @@ const TYPE_SETS: [Option<&str>; 8] = [
     Some("an overload set with its function"),
 ];
 
+/// Which of [`CountedSeed::types`] are the arrays that may be views.
+const ARRAY_VIEWS: usize = 4;
+
 /// Which of [`CountedSeed::defs`] are the cycle-capable class hierarchies.
 const CYCLE_CAPABLE: usize = 4;
 
@@ -591,7 +594,7 @@ impl Cx<'_> {
         b.interior.extend(t(1, Holds::Any));
         b.identity_dyns.extend(t(2, Holds::Iface));
         b.transferred.extend(t(3, Holds::Counted));
-        b.array_views.extend(t(4, Holds::Array));
+        b.array_views.extend(t(ARRAY_VIEWS, Holds::Array));
         b.lock_values.extend(t(5, Holds::Any));
         b.lock_boxes.extend(t(6, Holds::Boxed));
         b.set_fns.extend(t(7, Holds::Object));

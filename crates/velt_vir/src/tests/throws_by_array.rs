@@ -37,3 +37,58 @@ fn a_generic_function_throws_for_the_arrays_that_may_be_views() {
         }
     }
 }
+
+/// A class with tables of numbers and of texts in a program that has std's `Proxy`, loaded by
+/// `Reflect.has`, and a view of an object whose getter throws, so that what a view is asked for may
+/// throw; and `VIEW`.
+const TABLES: &str = "class Late { get t(): number { if (Math.random() < 2) { throw new RangeError(\"late\"); } return 1; } }
+interface HasT { t: number }
+const late: any = new Late();
+function ofView(x: HasT): number { return x.t; }
+const some = (x: any): any => Math.random() < 2 ? x : late;
+class World {
+  place: f32[] = [];
+  state: number[] = [];
+  names: string[] = [];
+  put(s: i64, x: number): number { const p = this.place; p[s] = x as f32; this.state[s] = x; return x; }
+  at(s: i64): number { return this.state[s]; }
+  nameLength(s: i64): number { return this.names[s].length; }
+}
+const w = new World();
+w.place.push(1.0 as f32); w.state.push(1); w.names.push(\"a\");
+const m = new Map<string, number>([[\"a\", 1]]);
+VIEW
+try { console.log(Reflect.has(late, \"t\"), ofView(late as HasT), w.put(0, 2), w.at(0), w.nameLength(0), m.has(\"a\")); } catch { console.log(\"caught\"); }
+";
+
+/// Does the method `name` of `World` return its number as one that may throw does?
+fn method_throws(v: &vir::Program, name: &str) -> bool {
+    let end = format!("{}{name}", name.len());
+    let own = |f: &&vir::Function| f.symbol.contains("5World") && f.symbol.ends_with(&end);
+    let f = v.funcs.iter().find(own);
+    f.unwrap_or_else(|| panic!("no method `{name}`:\n{v}")).ret != vir::Ty::F64
+}
+
+/// The type of every field read counted as one a view may have, as soon as the program had a proxy's
+/// class: each method that touches an array threw, in a program without a single view.
+#[test]
+fn a_program_without_a_view_pays_nothing_for_its_arrays() {
+    let v = lower_src(&TABLES.replace("VIEW", ""));
+    for name in ["put", "at", "nameLength"] {
+        assert!(!method_throws(&v, name), "{name}");
+    }
+}
+
+/// With a view of one array type, what reads an array of that type may throw, and nothing else does.
+#[test]
+fn a_view_of_one_type_is_none_of_another() {
+    let texts = lower_src(&TABLES.replace("VIEW", "w.names = some([\"b\"]) as string[];"));
+    assert!(method_throws(&texts, "nameLength"));
+    assert!(!method_throws(&texts, "put") && !method_throws(&texts, "at"));
+    let numbers = lower_src(&TABLES.replace("VIEW", "w.state = some([1.5]) as number[];"));
+    assert!(method_throws(&numbers, "put") && method_throws(&numbers, "at"));
+    assert!(!method_throws(&numbers, "nameLength"));
+    // Of small numbers alone: `put` writes both tables.
+    let small = lower_src(&TABLES.replace("VIEW", "w.place = some([1.5]) as f32[];"));
+    assert!(method_throws(&small, "put") && !method_throws(&small, "at"));
+}

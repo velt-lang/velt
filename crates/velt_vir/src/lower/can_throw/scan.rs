@@ -12,7 +12,7 @@ use super::super::frame_envs::children;
 use super::super::proxy_typed::own_slots;
 use super::promises::Walked;
 use super::types::{alike, viewable};
-use super::Source;
+use super::{Source, Viewed};
 
 /// The types views have (`Program::object_views`), each with the accessors of the objects they are
 /// views of: `None` for one at a type known only per instantiation.
@@ -65,7 +65,7 @@ pub(super) struct Scan<'p, 'v> {
     pub loose_eq: Option<DefId>,
     /// The array types whose values may be views of a proxy (array_view.rs), in a program with
     /// traps that may throw: what is done with one may run a trap.
-    pub arrays: Option<&'v [TyId]>,
+    pub arrays: Option<(&'v [TyId], &'v Viewed)>,
     /// The array types an `any` is converted to, and those of fields read, which a proxy's trap
     /// answers with an `any`.
     pub from_any: Vec<TyId>,
@@ -355,9 +355,9 @@ impl<'p> Scan<'p, '_> {
     /// What an operation on a value of type `t` may run, if that may be an array that is a view of
     /// a proxy ([`Scan::arrays`]). Of an array of a type parameter's elements each instance says.
     fn viewed_array(&self, t: TyId) -> Option<Source> {
-        let views = self.arrays.filter(|v| !v.is_empty())?;
+        let (views, viewed) = self.arrays.filter(|(v, _)| !v.is_empty())?;
         let types = &self.p.types;
-        if !matches!(types.kind(t), TyKind::Array(_)) {
+        if !matches!(types.kind(t), TyKind::Array(_)) || !viewed.may(self.p, types, t) {
             return None;
         }
         if types.may_mention(t, Mentions::PARAM) {

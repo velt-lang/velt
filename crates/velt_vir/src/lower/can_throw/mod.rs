@@ -44,6 +44,7 @@ use velt_sema::hir::{DefId, Program, TyId, TyKind, TyTable};
 
 use types::{alike, fill, may_be_view};
 
+pub(super) use array_views::Viewed;
 pub(super) use ask::explains;
 #[cfg(test)]
 pub(crate) use missing::{ignoring_errors_of, lost_misses};
@@ -245,7 +246,7 @@ impl CanThrow {
             return known;
         }
         if matches!(types.kind(t), TyKind::Array(_)) {
-            return may_be_view(p, types, &self.arrays, t);
+            return may_be_view(p, types, (&self.arrays, &self.standing.arrays), t);
         }
         let given = p.generator_throw && matches!(types.kind(t), TyKind::Adt(..));
         if chain > CHAIN || given {
@@ -312,7 +313,10 @@ impl CanThrow {
             ("plain functions", self.plain == new.plain),
             ("accessors", self.views == new.views),
             ("traps", self.traps == new.traps),
-            ("arrays that may be views", self.arrays == new.arrays),
+            (
+                "arrays that may be views",
+                (&self.arrays, &self.standing.arrays) == (&new.arrays, &new.standing.arrays),
+            ),
             ("a proxy's code", self.trapped == new.trapped),
             ("members of an `any`", self.held == new.held),
             ("texts", self.texts == new.texts),
