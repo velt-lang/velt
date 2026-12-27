@@ -392,7 +392,9 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         if crate::field_inference::starts_over(cx) || cx.load_refused() {
             return;
         }
+        let (began, first) = (std::time::Instant::now(), from.defs);
         crate::body::check_added(cx, from);
+        crate::fork_trial::bodies(cx, first, began.elapsed());
         // Before std's glue is looked for, a walk over what the program reaches.
         crate::expansive_types::check_early(cx);
         if cx.objects.endless {

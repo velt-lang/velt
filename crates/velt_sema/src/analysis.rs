@@ -107,7 +107,9 @@ fn check_definitions(cx: &mut ctx::Ctx) {
     if crate::field_inference::starts_over(cx) || cx.load_refused() {
         return;
     }
+    let began = std::time::Instant::now();
     timings::pass("body::check_bodies", || body::check_bodies(cx));
+    crate::fork_trial::bodies(cx, 0, began.elapsed());
     crate::field_inference::converted_partials(cx);
 }
 
