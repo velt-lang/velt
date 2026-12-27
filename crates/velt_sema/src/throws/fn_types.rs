@@ -657,6 +657,15 @@ impl Ctx<'_> {
         }
     }
 
+    /// A unit made over std's finished one is finished: what its check found of std's functions as a
+    /// program's check does, which each program's finds of its own.
+    pub(crate) fn forget_over(&mut self) {
+        self.fn_sites.seeds = Default::default();
+        self.fn_sites.found.hints.clear();
+        self.fn_sites.found.std_catches.clear();
+        self.object_impls.own.clear();
+    }
+
     /// Record `t` as the type of the site at `span` (a user module's function type written
     /// without `throws`).
     pub(super) fn record_fn_site(&mut self, span: Span, module: usize, t: TyId) {

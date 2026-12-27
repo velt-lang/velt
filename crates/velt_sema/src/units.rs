@@ -381,7 +381,10 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         // of `VELT_UNITS=2` does after `finish_std` (#3887).
         codec::unit::clear_memos(cx);
     }
-    own_names(cx);
+    // A unit keeps them for each program.
+    if !cx.makes_unit() {
+        own_names(cx);
+    }
     // The app's bodies see std's modes as declared, as in a whole-program check (`modes`).
     cx.unit_sums.declared_now = cx.units_stage == Stage::App;
     crate::timings::pass("units: app", || {
@@ -473,7 +476,15 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.fills_early = Default::default();
     // The declared modes of what std's inference raised, for the app's bodies (`modes`).
     modes::keep_declared(cx);
-    cx.unit_sums.trap_sites = cx.std_trap_sites();
+    // A unit made over std's finished one has them: std's alone, before any code stored into them.
+    if !over() {
+        cx.unit_sums.trap_sites = cx.std_trap_sites();
+    }
+    if std::env::var_os("VELT_LB").is_some() {
+        for (w, l) in [("held", &cx.changes_held), ("lockfree", &cx.lock_free_callbacks), ("viewless", &cx.viewless_callbacks)] {
+            for d in l { eprintln!("SET {w} {}", cx.fn_info(*d).name); }
+        }
+    }
     cx.unit_sums.any_seen = cx.object_impls.seen.clone();
     body_facts::note(cx);
     // The hooks std's own bodies asked for: a program has those of the std code it reaches. A

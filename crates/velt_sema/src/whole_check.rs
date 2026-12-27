@@ -594,6 +594,7 @@ fn check_renaming(
             cx.thaw_defs();
             units::raised::apply(&mut cx);
             cx.units_stage = units::Stage::Std;
+            cx.forget_over();
             units::finish_std(&mut cx);
             eprintln!("OVER finished {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
             let t = std::time::Instant::now();
