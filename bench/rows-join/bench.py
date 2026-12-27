@@ -15,7 +15,7 @@ def env(c,p,stats=False):
     if stats: e['VELT_STD_OBJECT_STATS']='1'
     if p=='chat-server': e['VELT_NATIVE_FROM_SOURCE']='1'
     if c.endswith('-always'): e['VELT_UNITS']='always'
-    elif c in ('new+p','fin+p','rx+p'): e.update(VELT_UNITS_RELEASE='v0.6.0',GIT_CONFIG_GLOBAL=D+'/gitconfig-'+c.split('+')[0])
+    elif c in ('new+p','fin+p','rx+p','b17+p'): e.update(VELT_UNITS_RELEASE='v0.6.0',GIT_CONFIG_GLOBAL=D+'/gitconfig-'+c.split('+')[0])
     elif '+' in c: e.update(VELT_UNITS_PACKAGES='all' if '+a' in c else '1',GIT_CONFIG_GLOBAL=D+('/gitconfig-page' if c.startswith('page') else '/gitconfig-p'))
     e.update(XENV); return e
 def left():

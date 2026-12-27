@@ -30,3 +30,5 @@ chat-server, `ag1` and `ag2` the check with nothing changed, `first-*.txt` first
 `table-1a9637638d.txt` is the table of 1a9637638d against 0.6.0, from `fin1` to `fin8`. `kw1`, `kw2`: a9fc3c67d8 against
 its parent d476e57ddc. `rx1` to `rx3`: a074050077 beside 1a9637638d. `stages-build-*.json`: the passes of six programs'
 builds by std's unit, which `fit.py` sets against the functions looked at and left to the unit.
+
+`b17go.sh`: the rows of 38e1086a9d against 0.6.0 and 1a9637638d (`lists/b17a.json` small programs, `lists/b17b.json` servers by path and by tag; read them with `sure.py`). `st17.sh`: a build against a check, by stages and passes (`lists/build-against-check-38e1086a9d.txt`, with what is open). `iow.sh` beside the rounds tells when the disk stood still. `bc.sh`: the rows of cf97d89bbd (`lists/bc*.json`).

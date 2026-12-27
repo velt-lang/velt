@@ -1,0 +1,125 @@
+diff --git a/crates/velt_sema/src/body/driver.rs b/crates/velt_sema/src/body/driver.rs
+index 0204031e4..304507417 100644
+--- a/crates/velt_sema/src/body/driver.rs
++++ b/crates/velt_sema/src/body/driver.rs
+@@ -482,6 +482,7 @@ fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
+     let m = &cx.modules[cx.fn_info(def).module];
+     let origin = if m.is_std {
+         crate::timings::note_std_body();
++        if std::env::var_os("VELT_TRY_NAMES").is_some() { eprintln!("TRY body {} {}", m.path, cx.fn_info(def).name); }
+         "bodies: std"
+     } else if m.is_dependency() {
+         "bodies: packages"
+diff --git a/crates/velt_sema/src/body/lazy_std/live_units.rs b/crates/velt_sema/src/body/lazy_std/live_units.rs
+index 5a75fa077..801f5aaa9 100644
+--- a/crates/velt_sema/src/body/lazy_std/live_units.rs
++++ b/crates/velt_sema/src/body/lazy_std/live_units.rs
+@@ -471,7 +471,12 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> LiveSet {
+         DefInfo::Fn(f) => cx.modules[f.module].is_std,
+         _ => false,
+     });
+-    crate::timings::note_std_bodies_left(fns.count());
++    let fns: Vec<_> = fns.collect();
++    if std::env::var_os("VELT_TRY_NAMES").is_some() {
++        eprintln!("TRY live again");
++        for &&i in &fns { if let DefInfo::Fn(f) = &cx.info[i] { eprintln!("TRY live {} {}", cx.modules[f.module].path, f.name); } }
++    }
++    crate::timings::note_std_bodies_left(fns.len());
+     cx.units_walk.defs = Some(((sizes.0, sizes.1, set.len()), std_defs));
+     let set = LiveSet::new(set);
+     cx.lazy.units_live_memo = Some((sizes.0, sizes.1, set.clone()));
+diff --git a/crates/velt_sema/src/program.rs b/crates/velt_sema/src/program.rs
+index 8aac847d5..283b13b59 100644
+--- a/crates/velt_sema/src/program.rs
++++ b/crates/velt_sema/src/program.rs
+@@ -258,11 +258,14 @@ fn build(
+     entry: Option<hir::DefId>,
+     mut generated: Bound,
+ ) -> (hir::Program, Diagnostics) {
++    let step = std::time::Instant::now();
+     body::lazy_std::walk_throws(&mut cx);
++    crate::timings::record("made ready: walk_throws", step.elapsed()); let mut step = std::time::Instant::now(); let _ = &mut step;
+     let mut unchecked = finalize::build_defs(&mut cx);
+     unchecked.extend(body::lazy_std::units_unreached_hooks(&mut cx));
+     unchecked.retain(|d| !cx.entries.contains_key(d));
+     unchecked.extend(body::lazy_std::unasked_tag_text(&mut cx));
++    crate::timings::record("made ready: build_defs, stubs", step.elapsed()); let mut step = std::time::Instant::now(); let _ = &mut step;
+     let built = cx.info.len();
+     let hooks_demanded = body::lazy_std::hooks_demanded(&mut cx);
+     finalize::build_late_adts(&mut cx, built);
+@@ -278,12 +281,14 @@ fn build(
+     if declared_only {
+         body::lazy_std::leave_out_code(&mut cx);
+     }
++    crate::timings::record("made ready: hooks, late adts, layouts", step.elapsed()); let mut step = std::time::Instant::now(); let _ = &mut step;
+     cx.pair_literal_views();
+     let instances: Vec<_> = generated.keys().cloned().collect();
+     crate::timings::pass("key_order_seen", || {
+         crate::key_order_seen::forget_unseen(&mut cx, &instances)
+     });
+     let type_names = readonly::erase(&mut cx, &mut generated);
++    crate::timings::record("made ready: key orders, readonly::erase", step.elapsed()); let mut step = std::time::Instant::now(); let _ = &mut step;
+     let erased = cx.info.len();
+     let instances = crate::key_order_shapes::shape_orders(&cx, &cx.key_orders);
+     cx.key_orders.extend(instances);
+@@ -292,6 +297,7 @@ fn build(
+         true => None,
+         false => module_state::build(&mut cx, entry),
+     };
++    crate::timings::record("made ready: module_state::build", step.elapsed()); let mut step = std::time::Instant::now(); let _ = &mut step;
+     let type_ops = type_level::lowered_ops(&mut cx);
+     let dyn_members = any::dyn_members(&mut cx);
+     let (array_methods_open, any_call_names) = body::expr::proxy_method_values::finish(&mut cx);
+@@ -300,10 +306,12 @@ fn build(
+     let (upcasts, upcast_impls) = cx.upcast_tables();
+     let extension_impls = collect::ext_impls::hir_bounds(&cx);
+     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
++    crate::timings::record("made ready: dyn members, bounds, tables", step.elapsed()); let mut step = std::time::Instant::now(); let _ = &mut step;
+     let live = match declared_only {
+         true => None,
+         false => body::lazy_std::live_defs(&mut cx, &unchecked),
+     };
++    crate::timings::record("made ready: live_defs", step.elapsed()); let mut step = std::time::Instant::now(); let _ = &mut step;
+     let mut any_call_names = any_call_names;
+     any_call_names.extend(body::lazy_std::program_notes(&cx));
+     let any_calls_throw = cx.any_calls_flagged();
+@@ -342,6 +350,7 @@ fn build(
+         _ => None,
+     };
+     let gpu_printed = std::mem::take(&mut cx.gpu.printed);
++    crate::timings::record("made ready: notes, extra keys, late adts, shapes", step.elapsed()); let mut step = std::time::Instant::now(); let _ = &mut step;
+     let kept_closures = crate::ownership::kept_closures(&cx);
+     // By units std's unit has recorded the closures of all of std: those the program doesn't have
+     // would make it report where it has nothing to report.
+@@ -382,6 +391,7 @@ fn build(
+     if declared_only {
+         std::mem::forget((info, scopes, unit_sums));
+     }
++    crate::timings::record("made ready: closures", step.elapsed()); let mut step = std::time::Instant::now(); let _ = &mut step;
+     let any_fn_views = fn_views.into_program();
+     let object_views = (object_impls.views).into_program(extended, string_sites);
+     let own_object_changes = (closure_changes.values()).any(|(alone, changes)| {
+diff --git a/crates/velt_sema/src/whole_check.rs b/crates/velt_sema/src/whole_check.rs
+index 2affaf9e3..241f9f9d7 100644
+--- a/crates/velt_sema/src/whole_check.rs
++++ b/crates/velt_sema/src/whole_check.rs
+@@ -518,7 +518,9 @@ fn check_renaming(
+         *std_snap.borrow_mut() = Some(std_cx);
+         stage.set(units::Stage::App);
+     }
++    timings::record("outside: from the start to the rounds", rewrite_start.elapsed());
+     units::take_late_errors();
++    let rounds_start = std::time::Instant::now();
+     let (cx, entry, generated) = match rounds::run(
+         &new_cx,
+         &doubt,
+@@ -545,7 +547,8 @@ fn check_renaming(
+     let kept = (kept::wanted(input) && order.is_none()).then(|| kept::detach(cx.clone()));
+     let checked = (modules.as_ptr(), modules.len());
+     let wanted = class_views::wanted(&cx);
+-    let (program, diags) = program::build_checked(cx, entry, generated);
++    timings::record("outside: the rounds and after", rounds_start.elapsed());
++    let (program, diags) = timings::pass("made ready: all", || program::build_checked(cx, entry, generated));
+     if let Some(kept) = kept {
+         let vec = |v: Option<Vec<SourceModule>>| -> kept::Stage {
+             (v.as_ref().map(|m| m.as_ptr()), Box::new(v))

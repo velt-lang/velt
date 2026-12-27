@@ -1,0 +1,23 @@
+BUILD AGAINST CHECK, same compiler (batch 17, 38e1086a9d), after an edit, medians of 12, VELT_SEMA_TIMINGS=1, ms. (16 = batch 16, build)
+                                     readFile                regex
+                              check  build  (16)      check  build  (16)
+  rounds                          1      1     1          1      1     1
+  std functions looked at         0     31    67          0     24    24
+  left to the unit               80    715   715         89    896  1225
+  the check, all               41.7   93.5 121.2       43.0   99.2 131.6
+   onto the unit ("units: app") 8.7   31.6  46.8        8.9   31.9  39.9
+     of it std's bodies           -    8.2  12.2          -    6.5   6.5
+   ownership passes             6.0   18.9  18.6        4.4   22.1  31.8
+   check_locked_access           <1    1.5  15.8         <1    1.9  14.9
+   rest of the round           ~3.5   ~4.5              ~3     ~5.5
+   outside the round          ~23.5    ~37             ~27    ~38
+  lowering                        -   29.4  31.2          -   30.5  54.8
+"making ready" has no timing line of its own; it is in "outside the round".
+
+WHY A BUILD CHECKS MORE. It is not another round: both take one. A build follows 715 std functions, a check 80. By reading (lazy_std/mod.rs, `lowers`; program.rs `build`): a check nothing lowers leaves out the functions lowering finds by name, the hooks, the module slots, the methods live with their type, and, at the end, the code of the functions and everything written down for lowering.
+readFile's 52 ms more: onto the unit +23 (std's bodies are 8 of it), ownership +13, outside the round +13, the rest +3. regex's 56: +23, +18, +11, +4.
+check_locked_access is mended: -14 and -13 ms. A build can't become a check, but about 50 ms of repeated work here depends on std alone or on the program's unchanged parts; how much of it could be kept I have not measured.
+
+WORDFREQ, VELT_UNITS=always against unset, 20 rounds: build 155 / 155 ms, check 73 / 74: level. With the unit: 0 functions looked at, 273 left to it (unset: 406 looked at). Check 87 -> 65, but lowering 14 -> 22, parse 15 -> 23, stamp +3, link +3. So the choice is right as it stands and no gain lies there.
+
+OPEN, for 0.7.1: (1) from which modules the 31 std functions looked at and the 715 left to the unit come; (2) what the ~13 ms more outside the round are. made-ready.patch (for 38e1086a9d, never built) prints both: names with VELT_TRY_NAMES=1, step times of program.rs `build` with VELT_SEMA_TIMINGS=1. Then stages.py 12 build readfile. (3) How much of the ~50 ms can be kept from the build before.
