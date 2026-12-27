@@ -79,6 +79,76 @@ async function replaced(): Promise<string> {
   return `${r} ${await last.spawnOn(0, task)}`;
 }
 
+// The function that reads the part was replaced before the install, or before the task calls it.
+type App = { run: () => number };
+
+function swap(a: App): void {
+  a.run = (): number => 40;
+}
+
+async function memberReplaced(): Promise<string> {
+  const b = { id: 1 };
+  const app = { run: (): number => b.id };
+  app.run = (): number => 40;
+  const inst = installOnWorkers(app);
+  const nested = { in: { run: (): number => b.id } };
+  nested.in = { run: (): number => 41 };
+  const within = installOnWorkers(nested);
+  const given: App = { run: (): number => b.id };
+  swap(given);
+  const swapped = installOnWorkers(given);
+  b.id = 5;
+  const r = await inst.spawnOn(0, async (o): Promise<number> => o.run());
+  const n = await within.spawnOn(0, async (o): Promise<number> => o.in.run());
+  const s = await swapped.spawnOn(0, async (o): Promise<number> => o.run());
+  return `${r} ${n} ${s} ${b.id}`;
+}
+
+// By another name of the object, one it was kept in, or a closure.
+async function replacedElsewhere(): Promise<string> {
+  const b = { id: 1 };
+  const one: App = { run: (): number => b.id };
+  const name = one;
+  name.run = (): number => 42;
+  const two: App = { run: (): number => b.id };
+  const all: App[] = [];
+  all.push(two);
+  all[0].run = (): number => 43;
+  const three: App = { run: (): number => b.id };
+  const change = (): void => swap(three);
+  change();
+  const first = installOnWorkers(one);
+  const second = installOnWorkers(two);
+  const third = installOnWorkers(three);
+  b.id = 5;
+  const x = await first.spawnOn(0, async (o): Promise<number> => o.run());
+  const y = await second.spawnOn(0, async (o): Promise<number> => o.run());
+  const z = await third.spawnOn(0, async (o): Promise<number> => o.run());
+  return `${x} ${y} ${z} ${b.id}`;
+}
+
+async function replacedByTask(): Promise<string> {
+  const b = { id: 1 };
+  const inst = installOnWorkers({ run: (): number => b.id });
+  b.id = 5;
+  const r = await inst.spawnOn(0, async (o): Promise<number> => {
+    o.run = (): number => 44;
+    return o.run();
+  });
+  const again = await inst.spawnOn(0, async (o): Promise<number> => o.run());
+  return `${r} ${again} ${b.id}`;
+}
+
+// The task calls a function of its own, not the installed one.
+async function ownFunction(): Promise<string> {
+  const b = { id: 1 };
+  const mine = { run: (): number => 45 };
+  const inst = installOnWorkers({ run: (): number => b.id });
+  b.id = 5;
+  const r = await inst.spawnOn(0, async (o): Promise<number> => mine.run());
+  return `${r} ${b.id}`;
+}
+
 async function locked(): Promise<number> {
   const cfg = shared(new Mutex(new Config()));
   const inst = installOnWorkers((n: number): number => n + cfg.with((c) => c.v));
@@ -110,5 +180,7 @@ console.log(await otherField());
 console.log(await before());
 console.log(await eachTurn());
 console.log(await otherFunction(), await notCalled(), await replaced());
+console.log(await memberReplaced(), await replacedElsewhere());
+console.log(await replacedByTask(), await ownFunction());
 console.log(await locked());
 console.log(await readAtOnce(), here());
