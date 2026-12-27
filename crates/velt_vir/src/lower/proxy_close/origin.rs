@@ -71,15 +71,15 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `new Proxy(target, handler)`, `made`, becomes an `any`.
-    pub(in crate::lower) fn note_proxied(&mut self, made: &hir::Expr) {
-        let t = self.sub(made.ty);
+    /// `new T(args)`: where `T` is `Proxy`, what its target is.
+    pub(in crate::lower) fn note_proxied(&mut self, ty: TyId, args: &[hir::Expr]) {
+        let t = self.sub(ty);
         if self.cx.mentions_ph(t) || !self.is_proxy(t) || self.cx.in_proxy_std() {
             return;
         }
-        let o = match &made.kind {
-            H::New { args, .. } if !args.is_empty() => self.origin(&args[0]),
-            _ => Origin::Unknown,
+        let o = match args {
+            [target, ..] => self.origin(target),
+            [] => Origin::Unknown,
         };
         self.note_stand(o);
     }
