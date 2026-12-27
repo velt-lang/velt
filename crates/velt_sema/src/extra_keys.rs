@@ -295,19 +295,28 @@ pub(crate) fn added_classes(cx: &Ctx, types: &[TyId]) -> Vec<String> {
 }
 
 impl Ctx<'_> {
-    /// May a view add a field to an instance of class `d` ([`added_classes`])?
+    /// May a view add a field to an instance of class `d` ([`added_classes`])? A `no` is noted: the
+    /// round may find that one does (`crate::view_refusal::early`).
+    #[track_caller]
     pub(crate) fn may_gain_field(&self, d: DefId) -> bool {
-        let names = &self.object_impls.views.added_classes;
-        let may = !names.is_empty()
-            && (self.adt(d)).is_some_and(|a| names.binary_search(&a.qual_name).is_ok());
+        let may = self.gains_field(d);
         if !may {
-            crate::view_refusal::early::told_no_field(self, d);
+            let who = std::panic::Location::caller();
+            crate::view_refusal::early::told_no_field(self, d, who);
         }
         may
     }
 
+    /// [`Self::may_gain_field`], for who leaves the noting to others.
+    pub(crate) fn gains_field(&self, d: DefId) -> bool {
+        let names = &self.object_impls.views.added_classes;
+        !names.is_empty()
+            && (self.adt(d)).is_some_and(|a| names.binary_search(&a.qual_name).is_ok())
+    }
+
     /// May an object of type `d` have keys its type lacks that a spread of it copies? A class's
     /// instance where no class extends it: the copy has the fields of the type written.
+    #[track_caller]
     pub(crate) fn spreads_extra_keys(&self, d: DefId) -> bool {
         may_get_keys(self, d)
             || self.may_gain_field(d) && crate::ownership::subclasses_now(self, d).is_empty()
