@@ -19,7 +19,7 @@
 
 import { Pattern } from "velt/text/regex/pattern";
 import { RegExpError } from "velt/text/regex/errors";
-import { sharesProgram } from "velt/text/regex/regexp_compile";
+import { GLOBAL, PROGRAM_FLAGS, STICKY } from "velt/text/regex/flag_words";
 import { freeWords, shapeOf, slotAt, wordsIn } from "velt/text/regex/words";
 import {
   foundByExec,
@@ -31,14 +31,12 @@ import {
   splitting,
 } from "velt/text/regex/exec_calls";
 import { CURSOR, REPLACE_CALLING } from "velt/text/regex/keys";
-import { past, textOf } from "velt/text/regex/offsets";
 import { groupTexts, indexOfMatch, matchOf, textsOf } from "velt/text/regex/match_of";
 import { classNameOf, RegExpInspect } from "velt/text/regex/regexp_inspect";
 import { RegExpMatch } from "velt/text/regex/regexp_match";
 import { own } from "velt/lang/intrinsics/decorators";
 import { INSPECT, SET_LAST_INDEX } from "velt/lang/hooks/keys";
-import { flagsText, sourceText } from "velt/text/regex/source_text";
-import { escapePattern, replaceEachMatch } from "velt/text/regex/replace";
+import { replaceEachMatch } from "velt/text/regex/each_match";
 import { Cursor } from "velt/text/regex/cursor";
 // The string methods that take a regex (compiler hooks).
 import "velt/text/regex/string_methods";
@@ -56,13 +54,23 @@ function opened(pattern: string, flags: string): shared<Cursor> {
 
 /** The names of the `groups` groups of the pattern in `block`. */
 function namesOf(block: u64, groups: usize): string[] {
-  if (groups == 0) {
-    return [];
+  const names: string[] = arrayWithCapacity(groups);
+  for (let g: usize = 0; g < groups; g++) {
+    names.push(hookCall("regex_name", block, g as u64));
   }
-  const list: string = hookCall("regex_names", block);
-  const names = list.split(",");
-  names.pop();
   return names;
+}
+
+/** The bits of `flags` (flag_words.velt), all of them for flags JavaScript refuses. */
+function bitsOf(flags: string): u64 {
+  return hookCall("regex_flag_bits", flags);
+}
+
+/** Does a regex with the flags `flags` have the program of one with the (valid) flags `of`? When
+ * `flags` are valid and differ from `of` only in `d g y`: only `i m s u v` change a program. */
+function sharesProgram(of: string, flags: string): bool {
+  const bits = bitsOf(flags);
+  return bits <= 255 && (bits & PROGRAM_FLAGS) == (bitsOf(of) & PROGRAM_FLAGS);
 }
 
 /** A compiled regular expression: `new RegExp("(\\d+)-(\\d+)", "g")`. */
@@ -103,8 +111,8 @@ export class RegExp implements Pattern {
       this.#units = shape >> 32 != 0;
       this.#names = namesOf(cursor.block, this.#groups);
       this.#pattern = pattern.clone();
-      this.source = sourceText(pattern);
-      this.flags = flagsText(f);
+      this.source = hookCall("regex_source", pattern);
+      this.flags = hookCall("regex_flags", f);
       this.#cursor = cursor;
     } else if (flags === undefined || sharesProgram(pattern.flags, flags)) {
       // The same program, shared: a copy, or flags that differ only in `d g y` (the copy `split`
@@ -118,7 +126,7 @@ export class RegExp implements Pattern {
       this.#names = pattern.#names.clone();
       this.#pattern = pattern.#pattern;
       this.source = pattern.source;
-      this.flags = flags === undefined ? pattern.flags : flagsText(flags);
+      this.flags = flags === undefined ? pattern.flags : hookCall("regex_flags", flags);
     } else {
       const cursor = opened(pattern.#pattern, flags);
       const shape = shapeOf(cursor.block);
@@ -127,11 +135,12 @@ export class RegExp implements Pattern {
       this.#names = namesOf(cursor.block, this.#groups);
       this.#pattern = pattern.#pattern;
       this.source = pattern.source;
-      this.flags = flagsText(flags);
+      this.flags = hookCall("regex_flags", flags);
       this.#cursor = cursor;
     }
-    this.global = this.flags.includes("g");
-    this.sticky = this.flags.includes("y");
+    const bits = bitsOf(this.flags);
+    this.global = (bits & GLOBAL) != 0;
+    this.sticky = (bits & STICKY) != 0;
   }
 
   /**
@@ -194,7 +203,7 @@ export class RegExp implements Pattern {
     const n = wordsIn(list);
     const out: string[] = arrayWithCapacity(n / 2);
     for (let k: usize = 0; k < n; k += 2) {
-      out.push(textOf(s, slotAt(list, k) as usize, slotAt(list, k + 1) as usize));
+      out.push(hookCall("regex_text", s, slotAt(list, k) as u64, slotAt(list, k + 1) as u64));
     }
     freeWords(list);
     return out;
@@ -299,7 +308,7 @@ export class RegExp implements Pattern {
         break;
       }
       if (m.end == m.index) {
-        this.#cursor.at.store(past(s, m.end, this.#units));
+        this.#cursor.at.store(hookCall("regex_past", s, m.end as u64, this.#units) as number);
       }
       out.push(m);
     }
@@ -386,7 +395,7 @@ export class RegExp implements Pattern {
 
   /** `s` with every regex metacharacter escaped, for building patterns from text. */
   static escape(s: string): string {
-    return escapePattern(s);
+    return hookCall("regex_escape", s);
   }
 
   /**
@@ -468,7 +477,10 @@ export class RegExp implements Pattern {
       if (m == null) {
         break;
       }
-      at = (m.end == m.index ? past(s, m.end, this.#units) : m.end) as usize;
+      at =
+        (
+          m.end == m.index ? hookCall("regex_past", s, m.end as u64, this.#units) as number : m.end
+        ) as usize;
       out.push(m);
     }
     return out;
