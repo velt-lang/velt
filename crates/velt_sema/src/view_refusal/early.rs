@@ -33,6 +33,9 @@ use std::cell::Cell;
 use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
 
+/// Who asks where a getter of an interface's implementation is made (`object_assigns.rs`).
+const GETTER: &str = "mark: views asked: getter";
+
 /// The answer: are there views, and does one of them add a field to its object (`Views::extends`)?
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Found {
@@ -113,8 +116,10 @@ pub(crate) fn report(cx: &Ctx) {
 pub(crate) fn expected(cx: &Ctx, who: &'static str) -> bool {
     let yes = cx.object_impls.views.expected;
     note(cx, who);
-    if !yes && cx.views_early.doubt.get().is_none() {
-        cx.views_early.doubt.set(Some(who));
+    let doubt = &cx.views_early.doubt;
+    // What an interface's getter was made as decides errors (`Ctx::check_adapter_writes`).
+    if !yes && (doubt.get().is_none() || who == GETTER) {
+        doubt.set(Some(who));
     }
     yes
 }
@@ -152,7 +157,7 @@ pub(crate) fn decide(cx: &mut Ctx) {
         return;
     }
     let new = !cx.object_impls.views.expected;
-    if let Some(who) = cx.views_early.doubt.get().filter(|_| new && !checks) {
+    if let Some(who) = cx.views_early.doubt.get().filter(|&who| new && (!checks || who == GETTER)) {
         return crate::timings::mark(who);
     }
     let found = match cx.views_early.found {
