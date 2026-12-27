@@ -34,7 +34,17 @@ export const ENVIRONMENT: HelpRow[] = [
   ["VELT_BUILD_CACHE_SIZE", "how large the build cache may grow (default 2G)"],
   [
     "VELT_CACHE_WARM",
-    "`off`: installing a toolchain does not warm the build cache (nor does CI, `CI` set)",
+    "`off`: neither installing a toolchain nor a build warms the build cache in the background (nor does CI, `CI` set); `on`: a build does also where `VELT_BUILD_CACHE` names the cache",
+  ],
+  [
+    "VELT_UNITS",
+    "`off`: checks and debug builds check all of std they use themselves, instead of starting " +
+      "from the check of std that comes with velt",
+  ],
+  [
+    "VELT_UNITS_PACKAGES",
+    "`off`: they check the packages of the program themselves, instead of starting from a check of " +
+      "velt's own packages with std that is made once in the background (about 8 seconds, 26 MB)",
   ],
   [
     "VELT_STD_OBJECT",

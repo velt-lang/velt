@@ -19,6 +19,10 @@
 //! as in Node. The field is noted with the tested ones all the same, as is a getter: where a union's
 //! member is told by it, the value asks the object which member it is each time (velt_vir
 //! `live_tags.rs`).
+//!
+//! **Wider fields.** The other way round, a field of the object's of literals that the view's type
+//! has as a `string`, a `number` or a `boolean` takes the values of the view's that are its own; any
+//! other is refused as it is written (#7508).
 
 use rustc_hash::FxHashSet;
 use velt_common::Span;
@@ -36,7 +40,7 @@ pub(super) struct Tested {
     /// Those of the pair looked at.
     here: Vec<(TyId, TyId, String)>,
     /// Those of the accepted ones.
-    pub found: Vec<(TyId, TyId, String)>,
+    found: Vec<(TyId, TyId, String)>,
     /// What was asked of the casts (`Ctx::casts_unseen`), and the casts that stay copies.
     casts: UnseenCasts,
     copies: Vec<(Span, TyId)>,
@@ -74,9 +78,16 @@ impl Tested {
         let here = std::mem::take(&mut self.here);
         if accepted {
             self.found.extend(here);
-            self.found.sort_unstable();
-            self.found.dedup();
         }
+    }
+}
+
+impl Tested {
+    /// The writes of the accepted pairs, once all are looked at.
+    pub(super) fn all(mut self) -> Vec<(TyId, TyId, String)> {
+        self.found.sort_unstable();
+        self.found.dedup();
+        self.found
     }
 }
 
@@ -97,6 +108,26 @@ impl Ctx<'_> {
             return false;
         };
         self.holds_literals(have, want)
+    }
+
+    /// Is field `name` of `to` of the type whose literals the object's own field, of type `have`, is
+    /// of (a `string` of an `"a" | "b"`)?
+    pub(super) fn literals_seen_wider(
+        &mut self,
+        to: TyId,
+        name: &str,
+        (have, fit): (TyId, &Fit),
+    ) -> bool {
+        if !matches!(fit, Fit::Wide(_)) {
+            return false;
+        }
+        let fields = self.view_fields(to).unwrap_or_default();
+        let want = fields.iter().find(|f| f.0 == name).map(|f| f.1);
+        let Some(want) = want else { return false };
+        let (h, w) = (self.view_core(have), self.view_core(want));
+        // Also one of a `string | number`.
+        let of = self.union_members(w).unwrap_or_else(|| vec![w]);
+        of.into_iter().any(|w| self.holds_literals_of(w, h))
     }
 
     /// Is field `name` of `to` of literals of what a getter of the object's type returns (`have`)? It

@@ -20,8 +20,8 @@
 //!   a class instance say. An object that has none of the type's fields is a view only where the
 //!   program writes one of them, and one that lacks a field that isn't optional only where it
 //!   writes that one (#5159);
-//! - of a type that holds the object's among others, where a copy could be told from the object
-//!   (view_refusal/wide.rs).
+//! - of a type that holds the object's among others (a `string` for an `"a" | "b"` too), where a
+//!   copy could be told from the object (view_refusal/wide.rs).
 //!
 //! A field of the object's type that a view can't write (`Ctx::view_writes`: one of a generic
 //! function) is one no write names either. A write to a getter without a setter is a `TypeError`: none
@@ -59,21 +59,19 @@
 //! instance or an object of a generic type is frozen, so no pair holding one the program freezes is
 //! a view ([`Ctx::may_hold_frozen`]).
 
-use crate::units::asked::Question;
+use std::cell::RefCell;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
-use crate::hir::{Def, Expr, ExprKind as E, LocalDef, TyId, TyKind};
-use crate::object_copies::holders::{Held, Holders};
-use crate::visit_ref as visit;
+use crate::hir::{TyId, TyKind};
 
 mod added;
 mod assumed;
 pub(crate) mod early;
 pub(crate) mod early_fills;
 mod frozen;
+mod index;
 mod known;
 mod lists;
 mod only_read;
@@ -81,39 +79,18 @@ mod open_records;
 mod same_type;
 mod strings;
 mod tested;
+mod uses;
 mod wide;
 mod writes;
 
 pub(crate) use assumed::ViewsFound;
 use assumed::{assumed_now, grow, more_than};
+use index::Index;
 use known::Known;
+use uses::{Uses, Write};
 
-/// A write to a field of an object type, or to an interface's member of that name (no type).
-struct Write {
-    at: Option<TyId>,
-    /// Empty: a key known only at run time, which may name any field.
-    name: String,
-    /// The type of the value stored, out of the option or the union it is wrapped in; `None`
-    /// where it isn't known.
-    value: Option<TyId>,
-    /// `delete o.f`.
-    delete: bool,
-}
-
-/// What the program's own code does that a view could tell from a copy.
-#[derive(Default)]
-struct Uses {
-    writes: Vec<Write>,
-    /// The names of the fields written through `any` (empty: any name).
-    dynamic: Vec<String>,
-    /// The names of all the fields written, whatever the type of the object is there: those above and
-    /// those of a class's instance or an object with methods, whose own field always holds the value.
-    names: FxHashSet<String>,
-    /// The types converted to `any`.
-    to_any: Vec<TyId>,
-    /// Those of the values that stay one: not cast, compared or printed where they become it.
-    placed: Vec<TyId>,
-}
+/// What [`Ctx::accepted_views`] finds.
+type Accepted = (Vec<(TyId, TyId)>, bool, Vec<TyId>);
 
 /// How a field of a view's type fits the object's field of that name (module docs).
 pub(crate) enum Fit {
@@ -158,13 +135,17 @@ impl Ctx<'_> {
         if !self.copies_checked || views.refused || !views.expected && !views.asked() {
             return ViewsFound::Assumed;
         }
+        let views_on = views.expected;
         let (accepted, all, extended) = self.accepted_views();
         // The hooks that keep an added key are demanded in a round that knows of one.
         let extends = !extended.is_empty() && !self.object_impls.views.extends;
         // `extends` may be on for a write that names its object, before a class is found.
         let classes = crate::extra_keys::added_classes(self, &extended);
-        let classes = more_than(&assumed.added_classes, classes);
+        let mut classes = more_than(&assumed.added_classes, classes);
         let tests = more_than(&assumed.view_tests, self.tested_writes());
+        if views_on && all && !accepted.is_empty() && !extends && tests.is_empty() {
+            classes = early::take_unasked(self, assumed, classes);
+        }
         let late = extends || !classes.is_empty();
         self.object_impls.views.accepted = accepted;
         self.object_impls.views.extended = extended;
@@ -173,6 +154,11 @@ impl Ctx<'_> {
             return assumed_now(&mut assumed.no_views);
         }
         if any && all && (late || !tests.is_empty() || !self.object_impls.views.expected) {
+            crate::timings::say(|| {
+                let first = !self.object_impls.views.expected;
+                let (c, t) = (assumed::told(&classes), assumed::told(&tests));
+                format!("views: first {first}, first to add a field {extends}, classes that gain one {c}, tested writes {t}")
+            });
             let mut more = !classes.is_empty() || !tests.is_empty();
             more |= !std::mem::replace(&mut assumed.views, true);
             more |= late && !std::mem::replace(&mut assumed.view_extends, true);
@@ -222,7 +208,38 @@ impl Ctx<'_> {
     /// and the object types converted to `any`, those the getters read, and those of their
     /// object fields. Whether every pair a getter reads is one. And the object types that get a
     /// field through one ([`Ctx::extended_by`]).
-    fn accepted_views(&mut self) -> (Vec<(TyId, TyId)>, bool, Vec<TyId>) {
+    fn accepted_views(&mut self) -> Accepted {
+        // For the tests, in no release: a look at every pair says the same.
+        #[cfg(debug_assertions)]
+        if crate::check_work::views_compared() {
+            let before = self.object_impls.views.clone();
+            let every = self.find_accepted(true);
+            let after = std::mem::replace(&mut self.object_impls.views, before);
+            let found = self.find_accepted(false);
+            // Their order says nothing: a pair two casts make may be found at the later one.
+            let told = |found: &Accepted, v: &crate::object_view_demand::Views| {
+                let (mut pairs, all, mut extended) = found.clone();
+                pairs.sort_unstable();
+                extended.sort_unstable();
+                let mut unkept = v.unkept.clone();
+                unkept.sort_unstable();
+                format!(
+                    "{pairs:?} {all} {extended:?} {unkept:?} {:?} {:?} {:?}",
+                    v.stopped, v.tested, v.casts
+                )
+            };
+            let (all, index) = (told(&every, &after), told(&found, &self.object_impls.views));
+            assert!(
+                all == index,
+                "ICE: the index of views leaves out a pair: {all} {index}"
+            );
+            return found;
+        }
+        self.find_accepted(false)
+    }
+
+    /// [`Self::accepted_views`]; `every`: with a look at each pair, not those of the [`Index`] alone.
+    fn find_accepted(&mut self, every: bool) -> Accepted {
         self.object_impls.views.stopped = false;
         self.leave_read_only();
         let mut casts = self.object_impls.views.targets.clone();
@@ -244,24 +261,40 @@ impl Ctx<'_> {
         let mut pairs: Vec<(TyId, TyId)> = getters.clone();
         let views = &self.object_impls.views;
         let given = !views.given.is_empty();
-        let mut sources = vec![];
+        let casting = !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty());
+        let mut sources = match given || casting {
+            true => self.view_sources(),
+            false => vec![],
+        };
+        sources.retain(|&s| self.view_record(s).is_some() || !self.declared_by_std(s));
         // Those that lack a required field, of an object no such cast is of: no view.
         let mut unmade: FxHashSet<(TyId, TyId)> = FxHashSet::default();
-        if given || !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty()) {
-            sources = self.view_sources();
-            // What the program's casts to each type are of.
-            let mut from: FxHashMap<TyId, Vec<Option<TyId>>> = FxHashMap::default();
+        let mut uses = Uses::default();
+        if !sources.is_empty() {
+            uses = self.view_uses();
+        }
+        let mut known = Known::of(&uses);
+        let index = Index::of(self, &sources, &mut known);
+        let all = || (0..sources.len()).collect::<Vec<_>>();
+        // What the program's casts to each type are of.
+        let mut casts_of: FxHashMap<TyId, Vec<Option<TyId>>> = FxHashMap::default();
+        let mut made = FxHashMap::default();
+        if casting {
             for (f, t) in self.object_impls.views.casts_from.clone() {
-                from.entry(t).or_default().push(f);
+                casts_of.entry(t).or_default().push(f);
             }
             for t in deferred {
-                from.entry(t).or_default().push(None);
+                casts_of.entry(t).or_default().push(None);
             }
-            let mut made = FxHashMap::default();
             for &t in &casts {
-                let from = from.get(&t).map_or(&[][..], Vec::as_slice);
-                for &s in &sources {
-                    match self.adding_pair((s, t), from, &mut made) {
+                let from = casts_of.get(&t).map_or(&[][..], Vec::as_slice);
+                let may = match every {
+                    true => all(),
+                    false => index.cast(self, (t, from), &mut made, (&uses, &mut known)),
+                };
+                crate::check_work::add_view_pairs(may.len());
+                for s in may.into_iter().map(|i| sources[i]) {
+                    match self.adding_pair((s, t), from, &mut made, &mut known) {
                         Some(false) => continue,
                         Some(true) => _ = unmade.insert((s, t)),
                         None => {}
@@ -269,37 +302,42 @@ impl Ctx<'_> {
                     pairs.push((s, t));
                 }
             }
-            pairs.extend(self.member_pairs(&sources));
-            pairs.extend(self.element_pairs(&sources));
+            let mut may = |cx: &mut Self, t: TyId| match every {
+                true => all(),
+                false => index.fitting(cx, t, (&uses, &mut known)),
+            };
+            pairs.extend(self.member_pairs(&sources, &mut may));
+            pairs.extend(self.element_pairs(&sources, &mut may));
         }
         pairs.extend(self.list_pairs(&casts, &sites));
         // The casts the program writes, whatever the object lacks.
         let mut cast = self.record_casts();
         cast.extend(self.generic_cast_views());
         cast.iter().for_each(|p| _ = unmade.remove(p));
-        pairs.extend(cast);
+        pairs.extend(cast.iter().copied());
+        let written: FxHashSet<(TyId, TyId)> = cast.into_iter().collect();
+        let cast_to: FxHashSet<TyId> = match casting {
+            true => casts.iter().copied().collect(),
+            false => FxHashSet::default(),
+        };
+        let converted: FxHashSet<TyId> = sources.iter().copied().collect();
         pairs.retain(|&(s, _)| self.view_record(s).is_some() || !self.declared_by_std(s));
         if pairs.is_empty() && !given {
             return (vec![], true, vec![]);
         }
-        let uses = self.view_uses();
-        let mut known = Known {
-            frozen: Holders::default(),
-            dynamic: Held::of(&uses.to_any),
-            told: Holders::default(),
-            sources: None,
-            lists: None,
-            fields: FxHashMap::default(),
-            records: None,
-            placed: uses.placed.clone(),
-            placed_in: None,
-            parts: FxHashSet::default(),
-            below: FxHashSet::default(),
-            within: vec![],
-            tested: Default::default(),
+        if sources.is_empty() {
+            uses = self.view_uses();
+            known = Known::of(&uses);
+        }
+        let known = RefCell::new(known);
+        let mut may = |cx: &mut Self, t: TyId| match every {
+            true => all(),
+            false => index.fitting(cx, t, (&uses, &mut known.borrow_mut())),
         };
-        sources.retain(|&s| !self.declared_by_std(s));
-        pairs.extend(self.given_pairs(&sources, &mut |cx, t| known.dynamic.has(cx, t)));
+        let mut held = |cx: &mut Self, t: TyId| known.borrow_mut().dynamic.has(cx, t);
+        pairs.extend(self.given_pairs(&sources, &mut may, &mut held));
+        let mut known = known.into_inner();
+        crate::check_work::add_view_pairs(pairs.len());
         let mut found: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         let mut out: Vec<(TyId, TyId)> = vec![];
         let mut all = true;
@@ -324,9 +362,20 @@ impl Ctx<'_> {
                 || self.view_object(s)
                 || self.literal_struct(s)
                 || self.view_class(s);
+            // The index names no pair that a cast can't make: asked of those that come here another way.
+            let mut unmade = |cx: &mut Self, known: &mut Known| match every {
+                true => unmade.contains(&(s, t)),
+                false => {
+                    let asked = cast_to.contains(&t)
+                        && converted.contains(&s)
+                        && !written.contains(&(s, t));
+                    let of = casts_of.get(&t).map_or(&[][..], Vec::as_slice);
+                    asked && cx.adding_pair((s, t), of, &mut made, known) == Some(true)
+                }
+            };
             let may = from
                 && self.view_object(t)
-                && !unmade.contains(&(s, t))
+                && !unmade(self, &mut known)
                 && !self.may_hold_frozen(s, &mut known)
                 && !self.may_hold_frozen(t, &mut known);
             // (Told already, where it is of a record of `any`, which holds objects of any type.)
@@ -360,7 +409,7 @@ impl Ctx<'_> {
         let extended = self.extended_by(&out, &uses, &mut known);
         self.keep_unseen_copies(&known.tested);
         self.object_impls.views.unkept = self.unkept(&found, &mut known);
-        self.object_impls.views.tested = known.tested.found;
+        self.object_impls.views.tested = known.tested.all();
         (out, all, extended)
     }
 
@@ -383,7 +432,7 @@ impl Ctx<'_> {
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
         let held = known.fields_of(self, from).unwrap_or_default();
-        if !self.adds_written(&fits, to, uses) {
+        if !self.adds_written(&fits, to, (uses, &mut *known)) {
             return false;
         }
         // `Object.assign` lists the type's fields, where Node lists the object's own keys, a
@@ -402,15 +451,13 @@ impl Ctx<'_> {
         for (name, have, fit) in &fits {
             // One a view added is kept beside the object's own (`crate::extra_keys`).
             let own = undeletable && !matches!(fit, Fit::Missing { .. });
-            if own
-                && (uses.writes.iter()).any(|w| w.delete && (w.name.is_empty() || w.name == *name))
-            {
+            if own && uses.writes_of(name).any(|w| w.delete) {
                 return false;
             }
             let part = match fit {
                 // Nothing deletes a dynamic field through `any` yet.
                 Fit::Same if self.dynamic(self.view_core(*have)).is_some() => {
-                    if uses.writes.iter().any(|w| w.delete && w.name == *name) {
+                    if (uses.writes_of(name)).any(|w| w.delete && w.name == *name) {
                         return false;
                     }
                     continue;
@@ -426,7 +473,7 @@ impl Ctx<'_> {
             // `undefined`; of one the object lacks (`None`) a `delete` does nothing.
             let optional = held.iter().find(|f| f.0 == *name).map(|f| f.2);
             let tag = record.is_none() && self.literal_of(to, name, (*have, fit));
-            for w in uses.writes.iter().filter(|w| hit(&w.name)) {
+            for w in uses.writes_of(name) {
                 let here = match w.at {
                     None => true,
                     Some(t) if t == to => true,
@@ -457,6 +504,16 @@ impl Ctx<'_> {
                 // (A record's writes stop on their own: `record_cast_views`.)
                 let tested =
                     here && record.is_none() && !never && !fits && !self.takes_symbol(*have);
+                // A value of the wider type, for the object's field of literals: one it can't
+                // hold is refused as it is written.
+                if tested
+                    && !w.delete
+                    && w.at.is_some()
+                    && self.literals_seen_wider(to, name, (*have, fit))
+                {
+                    known.tested.note((from, to), name);
+                    continue;
+                }
                 if tested && known.tested.takes(w, (from, to), name) {
                     continue;
                 }
@@ -470,9 +527,7 @@ impl Ctx<'_> {
                 || matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
             let through_any = uses.dynamic.iter().any(|n| hit(n));
             // A record takes it by its own check.
-            if tag && uses.names.iter().any(|n| hit(n))
-                || self.computed_tag(from, to, (name, *have))
-            {
+            if tag && uses.names(name) || self.computed_tag(from, to, (name, *have)) {
                 known.tested.note((from, to), name);
             }
             if !tag
@@ -655,88 +710,5 @@ impl Ctx<'_> {
                 .map(|(n, f, o)| (n, self.subst(f, &args), o))
                 .collect(),
         )
-    }
-
-    /// What the program's own code does (module docs).
-    fn view_uses(&mut self) -> Uses {
-        let mut out = Uses::default();
-        if self.object_impls.views.writes.iter().any(|w| w.2) {
-            // The setters made for an implementation convert a value through an `any` nothing sees.
-            let setters = self.object_impls.assign_setters.clone();
-            out.to_any = crate::any_iface_sites::held_types_but(self, &setters);
-        }
-        // The writes that fill a spread's new object (`spread_posts.rs`): no view is it.
-        let mut fresh: FxHashSet<(Option<TyId>, String)> = FxHashSet::default();
-        let mut spent: FxHashSet<*const Expr> = FxHashSet::default();
-        let mut scan = |e: &Expr, locals: &[LocalDef]| {
-            // The outermost comes first.
-            spent.extend(writes::spent_dynamics(e).map(|x| x as *const Expr));
-            if let E::ToDyn { expr, .. } = &e.kind {
-                if !spent.contains(&(e as *const Expr)) && !out.placed.contains(&expr.ty) {
-                    out.placed.push(expr.ty);
-                }
-            }
-            match self.field_write(e, locals) {
-                Some(Ok(w)) => {
-                    out.names.insert(w.name.clone());
-                    if w.at.is_none_or(|t| self.is_object_type(t)) {
-                        out.writes.push(w);
-                    }
-                }
-                Some(Err(w)) => {
-                    fresh.insert((w.at, w.name));
-                }
-                None => {}
-            }
-        };
-        // None of std's unit: reading a definition of it decodes it.
-        for d in self.defs_past_std_unit(Question::Pass) {
-            if std_def(self, d) {
-                continue;
-            }
-            match self.defs.get(d.0 as usize).and_then(|d| d.as_ref()) {
-                Some(Def::Fn(f)) => visit::exprs(&f.body.block, &mut |e| scan(e, &f.body.locals)),
-                Some(Def::Global(g)) => visit::exprs_in(&g.init, &mut |e| scan(e, &[])),
-                _ => {}
-            }
-        }
-        for d in self.defs_past_std_unit(Question::Pass) {
-            if std_def(self, d) {
-                continue;
-            }
-            match &self.info[d.0 as usize] {
-                DefInfo::Global(g) => {
-                    if let Some(init) = &g.init {
-                        visit::exprs_in(init, &mut |e| scan(e, &[]));
-                    }
-                }
-                DefInfo::Adt(a) => {
-                    for e in a.fields.iter().filter_map(|f| f.default.as_ref()) {
-                        visit::exprs_in(e, &mut |e| scan(e, &[]));
-                    }
-                }
-                _ => {}
-            }
-        }
-        let mut known: FxHashSet<String> = out.writes.iter().map(|w| w.name.clone()).collect();
-        for (at, name, dynamic) in &self.object_impls.views.writes {
-            if *dynamic || !fresh.contains(&(*at, name.clone())) {
-                out.names.insert(name.clone());
-            }
-            if *dynamic {
-                if !out.dynamic.contains(name) {
-                    out.dynamic.push(name.clone());
-                }
-            } else if !fresh.contains(&(*at, name.clone())) && known.insert(name.clone()) {
-                // Noted as a write, in a form the scan doesn't read.
-                out.writes.push(Write {
-                    at: *at,
-                    name: name.clone(),
-                    value: None,
-                    delete: false,
-                });
-            }
-        }
-        out
     }
 }

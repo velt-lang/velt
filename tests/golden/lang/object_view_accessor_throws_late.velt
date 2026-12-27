@@ -1,0 +1,28 @@
+// What an accessor throws is known a round later than the views of its object are looked for: a
+// closure stored later throws what the first round didn't see.
+interface Seen {
+  v: number;
+  name: string;
+}
+class Gauge {
+  name = "gauge";
+  read: () => number = () => 1;
+  get v(): number {
+    return this.read();
+  }
+}
+const proxy: any = new Proxy({ q: 1 }, {});
+console.log(proxy.q);
+const g = new Gauge();
+const a: any = g;
+const s = a as Seen;
+s.name = "seen";
+console.log(s.v, g.name, a.name);
+g.read = () => {
+  throw new RangeError("late");
+};
+try {
+  console.log(g.v);
+} catch (e) {
+  console.log((e as Error).message, s.name);
+}

@@ -12,7 +12,7 @@ crate::units::codec::structs! {
         ref_atomic, opened,
         waiting, texts, dynamic_classes, held, finishing, present, extra_targets, any_written, makes_proxies, assumed, late, demanded, int_text,
         prints_float, prints_containers, error_prints, tasks, module_state, promises, host_text, std_noted,
-        std_guarded, cycles_asked, captured, sets_held, sets_generic, sets_left,
+        std_guarded, cycles_asked, captured, functions_from_any, sets_held, sets_generic, sets_left,
         units, units_loaded,
     }
 }
@@ -35,6 +35,7 @@ crate::units::codec::enums! {
         1 => Iface(f0),
         2 => Kind(f0),
         3 => RefAtomic,
+        4 => AndDynamic,
     }
 }
 

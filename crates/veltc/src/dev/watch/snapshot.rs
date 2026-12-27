@@ -8,7 +8,8 @@
 //! written when the build read it): a save after the snapshot leads to another build.
 //!
 //! Files are compared by modification time and length, so two saves of the same length within
-//! one tick of the file system's clock still look the same. Files the snapshot doesn't cover (in a
+//! one tick of the file system's clock still look the same here; a notification of the second has the
+//! watcher compare the text (`look`). Files the snapshot doesn't cover (in a
 //! directory nothing was watched in, or there since before the watcher looked) count as saved
 //! during the build when they were modified less than [`SLACK`] before it started: file times come
 //! from a coarser clock than the build's start time. Before the first build the watcher is seeded

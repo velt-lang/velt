@@ -1,0 +1,17 @@
+import { Board, json, named, part, rename, text } from "lib";
+
+// Uses no module state: the package stays in the unit.
+class Named {
+  constructor(public name: string) {}
+  toString(): string {
+    return this.name;
+  }
+  toJSON(): string {
+    return `${this.name}!`;
+  }
+}
+const m = new Mutex<{ n: number }>({ n: 1 });
+const x = new Named("b");
+console.log(text(m, x), json(m, x), part(m, x), new Board().shown(x), new Board().set(x));
+rename(m, x);
+console.log(named(m, x));

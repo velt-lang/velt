@@ -1,0 +1,45 @@
+// Every way to walk a map gives the same entries, at the sizes where a walk reads the order of a
+// leaf's keys in another way (16, a leaf's 32, more leaves), also once keys are gone again.
+import { BTreeMap } from "velt/collections";
+
+function wrong(map: BTreeMap<number, number>, keys: number[]): number {
+  let bad = 0;
+  const same = (got: number[], want: number[]) => {
+    if (got.join() !== want.join()) {
+      bad++;
+    }
+  };
+  same(map.keys(), keys);
+  same(map.values().map((v) => v / 3), keys);
+  same(map.entries().map((e) => e[0]), keys);
+  same([...map].map((e) => e[1] / 3), keys);
+  const seen: number[] = [];
+  map.forEach((_, k) => {
+    seen.push(k);
+  });
+  same(seen, keys);
+  for (let from = 0; from <= 48; from += 5) {
+    for (const to of [from, from + 1, from + 15, from + 16, from + 17, from + 40]) {
+      const want = keys.filter((k) => k >= from && k < to);
+      same(map.range(from, to).map((e) => e[0]), want);
+    }
+  }
+  return bad;
+}
+
+for (const size of [0, 1, 15, 16, 17, 31, 32, 33, 100]) {
+  const map = new BTreeMap<number, number>();
+  for (let i = 0; i < size; i++) {
+    const k = (i * 37) % size;
+    map.set(k, k * 3);
+  }
+  const all = Array.from({ length: size }, (_, i) => i);
+  const before = wrong(map, all);
+  for (const k of all) {
+    if (k % 7 !== 0) {
+      map.delete(k);
+    }
+  }
+  const left = all.filter((k) => k % 7 === 0);
+  console.log(size, before, map.size, wrong(map, left));
+}

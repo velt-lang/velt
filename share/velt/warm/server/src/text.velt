@@ -1,0 +1,15 @@
+// A program that reads text by regular expressions: `match`, `replace` with a text and with a
+// function, `split`, `test`, and `exec` in a loop. Alone, as a server's code of it isn't the same.
+function main() {
+  const text = process.argv.length > 2 ? process.argv[2] : "12 apples, 7 pears and 30 plums";
+  const first = text.match(/(\d+) (\w+)/);
+  console.log(first?.[1] ?? "none", first?.length ?? 0);
+  console.log(text.replace(/\d+/g, (d) => `<${d}>`));
+  console.log(text.replace(/(\w+) (\w+)/, "$2 $1").split(/[,;]\s*/).join("|"));
+  const word = /([a-z])(\w*)/gi;
+  let letters = 0;
+  for (let w = word.exec(text); w != null; w = word.exec(text)) {
+    letters += w[2].length;
+  }
+  console.log(letters, /^\d/.test(text));
+}

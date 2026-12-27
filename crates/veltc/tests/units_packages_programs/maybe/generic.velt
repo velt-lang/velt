@@ -1,0 +1,9 @@
+import { G } from "lib";
+
+class H extends G {
+  override pick<T>(a: number, b: T | number = 3): string {
+    return "H" + a + b;
+  }
+}
+
+console.log(new H().go(7));

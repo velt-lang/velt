@@ -88,33 +88,50 @@ ownership, throws) run once over every definition with the freeze lifted; with `
 std's unit is finished first and the app's stage runs them over the app with std's definitions
 frozen.
 
-With `VELT_UNITS=auto` a check or build goes by units where a unit of std kept on disk serves the
+A check or a debug build goes by units where a unit of std kept on disk serves the
 program and that pays (below), and as a whole program otherwise, with the same answer and without a
-word about it (`VELT_UNITS_SAY=1` says which). With nothing set every check and build is
-whole-program. `VELT_UNITS=always` is `auto`, also where it costs more, which tests of this way ask
-for, and says on the error output when no unit is on disk; with `VELT_UNITS=off` (or `0`, `no`,
-`false`) `velt cache warm` makes no unit either. `velt` refuses any other value. A program built from the unit does
+word about it (`VELT_UNITS_SAY=1` says which). `VELT_UNITS=auto` has release builds do so too, and
+with `VELT_UNITS=off` (or `0`, `no`, `false`) every check and build is whole-program and `velt cache
+warm` makes no unit. `VELT_UNITS=always` is `auto`, also where it costs more, which tests of this way
+ask for, and says on the error output when no unit is on disk. `velt` refuses any other value. A program built from the unit does
 the same as one built without it but is not byte for byte the same, so builds of one source may
 differ between machines, or before and after the unit is made: a release build is not to take it with
-nothing asked for. The unit is made on the user's machine, by `velt cache warm`, which the installers start in the background; no release
-carries one. It is in the build cache (`std-unit/`, the newest three), or in `VELT_UNITS_DISK`. A
-check never makes one and never waits for one. Its key has the compiler's executable, the contents
-of every std file, the build's conditions, what the source scans found and the unit's format, so
-an upgrade makes its own; it is written beside its place and renamed there, and a file that fails
-its checksum is none.
+nothing asked for. A toolchain carries the unit of its std (`<prefix>/lib/std-unit`,
+`driver/units_key.rs`). For any other std, a checkout's or an edited one, one is made
+on the user's machine, in the build cache (`std-unit/`, the last used ones up to 200 MB) or in
+`VELT_UNITS_DISK`, which is looked at first: by `velt cache warm`, or in the background by the first
+build or check that lacks it (`driver/units_background.rs`). None waits for it. The key of one made there
+has the compiler's executable, the contents of every std file, the build's conditions, what the source
+scans found and the unit's format; it is written beside its place and renamed there. A file that
+fails its checksum is none.
+
+An error a check by units finds after the bodies' check (locks, moves, what is thrown, what crosses
+to another thread) rests on what the unit and the program make together, so the program is checked
+once more, whole, and that check's errors are shown (veltc `driver/units_net.rs`). A program without
+errors, and one whose errors are its own bodies', is checked once. Where the two differ the unit was
+wrong: `VELT_UNITS_SAY=1` says so, and a compiler with debug assertions stops. `--timings` has a line
+for such a second check. The editor doesn't check by units, and `velt dev` checks a program by units
+only where it builds it from the start, the same way.
 
 Whether it pays is one rule for builds and checks (`driver/units_pay.rs`, measured on #7066). What
-the unit saves is the check of the std a program reaches: less than reading it takes where the
-program loads little of std. A build of a program without an `async` function outside std costs less
-with only the std it reaches checked, however large it is (#5249): it doesn't run on the executor.
-And one whose check starts over many times costs more by the unit, a check alone when it takes over
-twice the rounds of a whole one, so a build or check leaves a note of its rounds in the build cache (`rounds/`) for the
-next. A large program goes by the unit only once such a note says that its last whole check took
-few. The program's own load tells the rest, and
-the two ways load std differently: which it is to be is guessed by words in the root file's text, a
-program guessed wrong is loaded a second time, and the note tells the next one. A build by units
-links none of std's prebuilt hook objects, and one whose lowering meets what the unit left out is
-built again whole-program.
+the unit saves is the check of the std a program reaches, and a build's lowering of it: less than
+reading the unit takes where the program uses few of std's functions. Only a check tells how many,
+so each leaves the number in a note in the build cache (`rounds/`) for the next, and each way has a
+limit of its own (`units_pay/bodies.rs`), as the two count differently: between them a program stays
+with the way it went. One that loads very many of std's modules goes by the unit whatever it uses of
+them, as a whole build or check loads them all. A first build or check, and one after an edit that
+brings the first regular expression or takes the last away (for a build also `JSON.parse` and
+`JSON.stringify`), goes by the program's load: by the unit where its own code has one, or where the
+load has many of std's modules, for a build together with an `async` function outside std, which
+runs on the executor.
+
+One whose check starts over many times costs more by the unit, a check alone when it takes over twice
+the rounds of a whole one, so the note has the rounds too. A large program goes by the unit only once
+such a note says that its last whole check took few. The two ways load std differently: which it is to
+be is guessed by words in the root file's text, a program guessed wrong is loaded a second time, and
+the note tells the next one. A debug build by the unit links std's prebuilt hook objects as a whole one
+does, one with `VELT_UNITS=1` or `2` none. One whose lowering meets what the unit left out is built
+again whole-program.
 
 A check that nothing lowers decodes few of std's bodies, so a small program costs about what it
 does whole: a pass that looks for a rare thing in every body asks the unit instead, whose own
@@ -318,6 +335,99 @@ Steps, each measured on its own:
    work on them as on the parse, so nothing else changes, and a file the snapshot lacks is
    parsed whole. A check that can't take std from its unit loads std again, whole. Smaller than
    the index and the `Import` fragments above, which it replaces.
+
+#### What a body of the unit takes for granted of a method it calls
+
+A body in std's unit is checked before any program is known, and a program's class may override the
+methods it calls, implement the interfaces it calls through and hand it functions. So the body
+concludes nothing from std's own method that an override can make untrue. A method counts as one a
+program may override (`ownership/by_program.rs`) when its class, or one that extends it, is exported by
+the prelude or a module a program can import, and it isn't private. Not one
+whose errors depend on a type parameter (`forEach`'s callback may throw any), which no class may
+override, nor one named by a symbol std doesn't export. Each conclusion there is, and
+where it is right for every program:
+
+| the called method | in the unit |
+|---|---|
+| is the one that runs | the call goes through the slot the override adds (`units/std_calls.rs`), as do left-out arguments (`fill_defaults`) |
+| leaves alone what the body holds a value in | assumed to replace anything, as a function value is: the body holds the value by a share (`exclusive/overlap.rs` `Replaced::all`, `stores.rs`, `let_borrow.rs`, `keeps.rs`, `runs_code.rs`) |
+| doesn't keep a closure it is given | assumed to keep it: the closure owns what it captured (`kept_fns::may_keep_args`) |
+| only reads its arguments and its object | the modes are raised beside the unit and the calls patched when the freeze lifts (`units/raised.rs`, `ownership/std_callers.rs`) |
+| doesn't change a constant table it is given | refused when the unit is made: a table is read-only data, so std passes `TABLE.slice()` (`patch::table_args`) |
+| gives a new value | assumed not to: converting its result as a new one is refused when the unit is made (`fresh_returns.rs`) |
+| keeps to itself its object, or a closure it is given to fill a list with | assumed not to: the list isn't a new value then (`fresh_returns.rs` `keeps_this`, `fresh_returns/lent.rs`) |
+| changes nothing, so that the call could go | never asked: every call counts as one that changes memory (`effects.rs`), and calls are inlined or dropped in the program's own code, after its overrides have their slots |
+| leaves a field as a test before the call found it | never asked: after any call a use of a field tested for null or by its tag is checked again (`body/checked_copies.rs`) |
+| has the body it has here | not where it asked something of the whole program (`units/asked.rs`, `units/glue.rs`): it is checked again for a program that answers otherwise, and its callers aren't. Such a body counts as one that may run and replace anything (`by_program::may_be_another`) |
+| throws nothing, or what std's throws | inferred with the program (`throws::std_callers`); a body that gave a type those errors is checked again |
+| suspends or not | its signature says: an override of an `async` method gives a promise, one of any other can't |
+| runs under a lock, or with module state | summarized with the unit and settled with the program (`locked/of_unit.rs`, `Summaries::state_facts`) |
+| stays on its task | the graph of what crosses to another thread is the program's (`ownership/local_async`), over the bodies of std it has; a closure of std it keeps on its task is marked beside the unit (`Ctx::raise_shares`). Three of std's own closures are marked in the unit, as their bodies need it (`websocket/keep_alive.velt`, `test/plan.velt`), and std hands them to nothing of a program's |
+
+What the check asks of a class rather than of a method, the program's subclasses can change too:
+
+| the class or one below it | in the unit |
+|---|---|
+| has a `[Symbol.dispose]`, which a drop runs | assumed for every class a program can extend (`by_program::may_extend`, `exclusive/may_dispose.rs`) |
+| converts with a hook of its own (`toString`, `valueOf`, `toJSON`) | assumed for every class (`exclusive/runs_code.rs`); in a body's check a question (`units/asked.rs`: `ValueOf`, `ToPrimitive`, `ToJson`) |
+| has a getter, a key, a constructor or a subclass of its own | a question, `Subclasses` or `Classes` (`units/asked.rs`) |
+| may be the same object as a value of another class | no program changes it: a class extends one class, and an interface counts as any class (`exclusive/groups.rs`) |
+| holds a `shared` value, which decides on locks | the summary goes when the program extends the class (`locked/of_unit.rs`) |
+| can be copied to another thread, can be in a cycle | decided for the program, over the classes it has (`ownership/local_async`, `body/lazy_std/live_counted.rs`) |
+
+`crates/veltc/tests/units_overrides.rs` has a program for each way to tell. A whole build refuses some programs
+that a build from the unit runs as Node does: a `for...of` over `this.list` whose body calls a method
+the program makes a changing one is an error in std's code there.
+
+`VELT_STD_KEEPS=<file>` writes how often each std function a program reaches keeps a value by a share
+or a copy, and how many of its variables and loops hold nothing. Kept less, or lent more, by the unit than in a whole build is a body that lends what the program may
+replace: `crates/veltc/tests/units_keeps.rs` compares some goldens with every test run, and any shard of
+them with `VELT_UNITS_SHARD=<i>/<n>` and `--ignored`.
+
+#### Packages in std's unit
+
+A program's listed packages (`crates/vpm/src/with_std.rs`,
+`PackageGraph::stored`) are checked with std, in one unit, before the program (velt_sema
+`units::at`), where a check or debug build starts from std's unit. `VELT_UNITS_PACKAGES=off` leaves
+them out. That unit is made in the background by the first check or build that lacks it
+(`driver/units_background.rs`), which goes over std's unit meanwhile: about 8 s of work at the lowest
+priority and 26 MB of the cache for each set of package versions and of what a program imports of
+them. A program that changes what a package's code was checked with is checked over std's
+unit alone, its packages with it (`units::fit`): the driver notes that for its next checks
+(`driver/packages_left_out.rs`). A package nobody listed, a path dependency and a checkout with an
+edited file are checked with the program always. Of the packages in velt's own repository only
+those at the tag of the running velt's own release count (`vpm::with_std::set_release`): two releases may
+have a package under one version with other code, and the tests ran on this one's. So a server whose lock
+is at an older release's tag has its package checked with the program until the lock moves, and a velt
+built from a branch puts none into the unit.
+
+**The key** is std's, and the package's files as the check reads them (`units::disk::packages_key`):
+the files this program loads. Those follow from the entries it imports, so programs with the same
+imports share a unit: of the example servers all but the chat take one, and it the second, as it
+imports `http-server/websocket` too. A package has as many units as sets of its entries are imported.
+
+**What a unit leaves open.** A pass that decides over the whole program sees only the unit when the
+unit is made. For std that is enough where std's code has nothing the program answers; a package's
+often has: which of the program's objects an `any` it converts holds, whether the program's class has
+a setter for a field it writes. Such a pass either doesn't run for a unit (`fits_made`) or keeps what
+packages noted for the program's check (`Ctx::keep_of_packages`). With `VELT_UNITS_LISTS` a check
+that makes a unit names each list a pass used up, and `crates/veltc/tests/units_packages_lists.rs`
+fails for one with a package's entries that isn't explained there.
+
+**One known difference**, of std's unit alone too: a dependency's function that nobody calls, and that
+sorts a `(T | undefined)[]` through a generic function, is refused whole (#930, not supported yet) and
+accepted by units, where `undefined_args` reads only std's code the program has. Once it is called both
+refuse it, and so does a check of the package itself.
+
+**Why not one unit for the whole package.** It would hold files a program doesn't import, and to that
+program those must be as if they were not there. A whole-program check counts every function of the
+files it loads, called or not: a write to a field in one refuses a copy that would miss it
+(`object_copies::units_reached`), its classes are among those an `any` may hold, its top-level
+statements run. With the websocket files in the unit of a program that never names them, that
+program would be refused for a write it doesn't have. std's files a program doesn't load are kept out
+by stubs and by what asks `lazy_std::exists`; a package's would need the same in each of those
+places. It would save a unit of 26 MB (1.3 MB of it the package's) and no time that could be
+measured: http_hello is checked as fast over the unit with the websocket files as over its own.
 
 ### The std identity oracle
 
