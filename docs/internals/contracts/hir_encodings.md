@@ -2033,9 +2033,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   #5489). Where the type that takes the promise is not known (a field of a returned object, the
   right side of `??`, a closure in a field or an array), every `Promise<T>` of that type written
   without an error type does (`Ctx::seed_loose_promises`); where that gives a compile error, the
-  program is checked again without it. A comparator of a typed array's `sort` or `toSorted` that
-  throws `any` through what it calls sorts through `sortDynamic` / `toSortedDynamic`
-  (std/prelude/sort.velt), found by a check of the program and applied by the next one. The call
+  program is checked again without it. What a comparator throws leaves its `sort` or `toSorted`, with
+  the array as it was (std/lang/sort/stable.velt). The call
   slots then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a
   call in a user function throws as `throw` does and any other caller reports as uncaught. In
   another program the slots run a throwing function so that its error ends the process with

@@ -256,11 +256,7 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
     if from_hook_in_generated(cx, d, m) {
         return;
     }
-    // A typed array's comparator that throws `any`: checked again sorting as an `any[]`'s.
     let (kind, span) = (cx.fn_info(d).kind, cx.fn_info(d).span);
-    if kind == FnKind::Closure && cx.any_sort_found(span, m) {
-        return;
-    }
     // The `any` calls through `any` add (`any_calls::any_call_report`); with one error type the
     // clause was checked against what is certain (`Ctx::clause_broken`).
     if super::common::common().types {
@@ -656,11 +652,6 @@ fn observed(cx: &mut Ctx, c: &ThrowCheck, late: &mut LateWalks) {
         || slots_found_late(cx, &c.srcs, &mut late.slots)
         || cx.recursion_found_late(&c.srcs, &mut late.recursion)
     {
-        return;
-    }
-    // A named function as a typed array's comparator that throws `any` (`any_sort_found`).
-    let outside = cx.error_outside(obs, fin);
-    if !c.exact && outside.is_some_and(|m| cx.any_sort_found(c.span, m)) {
         return;
     }
     let fs = fin.map_or("nothing".to_string(), |t| {

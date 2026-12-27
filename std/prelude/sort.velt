@@ -51,19 +51,6 @@ extend Array<i64> {
     out.sort(cmp);
     return out;
   }
-
-  /** `sort(cmp)` with a comparator that may throw, as the compiler calls it (`Array<T>.sortDynamic`). */
-  sortDynamic(cmp: (x: i64, y: i64) => i64): this {
-    sortCaught(this, (a, b) => (cmp(a, b) < 0 ? -1.0 : 0.0));
-    return this;
-  }
-
-  /** `toSorted(cmp)` with a comparator that may throw, as [`sortDynamic`]. */
-  toSortedDynamic(cmp: (x: i64, y: i64) => i64): i64[] {
-    const out = this.slice();
-    out.sortDynamic(cmp);
-    return out;
-  }
 }
 
 extend Array<i32> {
@@ -118,19 +105,6 @@ extend Array<u64> {
     out.sort(cmp);
     return out;
   }
-
-  /** `sort(cmp)` with a comparator that may throw, as the compiler calls it (`Array<T>.sortDynamic`). */
-  sortDynamic(cmp: (x: u64, y: u64) => i64): this {
-    sortCaught(this, (a, b) => (cmp(a, b) < 0 ? -1.0 : 0.0));
-    return this;
-  }
-
-  /** `toSorted(cmp)` with a comparator that may throw, as [`sortDynamic`]. */
-  toSortedDynamic(cmp: (x: u64, y: u64) => i64): u64[] {
-    const out = this.slice();
-    out.sortDynamic(cmp);
-    return out;
-  }
 }
 
 extend Array<usize> {
@@ -156,19 +130,6 @@ extend Array<usize> {
   toSorted(cmp: ((x: usize, y: usize) => i64) | null = null): usize[] {
     const out = this.slice();
     out.sort(cmp);
-    return out;
-  }
-
-  /** `sort(cmp)` with a comparator that may throw, as the compiler calls it (`Array<T>.sortDynamic`). */
-  sortDynamic(cmp: (x: usize, y: usize) => i64): this {
-    sortCaught(this, (a, b) => (cmp(a, b) < 0 ? -1.0 : 0.0));
-    return this;
-  }
-
-  /** `toSorted(cmp)` with a comparator that may throw, as [`sortDynamic`]. */
-  toSortedDynamic(cmp: (x: usize, y: usize) => i64): usize[] {
-    const out = this.slice();
-    out.sortDynamic(cmp);
     return out;
   }
 }
@@ -273,21 +234,11 @@ extend<T> Array<T> {
   }
 
   /**
-   * `sort(cmp)` of an `any[]`, as the compiler calls it: reading an `any` may run a proxy's trap,
-   * so `cmp` may throw. The sort moves elements through a scratch buffer and can't stop halfway:
-   * the first error ends the comparing, and as in Node the array stays as it was.
-   */
-  sortDynamic(cmp: (x: T, y: T) => number): this {
-    sortCaught(this, cmp);
-    return this;
-  }
-
-  /**
    * `sort(cmp)` of an `any[]` whose comparator returns an `any`, as the compiler calls it: each
    * result converted to a number as Node converts it (`true` is 1, `"-1"` is -1, `NaN` is 0).
    */
   sortAnyResult(cmp: (x: T, y: T) => any): this {
-    this.sortDynamic((a, b) => compareResult(cmp(a, b)));
+    this.sort((a, b) => compareResult(cmp(a, b)));
     return this;
   }
 
@@ -295,13 +246,6 @@ extend<T> Array<T> {
   toSortedAnyResult(cmp: (x: T, y: T) => any): T[] {
     const out = this.slice();
     out.sortAnyResult(cmp);
-    return out;
-  }
-
-  /** `toSorted(cmp)` of an `any[]`, as [`sortDynamic`]. */
-  toSortedDynamic(cmp: (x: T, y: T) => number): T[] {
-    const out = this.slice();
-    out.sortDynamic(cmp);
     return out;
   }
 }
@@ -328,37 +272,6 @@ extend<T> Array<T | undefined> {
     const out = this.slice();
     out.sort(cmp);
     return out;
-  }
-}
-
-/**
- * `xs.sort(cmp)` (stable) with a comparator that may throw, for `sortDynamic`: the sort moves
- * elements through a scratch buffer and can't stop halfway, so the first error ends the comparing
- * (every later comparison is 0), and as in Node the array stays as it was.
- */
-function sortCaught<T>(xs: T[], cmp: (x: T, y: T) => number) {
-  const before = xs.slice();
-  const caught: Error[] = [];
-  stableSort(
-    xs,
-    (a, b) => {
-      if (caught.length > 0) {
-        return 0.0;
-      }
-      try {
-        return cmp(a, b);
-      } catch (e) {
-        caught.push(e);
-        return 0.0;
-      }
-    },
-    (c) => c < 0.0,
-  );
-  if (caught.length > 0) {
-    for (let i = 0; i < before.length; i++) {
-      xs[i] = before[i];
-    }
-    throw caught[0];
   }
 }
 

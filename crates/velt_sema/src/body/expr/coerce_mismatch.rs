@@ -29,12 +29,6 @@ impl FnCx<'_, '_> {
         // value's errors were added to the site it is stored into (`fn_throws_differ`): the next
         // check takes them there, and a `catch` around a call through the site takes the
         // `ReferenceError`, as in JavaScript.
-        // A typed sort's comparator whose type throws `any`, or such a `ReferenceError`: checked
-        // again, sorting as an `any[]`'s (`in_place_chain.rs`), which drops this report; the
-        // reads keep throwing, to a `catch` around the sort (#4505).
-        if self.any_sort_mismatch(found) {
-            return;
-        }
         // Nor when something was added just now: the next check says whether that was the cause.
         let seeded =
             self.cx.fn_sites.fn_value_seeded == Some(found.ty) || self.cx.fn_sites.added != before;

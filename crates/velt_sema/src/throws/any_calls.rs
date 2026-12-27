@@ -230,46 +230,6 @@ impl Ctx<'_> {
         self.fn_sites.any_now.held.push(t);
     }
 
-    /// Is the closure at `span` the comparator of a typed sort whose errors a check still finds?
-    /// It throws them rather than keep them: that check has the sort take comparators that may
-    /// throw ([`Self::any_sort_found`], #4505).
-    pub(crate) fn sort_takes_errors(&self, span: Span) -> bool {
-        !self.fn_sites.is_last() && self.fn_sites.sort_cmps.contains(&span)
-    }
-
-    /// The comparator at `span` of a typed array's `sort` or `toSorted` call that sorts as
-    /// before (`FnSites::sort_cmps`) throws `m`, which the comparator type of that sort does not
-    /// allow: when `m` is `any` (it calls what calls through `any`), the program is checked
-    /// again with the call sorting as an `any[]`'s comparators that may throw do, which sends
-    /// the error to the caller (`body/expr/in_place_chain.rs`), and this check's report is
-    /// dropped. True when so. So when `m` is the `ReferenceError` of a `const` read before its
-    /// declaration: a `catch` around the sort takes it, as in JavaScript (#4505), where
-    /// stopping the reads (`throws::tdz_stops`) would end the program.
-    pub(crate) fn any_sort_found(&mut self, span: Span, m: TyId) -> bool {
-        self.sort_error(m) && self.throwing_sort_found(span)
-    }
-
-    /// The comparator at `span` of a sort that sorts as before throws an error a `catch` around
-    /// the sort takes in JavaScript: checked again as [`Self::any_sort_found`] says, whatever the
-    /// error. True when so.
-    pub(crate) fn throwing_sort_found(&mut self, span: Span) -> bool {
-        let sites = &mut self.fn_sites;
-        if sites.is_last() || !sites.sort_cmps.contains(&span) {
-            return false;
-        }
-        sites.found.any_sorts.insert(span);
-        sites.grew = true;
-        true
-    }
-
-    /// Does a typed sort's comparator that throws `m` sort as an `any[]`'s comparators that
-    /// may throw do ([`Ctx::any_sort_found`])? `any`, or the `ReferenceError` of a `const` read
-    /// before its declaration in this check.
-    pub(crate) fn sort_error(&mut self, m: TyId) -> bool {
-        self.any_error() == Some(m)
-            || (!self.fn_sites.tdz_thrown.is_empty() && self.is_reference_error(m))
-    }
-
     /// A report at `key` (a function's span), of the error `m` outside
     /// what is allowed there: the errors that calls through `any` add are never a compile error.
     /// A check of a program that does not convert a throwing function to `any` (`base`) records

@@ -107,9 +107,9 @@ pub(super) fn awaits_value(cx: &Ctx, d: DefId, span: Span) -> bool {
 /// parameter's position in a call: its own parameters, or what a closure in it captured of them.
 type Held = FxHashMap<LocalId, usize>;
 
-/// Std's sort for a comparator that may throw (std/prelude/sort.velt): it throws what its comparator, the
-/// second parameter, threw, which it kept while it sorted.
-const SORTS: (&str, usize) = ("std/prelude/sort::sortCaught", 1);
+/// Std's sort by a comparator (std/lang/sort/stable.velt): it throws what its comparator, the second
+/// parameter, threw, once the array is as it was.
+const SORTS: (&str, usize) = ("std/lang/sort/stable::stableSort", 1);
 
 /// The walk through std's functions from one of them.
 #[derive(Default)]

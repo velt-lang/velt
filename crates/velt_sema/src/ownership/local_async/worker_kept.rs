@@ -12,6 +12,7 @@ use rustc_hash::FxHashSet;
 use crate::ctx::Ctx;
 use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Stmt, StmtKind as S, TyId,
+    TyKind,
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
@@ -118,6 +119,19 @@ impl<'a> Kept<'a, '_> {
         found || !some
     }
 
+    fn of_std(&self, d: DefId) -> bool {
+        (self.cx.try_fn(d)).is_some_and(|i| self.cx.modules[i.module].is_std)
+    }
+
+    /// Is `x` a function, or one that may be `null`, not something that holds one?
+    fn is_fn(&self, x: &Expr) -> bool {
+        let t = match self.cx.ty.kind(x.ty) {
+            TyKind::Option(t, _) => *t,
+            _ => x.ty,
+        };
+        matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_))
+    }
+
     /// May the function `d` throw, by itself or by a function value it calls?
     fn fn_throws(&mut self, d: DefId) -> bool {
         struct Calls<'k, 'a, 'm> {
@@ -127,14 +141,21 @@ impl<'a> Kept<'a, '_> {
         }
         impl Visit for Calls<'_, '_, '_> {
             fn expr(&mut self, e: &Expr) {
-                let E::Call { callee, .. } = &e.kind else {
+                let E::Call { callee, args } = &e.kind else {
                     return;
+                };
+                // What it gives a function of std is called there (`xs.forEach(bad)`).
+                let given = |of: &mut Kept| {
+                    args.iter().any(|x| of.is_fn(x) && of.throws(self.d, x))
                 };
                 self.found = self.found
                     || match callee {
+                        Callee::Def(g, _) if self.of.of_std(*g) => {
+                            self.of.fn_throws(*g) || given(self.of)
+                        }
                         Callee::Def(g, _) => self.of.fn_throws(*g),
                         Callee::Indirect(f) => self.of.throws(self.d, f),
-                        Callee::Intrinsic(_) => false,
+                        Callee::Intrinsic(_) => given(self.of),
                         _ => true,
                     };
             }
@@ -143,11 +164,10 @@ impl<'a> Kept<'a, '_> {
         if !says_no_error(cx, d) {
             return true;
         }
-        let std = (cx.try_fn(d)).is_some_and(|i| cx.modules[i.module].is_std);
         let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
             return false;
         };
-        if std || !self.fns.insert(d) {
+        if self.of_std(d) || !self.fns.insert(d) {
             return false;
         }
         let mut calls = Calls {
