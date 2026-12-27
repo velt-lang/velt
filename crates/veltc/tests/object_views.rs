@@ -121,6 +121,7 @@ fn views_known_early_make_the_same_program() {
         "any_view_forms",
         "any_write_generic_opt",
         "views_table",
+        "object_view_adds_field_class_proxy",
         "object_view_adds_field_proxy",
     ] {
         let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
