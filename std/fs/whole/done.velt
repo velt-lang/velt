@@ -1,6 +1,8 @@
 // velt/fs (internal): what a whole-file operation gives back, its value or the `IoError` it
 // failed with. The operations return one instead of throwing so that they can run on the
-// executor's blocking pool, whose work must not throw; `take` throws on the caller's side.
+// executor's blocking pool, whose work must not throw; `take` throws on the caller's side. Reading
+// and writing a whole file give a number instead (velt/fs/whole/failed.velt), which compiles to
+// less in the many programs that do.
 
 import { IoError } from "velt/io/error";
 

@@ -1,0 +1,23 @@
+// velt/fs (internal): what failed of a whole file's read or write, as one number a job of the
+// blocking pool gives its waiter: 0 for nothing, else the errno and whether the file was open by
+// then. The error itself is made by the waiter (`failure` of `#fs-whole`).
+
+/** The number of a failed open. */
+export function openFailed(errno: i32): i32 {
+  return (errno << 2) | 1;
+}
+
+/** The number of a failed read or write of the open file. */
+export function callFailed(errno: i32): i32 {
+  return (errno << 2) | 3;
+}
+
+/** Was the file open when `failed` came? */
+export function wasOpen(failed: i32): bool {
+  return (failed & 2) !== 0;
+}
+
+/** The errno of `failed`. */
+export function errnoIn(failed: i32): i32 {
+  return failed >> 2;
+}

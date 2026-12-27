@@ -585,7 +585,10 @@ std/fs/whole/posix.velt over the C library's descriptors (`#fs-file-calls`: `#fd
 macOS and Linux, std/fs/fd/wasi.velt's over wasi-libc under WASI), whole/win32.velt over
 `CreateFileW`, `ReadFile`, `WriteFile` and `GetFileInformationByHandle`, and whole/none.velt
 under a JS host, where each fails with `ENOTSUP` and nothing exists. Errors are Node's, and text
-is decoded with an invalid sequence as U+FFFD, as Node decodes it.
+is decoded with an invalid sequence as U+FFFD, as Node decodes it. A read's or write's job on the pool
+gives its waiter a number, 0 or what failed (whole/failed.velt), and leaves what it read in a
+place the two share (whole/place.velt), which frees it when nobody took it: so a program that
+reads a file compiles no hand-over of a result that owns memory.
 
 Listing a directory (plain and with each entry's type), making one and removing a file, a link
 or a tree are `#fs-tree`'s: std/fs/tree/posix.velt over the C library's `opendir`, `readdir`,

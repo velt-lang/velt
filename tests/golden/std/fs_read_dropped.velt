@@ -1,0 +1,47 @@
+// check: also with VELT_THREADS=4
+// A read whose reader is dropped while the read is under way (a caught panic drops its state):
+// what the read gives then is freed once, and reads after it are as before.
+import { readFile, readFileBytes, remove, writeFile } from "velt/fs";
+import { tmpdir } from "velt/os";
+import { uuidv4 } from "velt/random/uuid";
+import { catchPanic } from "velt/task";
+
+const TEXT = "a text that is longer than a string keeps in itself, of a file on the disk";
+
+async function panics(turns: number): Promise<string> {
+  for (let i = 0; i < turns; i++) {
+    await yieldNow();
+  }
+  const none: string[] = [];
+  return none[turns];
+}
+
+async function text(f: string, turns: number): Promise<string> {
+  return (await Promise.all([readFile(f), panics(turns)])).join("|");
+}
+
+async function bytes(f: string, turns: number): Promise<number> {
+  const [b, s] = await Promise.all([readFileBytes(f), panics(turns)]);
+  return b.length + s.length;
+}
+
+async function main() {
+  const f = `${tmpdir()}/velt-read-dropped-${uuidv4()}.txt`;
+  await writeFile(f, TEXT);
+  let panicked = 0;
+  for (let i = 0; i < 100; i++) {
+    try {
+      await catchPanic(() => text(f, i % 20));
+    } catch (e) {
+      panicked++;
+    }
+    try {
+      await catchPanic(() => bytes(f, i % 20));
+    } catch (e) {
+      panicked++;
+    }
+  }
+  console.log(panicked);
+  console.log((await readFile(f)) === TEXT, (await readFileBytes(f)).length);
+  await remove(f);
+}

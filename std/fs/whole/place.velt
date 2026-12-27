@@ -1,0 +1,49 @@
+// velt/fs (internal): where what a file held waits for its reader while the read runs on the
+// executor's blocking pool. The job gives its waiter a number only (std/fs/rt_files.velt): a
+// result that owns memory would have a program that reads a file compile the hand-over of it
+// (std/sync/hand_off.velt), an error's object and all. The job and the reader hold the place as a
+// `shared` value; what no reader took (a `Promise.race` that lost, a cancelled task) is dropped by
+// whichever of the two lets go last.
+
+import { slotPut, slotSize, slotTake } from "velt/lang/intrinsics";
+import * as m from "velt/lang/hooks/sched_mem";
+
+/** The value's place in the block, behind the word that says whether one is there. */
+const P_VALUE: usize = 8;
+
+/** A place for one value, put once and taken at most once. */
+export class Place<T> {
+  private readonly block: usize;
+
+  constructor() {
+    this.block = m.alloc(P_VALUE + slotSize<T>());
+    m.store32(this.block, 0);
+  }
+
+  /** Leaves `value` here, before its reader is told that it is here. */
+  put(value: T): void {
+    // SAFETY: the block has room for a `T` and holds none: one job puts one.
+    unsafe {
+      slotPut<T>(this.block + P_VALUE, value);
+    }
+    m.store32(this.block, 1);
+  }
+
+  /** The value, once, for the reader that was told that it is here. */
+  take(): T {
+    if (m.load32(this.block) === 0) {
+      panic("ICE: velt/fs: a file was read, but not what it held");
+    }
+    m.store32(this.block, 0);
+    // SAFETY: `put` left it before the reader was told, and only that reader takes it.
+    return unsafe { slotTake<T>(this.block + P_VALUE) };
+  }
+
+  [Symbol.dispose]() {
+    if (m.load32(this.block) !== 0) {
+      // SAFETY: nobody took it and nobody else holds the place; dropped at the end of this block.
+      const left = unsafe { slotTake<T>(this.block + P_VALUE) };
+    }
+    m.release(this.block, P_VALUE + slotSize<T>());
+  }
+}

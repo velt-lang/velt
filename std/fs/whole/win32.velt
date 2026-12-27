@@ -7,8 +7,10 @@
 import { Ptr } from "velt/ffi/ptr";
 import { Stats } from "velt/fs/stats";
 import { Done } from "velt/fs/whole/done";
+import { callFailed, errnoIn, openFailed, wasOpen } from "velt/fs/whole/failed";
 import { readAll } from "velt/fs/whole/read_all";
 import { winError, winPath } from "velt/fs/whole/win_path";
+import { IoError } from "velt/io/error";
 import { errnoOfWin32 } from "velt/os/win_error";
 import {
   ATTRIBUTE_TAG_INFO,
@@ -39,69 +41,66 @@ import {
   open,
   readSome,
   statsOfInfo,
-  writeAllWin,
+  writeOutWin,
 } from "velt/fs/whole/win_calls";
 
-/** The rest of `h` (std/fs/whole/read_all.velt), from the size the file's standard info gives. */
-function readRest(h: Ptr<void>): Done<u8[]> {
+/**
+ * The rest of `h` (std/fs/whole/read_all.velt), from the size the file's standard info gives; null
+ * for an error, `code[0]` then.
+ */
+function restOf(h: Ptr<void>, code: u32[]): u8[] | null {
   // FILE_STANDARD_INFO, as 6 DWORDs: the end of the file at 2 (low) and 3 (high).
   const info: u32[] = [0, 0, 0, 0, 0, 0];
   // SAFETY: `info` holds the 24 bytes the call writes, the size passed.
   const known = unsafe { GetFileInformationByHandleEx(h, STANDARD_INFO, info, 24) } !== 0;
   const size = ((info[3] as i64) << 32) | (info[2] as i64);
   const hint: usize = known && size > 0 ? size as usize : 0;
-  const failed: u32[] = [0];
-  const bytes = readAll(hint, (b, start, end) => readSome(h, b, start, end, failed));
-  if (bytes === null) {
-    return { value: null, error: winError(errnoOfWin32(failed[0]), "read") };
-  }
-  return { value: bytes, error: null };
+  return readAll(hint, (b, start, end) => readSome(h, b, start, end, code));
 }
 
-/** The bytes of the file at `path` (`c`, its C form, is POSIX's). */
-export function readBytes(c: readonly u8[], path: string): Done<u8[]> {
+/**
+ * The bytes of the file at `path` (`c`, its C form, is POSIX's); null when it can't be read, and
+ * `failed[0]` says why.
+ */
+export function bytesAt(c: readonly u8[], path: string, failed: i32[]): u8[] | null {
   const w = winPath(path);
   if (w === null) {
-    return { value: null, error: winError(errnoOfWin32(ERROR_FILE_NOT_FOUND), "open", path) };
+    failed[0] = openFailed(errnoOfWin32(ERROR_FILE_NOT_FOUND));
+    return null;
   }
   const h = open(w, GENERIC_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
   if (h === null) {
     const code = lastWin32();
     // A directory refuses to open as a file: with "access denied", or, named with a separator
     // after it (`dir\`), with another code. Node reads either as EISDIR.
-    if (isDirectory(w)) {
-      return { value: null, error: winError(EISDIR, "read") };
-    }
-    return { value: null, error: winError(errnoOfWin32(code), "open", path) };
+    failed[0] = isDirectory(w) ? callFailed(EISDIR) : openFailed(errnoOfWin32(code));
+    return null;
   }
-  const r = readRest(h);
+  const code: u32[] = [0];
+  const bytes = restOf(h, code);
   close(h);
-  return r;
-}
-
-/** The text of the file at `path`, UTF-8 with an invalid sequence as U+FFFD. */
-export function readText(c: readonly u8[], path: string): Done<string> {
-  const r = readBytes(c, path);
-  const bytes = r.value;
   if (bytes === null) {
-    return { value: null, error: r.error };
+    failed[0] = callFailed(errnoOfWin32(code[0]));
   }
-  return { value: bytes.utf8Slice(), error: null };
+  return bytes;
 }
 
-/** Writes `bytes[start..end]` to the file at `path`, created if missing, truncated or `append`ed to. */
-export function writeRange(
+/**
+ * Writes `bytes[start..end]` to the file at `path`, created if missing, truncated or `append`ed
+ * to: 0, or what failed.
+ */
+export function writeAt(
   c: readonly u8[],
   path: string,
   bytes: readonly u8[],
   start: usize,
   end: usize,
   append: bool,
-): Done<bool> {
+): i32 {
   // `f\` writes `f`, made if missing, and `d\` is EISDIR, as in Node.
   const w = winPath(path);
   if (w === null) {
-    return { value: null, error: winError(errnoOfWin32(ERROR_FILE_NOT_FOUND), "open", path) };
+    return openFailed(errnoOfWin32(ERROR_FILE_NOT_FOUND));
   }
   const access = append ? FILE_APPEND_DATA | SYNCHRONIZE : GENERIC_WRITE;
   const h = open(w, access, append ? OPEN_ALWAYS : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
@@ -109,19 +108,20 @@ export function writeRange(
     const code = lastWin32();
     if (code === ERROR_ACCESS_DENIED && isDirectory(w)) {
       // A directory: Node names the open for a write, but the write (no path) for an append.
-      return {
-        value: null,
-        error: append ? winError(EISDIR, "write") : winError(EISDIR, "open", path),
-      };
+      return append ? callFailed(EISDIR) : openFailed(EISDIR);
     }
-    return { value: null, error: winError(errnoOfWin32(code), "open", path) };
+    return openFailed(errnoOfWin32(code));
   }
-  const error = writeAllWin(h, bytes, start, end);
+  const e = writeOutWin(h, bytes, start, end);
   close(h);
-  if (error !== null) {
-    return { value: null, error: error };
-  }
-  return { value: true, error: null };
+  return e === 0 ? 0 : callFailed(e);
+}
+
+/** Node's error for what `failed` of a `call` ("read" or "write") of the file at `path`. */
+export function failure(failed: i32, call: string, path: string): IoError {
+  return wasOpen(failed)
+    ? winError(errnoIn(failed), call)
+    : winError(errnoIn(failed), "open", path);
 }
 
 /** `stat` (`follow`) or `lstat` of `path`, from one open of it (a directory too). */

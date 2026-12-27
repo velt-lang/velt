@@ -1,0 +1,58 @@
+// check: no leaks
+// A read or a write of a whole file whose waiter has gone finishes by itself, and what it read is
+// freed with it: a `Promise.race` that another promise won, a `Promise.all` that failed meanwhile,
+// a `timeout` that is over. The text is too long to be kept in the string itself.
+import { readFile, readFileBytes, remove, writeFile } from "velt/fs";
+import { tmpdir } from "velt/os";
+import { uuidv4 } from "velt/random/uuid";
+import { timeout } from "velt/task";
+
+const TEXT = "a text that is longer than a string keeps in itself, of a file on the disk";
+
+async function fails(): Promise<string> {
+  throw new Error("failed first");
+}
+
+async function main() {
+  const f = `${tmpdir()}/velt-read-left-${uuidv4()}.txt`;
+  // Written by itself: a write that lost may still truncate its file while a later one is read.
+  const g = f + "-g";
+  await writeFile(f, TEXT);
+  let raced = 0;
+  let failed = 0;
+  let late = 0;
+  let missing = 0;
+  for (let i = 0; i < 200; i++) {
+    if ((await Promise.race<string>([readFile(f), Promise.resolve("first")])) === "first") {
+      raced++;
+    }
+    const none: u8[] = [];
+    if ((await Promise.race<u8[]>([readFileBytes(f), Promise.resolve(none)])).length === 0) {
+      raced++;
+    }
+    await Promise.race<void>([writeFile(g, TEXT), Promise.resolve()]);
+    try {
+      await Promise.all([readFile(f), fails()]);
+    } catch (e) {
+      failed++;
+    }
+    try {
+      // Over at once, or the read was as fast: either way nothing is left.
+      const t = await timeout(readFile(f), 0);
+      late += t.length > 0 ? 1 : 0;
+    } catch (e) {
+      late++;
+    }
+    // An error nobody waits for is freed too.
+    if (
+      (await Promise.race<string>([readFile(f + "-not"), Promise.resolve("first")])) === "first"
+    ) {
+      missing++;
+    }
+  }
+  console.log(raced, failed, late, missing);
+  console.log((await readFile(f)) === TEXT, (await readFileBytes(f)).length);
+  await remove(f);
+  await writeFile(g, TEXT);
+  await remove(g);
+}

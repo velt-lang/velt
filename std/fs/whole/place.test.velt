@@ -1,0 +1,79 @@
+// velt/fs (tests): `Place<T>`: a value put is the reader's, once; one nobody took is dropped, once,
+// by whichever of the job and the reader lets go last; an empty place drops nothing.
+import { describe, expect, it } from "velt/test";
+import { hookCall } from "velt/lang/intrinsics";
+import { Place } from "./place";
+
+/** How many `Res` were dropped. */
+const DROPPED = new Atomic<i64>(0);
+
+class Res {
+  id: i64;
+  constructor(id: i64) {
+    this.id = id;
+  }
+
+  [Symbol.dispose]() {
+    DROPPED.add(1, "seqcst");
+  }
+}
+
+function dropped(): i64 {
+  return DROPPED.load("seqcst");
+}
+
+function putAndTake(): i64 {
+  const place = shared(new Place<Res>());
+  place.put(new Res(7));
+  const r = place.take();
+  return r.id;
+}
+
+function putAndLeave() {
+  const place = shared(new Place<Res>());
+  place.put(new Res(8));
+}
+
+function leaveEmpty() {
+  const place = shared(new Place<Res>());
+}
+
+/** The job's hand on a place whose reader is gone when it puts. */
+async function putLate(): Promise<i32> {
+  const place = shared(new Place<Res>());
+  const job = hookCall<i32>("sched_blocking_run", () => {
+    place.put(new Res(9));
+    return 0;
+  });
+  return await job;
+}
+
+describe("a place for what a file held", () => {
+  it("gives the value to the reader, who drops it", () => {
+    const before = dropped();
+    expect(putAndTake()).toBe(7);
+    expect(dropped() - before).toBe(1);
+  });
+
+  it("drops a value nobody took, once", () => {
+    const before = dropped();
+    putAndLeave();
+    expect(dropped() - before).toBe(1);
+  });
+
+  it("drops nothing when nothing was put", () => {
+    const before = dropped();
+    leaveEmpty();
+    expect(dropped() - before).toBe(0);
+  });
+
+  it("drops what a job on the pool put and nobody took", async () => {
+    const before = dropped();
+    expect(await putLate()).toBe(0);
+    // The job's own hand on the place goes after its number came.
+    for (let i = 0; i < 100000 && dropped() === before; i++) {
+      await yieldNow();
+    }
+    expect(dropped() - before).toBe(1);
+  });
+});

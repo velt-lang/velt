@@ -7,63 +7,63 @@
 // the text its error names.
 
 import { closeFd, fstatFd, lastError, statPath } from "#fs-file-calls";
-import { openRetry, readFlags, readRetry, writeAll, writeFlags } from "velt/fs/whole/posix_calls";
+import { openRetry, readFlags, readRetry, writeFlags, writeOut } from "velt/fs/whole/posix_calls";
 import { statsOf } from "velt/fs/fd/sync";
 import { osError } from "velt/fs/errors";
 import { Stats } from "velt/fs/stats";
 import { Done } from "velt/fs/whole/done";
+import { callFailed, errnoIn, openFailed, wasOpen } from "velt/fs/whole/failed";
 import { readAll } from "velt/fs/whole/read_all";
+import { IoError } from "velt/io/error";
 import { utf8Encode } from "velt/encoding/utf8";
 
-/** The rest of `fd` (std/fs/whole/read_all.velt), from the size `fstat` gives. */
-function readRest(fd: i32): Done<u8[]> {
+/** The rest of `fd` (std/fs/whole/read_all.velt), from the size `fstat` gives; null for an error. */
+function restOf(fd: i32): u8[] | null {
   const st = fstatFd(fd);
   const hint: usize = st === null || st.st_size < 0 ? 0 : st.st_size as usize;
-  const bytes = readAll(hint, (b, start, end) => readRetry(fd, b, start, end) as i64);
-  if (bytes === null) {
-    // errno is this thread's slot, stored right after the failed read.
-    return { value: null, error: osError(lastError(), "read") };
-  }
-  return { value: bytes, error: null };
+  return readAll(hint, (b, start, end) => readRetry(fd, b, start, end) as i64);
 }
 
-/** The bytes of the file at `c` (`path` in errors). */
-export function readBytes(c: readonly u8[], path: string): Done<u8[]> {
+/** The bytes of the file at `c`; null when it can't be read, and `failed[0]` says why. */
+export function bytesAt(c: readonly u8[], path: string, failed: i32[]): u8[] | null {
   const fd = openRetry(c, readFlags());
   if (fd < 0) {
-    return { value: null, error: osError(lastError(), "open", path) };
+    failed[0] = openFailed(lastError());
+    return null;
   }
-  const r = readRest(fd);
-  closeFd(fd);
-  return r;
-}
-
-/** The text of the file at `c`, UTF-8 with an invalid sequence as U+FFFD (as Node decodes). */
-export function readText(c: readonly u8[], path: string): Done<string> {
-  const r = readBytes(c, path);
-  const bytes = r.value;
+  const bytes = restOf(fd);
   if (bytes === null) {
-    return { value: null, error: r.error };
+    // errno is this thread's slot, stored right after the failed read.
+    failed[0] = callFailed(lastError());
   }
-  return { value: bytes.utf8Slice(), error: null };
+  closeFd(fd);
+  return bytes;
 }
 
-/** Writes `bytes[start..end]` to the file at `c`, created if missing, truncated (or `append`ed to). */
-export function writeRange(
+/**
+ * Writes `bytes[start..end]` to the file at `c`, created if missing, truncated (or `append`ed to):
+ * 0, or what failed.
+ */
+export function writeAt(
   c: readonly u8[],
   path: string,
   bytes: readonly u8[],
   start: usize,
   end: usize,
   append: bool,
-): Done<bool> {
+): i32 {
   const fd = openRetry(c, writeFlags(append));
   if (fd < 0) {
-    return { value: null, error: osError(lastError(), "open", path) };
+    return openFailed(lastError());
   }
-  const error = writeAll(fd, bytes, start, end);
+  const e = writeOut(fd, bytes, start, end);
   closeFd(fd);
-  return error === null ? { value: true, error: null } : { value: null, error: error };
+  return e === 0 ? 0 : callFailed(e);
+}
+
+/** Node's error for what `failed` of a `call` ("read" or "write") of the file at `path`. */
+export function failure(failed: i32, call: string, path: string): IoError {
+  return wasOpen(failed) ? osError(errnoIn(failed), call) : osError(errnoIn(failed), "open", path);
 }
 
 /** `stat` (`follow`) or `lstat` of the path at `c`. */

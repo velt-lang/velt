@@ -10,17 +10,11 @@ import { Dirent } from "velt/fs/dirent";
 import { Stats } from "velt/fs/stats";
 import { hookCall } from "velt/lang/intrinsics";
 import { checkPathArg } from "velt/fs/path_arg";
-import {
-  cBytes,
-  existsAt,
-  readBytes as wholeBytes,
-  readText as wholeText,
-  statOf,
-  writeRange,
-} from "#fs-whole";
+import { bytesAt, cBytes, existsAt, failure, statOf, writeAt } from "#fs-whole";
 import { Done, take } from "velt/fs/whole/done";
 import { list, listTyped, make, removeAt } from "#fs-tree";
-import { kernelFileBytes } from "#fs-pseudo";
+import { kernelBytesAt } from "#fs-pseudo";
+import { Place } from "velt/fs/whole/place";
 import { utf8Encode } from "velt/encoding/utf8";
 import { ViewBytes } from "velt/lang/bytes/view_bytes";
 import { VIEW_RANGE } from "velt/lang/hooks/keys";
@@ -35,42 +29,92 @@ import { VIEW_RANGE } from "velt/lang/hooks/keys";
 // by then, #2820), through the pool's `ready`, called by role like `run`: a program that reads no
 // file asynchronously loads none of the executor. It does not wait for a yield's turn, which
 // comes only after the tasks queued before it (a busy task's whole turn, every read).
+//
+// A job on the pool gives a number, what failed (velt/fs/whole/failed.velt), and leaves what it
+// read in a place its reader shares with it (velt/fs/whole/place.velt).
 
 /** `path` as C bytes (its UTF-8 and a 0); Node's `ERR_INVALID_ARG_VALUE` if it holds a 0. */
 function cOf(path: string): u8[] {
   checkPathArg(path);
-  return bytesOf(path);
-}
-
-/** `path` as `#fs-whole` takes it (the caller has checked it holds no 0). */
-function bytesOf(path: string): u8[] {
   return cBytes(path);
 }
 
+/** What `failed` of a `call` ("read" or "write") of the file at `path` is thrown; 0 is nothing. */
+function check(failed: i32, call: string, path: string) {
+  if (failed !== 0) {
+    throw failure(failed, call, path);
+  }
+}
+
+/** `bytes`, which a read of the file at `path` gave, or what `failed` of it thrown. */
+function bytesOf(bytes: u8[] | null, failed: i32, path: string): u8[] {
+  if (bytes === null) {
+    throw failure(failed, "read", path);
+  }
+  return bytes;
+}
+
+/** The bytes of the file at `path`, read on this thread. */
+function bytesNow(path: string): u8[] {
+  const failed: i32[] = [0];
+  const bytes = bytesAt(cOf(path), path, failed);
+  return bytesOf(bytes, failed[0], path);
+}
+
 export function readTextSync(path: string): string {
-  return take(wholeText(cOf(path), path));
+  return bytesNow(path).utf8Slice();
+}
+
+/** Job of the pool: leaves the text of the file at `path` in `place`; what failed, or 0. */
+function textInto(c: readonly u8[], path: string, place: shared<Place<string>>): i32 {
+  const failed: i32[] = [0];
+  const bytes = bytesAt(c, path, failed);
+  if (bytes !== null) {
+    place.put(bytes.utf8Slice());
+  }
+  return failed[0];
 }
 
 export async function readText(path: string): Promise<string> {
   const c = cOf(path);
-  const now = kernelFileBytes(c, path);
-  if (now !== null) {
-    return take(await hookCall<Done<u8[]>>("sched_blocking_ready", () => now)).utf8Slice();
+  const failed: i32[] = [0];
+  const now = kernelBytesAt(c, path, failed);
+  if (now !== null || failed[0] !== 0) {
+    await hookCall<i32>("sched_blocking_ready", () => 0);
+    return bytesOf(now, failed[0], path).utf8Slice();
   }
-  return take(await hookCall<Done<string>>("sched_blocking_run", () => wholeText(c, path)));
+  const place = shared(new Place<string>());
+  const why = await hookCall<i32>("sched_blocking_run", () => textInto(c, path, place));
+  check(why, "read", path);
+  return place.take();
 }
 
 export function readBytesSync(path: string): u8[] {
-  return take(wholeBytes(cOf(path), path));
+  return bytesNow(path);
+}
+
+/** Job of the pool: leaves the bytes of the file at `path` in `place`; what failed, or 0. */
+function bytesInto(c: readonly u8[], path: string, place: shared<Place<u8[]>>): i32 {
+  const failed: i32[] = [0];
+  const bytes = bytesAt(c, path, failed);
+  if (bytes !== null) {
+    place.put(bytes);
+  }
+  return failed[0];
 }
 
 export async function readBytes(path: string): Promise<u8[]> {
   const c = cOf(path);
-  const now = kernelFileBytes(c, path);
-  if (now !== null) {
-    return take(await hookCall<Done<u8[]>>("sched_blocking_ready", () => now));
+  const failed: i32[] = [0];
+  const now = kernelBytesAt(c, path, failed);
+  if (now !== null || failed[0] !== 0) {
+    await hookCall<i32>("sched_blocking_ready", () => 0);
+    return bytesOf(now, failed[0], path);
   }
-  return take(await hookCall<Done<u8[]>>("sched_blocking_run", () => wholeBytes(c, path)));
+  const place = shared(new Place<u8[]>());
+  const why = await hookCall<i32>("sched_blocking_run", () => bytesInto(c, path, place));
+  check(why, "read", path);
+  return place.take();
 }
 
 /**
@@ -81,11 +125,11 @@ export function writeSync(path: string, data: string | (readonly u8[]) | ViewByt
   const c = cOf(path);
   if (data instanceof ViewBytes) {
     const r = data[VIEW_RANGE]();
-    take(writeRange(c, path, r.bytes, r.start, r.end, append));
+    check(writeAt(c, path, r.bytes, r.start, r.end, append), "write", path);
     return;
   }
   const bytes = typeof data == "string" ? utf8Encode(data) : data;
-  take(writeRange(c, path, bytes, 0, bytes.length as usize, append));
+  check(writeAt(c, path, bytes, 0, bytes.length as usize, append), "write", path);
 }
 
 export async function write(
@@ -96,12 +140,11 @@ export async function write(
   const c = cOf(path);
   const bytes = ownBytes(data);
   const end = bytes.length as usize;
-  take(
-    await hookCall<Done<bool>>(
-      "sched_blocking_run",
-      () => writeRange(c, path, bytes, 0, end, append),
-    ),
+  const failed = await hookCall<i32>(
+    "sched_blocking_run",
+    () => writeAt(c, path, bytes, 0, end, append),
   );
+  check(failed, "write", path);
 }
 
 /** The bytes to write in a new array, which the caller can't change while the pool writes it. */
@@ -170,13 +213,13 @@ export async function remove(path: string, recursive: bool): Promise<void> {
 
 /** Whether anything is at `path` (Node's `existsSync`: false, not an error, for a 0 in it). */
 export function existsSync(path: string): bool {
-  return !path.includes("\0") && existsAt(bytesOf(path), path);
+  return !path.includes("\0") && existsAt(cBytes(path), path);
 }
 
 export async function exists(path: string): Promise<bool> {
   if (path.includes("\0")) {
     return false;
   }
-  const c = bytesOf(path);
+  const c = cBytes(path);
   return await hookCall<bool>("sched_blocking_run", () => existsAt(c, path));
 }

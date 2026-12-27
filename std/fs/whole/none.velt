@@ -6,35 +6,37 @@
 import { IoError } from "velt/io/error";
 import { Stats } from "velt/fs/stats";
 import { Done } from "velt/fs/whole/done";
+import { openFailed } from "velt/fs/whole/failed";
 import { utf8Encode } from "velt/encoding/utf8";
 
 /** A failed `syscall` on `path`, as std/fs/paths/js.velt reports one. */
-function unsupported<T>(syscall: string, path: string): Done<T> {
+function unsupported(syscall: string, path: string): IoError {
   const message = `ENOTSUP: operation not supported on this platform, ${syscall} '${path}'`;
-  return { value: null, error: new IoError("ENOTSUP", message) };
+  return new IoError("ENOTSUP", message);
 }
 
-export function readBytes(c: readonly u8[], path: string): Done<u8[]> {
-  return unsupported("open", path);
+export function bytesAt(c: readonly u8[], path: string, failed: i32[]): u8[] | null {
+  failed[0] = openFailed(0);
+  return null;
 }
 
-export function readText(c: readonly u8[], path: string): Done<string> {
-  return unsupported("open", path);
-}
-
-export function writeRange(
+export function writeAt(
   c: readonly u8[],
   path: string,
   bytes: readonly u8[],
   start: usize,
   end: usize,
   append: bool,
-): Done<bool> {
+): i32 {
+  return openFailed(0);
+}
+
+export function failure(failed: i32, call: string, path: string): IoError {
   return unsupported("open", path);
 }
 
 export function statOf(c: readonly u8[], path: string, follow: bool): Done<Stats> {
-  return unsupported(follow ? "stat" : "lstat", path);
+  return { value: null, error: unsupported(follow ? "stat" : "lstat", path) };
 }
 
 export function existsAt(c: readonly u8[], path: string): bool {

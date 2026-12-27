@@ -208,6 +208,12 @@ export function writeAllWin(
   start: usize,
   end: usize,
 ): IoError | null {
+  const e = writeOutWin(h, bytes, start, end);
+  return e === 0 ? null : winError(e, "write");
+}
+
+/** Writes all of `bytes[start..end]` to `h`: 0, or the errno. */
+export function writeOutWin(h: Ptr<void>, bytes: readonly u8[], start: usize, end: usize): i32 {
   let at = start;
   while (at < end) {
     const n = end - at > MOST ? MOST : end - at;
@@ -216,15 +222,15 @@ export function writeAllWin(
     const ok = unsafe { WriteFile(h, bytes.subarray(at, at + n), n as u32, wrote, null) };
     if (ok === 0) {
       // Read right after the call.
-      return winError(errnoOfWin32(lastWin32()), "write");
+      return errnoOfWin32(lastWin32());
     }
     if (wrote[0] === 0) {
       // Nothing written with bytes left: an error, not a loop (Rust's `write_all`'s WriteZero).
-      return winError(EIO, "write");
+      return EIO;
     }
     at += wrote[0] as usize;
   }
-  return null;
+  return 0;
 }
 
 declare c("c") function SetFilePointer(

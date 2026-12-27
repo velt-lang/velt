@@ -55,20 +55,26 @@ export function readRetry(fd: i32, bytes: u8[], start: usize, end: usize): isize
 
 /** Writes all of `bytes[start..end]` to `fd`: null, or the error (Node's, naming `write`). */
 export function writeAll(fd: i32, bytes: readonly u8[], start: usize, end: usize): IoError | null {
+  const e = writeOut(fd, bytes, start, end);
+  return e === 0 ? null : osError(e, "write");
+}
+
+/** Writes all of `bytes[start..end]` to `fd`: 0, or the errno. */
+export function writeOut(fd: i32, bytes: readonly u8[], start: usize, end: usize): i32 {
   let at = start;
   while (at < end) {
     const n = writeFrom(fd, bytes, at, end, -1);
     if (n < 0) {
       const e = lastError();
       if (e != EINTR) {
-        return osError(e, "write");
+        return e;
       }
     } else if (n == 0) {
       // Nothing written with bytes left: an error, not a loop (Rust's `write_all`'s WriteZero).
-      return osError(EIO, "write");
+      return EIO;
     } else {
       at += n as usize;
     }
   }
-  return null;
+  return 0;
 }

@@ -17,8 +17,7 @@
 
 import { closeFd, lastError } from "#fs-file-calls";
 import { openRetry, readFlags, readRetry } from "velt/fs/whole/posix_calls";
-import { osError } from "velt/fs/errors";
-import { Done } from "velt/fs/whole/done";
+import { callFailed, openFailed } from "velt/fs/whole/failed";
 import { readAll } from "velt/fs/whole/read_all";
 import { kernelPath } from "velt/fs/whole/pseudo_path";
 import { Ptr } from "velt/ffi/ptr";
@@ -63,17 +62,19 @@ function onKernelFs(fd: i32): bool {
 }
 
 /**
- * The bytes of the file at `c` (`path` in errors) when it is a file of the kernel's own file
- * systems, read here; null when it isn't (read it on the pool). A failed open under /proc/ or
- * /sys/ is its error, as the pool's read would give it (`ENOENT: ..., open '/proc/x'`).
+ * The bytes of the file at `c` when it is a file of the kernel's own file systems, read here
+ * (`bytesAt` of `#fs-whole`); null with `failed[0]` left 0 when it isn't (read it on the pool). A
+ * failed open under /proc/ or /sys/ is its error, as the pool's read would give it (`ENOENT: ...,
+ * open '/proc/x'`).
  */
-export function kernelFileBytes(c: readonly u8[], path: string): Done<u8[]> | null {
+export function kernelBytesAt(c: readonly u8[], path: string, failed: i32[]): u8[] | null {
   if (!kernelPath(path)) {
     return null;
   }
   const fd = openRetry(c, readFlags());
   if (fd < 0) {
-    return { value: null, error: osError(lastError(), "open", path) };
+    failed[0] = openFailed(lastError());
+    return null;
   }
   if (!onKernelFs(fd)) {
     closeFd(fd);
@@ -81,10 +82,9 @@ export function kernelFileBytes(c: readonly u8[], path: string): Done<u8[]> | nu
   }
   const first: usize = PAGE;
   const bytes = readAll(first, (b, start, end) => readRetry(fd, b, start, end) as i64);
-  const r: Done<u8[]> =
-    bytes === null
-      ? { value: null, error: osError(lastError(), "read") }
-      : { value: bytes, error: null };
+  if (bytes === null) {
+    failed[0] = callFailed(lastError());
+  }
   closeFd(fd);
-  return r;
+  return bytes;
 }

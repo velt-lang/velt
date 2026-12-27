@@ -1,9 +1,7 @@
 // velt/fs (internal): the `#fs-pseudo` variant of every OS but Linux (std/imports.velt): no file
 // is read without the blocking pool (pseudo_linux.velt reads procfs and sysfs files at once).
 
-import { Done } from "velt/fs/whole/done";
-
-/** Always null: every file is read on the pool. */
-export function kernelFileBytes(c: readonly u8[], path: string): Done<u8[]> | null {
+/** Always null, with `failed[0]` as it was: every file is read on the pool. */
+export function kernelBytesAt(c: readonly u8[], path: string, failed: i32[]): u8[] | null {
   return null;
 }

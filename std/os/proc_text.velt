@@ -3,13 +3,14 @@
 // (cpus_linux.velt) and the memory and load figures (meminfo_linux.velt).
 
 import { utf8Encode } from "velt/encoding/utf8";
-import { readText } from "#fs-whole";
+import { bytesAt } from "#fs-whole";
 
 /** The text of `path` (a /sys or /proc path, no 0 in it), or null when it can't be read. */
 export function readOrNull(path: string): string | null {
   const c = utf8Encode(path);
   c.push(0);
-  return readText(c, path).value;
+  const bytes = bytesAt(c, path, [0]);
+  return bytes === null ? null : bytes.utf8Slice();
 }
 
 /** The text of `path`, or "" when it can't be read. */
