@@ -1,0 +1,19 @@
+// Mistakes that a generator finds, in code no program here calls: a whole check has all of a
+// package's code, so each program is refused for them.
+export class Money {
+  private constructor(public n: number) {}
+  static of(n: number): Money {
+    return new Money(n);
+  }
+}
+export function read(text: string): number {
+  return JSON.parse<Money>(text).n;
+}
+class Rows<T> {
+  constructor(private text: string) {}
+  all: () => T[] = () => JSON.parse<T[]>(this.text);
+}
+export function rows(text: string): number {
+  return new Rows<Money>(text).all().length;
+}
+export const name = "lib";

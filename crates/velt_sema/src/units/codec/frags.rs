@@ -6,11 +6,12 @@ use velt_common::FileId;
 
 use super::ast_refs::AstNode;
 use super::{Arena, Reader};
+use crate::units::disk::bytes::Bytes;
 
 /// The AST fragments of an encoding ([`Writer::finish`]), each decoded into an [`Arena`] when a
 /// value first refers to it.
 pub(crate) struct Frags {
-    bytes: Rc<Vec<u8>>,
+    bytes: Rc<Bytes>,
     /// Where the fragments' bytes start in `bytes`.
     base: usize,
     starts: Vec<u32>,
@@ -26,7 +27,7 @@ pub(crate) struct Frags {
 impl Frags {
     /// The fragment table at `pos` in `bytes`; `None` when it is damaged.
     pub(super) fn read(
-        bytes: &Rc<Vec<u8>>,
+        bytes: &Rc<Bytes>,
         pos: usize,
         files: Rc<Vec<FileId>>,
         arena: Option<*const Arena>,

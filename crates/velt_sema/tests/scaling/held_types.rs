@@ -38,6 +38,16 @@ fn what_types_of_views_hold_is_looked_at_once() {
     assert_linear_counted(&[25, 50, 100], program, ["held_types"], steps, 1.5);
 }
 
+/// [`casts`] in a program that holds a record of `any`, which may be cast to each of the types: what
+/// its parts may be is looked at once for all of them (`Ctx::held_below`).
+#[test]
+fn what_types_of_records_hold_is_looked_at_once() {
+    let steps = || [check_work().held_types];
+    let record = "const record: Record<string, any> = { v0: 1 };\n  let sum = cast0(record);";
+    let program = |n| load_src(&casts(n).replace("let sum = frozen.z;", record));
+    assert_linear_counted(&[25, 50, 100], program, ["held_types"], steps, 1.5);
+}
+
 /// [`casts`] with each object given to a function's parameter without a cast, and an array of them
 /// in a field (`velt_sema` `Ctx::given_pairs`, #5908).
 fn given(n: usize) -> String {

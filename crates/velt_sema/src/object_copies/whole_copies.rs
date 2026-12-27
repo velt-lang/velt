@@ -44,15 +44,19 @@ pub(crate) struct Whole {
     written: Vec<TyId>,
 }
 
-#[cfg(test)]
-impl crate::units::codec::unit::Fresh for Whole {
-    fn shape(&self) -> String {
-        let (into, to) = (self.into.len(), self.to.len());
-        format!("{into} {to} {} {}", self.methods.len(), self.written.len())
-    }
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    Into { from, to, whole, over }
+    Whole { into, to, methods, objects, written }
 }
 
 impl Whole {
+    /// Does an object literal spread an instance whose type hides keys? What the program shows of
+    /// such a copy is looked for in all of its bodies at once, also those of its packages.
+    pub(crate) fn hides(&self) -> bool {
+        self.into.iter().any(|i| i.whole)
+    }
+
     /// An object of type `to` takes the keys that objects of the types `from` have and these lack.
     pub(crate) fn kept_into(&mut self, from: &[DefId], to: TyId) {
         let (whole, over) = (false, false);

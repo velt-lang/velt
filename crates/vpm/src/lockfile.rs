@@ -22,6 +22,8 @@ struct Lockfile {
 struct LockedPackage {
     name: String,
     version: String,
+    #[serde(default)]
+    source: String,
 }
 
 /// The versions the lockfile in `root` pins, by package name; none without a readable one (the
@@ -33,6 +35,18 @@ pub fn locked_versions(root: &Path) -> BTreeMap<String, String> {
     lock.into_iter()
         .flat_map(|l| l.packages)
         .map(|p| (p.name, p.version))
+        .collect()
+}
+
+/// Where the lockfile at `file` says each package comes from, by its name: `registry`,
+/// `git+<url>?tag=<tag>&path=<path>#<commit>`; none without a readable one.
+pub(crate) fn locked_sources(file: &Path) -> BTreeMap<String, String> {
+    let lock = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Lockfile>(&text).ok());
+    lock.into_iter()
+        .flat_map(|l| l.packages)
+        .map(|p| (p.name, p.source))
         .collect()
 }
 

@@ -24,6 +24,10 @@ thread_local! {
 thread_local! {
     /// Passes `lower_program` has run on this thread (tests of the counted seed).
     pub(crate) static PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// What a test takes out of the finished set of counted types (boxing/needed.rs): a type or class
+    /// as `needed_names` names it, or a lock's value or a generator (`lock_builds Item[]`,
+    /// `gens_ask held`).
+    pub(crate) static LEFT_OUT: RefCell<Option<String>> = const { RefCell::new(None) };
     /// The walk questions transfer.rs answered from scratch on this thread: (pass, question,
     /// type), for the test that each is answered once per pass (tests/walk_answers.rs).
     pub(crate) static WALK_ANSWERS: RefCell<Vec<(usize, &'static str, String)>> =
