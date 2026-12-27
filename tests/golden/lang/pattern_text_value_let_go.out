@@ -1,0 +1,40 @@
+14 literal written literal | literal:written:literal | literal run! literal
+5 row 1 null row 1 | row 1:null:row 1 | row 1 run.row 1 row 1
+11 row 2 note 2 row 2 | row 2:note 2:row 2 | row 2 run.row 2 row 2
+11 row 4 note 4 row 4 | row 4:note 4:row 4 | row 4 run.row 4 row 4
+18 row 1 null part 1 null default row 1 | row 1 inner 1 more 1 last inner 1 row 1 | box 1 c1 box 1
+18 row 2 note 2 part 2 third 2 default row 2 | row 2 inner 2 more 2 last inner 2 row 2 | box 2 c2 box 2
+literal/written/in/none of 3/1/literal
+literalliteral in literal literal in
+row 1/-/inner 1/none of 3/2/row 1
+row 1row 1 inner 1 row 1 row 1 inner 1
+row 2/note 2/inner 2/none of 3/2/row 2
+row 2row 2 inner 2 row 2 row 2 inner 2
+row 6/note 6/inner 6/none of 3/2/row 6 row 7row 7 inner 7 row 7
+literal written in
+row 1 null inner 1
+row 2 note 2 inner 2
+row 8 note 8 inner 8
+row 1, a.row 1, null, part 1, b#1, null, inner 11, row 11, row 1
+row 2, a.row 2, note 2, part 2, b#2, third 2, inner 12, row 12, row 2
+literal w! row 7 null | row 9 w.row 9 row 5 null
+6 place 4: failed at place 4 s4
+key.literal,literal,key.literal,literal,key.row 1,row 1,key.row 1,row 1,key.row 2,row 2,key.row 2,row 2,key.row 5,row 5
+literal later!
+literal later!
+literal|written|in|none of 3|m
+row 1 later.row 1
+row 1 later.row 1
+row 1|no note|inner 1|none of 3|more 1+last
+row 2 later.row 2
+row 2 later.row 2
+row 2|note 2|inner 2|none of 3|more 2+last
+row 5 later.row 5
+row 6|note 6|inner 6|none of 3|more 6+last
+literal in
+row 1 inner 1
+row 2 inner 2
+row 8 inner 8
+row 1 part 1 inner 11 row 11
+row 2 part 2 inner 12 row 12
+literal f! in; row 1 f.row 1 inner 1; row 2 f.row 2 inner 2

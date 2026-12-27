@@ -292,6 +292,7 @@ impl FnCx<'_, '_> {
                     .is_some_and(|m| m.get(k) == Some(&true))
             })
             .collect();
+        let unboxed = self.cx.object_impls.views.unboxed;
         let wide = match entry {
             Some(_) => vec![None; params.len()],
             None => self.entry_widened(params, &ptys, exp_params.as_deref(), &std_ints, n_params),
@@ -323,6 +324,9 @@ impl FnCx<'_, '_> {
                 locals.push(self.number_shadow(l));
             }
             declared.push(l);
+        }
+        if let Some(exp) = exp {
+            self.unboxes_target(unboxed, exp, &ptys);
         }
         for (k, ty) in extra.iter().enumerate() {
             // Not a valid identifier, so the body cannot name it.

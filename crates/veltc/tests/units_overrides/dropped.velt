@@ -1,0 +1,22 @@
+import { Leaf, Walker } from "velt/dropped";
+
+let walked = new Walker();
+
+class Loud extends Leaf {
+  [Symbol.dispose](): void {
+    walked.leaves.length = 0;
+  }
+}
+
+function walker(): Walker {
+  const w = new Walker();
+  w.leaves = [new Leaf("a" + String(1)), new Leaf("b" + String(2))];
+  w.last = new Loud("c" + String(3));
+  walked = w;
+  return w;
+}
+
+function main() {
+  console.log(walker().local());
+}
+main();
