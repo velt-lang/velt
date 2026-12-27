@@ -1,0 +1,56 @@
+chat-server check, medians of 7 (ms)
+                                                 0.6.0    0.6.0b      join    join+p    join+a
+= wall                                           579.1     644.6     533.3     423.1     364.4
+= cpu                                            568.9     630.2     566.2     448.4     388.9
+rounds                                             1.0       1.0       1.0       1.0       1.0
+stage parse                                       96.1     111.4      83.7      85.4      84.1
+stage sema                                       426.4     485.4     407.7     294.3     245.8
+stage total                                      526.8     596.8     495.1     386.4     327.5
+  pass check                                     424.7     483.2     405.4     292.3     243.9
+  pass round: first                              352.7     407.0     355.2     235.1     186.5
+  pass ownership_passes                          179.0     179.2     133.7     101.6      83.2
+  pass body::check_bodies                        121.1     172.2       0.0       0.0       0.0
+  pass units: app                                  0.0       0.0     150.4      69.9      41.0
+  pass bodies: packages                            0.0       0.0      98.3      27.3       0.0
+  pass source rewrites                            57.7      59.3      12.6      13.7      14.0
+  pass ownership::infer_modes                     48.3      47.7      14.3       4.6       1.9
+  pass collect::collect                           25.3      33.0       0.0       0.0       0.0
+  pass ownership::check_locked                    26.4      26.5      18.2      14.4      12.3
+  pass ownership::infer_local_async               11.0      10.9      23.5      25.5      23.7
+  pass moves::check_all                           22.5      22.6       9.2       2.6       0.0
+  pass bodies: program                             0.0       0.0      11.9      19.0      22.4
+  pass generated::phase                           10.7      10.8      21.5      21.4      20.8
+  pass module_state::check_locked_access           7.8       7.8      19.0      20.3      17.2
+  pass ownership::check_exclusive                  8.8       8.9      18.8      11.4       8.8
+  pass ownership::validate_moves                  11.8      12.0       2.2       0.0       0.0
+  pass replaced_holders::check                     1.4       1.4      10.6       9.1       8.5
+  pass generated::keys                             0.0       0.0       5.7       8.5       9.0
+  pass generated::instances                        0.0       0.0       6.7       7.9       7.8
+  pass struct_tuples::check_instantiations         0.0       0.0       6.2       6.9       6.5
+  pass generated::check                            6.6       6.7       3.0       3.3       3.2
+  pass generated::demand                           3.7       3.7       6.6       2.9       1.8
+  pass record_keys::check_instantiations           6.4       6.3       5.9       6.5       6.3
+  pass weak_threads::check                         5.5       5.5       6.5       5.8       5.4
+  pass json::check_json_types                      6.1       6.0       3.3       1.4       0.0
+  pass undefined_args::check_instantiations        5.9       5.9       3.6       3.9       3.6
+  pass ownership::soften_moves                     5.1       5.1       1.4       0.0       0.0
+  pass demand::collect                             0.0       0.0       4.8       1.9       1.4
+  pass ownership::check_crossing_changes           4.7       4.6       3.8       4.3       4.1
+  pass throws::infer_all                           2.0       1.9       4.4       3.4       1.8
+  pass ownership::record_changed_captures          1.5       1.5       3.8       3.3       3.0
+  pass ownership::check_boundaries                 3.8       3.7       2.4       0.0       0.0
+  pass demand::may_reach                           3.6       3.7       0.0       0.0       0.0
+  pass rewrite: generic_arrows                     0.0       0.0       2.6       3.2       3.4
+  pass make_dynamic_impls                          0.0       0.0       2.8       2.9       2.8
+  pass ownership::demote_local_closures            2.7       2.8       0.0       0.0       0.0
+  pass atomic_copies::check                        2.3       2.4       1.9       1.9       1.7
+  pass ownership::check_many_threads               2.4       2.4       0.0       0.0       0.0
+  pass ownership::check_spawned_changes            0.0       0.0       1.7       1.7       1.5
+  pass rewrite: asserted_targets                   0.0       0.0       1.5       1.4       1.4
+  pass rewrite: init_this                          0.0       0.0       1.5       1.5       1.5
+  pass generic_fns::mark_shared_values             0.0       0.0       1.2       1.3       1.2
+  pass rewrite: nested_closures                    0.0       0.0       1.2       1.2       1.2
+  pass instantiation_cycles::check                 0.0       0.0       1.1       1.0       1.0
+  pass demand::propagate                           0.0       0.0       1.1       0.0       0.0
+  pass iface_method_values::check                  0.0       0.0       1.1       0.0       0.0
+STAGESEND

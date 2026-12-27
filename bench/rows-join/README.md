@@ -1,0 +1,19 @@
+# Clock rows of a compiler against a release
+
+`relj.sh` builds a release compiler in `$D/tip`, `lay.sh` lays it out as `scripts/package.sh` does
+(`layout2.py`; the `velt` command with `--release`) and shows which linker it starts. `trees.sh` makes
+a tree per side; `bench.py` renames each to one path for its turn.
+
+- `SIDES="name=velt ..." bench.py <rounds> edit,check <programs> <tag>`: the rows. A side ending in
+  `+p` has `VELT_UNITS_PACKAGES=1` (http-server from git at a tag), in `+a` `all` (sqlite too).
+- `sure.py out-<tag>.json`: medians against the mean of 0.6.0 and its copy, with the range 95 of 100
+  drawings of the rounds give, and in how many runs a unit was loaded from disk.
+- `stages.py <rounds> build|check <program>`: stages and the check's passes side by side.
+- `virmod.py`: functions and lines per module of two `velt build --emit=vir` outputs.
+
+Don't set `VELT_STD_OBJECT_STATS` in a measured build: it adds an analysis and hundreds of lines.
+
+`lists/`: the rows of 3b99569753 against 0.6.0 (`hh2` http_hello, `cs1` chat-server's check, `td1`
+todo-api, `sm1` the small programs), and the functions in http_hello's executable: `-060` 2,116, as
+many as its build compiled; `-join` 2,831 without those of the prebuilt modules (2,601 compiled in the
+program, the rest from the cache's std objects). `nm <executable>`, names beginning `_V`, `_G` or `_R`.

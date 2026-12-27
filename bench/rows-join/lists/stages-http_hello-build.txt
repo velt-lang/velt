@@ -1,0 +1,61 @@
+http_hello build, medians of 8 (ms)
+                                                 0.6.0    0.6.0b      join    join+p
+= wall                                           724.9     758.4     942.2     759.8
+= cpu                                            858.4     873.3    1029.4     830.3
+rounds                                             1.0       1.0       1.0       1.0
+stage stamp                                        1.5       1.5       4.4       4.6
+stage parse                                       86.7      92.3      70.6      71.8
+stage sema                                       314.6     307.2     507.1     296.3
+stage lower                                      164.5     176.2     196.0     204.1
+stage verify                                       6.9       7.3       8.6       8.5
+stage std cache                                    0.0       0.0      11.3      11.5
+stage optimize                                    26.8      25.9       8.3       8.8
+stage function keys                                0.0       0.0       2.3       2.5
+stage compile                                      0.0       0.0      31.3      37.3
+stage codegen                                     70.3      72.3      29.5      29.7
+stage write                                        2.4       2.6       2.6       2.6
+stage link                                        19.0      19.3      30.6      30.2
+stage total                                      691.7     726.5     898.3     714.1
+  pass check                                     313.0     305.8     501.2     291.5
+  pass round: first                              262.9     255.8     432.5     218.1
+  pass units: app                                  0.0       0.0     210.4      79.5
+  pass ownership_passes                          125.3     126.7     154.8      77.1
+  pass body::check_bodies                        101.4      96.6       0.0       0.0
+  pass bodies: packages                            0.0       0.0      98.6       0.0
+  pass source rewrites                            36.1      38.2      11.0      10.7
+  pass ownership::infer_local_async                6.7       6.8      34.5      24.5
+  pass ownership::infer_modes                     28.4      29.0      12.2       1.0
+  pass module_state::check_locked_access           6.2       6.2      25.2      24.9
+  pass ownership::check_exclusive                  6.8       6.8      21.2      11.0
+  pass ownership::check_locked                    20.4      20.4      16.5       0.0
+  pass bodies: std                                 0.0       0.0      19.4       7.2
+  pass collect::collect                           19.0      18.3       0.0       0.0
+  pass moves::check_all                           17.1      17.0       8.4       0.0
+  pass generated::phase                            4.3       4.1      16.1      11.7
+  pass bodies: program                             0.0       0.0       7.1      13.9
+  pass replaced_holders::check                     1.1       1.1      12.2      10.4
+  pass ownership::validate_moves                   8.6       8.9       1.9       0.0
+  pass record_keys::check_instantiations           4.8       4.9       8.8       7.0
+  pass generated::keys                             0.0       0.0       8.1       7.6
+  pass struct_tuples::check_instantiations         0.0       0.0       7.8       6.0
+  pass weak_threads::check                         4.2       4.2       7.2       6.2
+  pass undefined_args::check_instantiations        4.4       4.5       7.0       5.2
+  pass ownership::check_crossing_changes           3.5       3.5       6.4       5.0
+  pass throws::infer_all                           1.5       1.5       5.2       1.9
+  pass json::check_json_types                      5.0       5.0       3.0       0.0
+  pass make_dynamic_impls                          0.0       0.0       5.0       4.0
+  pass ownership::record_changed_captures          1.1       1.1       4.9       3.8
+  pass ownership::soften_moves                     3.8       3.8       1.1       0.0
+  pass generated::demand                           2.9       2.8       0.0       0.0
+  pass atomic_copies::check                        1.8       1.7       2.8       2.3
+  pass ownership::check_boundaries                 2.8       2.8       1.8       0.0
+  pass demand::may_reach                           2.8       2.7       0.0       0.0
+  pass rewrite: generic_arrows                     0.0       0.0       2.0       2.3
+  pass generic_fns::mark_shared_values             0.0       0.0       2.0       2.0
+  pass ownership::check_many_threads               1.9       1.9       0.0       0.0
+  pass ownership::demote_local_closures            1.8       1.8       0.0       0.0
+  pass rewrite: asserted_targets                   0.0       0.0       1.1       1.5
+  pass instantiation_cycles::check                 0.0       0.0       1.4       1.1
+  pass rewrite: init_this                          0.0       0.0       1.2       1.2
+  pass generated::check                            1.2       1.2       0.0       0.0
+STAGESEND
