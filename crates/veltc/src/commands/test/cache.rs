@@ -141,6 +141,18 @@ fn is_passed_report(v: &Value) -> bool {
     lines && v["index"].is_u64() && v["passed"].is_u64() && v["failed"].as_u64() == Some(0)
 }
 
+/// What a file's line says of `reaches`, what its tests reach (`the clock, a C function `recv``):
+/// at most two, and how many more there are; with `all`, each. What has a name of its own (the clock,
+/// the network) comes before the functions std calls.
+pub fn said(reaches: &str, all: bool) -> String {
+    let mut each: Vec<&str> = reaches.split(", ").collect();
+    if all || each.len() <= 2 {
+        return reaches.to_string();
+    }
+    each.sort_by_key(|r| r.contains('`'));
+    format!("{}, {} and {} more", each[0], each[1], each.len() - 2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,5 +189,20 @@ mod tests {
             results_path(Path::new("/t/h_1")),
             Path::new("/t/h_1.test-results.json")
         );
+    }
+
+    #[test]
+    fn a_file_s_line_names_two_of_what_it_reaches() {
+        let many = "a C function `recv`, a runtime function `velt_x`, the clock, the network";
+        assert_eq!(said(many, false), "the clock, the network and 2 more");
+        assert_eq!(said(many, true), many);
+        let one = "a C function `recv`, a runtime function `velt_x`, the clock";
+        assert_eq!(
+            said(one, false),
+            "the clock, a C function `recv` and 1 more"
+        );
+        for few in ["the clock", "a C function `recv`, the clock"] {
+            assert_eq!(said(few, false), few);
+        }
     }
 }

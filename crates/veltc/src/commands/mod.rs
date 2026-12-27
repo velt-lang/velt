@@ -110,6 +110,7 @@ fn execute_command(cmd: Command) -> ExitCode {
             jobs,
             no_cache,
             no_fallback,
+            verbose,
         } => {
             let opts = test::TestOptions {
                 release,
@@ -123,6 +124,7 @@ fn execute_command(cmd: Command) -> ExitCode {
                 jobs,
                 no_cache,
                 no_fallback,
+                verbose,
             };
             return test::test_command(path.as_deref(), &opts, watch);
         }
