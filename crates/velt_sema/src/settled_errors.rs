@@ -28,6 +28,9 @@ pub(crate) struct Settled {
     /// Those that a type guard may take away, by narrowing a class to one that extends it
     /// (`body/asked_guards.rs`): settled in a program without such a call.
     unguarded: FxHashSet<Key>,
+    /// The errors there were once the bodies were checked, before any generated code was read
+    /// (`crate::rounds` `errors::refused`).
+    pub(crate) of_bodies: Vec<crate::rounds::Error>,
 }
 
 type Key = (Span, String, Option<String>);
