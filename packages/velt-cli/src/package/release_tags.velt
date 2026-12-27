@@ -1,7 +1,7 @@
 // velt-cli: `velt update` moves velt's own packages to this velt's release, in the `package.velt` of
-// each package it updates, and says what it changed. A package at this release's tag is written for this
-// velt, so the project's `velt` field is raised too where it doesn't accept it: the launcher would go on
-// with the older velt, which can't build that package.
+// each package it updates, and says what it changed. The project's `velt` field is raised too where it asks
+// for an older velt: the update is this one's by the user's word (`velt +<version> update`), and by the field the launcher
+// would go on with the older one, which can't build this release's packages.
 
 import { line, status } from "../terminal/style";
 import { MANIFEST_FILE, Version, WORKSPACE_FILE } from "registry-core";
@@ -102,17 +102,15 @@ export class ReleaseTags {
     const tags = new ReleaseTags(releaseTag);
     // All are read before one is written: a manifest with a mistake changes none.
     for (const root of roots) {
-      let needsRelease = false;
       for (const path of manifestsOf(root)) {
         const original = read(path);
-        const { text, packages, atRelease } = withReleaseTags(original, releaseTag, basename(path));
+        const { text, packages } = withReleaseTags(original, releaseTag, basename(path));
         // A workspace's file is that of each of its members.
         if (packages.length > 0 && !tags.manifests.some((m) => m.path == path)) {
           tags.manifests.push({ path, original, text, packages, raised: null });
         }
-        needsRelease = needsRelease || atRelease;
       }
-      if (needsRelease) {
+      if (releaseTag != "") {
         tags.raise(root);
       }
     }

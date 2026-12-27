@@ -26,14 +26,16 @@ pub(super) fn of(opts: &BuildOptions) -> Vec<OtherRelease> {
             let vpm::with_std::OtherRelease { tag, velt, now } = p.other_release.as_ref()?;
             let name = &p.name;
             let file = written_in(packages, name);
+            // By its `velt` field the project may be an older velt's, which a plain `velt update` is then.
+            let update = format!("velt +{} update", velt.trim_start_matches('v'));
             let of = format!("is the package of velt {tag}, and this is velt {velt}");
             let says = match (needed_through(packages, &p.root), now) {
                 (None, Now::Released) => {
-                    format!("`{name}` {of}: write `tag: \"{velt}\"` for it in {file}, or run `velt update`")
+                    format!("`{name}` {of}: write `tag: \"{velt}\"` for it in {file}, or run `{update}`")
                 }
                 (None, Now::Moved(to)) => format!(
                     "`{name}` of velt {tag} has moved to {DATABASES} and is now `{to}`: take this \
-                     entry out of {file}, run `velt add {to}`, and import from \"{to}\""
+                     entry out of {file}, run `{update}`, then `velt add {to}`, and import from \"{to}\""
                 ),
                 (None, Now::Gone) => format!("`{name}` {of}, which has no such package"),
                 (Some(by), _) => format!(
