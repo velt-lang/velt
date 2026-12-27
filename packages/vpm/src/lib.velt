@@ -20,6 +20,7 @@ export { Link } from "./toolchain/root";
 export { checkLinkName, Toolchain } from "./toolchain/toolchain";
 export { directorySize, installedTargetPacks, predecessor, prunable } from "./toolchain/installed";
 export { findPin, lockedVersion, Pin } from "./toolchain/pin";
+export { withRaisedPin } from "./toolchain/raised_pin";
 export { discardTree, removeToolchainTree, setStdReadOnly } from "./toolchain/read_only";
 export {
   archiveStem,

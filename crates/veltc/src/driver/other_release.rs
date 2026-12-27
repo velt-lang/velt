@@ -1,4 +1,4 @@
-//! What is said before the errors of a program when some are in a package of velt's repository that
+//! What is said after the errors of a program when some are in a package of velt's repository that
 //! is at another release's tag than this velt's: such a package was written for that release's
 //! language, and after an update of velt it is its tag in package.velt that has to change, not the
 //! files the errors name.
@@ -28,7 +28,7 @@ pub(super) fn of(opts: &BuildOptions) -> Vec<OtherRelease> {
             let of = format!("is the package of velt {tag}, and this is velt {velt}");
             let says = match (needed_through(packages, &p.root), now) {
                 (None, Now::Released) => {
-                    format!("`{name}` {of}: write `tag: \"{velt}\"` for it in package.velt")
+                    format!("`{name}` {of}: write `tag: \"{velt}\"` for it in package.velt, or run `velt update`")
                 }
                 (None, Now::Moved(to)) => format!(
                     "`{name}` of velt {tag} has moved to {DATABASES} and is now `{to}`: take this \
