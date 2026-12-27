@@ -138,10 +138,15 @@ fn views_known_early_make_the_same_program() {
                     .collect();
                 vir_with(name, &src, &set)
             };
+            let round = vir("1");
             assert!(
-                vir("0") == vir("1"),
+                vir("0") == round,
                 "{name}, {units:?}: another program with views known early"
             );
+            // The classes a view adds a field to are left to the end of the round.
+            if name == "object_view_adds_field_class_proxy" {
+                assert!(vir("2") == round, "{name}: another program with them");
+            }
         }
     }
 }
