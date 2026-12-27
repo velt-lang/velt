@@ -173,7 +173,8 @@ fn a_second_build_gives_the_code_of_the_first() {
                 .output()
                 .unwrap();
             lowerings(&out);
-            std::fs::read(dir.path().join("out.o")).unwrap()
+            let object = if cfg!(windows) { "out.obj" } else { "out.o" };
+            std::fs::read(dir.path().join(object)).unwrap()
         };
         let first = object();
         assert!(object() == first, "{program}: another code");
@@ -419,9 +420,9 @@ fn a_chain_of_edits_prints_what_first_builds_print() {
     assert!(once >= 30, "{once} of 60 builds lowered the program once");
 }
 
-/// The object [`build`] made: beside the executable, `main.exe.o`, on Windows `main.o`.
+/// The object [`build`] made: beside the executable, `main.exe.o`, on Windows `main.obj`.
 fn object(dir: &Path, app: &str) -> Vec<u8> {
-    let named = ["main.exe.o", "main.o"].map(|n| dir.join(app).join(n));
+    let named = ["main.exe.o", "main.obj"].map(|n| dir.join(app).join(n));
     std::fs::read(named.iter().find(|p| p.exists()).unwrap()).unwrap()
 }
 
