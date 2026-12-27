@@ -2,25 +2,125 @@
 //! one, the cycle collector where its objects may form a cycle that a collection can walk.
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_common::std_hooks::Construct;
+use velt_common::std_hooks::{Construct, ConstructSet};
 
 use super::constructs::{def_name, PROXY_CLASS};
 use crate::ctx::Ctx;
-use crate::hir::{AdtKind, Def, DefId, TyId, TyKind};
+use crate::hir::{AdtKind, Def, DefId, Param, TyId, TyKind};
+use crate::ownership::components;
 
-/// The node of the walk that stands for all closures' environments: a function value's type does
-/// not say which closure it is.
-const CLOSURES: DefId = DefId(u32::MAX);
+/// How much was live when a cycle was last asked for: classes, implementations and types held as
+/// `any`, then what a conversion of an `any` or a closure adds ([`note_cycles`]).
+pub(super) type Asked = ((usize, usize, usize), (usize, usize, bool, ConstructSet));
+
+/// What the walk for a cycle goes over.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Node {
+    Class(DefId),
+    /// The environments of the closures a value of this function type may be ([`Shape::fits`]): the
+    /// type does not say which.
+    Fn(TyId),
+    /// The environment of this closure.
+    Closure(DefId),
+}
+
+/// The parameters and the result of a function type, as far as a conversion between function types
+/// keeps them.
+struct Shape {
+    params: Vec<Rough>,
+    /// How many of them a call has to give: those after may be left out.
+    needed: usize,
+    /// The last one takes any number.
+    rest: bool,
+    ret: Rough,
+}
+
+/// A type that converts to no other of these; `Any` is every type that may.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rough {
+    Number,
+    Text,
+    Bool,
+    Any,
+}
+
+impl Rough {
+    fn of(cx: &Ctx, t: TyId) -> Rough {
+        match cx.ty.kind(t) {
+            TyKind::Int(_) | TyKind::Float(_) => Rough::Number,
+            TyKind::Str => Rough::Text,
+            TyKind::Bool => Rough::Bool,
+            _ => Rough::Any,
+        }
+    }
+
+    fn meets(self, other: Rough) -> bool {
+        self == other || self == Rough::Any || other == Rough::Any
+    }
+}
+
+impl Shape {
+    fn of(cx: &Ctx, params: &[TyId], ret: TyId, rest: bool) -> Shape {
+        // An array may be a rest parameter, which the definition of a closure doesn't say.
+        let leaves_out = |t: &TyId| matches!(cx.ty.kind(*t), TyKind::Option(..) | TyKind::Array(_));
+        let out = params.iter().rev().take_while(|t| leaves_out(t)).count();
+        Shape {
+            params: params.iter().map(|&p| Rough::of(cx, p)).collect(),
+            needed: params.len() - out,
+            rest,
+            ret: Rough::of(cx, ret),
+        }
+    }
+
+    /// May a closure of this shape be a value of a function type of shape `of`: one whose calls
+    /// give more takes it too.
+    fn fits(&self, of: &Shape) -> bool {
+        // What a rest parameter gives, each of the closure's from there on may get.
+        let given = of.params.len() - usize::from(of.rest);
+        let mut both = self.params.iter().zip(&of.params[..given]);
+        (of.rest || self.needed <= given)
+            && both.all(|(a, b)| a.meets(*b))
+            && self.ret.meets(of.ret)
+    }
+}
 
 /// Notes the types that `d` captures, if it is a closure.
 pub(super) fn note_captures(cx: &mut Ctx, d: DefId) {
-    if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
-        let captured = f.captures.iter();
-        let locals = captured.map(|c| &f.body.locals[c.inner.0 as usize]);
-        let live = &mut cx.lazy.live;
-        live.captured
-            .extend(locals.filter(|l| !l.weak).map(|l| l.ty));
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return;
+    };
+    let locals = (f.captures.iter()).map(|c| &f.body.locals[c.inner.0 as usize]);
+    let held: Vec<TyId> = locals.filter(|l| !l.weak).map(|l| l.ty).collect();
+    if !held.is_empty() {
+        cx.lazy.live.captured.insert(d, held);
     }
+}
+
+/// Notes whether the program's own code converts an `any` to a type that leads to a function type.
+pub(super) fn note_conversions(cx: &mut Ctx, conversions: &[TyId]) {
+    if !cx.lazy.live.functions_from_any && conversions.iter().any(|&t| leads_to_function(cx, t)) {
+        cx.lazy.live.functions_from_any = true;
+    }
+}
+
+fn leads_to_function(cx: &Ctx, t: TyId) -> bool {
+    let (mut todo, mut met) = (vec![t], FxHashSet::default());
+    while let Some(t) = todo.pop() {
+        if !met.insert(t) {
+            continue;
+        }
+        let kind = cx.ty.kind(t);
+        match kind {
+            TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Param(_) => return true,
+            TyKind::Adt(d, _) => {
+                let fields = cx.adt(*d).into_iter().flat_map(|a| &a.fields);
+                todo.extend(fields.map(|f| f.ty));
+            }
+            _ => {}
+        }
+        todo.extend(crate::types::contents(kind));
+    }
+    false
 }
 
 /// Notes the constructs that the fields of the live type `d` demand.
@@ -54,18 +154,18 @@ fn note_cycles(cx: &mut Ctx) {
     let live = &cx.lazy.live;
     let now = (
         (live.adts.len(), cx.impls.len(), cx.lazy.dyn_held.len()),
-        (live.extra_targets.len(), live.captured.len(), live.present),
+        (
+            live.extra_targets.len(),
+            live.captured.len(),
+            live.functions_from_any,
+            live.present,
+        ),
     );
     if std::mem::replace(&mut cx.lazy.live.cycles_asked, now) == now {
         return;
     }
     let held_by = Implementers::new(cx);
-    let mut done = FxHashSet::default();
-    let classes = cx.lazy.live.adts.iter().copied();
-    let found = classes
-        .filter(|&d| is_class(cx, d))
-        .any(|d| on_cycle(cx, &held_by, &mut done, d));
-    if found || through_dynamic(cx, &held_by) {
+    if on_cycle(cx, &held_by) || through_dynamic(cx, &held_by) {
         cx.lazy.live.present |= Construct::Cycles.bit();
     }
 }
@@ -81,7 +181,7 @@ fn through_dynamic(cx: &Ctx, held_by: &Implementers) -> bool {
         if !met.insert(d) {
             continue;
         }
-        let (more, dynamic) = held_classes(cx, held_by, d);
+        let (more, dynamic) = held_by_node(cx, held_by, d);
         if dynamic {
             return true;
         }
@@ -127,50 +227,80 @@ impl Implementers {
     }
 }
 
-/// Does class `d` lead to a cycle of classes? Its edges are the classes the types of a class's
-/// fields name ([`held_classes`]). The walk is depth first over the classes no walk has finished
-/// (`done`), so all the live classes together are walked once.
-fn on_cycle(cx: &Ctx, held_by: &Implementers, done: &mut FxHashSet<DefId>, d: DefId) -> bool {
-    if done.contains(&d) {
-        return false;
-    }
-    let mut open = FxHashSet::from_iter([d]);
-    let mut stack = vec![(d, held_classes(cx, held_by, d).0)];
-    while let Some((at, held)) = stack.last_mut() {
-        let Some(c) = held.pop() else {
-            let at = *at;
-            stack.pop();
-            open.remove(&at);
-            done.insert(at);
-            continue;
-        };
-        if done.contains(&c) {
-            continue;
+/// Is a live class on a cycle of what objects and closures hold ([`held_by_node`])? A cycle of
+/// closures alone is none that a collection starts from.
+fn on_cycle(cx: &Ctx, held_by: &Implementers) -> bool {
+    let mut nodes: Vec<Node> = (cx.lazy.live.adts.iter().copied())
+        .filter(|&d| is_class(cx, d))
+        .map(Node::Class)
+        .collect();
+    let mut at: FxHashMap<Node, u32> = nodes.iter().copied().zip(0..).collect();
+    let mut edges: Vec<Vec<u32>> = vec![];
+    while let Some(&n) = nodes.get(edges.len()) {
+        let mut to = vec![];
+        for c in held_by_node(cx, held_by, n).0 {
+            // The `Proxy` class holds its target as an `any`, which may be what holds the proxy.
+            if matches!(c, Node::Class(d) if def_name(cx, d).as_deref() == Some(PROXY_CLASS)) {
+                return true;
+            }
+            to.push(*at.entry(c).or_insert_with(|| {
+                nodes.push(c);
+                nodes.len() as u32 - 1
+            }));
         }
-        // The `Proxy` class holds its target as an `any`, which may be what holds the proxy.
-        let hidden = c != CLOSURES && def_name(cx, c).as_deref() == Some(PROXY_CLASS);
-        if !open.insert(c) || hidden {
-            return true;
-        }
-        let (held, _) = held_classes(cx, held_by, c);
-        stack.push((c, held));
+        edges.push(to);
     }
-    false
+    let (of, count) = components(&edges);
+    let mut size = vec![0; count];
+    of.iter().for_each(|&c| size[c as usize] += 1);
+    (nodes.iter().zip(&edges).zip(0u32..)).any(|((n, to), i)| {
+        matches!(n, Node::Class(_)) && (size[of[i as usize] as usize] > 1 || to.contains(&i))
+    })
+}
+
+/// What `n` holds by a reference that a collection follows, and whether one may hold a dynamic
+/// value: a class's objects ([`held_classes`]), or what closures capture.
+fn held_by_node(cx: &Ctx, held_by: &Implementers, n: Node) -> (Vec<Node>, bool) {
+    let captured = &cx.lazy.live.captured;
+    match n {
+        Node::Class(d) => held_classes(cx, held_by, d),
+        Node::Closure(d) => {
+            let held = captured.get(&d).cloned().unwrap_or_default();
+            classes_in(cx, held_by, held)
+        }
+        Node::Fn(t) => {
+            let TyKind::FnPtr {
+                params, ret, rest, ..
+            } = cx.ty.kind(t)
+            else {
+                return (vec![], false);
+            };
+            let of = Shape::of(cx, params, *ret, *rest);
+            // One that comes out of an `any` may be any closure that went into one.
+            let any_fits = cx.lazy.live.functions_from_any;
+            let fits = |d: DefId| match &cx.defs[d.0 as usize] {
+                Some(Def::Fn(f)) => {
+                    // What it captures are parameters of its body too, not of its type.
+                    let captured = |p: &&Param| f.captures.iter().any(|c| c.inner == p.local);
+                    let own = f.params.iter().filter(|p| !captured(p));
+                    let own: Vec<TyId> = own.map(|p| p.ty).collect();
+                    Shape::of(cx, &own, f.ret, false).fits(&of)
+                }
+                _ => true,
+            };
+            let fitting = (captured.iter()).filter(|(&d, _)| any_fits || fits(d));
+            let held = fitting.flat_map(|(_, held)| held.iter().copied()).collect();
+            classes_in(cx, held_by, held)
+        }
+    }
 }
 
 /// The classes whose objects an object of exactly the class `d` may hold by a reference that a
 /// collection follows: those the types of its fields and of its base classes' name
 /// ([`classes_in`]), but for a `weak` field's, and whether one may hold a dynamic value. None for a
 /// class std marks `@acyclic()`, nor for what holds an error's `cause` in a program that gives none:
-/// every error class has that field, and its `unknown` may hold any object. A closure's are those of
-/// what live closures capture, but for the closures among it.
-fn held_classes(cx: &Ctx, held_by: &Implementers, d: DefId) -> (Vec<DefId>, bool) {
-    if d == CLOSURES {
-        let captured = cx.lazy.live.captured.iter().copied().collect();
-        let (mut held, dynamic) = classes_in(cx, held_by, captured);
-        held.retain(|&c| c != CLOSURES);
-        return (held, dynamic);
-    }
+/// every error class has that field, and its `unknown` may hold any object.
+fn held_classes(cx: &Ctx, held_by: &Implementers, d: DefId) -> (Vec<Node>, bool) {
     if crate::decorators::acyclic::marked(cx, d)
         || crate::names_cause::holds_no_written_cause(cx, d)
     {
@@ -191,8 +321,8 @@ fn held_classes(cx: &Ctx, held_by: &Implementers, d: DefId) -> (Vec<DefId>, bool
 /// The classes the types `todo` name, through arrays, options, tuples, maps, structs, unions, type
 /// arguments and what the values of an interface may be ([`Implementers`]); of a class named, its
 /// live subclasses too. And whether an `any` or `unknown` is among them, or an object that keeps
-/// one. A function value is named by [`CLOSURES`]. Not through a promise or a `shared` value.
-fn classes_in(cx: &Ctx, held_by: &Implementers, mut todo: Vec<TyId>) -> (Vec<DefId>, bool) {
+/// one. A function value is named by its type. Not through a promise or a `shared` value.
+fn classes_in(cx: &Ctx, held_by: &Implementers, mut todo: Vec<TyId>) -> (Vec<Node>, bool) {
     let (mut out, mut dynamic) = (vec![], false);
     let mut seen = FxHashSet::default();
     let mut parts = FxHashSet::default();
@@ -214,8 +344,12 @@ fn classes_in(cx: &Ctx, held_by: &Implementers, mut todo: Vec<TyId>) -> (Vec<Def
                 }
                 continue;
             }
-            TyKind::FnPtr { .. } | TyKind::Closure(_) => {
-                out.push(CLOSURES);
+            TyKind::FnPtr { .. } => {
+                out.push(Node::Fn(t));
+                continue;
+            }
+            TyKind::Closure(d) => {
+                out.push(Node::Closure(*d));
                 continue;
             }
             TyKind::Promise(..) | TyKind::Shared(_) => continue,
@@ -240,16 +374,16 @@ fn classes_in(cx: &Ctx, held_by: &Implementers, mut todo: Vec<TyId>) -> (Vec<Def
 /// Adds to `out` the class `c` and the program's live subclasses of it, which a value of its type
 /// may be. Not std's: an `Error` may be a `SuppressedError`, which holds two `any`s, in nearly every
 /// program, and none of std's makes a cycle by itself.
-fn with_subclasses(cx: &Ctx, c: DefId, out: &mut Vec<DefId>) {
-    let from = out.len();
-    out.push(c);
-    let mut at = from;
-    while at < out.len() {
-        let subclasses = cx.lazy.subclasses.get(&out[at]).into_iter().flatten();
-        out.extend(subclasses.filter(|&&s| {
+fn with_subclasses(cx: &Ctx, c: DefId, out: &mut Vec<Node>) {
+    let mut all = vec![c];
+    let mut at = 0;
+    while at < all.len() {
+        let subclasses = cx.lazy.subclasses.get(&all[at]).into_iter().flatten();
+        all.extend(subclasses.filter(|&&s| {
             cx.lazy.live.adts.contains(&s)
                 && cx.adt(s).is_some_and(|a| !cx.modules[a.module].is_std)
         }));
         at += 1;
     }
+    out.extend(all.into_iter().map(Node::Class));
 }
