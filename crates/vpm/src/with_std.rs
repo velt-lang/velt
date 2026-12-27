@@ -88,7 +88,7 @@ fn tested_in(
             false => WithStd::Refused("it is from another registry"),
         };
     };
-    let (url, tag) = url_and_tag(git);
+    let (url, tag, _) = parts(git);
     if url != plain(tested.repository) {
         return WithStd::Refused("it is from another repository");
     }
@@ -106,36 +106,83 @@ fn plain(url: &str) -> String {
     url.strip_suffix(".git").unwrap_or(url).to_ascii_lowercase()
 }
 
-/// The repository (as [`plain`] has it) and the tag of a lock's git source, after its `git+`.
-fn url_and_tag(git: &str) -> (String, Option<&str>) {
+/// The repository (as [`plain`] has it), the tag and the directory of a lock's git source, after its
+/// `git+`.
+fn parts(git: &str) -> (String, Option<&str>, Option<&str>) {
     let git = git.split('#').next().unwrap_or_default();
     let (url, how) = git.split_once('?').unwrap_or((git, ""));
-    let tag = how.split('&').find_map(|p| p.strip_prefix("tag="));
-    (plain(url), tag)
+    let of = |key: &str| how.split('&').find_map(|p| p.strip_prefix(key));
+    (plain(url), of("tag="), of("path="))
 }
 
-/// The tag a package of our repository is at, which the lock has from `source`, and the running
-/// velt's own release, when they are two: that velt may not take the package's code. `None` also for
-/// a velt that is no release.
-pub(crate) fn other_release(source: Option<&str>) -> Option<OtherRelease> {
-    let release = RELEASE.get().map_or("", String::as_str);
-    other_release_than(source?, release)
-}
+/// The packages of our repository that are released with this velt: the directories of `packages`.
+const RELEASED: &[&str] = &[
+    "cloudflare",
+    "gui",
+    "host-cloudflare",
+    "http-server",
+    "registry-conformance",
+    "registry-core",
+    "registry-server",
+    "velt-cli",
+    "velt-launcher",
+    "vpm",
+    "web",
+];
 
-/// What [`other_release`] says: two tags, `v1.2.3`.
+/// Those that an older release had there and that are published from [`DATABASES`] now: their
+/// directory then, and their name now.
+const MOVED: &[(&str, &str)] = &[
+    ("postgres", "velt/db/postgres"),
+    ("redis", "velt/db/redis"),
+    ("sqlite", "velt/db/sqlite"),
+];
+
+/// Where the packages of [`MOVED`] are.
+pub const DATABASES: &str = "https://github.com/velt-lang/db";
+
+/// A package of our repository at another release's tag than the running velt's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OtherRelease {
+    /// `v1.2.3`, as the running velt's.
     pub tag: String,
-    /// The running velt's.
     pub velt: String,
+    pub now: Now,
 }
 
-fn other_release_than(source: &str, release: &str) -> Option<OtherRelease> {
-    let (url, tag) = url_and_tag(source.strip_prefix("git+")?);
+/// Where the running velt's release has a package of an older one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Now {
+    /// At its own tag.
+    Released,
+    /// In [`DATABASES`], under this name.
+    Moved(&'static str),
+    /// Nowhere.
+    Gone,
+}
+
+/// The package `name`, which the lock has from `source`, when it is one of our repository at another
+/// release's tag than the running velt's own: that velt may not take its code. `None` also for a
+/// velt that is no release.
+pub(crate) fn other_release(name: &str, source: Option<&str>) -> Option<OtherRelease> {
+    let release = RELEASE.get().map_or("", String::as_str);
+    other_release_than(name, source?, release)
+}
+
+fn other_release_than(name: &str, source: &str, release: &str) -> Option<OtherRelease> {
+    let (url, tag, path) = parts(source.strip_prefix("git+")?);
     let tag = tag.filter(|t| url == plain(REPOSITORY) && !release.is_empty() && *t != release)?;
+    let directory = path.map_or(name, |p| p.strip_prefix("packages/").unwrap_or(p));
+    let moved = MOVED.iter().find(|(d, _)| *d == directory);
+    let now = match moved {
+        _ if RELEASED.contains(&directory) => Now::Released,
+        Some((_, name)) => Now::Moved(name),
+        None => Now::Gone,
+    };
     Some(OtherRelease {
         tag: tag.to_string(),
         velt: release.to_string(),
+        now,
     })
 }
 
@@ -178,7 +225,7 @@ mod tests {
     #[test]
     fn a_package_of_ours_at_another_tag_is_of_another_release() {
         let of = |source: &str, release: &str| {
-            other_release_than(source, release).map(|o| (o.tag, o.velt))
+            other_release_than("http-server", source, release).map(|o| (o.tag, o.velt))
         };
         let ours = "git+https://github.com/velt-lang/velt";
         let two = Some(("v0.6.0".to_string(), "v0.7.0".to_string()));
@@ -195,6 +242,38 @@ mod tests {
         ] {
             assert_eq!(of(&source, release), None, "{source} {release}");
         }
+    }
+
+    /// By its directory where the source has one: a package may be called anything.
+    #[test]
+    fn a_package_of_an_older_release_is_looked_for_in_this_one() {
+        let now = |name: &str, path: &str| {
+            let source = format!("git+{REPOSITORY}?tag=v0.6.0{path}#abc");
+            other_release_than(name, &source, "v0.7.0").unwrap().now
+        };
+        assert_eq!(now("server", "&path=packages/http-server"), Now::Released);
+        assert_eq!(now("http-server", ""), Now::Released);
+        assert_eq!(
+            now("x", "&path=packages/redis"),
+            Now::Moved("velt/db/redis")
+        );
+        assert_eq!(
+            now("web", "&path=packages/redis"),
+            Now::Moved("velt/db/redis")
+        );
+        assert_eq!(now("web", "&path=packages/registry-cloudflare"), Now::Gone);
+    }
+
+    #[test]
+    fn the_released_packages_are_those_of_this_repository() {
+        let packages = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
+        let mut there: Vec<String> = (std::fs::read_dir(packages).unwrap().flatten())
+            .filter(|e| e.path().join(crate::manifest::MANIFEST_FILE).is_file())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        there.sort();
+        assert_eq!(there, RELEASED, "RELEASED in crates/vpm/src/with_std.rs");
+        assert!(MOVED.iter().all(|(d, _)| !RELEASED.contains(d)));
     }
 
     /// Of a registry the published one, of a repository a release's tag.
