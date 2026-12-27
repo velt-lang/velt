@@ -260,35 +260,21 @@ fn a_warm_up_without_room_is_made_again() {
     assert!(err.contains("warm for this velt already"), "{err}");
 }
 
-/// Copies the files of `from` and its directories, but no tests, to `to`.
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
-        let (path, to) = (entry.path(), to.join(entry.file_name()));
-        match path.is_dir() {
-            true if entry.file_name() == "tests" => {}
-            true => copy_tree(&path, &to),
-            false => drop(std::fs::copy(&path, &to).unwrap()),
-        }
-    }
-}
-
-/// The warm-up's servers keep what another server's first build needs: that finds most of its
-/// functions, the way a program catches panics and the package it serves with included.
+/// The warm-up's server, which uses std alone, keeps what a first build of a server needs of std: that
+/// finds more than half of its functions. The rest are the package's that it serves with, which no
+/// toolchain has.
 #[test]
-fn a_server_s_first_build_finds_what_the_warm_up_s_servers_kept() {
+fn a_server_s_first_build_finds_what_the_warm_up_kept_of_std() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let (cache, share) = (dir.join("cache"), dir.join("toolchain/share/velt"));
-    let server = share.join("warm/server");
-    copy_tree(&repo.join("share/velt/warm/server"), &server);
     // One of them, for the time it takes.
-    for other in ["src/socket.velt", "src/text.velt"] {
-        std::fs::remove_file(server.join(other)).unwrap();
-    }
+    let users = share.join("warm/users");
+    std::fs::create_dir_all(&users).unwrap();
+    let server = repo.join("share/velt/warm/users/server.velt");
+    std::fs::copy(server, users.join("server.velt")).unwrap();
     let package = repo.join("packages/http-server");
-    copy_tree(&package, &dir.join("toolchain/packages/http-server"));
     let app = dir.join("app");
     std::fs::create_dir_all(&app).unwrap();
     let package = package.canonicalize().unwrap();
@@ -320,5 +306,5 @@ fn a_server_s_first_build_finds_what_the_warm_up_s_servers_kept() {
     let counts = counts.and_then(|(before, _)| before.rsplit_once('(')?.1.split_once(" of "));
     let (found, all) = counts.unwrap_or_else(|| panic!("no counts: {built}"));
     let (found, all): (usize, usize) = (found.parse().unwrap(), all.parse().unwrap());
-    assert!(found * 100 >= all * 85, "{found} of {all}: {built}");
+    assert!(found * 100 >= all * 55, "{found} of {all}: {built}");
 }
