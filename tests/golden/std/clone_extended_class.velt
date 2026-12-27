@@ -1,0 +1,23 @@
+// `clone()` of a value whose class holds only a number, of a class that extends it and refers to
+// itself: the copy is a ring of its own.
+class Tagged {
+  readonly id: number = 1;
+}
+
+class Linked extends Tagged {
+  next: Linked | null = null;
+  value: number = 0;
+}
+
+function tagged(): Tagged {
+  const l = new Linked();
+  l.next = l;
+  return l;
+}
+
+const t = tagged();
+const copy = t.clone();
+if (copy instanceof Linked && t instanceof Linked) {
+  copy.value = 3;
+  console.log(copy.id, copy.next === copy, copy.next === t, t.value);
+}

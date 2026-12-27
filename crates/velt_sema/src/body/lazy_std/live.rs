@@ -51,6 +51,7 @@ pub use collections::ANY_COLLECTIONS;
 pub(crate) use own_json::{program_notes, OWN_JSON_MODULE};
 pub use own_json::{FN_METHODS, OWN_TO_JSON};
 use std_uses::note_std_uses;
+pub(in crate::body::lazy_std) use walk::note_extended;
 
 /// The live set of one check.
 #[derive(Clone, Default)]
@@ -75,9 +76,9 @@ pub(crate) struct Live {
     /// The methods of the implementations (`Ctx::impls`), as of `impl_methods_of` of them.
     impl_methods: FxHashSet<DefId>,
     impl_methods_of: usize,
-    /// The implementations, `all_methods` and `texts_generic` when
+    /// The implementations and the names the program writes, `all_methods` and `texts_generic` when
     /// [`class_methods::open_methods`] last ran.
-    methods_opened: Option<(usize, bool, bool, bool)>,
+    methods_opened: Option<((usize, usize), bool, bool, bool)>,
     /// The operand types of the text conversions in live code ([`class_methods::note_texts`]).
     text_types: FxHashSet<TyId>,
     /// One of them holds a type parameter: every class's `toString()` is live.

@@ -1,0 +1,8 @@
+example.com 8080
+http: ?c=1
+{"u":"http://user:pw@example.com:8080/a/b?c=1#d"} http://user:pw@example.com:8080/a/b?c=1#d
+http://a.b
+Errorlocal
+2024 3 2
+1,0
+2 1

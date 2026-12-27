@@ -6,8 +6,8 @@
 //! unit goes through more of what a hook of the language might run. So each has its own limits.
 //!
 //! Before the first, the program's load tells what it can ([`uses_much`]), and again after an edit
-//! that brings the first regular expression or takes the last away: most of what these programs use
-//! comes with it.
+//! that brings the first of what they are told by or takes the last away: most of what these programs
+//! use comes with it.
 
 use velt_loader::Loaded;
 use velt_syntax::ast;
@@ -77,8 +77,10 @@ impl Used {
 }
 
 /// Has the code of `loaded` outside std what brings many functions of std into every program that
-/// has it: a regular expression, or for a build, which takes in what a check knows without looking,
-/// `JSON.parse` or `JSON.stringify`?
+/// has it: for a check a regular expression, for a build, which takes in what a check knows without
+/// looking, `JSON.parse` or `JSON.stringify`? A build finds the engine of regular expressions
+/// compiled, and `RegExp`'s own functions are few: a `replace` of one takes 140 ms whole after an
+/// edit, 181 by the unit (#7066).
 pub(super) fn uses_much(check_only: bool, loaded: &Loaded) -> bool {
     struct Much {
         json: bool,
@@ -88,7 +90,7 @@ pub(super) fn uses_much(check_only: bool, loaded: &Loaded) -> bool {
         fn expr(&mut self, e: &'a ast::Expr) {
             self.found |= match &e.kind {
                 // What the parser makes of `/ab+c/` too.
-                ast::ExprKind::New { class, .. } => match &class.kind {
+                ast::ExprKind::New { class, .. } if !self.json => match &class.kind {
                     ast::TypeExprKind::Named { path, .. } => {
                         matches!(path.as_slice(), [id] if id.name == "RegExp")
                     }
@@ -112,7 +114,7 @@ pub(super) fn uses_much(check_only: bool, loaded: &Loaded) -> bool {
     much.found
 }
 
-/// [`uses_much`] by the `text` of the program's root file alone. A `/` where a value starts, and no
+/// [`uses_much`] by the `text` of the program's root file alone. For a check, a `/` where a value starts, and no
 /// comment, is taken for a regular expression.
 pub(super) fn names_much(check_only: bool, text: &str) -> bool {
     let json = || {
@@ -120,7 +122,10 @@ pub(super) fn names_much(check_only: bool, text: &str) -> bool {
             .iter()
             .any(|w| text.contains(w))
     };
-    text.contains("new RegExp") || !check_only && json() || has_regex(text.as_bytes())
+    match check_only {
+        true => text.contains("new RegExp") || has_regex(text.as_bytes()),
+        false => json(),
+    }
 }
 
 fn has_regex(text: &[u8]) -> bool {
