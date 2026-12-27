@@ -16,7 +16,8 @@ from rare_plan import inputs
 from build import root
 
 node = "_V3stdP4langP5hooksP11sched__nodeN8nodePoll"
-folder = root / "weak"
+compact = os.getenv("SIZE_COLD") == "1"
+folder = root / ("weak-size" if compact else "weak")
 folder.mkdir(exist_ok=True)
 
 
@@ -77,6 +78,21 @@ def prepare():
             return re.sub(r"^define (?:internal |dso_local |hidden )", "define weak hidden ", s)
         return s
     data = imports.definition.sub(fallback, data)
+    if compact:
+        # Keep clang at -O3. Only the marked definitions get a size attribute.
+        def size_mark(m):
+            line = m[0]
+            if not re.search(r"\b(cold|noinline)\b", line):
+                return line
+            return re.sub(r"(?= personality | \{$)", " optsize", line, count=1)
+        data, n = re.subn(r"^define .*\{$", size_mark, data, flags=re.M)
+        assert n and "minsize" not in data
+        for line in data.splitlines():
+            if line.startswith("define "):
+                assert (" optsize" in line) == bool(re.search(r"\b(cold|noinline)\b", line)), line
+        original = (root / "weak/sections.ll").read_text()
+        assert data.replace(" optsize", "") == original.split("\n@object_node_address =")[0]
+        print("optsize definitions", data.count(" optsize"), flush=True)
     data += f'\n@object_node_address = hidden constant ptr @"{node}"\n'
     (folder/"sections.ll").write_text(data)
     args = source.with_suffix(".args").read_text().split()
@@ -96,7 +112,7 @@ def abi(header):
 
 
 def plan(name):
-    dest = root / "weak-cut" / name
+    dest = root / ("size-cut" if compact else "weak-cut") / name
     dest.mkdir(parents=True, exist_ok=True)
     values = rare_source.proof(name)
     assert not any(values[k] for k in ["isolates", "catchesPanics", *rare_source.test_only])

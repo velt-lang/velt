@@ -87,10 +87,82 @@ The test checks the ELF symbols and addresses in this link. Other targets
 would need their own checks. No change to the default release build is
 proposed. The trial stopped at 187397 lines, over the 150000 limit and
 over the 3% size limit. The earlier six run rows do not apply to this cut.
-No further run-speed, full async or front-end measurements were taken.
+Only readFile was measured with the weak object at -O3 throughout.
 
 ```sh
 python3 weak.py object readfile
 CUT_DIR=weak-cut RARE_OUT=final-cut python3 rare_run.py readfile
 python3 check_weak.py readfile
+```
+
+## Optimizing marked functions for size
+
+The last comparison added `optsize` to 524 cold or noinline definitions
+in the plain weak object. Clang still ran at -O3, including for large
+unmarked functions. The script checks that stripping the added attributes
+reproduces the earlier definitions and that no function has `minsize`.
+The object was 1848272 bytes (486701 gzipped).
+
+| readFile, first release build | Base | Trial | Change |
+|---|---:|---:|---:|
+| Lines passed to clang | 337193 | 187397 | −44.42% |
+| User instructions, including children | 24875304929 | 16179984862 | −34.956% |
+| File bytes | 483504 | 547056 | +13.144% |
+| .text bytes | 366101 | 413413 | +12.923% |
+
+The same 196 functions moved. The first build used the hardware counter
+with a warm home and the pinned Zig. For comparison, 0.6.0 used 694293121
+instructions. All seven outputs matched the ordinary release build.
+
+| Cachegrind, one worker | Base Ir | Trial Ir | Change | File bytes, base → trial | .text bytes, base → trial |
+|---|---:|---:|---:|---:|---:|
+| fanout_all | 312908590 | 315976622 | +0.980% | 446544 → 537232 | 329365 → 399141 |
+| inline_all_await_element | 58198288 | 58312453 | +0.196% | 438736 → 517272 | 323669 → 383125 |
+| all_small_runtime | 1632904062 | 1681916664 | +3.002% | 463768 → 552992 | 344469 → 412453 |
+| all_converted_first | 1050440247 | 1090952825 | +3.857% | 471960 → 560864 | 351253 → 418917 |
+| all_started | 759602942 | 788416447 | +3.793% | 462096 → 554384 | 343317 → 414117 |
+| chan_wake | 957431152 | 953671040 | −0.393% | 429200 → 514128 | 323221 → 388005 |
+
+[Full counts](sizes-final.csv) include size changes and remaining IR lines.
+Every file and code section grew by more than 3%. Three run counts also
+exceeded 3%, including all_small_runtime before rounding. This rules out
+shipping this object. The experiment ended here without a clock comparison,
+a wider async run or a change to release defaults.
+
+### Largest positive symbol deltas in readFile
+
+| Function | Added bytes | Only reached through facts absent in readFile |
+|---|---:|---|
+| sched_run.turnsPoll_LA | 2642 | yes |
+| sched_order.step_LA | 2037 | yes |
+| ffi/read.readCString | 1734 | no |
+| velt_obj string/concat.concat | 1627 | no |
+| sched_node_handed.tryDecide_LA | 1507 | yes |
+| sched_node.start_LA | 1435 | no |
+| sched_node_handed.decide_LA | 1291 | yes |
+| string/two_way.rfindTwoWay | 1239 | no |
+| sched_order_pass.peek | 1189 | yes |
+| velt_obj string/positions.unitToByteWide | 1101 | no |
+
+The symbol comparison uses unstripped relinks. The saved base relink
+follows the print edit and reuses the same library units. Symbol sizes
+exclude padding, and decreases elsewhere offset some of these increases.
+The last column describes static reachability. Start with unresolved
+references in the program objects, omit definitions supplied by the
+program and traverse references in the scheduler IR. Repeat with fact
+reads replaced by their program values (only `inputInPoll` is true).
+Both traversals follow mem2reg, SCCP, simplifycfg and ADCE. A symbol
+that drops out in the second traversal contributes code because the
+separately compiled scheduler cannot fold that fact.
+
+Run after the weak comparison above.
+
+```sh
+export SIZE_COLD=1 RARE_OUT=size-result CUT_DIR=size-cut
+cases="readfile fanout_all inline_all_await_element all_small_runtime all_converted_first all_started chan_wake"
+python3 weak.py object $cases
+python3 rare_run.py $cases
+python3 size_report.py
+python3 size_report.py growth
+python3 size_reach.py
 ```
