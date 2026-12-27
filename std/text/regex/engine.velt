@@ -6,7 +6,8 @@
 // Positions in a subject are byte offsets, as the matchers have them, but where a search starts,
 // which is the program's: a UTF-16 code unit.
 
-import { arrayWithCapacity, slotForget } from "velt/lang/intrinsics";
+import { arrayWithCapacity, slotForget, strByteLen, strLen } from "velt/lang/intrinsics";
+import { byteSlice } from "velt/lang/string/byte_slice";
 import {
   blockOf,
   copyOf,
@@ -104,6 +105,10 @@ export function regexUnit(s: string, at: u64): u64 {
 
 /** The text of `s` between the positions at bytes `from` and `to`. */
 export function regexText(s: string, from: u64, to: u64): string {
+  if (strLen(s) == strByteLen(s)) {
+    // ASCII: any byte is a character's start, and a unit.
+    return byteSlice(s, from, to, to - from);
+  }
   return textOf(s, from as usize, to as usize);
 }
 
