@@ -213,7 +213,7 @@ fn two_types_are_spelled_alike_only_when_they_are_one() {
 fn texts_that_ran_together_are_told_apart() {
     let src = "function f(a: (number | string)[], b: number | string[], c: (() => number) | string,
   d: () => number | string, e: { a: number; b: string }, g: { \"a: f64; b\": string },
-  h: (() => number)[], i: () => number[]): void {}
+  h: (() => number)[], i: () => number[], j: (<T>(x: T) => T)[], k: <T>(x: T) => T[]): void {}
 ";
     check_pairs(src);
     spelled(src, |_, all| {
@@ -223,6 +223,8 @@ fn texts_that_ran_together_are_told_apart() {
             "f64 | string[]",
             "{ a: f64; b: string }",
             "{ \"a: f64; b\": string }",
+            "dyn (<T>(T) => T)[]",
+            "dyn (<T>(T) => T[])",
         ] {
             assert!(texts.contains(&t), "{t} in {texts:#?}");
         }

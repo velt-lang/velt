@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use asked_codes::{add, wrong, Codes};
 
-const PROGRAMS: [(&str, &str); 15] = [
+const PROGRAMS: [(&str, &str); 17] = [
     (
         "plain",
         "const xs = [\"b\", \"a\"];\nxs.sort();\nconsole.log(xs.join(), new Map([[1, xs]]).size);\n",
@@ -127,6 +127,15 @@ console.log(all_a(b, b.inner), all_b(b, b.inner), c.inner.v, seen);
     (
         "cycle",
         "class Part { next: Part | null = null; names: string[] = [\"b\", \"a\"]; }\nconst p = new Part();\np.next = new Part();\np.next.next = p;\nconsole.log(p.names.sort().join(), new Map([[1, [\"a\"]]]).size, `${1.5}`, parseFloat(\"2.5\"));\n",
+    ),
+    // An array of generic functions, and a generic function that gives an array.
+    (
+        "generic_fns",
+        "type Id = <T>(x: T) => T;\nconst id: Id = (x) => x;\nfunction ids(): Id[] { return [id, id]; }\nconsole.log(ids().length, ids()[1](2));\n",
+    ),
+    (
+        "generic_fn_of_array",
+        "type Wrap = <T>(x: T) => T[];\nclass Kept { constructor(public w: Wrap) {} }\nconst make = (): Kept => new Kept((x) => [x]);\nconsole.log(make().w(1).length);\n",
     ),
     // One type written as JSON by the program's first generated function, and by its second.
     ("json", "console.log(JSON.stringify([[1, 2], [3]]));\n"),
