@@ -1,0 +1,113 @@
+0.6.0 a warm-up alone: 8.0 s, then background 0.0 s
+0.6.0 a warm-up alone: 7.7 s, then background 0.0 s
+0.6.0 the warmed home: 16 MB; 494 files
+0.6.0 warmed in 7.5 s, then background 0.0 s; files over 20 MB: [] said: velt: warmed the build cache with 20 programs in 7.5s / 
+0.6.0b a warm-up alone: 7.6 s, then background 0.0 s
+0.6.0b a warm-up alone: 7.6 s, then background 0.0 s
+0.6.0b the warmed home: 16 MB; 494 files
+0.6.0b warmed in 7.5 s, then background 0.0 s; files over 20 MB: [] said: velt: warmed the build cache with 20 programs in 7.5s / 
+base a warm-up alone: 5.6 s, then background 2.4 s
+base a warm-up alone: 5.4 s, then background 2.0 s
+base the warmed home: 41 MB; 1520 files
+base warmed in 5.3 s, then background 2.2 s; files over 20 MB: [('.velt/build-cache/v5/std-unit/own/7116e1fc51abeb13-e6679a5b8f4e3120c03d91cef3f0c972.unit', 26872471)] said: velt: std's unit is on disk (0.1s) / velt: warmed the build cache with 20 programs in 5.2s / 
+head a warm-up alone: 6.4 s, then background 1.2 s
+head a warm-up alone: 6.3 s, then background 1.2 s
+head the warmed home: 42 MB; 1533 files
+head warmed in 6.4 s, then background 1.2 s; files over 20 MB: [('.velt/build-cache/v5/std-unit/own/1b5020b94212b6a1-e6679a5b8f4e3120c03d91cef3f0c972.unit', 26873462)] said: velt: std's unit is on disk (0.1s) / velt: warmed the build cache with 20 programs in 6.3s / 
+regex-serverfirst build, warmed home          0.6.0   564.1 (545.8..568.8)   0.6.0b   563.2 (540.2..579.8)   base   650.1 (625.6..689.8)   head   504.2 (488.5..522.5)
+regex-server  velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+regex-serverfirst edit                        0.6.0   524.1 (505.9..541.7)   0.6.0b   513.4 (503.2..549.1)   base   494.6 (475.4..527.7)   head   482.3 (475.2..505.1)
+regex-server  background work done after, s   0.6.0     1.5 (1.5..1.5)   0.6.0b     1.5 (1.5..1.5)   base     1.6 (1.5..1.6)   head     1.4 (1.4..1.4)
+regex-serversecond edit                       0.6.0   515.5 (498.0..523.5)   0.6.0b   493.8 (483.0..528.8)   base   489.5 (469.4..506.4)   head   481.1 (456.0..491.1)
+regex-server  by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     1.0 (1.0..1.0)   head     1.0 (1.0..1.0)
+log-server first build, warmed home          0.6.0   615.7 (586.6..634.7)   0.6.0b   610.3 (571.2..618.1)   base   711.9 (654.3..768.6)   head   555.1 (509.9..591.3)
+log-server   velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+log-server first edit                        0.6.0   553.4 (519.2..576.2)   0.6.0b   544.2 (510.1..579.4)   base   549.1 (489.4..584.3)   head   528.8 (499.9..571.4)
+log-server   background work done after, s   0.6.0     1.6 (1.5..1.6)   0.6.0b     1.6 (1.5..1.6)   base     1.7 (1.6..1.8)   head     1.5 (1.4..1.6)
+log-server second edit                       0.6.0   540.5 (511.1..593.9)   0.6.0b   555.1 (509.0..581.6)   base   536.7 (489.1..573.7)   head   517.3 (494.0..560.6)
+log-server   by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     1.0 (1.0..1.0)   head     1.0 (1.0..1.0)
+http_hello first build, warmed home          0.6.0   577.2 (545.7..599.2)   0.6.0b   568.0 (549.2..585.7)   base   522.6 (489.0..536.9)   head   475.5 (445.8..488.6)
+http_hello   velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+http_hello first edit                        0.6.0   516.5 (493.9..533.0)   0.6.0b   517.7 (498.7..555.3)   base   460.1 (424.4..474.1)   head   458.9 (429.6..474.1)
+http_hello   background work done after, s   0.6.0     1.5 (1.5..1.5)   0.6.0b     1.5 (1.5..1.5)   base     1.4 (1.3..1.4)   head     1.3 (1.3..1.4)
+http_hello second edit                       0.6.0   517.8 (492.6..541.9)   0.6.0b   524.4 (488.7..544.8)   base   460.2 (432.0..476.5)   head   441.5 (420.4..463.2)
+http_hello   by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     1.0 (1.0..1.0)   head     1.0 (1.0..1.0)
+todo-api   first build, warmed home          0.6.0   598.9 (568.2..623.0)   0.6.0b   588.4 (572.3..609.0)   base   575.6 (555.8..604.9)   head   525.2 (508.6..559.6)
+todo-api     velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+todo-api   first edit                        0.6.0   532.9 (507.4..568.1)   0.6.0b   526.4 (510.3..548.3)   base   479.5 (467.6..507.2)   head   478.8 (471.6..501.2)
+todo-api     background work done after, s   0.6.0     1.6 (1.5..1.6)   0.6.0b     1.5 (1.5..1.5)   base     1.5 (1.4..1.5)   head     1.4 (1.4..1.5)
+todo-api   second edit                       0.6.0   525.9 (514.3..554.9)   0.6.0b   520.7 (504.2..543.4)   base   473.9 (462.3..489.2)   head   474.5 (454.0..493.8)
+todo-api     by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     1.0 (1.0..1.0)   head     1.0 (1.0..1.0)
+echo-serverfirst build, warmed home          0.6.0   638.3 (611.8..651.9)   0.6.0b   630.8 (596.0..664.8)   base   614.1 (594.3..650.3)   head   617.5 (600.4..638.2)
+echo-server  velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     1.0 (1.0..1.0)   head     1.0 (1.0..1.0)
+echo-serverfirst edit                        0.6.0   592.3 (555.3..610.4)   0.6.0b   586.9 (547.8..621.4)   base   575.9 (554.9..615.3)   head   574.8 (546.5..611.1)
+echo-server  background work done after, s   0.6.0     1.2 (1.2..1.3)   0.6.0b     1.2 (1.1..1.3)   base     3.8 (3.6..4.3)   head     3.8 (3.6..4.2)
+echo-serversecond edit                       0.6.0   589.9 (561.6..630.5)   0.6.0b   588.6 (556.8..640.7)   base   441.3 (429.8..485.5)   head   447.1 (425.9..461.2)
+echo-server  by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     1.0 (1.0..1.0)   head     1.0 (1.0..1.0)
+hello      first build, warmed home          0.6.0    87.5 (76.0..111.2)   0.6.0b    87.9 (72.4..105.4)   base    67.2 (62.8..74.0)   head    64.5 (58.4..71.4)
+hello        velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+hello      first edit                        0.6.0    81.4 (73.7..93.4)   0.6.0b    77.6 (73.0..105.6)   base    60.1 (58.4..62.9)   head    57.5 (55.5..59.5)
+hello        background work done after, s   0.6.0     0.2 (0.2..0.2)   0.6.0b     0.2 (0.2..0.2)   base     0.1 (0.1..0.1)   head     0.1 (0.1..0.1)
+hello      second edit                       0.6.0    83.4 (63.5..91.5)   0.6.0b    83.4 (67.5..91.5)   base    58.3 (55.4..59.5)   head    56.5 (52.7..58.7)
+hello        by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+wordfreq   first build, warmed home          0.6.0   106.6 (94.3..110.4)   0.6.0b   105.6 (93.4..115.3)   base   139.4 (134.9..144.9)   head   136.9 (134.2..198.5)
+wordfreq     velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+wordfreq   first edit                        0.6.0    99.2 (90.1..111.6)   0.6.0b   103.0 (86.6..103.5)   base   119.1 (110.5..122.0)   head   116.1 (108.3..145.2)
+wordfreq     background work done after, s   0.6.0     0.2 (0.2..0.2)   0.6.0b     0.2 (0.2..0.2)   base     0.3 (0.3..0.3)   head     0.3 (0.2..0.4)
+wordfreq   second edit                       0.6.0    99.8 (91.0..128.1)   0.6.0b    95.5 (91.4..108.1)   base   116.1 (109.0..120.7)   head   116.9 (109.2..197.3)
+wordfreq     by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+regex      first build, warmed home          0.6.0    96.1 (89.4..108.6)   0.6.0b    91.4 (88.7..112.8)   base   179.7 (174.4..186.1)   head   173.4 (171.2..178.4)
+regex        velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+regex      first edit                        0.6.0    88.6 (84.0..100.6)   0.6.0b    95.8 (85.0..101.0)   base   156.0 (153.0..159.0)   head   152.6 (149.8..155.4)
+regex        background work done after, s   0.6.0     0.2 (0.2..0.2)   0.6.0b     0.2 (0.2..0.2)   base     0.3 (0.3..0.3)   head     0.3 (0.3..0.3)
+regex      second edit                       0.6.0    94.9 (86.0..100.1)   0.6.0b    90.0 (84.4..106.5)   base   156.3 (153.2..173.9)   head   153.7 (148.5..157.2)
+regex        by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     1.0 (1.0..1.0)   head     1.0 (1.0..1.0)
+regex-server first build base unit loaded: {'26872471': 9}
+regex-server at once base unit loaded: {'26872471': 9}
+regex-server after base unit loaded: {'26872471': 9}
+regex-server first build head unit loaded: {'26873462': 9}
+regex-server at once head unit loaded: {'26873462': 9}
+regex-server after head unit loaded: {'26873462': 9}
+log-server first build base unit loaded: {'26872471': 9}
+log-server at once base unit loaded: {'26872471': 9}
+log-server after base unit loaded: {'26872471': 9}
+log-server first build head unit loaded: {'26873462': 9}
+log-server at once head unit loaded: {'26873462': 9}
+log-server after head unit loaded: {'26873462': 9}
+http_hello first build base unit loaded: {'26872471': 9}
+http_hello at once base unit loaded: {'26872471': 9}
+http_hello after base unit loaded: {'26872471': 9}
+http_hello first build head unit loaded: {'26873462': 9}
+http_hello at once head unit loaded: {'26873462': 9}
+http_hello after head unit loaded: {'26873462': 9}
+todo-api first build base unit loaded: {'26872471': 9}
+todo-api at once base unit loaded: {'26872471': 9}
+todo-api after base unit loaded: {'26872471': 9}
+todo-api first build head unit loaded: {'26873462': 9}
+todo-api at once head unit loaded: {'26873462': 9}
+todo-api after head unit loaded: {'26873462': 9}
+echo-server first build base unit loaded: {'25545498 no-package-unit': 9}
+echo-server at once base unit loaded: {'25545498 no-package-unit': 9}
+echo-server after base unit loaded: {'26885162': 9}
+echo-server first build head unit loaded: {'25546471 no-package-unit': 9}
+echo-server at once head unit loaded: {'25546471 no-package-unit': 9}
+echo-server after head unit loaded: {'26886142': 9}
+hello first build base unit loaded: {'none': 9}
+hello at once base unit loaded: {'none': 9}
+hello after base unit loaded: {'none': 9}
+hello first build head unit loaded: {'none': 9}
+hello at once head unit loaded: {'none': 9}
+hello after head unit loaded: {'none': 9}
+wordfreq first build base unit loaded: {'none': 9}
+wordfreq at once base unit loaded: {'none': 9}
+wordfreq after base unit loaded: {'none': 9}
+wordfreq first build head unit loaded: {'none': 9}
+wordfreq at once head unit loaded: {'none': 9}
+wordfreq after head unit loaded: {'none': 9}
+regex first build base unit loaded: {'25545498': 9}
+regex at once base unit loaded: {'25545498': 9}
+regex after base unit loaded: {'25545498': 9}
+regex first build head unit loaded: {'25546471': 9}
+regex at once head unit loaded: {'25546471': 9}
+regex after head unit loaded: {'25546471': 9}
+FIRST5END

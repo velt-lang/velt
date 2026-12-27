@@ -1,0 +1,41 @@
+0.6.0 a warm-up alone: 8.3 s, then background 0.0 s
+0.6.0 a warm-up alone: 8.2 s, then background 0.0 s
+0.6.0 the warmed home: 16 MB; 494 files
+0.6.0 warmed in 8.3 s, then background 0.0 s; files over 20 MB: [] said: velt: warmed the build cache with 20 programs in 8.3s / 
+0.6.0b a warm-up alone: 8.2 s, then background 0.0 s
+0.6.0b a warm-up alone: 8.2 s, then background 0.0 s
+0.6.0b the warmed home: 16 MB; 494 files
+0.6.0b warmed in 8.2 s, then background 0.0 s; files over 20 MB: [] said: velt: warmed the build cache with 20 programs in 8.2s / 
+base a warm-up alone: 5.5 s, then background 2.8 s
+base a warm-up alone: 5.6 s, then background 2.6 s
+base the warmed home: 40 MB; 1520 files
+base warmed in 5.6 s, then background 2.8 s; files over 20 MB: [('.velt/build-cache/v5/std-unit/own/7116e1fc51abeb13-e6679a5b8f4e3120c03d91cef3f0c972.unit', 26872471)] said: velt: std's unit is on disk (0.1s) / velt: warmed the build cache with 20 programs in 5.4s / 
+head a warm-up alone: 6.8 s, then background 1.8 s
+head a warm-up alone: 6.6 s, then background 1.8 s
+head the warmed home: 42 MB; 1533 files
+head warmed in 6.8 s, then background 1.6 s; files over 20 MB: [('.velt/build-cache/v5/std-unit/own/1b5020b94212b6a1-e6679a5b8f4e3120c03d91cef3f0c972.unit', 26873462)] said: velt: std's unit is on disk (0.1s) / velt: warmed the build cache with 20 programs in 6.6s / 
+state-serverfirst build, warmed home          0.6.0   654.2 (638.5..666.4)   0.6.0b   658.1 (633.0..689.4)   base   556.0 (532.2..582.7)   head   575.1 (567.1..597.5)
+state-server  velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+state-serverfirst edit                        0.6.0   610.6 (576.5..635.2)   0.6.0b   602.4 (573.6..622.9)   base   488.6 (465.4..505.1)   head   489.2 (476.1..514.0)
+state-server  background work done after, s   0.6.0     1.3 (1.2..1.3)   0.6.0b     1.3 (1.2..1.3)   base     1.0 (1.0..1.1)   head     1.1 (1.0..1.1)
+state-serversecond edit                       0.6.0   605.2 (585.9..622.0)   0.6.0b   602.2 (578.7..623.9)   base   487.9 (469.8..500.8)   head   480.2 (467.2..502.3)
+state-server  by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     1.0 (1.0..1.0)   head     1.0 (1.0..1.0)
+proxy-serverfirst build, warmed home          0.6.0   728.9 (711.1..734.5)   0.6.0b   728.9 (716.3..766.0)   base   752.3 (689.7..774.9)   head   762.9 (726.2..771.4)
+proxy-server  velt processes left after it    0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     0.0 (0.0..0.0)   head     0.0 (0.0..0.0)
+proxy-serverfirst edit                        0.6.0   665.4 (646.6..683.3)   0.6.0b   672.0 (645.4..699.3)   base   615.6 (596.1..658.7)   head   619.7 (592.3..653.7)
+proxy-server  background work done after, s   0.6.0     1.4 (1.4..1.4)   0.6.0b     1.4 (1.4..1.5)   base     1.4 (1.3..1.4)   head     1.4 (1.3..1.4)
+proxy-serversecond edit                       0.6.0   670.2 (640.9..682.6)   0.6.0b   674.6 (652.5..778.6)   base   613.3 (594.8..665.9)   head   617.3 (602.4..637.1)
+proxy-server  by a unit from disk             0.6.0     0.0 (0.0..0.0)   0.6.0b     0.0 (0.0..0.0)   base     1.0 (1.0..1.0)   head     1.0 (1.0..1.0)
+state-server first build base unit loaded: {'26872471': 9}
+state-server at once base unit loaded: {'26872471': 9}
+state-server after base unit loaded: {'26872471': 9}
+state-server first build head unit loaded: {'26873462': 9}
+state-server at once head unit loaded: {'26873462': 9}
+state-server after head unit loaded: {'26873462': 9}
+proxy-server first build base unit loaded: {'26872471': 9}
+proxy-server at once base unit loaded: {'26872471': 9}
+proxy-server after base unit loaded: {'26872471': 9}
+proxy-server first build head unit loaded: {'26873462': 9}
+proxy-server at once head unit loaded: {'26873462': 9}
+proxy-server after head unit loaded: {'26873462': 9}
+FIRST5END

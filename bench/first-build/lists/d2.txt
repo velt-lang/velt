@@ -1,0 +1,10 @@
+http_hello   first build   0.6.0    580 (552..592)  0.6.0b    557 (539..580)  main    699 (684..707)  mainoff    679 (668..705)
+http_hello   first edit    0.6.0    523 (499..526)  0.6.0b    505 (501..529)  main    443 (433..452)  mainoff    554 (533..569)
+http_hello   second edit   0.6.0    510 (506..532)  0.6.0b    518 (498..533)  main    444 (437..447)  mainoff    542 (527..555)
+regex-server first build   0.6.0    586 (553..627)  0.6.0b    583 (557..603)  main    847 (826..965)  mainoff    836 (809..847)
+regex-server first edit    0.6.0    544 (511..561)  0.6.0b    531 (511..558)  main    501 (496..503)  mainoff    600 (589..634)
+regex-server second edit   0.6.0    542 (525..561)  0.6.0b    530 (507..558)  main    494 (489..505)  mainoff    602 (583..640)
+todo-api     first build   0.6.0    599 (573..607)  0.6.0b    606 (583..628)  main    741 (722..789)  mainoff    746 (732..789)
+todo-api     first edit    0.6.0    536 (527..542)  0.6.0b    522 (518..561)  main    486 (454..504)  mainoff    594 (561..733)
+todo-api     second edit   0.6.0    527 (511..578)  0.6.0b    534 (526..558)  main    472 (455..502)  mainoff    592 (563..676)
+D2END

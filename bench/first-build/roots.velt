@@ -1,0 +1,33 @@
+// What velt could make up by itself from the exports of http-server: each function as a value.
+import {
+  contentType,
+  evaluateConditions,
+  ifRangeMatches,
+  isUpgradeRequest,
+  parseRange,
+  resolveUnder,
+  serve,
+  serveFile,
+  serveHttp,
+  upgradeConnection,
+} from "http-server";
+import { acceptWebSocket, isWebSocketRequest, upgradeWebSocket } from "http-server/websocket";
+
+function main() {
+  const roots: any[] = [
+    contentType,
+    evaluateConditions,
+    ifRangeMatches,
+    isUpgradeRequest,
+    parseRange,
+    resolveUnder,
+    serve,
+    serveFile,
+    serveHttp,
+    upgradeConnection,
+    acceptWebSocket,
+    isWebSocketRequest,
+    upgradeWebSocket,
+  ];
+  console.log(roots.length);
+}

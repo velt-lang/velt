@@ -1,0 +1,35 @@
+// A server that keeps its visitors in an object of its own, which each request changes.
+import { serve } from "http-server";
+
+class Visit {
+  constructor(public name: string, public times: number) {}
+}
+
+class Visits {
+  all: Visit[] = [];
+  last: Visit | null = null;
+
+  seen(name: string): Visit {
+    for (const v of this.all) {
+      if (v.name == name) {
+        v.times += 1;
+        this.last = v;
+        return v;
+      }
+    }
+    const v = new Visit(name.clone(), 1);
+    this.all.push(v);
+    this.last = v;
+    return v;
+  }
+}
+
+async function main() {
+  const visits = shared(new Mutex(new Visits()));
+  const server = await serve({ port: 8073 }, async (req: Request): Promise<Response> => {
+    const name = new URL(req.url).pathname.slice(1);
+    const times = visits.with((v) => v.seen(name).times);
+    return Response.json({ name, times });
+  });
+  console.log(`listening on http://127.0.0.1:${server.port}`);
+}
