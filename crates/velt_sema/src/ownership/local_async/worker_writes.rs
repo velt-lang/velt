@@ -118,7 +118,12 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     let of_types: FxHashSet<DefId> = installed.iter().map(|x| x.closure).collect();
     let mut roots: Vec<DefId> = installed.iter().map(|x| x.closure).collect();
     // A library's own calls run what it installed: the methods of an object it was given.
-    roots.extend(spawn_on_runs(cx, &lits, values.iter().any(|x| x.object)));
+    let spawned = spawn_on_runs(cx, &lits, values.iter().any(|x| x.object));
+    let installed: FxHashSet<DefId> = roots.iter().copied().collect();
+    let only_spawned: FxHashSet<DefId> = (spawned.iter().copied())
+        .filter(|f| !installed.contains(f))
+        .collect();
+    roots.extend(spawned);
     roots.extend(values.iter().filter_map(|x| x.package));
     // Every install of the program says which functions it installs, and with what captured.
     let given = || values.iter().filter(|x| x.package.is_none());
@@ -170,7 +175,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
             }
         }
     }
-    roots.iter().for_each(|&f| holds.add_root(cx, f));
+    (roots.iter()).for_each(|&f| holds.add_root(cx, f, only_spawned.contains(&f)));
     let from = roots.iter().copied();
     let none = FxHashSet::default();
     let isolate = isolate_from(cx, &lits, &uses, from, &none, Some(&mut holds));
@@ -213,6 +218,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     let copied: Vec<DefId> = (isolate.fns.iter().copied())
         .filter(|d| !made_there(d) || roots.contains(d) || holds.installed(*d))
         .collect();
+    let copied = holds.copied(cx, copied);
     let told: FxHashSet<DefId> = (roots.iter().copied())
         .chain(list.iter().map(|x| x.closure))
         .collect();

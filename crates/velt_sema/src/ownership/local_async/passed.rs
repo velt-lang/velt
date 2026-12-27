@@ -430,6 +430,26 @@ fn gives(cx: &mut Ctx, made: TyId, want: TyId) -> bool {
     !(one_plain || m != 0 && w != 0 && m != w)
 }
 
+/// `t`, a type in the code of function `g`, with what bounds a type parameter in its place (`Http2`
+/// for `H extends Http2`): a value of it is one, not anything.
+fn bounded(cx: &mut Ctx, g: DefId, t: TyId) -> TyId {
+    let Some(i) = cx.try_fn(g).filter(|_| types::mentions_param(cx, t)) else {
+        return t;
+    };
+    let of = &i.generics;
+    let bounds: Vec<Option<TyKind>> = (of.bounds.iter().enumerate())
+        .map(|(n, b)| match (&b[..], of.constraints.get(n)) {
+            ([b], _) => Some(TyKind::Dyn(b.iface, b.args.clone())),
+            ([], Some(&Some(c))) => Some(cx.ty.kind(c).clone()),
+            _ => None,
+        })
+        .collect();
+    let args: Vec<TyId> = (bounds.into_iter().enumerate())
+        .map(|(n, b)| cx.ty.intern(b.unwrap_or(TyKind::Param(n as u32))))
+        .collect();
+    cx.ty.subst(t, &args)
+}
+
 /// The types of what the closures the program makes captured that a function type with parameters
 /// `want` and the result `ret` may hold.
 fn captures(cx: &mut Ctx, (want, ret): (&[TyId], TyId), memo: &Memo) -> Vec<TyId> {
@@ -447,7 +467,10 @@ fn captures(cx: &mut Ctx, (want, ret): (&[TyId], TyId), memo: &Memo) -> Vec<TyId
             continue;
         }
         match &cx.defs[g.0 as usize] {
-            Some(Def::Fn(f)) => out.extend(captured(f)),
+            Some(Def::Fn(f)) => {
+                let held: Vec<TyId> = captured(f).collect();
+                out.extend(held.into_iter().map(|t| bounded(cx, g, t)));
+            }
             _ if cx.try_fn(g).is_some_and(|i| i.kind == FnKind::Closure) => {
                 let unknown = &memo.types.unknown;
                 unknown.set(unknown.get() + 1);

@@ -718,6 +718,7 @@ fn changed_after_install(cx: &Ctx, d: &Diagnostic) -> bool {
         .and_then(|r| r.strip_suffix("` after a stored closure captured it"));
     name.is_some_and(|name| {
         let at = d.labels[0].span;
-        (cx.reported_mutations.iter()).any(|(n, span)| n == name && *span == at)
+        (cx.reported_mutations.iter())
+            .any(|(n, span)| n == name && span.file == at.file && span.lo == at.lo)
     })
 }
