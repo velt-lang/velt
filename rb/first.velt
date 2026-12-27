@@ -1,0 +1,5 @@
+const d = /(\d+)-(?<b>\d+)/g;
+console.log("1-2 33-44".replace(d, "$2:$1"), d.exec("x 5-6")?.groups?.b, "a,b;c".split(/[,;]/), "é1-2".match(d));
+console.log([..."7-8 9-10".matchAll(d)].map((m) => m.index));
+try { new RegExp("(", "g"); } catch (e) { console.log(`${e}`); }
+console.log(1);

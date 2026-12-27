@@ -1,0 +1,32 @@
+// Short texts, where a call's fixed price shows: test, exec with groups, replace, match, split.
+const which = process.argv[2] ?? "test";
+const n = 200000;
+const words = ["user-42", "a7", "none here", "x=1;y=2", "2024-05-17"];
+let total = 0;
+const digits = /\d+/;
+const date = /^(\d{4})-(\d\d)-(\d\d)$/;
+const sep = /[-;]/;
+const one = /\d/g;
+const pair = /(\w+)=(\d+)/g;
+for (let i = 0; i < n; i++) {
+  const s = words[i % 5];
+  if (which == "test") {
+    total += digits.test(s) ? 1 : 0;
+  } else if (which == "exec") {
+    total += date.exec(s)?.[2].length ?? 0;
+  } else if (which == "global") {
+    let m = pair.exec(s);
+    while (m != null) { total += m.index; m = pair.exec(s); }
+  } else if (which == "replace") {
+    total += s.replace(/\d/g, "#").length;
+  } else if (which == "splitk") {
+    total += s.split(sep).length;
+  } else if (which == "replacek") {
+    total += s.replace(one, "#").length;
+  } else if (which == "split") {
+    total += s.split(/[-;]/).length;
+  } else {
+    total += new RegExp("a" + (i % 7)).test(s) ? 1 : 0;
+  }
+}
+console.log(which, total);

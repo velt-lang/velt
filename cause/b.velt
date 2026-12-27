@@ -1,0 +1,17 @@
+// The cause is read by a name made at run time only: the program never names it.
+async function fail(): Promise<void> {
+  await null;
+  const options: any = JSON.parse(`{"ca${"use"}":7}`);
+  throw new Error("outer", options);
+}
+
+async function main() {
+  try {
+    await fail();
+  } catch (e) {
+    const a: any = e;
+    console.log(a["ca" + "use"], a.message);
+  }
+}
+
+main();

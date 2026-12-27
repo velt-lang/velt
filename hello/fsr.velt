@@ -1,0 +1,1 @@
+import { readFile } from "velt/fs"; const t = await readFile("a.txt"); console.log(t);

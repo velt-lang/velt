@@ -1,0 +1,6 @@
+async function main() {
+  await null;
+  const e = new Error("outer", { cause: new TypeError("inner") });
+  console.log(e);
+}
+main();

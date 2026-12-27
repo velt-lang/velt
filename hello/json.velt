@@ -1,0 +1,1 @@
+type P = { x: number; y: string }; const p = JSON.parse<P>("{\"x\":1,\"y\":\"b\"}"); console.log(p.y, JSON.stringify(p));

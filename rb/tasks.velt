@@ -1,0 +1,23 @@
+// One regex, used by `k` tasks at once: argv is the number of tasks, then the kind.
+import { workerCount } from "velt/task";
+const k = Number(process.argv[2] ?? "8");
+const which = process.argv[3] ?? "test";
+const n = 2000000;
+const words = ["user-42", "a7", "none here", "x=1;y=2", "2024-05-17"];
+const long = "lorem ipsum dolor sit amet ".repeat(20) + "2024-05-17";
+const re = /(\d{4})-(\d\d)-(\d\d)/;
+async function work(r: RegExp, which: string, n: number, words: string[], long: string): Promise<number> {
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    if (which == "test") { total += r.test(words[i % 5]) ? 1 : 0; }
+    else if (which == "exec") { total += r.exec(words[i % 5])?.[2].length ?? 0; }
+    else { total += r.test(long) ? 1 : 0; }
+  }
+  return total;
+}
+const t0 = performance.now();
+const all: Promise<number>[] = [];
+for (let i: i64 = 0; i < (k as i64); i++) { all.push(spawn(work(re.clone(), which, n / k, words.slice(), long), { worker: i % workerCount() })); }
+let sum = 0;
+for (const p of all) { sum += await p; }
+console.log(k, which, sum, Math.round(performance.now() - t0), "ms");

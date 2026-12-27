@@ -1,0 +1,5 @@
+async function main() {
+  await null;
+  throw new Error("outer", { cause: new TypeError("inner") });
+}
+main().catch((e) => { console.log(`${e}`); setTimeout(() => { throw new RangeError("late", { cause: e }); }, 1); });

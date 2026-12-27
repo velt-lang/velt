@@ -1,0 +1,15 @@
+diff --git a/crates/velt_sema/src/body/driver.rs b/crates/velt_sema/src/body/driver.rs
+index 58562e80b4..b893f41c2c 100644
+--- a/crates/velt_sema/src/body/driver.rs
++++ b/crates/velt_sema/src/body/driver.rs
+@@ -487,6 +487,10 @@ fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
+     } else {
+         "bodies: program"
+     };
++    if std::env::var_os("WHYB").is_some() {
++        let from = cx.checking.last().map(|d| cx.fn_info(*d).name.clone());
++        eprintln!("BODY {:?} {} <- {:?}", cx.modules[cx.fn_info(def).module].path, cx.fn_info(def).name, from);
++    }
+     crate::timings::own(origin, || check_body_timed(cx, def, src))
+ }
+ 

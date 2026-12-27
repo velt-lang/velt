@@ -1,0 +1,6 @@
+async function main() {
+  setTimeout(() => {
+    throw new Error("in a timer", { cause: new RangeError("deep") });
+  }, 1);
+}
+main();
