@@ -240,7 +240,8 @@ fn traced_to_text(seed: &TracedSeed, out: &mut String) {
         // One that can't stand on a line makes its closure or type unknown, not another.
         let _ = writeln!(out, "{kind}{}", if one_line(name) { name } else { "" });
     };
-    line('z', if seed.weak { "1" } else { "0" });
+    let [weak, by_glue] = [seed.weak, seed.by_glue].map(u8::from);
+    line('z', &format!("{weak}{by_glue}"));
     for (key, closures) in &seed.envs {
         match key {
             KeyName::Fixed(params, ret, throws, rest) => {
@@ -265,9 +266,14 @@ fn traced_to_text(seed: &TracedSeed, out: &mut String) {
 /// Reads a line of [`traced_to_text`]; `None` where it can't stand.
 fn traced_line(seed: &mut TracedSeed, kind: &str, rest: &str) -> Option<()> {
     let name = rest.to_string();
-    let TracedSeed { envs, frames, weak } = seed;
+    let TracedSeed {
+        envs,
+        frames,
+        weak,
+        by_glue,
+    } = seed;
     match kind {
-        "z" => *weak = rest == "1",
+        "z" => (*weak, *by_glue) = (rest.starts_with('1'), rest.ends_with('1')),
         "E" => {
             let key = KeyName::Fixed(vec![], String::new(), String::new(), rest == "1");
             envs.push((key, vec![]));

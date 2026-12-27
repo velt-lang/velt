@@ -33,7 +33,7 @@ use crate::vir::{
     BinOp, Const, FuncId, Local, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
 
-// The descriptor (std's transfer_watch.velt `D_*` and `V_*`).
+// The descriptor (std's transfer_watch_entry.velt `D_*` and `V_*`).
 const ASYNC: u64 = 1;
 const ALONE: u64 = 2;
 const CARRIES: u64 = 4;
