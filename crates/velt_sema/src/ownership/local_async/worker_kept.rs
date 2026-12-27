@@ -2,13 +2,16 @@
 //! asked of what it is made of: an async function that shows an error, or a call whose function isn't
 //! known. A promise kept before is followed to what the variable is given: its `let`, what is assigned
 //! and pushed to it, for a parameter what the calls of the function give. One read from an object or a
-//! list may.
+//! list may, and one of a list that is used in any other way than to push to it.
+//!
+//! A promise that `then`, `catch` or `finally` gives rejects with what the handlers throw, which are
+//! followed the same way ([`Kept::throws`]).
 
 use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Stmt, StmtKind as S,
+    Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Stmt, StmtKind as S, TyId,
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
@@ -20,14 +23,16 @@ pub(super) fn may_reject(cx: &Ctx, def: DefId, e: &Expr) -> bool {
     if cx.ty.promise_error(e.ty).is_none() {
         return true;
     }
-    let seen = FxHashSet::default();
-    Kept { cx, seen }.rejects(def, e)
+    let (seen, fns) = Default::default();
+    Kept { cx, seen, fns }.rejects(def, e)
 }
 
 struct Kept<'a, 'm> {
     cx: &'a Ctx<'m>,
     /// The locals asked about, each with its function.
     seen: FxHashSet<(DefId, LocalId)>,
+    /// The functions asked whether they throw.
+    fns: FxHashSet<DefId>,
 }
 
 impl<'a> Kept<'a, '_> {
@@ -47,11 +52,12 @@ impl<'a> Kept<'a, '_> {
                     return false;
                 }
                 // What the handlers given to it throw; a caught error is gone.
-                let caught = is("promiseCatch") || is("promiseVoidCatch");
+                let caught = ["promiseCatch", "promiseVoidCatch", "promiseThenElse"];
+                let caught = caught.into_iter().any(is);
                 if settles.is_some() {
                     let from = args.first().filter(|_| !caught);
                     return from.is_some_and(|x| self.rejects(def, x))
-                        || args.iter().skip(1).any(|x| self.handler_throws(def, x));
+                        || args.iter().skip(1).any(|x| self.throws(def, x));
                 }
                 let throws = match callee {
                     Callee::Def(d, _) => !says_no_error(cx, *d),
@@ -63,6 +69,7 @@ impl<'a> Kept<'a, '_> {
             E::Local(l, _) => holds_promise(cx, e.ty) && self.kept(def, *l),
             E::Field { .. } | E::Index { .. } | E::Global(_) => holds_promise(cx, e.ty),
             E::Closure(_) => false,
+            E::Block(b) => (b.value.as_ref()).is_none_or(|x| self.rejects(def, x)),
             _ => {
                 let mut found = false;
                 walk::children(e, &mut |x| found = found || self.rejects(def, x));
@@ -71,28 +78,85 @@ impl<'a> Kept<'a, '_> {
         }
     }
 
-    /// May the function `e`, given to `then`, `catch` or `finally`, throw, or give a promise that rejects?
-    fn handler_throws(&mut self, def: DefId, e: &Expr) -> bool {
-        struct Fns(Vec<DefId>);
-        impl Visit for Fns {
-            fn expr(&mut self, e: &Expr) {
-                if let E::Closure(d) | E::FnRef(d, _) = &e.kind {
-                    self.0.push(*d);
+    /// May the function `e`, given to `then`, `catch` or `finally`, throw, or give a promise that
+    /// rejects? One that isn't known may.
+    fn throws(&mut self, def: DefId, e: &Expr) -> bool {
+        let cx = self.cx;
+        match &e.kind {
+            E::Lit(_) => false,
+            E::Closure(d) | E::FnRef(d, _) => self.fn_throws(*d),
+            // A handler kept in a variable is given in a closure that takes it first.
+            E::Block(b) => (b.value.as_ref()).is_none_or(|x| self.throws(def, x)),
+            E::Local(l, _) => {
+                if !self.seen.insert((def, *l)) {
+                    return false;
                 }
+                let given = given_to(cx, def, *l);
+                given.is_none_or(|g| g.iter().any(|(d, x)| self.throws(*d, x)))
+            }
+            // Of an object or a list whose literal is known and that is only read.
+            E::Field { base, .. } | E::Index { base, .. } => {
+                let E::Local(l, _) = &base.kind else {
+                    return true;
+                };
+                let given = given_to(cx, def, *l).filter(|_| only_read(cx, def, *l));
+                given.is_none_or(|g| g.iter().any(|(d, x)| self.one_throws(*d, x)))
+            }
+            _ => self.one_throws(def, e),
+        }
+    }
+
+    /// May one of the functions `e` is made of throw? None: it isn't known.
+    fn one_throws(&mut self, def: DefId, e: &Expr) -> bool {
+        let (mut some, mut found) = (false, false);
+        walk::children(e, &mut |x| {
+            if holds_fn(self.cx, x.ty) {
+                some = true;
+                found = found || self.throws(def, x);
+            }
+        });
+        found || !some
+    }
+
+    /// May the function `d` throw, by itself or by a function value it calls?
+    fn fn_throws(&mut self, d: DefId) -> bool {
+        struct Calls<'k, 'a, 'm> {
+            of: &'k mut Kept<'a, 'm>,
+            d: DefId,
+            found: bool,
+        }
+        impl Visit for Calls<'_, '_, '_> {
+            fn expr(&mut self, e: &Expr) {
+                let E::Call { callee, .. } = &e.kind else {
+                    return;
+                };
+                self.found = self.found
+                    || match callee {
+                        Callee::Def(g, _) => self.of.fn_throws(*g),
+                        Callee::Indirect(f) => self.of.throws(self.d, f),
+                        Callee::Intrinsic(_) => false,
+                        _ => true,
+                    };
             }
         }
-        if let E::Local(l, _) = &e.kind {
-            let first = self.seen.insert((def, *l));
-            let puts = Puts::of(self.cx, def, *l);
-            let mut given = puts.given.iter();
-            return first && given.any(|(d, x)| self.handler_throws(*d, x));
+        let cx = self.cx;
+        if !says_no_error(cx, d) {
+            return true;
         }
-        let mut fns = Fns(vec![]);
-        walk::expr(e, &mut fns);
-        match fns.0.is_empty() {
-            true => !matches!(e.kind, E::Lit(_)),
-            false => fns.0.iter().any(|&d| !says_no_error(self.cx, d)),
+        let std = (cx.try_fn(d)).is_some_and(|i| cx.modules[i.module].is_std);
+        let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
+            return false;
+        };
+        if std || !self.fns.insert(d) {
+            return false;
         }
+        let mut calls = Calls {
+            of: self,
+            d,
+            found: false,
+        };
+        walk::block(&f.body.block, &mut calls);
+        calls.found
     }
 
     /// May a promise that the local `l` of `def` holds reject?
@@ -101,27 +165,105 @@ impl<'a> Kept<'a, '_> {
         if !self.seen.insert((def, l)) {
             return false;
         }
-        let puts = Puts::of(cx, def, l);
-        if puts.given.iter().any(|(d, x)| self.rejects(*d, x)) {
-            return true;
-        }
         let Some(Def::Fn(f)) = &cx.defs[def.0 as usize] else {
             return true;
         };
-        if let Some(c) = f.captures.iter().find(|c| c.inner == l) {
-            return made_in(cx, def).is_none_or(|d| self.kept(d, c.outer));
+        let ty = f.body.locals[l.0 as usize].ty;
+        if cx.ty.promise_error(ty).is_none() && !only_pushed(cx, def, l) {
+            return true;
         }
-        let Some(i) = f.params.iter().position(|p| p.local == l) else {
-            return puts.given.is_empty();
-        };
-        let calls = calls_of(cx, def, f);
-        calls.is_none_or(|calls| {
-            // A closure's captures lead its parameters.
-            let i = i - f.captures.len();
-            let mut given = calls.iter().map(|(d, args)| (*d, args.get(i)));
-            given.any(|(d, x)| x.is_none_or(|x| self.rejects(d, x)))
-        })
+        let given = given_to(cx, def, l);
+        given.is_none_or(|g| g.iter().any(|(d, x)| self.rejects(*d, x)))
     }
+}
+
+/// Is `t` a function's type, or one of an object that holds some?
+fn holds_fn(cx: &Ctx, t: TyId) -> bool {
+    super::types::carries_fn(cx, t)
+}
+
+/// What the local `l` of `def` is given, each with the function that is in: what its body gives it, for
+/// what a closure captured what the variable is given outside, and for a parameter what the calls
+/// give. `None` where something else may.
+fn given_to(cx: &Ctx, def: DefId, l: LocalId) -> Option<Vec<(DefId, Expr)>> {
+    let mut given = Puts::of(cx, def, l).given;
+    let Some(Def::Fn(f)) = &cx.defs[def.0 as usize] else {
+        return None;
+    };
+    if let Some(c) = f.captures.iter().find(|c| c.inner == l) {
+        given.extend(given_to(cx, made_in(cx, def)?, c.outer)?);
+    } else if let Some(i) = f.params.iter().position(|p| p.local == l) {
+        // A closure's captures lead its parameters.
+        let i = i - f.captures.len();
+        for (d, args) in calls_of(cx, def, f)? {
+            given.push((d, args.get(i)?.clone()));
+        }
+    }
+    (!given.is_empty()).then_some(given)
+}
+
+/// How a body, and each closure that captures it, uses one of its locals.
+#[derive(Default)]
+struct Uses {
+    all: usize,
+    pushes: usize,
+    /// As the object or list a field or an element is read of.
+    reads: usize,
+    /// Writes to one, or to the variable itself, that aren't followed.
+    writes: usize,
+}
+
+fn uses(cx: &Ctx, def: DefId, l: LocalId) -> Uses {
+    struct In<'a, 'm>(&'a Ctx<'m>, LocalId, Uses);
+    impl Visit for In<'_, '_> {
+        fn expr(&mut self, e: &Expr) {
+            let is = |x: &Expr| matches!(x.kind, E::Local(l, _) if l == self.1);
+            let part = |x: &Expr| match &x.kind {
+                E::Field { base, .. } | E::Index { base, .. } => is(base),
+                _ => false,
+            };
+            match &e.kind {
+                E::Local(..) if is(e) => self.2.all += 1,
+                E::Field { .. } | E::Index { .. } if part(e) => self.2.reads += 1,
+                E::Assign { place, .. } | E::CompoundAssign { place, .. } if part(place) => {
+                    self.2.writes += 1
+                }
+                E::Call {
+                    callee: Callee::Intrinsic(Intrinsic::ArrayPush),
+                    args,
+                } if args.first().is_some_and(is) => self.2.pushes += 1,
+                E::Closure(k) => {
+                    if let Some(Some(Def::Fn(f))) = self.0.defs.get(k.0 as usize) {
+                        for c in f.captures.iter().filter(|c| c.outer == self.1) {
+                            let u = uses(self.0, *k, c.inner);
+                            self.2.all += u.all;
+                            self.2.pushes += u.pushes;
+                            self.2.reads += u.reads;
+                            self.2.writes += u.writes;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut found = In(cx, l, Uses::default());
+    if let Some(Def::Fn(f)) = &cx.defs[def.0 as usize] {
+        walk::block(&f.body.block, &mut found);
+    }
+    found.2
+}
+
+/// Is the list `l` only pushed to, and read once?
+fn only_pushed(cx: &Ctx, def: DefId, l: LocalId) -> bool {
+    let u = uses(cx, def, l);
+    u.writes == 0 && u.all == u.pushes + 1
+}
+
+/// Is of the object or list `l` only a field or an element read?
+fn only_read(cx: &Ctx, def: DefId, l: LocalId) -> bool {
+    let u = uses(cx, def, l);
+    u.writes == 0 && u.all == u.reads
 }
 
 /// What a body gives one of its locals.
