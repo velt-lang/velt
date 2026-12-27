@@ -54,6 +54,8 @@ impl Ctx<'_> {
                 if typed {
                     continue;
                 }
+                // (The elements of an array and the values of a record are asked where any are,
+                // `Views::elements`.)
                 let core = self.view_core(*want);
                 for m in self.union_members(core).unwrap_or_else(|| vec![core]) {
                     if self.view_object(m) && known.held_as_any.insert(m) {

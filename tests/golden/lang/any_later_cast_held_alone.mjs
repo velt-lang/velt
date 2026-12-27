@@ -119,4 +119,23 @@ function i() {
     b.inner.pi = same ? 6 : 0;
     return o.pi;
 }
-console.log(a(), b(), c(), d(), e(), f(), g(), h(), i());
+function other(u) {
+    const r = u;
+    r.pj++;
+    return u.pj;
+}
+function j() {
+    const o = {
+        q: 1
+    };
+    o.pj = 3;
+    const big = {
+        inner: o
+    };
+    big.inner.pj = other({
+        pj: 5,
+        w: "w"
+    });
+    return o.pj;
+}
+console.log(a(), b(), c(), d(), e(), f(), g(), h(), i(), j());
