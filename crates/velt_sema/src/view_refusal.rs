@@ -293,6 +293,7 @@ impl Ctx<'_> {
             placed: uses.placed.clone(),
             placed_in: None,
             parts: FxHashSet::default(),
+            below: FxHashSet::default(),
             within: vec![],
             tested: Default::default(),
         };

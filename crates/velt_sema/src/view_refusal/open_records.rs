@@ -111,13 +111,13 @@ impl Ctx<'_> {
         pairs: &mut Vec<(TyId, TyId)>,
     ) {
         for &(r, core) in seen {
-            if (r, core) == cast && !self.within_itself(core) {
-                continue;
-            }
             let open = self
                 .view_record(r)
                 .is_some_and(|v| self.dynamic(v).is_some());
-            if !open || !known.parts.insert(core) {
+            if !open || (r, core) == cast && !self.held_below(core, known) {
+                continue;
+            }
+            if !known.parts.insert(core) {
                 continue;
             }
             self.find_placed(known);
@@ -137,12 +137,13 @@ impl Ctx<'_> {
         }
     }
 
-    /// Does object type `t` have itself in a field, or in what one holds (`{ next: Node | null }`)?
-    fn within_itself(&mut self, t: TyId) -> bool {
-        let mut within = Holders::default();
-        let mut is = |_: &mut Ctx, x: TyId| x == t;
-        let fields = self.view_fields(t).unwrap_or_default();
-        (fields.into_iter()).any(|f| within.holds(self, f.1, &mut is))
+    /// Is object type `t`, which a record is cast to, in a field of itself (`{ next: Node | null }`)
+    /// or of another such type? Each type is looked into once for all casts (`Known::below`).
+    fn held_below(&mut self, t: TyId, known: &mut Known) -> bool {
+        for f in self.view_fields(t).unwrap_or_default() {
+            holds_by(self, f.1, &mut |_, _| false, &mut known.below);
+        }
+        known.below.contains(&t)
     }
 
     /// Those of `Known::within` that are no view of `accepted` and whose copy would lose something:

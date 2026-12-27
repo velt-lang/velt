@@ -31,6 +31,8 @@ pub(super) struct Known {
     /// The object types a record of `any` is a view at, and the pairs of what else it may hold and
     /// those types ([`Ctx::within_records`]).
     pub(super) parts: FxHashSet<TyId>,
+    /// What the fields of the types records are cast to may hold ([`Ctx::held_below`]).
+    pub(super) below: FxHashSet<TyId>,
     pub(super) within: Vec<(TyId, TyId)>,
     pub(super) tested: super::tested::Tested,
     /// [`Ctx::view_fields`] of the types asked about: each is in as many pairs as the program casts
