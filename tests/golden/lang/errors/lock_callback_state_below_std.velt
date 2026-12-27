@@ -1,0 +1,9 @@
+// A function under a lock reaches std's module state through a method of std and what that calls.
+function main() {
+  const m = new Mutex(1);
+  const p = performance;
+  m.with((x) => {
+    p.clearMarks();
+  });
+  m.with((x) => console.log(p.getEntries().length, x));
+}

@@ -24,6 +24,7 @@ static LITERAL_SLOTS: AtomicU64 = AtomicU64::new(0);
 static LEFT_OUT: AtomicU64 = AtomicU64::new(0);
 static EXPORTS: AtomicU64 = AtomicU64::new(0);
 static MISSED_CATCH_STEPS: AtomicU64 = AtomicU64::new(0);
+static EARLY_ACCESSORS: AtomicU64 = AtomicU64::new(0);
 static KEYED: AtomicU64 = AtomicU64::new(0);
 static MEMO_TRIALS: AtomicU64 = AtomicU64::new(0);
 static DECORATOR_SCOPE_STEPS: AtomicU64 = AtomicU64::new(0);
@@ -138,6 +139,12 @@ pub(crate) fn add_closure_check() {
 /// Counts one function looked at for the `catch` a warning names (`throws::any_missed`).
 pub(crate) fn add_missed_catch_step() {
     add(&MISSED_CATCH_STEPS, 1);
+}
+
+/// Counts one accessor whose errors are worked out while views are looked for early
+/// (`Ctx::accessor_fn_throws`).
+pub(crate) fn add_early_accessor() {
+    add(&EARLY_ACCESSORS, 1);
 }
 
 /// Counts one check of an expression (trials included).
@@ -332,6 +339,9 @@ pub struct CheckWork {
     /// Functions looked at for the `catch` that misses errors of calls through `any`
     /// (`throws::any_missed`).
     pub missed_catch_steps: u64,
+    /// Accessors whose errors were worked out while views were looked for early
+    /// (`view_refusal/early.rs`).
+    pub early_accessors: u64,
     /// Expressions checked, trials included.
     pub expr_checks: u64,
     /// Functions made for literals held as `any` to be the interfaces cast to
@@ -436,6 +446,7 @@ pub fn check_work() -> CheckWork {
         type_search: TYPE_SEARCH.load(Ordering::Relaxed),
         closure_checks: CLOSURE_CHECKS.load(Ordering::Relaxed),
         missed_catch_steps: MISSED_CATCH_STEPS.load(Ordering::Relaxed),
+        early_accessors: EARLY_ACCESSORS.load(Ordering::Relaxed),
         expr_checks: EXPR_CHECKS.load(Ordering::Relaxed),
         literal_slots: LITERAL_SLOTS.load(Ordering::Relaxed),
         left_out: LEFT_OUT.load(Ordering::Relaxed),

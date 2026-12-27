@@ -1,0 +1,42 @@
+import { bump, Base, setSink, emit, log, hold, each, kind } from "lib";
+
+class D extends Base {
+  override step(): number {
+    throw new RangeError("step");
+  }
+}
+
+console.log(bump(), bump(), new Base().safe(), new D().safe(), Base.made);
+setSink({
+  write(s) {
+    if (s === "x") {
+      throw new TypeError("w");
+    }
+    console.log("w", s);
+  },
+});
+console.log(emit("a"), emit("x"));
+
+class T {
+  toString(): string {
+    return "tt";
+  }
+}
+
+console.log(log(new T()), log(5), kind({ kind: "a", n: 1 }), kind({ kind: "b", s: "q" }));
+const h = hold(() => {
+  throw new EvalError("held");
+});
+try {
+  h();
+} catch (e) {
+  console.log(String(e), bump());
+}
+console.log(
+  each([1, 2], (x) => {
+    if (x > 1) {
+      throw new RangeError("e");
+    }
+  }),
+  each([1], () => {}),
+);

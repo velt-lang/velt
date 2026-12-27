@@ -56,6 +56,23 @@ pub(crate) struct Kept {
 }
 
 impl Kept {
+    /// Does it say nothing a check doesn't begin with?
+    pub(crate) fn is_none(&self) -> bool {
+        let Kept {
+            literals,
+            guards,
+            tuples,
+            left_out,
+            groups,
+            all_groups,
+        } = self;
+        literals.is_empty()
+            && [guards, tuples, left_out, groups]
+                .iter()
+                .all(|s| s.is_empty())
+            && !all_groups
+    }
+
     /// Every place in it.
     pub(crate) fn places(&self) -> impl Iterator<Item = Span> + '_ {
         let literals = self.literals.iter().map(|(s, _)| s);

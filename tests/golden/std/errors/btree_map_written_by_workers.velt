@@ -1,0 +1,25 @@
+// A map that code run by the workers changes is refused, though reading one is not
+// (std/btree_map_read_by_workers).
+import { BTreeMap } from "velt/collections";
+import { installOnWorkers } from "velt/task";
+
+async function main() {
+  const set = new BTreeMap<string, number>([["a", 1]]);
+  const writes = installOnWorkers((n: number): number => {
+    const before = set.entries().length;
+    set.set("b", n);
+    return before;
+  });
+  console.log(await writes.spawnOn(0, async (f: (n: number) => number) => f(1)));
+
+  const removed = new BTreeMap<string, number>([["a", 1]]);
+  const removes = installOnWorkers((n: number): number => {
+    for (const [k] of removed) {
+      removed.delete(k);
+    }
+    return n;
+  });
+  console.log(await removes.spawnOn(0, async (f: (n: number) => number) => f(1)));
+}
+
+main();

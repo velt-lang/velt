@@ -179,17 +179,36 @@ fn the_stamp_records_the_std_objects() {
     assert!(!stamped(), "first build");
     assert!(stamped(), "unchanged: the std objects are linked again");
     assert_eq!(run(dir, "a"), OUTPUT);
-    let member = entries(&cache).into_iter().next().unwrap();
-    let f = std::fs::OpenOptions::new()
-        .write(true)
-        .open(&member)
-        .unwrap();
-    f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
-        .unwrap();
-    // Closed before the build: on Windows the program's object is a link to the member, which
-    // the linker cannot open while a handle with write access is (LNK1104).
-    drop(f);
-    assert!(!stamped(), "a rewritten std object is a change");
+    // Those the program links lie beside it: one the cache holds as it is, and one written there
+    // from an entry of two versions (driver/std_cache/prebuilt_pair.rs), whose own file no link
+    // reads. Windows has none of these: the second version is for objects that name Velt's
+    // personality, and no object does there.
+    let held: Vec<Vec<u8>> = (entries(&cache).iter())
+        .map(|e| std::fs::read(e).unwrap())
+        .collect();
+    let mut linked: Vec<PathBuf> = (std::fs::read_dir(dir.join("a.std")).unwrap())
+        .map(|e| e.unwrap().path())
+        .collect();
+    linked.sort();
+    let (shared, written): (Vec<_>, Vec<_>) =
+        (linked.into_iter()).partition(|o| held.contains(&std::fs::read(o).unwrap()));
+    assert!(!shared.is_empty(), "{written:?}");
+    assert!(cfg!(windows) || !written.is_empty(), "{shared:?}");
+    for (n, object) in (shared.first().into_iter().chain(written.first())).enumerate() {
+        let f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(object)
+            .unwrap();
+        // Later than the build before, which may have placed it anew.
+        let later = std::time::Duration::from_secs(5 * (n as u64 + 1));
+        f.set_modified(std::time::SystemTime::now() + later)
+            .unwrap();
+        // Closed before the build: on Windows the program's object is a link to the cached one,
+        // which the linker cannot open while a handle with write access is (LNK1104).
+        drop(f);
+        assert!(!stamped(), "a rewritten std object is a change: {object:?}");
+        assert!(stamped(), "and then no more");
+    }
     assert_eq!(run(dir, "a"), OUTPUT);
 }
 
