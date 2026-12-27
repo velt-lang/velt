@@ -269,16 +269,13 @@ impl FnCx<'_, '_> {
         frame.truthy_any = self.f.trap_answers.contains(&span);
         // What the executor of a `new Promise` throws rejects the promise.
         let open = self.open_executor == Some(span) && self.cx.sites_may_grow();
-        let sort_cmp = self.cx.sort_takes_errors(span);
         frame.any_calls_kept = !self.dyn_fn.forwarding
-            && !sort_cmp
             && declared_err.is_some_and(|t| self.allows_no_any(t))
             && !(open || exp.is_some_and(|t| self.cx.infers_any_error(t)));
         frame.err_fixed = declared_err.is_some_and(|t| !self.cx.mentions_err_var(t));
         frame.proxy_kept = throws.is_none() && !open && self.keeps_trap_errors(exp, exp_throws);
         frame.refusals_kept = throws.is_some() && self.clause_keeps_refusals(declared_err);
-        frame.tdz_kept =
-            !sort_cmp && declared_err.is_some_and(|t| self.allows_no_reference_error(t));
+        frame.tdz_kept = declared_err.is_some_and(|t| self.allows_no_reference_error(t));
         let saved = std::mem::replace(&mut self.f, frame);
         self.outer.push(saved);
         if let Some((g, m, _)) = member {
@@ -422,11 +419,6 @@ impl FnCx<'_, '_> {
         // Throwing only a typed proxy's trap errors where the expected type allows none: typed
         // by its body, and converted through the adapter (`proxy_trap_adapt`).
         let adapts = throws.is_none() && !open && self.trap_only_closure(declared_err, exp, &frame);
-        if adapts {
-            if let Some(err) = self.body_error_now(&frame) {
-                self.sort_cmp_throws(span, err);
-            }
-        }
         let declared_err = declared_err.filter(|_| !adapts);
         if declared_err.is_none() {
             self.provisional_slot(span, &frame.uncaught);

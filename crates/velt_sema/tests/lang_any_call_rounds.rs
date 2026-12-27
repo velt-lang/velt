@@ -9,9 +9,8 @@
 
 mod common;
 
-use common::hir_walk::{calls, func};
 use common::programs::ok_src;
-use velt_sema::hir::{self, Callee};
+use velt_sema::hir;
 
 const THROWER: &str = "class Neg extends Error {}\nfunction check(x: number): number {\n  if (x < 0) {\n    throw new Neg(\"neg\");\n  }\n  return x;\n}\n";
 
@@ -40,21 +39,6 @@ fn holds(p: &hir::Program, name: &str) -> bool {
     p.any_held.as_ref().is_none_or(|held| held.iter().any(of))
 }
 
-/// The names of the functions `main` calls directly whose names end with `Dynamic`: the sorts
-/// of comparators that may throw (`body/expr/in_place_chain.rs`).
-fn dynamic_sorts(p: &hir::Program) -> Vec<String> {
-    let names = calls(func(p, "main"))
-        .into_iter()
-        .filter_map(|(c, _)| match c {
-            Callee::Def(d, _) => match &p.defs[d.0 as usize] {
-                hir::Def::Fn(f) => Some(f.name.clone()),
-                _ => None,
-            },
-            _ => None,
-        });
-    names.filter(|n| n.ends_with("Dynamic")).collect()
-}
-
 #[test]
 fn flagged_in_one_round_when_converted_first() {
     // No call through `any`: one round.
@@ -74,16 +58,9 @@ fn flagged_in_one_round_when_converted_first() {
     // Calls through `any`, but no throwing function converted: a call through `any` may throw.
     let plain = "function main(): void {\n  const f: any = (x: number) => x + 1;\n  try {\n    f(1);\n  } catch (e) {\n    console.log(\"caught\");\n  }\n}\nmain();\n";
     assert_eq!(rounds(plain), (1, true));
-    // The sorts of an `any[]` whose comparators call something are the same with a throwing
-    // function converted and without one.
-    let sorts = "function id(x: number): number {\n  return x * 2;\n}\nfunction main(): void {\n  const f: any = check;\n  console.log(typeof f);\n  const arr: any[] = [3, 1, 2];\n  arr.sort((a, b) => id(a) - id(b));\n  const t = arr.toSorted((a, b) => id(b) - id(a));\n  console.log(arr.join(\",\"), t.join(\",\"));\n}\nmain();\n";
-    let (n, p) = checked(sorts);
-    assert_eq!((n, p.any_calls_throw), (1, true));
-    let with = dynamic_sorts(&p);
-    let unconverted = sorts.replace("const f: any = check;\n  console.log(typeof f);\n", "");
-    let (n, p) = checked(&unconverted);
-    assert_eq!((n, p.any_calls_throw), (1, true));
-    assert_eq!(dynamic_sorts(&p), with);
+    // A sort whose comparator throws, however it is given: no other check for it.
+    let sorts = "function up(a: number, b: number): number {\n  if (a > 9) throw new Error(\"big\");\n  return a - b;\n}\nfunction by(xs: number[], cmp: (a: number, b: number) => number): number[] {\n  return xs.sort(cmp);\n}\nconsole.log(by([3, 1], up), [3, 1].sort(up), [3, 1].toSorted((a, b) => up(b, a)));\nconst arr: any[] = [3, 1, 2];\nconsole.log(arr.sort((a, b) => up(a, b)));\n";
+    assert_eq!(rounds(sorts), (1, true));
     // A clause bounds what is thrown by name, not what the call through `any` may.
     let clause = "const f: any = check;\nfunction via(x: number): number throws TypeError {\n  if (x > 9) throw new TypeError(\"big\");\n  return f(x) as number;\n}\nconsole.log(via(1));\n";
     assert_eq!(rounds(clause), (1, true));
