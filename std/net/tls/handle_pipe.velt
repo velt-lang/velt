@@ -1,0 +1,54 @@
+// velt/net (internal): `HandlePipe`, the transport of a TLS engine behind a handle
+// (std/net/tls/engine_handle.velt): it moves nothing itself, but notes in the handle's block what
+// the connection that owns the socket is to move (std/net/tls/handle_block.velt).
+
+import { Uint8Array } from "velt/lang/typed_array/uint8_array";
+import { DirectStream } from "velt/net/direct_stream";
+import * as b from "velt/net/tls/handle_block";
+import { bytesAt } from "velt/net/tls/bytes_at";
+
+/** The transport of the engine in block `at`. It keeps no state of its own, so a copy is as good. */
+export struct HandlePipe implements DirectStream {
+  private at: usize;
+
+  static of(at: usize): HandlePipe {
+    return { at: at };
+  }
+
+  /** The bytes that arrived since the last call, which are in place already; else asks for more. */
+  tryRead(buf: u8[] | Uint8Array, start: number, end?: number): number | null {
+    const got = b.takeArrived(this.at);
+    if (got == b.ENDED_NOW) {
+      return null;
+    }
+    if (got > 0) {
+      return got as number;
+    }
+    if (buf instanceof Uint8Array) {
+      panic("ICE: the TLS engine reads into its own buffer");
+    }
+    b.store(this.at, b.WANT, bytesAt(buf, start as usize));
+    b.store(this.at, b.WANT_LEN, ((end ?? (buf.length as number)) - start) as usize);
+    return 0;
+  }
+
+  /** Nothing goes now: the connection sends what is noted here. */
+  tryWrite(data: u8[] | Uint8Array, start: number, end?: number): i64 {
+    return 0;
+  }
+
+  writeBytesLater(data: u8[] | Uint8Array, start: number, end?: number): i64 {
+    if (data instanceof Uint8Array) {
+      panic("ICE: the TLS engine writes from its own buffer");
+    }
+    const to = end ?? (data.length as number);
+    if (to <= start) {
+      return b.load(this.at, b.OUT_LEN) as i64;
+    }
+    return b.append(this.at, bytesAt(data, start as usize), (to - start) as usize) as i64;
+  }
+
+  close() {
+    b.store(this.at, b.CLOSED, 1);
+  }
+}

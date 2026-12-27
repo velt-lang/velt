@@ -6,13 +6,8 @@
 import { x25519PublicKey } from "velt/crypto/x25519";
 import { hexDecode, hexEncode } from "velt/encoding/hex";
 import { TlsFailure } from "velt/net/tls/alert";
-import {
-  ClientHandshake,
-  FINISHED_DONE,
-  HANDSHAKE_KEYS,
-  SEND_RETRY,
-} from "velt/net/tls/client_handshake";
-import { ClientHandshake12, DONE12, SEND12 } from "velt/net/tls/client_handshake12";
+import { ClientHandshake } from "velt/net/tls/client_handshake";
+import { ClientHandshake12 } from "velt/net/tls/client_handshake12";
 import {
   clientHello,
   HelloInput,
@@ -34,6 +29,13 @@ import { S_DONE, S_SEND_FLIGHT, S_SEND_RETRY } from "velt/net/tls/server_steps";
 import { ServerHandshake12 } from "velt/net/tls/server_handshake12";
 import { serverKey } from "velt/net/tls/server_key";
 import { describe, expect, it } from "velt/test";
+import {
+  DONE12,
+  FINISHED_DONE,
+  HANDSHAKE_KEYS,
+  SEND12,
+  SEND_RETRY,
+} from "velt/net/tls/client_steps";
 
 // A test certificate for localhost and its P-256 key.
 const CERT =

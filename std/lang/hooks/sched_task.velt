@@ -155,8 +155,6 @@ export const E_RESCUE: usize = 584;
 export const E_MOVING: usize = 592;
 /** Worker 0's: the monitor's I/O block (no reactor: it delivers a stalled worker's events). */
 export const E_MON_IO: usize = 600;
-/** Worker 0's: tasks stay on their worker (sched_spread.velt `stay`). */
-export const E_STAY: usize = 608;
 /**
  * The queue takes its slow path (sched_queue.velt `pop`): input queued, a task in the slot, the
  * slot's runs to count, or a fair pass under way; else only the second queue holds tasks, and

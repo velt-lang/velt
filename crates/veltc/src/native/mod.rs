@@ -124,8 +124,8 @@ pub use c_sources::{
 };
 pub use headers::{
     inputs_hold as c_inputs_hold, never_met as std_c_files_never_met,
-    read_constants as read_c_constants, stamp_inputs as c_stamp_inputs, zig_target,
-    Checked as CChecked, Constants as CConstants,
+    read_constants as read_c_constants, stamp_entry_holds as c_stamp_entry_holds,
+    stamp_inputs as c_stamp_inputs, zig_target, Checked as CChecked, Constants as CConstants,
 };
 pub use missing_libs::explain as explain_missing_libraries;
 pub use report::note_checked;
