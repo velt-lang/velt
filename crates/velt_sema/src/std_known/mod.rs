@@ -17,6 +17,8 @@
 //!   one's);
 //! - everything it calls is closed as well, and a class whose methods it calls is extended by no
 //!   class of the program (asked per program, [`apply`]);
+//! - to be skipped, it uses no module state, nor does what it calls: a function passed to `with`
+//!   may not reach any, and `velt check` says so with the calls that lead there;
 //! - what it calls is in modules its own module imports or every program loads, so a check that has
 //!   the function has all of the sources its answers come from.
 //!
