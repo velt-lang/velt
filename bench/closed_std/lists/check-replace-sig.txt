@@ -1,0 +1,48 @@
+velt-sema: round 1 starts: first
+velt-sema: passes in order (>= 1 ms)
+velt-sema:   source rewrites                         3.5 ms
+velt-sema:   collect::collect                        7.0 ms
+velt-sema:   body::check_bodies                     25.5 ms
+velt-sema:   ownership::infer_modes                  2.1 ms
+velt-sema:   moves::check_all                        1.7 ms
+velt-sema:   ownership::check_exclusive              1.6 ms
+velt-sema:   ownership_passes                       10.2 ms
+velt-sema:   round: first                           44.9 ms
+velt-sema:   check                                  51.0 ms
+velt-sema: totals
+velt-sema:   check                                  51.0 ms  x1
+velt-sema:   round: first                           44.9 ms  x1
+velt-sema:   body::check_bodies                     25.5 ms  x1
+velt-sema:   bodies: std                            16.0 ms  x326
+velt-sema:   ownership_passes                       10.2 ms  x1
+velt-sema:   collect::collect                        7.0 ms  x1
+velt-sema:   source rewrites                         3.5 ms  x1
+velt-sema:   ownership::infer_modes                  2.1 ms  x1
+velt-sema:   moves::check_all                        1.7 ms  x1
+velt-sema:   ownership::check_exclusive              1.6 ms  x1
+velt: stamp        3.410 ms  (cpu 9 ms, rss 19 MB, peak 19 MB)
+velt: parse       10.391 ms  (cpu 10 ms, rss 39 MB, peak 39 MB)
+velt: sema        51.589 ms  (cpu 68 ms, rss 99 MB, peak 100 MB)
+velt: lower        5.267 ms  (cpu 8 ms, rss 70 MB, peak 107 MB)
+velt: verify       0.163 ms  (cpu 0 ms, rss 70 MB, peak 107 MB)
+velt: std cache     0.784 ms  (cpu 1 ms, rss 72 MB, peak 107 MB)
+velt: optimize     0.083 ms  (cpu 0 ms, rss 73 MB, peak 107 MB)
+velt: function keys     0.090 ms  (cpu 0 ms, rss 74 MB, peak 107 MB)
+velt: compile      0.448 ms  (cpu 0 ms, rss 74 MB, peak 107 MB)
+velt:   inline             0.020 ms
+velt:   heap_calls         0.003 ms
+velt:   simplify_cfg       0.003 ms
+velt:   numrep             0.009 ms
+velt: codegen      0.257 ms  (29 of 29 functions from the build cache; cpu 0 ms)
+velt:   declare            0.053 ms
+velt:   functions          0.033 ms
+velt:   define             0.012 ms
+velt:   object             0.074 ms
+velt: write        0.327 ms  (cpu 0 ms, rss 74 MB, peak 107 MB)
+velt: link         0.291 ms  (cpu 0 ms, rss 76 MB, peak 107 MB)
+velt:   up to date         0.295 ms
+velt: total       73.101 ms  (cpu 97 ms)
+velt: 24934 std lines loaded
+velt: 758 other lines loaded
+velt: 1 sema rounds
+velt-units: the unit is not made in the background: it could not be made when that was tried within the last day: std's check failed

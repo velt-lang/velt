@@ -1,0 +1,5 @@
+function main() {
+  console.log("the year 2024 and 1999".replace(/\d+/g, "N"));
+}
+
+main();

@@ -1,0 +1,36 @@
+hello debug edit, 10 rounds, load 2.2
+  0.6.0      101 ms (88..111)   -1.1%  cpu    78 | stamp 1 parse 10 sema 49 lower 1 link 31 total 94
+  0.6.0b     103 ms (91..145)   +1.1%  cpu    79 | stamp 1 parse 10 sema 50 lower 1 link 30 total 95
+  base        82 ms (76..110)  -19.9%  cpu    88 | stamp 1 parse 14 sema 35 lower 4 std cache 1 compile 1 link 11 total 70
+  A           80 ms (76..92)  -21.5%  cpu    86 | stamp 1 parse 13 sema 36 lower 4 std cache 1 compile 1 link 10 total 69
+  B           67 ms (64..73)  -34.6%  cpu    73 | stamp 1 parse 13 sema 28 lower 4 std cache 1 compile 0 link 8 total 57
+  all         61 ms (59..74)  -40.5%  cpu    66 | stamp 1 parse 12 sema 25 lower 3 std cache 1 link 8 total 51
+regex debug edit, 10 rounds, load 2.1
+  0.6.0      118 ms (103..136)   +1.4%  cpu   108 | stamp 1 parse 11 sema 60 lower 3 verify 1 optimize 1 codegen 21 write 1 link 10 total 109
+  0.6.0b     115 ms (101..126)   -1.4%  cpu   108 | stamp 1 parse 11 sema 61 lower 3 verify 1 optimize 1 codegen 17 write 1 link 9 total 107
+  base       197 ms (186..240)  +69.1%  cpu   214 | stamp 4 parse 22 sema 94 lower 28 verify 1 std cache 3 compile 3 codegen 2 write 1 link 18 total 178
+  A          156 ms (145..196)  +33.7%  cpu   165 | stamp 4 parse 26 sema 68 lower 16 std cache 1 compile 2 codegen 1 link 16 total 139
+  B          143 ms (140..151)  +22.8%  cpu   156 | stamp 1 parse 15 sema 92 lower 8 std cache 1 compile 2 link 9 total 130
+  all        131 ms (115..162)  +12.0%  cpu   141 | stamp 1 parse 15 sema 77 lower 7 std cache 1 compile 2 link 9 total 117
+readfile debug edit, 10 rounds, load 1.9
+  0.6.0      117 ms (106..137)   -1.9%  cpu    98 | stamp 1 parse 14 sema 56 lower 3 codegen 22 link 10 total 108
+  0.6.0b     121 ms (97..155)   +1.9%  cpu    96 | stamp 1 parse 12 sema 57 lower 3 codegen 22 write 1 link 9 total 112
+  base       202 ms (192..265)  +70.0%  cpu   218 | stamp 4 parse 24 sema 95 lower 30 verify 1 std cache 3 function keys 1 compile 3 codegen 2 write 1 link 17 total 182
+  A          108 ms (98..140)   -9.5%  cpu   113 | stamp 2 parse 15 sema 43 lower 6 std cache 1 compile 1 codegen 1 link 18 total 91
+  B          100 ms (87..113)  -16.3%  cpu   104 | stamp 2 parse 15 sema 39 lower 7 std cache 1 compile 1 codegen 1 link 14 total 82
+  all         79 ms (76..85)  -33.3%  cpu    85 | stamp 2 parse 14 sema 32 lower 4 std cache 1 compile 1 link 11 total 65
+wordfreq debug edit, 10 rounds, load 2.0
+  0.6.0      123 ms (110..177)   +0.0%  cpu   111 | stamp 1 parse 11 sema 59 lower 6 verify 1 optimize 2 codegen 18 write 1 link 10 total 114
+  0.6.0b     123 ms (108..146)   -0.0%  cpu   108 | stamp 1 parse 10 sema 58 lower 6 verify 1 optimize 2 codegen 24 write 1 link 10 total 114
+  base       153 ms (142..217)  +24.1%  cpu   174 | stamp 1 parse 14 sema 80 lower 13 verify 1 std cache 6 compile 2 codegen 1 write 1 link 13 total 137
+  A          156 ms (146..181)  +26.6%  cpu   176 | stamp 1 parse 14 sema 80 lower 13 verify 1 std cache 6 compile 2 codegen 1 link 13 total 138
+  B          115 ms (111..155)   -6.8%  cpu   126 | stamp 1 parse 14 sema 61 lower 9 verify 1 std cache 3 compile 2 codegen 1 link 10 total 102
+  all        107 ms (95..151)  -12.6%  cpu   112 | stamp 1 parse 13 sema 52 lower 8 verify 1 std cache 2 compile 2 codegen 1 link 10 total 95
+replace debug edit, 10 rounds, load 1.8
+  0.6.0      115 ms (101..133)   +0.1%  cpu   104 | stamp 1 parse 11 sema 57 lower 3 verify 1 optimize 1 codegen 21 write 1 link 9 total 106
+  0.6.0b     114 ms (104..123)   -0.1%  cpu   103 | stamp 1 parse 11 sema 57 lower 3 optimize 1 codegen 19 write 1 link 9 total 105
+  base       214 ms (193..276)  +86.7%  cpu   229 | stamp 4 parse 25 sema 106 lower 30 verify 1 std cache 4 compile 2 codegen 2 write 1 link 19 total 196
+  A          155 ms (140..183)  +35.6%  cpu   165 | stamp 4 parse 23 sema 70 lower 16 std cache 1 compile 2 codegen 1 link 16 total 138
+  B          144 ms (141..160)  +26.1%  cpu   158 | stamp 1 parse 16 sema 93 lower 8 std cache 1 compile 1 link 9 total 129
+  all        122 ms (117..142)   +6.9%  cpu   131 | stamp 1 parse 15 sema 73 lower 6 std cache 1 compile 1 link 9 total 109
+FLOOREND

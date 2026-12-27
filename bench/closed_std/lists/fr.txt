@@ -1,0 +1,71 @@
+hello release first, 4 rounds, load 1.5
+  0.6.0      129 ms (126..157)   -0.1%  cpu   144 | stamp 1 parse 11 sema 54 lower 1 codegen 11 write 1 link 38 total 116
+  0.6.0b     130 ms (123..135)   +0.1%  cpu   140 | stamp 1 parse 11 sema 53 lower 2 codegen 12 link 34 total 116
+  base       110 ms (102..139)  -15.0%  cpu   116 | stamp 1 parse 15 sema 39 lower 4 optimize 1 codegen 19 link 12 total 93
+  A          107 ms (100..117)  -17.5%  cpu   114 | stamp 1 parse 14 sema 37 lower 4 optimize 1 codegen 19 link 12 total 90
+  B           98 ms (80..106)  -24.1%  cpu   105 | stamp 1 parse 18 sema 33 lower 5 optimize 1 codegen 18 total 80
+  all         71 ms (70..79)  -45.1%  cpu    77 | stamp 1 parse 13 sema 27 lower 3 codegen 11 write 1 total 56
+hello release edit, 4 rounds, load 1.5
+  0.6.0      139 ms (131..149)   +4.9%  cpu   155 | stamp 1 parse 12 sema 58 lower 2 codegen 11 link 38 total 124
+  0.6.0b     126 ms (123..143)   -4.9%  cpu   139 | stamp 1 parse 10 sema 51 lower 1 codegen 10 link 35 total 113
+  base       107 ms (103..132)  -18.7%  cpu   113 | stamp 1 parse 15 sema 38 lower 4 optimize 1 codegen 19 link 12 total 90
+  A          109 ms (102..127)  -17.4%  cpu   114 | stamp 1 parse 14 sema 39 lower 5 optimize 1 codegen 19 link 12 total 92
+  B           86 ms (80..92)  -34.6%  cpu    92 | stamp 1 parse 14 sema 31 lower 4 optimize 1 codegen 17 total 70
+  all         74 ms (70..90)  -44.3%  cpu    79 | stamp 1 parse 13 sema 30 lower 3 optimize 1 codegen 11 total 60
+replace release first, 4 rounds, load 1.8
+  0.6.0      444 ms (393..495)   -6.2%  cpu   450 | stamp 1 parse 13 sema 65 lower 3 verify 1 optimize 29 codegen 269 link 42 total 428
+  0.6.0b     503 ms (361..526)   +6.2%  cpu   508 | stamp 1 parse 12 sema 68 lower 3 optimize 25 codegen 313 link 41 total 486
+  base      4217 ms (3906..4431) +790.5%  cpu  9690 | stamp 1 parse 17 sema 199 lower 91 verify 3 optimize 638 codegen 3148 write 3 link 15 total 4190
+  A          335 ms (311..388)  -29.2%  cpu   350 | stamp 1 parse 19 sema 129 lower 10 verify 1 optimize 21 codegen 121 write 1 link 12 total 314
+  B          177 ms (173..199)  -62.5%  cpu   191 | stamp 1 parse 18 sema 96 lower 7 optimize 5 codegen 27 link 1 total 159
+  all        159 ms (137..163)  -66.4%  cpu   170 | stamp 1 parse 19 sema 82 lower 7 optimize 4 codegen 18 total 142
+replace release edit, 4 rounds, load 1.8
+  0.6.0      404 ms (383..506)   -4.3%  cpu   402 | stamp 1 parse 17 sema 67 lower 4 verify 1 optimize 28 codegen 233 link 41 total 389
+  0.6.0b     441 ms (367..480)   +4.3%  cpu   440 | stamp 1 parse 12 sema 63 lower 3 optimize 25 codegen 268 link 41 total 425
+  base      1431 ms (1367..1507) +238.7%  cpu  1705 | stamp 1 parse 17 sema 209 lower 96 verify 3 optimize 710 codegen 332 write 3 link 14 total 1398
+  A          353 ms (312..359)  -16.5%  cpu   366 | stamp 1 parse 17 sema 131 lower 10 verify 1 optimize 22 codegen 132 link 12 total 333
+  B          186 ms (159..211)  -56.0%  cpu   196 | stamp 1 parse 16 sema 112 lower 8 optimize 5 codegen 22 link 1 total 167
+  all        147 ms (133..169)  -65.3%  cpu   157 | stamp 1 parse 16 sema 84 lower 6 optimize 4 codegen 18 total 129
+regex release first, 4 rounds, load 2.1
+  0.6.0      515 ms (498..564)   +1.4%  cpu   520 | stamp 1 parse 12 sema 68 lower 4 verify 1 optimize 42 codegen 336 link 41 total 499
+  0.6.0b     501 ms (466..557)   -1.4%  cpu   510 | stamp 1 parse 11 sema 77 lower 4 verify 1 optimize 40 codegen 313 link 41 total 484
+  base      4604 ms (4257..4706) +805.8%  cpu 10000 | stamp 2 parse 19 sema 221 lower 102 verify 3 optimize 744 codegen 3518 write 2 link 16 total 4576
+  A          448 ms (422..559)  -11.8%  cpu   459 | stamp 2 parse 21 sema 139 lower 13 verify 1 optimize 34 codegen 219 link 1 total 426
+  B          204 ms (171..217)  -59.9%  cpu   214 | stamp 1 parse 16 sema 109 lower 8 optimize 6 codegen 37 write 1 link 1 total 182
+  all        171 ms (139..190)  -66.4%  cpu   181 | stamp 1 parse 17 sema 86 lower 6 optimize 4 codegen 30 total 151
+regex release edit, 4 rounds, load 2.1
+  0.6.0      489 ms (450..544)   -4.2%  cpu   499 | stamp 1 parse 14 sema 62 lower 3 verify 1 optimize 34 codegen 320 link 43 total 473
+  0.6.0b     532 ms (467..588)   +4.2%  cpu   544 | stamp 1 parse 14 sema 78 lower 4 verify 1 optimize 42 codegen 327 link 44 total 515
+  base      1563 ms (1270..1640) +206.4%  cpu  1850 | stamp 2 parse 26 sema 252 lower 108 verify 3 optimize 780 codegen 341 write 2 link 15 total 1532
+  A          475 ms (414..551)   -6.8%  cpu   488 | stamp 1 parse 16 sema 130 lower 11 verify 1 optimize 34 codegen 258 write 1 link 1 total 454
+  B          203 ms (197..207)  -60.2%  cpu   215 | stamp 1 parse 18 sema 111 lower 8 optimize 6 codegen 34 total 183
+  all        165 ms (150..179)  -67.7%  cpu   175 | stamp 1 parse 18 sema 86 lower 7 optimize 5 codegen 26 total 145
+readfile release first, 4 rounds, load 2.2
+  0.6.0      194 ms (175..227)   -1.2%  cpu   193 | stamp 1 parse 12 sema 54 lower 3 optimize 4 codegen 68 link 35 total 180
+  0.6.0b     199 ms (170..209)   +1.2%  cpu   192 | stamp 1 parse 12 sema 56 lower 3 optimize 4 codegen 69 link 34 total 185
+  base      2561 ms (2349..2997) +1203.5%  cpu  6224 | stamp 2 parse 18 sema 444 lower 110 verify 4 optimize 265 codegen 1582 write 2 link 14 total 2517
+  A         2270 ms (2087..2286) +1055.3%  cpu  4610 | stamp 2 parse 17 sema 389 lower 95 verify 3 optimize 208 codegen 1489 write 2 link 1 total 2233
+  B         2037 ms (1875..2332) +936.7%  cpu  3604 | stamp 2 parse 18 sema 385 lower 80 verify 3 optimize 176 codegen 1332 write 1 link 1 total 2001
+  all        159 ms (149..172)  -19.1%  cpu   168 | stamp 2 parse 17 sema 76 lower 8 optimize 1 codegen 25 total 136
+readfile release edit, 4 rounds, load 2.2
+  0.6.0      175 ms (167..216)  -11.0%  cpu   177 | stamp 1 parse 12 sema 55 lower 3 optimize 3 codegen 52 link 34 total 160
+  0.6.0b     218 ms (186..238)  +11.0%  cpu   201 | stamp 1 parse 13 sema 60 lower 4 optimize 4 codegen 67 link 37 total 202
+  base      1089 ms (1013..1110) +453.7%  cpu  1475 | stamp 2 parse 17 sema 504 lower 116 verify 4 optimize 282 codegen 92 write 2 link 15 total 1049
+  A          876 ms (845..912) +345.4%  cpu  1150 | stamp 2 parse 18 sema 429 lower 97 verify 3 optimize 215 codegen 56 write 1 link 1 total 838
+  B          709 ms (692..856) +260.3%  cpu   923 | stamp 3 parse 18 sema 356 lower 78 verify 3 optimize 170 codegen 49 write 1 link 1 total 674
+  all        167 ms (153..192)  -14.9%  cpu   176 | stamp 2 parse 16 sema 79 lower 10 optimize 2 codegen 34 link 1 total 147
+wordfreq release first, 4 rounds, load 1.7
+  0.6.0      635 ms (595..662)   -4.7%  cpu   649 | stamp 1 parse 11 sema 59 lower 6 verify 1 optimize 49 codegen 441 link 38 total 619
+  0.6.0b     697 ms (608..814)   +4.7%  cpu   707 | stamp 1 parse 11 sema 68 lower 7 verify 1 optimize 59 codegen 486 link 38 total 679
+  base      1224 ms (1141..1454)  +83.9%  cpu  1235 | stamp 1 parse 15 sema 95 lower 22 verify 1 optimize 101 codegen 949 link 13 total 1203
+  A         1315 ms (1146..1748)  +97.4%  cpu  1328 | stamp 1 parse 18 sema 115 lower 21 verify 1 optimize 99 codegen 993 write 1 link 15 total 1293
+  B          269 ms (230..327)  -59.6%  cpu   279 | stamp 1 parse 16 sema 75 lower 15 verify 1 optimize 55 codegen 84 write 1 link 1 total 249
+  all        217 ms (201..248)  -67.5%  cpu   220 | stamp 1 parse 13 sema 59 lower 12 verify 1 optimize 41 codegen 70 total 200
+wordfreq release edit, 4 rounds, load 1.7
+  0.6.0      655 ms (597..776)   -6.9%  cpu   668 | stamp 1 parse 13 sema 71 lower 6 verify 1 optimize 56 codegen 457 link 39 total 639
+  0.6.0b     752 ms (688..852)   +6.9%  cpu   765 | stamp 1 parse 14 sema 75 lower 9 verify 1 optimize 67 codegen 537 link 38 total 736
+  base      1310 ms (1138..1471)  +86.0%  cpu  1329 | stamp 1 parse 15 sema 96 lower 28 verify 2 optimize 104 codegen 1009 write 1 link 14 total 1288
+  A         1132 ms (1123..1150)  +60.9%  cpu  1155 | stamp 1 parse 15 sema 93 lower 22 verify 1 optimize 94 codegen 873 write 1 link 12 total 1112
+  B          280 ms (224..296)  -60.2%  cpu   286 | stamp 1 parse 16 sema 63 lower 12 verify 1 optimize 49 codegen 97 total 261
+  all        231 ms (216..241)  -67.2%  cpu   236 | stamp 1 parse 14 sema 59 lower 11 verify 1 optimize 40 codegen 83 total 212
+FLOOREND

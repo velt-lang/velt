@@ -1,0 +1,32 @@
+sig warmed rc 1 6.6 s, background 0.0 s d/net/http/fetch/client/wire.velt:45:55: error: cannot find `abort$abort` in this scope /  / /home/user/b9/pk/sig/std/net/http/fetch/client/wire.velt:59:56: error: cannot find `abort$abort` in this scope / 
+hello debug edit, 10 rounds, load 0.8
+  0.6.0      109 ms (92..127)   -1.1%  cpu    85 | stamp 1 parse 11 sema 51 lower 1 link 29 total 101
+  0.6.0b     111 ms (93..143)   +1.1%  cpu    89 | stamp 1 parse 12 sema 55 lower 1 link 29 total 103
+  base        90 ms (79..105)  -18.2%  cpu    96 | stamp 1 parse 15 sema 37 lower 4 std cache 1 compile 1 link 11 total 78
+  all         70 ms (61..85)  -36.7%  cpu    75 | stamp 1 parse 13 sema 27 lower 3 std cache 1 compile 1 link 9 total 59
+  sig         59 ms (52..66)  -46.8%  cpu    61 | stamp 1 parse 11 sema 23 lower 3 std cache 1 link 9 total 49
+regex debug edit, 10 rounds, load 0.8
+  0.6.0      123 ms (102..156)   +0.8%  cpu   114 | stamp 1 parse 13 sema 66 lower 3 verify 1 optimize 1 codegen 18 link 10 total 115
+  0.6.0b     121 ms (103..140)   -0.8%  cpu   105 | stamp 1 parse 11 sema 59 lower 3 verify 1 optimize 1 codegen 20 write 1 link 10 total 113
+  base       222 ms (190..256)  +81.8%  cpu   239 | stamp 5 parse 29 sema 100 lower 30 verify 1 std cache 3 function keys 1 compile 3 codegen 2 write 1 link 18 total 202
+  all        119 ms (111..143)   -3.0%  cpu   130 | stamp 1 parse 15 sema 71 lower 6 std cache 1 compile 2 link 8 total 106
+  sig        110 ms (101..139)   -9.9%  cpu   118 | stamp 4 parse 10 sema 55 lower 5 std cache 1 compile 2 link 8 total 88
+readfile debug edit, 10 rounds, load 1.0
+  0.6.0      134 ms (98..141)   +6.1%  cpu   106 | stamp 1 parse 14 sema 63 lower 3 codegen 21 write 1 link 11 total 126
+  0.6.0b     119 ms (103..150)   -6.1%  cpu    98 | stamp 1 parse 12 sema 58 lower 3 codegen 24 write 1 link 11 total 111
+  base       210 ms (193..259)  +65.5%  cpu   225 | stamp 4 parse 25 sema 96 lower 30 verify 1 std cache 4 function keys 1 compile 3 codegen 2 write 1 link 17 total 188
+  all         84 ms (77..104)  -33.9%  cpu    90 | stamp 2 parse 15 sema 33 lower 4 std cache 1 compile 1 link 11 total 69
+  sig         65 ms (56..80)  -48.9%  cpu    67 | stamp 1 parse 11 sema 24 lower 4 std cache 1 compile 1 link 8 total 53
+wordfreq debug edit, 10 rounds, load 1.1
+  0.6.0      119 ms (107..138)   -0.6%  cpu   107 | stamp 1 parse 10 sema 57 lower 6 verify 1 optimize 2 codegen 22 write 1 link 9 total 110
+  0.6.0b     120 ms (108..141)   +0.6%  cpu   112 | stamp 1 parse 12 sema 59 lower 6 verify 1 optimize 2 codegen 20 write 1 link 9 total 112
+  base       152 ms (137..174)  +27.5%  cpu   175 | stamp 1 parse 14 sema 81 lower 13 verify 1 std cache 6 compile 2 codegen 1 link 14 total 138
+  all         98 ms (92..108)  -18.3%  cpu   105 | stamp 1 parse 13 sema 49 lower 8 verify 1 std cache 2 compile 2 codegen 1 link 9 total 86
+  sig         84 ms (77..99)  -29.6%  cpu    90 | stamp 1 parse 10 sema 39 lower 7 verify 1 std cache 2 compile 2 codegen 1 link 9 total 74
+replace debug edit, 10 rounds, load 1.1
+  0.6.0      123 ms (101..147)   +3.4%  cpu   105 | stamp 1 parse 11 sema 58 lower 3 optimize 1 codegen 25 write 1 link 10 total 113
+  0.6.0b     115 ms (99..148)   -3.4%  cpu   104 | stamp 1 parse 11 sema 57 lower 3 verify 1 optimize 1 codegen 17 write 1 link 10 total 106
+  base       205 ms (192..255)  +72.4%  cpu   218 | stamp 4 parse 24 sema 99 lower 29 verify 1 std cache 3 function keys 1 compile 2 codegen 2 link 19 total 187
+  all        127 ms (115..147)   +6.8%  cpu   136 | stamp 1 parse 16 sema 75 lower 7 std cache 1 compile 1 link 9 total 113
+  sig        109 ms (104..114)   -8.3%  cpu   117 | stamp 4 parse 11 sema 55 lower 5 std cache 1 compile 1 link 9 total 85
+FLOOREND

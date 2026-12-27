@@ -1,0 +1,24 @@
+# files: reading and the pool; bytes to text
+fs/*
+lang/hooks/sched_blocking*
+lang/hooks/blocks*
+lang/hooks/block_*
+lang/bytes/*
+encoding/*
+os/*
+# regular expressions and the string methods that take one
+text/regex/*
+text/string_builder.velt
+lang/hooks/regex*
+lang/hooks/any_string_patterns.velt
+# output, start, heap, strings, numbers
+lang/hooks/out*
+lang/hooks/stdout*
+lang/hooks/cpu*
+lang/hooks/heap*
+lang/hooks/str*
+lang/hooks/number*
+lang/hooks/bool*
+lang/cpu/*
+lang/string/*
+lang/number/*
