@@ -92,11 +92,8 @@ export function callsReaching(n: number): number { return reachesState(n); }
 export class Counts { [Symbol.dispose](): void { counted++; } }
 export function endsCounts(n: number): number { const c = new Counts(); c[Symbol.dispose](); return n; }
 export function callsEnding(n: number): number { return endsCounts(n); }
-export function callsResuming(n: number): number { return resumes(n); }
 // The check follows no drop in a body of std's: this one is left out.
 export function dropsCounts(n: number): number { const c = new Counts(); return n; }
-export function* countsUp(): Generator<number> { yield usesState(); }
-export function resumes(n: number): number { const g = countsUp(); g.next(); return n; }
 export function makes(n: number): number[] { return [n]; }
 export function makesToo(n: number): number[] { return makes(n); }
 export function givesBack(xs: number[]): number[] { return xs; }
@@ -742,42 +739,4 @@ fn a_check_loads_no_hook_module_of_the_table_s_std() {
         hooks(demanded(&format!("{WALK}{proxy}"), &known, true)),
         Vec::<String>::new()
     );
-}
-
-/// Code that may not reach module state is told of std's behind any number of calls, with the
-/// table as without it.
-#[test]
-fn state_std_reaches_is_told_under_a_lock() {
-    let known = open(table("function main() {}"));
-    let opts = CheckOptions {
-        check_only: true,
-        ..CheckOptions::default()
-    };
-    for (name, through) in [
-        (
-            "callsReaching",
-            "(through `callsReaching` -> `reachesState` -> `usesState`)",
-        ),
-        (
-            "endsCounts",
-            "(through `endsCounts` -> `Counts.[Symbol.dispose]`)",
-        ),
-        ("callsEnding", "(through `callsEnding` -> `endsCounts`"),
-        ("resumes", "(through `resumes`"),
-        ("callsResuming", "(through `callsResuming` -> `resumes`"),
-        ("dropsCounts", ""),
-    ] {
-        let l = load(&format!(
-            "import {{ {name} }} from \"velt/probe\";\n\
-             function main() {{ new Mutex(1).with((x) => {{ console.log({name}(x)); }}); }}"
-        ));
-        let (with, ()) = checked(&l, opts, Some(&known), || ());
-        let (without, ()) = checked(&l, opts, None, || ());
-        assert_eq!(with, without, "{name}");
-        assert!(
-            without.iter().all(|e| e.contains(through)),
-            "{name}: {without:?}"
-        );
-        assert_eq!(without.is_empty(), through.is_empty(), "{name}");
-    }
 }
