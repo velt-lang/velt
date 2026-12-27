@@ -4,11 +4,12 @@
 //! are left out (velt_sema `throw_src`, velt_vir `route_error`).
 
 /// The files that implement `Record`, whose `Map`s are all of std's own making: a record's entries,
-/// symbol keys and accessors.
-const RECORD_FILES: [&str; 3] = [
+/// symbol keys and accessors, and the values of an `any` read as one.
+const RECORD_FILES: [&str; 4] = [
     "std/prelude/record",
     "std/lang/record/",
     "std/lang/hooks/record",
+    "std/lang/hooks/any_record",
 ];
 
 /// The std files a program gives a `Map` or `Set` of types they name themselves: `spawn`'s `env`,
