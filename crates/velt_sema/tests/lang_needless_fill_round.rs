@@ -9,12 +9,11 @@ mod common;
 
 use common::programs::ok_src;
 
-/// `s.b = …` would be lost in the copy, and no view writes a class's `readonly` field: the
-/// conversion stops.
+/// `s.b = …` would be lost in the copy, and no view gives a pair of numbers as one with a string:
+/// the conversion stops.
 const STOPPED: &str = r#"
-type Small = { a: { n: number }; b: number };
-class In { n = 1; k = 2; }
-class Out { a = new In(); readonly b = 2; z = 1; }
+type Small = { t: [number, string]; b: number };
+class Out { t: [number, number] = [1, 2]; b = 2; z = 1; }
 function put(x: any): void { const s: Small = x; s.b = 5; }
 const o = new Out();
 put(o);
@@ -30,6 +29,15 @@ function put(x: any): void { const s: Small = x; s.a = { n: 5 }; }
 const o = new Out();
 put(o);
 console.log(o.a.n);
+"#;
+
+/// `s.b = …` is a write no view makes (`b` is `readonly`): that stops, not the conversion.
+const READONLY: &str = r#"
+type Small = { a: { n: number }; b: number };
+class In { n = 1; k = 2; }
+class Out { a = new In(); readonly b = 2; z = 1; }
+function put(x: any): void { const s: Small = x; s.b = 5; }
+put(new Out());
 "#;
 
 fn rounds(src: &str) -> usize {
@@ -52,6 +60,7 @@ fn a_stopped_fill_takes_no_round() {
     assert_eq!(rounds(&optional), 1);
     // The first, and the one that knows of the view.
     assert_eq!(rounds(TESTED), 2);
+    assert_eq!(rounds(READONLY), 2);
     assert_eq!(rounds(LATE), 2);
     assert_eq!(rounds(&format!("{TESTED}{read}")), 2);
 }
