@@ -2,6 +2,7 @@
 //! last one ended finds what one from the roots does.
 
 use rustc_hash::FxHashSet;
+use velt_common::std_hooks::Construct;
 
 use super::{program_base, walk_units_live_set, walk_units_on, walk_units_program, UnitsWalked};
 use crate::ctx::Ctx;
@@ -13,6 +14,36 @@ use crate::hir::DefId;
 pub(crate) fn walk_check() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VELT_UNITS_WALK_CHECK").is_some_and(|v| v != "0"))
+}
+
+/// What only lowering asks of a program's types, where the walks before its build settled that the
+/// program does without: a walk told so doesn't ask again.
+#[derive(Clone, Copy, Default)]
+pub(in crate::body::lazy_std) struct Settled {
+    /// Live code prints no error (`errors.rs`).
+    pub(in crate::body::lazy_std) no_error: bool,
+    /// No object needs the cycle collector (`counted.rs`).
+    pub(in crate::body::lazy_std) no_collector: bool,
+    /// No object that is printed holds itself (`constructs::may_cycle`).
+    pub(in crate::body::lazy_std) none_circular: bool,
+}
+
+/// [`walk_check`]: the walk from the roots, to compare with the one that went on and ended in
+/// `after`. Once the program's build has erased its types, it is told what is [`Settled`], as a
+/// whole check settles it before too. The erased types say something else: what a callback throws is
+/// a type argument like any other (`E` of `Array.map`, the `ReferenceError` of a constant read too
+/// early), which a printed `T` may seem to be, and two record types are one.
+pub(super) fn walk_from_roots(cx: &mut Ctx, after: &super::super::super::Lazy) -> FxHashSet<DefId> {
+    if cx.units_walk.building {
+        cx.units_walk.settled = Settled {
+            no_error: !after.live.error_prints.found,
+            no_collector: after.live.present & Construct::Cycles.bit() == 0,
+            none_circular: !after.cycles,
+        };
+    }
+    let fresh = walk_units_program(cx, None);
+    cx.units_walk.settled = Settled::default();
+    fresh
 }
 
 /// [`walk_check`]: the walk that went on found `more` and ended in `after`; the walk from the
@@ -62,27 +93,19 @@ pub(super) fn check_same(
 /// is the one a walk that goes on finds now. It isn't where a pass changed a fact the walk asks for
 /// that `Facts` doesn't have.
 pub(super) fn check_kept(cx: &mut Ctx, set: &FxHashSet<DefId>) {
-    if cx.units_walk.code_left_out {
+    if cx.units_walk.code_left_out || cx.units_walk.bodies_taken {
         return;
     }
     let (walk, lazy, entries) = (cx.units_walk.clone(), cx.lazy.clone(), cx.entries.clone());
     let present = |cx: &Ctx| cx.units_walk.state.as_ref().map(|w| w.lazy.live.present);
     let before = present(cx);
-    let found = walk_units_live_set(cx);
-    let after = present(cx);
     // What inference found functions to throw since is for the program's build, which walks again
     // ([`super::walk_throws`]).
-    let building = cx.units_walk.building;
-    let thrown: FxHashSet<DefId> = (found.iter())
-        .filter(|d| !building && matches!(cx.info[d.0 as usize], DefInfo::Fn(_)))
-        .filter_map(|&d| cx.fn_throws(d))
-        .filter_map(|t| match cx.ty.kind(t) {
-            crate::hir::TyKind::Adt(a, _) => Some(*a),
-            _ => None,
-        })
-        .collect();
+    cx.units_walk.as_thrown = !cx.units_walk.building;
+    let found = walk_units_live_set(cx);
+    let after = present(cx);
     let missing: Vec<String> = (found.difference(set))
-        .filter(|d| !own_type(cx, d) && !thrown.contains(d))
+        .filter(|d| !own_type(cx, d))
         .map(|d| shown(cx, d))
         .take(20)
         .collect();
@@ -141,6 +164,10 @@ pub(crate) fn note_replaced(cx: &mut Ctx, of: &[DefId]) {
 /// ended in `after`, may have more than one from the roots, but only for what was taken away: a
 /// walk from the roots over the bodies as they were, and from the types the build renamed, finds
 /// all of `more`.
+///
+/// All that a value of a renamed type may ask for by either name counts as taken away, whether or not
+/// a body has such a value: code too many for one of those types alone (views, line breaking, the
+/// type's own members) is not noticed here.
 pub(super) fn check_surplus(
     cx: &mut Ctx,
     more: &FxHashSet<DefId>,
@@ -161,7 +188,16 @@ pub(super) fn check_surplus(
     let mut met: Vec<crate::hir::TyId> = after.live.types.iter().copied().collect();
     met.sort_unstable();
     met.retain(|&t| cx.erase_type(t) != t);
+    // By both names: the walk was given the new one too ([`super::types_erased`]).
+    let renamed: Vec<crate::hir::TyId> = met.iter().map(|&t| cx.erase_type(t)).collect();
+    // What a value of the old one asks for: line breaking where it may hold containers, a view
+    // where it is no scalar (`string | typeof KEY` is a `string | symbol` now).
+    super::super::constructs::note_prints(cx, met.iter().map(|&t| (t, false)), false);
+    if super::super::constructs::may_view(cx, &met, &[]) {
+        cx.lazy.live.present |= Construct::View.bit();
+    }
     super::super::live_types(cx, met);
+    super::super::live_types(cx, renamed);
     // What it printed by an old name.
     let mut printed: Vec<crate::hir::TyId> = after.live.held.roots.iter().copied().collect();
     printed.sort_unstable();

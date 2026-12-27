@@ -1,0 +1,154 @@
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=8
+// `spawn` of a call through an interface, a class with a subclass or a function value: a function
+// that is not async runs here, on the objects themselves, as one called by its name does and as in
+// Node (#7362). An async one works on copies.
+type Item = { n: number };
+
+async function work(items: Item[], by: number): Promise<number> {
+  for (const x of items) {
+    x.n += by;
+  }
+  await null;
+  for (const x of items) {
+    x.n += by;
+  }
+  return items.length;
+}
+
+interface Go {
+  own(): Promise<number>;
+  given(xs: Item[]): Promise<number>;
+}
+
+class Alone implements Go {
+  held: Item[] = [{ n: 0 }];
+  own(): Promise<number> {
+    return work(this.held, 1);
+  }
+  given(xs: Item[]): Promise<number> {
+    return work(xs, 1);
+  }
+}
+
+class Base {
+  held: Item[] = [{ n: 0 }];
+  own(): Promise<number> {
+    return work(this.held, 1);
+  }
+  given(xs: Item[]): Promise<number> {
+    return work(xs, 1);
+  }
+}
+
+class Sub extends Base {
+  override own(): Promise<number> {
+    return work(this.held, 10);
+  }
+  override given(xs: Item[]): Promise<number> {
+    return work(xs, 10);
+  }
+}
+
+// A `spawn` in the function called, of another such call: the first still knows it ran.
+class Nested implements Go {
+  held: Item[] = [{ n: 0 }];
+  calls = 0;
+  inner: Go;
+  constructor(inner: Go) {
+    this.inner = inner;
+  }
+  own(): Promise<number> {
+    this.calls += 1;
+    spawn(this.inner.own());
+    return work(this.held, 1);
+  }
+  given(xs: Item[]): Promise<number> {
+    this.calls += 1;
+    spawn(this.inner.given([{ n: 5 }]));
+    return work(xs, 1);
+  }
+}
+
+class Quiet implements Go {
+  async own(): Promise<number> {
+    return 1;
+  }
+  async given(xs: Item[]): Promise<number> {
+    return xs.length;
+  }
+}
+
+type Fn = (xs: Item[], by: number) => Promise<number>;
+
+function pick(k: number): Fn {
+  return k > 0
+    ? (xs: Item[], by: number) => work(xs, by)
+    : (xs: Item[], by: number) => work(xs, -by);
+}
+
+async function through(go: Go, what: string): Promise<void> {
+  const xs: Item[] = [{ n: 0 }];
+  const got = [await spawn(go.own()), await spawn(go.given(xs))];
+  console.log(what, got.join(" "), xs[0].n);
+}
+
+async function below(b: Base): Promise<void> {
+  const xs: Item[] = [{ n: 0 }, { n: 1 }];
+  const got = [await spawn(b.own()), await spawn(b.given(xs))];
+  console.log("class", got.join(" "), b.held[0].n, xs[0].n, xs[1].n);
+}
+
+function later(f: () => Promise<number>): Promise<number> {
+  return spawn(f());
+}
+
+async function values(): Promise<void> {
+  const xs: Item[] = [{ n: 0 }];
+  const f = pick(xs.length);
+  await spawn(f(xs, 1));
+  await spawn(pick(0)(xs, 3));
+  const held: Item[] = [{ n: 0 }];
+  const captured: () => Promise<number> = () => work(held, 1);
+  await spawn(captured());
+  // Given twice, and what the function called was made with.
+  const both: (a: Item[], b: Item[]) => Promise<number> = (a, b) => work([a[0], b[0], held[0]], 1);
+  await spawn(both(held, held));
+  await later(() => work(held, 100));
+  console.log("value", xs[0].n, held[0].n);
+  // It throws before it has a promise.
+  const fails: (xs: Item[]) => Promise<number> = (xs) => {
+    xs[0].n = 100;
+    if (xs.length === 1) {
+      throw new Error("none");
+    }
+    return work(xs, 1);
+  };
+  try {
+    await spawn(fails(xs));
+  } catch (e) {
+    console.log((e as Error).message, xs[0].n);
+  }
+  // Nothing of this task's is given.
+  let sum = 0;
+  const plain: (n: number) => Promise<number> = (n) => work([{ n }, { n }], 1);
+  for (let i = 0; i < 20; i++) {
+    sum += await spawn(plain(i));
+  }
+  console.log("plain", sum);
+}
+
+async function main(): Promise<void> {
+  const alone = new Alone();
+  await through(alone, "interface");
+  console.log(alone.held[0].n);
+  const nested = new Nested(new Quiet());
+  await through(nested, "nested");
+  console.log(nested.held[0].n, nested.calls);
+  await through(new Nested(new Alone()), "both");
+  await below(new Base());
+  await below(new Sub());
+  await values();
+}
+
+await main();

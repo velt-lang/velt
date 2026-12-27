@@ -24,6 +24,10 @@ velt_syntax.workspace = true
 # The `velt` field, the pinned zig, and the `velt` that installs packages.
 velt_toolchain.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+# A file's number and the time of its last change of any kind (file_state.rs).
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
 # Writes the COFF and Mach-O objects of the bundle-check tests.
 object = { version = "0.39", default-features = false, features = ["read", "std", "write_std", "coff", "elf", "macho"] }

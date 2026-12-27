@@ -30,7 +30,8 @@ replaces.
 
 | Build | Std cache |
 |---|---|
-| Release, LLVM, no `-g` | The functions std marks `@noInline` (`no_inline.rs`) |
+| Release, LLVM, no `-g` | Prebuilt hook modules only (below): no function kept for itself |
+| The same with `VELT_STD_OBJECT=noinline` | Also the functions std marks `@noInline` (`no_inline.rs`) |
 | Release with `VELT_STD_OBJECT=1` | Every function the cache serves, compiling and storing misses |
 | Debug (either backend, with or without `-g`) | Every function the cache holds (`serve.rs`); a miss stays in the program |
 | `--emit obj`, `--emit vir`, `--emit llvm`, `--report numbers`, `--host` | Off: the output must be self-contained, or reads std's code |
@@ -119,8 +120,18 @@ exporting the functions its relocations name), and the function's own program de
 (`Import`, with its contents, so the code is optimized as it would be in the program). Only two
 statics of one program with the same contents cannot be named.
 
-### Release builds: the `@noInline` functions
+### Release builds
 
+By default a release build links no std function kept for itself. Which ones the cache holds depends
+on the programs that filled it, and each brings copies of what it calls, so the same program came
+out up to a quarter larger on one machine than on another (#7417). The prebuilt hook modules
+(below) are the same everywhere, as a toolchain carries them. What it costs is a program's first
+release build over a warmed cache: LLVM compiles std's `@noInline` functions with the program,
+0.9 s for a small async program; the builds after it take them from the cache of codegen units.
+
+#### The `@noInline` functions
+
+With `VELT_STD_OBJECT=noinline` a release build serves them (`no_inline.rs`).
 The optimizer never inlines a function std marks `@noInline`, so its object holds the code the
 program would have compiled for it, and the program's clang no longer compiles it: the HTML
 escaper's entry points, for example. Every other std function stays in the program, where it can
@@ -146,7 +157,17 @@ be inlined and specialized. Such a build:
   release VIR of the end-to-end tests and the std benchmarks is the same with this skip as
   without it, apart from what is served.
 
-`velt cache warm` builds its warm-up programs in release too, which stores these objects.
+A build with `VELT_STD_OBJECT_FILL` beside it stores these objects; `velt cache warm` doesn't, and
+builds its programs in debug only.
+
+#### Cleanup pads
+
+A function's key is the same in a program that catches panics and in one that doesn't, unless
+lowering gave it pads. The optimizer adds pads of its own to a program that catches (it keeps
+promoted memory current where a call unwinds), and the pads name the unwinder, which the link takes
+from the C compiler's library. So where a kept function's object has such pads, its file holds the
+object without them as well (`compile::alone`, `prebuilt_pair.rs`), and a program links the one
+that fits it: only a program that catches a panic contains the unwinder.
 
 ### Debug builds
 
@@ -201,6 +222,19 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   an entry not lowered as the convention says, and code sharing state with the program (module
   state, thread-local values, static atomics, named statics) outside the module's private
   modules, and calls of functions outside the object but the writer's (below).
+- **One copy of what they share.** Each object is compiled with everything it calls, so `appendSlow`
+  is in most of them. Before it is optimized, such a function is named for what it does
+  (`std_cache/share.rs`): its symbol and a hash of its lowered code and of all it reaches, the
+  target, the CPU and whether the code has pads. It is an export of the object that LLVM emits
+  `linkonce_odr hidden`, as C++'s inline functions (on Windows in a comdat of its own, without which
+  the link takes the second copy for a duplicate symbol), and the link keeps one of the copies, any
+  of which does what the others do. The whole-program parameter attributes the code assumes are in the
+  hash too, so objects share a copy only where each found the same facts for its own calls. Private to
+  its object stay a function whose address is taken, one that reaches a word the object owns, and
+  the ones that are inlined (small, or called from one place there); and all of the start-up check's object, whose code is the
+  baseline CPU's, where another object's copy may be the build's. On Linux each constant has a section of its own too, so a
+  table comes with the function that reads it, not with the object. The executor's object and
+  WebAssembly's are as they were.
 - **State of its own.** A module may keep thread-local values and static atomics in its *private*
   modules (`prebuilt::private`: modules nothing else imports, such as the weak core's
   `weak*.velt`, and module_blocks.velt, whose blocks of module state are refused in every other
@@ -281,9 +315,10 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   another build's garbage collection or `velt clean --cache` cannot fail it. An object that
   cannot be pinned is a miss.
 - **Filled** by `velt cache warm`, which compiles every prebuilt module's object for the default
-  CPU and for `native`, and by `VELT_PREBUILT_HOOKS=fill` after a build that missed.
-  `VELT_PREBUILT_HOOKS=0` turns prebuilt objects off. `velt cache warm` also fills the objects
-  WebAssembly builds link (below), for wasm32-wasip1 and wasm32-unknown-unknown.
+  CPU where the toolchain has none, and by `VELT_PREBUILT_HOOKS=fill` after a build that missed.
+  `VELT_PREBUILT_HOOKS=0` turns prebuilt objects off. `velt cache warm --all` also fills the objects
+  of `--release --cpu native` and those WebAssembly builds link (below), for wasm32-wasip1 and
+  wasm32-unknown-unknown; a build that misses one compiles the module's code into the program.
 - **WebAssembly** links the objects of every prebuilt module as native builds do, compiled for
   its target, except module_blocks.velt's: the executor's object serves it there, in debug and
   release builds alike, so that a program holds one copy of the executor's state and of the blocks of module state. The other
@@ -350,10 +385,10 @@ scalar-only signatures, so a Cranelift debug program calls an LLVM-built object 
 
 A served function is compiled without its callers' facts: its object cannot see constant
 arguments a program would fold into it, which is why `NEVER_SERVED` exists, and in a debug build
-std's code runs optimized instead of unoptimized. Release builds serve only functions the
-optimizer never inlines, so the program's own code is unchanged. At compile time, a hit removes
-the function's code generation; a debug miss costs nothing extra, and a release build starts no
-clang for a miss.
+std's code runs optimized instead of unoptimized. A release build
+with `VELT_STD_OBJECT=noinline` serves only functions the optimizer never inlines, so the program's
+own code is unchanged. At compile time, a hit removes the function's code generation; a debug miss
+costs nothing extra, and a release build starts no clang for a miss.
 
 ## Alternatives considered
 
