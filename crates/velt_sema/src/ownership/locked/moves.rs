@@ -13,7 +13,8 @@
 //! A variable moves only when that is invisible to the program: a local declared by `let` /
 //! `const` or a parameter the function owns; not in a cell; not captured by another closure;
 //! not used after the callback (`super::later`); and, when the `with` is in a loop, declared in
-//! that loop (each iteration has its own). A resource without `clone()` keeps its reference
+//! that loop (each iteration has its own); and the callback changes nothing it reaches, also under
+//! another name (`const u = it; u.n = 9`), as the change would be lost where the transfer copies. A resource without `clone()` keeps its reference
 //! capture (moving it would make a shared one panic in the transfer instead of being an
 //! error). A callback that makes a closure or a promise keeps all of its captures as they are:
 //! those could keep a moved part beyond the lock.
@@ -62,14 +63,16 @@ pub(super) fn into_lock(cx: &mut Ctx, res: &mut Resolver, c: DefId) -> FxHashSet
             candidates.push(k);
         }
     }
+    let body = (!candidates.is_empty()).then(|| cb.clone());
     cx.defs[c.0 as usize] = Some(Def::Fn(cb));
     let mut take = vec![];
     for k in candidates {
-        let outer = match &cx.defs[c.0 as usize] {
-            Some(Def::Fn(cb)) => cb.captures[k].outer,
-            _ => continue,
-        };
-        if movable(cx, f, c, outer, at) && later_use(cx, f, outer, at).is_none() {
+        let Some(cb) = &body else { continue };
+        let (outer, inner) = (cb.captures[k].outer, cb.captures[k].inner);
+        if movable(cx, f, c, outer, at)
+            && later_use(cx, f, outer, at).is_none()
+            && !res.changes.of(cx, cb, inner)
+        {
             take.push(k);
         }
     }

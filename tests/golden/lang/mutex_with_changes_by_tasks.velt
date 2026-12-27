@@ -1,0 +1,51 @@
+// check: no leaks
+// Tasks on several threads change an object of their own under another name in a `with` callback,
+// and store it into the locked value: each task sees its change, and the value holds objects that
+// no task has, which the others change under the lock.
+class Item {
+  n = 0;
+  tags: string[] = [];
+}
+
+class Db {
+  items: Item[] = [];
+}
+
+async function worker(m: shared<Mutex<Db>>, id: number, rounds: number): Promise<number> {
+  let wrong = 0;
+  for (let k = 1; k <= rounds; k++) {
+    const keep: Item[] = [];
+    const it = new Item();
+    keep.push(it);
+    m.with((v) => {
+      const u = it;
+      u.n = k;
+      u.tags.push(`${id}`);
+      v.items.push(u);
+      for (const x of v.items) {
+        x.n += 1;
+        x.tags.push("t");
+      }
+      if (v.items.length > 8) {
+        v.items = [];
+      }
+    });
+    await yieldNow();
+    if (keep[0].n !== k || keep[0].tags.join() !== `${id}`) {
+      wrong++;
+    }
+  }
+  return wrong;
+}
+
+async function main() {
+  const m = shared(new Mutex(new Db()));
+  const tasks: Promise<number>[] = [];
+  for (let id = 0; id < 8; id++) {
+    tasks.push(spawn(worker(m, id, 300)));
+  }
+  const wrong = await Promise.all(tasks);
+  console.log("wrong:", wrong.join());
+}
+
+await main();

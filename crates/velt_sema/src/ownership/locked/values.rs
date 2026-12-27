@@ -26,6 +26,8 @@ pub(super) struct Resolver {
     pending: FxHashSet<(DefId, usize)>,
     /// Functions whose results are being resolved.
     returning: FxHashSet<DefId>,
+    /// What callbacks change of their captures, for [`super::moves`].
+    pub(super) changes: crate::ownership::local_async::LockChanges,
 }
 
 impl Resolver {
