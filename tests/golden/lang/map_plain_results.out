@@ -1,0 +1,25 @@
+numbers [2,4,6,8,10]
+index [10,21,32,43,54]
+booleans [false,true,false,true,false]
+points [{"x":1,"y":-1},{"x":2,"y":-2},{"x":3,"y":-3},{"x":4,"y":-4},{"x":5,"y":-5}]
+strings ["s1","s2","s3","s4","s5"]
+arrays [[1,1.5],[2,2.5],[3,3.5],[4,4.5],[5,5.5]]
+maybe [null,null,3,4,5]
+empty []
+empty strings []
+numbers, throws at 0 threw no 1
+strings, throws at 0 threw no 1
+numbers, throws at 2 threw no 3
+strings, throws at 2 threw no 3
+numbers, throws at 4 threw no 5
+strings, throws at 4 threw no 5
+after the throws [1,2,3,4,5]
+inside itself [15,30,45,60,75]
+grows [2,3,4]
+grown [1,2,3,100,200,300]
+writes ahead [1,12,13,14]
+reads [19,29,29,19]
+6 5.25 7.5
+1,4,9,16,7,8 2
+2,3,4,5,6
+50
