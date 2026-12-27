@@ -4,8 +4,8 @@
 use rustc_hash::FxHashMap;
 use velt_sema::hir::{DefId, TyId};
 
-use super::cycles_keys::CycleKey;
-use super::EnvTraced;
+use super::super::cycles_keys::CycleKey;
+use super::super::EnvTraced;
 use crate::lower::Cx;
 
 /// A closure and the key of the function type it was made at, by name.
