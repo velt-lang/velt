@@ -137,9 +137,14 @@ async function once(port: number): Promise<bool> {
   try {
     c = await connect(`127.0.0.1:${port}`);
     await c.write("x");
-    ok = (await c.readString()) == "y";
+    const got = await c.readString();
+    ok = got == "y";
+    if (!ok) {
+      console.log("answered with", JSON.stringify(got));
+    }
   } catch (e) {
     // A connection that failed (one reported connected too early: its write finds it is not).
+    console.log(c == null ? "not connected:" : "failed once connected:", String(e));
   }
   // Closed either way, so its server side ends too.
   if (c != null) {

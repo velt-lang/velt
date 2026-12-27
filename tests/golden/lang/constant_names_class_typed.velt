@@ -1,0 +1,46 @@
+// The same with written types, and `v.constructor` read in a function that a constant holds: what the
+// `try` catches is asked while the constant is checked.
+interface Plugin {
+  name: string;
+  setup: (v: any) => string;
+}
+
+function component(v: any): string {
+  return v.constructor === String ? "text" : "other";
+}
+
+function editable(v: any): string {
+  return component(v);
+}
+
+const themes: Plugin = {
+  name: "themes",
+  setup: (v) => {
+    try {
+      return editable(v);
+    } catch (e) {
+      return "bad";
+    }
+  },
+};
+const PLAIN: readonly Plugin[] = [themes, { name: "own", setup: (v) => editable(v) }];
+
+class Folder {
+  n: number;
+  constructor() {
+    this.n = PLAIN.length + themes.name.length;
+  }
+}
+
+class Shop {
+  readonly app = new Folder();
+  static async trusted(): Promise<Shop> {
+    return new Shop();
+  }
+}
+
+console.log(PLAIN.map((p) => p.name).join(), new Folder().n, new Shop().app.n);
+console.log(PLAIN[0].setup(new Folder()), PLAIN[0].setup("a"), PLAIN[1].setup("b"));
+const shop: any = Shop;
+const made = await (shop.trusted() as Promise<Shop>);
+console.log(made.app.n);
