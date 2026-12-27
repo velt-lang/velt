@@ -1,0 +1,1 @@
+python3 ab.py $1 $2 $3 hello=examples/zz_hello.velt http_hello=examples/http_hello.velt wordfreq=examples/wordfreq.velt chat-server=bench/chat/velt/server.velt | sed -E 's/^(\S+?)(build|check)/\1 \2/' | awk '{o="";for(i=1;i<=NF;i++){if($i~/^(best|wall|unit|parse|sema|lower|stamp|link|outside)$/)o=o" "$i" "$(i+1)} print substr($0,1,30) o}'

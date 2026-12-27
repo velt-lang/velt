@@ -1,0 +1,32 @@
+// A loop of virtual calls on objects of one class, in a program that disposes of an object of
+// another class (`other`) or of the same (`same`) by name.
+let ended = 0;
+class Shape {
+  [Symbol.dispose](): void { ended += 1; }
+  constructor(public n: number) {}
+  area(): number { return this.n; }
+  grow(): void { this.n += 1; }
+}
+class Square extends Shape {
+  override area(): number { return this.n * this.n; }
+  override grow(): void { this.n += 2; }
+}
+class Res {
+  [Symbol.dispose](): void { ended += 1; }
+  end(): void {}
+}
+class File2 extends Res {
+  override end(): void { this[Symbol.dispose](); }
+}
+function sum(n: number): number {
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    const o: Shape = i % 2 === 0 ? new Square(i) : new Square(i + 1);
+    o.grow();
+    s += o.area() % 7;
+  }
+  return s;
+}
+const f: Shape = new Square(1); const f2 = f;
+f[Symbol.dispose](); f2.grow();
+console.log(sum(1000000), ended);
