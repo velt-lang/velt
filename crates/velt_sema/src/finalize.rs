@@ -54,6 +54,10 @@ fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
 /// Returns the deferred std definitions nothing reached (`hir::Program::unchecked`), whose stubs
 /// it builds first (`body::lazy_std`).
 pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
+    debug_assert!(
+        cx.literal_hosts.classes.is_empty(),
+        "ICE: a class's object was left without its static members"
+    );
     let absent = mark_absent(cx);
     let mut unchecked = crate::body::lazy_std::stub_unreached(cx);
     // By units, the std functions the program doesn't reach, as lazy std leaves them.
