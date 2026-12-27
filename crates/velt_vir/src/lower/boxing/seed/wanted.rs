@@ -13,9 +13,22 @@ use crate::lower::{record, Cx};
 const DEPTH: u32 = 4;
 
 /// What stands between the names of definitions in a type's (type_spelling.rs).
-const BETWEEN: &[char] = &[
-    ' ', '<', '>', ',', '(', ')', '[', ']', '{', '}', ';', '|', '?', '=', '#', '@',
-];
+const BETWEEN: &[u8] = b" <>,()[]{};|?=#@";
+
+/// Which bytes are of [`BETWEEN`]: every definition of std has its name looked through.
+const IS_BETWEEN: [bool; 256] = {
+    let mut is = [false; 256];
+    let mut i = 0;
+    while i < BETWEEN.len() {
+        is[BETWEEN[i] as usize] = true;
+        i += 1;
+    }
+    is
+};
+
+fn is_between(c: char) -> bool {
+    c.is_ascii() && IS_BETWEEN[c as usize]
+}
 
 /// What names of a seed mention.
 pub(super) struct Mentioned<'s> {
@@ -38,7 +51,7 @@ impl Cx<'_> {
     /// What `names` mention.
     pub(super) fn mentioned<'s>(&self, names: impl Iterator<Item = &'s String>) -> Mentioned<'s> {
         let words: FxHashSet<&str> = names
-            .flat_map(|n| n.split(BETWEEN))
+            .flat_map(|n| n.split(is_between))
             .map(|w| w.trim_end_matches(':'))
             .collect();
         let defs = self.hir.all_defs(record::between()).iter();
@@ -98,7 +111,7 @@ impl Cx<'_> {
 /// Is `name` one of `words`, or may it be? One with a character of [`BETWEEN`] in it (an object
 /// literal's) isn't looked for.
 fn in_words(words: &FxHashSet<&str>, name: &str) -> bool {
-    words.contains(name) || name.contains(BETWEEN)
+    words.contains(name) || name.bytes().any(|b| IS_BETWEEN[b as usize])
 }
 
 /// The same for the name of a field, which is written quoted unless it is a word.

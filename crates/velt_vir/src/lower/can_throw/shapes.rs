@@ -36,13 +36,15 @@ impl Cx<'_> {
                 if !key.iter().all(|f| ends(self, f.1)) {
                     continue;
                 }
+                // Nearly every shape of std's is of canonical types as it stands.
+                if key.iter().all(|f| self.canon(f.1) == f.1) {
+                    continue;
+                }
                 let of = |cx: &mut Self, f: &(String, TyId, bool, bool)| {
                     (f.0.clone(), cx.canon(f.1), f.2, f.3)
                 };
                 let own: Fields = key.iter().map(|f| of(self, f)).collect();
-                if own != *key {
-                    first(found.objects.entry(own).or_insert(d), d);
-                }
+                first(found.objects.entry(own).or_insert(d), d);
             }
             for (key, &d) in hir.union_shapes().all(o) {
                 if !key.iter().all(|&t| ends(self, t)) {
