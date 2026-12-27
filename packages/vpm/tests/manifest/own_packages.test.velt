@@ -1,0 +1,106 @@
+// The tags of velt's own packages in a manifest, which `velt update` moves to this velt's release.
+
+import { readManifest, WORKSPACE_FILE } from "registry-core";
+import { existsSync, readDirSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { RELEASED, withReleaseTags } from "../../src/manifest/own_packages";
+import { REPO } from "../support/build_program";
+
+const OURS = `git: "https://github.com/velt-lang/velt"`;
+
+function manifest(dependencies: string): string {
+  return `// mine
+export const pkg: Package = {
+  name: "app",   // the name
+  version: "0.1.0", velt: "0.6",
+  dependencies: { ${dependencies} },
+};
+`;
+}
+
+/** What `withReleaseTags` makes of the entry `dep`, for v0.7.0. */
+function moved(dep: string): string {
+  const { text } = withReleaseTags(manifest(dep), "v0.7.0");
+  readManifest(text);
+  return text.slice(text.indexOf("dependencies: { ") + 16, text.lastIndexOf(" },\n"));
+}
+
+describe("the tags of velt's own packages", () => {
+  it("are the release's afterwards, and all else is as it was", () => {
+    const before = (tag: string): string => manifest(
+      `\n    // serves\n    "http-server": {\n      ${OURS}, tag:  "${tag}", // the release\n      path: "packages/http-server" },\n` +
+        `    json: "1.2", w: { ${OURS}, path: 'packages/web', tag: '${tag}' }`,
+    );
+    const { text, packages } = withReleaseTags(before("v0.6.0"), "v0.7.0");
+    expect(text).toBe(before("v0.7.0").replace("'v0.7.0'", `"v0.7.0"`));
+    expect(packages.map((p) => `${p.name} ${p.tag} ${p.moved ?? "-"}`)).toEqual([
+      "http-server v0.6.0 -",
+      "w v0.6.0 -",
+    ]);
+  });
+
+  it("are found by the repository, however its address is written", () => {
+    for (const url of [
+      "https://github.com/velt-lang/velt.git",
+      "https://github.com/Velt-Lang/velt/",
+    ]) {
+      const dep = (tag: string): string => `"http-server": { git: "${url}", tag: "${tag}" }`;
+      expect(moved(dep("v0.6.0"))).toBe(dep("v0.7.0"));
+    }
+  });
+
+  it("stay where they are not of an older release of ours", () => {
+    for (const dep of [
+      // Somebody else's of the same name.
+      `"http-server": { git: "https://github.com/other/velt", tag: "v0.6.0", path: "packages/http-server" }`,
+      `"http-server": { git: "https://github.com/velt-lang/velt-2", tag: "v0.6.0" }`,
+      `"http-server": { ${OURS}, branch: "main", path: "packages/http-server" }`,
+      `"http-server": { ${OURS}, rev: "${"a".repeat(40)}", path: "packages/http-server" }`,
+      `"http-server": { ${OURS}, path: "packages/http-server" }`,
+      `"http-server": { path: "../http-server" }`,
+      `"http-server": "0.1"`,
+      `"http-server": { ${OURS}, tag: "nightly", path: "packages/http-server" }`,
+      `"http-server": { ${OURS}, tag: "v0.7.0", path: "packages/http-server" }`,
+      `"http-server": { ${OURS}, tag: "v0.8.0", path: "packages/http-server" }`,
+      // This release has no such package.
+      `web: { ${OURS}, tag: "v0.6.0", path: "packages/registry-cloudflare" }`,
+    ]) {
+      const { text, packages } = withReleaseTags(manifest(dep), "v0.7.0");
+      expect(text).toBe(manifest(dep));
+      expect(packages.length).toBe(0);
+    }
+  });
+
+  it("stay for a package that has moved, which is told of", () => {
+    const dep = `r: { ${OURS}, tag: "v0.6.0", path: "packages/redis" }`;
+    const { text, packages } = withReleaseTags(manifest(dep), "v0.7.0");
+    expect(text).toBe(manifest(dep));
+    expect(packages.map((p) => `${p.name} ${p.tag} ${p.moved ?? "-"}`)).toEqual([
+      "r v0.6.0 velt/db/redis",
+    ]);
+  });
+
+  it("stay with a velt that is no release", () => {
+    const text = manifest(`"http-server": { ${OURS}, tag: "v0.6.0" }`);
+    expect(withReleaseTags(text, "")).toEqual({ text, packages: [] });
+  });
+
+  it("are asked of the packages this repository has", () => {
+    const there: string[] = [];
+    for (const name of readDirSync(join(REPO, "packages"))) {
+      if (existsSync(join(REPO, `packages/${name}/package.velt`))) {
+        there.push(name);
+      }
+    }
+    expect(there.sort()).toEqual(RELEASED);
+  });
+
+  it("are moved in a workspace's file as in a package's", () => {
+    const text = (
+      tag: string,
+    ): string => `export const workspace: Workspace = {\n  members: ["*"], // all\n  dependencies: { "http-server": { ${OURS}, tag: "${tag}" } },\n};\n`;
+    const { text: after } = withReleaseTags(text("v0.6.0"), "v0.7.0", WORKSPACE_FILE);
+    expect(after).toBe(text("v0.7.0"));
+  });
+});

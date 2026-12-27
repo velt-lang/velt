@@ -136,7 +136,7 @@ function lineAt(bytes: u8[], at: i64): i64 {
  * The tokens of the value of `field` in the object `export const <binding> = { … }` of the file, or null:
  * no such field, or text that isn't Velt or doesn't close the object.
  */
-function fieldOf(bytes: u8[], binding: string, field: string): Token[] | null {
+export function fieldOf(bytes: u8[], binding: string, field: string): Token[] | null {
   let all: Token[] | null = null;
   try {
     all = tokens(bytes);
