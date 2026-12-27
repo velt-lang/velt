@@ -627,7 +627,12 @@ impl Ctx<'_> {
             None => args,
         };
         let std = decl.is_some_and(|(m, _)| self.scopes[m].is_std);
-        if std && self.errors_left_out(name, arity, &args, t) {
+        // By its own name: it may be imported under another, or be a namespace's.
+        let own = match &self.info[d.0 as usize] {
+            DefInfo::Adt(a) if std => a.name.clone(),
+            _ => name.to_string(),
+        };
+        if std && self.errors_left_out(&own, arity, &args, t) {
             args.truncate(arity);
         }
         if args.len() != arity {
