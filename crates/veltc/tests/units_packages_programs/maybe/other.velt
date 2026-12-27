@@ -1,0 +1,12 @@
+import { all, D } from "lib";
+
+class E extends D {
+  override f(a: number, b: number = 3, c: string = "e"): string {
+    return "E" + a + b + c;
+  }
+}
+
+const e = new E();
+console.log(all([e, new D()]));
+e.m = 9;
+console.log(all([e]));

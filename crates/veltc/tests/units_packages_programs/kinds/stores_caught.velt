@@ -1,0 +1,10 @@
+import { safe } from "lib";
+console.log(
+  safe(() => 1),
+  safe(() => {
+    throw new RangeError("inside");
+  }),
+  safe(() => {
+    throw new URIError("x");
+  }),
+);

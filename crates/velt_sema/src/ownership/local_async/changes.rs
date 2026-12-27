@@ -539,6 +539,10 @@ fn call_changes(
         Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. }
             if mutable || !direct || mode.is_none() =>
         {
+            let recv = args.first().map(|r| r.ty);
+            if mutable && direct && !super::targets::may_change(cx, callee, recv, i) {
+                return None;
+            }
             let via = format!("{base}.…(…)");
             let lits = memo.lits.clone();
             // A receiver computed from the value has no mode to go by: followed too.

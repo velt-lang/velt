@@ -1,0 +1,14 @@
+// A union the program spells in another order; the package's module comes first.
+export interface Kind {
+  k: "z" | "b" | "m";
+}
+export function parsed(): string {
+  try {
+    return JSON.parse<{ k: "z" | "b" | "m" }>('{"k":"q"}').k;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+export function made(): Kind {
+  return { k: "z" };
+}

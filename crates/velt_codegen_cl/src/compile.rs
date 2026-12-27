@@ -8,7 +8,7 @@ use cranelift_frontend::FunctionBuilderContext;
 use cranelift_module::{FuncId, Module, ModuleReloc};
 use velt_vir::vir;
 
-use crate::cache::{compile_one, CodeCache};
+use crate::cache::{compile_one, CodeCache, Twins};
 use crate::debug_info::{finished, frame_of, FunctionLines, Types};
 use crate::function::{translate_function, Target};
 use crate::ids::Func;
@@ -90,11 +90,13 @@ pub(crate) enum Outcome<'a> {
 pub(crate) struct Compiling<'a> {
     pub program: &'a vir::Program,
     pub cache: Option<&'a dyn CodeCache>,
+    /// The program's functions compiled before this one, for one that isn't to be in `cache`.
+    pub twins: Option<&'a Twins>,
     pub types: &'a Types<'a>,
 }
 
 /// A definition's start that no line is counted from: it is in no file.
-const NOWHERE: vir::SrcLoc = vir::SrcLoc {
+pub(crate) const NOWHERE: vir::SrcLoc = vir::SrcLoc {
     file: u32::MAX,
     line: 0,
     col: 0,
@@ -113,6 +115,7 @@ pub(crate) fn compile_function(
     let Compiling {
         program,
         cache,
+        twins,
         types,
     } = *of;
     let id = Func::Vir(at.0).id();
@@ -121,9 +124,15 @@ pub(crate) fn compile_function(
     ctx.func.name = UserFuncName::user(0, id.as_u32());
     let srclocs = translate_function(target, program, func, &mut ctx.func, builder_ctx)
         .map_err(|e| format!("codegen: in function `{}`: {e}", func.symbol))?;
-    let (code, hit) = match cache {
-        Some(cache) => crate::cache::compile_cached(target.isa(), &mut ctx, &func.symbol, cache)?,
-        None => {
+    let (code, hit) = match (twins, cache) {
+        (Some(twins), _) => {
+            let isa = (target.isa(), func.baseline);
+            twins.compile(isa, &mut ctx, &func.symbol)?
+        }
+        (None, Some(cache)) => {
+            crate::cache::compile_cached(target.isa(), &mut ctx, &func.symbol, cache)?
+        }
+        (None, None) => {
             compile_one(target.isa(), &mut ctx, &func.symbol)?;
             let code = (ctx.take_compiled_code())
                 .ok_or_else(|| format!("ICE: function `{}` was not compiled", func.symbol))?;

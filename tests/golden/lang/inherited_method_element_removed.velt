@@ -1,0 +1,285 @@
+// An inherited method gives an element to a callback, which takes the element out of the collection: it
+// stays readable, as it does in the class that declares the method.
+import { Deque, SortedMap } from "velt/collections";
+
+class Cell {
+  constructor(public t: string) {}
+}
+
+function text(i: number): string {
+  return "cell".repeat(6) + String(i);
+}
+
+// Uses the memory of what was let go.
+function churn(): void {
+  const kept: string[] = [];
+  for (let i = 0; i < 40; i++) {
+    kept.push(text(i + 100));
+  }
+  if (kept.length === 1) {
+    console.log(kept[0]);
+  }
+}
+
+interface Walk<T> {
+  each(f: (x: T) => void): void;
+}
+
+class Bag<T> implements Walk<T> {
+  items: T[] = [];
+  last: T | null = null;
+  put(x: T): void {
+    this.items.push(x);
+    this.last = x;
+  }
+  drop(i: number): void {
+    this.items.splice(i, 1);
+  }
+  clear(): void {
+    this.items = [];
+    this.last = null;
+  }
+  each(f: (x: T) => void): void {
+    for (let i = 0; i < this.items.length; i++) {
+      f(this.items[i]);
+    }
+  }
+  latest(f: (x: T) => void): void {
+    if (this.last !== null) {
+      f(this.last);
+    }
+  }
+}
+
+class Cells extends Bag<Cell> {}
+
+class Same<T> extends Bag<T> {}
+
+class Deep extends Same<Cell> {}
+
+class Loud extends Bag<Cell> {
+  override each(f: (x: Cell) => void): void {
+    console.log("loud");
+    super.each(f);
+  }
+}
+
+function filled<B extends Bag<Cell>>(b: B): B {
+  for (let i = 0; i < 4; i++) {
+    b.put(new Cell(text(i)));
+  }
+  return b;
+}
+
+// In variables of the module.
+let cells = filled(new Cells());
+let n = 0;
+
+function run(): void {
+  cells.each((e) => {
+    if (++n === 2) {
+      cells.drop(1);
+      churn();
+    }
+    console.log(e.t);
+  });
+}
+
+run();
+
+let deep = filled(new Deep());
+
+function emptied(): void {
+  deep.each((e) => {
+    deep.clear();
+    churn();
+    console.log("deep", e.t);
+  });
+}
+
+emptied();
+
+const loud = filled(new Loud());
+
+function cut(): void {
+  loud.each((e) => {
+    loud.items.length = 0;
+    churn();
+    console.log(e.t);
+  });
+}
+
+cut();
+
+let same = filled(new Same<Cell>());
+
+function replaced(): void {
+  same.latest((e) => {
+    same = new Same<Cell>();
+    churn();
+    console.log("latest", e.t);
+  });
+}
+
+replaced();
+
+const holder = { bag: filled(new Cells()) };
+
+function held(): void {
+  holder.bag.each((e) => {
+    holder.bag = new Cells();
+    churn();
+    console.log("holder", e.t);
+  });
+}
+
+held();
+
+// In a variable of a function that two closures share.
+function local(): void {
+  let own = filled(new Cells());
+  const empty = () => {
+    own.clear();
+    own = new Cells();
+    churn();
+  };
+  own.each((e) => {
+    empty();
+    console.log("own", e.t);
+  });
+}
+
+local();
+
+// Through the class it extends, an interface and an any.
+let base: Bag<Cell> = filled(new Deep());
+
+function through(): void {
+  base.each((e) => {
+    base.clear();
+    churn();
+    console.log("base", e.t);
+  });
+}
+
+through();
+const kept = filled(new Cells());
+const walk: Walk<Cell> = kept;
+
+function walked(): void {
+  walk.each((e) => {
+    kept.clear();
+    churn();
+    console.log("walk", e.t);
+  });
+}
+
+walked();
+const dynamic: any = filled(new Cells());
+dynamic.each((e: any) => {
+  dynamic.clear();
+  churn();
+  console.log("any", e.t);
+});
+
+// An instance given as the class it extends, which the function takes out of where it was.
+class Linked extends Cell {
+  below: Linked | null = null;
+}
+
+const top = new Linked(text(1));
+
+function shown(c: Cell): void {
+  top.below = null;
+  churn();
+  console.log("given", c.t);
+}
+
+function give(): void {
+  top.below = new Linked(text(2));
+  shown(top.below);
+}
+
+give();
+
+// A class of std's.
+class Sorted extends SortedMap<string, Cell> {}
+
+let sorted = new Sorted();
+for (let i = 0; i < 3; i++) {
+  sorted.set("k" + String(i), new Cell(text(i)));
+}
+let seen = 0;
+
+function visit(): void {
+  sorted.forEach((e) => {
+    if (++seen === 2) {
+      sorted.delete("k1");
+      churn();
+    }
+    console.log("sorted", e.t);
+  });
+}
+
+visit();
+
+class Line<T> extends Deque<T> {}
+
+class Longer extends Line<Cell> {}
+
+let line = new Longer();
+
+function pass(): void {
+  line.pushBack(new Cell(text(5)));
+  line.pushBack(new Cell(text(6)));
+  line.forEach((e) => {
+    while (line.popFront() !== undefined) {}
+    churn();
+    console.log("deque", e.t);
+  });
+}
+
+pass();
+
+// The sets and maps of the prelude, and their iterators' helpers.
+class Named extends Map<string, Cell> {}
+
+class Once extends Set<Cell> {}
+
+let named = new Named();
+let once = new Once();
+
+function prelude(): void {
+  const fill = () => {
+    named.set("k", new Cell(text(7)));
+    once.add(new Cell(text(8)));
+  };
+  fill();
+  named.forEach((v, k) => {
+    named.clear();
+    churn();
+    console.log("map", k, v.t);
+  });
+  once.forEach((v) => {
+    once.clear();
+    churn();
+    console.log("set", v.t);
+  });
+  fill();
+  const found = named.values().find((v) => {
+    named.clear();
+    churn();
+    return v.t.length > 0;
+  });
+  const longest = once.values().reduce(
+    (a, v) => {
+      once.clear();
+      churn();
+      return Math.max(a, v.t.length);
+    },
+    0,
+  );
+  console.log("found", found?.t, longest);
+}
+
+prelude();
