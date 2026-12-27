@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{TyId, TyKind, TyTable};
+use crate::hir::{DefId, TyId, TyKind, TyTable};
 use crate::types::int_name;
 
 /// How a type definition is displayed.
@@ -31,10 +31,13 @@ pub(crate) struct Names {
     pub alias_decls: Vec<String>,
     /// Every deferred form written outside an alias, as written (`TyOp::Inline`).
     pub inline_forms: Vec<String>,
+    /// What functions are shown to throw where that is not their error type
+    /// (`effects::shown_errors`).
+    pub errors: FxHashMap<DefId, Option<TyId>>,
 }
 
 impl Names {
-    pub fn capture(cx: &Ctx) -> Names {
+    pub fn capture(cx: &Ctx, errors: FxHashMap<DefId, Option<TyId>>) -> Names {
         let defs = cx.info.iter().map(type_name).collect();
         Names {
             table: cx.ty.table.clone(),
@@ -48,6 +51,16 @@ impl Names {
             inline_forms: (cx.type_level.inline.forms.iter())
                 .map(|f| f.shown.clone())
                 .collect(),
+            errors,
+        }
+    }
+
+    /// What function `d`, whose error type is `own`, is shown to throw: nothing where that is the one
+    /// type every function has and nobody looked further.
+    pub fn thrown(&self, d: DefId, own: Option<TyId>) -> Option<TyId> {
+        match self.errors.get(&d) {
+            Some(t) => *t,
+            None => own.filter(|t| self.table.one_error != Some(*t)),
         }
     }
 

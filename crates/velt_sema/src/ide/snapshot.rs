@@ -26,7 +26,8 @@ pub(super) fn build(mut cx: Ctx) -> Analysis {
             rec.params.push(vec![]);
             rec.params.len() - 1
         }) as u32;
-    let names = Names::capture(&cx);
+    let errors = effects::shown_errors(&mut cx, &rec);
+    let names = Names::capture(&cx, errors);
     let b = Builder {
         cx: &cx,
         names: &names,
