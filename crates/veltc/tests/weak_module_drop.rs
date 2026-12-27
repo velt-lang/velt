@@ -52,7 +52,9 @@ fn a_weak_module_let_is_given_up_by_the_state_s_drop() {
     // The strong slot with its drop glue, the weak one's slot given up, and nothing else.
     assert!(drop.contains("_Gdrop_13Option_3cN_3e"), "{drop}");
     assert!(drop.contains("weakSlotDrop"), "{drop}");
-    assert_eq!(drop.matches("call ").count(), 2, "{drop}");
+    // Before each, the slots from it on are closed (#7662): the last slot first.
+    let closes = drop.matches("_Gmodule_ready(").count();
+    assert_eq!((drop.matches("call ").count(), closes), (4, 2), "{drop}");
 }
 
 /// Without one the state drops through `_Gmodule_drop` all the same (named by its role, it goes to

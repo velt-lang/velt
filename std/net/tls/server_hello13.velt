@@ -3,7 +3,7 @@
 
 import { HANDSHAKE_FAILURE, TlsFailure } from "velt/net/tls/alert";
 import { ByteWriter } from "velt/net/tls/byte_writer";
-import { SERVER_HELLO } from "velt/net/tls/client_handshake";
+import { SERVER_HELLO } from "velt/net/tls/message_types";
 import { EXT_KEY_SHARE, EXT_SUPPORTED_VERSIONS } from "velt/net/tls/client_hello";
 import { HRR_RANDOM } from "velt/net/tls/server_hello";
 import { EXT_PRE_SHARED_KEY } from "velt/net/tls/client_hello_parse";

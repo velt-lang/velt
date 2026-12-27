@@ -225,7 +225,9 @@ there, so its `take` says none took the arming.
 - **Tasks spawned while a catching poll runs catch too.** Their root is polled through the catch
   (task flag `CATCHES`); a panic makes the task done with no result (`J_PANICKED`; nothing
   transferred, copied or dropped), and its join handle's poll becomes `joinPanicked`, which
-  raises the panic again in the joiner. A panicked task nobody joins ends there and the process
+  raises the panic again in the joiner. The transfer of its result as it finishes runs through the
+  catch too (`caughtTransfer`), as does that of a catching promise handed to another task: what it
+  can't hand over is told where the result is awaited. A panicked task nobody joins ends there and the process
   goes on, so an HTTP handler that spawns work keeps serving. The task keeps its exception in
   place of its root's poll and is freed with its last reference like any other, the exception
   with it (sched_wake.velt `release`); a promise it started that still waits holds a reference
