@@ -1,0 +1,26 @@
+// A view of a class's instance adds a field to it in a program that makes a proxy itself (#7208): the
+// classes are known once the bodies are checked. The instance keeps the key, one of a subclass too.
+interface Extra {
+  name: string;
+  note?: string;
+}
+interface More {
+  note?: string;
+  third?: number;
+}
+class Box {
+  name = "box";
+}
+class Sub extends Box {
+  more = 1;
+}
+const proxy: any = new Proxy({ q: 1 }, {});
+console.log(proxy.q);
+const a: any = new Sub();
+const v = a as Extra;
+v.note = "n";
+const w = a as More;
+w.third = 3;
+console.log(v.note, a.note, a.third, w.note, JSON.stringify(a));
+const plain: any = new Box();
+console.log((plain as Extra).note, JSON.stringify(plain));
