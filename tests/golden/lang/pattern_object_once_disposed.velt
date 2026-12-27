@@ -8,7 +8,9 @@ class C {
     return this.n;
   }
   [Symbol.dispose](): void {
-    console.log("end of", this.b);
+    if (this.b !== "") {
+      console.log("end of", this.b);
+    }
   }
 }
 
@@ -37,7 +39,9 @@ class D implements Seen {
   }
   more(): void {}
   [Symbol.dispose](): void {
-    console.log("end of", this.b);
+    if (this.b !== "") {
+      console.log("end of", this.b);
+    }
   }
 }
 
@@ -49,7 +53,9 @@ class E implements Seen {
   }
   more(): void {}
   [Symbol.dispose](): void {
-    console.log("end of", this.b);
+    if (this.b !== "") {
+      console.log("end of", this.b);
+    }
   }
 }
 
@@ -76,4 +82,8 @@ function through(): void {
 union();
 union();
 through();
+// What the variables hold ends without a word.
+cur.b = "";
+either.b = "";
+seen.b = "";
 console.log("done");
