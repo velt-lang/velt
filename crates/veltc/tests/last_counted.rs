@@ -269,8 +269,10 @@ fn a_part_of_std_the_program_has_left_stays_for_one_build() {
         let (printed, large, _) = build(dir, &app, to);
         let (first, size, passes) = build(dir, &format!("new{i}"), to);
         assert_eq!(printed, first);
-        // In bytes: how large the rest is depends on the support library's debug information.
-        assert!(large > size + 50_000, "{large} for {size}: nothing to end");
+        // In bytes: how large the rest is depends on the support library's debug information. The
+        // code the edits leave is 580,000, 140,000 and 31,000 bytes, and on Windows the program
+        // grows by the code alone: its symbols and debug information stand beside it.
+        assert!(large > size + 20_000, "{large} for {size}: nothing to end");
         assert_eq!(build(dir, &app, to), (first.clone(), size, passes));
         // And that build leaves a start again.
         assert_eq!(build(dir, &app, to), (first, size, 1));
