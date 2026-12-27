@@ -62,6 +62,8 @@ impl CountedSeed {
             for_build: _,
             asks,
             started: _,
+            borrowed: _,
+            modules,
         } = &**self;
         let mut out = String::new();
         let mut set = |kind: char, names: &BTreeSet<String>| {
@@ -76,6 +78,7 @@ impl CountedSeed {
         set('w', any_write_keys);
         set('H', in_any_cell);
         set('L', in_cells_only);
+        set('k', modules);
         unseeded_types.iter().for_each(|s| set('u', s));
         unseeded_defs.iter().for_each(|s| set('v', s));
         if let Some(ProxySeed {
@@ -171,6 +174,7 @@ impl CountedSeed {
                 "w" => set = Some(&mut seed.any_write_keys),
                 "H" => set = Some(&mut seed.in_cells[0]),
                 "L" => set = Some(&mut seed.in_cells[1]),
+                "k" => set = Some(&mut seed.modules),
                 "u" => {
                     seed.unseeded_types.push(BTreeSet::new());
                     set = seed.unseeded_types.last_mut();
