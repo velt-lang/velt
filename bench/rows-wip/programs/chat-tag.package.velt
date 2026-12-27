@@ -1,0 +1,19 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "chat-bench",
+  version: "0.1.0",
+  allowNative: [{ name: "velt/db/sqlite", git: "https://github.com/velt-lang/db" }],
+  dependencies: {
+    "http-server": {
+      git: "https://github.com/velt-lang/velt",
+      tag: "v0.7.0",
+      path: "packages/http-server",
+    },
+    "velt/db/sqlite": {
+      git: "https://github.com/velt-lang/db",
+      rev: "0bc367173d2a0242602618732e556b113332d5b4",
+      path: "packages/sqlite",
+    },
+  },
+};
