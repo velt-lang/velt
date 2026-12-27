@@ -86,6 +86,81 @@ impl Reach {
 }
 
 impl Cx<'_> {
+    /// May a value of one of the types `left` lead to a promise?
+    pub(super) fn reaches_promise(&mut self, all: Vec<TyId>) -> bool {
+        self.leads_to_promise(all, true)
+    }
+
+    /// [`Self::reaches_promise`]; `fns`: also through a function value, whose type doesn't tell what
+    /// it captured.
+    fn leads_to_promise(&mut self, mut left: Vec<TyId>, fns: bool) -> bool {
+        let mut seen = FxHashSet::default();
+        while let Some(t) = left.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            if self.is_dynamic(t) {
+                return true;
+            }
+            match self.kind(t) {
+                // (A generic closure's captures, asked about for the whole program.)
+                TyKind::Promise(..) | TyKind::Param(_) => return true,
+                TyKind::Closure(d) => {
+                    let captured: Vec<TyId> = self.captured_tys(d).collect();
+                    for t in captured {
+                        left.push(self.canon(t));
+                    }
+                }
+                TyKind::FnPtr { .. } if fns && self.captures_promise() => return true,
+                TyKind::Dyn(d, _) => match self.implementor_tys(d) {
+                    Some(tys) => left.extend(tys),
+                    None => return true,
+                },
+                TyKind::Array(e) | TyKind::Shared(e) => left.push(e),
+                TyKind::Adt(d, _) => {
+                    if self.is_class(t) && self.has_subclasses(d) {
+                        match self.subclass_tys(d) {
+                            Some(tys) => left.extend(tys),
+                            None => return true,
+                        }
+                    }
+                    left.extend(self.part_types(t));
+                }
+                _ => left.extend(self.part_types(t)),
+            }
+        }
+        false
+    }
+
+    fn captured_tys(&self, closure: DefId) -> impl Iterator<Item = TyId> + '_ {
+        let f = self.fn_def(closure);
+        (f.captures.iter()).map(|c| f.body.locals[c.inner.0 as usize].ty)
+    }
+
+    /// Does a closure of the program capture what may lead to a promise, not told by a function
+    /// value's type?
+    fn captures_promise(&mut self) -> bool {
+        super::record::answer("captures_promise", (), |o| {
+            if self.promise_captured.is_none() {
+                self.promise_captured = Some(self.find_captures_promise(o));
+            }
+            self.promise_captured == Some(true)
+        })
+    }
+
+    fn find_captures_promise(&mut self, o: super::record::Overview<'_>) -> bool {
+        let mut all = vec![];
+        for (i, def) in self.hir.all_defs(o).iter().enumerate() {
+            // (Not std's own, which it gives to no `spawn` of the program's.)
+            if matches!(def, hir::Def::Fn(f) if !f.captures.is_empty() && !f.name.starts_with("std/"))
+            {
+                all.extend(self.captured_tys(DefId(i as u32)));
+            }
+        }
+        // What a function value among them captured is in the list itself.
+        self.leads_to_promise(all, false)
+    }
+
     pub(super) fn reached_objects(&mut self, t: TyId) -> Reach {
         if matches!(self.kind(t), TyKind::Closure(_) | TyKind::FnPtr { .. }) {
             return Reach::Function;

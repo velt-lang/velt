@@ -517,8 +517,9 @@ impl Cx<'_> {
     }
 
     /// No call that may free runs while `fam` holds its increment's reference and its object is
-    /// still used after the call, or is handed the object (module doc), once the releases of
-    /// `cut` (every family borrowed with it) no longer free.
+    /// still used after the call, or is handed the object, or freeing it may run code of the
+    /// program (module doc), once the releases of `cut` (every family borrowed with it) no
+    /// longer free.
     pub(super) fn unfreed(
         &self,
         fam: &Family,
@@ -582,7 +583,8 @@ impl Cx<'_> {
                 let used = handed
                     || live_in[next.0 as usize]
                     || unwind.is_some_and(|p| live_in[p.0 as usize]);
-                !used || !self.frees.may_free(callee, handed)
+                let disposes = self.frees.disposes;
+                !(used || disposes) || !self.frees.may_free(callee, handed || disposes)
             })
     }
 }

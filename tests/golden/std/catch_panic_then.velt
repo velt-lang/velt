@@ -22,6 +22,11 @@ function counter(): (x: number) => number {
 
 const count = counter();
 const stops = () => catchPanic(async () => count(1) + at(null));
+// With a counter of its own, which goes to the task (#7455).
+const apart = () => {
+  const own = counter();
+  return catchPanic(async () => own(1) + at(null));
+};
 const goes = () => catchPanic(async () => count(1) + at({ n: 100 }));
 
 console.log("then", await stops().then((v) => v, () => -1));
@@ -34,7 +39,7 @@ console.log("race", await Promise.race([stops()]).catch((e) => e.name));
 console.log("any", await Promise.any([stops(), goes()]));
 console.log("all", await Promise.all([stops(), goes()]).then(() => "", (e) => e.name));
 console.log("finally", await stops().finally(() => {}).catch((e) => e.name));
-console.log("spawn", await spawn(stops()).then(() => "", (e) => e.name));
+console.log("spawn", await spawn(apart()).then(() => "", (e) => e.name));
 try {
   await stops();
 } catch (e) {

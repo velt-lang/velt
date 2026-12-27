@@ -201,8 +201,8 @@ impl Groups {
     }
 }
 
-struct Scanner {
-    allocator: Allocator,
+struct Scanner<'a> {
+    allocator: Allocator<'a>,
     cand: Vec<bool>,
     facts: Vec<Facts>,
     groups: Groups,
@@ -219,7 +219,7 @@ fn constant(op: &Operand) -> Option<i128> {
     }
 }
 
-impl Scanner {
+impl Scanner<'_> {
     fn is_cand(&self, l: Local) -> bool {
         self.cand.get(l.0 as usize).copied().unwrap_or(false)
     }

@@ -11,6 +11,7 @@ use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, StmtKind as S, TyKind,
     UseMode,
 };
+use crate::ownership::by_program::{may_be_another, may_override};
 use crate::visit_ref::{self, Visit};
 
 /// A path from a param to a place below it.
@@ -77,12 +78,15 @@ impl Stores {
     /// call may choose.
     pub(super) fn callees(&self, cx: &Ctx, callee: &Callee, args: &[Expr]) -> Option<Vec<DefId>> {
         match callee {
+            Callee::Def(d, _) if may_override(cx, *d) => None,
             Callee::Def(d, _) => Some(vec![*d]),
             Callee::Indirect(c) => match c.kind {
                 E::Closure(d) | E::FnRef(d, _) => Some(vec![d]),
                 E::Global(g) => crate::ownership::evidence::global_closure(cx, g).map(|d| vec![d]),
                 _ => None,
             },
+            // A program's class may override it too.
+            Callee::Virtual { .. } if cx.units_stage == crate::units::Stage::Std => None,
             Callee::Virtual { slot } => {
                 let (class, _) = cx.class_of(args.first()?.ty)?;
                 self.virtuals.get(&(class, *slot)).cloned()
@@ -119,7 +123,11 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
         let Some(Def::Fn(f)) = cx.defs.lift(i) else {
             continue;
         };
-        let (found, r, closures) = scan(cx, &stores, &f);
+        let (mut found, mut r, closures) = scan(cx, &stores, &f);
+        // Its body in a program may do more.
+        if may_be_another(cx, DefId(i as u32)) {
+            (found, r.runs) = (None, true);
+        }
         cx.defs.give_back(i, Def::Fn(f));
         runs.push((DefId(i as u32), r));
         (stores.passed).extend(closures.into_iter().filter(|c| !cx.fn_info(*c).escaping));
