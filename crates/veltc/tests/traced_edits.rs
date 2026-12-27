@@ -88,8 +88,9 @@ console.log("total", total);
 "#;
 
 /// What the trace glue looks through is asked once every other function of the pass is built, so an
-/// edit that adds a closure lowers the program once, as one of a text or a line does. A class it adds is
-/// one more to count, which takes a pass. The build after it gives a first build's code.
+/// edit that adds a closure or a class lowers the program once, as one of a text or a line does. An
+/// implementation it adds is one more to count, which takes a pass. Each gives a first build's code, and
+/// so does the build after it.
 #[test]
 fn an_edit_that_adds_a_closure_a_collection_looks_through_takes_one_pass() {
     let closure = (
@@ -138,10 +139,14 @@ fn an_edit_that_adds_a_closure_a_collection_looks_through_takes_one_pass() {
                 assert!(build(dir, "app", TRACED).1 >= 2, "a first build");
                 let (printed, passes) = build(dir, "app", &src);
                 assert_eq!(printed, first, "{what}");
-                let counts_more = i >= 3;
+                assert!(object(dir, "app") == code, "{what}: another code");
+                let counts_more = i == 4;
                 assert_eq!(passes, 1 + usize::from(counts_more), "{what}");
                 build(dir, "app", &src);
-                assert!(object(dir, "app") == code, "{what}: another code");
+                assert!(
+                    object(dir, "app") == code,
+                    "{what}: another code, built again"
+                );
             });
         }
     });

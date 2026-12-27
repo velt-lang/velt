@@ -1,12 +1,15 @@
 //! The checking thread's stack: its size, how much of it the passes may use, and how deep it is.
 
 /// Stack for the checking thread: the passes recurse over the AST/HIR (bounded by the parser's
-/// nesting limit), which can exceed the 1 MB main-thread stack on Windows.
-pub(crate) const SEMA_STACK_BYTES: usize = 64 << 20;
+/// nesting limit, but for a chain of operators or method calls, which nests as deep as it is long),
+/// which can exceed the 1 MB main-thread stack on Windows. Reserved, not committed, until used.
+/// Sized for chains of 10,000 (#7771), also in a compiler built guided by a profile, whose
+/// frames are twice as large.
+pub(crate) const SEMA_STACK_BYTES: usize = 256 << 20;
 
 /// How much of the checking thread's stack inferring return types may use: the rest is left for
 /// checking the deepest body (`body::returns::ret_of`).
-pub(crate) const SEMA_STACK_BUDGET: usize = 48 << 20;
+pub(crate) const SEMA_STACK_BUDGET: usize = 224 << 20;
 
 /// The budget when the checking thread could not be spawned and the caller's stack (of unknown
 /// size, at least the 1 MB of a Windows main thread) is used instead.
