@@ -24,6 +24,7 @@ static LITERAL_SLOTS: AtomicU64 = AtomicU64::new(0);
 static LEFT_OUT: AtomicU64 = AtomicU64::new(0);
 static EXPORTS: AtomicU64 = AtomicU64::new(0);
 static MISSED_CATCH_STEPS: AtomicU64 = AtomicU64::new(0);
+static EARLY_ACCESSORS: AtomicU64 = AtomicU64::new(0);
 static KEYED: AtomicU64 = AtomicU64::new(0);
 static MEMO_TRIALS: AtomicU64 = AtomicU64::new(0);
 static DECORATOR_SCOPE_STEPS: AtomicU64 = AtomicU64::new(0);
@@ -41,6 +42,7 @@ static REPLACING_VISITS: AtomicU64 = AtomicU64::new(0);
 static RECORD_ORDER_STEPS: AtomicU64 = AtomicU64::new(0);
 static BOXED_TYPES: AtomicU64 = AtomicU64::new(0);
 static SOURCE_LISTS: AtomicU64 = AtomicU64::new(0);
+static VIEW_PAIRS: AtomicU64 = AtomicU64::new(0);
 static TAG_WALKS: AtomicU64 = AtomicU64::new(0);
 static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static TYPE_SPELLING: AtomicU64 = AtomicU64::new(0);
@@ -139,6 +141,12 @@ pub(crate) fn add_missed_catch_step() {
     add(&MISSED_CATCH_STEPS, 1);
 }
 
+/// Counts one accessor whose errors are worked out while views are looked for early
+/// (`Ctx::accessor_fn_throws`).
+pub(crate) fn add_early_accessor() {
+    add(&EARLY_ACCESSORS, 1);
+}
+
 /// Counts one check of an expression (trials included).
 pub(crate) fn add_expr_check() {
     add(&EXPR_CHECKS, 1);
@@ -202,6 +210,29 @@ pub(crate) fn add_boxed_type() {
 /// A list of the types of the objects held as `any` was made.
 pub(crate) fn add_source_list() {
     add(&SOURCE_LISTS, 1);
+}
+
+/// Adds `n` pairs of an object type and a type it may be a view at that were looked at
+/// (`view_refusal`).
+pub(crate) fn add_view_pairs(n: usize) {
+    add(&VIEW_PAIRS, n as u64);
+}
+
+/// Every pair of types is looked at for views, not those the index gives alone, and both ways must
+/// say the same: for the tests ([`compare_views`], or `VELT_VIEW_PAIRS=1` for a compiler run by one).
+#[cfg(debug_assertions)]
+pub(crate) fn views_compared() -> bool {
+    COMPARE_VIEWS.load(Ordering::Relaxed)
+        || std::env::var_os("VELT_VIEW_PAIRS").is_some_and(|v| v == "1")
+}
+
+#[cfg(debug_assertions)]
+static COMPARE_VIEWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Checks from now on compare the views found by the index with those of every pair.
+#[cfg(debug_assertions)]
+pub fn compare_views() {
+    COMPARE_VIEWS.store(true, Ordering::Relaxed);
 }
 
 /// A module was looked through for a `[Symbol.toStringTag]` (`Ctx::writes_string_tag`).
@@ -308,6 +339,9 @@ pub struct CheckWork {
     /// Functions looked at for the `catch` that misses errors of calls through `any`
     /// (`throws::any_missed`).
     pub missed_catch_steps: u64,
+    /// Accessors whose errors were worked out while views were looked for early
+    /// (`view_refusal/early.rs`).
+    pub early_accessors: u64,
     /// Expressions checked, trials included.
     pub expr_checks: u64,
     /// Functions made for literals held as `any` to be the interfaces cast to
@@ -327,6 +361,8 @@ pub struct CheckWork {
     pub slot_pairs: u64,
     /// Types looked into for what their values hold (`object_copies::holds_by`).
     pub held_types: u64,
+    /// Pairs of types compared as object types (`object_copies::related`).
+    pub related: u64,
     /// Functions looked at for whether a right-hand side may replace the object its target lies in
     /// (`replaced_holders`).
     pub replacing_visits: u64,
@@ -340,6 +376,9 @@ pub struct CheckWork {
     /// Lists made of the types of the objects held as `any`, each of which may walk the program
     /// (`view_classes`).
     pub source_lists: u64,
+    /// Pairs of an object type and a type it may be a view at that were looked at
+    /// (`view_refusal`).
+    pub view_pairs: u64,
     /// Modules looked through for a `[Symbol.toStringTag]` (`Ctx::writes_string_tag`).
     pub tag_walks: u64,
     /// Remembered trials run, not counting those answered from memory (`trial_memo`).
@@ -409,17 +448,20 @@ pub fn check_work() -> CheckWork {
         type_search: TYPE_SEARCH.load(Ordering::Relaxed),
         closure_checks: CLOSURE_CHECKS.load(Ordering::Relaxed),
         missed_catch_steps: MISSED_CATCH_STEPS.load(Ordering::Relaxed),
+        early_accessors: EARLY_ACCESSORS.load(Ordering::Relaxed),
         expr_checks: EXPR_CHECKS.load(Ordering::Relaxed),
         literal_slots: LITERAL_SLOTS.load(Ordering::Relaxed),
         left_out: LEFT_OUT.load(Ordering::Relaxed),
         exports: EXPORTS.load(Ordering::Relaxed),
         keyed: KEYED.load(Ordering::Relaxed),
         held_types: HELD_TYPES.load(Ordering::Relaxed),
+        related: RELATED.load(Ordering::Relaxed),
         replacing_visits: REPLACING_VISITS.load(Ordering::Relaxed),
         record_order_steps: RECORD_ORDER_STEPS.load(Ordering::Relaxed),
         impls_walked: IMPLS_WALKED.load(Ordering::Relaxed),
         boxed_types: BOXED_TYPES.load(Ordering::Relaxed),
         source_lists: SOURCE_LISTS.load(Ordering::Relaxed),
+        view_pairs: VIEW_PAIRS.load(Ordering::Relaxed),
         tag_walks: TAG_WALKS.load(Ordering::Relaxed),
         memo_trials: MEMO_TRIALS.load(Ordering::Relaxed),
         decorator_scope_steps: DECORATOR_SCOPE_STEPS.load(Ordering::Relaxed),

@@ -23,8 +23,10 @@ pub(crate) mod at;
 pub(crate) mod body_facts;
 pub(crate) mod codec;
 pub(crate) mod disk;
+pub(crate) mod fit;
 pub(crate) mod glue;
 pub(crate) mod imports;
+pub(crate) mod made;
 pub(crate) mod modes;
 pub(crate) mod raised;
 pub(crate) mod std_calls;
@@ -453,8 +455,12 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.trap_sites = cx.std_trap_sites();
     cx.unit_sums.any_seen = cx.object_impls.seen.clone();
     body_facts::note(cx);
-    // The hooks std's own bodies asked for: a program has those of the std code it reaches.
-    cx.lazy.forget_asked();
+    // The hooks std's own bodies asked for: a program has those of the std code it reaches. A
+    // package's code runs in the program, with what it asked for.
+    if cx.modules.iter().all(|m| m.is_std) {
+        cx.lazy.forget_asked();
+        cx.whole = Default::default();
+    }
     // What std's stage found of the program's own code (none of it) is asked again by the app's.
     cx.object_copies = std::mem::take(&mut cx.unit_sums.copies);
     cx.unit_sums.copies_lens = crate::object_copies::units_reached::lens(&cx.object_copies);
@@ -611,6 +617,43 @@ pub fn left_out_read() -> bool {
     read.is_some()
 }
 
+/// Did the last check by units end with an error that isn't one of the program's own bodies'
+/// ([`note_late_errors`])?
+static LATE_ERRORS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A check by units gave `out` and `diags`. An error found after the bodies' check rests on what the
+/// unit and the program make together, so the driver has it confirmed by a whole-program check
+/// ([`take_late_errors`]); one of the program's bodies ([`crate::Checked::Refused`]) stands.
+pub(crate) fn note_late_errors(out: Option<&crate::Checked>, diags: &[velt_common::Diagnostic]) {
+    use crate::Checked;
+    let checks_again = matches!(out, Some(Checked::Demand(_) | Checked::Again));
+    let of_bodies = matches!(out, Some(Checked::Refused));
+    let late = !checks_again && !of_bodies && diags.iter().any(|d| d.is_error());
+    LATE_ERRORS.store(late, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Did the last check by units end with an error found after the program's bodies were checked?
+/// Clears the answer.
+pub fn take_late_errors() -> bool {
+    LATE_ERRORS.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
+
+/// A fault to plant in a debug compiler, which then goes on as a released one does
+/// (`veltc/tests/units_net.rs`): `VELT_UNITS_LATE_ERROR` gives every check by units an error no whole
+/// check has.
+pub fn late_error_planted() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("VELT_UNITS_LATE_ERROR").is_some_and(|v| v != "stop")
+}
+
+/// [`late_error_planted`]'s error; with `stop`, a debug compiler stops at it, as at a true one.
+pub(crate) fn plant_late_error(cx: &mut Ctx) {
+    let asked = || std::env::var_os("VELT_UNITS_LATE_ERROR").is_some();
+    if cfg!(debug_assertions) && cx.units_stage == Stage::App && asked() {
+        let at = velt_common::Span::DUMMY;
+        cx.error(velt_common::Diagnostic::error("a planted late error", at));
+    }
+}
+
 /// The paths of std's modules kept with std's unit on disk for the key of std's sources
 /// `std_key` (`CheckOptions::std_key`, with `VELT_UNITS_DISK`): the modules a check with stubs
 /// (`CheckOptions::std_stubs`) has of std, loaded or as stubs. `None` when none are kept, and
@@ -657,6 +700,11 @@ impl Order {
             key(a).cmp(&key(b))
         });
         Order { std, app, root }
+    }
+
+    /// Are packages of the program in the unit with std (`at::first_unit`)?
+    pub(crate) fn has_packages(&self, modules: &[crate::SourceModule]) -> bool {
+        self.std.iter().any(|&m| !modules[m].is_std)
     }
 
     /// std's modules, which std's unit is checked over.

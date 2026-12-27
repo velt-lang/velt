@@ -12,6 +12,7 @@ pub(crate) fn analyze(
     opts: CheckOptions,
 ) -> Option<hir::DefId> {
     check_definitions(cx);
+    units::at::say_lists(cx);
     if crate::field_inference::starts_over(cx) || cx.load_refused() {
         return None;
     }
@@ -125,6 +126,7 @@ fn analyze_after_bodies(cx: &mut ctx::Ctx) {
 /// ([`before_generated_differs`]), and makes the first again (`analyze_after_phase`).
 fn before_generated(cx: &mut ctx::Ctx) {
     cx.settled_errors.of_bodies = crate::rounds::errors_of(&cx.diags);
+    crate::units::plant_late_error(cx);
     cx.make_implied();
     crate::any_defaults::method_calls::generic_entries(cx);
     // Before generated code reads the key orders.

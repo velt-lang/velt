@@ -1,6 +1,8 @@
 //! A debug build starts from the counted types its last one left (`lower_started`): one pass, and
 //! the program a first build gives.
 
+use std::collections::BTreeSet;
+
 use crate::lower::{ignoring_errors_of, PASSES};
 use crate::{lower_started, CountedSeed, LowerOptions};
 
@@ -9,16 +11,22 @@ use super::counted_seed::{
     lower, reads, writes, COLLECTED, TWIN, V1, V3, V3_FN_COMPARED, WALK_V1, WALK_V2, WEAKREF_V1,
     WEAK_V1, WEAK_V2,
 };
-use super::std_src::check_src;
+use super::std_src::check_src_for;
 
 /// The program as the build after `last`'s lowers it (`lower_started`): its text, the seed it
 /// leaves, as the text the build cache holds, and the passes.
 pub(super) fn build(src: &str, last: Option<&str>) -> (String, String, usize) {
-    let hir = check_src(src);
+    build_for(src, last, None)
+}
+
+/// [`build`] for the target triple `target` (`None`: this machine's).
+fn build_for(src: &str, last: Option<&str>, target: Option<&str>) -> (String, String, usize) {
+    let hir = check_src_for(src, target);
     let seed = last.and_then(CountedSeed::from_text);
     let opts = LowerOptions {
         counted_seed: seed.as_ref(),
         shapes: true,
+        target,
         ..Default::default()
     };
     let before = PASSES.with(|n| n.get());
@@ -50,6 +58,7 @@ fn a_build_starts_from_the_last_ones_counted_types() {
         V1,
         TWIN,
         SHAPED,
+        CELLS,
         COLLECTED,
         WEAK_V1,
         WALK_V1,
@@ -123,22 +132,73 @@ fn a_build_after_an_edit_counts_no_less_than_a_first_build() {
         (V1, SHAPED, true),
         (WEAKREF_V1, V1, true),
         (WALK_V1, WALK_V2, true),
+        (V3, CELLS, true),
+        (CELLS, V3, false),
     ];
-    for (from, to, more) in edits {
-        let (_, left, _) = build(from, None);
-        let (_, cold, first) = build(to, None);
-        let (_, warm, passes) = build(to, Some(&left));
-        // The environments that trace glue walks are found again without the last weak map: a pass.
-        let unmapped = usize::from(from == MAPPED);
-        let most = if more { first } else { 1 } + unmapped;
-        assert!(passes <= most, "{passes} passes after\n{from}\nfor\n{to}");
-        let names = |text: &str| -> std::collections::BTreeSet<String> {
-            let named = text.lines().filter(|l| l.starts_with(' '));
-            named.map(str::to_string).collect()
-        };
-        let lost: Vec<_> = names(&cold).difference(&names(&warm)).cloned().collect();
-        assert!(lost.is_empty(), "{lost:?} after\n{from}\nfor\n{to}");
+    // Std's code for a target may note a use of its own: on Windows C calls into its threads.
+    for target in [None, Some("x86_64-pc-windows-msvc")] {
+        for (from, to, more) in edits {
+            let (_, left, _) = build_for(from, None, target);
+            let (cold, needs, first) = build_for(to, None, target);
+            let (warm, kept, passes) = build_for(to, Some(&left), target);
+            // The environments that trace glue walks are found again without the last weak map: a pass.
+            let unmapped = usize::from(from == MAPPED);
+            // So is that no collection runs code, without the last cycle: each pass asks that anew.
+            let uncollected = usize::from(from == CELLS);
+            let most = if more { first } else { 1 } + unmapped + uncollected;
+            let edit = format!("{target:?} after\n{from}\nfor\n{to}");
+            assert!(passes <= most, "{passes} passes, {edit}");
+            assert!(functions(&cold).len() > 100, "no functions in\n{cold}");
+            let lost: Vec<_> = (functions(&cold).difference(&functions(&warm)).copied()).collect();
+            assert!(lost.is_empty(), "{lost:?}, {edit}");
+            // One that has left a part of std leaves no start, so that the next is a first build.
+            if CountedSeed::from_text(&kept).is_none_or(|kept| kept.is_empty()) {
+                continue;
+            }
+            let names = |text: &str| -> BTreeSet<String> {
+                let named = text.lines().filter(|l| l.starts_with(' '));
+                named.map(str::to_string).collect()
+            };
+            let lost: Vec<_> = names(&needs).difference(&names(&kept)).cloned().collect();
+            assert!(lost.is_empty(), "{lost:?}, {edit}");
+        }
     }
+}
+
+/// A cycle that only a captured variable holds, there from an edit on: the builds after it start from
+/// the classes such variables hold, which the edited build left, and give the program a first build
+/// gives.
+#[test]
+fn a_cycle_held_by_a_variable_is_kept_from_build_to_build() {
+    let (first, _, _) = build(CELLS, None);
+    let (_, before, _) = build(V3, None);
+    let (edited, mut left, _) = build(CELLS, Some(&before));
+    assert_eq!(functions(&edited), functions(&first));
+    for _ in 0..2 {
+        assert!(left.contains("\nH\n adt A\n"), "{left}");
+        let (again, kept, passes) = build(CELLS, Some(&left));
+        assert_eq!((&again, passes), (&edited, 1));
+        left = kept;
+    }
+}
+
+/// An object that nothing holds but the variable its own closure captured.
+const CELLS: &str = "class A { constructor(public f: () => number, public n: number) {} }
+function one(i: number): number {
+  const a = new A(() => a.n, i);
+  return a.f();
+}
+function main() {
+  let s = 0;
+  for (let i = 0; i < 3; i++) { s += one(i); }
+  console.log(s);
+}
+";
+
+/// The names of the functions of `program`.
+fn functions(program: &str) -> BTreeSet<&str> {
+    let named = program.lines().filter(|l| l.starts_with("fn#"));
+    (named.filter_map(|l| l.split_once('(')?.0.rsplit(' ').next())).collect()
 }
 
 /// A lock whose value a weak or proxy fact makes exclusive is so in a build after an edit only

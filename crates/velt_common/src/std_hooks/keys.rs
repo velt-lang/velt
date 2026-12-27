@@ -95,6 +95,8 @@ keys! {
     set_walk => "SET_WALK", "setWalk";
     any_next => "ANY_NEXT", "anyNext";
     any_value => "ANY_VALUE", "anyValue";
+    // What `re.lastIndex = n` calls for a number, not the setter, which takes any value.
+    set_last_index => "SET_LAST_INDEX", "setLastIndex";
     // Generator, AsyncGenerator: `return(value)` called through `any`, which finishes with
     // `value` (`velt_vir` `any_generator.rs`).
     generator_return_value => "GENERATOR_RETURN_VALUE", "generatorReturnValue";

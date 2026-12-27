@@ -465,7 +465,8 @@ impl FnLower<'_, '_> {
         }
         let outer_copy = std::mem::replace(&mut self.binds_copy, !in_place);
         let stores = self.stores_while_bound(pat, None);
-        self.part_private = if in_place || whole { 0 } else { 2 };
+        // (One let go of below stays for no name: each text takes its share.)
+        self.part_private = if in_place || whole || apart { 0 } else { 2 };
         self.bind_declared((pat, how, written), stores, &sp, ty, true);
         self.part_private = 0;
         self.binds_copy = outer_copy;

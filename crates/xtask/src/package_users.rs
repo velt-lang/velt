@@ -37,8 +37,8 @@ pub(crate) const USERS: &[Users] = &[
         // of `serve` (`workers`), a kept-alive connection served under the executor in Velt
         // (`std_scheduler_net`), a plain `serve` that must build no TLS server
         // (`std_scheduler_tls`), the server a client's `fetch` must not wait for
-        // (`fetch_idle_exit`), and a release server whose start-up functions come first
-        // (`startup_order`).
+        // (`fetch_idle_exit`), a release server whose start-up functions come first
+        // (`startup_order`), and edits of a server built again (`traced_edits`).
         binaries: &[
             "std_tests",
             "bench_programs",
@@ -52,6 +52,7 @@ pub(crate) const USERS: &[Users] = &[
             "std_scheduler_tls",
             "fetch_idle_exit",
             "startup_order",
+            "traced_edits",
         ],
     },
     // `--host` builds (`workers`, `cloudflare` and `workerd` copy it beside their fixtures) and

@@ -589,8 +589,8 @@ impl Ctx<'_> {
             }
             self.fn_sites.found.sites.entry(s).or_default().extend(new);
             if grew {
-                self.fn_sites.grew = true;
-                self.fn_sites.sites_grew = true;
+                self.note_package_site(s);
+                (self.fn_sites.grew, self.fn_sites.sites_grew) = (true, true);
                 self.fn_sites.indirect.clear();
                 self.fn_sites.indirect_sites.clear();
                 work.extend(self.fn_sites.flows.get(&s).into_iter().flatten().copied());

@@ -147,10 +147,16 @@ fn programs<'a, 'm>(cx: &'a Ctx<'m>) -> impl Iterator<Item = (DefId, &'a DefInfo
     (from..cx.info.len()).map(|i| (DefId(i as u32), &cx.info[i]))
 }
 
-/// Does the program bring code std runs without naming it: C code that may call back
-/// ([`calls_back`]), a host function, or an `extend` block of a type that isn't the program's own,
-/// whose methods std's code could find? (`Proxy`, whose traps any access of an object can run,
-/// leaves the functions no object reaches: [`Applied::plain_only`].)
+/// Does the program bring code std runs without naming it: a host function, or an `extend` block of
+/// a type that isn't the program's own, whose methods std's code could find? (`Proxy`, whose traps
+/// any access of an object can run, leaves the functions no object reaches:
+/// [`Applied::plain_only`].)
+///
+/// Functions C may call (an `@export`, a `CFunction`, a `NativeCallback`) are none: they throw
+/// nothing into C, so what std's functions throw is the same whichever C code calls back, and no
+/// analysis of a body asks what else runs while C code does. Only what such a function itself may
+/// not reach is asked of std's bodies, module state, and those that use it are never left out
+/// (`make`).
 ///
 /// Methods of an `extend` block of the program's own class are as the class's own: a function of
 /// std that a value of the class can reach is told from the types of its parameters.
@@ -167,31 +173,7 @@ pub(super) fn brings_code(cx: &Ctx) -> bool {
         .flat_map(|x| x.methods.values())
         .filter(|m| m.def.0 >= first_of_program(cx))
         .any(|m| cx.try_fn(m.def).is_some_and(|f| own(f.module)));
-    host || extends || calls_back(cx) || cx.wasm32
-}
-
-/// Can C code the program declares call a function of the program's? Only one it is given: the
-/// address of an `@export` function, or a pointer to a function (`CFunction`, `NativeCallback`),
-/// which a module that makes one, or has a C function that takes one, names.
-fn calls_back(cx: &Ctx) -> bool {
-    let own = |f: &crate::defs::FnInfo<'_>| !cx.modules[f.module].is_std;
-    let c = programs(cx).any(|(_, d)| matches!(d, DefInfo::Fn(f) if f.c.is_some() && own(f)));
-    let exports = || (cx.c_exports.iter()).any(|e| cx.try_fn(e.def).is_some_and(own));
-    c && (exports() || names_c_pointers(cx))
-}
-
-/// Has a module of the program a name for a pointer to a function C can call, its own or a
-/// namespace's (`ffi.CFunction`)?
-fn names_c_pointers(cx: &Ctx) -> bool {
-    let pointers = [
-        velt_common::std_hook!(ffi_c_function_type),
-        velt_common::std_item!(ffi_native_callback, "NativeCallback"),
-    ]
-    .map(|n| cx.std_def(n));
-    let named = |i: &Item| pointers.contains(&Some(*i));
-    (0..cx.modules.len())
-        .filter(|&m| !cx.modules[m].is_std)
-        .any(|m| cx.scopes[m].items.values().any(named))
+    host || extends || cx.wasm32
 }
 
 /// `Proxy`'s module came in while the program was checked with all of the table: it is refused, so
