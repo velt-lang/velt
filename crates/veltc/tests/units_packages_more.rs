@@ -488,7 +488,14 @@ fn what_a_program_puts_behind_a_package_s_interface_counts() {
 /// has no error-set variables, and the lowering met those of the unit's types, as an error (#943).
 #[test]
 fn a_package_s_function_types_are_solved_in_every_round() {
-    check_programs("handlers", &[("functions", None), ("promises", None)]);
+    let programs = [
+        ("functions", None),
+        ("promises", None),
+        // More than the package's check knew them to throw: not over its unit.
+        ("throwing", STORES),
+        ("throwing_through", STORES),
+    ];
+    check_programs("handlers", &programs);
 }
 
 /// A whole check has checked every function of a package, whether or not the program calls it: what
