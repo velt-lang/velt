@@ -215,9 +215,17 @@ fn is_class(cx: &Ctx, d: DefId) -> bool {
     cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
 }
 
-/// The program's live types that implement each interface: what a value of it may hold. Not std's
-/// own: nearly every program has iterators that hold iterators, which make no cycle by themselves.
-struct Implementers(FxHashMap<DefId, Vec<TyId>>);
+/// What values may be that their type doesn't say.
+struct Implementers {
+    /// The program's live types that implement each interface: what a value of it may hold. Not
+    /// std's own: nearly every program has iterators that hold iterators, which make no cycle by
+    /// themselves.
+    of: FxHashMap<DefId, Vec<TyId>>,
+    /// The function types that methods called through an `any` take. Such a call gives the method a
+    /// closure that holds the function it was given as an `any`; it is made once the bodies are
+    /// checked (`any_impls`), too late to ask for the collector without checking again.
+    from_any: Vec<Shape>,
+}
 
 impl Implementers {
     fn new(cx: &Ctx) -> Implementers {
@@ -231,7 +239,8 @@ impl Implementers {
                 of.entry(imp.iface).or_default().push(imp.ty);
             }
         }
-        Implementers(of)
+        let from_any = callbacks_of_any(cx);
+        Implementers { of, from_any }
     }
 }
 
@@ -264,6 +273,38 @@ fn on_cycle(cx: &Ctx, held_by: &Implementers) -> bool {
     (nodes.iter().zip(&edges).zip(0u32..)).any(|((n, to), i)| {
         matches!(n, Node::Class(_)) && (size[of[i as usize] as usize] > 1 || to.contains(&i))
     })
+}
+
+/// The function types that the methods of the program's classes held as `any` take, where the program
+/// calls members of an `any`.
+fn callbacks_of_any(cx: &Ctx) -> Vec<Shape> {
+    if !cx.any.as_ref().is_some_and(|a| a.members) {
+        return vec![];
+    }
+    let mut out = vec![];
+    for &t in &cx.lazy.dyn_held {
+        let TyKind::Adt(d, _) = cx.ty.kind(t) else {
+            continue;
+        };
+        let mut class = cx.adt(*d);
+        while let Some(a) = class.filter(|a| !cx.modules[a.module].is_std) {
+            for m in a.methods.values().filter_map(|m| cx.try_fn(m.def)) {
+                for p in &m.params {
+                    if let TyKind::FnPtr {
+                        params, ret, rest, ..
+                    } = cx.ty.kind(p.ty)
+                    {
+                        out.push(Shape::of(cx, params, *ret, *rest));
+                    }
+                }
+            }
+            class = match a.base.map(|b| cx.ty.kind(b)) {
+                Some(TyKind::Adt(b, _)) => cx.adt(*b),
+                _ => None,
+            };
+        }
+    }
+    out
 }
 
 /// What values of some types hold by references that a collection follows ([`classes_in`]).
@@ -308,7 +349,9 @@ fn held_by_node(cx: &Ctx, held_by: &Implementers, n: Node) -> Held {
             };
             let fitting = (captured.iter()).filter(|(&d, _)| any_fits || fits(d));
             let held = fitting.flat_map(|(_, held)| held.iter().copied()).collect();
-            classes_in(cx, held_by, held)
+            let mut held = classes_in(cx, held_by, held);
+            held.dynamic |= held_by.from_any.iter().any(|s| s.fits(&of));
+            held
         }
     }
 }
@@ -361,7 +404,7 @@ fn classes_in(cx: &Ctx, held_by: &Implementers, todo: Vec<TyId>) -> Held {
         match kind {
             TyKind::Dyn(i, _) => match cx.dynamic(t) {
                 Some(_) => dynamic = true,
-                None => more.extend(held_by.0.get(i).into_iter().flatten()),
+                None => more.extend(held_by.of.get(i).into_iter().flatten()),
             },
             TyKind::FnPtr { .. } => out.nodes.push(Node::Fn(t)),
             TyKind::Closure(d) => out.nodes.push(Node::Closure(*d)),
