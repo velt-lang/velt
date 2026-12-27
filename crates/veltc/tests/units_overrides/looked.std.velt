@@ -1,0 +1,47 @@
+// velt/looked: std code that looks at an object of the program's while it holds a value
+export class Item {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+export class Holder {
+  one: Item = new Item("one" + String(1));
+
+  keys(o: any): string {
+    const it = this.one;
+    const n = Object.keys(o).length;
+    return it.name + String(n);
+  }
+  entries(o: any): string {
+    const it = this.one;
+    const n = counted(o);
+    return it.name + String(n);
+  }
+  has(o: any): string {
+    const it = this.one;
+    const h = "a" in o;
+    return it.name + String(h);
+  }
+  read(o: any): string {
+    const it = this.one;
+    const v = o.a;
+    return it.name + String(v);
+  }
+  json(o: any): string {
+    const it = this.one;
+    const t = JSON.stringify(o);
+    return it.name + t;
+  }
+}
+
+function counted(o: any): usize {
+  let n: usize = 0;
+  for (const [name, value] of Object.entries(o)) {
+    if (value !== name) {
+      n++;
+    }
+  }
+  return n;
+}

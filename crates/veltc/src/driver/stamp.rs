@@ -72,7 +72,7 @@ pub(crate) fn required<T>(build: impl FnOnce() -> T) -> T {
 }
 
 /// The key of what a build is configured by (everything but the files it reads).
-pub(super) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
+pub(crate) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
     let mut h = KeyHasher::new();
     h.part(HEADER.as_bytes());
     h.part(&crate::build_cache::compiler_identity().0);
@@ -94,7 +94,7 @@ pub(super) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
         report_numbers,
         debug_vars,
         debug_std,
-        no_generators: _, // A build with it is never stamped.
+        no_generators: _, // A build or a check with it is never stamped.
         check_variants,
         std_c_headers: _, // `velt native headers --std` checks only: never stamped.
     } = opts;
@@ -262,8 +262,9 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
         };
         files.entry(OsString::from(path)).or_insert(read);
     }
-    let shown = |path: &OsString| Path::new(path).display().to_string();
-    let mut lines: Vec<(String, String)> = vec![];
+    let shown = |path: &OsString| path.to_string_lossy().into_owned();
+    let seen_paths = seen.listed.len() + seen.probed.len() + seen.resolved.len();
+    let mut lines: Vec<(String, String)> = Vec::with_capacity(files.len() + seen_paths);
     for (path, read) in &files {
         let time = read
             .stat
@@ -271,13 +272,15 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
         lines.push((format!("file {}{time}", read.hash), shown(path)));
     }
     for (dir, hash) in &seen.listed {
-        lines.push((format!("dir {hash}"), shown(dir)));
+        lines.push((["dir ", hash].concat(), shown(dir)));
     }
     for (path, kind) in &seen.probed {
-        lines.push((format!("probe {}", kind.letter()), shown(path)));
+        let mut head = String::from("probe ");
+        head.push(kind.letter());
+        lines.push((head, shown(path)));
     }
     for (path, hash) in &seen.resolved {
-        lines.push((format!("real {hash}"), shown(path)));
+        lines.push((["real ", hash].concat(), shown(path)));
     }
     for line in generator_lookups {
         if let Some((head, path)) = line.split_once('\t') {
@@ -336,11 +339,30 @@ fn write_entries(s: &mut String, lines: &[(String, String)]) {
     for dir in &dirs {
         let _ = writeln!(s, "d {dir}");
     }
+    // The numbers' text is made once for a run, and the parts are appended as they are: a large
+    // package has 10,000 entries, and formatting each cost as much as finding them.
+    let mut number: Option<(usize, String)> = None;
+    s.reserve(
+        (named
+            .iter()
+            .map(|(head, _, path)| head.len() + path.len() + 2))
+        .sum(),
+    );
     for (head, short, path) in &named {
-        let _ = match short {
-            Some((n, name)) => writeln!(s, "{head}\t~{n}/{name}"),
-            None => writeln!(s, "{head}\t{path}"),
-        };
+        s.push_str(head);
+        s.push('\t');
+        match short {
+            Some((n, name)) => {
+                let (_, text) = match number.take() {
+                    Some(last) if last.0 == *n => number.insert(last),
+                    _ => number.insert((*n, format!("~{n}/"))),
+                };
+                s.push_str(text);
+                s.push_str(name);
+            }
+            None => s.push_str(path),
+        }
+        s.push('\n');
     }
     let _ = writeln!(s, "end {}", lines.len());
 }
@@ -441,6 +463,22 @@ pub(crate) fn inputs_text(
         c_libs: &[],
     };
     render(&Key::of(&[b"generator host inputs"]), sm, &built)
+}
+
+/// The stamp of a check asked as `key` that read the files of `sm` and what `seen` noted, with the
+/// entries `inputs` (`commands/check_kept.rs`).
+pub(crate) fn check_text(key: &Key, sm: &SourceMap, seen: &Seen, inputs: &[String]) -> String {
+    let built = Built {
+        seen,
+        virtual_root: None,
+        objects: 0,
+        link_inputs: &[],
+        std_objects: &[],
+        outside: "-",
+        generator_inputs: inputs,
+        c_libs: &[],
+    };
+    render(key, sm, &built)
 }
 
 /// The entries of stamp `text` that say what a generator host's build read (`file`, `c-file`, `dir`,

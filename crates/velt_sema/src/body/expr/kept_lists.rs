@@ -40,10 +40,14 @@ pub(crate) struct KeptLists {
     pub(super) open: Vec<super::jsx::open_spread::OpenAttrs>,
 }
 
-#[cfg(test)]
 impl KeptLists {
     pub(crate) fn len(&self) -> usize {
         self.lists.len() + self.open.len()
+    }
+
+    /// Is one for a spread into a host element? What it gives is known with the program.
+    pub(crate) fn spreads(&self) -> bool {
+        !self.open.is_empty() || self.lists.iter().any(|l| l.spread)
     }
 }
 
@@ -399,7 +403,14 @@ fn to_fill(cx: &mut Ctx) -> Vec<usize> {
         return vec![];
     }
     let proxies = cx.prelude_adt("Proxy").is_some();
-    let keepers = crate::body::lazy_std::live_keepers(cx);
+    // With proxies every list but a spread's is written, whoever keeps keys.
+    let keepers = match proxies {
+        true => Default::default(),
+        false => {
+            crate::view_refusal::early::told_all_fields(cx);
+            crate::body::lazy_std::live_keepers(cx)
+        }
+    };
     let own = match cx.kept_lists.lists.iter().any(|l| l.spread && !l.filled) {
         true => crate::body::lazy_std::own_keepers(cx),
         false => Default::default(),
@@ -415,4 +426,12 @@ fn to_fill(cx: &mut Ctx) -> Vec<usize> {
         .filter(|(_, l)| matches!(cx.ty.kind(l.object), TyKind::Adt(d, _) if keeps(*d, l.spread)))
         .map(|(i, _)| i)
         .collect()
+}
+
+// The encoding of a finished unit (`units::codec`). Those of a package in std's unit are all written:
+// the unit has `Proxy`, with which `to_fill` finds each, and none is for a spread
+// (`units::fit`). A program's own lists of the same type take them.
+crate::units::codec::structs! {
+    KeptLists { lists, open }
+    KeptList { def, object, out, entries, span, filled, spread }
 }
