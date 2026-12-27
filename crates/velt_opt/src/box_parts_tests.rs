@@ -115,7 +115,7 @@ fn run_main(p: &Program, n: u64) -> (u64, u64) {
 /// The program after the pass.
 fn passed(original: &Program) -> Program {
     let mut p = original.clone();
-    let allocator = Allocator::find(&p).expect("the allocator");
+    let allocator = Allocator::find(&p, &[]).expect("the allocator");
     let parts = copies(&mut p, |_| true);
     let aggs = p.aggs.clone();
     for f in &mut p.funcs {
@@ -264,6 +264,7 @@ fn a_param_that_is_returned_is_no_new_object() {
     let allocator = Allocator {
         alloc: env.alloc,
         free: env.free,
+        changing: &[],
     };
     let aggs = env.pb.finish().aggs;
     assert!(copy_of(&aggs, allocator, &f).is_none());

@@ -71,22 +71,26 @@ mod devirt;
 mod flow;
 mod names;
 mod rewrite;
+mod second_table;
 mod webs;
 
+pub(crate) use second_table::{changing, Changing};
 use velt_vir::vir::{AggLayout, ExternId, Function, Local, Program, Ty};
 
 /// The runtime allocator's externs, as lowering declares them (rt_abi.md).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Allocator {
+pub(crate) struct Allocator<'a> {
     /// `velt_heap_alloc(size: u64, align: u64) -> ptr`.
     pub alloc: ExternId,
     /// `velt_heap_free(p: ptr, size: u64, align: u64)`.
     pub free: ExternId,
+    /// The vtables whose objects may get another one later (`second_table`).
+    pub changing: &'a [Changing],
 }
 
-impl Allocator {
-    /// The allocator externs of `program`, if it declares both.
-    pub fn find(program: &Program) -> Option<Allocator> {
+impl<'a> Allocator<'a> {
+    /// The allocator externs of `program`, if it declares both; `changing`: [`changing`] of it.
+    pub fn find(program: &Program, changing: &'a [Changing]) -> Option<Allocator<'a>> {
         let find = |symbol: &str, params: &[Ty], ret: Ty| {
             program
                 .externs
@@ -97,6 +101,7 @@ impl Allocator {
         Some(Allocator {
             alloc: find("velt_heap_alloc", &[Ty::U64, Ty::U64], Ty::Ptr)?,
             free: find("velt_heap_free", &[Ty::Ptr, Ty::U64, Ty::U64], Ty::Unit)?,
+            changing,
         })
     }
 }

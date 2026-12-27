@@ -145,7 +145,8 @@ impl Env {
 /// Run the pass on `main` (the last function); check validity, behaviour on `inputs`, and
 /// whether it replaced anything (then no allocation may remain).
 fn check(original: Program, inputs: &[u64], expect_replaced: bool) -> Program {
-    let pass = |aggs: &[AggLayout], a, f: &mut Function| run(aggs, a, f).replaced;
+    let pass =
+        |aggs: &[AggLayout], a: Option<Allocator<'_>>, f: &mut Function| run(aggs, a, f).replaced;
     check_pass(original, inputs, expect_replaced, pass)
 }
 
@@ -158,7 +159,7 @@ fn check_pass(
 ) -> Program {
     let mut p = original.clone();
     let aggs = p.aggs.clone();
-    let allocator = Allocator::find(&p);
+    let allocator = Allocator::find(&p, &[]);
     let last = p.funcs.len() - 1;
     let changed = pass(&aggs, allocator, &mut p.funcs[last]);
     assert_eq!(changed, expect_replaced, "{p}");
@@ -224,7 +225,7 @@ fn loop_program(
 fn replaces_a_loop_carried_object() {
     let p = check(loop_program(|_, _, b, _, _| b), &[0, 1, 7], true);
     let mains = &p.funcs[0];
-    let allocator = Allocator::find(&p).unwrap();
+    let allocator = Allocator::find(&p, &[]).unwrap();
     let calls = mains.blocks.iter().filter(|b| {
         matches!(&b.term, Terminator::Call { callee: Callee::Extern(e), .. }
             if *e == allocator.alloc || *e == allocator.free)
@@ -317,7 +318,7 @@ fn returned_objects_keep_the_heap() {
     env.pb.add(fb.finish());
     let mut p = env.pb.finish();
     let aggs = p.aggs.clone();
-    let allocator = Allocator::find(&p);
+    let allocator = Allocator::find(&p, &[]);
     assert!(!run(&aggs, allocator, &mut p.funcs[0]).any());
 }
 

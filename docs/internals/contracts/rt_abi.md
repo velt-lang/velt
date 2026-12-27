@@ -301,15 +301,20 @@ so a cycle through only such blocks stays allocated: cycles.md "What stays alloc
 
 **The vtable word.** An object whose class has a vtable (its first field, which `Callee::Virtual`
 calls and the drop glue of a class with subclasses read; hir_encodings.md) gets that word from its
-construction only. Lowering's `new` stores the class's vtable right after the allocation, the
-count and the zero fill, before anything reads the object, and nothing stores into the word
-afterwards: no method, function value, glue (drop, clone, transfer, equality) or runtime function.
-The one other write is a copy: the clone glue (`obj_clone_body`, `_Gobjclone_*`, for `clone()`
-and a transfer's deep copy) copies a whole object onto a new object of the same class, so the word
-is that class's vtable again (and `devirt` keeps the loads of a local whose object is stored
-whole). `velt_opt`'s `heap_sroa::devirt` depends on this: where every allocation a local can hold
-stores the same vtable first, it reads that vtable as a constant, so the drop through it becomes
-a direct call (#1718). A change that writes the word later must change `devirt` with it.
+construction: lowering's `new` stores the class's vtable right after the allocation, the count and
+the zero fill, before anything reads the object. No method, function value, glue (drop, clone,
+transfer, equality) or runtime function stores into the word afterwards, with two exceptions. The
+first is a copy: the clone glue (`obj_clone_body`, `_Gobjclone_*`, for `clone()` and a transfer's
+deep copy) copies a whole object onto a new object of the same class, so the word is that class's
+vtable again (and `devirt` keeps the loads of a local whose object is stored whole). The second is a
+dispose: an object disposed of by `x[Symbol.dispose]()`, or by its last reference's drop, that
+something still holds afterwards gets its class's second table (velt_vir `glue/dispose_keeps.rs`),
+the class's in every slot but the drop's, which is `_Gobjdropdisposed_<class>`. `velt_opt`'s
+`heap_sroa::devirt` depends on this: where every allocation a local can hold stores the same vtable
+first, it reads that vtable as a constant, so the drop through it becomes a direct call (#1718); for
+a class with a second table the drop's only where the function gives the object to no call but its
+drop (`heap_sroa/second_table.rs`). A change that writes the word in another place must change
+`devirt` with it.
 `velt_vir`'s test `tests/vtable_word.rs` checks a lowered program for other writes into the word:
 stores, whole stores, fills and copies, as its header lists.
 
