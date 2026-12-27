@@ -1,0 +1,8 @@
+import { now } from "lib";
+try {
+  now(() => {
+    throw new RangeError("sync");
+  });
+} catch (e) {
+  console.log(e.name, e.message);
+}

@@ -1,0 +1,90 @@
+import { Item, Holder, type Watcher, Box, disposed } from "velt/held";
+
+class Deep extends Holder {
+  n = 0;
+  replace() {
+    this.n++;
+    this.one = new Item("new one" + String(this.n));
+    this.items = [new Item("new a" + String(this.n))];
+  }
+}
+
+class Loud extends Deep {
+  override changed(): void {
+    this.replace();
+  }
+  override get label(): string {
+    this.replace();
+    return "l";
+  }
+  override set mark(n: number) {
+    this.replace();
+  }
+  override [Symbol.dispose](): void {
+    this.replace();
+  }
+  override toString(): string {
+    this.replace();
+    return "T";
+  }
+}
+
+class W implements Watcher {
+  seen(h: Holder): void {
+    h.one = new Item("seen" + String(h.size));
+  }
+}
+
+class LoudBox extends Box<Item> {
+  override changed(): void {
+    this.value = new Item("boxed" + String(2));
+  }
+}
+
+function made(): Loud {
+  const h = new Loud();
+  h.items = [new Item("a" + String(1)), new Item("b" + String(2))];
+  return h;
+}
+
+class Keep {
+  h: Holder;
+  constructor(h: Holder) {
+    this.h = h;
+  }
+}
+
+function called(h: Holder, k: Keep): string {
+  return h.byCallback(() => {
+    k.h.one = new Item("cb" + String(3));
+  });
+}
+
+function text(h: Holder, k: Keep): string {
+  const other = k.h;
+  return h.byText(other);
+}
+
+function main() {
+  console.log(made().byMethod());
+  console.log(made().byField());
+  console.log(made().byGetter());
+  console.log(made().bySetter());
+  const c = made();
+  console.log(called(c, new Keep(c)));
+  console.log(made().byWatcher(new W()));
+  const o = [made()];
+  const touch = {
+    touch: () => {
+      o[0].one = new Item("ob" + String(4));
+    },
+  };
+  console.log(o[0].byObject(touch));
+  console.log(made().byHelper());
+  const t = made();
+  console.log(text(t, new Keep(t)));
+  console.log(disposed(made()));
+  console.log(new LoudBox(new Item("box" + String(5))).held((v) => v.name));
+}
+
+main();

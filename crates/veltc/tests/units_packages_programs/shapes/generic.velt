@@ -1,0 +1,12 @@
+import { hold, numbers } from "lib";
+
+type At = { id: string; title: string };
+
+function rest<T>(item: T, a: At): string {
+  const g: { id: string; item: T } = { ...a, item };
+  const { id, ...others } = g;
+  return id + " " + Object.keys(others).join();
+}
+
+console.log(rest(4, { id: "a", title: "t" }), rest("s", { id: "b", title: "u" }));
+console.log(hold(1).item, numbers().item);

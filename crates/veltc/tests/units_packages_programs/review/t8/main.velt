@@ -1,0 +1,9 @@
+import { Plugin } from "lib";
+
+class A extends Plugin {
+  override get l(): string {
+    return "A";
+  }
+}
+
+console.log(new A().show(), new Plugin().show());
