@@ -33,7 +33,7 @@ on:
       only:
         description: Run only one job (all = every job, flake included).
         type: choice
-        options: [all, gate, stress, stress-rt, oracle, workerd, bench, yardstick, wasm, flake, cache, headers, units, asked, ct, db]
+        options: [all, gate, stress, stress-rt, oracle, workerd, bench, yardstick, wasm, flake, cache, headers, units, asked, ct, db, body-order]
         default: all
       stress_minutes:
         description: "stress-rt: minutes per OS (the scheduled run: 20; a soak: 60)."
@@ -86,6 +86,8 @@ jobs:
       # checks after merging compare (crates/veltc/tests/eager_std_identity.rs). On Linux only: what
       # it checks, the order std loads in, doesn't depend on the OS.
       VELT_VIR_IDENTITY: all
+      # Its own shards below run this part of eager_std_identity.
+      VELT_BODY_ORDER: skip
       # Longer bounds for the tests these settings make slowest (.config/nextest.toml).
       VELT_NEXTEST_PROFILE: nightly
     steps:
@@ -720,6 +722,61 @@ jobs:
                 core.info(`${id}: opened #${created.data.number}`);
               }
             }
+
+  # Compare checking orders (#7066). As in queue-goldens, keep the same absolute
+  # checkout path on each runner (compiled into the test). Build only once.
+  body-order-build:
+    if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'body-order')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          tools: false
+      - name: build the compiler, the runtime for generator hosts and the test
+        shell: bash
+        run: |
+          cargo build --locked -p velt_support
+          cargo test --locked -p veltc --test eager_std_identity --no-run --message-format=json-render-diagnostics |
+            jq -er 'select(.target.name == "eager_std_identity" and .executable != null) | .executable' |
+            xargs -I '{}' cp '{}' target/debug/orders
+          tar -cf orders.tar target/debug/velt target/debug/libvelt_support.a target/debug/orders
+      - uses: actions/upload-artifact@v4
+        with:
+          name: body-order
+          path: orders.tar
+          retention-days: 1
+          compression-level: 1
+          overwrite: true
+
+  body-order:
+    needs: body-order-build
+    name: body order (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/12", "2/12", "3/12", "4/12", "5/12", "6/12", "7/12", "8/12", "9/12", "10/12", "11/12", "12/12"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache: false
+          tools: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: body-order
+      - name: check both orders and the seeded sample
+        env:
+          VELT_GOLDEN_SHARD: ${{ matrix.shard }}
+          # A manual run for a change to the checker lowers every program both ways.
+          VELT_BODY_ORDER: ${{ inputs.only == 'body-order' && 'all' || 'nightly' }}
+          VELT_STD: ${{ github.workspace }}/std
+        run: |
+          tar -xf orders.tar
+          target/debug/orders --ignored --nocapture body_order::programs
 
   # Every golden checked twice, with the table of what std's functions throw (velt_sema
   # `std_known`, #2501) and with every std body looked at: the diagnostics must be the same. A

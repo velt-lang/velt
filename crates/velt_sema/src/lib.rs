@@ -131,6 +131,8 @@ mod values_thrown;
 #[doc(hidden)]
 pub use hook_calls::hook_args;
 pub use hooks::NAMES as HOOK_NAMES;
+#[doc(hidden)]
+pub mod body_order;
 mod called_params;
 mod canon_key;
 mod detached_methods;

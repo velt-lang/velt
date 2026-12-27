@@ -1,0 +1,4 @@
+# Each recorded difference must still occur. Remove the entry when it agrees.
+# Path, difference, first order that demonstrates it, issue.
+body_order/kept_in_cycle.velt accepted reverse #7840
+body_order/kept_in_cycle.velt build reverse #7840

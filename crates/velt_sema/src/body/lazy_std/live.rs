@@ -383,7 +383,7 @@ fn walk_set(cx: &mut Ctx) {
     // The types of the program's own code found to hold no promise.
     let mut no_promise = FxHashSet::default();
     loop {
-        let todo = std::mem::take(&mut cx.lazy.live.todo);
+        let mut todo = std::mem::take(&mut cx.lazy.live.todo);
         if todo.is_empty() {
             // The roots, and what the live types, interfaces and kinds open.
             let seeded = cx.lazy.live.seeded;
@@ -401,6 +401,7 @@ fn walk_set(cx: &mut Ctx) {
             continue;
         }
         let mut w = Walk::default();
+        crate::body_order::current().apply(&mut todo);
         for d in todo {
             if crate::entries::take_from_unit(cx, d) {
                 continue;

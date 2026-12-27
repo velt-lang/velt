@@ -25,6 +25,18 @@ mark= note=
 if [ -n "${GITHUB_ACTIONS:-}" ]; then mark='::error::' note='::notice::'; fi
 failed=false
 
+# After the initial inventory of body-order differences, only removals are
+# allowed. Compare whole entries so a new failure cannot replace an old one.
+orders=crates/veltc/tests/eager_std_identity/body_order_known.txt
+if git cat-file -e "$base:$orders" 2>/dev/null && [ -f "$orders" ]; then
+  added=$(comm -13 <(git show "$base:$orders" | sort) <(git show "HEAD:$orders" | sort) |
+    awk 'NF && !/^#/')
+  if [ -n "$added" ]; then
+    printf '%s%s may only shrink. New differences:\n%s\n' "$mark" "$orders" "$added"
+    failed=true
+  fi
+fi
+
 files() {
   if $changed; then git diff --name-only -z --diff-filter=d "$base" HEAD -- 'crates/*.rs'
   else git ls-files -z -- 'crates/*.rs'; fi

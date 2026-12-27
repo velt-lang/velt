@@ -12,6 +12,7 @@
 //! from it) is dropped, and the program is checked again from scratch, so a stale offer is never
 //! reported.
 
+mod body_order;
 mod cache;
 pub(crate) mod editor;
 mod guard;
@@ -98,6 +99,7 @@ pub(crate) fn check(
             return None;
         }
     }
+    let before = sess.diagnostics.len();
     let mut st = Rounds::default();
     let program = rounds(
         sess,
@@ -107,6 +109,17 @@ pub(crate) fn check(
         &mut st,
         (more.0, more.1),
     );
+    if opts.check_only && !sess.generator_build && std::env::var_os("VELT_BODY_REPORT").is_some() {
+        body_order::compare(
+            sess,
+            modules,
+            root,
+            (opts, packages),
+            more.0,
+            &kept,
+            (before, program.is_some()),
+        );
+    }
     hand_late_refusals(more.0, &kept);
     if let Some(pending) = st.pending.take() {
         sess.pending_kept = Some(KeptHandover {

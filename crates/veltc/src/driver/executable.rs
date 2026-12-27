@@ -101,6 +101,9 @@ pub(super) fn build_on_current_thread(
     cpu_check::fill(&mut program, required, &target);
     velt_vir::start_up::mark_baseline(&mut program);
     if opts.emit == Emit::Vir {
+        if std::env::var_os("VELT_BODY_VIR").is_some() {
+            return Ok(Artifact::Vir(vir_key::by_content(&program)));
+        }
         return Ok(Artifact::Vir(program.to_string()));
     }
     if opts.emit == Emit::Exe {

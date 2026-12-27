@@ -22,9 +22,7 @@ pub(super) fn check_bodies_from(cx: &mut Ctx, from: u32) {
         super::defaults::param_defaults(cx, d);
     }
     super::literal_hosts::ensure_all(cx);
-    if crate::throws::thrown_sets::bodies_reversed() {
-        fns.reverse();
-    }
+    crate::body_order::current().apply(&mut fns);
     for d in fns {
         if !super::lazy_std::deferred(cx, d) {
             super::ensure_body(cx, d);

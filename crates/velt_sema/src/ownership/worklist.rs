@@ -194,5 +194,25 @@ fn callees_first(fns: &[DefId], reads: &[Vec<DefId>], dispatch: &Dispatch) -> Ve
             }
         }
     }
+    let schedule = crate::body_order::current();
+    if !matches!(schedule, crate::body_order::Order::Forward) {
+        // Keep the slots of each cycle, including cycles through dispatch nodes.
+        // Reversing just the roots would miss a cycle with a single entry point.
+        let graph: Vec<Vec<u32>> = (0..seen.len())
+            .map(|i| successors(i).into_iter().map(|j| j as u32).collect())
+            .collect();
+        let (group, count) = super::components(&graph);
+        let mut positions = vec![vec![]; count];
+        for (i, d) in order.iter().enumerate() {
+            positions[group[at[d]] as usize].push(i);
+        }
+        for members in positions.iter().filter(|v| v.len() > 1) {
+            let mut defs: Vec<_> = members.iter().map(|&i| order[i]).collect();
+            schedule.apply(&mut defs);
+            for (&i, d) in members.iter().zip(defs) {
+                order[i] = d;
+            }
+        }
+    }
     order
 }

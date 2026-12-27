@@ -567,6 +567,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
             string_core::string_core(cx, &mut found);
         }
         let mut checked = false;
+        crate::body_order::current().apply(&mut found);
         for d in found {
             checked |= live::mark(cx, d);
             checked |= check_found(cx, d);

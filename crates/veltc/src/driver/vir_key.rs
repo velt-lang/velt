@@ -22,6 +22,47 @@ use velt_vir::vir;
 use super::{BuildError, BuildOptions, Session};
 use crate::backend::Backend;
 
+/// Body-order tests compare everything the backend gets by content. References to
+/// functions use symbols, so every function is compared too. Keep duplicate entries.
+pub(super) fn by_content(program: &vir::Program) -> String {
+    use velt_vir::fingerprint::{fingerprint, Canon, Mode};
+    let names = Canon::new(program, Mode::Link);
+    let mut lines = vec![];
+    for f in &program.funcs {
+        let flags = (
+            f.linkage,
+            &f.param_attrs,
+            f.baseline,
+            f.cold,
+            f.rare,
+            f.inline,
+            f.stops_unwind,
+            f.called_by_name,
+        );
+        lines.push(format!(
+            "fn {} {:032x} {flags:?}",
+            f.symbol,
+            names.function(f)
+        ));
+    }
+    for i in 0..program.aggs.len() {
+        let text = names.agg(vir::AggId(i as u32));
+        lines.push(format!("layout {:032x}", fingerprint(text)));
+    }
+    for i in 0..program.statics.len() {
+        let key = names.static_fingerprint(vir::StaticId(i as u32));
+        lines.push(format!("static {key:032x}"));
+    }
+    for i in 0..program.externs.len() {
+        lines.push(format!(
+            "extern {}",
+            names.extern_text(vir::ExternId(i as u32))
+        ));
+    }
+    lines.sort_unstable();
+    lines.join("\n")
+}
+
 /// `VELT_VIR_KEY=1`: the build gives its key instead of an executable.
 fn print_only() -> bool {
     std::env::var_os("VELT_VIR_KEY").is_some_and(|v| v == "1")
