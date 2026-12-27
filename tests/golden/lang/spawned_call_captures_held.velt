@@ -1,4 +1,5 @@
 // check: no leaks
+// requires: unwinding
 // What a spawned call captured, whatever it is given (#7455): a closure in it that changes a variable is
 // reported where the task that made it still holds that, in debug and in release alike. What its maker
 // is done with moves: spawned_call_captures.velt.
