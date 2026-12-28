@@ -198,7 +198,8 @@ impl Ctx<'_> {
         }
         // Looking at `held` checks bodies, whose types are committed as nothing too. Until user
         // code calls through `any`, no call throws: a program that never does is not flagged.
-        let looking = s.any_now.deciding;
+        // A body checked again in this round is told what its first check was.
+        let looking = s.any_now.deciding || self.again.asking;
         let new = s.any_now.held.len() > s.any_now.tried;
         if !looking && !s.seeds.no_early && s.uses_any() && new {
             let new = s.any_now.held[s.any_now.tried..].to_vec();

@@ -462,6 +462,7 @@ pub(crate) fn leave_body(cx: &mut Ctx, def: DefId, mark: &Mark, inferred: bool) 
         started: 0,
         inferred,
         closures: mark.closures.clone(),
+        any_live: cx.fn_sites.any_now.live,
     };
     leave(cx, Of::Body(def, checked));
 }
@@ -471,6 +472,7 @@ pub(crate) fn leave_body(cx: &mut Ctx, def: DefId, mark: &Mark, inferred: bool) 
 pub(crate) fn leave_global(cx: &mut Ctx, d: DefId, closures: (String, Option<u32>)) {
     let checked = Checked {
         closures: Some(closures),
+        any_live: cx.fn_sites.any_now.live,
         ..Checked::default()
     };
     leave(cx, Of::Global(d, checked));

@@ -366,9 +366,10 @@ impl<'a> velt_syntax::visit::Visit<'a> for Places {
 
 /// When `def`'s recorded check started, in the order bodies were checked (how many were done
 /// then): edited bodies are checked again in the order of their first checks.
-fn recorded_at(cx: &Ctx, def: DefId) -> Option<usize> {
+/// And whether the calls through `any` were known to throw.
+fn recorded_at(cx: &Ctx, def: DefId) -> Option<(usize, bool)> {
     let r = cx.body_records.as_ref()?.get(&def)?;
-    Some(r.checked.started)
+    Some((r.checked.started, r.checked.any_live))
 }
 
 /// The bodies and constants whose own notes of what they asked (`Ctx::asked_facts`) `hit` says yes to;
@@ -407,7 +408,7 @@ pub(crate) fn check_again<'m>(
         Some(g) => g.name.clone(),
         None => cx.fn_info(d).name.clone(),
     };
-    let mut order: Vec<(usize, DefId)> = vec![];
+    let mut order: Vec<((usize, bool), DefId)> = vec![];
     for &d in defs {
         let at = recorded_at(cx, d);
         order.push((
@@ -415,7 +416,7 @@ pub(crate) fn check_again<'m>(
             d,
         ));
     }
-    order.sort_by_key(|&(at, d)| (at, d.0));
+    order.sort_by_key(|&((at, _), d)| (at, d.0));
     let before: Vec<_> = defs.iter().map(|&d| (d, signature(cx, d))).collect();
     let pure = crate::body::pure_init::asked(cx, defs);
     if let Err(d) = forget_all(cx, defs) {
@@ -425,12 +426,17 @@ pub(crate) fn check_again<'m>(
     for &(_, d) in &order {
         swap(cx, d)?;
     }
-    for &(_, d) in &order {
+    let live = cx.fn_sites.any_now.live;
+    for &((_, was), d) in &order {
+        if cx.again.asking {
+            cx.fn_sites.any_now.live = was;
+        }
         match cx.global(d).is_some() {
             true => crate::body::ensure_global(cx, d),
             false => crate::body::ensure_body(cx, d),
         }
     }
+    cx.fn_sites.any_now.live |= live;
     put_back(cx);
     if let Some(why) = made_otherwise(cx) {
         return Err(why);

@@ -367,6 +367,8 @@ pub(super) struct Checked {
     pub(super) inferred: bool,
     /// Its function's name, and how many closures of it were numbered before.
     pub(super) closures: Option<(String, Option<u32>)>,
+    /// The calls through `any` were known to throw (`AnyNow::live`).
+    pub(super) any_live: bool,
 }
 
 impl Node {
