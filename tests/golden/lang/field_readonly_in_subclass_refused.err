@@ -1,0 +1,2 @@
+11:3: error: field `p` is already declared in a base class
+14:3: error: field `xs` is already declared in a base class

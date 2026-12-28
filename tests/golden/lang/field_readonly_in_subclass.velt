@@ -1,0 +1,67 @@
+// check: no leaks
+// A subclass declares a field of its base class again with a type that differs in `readonly` alone
+// and may be assigned to the base's, written or taken from its initializer: it is the base class's
+// field, with this class's value.
+function sum(xs: readonly number[]): number {
+  return xs.reduce((a, b) => a + b, 0);
+}
+function row(): readonly number[] {
+  return [1, 2];
+}
+
+class Call {
+  p = (xs: number[]) => xs.length;
+}
+class Sum extends Call {
+  p = sum;
+}
+class Written extends Call {
+  p: (xs: readonly number[]) => number = sum;
+}
+class Again extends Sum {
+  p = (xs: readonly number[]) => -xs.length;
+}
+
+class Held {
+  p = { f: (xs: number[]) => 9 };
+}
+class HeldSum extends Held {
+  p = { f: sum };
+}
+
+class Row {
+  xs = row();
+}
+class Own extends Row {
+  xs: number[] = [3];
+}
+class Param extends Row {
+  constructor(public xs: number[]) {
+    super();
+  }
+}
+
+const calls: Call[] = [new Call(), new Sum(), new Written(), new Again()];
+for (const c of calls) {
+  console.log(c.constructor.name, c.p([4, 5]));
+}
+const held: Held[] = [new Held(), new HeldSum()];
+console.log(held.map((h) => h.p.f([4, 5])).join());
+const rows: Row[] = [new Row(), new Own(), new Param([6, 7, 8])];
+console.log(rows.map((r) => sum(r.xs)).join(), JSON.stringify(rows));
+
+// What the function of either class throws, a call through the field may throw.
+class Thrower extends Call {
+  p: (xs: readonly number[]) => number = (xs) => {
+    if (xs.length > 1) {
+      throw new RangeError("too many");
+    }
+    return 1;
+  };
+}
+calls.push(new Thrower());
+try {
+  console.log(calls[4].p([1]), calls[4].p([1, 2]));
+} catch (e) {
+  console.log(e instanceof RangeError, String(e));
+}

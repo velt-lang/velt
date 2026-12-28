@@ -1,0 +1,16 @@
+// The other way round a subclass's field can't be assigned to the base class's: through that one, a
+// `readonly` array would be written.
+function sum(xs: readonly number[]): number {
+  return xs.length;
+}
+class Sum {
+  p = sum;
+  xs: number[] = [1];
+}
+class Push extends Sum {
+  p: (xs: number[]) => number = (xs) => xs.push(1);
+}
+class Fixed extends Sum {
+  xs: readonly number[] = [2];
+}
+console.log(new Push().p([1]), new Fixed().xs.length);

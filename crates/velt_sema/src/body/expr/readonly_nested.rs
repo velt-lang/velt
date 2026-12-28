@@ -217,6 +217,20 @@ impl Ctx<'_> {
             && self.readonly_widens(have, want, true, 0)
     }
 
+    /// May a subclass declare a field of its base class, of type `want`, again with type `have`, which
+    /// is assignable to it and differs in read-only arrays alone? [`Self::readonly_field_fits`], and
+    /// what function types in the two throw becomes one set (`Ctx::same_ty`), as they are one field.
+    pub(crate) fn readonly_redeclares(&mut self, have: TyId, want: TyId) -> bool {
+        if self.readonly_field_fits(have, want) {
+            return true;
+        }
+        if !self.ty.has_readonly_arrays() || !self.readonly_widens(have, want, true, 0) {
+            return false;
+        }
+        let (have, want) = self.erased_pair(have, want);
+        self.same_ty(have, want)
+    }
+
     /// Is `d` an object type's def: anonymous, or a field-only interface's?
     fn is_object_def(&self, d: crate::hir::DefId) -> bool {
         self.adt(d).is_some_and(|x| x.kind == AdtKind::Anon) || self.field_only_of.contains_key(&d)

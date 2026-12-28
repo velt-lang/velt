@@ -612,7 +612,10 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
                 cx.site_flow(b, a);
             }
             // Equal but for what the functions in them throw is one type (`Ctx::same_ty`).
-            let same = cx.same_ty(f.declared, g.declared);
+            // One that may be assigned to the base's and differs in `readonly` alone is it too, as in
+            // TypeScript (`xs: number[]` for `xs: readonly number[]`): the field keeps the base's.
+            let same = cx.same_ty(f.declared, g.declared)
+                || cx.readonly_redeclares(f.declared, g.declared);
             if f.has_default
                 && !f.optional
                 && !g.optional
