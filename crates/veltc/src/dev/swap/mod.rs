@@ -55,13 +55,13 @@ pub fn serve_reloads(
             let start = |c: &Carried| c.own.as_ref()?.start(&opts.input);
             let mut ran = start(&carried);
             requests.next();
-            if let Some(behind) = behind {
+            if let Some(mut behind) = behind {
                 let ended = behind::check(
                     &mut session,
                     &opts,
                     flags,
                     &mut carried,
-                    &behind,
+                    &mut behind,
                     (&requests.judge, &requests.waiting),
                 );
                 carried.checked_behind(

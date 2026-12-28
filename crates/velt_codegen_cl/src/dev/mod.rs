@@ -35,7 +35,7 @@ mod told;
 mod trampoline;
 mod version;
 
-pub use alike::Places;
+pub use alike::Whole;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::time::Duration;
