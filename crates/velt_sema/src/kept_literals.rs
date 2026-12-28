@@ -532,7 +532,8 @@ impl LiteralEdit {
         // Where a closure changes what it captured, which an error at run time says.
         let changes = p.closure_changes.values_mut().flat_map(|(_, all)| all);
         let changes = changes.map(|(_, s)| s);
-        let casts = &mut p.object_views.casts;
+        let casts = p.object_views.casts.iter_mut();
+        let casts = casts.chain(&mut p.object_views.strings);
         for s in orders.chain(arrows).chain(casts).chain(changes) {
             *s = moved(s);
         }
