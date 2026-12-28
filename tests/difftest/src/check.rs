@@ -71,6 +71,9 @@ pub struct Config {
     pub modes: Vec<Mode>,
     /// Whose behavior is expected.
     pub oracle: Oracle,
+    /// May a program stop with a `TypeError` where Node goes on, once it has printed what Node has
+    /// (`--casts`)?
+    pub may_stop: bool,
 }
 
 /// Which behavior is the expected one.
@@ -187,6 +190,7 @@ pub fn check_source(cfg: &Config, text: &str, scratch: &Path) -> Result<Verdict,
     for &mode in modes {
         match build_and_run(cfg, mode, &prog, scratch)? {
             Err(verdict) => return Ok(verdict),
+            Ok((actual, stderr)) if cfg.may_stop && stops(&actual, &stderr, &expected) => {}
             Ok((actual, stderr)) if actual != expected => {
                 return Ok(Verdict::Mismatch {
                     mode,
@@ -199,6 +203,13 @@ pub fn check_source(cfg: &Config, text: &str, scratch: &Path) -> Result<Verdict,
         }
     }
     Ok(Verdict::Agree)
+}
+
+/// Did the program print what Node does as far as it went, and then stop with a `TypeError`?
+fn stops(actual: &Behavior, stderr: &str, expected: &Behavior) -> bool {
+    matches!(actual.status, Status::Exit(1 | 101))
+        && stderr.contains("TypeError")
+        && expected.stdout.starts_with(&actual.stdout)
 }
 
 /// Node's behavior on the TypeScript twin, or the verdict that makes it unusable as an oracle.
@@ -451,6 +462,23 @@ mod tests {
                  invalid projection: field N out of range for agg#N"
             )
         );
+    }
+
+    #[test]
+    fn a_program_may_stop_but_not_print_another_value() {
+        let of = |stdout: &str, code: i32| Behavior {
+            stdout: stdout.into(),
+            status: Status::Exit(code),
+        };
+        let node = of("1\n2\n", 0);
+        let said = "Uncaught TypeError: no";
+        assert!(stops(&of("1\n", 1), said, &node) && stops(&of("", 101), said, &node));
+        assert!(!stops(&of("1\n3\n", 1), said, &node), "another value");
+        assert!(
+            !stops(&of("1\n", 0), said, &node),
+            "it ended as if all was well"
+        );
+        assert!(!stops(&of("1\n", 1), "", &node), "without saying why");
     }
 
     #[test]

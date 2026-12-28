@@ -51,10 +51,12 @@ pub(crate) struct Views {
     pub no_fills: bool,
     /// The program's own code deletes a key through an `any` (`delete a.k`).
     pub deletes: bool,
-    /// What the program deletes, for the next round, and the names this one assumes
+    /// What the program deletes (no name: a key known only at run time), for the next round, and the names this one assumes
     /// (`crate::deleted_props`).
     pub deleted: Vec<(Option<TyId>, String)>,
     pub absent: Vec<String>,
+    /// The names of the properties this round gives room for anything (`crate::deleted_props`).
+    pub widened: Vec<String>,
     /// The program writes, through an `any`, a key known only at run time, other than the index
     /// of an array's element (`o.list[i] = v`, `FnCx::is_element_index`): it may be any field.
     pub unknown_keys: bool,
@@ -123,6 +125,9 @@ pub(crate) struct Views {
     pub accepted: Vec<(TyId, TyId)>,
     /// The fields of those that a write is tested at (`view_refusal/tested.rs`).
     pub tested: Vec<(TyId, TyId, String)>,
+    /// The names of the properties such a write names, of an object literal, which are given room for
+    /// anything (`crate::deleted_props`).
+    pub unfit: Vec<String>,
     /// A round before found them (`Assumed::view_tests`): each such write counts as one that throws
     /// (`FnCx::tested_write_src`).
     pub tests: Vec<String>,
@@ -251,7 +256,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, any_writes, adding_writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, added_keys, uncopied, unkept, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, targets_unboxed, assigned, compared, parsed, records, lost, late, built, record_stopped }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, widened, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, any_writes, adding_writes, write_backs, casts, getters, accepted, tested, unfit, tests, generator_holders, added_keys, uncopied, unkept, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, targets_unboxed, assigned, compared, parsed, records, lost, late, built, record_stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -337,6 +342,7 @@ impl Ctx<'_> {
         self.object_impls.views.no_fills = assumed.no_fills;
         self.fills_early.start(assumed.fills_late);
         self.object_impls.views.absent = assumed.deleted.clone();
+        self.object_impls.views.widened = assumed.widened.clone();
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
         let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");
         self.object_impls.views.refused = assumed.no_views || off;
@@ -457,7 +463,10 @@ impl Ctx<'_> {
         may: &mut dyn FnMut(&mut Self, TyId) -> Vec<usize>,
     ) -> Vec<(TyId, TyId)> {
         let views = &self.object_impls.views;
-        let (mut elements, writes) = (views.elements.clone(), views.element_writes.clone());
+        let (mut elements, mut writes) = (views.elements.clone(), views.element_writes.clone());
+        // One through an `any` may be to the object an element is made of, which stays one.
+        let dynamic = views.writes.iter().filter(|w| w.2);
+        writes.extend(dynamic.map(|(at, name, _)| (*at, name.clone())));
         // Those of an array in a field too (`{ rows: Row[] }`).
         let mut seen = FxHashSet::default();
         for t in crate::element_flow::rows_targets(self) {
@@ -566,12 +575,19 @@ impl Ctx<'_> {
             let t = cx.ty.opt_payload(t).unwrap_or(t);
             matches!(cx.ty.kind(t), TyKind::Param(_)) || cx.is_object_type(t)
         };
-        let mut out = crate::any_iface_sites::instantiated_targets(self, &mut keep);
-        for t in &mut out {
-            *t = self.ty.opt_payload(*t).unwrap_or(*t);
+        let out = crate::any_iface_sites::instantiated_targets(self, &mut keep);
+        // (`cast<A | B>`: the object converted is one of a member.)
+        let mut objects = vec![];
+        for t in out {
+            let t = self.ty.opt_payload(t).unwrap_or(t);
+            for m in self.union_members(t).unwrap_or_else(|| vec![t]) {
+                let m = self.ty.opt_payload(m).unwrap_or(m);
+                if self.view_object(m) && !objects.contains(&m) {
+                    objects.push(m);
+                }
+            }
         }
-        out.retain(|&t| self.view_object(t));
-        out
+        objects
     }
 }
 
@@ -722,7 +738,10 @@ impl FnCx<'_, '_> {
         if self.cx.scopes[self.module].is_std || value.span == Span::DUMMY {
             return;
         }
-        self.cx.note_element_target(h.ty);
+        let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
+        for m in self.cx.union_members(core).unwrap_or_else(|| vec![core]) {
+            self.cx.note_element_target(m);
+        }
         let views = &mut self.cx.object_impls.views;
         views.casts.push(value.span);
         views.element_casts.push(value.span);

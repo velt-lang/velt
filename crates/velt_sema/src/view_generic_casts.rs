@@ -154,8 +154,8 @@ impl Ctx<'_> {
 
     /// The pairs of `sources` and the types dynamic values are given to without a cast
     /// (`Views::given`), as [`Self::member_pairs`], but for what a copy does and a view can't yet:
-    /// none at a type with functions in it, and none where the program deletes a key, or writes one
-    /// the object lacks, through an `any` that may hold it (#5791). `may`: which of them may be a view at a
+    /// none at a type with functions in it, and none where the program deletes a key that the object always
+    /// has, or writes one it lacks, through an `any` that may hold it (#5791). `may`: which of them may be a view at a
     /// type. `held`: may a value of a type have become an `any`? The other types' places become places of a view (`Views::casts`).
     pub(crate) fn given_pairs(
         &mut self,
@@ -171,7 +171,14 @@ impl Ctx<'_> {
         let mut given: Vec<TyId> = sites.iter().map(|s| s.0).collect();
         given.sort_unstable();
         given.dedup();
-        let (deletes, unknown_keys) = (views.deletes, views.unknown_keys);
+        let unknown_keys = views.unknown_keys;
+        // (No name: one known only at run time.)
+        let deleted: Vec<String> = (views.deleted.iter())
+            .filter(|(at, _)| at.is_none())
+            .map(|(_, name)| name.clone())
+            .collect();
+        let deletes = views.deletes;
+        let any_deleted = deletes && deleted.iter().any(|n| n.is_empty());
         let writes: Vec<_> = (views.writes.iter())
             .map(|(at, name, _)| (*at, name.clone()))
             .collect();
@@ -192,8 +199,10 @@ impl Ctx<'_> {
                 }
                 let tells =
                     self.runs_own_code(s, &mut own) || self.holds_written(s, &writes, &mut told);
-                let keeps =
-                    self.class_of(s).is_some() || dynamic.iter().all(|n| self.holds_key(s, n));
+                let keeps = self.class_of(s).is_some()
+                    || self.keeps_added(s)
+                    || dynamic.iter().all(|n| self.holds_key(s, n));
+                let keeps = keeps && !(deletes && self.keeps_deleted(s, &deleted));
                 Some((s, tells, keeps))
             })
             .collect();
@@ -204,7 +213,7 @@ impl Ctx<'_> {
             }
             // May the keys written through an `any` be the object's?
             let held = (deletes || !dynamic.is_empty()) && held(self, t);
-            if held && (deletes || dynamic.iter().any(|n| n.is_empty())) {
+            if held && (any_deleted || dynamic.iter().any(|n| n.is_empty())) {
                 continue;
             }
             let looked = looked.contains(&t) || self.holds_written(t, &writes, &mut told);
@@ -222,6 +231,15 @@ impl Ctx<'_> {
             }
         }
         out
+    }
+
+    /// Has an object of type `t` a field of one of the names `deleted` that is always there, or is it an
+    /// instance of a class, of which nothing is deleted? (An object within it is a pair of its own.)
+    fn keeps_deleted(&mut self, t: TyId, deleted: &[String]) -> bool {
+        self.class_of(t).is_some()
+            || self.literal_struct(t)
+            || (self.view_fields(t).unwrap_or_default().iter())
+                .any(|(name, _, optional)| !optional && deleted.contains(name))
     }
 
     /// Has an object of type `t`, or one within it, a field `name`?

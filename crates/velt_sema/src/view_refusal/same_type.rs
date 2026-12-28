@@ -9,8 +9,24 @@ impl Ctx<'_> {
         if self.same_plain(a, b) {
             return true;
         }
-        let (a, b) = (self.without_readonly(a), self.without_readonly(b));
-        self.one_shape(a, b, &mut vec![])
+        if let Some(&one) = self.one_types.as_ref().and_then(|m| m.get(&(a, b))) {
+            return one;
+        }
+        let (x, y) = (self.without_readonly(a), self.without_readonly(b));
+        let one = self.one_shape(x, y, &mut vec![]);
+        if let Some(known) = &mut self.one_types {
+            known.insert((a, b), one);
+        }
+        one
+    }
+
+    /// Runs `f`, in which no type gets another shape: what [`Self::one_type`] says is looked up. A
+    /// pass over the pairs of a program's types asks of the same two again and again.
+    pub(super) fn with_types_kept<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.one_types = Some(Default::default());
+        let out = f(self);
+        self.one_types = None;
+        out
     }
 
     /// Are erased types `a` and `b` one, anonymous object types by their fields? Not by their

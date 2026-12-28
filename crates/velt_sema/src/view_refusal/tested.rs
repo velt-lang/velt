@@ -41,6 +41,11 @@ pub(super) struct Tested {
     here: Vec<(TyId, TyId, String)>,
     /// Those of the accepted ones.
     found: Vec<(TyId, TyId, String)>,
+    /// The types of the objects of `found` with the field that a write names which doesn't fit.
+    unfit: Vec<(TyId, String)>,
+    unfit_here: Vec<(TyId, String)>,
+    /// The fields of literals that tell the members of a union.
+    tags: FxHashSet<String>,
     /// What was asked of the casts (`Ctx::casts_unseen`), and the casts that stay copies.
     pub(super) casts: UnseenCasts,
     copies: Vec<(Span, TyId)>,
@@ -55,6 +60,22 @@ impl Tested {
             self.note(pair, name);
         }
         tested
+    }
+
+    /// The write that [`Self::takes`] takes is of a value the object, of type `from`, can't hold.
+    pub(super) fn unfit(&mut self, from: TyId, name: &str) {
+        self.unfit_here.push((from, name.to_string()));
+    }
+
+    /// The same of an object of an accepted pair.
+    pub(super) fn unfit_found(&mut self, from: TyId, name: &str) {
+        self.unfit.push((from, name.to_string()));
+    }
+
+    /// Notes the tag `name` of a view of `pair`.
+    pub(super) fn tag(&mut self, pair: (TyId, TyId), name: &str) {
+        self.tags.insert(name.to_string());
+        self.note(pair, name);
     }
 
     /// Notes field `name` of a view of `pair`.
@@ -72,17 +93,45 @@ impl Tested {
         write.is_some_and(|w| self.takes(w, pair, name))
     }
 
+    /// How much is noted of the pair looked at, for [`Self::forget`].
+    pub(super) fn noted(&self) -> (usize, usize) {
+        (self.here.len(), self.unfit_here.len())
+    }
+
+    /// Forgets what was noted since: of a part that is no view.
+    pub(super) fn forget(&mut self, (here, unfit): (usize, usize)) {
+        self.here.truncate(here);
+        self.unfit_here.truncate(unfit);
+    }
+
     /// The pair is looked at: a view, or not.
     pub(super) fn end(&mut self, accepted: bool) {
         self.on = false;
-        let here = std::mem::take(&mut self.here);
+        let (here, unfit) = (
+            std::mem::take(&mut self.here),
+            std::mem::take(&mut self.unfit_here),
+        );
         if accepted {
             self.found.extend(here);
+            self.unfit.extend(unfit);
         }
     }
 }
 
 impl Tested {
+    /// The names of the fields of accepted pairs that a write names which the object, a plain one, can't
+    /// hold. Not a union's tag, by whose literals its members are told.
+    pub(super) fn unfit_names(&self, cx: &Ctx) -> Vec<String> {
+        let mut out = vec![];
+        for (from, name) in &self.unfit {
+            let plain = cx.view_object(*from) && !cx.view_class(*from) && !cx.literal_struct(*from);
+            if plain && !self.tags.contains(name) && !out.contains(name) {
+                out.push(name.clone());
+            }
+        }
+        out
+    }
+
     /// The writes of the accepted pairs, once all are looked at.
     pub(super) fn all(mut self) -> Vec<(TyId, TyId, String)> {
         self.found.sort_unstable();
@@ -159,9 +208,16 @@ impl Ctx<'_> {
         uses: &Uses,
         known: &mut Known,
     ) -> bool {
-        let casts = &self.object_impls.views.casts_from;
+        let views = &self.object_impls.views;
         let cast = |&(f, t): &(Option<TyId>, TyId)| t == to && f.is_none_or(|f| f == from);
-        if !casts.iter().any(cast) || !self.view_object(to) {
+        // (`const v: T = s` is one of an object given without a cast.)
+        let given = |g: &(TyId, Span)| g.0 == to && g.1 != Span::DUMMY;
+        let cast = views.casts_from.iter().any(cast) || views.given.iter().any(given);
+        // What an array, a tuple or a record holds is seen there again; so may what a type parameter's
+        // cast converts be, or a call through an `any` (`Views::given` at no place).
+        let held = views.elements.contains(&to)
+            || !cast && (views.generic || views.given.iter().any(|g| g.0 == to));
+        if !(cast || held) || !self.view_object(to) {
             return false;
         }
         let fields = self.view_fields(to).unwrap_or_default();
@@ -170,6 +226,9 @@ impl Ctx<'_> {
             if !has && !self.replaces_method(from, &name, t) {
                 return false;
             }
+        }
+        if !cast {
+            return true;
         }
         let found = self.casts_unseen(to, &uses.by_name(), &mut known.tested.casts);
         let copies = found.unseen.into_iter().map(|at| (at, to));
@@ -243,7 +302,8 @@ impl Ctx<'_> {
     }
 
     /// The writes that views test, each by its type as shown and its field's name: a type may have
-    /// another number in the next round. None of a tag, which takes any.
+    /// another number in the next round. None of a tag, which takes any. One of a field that the next
+    /// round gives room for anything is among them: an object of std's, or of a class, gets none.
     pub(super) fn tested_writes(&mut self) -> Vec<String> {
         let mut out: Vec<String> = vec![];
         for (s, t, name) in self.object_impls.views.tested.clone() {
