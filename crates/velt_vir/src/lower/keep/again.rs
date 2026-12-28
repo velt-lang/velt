@@ -225,6 +225,7 @@ impl<'h> Cx<'h> {
             counted_throwing: |at| velt_common::Span => cx.counted_throwing(at);
             finally_may_throw: |d| DefId => cx.finally_may_throw(d);
             only_called: |d| DefId => cx.only_called(d);
+            steps_throw: |d, ts| DefId, Vec<TyId> => cx.steps_throw(d, &ts);
             closure_throws: |d, ts| DefId, Vec<TyId> => cx.closure_throws(d, &ts);
             instance_throws: |d, ts| DefId, Vec<TyId> => cx.instance_throws(d, &ts);
             slot_can_throw: |d, slot| DefId, u32 => cx.slot_can_throw(d, slot);

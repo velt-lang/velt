@@ -10,6 +10,8 @@ function flag(v: unknown): number { return typeof v === \"boolean\" && v ? 1 : 0
 function shape(v: unknown): number { if (v instanceof Shape) { return v.size; } return 0; }
 function written(v: unknown): number { if (typeof v === \"string\") { return (v as string).length; } return 0; }
 function within(v: unknown): number { if (typeof v === \"string\") { return [1, 2].map((n) => n + v.length)[0]; } return 0; }
+function isText(x: unknown): x is string { return x !== undefined; }
+function believed(v: unknown): number { if (isText(v)) { return v.length; } return 0; }
 function untested(v: unknown): number { return (v as string).length; }
 function assigned(from: unknown): number {
   let v: any = from;
@@ -25,7 +27,7 @@ function either(v: any): number { return (v ?? 1) === 1 ? 1 : 2; }
 try {
   for (const v of [\"a\", 1, true, new Shape()] as unknown[]) {
     console.log(text(v), twice(v), flag(v), shape(v), written(v), within(v), same(v), nan(v), whole(v), none(v), either(v));
-    console.log(assigned(v), untested(v));
+    console.log(assigned(v), believed(v), untested(v));
   }
 } catch { console.log(\"caught\"); }
 ";
@@ -42,7 +44,7 @@ fn a_tested_value_is_read_without_an_error() {
     let looks = ["same", "nan", "whole", "none", "either"];
     let loud: Vec<_> = quiet.iter().chain(&looks).filter(|n| throws(n)).collect();
     assert!(loud.is_empty(), "{loud:?} throw");
-    for name in ["untested", "assigned"] {
+    for name in ["untested", "assigned", "believed"] {
         assert!(throws(name), "{name}");
     }
 }

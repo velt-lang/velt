@@ -62,7 +62,7 @@ mod widen;
 use super::record::{self, Say as _};
 use rustc_hash::FxHashMap;
 
-pub(super) use generator::GenLocal;
+pub(super) use generator::{embedded_call, GenLocal};
 use velt_sema::hir::{self, DefId, FnDef, PassMode, TyId, TyKind};
 
 use super::flags::FlagScan;
@@ -295,7 +295,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.ret_ty = Some(self.sub(result));
         self.set_throws(def, &targs);
         let one = self.cx.hir.types().one_error.is_some();
-        let told = !f.is_generator || !f.is_async && one;
+        let told = !f.is_generator || one;
         if told && self.throws.is_some() && !self.cx.body_throws(def) {
             // Its promise has room for an error, for others of its type: who awaits a call of it
             // looks for none (`calm_call`), so one that leaves it was missed all the same. So is one

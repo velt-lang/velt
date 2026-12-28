@@ -61,8 +61,8 @@ pub(super) struct Solver<'p, 't> {
     generated: Vec<(TyId, DefId)>,
     /// The generated functions, of which each instance has its own answer (generated.rs).
     instances: FxHashSet<DefId>,
-    /// The class of generators.
-    generators: Option<DefId>,
+    /// The classes of generators: of sync and of async ones.
+    generators: [Option<DefId>; 2],
     /// The types of views of objects with accessors, and what those throw.
     pub(super) views: scan::Views,
     /// The types no proxy stands in for (standing.rs).
@@ -116,9 +116,10 @@ impl<'p, 't> Solver<'p, 't> {
             made: vec![],
             generated: vec![],
             instances: FxHashSet::default(),
-            generators: (0..p.defs.len() as u32)
-                .map(DefId)
-                .find(|&d| super::is_generator(p, d)),
+            generators: [false, true].map(|is_async| {
+                let mut all = (0..p.defs.len() as u32).map(DefId);
+                all.find(|&d| super::generators(p, d, is_async))
+            }),
             views: scan::views(p),
             never_proxies: super::standing::never_proxies(p, standing),
             known,
@@ -229,7 +230,7 @@ impl<'p, 't> Solver<'p, 't> {
                         self.yes(Node::Fn(d));
                         if !f.is_generator {
                             self.sources.push((Node::Body(d), found));
-                        } else if !f.is_async {
+                        } else if !f.is_async || p.types.one_error.is_some() {
                             self.sources.push((Node::Steps(d), found));
                             self.steps(d, f);
                         }
@@ -337,7 +338,7 @@ impl<'p, 't> Solver<'p, 't> {
             TyKind::Adt(_, args) | TyKind::Dyn(_, args) => args.clone(),
             _ => return,
         };
-        if let Some(class) = self.generators {
+        if let Some(class) = self.generators[usize::from(f.is_async)] {
             let ty = self.types.intern(TyKind::Adt(class, args));
             self.generated.push((ty, d));
         }
@@ -518,6 +519,7 @@ impl<'p, 't> Solver<'p, 't> {
                 None => (Node::Fn(*d), targs),
             },
             Source::Known(d) => return self.by.get(&Node::Fn(*d)).cloned().unwrap_or_default(),
+            Source::Steps(d, targs) => (Node::Steps(*d), targs),
             Source::Inits(d, None) => {
                 return self.by.get(&Node::Inits(*d)).cloned().unwrap_or_default()
             }
@@ -556,6 +558,7 @@ impl<'p, 't> Solver<'p, 't> {
                         callers.entry(Node::Fn(*d)).or_default().push(i);
                     }
                     Source::Inits(d, _) => callers.entry(Node::Inits(*d)).or_default().push(i),
+                    Source::Steps(d, _) => callers.entry(Node::Steps(*d)).or_default().push(i),
                     _ => {}
                 }
             }
@@ -660,6 +663,7 @@ impl<'p, 't> Solver<'p, 't> {
                     Source::Text => self.edge(Node::Text, n),
                     Source::Slot(d, s) => self.edge(Node::Slot(*d, *s), n),
                     Source::Inits(d, _) => self.edge(Node::Inits(*d), n),
+                    Source::Steps(d, _) => self.edge(Node::Steps(*d), n),
                     Source::Value(_)
                     | Source::Viewed(_)
                     | Source::TextOf(_)

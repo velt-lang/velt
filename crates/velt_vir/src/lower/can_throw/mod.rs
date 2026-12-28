@@ -28,6 +28,7 @@ mod held;
 mod missing;
 mod promises;
 mod questions;
+mod read_generators;
 mod record_views;
 mod scan;
 mod settlers;
@@ -94,6 +95,9 @@ enum Source {
     /// A call of the closure by the name of a constant that holds it (known_calls.rs): what this one
     /// throws, not what a value of its type may.
     Known(DefId),
+    /// A step of a generator that a call of this generator function has just made, for these type
+    /// arguments, or its close.
+    Steps(DefId, Vec<TyId>),
     /// A write into a record of this type, or a `delete` from it, whose values are of a type
     /// parameter: where such a record may be a view, its object may refuse it (record_views.rs).
     Refused(TyId),
@@ -414,10 +418,18 @@ impl std::fmt::Display for CanThrow {
     }
 }
 
-/// Is `d` the prelude's class of sync generators?
+/// Is `d` the prelude's class of sync generators, or of async ones?
 fn is_generator(p: &Program, d: DefId) -> bool {
-    matches!(p.def(d), velt_sema::hir::Def::Adt(a)
-        if a.name == velt_common::std_item!(prelude_iter, "Generator"))
+    [false, true].iter().any(|&of| generators(p, d, of))
+}
+
+/// Is `d` the prelude's class of async generators, or with `is_async` false of sync ones?
+fn generators(p: &Program, d: DefId, is_async: bool) -> bool {
+    let name = match is_async {
+        true => velt_common::std_item!(prelude_async_generator, "AsyncGenerator"),
+        false => velt_common::std_item!(prelude_iter, "Generator"),
+    };
+    matches!(p.def(d), velt_sema::hir::Def::Adt(a) if a.name == name)
 }
 
 /// Does the function type or generator type `t` say that its values may throw?

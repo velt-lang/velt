@@ -4,9 +4,10 @@
 //! `toString()` that throws.
 
 use rustc_hash::FxHashSet;
-use velt_sema::hir::{Def, Program, TyId, TyKind, TyTable};
+use velt_sema::hir::{Def, Mentions, Program, TyId, TyKind, TyTable};
 
-use super::{CanThrow, Viewed};
+use super::scan::Scan;
+use super::{CanThrow, Source, Viewed};
 use crate::lower::{record, Cx};
 
 /// How deep a type's parts are looked at: what is below may be anything.
@@ -104,6 +105,26 @@ pub(super) fn refused(p: &Program, types: &TyTable, t: TyId) -> bool {
         }
         _ => false,
     })
+}
+
+impl Scan<'_, '_> {
+    /// The text of a value of type `t` is written.
+    pub(super) fn text(&mut self, t: TyId) {
+        let (p, types) = (self.p, &self.p.types);
+        if refused(p, types, t) {
+            self.source(Source::Always);
+        }
+        if types.may_mention(t, Mentions::PARAM) {
+            self.source(Source::TextOf(t));
+            return;
+        }
+        if by_object(p, types, t) {
+            self.source(Source::Text);
+        }
+        if (self.arrays).is_some_and(|v| by_view(p, types, t, v)) {
+            self.source(Source::Getter);
+        }
+    }
 }
 
 impl CanThrow {

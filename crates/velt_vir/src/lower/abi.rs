@@ -60,6 +60,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             scope_stores: None,
             refers: FxHashMap::default(),
             known_fns: FxHashMap::default(),
+            made_here: FxHashMap::default(),
             frozen_binds: false,
             checked_lent: false,
             read_target: false,

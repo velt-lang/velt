@@ -51,3 +51,26 @@ fn one_generator_that_throws_is_any_of_its_type() {
     assert!(throws(&v, "4LoopM3sum") && throws(&v, "5InnerM3sum"));
     assert!(!throws(&v, "7lengths"));
 }
+
+/// A loop over the call of a generator function throws what that function's steps do, whatever others of
+/// its type do; one over a generator that a variable was given, what any of the type does.
+#[test]
+fn a_loop_over_a_call_throws_what_that_function_does() {
+    let v = lower_src(
+        "function* upTo(n: number): Generator<number> { for (let i = 0; i < n; i++) { yield i; } }
+function* loud(n: number): Generator<number> { yield n; if (n > 1) { throw new RangeError(\"loud\"); } }
+function* around(n: number): Generator<number> { yield* upTo(n); }
+function* each<T>(xs: T[], f: (x: T) => number): Generator<number> { for (const x of xs) { yield f(x); } }
+function quiet(n: number): number { let s = 0; for (const x of upTo(n)) { s += x; } return s; }
+function nested(n: number): number { let s = 0; for (const x of around(n)) { s += x; } return s; }
+function throwing(n: number): number { let s = 0; for (const x of loud(n)) { s += x; } return s; }
+function held(g: Generator<number>): number { let s = 0; for (const x of g) { s += x; } return s; }
+function given(n: number): number { let s = 0; for (const x of each([n], (y) => y * 2)) { s += x; } return s; }
+try { console.log(quiet(3), nested(2), throwing(1), held(upTo(2)), given(4)); } catch { console.log(\"caught\"); }
+",
+    );
+    for name in ["5quiet", "6nested", "5given"] {
+        assert!(!throws(&v, name), "{name}");
+    }
+    assert!(throws(&v, "8throwing") && throws(&v, "4held"));
+}

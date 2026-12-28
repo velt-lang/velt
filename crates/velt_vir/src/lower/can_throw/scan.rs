@@ -1,7 +1,7 @@
 //! What may throw in a body, outside a `try` whose `catch` takes it, and the functions the body
 //! makes values.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{
     AdtKind, Block, Callee, Def, DefId, DynMemberKind, Expr, ExprKind as E, Intrinsic as I,
     LocalDef, LocalId, Mentions, Pat, PatKind, Program, StmtKind as S, TyId, TyKind,
@@ -9,6 +9,7 @@ use velt_sema::hir::{
 
 use super::super::any_eq::nothing_lit;
 use super::super::any_proxy::PRELUDE_PROXY;
+use super::super::async_fn::embedded_call;
 use super::super::frame_envs::children;
 use super::super::proxy_typed::{own_slots, private_name};
 use super::promises::Walked;
@@ -56,7 +57,7 @@ pub(super) fn views(p: &Program) -> Views {
 }
 
 pub(super) struct Scan<'p, 'v> {
-    p: &'p Program,
+    pub(super) p: &'p Program,
     pub views: Option<&'v Views>,
     /// The types no proxy and no view stands in for (standing.rs).
     pub never_proxies: Option<&'v FxHashSet<DefId>>,
@@ -90,6 +91,8 @@ pub(super) struct Scan<'p, 'v> {
     finally_throws: bool,
     /// In how many `try` blocks with a `catch` this is.
     caught: u32,
+    /// The variables that hold a generator a call has just made, with its function.
+    pub(super) made_here: FxHashMap<LocalId, (DefId, Vec<TyId>)>,
     /// The list literals that are only stored ([`Scan::stored`]), by their place.
     pub(super) fresh: FxHashSet<usize>,
 }
@@ -127,12 +130,13 @@ impl<'p> Scan<'p, '_> {
             raw: vec![],
             walked: None,
             caught: 0,
+            made_here: FxHashMap::default(),
             fresh: FxHashSet::default(),
             finally_throws: false,
         }
     }
 
-    fn source(&mut self, s: Source) {
+    pub(super) fn source(&mut self, s: Source) {
         if self.caught == 0 && !self.found.contains(&s) {
             self.found.push(s);
         }
@@ -153,6 +157,10 @@ impl<'p> Scan<'p, '_> {
             (Callee::Def(d, _), _) if matches!(self.p.def(*d), Def::ExternFn(x) if x.is_async && x.host.is_none()) =>
                 {}
             (Callee::Intrinsic(I::Sleep | I::YieldNow | I::PromiseAt), _) => {}
+            // It rejects with what the generator throws, not with what others of a `bool` do.
+            (Callee::Intrinsic(I::AsyncGeneratorResume | I::AsyncGeneratorReturn), [g]) => {
+                self.generator(g);
+            }
             (Callee::Intrinsic(I::PromiseAll | I::PromiseRace), [ps]) => match &ps.kind {
                 E::ArrayLit(ps) | E::Tuple(ps) => ps.iter().for_each(|p| self.awaited(p)),
                 _ => self.source(self.held(x.ty)),
@@ -180,7 +188,7 @@ impl<'p> Scan<'p, '_> {
         matches!(self.p.def(d), Def::Fn(f) if f.is_async && !f.is_generator)
     }
 
-    fn never(&self, t: TyId) -> bool {
+    pub(super) fn never(&self, t: TyId) -> bool {
         matches!(self.p.types.kind(t), TyKind::Never)
     }
 
@@ -208,6 +216,11 @@ impl<'p> Scan<'p, '_> {
     fn stmt(&mut self, s: &S) {
         match s {
             S::Let { init, .. } | S::Return(init) => {
+                if let (S::Let { local, .. }, Some(made)) =
+                    (s, init.as_ref().and_then(embedded_call))
+                {
+                    self.made_here.insert(*local, (made.0, made.1.to_vec()));
+                }
                 if let Some(e) = init {
                     self.stored(e);
                     self.value(e);
@@ -248,7 +261,7 @@ impl<'p> Scan<'p, '_> {
                     _ => self.apart(iter.ty, binding),
                 }
                 self.pattern(binding);
-                self.generator(iter.ty);
+                self.generator(iter);
                 self.value(iter);
                 self.block(body);
             }
@@ -638,7 +651,10 @@ impl<'p> Scan<'p, '_> {
                     if !quiet(*i) {
                         self.called(a.ty);
                     }
-                    self.generator(a.ty);
+                    // (Nor does what makes a generator run a step of it.)
+                    if !matches!(i, I::GeneratorEmbed) {
+                        self.generator(a);
+                    }
                 }
                 // (`x == null` compares no object with anything.)
                 if matches!(i, I::AnyLooseEq | I::LooseEq) && args.iter().any(nothing_lit) {
@@ -679,38 +695,6 @@ impl<'p> Scan<'p, '_> {
                 if self.locals.get(l.0 as usize).is_some_and(|l| !l.mutable && !l.boxed))
         };
         i == I::AnyTo && self.p.tested_reads.contains(&x.span) && read.is_some_and(kept)
-    }
-
-    /// What steps a generator of type `t` throws its errors.
-    fn generator(&mut self, t: TyId) {
-        if let TyKind::Adt(d, args) = self.p.types.kind(t) {
-            if !args.get(1).is_some_and(|&e| !self.never(e)) {
-                return;
-            }
-            if super::is_generator(self.p, *d) {
-                self.source(Source::Value(t));
-            } else if matches!(self.p.def(*d), Def::Adt(a) if a.name.ends_with("AsyncGenerator")) {
-                self.source(Source::Always);
-            }
-        }
-    }
-
-    /// The text of a value of type `t` is written.
-    fn text(&mut self, t: TyId) {
-        let (p, types) = (self.p, &self.p.types);
-        if texts::refused(p, types, t) {
-            self.source(Source::Always);
-        }
-        if types.may_mention(t, Mentions::PARAM) {
-            self.source(Source::TextOf(t));
-            return;
-        }
-        if texts::by_object(p, types, t) {
-            self.source(Source::Text);
-        }
-        if (self.arrays).is_some_and(|v| texts::by_view(p, types, t, v)) {
-            self.source(Source::Getter);
-        }
     }
 
     fn object(&self, t: TyId) -> bool {

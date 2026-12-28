@@ -506,6 +506,8 @@ struct FnLower<'c, 'h> {
     /// Function params of a `Work::Frozen` instance given closure literals: their code
     /// (frozen.rs `KnownFn`).
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,
+    /// The variables that hold a generator a call has just made, with its function.
+    made_here: FxHashMap<LocalId, (hir::DefId, Vec<TyId>)>,
     /// While binding a pattern into a frozen value: bindings take no shares (frozen.rs).
     frozen_binds: bool,
     /// The value just read is a variable's own, which lends it (checked_place.rs).

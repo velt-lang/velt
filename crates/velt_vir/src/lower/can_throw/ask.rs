@@ -171,6 +171,18 @@ impl Cx<'_> {
         }
     }
 
+    /// May a step of the generator function `d` throw, for `targs`, or its close?
+    pub(in crate::lower) fn steps_throw(&mut self, d: DefId, targs: &[TyId]) -> bool {
+        record::answer("steps_throw", (d, targs), |o| {
+            let c = self.can_throw(o);
+            // (One that throws nothing, whatever it is for, isn't among those made.)
+            let Some(m) = c.made.iter().find(|m| m.generator && m.of == d) else {
+                return c.bodies.contains(&d);
+            };
+            m.throws || m.by.iter().any(|&t| self.made_type_throws(t, targs))
+        })
+    }
+
     /// May the body of the async function `d` throw, or the steps of the generator function `d`? Its promise's type says so of every one's in
     /// a program with one error type for all (promise_payloads.rs), and its layout goes by that.
     pub(in crate::lower) fn body_throws(&mut self, d: DefId) -> bool {

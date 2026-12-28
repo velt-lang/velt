@@ -387,7 +387,7 @@ impl FnCx<'_, '_> {
         let H::Local(l, _) = read.kind else {
             return None;
         };
-        let tested = self.is_value_type(target) && self.narrowed_to(l) == Some(target);
+        let tested = self.surely_holds(l, target) && self.narrowed_to(l) == Some(target);
         tested.then_some(of.span)
     }
 
