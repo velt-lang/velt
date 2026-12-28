@@ -38,6 +38,13 @@ pub(super) struct Known {
     pub(super) below: FxHashSet<TyId>,
     pub(super) within: Vec<(TyId, TyId)>,
     pub(super) tested: Tested,
+    /// The pairs found to be no view ([`Ctx::views_as`]), each with whether it may have fields of
+    /// wider types and writes that are tested as they are made.
+    pub(super) unfit: FxHashSet<(TyId, TyId, bool, bool)>,
+    /// [`Ctx::wide_fit`] of a field that holds anything: the types it has and is seen at.
+    pub(super) held_parts: FxHashMap<(TyId, TyId), Option<Vec<(TyId, TyId)>>>,
+    /// The pairs it took to fit, in order, for a part that turns out to be no view.
+    pub(super) taken: Vec<(TyId, TyId)>,
     /// [`Ctx::view_fields`] of the types asked about: each is in as many pairs as the program casts
     /// to types.
     pub(super) fields: FxHashMap<TyId, Option<Rc<Fields>>>,
@@ -68,6 +75,9 @@ impl Known {
             below: FxHashSet::default(),
             within: vec![],
             tested: Tested::default(),
+            unfit: FxHashSet::default(),
+            taken: vec![],
+            held_parts: FxHashMap::default(),
             fields: FxHashMap::default(),
             written: FxHashMap::default(),
             elsewhere: Elsewhere::default(),

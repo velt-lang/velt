@@ -93,6 +93,17 @@ impl Tested {
         write.is_some_and(|w| self.takes(w, pair, name))
     }
 
+    /// How much is noted of the pair looked at, for [`Self::forget`].
+    pub(super) fn noted(&self) -> (usize, usize) {
+        (self.here.len(), self.unfit_here.len())
+    }
+
+    /// Forgets what was noted since: of a part that is no view.
+    pub(super) fn forget(&mut self, (here, unfit): (usize, usize)) {
+        self.here.truncate(here);
+        self.unfit_here.truncate(unfit);
+    }
+
     /// The pair is looked at: a view, or not.
     pub(super) fn end(&mut self, accepted: bool) {
         self.on = false;

@@ -28,36 +28,12 @@ impl Ctx<'_> {
         // A field that holds anything (one written `null` or `undefined` in the literal) is read as
         // what it holds, an array as one view.
         if self.dynamic(self.view_core(have)).is_some() {
-            let core = self.view_core(want);
-            if self.only_primitives(want) || matches!(self.ty.kind(core), TyKind::Array(_)) {
-                return Some(vec![]);
+            if let Some(parts) = known.held_parts.get(&(have, want)) {
+                return parts.clone();
             }
-            // An object it may hold is a view too, where each object type of the program that has
-            // the type's fields is one (`next: null` in the last object of a list), at each object
-            // type of a union.
-            let members = self.union_members(core).unwrap_or_else(|| vec![core]);
-            let mut parts: Vec<(TyId, TyId)> = vec![];
-            for m in members {
-                if self.only_primitives(m) || matches!(self.ty.kind(m), TyKind::Array(_)) {
-                    continue;
-                }
-                if !self.view_object(m) {
-                    return None;
-                }
-                let sources = (known.sources).get_or_insert_with(|| self.view_sources());
-                for &s in &*sources {
-                    // (An object with none of its fields, all optional, is none of its views.)
-                    if s != m
-                        && self.may_be(s, m)
-                        && self.shares_field(s, m)
-                        && !parts.contains(&(s, m))
-                    {
-                        parts.push((s, m));
-                    }
-                }
-            }
-            parts.extend(self.open_lists(have, want, known).unwrap_or_default());
-            return Some(parts);
+            let parts = self.held_parts(have, want, known);
+            known.held_parts.insert((have, want), parts.clone());
+            return parts;
         }
         if self.dynamic(want).is_some() {
             return Some(vec![]);
@@ -101,6 +77,45 @@ impl Ctx<'_> {
                 return None;
             }
         }
+        Some(parts)
+    }
+
+    /// The pairs of a field that holds anything, of type `have`, seen at `want`.
+    fn held_parts(
+        &mut self,
+        have: TyId,
+        want: TyId,
+        known: &mut Known,
+    ) -> Option<Vec<(TyId, TyId)>> {
+        let core = self.view_core(want);
+        if self.only_primitives(want) || matches!(self.ty.kind(core), TyKind::Array(_)) {
+            return Some(vec![]);
+        }
+        // An object it may hold is a view too, where each object type of the program that has
+        // the type's fields is one (`next: null` in the last object of a list), at each object
+        // type of a union.
+        let members = self.union_members(core).unwrap_or_else(|| vec![core]);
+        let mut parts: Vec<(TyId, TyId)> = vec![];
+        for m in members {
+            if self.only_primitives(m) || matches!(self.ty.kind(m), TyKind::Array(_)) {
+                continue;
+            }
+            if !self.view_object(m) {
+                return None;
+            }
+            let sources = (known.sources).get_or_insert_with(|| self.view_sources());
+            for &s in &*sources {
+                // (An object with none of its fields, all optional, is none of its views.)
+                if s != m
+                    && self.may_be(s, m)
+                    && self.shares_field(s, m)
+                    && !parts.contains(&(s, m))
+                {
+                    parts.push((s, m));
+                }
+            }
+        }
+        parts.extend(self.open_lists(have, want, known).unwrap_or_default());
         Some(parts)
     }
 

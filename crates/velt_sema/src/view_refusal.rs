@@ -453,6 +453,27 @@ impl Ctx<'_> {
         if !seen.insert((from, to)) {
             return true;
         }
+        known.taken.push((from, to));
+        // One met again is taken to fit, so what doesn't fit then never does.
+        let asked = (from, to, wide, known.tested.on);
+        if known.unfit.contains(&asked) {
+            return false;
+        }
+        let fits = self.fields_view_as((from, to), (uses, &mut *known, wide), seen);
+        if !fits {
+            known.unfit.insert(asked);
+        }
+        fits
+    }
+
+    /// [`Self::views_as`] of a pair not asked of before.
+    fn fields_view_as(
+        &mut self,
+        (from, to): (TyId, TyId),
+        (uses, known, wide): (&Uses, &mut Known, bool),
+        seen: &mut FxHashSet<(TyId, TyId)>,
+    ) -> bool {
+        crate::check_work::add_view_pairs(1);
         let Some(fits) = self.view_fits(from, to, (&mut *known, wide)) else {
             return false;
         };
@@ -593,10 +614,14 @@ impl Ctx<'_> {
             if matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some() {
                 let mut any = part.is_empty();
                 for &(h, w) in part {
-                    let mut own = seen.clone();
-                    if self.views_as(h, w, (uses, &mut *known, wide), &mut own) {
-                        *seen = own;
+                    let (taken, noted) = (known.taken.len(), known.tested.noted());
+                    if self.views_as(h, w, (uses, &mut *known, wide), seen) {
                         any = true;
+                        continue;
+                    }
+                    known.tested.forget(noted);
+                    for pair in known.taken.drain(taken..) {
+                        seen.remove(&pair);
                     }
                 }
                 if !any {
