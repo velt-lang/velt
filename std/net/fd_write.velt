@@ -17,7 +17,7 @@ import * as wa from "velt/lang/hooks/sched_io_waiter";
 import * as wr from "velt/lang/hooks/sched_io_write";
 import { aborted, closed, failed, ok, osError, value } from "velt/net/fd_socket";
 import { acked } from "velt/net/fd_acked";
-import { addressOf, check, checkNow, handOff } from "velt/net/fd_io";
+import { addressOf, check, handOff } from "velt/net/fd_io";
 
 /**
  * Waits for the bytes of wait `f` (`wt.waitLinked`, `K_WRITTEN` or `K_DRAINED`, on handle `h`) to
@@ -29,8 +29,13 @@ import { addressOf, check, checkNow, handOff } from "velt/net/fd_io";
 async function waitOut(h: u64, f: usize): Promise<IoStatus> {
   // SAFETY: `waitLinked` makes a heap future, given up to the promise; its result is an i64.
   const end = await unsafe { promiseAt<i64>(f) };
-  if (tb.lookup(h) !== 0) {
-    return checkNow(h);
+  // One look, under the lock: a second one could find it closed by another worker since the first,
+  // and the write whose bytes are out would fail.
+  const s = tb.enter(h);
+  if (s !== 0) {
+    const st = check(s);
+    tb.leave(s);
+    return st;
   }
   if (end === wa.OUT) {
     return ok();
@@ -142,7 +147,7 @@ export async function drained(h: u64, max: u64): Promise<IoStatus> {
   }
   if (wt.satisfied(s, io.K_DRAINED, max as usize)) {
     tb.leave(s);
-    return checkNow(h);
+    return st;
   }
   const f = wt.waitLinked(s, h, io.K_DRAINED, max);
   tb.leave(s);

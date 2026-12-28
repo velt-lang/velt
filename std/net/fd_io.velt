@@ -54,16 +54,6 @@ export function check(s: usize): IoStatus {
   return e !== 0 ? osError(e) : ok();
 }
 
-/** The state of the stream of handle `h` now (`check` under its lock). */
-export function checkNow(h: u64): IoStatus {
-  const s = tb.enter(h);
-  const st = check(s);
-  if (s !== 0) {
-    tb.leave(s);
-  }
-  return st;
-}
-
 /**
  * Before a send hands work to the peer (a task of this program may run it on another worker at
  * once): what this thread printed comes first (`wk.publish`, as the runtime did at its
