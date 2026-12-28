@@ -157,9 +157,17 @@ fn check_recovering_once(
     let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         velt_sema::check_recovered(&loaded.modules, loaded.root, sema_opts, &recovered, loads)
     }));
-    if checked.is_err() {
-        velt_common::ice::take();
-    }
+    let checked = match checked {
+        // Told to stop: so is what would come after it.
+        Err(panic) if velt_common::give_up::is_given_up(&*panic) => {
+            std::panic::resume_unwind(panic)
+        }
+        Err(_) => {
+            velt_common::ice::take();
+            None
+        }
+        Ok(diags) => Some(diags),
+    };
     let (sess, more) = match shared.into_inner() {
         Ok(inner) => inner,
         Err(poisoned) => poisoned.into_inner(),
@@ -176,7 +184,7 @@ fn check_recovering_once(
     if !refused.is_empty() {
         return Ok((loaded, Err(BuildError::Diagnostics), refused));
     }
-    if let Ok(diags) = checked {
+    if let Some(diags) = checked {
         let found = (diags.into_iter())
             .filter(|d| primary_span(d).is_none_or(|span| !broken.contains(&span.file)));
         sess.diagnostics.extend(found);

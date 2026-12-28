@@ -531,6 +531,10 @@ fn from_start<T>(
             Ok(Ok(done)) if good(&done) => return done,
             // A debug compiler's proof that the seed's types were enough: not to be passed over.
             Ok(Err(refusal)) if lower::not_counted(&refusal) => refusing::ice(refusal.0),
+            // Told to stop: also not begun again.
+            Err(panic) if velt_common::give_up::is_given_up(&*panic) => {
+                std::panic::resume_unwind(panic)
+            }
             other => {
                 if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
                     let why = match other {
