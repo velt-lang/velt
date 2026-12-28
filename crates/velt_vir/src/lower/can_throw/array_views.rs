@@ -3,26 +3,28 @@
 
 use std::collections::BTreeSet;
 
-use velt_sema::hir::{self, Def, DefId, Mentions, Program, TyId, TyKind, TyTable};
+use velt_sema::hir::{self, AdtKind, Def, DefId, Mentions, Program, TyId, TyKind, TyTable};
 
 use super::solve::{is_std, Solver};
+use super::standing::shape;
 use super::types::open;
 use super::Source;
 use crate::lower::Cx;
 
 /// The array types a value of which may be a view, by their elements, or the record types, by their
-/// values: a number type, `bool` or `string` by its name, `None` for all others together, and the
-/// tuples, whose types lowering may have under other numbers.
+/// values, as [`named`] names them. Lowering has the same types under other numbers, so they go by name:
+/// two types of one name count for each other. The tuples have one name for all.
 /// Lowering tests the values of these types alone (`Boxing::array_views`), and what throws goes by the
-/// same: a program with a `Proxy` whose trap throws and no view of a `f32[]` pays nothing for one.
+/// same: a program with a `Proxy` whose trap throws and no view of a `f32[]` pays nothing for one, nor for
+/// the arrays of its classes where one of them may be a view.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::lower) struct Viewed(BTreeSet<Option<String>>);
 
 impl Viewed {
     /// Notes the array type `t` of `types`.
-    pub(in crate::lower) fn note(&mut self, types: &TyTable, t: TyId) {
+    pub(in crate::lower) fn note(&mut self, p: Defs<'_>, types: &TyTable, t: TyId) {
         if let TyKind::Array(e) = types.kind(t) {
-            self.note_of(types, *e);
+            self.note_of(p, types, *e);
         }
     }
 
@@ -32,13 +34,14 @@ impl Viewed {
     }
 
     /// Notes the type of the elements, or a record's values, `e`.
-    pub(in crate::lower) fn note_of(&mut self, types: &TyTable, e: TyId) {
-        self.0.insert(scalar(types, e));
+    pub(in crate::lower) fn note_of(&mut self, p: Defs<'_>, types: &TyTable, e: TyId) {
+        self.0.insert(named(p, types, e, 0));
     }
 
-    /// Notes a type that is known by nothing but its being one of these.
+    /// Notes a type of which nothing is known but that it is one of these, and none of a number, `bool`
+    /// or `string`.
     pub(in crate::lower) fn note_other(&mut self) {
-        self.0.insert(None);
+        self.0.insert(Some(OTHER.into()));
     }
 
     /// May a value of the array type `t` be a view? One of elements that aren't known whole, a type
@@ -55,7 +58,8 @@ impl Viewed {
     pub(super) fn may_have(&self, p: &Program, types: &TyTable, e: TyId) -> bool {
         let any = || self.0.iter().any(|n| n.as_deref() != Some(TUPLE));
         (types.may_mention(e, Mentions::PARAM) || open(p, types, types.kind(e))) && any()
-            || self.0.contains(&scalar(types, e))
+            || self.0.contains(&named(&|d| p.def(d), types, e, 0))
+            || self.0.contains(&Some(OTHER.into())) && !is_scalar(types, e)
     }
 
     /// Is no value of any of these types a view?
@@ -67,14 +71,50 @@ impl Viewed {
 /// How [`Viewed`] names the tuples.
 const TUPLE: &str = "tuple";
 
-fn scalar(types: &TyTable, e: TyId) -> Option<String> {
-    match types.kind(e) {
-        k @ (TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str) => {
-            Some(format!("{k:?}"))
-        }
-        _ => None,
-    }
+/// How [`Viewed`] names a type it was told no more of.
+const OTHER: &str = "another";
+
+/// The definitions of the program, by number.
+type Defs<'a> = &'a dyn Fn(DefId) -> &'a Def;
+
+/// Is `e` a number, `bool` or `string`?
+pub(in crate::lower) fn is_scalar(types: &TyTable, e: TyId) -> bool {
+    matches!(
+        types.kind(e),
+        TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str
+    )
 }
+
+/// The name of `e` in [`Viewed`], `None` for all types without one together. An object type goes by the
+/// names of its fields and a union by its being one, whichever definition says it. What a type may be
+/// nothing of, and that it is counted, is no part of the name.
+fn named(p: Defs<'_>, types: &TyTable, e: TyId, depth: u32) -> Option<String> {
+    let of = |x: TyId| named(p, types, x, depth + 1);
+    if depth > DEPTH {
+        return None;
+    }
+    let (d, args) = match types.kind(e) {
+        k if is_scalar(types, e) => return Some(format!("{k:?}")),
+        TyKind::Array(x) => return Some(of(*x)? + "[]"),
+        TyKind::Option(x, _) => return Some(of(*x)? + "?"),
+        TyKind::Shared(x) => return of(*x),
+        TyKind::Adt(d, args) | TyKind::Dyn(d, args) => (*d, args),
+        _ => return None,
+    };
+    let mut name = match p(d) {
+        Def::Adt(a) if a.kind == AdtKind::Anon => return Some(shape(a).join(",")),
+        Def::Enum(e) if e.is_union => return Some("union".into()),
+        _ => format!("{d:?}"),
+    };
+    for &x in args {
+        name += "<";
+        name += &of(x)?;
+    }
+    Some(name)
+}
+
+/// How deep a type is named.
+const DEPTH: u32 = 4;
 
 impl Solver<'_, '_> {
     /// What the stable sort of an array that is a view may throw besides (array_view_ops.rs
@@ -97,7 +137,10 @@ impl Solver<'_, '_> {
     /// Is `s`, in one of those functions, what an operation on the view's original may run? They are
     /// functions of their own too, for every view (std/lang/hooks/array_view_original.velt).
     pub(super) fn of_original(&self, s: &Source) -> bool {
-        const OF: &str = velt_common::std_item!(lang_hooks_array_view_original, "");
+        const OF: &str = concat!(
+            velt_common::std_module!(lang_hooks_array_view_original),
+            "::"
+        );
         match s {
             Source::Getter => true,
             Source::Fn(d, _) => matches!(self.p.def(*d), Def::Fn(f) if f.name.starts_with(OF)),

@@ -58,8 +58,8 @@ impl Cx<'_> {
     }
 
     /// The arrays, or the records, `seed` says may be views (`list` of its types), which `Cx::with_seed`
-    /// takes with or without a proxy: those of a number, `bool` or `string` by their names, and any other
-    /// name as some other one. `of`: the type of the elements, or of the values.
+    /// takes with or without a proxy: a type this program has so far by its name, and what is left as
+    /// some other one. `of`: the type of the elements, or of the values.
     fn seeded_views(
         &self,
         seed: &CountedSeed,
@@ -79,12 +79,8 @@ impl Cx<'_> {
             let Some(e) = of(self, t) else {
                 continue;
             };
-            let scalar = matches!(
-                self.raw_kind(e),
-                TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str
-            );
-            if scalar && said.contains(&self.seed_type_name(t, names)) {
-                viewed.note_of(&self.types, e);
+            if said.contains(&self.seed_type_name(t, names)) {
+                viewed.note_of(&|d| self.hir.def(d), &self.types, e);
                 left = left.saturating_sub(1);
             }
         }

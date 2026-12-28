@@ -94,14 +94,14 @@ impl Cx<'_> {
     fn standing_of(&self, b: &Boxing, o: Overview<'_>) -> Standing {
         let mut arrays = Viewed::default();
         for &t in b.array_views.all(o) {
-            arrays.note(&self.types, t);
+            arrays.note(&|d| self.hir.def(d), &self.types, t);
         }
         if b.tuple_views.all(o).next().is_some() {
             arrays.note_tuple();
         }
         let mut records = Viewed::default();
         for v in (b.record_views.all(o)).filter_map(|&t| self.view_record_value(t)) {
-            records.note_of(&self.types, v);
+            records.note_of(&|d| self.hir.def(d), &self.types, v);
         }
         Standing {
             roots: b.proxy_roots.all(o).copied().collect(),
