@@ -367,8 +367,35 @@ fn buffer_methods_wait_for_bytes_in_an_any() {
         let (_, names) = checked(&format!(
             "const b: any = {expr};\nconsole.log(b.toString(\"hex\"));\n"
         ));
-        let name = velt_common::std_hook!(any_bytes_to_string);
-        assert_eq!(names.iter().any(|n| n == name), bytes, "{expr}");
+        assert_bytes_methods(&names, bytes, expr);
+    }
+}
+
+fn assert_bytes_methods(names: &[String], bytes: bool, src: &str) {
+    for name in [
+        velt_common::std_hook!(any_bytes_to_string),
+        velt_common::std_hook!(any_bytes_write),
+        velt_common::std_hook!(any_bytes_equals),
+    ] {
+        assert_eq!(names.iter().any(|n| n == name), bytes, "{name}: {src}");
+    }
+}
+
+#[test]
+fn an_array_compared_with_an_any_has_its_methods_too() {
+    for (expr, bytes) in [
+        ("(a as number[]).length", false),
+        ("(a as u8[]).length", true),
+        ("(a as u8[][]).length", true),
+        ("(a as string | u8[]) == null", true),
+        ("first<number>(a)", false),
+        ("first<u8>(a)", true),
+    ] {
+        let (_, names) = checked(&format!(
+            "function first<T>(x: any): T {{ return (x as T[])[0]; }}\n\
+             const a: any = [104, 105];\nconsole.log({expr}, a.toString());\n"
+        ));
+        assert_bytes_methods(&names, bytes, expr);
     }
 }
 

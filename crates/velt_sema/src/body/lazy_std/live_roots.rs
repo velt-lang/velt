@@ -523,5 +523,5 @@ const GATE_KINDS: u32 = (1 << 21) | (1 << 22) | DYNAMIC | (1 << 24) | (1 << 25) 
 /// The bit of a dynamic type (`any`, `unknown`, `object`, `Function`) among [`kind_bit`]'s.
 pub(super) const DYNAMIC: u32 = 1 << 23;
 
-/// A byte array among the types followed by `held_members`, including nested elements.
+/// A byte array among the types boxed or compared through `any`, including nested elements.
 pub(super) const HELD_BYTES: u32 = 1 << 28;

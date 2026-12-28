@@ -156,6 +156,57 @@ pub(super) fn note_generic(cx: &mut Ctx, formats: &[TyId]) {
     cx.lazy.live.held.generic |= formats.iter().any(|&t| cx.ty.mentions_param(t));
 }
 
+/// An `AnyTo` also asks for the target's descriptor (`any_holds_own` in velt_vir). Even
+/// when only the original array is boxed, the table compared with it has the target's
+/// methods. Follow the same nested types, without treating a cast as a print or a box.
+pub(super) fn compared_bytes(cx: &mut Ctx, targets: &[TyId]) {
+    if targets.is_empty() || cx.lazy.live.kinds & super::roots::HELD_BYTES != 0 {
+        return;
+    }
+    let compared = Followed::default().follow(cx, targets.to_vec());
+    note_bytes(cx, &compared);
+}
+
+fn note_bytes(cx: &mut Ctx, types: &[TyId]) {
+    if cx.lazy.live.kinds & super::roots::HELD_BYTES != 0 {
+        return;
+    }
+    for &t in types {
+        if cx.ty.table.is_byte_array(t) {
+            cx.lazy.live.kinds |= super::roots::HELD_BYTES;
+            return;
+        }
+        // The walk sees T or T[] before substitution. The call giving T its type
+        // can be walked before or after this definition.
+        match cx.ty.kind(t) {
+            TyKind::Param(_) | TyKind::Op(..) => cx.lazy.live.kinds |= PARAM,
+            TyKind::Array(e) if matches!(cx.ty.kind(*e), TyKind::Param(_) | TyKind::Op(..)) => {
+                cx.lazy.live.kinds |= PARAM_ARRAY;
+            }
+            _ => {}
+        }
+    }
+}
+
+// Beside HELD_BYTES in Live::kinds. A T[] made in lowering need not occur as
+// a concrete type in the program, even when a call supplies u8 for T.
+const PARAM: u32 = 1 << 29;
+const PARAM_ARRAY: u32 = 1 << 30;
+
+pub(super) fn generic_bytes(cx: &mut Ctx) {
+    let live = &mut cx.lazy.live;
+    if live.kinds & super::roots::HELD_BYTES == 0
+        && live.kinds & (PARAM | PARAM_ARRAY) != 0
+        && live.held.targs.iter().any(|&t| {
+            live.kinds & PARAM != 0 && cx.ty.table.is_byte_array(t)
+                || live.kinds & PARAM_ARRAY != 0
+                    && matches!(cx.ty.kind(t), TyKind::Int(crate::hir::IntTy::U8))
+        })
+    {
+        live.kinds |= super::roots::HELD_BYTES;
+    }
+}
+
 /// The members of the unions, and the payloads of the enums, in a value that is printed, thrown
 /// or put into an `any`: lowering's glue for it (velt_vir `glue/format.rs`, `any_glue.rs`) writes
 /// or reads whichever member it is, so `console.log` of a `{ at: Date | string }` and
@@ -196,14 +247,7 @@ pub(super) fn held_members(cx: &mut Ctx) {
         members.extend(held.held.follow(cx, roots));
         roots = member_types(cx, &held.held.adts, &mut met);
     }
-    if cx.lazy.live.kinds & super::roots::HELD_BYTES == 0
-        && members.iter().any(|&t| {
-            matches!(cx.ty.kind(t), TyKind::Array(e)
-                if matches!(cx.ty.kind(*e), TyKind::Int(crate::hir::IntTy::U8)))
-        })
-    {
-        cx.lazy.live.kinds |= super::roots::HELD_BYTES;
-    }
+    note_bytes(cx, &members);
     for t in held.dropped.follow(cx, types) {
         if (cx.class_of(t)).is_some_and(|(d, _)| class_methods::disposes(cx, d)) {
             members.push(t);
