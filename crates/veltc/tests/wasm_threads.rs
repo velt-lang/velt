@@ -166,6 +166,10 @@ fn a_hosts_promise_keeps_its_task_on_worker_0() {
     check_by("drive.mjs", "host_stays", &[1, 4], 10, 0, |_| {
         "500 200 0\n".into()
     });
+    // Woken many at once, so that idle workers take from worker 0's queue.
+    check_by("drive.mjs", "host_moves", &[4], 10, 0, |_| {
+        "0 320 true\n".into()
+    });
 }
 
 #[test]

@@ -16,7 +16,8 @@ declare host("velt:clock") function now(): f64;
  * moment ago (a value sent to it), and engines tell each thread of the growth at its next check for
  * interrupts: until then V8 still takes the old size for the end of memory in `memory.copy`,
  * `memory.fill`, a wait and a notify, which would stop the program. Loads and stores, the atomic
- * ones too, reach the new memory at once.
+ * ones too, reach the new memory at once. No Velt program is known to reach that gap today, as its
+ * copies are loads and stores; the C program in docs/internals/design/wasm-threads.md does.
  */
 @inline("always")
 export function seen(end: u64): void {
