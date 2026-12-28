@@ -1,0 +1,415 @@
+use super::*;
+
+/// The program printed with every field of it.
+fn whole(p: &Program) -> String {
+    format!("{p:#?}")
+}
+
+fn at(line: u32) -> SrcLoc {
+    SrcLoc {
+        file: 3,
+        line,
+        col: line * 70_000,
+    }
+}
+
+fn copy(local: u32, proj: Vec<Proj>) -> Operand {
+    let local = Local(local);
+    Operand::Copy(Place { local, proj })
+}
+
+fn int(n: i128) -> Operand {
+    Operand::Const(Const::int(n), Ty::I64)
+}
+
+fn constants() -> Vec<Const> {
+    let ints = [
+        0,
+        -1,
+        63,
+        -64,
+        64,
+        i128::from(i64::MIN),
+        i128::from(u64::MAX),
+        i128::from(u64::MAX) / 2,
+        -i128::from(u64::MAX) / 2 - 1,
+        i128::MIN,
+        i128::MAX,
+    ];
+    let floats = [0.0, -0.0, 1.5, f64::INFINITY, f64::MIN_POSITIVE];
+    let mut all: Vec<_> = ints.into_iter().map(Const::int).collect();
+    all.extend(floats.map(Const::Float));
+    all.extend([
+        Const::Bool(true),
+        Const::Bool(false),
+        Const::Unit,
+        Const::Static(StaticId(127)),
+        Const::Func(FuncId(128)),
+        Const::Extern(ExternId(u32::MAX)),
+    ]);
+    all
+}
+
+fn types() -> Vec<Ty> {
+    use Ty::*;
+    vec![
+        I8,
+        I16,
+        I32,
+        I64,
+        U8,
+        U16,
+        U32,
+        U64,
+        F32,
+        F64,
+        Bool,
+        Ptr,
+        V128,
+        Unit,
+        Agg(AggId(300)),
+    ]
+}
+
+fn statements() -> Vec<Stmt> {
+    use BinOp::*;
+    let place = || Place {
+        local: Local(2),
+        proj: vec![
+            Proj::Field(1),
+            Proj::Deref(Ty::Agg(AggId(4))),
+            Proj::Cast(AggId(5)),
+        ],
+    };
+    let binary = [
+        Add, Sub, Mul, Div, Rem, BitAnd, BitOr, BitXor, Shl, Shr, UShr, Eq, Ne, Lt, Le, Gt, Ge,
+        PtrAdd,
+    ];
+    let mut values: Vec<_> = (binary.into_iter())
+        .map(|op| Rvalue::Binary(op, copy(1, vec![]), int(2)))
+        .collect();
+    values.extend([UnOp::Neg, UnOp::Not, UnOp::BitNot].map(|op| Rvalue::Unary(op, int(1))));
+    values.extend(
+        constants()
+            .into_iter()
+            .map(|c| Rvalue::Use(Operand::Const(c, Ty::I32))),
+    );
+    values.extend(types().into_iter().map(|ty| Rvalue::Cast(int(1), ty)));
+    let math = MathOp::ALL.map(|op| Rvalue::Intrinsic(Intrinsic::Math(op), vec![int(1)]));
+    values.extend(math);
+    values.extend([true, false].map(|f32| Rvalue::Intrinsic(Intrinsic::TruncI64 { f32 }, vec![])));
+    values.push(Rvalue::AddrOf(place()));
+    values.push(Rvalue::Aggregate(AggId(9), vec![int(1), copy(3, vec![])]));
+    let mut all: Vec<_> = (values.into_iter())
+        .map(|v| Stmt::Assign(place(), v))
+        .collect();
+    all.push(Stmt::MemCopy {
+        dst: int(1),
+        src: int(2),
+        size: u64::MAX,
+    });
+    all.extend([true, false].map(|overlapping| Stmt::MemCopyDyn {
+        dst: int(1),
+        src: int(2),
+        len: int(3),
+        overlapping,
+    }));
+    all.push(Stmt::MemSet {
+        dst: int(1),
+        byte: int(2),
+        len: int(3),
+    });
+    all.push(Stmt::Nop);
+    all
+}
+
+fn terminators() -> Vec<Terminator> {
+    let callees = [
+        Callee::Func(FuncId(1)),
+        Callee::Extern(ExternId(2)),
+        Callee::ptr(copy(1, vec![]), types(), Ty::F32),
+    ];
+    let calls = callees.map(|callee| Terminator::Call {
+        dest: matches!(callee, Callee::Func(_)).then(|| Place::local(Local(4))),
+        unwind: matches!(callee, Callee::Extern(_)).then_some(BlockId(7)),
+        callee,
+        args: vec![int(4)],
+        next: BlockId(1),
+    });
+    let mut all = calls.to_vec();
+    all.extend([
+        Terminator::Goto(BlockId(5)),
+        Terminator::Branch {
+            cond: int(1),
+            then: BlockId(1),
+            els: BlockId(2),
+        },
+        Terminator::Switch {
+            value: int(1),
+            cases: vec![(-5, BlockId(1)), (1 << 100, BlockId(2))],
+            default: BlockId(3),
+        },
+        Terminator::Return(int(0)),
+        Terminator::Unreachable,
+    ]);
+    all
+}
+
+fn externs() -> Vec<ExternFn> {
+    use HostValue::*;
+    let values = [
+        I8,
+        I16,
+        I32,
+        I64,
+        U8,
+        U16,
+        U32,
+        U64,
+        F64,
+        Bool,
+        Str,
+        Bytes,
+        ReadonlyBytes,
+        Ref,
+        NullableRef,
+        Void,
+    ];
+    let c = CAbi {
+        params: vec![
+            CParam::Value,
+            CParam::ByVal { size: 24, align: 8 },
+            CParam::Sret {
+                size: 40,
+                align: 16,
+            },
+        ],
+        ret: CRet::Words,
+        fixed: Some(2),
+    };
+    let with = |n: usize, host, c_abi| ExternFn {
+        symbol: format!("ext{n}"),
+        params: types(),
+        ret: Ty::Unit,
+        noreturn: n == 1,
+        host,
+        c_decl: (n == 1).then(|| "int ext1(void)".into()),
+        variadic: n == 0,
+        c_abi,
+    };
+    let host = HostImport {
+        module: "env".into(),
+        name: "grüße".into(),
+        params: values.to_vec(),
+        ret: Str,
+        is_async: true,
+    };
+    let plain = CAbi {
+        params: vec![],
+        ret: CRet::Value,
+        fixed: None,
+    };
+    vec![with(0, Some(host), Some(plain)), with(1, None, Some(c))]
+}
+
+fn debug_types() -> Vec<DebugTy> {
+    let (id, agg) = (DebugTyId(1), AggId(2));
+    let fields = || {
+        vec![DebugField {
+            name: "x".into(),
+            index: 1,
+            ty: id,
+        }]
+    };
+    let kinds = [
+        DebugKind::Scalar(Ty::F64),
+        DebugKind::Str,
+        DebugKind::Array { elem: id },
+        DebugKind::Struct {
+            agg,
+            fields: fields(),
+        },
+        DebugKind::Class {
+            obj: agg,
+            fields: fields(),
+        },
+        DebugKind::Enum {
+            members: vec![
+                ("A".into(), i64::MIN),
+                ("B".into(), i64::MAX),
+                ("C".into(), -1),
+            ],
+        },
+        DebugKind::Tagged {
+            agg,
+            variants: vec![DebugVariant {
+                name: "v".into(),
+                view: agg,
+                fields: fields(),
+            }],
+        },
+        DebugKind::Option {
+            inner: id,
+            repr: Ty::I8,
+        },
+        DebugKind::Shared {
+            boxed: agg,
+            inner: id,
+        },
+        DebugKind::Opaque(Ty::Ptr),
+    ];
+    let ty = |(n, kind)| DebugTy {
+        key: u128::MAX - n as u128,
+        name: format!("T{n}"),
+        kind,
+    };
+    kinds.into_iter().enumerate().map(ty).collect()
+}
+
+fn functions() -> Vec<Function> {
+    let mut f = Function::new("f".into(), types(), Ty::Bool, Linkage::Export);
+    let statements = statements();
+    // Locations: none, the same again, and others.
+    f.locs = vec![(0..=statements.len() as u32)
+        .map(|n| (n % 5 != 0).then(|| at(n / 3)))
+        .collect()];
+    f.blocks = terminators()
+        .into_iter()
+        .map(|term| BasicBlock {
+            stmts: vec![],
+            term,
+        })
+        .collect();
+    f.blocks[0].stmts = statements;
+    f.param_attrs = vec![
+        ParamAttrs::default(),
+        ParamAttrs {
+            noalias: true,
+            readonly: false,
+            frozen: true,
+            nonnull: true,
+            dereferenceable: 1 << 40,
+        },
+    ];
+    f.locals[0].name = Some("a".into());
+    f.locals[1].lent = true;
+    f.locals[2].counts_live = true;
+    f.locals[3].debug = Some(Box::new(LocalDebug {
+        decl: at(9),
+        end: Some(at(9)),
+        ty: DebugTyId(4),
+        by_ref: true,
+        param: false,
+    }));
+    let mut all = vec![f];
+    // Each flag on its own: two that changed places would show.
+    let flags: [fn(&mut Function); 6] = [
+        |f| f.is_poll = true,
+        |f| f.baseline = true,
+        |f| f.cold = true,
+        |f| f.rare = true,
+        |f| f.stops_unwind = true,
+        |f| f.called_by_name = true,
+    ];
+    for (n, set) in flags.into_iter().enumerate() {
+        let mut f = Function::new(format!("g{n}"), vec![], Ty::Unit, Linkage::Internal);
+        set(&mut f);
+        f.inline = [Inline::Default, Inline::Always, Inline::Never][n % 3];
+        f.inline_calls = vec![FuncId(n as u32)];
+        f.c_abi = externs()[n % 2].c_abi.clone();
+        all.push(f);
+    }
+    for e in Ext::ALL {
+        let mut f = Function::new(format!("{e:?}"), vec![], Ty::Unit, Linkage::Import);
+        f.target = ExtSet::of(*e).with(Ext::ALL[0]);
+        all.push(f);
+    }
+    all
+}
+
+fn statics() -> Vec<StaticData> {
+    let full = StaticData {
+        bytes: (0..=255).collect(),
+        align: 16,
+        relocs: constants().into_iter().map(|c| (8, c)).collect(),
+        mutable: Some(u64::MAX),
+        symbol: Some("s".into()),
+        linkage: Linkage::Import,
+        c_global: true,
+        address_free: false,
+        position: false,
+        place: Some(at(1)),
+    };
+    let flag = |address_free| StaticData {
+        address_free,
+        position: !address_free,
+        ..Default::default()
+    };
+    vec![full, flag(true), flag(false)]
+}
+
+/// A program with every variant and field of VIR in it.
+fn program() -> Program {
+    Program {
+        aggs: vec![AggLayout {
+            name: "string".into(),
+            size: 24,
+            align: 8,
+            fields: types().into_iter().map(|ty| (ty, 1 << 20)).collect(),
+        }],
+        funcs: functions(),
+        externs: externs(),
+        statics: statics(),
+        files: vec!["a.velt".into(), String::new()],
+        debug_types: debug_types(),
+    }
+}
+
+#[test]
+fn every_part_of_a_program_comes_back() {
+    let p = program();
+    let bytes = encode(&p);
+    let back = decode(&bytes).expect("whole");
+    assert!(whole(&back) == whole(&p), "{:?}\n{:?}", back, p);
+    assert_eq!(encode(&back), bytes);
+}
+
+/// A `NaN` keeps its bits, which printing doesn't show.
+#[test]
+fn a_nan_keeps_its_bits() {
+    let mut p = Program::default();
+    let bits = 0x7ff4_0000_dead_beef;
+    p.statics.push(StaticData {
+        relocs: vec![(0, Const::Float(f64::from_bits(bits)))],
+        ..Default::default()
+    });
+    let back = decode(&encode(&p)).expect("whole");
+    assert!(matches!(back.statics[0].relocs[0].1, Const::Float(x) if x.to_bits() == bits));
+}
+
+#[test]
+fn cut_bytes_are_no_program() {
+    let bytes = encode(&program());
+    for n in 0..bytes.len() {
+        assert!(decode(&bytes[..n]).is_none(), "{n}");
+    }
+    let more = [&bytes[..], &[0]].concat();
+    assert!(decode(&more).is_none());
+}
+
+/// Any bit another way: another program or none, and no panic nor the memory a count that isn't true says.
+#[test]
+fn damaged_bytes_never_panic() {
+    let mut bytes = encode(&program());
+    for n in 0..bytes.len() * 8 {
+        bytes[n / 8] ^= 1 << (n % 8);
+        if let Some(p) = decode(&bytes) {
+            assert!(p.funcs.len() < bytes.len());
+        }
+        bytes[n / 8] ^= 1 << (n % 8);
+    }
+    let mut many = vec![];
+    (0..9).for_each(|_| many.push(0xff));
+    many.push(1);
+    assert!(decode(&many).is_none());
+}
