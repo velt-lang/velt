@@ -126,6 +126,12 @@ impl Ctx<'_> {
     }
 }
 
+/// Is `name` that of a local the compiler made, which isn't shown: `<iterator@N>` of a `for...of`,
+/// `#e0` for a part of a value that a pattern takes apart?
+fn is_made(name: &str) -> bool {
+    name.starts_with(['<', '#'])
+}
+
 impl FnCx<'_, '_> {
     /// The declaring identifier of local `l` of the current frame (following captures out to
     /// the enclosing function that declared it).
@@ -203,8 +209,7 @@ impl FnCx<'_, '_> {
 
     /// `span` uses local `l`.
     pub(crate) fn rec_local(&mut self, span: Span, l: LocalId) {
-        // Compiler-made locals (`<iterator@N>` of a desugared `for...of`) are not shown.
-        if self.cx.recording() && !self.f.locals[l.0 as usize].name.starts_with('<') {
+        if self.cx.recording() && !is_made(&self.f.locals[l.0 as usize].name) {
             let t = self.local_target(l);
             self.cx.rec_ref(span, t);
         }
@@ -212,7 +217,7 @@ impl FnCx<'_, '_> {
 
     /// Local `l` was declared by the identifier at its span.
     pub(crate) fn rec_local_decl(&mut self, l: LocalId) {
-        if self.cx.recording() && !self.f.locals[l.0 as usize].name.starts_with('<') {
+        if self.cx.recording() && !is_made(&self.f.locals[l.0 as usize].name) {
             let def = &self.f.locals[l.0 as usize];
             let (span, ty) = (def.span, def.ty);
             self.rec_local(span, l);
@@ -228,7 +233,7 @@ impl FnCx<'_, '_> {
         }
         for (name, &l) in &s.names {
             let kind = self.f.kinds[l.0 as usize];
-            if kind == LocalKind::Capture || kind == LocalKind::Temp || name.starts_with('<') {
+            if kind == LocalKind::Capture || kind == LocalKind::Temp || is_made(name) {
                 continue;
             }
             let target = self.local_target(l);

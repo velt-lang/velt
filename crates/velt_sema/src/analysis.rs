@@ -23,10 +23,15 @@ pub(crate) fn analyze(
     // reload checks edited bodies again from here and runs the rest (`reanalyze`), the
     // generated code's check only when the edit demands other instances of it.
     if cx.body_records.is_some() {
+        // Before the point that is kept: the edited bodies are checked with its answer.
+        timings::pass("views: early", || crate::view_refusal::early::decide(cx));
         before_generated(cx);
         generated_phase(cx);
         // What the phase demanded last; nothing when it had no generated code to check.
         cx.for_reload.kept_demand = cx.gen.binding.last_found.clone();
+        // A body edit starts from this copy. Give lowering's union templates their
+        // definitions now so a new closure cannot take one of their numbers.
+        cx.union_templates();
         kept::stash(cx);
         analyze_after_phase(cx);
     } else {
@@ -234,8 +239,11 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     units::app_reads_shared(cx);
     crate::gpu::share_params(cx);
     cx.body_errors = crate::rounds::plain_errors(&cx.diags);
+    if cx.rules.over() {
+        return;
+    }
     let sites = timings::pass("ownership_passes", || ownership_passes(cx));
-    if cx.fn_sites.again() {
+    if cx.fn_sites.again() || cx.rules.over() {
         return;
     }
     ownership::sync_hidden_entries(cx);
@@ -272,7 +280,13 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     timings::pass("ownership::infer_local_async", || {
         ownership::infer_local_async(cx)
     });
-    timings::pass("ownership::infer_modes", || ownership::infer_modes(cx));
+    if cx.rules.over() {
+        return None;
+    }
+    timings::pass("ownership::infer_modes", || kept_rules::infer_modes(cx));
+    if cx.rules.over() {
+        return None;
+    }
     let (before, at) = (error_count(cx), cx.diags.len());
     timings::pass("throws::infer_all", || throws::infer_all(cx));
     // What throws doesn't depend on what a closure borrows: another check that shares reports

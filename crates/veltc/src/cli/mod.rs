@@ -119,6 +119,9 @@ pub struct DevArgs {
     pub args: Vec<OsString>,
     /// `--exe` / `--host`.
     pub mode: DevMode,
+    /// `--control`: builds when a line of its input says so, and says what happened in lines of its
+    /// output.
+    pub control: bool,
 }
 
 /// A parsed command line.
