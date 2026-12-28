@@ -84,7 +84,7 @@ function classField(): void {
 }
 function writtenBothWays(first: string | number): void {
   const b = { kind: first, n: 6 };
-  const s = b as State;
+  const s = b as any as State;
   b.kind = "off";
   ask("no any at all", s);
   s.kind = "on";
