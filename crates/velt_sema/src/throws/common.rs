@@ -328,6 +328,7 @@ impl Ctx<'_> {
                     let t = match said {
                         Some(t) => t.written.or(t.ty),
                         None if self.try_fn(*g).is_some() && seen.insert(*g) => {
+                            self.note_errors_asked(*g);
                             let own = self.fn_info(*g).throw_srcs.clone();
                             self.certain_of(&own, seen)
                         }
@@ -418,6 +419,7 @@ impl Ctx<'_> {
                 }
             };
             of.into_iter().any(|g| {
+                self.note_errors_asked(g);
                 let Some(f) = self.try_fn(g) else {
                     return false;
                 };

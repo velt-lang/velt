@@ -247,6 +247,7 @@ fn own_start(cx: &mut Ctx, d: DefId, v: &mut Visited, stack: &mut Vec<Frame>) ->
     if !v.fns.insert(d) {
         return Started::Known(None);
     }
+    cx.note_errors_asked(d);
     let Some(f) = cx.try_fn(d) else {
         return Started::Known(None);
     };

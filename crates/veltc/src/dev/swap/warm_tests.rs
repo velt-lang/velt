@@ -9,13 +9,14 @@ use std::path::Path;
 use crate::dev::edits::{located, Snapshot};
 use crate::driver::{self, BuildOptions, Session};
 
-use super::warm_harness::{mutate, Rng};
+use super::warm_harness::{mutate, mutate_in_place, Rng};
 
 mod bodies;
 mod c_constants;
 mod closures;
 mod copied_constants;
 mod differential;
+mod errors_asked;
 mod found;
 mod generators;
 mod lazy_return;
@@ -94,13 +95,7 @@ function later(): Promise<number> {
 #[test]
 fn a_body_edit_reaching_std_code_first_refuses() {
     for (src, from, to) in FIRST_STD_USES {
-        // A function given to `sort` may throw, so the edited one may now, which its callers see.
-        let why = if to.contains(".sort(") {
-            "sees of"
-        } else {
-            "std"
-        };
-        refused(&edit(src, from, to), why);
+        refused(&edit(src, from, to), "std");
     }
 }
 
@@ -239,7 +234,11 @@ fn random_body_edits_reload_warm_to_the_cold_program() {
         let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ ((k as u64 + 1) * 0x1234_5678));
         let mut now = src.clone();
         for _ in 0..4 {
-            let Some(next) = mutate(&now, &mut rng) else {
+            let next = match in_place() {
+                true => mutate_in_place(&now, &mut rng),
+                false => mutate(&now, &mut rng),
+            };
+            let Some(next) = next else {
                 continue;
             };
             now = next;
@@ -255,6 +254,12 @@ fn random_body_edits_reload_warm_to_the_cold_program() {
     // The comparison means something only if some reloads were warm, and spliced.
     assert!(warm > 0, "{warm} warm, {refused} refused");
     assert!(spliced > 0, "{warm} warm, none spliced");
+}
+
+/// Are the edits of the long run ones that move nothing (`VELT_WARM_IN_PLACE`)? What a check notes by its
+/// place then stands where something else does.
+fn in_place() -> bool {
+    std::env::var_os("VELT_WARM_IN_PLACE").is_some()
 }
 
 /// `edits` random body edits of the golden `name`, one after the other, by the generator `seed`
@@ -274,11 +279,22 @@ fn random_edits(
         let Some(next) = mutate(&now, &mut rng) else {
             continue;
         };
-        now = next;
+        if std::env::var_os("VELT_WARM_SAY").is_some() {
+            let differs = now.lines().zip(next.lines()).find(|(a, b)| a != b);
+            println!("{name}: {differs:?}");
+        }
+        // An edit no build takes is undone: each starts from a program.
+        let before = std::mem::replace(&mut now, next);
         d.interfaces = d.interfaces.take().filter(|_| guard);
         match d.reload(&[("main.velt", &now)]) {
             Reload::Warm => done.0 += 1,
-            Reload::Refused(_) => done.1 += 1,
+            Reload::Refused(_) => {
+                done.1 += 1;
+                now = match in_place() {
+                    true => before,
+                    false => now,
+                };
+            }
         }
     }
     Some((done, d.spliced, d.literals))
@@ -289,6 +305,8 @@ fn random_edits(
 /// edits each (6). Prints how many reloads were warm and spliced. About 3 s an edit on one core.
 /// `VELT_WARM_GUARD=off` leaves out the interface summaries, which send a warm check that is wrong
 /// about the whole program to the cold one: what the check itself misses shows then.
+/// `VELT_WARM_IN_PLACE=1`: edits that move nothing ([`mutate_in_place`]); `VELT_WARM_NAMES=any_,cast_`:
+/// of the goldens whose names begin so; `VELT_WARM_SAY=1` prints each edit.
 #[test]
 #[ignore = "long: hours on one core, run by shards"]
 fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
@@ -305,6 +323,10 @@ fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|e| e == "velt") && p.with_extension("out").exists())
         .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
+        .filter(|n: &String| match var("VELT_WARM_NAMES") {
+            Some(of) => of.split(',').any(|p| n.starts_with(p)),
+            None => true,
+        })
         .collect();
     names.sort();
     let (mut warm, mut spliced, mut refused, mut bad) = (0, 0, 0, vec![]);
