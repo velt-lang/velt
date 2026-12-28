@@ -139,7 +139,7 @@ impl Hidden {
             let im = (self.implicit).get_or_init(|| Implicit::new(cx, vec![]));
             let hooks = im.hooks_reached(cx, of.ty);
             let run = |d: &DefId| names.iter().any(|n| self.named(cx, n).contains(d));
-            out.extend(hooks.into_iter().filter(run).map(|d| (d, i)));
+            out.extend(hooks.iter().copied().filter(run).map(|d| (d, i)));
         }
         out.sort_by_key(|t| (t.0 .0, t.1));
         out.dedup();
