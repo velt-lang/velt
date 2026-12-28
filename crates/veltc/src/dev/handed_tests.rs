@@ -23,7 +23,7 @@ fn bytes(library: Option<&HookLibrary>) -> Vec<u8> {
         library,
         &files,
         own,
-        &["file a\tb".into()],
+        [&["file a\tb".into()], &["sqlite3".into()], &["h".into()]],
     )
 }
 
@@ -51,6 +51,10 @@ fn what_goes_with_a_version_comes_back() {
         assert_eq!(back.own, [back.files[0].path.clone()]);
         assert_eq!(back.own[0], PathBuf::from("/a/ä b.velt"));
         assert_eq!(back.generators, ["file a\tb"]);
+        assert_eq!(
+            (back.c_libs, back.c_inputs),
+            (vec!["sqlite3".into()], vec!["h".into()])
+        );
         assert_eq!(back.program.funcs[0].symbol, "velt_main");
     }
 }
@@ -82,11 +86,9 @@ fn a_version_of_another_compiler_is_refused() {
     assert_eq!(why(&other), "another `velt` built it");
 }
 
-/// A program with C code is not handed over, nor one that isn't where it started.
 #[test]
 fn a_process_hands_over_only_what_it_answers_for() {
     starts();
-    assert_eq!(refused(true), Some("the program has C code"));
     let mut then = Surroundings::now();
     assert!(then == Surroundings::now());
     then.dir = Some("/elsewhere".into());

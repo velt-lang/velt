@@ -27,6 +27,8 @@ pub struct Behind {
     pub library: Option<HookLibrary>,
     own: Vec<PathBuf>,
     generators: Vec<String>,
+    c_libs: Vec<String>,
+    c_inputs: Vec<String>,
     places: Places,
 }
 
@@ -41,6 +43,8 @@ impl Behind {
             files,
             own,
             generators,
+            c_libs,
+            c_inputs,
         } = handed;
         Behind {
             files,
@@ -49,6 +53,8 @@ impl Behind {
             library,
             own,
             generators,
+            c_libs,
+            c_inputs,
             places: Places::of(&program),
         }
     }
@@ -72,6 +78,9 @@ impl Behind {
         }
         if sess.generator_inputs != self.generators {
             return Some("what a generator reads changed".into());
+        }
+        if !crate::native::c_inputs_hold(&self.c_inputs) {
+            return Some("a C header changed".into());
         }
         let entries = self.library.iter().flat_map(|l| &l.entries).cloned();
         driver::library_file_changed(&entries.collect::<Vec<_>>())
@@ -179,6 +188,9 @@ pub(super) fn check(
     };
     if driver::library_checked() != behind.library {
         return Ended::Another("std's hooks are elsewhere".into());
+    }
+    if sess.c_libs != behind.c_libs {
+        return Ended::Another("it names other C libraries".into());
     }
     if let Err(unlike) = session.is_running(&program, &behind.places) {
         let some = unlike[..unlike.len().min(5)].join(", ");

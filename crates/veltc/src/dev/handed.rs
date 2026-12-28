@@ -42,6 +42,10 @@ pub struct Handed {
     pub own: Vec<PathBuf>,
     /// What its generators read (`driver::Session::generator_inputs`).
     pub generators: Vec<String>,
+    /// The C libraries its functions name (`driver::Session::c_libs`), which its process loads itself.
+    pub c_libs: Vec<String>,
+    /// The C headers its constants come from (`KeptCheck::c_inputs`).
+    pub c_inputs: Vec<String>,
 }
 
 /// What a process answers for as long as it is as it started: which compiler it is, and what its builds
@@ -82,12 +86,9 @@ fn compiler() -> &'static str {
 }
 
 /// Why this process hands no version of its program over, whatever the save; `None`: it does.
-pub fn refused(c: bool) -> Option<&'static str> {
+pub fn refused() -> Option<&'static str> {
     if std::env::var(HANDS_ENV).is_ok_and(|v| v == "off" || v == "0") {
         return Some("it is off");
-    }
-    if c {
-        return Some("the program has C code");
     }
     match STARTED.get() {
         Some((_, then)) if *then == Surroundings::now() => None,
@@ -104,7 +105,7 @@ pub fn written(
     library: Option<&HookLibrary>,
     files: &[ReadFile],
     own: Vec<PathBuf>,
-    generators: &[String],
+    [generators, c_libs, c_inputs]: [&[String]; 3],
 ) -> Vec<u8> {
     let mut rest = vec![];
     let out = &mut rest;
@@ -127,7 +128,9 @@ pub fn written(
         chunks::list(out, f.contents.iter(), |out, h| chunks::number(out, *h));
     });
     chunks::list(out, own.iter(), |out, p| path(out, p));
-    chunks::list(out, generators.iter(), |out, s| text(out, s));
+    for all in [generators, c_libs, c_inputs] {
+        chunks::list(out, all.iter(), |out, s| text(out, s));
+    }
     chunks::put(out, &codec::encode(program));
     let mut all = Vec::with_capacity(rest.len() + 128);
     text(&mut all, compiler());
@@ -185,6 +188,8 @@ fn parts(c: &mut Chunks) -> Option<Handed> {
         files,
         own: c.list(path)?,
         generators: c.list(Chunks::text)?,
+        c_libs: c.list(Chunks::text)?,
+        c_inputs: c.list(Chunks::text)?,
         program: codec::decode(c.bytes()?)?,
     })
 }

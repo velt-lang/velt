@@ -373,6 +373,8 @@ function twice(n: number): number { return n * 2; }
             ahead: Default::default(),
             library: None,
             generators: vec![],
+            c_libs: vec![],
+            c_inputs: vec![],
             known: true,
             unlike: false,
             handed: None,

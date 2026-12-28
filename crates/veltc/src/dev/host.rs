@@ -102,7 +102,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     let mut behind = None;
     let handed = (socket.as_ref())
         .filter(|_| !ahead && std::env::var_os(handed::HANDED_ENV).is_some())
-        .and_then(|socket| run_handed(socket, args.build.verbose, &mut session));
+        .and_then(|socket| run_handed(socket, &opts, args.build.verbose, &mut session));
     let loaded = match handed {
         Some((loaded, version)) => {
             behind = Some(version);
@@ -186,12 +186,14 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
 /// program itself, and `-v` says why.
 fn run_handed(
     socket: &std::ffi::OsStr,
+    opts: &BuildOptions,
     verbose: bool,
     session: &mut DevSession,
 ) -> Option<(JitProgram, Behind)> {
     let start = Instant::now();
     let mut run = || {
         let version = handed::take(socket)?;
+        super::native::load_c_libraries(opts, &version.c_libs)?;
         let taken = start.elapsed();
         let loaded = super::calls_out::load(session, &version.program, &mut vec![])?;
         if verbose {

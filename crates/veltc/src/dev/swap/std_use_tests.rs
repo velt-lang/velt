@@ -47,6 +47,8 @@ fn reload_both(before: &str, after: &str) -> Vec<Reloaded> {
             ahead: Default::default(),
             library: None,
             generators: vec![],
+            c_libs: vec![],
+            c_inputs: vec![],
             known: true,
             unlike: false,
             handed: None,
