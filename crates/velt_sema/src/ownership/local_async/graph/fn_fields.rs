@@ -378,12 +378,13 @@ fn open_nodes(cx: &Ctx, g: &Graph) -> Vec<bool> {
     open
 }
 
-/// Is `node` a parameter of a function (no method, no closure) that nothing calls or uses as a value?
+/// Is `node` a parameter of a function that nothing calls or uses as a value? Not of a method, static or
+/// not, a constructor or a closure: a call of an `any` or through an interface may be one of it.
 pub(super) fn never_called(cx: &Ctx, g: &Graph, node: &Node) -> bool {
     let Node::Local(d, l) = node else {
         return false;
     };
-    let free = cx.try_fn(*d).is_some_and(|i| i.kind != FnKind::Closure);
+    let free = cx.try_fn(*d).is_some_and(|i| i.kind == FnKind::Free);
     free && !g.held.direct.contains_key(d)
         && !g.held.referenced.contains(d)
         && matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f))

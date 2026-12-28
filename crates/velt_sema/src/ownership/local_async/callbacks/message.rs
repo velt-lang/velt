@@ -302,15 +302,36 @@ pub(super) fn stored_in_any(g: &Graph, flags: &[u8], c: DefId) -> Option<InAny> 
     (found.len() == 1).then(|| found.remove(0))
 }
 
+/// The field of a function type of a class that a value of type `t` holds (`Parcel.work` of a `Parcel[]`),
+/// if there is one alone.
+fn sent_field(cx: &Ctx, t: TyId) -> Option<String> {
+    let mut found = vec![];
+    cx.ty.visit(t, &mut |k| {
+        let TyKind::Adt(d, _) = k else {
+            return;
+        };
+        if let Some(a) = cx.adt(*d).filter(|a| !cx.scopes[a.module].is_std) {
+            let fields = a.fields.iter().filter(|f| types::fn_like(cx, f.ty));
+            found.extend(fields.map(|f| format!("`{}.{}`", a.name, f.name)));
+        }
+    });
+    (found.len() == 1).then(|| found.remove(0))
+}
+
 /// Says of an error for a closure stored in a field of an `any` where that is, and the way out where it
 /// is taken for a store in any object.
-fn with_any_store(d: Diagnostic, (at, name, any): InAny) -> Diagnostic {
+///
+/// `sent`: the field it may be, where the name isn't known.
+fn with_any_store(d: Diagnostic, (at, name, any): InAny, sent: Option<String>) -> Diagnostic {
     let d = match &name {
         Some(name) => d.with_label(at, format!("it is stored in `{name}` of an `any` here")),
-        None => d.with_label(
-            at,
-            "it is stored in a field of an `any` here, by a name that isn't known",
-        ),
+        None => {
+            let which = sent.unwrap_or_else(|| "one of what is sent".into());
+            d.with_label(
+                at,
+                format!("it is stored in a field of an `any` here, by a name that isn't known: it may be {which}"),
+            )
+        }
     };
     if !any {
         return d;
@@ -351,7 +372,8 @@ pub(super) fn report(
     };
     d = super::super::with_why(cx, d, &why);
     if let Some(store) = in_any {
-        d = with_any_store(d, store);
+        let sent = why.via.and_then(|t| sent_field(cx, t));
+        d = with_any_store(d, store, sent);
     }
     // `shared` alone holds a 64-bit integer (`add`, `get`, `set`); any other value goes in a
     // `Mutex`, and one that is not copied (a string, an object) in an object there, since a

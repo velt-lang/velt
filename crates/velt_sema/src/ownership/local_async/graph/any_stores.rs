@@ -84,15 +84,14 @@ fn objects(cx: &Ctx, g: &Graph, below: &FxHashMap<DefId, Vec<DefId>>, n: usize) 
         }
         let shown = match g.nodes[m] {
             Node::Local(d, l) if is_param(cx, d, l) => {
-                let by_name = called_by_name(cx, d);
                 // No object is in a parameter of a function nothing calls.
-                if by_name && never_called(cx, g, &g.nodes[m]) {
+                if never_called(cx, g, &g.nodes[m]) {
                     continue;
                 }
-                by_name
+                called_by_name(cx, g, d)
             }
             Node::Local(..) => true,
-            Node::Ret(d) => called_by_name(cx, d),
+            Node::Ret(d) => called_by_name(cx, g, d),
             Node::UntypedCallee(_) => true,
             _ => false,
         };
@@ -104,11 +103,12 @@ fn objects(cx: &Ctx, g: &Graph, below: &FxHashMap<DefId, Vec<DefId>>, n: usize) 
     Some(out)
 }
 
-/// Is `d` a function of its own, whose calls by name the graph shows (one used as a value is told by
-/// [`untraced_seed`])? A method may be called through an interface, a base class or an `any`, a
-/// closure wherever it goes.
-fn called_by_name(cx: &Ctx, d: DefId) -> bool {
-    cx.try_fn(d).is_some_and(|f| f.kind == FnKind::Free)
+/// Is `d` a function of its own that is called by name, each call with its arguments and its result shown
+/// (`Held::direct`; one used as a value is told by [`untraced_seed`])? A method may be called through an
+/// interface, a base class or an `any`, a closure wherever it goes.
+fn called_by_name(cx: &Ctx, g: &Graph, d: DefId) -> bool {
+    let free = cx.try_fn(d).is_some_and(|f| f.kind == FnKind::Free);
+    free && g.held.direct.get(&d) == Some(&true)
 }
 
 /// The class, struct or object type `t` is, or `T | null` or a `shared` handle of one.
