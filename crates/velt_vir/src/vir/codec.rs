@@ -456,7 +456,7 @@ structs! {
     DebugVariant { name, view, fields }
     Function {
         symbol, params, ret, locals, blocks, linkage, locs, param_attrs, is_poll, target, baseline,
-        cold, rare, inline, inline_calls, stops_unwind, called_by_name, c_abi
+        cold, rare, keeps_registers, inline, inline_calls, stops_unwind, called_by_name, c_abi
     }
 }
 

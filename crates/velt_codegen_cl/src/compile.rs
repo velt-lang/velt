@@ -120,7 +120,7 @@ pub(crate) fn compile_function(
     } = *of;
     let id = Func::Vir(at.0).id();
     let mut ctx = Context::new();
-    ctx.func.signature = crate::abi::func_signature(target.call_conv, program, func)?;
+    ctx.func.signature = crate::abi::func_signature(target.isa(), target.reached(), program, func)?;
     ctx.func.name = UserFuncName::user(0, id.as_u32());
     let srclocs = translate_function(target, program, func, &mut ctx.func, builder_ctx)
         .map_err(|e| format!("codegen: in function `{}`: {e}", func.symbol))?;
