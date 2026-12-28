@@ -47,6 +47,8 @@ pub(super) fn is_ending() -> bool {
 
 /// Run the program; exits the process with the program's exit code.
 pub fn host_command(args: &DevArgs) -> ExitCode {
+    #[cfg(unix)]
+    super::orphan::end_with_supervisor();
     #[cfg(all(windows, target_arch = "x86_64"))]
     super::fault::install();
     #[cfg(unix)]

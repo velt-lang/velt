@@ -1,6 +1,6 @@
 //! Windows: program versions run in a job object that kills them when the supervisor's handle
 //! to it closes, i.e. when `velt dev` exits in any way (Ctrl-C, closing the console, being
-//! killed). Unix gets the same from the terminal's process group.
+//! killed). On Unix a host looks after that itself (`orphan`).
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::process::Child;

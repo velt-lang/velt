@@ -235,23 +235,20 @@ fn host_reload(
     super::reload_with(session, &opts, flags, carried, |_| load)
 }
 
-/// A version that fails after lowering (a C library that does not load) never ran: the next
-/// version is compared with the running one, not with it (#2653). Here the failed version
-/// starts counting `Node`, and the fixed one that follows must restart.
-#[test]
-fn a_version_that_failed_after_lowering_is_not_the_baseline() {
-    use crate::dev::handover::reload::Reloaded;
+/// A host that runs `source`.
+fn running(source: &str) -> (DevSession, super::Carried) {
     let mut sess = Session::new();
     sess.counted_seed = Some(velt_vir::CountedSeed::default());
+    sess.closures_before = Some(Default::default());
     let opts = BuildOptions {
         input: PathBuf::from("main.velt"),
-        root_source: Some(UNCOUNTED.to_string()),
+        root_source: Some(source.to_string()),
         ..BuildOptions::default()
     };
     let first = driver::compile_for_jit(&mut sess, &opts).expect("v1");
     let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
     session.load(&first).expect("load");
-    let mut carried = super::Carried {
+    let carried = super::Carried {
         seed: sess.counted_seed.take(),
         own: None,
         interfaces: None,
@@ -263,8 +260,18 @@ fn a_version_that_failed_after_lowering_is_not_the_baseline() {
         kept_lowering: None,
         dev_program: None,
         ahead: Default::default(),
-        closures: Default::default(),
+        closures: sess.closures.take().unwrap_or_default(),
     };
+    (session, carried)
+}
+
+/// A version that fails after lowering (a C library that does not load) never ran: the next
+/// version is compared with the running one, not with it (#2653). Here the failed version
+/// starts counting `Node`, and the fixed one that follows must restart.
+#[test]
+fn a_version_that_failed_after_lowering_is_not_the_baseline() {
+    use crate::dev::handover::reload::Reloaded;
+    let (mut session, mut carried) = running(UNCOUNTED);
     let failed = host_reload(
         &mut session,
         &mut carried,
@@ -272,8 +279,37 @@ fn a_version_that_failed_after_lowering_is_not_the_baseline() {
         Err("no library".into()),
     );
     assert!(matches!(failed, Reloaded::Failed { .. }), "{failed:?}");
-    match host_reload(&mut session, &mut carried, COUNTED, Ok(())) {
-        Reloaded::Restart { reason, .. } => assert_eq!(reason, "class Node is now counted"),
+    // Nor is one that only a restart takes in, when the program goes on without it.
+    for _ in 0..2 {
+        match host_reload(&mut session, &mut carried, COUNTED, Ok(())) {
+            Reloaded::Restart { reason, .. } => assert_eq!(reason, "class Node is now counted"),
+            other => panic!("{other:?}"),
+        }
+    }
+    let back = host_reload(&mut session, &mut carried, UNCOUNTED, Ok(()));
+    assert!(matches!(back, Reloaded::Swapped { .. }), "{back:?}");
+}
+
+/// A closure that such a version doesn't have is still the running program's: put back, it is the one
+/// it was.
+#[test]
+fn a_closure_a_failed_version_lacks_keeps_its_number() {
+    use crate::dev::handover::reload::Reloaded;
+    const TWO: &str = "function made(n: number): (() => string)[] {
+  return [
+    () => `a ${n}`,
+    () => `b ${n + 1}`,
+  ];
+}
+async function main() { for (const f of made(1)) { console.log(f()); } await sleep(1); }
+";
+    let (mut session, mut carried) = running(TWO);
+    let one = TWO.replace("    () => `a ${n}`,\n", "");
+    let failed = host_reload(&mut session, &mut carried, &one, Err("no library".into()));
+    assert!(matches!(failed, Reloaded::Failed { .. }), "{failed:?}");
+    match host_reload(&mut session, &mut carried, TWO, Ok(())) {
+        Reloaded::Swapped { .. } => {}
+        Reloaded::Restart { reason, .. } => panic!("restarted: {reason}"),
         other => panic!("{other:?}"),
     }
 }
