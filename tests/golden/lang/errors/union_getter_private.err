@@ -1,0 +1,2 @@
+union_getter_private.velt:15:15: error: `q` is private
+union_getter_private.velt:27:20: error: `q` is private

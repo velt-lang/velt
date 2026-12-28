@@ -34,7 +34,7 @@ const THERE: i128 = 1;
 /// std's note that it asks for the functions.
 const ASKS: &str = "receiver";
 /// The note that a type held as `any` has any, which std reads to ask at all.
-const SOME: &str = "accessors";
+pub(super) const SOME: &str = "accessors";
 
 impl Cx<'_> {
     /// Do the `any` tables have the slot (module docs)?

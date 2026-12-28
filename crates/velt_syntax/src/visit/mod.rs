@@ -36,6 +36,37 @@ pub trait Visit<'a> {
     fn ty(&mut self, _t: &'a ast::TypeExpr) {}
 }
 
+/// Two visitors on one walk: each callback runs the first's, then the second's.
+#[derive(Default)]
+pub struct Both<A, B>(pub A, pub B);
+
+impl<'a, A: Visit<'a>, B: Visit<'a>> Visit<'a> for Both<A, B> {
+    fn item(&mut self, item: &'a ast::Item) {
+        self.0.item(item);
+        self.1.item(item);
+    }
+    fn function(&mut self, sig: &'a ast::FnSig, body: &'a ast::Block) {
+        self.0.function(sig, body);
+        self.1.function(sig, body);
+    }
+    fn stmt(&mut self, s: &'a ast::Stmt) {
+        self.0.stmt(s);
+        self.1.stmt(s);
+    }
+    fn var_decl(&mut self, v: &'a ast::VarDecl) {
+        self.0.var_decl(v);
+        self.1.var_decl(v);
+    }
+    fn expr(&mut self, e: &'a ast::Expr) {
+        self.0.expr(e);
+        self.1.expr(e);
+    }
+    fn ty(&mut self, t: &'a ast::TypeExpr) {
+        self.0.ty(t);
+        self.1.ty(t);
+    }
+}
+
 /// Calls `f` with the path of every type query (`typeof a.b`) in type `t`.
 pub fn type_queries<'a>(t: &'a ast::TypeExpr, f: &mut dyn FnMut(&'a [ast::Ident])) {
     struct Queries<'f, 'a>(&'f mut dyn FnMut(&'a [ast::Ident]));

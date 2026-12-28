@@ -1,5 +1,5 @@
-//! Narrowing of module variables (#1280, #1168): a module-level `let` (or a module `const` kept
-//! in the module state) that a condition proves non-null (`if (handler) handler();`,
+//! Narrowing of module variables (#1280, #1168): a module-level `let` or `const`
+//! that a condition proves non-null (`if (handler) handler();`,
 //! `if (!ctx) return; ctx.m()`) reads as its payload, as TypeScript narrows it.
 //!
 //! Any call may run code that reassigns a module variable (a function of its module, a
@@ -45,10 +45,11 @@ struct Left {
 }
 
 impl FnCx<'_, '_> {
-    /// The global `e` names when it is a module variable kept in the module state (a module
-    /// `let`, or a `const` evaluated once) and no local of this or an enclosing function
-    /// shadows it. `(x = v)` names `x`, as for locals (`named_local`). A constant evaluated
-    /// at each use is not: a field path of it would be a field of a temporary.
+    /// The module declaration that `e` names unless a local shadows it.
+    /// `(x = v)` names `x`, as for locals (`named_local`). Use the declaration
+    /// even for a constant evaluated at each use. A later body can make it
+    /// module state (`kept_consts::keep`), and the same field path must
+    /// narrow either way. Reads still check the value after a call.
     pub(crate) fn module_var(&mut self, e: &ast::Expr) -> Option<DefId> {
         let id = match &e.kind {
             ast::ExprKind::Ident(i) => i,
@@ -69,7 +70,8 @@ impl FnCx<'_, '_> {
         }
         crate::body::driver::ensure_global(self.cx, d);
         match &self.cx.info[d.0 as usize] {
-            DefInfo::Global(g) if g.stored => Some(d),
+            // A C variable can change independently of the program.
+            DefInfo::Global(g) if !g.src.c_const && g.src.c_global.is_none() => Some(d),
             _ => None,
         }
     }

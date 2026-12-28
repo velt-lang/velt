@@ -69,7 +69,7 @@ mod walk;
 mod walk_tests;
 mod wrappers;
 mod written_args;
-pub(crate) use wrappers::{gives_wrappers, Wrapped, Wraps};
+pub(crate) use wrappers::{gives_wrappers, Found as WrapperSource, Wrapped, Wraps};
 mod written_params;
 
 use rustc_hash::FxHashSet;

@@ -1,0 +1,35 @@
+// The same guard works with an unused writer on either side of the
+// reader, and on a constant that has no writer at all.
+type Cell = { v: number | string };
+
+const before: Cell = { v: "first" };
+function changeBefore(): void {
+  before.v = 1;
+}
+function readBefore(): void {
+  if (typeof before.v === "string") {
+    const s: string = before.v;
+    console.log(s.toUpperCase());
+  }
+}
+const after: Cell = { v: "last" };
+function readAfter(): void {
+  if (typeof after.v === "string") {
+    const s = after.v;
+    const show = () => s.toUpperCase();
+    console.log(show());
+  }
+}
+function changeAfter(): void {
+  after.v = 2;
+}
+const alone: Cell = { v: "only" };
+function readAlone(): void {
+  if (typeof alone.v === "string") {
+    console.log(alone.v.toUpperCase());
+  }
+}
+
+readBefore();
+readAfter();
+readAlone();

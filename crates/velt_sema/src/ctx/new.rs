@@ -227,6 +227,7 @@ impl<'m> Ctx<'m> {
             any_off_fns: Default::default(),
             any_kept_fns: Default::default(),
             wrapped_params: None,
+            source_facts: None,
             catch_spans: Default::default(),
             returns_caught: Default::default(),
             written_throws_fns: Default::default(),

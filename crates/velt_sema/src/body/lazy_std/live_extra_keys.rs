@@ -54,6 +54,12 @@ pub(super) fn note_demand(cx: &mut Ctx) {
     }
 }
 
+/// Do the program's objects keep a key their type lacks, as far as live code tells? Otherwise a write of one
+/// through an `any` stops.
+pub(crate) fn keeps_keys(cx: &Ctx) -> bool {
+    cx.lazy.live.present & Construct::ExtraKeys.bit() != 0
+}
+
 /// Does the program convert an `any` to object types and spread an object of a type that may keep
 /// extra keys: a view of what the `any` held?
 fn spreads_keeper(cx: &Ctx) -> bool {

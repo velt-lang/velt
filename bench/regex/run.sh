@@ -5,7 +5,8 @@
 # literal-pattern replace/test/split calls through the RegExp API), bench/regex/units.velt, and
 # each row of bench/regex/long.velt (patterns that are no literal over a subject of 100,000
 # characters, failing and succeeding) and of bench/regex/lines.velt (such patterns searched line
-# by line), and bench/regex/deep_copy.velt (deep copies of an object holding regexes). Run
+# by line), deep_copy.velt (copies of an object holding regexes), and calls.velt
+# (first and global matches with captures, one compiled pattern per loop). Run
 # compare_refs.sh first:
 #
 #   bench/compare_refs.sh BASE_REF HEAD_REF WORK_DIR
@@ -21,12 +22,12 @@ WORK=$(cd "$1" && pwd)
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=$WORK/regex
 mkdir -p "$OUT"
-cp "$HERE/literal.velt" "$HERE/units.velt" "$HERE/long.velt" "$HERE/lines.velt" "$HERE/deep_copy.velt" "$OUT/"
+cp "$HERE"/{literal,units,long,lines,deep_copy,calls}.velt "$OUT/"
 for side in base head; do
   velt="$WORK/target-$side/release/velt"
   (cd "$WORK/$side" && "$velt" build --release bench/benchmarks-game/fasta/main.velt -o "$OUT/fasta-$side" >/dev/null)
   (cd "$WORK/$side" && "$velt" build --release bench/benchmarks-game/regex-redux/main.velt -o "$OUT/redux-$side" >/dev/null)
-  for prog in literal units long lines deep_copy; do
+  for prog in literal units long lines deep_copy calls; do
     (cd "$WORK/$side" && "$velt" build --release "$OUT/$prog.velt" -o "$OUT/$prog-$side" >/dev/null)
   done
 done
@@ -42,6 +43,13 @@ for prog in redux literal units deep_copy; do
   b=$(VELT_THREADS=1 count "$OUT/$prog-base" < "$OUT/fasta.txt")
   h=$(VELT_THREADS=1 count "$OUT/$prog-head" < "$OUT/fasta.txt")
   row "$prog" "$b" "$h"
+done
+for method in exec match search matchG matchAll; do
+  n=5000
+  if [[ $method == matchG || $method == matchAll ]]; then n=500; fi
+  b=$(VELT_THREADS=1 count "$OUT/calls-base" "$method" 180 issue two "$n")
+  h=$(VELT_THREADS=1 count "$OUT/calls-head" "$method" 180 issue two "$n")
+  row "calls-$method" "$b" "$h"
 done
 for prog in long lines; do
   rows="0 1 2 3 4 5 6 7"

@@ -32,7 +32,7 @@ import {
 } from "velt/text/regex/exec_calls";
 import { CURSOR, REPLACE_CALLING } from "velt/text/regex/keys";
 import { past, textOf } from "velt/text/regex/offsets";
-import { groupTexts, matchOf } from "velt/text/regex/match_of";
+import { groupTexts, indexOfMatch, matchOf, textsOf } from "velt/text/regex/match_of";
 import { classNameOf, RegExpInspect } from "velt/text/regex/regexp_inspect";
 import { RegExpMatch } from "velt/text/regex/regexp_match";
 import { own } from "velt/lang/intrinsics/decorators";
@@ -262,6 +262,10 @@ export class RegExp implements Pattern {
       return matchByExec(this, s);
     }
     if (!this.global) {
+      if (!this.sticky && isExactClass(this)) {
+        const list: u64 = hookCall("regex_exec", this.#cursor.block, s, 0 as u64, false);
+        return list == 0 ? null : textsOf(s, list);
+      }
       const m = this.exec(s);
       return m == null ? null : groupTexts(m);
     }
@@ -311,8 +315,7 @@ export class RegExp implements Pattern {
     if (!isExactClass(this)) {
       return searchByExec(this, s) as number;
     }
-    const m = this.execAt(s, 0);
-    return m == null ? -1 : m.index;
+    return indexOfMatch(s, hookCall("regex_exec", this.#cursor.block, s, 0 as u64, this.sticky));
   }
 
   /** JS `re[Symbol.split](s, limit)`, which `s.split(re, limit)` calls: `[]` for 0. */
@@ -420,15 +423,7 @@ export class RegExp implements Pattern {
 
   /** The texts of `split`: the pieces, each followed by its groups (`""` for one not taken). */
   private pieces(s: string, limit: usize): string[] {
-    const list: u64 = hookCall("regex_split", this.#cursor.block, s, limit as u64);
-    const n = wordsIn(list);
-    const out: string[] = arrayWithCapacity(n / 2);
-    for (let k: usize = 0; k < n; k += 2) {
-      const from = slotAt(list, k);
-      out.push(from < 0 ? "" : textOf(s, from as usize, slotAt(list, k + 1) as usize));
-    }
-    freeWords(list);
-    return out;
+    return textsOf(s, hookCall("regex_split", this.#cursor.block, s, limit as u64));
   }
 
   // The built-in `exec` of an object of a subclass: as `exec`, and for the regex a `split` is

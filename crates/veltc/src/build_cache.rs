@@ -20,6 +20,15 @@ fn open() -> Option<Cache> {
     Some(with_limit(&root()?, limit()))
 }
 
+/// Set for what works on after the command that started it, and for all that starts.
+pub(crate) const IN_BACKGROUND: &str = "VELT_IN_BACKGROUND";
+
+/// Held while this process compiles what somebody waits for (`velt_build_cache::at_work`).
+pub(crate) fn at_work() -> Option<std::fs::File> {
+    let waited_for = std::env::var_os(IN_BACKGROUND).is_none();
+    velt_build_cache::at_work(&root().filter(|_| waited_for)?)
+}
+
 /// The cache at `root` ([`root`]), kept under `limit`.
 pub fn with_limit(root: &Path, limit: u64) -> Cache {
     let cache = Cache::new(root, limit);

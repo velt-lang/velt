@@ -9,8 +9,12 @@
 //! that brings the first regular expression or takes the last away: most of what these programs use
 //! comes with it.
 
-use velt_loader::Loaded;
+use std::collections::HashSet;
+
+use velt_loader::{Loaded, OwnUses};
 use velt_syntax::ast;
+
+use super::Session;
 
 /// How many functions of std a build looks at whole, and leaves to the unit, at least for the unit to
 /// save more than reading it takes. Builds after an edit by the clock (#7066), whole and by the unit
@@ -31,27 +35,33 @@ pub(super) struct Used {
     /// How many of its functions, as the way `by_unit` or whole counts them.
     pub(super) functions: usize,
     pub(super) by_unit: bool,
+    /// It has the executor's own modules, not its hooks alone: one that waits for work on the blocking
+    /// pool (`await readFile(…)`) or for a process. A whole build or check loads them all, 45,000 lines, though such a program uses few of their functions. Builds after an edit in
+    /// millions of instructions, whole and by the unit: `readFile` 845 and 678, `writeFile` 777 and
+    /// 622, `readDir` 832 and 658, where those of other programs with as many functions cost less
+    /// whole (`readFileSync` 609 and 587, `existsSync` 476 and 535, hello world 264 and 457; #7066).
+    pub(super) executor: bool,
     /// What [`uses_much`] and [`names_much`] said of it.
     pub(super) much: (bool, bool),
 }
 
 impl Used {
-    /// As a note has it: `w` or `u`, a `+` or `-` for each of `much`, and the number.
+    /// As a note has it: `w` or `u`, a `+` or `-` for each of `much` and for `executor`, and the number.
     pub(super) fn text(&self) -> String {
         let sign = |yes| if yes { '+' } else { '-' };
         let way = if self.by_unit { 'u' } else { 'w' };
-        let (uses, names) = (sign(self.much.0), sign(self.much.1));
-        format!("{way}{uses}{names}{}", self.functions)
+        let [uses, names, executor] = [self.much.0, self.much.1, self.executor].map(sign);
+        format!("{way}{uses}{names}{executor}{}", self.functions)
     }
 
     pub(super) fn parse(text: &str) -> Option<Used> {
-        let (marks, number) = text.split_at_checked(3)?;
+        let (marks, number) = text.split_at_checked(4)?;
         let sign = |b: u8| match b {
             b'+' => Some(true),
             b'-' => Some(false),
             _ => None,
         };
-        let &[way, uses, names] = marks.as_bytes() else {
+        let &[way, uses, names, executor] = marks.as_bytes() else {
             return None;
         };
         Some(Used {
@@ -61,6 +71,7 @@ impl Used {
                 b'w' => false,
                 _ => return None,
             },
+            executor: sign(executor)?,
             much: (sign(uses)?, sign(names)?),
         })
     }
@@ -72,44 +83,74 @@ impl Used {
             false => FEW_FOR_BUILD,
         };
         let (n, few) = (self.functions, if self.by_unit { by_unit } else { whole });
-        (n < few).then(|| format!("its last check used {n} functions of std, fewer than {few}"))
+        (n < few && !self.executor)
+            .then(|| format!("its last check used {n} functions of std, fewer than {few}"))
     }
+}
+
+/// Has the check of `sess`, a whole one, loaded the executor's own modules ([`Used::executor`]), whose
+/// code a debug build takes from the prebuilt object (velt_common `prebuilt::private`)?
+pub(super) fn executor_loaded(sess: &Session) -> bool {
+    use velt_common::std_hooks::prebuilt;
+    let own = prebuilt::private(prebuilt::EXECUTOR);
+    // By the name first: comparing each file's path with each module's was 5 % of hello world's build.
+    let name = |m: &&'static str| m.rsplit('/').next().map(std::ffi::OsStr::new);
+    let names: HashSet<&std::ffi::OsStr> = own.iter().filter_map(name).collect();
+    let of_it = |f: &velt_common::SourceFile| {
+        !f.is_unread()
+            && f.path.file_stem().is_some_and(|n| names.contains(n))
+            && own.iter().any(|m| f.path.with_extension("").ends_with(m))
+    };
+    (sess.std_files.iter()).any(|&f| of_it(sess.sm.get(f)))
 }
 
 /// Has the code of `loaded` outside std what brings many functions of std into every program that
 /// has it: a regular expression, or for a build, which takes in what a check knows without looking,
 /// `JSON.parse` or `JSON.stringify`?
 pub(super) fn uses_much(check_only: bool, loaded: &Loaded) -> bool {
-    struct Much {
-        json: bool,
-        found: bool,
-    }
-    impl<'a> velt_syntax::visit::Visit<'a> for Much {
+    let uses = own_uses(loaded);
+    uses.regex || !check_only && uses.json
+}
+
+/// What the code of `loaded` outside std has, looked for once.
+pub(super) fn own_uses(loaded: &Loaded) -> OwnUses {
+    let own = loaded.modules.iter().filter(|m| !m.is_std);
+    *(loaded.own.uses).get_or_init(|| uses_of(own.map(|m| &*m.ast)))
+}
+
+/// What `modules` have.
+fn uses_of<'m>(modules: impl Iterator<Item = &'m ast::Module>) -> OwnUses {
+    struct Find(OwnUses);
+    impl<'a> velt_syntax::visit::Visit<'a> for Find {
+        fn item(&mut self, item: &'a ast::Item) {
+            if let ast::ItemKind::Class(c) = &item.kind {
+                let own = c.methods.iter().filter(|m| m.is_getter && !m.is_static);
+                self.0.message_getter |= own.map(|m| &m.decl).any(|d| d.sig.name.name == "message");
+            }
+        }
+        fn function(&mut self, sig: &'a ast::FnSig, _: &'a ast::Block) {
+            self.0.tasks |= sig.is_async;
+        }
         fn expr(&mut self, e: &'a ast::Expr) {
-            self.found |= match &e.kind {
+            match &e.kind {
+                ast::ExprKind::Arrow { is_async, .. } => self.0.tasks |= is_async,
                 // What the parser makes of `/ab+c/` too.
-                ast::ExprKind::New { class, .. } => match &class.kind {
-                    ast::TypeExprKind::Named { path, .. } => {
-                        matches!(path.as_slice(), [id] if id.name == "RegExp")
+                ast::ExprKind::New { class, .. } => {
+                    if let ast::TypeExprKind::Named { path, .. } = &class.kind {
+                        self.0.regex |= matches!(path.as_slice(), [id] if id.name == "RegExp");
                     }
-                    _ => false,
-                },
-                ast::ExprKind::Member { object, prop, .. } if self.json => {
-                    matches!(&object.kind, ast::ExprKind::Ident(id) if id.name == "JSON")
-                        && matches!(&*prop.name, "parse" | "stringify")
                 }
-                _ => false,
-            };
+                ast::ExprKind::Member { object, prop, .. } => {
+                    self.0.json |= matches!(&object.kind, ast::ExprKind::Ident(id) if id.name == "JSON")
+                        && matches!(&*prop.name, "parse" | "stringify");
+                }
+                _ => {}
+            }
         }
     }
-    let mut much = Much {
-        json: !check_only,
-        found: false,
-    };
-    for m in loaded.modules.iter().filter(|m| !m.is_std) {
-        velt_syntax::visit::walk_module(&m.ast, &mut much);
-    }
-    much.found
+    let mut find = Find(OwnUses::default());
+    modules.for_each(|m| velt_syntax::visit::walk_module(m, &mut find));
+    find.0
 }
 
 /// [`uses_much`] by the `text` of the program's root file alone. A `/` where a value starts, and no

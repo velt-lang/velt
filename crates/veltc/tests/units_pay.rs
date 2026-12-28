@@ -282,6 +282,29 @@ fn how_much_of_std_a_program_uses_tells_which_way_it_goes() {
     assert_eq!(checks("edits.velt", &edits), by_unit);
 }
 
+/// A build finds the executor's own modules in a program that reads a file on the blocking pool,
+/// whole as by the unit, and none in one that prints: the next build goes by it.
+#[test]
+fn either_way_a_build_finds_the_executor_s_own_modules() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let build = |text: &str, by_unit: bool| {
+        std::fs::write(dir.join("main.velt"), text).unwrap();
+        let (ok, _, said) = velt(dir, "cache", &["run", "main.velt"], None);
+        assert!(ok, "{said}");
+        assert_eq!(said.contains(LOADED), by_unit, "{said}");
+        said.contains("it has the executor's own modules")
+    };
+    // The first build of a large program is a whole one.
+    let large = "// a line of a large program\n".repeat(1600);
+    let reads = "import { readFile } from \"velt/fs\";\n\
+                 console.log((await readFile(\"main.velt\")).length > 0);\n";
+    assert!(build(&format!("{large}{reads}"), false));
+    assert!(build(&format!("{large}{reads}console.log(1);\n"), true));
+    // By what the build before it used once more.
+    assert!(!build("console.log(1);\n", true));
+}
+
 /// A program whose syntax errors end the build is loaded once: std's unit has nothing to give it.
 #[test]
 fn a_program_with_syntax_errors_is_loaded_once() {

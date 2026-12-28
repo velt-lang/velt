@@ -42,3 +42,22 @@ fn a_class_method_of_the_name_is_no_extension_method() {
          function main() { const p = new Pair<number, number>(1, 2); console.log(p.m()); }",
     );
 }
+
+/// Which blocks apply to a type is kept from call to call, but not where a type parameter's bounds
+/// decide: the `T[]` of a function with a bound has the method, that of one without has not.
+#[test]
+fn a_block_with_a_bound_applies_by_each_functions_own_type_parameter() {
+    let block = "interface Named { name: string }
+extend<T extends Named> T[] { firstName(): string { return this[0]!.name; } }";
+    let bound = "function f<T extends Named>(xs: T[]): string { return xs.firstName(); }";
+    let free = "function g<T>(xs: T[]): string { return xs.firstName(); }";
+    ok_src(&format!("{block}\n{bound}\nfunction main() {{}}"));
+    for both in [[bound, free], [free, bound]] {
+        let errors = err_src(&format!(
+            "{block}\n{}\nfunction main() {{}}",
+            both.join("\n")
+        ));
+        let none = "no method named `firstName` found for type `T[]`";
+        assert_eq!(errors.matches(none).count(), 1, "{errors}");
+    }
+}

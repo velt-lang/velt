@@ -434,8 +434,8 @@ pub(crate) struct Ctx<'m> {
     /// The closures with a call through `any` whose error their function type can't take
     /// (`Frame::any_calls_kept`), which ends the program there (`throws::any_missed`).
     pub any_kept_fns: FxHashSet<DefId>,
-    /// The functions of the program that may give back a wrapper (`throws::wrappers`).
-    pub wrapped_params: Option<std::rc::Rc<crate::throws::Wrapped>>,
+    pub wrapped_params: Option<std::rc::Rc<crate::throws::Wrapped>>, // `throws::wrappers`.
+    pub(crate) source_facts: Option<crate::source_facts::SourceFacts>, // One walk's answers.
     /// Where the `catch` clauses checked are, but for std's.
     pub catch_spans: FxHashSet<Span>,
     /// Functions without a written result that return a caught error (`thrown_values.rs`).

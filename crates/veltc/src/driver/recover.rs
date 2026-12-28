@@ -84,7 +84,7 @@ fn check_recovering_once(
         // One with errors took its rounds as any other.
         let ended = matches!(checked, Ok(()) | Err(BuildError::Diagnostics));
         if let (Some(rounds), true) = (rounds, ended) {
-            rounds.note(opts, checked.is_ok());
+            rounds.note(sess, opts, checked.is_ok());
         }
         return Ok((loaded, checked, vec![]));
     }

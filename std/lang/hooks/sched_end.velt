@@ -50,6 +50,7 @@ import * as q from "./sched_queue";
 import * as sl from "./sched_sleep";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
+import { withoutColumn } from "./source_site";
 
 /** How long a due `unref()`'d timer waits for the worker to park, in nanoseconds. */
 const PATIENCE: u64 = 1000000000;
@@ -333,24 +334,8 @@ function unfinished(e: usize): never {
   }
   // SAFETY: the slot holds a string (the flag says so); the process ends after this.
   const site = unsafe { slotTake<string>(e + t.E_TLA) };
-  // `path:line:col`: Node names the line.
-  let at = site;
-  const colon = site.lastIndexOf(":");
-  if (colon > 0 && ((colon + 1) as usize) < site.length && allDigits(site.slice(colon + 1))) {
-    at = site.slice(0, colon);
-  }
-  console.error(`Warning: Detected unsettled top-level await at ${at}`);
+  console.error(`Warning: Detected unsettled top-level await at ${withoutColumn(site)}`);
   process.exit(13);
-}
-
-/** Is every character of `s` a digit? (`for of` walks a string's bytes: no position, #2816.) */
-function allDigits(s: string): bool {
-  for (const c of s) {
-    if (c < "0" || c > "9") {
-      return false;
-    }
-  }
-  return true;
 }
 
 /** Wakes the due unref()'d timers waiting for a park; each asks again. */

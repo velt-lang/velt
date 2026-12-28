@@ -42,7 +42,7 @@ use velt_sema::units_say;
 const LOCK: &str = "making.lock";
 
 /// A maker ends itself after this long.
-pub(super) const TIME_LIMIT: Duration = Duration::from_secs(5 * 60);
+pub(crate) const TIME_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// How long a mark that says a maker was started keeps others from starting: it has ended by then.
 const STARTED_FOR: Duration = Duration::from_secs(10 * 60);
@@ -141,7 +141,9 @@ pub(crate) fn start_wanted() {
     }
 }
 
-fn start(unit: &Wanted) -> Result<(), String> {
+/// May this velt start another in the background, for a unit or for packages (`commands::warm_packages`)?
+/// Else why not.
+pub(crate) fn may_start() -> Result<(), String> {
     if !crate::commands::warm::wanted_in_background() {
         return Err("$CI is set, or $VELT_CACHE_WARM is off".into());
     }
@@ -151,9 +153,14 @@ fn start(unit: &Wanted) -> Result<(), String> {
         return Err("$VELT_BUILD_CACHE is set, and $VELT_CACHE_WARM is not `on`".into());
     }
     super::units_memory::enough()?;
-    if !asked {
-        super::units_power::on_mains()?;
+    match asked {
+        true => Ok(()),
+        false => super::units_power::on_mains(),
     }
+}
+
+fn start(unit: &Wanted) -> Result<(), String> {
+    may_start()?;
     let exe = std::env::current_exe().map_err(|e| format!("cannot find this velt: {e}"))?;
     let dir = unit.mark.dir()?;
     // The build cache knows its own directories by their names.
@@ -175,7 +182,10 @@ fn start(unit: &Wanted) -> Result<(), String> {
     let mut cmd = Command::new(exe);
     // With `VELT_UNITS=2` no packages go into the unit unless that is said, and this command may go by
     // the default (velt_sema `units::at`).
-    let packages = set("VELT_UNITS_PACKAGES").unwrap_or_else(|| "1".into());
+    let packages = std::env::var("VELT_UNITS_PACKAGES")
+        .ok()
+        .filter(|v| !v.is_empty());
+    let packages = packages.unwrap_or_else(|| "1".into());
     cmd.args(&unit.args)
         .env("VELT_UNITS", "2")
         .env("VELT_UNITS_PACKAGES", packages)

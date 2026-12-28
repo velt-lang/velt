@@ -1,0 +1,30 @@
+// velt/lang/hooks (internal): a place in the source as the compiler writes it, `path:line:col`.
+
+import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
+
+const COLON: u8 = 58;
+const ZERO: u8 = 48;
+const NINE: u8 = 57;
+
+/**
+ * `site` without its last `:` and the digits after it: `path:line`, what Node names. As it is when
+ * it doesn't end so. By its bytes, all of these being ASCII: every program that awaits holds this,
+ * and `lastIndexOf` would bring the whole text search into it (#7066).
+ */
+export function withoutColumn(site: string): string {
+  const end = strByteLen(site) as u64;
+  let at = end;
+  while (at > 0) {
+    const c = strByteAt(site, at - 1);
+    if (c < ZERO || c > NINE) {
+      break;
+    }
+    at--;
+  }
+  // A digit, the colon, and something before it.
+  if (at === end || at < 2 || strByteAt(site, at - 1) !== COLON) {
+    return site;
+  }
+  return byteSlice(site, 0, at - 1, UNCOUNTED);
+}
