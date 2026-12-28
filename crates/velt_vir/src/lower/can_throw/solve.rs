@@ -83,8 +83,10 @@ pub(super) struct Solver<'p, 't> {
     pub(super) proxies: bool,
     /// And a handler that may have a trap (`has_trap`)?
     pub(super) trapped: bool,
-    /// Does the program make a proxy whose handler std writes (`makes_handler`)?
+    /// Does the program make a proxy whose handler std writes (`traps::handler_by_std`)?
     pub(super) any_handler: bool,
+    /// Does the program make a proxy itself ([`scan::Scan::makes_proxy`])?
+    pub(super) makes_proxy: bool,
     /// Does std run accessors on another object than their own (`Intrinsic::AnyAccessor`)?
     pub(super) asks_accessors: bool,
     pub(super) makers: Makers,
@@ -140,6 +142,7 @@ impl<'p, 't> Solver<'p, 't> {
                 .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
             trapped: false,
             any_handler: false,
+            makes_proxy: false,
             asks_accessors: false,
             makers: Makers::of(p),
             then: FxHashMap::default(),
@@ -227,7 +230,6 @@ impl<'p, 't> Solver<'p, 't> {
                     if missed.contains(&d) {
                         found.push(Source::Always);
                     }
-                    self.any_handler |= !is_std(&f.name) && self.makes_handler(&found);
                     if f.is_async || f.is_generator {
                         // Its errors are its promise's or its generator's, whose types say so.
                         self.fixed.insert(d);
@@ -271,11 +273,11 @@ impl<'p, 't> Solver<'p, 't> {
                         }
                         // (One body is every instance's of a shape: shape/mod.rs.)
                         if self.shapes && super::super::shape::shares(&f.name) {
-                            // (No instance's, in a program where no array's view throws.)
-                            found.retain(|s| self.traps || !matches!(s, Source::Viewed(_)));
+                            let any = self.types.intern(TyKind::Error);
+                            let all = self.types.intern(TyKind::Array(any));
                             for s in &mut found {
                                 match s {
-                                    Source::Viewed(_) => *s = Source::Getter,
+                                    Source::Viewed(_) => *s = Source::Viewed(all),
                                     Source::Refused(_) => *s = Source::Always,
                                     _ => {}
                                 }
@@ -376,6 +378,12 @@ impl<'p, 't> Solver<'p, 't> {
         });
         read(&mut w);
         self.asks_accessors |= w.asks_accessors;
+        if matches!(of, Node::Fn(d) if matches!(self.p.def(d), Def::Fn(f) if is_std(&f.name))) {
+            // (std's own are views of objects, or run what a caller gives.)
+            w.makes_proxy = None;
+        }
+        self.makes_proxy |= w.makes_proxy.is_some();
+        self.any_handler |= w.makes_proxy == Some(true);
         let (made, closures, found) = (w.made, w.closures, w.found);
         self.out.plain.extend(w.addresses);
         self.walked.extend(w.walked.map(|w| (of, w)));
@@ -745,7 +753,7 @@ impl<'p, 't> Solver<'p, 't> {
             );
         }
         self.finish_traps();
-        self.out.arrays = self.traps && self.yes.contains(&Node::Getter);
+        self.out.arrays = self.array_views_throw() && self.yes.contains(&Node::Getter);
         self.out.records = !self.records.is_empty() && self.yes.contains(&Node::Getter);
         self.out.texts = self.yes.contains(&Node::Text);
         for d in self.out.plain.clone() {

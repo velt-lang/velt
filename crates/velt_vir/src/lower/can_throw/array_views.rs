@@ -117,6 +117,13 @@ fn named(p: Defs<'_>, types: &TyTable, e: TyId, depth: u32) -> Option<String> {
 const DEPTH: u32 = 4;
 
 impl Solver<'_, '_> {
+    /// May an operation on an array that is a view run code that throws: a trap of a proxy the program
+    /// makes? std makes some itself, its views of objects, and never for an array. (Known once every
+    /// body is read.)
+    pub(super) fn array_views_throw(&self) -> bool {
+        self.traps && (self.makes_proxy || self.any_handler)
+    }
+
     /// What the stable sort of an array that is a view may throw besides (array_view_ops.rs
     /// `view_sort_branch`), for the sort's own type parameter: where no array of the type is a view it
     /// has no such branch.

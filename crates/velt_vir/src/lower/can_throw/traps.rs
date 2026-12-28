@@ -7,8 +7,24 @@ use velt_sema::hir::{self, Def, DefId, TyId, TyKind};
 
 use super::solve::{is_std, Node, Solver};
 use super::types::{alike, fill, Binds};
-use super::{may_throw, Made, Source};
+use super::{may_throw, Made};
 use crate::lower::any_proxy::PRELUDE_PROXY;
+
+/// Does the function `name` make a proxy whose traps are std's and run what the program gives: of a
+/// handler that is an `any`, or of an object literal with an accessor whose key is known only at run
+/// time (std/lang/hooks/proxy_literal.velt)?
+pub(super) fn handler_by_std(name: &str) -> bool {
+    const MAKERS: [&str; 2] = [
+        velt_common::std_item!(lang_hooks_proxy, "proxyNewAny"),
+        velt_common::std_item!(lang_hooks_proxy_literal, "literalObject"),
+    ];
+    MAKERS.iter().any(|m| name.starts_with(m))
+}
+
+/// Is `name` the constructor of proxies?
+pub(super) fn is_proxy_ctor(name: &str) -> bool {
+    name.strip_prefix(PRELUDE_PROXY) == Some(".constructor")
+}
 
 impl Solver<'_, '_> {
     /// May a handler of the program have a trap: does it make a function of the type of one, or a
@@ -17,6 +33,9 @@ impl Solver<'_, '_> {
     pub(super) fn has_trap(&mut self, named: &[&str]) -> bool {
         if self.any_handler {
             return true;
+        }
+        if !self.makes_proxy {
+            return false;
         }
         let p = self.p;
         let fields = |t: TyId| match p.types.kind(t) {
@@ -68,21 +87,6 @@ impl Solver<'_, '_> {
                 && (self.yes.contains(&Node::Fn(m.def)) || self.by.contains_key(&Node::Fn(m.def)))
         });
         self.out.traps = accessor || self.trapped && self.has_trap(&["get", "set"]);
-    }
-
-    /// Do the calls among `found`, of a function of the program, make a proxy whose traps are std's and
-    /// run what the program gives: of a handler that is an `any`, or of an object literal with an
-    /// accessor whose key is known only at run time (std/lang/hooks/proxy_literal.velt)?
-    pub(super) fn makes_handler(&self, found: &[Source]) -> bool {
-        const MAKERS: [&str; 2] = [
-            velt_common::std_item!(lang_hooks_proxy, "proxyNewAny"),
-            velt_common::std_item!(lang_hooks_proxy_literal, "literalObject"),
-        ];
-        let makes = |d: DefId| match self.p.def(d) {
-            Def::Fn(g) => MAKERS.iter().any(|m| g.name.starts_with(m)),
-            _ => false,
-        };
-        (found.iter()).any(|s| matches!(s, Source::Fn(d, _) if makes(*d)))
     }
 
     /// The members std or lowering's own code runs for whoever asks: the getters an `any` can hold

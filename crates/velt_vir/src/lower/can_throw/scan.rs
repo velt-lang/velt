@@ -68,6 +68,8 @@ pub(super) struct Scan<'p, 'v> {
     pub ctor: bool,
     /// Does it ask for an accessor as a function (`Intrinsic::AnyAccessor`)?
     pub asks_accessors: bool,
+    /// Does it make a proxy, and one whose handler std writes ([`handler_by_std`])?
+    pub makes_proxy: Option<bool>,
     /// The body's variables, where it is a function's.
     pub locals: &'p [LocalDef],
     /// What a `==` of an `any` may call, which velt_sema counts as nothing: std's `anyLooseEq`.
@@ -121,6 +123,7 @@ impl<'p> Scan<'p, '_> {
             traps: false,
             ctor: false,
             asks_accessors: false,
+            makes_proxy: None,
             locals: &[],
             loose_eq: None,
             arrays: None,
@@ -347,6 +350,11 @@ impl<'p> Scan<'p, '_> {
                 args.iter().for_each(|x| self.stored(x));
                 if let Def::Adt(a) = self.p.def(*def) {
                     if let Some(c) = a.ctor {
+                        // (Of a class of the program's that has none of its own too.)
+                        if matches!(self.p.def(c), Def::Fn(f) if super::traps::is_proxy_ctor(&f.name))
+                        {
+                            self.makes_proxy.get_or_insert(false);
+                        }
                         // An inherited one has the base's arguments: asked for any.
                         let own = matches!(self.p.def(c), Def::Fn(f) if f.self_ty.is_some_and(
                             |t| matches!(self.p.types.kind(t), TyKind::Adt(o, _) if o == def)));
@@ -406,9 +414,8 @@ impl<'p> Scan<'p, '_> {
         if !list || !viewed.may(self.p, types, t) {
             return None;
         }
-        let own = types.may_mention(t, Mentions::PARAM);
         Some(match types.kind(t) {
-            TyKind::Array(_) if own => Source::Viewed(t),
+            TyKind::Array(_) => Source::Viewed(t),
             _ => Source::Getter,
         })
     }
@@ -565,6 +572,11 @@ impl<'p> Scan<'p, '_> {
             Callee::Def(d, targs) => {
                 self.arguments(self.p.def(*d), args);
                 if let Def::Fn(f) = self.p.def(*d) {
+                    if super::traps::handler_by_std(&f.name) {
+                        self.makes_proxy = Some(true);
+                    } else if super::traps::is_proxy_ctor(&f.name) {
+                        self.makes_proxy.get_or_insert(false);
+                    }
                     // Lowered here where an element may have no text (template/symbol_join.rs).
                     let refuses = args
                         .first()
