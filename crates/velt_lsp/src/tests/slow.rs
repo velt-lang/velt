@@ -129,6 +129,43 @@ fn slow_diagnostics_follow_the_document_s_own() {
     client.shutdown();
 }
 
+/// A letter typed within what a job found: it stays till the next job has ended, which may find it again.
+#[test]
+fn what_a_job_found_stays_while_it_is_edited() {
+    let (go, go_rx) = channel();
+    let (started_tx, started) = channel();
+    let loader = SlowLoader {
+        go: Arc::new(Mutex::new(go_rx)),
+        started: Mutex::new(started_tx),
+    };
+    let mut client = Client::start_on(json!({ "capabilities": {} }), loader);
+    let doc = uri("slow_within.velt");
+    let text = "function main() {\n  // slow\n}\n";
+    client.open(&doc, text);
+    assert_eq!(messages(&client.diagnostics(&doc)), [""; 0]);
+    started.recv().unwrap();
+    go.send(()).unwrap();
+    assert_eq!(messages(&client.diagnostics(&doc)), ["slow!"]);
+    client.change(&doc, 2, &text.replace("slow", "slooow"));
+    let said = client.diagnostics(&doc);
+    assert_eq!(
+        (said["version"].clone(), messages(&said)),
+        (json!(2), vec!["slow!".to_string()])
+    );
+    let end = &said["diagnostics"][0]["range"]["end"];
+    assert_eq!(*end, json!({ "line": 1, "character": 11 }));
+    // The check of that text says nothing else; the job finds nothing.
+    started.recv().unwrap();
+    assert_eq!(client.unread(&doc), 0);
+    go.send(()).unwrap();
+    let said = client.diagnostics(&doc);
+    assert_eq!(
+        (said["version"].clone(), messages(&said)),
+        (json!(2), vec![])
+    );
+    client.shutdown();
+}
+
 /// Whether a parse on this thread runs right here, not on a thread of its own.
 fn parses_in_place() -> bool {
     let here = std::thread::current().id();
