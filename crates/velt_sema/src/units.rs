@@ -471,17 +471,6 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     if !over() {
         cx.unit_sums.trap_sites = cx.std_trap_sites();
     }
-    if std::env::var_os("VELT_LB").is_some() {
-        for (w, l) in [
-            ("held", &cx.changes_held),
-            ("lockfree", &cx.lock_free_callbacks),
-            ("viewless", &cx.viewless_callbacks),
-        ] {
-            for d in l {
-                eprintln!("SET {w} {}", cx.fn_info(*d).name);
-            }
-        }
-    }
     cx.unit_sums.any_seen = cx.object_impls.seen.clone();
     body_facts::note(cx);
     // The hooks std's own bodies asked for: a program has those of the std code it reaches. A
@@ -732,11 +721,12 @@ impl Order {
         Order { std, app, root }
     }
 
-    /// TRIAL: std's modules first and the packages' as the program's.
+    /// This order, for the packages alone, over std's finished unit: theirs as a program's modules. None is the
+    /// root, which stays one of std's, as in a unit made whole.
     pub(crate) fn over_std(self, modules: &[crate::SourceModule]) -> Order {
         let (std, app): (Vec<usize>, Vec<usize>) =
             self.std.iter().partition(|&&m| modules[m].is_std);
-        let root = app[0];
+        let root = std[0];
         Order { std, app, root }
     }
 

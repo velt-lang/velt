@@ -310,18 +310,6 @@ pub(super) fn check_let(
         uses.push(u);
     }
     let hit = uses.into_iter().find(changes)?;
-    if std::env::var_os("VELT_LB").is_some() && locals[l.0 as usize].name == "h" {
-        eprintln!(
-            "LB {text} by_value {by_value}: {} {:?} named {} place {:?} reads {:?} at {:?} hook {}",
-            hit.text,
-            hit.access,
-            hit.named,
-            hit.place,
-            arg_stores.get(&hit.span),
-            hit.span,
-            hook_reads.contains(&hit.span)
-        );
-    }
     let name = &locals[l.0 as usize].name;
     let d = changed_while_borrowed(&hit.text, hit.access, hit.span, name, &text, at);
     Some((d, by_value))

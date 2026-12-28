@@ -12,9 +12,13 @@ use super::raised::Raised;
 use crate::ctx::Ctx;
 
 static OVER: AtomicBool = AtomicBool::new(false);
+/// One was made in this process, or refused: another isn't tried.
+static TRIED: AtomicBool = AtomicBool::new(false);
 static REFUSED: AtomicBool = AtomicBool::new(false);
 /// How many entries each list of std's own unit has.
 static STD: Mutex<Vec<(String, usize)>> = Mutex::new(vec![]);
+/// What the packages changed of std that isn't known to be carried over ([`unknown`]).
+static RAISED: Mutex<Vec<&'static str>> = Mutex::new(vec![]);
 
 /// The lists that a unit made over std's was found to have as one made whole: compared with entries in both.
 /// A unit with entries in any other list is made whole.
@@ -48,9 +52,11 @@ pub(crate) fn forced() -> bool {
     std::env::var_os("VELT_UNITS_OVER").is_some_and(|v| v == "force")
 }
 
-/// May one begin? Not where these packages were found not to be served.
+/// May one begin? By the process that makes the unit alone (`units::made`): one that goes on with a program
+/// would have to load what it made.
 pub(crate) fn wanted() -> bool {
-    std::env::var_os("VELT_UNITS_OVER").is_some() && !REFUSED.load(Relaxed)
+    let makes = super::made::makes_only_packages() && std::env::var_os("VELT_UNITS_OVER").is_some();
+    (makes || forced()) && !TRIED.load(Relaxed)
 }
 
 /// Is the unit with a program's packages, if this process makes one, to be made over std's own?
@@ -60,6 +66,7 @@ pub fn units_over_wanted() -> bool {
 
 pub(crate) fn begin() {
     OVER.store(true, Relaxed);
+    TRIED.store(true, Relaxed);
 }
 
 /// Std's own unit is loaded, as `cx`.
@@ -75,19 +82,36 @@ pub(crate) fn refuse(why: &str) {
     REFUSED.store(true, Relaxed);
 }
 
-/// Ends a check over std's unit. Was it refused, so that all is to be checked again?
+/// Ends a check over std's unit. Is all to be checked again: the packages because this way doesn't serve them,
+/// or the program, which starts from the unit there is now? (Packages that can't be in one at all are
+/// taken out by whoever asked for the check, `at::again`.)
 pub(crate) fn end() -> bool {
-    OVER.swap(false, Relaxed) && REFUSED.load(Relaxed)
+    let refused = REFUSED.swap(false, Relaxed);
+    let more = refused || !super::made::makes_only_packages();
+    OVER.swap(false, Relaxed) && more && !super::at::again()
+}
+
+/// The packages are checked: from here on their passes write std's definitions too, as after the check of a program
+/// (`crate::analysis`), and what they raised of std is written first (`units::raised`).
+pub(crate) fn write_raised(cx: &mut Ctx) {
+    let kinds: Vec<&'static str> = (unknown(&cx.unit_sums.raised).into_iter())
+        .filter(|(_, n)| *n > 0)
+        .map(|(what, _)| what)
+        .collect();
+    *RAISED.lock().unwrap_or_else(|e| e.into_inner()) = kinds;
+    super::modes::declared_of_raised(cx);
+    cx.thaw_defs();
+    super::raised::apply(cx);
 }
 
 /// Is the unit `cx`, finished over std's, what a whole check of both makes? `Err`: why that isn't known.
-/// `raised`: what the packages raised of std.
-pub(crate) fn serves(cx: &Ctx, raised: &[(&'static str, usize)]) -> Result<(), String> {
+pub(crate) fn serves(cx: &Ctx) -> Result<(), String> {
     // Tests compare what such a unit lacks.
     if forced() {
         return Ok(());
     }
-    if let Some((what, _)) = raised.iter().find(|(_, n)| *n > 0) {
+    let raised = RAISED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(what) = raised.first() {
         return Err(format!("the packages change {what} of std"));
     }
     let known: rustc_hash::FxHashSet<&str> = KNOWN.lines().collect();

@@ -570,73 +570,56 @@ fn check_renaming(
                 Ok((cx, _, _)) => cx,
                 Err(stopped) => {
                     for d in stopped.0 .1.iter().take(5) {
-                        eprintln!("OVER stopped: {}", d.message);
+                        units::at::units_say(format_args!("OVER stopped: {}", d.message));
                     }
                     return *stopped;
                 }
             };
-            eprintln!(
+            units::at::units_say(format_args!(
                 "OVER checked {:.0} ms, {} diags, defs {}..{}",
                 t.elapsed().as_secs_f64() * 1e3,
                 cx.diags.len(),
                 cx.unit_base,
                 cx.defs.len()
-            );
+            ));
             for d in cx.diags.iter().filter(|d| d.is_error()).take(5) {
-                eprintln!("OVER error: {}", d.message);
+                units::at::units_say(format_args!("OVER error: {}", d.message));
             }
             if cx.diags.iter().any(|d| d.is_error()) {
                 units::over::refuse("they have errors");
                 return ((None, vec![]), Default::default());
             }
+            // What a unit made whole says of them counts: this one may know less.
             if let Some(what) = units::fit::unknown_to_packages(&cx, &assumed.borrow()) {
-                units::at::refuse_packages(format_args!("one of them {what}"));
+                units::over::refuse(&format!("one of them {what}"));
+                return ((None, vec![]), Default::default());
             }
             if units::at::again() {
                 return ((None, vec![]), Default::default());
             }
             let t = std::time::Instant::now();
-            let r = &cx.unit_sums.raised;
-            eprintln!("OVER raised: fns {} slots {} throws {} demoted {} vtables {} added {} fills {} fixed {} shares {} callers {} | glue {}", r.fns.len(), r.slots.len(), r.throws.len(), r.demoted.len(), r.vtables.len(), r.added.len(), r.added_fills.len(), r.fixed.len(), r.shares.len(), r.callers.len(), cx.unit_glue.len());
-            for d in r
-                .fns
-                .keys()
-                .chain(r.throws.keys())
-                .chain(r.callers.iter())
-                .take(12)
-            {
-                eprintln!("OVER raised {}", cx.fn_info(*d).name);
-            }
-            for d in r.slots.keys().take(12) {
-                eprintln!(
-                    "OVER raised slot {}.{}",
-                    cx.iface(d.0).map_or("?".into(), |i| i.name.clone()),
-                    d.1
-                );
-            }
-            for d in cx.unit_glue.iter().take(12) {
-                eprintln!("OVER glue {}", cx.fn_info(*d).name);
-            }
-            let raised = units::over::unknown(&cx.unit_sums.raised);
-            units::modes::declared_of_raised(&mut cx);
-            cx.thaw_defs();
-            units::raised::apply(&mut cx);
             cx.units_stage = units::Stage::Std;
             cx.forget_over();
             units::finish_std(&mut cx);
-            eprintln!("OVER finished {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
+            units::at::units_say(format_args!(
+                "OVER finished {:.0} ms",
+                t.elapsed().as_secs_f64() * 1e3
+            ));
             let t = std::time::Instant::now();
             if units::disk::direct_writes_differ(&cx, &brands) {
                 units::made::refuse("the program writes a member std reads".into());
                 return ((None, vec![]), Default::default());
             }
-            if let Err(why) = units::over::serves(&cx, &raised) {
+            if let Err(why) = units::over::serves(&cx) {
                 units::over::refuse(&why);
                 return ((None, vec![]), Default::default());
             }
             dump_unit(&cx);
             units::disk::save(all, &cx);
-            eprintln!("OVER saved {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
+            units::at::units_say(format_args!(
+                "OVER saved {:.0} ms",
+                t.elapsed().as_secs_f64() * 1e3
+            ));
             return ((None, vec![]), Default::default());
         }
         // The program itself is nobody's to check now, nor its generators to run.

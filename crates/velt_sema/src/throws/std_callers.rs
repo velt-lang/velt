@@ -70,13 +70,6 @@ impl Ctx<'_> {
             if self.join_errors(given, now) == given {
                 continue;
             }
-            if std::env::var_os("VELT_LB").is_some() {
-                let g = match &src {
-                    ThrowSrc::Call(g, ..) => Some(*g),
-                    _ => None,
-                };
-                eprintln!("GROWN {} src {:?} {:?} given {:?} now {:?} | glue {:?} unit {:?} now {:?} raised {:?}", self.fn_info(d).name, src, g.map(|g| self.fn_info(g).name.clone()), given.map(|t| self.display(t)), now.map(|t| self.display(t)), g.map(|g| self.unit_glue.contains(&g)), g.map(|g| unit_throws(self, g)), g.map(|g| self.fn_throws(g)), g.map(|g| self.unit_sums.raised.throws.get(&g).copied()));
-            }
             self.fn_sites.grew |= self.fn_sites.found.std_catches.insert(d);
         }
     }

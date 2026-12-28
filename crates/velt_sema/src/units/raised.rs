@@ -220,15 +220,6 @@ impl Ctx<'_> {
     /// Function `d`'s final throws are `t`: written, or kept when `d` is frozen.
     pub(crate) fn raise_throws(&mut self, d: DefId, t: Option<TyId>) {
         if self.is_frozen(d) {
-            if std::env::var_os("VELT_LB").is_some() {
-                let show = |t: Option<TyId>| t.map_or("-".to_string(), |t| self.display(t));
-                eprintln!(
-                    "RAISE {}: {} -> {}",
-                    self.fn_info(d).name,
-                    show(self.fn_throws(d)),
-                    show(t)
-                );
-            }
             self.unit_sums.raised.throws.insert(d, t);
             return;
         }

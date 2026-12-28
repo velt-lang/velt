@@ -22,11 +22,6 @@ impl Ctx<'_> {
             .copied()
             .collect();
         out.sort_by_key(|(s, t)| (s.file.0, s.lo, t.0));
-        if std::env::var_os("VELT_LB").is_some() {
-            for (s, t) in &out {
-                eprintln!("TRAP {s:?} {}", self.display(*t));
-            }
-        }
         out
     }
 
