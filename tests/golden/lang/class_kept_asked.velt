@@ -1,0 +1,13 @@
+// Questions about the class of a value: its keys, in, hasOwn.
+
+class Shape {
+  static made = 3;
+  static twice(xs: number[]): number {
+    return xs.length * 2;
+  }
+  constructor(public n: number) {}
+}
+
+const o: any = new Shape(1);
+console.log(o.constructor === Shape);
+console.log("made" in o.constructor, Object.hasOwn(o.constructor, "twice"), Object.keys(o.constructor).join());

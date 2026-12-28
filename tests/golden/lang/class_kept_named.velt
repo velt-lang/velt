@@ -1,0 +1,66 @@
+// Classes named where any value is taken. One is only compared; each other one is also kept in one way,
+// and what is read back has the static members.
+class Compared {
+  static made = 1;
+}
+class Key {
+  static made = 2;
+}
+class Element {
+  static made = 3;
+}
+class Field {
+  static made = 4;
+}
+class Passed {
+  static made = 5;
+}
+class Returned {
+  static made = 6;
+}
+class Constant {
+  static made = 7;
+}
+class Chosen {
+  static made = 8;
+}
+class Value {
+  static made = 9;
+}
+class Default {
+  static made = 10;
+}
+class Held {
+  static made = 11;
+  static self: any = Held;
+}
+
+const o: any = new Compared();
+const at: any = new Map<string, number>();
+console.log(o.constructor === Compared, at.constructor === Compared);
+
+const keys: Map<any, number> = new Map([[Key as any, 1]]);
+for (const k of keys.keys()) {
+  console.log(k.made);
+}
+const list: any[] = [Element];
+console.log(list[0].made);
+const row: { of: any } = { of: Field };
+console.log(row.of.made);
+const show = (k: any): void => console.log(k.made);
+show(Passed);
+const give = (): any => Returned;
+console.log(give().made);
+const constant: any = Constant;
+console.log(constant === Constant, constant.made);
+const chosen: any = at.size === 0 ? Chosen : null;
+console.log(chosen.made);
+const table: Record<string, any> = { value: Value };
+for (const v of Object.values(table)) {
+  console.log(v.made);
+}
+function byDefault(k: any = Default): number {
+  return k.made;
+}
+console.log(byDefault());
+console.log(Held.self.made);
