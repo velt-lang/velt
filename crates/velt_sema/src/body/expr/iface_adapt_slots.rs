@@ -192,17 +192,6 @@ pub(super) fn adapter_method(
         .collect();
     let ret = cx.subst(s.ret, &targs);
     let ret_from = cx.subst(s.ret, &fargs);
-    // The adapter can be the only caller of the wrapped method at these arguments.
-    // For `number | U` at `U = string`, lowering would then use the template's number
-    // tag first, unless some other module happened to spell the concrete union. Give
-    // it that union in the checker's order. The two kinds cannot overlap.
-    if s.own > 0 && ret != ret_from {
-        if let Some([a, b]) = cx.union_members(ret_from).as_deref() {
-            if *a == cx.ty.f64 && method_type_args.contains(b) {
-                cx.union_of(&[cx.ty.f64, cx.ty.str_], false, Span::DUMMY);
-            }
-        }
-    }
     // A field getter or method giving an array of interface values as a new array
     // (`adapt_array`).
     let array = cx.ty.opt_payload(ret).unwrap_or(ret);
