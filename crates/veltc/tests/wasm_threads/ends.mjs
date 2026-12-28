@@ -14,6 +14,13 @@ const say = async (what, source, options) => {
   }
 };
 
+/** A module of host functions with `text` for its factory's body. */
+const host = (text) => `data:text/javascript,export default () => { ${encodeURIComponent(text)} }`;
+await say("no reason:", module, { workers, host: host("return Promise.reject()") });
+await say("a reason:", module, { workers, host: host("throw new RangeError('the page')") });
+await say("not to be sent:", module, { workers, host: host("throw () => 1") });
+await say("exit 1:", module, { workers, host: host("process.exit(1)") });
+await say("exit 0:", module, { workers, host: host("process.exit(0)") });
 const twice = new ArrayBuffer(16);
 await say("transfer:", module, { workers, data: { twice }, transfer: [twice, twice] });
 await say("module:", new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]), { workers });

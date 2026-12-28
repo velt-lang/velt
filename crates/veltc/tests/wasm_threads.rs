@@ -203,7 +203,12 @@ fn a_run_that_fails_leaves_no_worker() {
             )
         });
         format!(
-            "transfer: DataCloneError \nmodule: TypeError \nwrite: RangeError the page's own\n\
+            "no reason: Error velt: the program could not start: its host was rejected without a \
+             reason\na reason: RangeError the page\n\
+             not to be sent: Error velt: the program could not start: () => 1\n\
+             exit 1: Error velt: a worker ended, with exit code 1, before the program did\n\
+             exit 0: Error velt: a worker ended, with exit code 0, before the program did\n\
+             transfer: DataCloneError \nmodule: TypeError \nwrite: RangeError the page's own\n\
              writes heard: 1\n{}whole: 0\n",
             wrong.concat()
         )
@@ -212,6 +217,7 @@ fn a_run_that_fails_leaves_no_worker() {
 
 /// The heap's checks, which a program of a debug-built `velt` has: what they say of each wrong use, and
 /// the count of blocks. The program is built with a copy of std that has the wrong uses in it.
+#[cfg(debug_assertions)]
 #[test]
 fn the_heap_finds_a_wrong_use_of_a_block() {
     if let Some(missing) = wasm_tools::missing_tools("wasm32-unknown-unknown", "node") {

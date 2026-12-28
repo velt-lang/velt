@@ -55,6 +55,7 @@ export async function runVelt(source, options = {}) {
   if (shares) common.sent = new Int32Array(new SharedArrayBuffer(4));
   let printed = 0;
   let ending;
+  let told = false;
   let over = false;
   const ready = [];
   const all = [];
@@ -89,9 +90,15 @@ export async function runVelt(source, options = {}) {
           ending?.();
         }
         else if (message.begin) (ready.pop() ?? make({ prints })).postMessage(message);
-        else if (message.end) end(message.code, message.error, message.writes);
+        else if (message.end) {
+          told = true;
+          end(message.code, message.error, message.writes);
+        }
         else if (message.loaded) spare();
-      }), (error) => end(0, error));
+      }), (error) => end(0, error), (code) => {
+        // The end one told may still wait for what was printed before it.
+        if (!told) end(0, new Error(`velt: a worker ended, with exit code ${code}, before the program did`));
+      });
       all.push(w);
       w.postMessage({ ...common, ...first }, first.transfer ?? []);
       return w;
@@ -137,17 +144,21 @@ function sharedMemory() {
   }
 }
 
-/** A worker running this file; `heard` gets its messages. */
-function newWorker(heard, failed) {
+/**
+ * A worker running this file; `heard` gets its messages, `failed` its error, and `gone` the exit code
+ * of one that ended (node's; a browser tells nobody of a worker that closes itself).
+ */
+function newWorker(heard, failed, gone) {
   if (threads) {
     const w = new threads.Worker(new URL(URL_HERE));
     w.on("message", heard);
-    w.on("error", failed);
+    w.on("error", (error) => failed(error ?? new Error("velt: a worker failed")));
+    w.on("exit", gone);
     return w;
   }
   const w = new Worker(URL_HERE, { type: "module" });
   w.onmessage = (e) => heard(e.data);
-  w.onerror = (e) => failed(new Error(`velt: a worker failed: ${e.message}`));
+  w.onerror = (e) => failed(new Error(`velt: a worker failed: ${e.message ?? "it did not load"}`));
   return w;
 }
 
@@ -287,7 +298,16 @@ function listen(on, post) {
   on((message) => {
     if (message?.begin) begun(message.begin);
     else if (message?.tag === TAG) {
-      workerMain(message, post, begin).catch((error) => post({ end: true, code: 0, error }));
+      workerMain(message, post, begin).catch((reason) => {
+        // Never without an error, which would be a program that ended well.
+        const error = reason ?? new Error("velt: the program could not start: its host was rejected without a reason");
+        try {
+          post({ end: true, code: 0, error });
+        } catch {
+          // A reason no message can carry.
+          post({ end: true, code: 0, error: new Error(`velt: the program could not start: ${String(error)}`) });
+        }
+      });
     }
   });
 }

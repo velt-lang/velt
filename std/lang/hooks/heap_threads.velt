@@ -15,10 +15,11 @@ declare c("c") function memset$heap(dst: Ptr<u8> | null, c: i32, n: usize): Ptr<
 /** A block of `size` bytes (not 0) aligned to `align` (a power of two); 0 when refused. */
 @inline("always")
 export function blockAlloc(size: u64, align: u64): u64 {
-  if (MARKS) {
+  const p = place(size, align);
+  if (MARKS && p !== 0) {
     marks.count(false);
   }
-  return place(size, align);
+  return p;
 }
 
 /** `size` zero bytes (not 0) aligned to `align`; 0 when refused. */

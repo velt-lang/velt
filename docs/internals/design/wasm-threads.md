@@ -126,8 +126,10 @@ and a task that waits for a host's promise, stay on worker 0.
 - **A trap** (a stack overflow, an `unreachable`) or a worker that fails to load ends the program
   in the same way, so no page waits for ever.
 - **An error of the page**: one its `write` throws, or a start that fails (an object that can't be
-  transferred), rejects `runVelt` and stops every worker too. `workers` is a whole number from 1 to
-  256, else a `RangeError`.
+  transferred, a host module that throws or rejects, with a reason or without), rejects `runVelt`
+  and stops every worker too. So does a worker that ends before the program, in node; a browser
+  tells nobody of a worker that closes itself. `workers` is a whole number from 1 to 256, else a
+  `RangeError`.
 
 ### What is refused
 
