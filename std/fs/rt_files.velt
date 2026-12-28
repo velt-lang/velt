@@ -12,7 +12,6 @@ import { hookCall } from "velt/lang/intrinsics";
 import { checkPathArg, holdsNul } from "velt/fs/path_arg";
 import {
   cBytes,
-  errorName,
   existsAt,
   openName,
   readBytes as wholeBytes,
@@ -80,7 +79,7 @@ export async function readText(path: string): Promise<string> {
   }
   return textOf(
     await hookCall<Text>("sched_blocking_run", () => {
-      const text = fileText(openName(path), errorName(path));
+      const text = fileText(openName(path));
       return { text: text, went: went() };
     }),
   );

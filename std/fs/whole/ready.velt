@@ -28,11 +28,11 @@ export function went(): u64 {
 
 /**
  * The text of the file `name` (`openName` of its path, which holds no 0), UTF-8 with an invalid
- * sequence as U+FFFD, or its error's code and message, which name it `shown` (`errorName`). The caller
- * makes both: on Windows they rest on the working directory, whose cached text is the program's.
+ * sequence as U+FFFD, or its error's code and message. The caller makes the name: on Windows it rests
+ * on the working directory, whose cached text is the program's.
  */
-export function fileText(name: string, shown: string): string {
-  const r = textNamed(name, shown);
+export function fileText(name: string): string {
+  const r = textNamed(name);
   return r.error === null ? given(r.value) : told(r.error);
 }
 

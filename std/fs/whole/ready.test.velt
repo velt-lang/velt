@@ -1,6 +1,6 @@
 // velt/fs (tests): white-box tests of ready.velt, the call `readFile` makes, run by `velt test std/`:
 // a debug build has it from the executor's object, a release one compiles it.
-import { errorName, openName } from "#fs-whole";
+import { openName } from "#fs-whole";
 import { appendFileSync, readFile, readFileSync, rmSync, writeFileSync } from "velt/fs";
 import { platform, tmpdir } from "velt/os";
 import { describe, expect, it } from "velt/test";
@@ -17,7 +17,7 @@ import {
 const at = (name: string): string => `${tmpdir()}/velt-ready-${name}`;
 
 /** The ready read of `path`, as `readFile` calls it. */
-const fileText = (path: string): string => textNamed(openName(path), errorName(path));
+const fileText = (path: string): string => textNamed(openName(path));
 
 /** What `path`'s read rejects with. */
 async function refused(path: string): Promise<string> {

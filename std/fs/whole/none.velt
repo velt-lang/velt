@@ -26,12 +26,8 @@ export function openName(path: string): string {
   return path;
 }
 
-export function errorName(path: string): string {
-  return path;
-}
-
-export function textNamed(name: string, shown: string): Done<string> {
-  return unsupported("open", shown);
+export function textNamed(name: string): Done<string> {
+  return unsupported("open", name);
 }
 
 export function writeRange(
