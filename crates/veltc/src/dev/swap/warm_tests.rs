@@ -21,6 +21,7 @@ mod generators;
 mod lazy_return;
 mod literals;
 mod plain_tuples;
+mod quiet;
 mod readers;
 mod same_types;
 mod std_modules;

@@ -331,6 +331,32 @@ try { for (const f of fs) { console.log(f(1)); } } catch (e) { console.log(Strin
     }
 }
 
+/// `VELT_CAN_THROW=why` names the types a function was asked about for: of one that several types
+/// share (a read of a list seen through an `any`), one of them stands for them all.
+#[test]
+fn why_is_told_of_a_function_that_types_share() {
+    let dir = test_dir::TestDir::new();
+    let src = "class Spot { constructor(public x: number, public y: number) {} }
+const saved = (): any => ({ near: [[1], [2]], spots: [new Spot(1, 2)] });
+function load(from: any): number {
+  const near = from.near as u32[][];
+  const spots = from.spots as Spot[];
+  return near[1]![0]! + spots[0]!.y;
+}
+console.log(load(saved()));
+";
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "--emit", "vir"])
+        .current_dir(dir.path())
+        .env("VELT_CAN_THROW", "why")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("can_throw: load"), "{said}");
+}
+
 /// std's `vec3f` and `vec4f` tell their overloads apart with casts that never fail: neither may throw,
 /// in a program whose getters may too, so that a vector comes back in a register. As ones that may,
 /// they made functions of plain arithmetic run two thirds more instructions.

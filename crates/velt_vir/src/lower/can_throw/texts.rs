@@ -137,10 +137,22 @@ impl CanThrow {
 }
 
 impl Cx<'_> {
+    /// Is a text of a `t` one no code of the program writes, in one without proxies and views?
+    fn calm_text(&mut self, o: record::Overview<'_>, t: TyId) -> bool {
+        self.can_throw.is_none()
+            && self.with_calm(o, |_| ()).is_some()
+            && !by_object(self.hir.program(o), &self.types, t)
+    }
+
     /// May what writes the text of a `t` (`toString()`, `valueOf()`, ...) throw?
     pub(in crate::lower) fn text_throws(&mut self, t: TyId) -> bool {
         record::answer("text_throws", t, |o| {
-            (self.can_throw(o)).text(self.hir.program(o), &self.types, t)
+            let p = self.hir.program(o);
+            // (Without an object in it, and no view in the program, its type says it.)
+            if self.calm_text(o, t) {
+                return refused(p, &self.types, t);
+            }
+            (self.can_throw(o)).text(p, &self.types, t)
         })
     }
 }

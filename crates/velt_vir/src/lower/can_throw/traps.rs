@@ -28,7 +28,7 @@ pub(super) fn is_proxy_ctor(name: &str) -> bool {
 }
 
 /// The proxies code makes.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Makes {
     pub any: bool,
     /// One whose handler std writes ([`handler_by_std`]).
@@ -173,6 +173,9 @@ impl Solver<'_, '_> {
         let any_text =
             [hook_index::any_string, hook_index::any_concat_text].map(|h| HOOKS[h].qualified());
         for (i, def) in self.p.defs.iter().enumerate() {
+            if self.is_calm(DefId(i as u32)) {
+                continue;
+            }
             let texts = |f: &hir::FnDef| {
                 let name = f.name.rsplit('.').next().unwrap_or_default();
                 name == "toString" || name == "valueOf" || name.contains("toPrimitive")
@@ -181,7 +184,7 @@ impl Solver<'_, '_> {
                 self.runs(DefId(i as u32), Node::Text);
             }
             // An object in a list, or one with a `toPrimitive`, is written as an `any` holding it.
-            if matches!(def, Def::Fn(f) if any_text.contains(&f.name)) {
+            if matches!(def, Def::Fn(f) if any_text.contains(&f.name.as_str())) {
                 self.runs(DefId(i as u32), Node::Text);
             }
         }

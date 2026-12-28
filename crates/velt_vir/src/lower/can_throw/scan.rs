@@ -660,11 +660,9 @@ impl<'p> Scan<'p, '_> {
                     !own && matches!(self.p.types.kind(t), TyKind::FnPtr { .. })
                 }));
                 self.finally_throws |= matches!(i, I::GeneratorEmbed | I::YieldDelegate);
-                for a in args {
-                    // (A function pushed to a list isn't called.)
-                    if !quiet(*i) {
-                        self.called(a.ty);
-                    }
+                // (A function pushed to a list isn't called, and a generator shared runs no step.)
+                for a in args.iter().filter(|_| !quiet(*i)) {
+                    self.called(a.ty);
                     // (Nor does what makes a generator run a step of it.)
                     if !matches!(i, I::GeneratorEmbed) {
                         self.generator(a);
@@ -756,7 +754,7 @@ fn walk(p: &Program, w: &mut Walked, e: &Expr) {
 
 /// Is `i` one that throws nothing whatever its operands hold: that moves, shares, stores or prints a
 /// value, or tells what it is?
-fn quiet(i: I) -> bool {
+pub(super) fn quiet(i: I) -> bool {
     use I::*;
     matches!(
         i,

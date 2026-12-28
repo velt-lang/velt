@@ -482,8 +482,9 @@ impl PB {
         let mut out = vec![];
         for h in velt_common::std_hooks::HOOKS.iter().filter(|h| h.fallback) {
             let name = h.qualified();
-            if modules.contains(&h.module()) && !defined.contains(&name) {
-                out.push(self.add_fn(FB::new(&name, self.t.unit).build(vec![])));
+            let has = |all: &[String], n: &str| all.iter().any(|x| x == n);
+            if has(&modules, h.module()) && !has(&defined, name) {
+                out.push(self.add_fn(FB::new(name, self.t.unit).build(vec![])));
             }
         }
         out

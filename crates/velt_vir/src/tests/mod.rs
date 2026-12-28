@@ -17,6 +17,7 @@ mod c_struct_target;
 mod c_thunks;
 mod c_wasi;
 mod call_copies;
+mod can_throw_calm;
 mod can_throw_missed;
 mod catch_unwind_at;
 mod clear_keeps_buffer;
