@@ -1,0 +1,23 @@
+// check: no leaks
+// The object of a package's class is made again once an `any` is found to reach the class: what answers
+// for its static members then is code of the program too.
+import { held, kindOf, Texture } from "kit";
+
+class Own {
+  static label = "own";
+}
+
+function shown(v: any): string {
+  return `${v.constructor.label} ${kindOf(v) === v.constructor}`;
+}
+
+function main(): void {
+  held.push(Texture.create(3), new Own());
+  for (const v of held) {
+    console.log(shown(v));
+  }
+  const texture = kindOf(held[0]);
+  console.log(texture.create(4).size, texture.made, texture.twice, Texture.made);
+}
+
+main();

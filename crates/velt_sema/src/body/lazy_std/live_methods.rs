@@ -41,24 +41,19 @@ use crate::hooks;
 
 /// The methods and constructors of every class and struct, by owner. In the app's stage of a
 /// check by units, std's come from its unit's summary (reading each of its definitions would
-/// decode every one), the app's definitions added after them.
+/// decode every one), the app's definitions added after them. Those of a module loaded since the
+/// last time are added: a class of it that is live meanwhile has its constructor with it.
 fn methods<'a>(cx: &'a mut Ctx) -> &'a FxHashMap<DefId, Vec<DefId>> {
-    if cx.lazy.live.methods.is_none() {
-        let by = match cx.units_stage {
-            crate::units::Stage::App => {
-                let mut by = cx.unit_sums.methods_by_owner.clone();
-                add_methods(cx, &mut by, cx.unit_base as usize);
-                by
-            }
-            _ => by_owner(cx, 0),
-        };
-        cx.lazy.live.methods = Some(by);
-    }
-    cx.lazy
-        .live
-        .methods
-        .as_ref()
-        .expect("ICE: methods by owner")
+    let (mut by, from) = match cx.lazy.live.methods.take() {
+        Some(known) => known,
+        None if cx.units_stage == crate::units::Stage::App => {
+            (cx.unit_sums.methods_by_owner.clone(), cx.unit_base as usize)
+        }
+        None => Default::default(),
+    };
+    add_methods(cx, &mut by, from);
+    let known = (by, cx.info.len());
+    &cx.lazy.live.methods.insert(known).0
 }
 
 /// The methods and constructors of the definitions from `from` on, by owner, in definition order
