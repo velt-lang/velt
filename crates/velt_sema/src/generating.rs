@@ -201,11 +201,13 @@ pub(crate) fn program_or_demand_error(
 /// `check(budget)` on a thread with sema's stack ([`crate::SEMA_STACK_BUDGET`]), or on this thread
 /// with [`crate::FALLBACK_STACK_BUDGET`] when no thread can be made.
 pub(crate) fn on_sema_thread<T: Send>(check: impl Fn(usize) -> T + Sync) -> T {
+    use velt_common::give_up;
+    let token = give_up::token();
     std::thread::scope(|s| {
         let spawned = std::thread::Builder::new()
             .name("velt-sema".into())
             .stack_size(SEMA_STACK_BYTES)
-            .spawn_scoped(s, || check(SEMA_STACK_BUDGET));
+            .spawn_scoped(s, || give_up::go_on(token, || check(SEMA_STACK_BUDGET)));
         match spawned {
             Ok(handle) => handle
                 .join()

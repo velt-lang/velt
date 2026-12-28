@@ -4,8 +4,9 @@
 //! - supervisor → host: `reload\n`, one line per file seen to change (none: unknown), and an empty
 //!   line;
 //! - host → supervisor: `swapped <n>\n` (n functions swapped in), `restart <reason>\n` (the
-//!   program must restart to run the new version), or `failed\n` (the new version did not
-//!   build); then one line per source file the build read, and an empty line.
+//!   program must restart to run the new version), `failed\n` (the new version did not build), or
+//!   `overtaken\n` (a newer save came, and nothing was decided of this one: ask again); then one line
+//!   per source file the build read, and an empty line.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -34,6 +35,9 @@ pub enum Reloaded {
         /// Every source file the build read.
         files: Vec<ReadFile>,
     },
+    /// A newer save came while this one was checked, which was given up: the host is as it was, and
+    /// is to be asked again.
+    Overtaken,
 }
 
 /// Host side: block until the supervisor asks for a reload (an error once it has gone away): the
@@ -52,12 +56,14 @@ pub fn wait_reload(stream: &Stream) -> io::Result<Vec<PathBuf>> {
 
 /// Host side: answer a reload request.
 pub fn reply_reload(stream: &Stream, reply: &Reloaded) -> io::Result<()> {
+    let none = vec![];
     let (head, files) = match reply {
         Reloaded::Swapped { functions, files } => (format!("swapped {functions}"), files),
         Reloaded::Restart { reason, files } => {
             (format!("restart {}", reason.replace('\n', " ")), files)
         }
         Reloaded::Failed { files } => ("failed".to_string(), files),
+        Reloaded::Overtaken => ("overtaken".to_string(), &none),
     };
     let mut text = format!("{head}\n");
     super::push_files(&mut text, files);
@@ -99,6 +105,7 @@ pub fn request_reload(stream: &Stream, changed: &[PathBuf]) -> io::Result<Reload
     }
     match head.as_str() {
         "failed" => Ok(Reloaded::Failed { files }),
+        "overtaken" => Ok(Reloaded::Overtaken),
         other => Err(io::Error::other(format!("bad reload reply `{other}`"))),
     }
 }
@@ -135,6 +142,7 @@ mod tests {
                     reason: "Point gained\na field".into(),
                     files: vec![],
                 },
+                Reloaded::Overtaken,
                 Reloaded::Failed { files: sent },
             ];
             for reply in &replies {
@@ -157,6 +165,7 @@ mod tests {
             files: vec![],
         };
         assert_eq!(request_reload(&s, &changed()).unwrap(), restart);
+        assert_eq!(request_reload(&s, &changed()).unwrap(), Reloaded::Overtaken);
         assert_eq!(
             request_reload(&s, &changed()).unwrap(),
             Reloaded::Failed { files }

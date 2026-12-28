@@ -22,7 +22,7 @@ use velt_vir::vir::Program;
 
 /// For tests: a host with this set crashes when asked to reload, as one whose swap faults
 /// would: `segv` by a write to an inaccessible page once the build is done, anything else by an
-/// abort at once; with `exit` its program ends while it does.
+/// abort at once; with `exit` its program ends while it does, and with `stay` it never answers.
 pub const CRASH_ON_RELOAD_ENV: &str = "VELT_DEV_CRASH_ON_RELOAD";
 
 /// Answer reload requests on `channel` on a background thread for the life of the program;
@@ -48,6 +48,12 @@ pub fn serve_reloads(
                 step(Step::Started);
                 match crash.as_deref() {
                     Some("exit") => super::host::ending(),
+                    Some("stay") => {
+                        crate::style::line(format_args!("velt dev: a reload that stays"));
+                        loop {
+                            std::thread::park();
+                        }
+                    }
                     Some("segv") => FAULT_IN_SWAP.store(true, Ordering::Relaxed),
                     Some(_) => std::process::abort(),
                     None => {}
@@ -306,6 +312,8 @@ fn attempt(
     // Only the version taken in last is what a splice changes; a cold build keeps none.
     let last_program = carried.dev_program.take();
     let mut unused = None;
+    // What was said of the save before its whole check.
+    let mut said = None;
     let base = (carried.kept_own.clone()).zip(carried.kept_files.as_ref());
     let kept = carried.kept.take_if(|_| carried.warm);
     if let (Some(kept), Some((base, cold_files))) = (kept, base) {
@@ -377,6 +385,7 @@ fn attempt(
                     carried.dev_program = unused;
                     return None;
                 }
+                said = early::Said::of(&mut sess);
                 if verbose {
                     whole = sess.warm_refused.take().unwrap_or_default();
                     crate::style::line(format_args!("velt dev: the cold front end: {whole}"));
@@ -391,7 +400,16 @@ fn attempt(
             Err(e) => program = Some(Err(e)),
         }
     }
-    let program = program.unwrap_or_else(|| driver::compile_for_jit(&mut sess, opts));
+    let built = match (program, &mut said) {
+        (Some(built), _) => Some(built),
+        (None, Some(said)) => said.check_whole(&mut sess, opts),
+        (None, None) => Some(driver::compile_for_jit(&mut sess, opts)),
+    };
+    let Some(program) = built else {
+        carried.seed = Some(running);
+        carried.dev_program = unused;
+        return Some(Reloaded::Overtaken);
+    };
     let next = sess.counted_seed.take();
     // Values the running code made that the new code would count, free or call differently
     // (a class that is counted in one version only, #2653): only a restart is safe.
@@ -466,6 +484,9 @@ fn attempt(
             if !last && settled::unsettled(&sess, began, &missing) {
                 return again(verbose, CHANGED_MEANWHILE);
             }
+            if let Some(said) = said {
+                said.settle(&mut sess, false);
+            }
             report(&sess, verbose);
             failure_code(&err);
             return Some(Reloaded::Failed {
@@ -485,6 +506,9 @@ fn attempt(
         carried.seed = Some(running);
         carried.keep_untaken(&mut sess, program, changes);
         return again(verbose, CHANGED_MEANWHILE);
+    }
+    if let Some(said) = said {
+        said.settle(&mut sess, true);
     }
     if verbose {
         let said = lowered(&program, sess.dev_changed.as_deref(), &whole);
@@ -567,6 +591,7 @@ fn attempt(
 
 mod ahead;
 mod compare;
+mod early;
 mod settled;
 
 /// What `-v` says of the functions of `program` a save lowered again: those a splice `changed`,

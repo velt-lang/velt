@@ -198,8 +198,13 @@ pub struct Session {
     pub edit_room: Option<loader::EditRoom>,
     /// The kept check of the last build, owning the program's parsed modules.
     pub kept: Option<velt_sema::KeptCheck>,
-    /// Why a warm reload (`compile_for_jit_warm`) needs the cold front end.
+    /// Why a warm reload (`compile_for_jit_warm`) needs the cold front end, and the errors it found in
+    /// the edited code, if that is why.
     pub warm_refused: Option<String>,
+    pub warm_errors: Diagnostics,
+    /// What tells this session's work to stop, which then ends with an error of no meaning
+    /// ([`Session::is_stopped`]).
+    pub stop: Option<velt_common::give_up::Token>,
     /// `velt dev`: the closures of the version before this one, whose numbers this one's keep
     /// (`velt_sema::ClosureNames`); empty for the first.
     pub closures_before: Option<std::sync::Arc<velt_sema::ClosureNames>>,
@@ -300,6 +305,11 @@ impl Session {
     /// An empty session.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Was this session's work told to stop ([`Session::stop`])? What it gave is of no use then.
+    pub fn is_stopped(&self) -> bool {
+        self.stop.as_ref().is_some_and(|s| s.is_given_up())
     }
 
     /// Whether any error diagnostic was reported.

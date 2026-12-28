@@ -552,6 +552,48 @@ pub(crate) fn signature(cx: &Ctx, def: DefId) -> Signature {
     sig
 }
 
+/// The errors a reload was refused for, for the dev host to say while the cold check runs.
+pub(crate) type Mistakes = std::sync::Mutex<velt_common::Diagnostics>;
+
+impl crate::KeptCheck {
+    /// The errors the last reload found in the edited program, if it was refused for them: the
+    /// cold check finds them again nearly always, long after. (It may not: what other rounds find of
+    /// the whole program can make one of them go.)
+    pub fn take_errors(&self) -> velt_common::Diagnostics {
+        std::mem::take(&mut *self.mistakes.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+fn note_errors(cx: &Ctx, mistakes: &Mistakes) {
+    let errors = cx.diags.iter().filter(|d| d.is_error()).cloned().collect();
+    *mistakes.lock().unwrap_or_else(|e| e.into_inner()) = errors;
+}
+
+/// Why a reload is refused that reports `d`.
+fn reports(d: Option<&velt_common::Diagnostic>) -> String {
+    format!("it reports something: {}", d.map_or("", |d| &d.message))
+}
+
+/// Refuses a reload whose edited bodies, checked again, have errors, which `mistakes` gets: the
+/// passes over the whole program have nothing to add to them that is worth the wait.
+pub(crate) fn body_errors(cx: &Ctx, mistakes: &Mistakes) -> Result<(), String> {
+    match cx.diags.iter().find(|d| d.is_error()) {
+        None => Ok(()),
+        first => {
+            note_errors(cx, mistakes);
+            Err(format!("the cold check: {}", reports(first)))
+        }
+    }
+}
+
+/// The function named `name` among `cx`'s definitions.
+pub(crate) fn find_fn(cx: &Ctx, name: &str) -> Result<DefId, String> {
+    (0..cx.defs.len())
+        .map(|i| DefId(i as u32))
+        .find(|&d| matches!(cx.info[d.0 as usize], DefInfo::Fn(_)) && cx.fn_info(d).name == name)
+        .ok_or_else(|| format!("no function `{name}`"))
+}
+
 /// The rest of `crate::analyze` for a clone of a kept check whose edited bodies were checked
 /// again (`kept`), and what the round loop of `check_timed` would do with it: the program, or why it
 /// needs the cold check (another round, a generator, a diagnostic past the first `before`, which
@@ -562,6 +604,7 @@ pub(crate) fn reanalyze(
     opts: crate::CheckOptions,
     before: usize,
     mut assumed: crate::body::lazy_std::Assumed,
+    mistakes: &Mistakes,
 ) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
     let root = cx.root;
     // The kept context checked the generated code for the instances the code demanded then.
@@ -579,11 +622,9 @@ pub(crate) fn reanalyze(
     crate::lock_copies::check(&mut cx, entry);
     crate::alias_expand::check_unused_aliases(&mut cx);
     if cx.diags.len() > before || crate::error_count(&cx) > 0 {
+        note_errors(&cx, mistakes);
         let d = (cx.diags.get(before)).or_else(|| cx.diags.iter().find(|d| d.is_error()));
-        return Err(format!(
-            "it reports something: {}",
-            d.map_or("", |d| &d.message)
-        ));
+        return Err(reports(d));
     }
     if let Some(why) = crate::rounds::unfinished(&mut cx, &mut assumed) {
         return Err(why.into());

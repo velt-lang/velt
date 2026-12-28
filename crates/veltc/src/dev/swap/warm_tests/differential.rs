@@ -1,12 +1,15 @@
 //! A program reloaded version after version, as the dev loop carries it, each compared with a
 //! cold build of the same sources.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::super::compare::comparable;
+use super::super::early::{mistake, Mistake};
 use super::super::warm_harness::lines;
 use crate::dev::edits::{located_since, Snapshot};
-use crate::driver::{self, BuildOptions, Session};
+use crate::driver::{self, BuildError, BuildOptions, Session};
+use velt_common::give_up::Token;
 
 /// A cold build kept, and the reloads of edits from it, each compared with a cold build.
 pub(super) struct Differential {
@@ -47,6 +50,15 @@ pub(super) enum Reload {
     Warm,
     /// The cold front end, and why.
     Refused(String),
+}
+
+/// What became of a reload that was told to stop.
+#[derive(Debug)]
+pub(super) struct Stopped {
+    /// It stopped.
+    pub(super) stopped: bool,
+    /// The points it went through.
+    pub(super) points: usize,
 }
 
 pub(super) fn write(dir: &Path, files: &[(&str, &str)]) {
@@ -144,12 +156,15 @@ impl Differential {
         })
     }
 
-    /// The sources as `files` now (the others as they were): the warm reload from the kept
-    /// check, compared with a cold build. A warm program must be the cold one, with nothing to
-    /// report; a reload may refuse, but never by an internal error.
-    pub(super) fn reload(&mut self, files: &[(&str, &str)]) -> Reload {
+    /// The warm reload of the sources as `files` now, which `stop` may stop.
+    fn warm(
+        &mut self,
+        files: &[(&str, &str)],
+        stop: Option<Token>,
+    ) -> (Session, Result<Option<velt_vir::vir::Program>, BuildError>) {
         write(self.dir.path(), files);
         let mut warm = Session::new();
+        warm.stop = stop;
         warm.kept = self.kept.take();
         warm.kept_lowering = self.lowering.take();
         if let Some((program, kept)) = self.last.take() {
@@ -168,6 +183,54 @@ impl Differential {
             located_since(&base, last_own.as_ref(), &now)
         };
         let out = driver::compile_for_jit_warm(&mut warm, &self.opts, &self.cold_files, edited);
+        (warm, out)
+    }
+
+    /// The warm reload of `files` told to stop at its point number `at`; what is kept is then as it
+    /// was, for the next one.
+    pub(super) fn stopped(&mut self, files: &[(&str, &str)], at: usize) -> Stopped {
+        let token = Token::after(at);
+        let (mut warm, out) = self.warm(files, Some(token.clone()));
+        let stopped = warm.is_stopped();
+        if stopped {
+            assert!(out.is_err(), "stopped, and it gave something");
+            self.kept = warm.kept.take();
+            self.lowering = warm.kept_lowering.take();
+            self.last = warm.dev_program.take().zip(warm.debug_kept.take());
+            assert!(self.kept.is_some() && self.lowering.is_some() && self.last.is_some());
+        }
+        Stopped {
+            stopped,
+            points: at - token.left(),
+        }
+    }
+
+    /// The errors the warm reload of `files` says before the whole check, each with whether the cold
+    /// check finds it too; what is kept stays. `None` when it is refused for something else, or not
+    /// at all: start again then.
+    pub(super) fn said(&mut self, files: &[(&str, &str)]) -> Option<Vec<(Mistake, bool)>> {
+        let (mut warm, out) = self.warm(files, None);
+        self.kept = warm.kept.take();
+        self.lowering = warm.kept_lowering.take();
+        self.last = warm.dev_program.take().zip(warm.debug_kept.take());
+        if !matches!(out, Ok(None)) || warm.warm_errors.is_empty() {
+            return None;
+        }
+        let mut cold = Session::new();
+        let built = driver::compile_for_jit(&mut cold, &self.opts);
+        let found: BTreeSet<_> = (cold.diagnostics.iter().filter(|d| d.is_error()))
+            .map(|d| mistake(d, &cold.sm))
+            .collect();
+        assert_eq!(built.is_err(), !found.is_empty(), "{files:?}");
+        let said = warm.warm_errors.iter().map(|d| mistake(d, &warm.sm));
+        Some(said.map(|m| (m.clone(), found.contains(&m))).collect())
+    }
+
+    /// The sources as `files` now (the others as they were): the warm reload from the kept
+    /// check, compared with a cold build. A warm program must be the cold one, with nothing to
+    /// report; a reload may refuse, but never by an internal error.
+    pub(super) fn reload(&mut self, files: &[(&str, &str)]) -> Reload {
+        let (mut warm, out) = self.warm(files, None);
         let out = out.unwrap_or_else(|e| panic!("{e:?}"));
         let why = warm.warm_refused.take().unwrap_or_default();
         assert!(

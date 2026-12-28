@@ -20,10 +20,12 @@ mod found;
 mod generators;
 mod lazy_return;
 mod literals;
+mod mistakes;
 mod plain_tuples;
 mod readers;
 mod same_types;
 mod std_modules;
+mod stopped;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 
@@ -274,6 +276,27 @@ fn random_edits(
     Some((done, d.spliced, d.literals))
 }
 
+/// The `lang` goldens of this process's shard, `VELT_WARM_SHARD` (`<k>/<n>`, all without it), each
+/// with its place in the sorted list, and how many edits to make of each, `VELT_WARM_EDITS` (6).
+fn shard() -> (Vec<(usize, String)>, usize) {
+    let var = |name: &str| std::env::var(name).ok();
+    let shard = var("VELT_WARM_SHARD").and_then(|s| {
+        let (k, n) = s.split_once('/')?;
+        Some((k.parse::<usize>().ok()?, n.parse::<usize>().ok()?))
+    });
+    let (k, n) = shard.unwrap_or((0, 1));
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
+    let mut names: Vec<_> = (std::fs::read_dir(dir).expect("the goldens"))
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "velt") && p.with_extension("out").exists())
+        .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
+        .collect();
+    names.sort();
+    let mine = names.into_iter().enumerate().filter(|(i, _)| i % n == k);
+    let edits = var("VELT_WARM_EDITS").and_then(|e| e.parse().ok());
+    (mine.collect(), edits.unwrap_or(6))
+}
+
 /// [`random_body_edits_reload_warm_to_the_cold_program`] over the `lang` goldens: every one whose
 /// place in the sorted list is `VELT_WARM_SHARD` (`<k>/<n>`, all without it), `VELT_WARM_EDITS`
 /// edits each (6). Prints how many reloads were warm and spliced. About 3 s an edit on one core.
@@ -282,25 +305,12 @@ fn random_edits(
 #[test]
 #[ignore = "long: hours on one core, run by shards"]
 fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
-    let var = |name: &str| std::env::var(name).ok();
-    let shard = var("VELT_WARM_SHARD").and_then(|s| {
-        let (k, n) = s.split_once('/')?;
-        Some((k.parse::<usize>().ok()?, n.parse::<usize>().ok()?))
-    });
-    let (k, n) = shard.unwrap_or((0, 1));
-    let guard = var("VELT_WARM_GUARD").is_none_or(|v| v != "off");
-    let edits: usize = (var("VELT_WARM_EDITS").and_then(|e| e.parse().ok())).unwrap_or(6);
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
-    let mut names: Vec<_> = (std::fs::read_dir(dir).expect("the goldens"))
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "velt") && p.with_extension("out").exists())
-        .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
-        .collect();
-    names.sort();
+    let guard = std::env::var("VELT_WARM_GUARD").map_or(true, |v| v != "off");
+    let (names, edits) = shard();
     let (mut warm, mut spliced, mut refused, mut bad) = (0, 0, 0, vec![]);
     let mut literals = 0;
-    for (at, name) in names.iter().enumerate().filter(|(i, _)| i % n == k) {
-        let run = std::panic::AssertUnwindSafe(|| random_edits(name, at, edits, guard));
+    for (at, name) in &names {
+        let run = std::panic::AssertUnwindSafe(|| random_edits(name, *at, edits, guard));
         match std::panic::catch_unwind(run) {
             Ok(Some(((w, r), s, l))) => {
                 (warm, refused, spliced) = (warm + w, refused + r, spliced + s);

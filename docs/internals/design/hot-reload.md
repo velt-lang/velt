@@ -291,12 +291,32 @@ save are given the same numbers.
 **Supervisor and host** ([rt_abi_async.md §13](../contracts/rt_abi_async.md)): after `go`, the
 host keeps its build-report connection; on a change the supervisor sends `reload` there, the host
 builds on a background thread while the program runs, and answers `swapped <n>`,
-`restart <reason>` or `failed`. The request comes at the first notice of a change, so an editor
+`restart <reason>`, `failed` or `overtaken` (below). The request comes at the first notice of a change, so an editor
 may still be writing. A version one of whose files holds another text by the time it is built is
 not swapped in but built again. A failure or a restart is answered only once every file the build
 read has been quiet for 30 ms and holds what was read, and a file that was missing is still not
 there, so a half-written or half-renamed file shows no error
-(`crates/veltc/src/dev/swap/settled.rs`). A restart runs the front end twice (once in the
+(`crates/veltc/src/dev/swap/settled.rs`).
+
+**A mistake is said at once** (`dev/swap/early.rs`): the errors the warm check finds in an edited body
+([dev-warm-front-end.md](dev-warm-front-end.md)) are printed before the whole program is checked,
+which has to confirm them and takes many times as long, and says only what it finds besides. A save
+that comes meanwhile ends that check: the host looks at the files it read every 100 ms, tells the check
+to stop, and answers `overtaken`, upon which the supervisor asks again at once. When the whole check
+doesn't find what was said, `velt dev` says so in a line that counts such cases, and takes the version
+in.
+
+**A check that can be told to stop** (`velt_common::give_up`): the program lives in the host, so its
+checks can't be ended with a process. `Session::stop` holds a token; the pipeline asks it before each
+round and pass of the check, each body, and each function that is lowered or optimized, and unwinds
+from there with a payload of its own that prints nothing. A warm check isn't asked once it lowers, as
+that changes the kept lowering in its place: stopped before, it leaves everything kept as it was.
+
+**The host ends with its supervisor**, also when that is killed: on Windows by a job object
+(`dev/job.rs`), elsewhere by a thread that asks for the parent's process id five times a second
+(`dev/orphan.rs`). The program is asked to end first, as for its next version, and killed after 1.5 s.
+
+A restart runs the front end twice (once in the
 running host to decide, once in the new host). After a reload that restarted, the same kind of edit likely
 follows, so on Linux and Apple platforms the next host starts together with the next `reload`
 request instead of after the answer: both builds run in parallel, and on `swapped` or `failed`

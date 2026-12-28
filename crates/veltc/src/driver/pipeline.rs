@@ -2,7 +2,7 @@
 
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
-use velt_common::{ice, SourceMap, Span};
+use velt_common::{give_up, ice, SourceMap, Span};
 
 use super::{BuildError, Session};
 
@@ -18,9 +18,15 @@ pub(super) fn on_pipeline_thread<T: Send>(
     stage: impl FnOnce(&mut Session) -> Result<T, BuildError> + Send,
 ) -> Result<T, BuildError> {
     let _batch = crate::build_cache::batch();
+    let stage = |sess: &mut Session| match sess.stop.clone() {
+        None => located(sess, stage),
+        Some(token) => {
+            let done = give_up::until(&token, || located(sess, stage));
+            done.unwrap_or_else(|| Err(stopped()))
+        }
+    };
     std::thread::scope(|s| {
-        let parse_here =
-            || velt_syntax::with_stack_of(PIPELINE_STACK_BYTES, || located(sess, stage));
+        let parse_here = || velt_syntax::with_stack_of(PIPELINE_STACK_BYTES, || stage(sess));
         let spawned = std::thread::Builder::new()
             .name("velt-compile".into())
             .stack_size(PIPELINE_STACK_BYTES)
@@ -32,6 +38,11 @@ pub(super) fn on_pipeline_thread<T: Send>(
             ))),
         }
     })
+}
+
+/// What a stage gives that was told to stop ([`Session::stop`]).
+pub(super) fn stopped() -> BuildError {
+    BuildError::Failed("the build was told to stop".into())
 }
 
 /// `stage` of `sess`: when it stops with an internal error, the panic's message is followed by the
@@ -58,8 +69,12 @@ impl Drop for Located<'_> {
     }
 }
 
-/// Prints and forgets where the panic under way was, if anything noted it.
+/// Prints and forgets where the panic under way was, if anything noted it and it is one: work that was
+/// told to stop unwinds too.
 fn print_whereabouts(sm: &SourceMap) {
+    if give_up::stopping() {
+        return;
+    }
     for line in whereabouts(&ice::take(), sm) {
         eprintln!("  = note: {line}");
     }

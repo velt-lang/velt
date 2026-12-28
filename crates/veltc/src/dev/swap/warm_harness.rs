@@ -116,3 +116,37 @@ pub(super) fn mutate(src: &str, rng: &mut Rng) -> Option<String> {
     let (_, diags) = velt_syntax::parse_file(velt_common::FileId(0), &out);
     (!diags.iter().any(velt_common::Diagnostic::is_error)).then_some(out)
 }
+
+/// One random mistake inside a body of `src`: a name nothing declares, or a literal of another type
+/// (an edit that parses, but now and then a right one).
+pub(super) fn mutate_wrong(src: &str, rng: &mut Rng) -> Option<String> {
+    let mut bodies = bodies(src);
+    bodies.sort_unstable();
+    let &(lo, hi) = bodies.get(rng.below(bodies.len()))?;
+    let text = &src[lo..hi];
+    // Its words, and its strings without an escape.
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut tokens = vec![];
+    let mut rest = 0;
+    while let Some(at) = text[rest..].find(|c| word(c) || c == '"') {
+        let start = rest + at;
+        let len = match &text[start..] {
+            s if s.starts_with('"') => match s[1..].find(['"', '\\', '\n']) {
+                Some(end) if s[1 + end..].starts_with('"') => end + 2,
+                _ => 1,
+            },
+            s => s.find(|c| !word(c)).unwrap_or(s.len()),
+        };
+        rest = start + len;
+        tokens.push((start, rest));
+    }
+    let &(s, e) = tokens.get(rng.below(tokens.len()))?;
+    let new = match text[s..e].chars().next()? {
+        '"' => "12345",
+        '0'..='9' => "\"twelve\"",
+        _ => "missingName",
+    };
+    let out = format!("{}{}{new}{}", &src[..lo], &text[..s], &src[lo + e..]);
+    let (_, diags) = velt_syntax::parse_file(velt_common::FileId(0), &out);
+    (!diags.iter().any(velt_common::Diagnostic::is_error)).then_some(out)
+}

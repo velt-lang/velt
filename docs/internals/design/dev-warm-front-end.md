@@ -74,7 +74,8 @@ A save takes the cold front end when:
   constant they hold copies, and are checked again with it ("A. Change detection" below);
 - walking the live code again makes anything new live or demands a std module: the kept check
   loads no std and checks no std body late;
-- the edited bodies report any diagnostic (warnings included, which the cold build then shows),
+- the edited bodies report any diagnostic (warnings included, which the cold build then shows; errors
+  are said before it, hot-reload.md "A mistake is said at once"),
   or the reload needs another round of the throws sets, the sharing retry, or generated code the
   kept check did not generate;
 - a std file whose module is in the hook library in use (veltc `prebuilt_jit.rs`) isn't what the

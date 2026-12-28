@@ -374,4 +374,66 @@ mod tests {
         }
         assert_eq!(carried.warm_reloads, 5);
     }
+
+    /// A mistake in a body, and what became of the save.
+    fn mistaken(now: &str, then: Option<&str>) -> Option<Reloaded> {
+        let (dir, opts, mut session, mut carried) = kept(&program("one"));
+        let main = dir.path().join("main.velt");
+        std::fs::write(&main, now).unwrap();
+        if let Some(then) = then {
+            // Once the mistake was said.
+            super::super::early::AFTER.set(Some((main.clone(), then.to_string())));
+        }
+        let mut reload = |carried: &mut Carried| {
+            attempt(
+                &mut session,
+                &opts,
+                QUIET,
+                carried,
+                (&[], false),
+                |_| Ok(()),
+            )
+        };
+        let first = reload(&mut carried);
+        // The save that mends it is checked from what was kept, whatever became of that one.
+        std::fs::write(&main, program("two")).unwrap();
+        let done = reload(&mut carried);
+        assert!(
+            matches!(done, Some(Reloaded::Swapped { functions: 1, .. })),
+            "{done:?}"
+        );
+        assert_eq!(carried.warm_reloads, 1);
+        first
+    }
+
+    /// A save that comes while the whole program is checked for a mistake already said: the host gives
+    /// that check up and is as it was.
+    #[test]
+    fn a_newer_save_ends_the_check_behind_a_mistake() {
+        let wrong = program("one").replace("return \"one\";", "return missing;");
+        let first = mistaken(&wrong, Some(&program("two")));
+        assert_eq!(first, Some(Reloaded::Overtaken));
+        let first = mistaken(&wrong, None);
+        assert!(matches!(first, Some(Reloaded::Failed { .. })), "{first:?}");
+    }
+
+    /// A mistake that was said and that the whole check doesn't find holds nothing up: the version is
+    /// taken in.
+    #[test]
+    fn a_mistake_the_whole_check_does_not_find_is_taken_back() {
+        let (dir, opts, mut session, mut carried) = kept(&program("one"));
+        let main = dir.path().join("main.velt");
+        // Another definition: refused by the kept check, and right.
+        let other = format!(
+            "{}function other(): number {{ return 1; }}\n",
+            program("two")
+        );
+        std::fs::write(&main, other).unwrap();
+        let at = velt_common::Span::new(velt_common::FileId(0), 0, 1);
+        super::super::early::PLANTED.set(Some(velt_common::Diagnostic::error("not so", at)));
+        let edited = (&[][..], false);
+        let done = attempt(&mut session, &opts, QUIET, &mut carried, edited, |_| Ok(()));
+        assert!(super::super::early::PLANTED.take().is_none(), "it was said");
+        assert!(matches!(done, Some(Reloaded::Swapped { .. })), "{done:?}");
+    }
 }

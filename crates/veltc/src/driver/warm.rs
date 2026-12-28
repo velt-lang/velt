@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::collections::HashMap as FxHashMap;
 use std::time::Instant;
 
+use velt_common::give_up;
 use velt_sema::hir;
 use velt_vir::vir;
 
@@ -22,7 +23,8 @@ type Located<'a> = dyn Fn(&Session) -> Result<Vec<(PathBuf, String)>, String> + 
 /// from the running version's kept check (`sess.kept`, which stays there) and the source files of
 /// the build that made it (`cold_files`) (dev-warm-front-end.md step 3): the program loaded and
 /// parsed again, its sema from `kept` (`KeptCheck::reload`), then lowered as usual. `Ok(None)`
-/// when the edit needs the cold front end; `sess.warm_refused` says why.
+/// when the edit needs the cold front end; `sess.warm_refused` says why, and `sess.warm_errors` which
+/// errors the edited code has, if any.
 pub fn compile_for_jit_warm(
     sess: &mut Session,
     opts: &BuildOptions,
@@ -45,7 +47,15 @@ pub fn compile_for_jit_warm(
                 s.warm_refused = Some("a function's body that std's unit left out was read".into());
                 Ok((Ok(None), None))
             }
-            Ok(out) => Ok((out, Some(kept))),
+            Ok(out) => {
+                s.warm_errors = kept.take_errors();
+                Ok((out, Some(kept)))
+            }
+            // Told to stop: nothing of what is kept changes before the lowering, which goes through.
+            Err(panic) if give_up::is_given_up(&*panic) => {
+                velt_common::ice::take();
+                Ok((Err(super::pipeline::stopped()), Some(kept)))
+            }
             Err(panic) => {
                 velt_common::ice::take();
                 let why = (panic.downcast_ref::<String>().map(String::as_str))
@@ -299,7 +309,10 @@ fn lower_warm(
     }
     sess.splice_files = Some(files);
     sess.keep_lowering = true;
-    let lowered = lower_checked(sess, opts, VirFor::Jit, checked, None);
+    // It changes the kept lowering in its place: all of it or nothing.
+    let lowered = give_up::go_on(None, || {
+        lower_checked(sess, opts, VirFor::Jit, checked, None)
+    });
     let lowered = warm_lowered(sess, lowered)?;
     if lowered.is_some() {
         kept.taken();

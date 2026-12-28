@@ -52,9 +52,11 @@ where
             .collect();
     }
     let next = AtomicUsize::new(0);
+    let token = velt_common::give_up::token();
     let run = || {
         let mut done = Vec::new();
         loop {
+            velt_common::give_up::point();
             let c = next.fetch_add(1, Ordering::Relaxed);
             if c >= chunks {
                 return done;
@@ -72,7 +74,7 @@ where
                 std::thread::Builder::new()
                     .name("velt-worker".into())
                     .stack_size(WORKER_STACK_BYTES)
-                    .spawn_scoped(scope, run)
+                    .spawn_scoped(scope, || velt_common::give_up::go_on(token.clone(), run))
                     .ok()
             })
             .collect();

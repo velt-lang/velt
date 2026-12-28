@@ -125,6 +125,8 @@ enum Outcome {
     Recovered(String, Vec<ReadFile>),
     /// The build failed; it read these files.
     Failed(Vec<ReadFile>),
+    /// A newer save came first: it is the one to build.
+    Overtaken,
 }
 
 impl Supervisor {
@@ -166,9 +168,13 @@ impl Supervisor {
         let mut since = Instant::now();
         let mut first = true;
         loop {
-            self.rebuild(since, first);
+            let settled = self.rebuild(since, first);
             first = false;
             self.exit_if_interrupted();
+            if !settled {
+                since = Instant::now();
+                continue;
+            }
             since = match self.wait_for_change() {
                 Wake::Changed(since) => since,
                 Wake::Ended(code) => {
@@ -179,8 +185,9 @@ impl Supervisor {
         }
     }
 
-    /// Build the current sources; on success the new version replaces the running one.
-    fn rebuild(&mut self, since: Instant, first: bool) {
+    /// Build the current sources; on success the new version replaces the running one. `false`: a
+    /// newer save came first, which is to be built at once.
+    fn rebuild(&mut self, since: Instant, first: bool) -> bool {
         let snapshot = self.watcher.snapshot();
         let manifest_stamps = self.manifest_stamps();
         let outcome = match self.args.mode {
@@ -193,6 +200,9 @@ impl Supervisor {
             }
             (_, outcome) => outcome,
         };
+        if matches!(outcome, Outcome::Overtaken) {
+            return false;
+        }
         self.manifest_seen = manifest_stamps;
         let manifest = manifest_files(self.args.build.input.as_deref());
         let manifest: Vec<ReadFile> = manifest.into_iter().map(ReadFile::from).collect();
@@ -231,7 +241,9 @@ impl Supervisor {
                     "velt dev: build failed{still}; waiting for changes"
                 ));
             }
+            Outcome::Overtaken => {}
         }
+        true
     }
 
     /// JIT mode: let the running host take the new version in place if it can; otherwise
@@ -241,7 +253,7 @@ impl Supervisor {
         match outcome {
             Outcome::Restarted(..) | Outcome::Recovered(..) => self.last_restarted = true,
             Outcome::Swapped(..) | Outcome::Replaced(_) => self.last_restarted = false,
-            Outcome::Failed(_) => {}
+            Outcome::Failed(_) | Outcome::Overtaken => {}
         }
         outcome
     }
@@ -275,6 +287,10 @@ impl Supervisor {
             Ok(Reloaded::Failed { files }) => {
                 self.discard(spare);
                 Outcome::Failed(files)
+            }
+            Ok(Reloaded::Overtaken) => {
+                self.discard(spare);
+                Outcome::Overtaken
             }
             Ok(Reloaded::Restart { reason, .. }) => match self.rebuild_jit(spare) {
                 Outcome::Replaced(files) => Outcome::Restarted(reason, files),
@@ -319,6 +335,11 @@ impl Supervisor {
     fn start_host(&self, quiet: bool) -> Result<Running, String> {
         let program = std::env::current_exe().map_err(|e| format!("cannot locate velt: {e}"))?;
         let mut env = self.env.clone();
+        #[cfg(unix)]
+        env.push((
+            super::orphan::SUPERVISOR_ENV.into(),
+            std::process::id().to_string().into(),
+        ));
         if quiet {
             env.push((QUIET_ENV.into(), "1".into()));
         }

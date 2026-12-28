@@ -39,8 +39,8 @@ use crate::kept_copies::{Copies, Shallow};
 use crate::kept_literals::{self, GpuCode, Reloaded, Version, Versions};
 use crate::kept_probe::probe;
 use crate::kept_reload::{
-    code_at, find_code, others_stay, same_at, same_nested_items, same_signature, same_source,
-    signature, Code,
+    body_errors, code_at, find_code, find_fn, others_stay, same_at, same_nested_items,
+    same_signature, same_source, signature, Code, Mistakes,
 };
 use crate::std_load::StdLoads;
 use crate::SourceModule;
@@ -259,6 +259,7 @@ impl PendingKept {
             std_files: vec![],
             c: CRead::default(),
             scans: Default::default(),
+            mistakes: Default::default(),
         })
     }
 }
@@ -294,6 +295,8 @@ pub struct KeptCheck {
     c: CRead,
     /// What the source rewrites and scans of its last reload found in each module.
     scans: std::sync::Mutex<crate::kept_scans::Scans>,
+    /// The errors the last reload was refused for ([`Self::take_errors`]).
+    pub(crate) mistakes: Mistakes,
 }
 
 // SAFETY: as for `PendingKept`.
@@ -420,7 +423,7 @@ impl KeptCheck {
                 .collect::<Result<Vec<_>, String>>()?;
             crate::timings::start();
             let from = check_again(&mut cx, &defs, |_, _| Ok(()))?;
-            finish(cx, opts, from, assumed.clone()).map(|(p, _)| p)
+            finish(cx, opts, from, assumed.clone(), &Mistakes::default()).map(|(p, _)| p)
         })
     }
 
@@ -505,6 +508,7 @@ impl KeptCheck {
             &'a Copies,
             &'a std::sync::Mutex<crate::kept_scans::Scans>,
             &'a std::sync::OnceLock<GpuCode>,
+            &'a Mistakes,
         );
         // SAFETY: as in `reload_unchanged`; the edited modules are only read, and the copies are
         // only taken and put on sema's thread, while this thread waits for it.
@@ -529,11 +533,13 @@ impl KeptCheck {
             &self.copies,
             &self.scans,
             &self.gpu,
+            &self.mistakes,
         );
         let last = self.versions.borrow().last.clone();
         self.versions.borrow_mut().next = None;
+        self.take_errors();
         let (mut out, next, why) = crate::generating::on_sema_thread(|_| {
-            let &Shared(kept, modules, assumed, copies, scans, gpu) = shared.get();
+            let &Shared(kept, modules, assumed, copies, scans, gpu, mistakes) = shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
             crate::timings::start();
             // Declared before the clone, which borrows the modules in it: dropped after it.
@@ -655,8 +661,11 @@ impl KeptCheck {
                     None => {}
                 }
                 Ok(())
-            })?;
+            });
             crate::timings::record("kept: bodies again", again.elapsed());
+            // Before why else it is refused: an error in a body may be why it returns another type.
+            body_errors(&cx, mistakes)?;
+            let from = from?;
             let next = kept_literals::bodies(&cx, ids.iter().copied());
             let mut why = None;
             if let (true, Some(last), Some(next)) = (literals, &last, &next) {
@@ -679,7 +688,7 @@ impl KeptCheck {
                     }
                 }
             }
-            let (program, diags) = finish(cx, opts, from, assumed.clone())?;
+            let (program, diags) = finish(cx, opts, from, assumed.clone(), mistakes)?;
             let next = next.map(|bodies| Version::of(bodies, &diags));
             Ok((Reloaded::Program(program, diags), next, why))
         })?;
@@ -709,17 +718,6 @@ impl KeptCheck {
             .map(|d| cx.fn_info(d).name.clone())
             .collect()
     }
-}
-
-/// The function named `name` among `cx`'s definitions.
-fn find_fn(cx: &Ctx, name: &str) -> Result<crate::hir::DefId, String> {
-    (0..cx.defs.len())
-        .map(|i| crate::hir::DefId(i as u32))
-        .find(|&d| {
-            matches!(cx.info[d.0 as usize], crate::defs::DefInfo::Fn(_))
-                && cx.fn_info(d).name == name
-        })
-        .ok_or_else(|| format!("no function `{name}`"))
 }
 
 /// Checks the bodies of `defs` again in `cx`: their first checks undone, all at once
@@ -791,8 +789,9 @@ fn finish(
     opts: crate::CheckOptions,
     from: usize,
     assumed: Assumed,
+    mistakes: &Mistakes,
 ) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
-    let r = crate::kept_reload::reanalyze(cx, opts, from, assumed);
+    let r = crate::kept_reload::reanalyze(cx, opts, from, assumed, mistakes);
     crate::timings::finish();
     r.map(|(program, diags)| (Box::new(program), diags))
         .map_err(|why| format!("the cold check: {why}"))

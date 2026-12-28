@@ -46,9 +46,11 @@ where
         return vec![s];
     }
     let queue = Mutex::new(items.chunks_mut(CHUNK));
+    let token = velt_common::give_up::token();
     let run = || {
         let mut s = state();
         loop {
+            velt_common::give_up::point();
             let next = queue.lock().unwrap_or_else(PoisonError::into_inner).next();
             let Some(chunk) = next else {
                 return s;
@@ -64,7 +66,7 @@ where
                 std::thread::Builder::new()
                     .name("velt-opt".into())
                     .stack_size(WORKER_STACK_BYTES)
-                    .spawn_scoped(scope, run)
+                    .spawn_scoped(scope, || velt_common::give_up::go_on(token.clone(), run))
                     .ok()
             })
             .collect();
