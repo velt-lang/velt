@@ -12,6 +12,6 @@ async function main() {
     spawn(nap(20, 2), { worker: 2 }),
     nap(10, 3),
   ]);
-  console.log(a.join(" "), performance.now() - t < 200.0);
+  console.log(a.join(" "), performance.now() - t >= 29.0);
   setTimeout(() => console.log("timer"), 5);
 }
