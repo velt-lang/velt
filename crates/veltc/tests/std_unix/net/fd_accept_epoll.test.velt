@@ -1,0 +1,44 @@
+// velt/net (tests): a listener leaves epoll before its descriptor is closed (fd_accept.velt
+// `closeListener`). Linux holds a socket for as long as a thread in `epoll_wait` looks at it, so a
+// close alone can return with the port still taken. The listener is kept open here by a second
+// descriptor, as such a thread keeps it, and put back at the first one's number, which is what
+// epoll knows it by. Run from a copy of std by crates/veltc/tests/std_scheduler_accept.rs (Linux).
+import { Ptr } from "velt/ffi";
+import { describe, expect, it } from "velt/test";
+import * as r from "#reactor";
+import * as io from "velt/lang/hooks/sched_io";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as tb from "velt/lang/hooks/sched_io_table";
+import * as fa from "./fd_accept";
+import * as fs from "./fd_socket";
+
+declare c("c") function dup$test(fd: i32): i32;
+declare c("c") function dup2$test(from: i32, to: i32): i32;
+declare c("c") function epoll_ctl$test(ep: i32, op: i32, fd: i32, event: Ptr<void> | null): i32;
+
+const EPOLL_CTL_DEL: i32 = 2;
+const ENOENT: i32 = 2;
+
+describe("velt/net closing a listener", () => {
+  it("takes it out of epoll first", async () => {
+    const l = await fs.listenOn("127.0.0.1:0");
+    expect(l.code).toBe(0);
+    const s = tb.lookup(l.value);
+    const fd = m.ld(s + io.S_FD) as i32;
+    const ep = m.ld(m.ld(m.ld(s + io.S_IOB) + io.IO_REACTOR)) as i32;
+    // SAFETY: the listener's descriptor, open.
+    const kept = unsafe { dup$test(fd) };
+    fa.closeListener(l.value);
+    // SAFETY: `fd`'s number is free (nothing else opened one since), `kept` is open; epoll's
+    // descriptor is the reactor's.
+    const left = unsafe { dup2$test(kept, fd) } < 0 ? 0 : unsafe {
+      epoll_ctl$test(ep, EPOLL_CTL_DEL, fd, null)
+    };
+    const e = r.errno();
+    fs.closeFd(fd);
+    fs.closeFd(kept);
+    // Not there: were it still, taking it out would have worked.
+    expect(left).toBe(-1);
+    expect(e).toBe(ENOENT);
+  });
+});
