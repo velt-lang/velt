@@ -221,6 +221,7 @@ mod solved_matches;
 mod source_answers;
 mod source_facts;
 mod source_module;
+mod source_rewrites;
 mod source_scans;
 pub mod spread_sources;
 pub mod std_known;
