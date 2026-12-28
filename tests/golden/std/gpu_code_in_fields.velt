@@ -1,0 +1,83 @@
+// check: no leaks
+// `gpuCode` in a field's initializer gives what it gives in a function: of a field with its type
+// written or not, private, inherited, overridden, in a generic class or a class expression, inside an
+// object or a function the initializer makes, and beside a constructor that sets the field again.
+import { gpu, GpuCode, gpuCode } from "velt/gpu";
+
+@gpu
+function add(into: f32[], from: readonly f32[], by: f32): void {
+  for (let i = 0; i < into.length; i++) {
+    into[i] = from[i] + by;
+  }
+}
+
+@gpu
+function half(of: f32[]): void {
+  for (let i = 0; i < of.length; i++) {
+    of[i] = of[i] / 2;
+  }
+}
+
+function names<F>(c: GpuCode<F>): string {
+  return `${c.name}(${c.params.map((p) => p.name).join(", ")})`;
+}
+
+class Holder<F> {
+  readonly text: string;
+  constructor(code: GpuCode<F>) {
+    this.text = names(code);
+  }
+}
+
+class Sums {
+  readonly #add: Holder<typeof add> = new Holder(gpuCode(add));
+  typed: GpuCode<typeof add> = gpuCode(add);
+  plain = gpuCode(add);
+  static readonly shared = gpuCode(half);
+  parts = { add: gpuCode(add), rest: [gpuCode(half)] };
+  later = (): string => names(gpuCode(half));
+  lines = gpuCode(half).items.length;
+  get text(): string {
+    return this.#add.text;
+  }
+}
+
+class More extends Sums {
+  typed: GpuCode<typeof add> = gpuCode(add);
+  own = gpuCode(half);
+}
+
+class Of<T> {
+  code = gpuCode(half);
+  constructor(readonly value: T) {}
+}
+
+class Again {
+  code = gpuCode(add);
+  before: string;
+  constructor() {
+    this.before = names(this.code);
+    this.code = gpuCode(add);
+  }
+}
+
+class Given {
+  constructor(readonly code: GpuCode<typeof add> = gpuCode(add)) {}
+}
+
+const Made = class {
+  code = gpuCode(half);
+};
+
+const s = new Sums();
+console.log(s.text, names(s.typed), names(s.plain), names(Sums.shared));
+console.log(names(s.parts.add), names(s.parts.rest[0]), s.later());
+const m = new More();
+console.log(m.text, names(m.typed), names(m.plain), names(m.own));
+console.log(names(new Of(1).code), names(new Of("a").code), new Of("a").value);
+const a = new Again();
+console.log(a.before, names(a.code), names(new Given().code), names(new Made().code));
+
+// The texts, and the lines they come from, are those of a constant's.
+const plain = gpuCode(add);
+console.log(JSON.stringify(s.plain.items) === JSON.stringify(plain.items), s.lines === gpuCode(half).items.length);

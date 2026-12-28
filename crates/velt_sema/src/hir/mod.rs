@@ -403,8 +403,8 @@ pub struct Program {
     /// function (`locked_plain.rs`): lowering takes the module lock before the lock of every other such call in a program
     /// that makes record views and holds functions as `any`. Additive.
     pub viewless_callbacks: HashSet<DefId>,
-    /// The files with a function or a module constant that a shader's text was put in (`gpuCode`,
-    /// `crate::gpu::fill`), each with a hash of the texts it got: `velt dev` lowers such a file
+    /// The files with a function, a module constant or a field's initializer that a shader's text was
+    /// put in (`gpuCode`, `crate::gpu::fill`), each with a hash of the texts it got: `velt dev` lowers such a file
     /// again when a function of another one changed them. Additive.
     pub gpu_code: Vec<(velt_common::FileId, u64)>,
     /// Standard-library functions and module constants that no checked code reaches, left

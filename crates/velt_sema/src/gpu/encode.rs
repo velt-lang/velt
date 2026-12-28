@@ -4,6 +4,7 @@
 use std::hash::{Hash, Hasher};
 
 use rustc_hash::FxHashMap;
+use velt_common::FileId;
 
 use super::build::Root;
 use super::ir::{Buffer, Form, Handle, Item, Program, Ty, VarId};
@@ -267,19 +268,21 @@ pub(crate) fn fill(p: &mut hir::Program, made: Option<DefId>, printed: &[Printed
     };
     let mut code = vec![];
     for d in &mut p.defs {
-        let file = match d {
+        match d {
             Def::Fn(f) => {
                 visit::block(&mut f.body.block, &mut v);
-                f.span.file
+                code.extend(v.put(f.span.file));
             }
             Def::Global(g) => {
                 visit::expr(&mut g.init, &mut v);
-                g.span.file
+                code.extend(v.put(g.span.file));
             }
-            _ => continue,
-        };
-        if let Some(texts) = v.texts.take() {
-            code.push((file, texts.finish()));
+            // The initializers of a class's fields.
+            Def::Adt(a) => a.inits_mut().for_each(|e| {
+                visit::expr(e, &mut v);
+                code.extend(v.put(e.span.file));
+            }),
+            _ => {}
         }
     }
     p.gpu_code = code;
@@ -288,8 +291,15 @@ pub(crate) fn fill(p: &mut hir::Program, made: Option<DefId>, printed: &[Printed
 struct Fill<'p> {
     made: DefId,
     printed: &'p [Printed],
-    /// The hash of what was put into the definition so far.
+    /// The hash of what was put into the function or initializer so far.
     texts: Option<std::hash::DefaultHasher>,
+}
+
+impl Fill<'_> {
+    /// The hash of what was put into the code of `file` since the last call, if anything was.
+    fn put(&mut self, file: FileId) -> Option<(FileId, u64)> {
+        self.texts.take().map(|texts| (file, texts.finish()))
+    }
 }
 
 impl VisitMut for Fill<'_> {

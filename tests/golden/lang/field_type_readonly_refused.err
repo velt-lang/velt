@@ -1,0 +1,3 @@
+10:6: error: property 'push' does not exist on type 'readonly f64[]' (TypeScript's TS2339)
+11:1: error: index signature in type 'readonly f64[]' only permits reading (TypeScript's TS2542)
+12:22: error: the type `readonly f64[]` is 'readonly' and cannot be assigned to the mutable type `f64[]` (TypeScript's TS4104)

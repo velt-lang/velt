@@ -1,0 +1,13 @@
+// A field without a written type whose initializer is a `readonly` array is one: nothing writes
+// through it, and it is no `T[]`.
+function row(): readonly number[] {
+  return [1, 2, 3];
+}
+class Sums {
+  xs = row();
+}
+const s = new Sums();
+s.xs.push(1);
+s.xs[0] = 2;
+const ys: number[] = s.xs;
+console.log(ys.length);
