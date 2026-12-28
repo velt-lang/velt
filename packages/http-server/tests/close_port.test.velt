@@ -1,0 +1,118 @@
+// `close()` frees the port also while the other workers' listeners are being bound: they are
+// bound once the first connection came (src/accept.velt `acceptEach`), and `closeAll` waits for a
+// bind under way on another worker. That wait is safe as long as a `listen` on an address in digits
+// never suspends (`OwnListeners`), which is tested here too.
+import { closeAll, OwnListeners } from "../src/accept";
+import { HttpRequest, HttpResponse, HttpServer, serveHttp } from "../src/lib";
+import { IoError } from "velt/io";
+import { connect, listen } from "velt/net";
+import { Backoff } from "velt/sync";
+import { currentWorker, timeout, workerCount } from "velt/task";
+import { describe, expect, it } from "velt/test";
+
+// Whether 127.0.0.1:`port` is free: "", or why not.
+async function free(port: number): Promise<string> {
+  try {
+    const l = await listen(`127.0.0.1:${port}`);
+    l.close();
+    return "";
+  } catch (e) {
+    return e instanceof IoError ? e.code : `${e}`;
+  }
+}
+
+// `closeAll`, then `returned` set.
+async function closer(own: shared<Mutex<OwnListeners>>, returned: shared<Atomic<bool>>) {
+  closeAll(own);
+  returned.store(true);
+}
+
+// Connects to `server` and closes it at once, on the worker this runs on: whether its port is free.
+async function closedAtOnce(server: HttpServer): Promise<string> {
+  const c = await connect(`127.0.0.1:${server.port}`);
+  server.close();
+  const said = await free(server.port);
+  c.close();
+  return said;
+}
+
+// Counts its turns on this worker until `stop`.
+async function turns(count: shared<Atomic<i64>>, stop: shared<Atomic<bool>>) {
+  while (!stop.load()) {
+    count.add(1);
+    await sleep(0);
+  }
+}
+
+async function hello(req: HttpRequest, res: HttpResponse) {
+  res.send("hello");
+}
+
+describe("close() while another worker's listener is being bound", () => {
+  it("waits for the bind, and closes what it made", async () => {
+    if (workerCount() < 2) {
+      return;
+    }
+    const own = shared(new Mutex(new OwnListeners()));
+    const returned = shared(new Atomic<bool>(false));
+    expect(own.with((o) => o.begins())).toBe(true);
+    const l = await listen("127.0.0.1:0");
+    const task = spawn(closer(own, returned), { worker: (currentWorker() + 1) % workerCount() });
+    // Closed: no bind may begin. One that began before it is waited for, however long it takes.
+    const wait = Backoff.create();
+    while (own.with((o) => o.begins() && o.ends(null) == null)) {
+      wait.snooze();
+    }
+    for (let i = 0; i < 5000 && !returned.load(); i++) {
+      wait.snooze();
+    }
+    expect(returned.load()).toBe(false);
+    expect(own.with((o) => o.ends(l)) == null).toBe(true);
+    await task;
+    expect(await free(l.port)).toBe("");
+  });
+
+  it("frees the port right after the first connection", async () => {
+    const said: string[] = [];
+    for (let i = 0; i < 200; i++) {
+      const server = await serveHttp({ port: 0 }, hello);
+      said.push(
+        await spawn(closedAtOnce(server), { worker: (currentWorker() + 2) % workerCount() }),
+      );
+      await timeout(server.shutdown(), 10000);
+    }
+    expect(said.filter((s) => s != "")).toEqual([]);
+  });
+
+  it("listens on a name as on its address", async () => {
+    const server = await serveHttp({ host: "localhost", port: 0 }, hello);
+    const c = await connect(`localhost:${server.port}`);
+    await c.write("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    expect((await c.readString()).startsWith("HTTP/1.1 200")).toBe(true);
+    c.close();
+    await server.shutdown();
+  });
+});
+
+describe("listen on an address in digits", () => {
+  it("never suspends", async () => {
+    const count = shared(new Atomic<i64>(0));
+    const stop = shared(new Atomic<bool>(false));
+    const other = spawn(turns(count, stop), { worker: currentWorker() });
+    await sleep(0);
+    let moved = 0;
+    for (let i = 0; i < 100; i++) {
+      const before = count.load();
+      const l = await listen("127.0.0.1:0");
+      const again = await listen(`127.0.0.1:${l.port}`).catch((e) => null);
+      moved += count.load() == before ? 0 : 1;
+      again?.close();
+      l.close();
+      await sleep(0);
+    }
+    stop.store(true);
+    await other;
+    expect(count.load() > 50).toBe(true);
+    expect(moved).toBe(0);
+  });
+});
