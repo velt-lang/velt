@@ -278,7 +278,7 @@ impl Control {
             let tell = self.tell.clone();
             let ask = move || {
                 // Which files changed since the last build is not known here.
-                let _ = tell.send(Heard::Reloaded(request_reload(&channel, &[])));
+                let _ = tell.send(Heard::Reloaded(request_reload(&channel, &[], || {})));
             };
             if std::thread::Builder::new().spawn(ask).is_ok() {
                 build.worker = Worker::Running;

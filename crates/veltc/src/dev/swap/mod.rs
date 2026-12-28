@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
-use crate::dev::handover::reload::{reply_reload, wait_reload, Reloaded};
+use crate::dev::handover::reload::{expect_restart, reply_reload, wait_reload, Reloaded};
 use crate::dev::handover::{ReadFile, Stream};
 use velt_codegen_cl::{DevSession, Reload};
 
@@ -47,6 +47,8 @@ pub fn serve_reloads(
         .name("velt-dev-reload".into())
         .spawn(move || {
             let requests = Requests::of(Arc::new(channel));
+            let start = |c: &Carried| c.own.as_ref()?.start(&opts.input);
+            let mut ran = start(&carried);
             requests.next();
             carried.prepare(&requests.waiting);
             while let Some(changed) = requests.wait() {
@@ -73,8 +75,18 @@ pub fn serve_reloads(
                             .collect(),
                     }
                 } else {
+                    if ran.as_ref().is_some_and(|ran| ran.is_another(&opts.input))
+                        && room_for_another()
+                    {
+                        // One that has gone away is seen at the reply.
+                        let _ = expect_restart(&requests.channel);
+                    }
                     reload(&mut session, &opts, flags, &mut carried, &changed)
                 };
+                // (One built and not taken in is `own` too.)
+                if matches!(reply, Reloaded::Swapped { .. }) {
+                    ran = start(&carried);
+                }
                 step(Step::Done);
                 if super::host::is_ending() {
                     if crash.as_deref() == Some("exit") {
@@ -152,6 +164,13 @@ impl Requests {
         self.waiting.store(false, Ordering::Relaxed);
         changed
     }
+}
+
+/// Is there memory for the next version's process to build beside this one? Each takes about what this one
+/// took at its most: it has built the program once.
+fn room_for_another() -> bool {
+    let peak = driver::memory::read().map(|m| m.peak as u64);
+    peak.is_some_and(|peak| driver::units_memory::leaves(peak.saturating_mul(2)))
 }
 
 /// Set by [`CRASH_ON_RELOAD_ENV`]`=segv`: the swap step faults.

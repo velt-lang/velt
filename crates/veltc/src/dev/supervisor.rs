@@ -252,8 +252,8 @@ impl Supervisor {
 
     /// After a restart, the next host starts right away, in parallel with the request (where
     /// reports can be told apart by process id: a host given up on may still report later).
-    /// After a swap it doesn't: a second front end beside the running host's would only slow
-    /// the swap down.
+    /// After a swap it starts only when the running host expects a restart
+    /// (`edits::runs_once`): a second front end beside the running host's would only slow a swap down.
     fn reload_jit_inner(&mut self) -> Outcome {
         let alive = self.running.as_mut().is_some_and(|r| r.exited().is_none());
         if !(alive && self.channel.is_some()) {
@@ -262,13 +262,23 @@ impl Supervisor {
         // A host installs changed dependencies when it starts; one that may be killed unused
         // must not be in the middle of that.
         let manifest_changed = self.manifest_stamps() != self.manifest_seen;
-        let spare = if SPECULATE && self.last_restarted && !manifest_changed {
-            self.start_host(true).ok()
-        } else {
-            None
+        let ahead = TELLS_HOSTS_APART && !manifest_changed;
+        let mut spare = match ahead && AHEAD_AFTER_A_RESTART && self.last_restarted {
+            true => self.start_host(true).ok(),
+            false => None,
+        };
+        let restarts = || {
+            if ahead && spare.is_none() {
+                spare = self.start_host(true).ok();
+                if self.args.build.verbose {
+                    crate::style::line(format_args!(
+                        "velt dev: main changed: the next version starts beside this one"
+                    ));
+                }
+            }
         };
         let reply = match &self.channel {
-            Some(channel) => request_reload(channel, &self.watcher.changed()),
+            Some(channel) => request_reload(channel, &self.watcher.changed(), restarts),
             None => return self.rebuild_jit(spare),
         };
         match reply {
@@ -630,15 +640,19 @@ fn crash(status: std::process::ExitStatus) -> Option<String> {
     None
 }
 
-/// Whether a host may be started ahead of need here: build reports must carry the host's
-/// process id, so a host given up on can be told apart. Not on Windows: there a second host
-/// compiling beside the running one slowed its hot swaps about 4× and its restarts too (process
-/// creation and the on-access scan cost more than the overlap saves).
-const SPECULATE: bool = cfg!(any(
+/// Whether a host may be started ahead of need here, as is when the running one expects a restart: build
+/// reports must carry the host's process id, so a host given up on can be told apart.
+const TELLS_HOSTS_APART: bool = cfg!(any(
     target_os = "linux",
     target_os = "android",
-    target_vendor = "apple"
+    target_vendor = "apple",
+    windows
 ));
+
+/// Whether one is started with each request after a restart, before anything is known of the change. Not on
+/// Windows: there a second host compiling beside the running one slowed its hot swaps about 4× (process
+/// creation and the on-access scan).
+const AHEAD_AFTER_A_RESTART: bool = !cfg!(windows);
 
 /// Arguments for the JIT host child:
 /// `dev --host [<file>] [--locked] [-v | --timings] -- <program args>`.
