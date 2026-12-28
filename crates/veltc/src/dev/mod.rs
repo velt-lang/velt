@@ -87,6 +87,9 @@ fn read_files(sess: &crate::driver::Session) -> Vec<handover::ReadFile> {
 /// [`read_files`] of a version built ahead of need, which the supervisor takes only while each file holds
 /// what was read of it. What the generators read isn't among them: where that is other now, the code they
 /// wrote is, as files that nowhere hold it.
+///
+/// A generator saved after this and before the supervisor looks, a moment later, is not seen; nor does an
+/// edit of a generator alone start a reload.
 fn read_files_ahead(sess: &crate::driver::Session) -> Vec<handover::ReadFile> {
     let mut files = read_files(sess);
     if !crate::driver::stamp::holds(&sess.generator_inputs) {
