@@ -172,13 +172,7 @@ impl Ctx<'_> {
         given.sort_unstable();
         given.dedup();
         let unknown_keys = views.unknown_keys;
-        // (No name: one known only at run time.)
-        let deleted: Vec<String> = (views.deleted.iter())
-            .filter(|(at, _)| at.is_none())
-            .map(|(_, name)| name.clone())
-            .collect();
         let deletes = views.deletes;
-        let any_deleted = deletes && deleted.iter().any(|n| n.is_empty());
         let writes: Vec<_> = (views.writes.iter())
             .map(|(at, name, _)| (*at, name.clone()))
             .collect();
@@ -202,7 +196,6 @@ impl Ctx<'_> {
                 let keeps = self.class_of(s).is_some()
                     || self.keeps_added(s)
                     || dynamic.iter().all(|n| self.holds_key(s, n));
-                let keeps = keeps && !(deletes && self.keeps_deleted(s, &deleted));
                 Some((s, tells, keeps))
             })
             .collect();
@@ -213,9 +206,6 @@ impl Ctx<'_> {
             }
             // May the keys written through an `any` be the object's?
             let held = (deletes || !dynamic.is_empty()) && held(self, t);
-            if held && (any_deleted || dynamic.iter().any(|n| n.is_empty())) {
-                continue;
-            }
             let looked = looked.contains(&t) || self.holds_written(t, &writes, &mut told);
             let taken = |of: &Option<(TyId, bool, bool)>| {
                 let (s, tells, keeps) = (*of)?;
@@ -231,15 +221,6 @@ impl Ctx<'_> {
             }
         }
         out
-    }
-
-    /// Has an object of type `t` a field of one of the names `deleted` that is always there, or is it an
-    /// instance of a class, of which nothing is deleted? (An object within it is a pair of its own.)
-    fn keeps_deleted(&mut self, t: TyId, deleted: &[String]) -> bool {
-        self.class_of(t).is_some()
-            || self.literal_struct(t)
-            || (self.view_fields(t).unwrap_or_default().iter())
-                .any(|(name, _, optional)| !optional && deleted.contains(name))
     }
 
     /// Has an object of type `t`, or one within it, a field `name`?
