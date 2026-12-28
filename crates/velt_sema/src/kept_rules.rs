@@ -21,7 +21,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::{Ctx, DefTable};
 use crate::hir::DefId;
-use crate::kept_checks::{Kept as Checks, LockDraft, Locks};
+use crate::kept_checks::{Callbacks, Kept as Checks, LockDraft, Locks};
 use crate::ownership::again::Kept;
 use crate::ownership::WeakCrossings;
 use crate::units::codec::{content_of, contents_of_all, Codec};
@@ -77,6 +77,13 @@ impl Asked<'_> {
         matches!(self, Asked::On(..))
     }
 
+    /// Notes the callbacks of locks `ownership::check_locked` found.
+    pub(crate) fn note_callbacks(&self, found: Callbacks) {
+        if let Asked::On(rules, ..) = self {
+            rules.callbacks.replace(found);
+        }
+    }
+
     /// Notes what `module_state::check_locked_access` found below the callbacks of locks.
     pub(crate) fn note_below_locks(&self, below: FxHashSet<DefId>) {
         if let Asked::On(rules, ..) = self {
@@ -96,6 +103,7 @@ pub(crate) struct Rules<'m> {
     locks: OnceCell<Locks>,
     /// On the way: what is below the callbacks of locks, and what else is kept of the lock checks.
     below_locks: RefCell<FxHashSet<DefId>>,
+    callbacks: RefCell<Callbacks>,
     draft: RefCell<Option<LockDraft>>,
 }
 
@@ -177,6 +185,7 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
                         checks: OnceCell::new(),
                         locks: OnceCell::new(),
                         below_locks: RefCell::default(),
+                        callbacks: RefCell::default(),
                         draft: RefCell::default(),
                     };
                     Asked::On(Rc::new(rules), types, waiting)
@@ -275,10 +284,12 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
         _ => None,
     };
     let kept = match rules {
-        Some((rules, other)) => match rules.locks.get().map(|l| l.refused(cx, &other)) {
-            Some(None) => Ok(rules),
-            Some(Some(why)) => Err(why),
-            None => Err("none kept"),
+        Some((rules, other)) => match (rules.locks.get(), rules.checks.get()) {
+            (Some(locks), Some(checks)) => match locks.refused(cx, checks, &other) {
+                None => Ok(rules),
+                Some(why) => Err(why),
+            },
+            _ => Err("none kept"),
         },
         None => Err("other than functions"),
     };
@@ -321,7 +332,11 @@ pub(crate) fn check_locked_access(cx: &mut Ctx) {
             whole(cx);
             let draft = rules.draft.take();
             if let (Some(draft), true) = (draft, cx.diags.len() == reported) {
-                if let Some(locks) = draft.done(cx, rules.below_locks.take(), refused) {
+                if let Some(locks) = draft.done(
+                    cx,
+                    (rules.callbacks.take(), rules.below_locks.take()),
+                    refused,
+                ) {
                     _ = rules.locks.set(locks);
                 }
             }

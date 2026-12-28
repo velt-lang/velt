@@ -248,3 +248,96 @@ function main() {
         Reload::Warm => panic!("accepted"),
     }
 }
+
+/// An edit in the callback of a lock, or in what tells which function that is, changes what is copied
+/// across the lock: a program without module state, whose callbacks are given in every way
+/// `ownership::check_locked` follows.
+#[test]
+fn a_callback_of_a_lock_is_found_however_it_is_given() {
+    let of = |own: &str, body: &str| {
+        format!(
+            "class Inner {{ n: number = 0; }}
+class State {{ a: Inner = new Inner(); b: Inner = new Inner(); }}
+{own}
+function main() {{
+  const m = shared(new Mutex<State>(new State()));
+  const out: Inner[] = [];
+  {body}
+  console.log(out[0].n, out.length);
+}}
+"
+        )
+    };
+    let given = [
+        ("", "m.with((s) => { out.push(s.a); });"),
+        ("", "const f = (s: State) => { out.push(s.a); }; m.with(f);"),
+        (
+            "function make(out: Inner[]): (s: State) => void { return (s: State) => { out.push(s.a); }; }",
+            "m.with(make(out));",
+        ),
+        (
+            "function forward(m: shared<Mutex<State>>, f: (s: State) => void): void { m.with(f); }",
+            "const f = (s: State) => { out.push(s.a); }; forward(m, f);",
+        ),
+        (
+            "function pick(s: State, out: Inner[]): void { out.push(s.a); }",
+            "const f = (s: State) => { pick(s, out); }; m.with(f);",
+        ),
+        (
+            "function pick(s: State): Inner { return s.a; }",
+            "m.with((s) => { out.push(pick(s)); });",
+        ),
+    ];
+    for (own, body) in given {
+        let src = of(own, body);
+        series(
+            &src,
+            &[("s.a", "s.b"), ("out.push(", "out.push(new Inner(), ")],
+        );
+    }
+    // Which of two it is.
+    let src = of(
+        "function make(out: Inner[]): (s: State) => void {
+  const f = (s: State) => { out.push(s.a); };
+  const g = (s: State) => { out.push(new Inner()); };
+  console.log(typeof g);
+  return f;
+}",
+        "m.with(make(out));",
+    );
+    series(&src, &[("return f;", "return g;")]);
+    // Which of two parameters.
+    let src = of(
+        "function forward(m: shared<Mutex<State>>, f: (s: State) => void, g: (s: State) => void): void { m.with(f); g(new State()); f(new State()); }",
+        "forward(m, (s) => { s.b.n += 1; }, (s) => { out.push(s.a); });",
+    );
+    series(&src, &[("m.with(f);", "m.with(g);")]);
+    // What a function below it does with a part of the state, one and two calls down.
+    let src = of(
+        "function put(i: Inner, out: Inner[]): void { console.log(i.n); }
+function pick(s: State, out: Inner[]): void { put(s.a, out); }",
+        "const f = (s: State) => { pick(s, out); }; m.with(f); out.push(new Inner());",
+    );
+    series(
+        &src,
+        &[
+            ("console.log(i.n);", "out.push(i);"),
+            ("put(s.a, out);", "put(s.b, out);"),
+            ("put(s.a, out);", "out.push(s.b); put(s.a, out);"),
+        ],
+    );
+    // Another lock is taken below it.
+    let src = "class State { a = 0; }
+function deep(o: shared<Mutex<State>>): void { console.log(\"x\"); }
+function also(o: shared<Mutex<State>>): void { o.with((s) => { s.a += 1; }); }
+function main() {
+  const m = shared(new Mutex<State>(new State()));
+  const o = shared(new Mutex<State>(new State()));
+  also(o);
+  const f = (s: State) => { deep(o); s.a += 1; };
+  m.with(f);
+  console.log(m.with((s) => s.a), o.with((s) => s.a));
+}
+";
+    series(src, &[("console.log(\"x\");", "also(o);")]);
+}

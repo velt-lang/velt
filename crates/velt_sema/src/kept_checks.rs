@@ -20,7 +20,7 @@ use crate::hir::{Def, DefId, TyId};
 use crate::kept_rules::{differing, written, Written};
 use crate::module_state::{says_of_locks, OF_LOCKS};
 use crate::ownership::exclusive::again as exclusive;
-use crate::ownership::reach::{outer, Reach};
+use crate::ownership::reach::{below, outer, Reach};
 use crate::ownership::WeakCrossings;
 use crate::units::codec::content_of;
 
@@ -104,16 +104,27 @@ impl Kept {
     /// as it was: over the whole program, and why.
     pub(crate) fn check_exclusive(&self, cx: &mut Ctx, other: &[DefId]) -> Result<(), String> {
         let mut reach = self.reach.up(cx, other);
-        let fns = cx.unit_fns();
-        if (fns.iter()).any(|d| self.unnamed.contains(d) && reach.contains(&outer(cx, *d))) {
+        if self.is_unnamed_in(cx, &reach) {
             return Err("the edit reaches a hook or a generator".into());
         }
+        let fns = cx.unit_fns();
         reach.extend(self.exclusive.around.iter().map(|d| outer(cx, *d)));
         let reach: Vec<DefId> = (fns.into_iter())
             .filter(|d| reach.contains(&outer(cx, *d)))
             .collect();
         crate::timings::say(|| format!("kept: {} other, {} asked again", other.len(), reach.len()));
         (self.exclusive.again(cx, other, &reach)).map_err(String::from)
+    }
+}
+
+impl Kept {
+    /// Do the functions `other` reach one that runs without being named?
+    fn reaches_unnamed(&self, cx: &Ctx, other: &[DefId]) -> bool {
+        self.is_unnamed_in(cx, &self.reach.up(cx, other))
+    }
+
+    fn is_unnamed_in(&self, cx: &Ctx, reach: &FxHashSet<DefId>) -> bool {
+        (self.unnamed.iter()).any(|d| reach.contains(&outer(cx, *d)))
     }
 }
 
@@ -137,29 +148,60 @@ fn unnamed(cx: &Ctx) -> FxHashSet<DefId> {
 /// What the kept check found in the two checks of what runs under a lock (`ownership::check_locked`,
 /// `module_state::check_locked_access`).
 ///
-/// They look downwards: at the callbacks of `with`, `read` and `write` and all that runs below them.
-/// Where none of that is other, and the functions that are say of locks what the program said
+/// They look downwards: at the callbacks of `with`, `read` and `write` ([`Callbacks`]) and all that runs
+/// below them. Where none of that is other, no function that tells which they are is, and the functions that are say of locks what the program said
 /// ([`says_of_locks`]), all they look at is as in the kept check, and so is what they find: a function
 /// that runs under a lock now and didn't before is named by one below a lock, which would be other, or
 /// given to one that takes a function there, which `says_of_locks` tells.
+///
+/// A body one of them changed is put back only over the body it was made of.
 pub(crate) struct Locks {
+    callbacks: Callbacks,
     below: FxHashSet<DefId>,
     said: FxHashMap<DefId, Box<[u64]>>,
     /// By what is said: how many functions say it.
     by: FxHashMap<u64, u32>,
     weak: WeakCrossings,
-    /// The functions `check_locked` changed, as it left them.
-    changed: Vec<(DefId, Def)>,
+    /// The functions `check_locked` changed, with what they held before and as it left them.
+    changed: Vec<(DefId, u64, Def)>,
     lock_free: FxHashSet<DefId>,
     viewless: FxHashSet<DefId>,
     refused: Vec<DefId>,
+}
+
+/// The callbacks of a program's locks, as `ownership::check_locked` resolves them.
+#[derive(Default)]
+pub(crate) struct Callbacks {
+    /// They and all that is below them (`ownership::reach::below`).
+    below: FxHashSet<DefId>,
+    /// The functions outside every other that told which they are: that make them, give them on or
+    /// return them.
+    told_by: FxHashSet<DefId>,
+    /// One of them isn't known: any function value may be it.
+    unknown: bool,
+}
+
+impl Callbacks {
+    pub(crate) fn of(
+        cx: &mut Ctx,
+        run: Vec<DefId>,
+        looked: &FxHashSet<DefId>,
+        unknown: bool,
+    ) -> Callbacks {
+        let told_by = run.iter().chain(looked).map(|d| outer(cx, *d)).collect();
+        Callbacks {
+            below: below(cx, run),
+            told_by,
+            unknown,
+        }
+    }
 }
 
 /// [`Locks`] between the two checks.
 pub(crate) struct LockDraft {
     said: FxHashMap<DefId, Box<[u64]>>,
     weak: WeakCrossings,
-    changed: Vec<(DefId, Def)>,
+    changed: Vec<(DefId, u64, Def)>,
     clean: bool,
 }
 
@@ -177,7 +219,7 @@ impl LockDraft {
         let clean = cx.diags.len() == reported;
         let changed = (fns.iter().zip(before).zip(hashed(cx)))
             .filter(|((_, was), is)| was != is)
-            .filter_map(|((d, _), _)| Some((*d, cx.defs[d.0 as usize].clone()?)))
+            .filter_map(|((d, was), _)| Some((*d, was, cx.defs[d.0 as usize].clone()?)))
             .collect();
         let draft = LockDraft {
             said,
@@ -188,14 +230,20 @@ impl LockDraft {
         (weak, draft)
     }
 
-    /// `check_locked_access` ran too: `below` the callbacks it found these; `refused`: so many
-    /// variables were refused before.
-    pub(crate) fn done(self, cx: &Ctx, below: FxHashSet<DefId>, refused: usize) -> Option<Locks> {
+    /// `check_locked_access` ran too. `callbacks`: those `check_locked` found; `below`: what that one
+    /// found below its own; `refused`: so many variables were refused before.
+    pub(crate) fn done(
+        self,
+        cx: &Ctx,
+        (callbacks, below): (Callbacks, FxHashSet<DefId>),
+        refused: usize,
+    ) -> Option<Locks> {
         let mut by: FxHashMap<u64, u32> = FxHashMap::default();
         for s in self.said.values().flat_map(|s| s.iter()) {
             *by.entry(*s).or_default() += 1;
         }
         self.clean.then(|| Locks {
+            callbacks,
             below,
             by,
             said: self.said,
@@ -210,9 +258,30 @@ impl LockDraft {
 
 impl Locks {
     /// Where the functions `other` are other: why they don't hold, if they don't.
-    pub(crate) fn refused(&self, cx: &mut Ctx, other: &[DefId]) -> Option<&'static str> {
-        if other.iter().any(|d| self.below.contains(d)) {
+    pub(crate) fn refused(
+        &self,
+        cx: &mut Ctx,
+        kept: &Kept,
+        other: &[DefId],
+    ) -> Option<&'static str> {
+        let locks = &self.callbacks;
+        if locks.unknown && !other.is_empty() {
+            return Some("a callback of a lock that isn't known");
+        }
+        let below = |d: &DefId| self.below.contains(d) || locks.below.contains(d);
+        if other.iter().any(below) {
             return Some("what runs under a lock");
+        }
+        if other.iter().any(|d| locks.told_by.contains(&outer(cx, *d))) {
+            return Some("what gives a lock its callback");
+        }
+        if !locks.below.is_empty() && kept.reaches_unnamed(cx, other) {
+            return Some("the edit reaches a hook or a generator");
+        }
+        let as_before =
+            |(d, was, _): &(DefId, u64, Def)| content_of(&cx.defs[d.0 as usize]) == *was;
+        if !self.changed.iter().all(as_before) {
+            return Some("a body it changes");
         }
         // How many more functions say each thing now.
         let mut more: FxHashMap<u64, i64> = FxHashMap::default();
@@ -232,7 +301,7 @@ impl Locks {
     }
 
     pub(crate) fn check_locked(&self, cx: &mut Ctx) -> WeakCrossings {
-        for (d, def) in &self.changed {
+        for (d, _, def) in &self.changed {
             cx.defs[d.0 as usize] = Some(def.clone());
         }
         self.weak.clone()

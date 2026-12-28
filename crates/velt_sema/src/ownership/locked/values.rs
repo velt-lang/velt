@@ -26,11 +26,14 @@ pub(super) struct Resolver {
     pending: FxHashSet<(DefId, usize)>,
     /// Functions whose results are being resolved.
     returning: FxHashSet<DefId>,
+    /// The functions whose bodies told what a function value may be.
+    pub(super) looked: FxHashSet<DefId>,
 }
 
 impl Resolver {
     /// The functions `e`, evaluated in body `d`, may be.
     pub(super) fn expr(&mut self, cx: &mut Ctx, d: DefId, e: &Expr) -> Option<Vec<DefId>> {
+        self.looked.insert(d);
         match &unwrap(e).kind {
             E::Closure(n) | E::FnRef(n, _) => Some(vec![*n]),
             E::If { then, els, .. } => {
@@ -60,6 +63,7 @@ impl Resolver {
                 }
             }
         }
+        self.looked.insert(g);
         if !self.returning.insert(g) {
             return Some(vec![]);
         }

@@ -23,8 +23,8 @@ pub(crate) struct Kept {
     pub around: Vec<DefId>,
     runs_code: FxHashSet<DefId>,
     reaches_writes: FxHashSet<DefId>,
-    /// The functions it changed, as it left them.
-    changed: FxHashMap<DefId, Def>,
+    /// The functions it changed, with what they held before and as it left them.
+    changed: FxHashMap<DefId, (u64, Def)>,
 }
 
 impl Kept {
@@ -44,7 +44,7 @@ impl Kept {
         }
         let changed = (fns.iter().zip(before))
             .filter(|(d, was)| content_of(&cx.defs[d.0 as usize]) != *was)
-            .filter_map(|(d, _)| Some((*d, cx.defs[d.0 as usize].clone()?)))
+            .filter_map(|(d, was)| Some((*d, (was, cx.defs[d.0 as usize].clone()?))))
             .collect();
         Some(Kept {
             tables,
@@ -81,7 +81,7 @@ impl Kept {
             return done;
         }
         let reach: FxHashSet<DefId> = reach.iter().copied().collect();
-        for (d, def) in self.changed.iter().filter(|(d, _)| !reach.contains(d)) {
+        for (d, (_, def)) in self.changed.iter().filter(|(d, _)| !reach.contains(d)) {
             cx.defs[d.0 as usize] = Some(def.clone());
         }
         Ok(())
@@ -89,6 +89,14 @@ impl Kept {
 
     fn checked(&self, cx: &mut Ctx, other: &[DefId], reach: &[DefId]) -> Result<(), &'static str> {
         let fns: Vec<DefId> = cx.unit_fns();
+        let is_reached: FxHashSet<DefId> = reach.iter().copied().collect();
+        // A body it changed is put back only over the one it was made of.
+        let kept = self.changed.iter().filter(|(d, _)| !is_reached.contains(d));
+        for (d, (was, _)) in kept {
+            if content_of(&cx.defs[d.0 as usize]) != *was {
+                return Err("a body it changes");
+            }
+        }
         cx.hooked_classes = runs_code::hooked_classes(cx);
         let same = stores::say_the_same(cx, &self.tables.stores, other) && {
             let bodies: Vec<(DefId, &FnDef)> = (reach.iter())
@@ -113,7 +121,6 @@ impl Kept {
             }
         };
         let again = reentrant::captures(cx, &tables.stores, &fns);
-        let is_reached: FxHashSet<DefId> = reach.iter().copied().collect();
         if !again.same_but_for(&self.tables.again, &is_reached) {
             return Err("other captures a closure changes while it runs");
         }

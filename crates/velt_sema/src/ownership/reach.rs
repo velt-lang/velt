@@ -31,22 +31,11 @@ impl Reach {
             }
         }
         // A variable of a module names what its initializer does: a call through it runs that.
-        for (i, info) in cx.info.iter().enumerate() {
-            let DefInfo::Global(info) = info else {
-                continue;
-            };
-            let init = match &cx.defs[i] {
-                Some(Def::Global(g)) => Some(&g.init),
-                _ => info.init.as_ref(),
-            };
-            let Some(init) = init else {
-                continue;
-            };
-            crate::visit_ref::exprs_in(init, &mut |e| {
-                if let E::Closure(d) | E::FnRef(d, _) | E::Global(d) = &e.kind {
-                    readers.entry(*d).or_default().push(DefId(i as u32));
-                }
-            });
+        for i in 0..cx.info.len() {
+            let g = DefId(i as u32);
+            for d in named_by_variable(cx, g) {
+                readers.entry(d).or_default().push(g);
+            }
         }
         for ((g, _), body) in &cx.gen.binding.bound {
             readers.entry(*body).or_default().push(*g);
@@ -87,6 +76,50 @@ impl Reach {
         }
         up
     }
+}
+
+/// Everything below `seeds`, by the same steps: what they and all below them name, however far.
+pub(crate) fn below(cx: &mut Ctx, seeds: Vec<DefId>) -> FxHashSet<DefId> {
+    let dispatch = Dispatch::new(cx);
+    let slots = dispatch.slots();
+    let mut generated: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+    for ((g, _), body) in &cx.gen.binding.bound {
+        generated.entry(*g).or_default().push(*body);
+    }
+    let mut below = FxHashSet::default();
+    let mut work = seeds;
+    while let Some(d) = work.pop() {
+        if !below.insert(d) {
+            continue;
+        }
+        work.extend(named_by(cx, d, true));
+        work.extend(named_by_variable(cx, d));
+        work.extend(generated.get(&d).into_iter().flatten());
+        for g in slots.get(&d).into_iter().flatten() {
+            work.extend(dispatch.members(*g));
+        }
+    }
+    below
+}
+
+/// What the initializer of `d`, a variable of a module, names.
+fn named_by_variable(cx: &Ctx, d: DefId) -> Vec<DefId> {
+    let DefInfo::Global(info) = &cx.info[d.0 as usize] else {
+        return vec![];
+    };
+    let init = match &cx.defs[d.0 as usize] {
+        Some(Def::Global(g)) => Some(&g.init),
+        _ => info.init.as_ref(),
+    };
+    let mut named = vec![];
+    if let Some(init) = init {
+        crate::visit_ref::exprs_in(init, &mut |e| {
+            if let E::Closure(d) | E::FnRef(d, _) | E::Global(d) = &e.kind {
+                named.push(*d);
+            }
+        });
+    }
+    named
 }
 
 /// The function outside every other that `d` is in.
