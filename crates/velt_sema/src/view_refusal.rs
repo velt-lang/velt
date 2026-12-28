@@ -420,6 +420,8 @@ impl Ctx<'_> {
                 }
             }
         }
+        self.object_impls.views.uncopied_casts =
+            self.lost_copies((&casts, &sources), &found, (&uses, &mut known));
         let extended = self.extended_by(&out, &uses, &mut known);
         self.keep_unseen_copies(&known.tested);
         self.object_impls.views.unkept = self.unkept(&found, &mut known);
@@ -540,6 +542,13 @@ impl Ctx<'_> {
             let takes_all = matches!(fit, Fit::Present)
                 || matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
             let through_any = uses.dynamic.iter().any(|n| hit(n));
+            // Nor is one a view's own where only the view's field may be absent: an `any` of the view
+            // is the object itself, which tests what is written into its field of the one type.
+            let takes_all = takes_all || matches!(fit, Fit::Checked(None)) && !tag && {
+                let want = known.fields_of(self, to).unwrap_or_default();
+                let want = want.iter().find(|f| f.0 == *name).map(|f| f.1);
+                want.is_some_and(|w| self.one_type(self.view_core(*have), self.view_core(w)))
+            };
             // A record takes it by its own check.
             if tag && uses.names(name) || self.computed_tag(from, to, (name, *have)) {
                 known.tested.note((from, to), name);

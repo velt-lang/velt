@@ -136,6 +136,9 @@ pub(crate) struct Views {
     /// may have put such an object into one, could tell a copy, and no view works
     /// (`hir::ObjectViews::unkept`).
     pub unkept: Vec<(TyId, TyId)>,
+    /// The pairs no view works for, of a conversion the program writes, where it could tell the copy
+    /// (`hir::ObjectViews::uncopied_casts`).
+    pub uncopied_casts: Vec<(TyId, TyId)>,
     /// The object types among them that a write through a view adds a field to, which keep the
     /// keys their type lacks (`crate::extra_keys`, #5791).
     pub extended: Vec<TyId>,
@@ -210,6 +213,7 @@ impl Views {
         // The value of a call or a write through `any` (`Views::given`) is converted in glue.
         self.casts.retain(|&at| at != Span::DUMMY);
         let (uncopied, unkept) = (self.uncopied, self.unkept);
+        let uncopied_casts = self.uncopied_casts;
         if self.accepted.is_empty() {
             (self.casts, self.getters) = Default::default();
         }
@@ -217,6 +221,7 @@ impl Views {
             return hir::ObjectViews {
                 uncopied,
                 unkept,
+                uncopied_casts,
                 extended,
                 strings,
                 ..hir::ObjectViews::default()
@@ -232,6 +237,7 @@ impl Views {
             getters: self.getters,
             uncopied,
             unkept,
+            uncopied_casts,
             extended,
             anywhere: self.literals_anywhere,
             strings,
@@ -251,7 +257,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, any_writes, adding_writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, added_keys, uncopied, unkept, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, targets_unboxed, assigned, compared, parsed, records, lost, late, built, record_stopped }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, any_writes, adding_writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, added_keys, uncopied, unkept, uncopied_casts, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, targets_unboxed, assigned, compared, parsed, records, lost, late, built, record_stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -457,7 +463,10 @@ impl Ctx<'_> {
         may: &mut dyn FnMut(&mut Self, TyId) -> Vec<usize>,
     ) -> Vec<(TyId, TyId)> {
         let views = &self.object_impls.views;
-        let (mut elements, writes) = (views.elements.clone(), views.element_writes.clone());
+        let (mut elements, mut writes) = (views.elements.clone(), views.element_writes.clone());
+        // One through an `any` may be to the object an element is made of, which stays one.
+        let dynamic = views.writes.iter().filter(|w| w.2);
+        writes.extend(dynamic.map(|(at, name, _)| (*at, name.clone())));
         // Those of an array in a field too (`{ rows: Row[] }`).
         let mut seen = FxHashSet::default();
         for t in crate::element_flow::rows_targets(self) {
@@ -566,12 +575,19 @@ impl Ctx<'_> {
             let t = cx.ty.opt_payload(t).unwrap_or(t);
             matches!(cx.ty.kind(t), TyKind::Param(_)) || cx.is_object_type(t)
         };
-        let mut out = crate::any_iface_sites::instantiated_targets(self, &mut keep);
-        for t in &mut out {
-            *t = self.ty.opt_payload(*t).unwrap_or(*t);
+        let out = crate::any_iface_sites::instantiated_targets(self, &mut keep);
+        // (`cast<A | B>`: the object converted is one of a member.)
+        let mut objects = vec![];
+        for t in out {
+            let t = self.ty.opt_payload(t).unwrap_or(t);
+            for m in self.union_members(t).unwrap_or_else(|| vec![t]) {
+                let m = self.ty.opt_payload(m).unwrap_or(m);
+                if self.view_object(m) && !objects.contains(&m) {
+                    objects.push(m);
+                }
+            }
         }
-        out.retain(|&t| self.view_object(t));
-        out
+        objects
     }
 }
 
@@ -722,7 +738,10 @@ impl FnCx<'_, '_> {
         if self.cx.scopes[self.module].is_std || value.span == Span::DUMMY {
             return;
         }
-        self.cx.note_element_target(h.ty);
+        let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
+        for m in self.cx.union_members(core).unwrap_or_else(|| vec![core]) {
+            self.cx.note_element_target(m);
+        }
         let views = &mut self.cx.object_impls.views;
         views.casts.push(value.span);
         views.element_casts.push(value.span);

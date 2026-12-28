@@ -46,7 +46,12 @@ impl Ctx<'_> {
                 }
                 let sources = (known.sources).get_or_insert_with(|| self.view_sources());
                 for &s in &*sources {
-                    if s != m && self.may_be(s, m) && !parts.contains(&(s, m)) {
+                    // (An object with none of its fields, all optional, is none of its views.)
+                    if s != m
+                        && self.may_be(s, m)
+                        && self.shares_field(s, m)
+                        && !parts.contains(&(s, m))
+                    {
                         parts.push((s, m));
                     }
                 }
@@ -194,6 +199,16 @@ impl Ctx<'_> {
                     | TyKind::Literal(_)
                     | TyKind::Never
             ),
+        }
+    }
+
+    /// Has an object of type `from` one of the fields of object type `to`, or that has none?
+    pub(super) fn shares_field(&self, from: TyId, to: TyId) -> bool {
+        match self.ty.kind(to) {
+            TyKind::Adt(d, _) => (self.adt(*d)).is_some_and(|a| {
+                a.fields.is_empty() || a.fields.iter().any(|f| self.has_field(from, &f.name))
+            }),
+            _ => false,
         }
     }
 

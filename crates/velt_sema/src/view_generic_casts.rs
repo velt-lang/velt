@@ -204,7 +204,7 @@ impl Ctx<'_> {
             }
             // May the keys written through an `any` be the object's?
             let held = (deletes || !dynamic.is_empty()) && held(self, t);
-            if held && (deletes || dynamic.iter().any(|n| n.is_empty())) {
+            if held && dynamic.iter().any(|n| n.is_empty()) {
                 continue;
             }
             let looked = looked.contains(&t) || self.holds_written(t, &writes, &mut told);
