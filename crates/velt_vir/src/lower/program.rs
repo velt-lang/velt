@@ -191,6 +191,7 @@ impl<'h> Cx<'h> {
             spellings: Default::default(),
             generated_canon: None,
             cur_def: None,
+            why: vec![],
             cur_func: None,
             cur_mode: super::LkMode::Plain,
             cur_own: false,
@@ -442,6 +443,10 @@ impl<'h> Cx<'h> {
             self.assert_live(d);
             self.note_isolates(d);
         }
+        if why_on() {
+            let w = self.why_name(work);
+            self.why.push(w);
+        }
         let written = work_def(work).is_some_and(|d| self.is_written(d));
         let outer_own = super::tell::own_code(written);
         self.cur_def = work_def(work).or(outer);
@@ -490,6 +495,9 @@ impl<'h> Cx<'h> {
         super::tell::own_code(outer_own);
         self.cur_mode = outer_mode;
         self.cur_def = outer;
+        if why_on() {
+            self.why.pop();
+        }
         self.cur_func = outer_func;
         self.user_site = outer_site;
         self.inst.leave(outer_inst);
@@ -784,5 +792,34 @@ impl<'h> Cx<'h> {
         });
         self.str_objects.insert(key, id);
         id
+    }
+}
+
+/// `VELT_WHY_VIEW=1`: says on stderr what makes a type held as `any`, and what an array view type.
+pub(super) fn why_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VELT_WHY_VIEW").is_some())
+}
+
+impl Cx<'_> {
+    fn why_name(&self, w: &Work) -> String {
+        match w {
+            Work::Glue(g, t) => format!("glue {g:?} of {}", self.type_name(*t)),
+            Work::Checked(w) | Work::Read(w) | Work::ReadOwn(w) | Work::ByMode(w) | Work::Deferred(w) => self.why_name(w),
+            w => match work_def(w) {
+                Some(d) => match self.hir.def(d) {
+                    hir::Def::Fn(f) => format!("fn {}", f.name),
+                    _ => format!("{w:?}"),
+                },
+                None => format!("{w:?}"),
+            },
+        }
+    }
+
+    pub(super) fn say_why(&self, what: &str, t: hir::TyId) {
+        if why_on() {
+            let by = self.why.last().map_or("nothing being built", String::as_str);
+            eprintln!("why: {} {what} | {by}", self.type_name(t));
+        }
     }
 }

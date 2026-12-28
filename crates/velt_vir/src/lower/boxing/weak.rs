@@ -74,6 +74,9 @@ impl Cx<'_> {
 
     /// Record that dynamic values hold values of the concrete type `t` (an `any` table).
     pub(in crate::lower) fn note_dyn_type(&mut self, t: TyId) {
+        if !self.facts.dyn_types.contains(&t) {
+            self.say_why("has a table", t);
+        }
         self.facts.dyn_types.insert(t);
         if matches!(self.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_)) {
             self.facts.fn_held.set();
@@ -91,6 +94,9 @@ impl Cx<'_> {
     /// Record that a dynamic value may hold one of the concrete type `t`: its `any` table is used, not
     /// only compared with.
     pub(in crate::lower) fn note_dyn_held(&mut self, t: TyId) {
+        if !self.facts.dyn_held.contains(&t) {
+            self.say_why("is held", t);
+        }
         self.facts.dyn_held.insert(t);
     }
 

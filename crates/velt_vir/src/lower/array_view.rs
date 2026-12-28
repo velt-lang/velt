@@ -127,6 +127,7 @@ impl Cx<'_> {
         if std {
             return;
         }
+        self.say_why("is a view type", t);
         self.facts.array_view_targets.insert(t);
         // Its elements' record members convert in std (union_record_view.rs).
         self.note_inner_records(e);
