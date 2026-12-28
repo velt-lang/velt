@@ -85,6 +85,11 @@ impl KnownCalls {
         })
     }
 
+    /// The closures module constants hold, which every function that calls one by its name knows.
+    pub(super) fn of_constants(&self) -> impl Iterator<Item = DefId> + '_ {
+        self.constants.values().copied()
+    }
+
     /// The closure `e` is known to be, an expression of the program itself.
     pub(super) fn closure(&self, hir: Whole<'_>, e: &hir::Expr) -> Option<DefId> {
         match self.get(hir, None, e)? {

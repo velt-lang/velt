@@ -222,3 +222,75 @@ fn an_edit_in_a_closure_lowers_what_it_changed() {
     let bad = said.iter().find(|l| l.contains("what can throw"));
     assert!(bad.is_none(), "{bad:?}");
 }
+
+/// Functions kept in constants of a module, one of each kind that throws nothing beside one that does.
+const LIB: &str = r#"export const by = (i: number): number => i * 2;
+export const far = (i: number): number => { if (i > 900) throw new RangeError("far"); return i; };
+export const steps = function* (n: number): Generator<number> { yield n; };
+export const wild = function* (n: number): Generator<number> { if (n > 900) throw new RangeError("wild"); yield n; };
+export const late = async (n: number): Promise<number> => n;
+export const lost = async (n: number): Promise<number> => { if (n > 900) throw new RangeError("lost"); return n; };
+"#;
+
+/// Uses each of [`LIB`]'s in a `try`, and prints what they give whenever it is another.
+const USES: &str = r#"import { by, far, late, lost, steps, wild } from "./lib";
+function called(n: number): number { try { return by(n); } catch { return -1; } }
+function mapped(n: number): number { try { return [n].map(by)[0]!; } catch { return -1; } }
+function stepped(n: number): number {
+  try { let s = 0; for (const x of steps(n)) s += x; return s; } catch { return -1; }
+}
+async function awaited(n: number): Promise<number> { try { return await late(n); } catch { return -1; } }
+async function main() {
+  const f = [far][0]!, g = [wild][0]!, h = [lost][0]!;
+  try { f(1); for (const x of g(1)) f(x); await h(1); } catch {}
+  let last = "";
+  while (true) {
+    const now = `${called(2)} ${mapped(2)} ${stepped(2)} ${await awaited(2)}`;
+    if (now !== last) console.log(now);
+    last = now;
+    await sleep(1);
+  }
+}
+"#;
+
+/// A module's constant that throws now does so where another file calls it by its name.
+#[test]
+fn a_constants_function_that_throws_now_is_caught_in_another_file() {
+    let dir = TestDir::new();
+    let (main, lib) = (dir.path().join("main.velt"), dir.path().join("lib.velt"));
+    save(&main, USES);
+    save(&lib, LIB);
+    let env = [
+        ("VELT_DEV_VERIFY", "1"),
+        ("VELT_DEV_WARM", "1"),
+        ("VELT_PREBUILT_HOOKS", "0"),
+    ];
+    let dev = Dev::start_with_env(dir.path(), &["-v"], &env);
+    dev.wait_stdout(Mark::default(), "4 4 2 2")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let edits = [
+        (
+            "=> i * 2;",
+            "=> { if (i > 1) throw new RangeError(\"by\"); return i * 2; };",
+            "-1 -1 2 2",
+        ),
+        (
+            "{ yield n; }",
+            "{ if (n > 1) throw new RangeError(\"steps\"); yield n; }",
+            "4 4 -1 2",
+        ),
+        (
+            "=> n;",
+            "=> { if (n > 1) throw new RangeError(\"late\"); return n; };",
+            "4 4 2 -1",
+        ),
+    ];
+    for (from, to, shown) in edits {
+        for (text, shown) in [(LIB.replacen(from, to, 1), shown), (LIB.into(), "4 4 2 2")] {
+            let mark = dev.mark();
+            save(&lib, &text);
+            dev.wait_stdout(mark, shown)
+                .unwrap_or_else(|e| panic!("{from}: {e}"));
+        }
+    }
+}

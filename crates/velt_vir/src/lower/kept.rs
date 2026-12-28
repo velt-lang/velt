@@ -390,12 +390,19 @@ impl Cx<'_> {
                 "the edit gives the number of a function made after the bodies to `{name}`"
             ));
         }
+        let constants = |cx: &Self| -> Vec<DefId> {
+            let known = cx.known_calls.iter();
+            known.flat_map(|k| k.of_constants()).collect()
+        };
+        let mut shared: FxHashSet<DefId> = constants(self).into_iter().collect();
         self.calls_again(again)?;
+        shared.extend(constants(self));
         if let Some(before) = self.can_throw.take() {
             // Callers elsewhere are compiled for what throws.
             let between = super::record::between();
             let now = self.can_throw(between);
-            if let Some(of) = before.other_answers(&now, self.hir.program(between), again) {
+            if let Some(of) = before.other_answers(&now, self.hir.program(between), again, &shared)
+            {
                 return Err(format!("the edit changes what can throw ({of})"));
             }
             // What was found of a closure's number is another closure's now. (One the edit removed

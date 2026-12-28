@@ -15,18 +15,20 @@ impl CanThrow {
     /// What `new` answers otherwise than this of a function this knows, by name, if anything.
     /// `p` is the program of `new`, `again` (sorted) are the definitions whose code may be another in
     /// it. A closure is known to the function that makes it alone, which is lowered again where it
-    /// makes others now: the number of one says nothing, as it may be another closure's.
+    /// makes others now: the number of one says nothing, as it may be another closure's. Not of one a
+    /// module constant holds (`shared`), which functions of other files call by its name.
     pub(in crate::lower) fn other_answers(
         &self,
         new: &CanThrow,
         p: &Program,
         again: &[DefId],
+        shared: &FxHashSet<DefId>,
     ) -> Option<String> {
         let closure = |d: DefId| {
             let made = |f: &velt_sema::hir::FnDef| f.name.contains("::{closure#");
             matches!(p.defs.get(d.0 as usize), Some(Def::Fn(f)) if made(f))
         };
-        let own = |d: DefId| again.binary_search(&d).is_ok() && closure(d);
+        let own = |d: DefId| again.binary_search(&d).is_ok() && closure(d) && !shared.contains(&d);
         let same_but_own = |was: &FxHashSet<DefId>, is: &FxHashSet<DefId>| {
             was.symmetric_difference(is).all(|&d| own(d))
         };
