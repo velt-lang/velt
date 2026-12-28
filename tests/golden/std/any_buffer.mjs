@@ -44,3 +44,49 @@ try {
 } catch (e) {
   console.log(e.message);
 }
+
+// Exercise each write signature through any. The last byte makes a partial write visible.
+const w = Buffer.alloc(3);
+console.log(w.write("4142", 0, 2, "hex"), w.toString("hex"));
+console.log(w.write("xy", 0, 1, "utf8"), w.toString("hex"));
+console.log(w.write("4344", "hex"), w.toString("hex"));
+console.log(w.write("RUY=", 1, "base64"), w.toString("hex"));
+console.log(w.write("Åå", 0, 1), w.toString("hex"));
+console.log(w.write("å", 0, 3, "ucs-2"), w.toString("hex"));
+console.log(w.write("xy", 2, 3, "ascii"), w.toString("hex"));
+console.log(w.write("AAAA", 1, 0, "base64url"), w.toString("hex"));
+console.log(w.toString("hex", 1, 2, "extra"), w.equals(Buffer.from([229, 0, 120]), "extra"));
+for (const enc of ["hex", "base64", "base64url", "latin1", "binary", "ascii", "UTF-8", "utf16le"]) {
+  const dst = Buffer.alloc(4);
+  console.log(enc, dst.write("4142", 0, 3, enc), dst.toString("hex"));
+}
+try {
+  w.write("xy", 0, 4, "utf8");
+} catch (e) {
+  console.log(e.message, w.toString("hex"));
+}
+try {
+  w.write("xy", 0, 1, "oops");
+} catch (e) {
+  console.log(e.name, e.message, w.toString("hex"));
+}
+try {
+  w.write("41", "hex", 1);
+} catch (e) {
+  console.log(e.name, w.toString("hex"));
+}
+
+const ro = Buffer.from("hi");
+const pair = ["x", Buffer.from("hi")];
+const table = new Map();
+table.set("x", Buffer.from("hi"));
+const boxedPair = pair;
+const boxedTable = table;
+const future = Promise.resolve(Buffer.from("hi"));
+function report(item) {
+  console.log(String(item), item.toString("hex"), item.toString("base64"));
+}
+report(ro);
+report(boxedPair[1]);
+report(boxedTable.get("x"));
+report(await future);
