@@ -228,6 +228,7 @@ fn own_now(cx: &mut Ctx, d: DefId, visited: &mut Visited) -> Option<TyId> {
     if let Some(decl) = cx.try_fn(d).and_then(|f| f.declared_throws) {
         return decl.ty;
     }
+    crate::body::recheck::asks_throws(cx, d);
     // A call back into a function whose body is being checked (recursion): its sources are not
     // known yet; count what it threw in the previous check, when the program is checked again
     // for it (`Ctx::recursion_found_late`).

@@ -83,6 +83,7 @@ impl Ctx<'_> {
             if !seen.insert(d) {
                 continue;
             }
+            crate::body::recheck::asks_throws(self, d);
             let is_std = self.scopes[self.fn_info(d).module].is_std;
             for s in &self.fn_info(d).throw_srcs {
                 match s {

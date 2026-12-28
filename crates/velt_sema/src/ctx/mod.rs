@@ -698,8 +698,17 @@ pub(crate) struct Ctx<'m> {
     pub checked: Vec<crate::body::Node>,
     /// What a reload from this check compares its own with (crate `kept`).
     pub for_reload: crate::kept_reload::ForReload,
-    /// Each body's check, for a kept one to do it again (`recheck::record`), in a check that is kept.
+    /// Each body's check, to do it again: for a kept check, and for `crate::asked_facts`
+    /// (`recheck::record`).
     pub body_records: Option<FxHashMap<DefId, crate::body::recheck::BodyRecord>>,
+    /// What the bodies asked before it was known, each one's own (`crate::asked_facts`).
+    pub asked_facts: Vec<crate::asked_facts::Asked>,
+    /// The functions whose errors a body's check read (`throws::srcs_now`).
+    pub throws_asked: FxHashSet<DefId>,
+    /// Bodies are being checked again for such an answer.
+    pub asking_again: bool,
+    /// That could not be done in this round: another one starts, with what was found.
+    pub again_refused: bool,
     /// A std module was demanded that the check could not load (it loads none: a kept check's
     /// clone, `kept`).
     pub std_missed: bool,

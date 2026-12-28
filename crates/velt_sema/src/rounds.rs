@@ -135,6 +135,16 @@ fn run_from<'m>(
             if cx.load_refused() {
                 return Some(Err(Box::new(((None, cx.diags), Default::default()))));
             }
+            // What was found of views before this round went on from its bodies holds for the next too.
+            if cx.union_views.assumed.len() > views.len() {
+                views.clone_from(&cx.union_views.assumed);
+            }
+            if cx.again_refused {
+                let last = rounds == FN_SITE_ROUNDS;
+                drop(cx);
+                (cx, entry) = new_cx("round: asked too early", held, &seeds, last, &views);
+                continue;
+            }
             // The check stopped once it was collected: it knows the types of fields without one now.
             if let Some(found) = crate::field_inference::next(&mut cx) {
                 assumed.borrow_mut().field_types = found;

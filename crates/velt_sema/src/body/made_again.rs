@@ -44,6 +44,8 @@ pub(crate) struct MadeAgain {
     /// The function types that a conversion in the bodies was the first to need a function for
     /// (`expr/dynamic_fn_views.rs`), which carries that conversion's place.
     views: Vec<TyId>,
+    /// Those of them found again: a further conversion to one in the bodies is not the first.
+    views_found: Vec<TyId>,
     /// How many function types waited for theirs when the first check of each body checked again
     /// began.
     pub(super) views_before: FxHashMap<DefId, usize>,
@@ -281,6 +283,7 @@ impl Ctx<'_> {
     pub(super) fn offer_views(&mut self, inside: impl Fn(&Span) -> bool) {
         let pending = self.fn_views.pending.iter();
         self.rec.again.views = pending.filter(|p| inside(&p.2)).map(|p| p.0).collect();
+        self.rec.again.views_found.clear();
     }
 
     /// Is a conversion to the function type `t`, which one was seen to before, the first one again,
@@ -289,8 +292,11 @@ impl Ctx<'_> {
     pub(crate) fn view_again(&mut self, t: TyId) -> bool {
         let again = &mut self.rec.again;
         if let Some(at) = again.views.iter().position(|v| *v == t) {
-            again.views.remove(at);
+            again.views_found.push(again.views.remove(at));
             return true;
+        }
+        if again.views_found.contains(&t) {
+            return false;
         }
         let before = &again.views_before;
         if let Some(&before) = self.checking.iter().rev().find_map(|d| before.get(d)) {

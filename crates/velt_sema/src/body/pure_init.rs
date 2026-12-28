@@ -501,6 +501,7 @@ fn decide(cx: &mut Ctx, f: DefId) -> Result<(), Impure> {
     // Its body decides, whether or not the build links an object that defines it.
     crate::entries::keep(cx, f);
     super::driver::ensure_body(cx, f);
+    super::recheck::asks_throws(cx, f);
     let info = cx.fn_info(f);
     for s in &info.throw_srcs {
         match s {

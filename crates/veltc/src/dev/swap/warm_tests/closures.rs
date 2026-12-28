@@ -1,7 +1,7 @@
 //! Warm reloads of edits that add closures and move them: each keeps the number it had
 //! (`velt_sema::ClosureNames`), in the warm program as in the cold one it is compared with.
 
-use super::{Differential, Reload};
+use super::{reloads, Differential, Reload};
 
 const MAIN: &str = "function make(n: number): (() => string)[] {
   return [
@@ -75,4 +75,24 @@ fn closures_that_differ_in_a_literal_and_change_places_build_cold() {
         Reload::Refused(why) => assert!(why.contains("changed places"), "{why}"),
         Reload::Warm => panic!("the names of the closures stayed where they were"),
     }
+}
+
+/// A body that converts `any` to one function type twice, inside an object each time: checked again,
+/// its first conversion is still the program's first, and the second no other body's.
+#[test]
+fn a_body_with_two_conversions_to_a_function_type_reloads_warm() {
+    let src = "type Slots = { fill: (n: number) => string };
+function read(a: any, b: any): string {
+  const first = a as Slots;
+  const second = b as Slots;
+  return first.fill(1) + second.fill(2) + \"one\";
+}
+function main() {
+  const held: any = { fill: (n?: any) => `f${n}` };
+  console.log(read(held, held));
+}
+";
+    let edited = src.replace("one", "two");
+    let out = reloads(src, &[edited, src.to_string()]);
+    assert!(out.iter().all(|r| matches!(r, Reload::Warm)), "{out:?}");
 }
