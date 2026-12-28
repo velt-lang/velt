@@ -28,7 +28,6 @@
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
 use super::boxing::ShareKind;
-use super::glue::VtableKey;
 use super::operand::proj;
 use super::{cint, Cx};
 use crate::lower::FnLower;
@@ -272,7 +271,7 @@ impl FnLower<'_, '_> {
         let p = self.place_of(v, from);
         let out = Place::local(self.temp(vt));
         let desc = Operand::Copy(proj(&p, Proj::Field(1)));
-        let want = Operand::Const(Const::Static(self.cx.table_mark(ty)), Ty::Ptr);
+        let want = self.any_mark(ty);
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want));
         let (hit, other, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(same, hit, other);

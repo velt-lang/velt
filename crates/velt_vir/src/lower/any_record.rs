@@ -8,7 +8,6 @@ use super::any_glue::OBJECT_PROTO;
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::any_named_get::ST_NAMED;
 use super::any_ready::Ready;
-use super::glue::VtableKey;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
@@ -70,8 +69,7 @@ impl FnLower<'_, '_> {
         };
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
         let data = Operand::Copy(proj(p, Proj::Field(0)));
-        let imp = self.cx.hir.any_impl().unwrap_or(0);
-        let want = self.vtable_addr(VtableKey::Impl(imp, rec));
+        let want = self.any_mark(rec);
         let is_rec = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
         let (fill, no) = (self.new_block(), self.new_block());
         self.branch(is_rec, fill, no);

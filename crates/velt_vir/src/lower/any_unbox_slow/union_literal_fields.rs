@@ -14,7 +14,6 @@
 use velt_sema::hir::{Def, LitValue, TyId, TyKind};
 
 use crate::lower::any::{SLOT_NUMBER, TAG_NUMBER, TAG_OBJECT, TAG_UNDEFINED};
-use crate::lower::glue::VtableKey;
 use crate::lower::operand::proj;
 use crate::lower::record;
 use crate::lower::types::UNION_VIEW_VARIANT;
@@ -380,12 +379,11 @@ impl FnLower<'_, '_> {
                 self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, num))
             }
             Lit::Str(_) | Lit::Bool(_) => {
-                let imp = self.cx.hir.any_impl().unwrap_or(0);
                 let held = match l {
                     Lit::Str(_) => self.cx.str_ty(),
                     _ => self.cx.intern(TyKind::Bool),
                 };
-                let own = self.vtable_addr(VtableKey::Impl(imp, held));
+                let own = self.any_mark(held);
                 self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), own))
             }
         };

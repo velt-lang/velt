@@ -15,7 +15,6 @@
 use velt_sema::hir::{self, DynMemberKind, TyId, TyKind};
 
 use super::any_member::{SLOT_APPLY, SLOT_CALL, ST_OK, ST_UNSUPPORTED};
-use super::glue::VtableKey;
 use super::operand::proj;
 use super::FnLower;
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Terminator, Ty, STR_AGG};
@@ -308,8 +307,7 @@ impl FnLower<'_, '_> {
             return;
         };
         let any = self.cx.any_ty();
-        let imp = self.cx.hir.any_impl().unwrap_or(0);
-        let mdesc = self.vtable_addr(VtableKey::Impl(imp, m));
+        let mdesc = self.any_mark(m);
         let is_m = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, fdesc, mdesc));
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is_m, yes, no);

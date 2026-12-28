@@ -382,10 +382,9 @@ impl FnLower<'_, '_> {
         tv: (crate::vir::Local, crate::vir::Local),
     ) {
         let fns = self.cx.held_fns();
-        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let done = self.new_block();
         for &c in fns.iter() {
-            let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, c));
+            let want = self.any_mark(c);
             let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(is, yes, no);

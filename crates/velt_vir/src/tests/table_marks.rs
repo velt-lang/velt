@@ -47,3 +47,55 @@ fn a_type_held_as_any_after_a_cast_to_it_has_its_table() {
     assert_eq!(out, "3 true\n1 1 3\n");
     assert!(slots, "a value held as `any` without its type's slots");
 }
+
+/// A program with arrays of `f32`; `made`: what it does with an `any` beside.
+fn arrays(made: &str) -> String {
+    format!(
+        r#"interface Mesh {{ positions: f32[]; name: string }}
+type Make = (xs: f32[]) => Mesh;
+function sum(xs: f32[]): number {{
+  let s = 0;
+  for (let i = 0; i < xs.length; i++) s += xs[i];
+  return s;
+}}
+const mesh: Mesh = {{ positions: [1, 2, 3], name: "m" }};
+const table: any = {{ a: 1 }};
+{made}
+console.log(sum(mesh.positions));
+"#
+    )
+}
+
+/// May a `f32[]` of the program of `src` be a view of another array (lower/array_view.rs)? Each read
+/// of one asks then. And what it prints.
+fn views(src: &str) -> (bool, String) {
+    let p = super::std_src::check_src(src);
+    let v = super::lower_ok(&p);
+    let of_f32 = |s: &str| s.contains("arrayViewSyncAt") && s.contains("f32");
+    let made = v.funcs.iter().any(|f| of_f32(&f.symbol));
+    (made, super::run(&p).stdout)
+}
+
+/// A cast to a function type compares: no call through `any` of such a function converts its
+/// arguments, as no `any` holds one.
+#[test]
+fn a_function_type_only_cast_to_converts_no_arguments() {
+    let (made, out) = views(&arrays(
+        "const make = table.b as Make | undefined;\nconsole.log(make === undefined);",
+    ));
+    assert_eq!(out, "true\n6\n");
+    assert!(
+        !made,
+        "a `f32[]` may be a view, though nothing converts one"
+    );
+}
+
+/// One that is held converts what it is called with.
+#[test]
+fn a_function_held_as_any_converts_its_arguments() {
+    let (made, out) = views(&arrays(
+        "const size: any = (xs: f32[]) => xs.length;\nconst ns: number[] = [1, 2];\nconsole.log(size(ns));",
+    ));
+    assert_eq!(out, "2\n6\n");
+    assert!(made, "another array is given as a `f32[]`");
+}

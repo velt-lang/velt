@@ -83,8 +83,8 @@ impl FnLower<'_, '_> {
         let is = match self.cx.kind(t) {
             TyKind::Literal(l) => self.any_holds_literal(p, &l),
             TyKind::Symbol | TyKind::Map(..) | TyKind::FnPtr { .. } | TyKind::Tuple(_) => {
-                let imp = self.cx.hir.any_impl()?;
-                let want = self.vtable_addr(super::VtableKey::Impl(imp, t));
+                self.cx.hir.any_impl()?;
+                let want = self.any_mark(t);
                 let desc = Operand::Copy(proj(p, Proj::Field(1)));
                 self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want))
             }
