@@ -168,7 +168,7 @@ impl Ctx<'_> {
     pub(crate) fn hook_fn(&mut self, hook: &'static Hook, span: Span) -> Option<DefId> {
         let qualified = hook.qualified();
         if self.loads_std() && self.std_def(&qualified).is_none() {
-            self.demand_std(&hook.module());
+            self.demand_std(hook.module());
         }
         match self.std_def(&qualified) {
             Some(Item::Def(d)) if self.try_fn(d).is_some() => Some(d),

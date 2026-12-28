@@ -93,7 +93,7 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let (f, module) = (hook.item, hook.module());
         let fresh = self.cx.prelude_adt(CLASS).is_none();
-        self.cx.demand_std(&module);
+        self.cx.demand_std(module);
         if let Some(l) = self
             .cx
             .loads

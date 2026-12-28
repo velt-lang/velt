@@ -47,7 +47,7 @@ impl FnLower<'_, '_> {
     /// (velt_common `std_hooks::any_methods`) whose module the program loads.
     fn builtin_methods(&self, r: Receiver) -> Vec<(&'static str, DefId)> {
         methods(r)
-            .filter_map(|(name, h)| Some((name, self.cx.std_hook_if_loaded(&h.qualified())?)))
+            .filter_map(|(name, h)| Some((name, self.cx.std_hook_if_loaded(h.qualified())?)))
             .collect()
     }
 

@@ -435,7 +435,7 @@ pub(super) fn note_program_dyn(cx: &mut Ctx, into_any: &[(TyId, TyId)]) {
 
 /// The class of hook `index` of the table, when the program has it.
 pub(super) fn hook_class(cx: &Ctx, index: usize) -> Option<DefId> {
-    match cx.std_def(&velt_common::std_hooks::HOOKS[index].qualified()) {
+    match cx.std_def(velt_common::std_hooks::HOOKS[index].qualified()) {
         Some(crate::ctx::Item::Def(d)) => Some(d),
         _ => None,
     }
@@ -458,8 +458,8 @@ pub(crate) fn mark_hook(cx: &mut Ctx, index: usize) -> bool {
         return false;
     }
     let h = &velt_common::std_hooks::HOOKS[index];
-    cx.demand_std(&h.module());
-    match cx.std_def(&h.qualified()) {
+    cx.demand_std(h.module());
+    match cx.std_def(h.qualified()) {
         Some(crate::ctx::Item::Def(d)) => super::mark(cx, d),
         _ => false,
     }

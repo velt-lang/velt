@@ -168,7 +168,7 @@ fn untracked(name: &str) -> bool {
 /// executor's hooks are entry points only in a build that may link its object (`executor`,
 /// `Cx::executor_object`): in any other they track their callers as other std functions do.
 fn prebuilt_hook(name: &str, executor: bool) -> bool {
-    type Names = std::sync::OnceLock<std::collections::HashSet<String>>;
+    type Names = std::sync::OnceLock<std::collections::HashSet<&'static str>>;
     static ALL: Names = std::sync::OnceLock::new();
     static OTHERS: Names = std::sync::OnceLock::new();
     use velt_common::std_hooks::{prebuilt, Hook, HOOKS};

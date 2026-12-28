@@ -339,8 +339,8 @@ fn find_hooks(cx: &Ctx) -> Vec<ListedHook> {
     looked
         .filter_map(|h| {
             let name = h.qualified();
-            let waits = h.fallback || super::super::RECORD_HOOKS.contains(&name.as_str());
-            match cx.std_def(&name) {
+            let waits = h.fallback || super::super::RECORD_HOOKS.contains(&name);
+            match cx.std_def(name) {
                 Some(crate::ctx::Item::Def(d)) => Some((h, d, waits)),
                 _ => None,
             }
