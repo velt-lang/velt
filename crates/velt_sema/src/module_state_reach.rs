@@ -8,6 +8,7 @@ use velt_common::Diagnostic;
 use super::Facts;
 use crate::ctx::Ctx;
 use crate::hir::{self, DefId};
+use crate::replaced_holders::implicit::Runs;
 
 /// Why a function may reach module state: the `let` or kept `const` it uses, or that it calls a
 /// function value whose body is not known; with the next of the calls that lead there (`None`:
@@ -108,7 +109,10 @@ pub(super) fn none_reaches<'e>(
         }
         todo.extend(&f.edges);
         for &t in &f.tys {
-            todo.extend(im.hooks_reached(cx, t).iter());
+            todo.extend(im.hooks_reached(cx, t, Runs::InUse).iter());
+        }
+        for &t in &f.ends {
+            todo.extend(im.hooks_reached(cx, t, Runs::AtEnd).iter());
         }
         if f.resumes && !generators {
             generators = true;
