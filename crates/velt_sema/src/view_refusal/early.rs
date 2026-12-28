@@ -22,9 +22,10 @@
 //! of 8, and copied its objects).
 //!
 //! **Bodies this round doesn't check** leave no doubt here, and need none. Each round checks all of the
-//! program's bodies, in a context of its own. A check that keeps itself for `velt dev`, whose
-//! reloads check the edited ones alone, doesn't ask early (`analysis::analyze` goes past
-//! [`decide`]), and a reload that finds other views is refused (`rounds::unfinished`). std's bodies
+//! program's bodies, in a context of its own. A check that keeps itself for `velt dev` asks before the
+//! point it keeps (`analysis::analyze`): a reload checks the edited bodies with the answer, as a round
+//! that expects the views would, and the others left no doubt. One that finds other views is refused
+//! (`rounds::unfinished`). std's bodies
 //! from its unit (`crate::units`), and those a table knows (`crate::std_known`), are not checked
 //! again in a round that expects views either: it has them as this one does.
 //!
@@ -260,5 +261,20 @@ impl Ctx<'_> {
             let classes = more_than(&assumed.added_classes, classes);
             grow(&mut assumed.added_classes, classes);
         }
+    }
+
+    /// Of the context a check keeps, copied before the end of its last round: the classes that end
+    /// found ([`take_unasked`]), which the reload counts as known (`assumed`). No body it keeps asked
+    /// about one; an edited one may, and nothing would look at its doubt. (No program is known where
+    /// that gave a wrong answer: each one tried was refused, or asked while running.)
+    pub(crate) fn note_late_classes(&mut self, assumed: &Assumed) {
+        let known = &mut self.object_impls.views.added_classes;
+        grow(known, more_than(known, assumed.added_classes.clone()));
+    }
+
+    /// Does the check of the edited bodies know every class its end counts as known?
+    pub(crate) fn knows_classes(&self, assumed: &Assumed) -> bool {
+        let known = &self.object_impls.views.added_classes;
+        assumed.added_classes.iter().all(|c| known.contains(c))
     }
 }
