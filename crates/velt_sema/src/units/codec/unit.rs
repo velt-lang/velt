@@ -311,6 +311,13 @@ mod fresh {
             matches!(self, crate::infer::Matching::No).to_string()
         }
     }
+    /// Only a copy of a check that `velt dev` keeps asks for anything (`kept_rules::of`, a reload), and
+    /// no unit is made of one.
+    impl Fresh for crate::kept_rules::Asked<'_> {
+        fn shape(&self) -> String {
+            matches!(self, crate::kept_rules::Asked::Nothing).to_string()
+        }
+    }
     impl Fresh for crate::infer::MatchWalk {
         fn shape(&self) -> String {
             self.known.shape()
