@@ -110,6 +110,15 @@ before the memory is handed out next each end the program with a sentence that s
 says how many blocks were made and given back; what C's names take, and the threads' stacks, are not
 counted. A program that a released `velt` makes has none of this code.
 
+### How a program asks
+
+`build: { wasm: { threads: true } }` in the root package's package.velt, or `velt build --target
+wasm32-unknown-unknown --threads` (`run` too), which is over the setting. Both make the target
+`wasm32-unknown-unknown-threads` inside the compiler; that name is not one for users. A native build
+does not use the setting. With WASI it is an error, and `--threads` is one with every target but
+`wasm32-unknown-unknown`. A dependency with the setting needs threads: a browser build without them
+stops and names it.
+
 ### How many workers
 
 `runVelt(source, { workers })`, else the browser's `navigator.hardwareConcurrency`, 16 at most.
@@ -232,7 +241,6 @@ threads are a build's choice.
 
 ## Not yet implemented
 
-- How a program asks for threads (an option of the build).
 - `process.env` changed on one thread is not seen on another.
 - std's prebuilt objects for this target; each build compiles the executor.
 
