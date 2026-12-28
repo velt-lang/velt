@@ -83,7 +83,11 @@ impl AnyUses {
             (I::AnyCall, None) => (self.reads, self.calls) = (true, true),
             (I::AnyCall, Some(name)) => self.called.push(name.to_string()),
             (I::AnyApply | I::AnyApplyThis, _) => self.applies = true,
-            (I::AnyTo, _) => self.views.push(e.ty),
+            // Not of the object lowering makes of a list of its fields, for a spread of a typed one that
+            // may be a proxy (`crate::spread_sources`).
+            (I::AnyTo, _) if args.first().is_none_or(|a| cx.dynamic(a.ty).is_some()) => {
+                self.views.push(e.ty);
+            }
             (I::Print | I::PrintErr, _) => self.to_std.extend(args.iter().map(|a| a.ty)),
             _ => {}
         }

@@ -334,3 +334,63 @@ console.log(new Item().valueOf(), calls);
     ));
     ok_src(&program("function f(e: Error): void { m.with((v) => { console.log(e); v.n = e.message.length; }); }", "new Error(\"e\")"));
 }
+
+/// `{ ...e, phase: "end" }` of a typed object makes an object of its own, in a program with a `Proxy` or
+/// a class seen as another object type too, where the spread first asks whether `e` is one: no type an
+/// `any` is seen as. One the program does see an `any` as may be an object of any class.
+#[test]
+fn a_spread_of_a_typed_object_sees_no_any_as_its_type() {
+    let of = |field: &str, given: &str, declared: &str, run: &str| {
+        format!(
+            "let calls = 0;
+class Handle {{ [Symbol.dispose](): void {{ calls += 1; }} }}
+type Event = {{ kind: \"text\"; text: string }} | {{ kind: \"point\"; phase: string; x: number{field} }};
+class Waiting {{
+  events: Event[] = [];
+  put(e: Event): boolean {{
+    if (e.kind === \"point\" && e.phase === \"end\") return false;
+    this.events.push(e);
+    return true;
+  }}
+}}
+function last(e: Event): Event {{ return e.kind === \"point\" ? {{ ...e, phase: \"end\" }} : e; }}
+{declared}
+function main(): void {{
+  const q = shared(new Mutex<Waiting>(new Waiting()));
+  const e: Event = {{ kind: \"point\", phase: \"begin\", x: 1{given} }};
+  console.log(q.with((s) => s.put(e)), last(e).kind, typeof new Handle());
+  {run}
+}}
+"
+        )
+    };
+    let program = |declared: &str, run: &str| of("", "", declared, run);
+    let look = "type Seen = { n: number };
+class Has { n = 1; m = 2; }
+function look(x: any): number { return (x as Seen).n; }";
+    for (declared, run) in [
+        ("", ""),
+        ("", "const p = new Proxy({ a: 1 }, {}); console.log(p.a);"),
+        (look, "console.log(look(new Has()));"),
+    ] {
+        ok_src(&program(declared, run));
+    }
+    let read = "function read(x: any): Event { return x as Event; }
+class Held { kind = \"point\"; phase = \"begin\"; x = 1; k = new Handle(); }";
+    let run = "console.log(q.with((s) => s.put(read(new Held()))));";
+    let e = err_src(&program(read, run));
+    assert!(e.contains("may use module state: it uses `calls`"), "{e}");
+    // What a field holds is the object it was.
+    let proxy = "const p = new Proxy({ a: 1 }, {}); console.log(p.a);";
+    for (field, given) in [
+        ("; k: Handle", ", k: new Handle()"),
+        ("; k: unknown", ", k: new Handle()"),
+        ("; k: { of: Handle } | null", ", k: { of: new Handle() }"),
+    ] {
+        let e = err_src(&of(field, given, "", proxy));
+        assert!(
+            e.contains("may use module state: it uses `calls`"),
+            "{field}: {e}"
+        );
+    }
+}
