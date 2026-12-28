@@ -52,7 +52,7 @@ impl Ctx<'_> {
     /// the program's glue.
     pub(crate) fn note_dispatch(&mut self, d: DefId) {
         self.glue_bodies.insert(d);
-        if self.units_stage == super::Stage::Std {
+        if self.makes_unit() {
             self.unit_sums.dispatches.insert(d);
         }
     }
@@ -154,7 +154,7 @@ fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
 /// whole-program check reaches them only from the generated code it checks. Then what the bodies
 /// checked here refer to, as `body::check_generated` does.
 pub(crate) fn after_generated(cx: &mut Ctx) {
-    if !cx.units || cx.units_stage == super::Stage::Std {
+    if !cx.units || cx.makes_unit() {
         return;
     }
     // Checked as the bodies of [`check`] are: with std's modes as declared, and a body one of them

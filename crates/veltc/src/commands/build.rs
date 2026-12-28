@@ -269,9 +269,9 @@ fn warn_debug_runtime() {
 
 /// Print a session's diagnostics (and timings with `-v`) to stderr.
 pub fn report(sess: &Session, verbose: bool) {
-    eprint!("{}", reported(sess));
+    crate::style::write(reported(sess));
     if verbose {
-        eprint!("{}", sess.render_timings());
+        crate::style::write(sess.render_timings());
     }
 }
 

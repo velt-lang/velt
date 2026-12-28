@@ -27,9 +27,6 @@ declare c("c") function sysconf(name: i32): i64;
 /** `_SC_NPROCESSORS_ONLN` on macOS. */
 const SC_NPROCESSORS_ONLN: i32 = 58;
 
-/** Node's `process.platform` name of macOS. */
-export const PLATFORM: string = "darwin";
-
 /** The `int` sysctl `name`, or -1 when it can't be read as one. */
 function sysctlInt(name: string): i64 {
   const value: i32[] = [0];

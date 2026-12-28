@@ -72,7 +72,7 @@ struct Fields {
 
 impl Replaced {
     pub(super) fn of(cx: &Ctx, stores: &Stores) -> Replaced {
-        if cx.units_stage == crate::units::Stage::Std {
+        if cx.makes_unit() {
             return Replaced {
                 any: true,
                 all: true,

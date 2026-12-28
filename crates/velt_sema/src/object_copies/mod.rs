@@ -291,7 +291,7 @@ impl Copies {
 /// app's check (`units::Summaries::copies`).
 fn taken(cx: &mut Ctx) -> Copies {
     let copies = std::mem::take(&mut cx.object_copies);
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.makes_unit() {
         cx.unit_sums.copies = copies.clone();
     }
     copies

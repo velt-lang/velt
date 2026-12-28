@@ -61,6 +61,9 @@ A save takes the cold front end when:
 - what the source rewrites and scans find of the program differs from the kept check's: every
   rewritten module but the edited ones, whose bodies are checked as the rewrites leave them, and
   the scans' and rewrites' side outputs, such as which generators are thrown into;
+- the program's source answers a question otherwise that the kept bodies went by (velt_sema
+  `source_answers`): whether the program makes a `Proxy`, which traps their handlers may have, or
+  whether a parameter somebody asked about is only called. Another edit of such code stays warm;
 - the edit changes which array and object literals are written through `any` in code it did not
   touch: that code's checks read it;
 - the edit moves any other definition of its file: the kept code of those definitions holds its

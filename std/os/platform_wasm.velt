@@ -1,0 +1,4 @@
+// velt/os (internal): the wasm variant of `#os-platform` (std/imports.velt).
+
+/** The platform of a WebAssembly build: "wasi". */
+export const PLATFORM: string = "wasi";

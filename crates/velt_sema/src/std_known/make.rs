@@ -95,6 +95,11 @@ pub(crate) fn make(cx: &mut Ctx, fns: &[DefId]) {
 
 /// [`make`] for std's unit, which keeps it (`units::Summaries::known`).
 pub(crate) fn make_unit(cx: &mut Ctx, fns: &[DefId]) {
+    if crate::units::over() {
+        let of_std = std::mem::take(&mut cx.unit_sums.known);
+        cx.unit_sums.known = of_std.with_packages(cx);
+        return;
+    }
     let (made, records) = found(cx, fns);
     cx.unit_sums.known = super::UnitKnown::of(cx, &records, |id| made.names_of(id));
 }
