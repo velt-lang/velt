@@ -240,10 +240,93 @@ function f(a: Id[], b: Wrap, c: Id | string, d: { f: Id }): void {}
     check_pairs(src);
     spelled(src, |_, all| {
         let texts: Vec<&str> = all.iter().map(|(_, t)| t.as_str()).collect();
-        for t in ["dyn (<T>(T) => T)[]", "dyn (<T>(T) => T[])"] {
-            assert!(texts.contains(&t), "{t} in {texts:#?}");
+        // Between them the digest of what the text leaves out.
+        for (start, end) in [("dyn (<T>(T) => T@", ")[]"), ("dyn (<T>(T) => T[]@", ")")] {
+            let one = |t: &&str| t.starts_with(start) && t.ends_with(end);
+            assert!(texts.iter().any(one), "{start}…{end} in {texts:#?}");
         }
     });
+}
+
+/// The text of a generic function type says nothing of what its type parameters extend.
+#[test]
+fn generic_functions_are_told_apart_by_what_their_type_parameters_extend() {
+    let src = "interface Named { name: string }
+type Kind<T> = T extends string ? number : T[];
+type Any = <T>(x: T) => T;
+type Obj = <T extends object>(x: T) => T;
+type Key = <T extends string | number>(x: T) => T;
+type Has = <T extends Named>(x: T) => T;
+type Pair = <T extends object, U extends T>(x: T, y: U) => T;
+type Loose = <T extends object, U>(x: T, y: U) => T;
+type Gives = <T>(x: T) => Kind<T>;
+type Holds = <T>(x: T, f: <U extends object>(y: U) => U) => T;
+type Keeps = <T>(x: T, f: <U>(y: U) => U) => T;
+function f(a: Any, b: Obj[], c: Key, d: Has, e: Pair, f: Loose, g: Gives, h: Holds, i: Keeps): void {}
+function g(a: Any | string, b: { f: Obj }, c: Map<string, Key>): void {}
+";
+    check_pairs(src);
+    let names = |src: &str| {
+        spelled(src, |_, all| {
+            let mut of: Vec<String> = (all.into_iter().map(|(_, t)| t))
+                .filter(|t| t.starts_with("dyn (<T") && t.ends_with(')'))
+                .collect();
+            of.sort();
+            of
+        })
+    };
+    let all = names(src);
+    assert_eq!(all.len(), 9, "{all:#?}");
+    // The same in a program that declares others before them.
+    let more = "type First<T> = T extends number ? string : T[];
+type Early = <T extends { n: number }>(x: T) => First<T>;
+function early(a: Early): void {}
+";
+    let with = names(&format!("{more}{src}"));
+    assert!(all.iter().all(|n| with.contains(n)), "{all:#?}\n{with:#?}");
+    assert_eq!(with.len(), 10, "{with:#?}");
+    // Each alone in a program, where no number tells it from the others: the digest it has beside them.
+    // (The text has the letters the program wrote first: `<T>(x: T) => T` and `<U>(y: U) => U` are one
+    // type.)
+    let digests = |names: Vec<String>| {
+        let mut of: Vec<String> = (names.iter())
+            .map(|n| {
+                n.rsplit_once('@')
+                    .map_or(n.as_str(), |(_, d)| d)
+                    .to_string()
+            })
+            .collect();
+        of.sort();
+        of
+    };
+    let declared = src.split_once("function f(").unwrap().0;
+    let types = [
+        "Any", "Obj", "Key", "Has", "Pair", "Loose", "Gives", "Holds", "Keeps",
+    ];
+    let alone = (types.iter())
+        .flat_map(|t| names(&format!("{declared}function f(a: {t}): void {{}}\n")))
+        .collect();
+    assert_eq!(digests(alone), digests(all));
+}
+
+/// Two types alike in all that makes a type, as two bounds with a function type in them are (each has a
+/// set of its own for what it throws), are told apart by a number, as are those made of them.
+#[test]
+fn types_that_no_text_tells_apart_have_a_number() {
+    let src = "interface Shape { area(): number; name: string }
+interface Named { name: string; tell(): string }
+type A = <F extends () => void>(f: F) => F;
+type B = <F extends () => void>(f: F) => F;
+type C = <F extends { on: () => number }>(f: F) => F;
+type D = <F extends { on: () => number }>(f: F) => F;
+type E = Shape & { on: () => number };
+type F = Shape & { on: () => number };
+type G = Pick<Shape, \"area\">;
+type H = Omit<Shape, \"name\">;
+type I = Shape & Named;
+function f(a: A, b: B[], c: C, d: D | string, e: E, f: F, g: G, h: H, i: I): void {}
+";
+    check_pairs(src);
 }
 
 /// A label stands in front of a whole part, and what follows it doesn't belong to the part.

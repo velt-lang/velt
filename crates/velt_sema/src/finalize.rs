@@ -77,14 +77,19 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
         crate::units::Stage::App => cx.unit_base as usize,
         _ => 0,
     };
+    let finished = |cx: &Ctx, i: usize| {
+        i < std_defs && cx.defs.holds(i) && !cx.unit_glue.contains(&DefId(i as u32))
+    };
+    let is_absent = |i: usize| absent.get(i).copied().unwrap_or(false);
+    // Of the interfaces named by their text, asked for by the first of them.
+    let mut names: Option<FxHashMap<DefId, String>> = None;
     for i in 0..cx.info.len() {
         let d = DefId(i as u32);
         // std's unit's definitions were finished by std's own check (`units::finish_std`
         // finishes its functions as below), and reading one decodes it; those it left to build
         // are built here, and so are the bodies the app's check checked again (`units::glue`),
         // whose errors are the program's.
-        let finished = i < std_defs && cx.defs.holds(i) && !cx.unit_glue.contains(&d);
-        if absent.get(i).copied().unwrap_or(false) || finished {
+        if is_absent(i) || finished(cx, i) {
             continue;
         }
         if cx.defs[i].is_some() {
@@ -101,7 +106,17 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
                 Some(Def::Adt(a))
             }
             DefInfo::Enum(_) => Some(Def::Enum(enum_def(cx, d))),
-            DefInfo::Iface(_) => Some(Def::Interface(iface_def(cx, d))),
+            DefInfo::Iface(of) => {
+                let name = crate::iface_names::is_text(&of.qual_name).then(|| {
+                    let names = names.get_or_insert_with(|| {
+                        let built =
+                            |i: usize| !is_absent(i) && !finished(cx, i) && cx.defs[i].is_none();
+                        crate::iface_names::names(cx, built)
+                    });
+                    names.get(&d).cloned()
+                });
+                Some(Def::Interface(iface_def(cx, d, name.flatten())))
+            }
         };
         cx.defs[i] = def;
     }
@@ -192,7 +207,7 @@ pub(crate) fn fixed_def(cx: &Ctx, i: usize) -> Option<Def> {
 
 /// The `hir::InterfaceDef` of interface `d` (fields become getter slots after the methods, and
 /// setter slots after those when the program writes through `d`, `crate::iface_writes`).
-fn iface_def(cx: &mut Ctx, d: DefId) -> InterfaceDef {
+fn iface_def(cx: &mut Ctx, d: DefId, name: Option<String>) -> InterfaceDef {
     let Slots {
         promise,
         methods: throws,
@@ -209,7 +224,7 @@ fn iface_def(cx: &mut Ctx, d: DefId) -> InterfaceDef {
     let (getter_throws, setter_throws) = accessors.split_at(nf);
     let i = cx.iface(d).expect("ICE: interface info");
     InterfaceDef {
-        name: i.qual_name.clone(),
+        name: name.unwrap_or_else(|| i.qual_name.clone()),
         generics: i.generics.len() as u32,
         fields: i
             .fields

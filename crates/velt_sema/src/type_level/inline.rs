@@ -104,6 +104,35 @@ impl Ctx<'_> {
         )
     }
 
+    /// A digest of deferred form `o` as it is written and where: the number of an alias or a form
+    /// depends on what the program loaded before it. `None` for an operator that has none.
+    pub(crate) fn op_written(&self, o: TyOp) -> Option<u128> {
+        let text = match o {
+            TyOp::Alias(a) => {
+                let info = &self.aliases[a as usize];
+                let own: Vec<&str> = (info.decl.generics.iter())
+                    .map(|g| g.name.name.as_str())
+                    .collect();
+                // One declared in two modules is one form where its body says all of it
+                // (`Self::canonical_alias`), and has no module of its own.
+                let closed = info.outer.is_empty() && closed(&info.decl.ty, &mut own.clone());
+                let module = (!closed).then(|| self.qualify(info.module, ""));
+                let body = shape_key(&info.decl.ty);
+                format!("{module:?} {:?} {own:?} {body}", info.outer)
+            }
+            TyOp::Inline(i) => {
+                let f = &self.type_level.inline.forms[i as usize];
+                let this = f.this_ty.map(|t| self.canon_digest(t));
+                let module = self.qualify(f.module, "");
+                let body = shape_key(&f.ty);
+                let (params, read, write) = (&f.params, f.read, f.write);
+                format!("in {module:?} {params:?} {this:?} {read} {write} {body}")
+            }
+            _ => return None,
+        };
+        Some(crate::canon_key::fnv128(&text))
+    }
+
     /// The alias a deferred application of alias `a` is known by: two aliases with as many
     /// parameters and one body, by position, naming only those and built-in types are one type
     /// while deferred (a helper type declared in two modules), as TypeScript relates generic

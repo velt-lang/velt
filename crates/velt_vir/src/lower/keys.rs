@@ -72,6 +72,20 @@ impl Cx<'_> {
     }
 }
 
+/// An interface's name as a message has it: of one named by its text, the text without the digest and the
+/// number that tell it from another with that text (velt_sema `iface_names`).
+pub(super) fn shown_name(name: &str) -> &str {
+    let digest = |tail: &str| {
+        let (hex, n) = tail.split_at_checked(16)?;
+        let number = n.is_empty() || n.strip_prefix('#')?.bytes().all(|b| b.is_ascii_digit());
+        (hex.bytes().all(|b| b.is_ascii_hexdigit()) && number).then_some(())
+    };
+    match name.rsplit_once('@') {
+        Some((text, tail)) if digest(tail).is_some() => text,
+        _ => name,
+    }
+}
+
 /// Rename repeated symbols `s` to `s$dup2`, `s$dup3`, … (lowering never spells `$dup`
 /// otherwise). Two functions only share a symbol if two definitions share a qualified name; this
 /// keeps symbols unique (as backends need) regardless, and `velt dev` treats such keys as
@@ -124,6 +138,23 @@ pub(super) fn lit_key(v: &LitValue) -> String {
 mod tests {
     use super::*;
     use crate::vir::Ty;
+
+    #[test]
+    fn a_message_has_an_interface_s_text_alone() {
+        for (name, shown) in [
+            ("<T>(T) => T@0123456789abcdef", "<T>(T) => T"),
+            (
+                "{ on: () => void }@0123456789abcdef#12",
+                "{ on: () => void }",
+            ),
+            ("A & B@0123456789abcde", "A & B@0123456789abcde"),
+            ("A & B@0123456789abcdef#x", "A & B@0123456789abcdef#x"),
+            ("shapes::Shape", "shapes::Shape"),
+            ("{ \"a@b\": string }", "{ \"a@b\": string }"),
+        ] {
+            assert_eq!(shown_name(name), shown);
+        }
+    }
 
     #[test]
     fn imported_symbols_are_never_renamed() {

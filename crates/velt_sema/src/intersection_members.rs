@@ -47,6 +47,13 @@ pub(crate) struct PartIfaces {
 }
 
 impl PartIfaces {
+    /// The interfaces made here.
+    pub(crate) fn interfaces(&self) -> impl Iterator<Item = DefId> + '_ {
+        self.parts.keys().copied()
+    }
+}
+
+impl PartIfaces {
     /// Is `iface` made of an intersection's part?
     pub(crate) fn holds(&self, iface: DefId) -> bool {
         self.parts.contains_key(&iface)
