@@ -237,3 +237,59 @@ fn a_version_built_ahead_warns_when_it_runs() {
     let (count, said) = warned(mark);
     assert_eq!(count, 0, "{said:?}");
 }
+
+/// An edit of `main` after a version that was built ahead, one that brings an item of the parser's own (the
+/// imports of `using` and `import.meta`): what runs is that edit, and the next one too.
+#[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
+#[test]
+fn an_edit_that_brings_a_hidden_item_runs_after_a_version_built_ahead() {
+    let dir = TestDir::new();
+    let program = |classes: &str, own: &str| {
+        format!(
+            "class D {{ [Symbol.dispose](): void {{ console.log(\"disposed\"); }} }}\n{classes}async function main() {{\n{own}  await sleep(1000000000);\n}}\n"
+        )
+    };
+    let write = |text: &str| save(&dir.path().join("main.velt"), text);
+    write(&program("", "  console.log(\"one\");\n"));
+    let dev = ahead(dir.path());
+    let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
+    ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
+    let using = "  {\n    using d = new D();\n    console.log(\"three\");\n  }\n";
+    // (The save, what the program says, and whether its version is expected to restart.)
+    for (classes, own, lines, beside) in [
+        (
+            "class A {}\n",
+            "  console.log(\"two\");\n",
+            ["two"].as_slice(),
+            true,
+        ),
+        ("class A {}\n", using, &["three", "disposed"], true),
+        (
+            "class A {}\n",
+            &using.replace("three", "four"),
+            &["four", "disposed"],
+            false,
+        ),
+        (
+            "class A {}\n",
+            "  console.log(\"five\", import.meta.main);\n",
+            &["five true"],
+            true,
+        ),
+    ] {
+        let mark = dev.mark();
+        write(&program(classes, own));
+        ok(dev.wait_stderr(mark, "velt dev: restarted (main changed"));
+        for line in lines {
+            (dev.wait_stdout(mark, line)).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let said = dev.stderr_since(mark);
+        let told =
+            (said.iter()).any(|l| l.contains("main changed: the next version starts beside"));
+        assert_eq!(told, beside, "{lines:?}: {said:?}");
+        assert!(
+            !said.iter().any(|l| l.contains("did not build")),
+            "{said:?}"
+        );
+    }
+}

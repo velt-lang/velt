@@ -195,4 +195,21 @@ async function main() {
         let more = main.replace("async function main", "class A {}\nasync function main");
         assert!(!only_bodies(SERVER, &more) && differ(SERVER, &more));
     }
+
+    /// The parser adds an import for a `using` or an `import.meta` of `main`: the first of them is more
+    /// than its body, which the kept check doesn't answer for. Beside one, another edit of `main` is not.
+    #[test]
+    fn an_item_of_the_parsers_own_is_more_than_a_body() {
+        let using =
+            "  using d = { [Symbol.dispose]() { console.log(1); } };\n  console.log(\"up\");\n";
+        for own in [using, "  console.log(import.meta.main);\n"] {
+            let with = SERVER.replace("  console.log(\"up\");\n", own);
+            assert!(
+                differ(SERVER, &with) && !only_bodies(SERVER, &with),
+                "{own}"
+            );
+            let after = with.replace("8080", "8081");
+            assert!(differ(&with, &after) && only_bodies(&with, &after), "{own}");
+        }
+    }
 }
