@@ -22,16 +22,20 @@ function main() {
 }
 ";
 
-/// Functions that throw, reject or are generators behind an `any`: a check starts with what they may do.
-const THROUGH_ANY: &str = "function main() {
-  const o: any = { run: (n: number) => { if (n > 1) throw new RangeError(\"n\"); return n; }, later: async () => { throw new Error(\"l\"); }, *each() { yield 1; } };
-  try { console.log(o.run(1)); } catch (e) { console.log(`${e}`); }
+/// A pattern takes an `any` apart before the program is seen to hold a generator as one: a check starts
+/// with what an `any` may hold, and has nothing to go back for.
+const LATE_GENERATOR: &str = "function first(a: any): any { const [x] = a; return x; }
+function* each() { yield 1; }
+function main() {
+  console.log(first([2]));
+  const g: any = each();
+  console.log(first(g));
 }
 ";
 
 #[test]
 fn the_editor_goes_through_a_program_no_more_often_than_a_check() {
-    for program in [PROGRAM, THROUGH_ANY] {
+    for program in [PROGRAM, LATE_GENERATOR] {
         let l = load_src(program);
         let begun = check_rounds();
         let said = l.check().1;
