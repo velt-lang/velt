@@ -45,6 +45,7 @@ pub const TEXT_FAULTS: &[&str] = &[
     // `JSON.stringify`'s (#4372): what the value's writers kept (std/lang/hooks/json_fault.velt).
     "std/lang/hooks/json_fault::jsonChecked",
     "std/lang/hooks/json_fault::jsonThrow",
+    "std/encoding/json/generated::jsonThrowKept",
     "std/prelude/json/json::JSON.stringify",
     "std/prelude/json/layout::jsonListedText",
     "std/prelude/json/layout::jsonStringifyListed",
@@ -81,6 +82,7 @@ pub fn is_text_fault(name: &str) -> bool {
         || name.starts_with("std/prelude/json/")
         || name.starts_with("std/lang/hooks/json_fault::")
         || name.starts_with("std/encoding/json/write_json::")
+        || name.starts_with("std/encoding/json/generated::")
         || name.starts_with("std/lang/hooks/console_format_value::"))
         && TEXT_FAULTS.contains(&name)
 }

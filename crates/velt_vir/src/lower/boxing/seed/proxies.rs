@@ -4,7 +4,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::super::set_kinds::HoldsDefs;
 use super::names::Names;
-use super::{CountedSeed, ProxySeed, ARRAY_VIEWS, TUPLE_VIEWS};
+use super::{CountedSeed, ProxySeed, ARRAY_VIEWS, RECORD_VIEWS, TUPLE_VIEWS};
 use crate::lower::can_throw::{Standing, Viewed};
 use crate::lower::record;
 use crate::lower::Cx;
@@ -29,10 +29,15 @@ impl Cx<'_> {
             true => self.numbered_names(),
             false => Names::default(),
         };
-        let arrays = self.seeded_views(seed, &names);
+        let arrays = self.seeded_views(seed, &names, ARRAY_VIEWS, |cx, t| match cx.raw_kind(t) {
+            TyKind::Array(e) => Some(*e),
+            _ => None,
+        });
+        let records = self.seeded_views(seed, &names, RECORD_VIEWS, Self::view_record_value);
         let Some((p, _)) = self.seeded_proxies(seed) else {
             return Standing {
                 arrays,
+                records,
                 ..Standing::default()
             };
         };
@@ -48,30 +53,38 @@ impl Cx<'_> {
             roots,
             shapes: p.shapes.clone(),
             arrays,
+            records,
         }
     }
 
-    /// The arrays `seed` says may be views, which `Cx::with_seed` takes with or without a proxy: those
-    /// of a number, `bool` or `string` by their names, and any other name as some other array.
-    fn seeded_views(&self, seed: &CountedSeed, names: &Names) -> Viewed {
+    /// The arrays, or the records, `seed` says may be views (`list` of its types), which `Cx::with_seed`
+    /// takes with or without a proxy: those of a number, `bool` or `string` by their names, and any other
+    /// name as some other one. `of`: the type of the elements, or of the values.
+    fn seeded_views(
+        &self,
+        seed: &CountedSeed,
+        names: &Names,
+        list: usize,
+        of: impl Fn(&Self, TyId) -> Option<TyId>,
+    ) -> Viewed {
         let mut viewed = Viewed::default();
-        if seed.types.get(TUPLE_VIEWS).is_some_and(|s| !s.is_empty()) {
+        if list == ARRAY_VIEWS && seed.types.get(TUPLE_VIEWS).is_some_and(|s| !s.is_empty()) {
             viewed.note_tuple();
         }
-        let Some(said) = seed.types.get(ARRAY_VIEWS).filter(|s| !s.is_empty()) else {
+        let Some(said) = seed.types.get(list).filter(|s| !s.is_empty()) else {
             return viewed;
         };
         let mut left = said.len();
         for t in (0..self.types.len() as u32).map(TyId) {
-            let TyKind::Array(e) = self.raw_kind(t) else {
+            let Some(e) = of(self, t) else {
                 continue;
             };
             let scalar = matches!(
-                self.raw_kind(*e),
+                self.raw_kind(e),
                 TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str
             );
             if scalar && said.contains(&self.seed_type_name(t, names)) {
-                viewed.note(&self.types, t);
+                viewed.note_of(&self.types, e);
                 left = left.saturating_sub(1);
             }
         }

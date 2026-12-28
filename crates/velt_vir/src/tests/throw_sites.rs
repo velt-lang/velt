@@ -51,7 +51,7 @@ use Cover::{Ends, Handed, Helper, Marked, Nothing, Scan};
 const OF_ANY: Cover = Scan("What is done with an `any` may run any code");
 /// The text of a value that may have none: a symbol, a record without a prototype. Where a type
 /// parameter's has none, its instance is found to throw (any_not_fn.rs `no_text_error`).
-const NO_TEXT: Cover = Scan("self.text(a.ty)");
+const NO_TEXT: Cover = Scan("texts::refused(p, types, t)");
 /// The text of an object.
 const TEXT: Cover = Scan("Source::Text");
 
@@ -503,13 +503,13 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         "record_view.rs",
         "record_view_intrinsic",
         ".emit_thrown(",
-        Scan("I::RecordViewGet) =>"),
+        Scan("I::RecordViewGet | I::RecordViewSet"),
     ),
     (
         "record_view_caught.rs",
         "record_view_caught",
         ".emit_thrown(",
-        Scan("I::RecordViewGet) =>"),
+        Scan("I::RecordViewGet | I::RecordViewSet"),
     ),
     (
         "spread_object.rs",

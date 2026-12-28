@@ -1,6 +1,6 @@
 //! Which definitions what throws is asked of in a way of their own.
 
-use velt_sema::hir::{Def, DefId, Program, TyKind};
+use velt_sema::hir::{self, Def, DefId, Program, TyKind};
 
 /// Does a call of `d` throw nothing by itself: is it a generator, whose errors come out of its
 /// steps, or an async function, whose errors are its promise's?
@@ -43,3 +43,9 @@ pub(super) const BARE_CALLS: &[&str] = &[
     velt_common::std_hook!(view_cold),
     velt_common::std_hook!(ffi_c_string_bytes),
 ];
+
+/// What the fields of `a` begin with.
+pub(super) fn firsts(a: &hir::AdtDef) -> impl Iterator<Item = &hir::Expr> {
+    (a.fields.iter().filter_map(|f| f.default.as_ref()))
+        .chain(a.inherited_inits.iter().map(|i| &i.init))
+}

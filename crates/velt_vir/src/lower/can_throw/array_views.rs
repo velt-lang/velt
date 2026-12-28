@@ -10,8 +10,9 @@ use super::types::open;
 use super::Source;
 use crate::lower::Cx;
 
-/// The array types a value of which may be a view, by their elements: a number type, `bool` or `string`
-/// by its name, `None` for all others together, and the tuples, whose types lowering may have under other numbers.
+/// The array types a value of which may be a view, by their elements, or the record types, by their
+/// values: a number type, `bool` or `string` by its name, `None` for all others together, and the
+/// tuples, whose types lowering may have under other numbers.
 /// Lowering tests the values of these types alone (`Boxing::array_views`), and what throws goes by the
 /// same: a program with a `Proxy` whose trap throws and no view of a `f32[]` pays nothing for one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -21,7 +22,7 @@ impl Viewed {
     /// Notes the array type `t` of `types`.
     pub(in crate::lower) fn note(&mut self, types: &TyTable, t: TyId) {
         if let TyKind::Array(e) = types.kind(t) {
-            self.0.insert(scalar(types, *e));
+            self.note_of(types, *e);
         }
     }
 
@@ -30,7 +31,12 @@ impl Viewed {
         self.0.insert(Some(TUPLE.into()));
     }
 
-    /// Notes an array type that is known by nothing but its being one.
+    /// Notes the type of the elements, or a record's values, `e`.
+    pub(in crate::lower) fn note_of(&mut self, types: &TyTable, e: TyId) {
+        self.0.insert(scalar(types, e));
+    }
+
+    /// Notes a type that is known by nothing but its being one of these.
     pub(in crate::lower) fn note_other(&mut self) {
         self.0.insert(None);
     }
@@ -39,15 +45,22 @@ impl Viewed {
     /// parameter's or anything's (`types::fill`), may where any array may.
     pub(super) fn may(&self, p: &Program, types: &TyTable, t: TyId) -> bool {
         match types.kind(t) {
-            _ if self.0.is_empty() => false,
-            TyKind::Array(e) => {
-                let any = || self.0.iter().any(|n| n.as_deref() != Some(TUPLE));
-                (types.may_mention(*e, Mentions::PARAM) || open(p, types, types.kind(*e))) && any()
-                    || self.0.contains(&scalar(types, *e))
-            }
+            TyKind::Array(e) => self.may_have(p, types, *e),
             TyKind::Tuple(_) => self.0.contains(&Some(TUPLE.into())),
-            _ => true,
+            _ => !self.is_empty(),
         }
+    }
+
+    /// May one of elements, or of values, `e` be a view?
+    pub(super) fn may_have(&self, p: &Program, types: &TyTable, e: TyId) -> bool {
+        let any = || self.0.iter().any(|n| n.as_deref() != Some(TUPLE));
+        (types.may_mention(e, Mentions::PARAM) || open(p, types, types.kind(e))) && any()
+            || self.0.contains(&scalar(types, e))
+    }
+
+    /// Is no value of any of these types a view?
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
