@@ -211,13 +211,20 @@ impl Place {
         prebuilt_pair::put_one(self, &n.to_string(), from, catches)
     }
 
-    /// Write `object` as object `name`.
-    fn put_bytes(&self, name: &str, object: &[u8]) -> Result<PathBuf, String> {
+    /// Copy the selected object of a pair as object `name`.
+    fn put_part(&self, name: &str, file: std::fs::File, len: u64) -> Result<PathBuf, String> {
+        use std::io::Read;
+
         let to = self.dir.join(format!("{name}.{}", self.ext));
         // As in `put_named`: what is there may be a hard link to a cached file.
         let _ = std::fs::remove_file(&to);
         (std::fs::create_dir_all(&self.dir))
-            .and_then(|()| std::fs::write(&to, object))
+            .and_then(|()| std::fs::File::create_new(&to))
+            .and_then(|mut out| std::io::copy(&mut file.take(len), &mut out))
+            .and_then(|n| match n == len {
+                true => Ok(()),
+                false => Err(std::io::ErrorKind::UnexpectedEof.into()),
+            })
             .map(|()| to.clone())
             .map_err(|e| format!("{}: {e}", to.display()))
     }

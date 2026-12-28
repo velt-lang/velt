@@ -26,24 +26,31 @@ pub(super) fn join(plain: &[u8], catching: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The object in `file` for a program that catches panics (`catching`) or doesn't; `None` for a
-/// file that is one object.
-pub(super) fn object_of(file: &[u8], catching: bool) -> Option<&[u8]> {
-    let rest = file.strip_prefix(MAGIC)?;
-    let (len, rest) = rest.split_first_chunk::<8>()?;
-    let len = usize::try_from(u64::from_le_bytes(*len)).ok()?;
-    let (plain, pads) = rest.split_at_checked(len)?;
-    Some(if catching { pads } else { plain })
-}
+/// Position the file at the chosen object and give its length. A single object
+/// (`None`) can be linked as it is. Read just the header even for a large pair.
+fn select(file: &mut std::fs::File, catching: bool) -> std::io::Result<Option<u64>> {
+    use std::io::{ErrorKind, Read, Seek, SeekFrom};
 
-/// Is the file at `path` a pair ([`join`])? Its first bytes say so.
-pub(super) fn is_pair(path: &std::path::Path) -> std::io::Result<bool> {
-    use std::io::Read;
-    let mut start = vec![];
-    std::fs::File::open(path)?
-        .take(MAGIC.len() as u64)
-        .read_to_end(&mut start)?;
-    Ok(start == MAGIC)
+    let mut word = [0; 8];
+    match file.read_exact(&mut word) {
+        Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+        Ok(()) if &word != MAGIC => return Ok(None),
+        Ok(()) => {}
+    }
+    file.read_exact(&mut word)?;
+    let plain = u64::from_le_bytes(word);
+    let end = file.metadata()?.len();
+    let pads = end
+        .checked_sub(16)
+        .and_then(|n| n.checked_sub(plain))
+        .ok_or(ErrorKind::UnexpectedEof)?;
+    if catching {
+        file.seek(SeekFrom::Start(end - pads))?;
+        Ok(Some(pads))
+    } else {
+        Ok(Some(plain))
+    }
 }
 
 /// The object of `program`; with `plain` ([`without_pads`]), which the executor's has, the file
@@ -86,15 +93,11 @@ pub(super) fn put_one(
     catches: bool,
 ) -> Result<PathBuf, String> {
     let failed = |e: std::io::Error| format!("{}: {e}", from.display());
-    if !is_pair(from).map_err(failed)? {
-        return place.put_named(name, from);
+    let mut file = std::fs::File::open(from).map_err(failed)?;
+    match select(&mut file, catches).map_err(failed)? {
+        Some(len) => place.put_part(name, file, len),
+        None => place.put_named(name, from),
     }
-    let file = std::fs::read(from).map_err(failed)?;
-    let object = object_of(&file, catches);
-    place.put_bytes(
-        name,
-        object.ok_or_else(|| format!("{}: cut short", from.display()))?,
-    )
 }
 
 /// Does a call in `program` go on in a cleanup pad when the callee panics?
@@ -195,11 +198,26 @@ mod tests {
 
     #[test]
     fn a_pair_gives_back_each_object() {
-        let file = join(b"\x7fELF plain", b"\x7fELF with pads");
-        assert_eq!(object_of(&file, false), Some(&b"\x7fELF plain"[..]));
-        assert_eq!(object_of(&file, true), Some(&b"\x7fELF with pads"[..]));
-        assert_eq!(object_of(b"\x7fELF alone", true), None);
-        // Cut short within the first object.
-        assert_eq!(object_of(&file[..20], false), None);
+        use std::io::Seek;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pair");
+        let open = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            std::fs::File::open(&path).unwrap()
+        };
+        let pair = join(b"\x7fELF plain", b"\x7fELF with pads");
+        for (catches, start, len) in [(false, 16, 10), (true, 26, 14)] {
+            let mut file = open(&pair);
+            assert_eq!(select(&mut file, catches).unwrap(), Some(len));
+            assert_eq!(file.stream_position().unwrap(), start);
+        }
+        assert_eq!(select(&mut open(b"\x7fELF alone"), true).unwrap(), None);
+        for len in 8..26 {
+            assert!(select(&mut open(&pair[..len]), false).is_err());
+        }
+        let mut bad = pair;
+        bad[8..16].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(select(&mut open(&bad), true).is_err());
     }
 }

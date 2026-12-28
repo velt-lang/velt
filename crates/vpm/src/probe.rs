@@ -29,11 +29,15 @@ pub enum Kind {
 impl Kind {
     /// What `path` is now (symbolic links followed, as `Path::is_file` does).
     pub fn of(path: &Path) -> Kind {
-        match std::fs::metadata(path) {
-            Ok(m) if m.is_file() => Kind::File,
-            Ok(m) if m.is_dir() => Kind::Dir,
-            Ok(_) => Kind::Other,
-            Err(_) => Kind::Missing,
+        Self::of_metadata(std::fs::metadata(path).ok().as_ref())
+    }
+
+    pub(crate) fn of_metadata(meta: Option<&std::fs::Metadata>) -> Kind {
+        match meta {
+            Some(m) if m.is_file() => Kind::File,
+            Some(m) if m.is_dir() => Kind::Dir,
+            Some(_) => Kind::Other,
+            None => Kind::Missing,
         }
     }
 
@@ -189,10 +193,14 @@ fn recording() -> bool {
 /// What `path` is, noted.
 pub fn kind(path: &Path) -> Kind {
     let kind = Kind::of(path);
+    note_kind(path, kind);
+    kind
+}
+
+pub(crate) fn note_kind(path: &Path, kind: Kind) {
     note(path, |seen, p| {
         seen.probed.entry(p).or_insert(kind);
     });
-    kind
 }
 
 /// `path.is_file()`, noted.
