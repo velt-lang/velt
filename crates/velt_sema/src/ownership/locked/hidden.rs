@@ -34,6 +34,9 @@ const TO_JSON: &str = "toJSON";
 /// What the hidden calls are found by, each part when it is first asked for.
 #[derive(Default)]
 pub(crate) struct Hidden {
+    /// By type: may code that is only lent a value of it end something the value holds
+    /// (`module_state::facts`)?
+    pub(crate) changes_lent: RefCell<FxHashMap<TyId, bool>>,
     /// The program's methods and accessors, by name.
     methods: OnceCell<FxHashMap<String, Vec<DefId>>>,
     implicit: OnceCell<Implicit>,

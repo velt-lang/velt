@@ -501,9 +501,17 @@ impl<'a, 'm> FactsOf<'a, 'm> {
     /// object of std's holds, which may change itself behind a borrow (`ConcurrentMap.delete`), and what
     /// one of a class not known here does. An array, a `Map` or a `Set` takes what changes it as such.
     fn unread(&mut self, args: &[hir::Expr]) {
-        for a in args {
-            if changes_behind_a_borrow(self.cx, a.ty, &mut FxHashSet::default()) {
-                self.facts.ends.insert(a.ty);
+        for t in args.iter().map(|a| a.ty) {
+            if self.facts.ends.contains(&t) {
+                continue;
+            }
+            let mut known = self.hidden.changes_lent.borrow_mut();
+            // By the type asked about alone: of those met on the way, one that leads back to another isn't
+            // settled.
+            let ends = *(known.entry(t))
+                .or_insert_with(|| changes_behind_a_borrow(self.cx, t, &mut FxHashSet::default()));
+            if ends {
+                self.facts.ends.insert(t);
             }
         }
     }
