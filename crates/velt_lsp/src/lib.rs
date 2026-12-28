@@ -209,7 +209,11 @@ pub fn serve(connection: Connection, loader: &dyn ProgramLoader) -> Result<(), S
         let spawned = std::thread::Builder::new()
             .name("velt-lsp".into())
             .stack_size(SERVER_STACK_BYTES)
-            .spawn_scoped(s, || server::run(&connection, loader));
+            .spawn_scoped(s, || {
+                // std's modules and function bodies are read back on this stack: a thread of the
+                // parser's own for each is thousands of threads for one document.
+                velt_syntax::with_stack_of(SERVER_STACK_BYTES, || server::run(&connection, loader))
+            });
         match spawned {
             Ok(handle) => handle
                 .join()
