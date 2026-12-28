@@ -38,6 +38,7 @@ mod lint;
 mod manifest;
 mod references;
 mod registry;
+mod rename;
 mod sema_query;
 mod semantic_tokens;
 mod server;

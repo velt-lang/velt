@@ -426,6 +426,12 @@ impl Analysis {
         self.effects.get(&def.span)?.mutation.as_ref()
     }
 
+    /// Every name in `file` that denotes something, and what.
+    pub fn names_in(&self, file: FileId) -> impl Iterator<Item = (Span, &DefRef)> {
+        let here = self.refs.iter().filter(move |(s, _)| s.file == file);
+        here.map(|(s, d)| (*s, d))
+    }
+
     /// Every span naming `def` (its declaration included), in source order.
     pub fn references(&self, def: &DefRef) -> Vec<Span> {
         let mut spans: Vec<Span> = self

@@ -27,7 +27,7 @@ use super::Server;
 use crate::index::scope;
 use crate::line_index::LineIndex;
 use crate::{
-    code_lens, definition, highlight, hover, inlay_hints, manifest, references, sema_query,
+    code_lens, definition, highlight, hover, inlay_hints, manifest, references, rename, sema_query,
     semantic_tokens, signature_help, symbols,
 };
 
@@ -304,14 +304,15 @@ impl Server<'_> {
         let Some(analysis) = self.analyses.get(&pos.text_document.uri) else {
             return Ok(None);
         };
-        let spans = references::rename(analysis, offset(analysis, pos), &p.new_name)
+        let edits = rename::rename(analysis, offset(analysis, pos), &p.new_name)
             .map_err(RequestError::InvalidParams)?;
         let mut changes: std::collections::HashMap<Url, Vec<TextEdit>> = Default::default();
-        for s in spans {
-            if let Some(loc) = self.location(analysis, s) {
-                let edit = TextEdit::new(loc.range, p.new_name.clone());
-                changes.entry(loc.uri).or_default().push(edit);
-            }
+        for (at, text) in edits {
+            let loc = self.location(analysis, at).ok_or_else(|| {
+                RequestError::InvalidParams("a file that names it has no address".into())
+            })?;
+            let edit = TextEdit::new(loc.range, text);
+            changes.entry(loc.uri).or_default().push(edit);
         }
         Ok(Some(WorkspaceEdit::new(changes)))
     }
