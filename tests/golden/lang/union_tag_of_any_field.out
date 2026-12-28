@@ -1,0 +1,10 @@
+an any before: on on 1
+an any: off off 1
+a number in it: off
+a string or number: off off 2
+a number in that: off
+an accessor of any: off off 3
+what it reads written: on on 3
+an accessor of a string or number: off off 4
+one that throws: RangeError no kind
+a class's field: off off 5

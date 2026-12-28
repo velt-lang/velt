@@ -14,9 +14,9 @@
 //! refused whatever it stores, as no instance holds a method of its own (#7283).
 //!
 //! **Tags.** A field of literals in the view's type (`kind: "a"`) whose object has another type there
-//! (`string`, `"a" | "b"`) takes any value of that type through another name of the object: `o.kind = v`
-//! of an `o: any`, of an `o: { kind: string }` or of a class's instance (#7010). Such a write goes on
-//! as in Node. The field is noted with the tested ones all the same, as is a getter: where a union's
+//! (`string`, `"a" | "b"`, `string | number`, `any`) takes any value of that type through another name
+//! of the object: `o.kind = v` of an `o: any`, of an `o: { kind: string }` or of a class's instance
+//! (#7010). Such a write goes on as in Node. The field is noted with the tested ones all the same, as is a getter: where a union's
 //! member is told by it, the value asks the object which member it is each time (velt_vir
 //! `live_tags.rs`).
 //!
@@ -98,16 +98,38 @@ impl Ctx<'_> {
         self.object_impls.views.fills.contains(&to) && self.may_be(from, to)
     }
 
-    /// Is field `name` of `to` of literals of the object's type `have` for it, which it fits as `fit`?
-    pub(super) fn literal_of(&mut self, to: TyId, name: &str, (have, fit): (TyId, &Fit)) -> bool {
-        if !matches!(fit, Fit::Checked(None)) {
+    /// Is field `name` of `to` of literals of the object's type `have` for it, which holds others too: a
+    /// tag? What a getter returns is one also where the program writes none: it may be another each
+    /// time.
+    pub(super) fn tag_of(&mut self, to: TyId, name: &str, have: TyId) -> bool {
+        let fields = self.view_fields(to).unwrap_or_default();
+        let want = fields.iter().find(|f| f.0 == name).map(|f| f.1);
+        want.is_some_and(|w| self.holds_tags(have, w))
+    }
+
+    /// Is `want` a literal type, or a union of them, whose values a field of type `have` holds among
+    /// others: a `string`'s, those of a `string | number`, an `any`'s?
+    fn holds_tags(&mut self, have: TyId, want: TyId) -> bool {
+        let (h, w) = (self.view_core(have), self.view_core(want));
+        if self.holds_literals_of(h, w) {
+            return true;
+        }
+        let tags = self.union_members(w).unwrap_or_else(|| vec![w]);
+        let literal = |cx: &Self, t: TyId| matches!(cx.ty.kind(t), TyKind::Literal(_));
+        if !tags.iter().all(|&t| literal(self, t)) {
             return false;
         }
-        let fields = self.view_fields(to).unwrap_or_default();
-        let Some(&(_, want, _)) = fields.iter().find(|f| f.0 == name) else {
+        if self.dynamic(h).is_some() {
+            return true;
+        }
+        let Some(of) = self.union_members(h) else {
             return false;
         };
-        self.holds_literals(have, want)
+        let other = of.iter().any(|&m| !literal(self, m));
+        other
+            && (tags.into_iter()).all(|t| {
+                (of.iter()).any(|&m| self.one_type(m, t) || self.holds_literals_of(m, t))
+            })
     }
 
     /// Is field `name` of `to` of the type whose literals the object's own field, of type `have`, is
@@ -128,27 +150,6 @@ impl Ctx<'_> {
         // Also one of a `string | number`.
         let of = self.union_members(w).unwrap_or_else(|| vec![w]);
         of.into_iter().any(|w| self.holds_literals_of(w, h))
-    }
-
-    /// Is field `name` of `to` of literals of what a getter of the object's type returns (`have`)? It
-    /// may return another each time, whatever the program writes.
-    pub(super) fn computed_tag(
-        &mut self,
-        from: TyId,
-        to: TyId,
-        (name, have): (&str, TyId),
-    ) -> bool {
-        if !self.has_getter(from, name) {
-            return false;
-        }
-        let fields = self.view_fields(to).unwrap_or_default();
-        let want = fields.iter().find(|f| f.0 == name).map(|f| f.1);
-        want.is_some_and(|w| self.holds_literals(have, w))
-    }
-
-    fn holds_literals(&mut self, have: TyId, want: TyId) -> bool {
-        let (h, w) = (self.view_core(have), self.view_core(want));
-        self.holds_literals_of(h, w)
     }
 
     /// May the program see an object of type `from` again that it casts to `to`, and which has what
@@ -254,7 +255,7 @@ impl Ctx<'_> {
             let (have, want) = (field(self, s), field(self, t));
             if have
                 .zip(want)
-                .is_some_and(|(h, w)| self.holds_literals(h, w))
+                .is_some_and(|(h, w)| self.holds_tags(h, w))
             {
                 continue;
             }
