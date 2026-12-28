@@ -36,6 +36,7 @@ mod jsx_completion;
 mod line_index;
 mod lint;
 mod manifest;
+mod names;
 mod references;
 mod registry;
 mod rename;

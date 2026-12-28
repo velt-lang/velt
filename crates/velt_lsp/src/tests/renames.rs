@@ -292,7 +292,6 @@ function main() {
     let one = [("renames_one.velt", src)];
     for (needle, new) in [
         ("first = 2", "inner"),
-        ("first = 2", "outer"),
         ("first = 2", "helper"),
         ("first = 2", "later"),
         ("later = 3", "first"),
@@ -301,10 +300,12 @@ function main() {
         ("helper()", "console"),
         ("outer; }", "main"),
     ] {
-        refused(&one, needle, new, "is taken where");
+        refused(&one, needle, new, "would mean something else");
     }
-    refused(&one, "first = 2", "while", "not a valid identifier");
-    // Not a name of the prelude that nothing here uses, nor one of another function's.
+    refused(&one, "first = 2", "while", "cannot be a name");
+    // A name of the module that isn't used where the new one hides it.
+    gives(src, &["first = 2"], "outer", &src.replace("first", "outer"));
+    // One of another function's.
     gives(
         "function other(): number { const second = 1; return second; }\nfunction main() { const first = other(); console.log(first); }\n",
         &["first ="],
@@ -314,7 +315,7 @@ function main() {
     let lib = "export function size(): number { return 1; }\nexport function extent(): number { return 2; }\n";
     let app = "import { size } from \"./renames_lib\";\nfunction main() { console.log(size()); }\n";
     let files = [("renames_lib.velt", lib), ("renames_app.velt", app)];
-    refused(&files, "size()", "extent", "exported already");
+    refused(&files, "size()", "extent", "would mean something else");
 }
 
 /// `constructor(readonly width: number)` declares a field as well.
@@ -326,4 +327,176 @@ function main() { console.log(new Box(1).width); }
     let one = [("renames_one.velt", src)];
     assert!(renamed(&one, "width);", "wide").is_err());
     assert!(renamed(&one, "width: number", "wide").is_err());
+}
+
+/// The parser says what is a name.
+#[test]
+fn a_word_of_the_language_is_refused() {
+    let words = "async await break catch class const continue do else enum export extends false finally for \
+                 function if import instanceof interface let new null return struct switch this throw true try \
+                 typeof void while yield default _ undefined arguments eval super";
+    let src = "function main() { const width = 1; console.log(width, { width }, `${width}`); }\n";
+    for word in words.split_whitespace() {
+        refused(
+            &[("renames_words.velt", src)],
+            "width = 1",
+            word,
+            "cannot be a name",
+        );
+    }
+    for word in ["", "1a", "a b", "a-b", "a.b", "#a", "a/**/"] {
+        refused(
+            &[("renames_words.velt", src)],
+            "width = 1",
+            word,
+            "cannot be a name",
+        );
+    }
+    for name in ["$", "_a", "a1", "typeOf"] {
+        let after = src
+            .replace("{ width }", "{ width: width }")
+            .replace("width = 1", "@ = 1");
+        let after = (after.replace("(width", "(@").replace(": width", ": @"))
+            .replace("${width", "${@")
+            .replace('@', name);
+        gives(src, &["width = 1"], name, &after);
+    }
+}
+
+/// `ns.f` is the module's name also with something between, and with `?.`.
+#[test]
+fn a_member_stays_where_the_local_name_changes() {
+    let lib = "export function size(): number { return 1; }\n";
+    let app = "import { size as size } from \"./renames_lib\";
+import * as base from \"./renames_lib\";
+function main() {
+  console.log(size(), base. /* note */ size(), base
+    // and here
+    .size(), base . size());
+}
+";
+    let files = [("renames_lib.velt", lib), ("renames_app.velt", app)];
+    let after =
+        (app.replace("size as size", "size as extent")).replace("log(size()", "log(extent()");
+    assert_eq!(
+        renamed(&files, "size(), base", "extent").unwrap(),
+        [lib.to_string(), after]
+    );
+    // And goes along where the function itself is renamed.
+    let app = app.replace("{ size as size }", "{ size }");
+    let files = [
+        ("renames_lib.velt", lib),
+        ("renames_app.velt", app.as_str()),
+    ];
+    let after = files.map(|(_, t)| t.replace("size", "extent"));
+    assert_eq!(renamed(&files, "size(), base", "extent").unwrap(), after);
+}
+
+/// The shapes a reading found one by one; the one rule refuses what isn't done in full.
+#[test]
+fn the_name_of_a_namespace_is_taken() {
+    let lib = "export function size(): number { return 1; }\n";
+    for uses in ["local()", "local(), kit.size()"] {
+        let app = format!("import * as kit from \"./renames_lib\";\nimport {{ size as local }} from \"./renames_lib\";\nfunction main() {{ console.log({uses}); }}\n");
+        let files = [
+            ("renames_lib.velt", lib),
+            ("renames_app.velt", app.as_str()),
+        ];
+        refused(&files, "local()", "kit", "would mean something else");
+    }
+}
+
+#[test]
+fn each_member_is_its_own_namespaces() {
+    let lib = "export function size(): number { return 1; }\n";
+    let via = "export { size as size } from \"./renames_lib\";\n";
+    let app = "import * as base from \"./renames_lib\";
+import * as api from \"./renames_via\";
+function main() { console.log(base.size(), api.size()); }
+";
+    let files = [
+        ("renames_lib.velt", lib),
+        ("renames_via.velt", via),
+        ("renames_app.velt", app),
+    ];
+    let client_at = |needle: &str| {
+        let (mut client, uris) = open(&files);
+        let (line, col) = pos_of(app, needle, needle.find('.').unwrap() + 1);
+        let mut params = at(&uris[2], line, col);
+        params["newName"] = json!("extent");
+        let edit = client.request_raw("textDocument/rename", params);
+        client.shutdown();
+        let of = |i: usize, text: &str| {
+            let edit = edit
+                .response_result
+                .as_ref()
+                .map_err(|e| e.message.clone())?;
+            Ok(applied(text, &edit["changes"][uris[i].as_str()]))
+        };
+        [of(0, lib), of(1, via), of(2, app)]
+    };
+    let after: [Result<String, String>; 3] = [
+        Ok(lib.replace("size", "extent")),
+        Ok(via.replace("{ size as", "{ extent as")),
+        Ok(app.replace("base.size", "base.extent")),
+    ];
+    assert_eq!(client_at("base.size()"), after);
+    // `api`'s is another name of it.
+    let refused = client_at("api.size()");
+    assert!(refused.iter().all(|r| r.is_err()), "{refused:?}");
+}
+
+#[test]
+fn a_success_changes_the_name_at_the_cursor() {
+    let lib = "function measure(): number { return 1; }\nexport { measure as size };\n";
+    let app = "import { size as local } from \"./renames_lib\";\nfunction main() { console.log(local()); }\n";
+    let files = [("renames_lib.velt", lib), ("renames_app.velt", app)];
+    refused(&files, "size as", "extent", "another name of `measure`");
+}
+
+/// The new name inside: a use that would then be of another, in each kind of scope.
+#[test]
+fn a_use_is_not_captured() {
+    let captured = [
+        "function main() { const one = 1; const f = (two: number) => one + two; console.log(f(one)); }\n",
+        "function main() { const one = 1; for (const two of [2]) { console.log(one, two); } }\n",
+        "function main() { const one = 1; { const two = 2; console.log(one, two); } }\n",
+        "function main() { const one = 1; try { console.log(one); } catch (two) { console.log(one, two); } }\n",
+        "function main() { const one = 1; const { two } = { two: 2 }; console.log(one, two); }\n",
+        "const two = 2;\nfunction main() { const one = 1; console.log(one, two); }\n",
+        "function main() { const one = 1; const f = () => { console.log(one); function two() {} two(); }; f(); }\n",
+    ];
+    for src in captured {
+        refused(
+            &[("renames_one.velt", src)],
+            "one = 1",
+            "two",
+            "would mean something else",
+        );
+    }
+    // A property, a field and a word in a text are no names in scope.
+    let src = "function main() { const one = 1; const o = { two: one }; console.log(o.two, \"two\", one); }\n";
+    let after = src.replace("one", "two");
+    gives(src, &["one = 1"], "two", &after);
+}
+
+/// Two of one name in a scope are an error also where neither is used, and a word that the rule knows
+/// nothing of (a label here) refuses the rename.
+#[test]
+fn what_is_not_a_use_counts_too() {
+    let twice = "function main() { const one = 1; const two = 2; }\n";
+    refused(
+        &[("renames_one.velt", twice)],
+        "one = 1",
+        "two",
+        "would mean something else",
+    );
+    let label =
+        "function main() { const one = 1; two: while (true) { break two; } console.log(one); }\n";
+    refused(
+        &[("renames_one.velt", label)],
+        "one = 1",
+        "two",
+        "renames_one.velt:1",
+    );
 }
