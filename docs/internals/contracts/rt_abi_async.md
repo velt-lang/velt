@@ -1086,6 +1086,10 @@ new version; nothing was changed) or `failed\n` (the build failed; the host prin
 diagnostics), each followed by one line per source file the build read and an empty line. A
 closed channel means the other side has gone away.
 
+On macOS and Linux `VELT_DEV_SUPERVISOR` gives a host the supervisor's process id. The host takes it
+out of its environment before the program runs, and ends itself, with the program, once that process
+is no longer its parent. On Windows the supervisor's job object ends its programs.
+
 ### 13.4 Hosting JIT code in `velt`
 A JIT program calls no runtime function: `velt` holds no copy of the runtime. What it takes from
 `velt` is in the symbol table veltc registers with `JITBuilder::symbol`

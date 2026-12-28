@@ -319,6 +319,11 @@ impl Supervisor {
     fn start_host(&self, quiet: bool) -> Result<Running, String> {
         let program = std::env::current_exe().map_err(|e| format!("cannot locate velt: {e}"))?;
         let mut env = self.env.clone();
+        #[cfg(unix)]
+        env.push((
+            super::orphan::SUPERVISOR_ENV.into(),
+            std::process::id().to_string().into(),
+        ));
         if quiet {
             env.push((QUIET_ENV.into(), "1".into()));
         }
