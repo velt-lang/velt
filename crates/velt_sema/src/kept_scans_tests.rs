@@ -331,11 +331,11 @@ const id: G = (x) => x;";
     let others = || {
         [
             types(fixed, generic, "function other() {}"),
-            types("string", generic, ""),
             types(fixed, "<T>(x: T) => T[]", ""),
+            types("string", generic, ""),
         ]
     };
-    assert_eq!(changes(local, others()), [true, false, true]);
+    assert_eq!(changes(local, others()), [true, true, false]);
     // A constant whose type may be a generic one is looked at each time.
     assert_eq!(changes(named, others()), [false, false, false]);
 }
