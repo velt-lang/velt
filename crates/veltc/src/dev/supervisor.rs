@@ -334,6 +334,12 @@ impl Supervisor {
         if quiet {
             launch.env.push((QUIET_ENV.into(), "1".into()));
         }
+        if let Some(dir) = std::env::var_os("VELT_HAND_DIR") {
+            let from = Path::new(&dir).join("hand.vir");
+            if from.exists() {
+                launch.env.push(("VELT_HAND_IN".into(), from.into()));
+            }
+        }
         Running::start(&launch)
     }
 

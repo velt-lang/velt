@@ -111,6 +111,11 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
         };
         let named = super::native::source_files(opts.packages.as_ref());
         files.extend(named.into_iter().map(Into::into));
+        if let Some(from) = std::env::var_os("VELT_HAND_IN") {
+            let list = std::path::Path::new(&from).with_extension("files");
+            let list = std::fs::read_to_string(list).unwrap_or_default();
+            files.extend(list.lines().map(|l| std::path::PathBuf::from(l).into()));
+        }
         files.extend(
             driver::prebuilt_library_files(&driver::prebuilt_library_entries())
                 .into_iter()
@@ -198,7 +203,7 @@ fn compile_and_load(
         None => driver::compile_for_jit(sess, opts)?,
     };
     if let Some(to) = std::env::var_os("VELT_HAND_OUT") {
-        hand_out(&program, to.as_ref());
+        hand_out(sess, &program, to.as_ref());
     }
     super::native::load_c_libraries(opts, &sess.c_libs).map_err(BuildError::Failed)?;
     read();
@@ -220,7 +225,11 @@ fn compile_and_load(
 }
 
 /// Trial: `program` written out for another process.
-fn hand_out(program: &velt_vir::vir::Program, to: &std::path::Path) {
+fn hand_out(sess: &Session, program: &velt_vir::vir::Program, to: &std::path::Path) {
+    if let (Some(seed), Some(closures)) = (&sess.counted_seed, &sess.closures) {
+        std::fs::write(to.with_extension("seed"), seed.to_text()).unwrap();
+        std::fs::write(to.with_extension("closures"), closures.to_text()).unwrap();
+    }
     let start = Instant::now();
     let bytes = velt_vir::vir::codec::encode(program);
     let encoded = start.elapsed();
@@ -270,4 +279,39 @@ fn hand_in(from: &std::path::Path) -> velt_vir::vir::Program {
         start.elapsed().as_secs_f64() * 1e3,
     ));
     program
+}
+
+/// Trial: the version a restart runs, written for the process that runs it.
+pub(super) fn hand_next(
+    program: &velt_vir::vir::Program,
+    seed: Option<&velt_vir::CountedSeed>,
+    closures: &velt_sema::ClosureNames,
+    files: &[crate::dev::handover::ReadFile],
+) {
+    let Some(dir) = std::env::var_os("VELT_HAND_DIR") else {
+        return;
+    };
+    let start = Instant::now();
+    let to = std::path::Path::new(&dir).join("hand.vir");
+    let bytes = velt_vir::vir::codec::encode(program);
+    let encoded = start.elapsed();
+    let list: Vec<_> = files.iter().map(|f| f.path.display().to_string()).collect();
+    std::fs::write(to.with_extension("files"), list.join("\n")).unwrap();
+    std::fs::write(to.with_extension("closures"), closures.to_text()).unwrap();
+    std::fs::write(
+        to.with_extension("seed"),
+        seed.map_or(String::new(), |s| s.to_text()),
+    )
+    .unwrap();
+    if let Some((file, symbols)) = velt_codegen_cl::loaded_hook_library() {
+        let text = format!("{}\n{}", file.display(), symbols.join("\n"));
+        std::fs::write(to.with_extension("lib"), text).unwrap();
+    }
+    std::fs::write(&to, &bytes).unwrap();
+    crate::style::line(format_args!(
+        "hand: next {} bytes, encoded {:.1} ms, all written {:.1} ms",
+        bytes.len(),
+        encoded.as_secs_f64() * 1e3,
+        start.elapsed().as_secs_f64() * 1e3,
+    ));
 }

@@ -52,6 +52,29 @@ pub fn serve_reloads(
             let mut ran = start(&carried);
             requests.next();
             carried.prepare(&requests.waiting);
+            if let Some(from) = std::env::var_os("VELT_HAND_IN") {
+                let from = PathBuf::from(from);
+                let read = |ext| std::fs::read_to_string(from.with_extension(ext)).ok();
+                carried.seed = read("seed").and_then(|t| velt_vir::CountedSeed::from_text(&t));
+                if let Some(c) =
+                    read("closures").and_then(|t| velt_sema::ClosureNames::from_text(&t))
+                {
+                    carried.closures = Arc::new(c);
+                }
+                let had = (carried.seed.is_some(), carried.closures.to_text().len());
+                let began = Instant::now();
+                let what = match reload(&mut session, &opts, flags, &mut carried, &[]) {
+                    Reloaded::Swapped { functions, .. } => format!("swapped {functions}"),
+                    Reloaded::Restart { reason, .. } => format!("restart: {reason}"),
+                    Reloaded::Failed { .. } => "failed".into(),
+                };
+                ran = start(&carried);
+                let ms = began.elapsed().as_millis();
+                crate::style::line(format_args!(
+                    "hand: checked behind in {ms} ms: {what}; kept {} {had:?}",
+                    carried.kept.is_some()
+                ));
+            }
             while let Some(changed) = requests.wait() {
                 step(Step::Started);
                 match crash.as_deref() {
@@ -325,6 +348,9 @@ fn reload(
     changed: &[PathBuf],
 ) -> Reloaded {
     let load = |sess: &Session| super::native::load_c_libraries(opts, &sess.c_libs);
+    if let Some(dir) = std::env::var_os("VELT_HAND_DIR").filter(|_| !changed.is_empty()) {
+        let _ = std::fs::remove_file(std::path::Path::new(&dir).join("hand.vir"));
+    }
     if flags.verbose && !changed.is_empty() {
         let names: Vec<_> = changed.iter().map(|p| p.display().to_string()).collect();
         crate::style::line(format_args!("velt dev: changed: {}", names.join(", ")));
@@ -640,6 +666,10 @@ fn attempt(
     crate::dev::calls_out::reloaded(session, &outcome);
     // The version taken in is what the next splice changes. After a restart that was refused the program
     // may go on: its new host fails to build.
+    if restarts {
+        let files = files_read(&sess, opts, carried);
+        super::host::hand_next(&program, next.as_ref(), &carried.closures, &files);
+    }
     if !taken {
         carried.seed = Some(running);
         carried.not_taken(Some((&mut sess, program)), &closures, changes);

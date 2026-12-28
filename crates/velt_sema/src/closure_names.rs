@@ -38,6 +38,56 @@ struct Family {
     next: u32,
 }
 
+impl ClosureNames {
+    /// Trial: for another process.
+    pub fn to_text(&self) -> String {
+        let mut out = String::new();
+        for (name, family) in &self.0 {
+            out += &format!("{name}\t{}\n", family.next);
+            for c in &family.closures {
+                let name = c.name.map_or("-".into(), |n| n.to_string());
+                out += &format!(
+                    "\t{} {} {} {} {} {} {name}\n",
+                    c.number, c.at, c.end, c.text, c.shape, c.captures
+                );
+            }
+        }
+        out
+    }
+
+    /// Trial: what [`ClosureNames::to_text`] wrote.
+    pub fn from_text(text: &str) -> Option<ClosureNames> {
+        let mut names = ClosureNames::default();
+        let mut last = String::new();
+        for line in text.lines() {
+            if let Some(c) = line.strip_prefix('\t') {
+                let p: Vec<&str> = c.split(' ').collect();
+                names.0.get_mut(&last)?.closures.push(Closure {
+                    number: p[0].parse().ok()?,
+                    at: p[1].parse().ok()?,
+                    end: p[2].parse().ok()?,
+                    text: p[3].parse().ok()?,
+                    shape: p[4].parse().ok()?,
+                    captures: p[5].parse().ok()?,
+                    name: p[6].parse().ok(),
+                });
+            } else {
+                let (name, next) = line.split_once('\t')?;
+                last = name.into();
+                let next = next.parse().ok()?;
+                names.0.insert(
+                    last.clone(),
+                    Family {
+                        closures: vec![],
+                        next,
+                    },
+                );
+            }
+        }
+        Some(names)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Closure {
     number: u32,
