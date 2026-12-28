@@ -139,6 +139,13 @@ fn run_from<'m>(
             if cx.union_views.assumed.len() > views.len() {
                 views.clone_from(&cx.union_views.assumed);
             }
+            for k in std::mem::take(&mut cx.again.frozen) {
+                let frozen = &mut assumed.borrow_mut().frozen;
+                if !frozen.contains(&k) {
+                    frozen.push(k);
+                    frozen.sort_unstable();
+                }
+            }
             if cx.again.refused {
                 let last = rounds == FN_SITE_ROUNDS;
                 drop(cx);

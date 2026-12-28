@@ -277,6 +277,18 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
     }
 }
 
+/// The program's looks and conversions (`Ctx::object_copies`) as [`check_json_types`] will leave them,
+/// which adds what is seen as an `any`, through generic code too: asked once the bodies are checked
+/// (`crate::asked_facts`), and nothing of it stays.
+pub(crate) fn looks_early(cx: &mut Ctx) -> crate::object_copies::Copies {
+    let had = cx.object_copies.clone();
+    let (diags, parsed) = (cx.diags.len(), cx.objects.layouts.parsed.len());
+    check_json_types(cx);
+    cx.diags.truncate(diags);
+    cx.objects.layouts.parsed.truncate(parsed);
+    std::mem::replace(&mut cx.object_copies, had)
+}
+
 /// `diags` in the order of their primary spans (a stable sort: one span's keep theirs).
 fn sort_by_span(diags: &mut [Diagnostic]) {
     diags.sort_by_key(|d| {

@@ -265,7 +265,7 @@ impl Ctx<'_> {
     fn note_views_made(&mut self) {
         let made = self.asked_facts.iter().filter_map(|a| match a {
             Asked::MadeFamily(k) => Some(k.clone()),
-            Asked::Family(_) => None,
+            _ => None,
         });
         let made: Vec<FamilyKey> = made.collect();
         self.union_views.made.extend(made);

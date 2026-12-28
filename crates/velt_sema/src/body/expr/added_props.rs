@@ -277,7 +277,7 @@ impl FnCx<'_, '_> {
         let cond = is(ast::BinaryOp::StrictNotEq, 0);
         let text = |s: String| synth(ast::ExprKind::Lit(ast::Lit::Str(s)), span);
         let mut msg = text(format!("Cannot redefine property: {name}"));
-        if !self.cx.objects.frozen_keys.is_empty() {
+        if self.cx.freezes_objects() {
             let add = format!("Cannot define property {name}, object is not extensible");
             let kind = ast::ExprKind::Cond {
                 cond: Box::new(is(ast::BinaryOp::StrictEq, DEFINE_NOT_EXTENSIBLE)),

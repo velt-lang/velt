@@ -20,6 +20,7 @@
 //! type is never frozen). A write through `any` tests the mark in its slot (velt_vir
 //! `any_frozen_array.rs`), which gives back the error's message (`frozenArrayRefusal`).
 
+use crate::asked_facts::Asked;
 use crate::units::asked::Question;
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -69,14 +70,21 @@ impl Ctx<'_> {
             return false;
         };
         self.ask(Question::Freezes);
-        if !self.objects.frozen_keys.iter().any(|k| k.ends_with("[]")) {
+        if !self.freezes_arrays() {
+            if self.may_find_frozen() {
+                self.asked_facts.push(Asked::FreezesArrays);
+            }
             return false;
         }
         if super::iface_adapt::has_params(self, e) {
             return true;
         }
         let key = format!("{}[]", self.display(e));
-        self.objects.frozen_keys.contains(&key)
+        let known = self.objects.frozen_keys.contains(&key);
+        if !known && self.may_find_frozen() {
+            self.asked_facts.push(Asked::Frozen(key));
+        }
+        known
     }
 
     /// The program freezes arrays: the hook with the message of a write of one through `any`.

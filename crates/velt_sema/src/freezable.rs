@@ -37,6 +37,7 @@
 use crate::units::asked::Question;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::asked_facts::Asked;
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 use crate::object_copies::{holds_by, Seen};
@@ -45,7 +46,82 @@ use crate::object_copies::{holds_by, Seen};
 /// views of it, or it is one of (module docs).
 const PEER: &str = "~";
 
+/// Does the program's own source name a method of `Object` that freezes, or that asks for it?
+fn freezes_written(cx: &Ctx) -> bool {
+    use velt_syntax::{ast, visit};
+    struct Find(bool);
+    impl<'a> visit::Visit<'a> for Find {
+        fn expr(&mut self, e: &'a ast::Expr) {
+            if let ast::ExprKind::Member { prop, .. } = &e.kind {
+                self.0 |= matches!(&*prop.name, "freeze" | "isFrozen" | "isSealed");
+            }
+        }
+    }
+    cx.modules.iter().filter(|m| !m.is_std).any(|m| {
+        let mut f = Find(false);
+        visit::walk_module(&m.ast, &mut f);
+        f.0
+    })
+}
+
+/// The key of `key`'s type where it keeps the mark only for the proxies and views of it.
+pub(crate) fn peer(key: &str) -> String {
+    format!("{PEER}{key}")
+}
+
+/// The freezable types the bodies as they are make, which this round doesn't know: what its end
+/// would find (`object_copies::check`), asked before anything after the bodies
+/// (`crate::asked_facts`). What the check of the copies reports is reported there.
+pub(crate) fn found_early(cx: &mut Ctx) -> Vec<String> {
+    let freezes = !cx.objects.frozen_defs.is_empty()
+        || !cx.object_copies.frozen.is_empty()
+        || !cx.objects.frozen_found.is_empty()
+        || !cx.objects.is_frozen_types.is_empty();
+    if !freezes {
+        return vec![];
+    }
+    let copies = crate::json::looks_early(cx);
+    // The bodies found the arrays themselves (`body::expr::frozen_array`).
+    let (before, had) = (cx.diags.len(), cx.objects.frozen_found.clone());
+    crate::object_copies::check_freezes(cx, copies);
+    cx.diags.truncate(before);
+    let found = std::mem::replace(&mut cx.objects.frozen_found, had);
+    let keys = &cx.objects.frozen_keys;
+    // One known to be frozen itself, or as a peer, is not found anew as a peer.
+    let new = |k: &String| match k.strip_prefix(PEER) {
+        Some(own) => !keys.contains(own),
+        None => !keys.contains(k) || keys.contains(&peer(k)),
+    };
+    let mut found: Vec<String> = found.into_iter().filter(new).collect();
+    found.sort_unstable();
+    found
+}
+
+/// The rest of the round, and the rounds after it, have the types `found` as freezable too.
+pub(crate) fn assume_more(cx: &mut Ctx, found: Vec<String>) {
+    let keys = &mut cx.objects.frozen_keys;
+    for k in found.iter().filter(|k| !k.starts_with(PEER)) {
+        keys.remove(&peer(k));
+        keys.insert(k.clone());
+    }
+    for k in &found {
+        if let Some(own) = k.strip_prefix(PEER).filter(|own| !keys.contains(*own)) {
+            keys.insert(own.to_string());
+            keys.insert(k.clone());
+        }
+    }
+    cx.again.frozen.extend(found);
+}
+
 impl Ctx<'_> {
+    /// May this round find more freezable types once its bodies are checked, and check those again
+    /// that asked (`crate::asked_facts`)? Not in a program that never writes `Object.freeze`.
+    pub(crate) fn may_find_frozen(&self) -> bool {
+        self.body_records.is_some()
+            && !self.for_reload.keeps
+            && *self.again.freezes_written.get_or_init(|| freezes_written(self))
+    }
+
     /// The key of object type `d` that stays the same from round to round (a `DefId` of an
     /// anonymous type may not): the type as shown, over its type parameters. Two types shown
     /// the same way share a key, so both are freezable: that only tests more writes.
@@ -72,13 +148,17 @@ impl Ctx<'_> {
             return false;
         }
         self.ask(Question::Freezes);
-        if self.objects.frozen_keys.is_empty() {
+        if self.objects.frozen_keys.is_empty() && !self.may_find_frozen() {
             return false;
         }
         let Some(key) = self.frozen_key(d) else {
             return false;
         };
-        self.objects.frozen_keys.contains(&key)
+        let known = self.objects.frozen_keys.contains(&key);
+        if !known && self.may_find_frozen() {
+            self.asked_facts.push(Asked::Frozen(key));
+        }
+        known
     }
 
     /// `Object.freeze`, `Object.isFrozen` or a write's test of a freezable `t` that may be a typed
