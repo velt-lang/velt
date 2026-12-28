@@ -1,0 +1,71 @@
+// An array given to a function that only reads it, while an argument after it puts another array in its
+// place: the function reads the one it was given.
+const any5: any = new Proxy([4, 5], {}) as any;
+
+function first(xs: readonly f32[], i: usize): f32 {
+  return xs[i];
+}
+
+function sum(xs: readonly f32[], from: usize): f32 {
+  let all: f32 = 0.0;
+  for (let i = from; i < xs.length; i += 1) {
+    all += xs[i];
+  }
+  return all;
+}
+
+class Holder {
+  xs: f32[] = [1, 2, 3, 4];
+  inner: { xs: f32[] } = { xs: [5, 6, 7] };
+  swap(): usize {
+    this.xs = [9];
+    return 0;
+  }
+  async later(): Promise<usize> {
+    await null;
+    this.xs = [10];
+    return 0;
+  }
+}
+
+console.log(first(any5 as f32[], 0), first([7, 8] as any as f32[], 1));
+
+const h = new Holder();
+console.log(first(h.xs, h.swap()), h.xs[0]);
+
+h.xs = [1, 2, 3, 4];
+const swap = (): usize => {
+  h.xs = [11];
+  return 1;
+};
+console.log(sum(h.xs, swap()), h.xs[0]);
+
+h.xs = [1, 2, 3, 4];
+console.log(
+  sum(
+    h.xs,
+    ((): usize => {
+      h.xs = [12];
+      return 2;
+    })(),
+  ),
+  h.xs[0],
+);
+
+h.xs = [1, 2, 3, 4];
+console.log(sum(h.xs, await h.later()), h.xs[0]);
+
+console.log(sum(h.inner.xs, ((h.inner = { xs: [13] }), 1)), h.inner.xs[0]);
+
+let own: f32[] = [1, 2, 3];
+console.log(sum(own, ((own = [14]), 1)), own[0]);
+
+const lists: f32[][] = [
+  [1, 2],
+  [3, 4],
+];
+const drop = (): usize => {
+  lists.length = 0;
+  return 0;
+};
+console.log(sum(lists[1], drop()), lists.length);

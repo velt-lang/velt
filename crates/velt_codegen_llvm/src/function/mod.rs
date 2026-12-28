@@ -645,6 +645,9 @@ fn inline_attrs(function: &vir::Function, too_large: bool, small_with_pads: bool
     if function.cold || !returns {
         return " cold noinline";
     }
+    // `Function::keeps_registers` changes nothing here: LLVM ignores it, and such a function is called and
+    // compiled in the platform's convention. A caller saves what it needs around the rare call alone, so a
+    // loop without the call keeps its values in registers.
     if function.rare {
         // Sema keeps `@cold` and `@inline` apart.
         return match function.inline {

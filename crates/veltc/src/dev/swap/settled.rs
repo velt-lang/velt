@@ -204,6 +204,7 @@ mod tests {
         let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
         session.load(&first).expect("load");
         let mut carried = Carried {
+            c: false,
             seed: sess.counted_seed.take(),
             own: None,
             interfaces: None,
@@ -273,6 +274,7 @@ mod tests {
         session.load(&first).expect("load");
         let own = crate::dev::edits::Snapshot::of_build(&sess, &opts.input);
         let carried = Carried {
+            c: false,
             seed: sess.counted_seed.take(),
             own: Some(own.clone()),
             interfaces: sess.interfaces.take(),

@@ -133,7 +133,11 @@ impl Known {
 
     fn forget_memory(&mut self, ls: &Locals) {
         self.env.retain(|_, t| !t.reads_memory(ls));
-        self.plain.retain(|t| !t.reads_memory(ls));
+        // A plain array stays one whatever is written: only which array it is may change.
+        self.plain.retain(|t| match t {
+            Term::Proj(array, Proj::Deref(_)) => !array.reads_memory(ls),
+            t => !t.reads_memory(ls),
+        });
     }
 
     fn forget_local(&mut self, l: Local, ls: &Locals) {
@@ -219,6 +223,7 @@ impl FnLower<'_, '_> {
         &self,
         h: BlockId,
         region: &[BlockId],
+        boxes: &[(Local, Ty)],
         tests: &Tests,
         params: usize,
     ) -> Proven {
@@ -230,6 +235,13 @@ impl FnLower<'_, '_> {
             return proven;
         }
         let ls = self.locals_seen(params);
+        // The copy is entered when none of `boxes` is a view.
+        let known = Known {
+            env: FxHashMap::default(),
+            plain: (boxes.iter())
+                .map(|(l, t)| Term::Proj(Box::new(Term::Local(*l)), Proj::Deref(*t)))
+                .collect(),
+        };
         let cond = |b: BlockId| match &self.blocks[b.0 as usize].1 {
             Some(Terminator::Branch {
                 cond: Operand::Copy(Place { local, proj }),
@@ -248,7 +260,7 @@ impl FnLower<'_, '_> {
         // Assume every access past the length is proved (its way on stays in the copy), and
         // drop those that are not until the rest are proved with the copy they make.
         for _ in 0..MAX_ROUNDS {
-            let outs = self.plain_flow(h, region, tests, &slows, &ls);
+            let outs = self.plain_flow(h, (region, &known), tests, &slows, &ls);
             let plain_at = |b: BlockId| {
                 let c = cond(b)?;
                 let k = outs.get(&b)?;
@@ -285,7 +297,7 @@ impl FnLower<'_, '_> {
     fn plain_flow(
         &self,
         h: BlockId,
-        region: &[BlockId],
+        (region, known): (&[BlockId], &Known),
         tests: &Tests,
         slows: &FxHashSet<BlockId>,
         ls: &Locals,
@@ -293,7 +305,7 @@ impl FnLower<'_, '_> {
         let inside: FxHashSet<BlockId> = region.iter().copied().collect();
         let mut ins: FxHashMap<BlockId, Known> = FxHashMap::default();
         let mut outs: FxHashMap<BlockId, Known> = FxHashMap::default();
-        ins.insert(h, Known::default());
+        ins.insert(h, known.clone());
         let mut work = vec![h];
         while let Some(b) = work.pop() {
             let (stmts, term) = &self.blocks[b.0 as usize];
@@ -318,10 +330,16 @@ impl FnLower<'_, '_> {
                         }
                     }
                     let slow = is(&tests.slows);
+                    // An index below the header's length: an element of a plain array.
+                    let within = c.filter(|_| slow).and_then(|c| self.tested_header(c, &k));
                     if !view {
-                        edges.push((*then, k.clone()));
+                        let mut k = k.clone();
+                        k.plain.extend(within.filter(|h| !k.plain.contains(h)));
+                        edges.push((*then, k));
                     }
-                    if !slow || slows.contains(&b) {
+                    // (One that has the range error alone in the copy doesn't come back.)
+                    let ends = c.is_some_and(|c| self.view_loops.past.contains_key(&c));
+                    if !slow || slows.contains(&b) && !ends {
                         edges.push((*els, plain));
                     }
                 }

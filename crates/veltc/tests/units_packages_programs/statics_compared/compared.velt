@@ -1,0 +1,9 @@
+import { isShape, Shape } from "lib";
+
+class Own {
+  static label = "own";
+}
+
+const o: any = new Shape("a");
+const p: any = new Own();
+console.log(o.constructor === Shape, isShape(o), isShape(p), p.constructor === Own);

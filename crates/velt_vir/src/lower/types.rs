@@ -675,7 +675,7 @@ impl<'h> Cx<'h> {
             TyKind::Adt(d, _) | TyKind::Dyn(d, _) => match self.hir.def(*d) {
                 hir::Def::Adt(a) => a.name.clone(),
                 hir::Def::Enum(e) => e.name.clone(),
-                hir::Def::Interface(i) => i.name.clone(),
+                hir::Def::Interface(i) => super::keys::shown_name(&i.name).to_string(),
                 _ => "?".into(),
             },
             TyKind::Str => "string".into(),

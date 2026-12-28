@@ -82,13 +82,30 @@ fn parse_errors_are_reported_and_fixed_after_debounced_edits() {
         json!({ "line": 1, "character": 10 })
     );
 
-    // A burst of edits is analyzed once, for the final text.
+    // The error goes with the first text that has none; the burst of edits is analyzed once, for the
+    // final text.
     client.change(&doc, 2, "function main() {\n  let x = 1\n}\n");
     client.change(&doc, 3, "function main() {\n  let x = 1;\n");
     client.change(&doc, 4, "function main() {\n  let x = 1;\n}\n");
+    let gone = client.diagnostics(&doc);
+    assert_eq!(
+        (&gone["version"], &gone["diagnostics"]),
+        (&json!(2), &json!([]))
+    );
+    let broken = client.diagnostics(&doc);
+    assert_eq!(broken["version"], json!(3));
+    assert_eq!(
+        broken["diagnostics"].as_array().unwrap().len(),
+        1,
+        "{broken}"
+    );
     let fixed = client.diagnostics(&doc);
-    assert_eq!(fixed["version"], json!(4));
-    assert_eq!(fixed["diagnostics"], json!([]));
+    assert_eq!(
+        (&fixed["version"], &fixed["diagnostics"]),
+        (&json!(4), &json!([]))
+    );
+    client.request("textDocument/hover", at(&doc, 1, 6));
+    assert_eq!(client.unread(&doc), 0, "said twice");
     client.shutdown();
 }
 
