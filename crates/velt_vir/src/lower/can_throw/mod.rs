@@ -54,6 +54,7 @@ use velt_sema::hir::{DefId, Expr, Program, TyId, TyKind, TyTable};
 use record_views::Asked;
 use types::{alike, fill};
 
+use array_views::ArrayTraps;
 pub(super) use array_views::Viewed;
 pub(super) use ask::{explains, strict};
 #[cfg(test)]
@@ -176,7 +177,7 @@ pub(super) struct CanThrow {
     /// May a field's read or write throw at all in this program? Else `standing` says nothing.
     runs_traps: bool,
     /// May an array that is a view throw (`Standing::arrays`)?
-    arrays: bool,
+    arrays: ArrayTraps,
     /// May a read of a record that is a view throw (`Standing::records`)?
     records: bool,
     /// The function types asked about so far, and the array and record types.
@@ -235,7 +236,7 @@ impl CanThrow {
             && types(raw) == types(&other.raw)
             && *arrays == other.arrays
             && *by_name == other.by_name
-            && (!arrays || self.standing.arrays == other.standing.arrays)
+            && (!arrays.some() || self.standing.arrays == other.standing.arrays)
             && (*records, &self.standing.records) == (other.records, &other.standing.records)
             && of_values(promises) == of_values(&other.promises)
             && made(&self.made) == made(&other.made)
@@ -292,7 +293,9 @@ impl CanThrow {
             return known;
         }
         match types.kind(t) {
-            TyKind::Array(_) => return self.arrays && self.standing.arrays.may(p, types, t),
+            TyKind::Array(_) => {
+                return self.arrays.of(types, t) && self.standing.arrays.may(p, types, t)
+            }
             // The text of an `x` (`Solver::values_of`).
             &TyKind::Ptr(x) => return self.text(p, types, x),
             _ => {}
@@ -336,7 +339,7 @@ impl CanThrow {
         if let Some(v) = record_views::record_value(|d| p.def(d), types, t) {
             return !self.standing.records.may_have(p, types, v);
         }
-        self.arrays && !self.standing.arrays.may(p, types, t)
+        self.arrays.of(types, t) && !self.standing.arrays.may(p, types, t)
     }
 
     /// The functions made values of a type that may be `t`, for `VELT_CAN_THROW=why`.

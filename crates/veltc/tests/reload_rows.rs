@@ -313,7 +313,7 @@ function read(): string {
 "#;
 
 /// The first proxy of the program is one more thing an array's view may run: what reads one says so from
-/// then on.
+/// then on. One of an object is none that a list of numbers can be behind.
 #[test]
 fn the_first_proxy_an_edit_makes_is_heard_of() {
     let dir = TestDir::new();
@@ -321,7 +321,15 @@ fn the_first_proxy_an_edit_makes_is_heard_of() {
     let dev = started(&dir);
     let with = |made: &str| program(1, "a", "read()") + &VIEWED.replace("MADE", made);
     let trap = r#"new Proxy(xs, { get(o: any, k: any): any { if (k === "0") throw new RangeError("no"); return o[k]; } })"#;
-    for (made, shown) in [("xs", "aread7"), (trap, "acaught"), ("xs", "aread7")] {
+    let object = format!("xs.length > 9 ? {} : xs", trap.replacen("xs", "{} as any", 1));
+    let edits = [
+        ("xs", "aread7"),
+        (trap, "acaught"),
+        (object.as_str(), "aread7"),
+        (trap, "acaught"),
+        ("xs", "aread7"),
+    ];
+    for (made, shown) in edits {
         let mark = dev.mark();
         save(&main, &with(made));
         dev.wait_stdout(mark, shown)

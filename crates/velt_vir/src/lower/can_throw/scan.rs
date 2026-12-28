@@ -14,6 +14,7 @@ use super::super::frame_envs::children;
 use super::super::proxy_typed::{own_slots, private_name};
 use super::promises::Walked;
 use super::stored_lists::place;
+use super::traps::{handler_by_std, is_proxy_ctor, Makes};
 use super::types::viewable;
 use super::{record_views, texts, Closures, Source, Viewed};
 
@@ -71,7 +72,9 @@ pub(super) struct Scan<'p, 'v> {
     /// Is it a function of std whose assertions never fail, as it says that it throws nothing?
     pub sure: bool,
     /// Does it make a proxy, and one whose handler std writes ([`handler_by_std`])?
-    pub makes_proxy: Option<bool>,
+    pub makes: Makes,
+    /// The constants that hold an object that is no array.
+    pub no_arrays: FxHashSet<LocalId>,
     /// The body's variables, where it is a function's.
     pub locals: &'p [LocalDef],
     /// What a `==` of an `any` may call, which velt_sema counts as nothing: std's `anyLooseEq`.
@@ -126,7 +129,8 @@ impl<'p> Scan<'p, '_> {
             ctor: false,
             asks_accessors: false,
             sure: false,
-            makes_proxy: None,
+            makes: Makes::default(),
+            no_arrays: FxHashSet::default(),
             locals: &[],
             loose_eq: None,
             arrays: None,
@@ -233,6 +237,9 @@ impl<'p> Scan<'p, '_> {
                 if let Some(e) = init {
                     self.kept(e);
                     self.value(e);
+                    if let S::Let { local, .. } = s {
+                        self.declared(*local, e);
+                    }
                 }
             }
             S::LetPat { pat, init } => {
@@ -354,9 +361,8 @@ impl<'p> Scan<'p, '_> {
                 if let Def::Adt(a) = self.p.def(*def) {
                     if let Some(c) = a.ctor {
                         // (Of a class of the program's that has none of its own too.)
-                        if matches!(self.p.def(c), Def::Fn(f) if super::traps::is_proxy_ctor(&f.name))
-                        {
-                            self.makes_proxy.get_or_insert(false);
+                        if matches!(self.p.def(c), Def::Fn(f) if is_proxy_ctor(&f.name)) {
+                            self.makes_proxy(args.first(), false);
                         }
                         // An inherited one has the base's arguments: asked for any.
                         let own = matches!(self.p.def(c), Def::Fn(f) if f.self_ty.is_some_and(
@@ -562,10 +568,11 @@ impl<'p> Scan<'p, '_> {
             Callee::Def(d, targs) => {
                 self.arguments(self.p.def(*d), args);
                 if let Def::Fn(f) = self.p.def(*d) {
-                    if super::traps::handler_by_std(&f.name) {
-                        self.makes_proxy = Some(true);
-                    } else if super::traps::is_proxy_ctor(&f.name) {
-                        self.makes_proxy.get_or_insert(false);
+                    if handler_by_std(&f.name) {
+                        self.makes_proxy(args.first(), true);
+                    } else if is_proxy_ctor(&f.name) {
+                        // (Of a class of its own: after `this`.)
+                        self.makes_proxy(args.get(1), false);
                     }
                     // Lowered here where an element may have no text (template/symbol_join.rs).
                     let refuses = args
