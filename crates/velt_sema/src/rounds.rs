@@ -617,7 +617,8 @@ fn give_up(
     Some((settled.as_ref()).map_or(s.clone(), |sets| s.with_settled(sets)))
 }
 
-fn first_seeds(all_off: bool) -> throws::FnTypeSeeds {
+/// What a check starts from, the editor's as well (`crate::ide`).
+pub(crate) fn first_seeds(all_off: bool) -> throws::FnTypeSeeds {
     match all_off {
         true => throws::FnTypeSeeds::all_off(),
         false if throws::common::common().anycalls => throws::FnTypeSeeds::any_by_rule(),
