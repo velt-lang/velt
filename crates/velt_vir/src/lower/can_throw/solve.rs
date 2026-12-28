@@ -269,6 +269,8 @@ impl<'p, 't> Solver<'p, 't> {
                         }
                         // (One body is every instance's of a shape: shape/mod.rs.)
                         if self.shapes && super::super::shape::shares(&f.name) {
+                            // (No instance's, in a program where no array's view throws.)
+                            found.retain(|s| self.traps || !matches!(s, Source::Viewed(_)));
                             for s in &mut found {
                                 match s {
                                     Source::Viewed(_) => *s = Source::Getter,
