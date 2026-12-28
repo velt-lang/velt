@@ -35,7 +35,8 @@ pub struct Launch {
     /// `--exe` mode: the version's output path (see `versions`), retired once it has exited.
     pub output: Option<PathBuf>,
     /// Starts in a process group of its own (Unix), which ends with it while it builds: what it runs
-    /// to build (generators) with it.
+    /// to build (generators) with it. On Windows the job object ends them.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub own_group: bool,
 }
 

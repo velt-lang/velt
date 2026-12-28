@@ -1154,7 +1154,7 @@ as it is on disk then, also one the starter didn't save itself.
 
 | Command | |
 |---|---|
-| `{"do":"build","id":7}` | Builds what is on disk and brings it in: starts, swaps or restarts. `id`, any number, is in each event of the build. With `"restart":false` what can't be swapped changes nothing: the build ends with `needs_restart`. Where no program runs, it starts one all the same. |
+| `{"do":"build","id":7}` | Builds what is on disk and brings it in: starts, swaps or restarts. `id`, any number, is in each event of the build. With `"restart":false` what can't be swapped changes nothing: the build ends with `needs_restart`. Where no program runs, it starts one all the same, but for one that was left (below). |
 | `{"do":"restart","id":8}` | The same, always with a fresh start: the program's state is given up. |
 | `{"do":"stop"}` | Ends the program, then `velt dev`, with exit code 0. The end of the input is the same. |
 
@@ -1187,10 +1187,17 @@ with an unknown option and exit code 1, having built nothing); `commands` says w
   on to its end, and may have been swapped in by then. So does a build of `--exe`.
 - **`read` in a restart.** A build that ends in a restart reads twice, once in each host; `read` comes after
   the last. In the running host it comes once it is clear that no second is needed.
-- **The program ends by itself during a build.** `exited` comes first. The build then ends in `started`, or
-  with `"restart":false` and exit code 0 (somebody left the program) in `needs_restart`.
+- **The program ends by itself during a build.** `exited` comes first. The build then ends in `started`,
+  but for one that was left.
+- **A program that was left**, one whose last end was by itself with exit code 0 (somebody closed its
+  window, say), is not started again by a build with `"restart":false`: that ends in `needs_restart`, "the
+  program has ended". It makes no difference whether the program ended before the command, during the build
+  or while the build waited for another, since `exited` and `build` can cross in the pipes. The very first
+  build and one after a crash start a program.
 - **A restart** leaves the old program running until the new code is built. Then it is ended, and the new
-  one starts once it is gone.
+  one starts once it is gone. When a restart is superseded after the old program was asked to end, and the
+  next build fails, no program runs any more: that build's `failed` says so with `"running":false`, and no
+  `exited` comes.
 - **Ending a program**, for a restart, `stop` or the end of the input: the stop request of
   [rt_abi_async.md §13.2](rt_abi_async.md) (SIGTERM; on Windows the stop channel, and a program that never
   opened one is ended at once), then 5 s, then it is killed. After `stop` or the end of the input nothing

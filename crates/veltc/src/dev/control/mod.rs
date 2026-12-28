@@ -47,6 +47,9 @@ const LATE: Duration = Duration::from_secs(1);
 /// Why a program restarts whose host no longer takes a change in.
 const SILENT: &str = "the running program stopped answering";
 
+/// Why a build that is to restart nothing starts no program.
+const LEFT: &str = "the program has ended";
+
 /// What the loop hears.
 enum Heard {
     Input(Input),
@@ -85,8 +88,6 @@ struct Build {
     reason: Option<String>,
     /// It ended the version before it.
     replaces: bool,
-    /// The program ended by itself with code 0 while it was built.
-    left: bool,
     /// Since when its host is gone without a word.
     lost: Option<Instant>,
 }
@@ -109,6 +110,9 @@ struct Control {
     leaving: Vec<(Running, Instant)>,
     /// Hosts whose build failed, which end by themselves.
     done: Vec<(Running, Instant)>,
+    /// The last program ended by itself with code 0: somebody left it, and only a build that may restart
+    /// starts one again.
+    left: bool,
     build: Option<Build>,
     /// The build that takes the place of one that can't be stopped, and when it was asked for.
     next: Option<(Order, Instant)>,
@@ -166,6 +170,7 @@ pub fn run(args: DevArgs) -> Result<std::convert::Infallible, String> {
         channel: None,
         leaving: vec![],
         done: vec![],
+        left: false,
         build: None,
         next: None,
         versions: Arc::default(),
@@ -257,14 +262,17 @@ impl Control {
             read: false,
             reason: None,
             replaces: false,
-            left: false,
             lost: None,
         };
+        let restart = build.order.restart;
+        if restart == Restart::Never && self.left {
+            self.build = Some(build);
+            return self.needs_restart(LEFT);
+        }
         if self.args.mode == DevMode::Exe {
             self.build = Some(build);
             return self.link();
         }
-        let restart = build.order.restart;
         let reloads = restart != Restart::Always && self.running.is_some();
         if let Some(channel) = self.channel.clone().filter(|_| reloads) {
             let tell = self.tell.clone();
@@ -404,8 +412,8 @@ impl Control {
         let Some(build) = &self.build else {
             return;
         };
-        if build.left && build.order.restart == Restart::Never {
-            return self.needs_restart("the program has ended");
+        if self.left && build.order.restart == Restart::Never {
+            return self.needs_restart(LEFT);
         }
         self.start_host();
     }
@@ -463,10 +471,10 @@ impl Control {
             }
             Ok(exe)
                 if build.order.restart == Restart::Never
-                    && (build.left || self.running.is_some()) =>
+                    && (self.left || self.running.is_some()) =>
             {
-                let reason = match build.left {
-                    true => "the program has ended",
+                let reason = match self.left {
+                    true => LEFT,
                     false => "an executable of `--exe` takes no change while it runs",
                 };
                 self.retire(exe.output);
@@ -520,6 +528,7 @@ impl Control {
             Ok(program) => {
                 let pid = ("pid", program.id().to_string());
                 self.running = Some((program, Instant::now()));
+                self.left = false;
                 let (replaces, reason) = (build.replaces, build.reason.take());
                 if !replaces {
                     self.finish("started", &[pid]);
@@ -640,9 +649,7 @@ impl Control {
         self.channel = None;
         let output = program.end(&self.hosts);
         self.retire(output);
-        if let Some(build) = &mut self.build {
-            build.left = code == Some(0);
-        }
+        self.left = code == Some(0);
         let how = signal.unwrap_or_else(|| format!("code {}", code.unwrap_or_default()));
         self.tell_people(&format!("program exited with {how}"));
     }

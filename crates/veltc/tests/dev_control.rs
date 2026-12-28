@@ -10,7 +10,7 @@ mod test_dir;
 
 use std::time::Duration;
 
-use dev_control_support::{command, gone, Control, ENDS, GUARD};
+use dev_control_support::{gone, Control, ENDS, GUARD};
 use serde_json::{json, Value};
 use test_dir::TestDir;
 
@@ -345,6 +345,86 @@ fn a_program_that_ends_while_a_build_runs() {
     }
 }
 
+/// Somebody leaves the program (exit code 0) in a build, while another waits that is not to start one.
+#[test]
+fn a_program_left_in_a_build_is_not_started_by_the_next() {
+    let dir = TestDir::new();
+    save(&dir, &counting("one"));
+    let exits = [("VELT_DEV_CRASH_ON_RELOAD", "exit")];
+    let mut dev = Control::start(dir.path(), &["main.velt"], &exits);
+    dev.say(r#"{"do":"build","id":1}"#);
+    dev.end_of(1, "started");
+    save(&dir, &counting("two"));
+    dev.say("{\"do\":\"build\",\"id\":2}\n{\"do\":\"build\",\"id\":3,\"restart\":false}");
+    // `exited` comes before or after this one, as the two are seen.
+    assert_eq!(dev.end_of(2, "superseded")["swapped"], false);
+    let said = dev.end_of(3, "needs_restart");
+    assert_eq!(said["reason"], "the program has ended");
+    let exited = dev.said().iter().filter(|e| e["event"] == "exited");
+    assert!(exited.map(|e| &e["code"]).eq([&json!(0)]));
+    assert_eq!(dev.within(Duration::from_millis(500)), None);
+    dev.stop();
+}
+
+/// The program ended by itself before the command: one that was left is started only by a build that may
+/// restart, one that failed by any.
+#[test]
+fn a_program_that_was_left_is_started_when_asked_for() {
+    for args in [&["main.velt"][..], &["--exe", "main.velt"]] {
+        let dir = TestDir::new();
+        let mut dev = Control::start(dir.path(), args, &[]);
+        let mut id = 0;
+        let mut build = |dev: &mut Control, restart: bool, end: &str| {
+            id += 1;
+            dev.say(&format!(
+                "{{\"do\":\"build\",\"id\":{id},\"restart\":{restart}}}"
+            ));
+            dev.end_of(id, end)
+        };
+        save(&dir, "process.exit(0);\n");
+        build(&mut dev, false, "started");
+        assert_eq!(dev.event("exited")["code"], 0);
+        for _ in 0..2 {
+            let said = build(&mut dev, false, "needs_restart");
+            assert_eq!(said["reason"], "the program has ended");
+        }
+        save(&dir, "process.exit(3);\n");
+        build(&mut dev, true, "started");
+        assert_eq!(dev.event("exited")["code"], 3);
+        build(&mut dev, false, "started");
+        assert_eq!(dev.event("exited")["code"], 3);
+        dev.stop();
+    }
+}
+
+/// A restart that is superseded once the program was asked to end, by a build that fails: no program is
+/// left, which only that build's end says. The program is stopped, so the request stays with it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_build_that_fails_after_a_restart_says_that_nothing_runs() {
+    let (dir, mut dev) = started(&counting("one"));
+    let pid = i32::try_from(dev.program).expect("a process id");
+    assert!(pid > 1 && processes::started_by(dev.id()).contains(&dev.program));
+    // SAFETY: a plain system call on the program this test's `velt dev` started, which runs.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+    dev.say(r#"{"do":"restart","id":2}"#);
+    let asked = || {
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+        let pending = status.lines().find_map(|l| l.strip_prefix("ShdPnd:"));
+        let pending = u64::from_str_radix(pending.unwrap().trim(), 16).unwrap();
+        pending & (1 << (libc::SIGTERM - 1)) != 0
+    };
+    while !asked() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    save(&dir, "let n: number = \"\";\n");
+    dev.say(r#"{"do":"build","id":3}"#);
+    assert_eq!(dev.end_of(2, "superseded")["swapped"], false);
+    assert_eq!(dev.end_of(3, "failed")["running"], false);
+    dev.stop();
+    assert!(dev.said().iter().all(|e| e["event"] != "exited"));
+}
+
 /// The compiler in the running host has an internal error, and its program goes on: a build that is to
 /// keep the program keeps it, however often it is asked for.
 #[test]
@@ -427,7 +507,7 @@ fn pipes_that_do_not_block_are_waited_for() {
             0
         );
     }
-    let mut child = command(dir.path(), &["main.velt"])
+    let mut child = dev_control_support::command(dir.path(), &["main.velt"])
         .stdin(input)
         .stdout(output)
         .stderr(std::process::Stdio::piped())
@@ -465,7 +545,7 @@ fn pipes_that_do_not_block_are_waited_for() {
 #[test]
 fn an_input_that_cannot_be_read_is_said() {
     let dir = TestDir::new();
-    let out = command(dir.path(), &["main.velt"])
+    let out = dev_control_support::command(dir.path(), &["main.velt"])
         .stdin(std::fs::File::open(dir.path()).unwrap())
         .output()
         .unwrap();
