@@ -349,7 +349,7 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   `dereferenceable: u64`), only on `Ptr` params. `Function::param_attr(i)` tolerates the empty list.
 - Invariant (vir.rs 9): set only where sema's exclusivity guarantees hold, and every caller
   upholds them. Lowering sets them on user functions: `BorrowMut` (inferred-modified) aggregate
-  (or class `this` borrowed mutably) → `noalias`; `Borrow` aggregate → `readonly` (not for
+  other than `string` (or class `this` borrowed mutably) → `noalias`; `Borrow` aggregate → `readonly` (not for
   values holding a `Mutex` inline, nor params the body modifies — `LocalDef::mutable`, e.g.
   closure params); the same `Borrow` params → `frozen` also when the value holds an `Atomic`
   (nothing changes the pointee during the call but atomics' words, which only `velt_atomic_*`

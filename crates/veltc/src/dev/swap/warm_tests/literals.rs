@@ -2,8 +2,9 @@
 //! before gets the new values, no pass run again. `Differential` compares each version with a cold
 //! build.
 
-use super::differential::{Differential, Reload};
-use super::{bodies::gallery, golden};
+use super::bodies::{gallery, gallery_with};
+use super::differential::{refused, Differential, Reload};
+use super::golden;
 
 /// `src` with each of `edits` made on top of the one before, reloaded; how many were taken as
 /// edits of literals alone, one entry for each.
@@ -180,6 +181,123 @@ export function last(xs: number[]): number { return xs[2]; }
         let out = d.reload(&[("buttons.velt", &now)]);
         assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
         assert_eq!(d.literals, before + 1, "{to}");
+    }
+}
+
+/// The function that lists the keys of what is spread into an element is the program's, made for the
+/// first body that has such a spread: that one checked again makes it again as it was, where its
+/// spread is now. So is the one written by then, for objects with keys their type lacks, while its
+/// spread stays where it was.
+#[test]
+fn an_edit_beside_a_spread_into_an_element_reloads_warm() {
+    let app = |attrs: &str| {
+        format!(
+            "import {{ component }} from \"kit\";
+type Attrs = {{ class?: string; title?: string }};
+function wide(n: number): string {{ return \"w\" + n; }}
+export const Buttons = component(({{ signal }}) => {{
+  const count = signal(1);
+  console.log(wide(10));
+  {attrs}
+  return () => <p {{...attrs}}>{{count.value}} clicks</p>;
+}});
+export const Links = component(({{ signal, name }}) => {{
+  const seen = signal(5);
+  const attrs: Attrs = {{ class: name }};
+  return () => <span {{...attrs}}>Links: {{seen.value}}</span>;
+}});
+export function last(xs: number[]): number {{ return xs[2]; }}
+"
+        )
+    };
+    let plain = "const attrs: Attrs = { class: \"a\" };";
+    let more = "const attrs = { class: \"a\", id: \"b\" } as any as Attrs;";
+    let edits = [
+        ("wide(10)", "wide(12)"),
+        ("Links: ", "Where to go: "),
+        ("wide(12)", "wide(9)"),
+        ("console.log(wide(9));", "console.log(wide(9), \"more\");"),
+        ("<span {...attrs}>", "<span class={attrs.class}>"),
+        ("<span class={attrs.class}>", "<span {...attrs}>"),
+    ];
+    for (attrs, warm) in [(plain, 6), (more, 2)] {
+        let mut now = app(attrs);
+        let mut d = gallery(&now);
+        for (from, to) in &edits[..warm] {
+            assert!(now.contains(from), "{from}");
+            now = now.replacen(from, to, 1);
+            let before = d.literals;
+            let out = d.reload(&[("buttons.velt", &now)]);
+            assert!(matches!(out, Reload::Warm), "{attrs} {to}: {out:?}");
+            let literals = !to.contains("more") && !to.contains("<span");
+            assert_eq!(d.literals > before, literals, "{attrs} {to}");
+        }
+    }
+}
+
+/// The one body with such a spread without it, and with it again: the program then has less or more of
+/// std, so each is refused, or is the cold program (`Differential`).
+#[test]
+fn a_spread_into_an_element_goes_and_comes_back() {
+    let app = "import { component } from \"kit\";
+type Attrs = { class?: string; title?: string };
+export const Buttons = component(({ signal }) => {
+  const count = signal(1);
+  const attrs: Attrs = { class: \"a\" };
+  return () => <p {...attrs}>{count.value} clicks</p>;
+});
+export const Links = component(({ signal, name }) => () => <span>{name}</span>);
+export function last(xs: number[]): number { return xs[2]; }
+";
+    let mut d = gallery(app);
+    let without = app.replace("<p {...attrs}>", "<p class={attrs.class}>");
+    for now in [&without, app, &without] {
+        let out = d.reload(&[("buttons.velt", now)]);
+        refused(&[out], "the edit ");
+    }
+}
+
+/// The same with the first body that has such a spread in another file than the one edited, and the
+/// two edited in turn.
+#[test]
+fn elements_with_a_spread_in_two_files_reload_warm() {
+    let mut kinds = "import { component } from \"kit\";
+export type Attrs = { class?: string; title?: string };
+export function wide(n: number): string { return \"w\" + n; }
+export const First = component(({ signal }) => {
+  const attrs: Attrs = { class: \"a\" };
+  return () => <p {...attrs}>{wide(20)}</p>;
+});
+"
+    .to_string();
+    let mut app = "import { component } from \"kit\";
+import { Attrs, First, wide } from \"./kinds\";
+export const Buttons = component(({ signal }) => {
+  const attrs: Attrs = { title: \"t\" };
+  console.log(wide(10));
+  return () => <p {...attrs}>{First()}</p>;
+});
+export const Links = component(({ signal, name }) => () => <span>{name}</span>);
+export function last(xs: number[]): number { return xs[2]; }
+"
+    .to_string();
+    let mut d = gallery_with(&app, &[("kinds.velt", &kinds)]);
+    for (file, from, to) in [
+        ("buttons.velt", "wide(10)", "wide(11)"),
+        ("kinds.velt", "wide(20)", "wide(21)"),
+        ("kinds.velt", "\"a\"", "\"a longer one\""),
+        ("buttons.velt", "\"t\"", "\"another title\""),
+        ("kinds.velt", "wide(21)", "wide(2)"),
+    ] {
+        let text = if file == "kinds.velt" {
+            &mut kinds
+        } else {
+            &mut app
+        };
+        assert!(text.contains(from), "{from}");
+        *text = text.replacen(from, to, 1);
+        let out = d.reload(&[(file, text)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
     }
 }
 

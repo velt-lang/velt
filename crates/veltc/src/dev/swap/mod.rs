@@ -337,6 +337,10 @@ fn attempt(
         carried.kept_lowering = sess.kept_lowering.take();
         if verbose && sess.literals_only {
             crate::style::line(format_args!("velt dev: only literals changed"));
+        } else if let Some(why) = (carried.kept.as_ref().filter(|_| verbose))
+            .and_then(velt_sema::KeptCheck::more_than_literals)
+        {
+            crate::style::line(format_args!("velt dev: more than literals changed: {why}"));
         }
         // A save that fails before its lowering leaves the last version as it was: the next save
         // still changes only some of its functions. (Lowering takes both.)
