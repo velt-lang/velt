@@ -289,7 +289,7 @@ fn run() -> Result<(), String> {
             let (paths, reason) = precheck_paths(&root, &args)?;
             let graph = Graph::load(&root)?;
             let sel = precheck::select(&graph, &paths, |p| root.join(p).exists());
-            precheck::run(&root, &sel, &reason)
+            precheck::run(&root, &graph, &sel, &reason)
         }
         "gen-arch" => {
             // The table's tests compare the files with what it generates; blessed, they rewrite
