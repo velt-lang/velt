@@ -37,7 +37,10 @@ pub(crate) fn analyze(
     }
     // std's unit alone has no root of its own (`crate::units`). Its aliases nothing used are
     // checked here, with its unit: a check from it then checks only the app's.
-    if cx.units_stage == units::Stage::Std {
+    if cx.makes_unit() {
+        if cx.units_stage == units::Stage::App {
+            units::over::write_raised(cx);
+        }
         alias_expand::check_unused_aliases(cx);
         return None;
     }
@@ -155,7 +158,7 @@ fn generated_phase(cx: &mut ctx::Ctx) {
     // Code is generated for a program (`crate::units`): std's unit holds no generated module
     // (`generating::install` adds the ones the driver hands in to the app's copies), so it does not depend
     // on the check's generator; the app's stage generates for std's demands too.
-    if cx.units_stage == units::Stage::Std {
+    if cx.makes_unit() {
         return;
     }
     timings::pass("generated::phase", || generated::phase::run(cx));
@@ -234,8 +237,11 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     units::app_reads_shared(cx);
     crate::gpu::share_params(cx);
     cx.body_errors = crate::rounds::plain_errors(&cx.diags);
+    if cx.rules.over() {
+        return;
+    }
     let sites = timings::pass("ownership_passes", || ownership_passes(cx));
-    if cx.fn_sites.again() {
+    if cx.fn_sites.again() || cx.rules.over() {
         return;
     }
     ownership::sync_hidden_entries(cx);
@@ -272,7 +278,13 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     timings::pass("ownership::infer_local_async", || {
         ownership::infer_local_async(cx)
     });
-    timings::pass("ownership::infer_modes", || ownership::infer_modes(cx));
+    if cx.rules.over() {
+        return None;
+    }
+    timings::pass("ownership::infer_modes", || kept_rules::infer_modes(cx));
+    if cx.rules.over() {
+        return None;
+    }
     let (before, at) = (error_count(cx), cx.diags.len());
     timings::pass("throws::infer_all", || throws::infer_all(cx));
     // What throws doesn't depend on what a closure borrows: another check that shares reports

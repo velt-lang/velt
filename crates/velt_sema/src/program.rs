@@ -74,7 +74,7 @@ fn differs(a: &(hir::Program, Diagnostics), b: &(hir::Program, Diagnostics)) -> 
 
 /// The text of `a` and of `b` around the first character where they differ: up to `SHOWN` bytes
 /// before it and after it, on character boundaries.
-fn around_difference<'s>(a: &'s str, b: &'s str) -> (&'s str, &'s str) {
+pub(crate) fn around_difference<'s>(a: &'s str, b: &'s str) -> (&'s str, &'s str) {
     const SHOWN: usize = 150;
     let at = (a.char_indices().zip(b.chars()))
         .find(|((_, x), y)| x != y)

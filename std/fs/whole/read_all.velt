@@ -4,7 +4,9 @@
 // reading n bytes copies each about twice, as Rust's `read_to_end` does. An exact hint costs one
 // array and one probe read; otherwise the array is cut to what was read, once.
 
+import { readPart } from "#fs-read";
 import { Ptr } from "velt/ffi/ptr";
+import { OpenFile } from "velt/fs/whole/open_file";
 
 declare c("c") function memcpy$whole(dst: u8[], src: readonly u8[], n: usize): Ptr<u8>;
 
@@ -15,20 +17,17 @@ const PROBE: usize = 64;
 const CHUNK: usize = 65536;
 
 /**
- * The rest of the file, read with `read(bytes, start, end)` (the count read into
- * `bytes[start..end]`, 0 at the end, -1 for an error, which the caller then reports): the bytes,
- * or null after an error.
+ * The rest of the file `from` stands for: the bytes, or null after an error, which the caller then
+ * reports. (`readPart` is called by its name: a call of a function given here could throw, for all the
+ * compiler knows, and no caller of this would be ready in the executor's object, `ready.velt`.)
  */
-export function readAll(
-  hint: usize,
-  read: (bytes: u8[], start: usize, end: usize) => i64,
-): u8[] | null {
+export function readAll(hint: usize, from: OpenFile): u8[] | null {
   let buf = Buffer.allocUnsafe(hint);
   let got: usize = 0;
   while (true) {
     if (got == (buf.length as usize)) {
       const probe = Buffer.allocUnsafe(PROBE);
-      const n = read(probe, 0, PROBE);
+      const n = readPart(from, probe, 0, PROBE);
       if (n < 0) {
         return null;
       }
@@ -48,7 +47,7 @@ export function readAll(
       got += n as usize;
       continue;
     }
-    const n = read(buf, got, buf.length as usize);
+    const n = readPart(from, buf, got, buf.length as usize);
     if (n < 0) {
       return null;
     }
