@@ -256,8 +256,9 @@ impl FnLower<'_, '_> {
         let slot_t = self.elem_ty(list);
         let values = self.unguarded_field_place(&m, map, values);
         let values = self.content(&values, list);
-        let i = self.rvalue_temp(Ty::U64, Rvalue::Cast(Operand::Copy(i), Ty::U64));
-        let slot = self.elem_place(&values, i, slot_t);
+        let nth = Rvalue::Cast(Operand::Copy(i.clone()), Ty::U64);
+        let nth = self.rvalue_temp(Ty::U64, nth);
+        let slot = self.elem_place(&values, nth, slot_t);
         let any = self.cx.any_ty();
         let slot = match self.cx.canon(slot_t) == self.cx.canon(any) {
             true => slot,
