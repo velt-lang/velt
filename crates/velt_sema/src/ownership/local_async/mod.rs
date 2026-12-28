@@ -66,6 +66,7 @@ mod containers;
 mod converts;
 mod dyn_fields;
 mod dynamic_classes;
+pub(crate) use dynamic_classes::find_dynamic_classes;
 mod events;
 mod fed;
 mod fn_names;
@@ -173,17 +174,6 @@ pub(crate) struct ValueInstall {
 /// non-local ones that modify a captured variable.
 pub(crate) fn infer_local_async(cx: &mut Ctx) {
     leftovers::std_then_program(cx, infer_local_async_walked);
-}
-
-/// Which classes an object in a dynamic value may be of, as far as the code made so far tells: noted for
-/// those whose objects don't answer for their static members (`crate::static_tables`).
-pub(crate) fn find_dynamic_classes(cx: &mut Ctx) {
-    crate::body::lazy_std::prepare_walk(cx);
-    let mut g = graph::build(cx);
-    let below = types::subclass_map(cx);
-    graph::finish_fn_fields(cx, &mut g, &below);
-    let held = dynamic_classes::in_dynamic_values(cx, &g, &below);
-    cx.note_dynamic_classes(held);
 }
 
 /// [`infer_local_async`] over the std code the program has.
