@@ -1,0 +1,84 @@
+// velt/fs (tests): white-box tests of ready.velt, the call `readFile` makes, run by `velt test std/`:
+// a debug build has it from the executor's object, a release one compiles it.
+import { appendFileSync, readFile, readFileSync, unlinkSync, writeFileSync } from "velt/fs";
+import { platform, tmpdir } from "velt/os";
+import { describe, expect, it } from "velt/test";
+import { ELSEWHERE, FAILED, READ, failure, fileText, kernelText, went } from "velt/fs/whole/ready";
+
+const at = (name: string): string => `${tmpdir()}/velt-ready-${name}`;
+
+/** What `path`'s read rejects with. */
+async function refused(path: string): Promise<string> {
+  try {
+    await readFile(path);
+  } catch (e) {
+    return `${e.name} ${e.message}`;
+  }
+  return "none";
+}
+
+describe("a file's text in one call", () => {
+  it("reads what is there, an empty file and invalid UTF-8 too", async () => {
+    const path = at("text");
+    for (const text of ["", "a", "h\u00e9llo\n", "x".repeat(100000)]) {
+      writeFileSync(path, text);
+      expect(fileText(path)).toBe(text);
+      expect(went()).toBe(READ);
+      expect(await readFile(path)).toBe(text);
+    }
+    const bytes: u8[] = [97, 255, 0, 98];
+    writeFileSync(path, bytes);
+    expect(fileText(path)).toBe("a\ufffd\0b");
+    expect(await readFile(path)).toBe(readFileSync(path));
+    unlinkSync(path);
+  });
+
+  it("gives an error's code and message", async () => {
+    const path = at("n\u00f6ne");
+    const e = failure(fileText(path));
+    expect(went()).toBe(FAILED);
+    expect(e.code).toBe("ENOENT");
+    let sync = "";
+    try {
+      readFileSync(path);
+    } catch (e) {
+      sync = `${e.name} ${e.message}`;
+    }
+    expect(`${e.name} ${e.message}`).toBe(sync);
+    expect(await refused(path)).toBe(sync);
+    // How the next call goes is its own.
+    writeFileSync(path, "there");
+    expect(fileText(path)).toBe("there");
+    expect(went()).toBe(READ);
+    unlinkSync(path);
+  });
+
+  it("reads only the kernel's own files where it says so", () => {
+    const path = at("disk");
+    writeFileSync(path, "on disk");
+    expect(kernelText(path)).toBe("");
+    expect(went()).toBe(ELSEWHERE);
+    if (platform() === "linux") {
+      expect(kernelText("/proc/self/stat").includes(" (")).toBe(true);
+      expect(went()).toBe(READ);
+      expect(failure(kernelText("/proc/no-such")).code).toBe("ENOENT");
+    }
+    unlinkSync(path);
+  });
+
+  it("reads a file others append to and read at once", async () => {
+    const path = at("grows");
+    writeFileSync(path, "x".repeat(5000));
+    const reads = [readFile(path)];
+    for (let i = 0; i < 40; i++) {
+      reads.push(readFile(path));
+      appendFileSync(path, "x".repeat(1000));
+    }
+    const missing = refused(at("missing"));
+    for (const text of await Promise.all(reads)) {
+      expect(text.length >= 5000 && text === "x".repeat(text.length as i64)).toBe(true);
+    }
+    expect((await missing).includes("ENOENT")).toBe(true);
+    unlinkSync(path);
+  });
+});
