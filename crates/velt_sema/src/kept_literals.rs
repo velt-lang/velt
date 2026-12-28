@@ -514,8 +514,10 @@ impl LiteralEdit {
         if p.fn_shapes.keys().any(|s| moved(s) != *s) {
             p.fn_shapes = (p.fn_shapes.drain()).map(|(s, x)| (moved(&s), x)).collect();
         }
-        if p.super_calls.iter().any(|s| moved(s) != *s) {
-            p.super_calls = p.super_calls.iter().map(moved).collect();
+        for places in [&mut p.super_calls, &mut p.throwing_ops, &mut p.tested_reads] {
+            if places.iter().any(|s| moved(s) != *s) {
+                *places = places.iter().map(moved).collect();
+            }
         }
         let orders = p.literal_orders.iter_mut().map(|(s, _)| s);
         let arrows = p.arrow_defaults.iter_mut().map(|(s, ..)| s);
