@@ -71,8 +71,8 @@ pub(crate) fn in_unnoted(cx: &Ctx) -> bool {
 }
 
 /// What `throw new TypeError(message)` makes live, for the one lowering writes where a type assertion of
-/// the program fails, or where a symbol is joined ([`joins_symbols`]; velt_vir `throw_type_error`): the
-/// program may have no other error.
+/// the program fails, where a symbol is joined ([`joins_symbols`]) or where a record has no text
+/// ([`has_bare_records`]; velt_vir `throw_type_error`): the program may have no other error.
 pub(super) fn live_type_error(cx: &mut Ctx, w: &mut super::Walk) {
     let Some(class) = cx.prelude_adt("TypeError") else {
         return;
@@ -110,6 +110,13 @@ pub(super) fn joins_symbols(
         found
     };
     (w.targs[targs..].iter().copied().chain(texts)).any(holds)
+}
+
+/// Is live definition `d` of a program with records without a prototype (`Object.create(null)`)? Lowering
+/// tests each record it makes a text of there (`String(o)`), its own code's and std's for it, and throws
+/// the `TypeError` itself (velt_vir js_string.rs `push_object_tag`).
+pub(super) fn has_bare_records(cx: &Ctx, d: DefId) -> bool {
+    cx.objects.null_proto_records && cx.ty.table.one_error.is_some() && super::program_code(cx, d)
 }
 
 /// Can a value of type `t` be a symbol, or an array, a tuple or a union with one?

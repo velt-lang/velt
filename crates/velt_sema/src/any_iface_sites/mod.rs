@@ -169,8 +169,13 @@ pub(crate) fn held_types(cx: &mut Ctx) -> Vec<TyId> {
 
 /// [`held_types`] but for the conversions in the functions `but`.
 pub(crate) fn held_types_but(cx: &mut Ctx, but: &FxHashSet<DefId>) -> Vec<TyId> {
+    // Only live code is lowered: what a function nothing calls converts is held by nobody. (A compiler
+    // with its checks on looks all the same, that no live one is missed, and answers the same.)
+    let none = crate::body::lazy_std::no_any_live(cx);
+    if none && !cfg!(debug_assertions) {
+        return vec![];
+    }
     let converts = converts_any(cx);
-    // (A compiler with its checks on looks all the same: none may be missed.)
     if !converts && !cfg!(debug_assertions) {
         return vec![];
     }
@@ -183,13 +188,16 @@ pub(crate) fn held_types_but(cx: &mut Ctx, but: &FxHashSet<DefId>) -> Vec<TyId> 
         }
     }
     debug_assert!(
-        start.is_empty() || !crate::body::lazy_std::no_any_live(cx),
+        !none || (start.iter()).all(|(d, ..)| !crate::body::lazy_std::is_live(cx, *d)),
         "ICE: a value is converted to `any` where no live code has one"
     );
     assert!(
         converts || start.is_empty(),
         "ICE: a value is converted to `any` where `converts_any` found none"
     );
+    if none {
+        return vec![];
+    }
     let mut out = vec![];
     // A call through an interface doesn't tell every type argument of the class it reaches
     // (`iface_sites`: the `K` of a map's walk over its values, which is a `MapWalk<V>`). What such a
@@ -212,9 +220,6 @@ fn own_value(cx: &Ctx, d: DefId, t: TyId) -> bool {
 /// Does any code convert such a value? Of a small program none does, and nobody has to know then who
 /// instantiates what. (What is read here is read once: `DefTable::kept`.)
 fn converts_any(cx: &mut Ctx) -> bool {
-    if crate::body::lazy_std::no_any_live(cx) && !cfg!(debug_assertions) {
-        return false;
-    }
     crate::body::lazy_std::prepare_walk(cx);
     let scanner = Scanner::of(cx);
     cx.defs.kept_for(&scanner.key);

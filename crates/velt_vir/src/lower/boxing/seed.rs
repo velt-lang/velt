@@ -342,12 +342,14 @@ impl CountedSeed {
         self.types.iter().chain(&self.defs).map(BTreeSet::len).sum()
     }
 
-    /// Tells nothing (the first version's, or a program that counts nothing): nothing to add.
+    /// Tells nothing (the first version's, or a program that counts nothing): nothing to add. What the
+    /// check says of a program by itself is none of it.
     pub fn is_empty(&self) -> bool {
+        let said = |k: &String| k.strip_prefix('\u{1}') == Some(crate::lower::thrown_value::WRAPS);
         self.types.iter().all(BTreeSet::is_empty)
             && self.defs.iter().all(BTreeSet::is_empty)
             && !self.flags.contains(&true)
-            && self.any_call_keys.is_empty()
+            && self.any_call_keys.iter().all(said)
             && self.any_write_keys.is_empty()
             && self.proxies.is_none()
             && !self.no_await_steps

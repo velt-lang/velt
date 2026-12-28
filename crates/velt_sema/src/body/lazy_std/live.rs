@@ -425,7 +425,9 @@ fn walk_set(cx: &mut Ctx) {
                 pending.push(d);
                 continue;
             }
-            if std::mem::take(&mut w.asserts) || std_uses::joins_symbols(cx, d, &w, (targs, prints))
+            if std::mem::take(&mut w.asserts)
+                || std_uses::joins_symbols(cx, d, &w, (targs, prints))
+                || std_uses::has_bare_records(cx, d)
             {
                 std_uses::live_type_error(cx, &mut w);
             }
