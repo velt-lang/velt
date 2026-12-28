@@ -41,6 +41,7 @@ use super::targets::{self, Read, Target};
 mod body;
 mod flow;
 mod handed_over;
+mod literal_edit;
 mod report;
 mod touched;
 mod uses;
@@ -52,6 +53,7 @@ use touched::{container, element, Changed, Touched, ELEMENT};
 use uses::Uses;
 
 pub(crate) use handed_over::check_changes_after_handover;
+pub(crate) use literal_edit::literals_tell;
 
 /// Of so many calls in one body it is asked what is lost: each goes through the whole body. Only
 /// generated code has more.
