@@ -127,9 +127,8 @@ impl Ctx<'_> {
         };
         let other = of.iter().any(|&m| !literal(self, m));
         other
-            && (tags.into_iter()).all(|t| {
-                (of.iter()).any(|&m| self.one_type(m, t) || self.holds_literals_of(m, t))
-            })
+            && (tags.into_iter())
+                .all(|t| (of.iter()).any(|&m| self.one_type(m, t) || self.holds_literals_of(m, t)))
     }
 
     /// Is field `name` of `to` of the type whose literals the object's own field, of type `have`, is
@@ -253,10 +252,7 @@ impl Ctx<'_> {
                 fields.iter().find(|f| f.0 == name).map(|f| f.1)
             };
             let (have, want) = (field(self, s), field(self, t));
-            if have
-                .zip(want)
-                .is_some_and(|(h, w)| self.holds_tags(h, w))
-            {
+            if have.zip(want).is_some_and(|(h, w)| self.holds_tags(h, w)) {
                 continue;
             }
             out.push(self.tested_key(t, &name));
