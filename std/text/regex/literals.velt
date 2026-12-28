@@ -389,8 +389,14 @@ export function analyze(prog: Program, tree: Node): void {
   const empty = firstBytes(tree, prog.first, prog.units);
   let count: usize = 0;
   const bytes: string[] = [];
+  let low: usize = 256;
+  let high: usize = 0;
   for (let b: u32 = 0; b < 256 && !empty; b++) {
     if (((prog.first[(b >> 6) as usize] >> ((b & 63) as u64)) & 1) != 0) {
+      if (count == 0) {
+        low = b as usize;
+      }
+      high = b as usize;
       count++;
       if (b < 0x80) {
         bytes.push(String.fromCodePoint(b as f64));
@@ -404,6 +410,10 @@ export function analyze(prog: Program, tree: Node): void {
     // Not folded: it never fails.
     foldGrams(prog, false);
     return;
+  }
+  if (count > 0 && high - low + 1 == count) {
+    prog.firstLow = low as u8;
+    prog.firstCount = count as u8;
   }
   prog.scan = SCAN_FIRST;
 }
