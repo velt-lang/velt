@@ -9,8 +9,8 @@
 //! generators, exported and decorated functions, all of std, and the first values of fields and
 //! module variables. So is what any of these calls by name.
 
-use rustc_hash::FxHashSet;
-use velt_sema::hir::{self, DecoratorTarget, Def, DefId};
+use rustc_hash::{FxHashMap, FxHashSet};
+use velt_sema::hir::{self, DecoratorTarget, DefId};
 
 use super::replaceable::Scan;
 use super::whole::Whole;
@@ -25,37 +25,42 @@ pub(super) fn may_be_named(f: &hir::FnDef) -> bool {
         && !f.name.starts_with("std/")
 }
 
-/// Per definition, whether it is loose; `scans` says what each calls by name and uses as a value.
-pub(super) fn of_program(hir: Whole<'_>, scans: &[Scan], o: Overview<'_>) -> Vec<bool> {
-    let defs = hir.all_defs(o);
+/// The definitions with code that are loose; `scans` says what each of these calls by name and uses as
+/// a value.
+pub(super) fn of_program(
+    hir: Whole<'_>,
+    scans: &FxHashMap<DefId, Scan>,
+    o: Overview<'_>,
+) -> FxHashSet<DefId> {
     let entry = hir.entry();
     // Without an entry (a library) anyone may call anything.
     if entry.is_none() {
-        return vec![true; defs.len()];
+        return scans.keys().copied().collect();
     }
-    let called: FxHashSet<DefId> = (scans.iter().flat_map(|s| &s.calls).map(|c| c.def)).collect();
-    let mut used: FxHashSet<DefId> = scans.iter().flat_map(|s| &s.taken).copied().collect();
+    let called: FxHashSet<DefId> = scans
+        .values()
+        .flat_map(|s| &s.calls)
+        .map(|c| c.def)
+        .collect();
+    let mut used: FxHashSet<DefId> = scans.values().flat_map(|s| &s.taken).copied().collect();
     used.extend(hir.c_exports().all(o).iter().map(|e| e.def));
     used.extend(hir.decorators().all(o).filter_map(|(t, _)| match t {
         DecoratorTarget::Def(d) | DecoratorTarget::Param(d, _) => Some(*d),
         DecoratorTarget::Field(..) => None,
     }));
-    let by_name = |d: DefId| scans[d.0 as usize].named && called.contains(&d) && !used.contains(&d);
-    let mut loose = vec![false; defs.len()];
-    let mut work = vec![];
-    for (i, def) in defs.iter().enumerate() {
-        let d = DefId(i as u32);
-        let once = entry == Some(d) && !used.contains(&d);
-        if !matches!(def, Def::Fn(_) if once || by_name(d)) {
-            loose[i] = true;
-            work.push(i);
-        }
-    }
-    while let Some(i) = work.pop() {
-        for c in &scans[i].calls {
-            let to = c.def.0 as usize;
-            if !std::mem::replace(&mut loose[to], true) {
-                work.push(to);
+    // The entry, and a function only ever called by name.
+    let held = |d: DefId, s: &Scan| {
+        !used.contains(&d) && (entry == Some(d) || s.named && called.contains(&d))
+    };
+    let mut work: Vec<DefId> = (scans.iter())
+        .filter(|(d, s)| !held(**d, s))
+        .map(|(d, _)| *d)
+        .collect();
+    let mut loose: FxHashSet<DefId> = work.iter().copied().collect();
+    while let Some(d) = work.pop() {
+        for c in scans.get(&d).into_iter().flat_map(|s| &s.calls) {
+            if loose.insert(c.def) {
+                work.push(c.def);
             }
         }
     }
