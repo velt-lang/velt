@@ -408,8 +408,79 @@ fn damaged_bytes_never_panic() {
         }
         bytes[n / 8] ^= 1 << (n % 8);
     }
-    let mut many = vec![];
-    (0..9).for_each(|_| many.push(0xff));
-    many.push(1);
-    assert!(decode(&many).is_none());
+}
+
+/// A program of no parts: six empty lists.
+const EMPTY: [u8; 6] = [0; 6];
+
+#[test]
+fn a_number_past_64_bits_is_none() {
+    assert!(decode(&EMPTY).is_some());
+    let list = |first: &[u8]| decode(&[first, &EMPTY[1..]].concat()).is_some();
+    // 0 in ten bytes; then bits 64 and 65, which would be lost, and an eleventh byte.
+    let nine = [0x80; 9];
+    assert!(list(&[&nine[..], &[0]].concat()));
+    for last in [&[2][..], &[4], &[0x7e], &[0x80, 0]] {
+        assert!(!list(&[&nine[..], last].concat()), "{last:?}");
+    }
+    let mut r = Reader {
+        bytes: &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1],
+        last: None,
+        failed: false,
+    };
+    assert_eq!((r.int(), r.failed), (u64::MAX, false));
+}
+
+/// A count or a length of more than there are bytes is refused before anything is read or reserved for
+/// it, whatever it counts.
+#[test]
+fn a_count_of_more_than_the_bytes_left_is_none() {
+    fn refused<T: Codec>(count: u64) {
+        let mut w = Writer {
+            out: vec![],
+            last: None,
+        };
+        w.int(count);
+        w.out.extend([0; 3]);
+        let mut r = Reader {
+            bytes: &w.out,
+            last: None,
+            failed: false,
+        };
+        T::dec(&mut r);
+        assert_eq!(r.failed, count > 3, "{count}");
+    }
+    for count in [1, 3, 4, 200, 1 << 20, 1 << 32, u64::MAX] {
+        refused::<Vec<bool>>(count);
+        refused::<String>(count);
+    }
+    for count in [4, 1 << 32, u64::MAX] {
+        refused::<Vec<Function>>(count);
+        refused::<StaticData>(count);
+    }
+}
+
+/// Of a list whose count can't be true no element is read, so nothing is reserved for one.
+#[test]
+fn nothing_is_read_of_a_list_that_cannot_be() {
+    thread_local!(static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+    struct Element;
+    impl Codec for Element {
+        fn enc(&self, _: &mut Writer) {}
+        fn dec(r: &mut Reader) -> Self {
+            READ.set(READ.get() + 1);
+            r.byte();
+            Element
+        }
+    }
+    for (bytes, read) in [([3, 0, 0, 0], 3), ([4, 0, 0, 0], 0)] {
+        let mut r = Reader {
+            bytes: &bytes,
+            last: None,
+            failed: false,
+        };
+        READ.set(0);
+        Vec::<Element>::dec(&mut r);
+        assert_eq!((READ.get(), r.failed), (read, read == 0));
+    }
 }

@@ -92,6 +92,10 @@ impl<'a> Reader<'a> {
         let mut n = u64::from(first & 0x7f);
         for shift in (7..64).step_by(7) {
             let b = self.byte();
+            // The tenth byte has the one bit that is left.
+            if shift == 63 && b > 1 {
+                break;
+            }
             n |= u64::from(b & 0x7f) << shift;
             if b < 0x80 {
                 return n;
@@ -99,6 +103,18 @@ impl<'a> Reader<'a> {
         }
         self.fail();
         0
+    }
+    /// A length: of bytes, or of a list, whose elements are a byte each at least. One that is more than
+    /// what is left can't be true.
+    fn length(&mut self) -> usize {
+        let n = self.int();
+        match usize::try_from(n) {
+            Ok(n) if n <= self.bytes.len() => n,
+            _ => {
+                self.fail();
+                0
+            }
+        }
     }
     fn take(&mut self, n: usize) -> &'a [u8] {
         match self.bytes.split_at_checked(n) {
@@ -241,7 +257,7 @@ impl Codec for String {
         w.out.extend(self.as_bytes());
     }
     fn dec(r: &mut Reader) -> Self {
-        let n = r.int() as usize;
+        let n = r.length();
         match std::str::from_utf8(r.take(n)) {
             Ok(text) => text.into(),
             Err(_) => {
@@ -260,11 +276,10 @@ impl<T: Codec> Codec for Vec<T> {
         }
     }
     fn dec(r: &mut Reader) -> Self {
-        let n = r.int() as usize;
+        let n = r.length();
         let mut out = Vec::with_capacity(n.min(RESERVE / size_of::<T>().max(1)));
         for _ in 0..n {
             out.push(T::dec(r));
-            // (A count that isn't true ends here: each element is a byte at least.)
             if r.failed {
                 break;
             }
@@ -474,7 +489,7 @@ impl Codec for StaticData {
     fn dec(r: &mut Reader) -> Self {
         StaticData {
             bytes: {
-                let n = r.int() as usize;
+                let n = r.length();
                 r.take(n).to_vec()
             },
             align: Codec::dec(r),
