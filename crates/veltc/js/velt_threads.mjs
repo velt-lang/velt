@@ -304,8 +304,12 @@ function listen(on, post) {
         try {
           post({ end: true, code: 0, error });
         } catch {
-          // A reason no message can carry.
-          post({ end: true, code: 0, error: new Error(`velt: the program could not start: ${String(error)}`) });
+          // A reason no message can carry, and maybe none that has a text.
+          let text = "its host was rejected with a value that has no text";
+          try {
+            text = String(error);
+          } catch {}
+          post({ end: true, code: 0, error: new Error(`velt: the program could not start: ${text}`) });
         }
       });
     }

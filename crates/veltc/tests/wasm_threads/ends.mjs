@@ -19,6 +19,7 @@ const host = (text) => `data:text/javascript,export default () => { ${encodeURIC
 await say("no reason:", module, { workers, host: host("return Promise.reject()") });
 await say("a reason:", module, { workers, host: host("throw new RangeError('the page')") });
 await say("not to be sent:", module, { workers, host: host("throw () => 1") });
+await say("no text:", module, { workers, host: host("throw { f() {}, toString: null }") });
 await say("exit 1:", module, { workers, host: host("process.exit(1)") });
 await say("exit 0:", module, { workers, host: host("process.exit(0)") });
 const twice = new ArrayBuffer(16);
