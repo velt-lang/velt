@@ -377,7 +377,7 @@ impl Analysis {
     pub fn members_of_type_at(&self, file: FileId, offset: u32) -> Vec<(String, DefRef, String)> {
         if let Some(d) = self.def_at(file, offset) {
             if d.kind.is_type() {
-                return self.members.statics(self, &d);
+                return written_members(self.members.statics(self, &d));
             }
         }
         match self.type_id_at(file, offset) {
@@ -441,9 +441,13 @@ impl Analysis {
 }
 
 /// `members` without those a symbol constant names (`property_order::SYMBOL_KEY_PREFIX`): they
-/// are written with the constant (`o[KEY]`), which a member list cannot name.
+/// are written with the constant (`o[KEY]`), which a member list cannot name. Nor the signatures of an
+/// overloaded method, which is listed itself.
 fn written_members(mut members: Vec<(String, DefRef, String)>) -> Vec<(String, DefRef, String)> {
-    members.retain(|(name, ..)| !name.starts_with(crate::property_order::SYMBOL_KEY_PREFIX));
+    members.retain(|(name, ..)| {
+        !name.starts_with(crate::property_order::SYMBOL_KEY_PREFIX)
+            && crate::overloads::sig_of(name).is_none()
+    });
     members
 }
 
