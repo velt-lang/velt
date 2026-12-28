@@ -76,7 +76,7 @@ pub(super) fn apply(text: &str, action: &Value, doc: &Url) -> String {
 /// Errors after changing the document to `text`.
 fn errors_after(client: &mut Client, doc: &Url, text: &str) -> Vec<Value> {
     client.change(doc, 2, text);
-    client.diagnostics(doc)["diagnostics"]
+    client.checked(doc)["diagnostics"]
         .as_array()
         .unwrap()
         .iter()
