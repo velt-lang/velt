@@ -263,7 +263,7 @@ impl FnLower<'_, '_> {
         if !self.cx.is_dynamic(from) || self.frozen_root(x) {
             return None;
         }
-        let imp = self.cx.hir.any_impl()?;
+        self.cx.hir.any_impl()?;
         let v = self.expr(x);
         let vt = self.cx.ty(ty);
         if self.dead() {
@@ -272,7 +272,7 @@ impl FnLower<'_, '_> {
         let p = self.place_of(v, from);
         let out = Place::local(self.temp(vt));
         let desc = Operand::Copy(proj(&p, Proj::Field(1)));
-        let want = self.vtable_addr(VtableKey::Impl(imp, ty));
+        let want = Operand::Const(Const::Static(self.cx.table_mark(ty)), Ty::Ptr);
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want));
         let (hit, other, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(same, hit, other);

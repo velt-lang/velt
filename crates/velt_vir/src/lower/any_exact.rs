@@ -205,8 +205,7 @@ impl FnLower<'_, '_> {
         }
         let (data, desc) = self.any_parts(v, t);
         let out = Place::local(self.temp(vt));
-        let imp = self.cx.hir.any_impl().unwrap_or(0);
-        let want = self.vtable_addr(VtableKey::Impl(imp, f));
+        let want = Operand::Const(Const::Static(self.cx.table_mark(f)), Ty::Ptr);
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want));
         let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(same, yes, no);

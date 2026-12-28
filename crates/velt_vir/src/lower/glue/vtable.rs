@@ -107,6 +107,8 @@ impl Cx<'_> {
         let key = VtableKey::Impl(self.hir.any_impl().unwrap_or(0), ty);
         let own = match self.kind(ty) {
             TyKind::Adt(d, _) => !velt_common::std_modules::is_std(&self.adt_def(d).name),
+            // Its call slot would hold what such a function takes and gives.
+            TyKind::FnPtr { .. } => true,
             _ => false,
         };
         // A later `velt dev` version may hold one.
