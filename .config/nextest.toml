@@ -92,6 +92,11 @@ binary(wasm_goldens) | binary(reload) | binary(debugger) \
 """
 test-group = "end-to-end"
 
+# What memory each OS says is available, which only its own runner can show.
+[[profile.default.overrides]]
+filter = "test(/::this_system_says_what_memory_a_version_ahead_has$/)"
+success-output = "immediate"
+
 # The slowest tests (a minute or more each; the parser's robustness shards with
 # VELT_ROBUSTNESS=full) start first, so they don't finish alone at the end:
 # before them only the tests a train's change adds or edits (100, crates/xtask/src/changed_first.rs).

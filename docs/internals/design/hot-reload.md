@@ -320,7 +320,8 @@ A host started ahead starts no process and loads no library until it may go on: 
 runs when it is loaded, and what a compiler or a generator started would be left when the host is killed. A
 version that needs one of these ends as one that did not build, and is built once more where that
 shows. None starts for a program that has C code, where not twice the memory is available that the running
-host took at its most or the system doesn't say (macOS), or with `VELT_DEV_AHEAD=off`; `-v` says why.
+host took at its most or the system doesn't say, or with `VELT_DEV_AHEAD=off`; `-v` says why. On macOS
+available are the free and the inactive pages, and nothing while its memory pressure isn't normal.
 
 One started ahead prints nothing about its build (`VELT_DEV_QUIET`; the running host reports the same
 build). The supervisor tells its build report from a stale one by the peer's process id (`SO_PEERCRED`,

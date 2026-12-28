@@ -187,3 +187,53 @@ fn a_save_while_the_next_version_starts_ends_it() {
     }
     one_program("after two saves in a row");
 }
+
+/// What velt warns of when it opens the package: once for each version that runs, and never for one that was
+/// built ahead and given up.
+#[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
+#[test]
+fn a_version_built_ahead_warns_when_it_runs() {
+    let dir = TestDir::new();
+    let program = |n: u32, text: &str| {
+        format!(
+            "import {{ at }} from \"#at\";\nclass Added{n} {{}}\nfunction text(): string {{ return \"{text}\"; }}\nasync function main() {{\n  console.log(\"at\", at, text(), {n});\n  await sleep(1000000000);\n}}\n"
+        )
+    };
+    let write = |name: &str, text: &str| save(&dir.path().join(name), text);
+    write(
+        "package.velt",
+        "import type { Package } from \"velt/package\";\n\nexport const pkg: Package = {\n  name: \"warns\",\n  version: \"0.1.0\",\n  imports: { \"#at\": { nowhere: \"./src/at.velt\", default: \"./src/at.velt\" } },\n};\n",
+    );
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    write("src/at.velt", "export const at = 1;\n");
+    write("main.velt", &program(1, "a"));
+    let dev = ahead(dir.path());
+    let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
+    let warned = |mark| {
+        let said = dev.stderr_since(mark);
+        let warnings = said
+            .iter()
+            .filter(|l| l.contains("the condition `nowhere`"));
+        (warnings.count(), said)
+    };
+    ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
+    let (count, said) = warned(Mark::default());
+    // (The supervisor opens the package too.)
+    assert!(count > 0, "{said:?}");
+    // The next version starts beside the running one, and takes its place.
+    let mark = dev.mark();
+    write("main.velt", &program(2, "a"));
+    ok(dev.wait_stderr(mark, "velt dev: restarted (main changed"));
+    let (count, said) = warned(mark);
+    assert!(
+        said.iter().any(|l| l.contains("starts beside this one")),
+        "{said:?}"
+    );
+    assert_eq!(count, 1, "{said:?}");
+    // One starts for the restart before (not on Windows), and the running one swaps the change in.
+    let mark = dev.mark();
+    write("main.velt", &program(2, "b"));
+    ok(dev.wait_stderr(mark, "velt dev: hot-swapped"));
+    let (count, said) = warned(mark);
+    assert_eq!(count, 0, "{said:?}");
+}

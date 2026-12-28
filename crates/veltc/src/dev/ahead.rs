@@ -4,10 +4,12 @@
 //!
 //! It may be given up at any time, and its program may never run. So until the supervisor lets it go on it
 //! starts no process and loads no library ([`refuse`]): nothing of the user's runs for a version nobody
-//! sees (a C library's constructor may write a file or take a port), and nothing is left when it ends. A
+//! sees (a C library's constructor may write a file or take a port), and nothing is left when it ends. Its
+//! warnings wait too ([`holds`]). A
 //! version that needs one of these ends as one that did not build, and the supervisor builds it as ever.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// `off` starts no version ahead; `on` starts them whatever memory is free (tests).
 pub const AHEAD_ENV: &str = "VELT_DEV_AHEAD";
@@ -62,17 +64,43 @@ impl Word {
 /// Why there is no memory for a second host to build beside this one: each takes about what this one took at
 /// its most, which has built the program once.
 fn no_room() -> Option<String> {
-    let needed = crate::driver::memory::read()?.peak as u64 * 2;
-    let leaves = crate::driver::units_memory::leaves(needed);
-    leaves.err()
+    let took = crate::driver::memory::read().map(|r| r.peak as u64);
+    room_for(took).err()
+}
+
+/// `took`: what this host took at its most; `None` where the system doesn't say.
+fn room_for(took: Option<u64>) -> Result<(), String> {
+    let took = took.ok_or("the system does not say how much memory this one took")?;
+    crate::driver::units_memory::leaves(took.saturating_mul(2))
 }
 
 /// Is this host's version built ahead, and not let go on yet?
 static AHEAD: AtomicBool = AtomicBool::new(false);
 
-/// This host's version is built ahead, or, once the supervisor lets it go on, no more.
+/// The warnings a version built ahead would have given.
+static HELD: Mutex<Vec<String>> = Mutex::new(vec![]);
+
+/// This host's version is built ahead, or, once the supervisor lets it go on, no more: then it gives the
+/// warnings it held back.
 pub fn set(ahead: bool) {
+    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
     AHEAD.store(ahead, Ordering::Release);
+    let said = std::mem::take(&mut *held);
+    drop(held);
+    for warning in said {
+        crate::style::warning(&warning);
+    }
+}
+
+/// Is `warning` held back, as this version may never run? One that doesn't takes it along: whichever is
+/// built in its place says it.
+pub fn holds(warning: &str) -> bool {
+    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    let ahead = AHEAD.load(Ordering::Acquire);
+    if ahead {
+        held.push(warning.into());
+    }
+    ahead
 }
 
 /// An error for what a version built ahead may not do: `what` it would have done.
@@ -85,7 +113,7 @@ pub fn refuse(what: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::Word;
+    use super::{no_room, room_for, Word};
 
     #[test]
     fn a_word_is_read_as_it_was_sent() {
@@ -104,6 +132,24 @@ mod tests {
         ] {
             assert_eq!(Word::read(other), None, "{other}");
         }
+    }
+
+    /// Where a system says nothing no version ever starts ahead. The figure is in the test's output, which
+    /// CI shows (.config/nextest.toml): it differs by machine.
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn this_system_says_what_memory_a_version_ahead_has() {
+        let (available, refused) = (crate::driver::units_memory::available(), no_room());
+        println!("available: {available:?}; none starts ahead: {refused:?}");
+        for why in available.err().into_iter().chain(refused) {
+            assert!(!why.contains("does not say"), "{why}");
+        }
+    }
+
+    #[test]
+    fn what_is_not_known_starts_none() {
+        assert!(room_for(None).unwrap_err().contains("does not say"));
+        assert!(room_for(Some(u64::MAX)).is_err());
     }
 
     #[test]
