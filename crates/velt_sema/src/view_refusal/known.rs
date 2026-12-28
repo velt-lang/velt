@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::elsewhere::Elsewhere;
 use super::tested::Tested;
 use super::Uses;
 use crate::ctx::Ctx;
@@ -42,6 +43,8 @@ pub(super) struct Known {
     pub(super) fields: FxHashMap<TyId, Option<Rc<Fields>>>,
     /// Whether the program writes a field of a type ([`Known::written`]), by its name.
     written: FxHashMap<TyId, FxHashMap<String, bool>>,
+    /// What the program's casts add to its objects ([`Known::added`]).
+    pub(super) elsewhere: Elsewhere,
 }
 
 /// The fields of an object type as a view sees them: name, type, whether optional.
@@ -65,6 +68,7 @@ impl Known {
             tested: Tested::default(),
             fields: FxHashMap::default(),
             written: FxHashMap::default(),
+            elsewhere: Elsewhere::default(),
         }
     }
 

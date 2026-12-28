@@ -58,6 +58,7 @@ static GROUP_BUILDS: AtomicU64 = AtomicU64::new(0);
 static CHANGE_WALKS: AtomicU64 = AtomicU64::new(0);
 static REPLY_WORDS: AtomicU64 = AtomicU64::new(0);
 static HELD_PARTS: AtomicU64 = AtomicU64::new(0);
+static PRINTED_STEPS: AtomicU64 = AtomicU64::new(0);
 static LOCK_STEPS: AtomicU64 = AtomicU64::new(0);
 static FLOW_BODIES: AtomicU64 = AtomicU64::new(0);
 static CROSSING_CHECKS: AtomicU64 = AtomicU64::new(0);
@@ -107,6 +108,12 @@ pub(crate) fn add_change_walk() {
 /// 64 more replies of a type compared with another's (`ownership::local_async::replies`).
 pub(crate) fn add_reply_word() {
     add(&REPLY_WORDS, 1);
+}
+
+/// `n` more types and implementations looked at to tell what a printed interface value may hold
+/// (`body::lazy_std` `live_circular.rs`).
+pub(crate) fn add_printed_steps(n: usize) {
+    add(&PRINTED_STEPS, n as u64);
 }
 
 /// One more type looked into for what its values may hold.
@@ -439,6 +446,8 @@ pub struct CheckWork {
     pub reply_words: u64,
     /// Types looked into for what a value of a type may hold (`ownership::local_async::held_types`).
     pub held_parts: u64,
+    /// Types and implementations looked at to tell what printed interface values may hold.
+    pub printed_steps: u64,
     /// Variables a store was followed to, functions looked at for a method's name and types asked
     /// what they hold, for what the functions do with their arguments
     /// (`ownership::locked::summary`).
@@ -495,6 +504,7 @@ pub fn check_work() -> CheckWork {
         change_walks: CHANGE_WALKS.load(Ordering::Relaxed),
         reply_words: REPLY_WORDS.load(Ordering::Relaxed),
         held_parts: HELD_PARTS.load(Ordering::Relaxed),
+        printed_steps: PRINTED_STEPS.load(Ordering::Relaxed),
         lock_steps: LOCK_STEPS.load(Ordering::Relaxed),
         flow_bodies: FLOW_BODIES.load(Ordering::Relaxed),
         crossing_checks: CROSSING_CHECKS.load(Ordering::Relaxed),

@@ -5,9 +5,9 @@
 //! objects that pass this one test, in the order of the list; whatever else decides is asked of those.
 //!
 //! An object without a required field fits only where a write adds it ([`Ctx::adds_written`]): the
-//! program writes it at that type, and the object keeps such a key. One that is left out leaves no other
-//! trace in the look at the pairs either: a conversion that would stop ([`Ctx::stops_otherwise`]) is of
-//! an object with every required field.
+//! program writes it at that type or at another the object is cast to, or through an `any`, and the
+//! object keeps such a key. One that is left out leaves no other trace in the look at the pairs either: a
+//! conversion that would stop ([`Ctx::stops_otherwise`]) is of an object with every required field.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -19,8 +19,8 @@ use crate::hir::{TyId, TyKind};
 /// The object types converted to `any`, by the names of their fields.
 #[derive(Default)]
 pub(super) struct Index {
-    /// How many there are.
-    len: usize,
+    /// Each, without its option.
+    types: Vec<TyId>,
     /// Those of each type, without its option.
     at: FxHashMap<TyId, Vec<usize>>,
     named: FxHashMap<String, Vec<usize>>,
@@ -33,7 +33,7 @@ pub(super) struct Index {
 impl Index {
     pub(super) fn of(cx: &mut Ctx, sources: &[TyId], known: &mut Known) -> Index {
         let mut out = Index {
-            len: sources.len(),
+            types: sources.iter().map(|&s| cx.view_core(s)).collect(),
             ..Index::default()
         };
         for (i, &s) in sources.iter().enumerate() {
@@ -70,6 +70,32 @@ impl Index {
         rarest.iter().copied().filter(has).collect()
     }
 
+    /// Those that keep a key their type lacks and have each of the fields `names` or may get it
+    /// ([`Known::added`]).
+    fn with_added(
+        &self,
+        cx: &mut Ctx,
+        names: Vec<&str>,
+        (uses, known): (&Uses, &mut Known),
+    ) -> Vec<usize> {
+        let (added, own): (Vec<&str>, Vec<&str>) =
+            (names.into_iter()).partition(|n| known.addable(cx, n, uses));
+        let mut out = match own.is_empty() {
+            true => self.keepers.clone(),
+            false => self.with(&own),
+        };
+        let has = |i: &usize, n: &str| {
+            self.named
+                .get(n)
+                .is_some_and(|l| l.binary_search(i).is_ok())
+        };
+        out.retain(|i| {
+            (own.is_empty() || self.keepers.binary_search(i).is_ok())
+                && (added.iter()).all(|n| has(i, n) || known.added(cx, self.types[*i], n, uses))
+        });
+        out
+    }
+
     /// Those that may be a view at object type `t`, in order: records, those with every field `t`
     /// requires (with any of its fields where it requires none), and those a write at `t` may add the
     /// others to.
@@ -79,7 +105,7 @@ impl Index {
         t: TyId,
         (uses, known): (&Uses, &mut Known),
     ) -> Vec<usize> {
-        let all = || (0..self.len).collect();
+        let all = || (0..self.types.len()).collect();
         let t = cx.view_core(t);
         let Some(fields) = known.fields_of(cx, t).filter(|f| !f.is_empty()) else {
             return all();
@@ -94,18 +120,17 @@ impl Index {
             let names = names(&fields, |_| true);
             if known.written(cx, t, &names, uses) {
                 out.extend(&self.keepers);
+            } else {
+                for &n in &names {
+                    out.extend(self.with_added(cx, vec![n], (uses, known)));
+                }
             }
             out.extend((names.iter()).flat_map(|&n| self.named.get(n).into_iter().flatten()));
         } else {
             out.extend(self.with(&required));
             let mut unwritten = required;
             unwritten.retain(|n| !known.written(cx, t, &[n], uses));
-            if unwritten.is_empty() {
-                out.extend(&self.keepers);
-            } else {
-                let keeps = |i: &usize| self.keepers.binary_search(i).is_ok();
-                out.extend(self.with(&unwritten).into_iter().filter(keeps));
-            }
+            out.extend(self.with_added(cx, unwritten, (uses, known)));
         }
         out.sort_unstable();
         out.dedup();
@@ -138,6 +163,9 @@ impl Index {
             true => self.with(&names),
             false => self.with(&required),
         });
+        if any && !required.is_empty() {
+            out.extend(self.with_added(cx, required, (uses, known)));
+        }
         for &f in from.iter().flatten() {
             out.extend(self.at.get(&f).into_iter().flatten());
             if matches!(cx.ty.kind(f), TyKind::Dyn(..)) {
