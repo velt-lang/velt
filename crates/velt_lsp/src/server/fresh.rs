@@ -103,6 +103,7 @@ impl Server<'_> {
         if let Some(what) = what {
             self.matters_to(&path, what, due + DEBOUNCE);
         }
+        self.end_stale();
     }
 
     /// The file at `path` changed on disk, or a document that stood for it was closed.
@@ -114,12 +115,14 @@ impl Server<'_> {
         }
         self.analyses.latest += 1;
         self.matters_to(path, what, Instant::now() + DEBOUNCE);
+        self.end_stale();
     }
 
     /// Something every open document may depend on changed: a manifest, or a folder.
     pub(super) fn all_changed(&mut self) {
         self.analyses.latest += 1;
         self.matters_to(Path::new(""), What::Existence, Instant::now() + DEBOUNCE);
+        self.end_stale();
     }
 
     /// Notes for each open document whether the latest change, of the file at `path`, may matter to it,

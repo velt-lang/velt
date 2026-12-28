@@ -7,10 +7,10 @@
 //! ([`crate::lint`]).
 
 use std::collections::HashMap;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
-use velt_common::{Diagnostic, Diagnostics, FileId, SourceMap, Span};
+use velt_common::{give_up, Diagnostic, Diagnostics, FileId, SourceMap, Span};
 use velt_sema::{ide, SourceModule};
 use velt_syntax::ast;
 
@@ -96,12 +96,19 @@ pub fn analyze(
         }
         preload.extend(fresh);
     };
-    let linted = catch_unwind(AssertUnwindSafe(|| {
-        crate::lint::findings(&analysis, path, overlay, ts_folders)
-    }));
+    let linted = isolated(|| crate::lint::findings(&analysis, path, overlay, ts_folders));
     // A crash in the lint costs its findings, not the document's analysis.
     analysis.lint = linted.unwrap_or_default();
     analysis
+}
+
+/// `work`, whose internal error is its own; not one that was told to stop, which ends the analysis.
+fn isolated<T>(work: impl FnOnce() -> T) -> std::thread::Result<T> {
+    let done = catch_unwind(AssertUnwindSafe(work));
+    match done {
+        Err(panic) if give_up::is_given_up(&*panic) => resume_unwind(panic),
+        done => done,
+    }
 }
 
 /// One load and check of [`analyze`], with `preload` up front: the analysis, and the std modules
@@ -114,9 +121,8 @@ fn analyze_once(
 ) -> (Analysis, Vec<String>) {
     let mut sm = SourceMap::new();
     let mut diagnostics = vec![];
-    let loaded = catch_unwind(AssertUnwindSafe(|| {
-        loader.load_preloaded(path, overlay, preload, &mut sm, &mut diagnostics)
-    }));
+    let loaded =
+        isolated(|| loader.load_preloaded(path, overlay, preload, &mut sm, &mut diagnostics));
     let loaded = match loaded {
         Ok(Ok(loaded)) => loaded,
         Ok(Err(msg)) => return (standalone(path, overlay, msg), vec![]),
@@ -190,10 +196,10 @@ fn run_sema(analysis: &mut Analysis, more: Option<MoreLoads>) -> Vec<String> {
         Some(batch)
     };
     let root = analysis.root;
-    let checked = catch_unwind(AssertUnwindSafe(|| {
+    let checked = isolated(|| {
         let load: Option<&velt_sema::LoadFn> = has_more.then_some(&serve);
         ide::check_for_ide(&base, root, load)
-    }));
+    });
     let (added, load_diags) = match shared.into_inner() {
         Ok((_, _, added, diags)) => (added, diags),
         Err(poisoned) => {

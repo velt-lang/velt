@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::Receiver;
 use lsp_types::Url;
+use velt_common::give_up::{self, Token};
 use velt_common::ice::caught;
 use velt_common::{Diagnostic, Diagnostics, FileId, Span};
 
@@ -43,6 +44,7 @@ struct Running {
     /// The change its analysis had seen.
     seen: u64,
     done: Receiver<Diagnostics>,
+    stop: Token,
 }
 
 impl Slow {
@@ -80,8 +82,27 @@ impl Slow {
         self.wanted.insert(uri.clone(), Instant::now() + DELAY);
     }
 
+    /// Nobody hears of what the running job finds: it ends as soon as it can.
+    pub(super) fn give_up(&self) {
+        if let Some(r) = &self.running {
+            r.stop.give_up();
+        }
+    }
+
+    /// Ends the running job unless its document and the change its analysis had seen are `wanted`.
+    pub(super) fn end_unless(&self, wanted: impl Fn(&Url, u64) -> bool) {
+        if !self
+            .running
+            .as_ref()
+            .is_some_and(|r| wanted(&r.uri, r.seen))
+        {
+            self.give_up();
+        }
+    }
+
     /// `uri` was closed.
     pub(super) fn forget(&mut self, uri: &Url) {
+        self.end_unless(|of, _| of != uri);
         self.wanted.remove(uri);
         self.found.remove(uri);
     }
@@ -130,19 +151,26 @@ impl Server<'_> {
                 continue;
             };
             let (tx, rx) = crossbeam_channel::bounded(1);
+            let stop = Token::default();
+            let told = stop.clone();
             let spawned = std::thread::Builder::new()
                 .name("velt-lsp-slow".into())
                 .stack_size(crate::SERVER_STACK_BYTES)
                 .spawn(move || {
                     // A crash in the job costs its findings, not the server.
-                    let found =
-                        velt_syntax::with_stack_of(crate::SERVER_STACK_BYTES, || caught(job));
-                    let found = found.unwrap_or_default();
+                    let job = || caught(|| give_up::until(&told, job));
+                    let found = velt_syntax::with_stack_of(crate::SERVER_STACK_BYTES, job);
+                    let found = found.ok().flatten().unwrap_or_default();
                     let _ = tx.send(found);
                 });
             if spawned.is_ok() {
                 let done = rx;
-                self.slow.running = Some(Running { uri, seen, done });
+                self.slow.running = Some(Running {
+                    uri,
+                    seen,
+                    done,
+                    stop,
+                });
             }
         }
     }
@@ -155,7 +183,7 @@ impl Server<'_> {
         };
         let doc = self.docs.get(&run.uri);
         let version = doc.map(|d| d.version);
-        let fresh = self.analyses.is_fresh(&run.uri, run.seen);
+        let fresh = !run.stop.is_given_up() && self.analyses.is_fresh(&run.uri, run.seen);
         if version.is_some() && fresh && !self.pending.contains_key(&run.uri) {
             if let Some(analysis) = self.analyses.fresh(&run.uri) {
                 let diags = diagnostics::for_document(analysis, &found, &|p| self.uri_of(p));

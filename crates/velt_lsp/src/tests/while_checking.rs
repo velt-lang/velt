@@ -547,3 +547,82 @@ fn a_removed_export_is_not_imported_before_its_check_ends() {
     drop(checks);
     client.shutdown();
 }
+
+/// A newer letter ends the check of the older text: it isn't waited for, and nothing is said of it.
+#[test]
+fn a_newer_text_ends_the_check_that_runs() {
+    let (mut client, checks) = start();
+    let doc = uri("held_newer.velt");
+    let wrong = GOOD.replace("= 1", "= \"one\"");
+    client.open(&doc, &wrong);
+    checks.begins_with(&wrong);
+    let other = wrong.replace("one", "two");
+    client.change(&doc, 2, &other);
+    client.synced();
+    // Its load ends, and with it the check: at its first place to stop.
+    checks.go_on();
+    checks.begins_with(&other);
+    assert_eq!(client.unread(&doc), 0);
+    checks.go_on();
+    assert_eq!(marks(&mut client, &doc, 2).len(), 1);
+    // The check of another document ends, too, and is made again after the one that changed.
+    let beside = uri("held_beside.velt");
+    let text = "export const beside = 1;\n";
+    client.open(&beside, text);
+    checks.begins_with(text);
+    client.change(&doc, 3, GOOD);
+    client.synced();
+    checks.go_on();
+    checks.begins_with(GOOD);
+    client.synced();
+    assert_eq!(client.unread(&beside), 0, "its check went on to its end");
+    checks.go_on();
+    assert_eq!(marks(&mut client, &doc, 3), [""; 0]);
+    checks.begins_with(text);
+    checks.go_on();
+    assert_eq!(marks(&mut client, &beside, 1), [""; 0]);
+    drop(checks);
+    client.shutdown();
+}
+
+/// So does a file on disk that changed, which the check that runs may have read as it was.
+#[test]
+fn a_changed_file_ends_the_check_that_may_have_read_it() {
+    let (mut client, checks) = start();
+    let doc = uri("held_disk.velt");
+    client.open(&doc, GOOD);
+    checks.begins_with(GOOD);
+    let changes = json!([{ "uri": uri("held_other.velt"), "type": 2 }]);
+    client.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": changes }),
+    );
+    client.synced();
+    checks.go_on();
+    checks.begins_with(GOOD);
+    client.synced();
+    assert_eq!(client.unread(&doc), 0, "the first check went on to its end");
+    checks.go_on();
+    assert_eq!(marks(&mut client, &doc, 1), [""; 0]);
+    drop(checks);
+    client.shutdown();
+}
+
+#[test]
+fn a_request_that_waits_can_be_cancelled() {
+    let (mut client, checks) = start();
+    let doc = uri("held_cancel.velt");
+    client.open(&doc, GOOD);
+    checks.begins_with(GOOD);
+    let (first, second) = (
+        client.send("textDocument/hover", at(&doc, 1, 8)),
+        client.send("textDocument/hover", at(&doc, 1, 8)),
+    );
+    client.notify("$/cancelRequest", json!({ "id": first }));
+    let error = client.answer(&first).response_result.unwrap_err();
+    assert_eq!(error.code, ErrorCode::RequestCanceled as i32);
+    checks.go_on();
+    client.answer(&second).response_result.unwrap();
+    drop(checks);
+    client.shutdown();
+}

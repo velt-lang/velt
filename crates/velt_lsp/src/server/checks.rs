@@ -1,17 +1,19 @@
 //! The checks run on a thread of their own, one after the other, so the server hears the client while
 //! one runs: a newer text's grammar errors are said at once ([`super::marks`]), and what needs no
-//! check is answered. A request that needs the document's check waits for it here.
+//! check is answered. A request that needs the document's check waits for it here. A check of files that
+//! have changed since is told to stop (`velt_common::give_up`), so the newer text doesn't wait for it.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender};
-use lsp_server::{ErrorCode, Request, Response};
+use lsp_server::{ErrorCode, Request, RequestId, Response};
 use lsp_types::request::{
     Completion, Formatting, Request as _, SignatureHelpRequest, WorkspaceSymbolRequest,
 };
 use lsp_types::Url;
+use velt_common::give_up::{self, Token};
 use velt_common::ice::caught;
 
 use super::marks::Change;
@@ -31,22 +33,37 @@ pub(crate) struct Job {
     overlay: HashMap<PathBuf, String>,
     /// Folders or manifests changed since the last check: what is known of them is read again.
     packages_changed: bool,
+    stop: Token,
 }
 
-/// A check that ended; without an analysis where it had an internal error.
+/// A check that ended.
 pub(crate) struct Checked {
     uri: Url,
     edition: u64,
     seen: u64,
-    analysis: Option<Analysis>,
+    found: Found,
+}
+
+enum Found {
+    Analysis(Box<Analysis>),
+    /// It had an internal error.
+    Crash,
+    /// It was told to stop.
+    GivenUp,
+}
+
+/// The check that runs: its document, and the latest change it sees.
+struct Running {
+    uri: Url,
+    seen: u64,
+    stop: Token,
 }
 
 /// The server's end of the checks' thread.
 pub(super) struct Checks {
     jobs: Sender<Job>,
     pub(super) done: Receiver<Checked>,
-    /// The document being checked, and the latest change its check sees.
-    running: Option<(Url, u64)>,
+    running: Option<Running>,
     /// Requests that wait for the check of a document, in their order.
     waiting: Vec<(Url, Request)>,
     pub(super) packages_changed: bool,
@@ -60,13 +77,17 @@ pub(crate) fn work(loader: &dyn ProgramLoader, jobs: &Receiver<Job>, done: &Send
         if job.packages_changed {
             folders.clear();
         }
-        let analysis =
-            caught(|| analysis::analyze(loader, &job.path, &job.overlay, &mut folders)).ok();
+        let check = || analysis::analyze(loader, &job.path, &job.overlay, &mut folders);
+        let found = match caught(|| give_up::until(&job.stop, check)) {
+            Ok(Some(analysis)) => Found::Analysis(analysis.into()),
+            Ok(None) => Found::GivenUp,
+            Err(_) => Found::Crash,
+        };
         let checked = Checked {
             uri: job.uri,
             edition: job.edition,
             seen: job.seen,
-            analysis,
+            found,
         };
         if done.send(checked).is_err() {
             return;
@@ -82,6 +103,19 @@ impl Checks {
             running: None,
             waiting: vec![],
             packages_changed: false,
+        }
+    }
+
+    /// The document whose check runs and wasn't told to stop, and the latest change it sees.
+    fn of(&self) -> Option<(&Url, u64)> {
+        let running = self.running.as_ref().filter(|r| !r.stop.is_given_up());
+        running.map(|r| (&r.uri, r.seen))
+    }
+
+    /// Nobody waits for the check that runs any more: it ends as soon as it can.
+    pub(super) fn give_up(&self) {
+        if let Some(r) = &self.running {
+            r.stop.give_up();
         }
     }
 }
@@ -129,10 +163,11 @@ impl Server<'_> {
                 path: doc.path.clone(),
                 overlay: self.docs.overlay(),
                 packages_changed: std::mem::take(&mut self.checks.packages_changed),
+                stop: Token::default(),
             };
-            let seen = job.seen;
+            let (seen, stop) = (job.seen, job.stop.clone());
             if self.checks.jobs.send(job).is_ok() {
-                self.checks.running = Some((uri, seen));
+                self.checks.running = Some(Running { uri, seen, stop });
             }
         }
     }
@@ -145,21 +180,25 @@ impl Server<'_> {
             uri,
             edition,
             seen,
-            analysis,
+            found,
         } = checked;
+        if matches!(found, Found::GivenUp) {
+            // Who told it to stop had the document put back among those to check.
+            return self.start_check();
+        }
         let doc = self.docs.get(&uri).filter(|d| d.edition == edition);
         if let Some(version) = doc.map(|d| d.version) {
-            match analysis {
-                Some(analysis) => {
+            match found {
+                Found::Analysis(analysis) => {
                     let slow = self.slow.found(&uri);
                     let diags = diagnostics::for_document(&analysis, slow, &|p| self.uri_of(p));
                     if analysis.loaded_cleanly {
                         self.slow.want(&uri);
                     }
-                    self.analyses.keep(&uri, analysis, seen);
+                    self.analyses.keep(&uri, *analysis, seen);
                     self.publish(uri.clone(), diags, Some(version));
                 }
-                None => {
+                Found::Crash | Found::GivenUp => {
                     self.analyses.crashed(&uri);
                     eprintln!("velt-lsp: internal error while analyzing {uri}");
                 }
@@ -212,9 +251,37 @@ impl Server<'_> {
     }
 
     /// Is `uri` being checked with the files as they are now?
-    fn is_being_checked(&self, uri: &Url) -> bool {
-        let running = self.checks.running.as_ref();
-        running.is_some_and(|(u, seen)| u == uri && self.analyses.is_fresh(uri, *seen))
+    pub(super) fn is_being_checked(&self, uri: &Url) -> bool {
+        let running = self.checks.of();
+        running.is_some_and(|(u, seen)| u == uri && self.analyses.is_fresh(uri, seen))
+    }
+
+    /// Ends what runs on files that have changed since: the check, whose document is among those to
+    /// check again, and the generators' job, which the next analysis asks for again.
+    pub(super) fn end_stale(&mut self) {
+        if (self.checks.of()).is_some_and(|(uri, seen)| !self.analyses.is_fresh(uri, seen)) {
+            self.checks.give_up();
+        }
+        self.slow
+            .end_unless(|uri, seen| self.analyses.is_fresh(uri, seen));
+    }
+
+    /// `uri` was closed: nobody asks what a check of it finds.
+    pub(super) fn end_check_of(&self, uri: &Url) {
+        if self.checks.of().is_some_and(|(u, _)| u == uri) {
+            self.checks.give_up();
+        }
+    }
+
+    /// The client doesn't want the answer to request `id` any more.
+    pub(super) fn cancel(&mut self, id: &RequestId) {
+        let waits = |(_, req): &(Url, Request)| req.id == *id;
+        if let Some(at) = self.checks.waiting.iter().position(waits) {
+            self.checks.waiting.remove(at);
+            let code = ErrorCode::RequestCanceled as i32;
+            let why = "the client cancelled it".to_string();
+            self.send(Response::new_err(id.clone(), code, why).into());
+        }
     }
 
     /// Answers what waited for the check of `uri`.
