@@ -143,6 +143,13 @@ impl Finder {
         Finder::new(opts, opts.emit == crate::cli::Emit::Exe)
     }
 
+    /// The build starts from std's unit and has listed std, whose files have the print `print`: the
+    /// toolchain's objects are checked by it (`shipped::Check::of_std`).
+    pub(crate) fn of_std(&mut self, print: &str) {
+        let root = self.std_root.clone();
+        self.check.of_std(&root, print);
+    }
+
     /// [`Finder::for_build`], `linking` (pinning) what it finds or not.
     fn new(opts: &BuildOptions, linking: bool) -> Option<Finder> {
         let wasm = velt_codegen_llvm::is_wasm(&opts.target());
@@ -669,6 +676,7 @@ pub(in crate::driver) fn found(
     stamp: &mut Vec<String>,
 ) -> Vec<(&'static str, Found)> {
     finder.fill();
+    finder.check.keep();
     let found = finder.found();
     for (_, f) in &found {
         stamp.extend(f.files.iter().cloned());

@@ -11,7 +11,7 @@ use super::any_uses::{note_any_uses, AnyUses, GivenFns};
 use super::locked_props;
 use crate::ctx::{Ctx, DefTable};
 use crate::defs::DefInfo;
-use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
+use crate::hir::{self, DefId, ExprKind as E, PassMode, TyId, TyKind, UseMode};
 use crate::ownership::locked::hidden::Hidden;
 use crate::units::Stage;
 
@@ -27,6 +27,11 @@ pub(super) struct Facts {
     pub(super) values: bool,     // it calls a function value whose body is not known (same)
     pub(super) edges: Vec<DefId>,
     pub(super) tys: FxHashSet<TyId>,
+    /// Those of them whose value may end here, which runs its dispose: a local's, a result's, one
+    /// moved or replaced, and those a closure made here captured, which end with it. Not one only read
+    /// where it is: whoever holds it does after this body too (a captured variable, a borrowed param
+    /// and their parts).
+    pub(super) ends: FxHashSet<TyId>,
     /// The types of the values it gives to an intrinsic, the standard library or a call through
     /// a slot, which may list, print or read what they hold (locked_props.rs `Views`).
     pub(super) given: FxHashSet<TyId>,
@@ -167,6 +172,10 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
         let mut v = FactsOf::new(cx, std, &hidden);
         if !std {
             v.facts.tys.extend(f.body.locals.iter().map(|l| l.ty));
+            let held = held_outside(&f);
+            let own = (f.body.locals.iter().enumerate())
+                .filter(|(i, _)| !held.contains(&hir::LocalId(*i as u32)));
+            v.facts.ends.extend(own.map(|(_, l)| l.ty));
         }
         crate::visit::block(&mut f.body.block, &mut v);
         if !std {
@@ -287,6 +296,77 @@ fn expand(cx: &Ctx, dispatch: &locked_props::Dispatch, state: bool, f: &mut Fact
     }
 }
 
+/// The variables of `f` whose value whoever calls or made it holds until it returns: what it captured,
+/// and the parameters it borrows.
+fn held_outside(f: &hir::FnDef) -> FxHashSet<hir::LocalId> {
+    let borrowed = f.params[f.captures.len()..].iter();
+    (f.captures.iter().map(|c| c.inner))
+        .chain(
+            borrowed
+                .filter(|p| p.mode != PassMode::Owned)
+                .map(|p| p.local),
+        )
+        .collect()
+}
+
+/// May code that is only lent a value of type `t` end something the value holds: is one of std's
+/// classes in it, `Map` and `Set` aside, or something whose class isn't known?
+fn changes_behind_a_borrow(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+    if !seen.insert(t) {
+        return false;
+    }
+    if cx.dynamic(t).is_some() {
+        return true;
+    }
+    let mut any_of = |ts: &[TyId]| ts.iter().any(|&t| changes_behind_a_borrow(cx, t, seen));
+    match cx.ty.kind(t) {
+        TyKind::Dyn(..) | TyKind::Param(_) => true,
+        TyKind::Array(x) | TyKind::Option(x, _) | TyKind::Shared(x) => any_of(&[*x]),
+        TyKind::Map(k, v) | TyKind::Promise(k, v) | TyKind::Result(k, v) => any_of(&[*k, *v]),
+        TyKind::Tuple(xs) => any_of(xs),
+        TyKind::Adt(d, args) => {
+            let held = match &cx.info[d.0 as usize] {
+                DefInfo::Adt(a) if cx.modules[a.module].is_std => {
+                    !["Map", "Set"].iter().any(|n| cx.prelude_adt(n) == Some(*d))
+                }
+                DefInfo::Adt(a) => a.fields.iter().any(|f| any_of(&[f.ty])),
+                DefInfo::Enum(e) => {
+                    let of = e.variants.iter().flat_map(|v| &v.payload);
+                    of.copied().any(|t| any_of(&[t]))
+                }
+                _ => true,
+            };
+            held || any_of(args)
+        }
+        _ => false,
+    }
+}
+
+/// Is a value of type `t` a number, a text or the like?
+fn holds_nothing(cx: &Ctx, t: TyId) -> bool {
+    use TyKind::{Bool, Float, Int, Literal, Str, Symbol, Unit};
+    matches!(
+        cx.ty.kind(t),
+        Int(_) | Float(_) | Bool | Str | Unit | Literal(_) | Symbol
+    )
+}
+
+/// Is `e` a place that is read where it is, whose value stays there? (A copy of anything but a number
+/// or the like is another reference, which ends here.)
+fn only_read(cx: &Ctx, e: &hir::Expr) -> bool {
+    match &e.kind {
+        E::Local(_, m)
+        | E::Field { mode: m, .. }
+        | E::Index { mode: m, .. }
+        | E::UnwrapSome(_, m)
+        | E::UnwrapVariant { mode: m, .. } => {
+            *m == UseMode::Borrow || *m == UseMode::Copy && holds_nothing(cx, e.ty)
+        }
+        E::Downcast(x) | E::Upcast(x) => only_read(cx, x),
+        _ => false,
+    }
+}
+
 /// Is `e` a closure or a named function written in place (an optional parameter's `Some`, or
 /// either branch of a conditional): a function value whose body the visit sees?
 fn written_fn(e: &hir::Expr) -> bool {
@@ -331,6 +411,7 @@ impl<'a, 'm> FactsOf<'a, 'm> {
                 values: false,
                 edges: vec![],
                 tys: FxHashSet::default(),
+                ends: FxHashSet::default(),
                 given: FxHashSet::default(),
                 resumes: false,
                 props: false,
@@ -411,6 +492,30 @@ impl<'a, 'm> FactsOf<'a, 'm> {
         self.cx.modules.get(module).is_none_or(|m| m.is_std)
     }
 
+    /// Is the body `callee` runs one of the program's, which this check reads?
+    fn is_read(&self, callee: &hir::Callee) -> bool {
+        matches!(callee, hir::Callee::Def(d, _) if !self.is_std_def(*d))
+    }
+
+    /// Notes what may end in a call of code that isn't read here, though it only borrows `args`: what an
+    /// object of std's holds, which may change itself behind a borrow (`ConcurrentMap.delete`), and what
+    /// one of a class not known here does. An array, a `Map` or a `Set` takes what changes it as such.
+    fn unread(&mut self, args: &[hir::Expr]) {
+        for t in args.iter().map(|a| a.ty) {
+            if self.facts.ends.contains(&t) {
+                continue;
+            }
+            let mut known = self.hidden.changes_lent.borrow_mut();
+            // By the type asked about alone: of those met on the way, one that leads back to another isn't
+            // settled.
+            let ends = *(known.entry(t))
+                .or_insert_with(|| changes_behind_a_borrow(self.cx, t, &mut FxHashSet::default()));
+            if ends {
+                self.facts.ends.insert(t);
+            }
+        }
+    }
+
     /// The methods a call through slot `slot` of interface `iface` may run.
     fn iface_methods(&mut self, iface: DefId, slot: u32) {
         self.facts.slots.push((iface, slot));
@@ -427,6 +532,25 @@ impl crate::visit::VisitMut for FactsOf<'_, '_> {
     fn expr(&mut self, e: &mut hir::Expr) {
         if !self.std {
             self.facts.tys.insert(e.ty);
+            if !only_read(self.cx, e) {
+                self.facts.ends.insert(e.ty);
+            }
+            match &e.kind {
+                E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
+                    self.facts.ends.insert(place.ty);
+                }
+                E::Call { callee, args } if !self.is_read(callee) => self.unread(args),
+                E::New { def, args, .. } if self.is_std_def(*def) => self.unread(args),
+                E::Closure(c) => {
+                    if let Some(Some(hir::Def::Fn(c))) = self.cx.defs.get(c.0 as usize) {
+                        let kept = c.captures.iter().filter(|k| k.mode == PassMode::Owned);
+                        let locals = &c.body.locals;
+                        let tys = kept.map(|k| locals[k.inner.0 as usize].ty);
+                        self.facts.ends.extend(tys);
+                    }
+                }
+                _ => {}
+            }
             self.proxies.note(e);
             self.uses.note(self.cx, self.hidden, e);
             self.given.note_in(self.cx, e);
@@ -565,6 +689,7 @@ impl Facts {
             values: false,
             edges: generators,
             tys: FxHashSet::default(),
+            ends: FxHashSet::default(),
             given: FxHashSet::default(),
             resumes: false,
             props: false,
@@ -581,7 +706,7 @@ crate::units::codec::structs! {
         facts, fn_callbacks, init_callbacks, withs, uses, given,
     }
     Facts {
-        direct, vars, made, values, edges, tys, given, resumes, props, slots, written,
+        direct, vars, made, values, edges, tys, ends, given, resumes, props, slots, written,
     }
 }
 crate::units::codec::enums! {

@@ -24,7 +24,8 @@
 //! The last is what keeps an object from being linked against std sources that were edited: the
 //! first build hashes each of those files, and records in the build cache the sizes and times
 //! that checked out, so later builds compare those alone ([`Check`]); with the cache off, every
-//! build hashes.
+//! build hashes. A build that starts from std's checked unit has listed all of std by then, and compares
+//! one print of it instead of each file ([`Check::of_std`]).
 //!
 //! **Made** ([`ship`]) when a release is packaged: `velt cache hooks --out <prefix>/lib/hooks`
 //! compiles every prebuilt module's object as `velt cache warm` does and writes it into the
@@ -72,6 +73,13 @@ struct Manifest {
 
 impl Manifest {
     fn parse(text: &str) -> Option<Manifest> {
+        // Every object's world loads std files: a manifest that lists none would vouch for the
+        // object against nothing.
+        Manifest::read(text, true).filter(|m| !m.files.is_empty())
+    }
+
+    /// The manifest `text`, without its `files`, the last of it, unless they are asked for.
+    fn read(text: &str, with_files: bool) -> Option<Manifest> {
         // Whole: the end marker is its last line.
         let text = text.strip_suffix(&format!("\n{END}\n"))?;
         let mut lines = text.lines();
@@ -96,15 +104,12 @@ impl Manifest {
                 statics.push(t.to_string());
             } else if let Some(f) = line.strip_prefix("held ") {
                 held.push(f.to_string());
+            } else if !with_files && line.starts_with("file ") {
+                break;
             } else {
                 let (hash, path) = line.strip_prefix("file ")?.split_once('\t')?;
                 files.push((hash.to_string(), path.to_string()));
             }
-        }
-        // Every object's world loads std files: a manifest that lists none would vouch for the
-        // object against nothing.
-        if files.is_empty() {
-            return None;
         }
         Some(Manifest {
             compiler,
@@ -174,20 +179,33 @@ pub(super) fn find(
 ) -> Option<Shipped> {
     let object = dir.join(format!("{module_entry}.o"));
     let path = dir.join(format!("{module_entry}.manifest"));
+    // Before the manifest is read: of what is read below, or of an older one, which is no match later.
+    let state = check.by_print(std_root, &path, &object);
+    let known = state.as_ref().is_some_and(|s| s.known);
     let text = std::fs::read_to_string(&path).ok()?;
-    let manifest = Manifest::parse(&text)?;
+    let manifest = match known {
+        true => Manifest::read(&text, false)?,
+        false => Manifest::parse(&text)?,
+    };
     if manifest.compiler != compiler || manifest.target != target {
         return None;
     }
-    // The object as it was written (anything else is not linked), from these std files.
-    let files = check.files(
-        &path,
-        &text,
-        &object,
-        &manifest.object,
-        std_root,
-        &manifest.files,
-    )?;
+    // The object as it was written (anything else is not linked), from these std files. Where std's print
+    // says so, the build stamp has that print for all of std.
+    let files = match known {
+        true => vec![],
+        false => check.files(
+            &path,
+            &text,
+            &object,
+            &manifest.object,
+            std_root,
+            &manifest.files,
+        )?,
+    };
+    if let Some(state) = state.filter(|s| !s.known) {
+        check.checked_out(state);
+    }
     Some(Shipped {
         object,
         entries: manifest.entries,
@@ -319,6 +337,8 @@ pub(super) fn compiler_line(debug_runtime: bool, heap: ObjectHeap) -> String {
 const CHECKED_KIND: &str = "shipped-checked";
 /// The first part of a record's key.
 const CHECKED_HEADER: &str = "velt shipped artifact checked 1";
+/// The same of a record by std's print.
+const PRINT_HEADER: &str = "velt shipped artifact by print 1";
 
 /// How a build checks the toolchain's shipped artifacts (hook objects, the generator host)
 /// against their manifests: the artifact's bytes and every std file it lists must hash as the
@@ -336,8 +356,16 @@ const CHECKED_HEADER: &str = "velt shipped artifact checked 1";
 /// - Each file is looked at (`stat`) once per build, however many manifests list it: a long
 ///   running process (`velt dev`, the language server) makes a new `Check` per build, so an
 ///   edit between builds is seen.
+/// - With a print of all of std's files ([`Check::of_std`]) a second record, under the manifest's path,
+///   says with which print, and which sizes and times of the manifest and the artifact, that one checked
+///   out. A build that finds these looks at no std file. Any other print, size or time, or a record that
+///   is missing, takes the way above. It is written once the build's objects are looked up, and only if
+///   std's print is the same still: no file was changed between the listing and the hashing.
 pub(crate) struct Check {
     cache: Option<&'static velt_build_cache::Cache>,
+    /// Std's root and the print of its files, and the records to write with it.
+    print: Option<(PathBuf, String)>,
+    pending: std::sync::Mutex<Vec<ByPrint>>,
     /// The size and time of each file looked at in this build, `None` for one that is missing.
     stats: std::sync::Mutex<std::collections::HashMap<PathBuf, Option<(u64, u128)>>>,
     /// Each listed std file as this build found it, by the std root and its path below it: the
@@ -360,6 +388,14 @@ struct StdFile {
     line: String,
     /// The content hash a manifest gave it, and its build-stamp entry with that hash.
     entry: (String, String),
+}
+
+/// What a record by std's print says, or is to say, of a manifest and its artifact.
+struct ByPrint {
+    key: velt_build_cache::Key,
+    record: String,
+    /// The cache has it.
+    known: bool,
 }
 
 impl StdFile {
@@ -393,8 +429,59 @@ impl Check {
     pub(crate) fn new(cache: Option<&'static velt_build_cache::Cache>) -> Check {
         Check {
             cache,
+            print: None,
+            pending: Default::default(),
             stats: Default::default(),
             listed: Default::default(),
+        }
+    }
+
+    /// The build has all files of std below `root` as they have the print `print`
+    /// (`all_std::StdFiles::print`), and its stamp says so.
+    pub(crate) fn of_std(&mut self, root: &Path, print: &str) {
+        self.print = Some((root.to_path_buf(), print.to_string()));
+    }
+
+    /// The state of `manifest` and its `artifact` beside std's print, where that tells anything: with a
+    /// print, a cache, and both files' times settled.
+    fn by_print(&self, std_root: &Path, manifest: &Path, artifact: &Path) -> Option<ByPrint> {
+        let (_, print) = self.print.as_ref().filter(|(root, _)| root == std_root)?;
+        let settled = |p| vpm::probe::stat(p).filter(|&(_, t)| vpm::probe::is_settled(t));
+        let (of_manifest, of_artifact) = (settled(manifest)?, settled(artifact)?);
+        let mut key = velt_build_cache::Key::of(&[
+            PRINT_HEADER.as_bytes(),
+            manifest.as_os_str().as_encoded_bytes(),
+            std_root.as_os_str().as_encoded_bytes(),
+        ]);
+        // In one shard, as the records of files are.
+        key.0[0] = 0;
+        let record = format!(
+            "{print} {} {} {} {}\n",
+            of_manifest.0, of_manifest.1, of_artifact.0, of_artifact.1
+        );
+        let kept = self.cache?.get_key(CHECKED_KIND, &key);
+        let known = kept.as_deref() == Some(record.as_bytes());
+        Some(ByPrint { key, record, known })
+    }
+
+    /// The artifact of `state` checked out file by file.
+    fn checked_out(&self, state: ByPrint) {
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.push(state);
+        }
+    }
+
+    /// Writes what checked out, for the next build's print, once this build has looked up all it links.
+    pub(crate) fn keep(&self) {
+        let pending = (self.pending.lock()).map_or(vec![], |mut p| std::mem::take(&mut *p));
+        let (Some(cache), Some((root, print))) = (self.cache, &self.print) else {
+            return;
+        };
+        if pending.is_empty() || crate::driver::all_std::std_print(root).as_ref() != Some(print) {
+            return;
+        }
+        for state in pending {
+            cache.replace_key(CHECKED_KIND, &state.key, state.record.as_bytes());
         }
     }
 
