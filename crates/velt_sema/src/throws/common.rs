@@ -377,7 +377,10 @@ impl Ctx<'_> {
             .collect();
         let fns: Vec<DefId> = (0..self.info.len() as u32)
             .map(DefId)
-            .filter(|d| self.try_fn(*d).is_some_and(|f| hooks.contains(f.name.as_str())))
+            .filter(|d| {
+                self.try_fn(*d)
+                    .is_some_and(|f| hooks.contains(f.name.as_str()))
+            })
             .collect();
         (fns.into_iter())
             .filter_map(|d| {

@@ -76,6 +76,42 @@ fn std_s_object_literals_are_checked_where_they_are_live() {
     assert!(!iterated.contains(&next), "{iterated:?}");
 }
 
+/// The type of an iterator names the one error type, for what its steps may throw. That is no error the
+/// program has: the class `Error`, and what reports one, were checked for every `for … of`.
+#[test]
+fn the_error_type_in_an_iterator_s_type_makes_no_error_live() {
+    let names = unchecked(&ok_src(
+        "function main() {\n  let n = 0;\n  for (const [, v] of new Map([[1, 2]])) {\n    n += v;\n  }\n  console.log(n);\n}\n",
+    ));
+    for f in [
+        "std/prelude/errors::Error.toString",
+        "std/lang/hooks/error::uncaughtHeader",
+    ] {
+        assert!(names.contains(&f.to_string()), "{f}: {names:?}");
+    }
+}
+
+/// `e.message` asks a thrown value that is no `Error` for its text, in a block that only a program
+/// throwing one compiles: the functions the block calls, and std's text of an `any` below them, are
+/// checked in such a program only.
+#[test]
+fn what_only_a_thrown_value_s_block_calls_stays_unchecked() {
+    let read = "try { throw new Error(\"x\"); } catch (e) { console.log((e as Error).message); }\n";
+    let asked = [
+        "std/lang/hooks/thrown::ownText",
+        "std/lang/hooks/thrown::thrownText",
+    ];
+    let error = unchecked(&ok_src(&format!("function main() {{\n  {read}}}\n")));
+    let value = unchecked(&ok_src(&format!(
+        "function main() {{\n  {read}  const v: any = 1;\n  throw v;\n}}\n"
+    )));
+    for f in asked {
+        assert!(error.contains(&f.to_string()), "{f}: {error:?}");
+        assert!(!value.contains(&f.to_string()), "{f}: {value:?}");
+    }
+    assert!(!error.contains(&"std/lang/hooks/thrown::thrownMessage".to_string()));
+}
+
 /// What a program with std's promises may do does not depend on whether it reaches the functions
 /// that settle one, which are kept (`ownership::kept_fns`): `f`, given on to one that may keep it, is
 /// taken over; borrowed, it would meet the object beside it in the call.

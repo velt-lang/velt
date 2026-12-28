@@ -65,6 +65,10 @@ pub(crate) struct Live {
     todo: Vec<DefId>,
     /// The types met in live code.
     types: FxHashSet<TyId>,
+    /// Those of the program's code found to hold no symbol ([`std_uses::joins_symbols`]), and no value
+    /// of a type that says too little ([`std_uses::note_thrown`]).
+    without_symbol: FxHashSet<TyId>,
+    told: FxHashSet<TyId>,
     /// The classes and structs met in live code.
     adts: FxHashSet<DefId>,
     /// Per class or struct: all its methods and constructors, of how many definitions (made when
@@ -433,7 +437,7 @@ fn walk_set(cx: &mut Ctx) {
             super::hook_stubs::demand_hook_calls(cx, d);
             extra_keys::note_dynamic(cx, d, &mut w, start.2);
             let program = program_code(cx, d);
-            std_uses::note_thrown(cx, d, &mut w.std_noted);
+            std_uses::note_thrown(cx, d, &w.types[start.0..], &mut w.std_noted);
             let boxed = sets::boxed(cx, &w, (start.2, prints));
             sets::note_held(
                 cx,
@@ -689,6 +693,10 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
                     throws,
                     ..
                 } if one == Some(*throws) => todo.extend(params.iter().chain([ret])),
+                // So does every iterator and generator type, of what its steps throw.
+                TyKind::Adt(d, args) | TyKind::Dyn(d, args) => {
+                    todo.extend(cx.ty.table.args_but_errors(*d, args.clone()))
+                }
                 k => todo.extend(crate::types::contents(k)),
             }
             if cx.lazy.live.makes_proxies {
@@ -732,7 +740,10 @@ mod own_json;
 
 #[path = "live_std_uses.rs"]
 mod std_uses;
-pub(crate) use std_uses::{mark_hooks, never_made, note_facts, note_new_facts, walk_again};
+pub(crate) use std_uses::{
+    enter_unnoted, in_unnoted, leave_unnoted, mark_hooks, never_made, note_facts, note_new_facts,
+    walk_again,
+};
 
 #[path = "live_changes.rs"]
 mod changes;
