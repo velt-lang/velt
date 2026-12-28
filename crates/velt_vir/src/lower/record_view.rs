@@ -88,11 +88,18 @@ impl Cx<'_> {
 
     /// Record an `AnyTo` to the type `t` (not counted in the standard library): a record type
     /// with string keys may become a view type, and so may the records its values hold, which
-    /// the view converts in std (`r["a"]["b"] = 5` through a cast reaches the object).
+    /// the view converts in std (`r["a"]["b"] = 5` through a cast reaches the object). An array its
+    /// values are is one of another element type there (`Record<string, f32[]>` of `number[]`s):
+    /// a view too (array_view.rs).
     pub(super) fn note_record_view(&mut self, t: TyId) {
-        if self.view_record_value(t).is_some() {
-            self.note_inner_records(t);
+        let Some(mut value) = self.view_record_value(t) else {
+            return;
+        };
+        self.note_inner_records(t);
+        while let Some(v) = self.view_record_value(value) {
+            value = v;
         }
+        self.note_array_view(value);
     }
 
     /// Is the code being lowered the standard library's (a std body or its shared glue)?
