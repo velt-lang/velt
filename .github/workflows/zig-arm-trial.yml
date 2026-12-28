@@ -5,38 +5,15 @@ on:
     branches: [claude/zig-arm-trial]
 permissions:
   contents: read
-env:
-  CARGO_INCREMENTAL: "0"
-  CARGO_TERM_COLOR: never
 jobs:
-  picks:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - shell: bash
-        run: |
-          echo "uname -m: $(uname -m), runner $RUNNER_ARCH"
-          scripts/fetch-zig.sh "$HOME/.velt-zig"
-          cargo test -p velt_toolchain zig 2>&1 | grep -E "^test |result|panicked"
-      - if: matrix.os == 'windows-11-arm'
-        name: the same, built for x86_64 and emulated
-        shell: bash
-        run: |
-          rustup target add x86_64-pc-windows-msvc
-          cargo test -p velt_toolchain --target x86_64-pc-windows-msvc zig 2>&1 | grep -E "Running|^test |result|panicked"
-  starts:
+  cold:
     strategy:
       fail-fast: false
       matrix:
         zig: [x86_64, aarch64]
         run: [1, 2]
     runs-on: windows-11-arm
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,60 +23,4 @@ jobs:
           if [ ${{ matrix.zig }} = x86_64 ]; then git show origin/main:scripts/fetch-zig.sh > scripts/fetch-zig.sh; fi
           zig=$(scripts/fetch-zig.sh "$HOME/.velt-zig"); echo "$zig"
           case "$zig" in *zig-${{ matrix.zig }}-*) ;; *) exit 1 ;; esac
-          python .github/trial/starts.py "$zig" 1200
-  abi:
-    strategy:
-      fail-fast: false
-      matrix:
-        zig: [aarch64]
-        run: [1, 2, 3]
-        include:
-          - zig: x86_64
-            run: 4
-    runs-on: windows-11-arm
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - if: matrix.zig == 'x86_64'
-        shell: bash
-        run: git show origin/main:scripts/fetch-zig.sh > scripts/fetch-zig.sh
-      - uses: ./.github/actions/setup
-        with:
-          tools: false
-      - uses: ./.github/actions/zig
-        with:
-          working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-      - name: C structs by value, against C
-        shell: bash
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-        env:
-          VELT_ZIG_TESTS: "1"
-        run: |
-          echo "VELT_ZIG=$VELT_ZIG"
-          case "$VELT_ZIG" in *zig-${{ matrix.zig }}-*) ;; *) exit 1 ;; esac
-          cargo test --workspace --test c_struct_by_value --test c_struct_varargs --test c_struct_export --no-run
-          s=$SECONDS
-          cargo test --workspace --test c_struct_by_value --test c_struct_varargs --test c_struct_export -- --nocapture
-          echo "the three tests took $((SECONDS - s)) s"
-  emulated:
-    runs-on: windows-11-arm
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-        with:
-          tools: false
-      - name: an x86_64 velt on an arm64 Windows
-        shell: bash
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-        run: |
-          rustup target add x86_64-pc-windows-msvc
-          cargo build -p veltc --bin velt --target x86_64-pc-windows-msvc
-          velt=$(cygpath -m "$PWD/target/x86_64-pc-windows-msvc/debug/velt.exe")
-          export VELT_STD=$(cygpath -m "$PWD/std") VELT_HOME=$(cygpath -m "$HOME/vh")
-          (cd packages/vpm && "$velt" test tests/toolchain/machine_arch.test.velt)
-          echo "== before zig is there"; "$velt" doctor 2>&1 | grep -i zig || true
-          scripts/fetch-zig.sh "$HOME/vh"
-          echo "== after"; "$velt" doctor 2>&1 | grep -i zig || true
+          python .github/trial/cold.py "$zig" 2400
