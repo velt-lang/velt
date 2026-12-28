@@ -1,0 +1,66 @@
+// Every proxy here is of an object: none is a list of numbers, which is refused where it is said to be
+// one, and lists of objects hold them, whose traps are heard of where they are read.
+
+class Props {
+  constructor(public x: number) {}
+}
+
+let refuses = false;
+
+function guarded(target: Props): any {
+  const all: any = target;
+  return new Proxy(all, {
+    get(of: any, key: any): any {
+      if (refuses) {
+        throw new RangeError("no " + String(key));
+      }
+      return of[key];
+    },
+  });
+}
+
+function sized(): any {
+  const target = { length: 1, "0": 7 };
+  return new Proxy(target as any, {
+    get(of: any, key: any): any {
+      if (refuses) {
+        throw new RangeError("no " + String(key));
+      }
+      return of[key];
+    },
+  });
+}
+
+function same(x: any): any {
+  return x;
+}
+
+function total(xs: number[]): number {
+  let sum = 0;
+  for (let i = 0; i < xs.length; i++) {
+    sum += xs[i]!;
+  }
+  return sum;
+}
+
+function sum(points: Props[]): number {
+  return points.reduce((all, p) => all + p.x, 0);
+}
+
+function tried(name: string, f: () => number): void {
+  try {
+    console.log(name, f());
+  } catch (e) {
+    console.log(name, (e as Error).name);
+  }
+}
+
+const counts = same([1, 2, 3]) as number[];
+const points = same([new Props(1), guarded(new Props(2))]) as Props[];
+for (const now of [false, true]) {
+  refuses = now;
+  tried("numbers", () => total(counts));
+  tried("objects", () => sum(points));
+  tried("said to be a list", () => total(sized() as number[]));
+  tried("an object said to be a list", () => total(guarded(new Props(3)) as number[]));
+}

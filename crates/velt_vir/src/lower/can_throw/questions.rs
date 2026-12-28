@@ -12,7 +12,7 @@ impl Solver<'_, '_> {
     pub(super) fn question(&mut self, t: TyId) -> bool {
         match *self.types.kind(t) {
             TyKind::Array(_) => {
-                if self.array_views_throw() && self.viewed.may(self.p, self.types, t) {
+                if self.array_view_throws(t) && self.viewed.may(self.p, self.types, t) {
                     self.edge(Node::Getter, Node::Value(t));
                 }
                 return true;

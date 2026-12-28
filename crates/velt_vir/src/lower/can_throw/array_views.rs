@@ -7,6 +7,7 @@ use velt_sema::hir::{self, AdtKind, Def, DefId, Mentions, Program, TyId, TyKind,
 
 use super::solve::{is_std, Solver};
 use super::standing::shape;
+use super::traps::Makes;
 use super::types::open;
 use super::Source;
 use crate::lower::Cx;
@@ -130,13 +131,54 @@ fn open_within(p: &Program, types: &TyTable, e: TyId, depth: u32) -> bool {
 /// How deep a type is named.
 const DEPTH: u32 = 4;
 
+/// Which views of arrays may run a trap that throws.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ArrayTraps {
+    /// Any, and those of elements that may be an object.
+    pub any: bool,
+    pub of_objects: bool,
+}
+
+impl ArrayTraps {
+    /// `shapes`: one body of std's functions of a view is every element type's.
+    pub fn new(traps: bool, shapes: bool, makes: Makes) -> ArrayTraps {
+        let of_objects = traps && makes.any;
+        ArrayTraps {
+            any: traps && makes.of_array || shapes && of_objects,
+            of_objects,
+        }
+    }
+
+    pub fn some(self) -> bool {
+        self.any || self.of_objects
+    }
+
+    /// Of those of the array type `t`?
+    pub fn of(self, types: &TyTable, t: TyId) -> bool {
+        self.any || self.of_objects && !holds_no_object(types, t)
+    }
+}
+
+/// Is `t` a number, `bool` or `string`, or arrays of them, or one or nothing?
+fn holds_no_object(types: &TyTable, t: TyId) -> bool {
+    match types.kind(t) {
+        TyKind::Array(x) | TyKind::Option(x, _) => holds_no_object(types, *x),
+        _ => is_scalar(types, t),
+    }
+}
+
 impl Solver<'_, '_> {
-    /// May an operation on an array that is a view run code that throws: a trap of a proxy the program
-    /// makes? std makes some itself, its views of objects, and never for an array. An element that isn't of
-    /// the view's type, or a write a frozen original refuses, is a fault: the function that asks for it
-    /// may catch it, and who calls that one can't. (Known once every body is read.)
-    pub(super) fn array_views_throw(&self) -> bool {
-        self.traps && (self.makes_proxy || self.any_handler)
+    /// May an operation on an array of the type `t` that is a view run code that throws: a trap of a proxy
+    /// the program makes? The array is one behind a proxy of an array: an object that is none, or a proxy
+    /// of one, is refused where it is cast. But an element that is an object may be any proxy, which is
+    /// read where it is made one of the view's type. std makes proxies itself, its views of objects.
+    ///
+    /// An element that isn't of the view's type, or a write a frozen original refuses, is a fault: the
+    /// function that asks for it may catch it, and who calls that one can't. (Known once every body is
+    /// read.)
+    pub(super) fn array_view_throws(&self, t: TyId) -> bool {
+        let runs = ArrayTraps::new(self.traps, self.shapes, self.makes);
+        runs.of(self.types, t)
     }
 
     /// What the stable sort of an array that is a view may throw besides (array_view_ops.rs

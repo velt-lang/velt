@@ -315,6 +315,61 @@ try { console.log(w.point(1), w.stone(1), w.row(1), w.maybe(1), w.stones.length)
     }
 }
 
+/// A list of numbers may be a view that runs a trap only where the program makes a proxy of what may be a
+/// list: told by what makes the target, not by its type. One of objects may hold any proxy.
+#[test]
+fn a_list_of_numbers_goes_by_what_the_proxies_are_of() {
+    const TARGETS: &str = "class Props { n = 1; }
+interface Sized { length: number }
+class Point { constructor(public x: number) {} }
+class World {
+  counts: u32[] = [];
+  points: Point[] = [];
+  count(x: number): number { this.counts.push(x as u32); return x; }
+  point(x: number): number { this.points.push(new Point(x)); return x; }
+}
+const boom = (k: any): void => { if (k === \"1\") { throw new RangeError(\"trap\"); } };
+const some = (x: any): any => x;
+const over = (t: any): any => t;
+MAKER
+const w = new World();
+w.counts = some([1, 2]) as u32[];
+w.points = some([new Point(1)]) as Point[];
+try { console.log(w.count(1), w.point(1), String(made().a)); boom(\"2\"); } catch { console.log(\"caught\"); }
+";
+    const HANDLER: &str = "{ get(o: any, k: any): any { boom(k); return 1; } }";
+    let given = |before: &str, target: &str| {
+        format!("function made(): any {{ {before} return new Proxy({target}, {HANDLER}); }}")
+    };
+    let objects = [
+        given("", "{}"),
+        given("", "{ value: null } as any"),
+        given("const first: any = {};", "first"),
+        given("const p = new Props(); const all: any = p;", "all"),
+        format!("function of(props: Props): any {{ const all: any = props; return new Proxy(all, {HANDLER}); }} function made(): any {{ return of(new Props()); }}"),
+    ];
+    let lists = [
+        given("", "[1, 2] as any[]"),
+        given("let first: any = {}; first = [1];", "first"),
+        given("const first = some({});", "first"),
+        given("const o = some([1]) as Sized;", "o"),
+        given("const o: unknown = [1];", "o as any"),
+        given("const o: object = [1];", "o"),
+        given("", "new Proxy([1] as any[], {})"),
+        given("const inner: any = [1]; const make = (): any => inner;", "make()"),
+        format!("function of<T>(t: T): any {{ return new Proxy(t as any, {HANDLER}); }} function made(): any {{ return of([1]); }}"),
+        format!("function of(...t: any[]): any {{ return new Proxy(t, {HANDLER}); }} function made(): any {{ return of(1); }}"),
+        format!("function made(): any {{ const h: any = {HANDLER}; const l: any = [1]; return new Proxy(l, h); }}"),
+    ];
+    for (makers, counts) in [(&objects[..], false), (&lists[..], true)] {
+        for maker in makers {
+            let v = lower_src(&TARGETS.replace("MAKER", maker));
+            assert_eq!(method_throws(&v, "count"), counts, "{maker}");
+            assert!(method_throws(&v, "point"), "{maker}");
+        }
+    }
+}
+
 /// A `match` on a union asks the object it is a view of only where a member has a tag that the program
 /// writes through another name.
 #[test]

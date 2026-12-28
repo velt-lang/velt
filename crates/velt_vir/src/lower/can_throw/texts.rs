@@ -132,7 +132,7 @@ impl CanThrow {
     pub(super) fn text(&self, p: &Program, types: &TyTable, t: TyId) -> bool {
         refused(p, types, t)
             || self.texts && by_object(p, types, t)
-            || self.arrays && by_view(p, types, t, &self.standing.arrays)
+            || self.arrays.some() && by_view(p, types, t, &self.standing.arrays)
     }
 }
 

@@ -8,8 +8,10 @@ use velt_sema::hir::{self, Def, DefId, Mentions, Program, TyId, TyKind, TyTable}
 
 use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::array_view_ops::STABLE_SORT;
+use super::array_views::ArrayTraps;
 use super::promises::Walked;
 use super::settlers::{reject_param, Makers};
+use super::traps::Makes;
 use super::types::{alike, fill, Binds};
 pub(super) use super::which::{firsts, is_std, quiet_call, slot_class};
 use super::which::{BARE_CALLS, FLAT_MAP, IS_GONE};
@@ -83,11 +85,9 @@ pub(super) struct Solver<'p, 't> {
     pub(super) proxies: bool,
     /// And a handler that may have a trap (`has_trap`)?
     pub(super) trapped: bool,
-    /// Does the program make a proxy whose handler std writes (`traps::handler_by_std`)?
-    pub(super) any_handler: bool,
-    /// Does the program make a proxy itself ([`scan::Scan::makes_proxy`])? (A module whose bodies aren't
-    /// read here has to say so for them.)
-    pub(super) makes_proxy: bool,
+    /// The proxies the program makes itself. (A module whose bodies aren't read here has to say so for
+    /// them.)
+    pub(super) makes: Makes,
     /// Does std run accessors on another object than their own (`Intrinsic::AnyAccessor`)?
     pub(super) asks_accessors: bool,
     pub(super) makers: Makers,
@@ -142,8 +142,7 @@ impl<'p, 't> Solver<'p, 't> {
             proxies: (p.defs.iter())
                 .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
             trapped: false,
-            any_handler: false,
-            makes_proxy: false,
+            makes: Makes::default(),
             asks_accessors: false,
             makers: Makers::of(p),
             then: FxHashMap::default(),
@@ -380,12 +379,10 @@ impl<'p, 't> Solver<'p, 't> {
         });
         read(&mut w);
         self.asks_accessors |= w.asks_accessors;
-        if matches!(of, Node::Fn(d) if matches!(self.p.def(d), Def::Fn(f) if is_std(&f.name))) {
-            // (std's own are views of objects, or run what a caller gives.)
-            w.makes_proxy = None;
+        // (std's own are views of objects, or run what a caller gives.)
+        if !matches!(of, Node::Fn(d) if matches!(self.p.def(d), Def::Fn(f) if is_std(&f.name))) {
+            self.makes = self.makes.with(w.makes);
         }
-        self.makes_proxy |= w.makes_proxy.is_some();
-        self.any_handler |= w.makes_proxy == Some(true);
         let (made, closures, found) = (w.made, w.closures, w.found);
         self.out.plain.extend(w.addresses);
         self.walked.extend(w.walked.map(|w| (of, w)));
@@ -755,7 +752,9 @@ impl<'p, 't> Solver<'p, 't> {
             );
         }
         self.finish_traps();
-        self.out.arrays = self.array_views_throw() && self.yes.contains(&Node::Getter);
+        if self.yes.contains(&Node::Getter) {
+            self.out.arrays = ArrayTraps::new(self.traps, self.shapes, self.makes);
+        }
         self.out.records = !self.records.is_empty() && self.yes.contains(&Node::Getter);
         self.out.texts = self.yes.contains(&Node::Text);
         for d in self.out.plain.clone() {
