@@ -1,0 +1,28 @@
+hi 6869 aGk=
+hi hi hi hi:ok 104-105
+hi,,ok:hi hi,,ok,hi
+hex fbfe414243
+HEX fbfe414243
+base64 +/5BQkM=
+base64url -_5BQkM
+latin1 ûþABC
+binary ûþABC
+ascii {~ABC
+utf8 ��ABC
+UTF-8 ��ABC
+utf16le ﻻ䉁
+UTF-16LE ﻻ䉁
+ucs2 ﻻ䉁
+ucs-2 ﻻ䉁
+fe414243 fe41
+fbfe414243 AB
+true
+TypeError Unknown encoding: nope
+104,105 104,105 104,105 104,105 104,105
+2 true true
+1 ho false
+true false
+true
+TypeError
+2 c38500
+The value of "offset" is out of range. It must be >= 0 && <= 3. Received -1

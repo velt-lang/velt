@@ -6,6 +6,7 @@
 import { cold } from "velt/lang/intrinsics/decorators";
 import {
   anyIsList,
+  anyIsBuffer,
   anyIsPromise,
   anyMethodCalled,
   anyPromise,
@@ -135,6 +136,9 @@ export function anyPrimitivePlain(v: any, hint: string, at: string): any {
     return NaN;
   }
   if (Array.isArray(v)) {
+    if (anyIsBuffer(v)) {
+      return v.toString();
+    }
     return anyJoin(v, ",", at);
   }
   // A promise: its `valueOf()` is itself, its `toString()` `Object.prototype.toString`'s (#924).

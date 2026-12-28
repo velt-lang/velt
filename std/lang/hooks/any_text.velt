@@ -3,7 +3,7 @@
 // operand (`ToString` after `ToPrimitive`), and `xs.join(sep)` of an array held. Each takes the
 // call site its `TypeError`s name (`at`), which velt_vir's `track_caller` fills in.
 
-import { anyIsPromise } from "velt/lang/intrinsics";
+import { anyIsBuffer, anyIsPromise } from "velt/lang/intrinsics";
 import { anyNullProto } from "./class_object";
 
 /**
@@ -129,6 +129,9 @@ export function anyText(v: any, at: string): string {
     );
   }
   if (Array.isArray(v)) {
+    if (anyIsBuffer(v)) {
+      return v.toString();
+    }
     return anyJoin(v, ",", at);
   }
   // A promise has no own `toString`: `Object.prototype.toString`'s text (#924).
@@ -232,6 +235,12 @@ export function anyJoinSeen(v: any, sep: string, seen: any[], at: string): strin
       continue;
     }
     if (Array.isArray(x)) {
+      // The element's text uses Buffer.toString, but buf.join itself joins the numbers.
+      if (anyIsBuffer(x)) {
+        const text: string = x.toString();
+        out += text;
+        continue;
+      }
       if (!nested) {
         nested = true;
         seen.push(v);

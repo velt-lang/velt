@@ -5,7 +5,9 @@
 import { anyArg, anyComparatorError, anyFnArg, anyIntArg } from "./any_methods";
 import { anyJoin, anyString, anyText } from "./any_text";
 import { anySort } from "./any_array_sort";
-import { anyToKept, hookCall } from "velt/lang/intrinsics";
+import { anyBytes, anyToKept, hookCall } from "velt/lang/intrinsics";
+import { ViewBytes } from "velt/lang/bytes/view_bytes";
+import { VIEW_RANGE, VIEW_UINT8 } from "./keys";
 
 // Arrays: `T` is the element type of the array held; arguments are converted to it as
 // `x as T` converts them (a value of another type is a `TypeError`; a number for an integer `T`
@@ -326,6 +328,51 @@ export function anyArr_flatMap<T>(a: T[], args: any[]): any {
 export function anyArr_toString<T>(a: T[], args: any[]): any {
   const v: any = a;
   return anyJoin(v, ",", "");
+}
+
+/** Decode a Buffer held in an any with the same bounds and errors as a typed call. */
+export function anyBytes_toString(a: u8[], args: any[]): any {
+  const enc = anyArg(args, 0);
+  const start = anyArg(args, 1);
+  const end = anyArg(args, 2);
+  return a.toString(
+    enc === undefined ? undefined : anyString(enc, ""),
+    start === undefined ? undefined : +start,
+    end === undefined ? undefined : +end,
+  );
+}
+
+/** Write the complete UTF-8 characters that fit, starting at the given offset. */
+export function anyBytes_write(a: u8[], args: any[]): any {
+  const offset = anyArg(args, 1);
+  return a.write(anyArg(args, 0) as string, offset === undefined ? 0 : offset as number) as number;
+}
+
+/** Compare the bytes with another Buffer or the visible range of a Uint8Array. */
+export function anyBytes_equals(a: u8[], args: any[]): any {
+  const value = anyArg(args, 0);
+  const b = anyBytes(value);
+  if (b !== undefined) {
+    return equalBytes(a, b, 0, b.length);
+  }
+  // Don't pull in the typed array classes in a program that never names them.
+  if (value instanceof ViewBytes && value[VIEW_UINT8]()) {
+    const r = value[VIEW_RANGE]();
+    return equalBytes(a, r.bytes, r.start, r.end);
+  }
+  throw new TypeError('The "otherBuffer" argument must be an instance of Buffer or Uint8Array');
+}
+
+function equalBytes(a: u8[], b: u8[], start: usize, end: usize): bool {
+  if (a.length !== end - start) {
+    return false;
+  }
+  for (let i: usize = 0; i < a.length; i++) {
+    if (a[i] !== b[start + i]) {
+      return false;
+    }
+  }
+  return true;
 }
 
 // `Map` and `Set` methods whose own signature glue cannot call (a callback with a `throws` type
