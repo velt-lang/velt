@@ -637,8 +637,13 @@ impl Ctx<'_> {
                     let fit = match self.view_fit((h, o), (w, optional)) {
                         Some(fit) => fit,
                         // A field that always is there and may hold `undefined`
-                        // (`constructor(public p?: T)`) is as one that may be absent.
-                        None if wide && (optional || !o && !self.undefined_option(h)) => {
+                        // (`constructor(public p?: T)`) is as one that may be absent. What holds
+                        // anything is tested at each read, `undefined` too.
+                        None if wide
+                            && (optional
+                                || !o && !self.undefined_option(h)
+                                || self.dynamic(self.view_core(h)).is_some()) =>
+                        {
                             Fit::Wide(self.wide_fit(h, w, known)?)
                         }
                         None if wide => self.present_fit(h, w, known)?,

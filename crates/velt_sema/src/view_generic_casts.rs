@@ -233,16 +233,13 @@ impl Ctx<'_> {
         out
     }
 
-    /// Has an object of type `t`, or one within it, a field of one of the names `deleted` that is always
-    /// there, or is it an instance of a class, of which nothing is deleted?
+    /// Has an object of type `t` a field of one of the names `deleted` that is always there, or is it an
+    /// instance of a class, of which nothing is deleted? (An object within it is a pair of its own.)
     fn keeps_deleted(&mut self, t: TyId, deleted: &[String]) -> bool {
-        let mut has = |cx: &mut Ctx, x: TyId| {
-            cx.class_of(x).is_some()
-                || cx.literal_struct(x)
-                || (cx.view_fields(x).unwrap_or_default().iter())
-                    .any(|(name, _, optional)| !optional && deleted.contains(name))
-        };
-        holds_by(self, t, &mut has, &mut FxHashSet::default())
+        self.class_of(t).is_some()
+            || self.literal_struct(t)
+            || (self.view_fields(t).unwrap_or_default().iter())
+                .any(|(name, _, optional)| !optional && deleted.contains(name))
     }
 
     /// Has an object of type `t`, or one within it, a field `name`?

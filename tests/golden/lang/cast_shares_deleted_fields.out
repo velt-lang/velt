@@ -1,0 +1,7 @@
+deleted {} {}
+deleted through any {} {}
+call {"o":{"n":8}} {"o":{"n":8}}
+call {"o":{"n":7}} {"o":{"n":7}}
+call {"o":{"n":9}} {"o":{"n":9}}
+array [{"n":9},{"n":8}] [{"n":9},{"n":8}]
+class {"o":{"n":9}} {"o":{"n":9}}
