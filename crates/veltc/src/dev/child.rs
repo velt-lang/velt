@@ -52,7 +52,8 @@ impl Drop for Running {
 
 impl Running {
     /// Start `launch` with inherited stdio. On Windows the program joins the supervisor's job, so
-    /// it cannot outlive the supervisor (Unix: the terminal's process group does that).
+    /// it cannot outlive the supervisor (Unix: a host ends itself, `orphan`; an executable of `--exe`
+    /// ends with the terminal's process group).
     pub fn start(launch: &Launch) -> Result<Running, String> {
         let child = Command::new(&launch.program)
             .args(&launch.args)

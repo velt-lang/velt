@@ -10,7 +10,8 @@
 //! - [`child`], [`watch`]: process control and change detection (OS notifications, polling as
 //!   the fallback), shared with `velt test --watch` ([`test_watch`]);
 //! - `interrupt`: Ctrl-C, SIGTERM and friends let the supervisor stop the program and wait for
-//!   it before exiting; on Windows `job` also ties programs to the supervisor.
+//!   it before exiting; `orphan` ends a host whose supervisor was killed, and on Windows `job` ties
+//!   programs to the supervisor.
 
 mod calls_out;
 mod child;
@@ -27,6 +28,8 @@ mod interrupt;
 pub(crate) mod job;
 mod listeners;
 mod native;
+#[cfg(unix)]
+mod orphan;
 pub(crate) mod process_statics;
 mod supervisor;
 mod swap;
