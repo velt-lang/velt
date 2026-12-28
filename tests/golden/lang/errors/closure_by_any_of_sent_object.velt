@@ -169,9 +169,38 @@ async function fillLater(o: any, f: (a: number, b: string, c: string) => void) {
   o.later = f;
 }
 
+class PBuilt {
+  n = 0;
+  built: ((a: string, b: number, c: string) => void) | null = null;
+}
+
+class Maker {
+  constructor(o: any, f: (a: string, b: number, c: string) => void) {
+    o.built = f;
+  }
+}
+
+class PStat {
+  n = 0;
+  stat: ((a: number, b: number, c: string) => void) | null = null;
+}
+
+class Puts {
+  static put(o: any, f: (a: number, b: number, c: string) => void) {
+    o.stat = f;
+  }
+}
+
+class PViewed {
+  n = 0;
+  viewed: ((a: number, b: string, c: number) => void) | null = null;
+}
+
+type Viewed = { viewed: ((a: number, b: string, c: number) => void) | null };
+
 class PWritten {
   n = 0;
-  written: ((a: string, b: number, c: string) => void) | null = null;
+  written: ((a: boolean, b: string, c: string) => void) | null = null;
 }
 
 async function main() {
@@ -343,10 +372,38 @@ async function main() {
   }
 
   {
+    const p = new PBuilt();
+    const make: any = Maker;
+    new make(p, (a: string, b: number, c: string) => {
+      n += 1;
+    });
+    channel<PBuilt[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PStat();
+    const puts: any = Puts;
+    puts.put(p, (a: number, b: number, c: string) => {
+      n += 1;
+    });
+    channel<PStat[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PViewed();
+    const a: any = p;
+    a.viewed = (a: number, b: string, c: number) => {
+      n += 1;
+    };
+    const s = a as Viewed;
+    channel<Viewed[]>(1).trySend([s]);
+  }
+
+  {
     const p = new PWritten();
     p.written = null;
     const a: any = p;
-    a.written = (a: string, b: number, c: string) => {
+    a.written = (a: boolean, b: string, c: string) => {
       n += 1;
     };
     channel<PWritten[]>(1).trySend([p]);

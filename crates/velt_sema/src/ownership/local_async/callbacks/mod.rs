@@ -232,7 +232,7 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
         }
         reported.insert(c);
         let init = declaration(cx, g, c, cap);
-        let in_any = stored_in_any(g, c);
+        let in_any = stored_in_any(g, flags, c);
         report(cx, &name, cap_ty, at, call, init, (w, in_any));
     }
     reported

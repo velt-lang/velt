@@ -82,12 +82,16 @@ fn objects(cx: &Ctx, g: &Graph, below: &FxHashMap<DefId, Vec<DefId>>, n: usize) 
             }
             continue;
         }
-        // No object is in a parameter of a function nothing calls.
-        if never_called(cx, g, &g.nodes[m]) {
-            continue;
-        }
         let shown = match g.nodes[m] {
-            Node::Local(d, l) => !is_param(cx, d, l) || called_by_name(cx, d),
+            Node::Local(d, l) if is_param(cx, d, l) => {
+                let by_name = called_by_name(cx, d);
+                // No object is in a parameter of a function nothing calls.
+                if by_name && never_called(cx, g, &g.nodes[m]) {
+                    continue;
+                }
+                by_name
+            }
+            Node::Local(..) => true,
             Node::Ret(d) => called_by_name(cx, d),
             Node::UntypedCallee(_) => true,
             _ => false,

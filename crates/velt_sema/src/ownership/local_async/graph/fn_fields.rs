@@ -103,10 +103,11 @@ impl FnFields {
                 .map(|(_, &n)| n)
                 .collect(),
         };
-        if out.is_empty() {
+        if !self.nodes.contains_key(key) {
             out.extend(self.any_stores_in(key));
         }
         out.sort_unstable();
+        out.dedup();
         out
     }
 

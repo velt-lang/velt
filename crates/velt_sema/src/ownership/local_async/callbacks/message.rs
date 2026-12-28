@@ -263,27 +263,43 @@ fn fix(kind: Kind, t: &str, init: Option<&str>) -> String {
 /// A store in a field of an `any`: where, the field's name, and may it be one of any object?
 pub(super) type InAny = (Span, Option<String>, bool);
 
-/// Where the program stores closure `c` in a field of an `any`, if it does: the place, the field's name
-/// if it is known, and whether that may be a field of any object, as far as the graph shows.
-pub(super) fn stored_in_any(g: &Graph, c: DefId) -> Option<InAny> {
+/// Where the program stores closure `c` in a field of an `any`, if it does: the store in what
+/// crosses, as `flags` tell, or else the one that may be in any object. `None` where several are.
+pub(super) fn stored_in_any(g: &Graph, flags: &[u8], c: DefId) -> Option<InAny> {
     let lit = *g.ids.get(&Node::Lit(c))?;
-    (g.any_stores.iter().enumerate()).find_map(|(k, s)| {
-        let Node::UntypedCallee(call) = g.nodes[s.object] else {
-            return None;
-        };
-        let call = &g.untyped_calls[call as usize];
-        let (mut seen, mut work) = (FxHashSet::default(), vec![s.value]);
+    let holds = |n: usize| {
+        let (mut seen, mut work) = (FxHashSet::default(), vec![n]);
         while let Some(n) = work.pop() {
             if n == lit {
-                let any = g.fn_fields.in_any_object(k);
-                return (call.home == Home::Program).then(|| (call.span, s.key.clone(), any));
+                return true;
             }
             if seen.insert(n) {
                 work.extend(g.srcs[n].iter().map(|&(m, _)| m));
             }
         }
-        None
-    })
+        false
+    };
+    let stores = |crosses: bool| {
+        let found = (g.any_stores.iter().enumerate()).filter_map(|(k, s)| {
+            let any = g.fn_fields.in_any_object(k);
+            let fits = match crosses {
+                true => flags[s.value] & CROSSES != 0,
+                false => any,
+            };
+            let Node::UntypedCallee(call) = g.nodes[s.object] else {
+                return None;
+            };
+            let call = &g.untyped_calls[call as usize];
+            (fits && call.home == Home::Program && holds(s.value))
+                .then(|| (call.span, s.key.clone(), any))
+        });
+        found.collect::<Vec<InAny>>()
+    };
+    let mut found = stores(true);
+    if found.is_empty() {
+        found = stores(false);
+    }
+    (found.len() == 1).then(|| found.remove(0))
 }
 
 /// Says of an error for a closure stored in a field of an `any` where that is, and the way out where it
