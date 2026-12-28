@@ -1,0 +1,68 @@
+// A proxy cast to a class where it is made stands for one, whatever it is of: an error of its trap goes
+// to who asked for the read. A class of its own for each way.
+class Cast {
+  normals: number[] = [1, 2];
+  get faces(): number {
+    return this.normals.length;
+  }
+}
+class Made {
+  normals: number[] = [1, 2];
+  get faces(): number {
+    return this.normals.length;
+  }
+}
+class Listed {
+  normals: number[] = [1, 2];
+  get faces(): number {
+    return this.normals.length;
+  }
+}
+class Below {
+  normals: number[] = [1, 2];
+  get faces(): number {
+    return this.normals.length;
+  }
+}
+class Under extends Below {
+  b = 2;
+}
+
+// Read below: makes the objects of the classes, one of which has a static field.
+class Props {
+  static made = 0;
+  a = 1;
+}
+const props: any = new Props();
+console.log(props.constructor === Props);
+
+function trap(t: object, k: string | symbol, r: any): any {
+  if (k === "0" || k === "normals" || k === "faces") {
+    throw new RangeError("trap");
+  }
+  return Reflect.get(t, k, r);
+}
+
+function tried(way: string, f: () => number): void {
+  try {
+    console.log(way, f());
+  } catch (e) {
+    console.log(way, (e as Error).name);
+  }
+}
+
+function made<T>(): T {
+  return new Proxy({} as any, { get: trap }) as T;
+}
+
+const target: any = {};
+const cast = new Proxy(target, { get: trap }) as Cast;
+tried("cast", () => cast.faces);
+const generic = made<Made>();
+tried("made", () => generic.faces);
+const listed = [new Proxy({} as any, { get: trap })] as Listed[];
+tried("listed", () => listed[0]!.faces);
+const below = new Proxy(new Under(), { get: trap }) as any as Below;
+tried("below", () => below.faces);
+const own = [new Cast(), new Made(), new Listed(), new Below()];
+tried("own", () => own.reduce((n, h) => n + h.faces, 0));
