@@ -548,6 +548,12 @@ impl FnCx<'_, '_> {
             args: all,
         };
         let call = self.mk(kind, ck.ret, span);
+        let call = match name.as_str() {
+            "join" | "toString" if self.cx.scopes[self.cx.fn_info(def).module].is_std => {
+                self.param_list_text(call)
+            }
+            _ => call,
+        };
         let call = self.guarded_call(call, ck.guard);
         self.this_result(call, def, this_recv)
     }

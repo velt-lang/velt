@@ -1,0 +1,43 @@
+[object Object] [object Object] [object Object] [[object Object]]
+[object Object] [object Object] [object Object] [[object Object]]
+1,2,,,3 1,2,,,3 1,2,,,3 [1,2,,,3]
+1,2,,,3 1,2,,,3 1,2,,,3 [1,2,,,3]
+Error: oops Error: oops Error: oops [Error: oops]
+Error: oops Error: oops Error: oops [Error: oops]
+own own 4 [own]
+own own 4 [own]
+string string default [string]
+string string default [string]
+target target target [target]
+target target target [target]
+0 0 0 [0]
+0 0 0 [0]
+null null null []
+null null null []
+undefined undefined undefined []
+undefined undefined undefined []
+inside inside inside [inside]
+inside inside inside [inside]
+-123456789012345678901234567890 -123456789012345678901234567890 -123456789012345678901234567890 [-123456789012345678901234567890]
+-123456789012345678901234567890 -123456789012345678901234567890 -123456789012345678901234567890 [-123456789012345678901234567890]
+9/9 vs
+9,9 9,9 vsv
+item/item vs
+item,item item,item vsv
+7/7 vs
+7,7 7,7 vsv
+true true true true
+true true true true
+Symbol(s)
+true
+true
+true
+Symbol(s)
+true
+true
+true
+9n 9 9 9 [9/9]
+-9n -9 -9 -9 [-9/-9]
+null null null null [/]
+42 42 42 [42]
+fixed fixed fixed [fixed]
