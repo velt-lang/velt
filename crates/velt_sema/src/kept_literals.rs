@@ -322,7 +322,11 @@ fn between(
                 ));
             }
             if let (Body::Fn(was), Body::Fn(now)) = (was, f) {
-                if crate::ownership::literals_tell(cx, *d, was, now) {
+                let edited = new.iter().filter_map(|(d, b)| match b {
+                    Body::Fn(f) => Some((*d, f)),
+                    Body::Init(_) => None,
+                });
+                if crate::ownership::literals_tell(cx, *d, (was, now), edited) {
                     return Err(format!(
                         "`{}` gives a field the value it has, or no longer",
                         name(*d)

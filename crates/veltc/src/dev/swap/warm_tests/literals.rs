@@ -517,6 +517,26 @@ async function main() { console.log(await round()); }
         assert!(!matches!(out, Reload::Warm), "{to}: {out:?}");
     }
     assert_eq!(taken(src, &[("this.n = 5", "this.n = 6")]), [true]);
+    // Both in one save: they were the same and no longer are.
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let both = src
+        .replace("this.id = 1", "this.id = 2")
+        .replace("  c.id = 1", "  c.id = 3");
+    let out = d.reload(&[("main.velt", &both)]);
+    assert_eq!(d.literals, 0, "{out:?}");
+    assert!(!matches!(out, Reload::Warm), "{out:?}");
+    // What the field starts with in the class is no literal of a body.
+    let init = src.replace(
+        "id: number; constructor() { this.id = 1; this.n = 5; }",
+        "id: number = 1;",
+    );
+    let mut d = Differential::start(&[("main.velt", &init)]).expect("the program builds");
+    let out = d.reload(&[(
+        "main.velt",
+        &init.replace("id: number = 1", "id: number = 2"),
+    )]);
+    assert_eq!(d.literals, 0, "{out:?}");
+    assert!(!matches!(out, Reload::Warm), "{out:?}");
     // Nothing goes to a task: the values are the program's alone.
     let alone = src.replace("spawn(f(c))", "f(c)");
     let edits = [("  c.id = 1", "  c.id = 2"), ("this.id = 1", "this.id = 2")];

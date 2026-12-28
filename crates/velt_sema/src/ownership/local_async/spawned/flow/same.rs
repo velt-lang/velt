@@ -186,6 +186,15 @@ pub(in super::super) fn own_values(cx: &Ctx, d: DefId, b: &Block) -> Vec<bool> {
     at.iter().map(|s| same.contains(s)).collect()
 }
 
+/// Does `b` assign a literal to a field of the class with constructor `ctor`?
+pub(in super::super) fn sets_field_of(cx: &Ctx, ctor: DefId, b: &Block) -> bool {
+    let mut any = false;
+    each_set(b, &mut |place, _, _| {
+        any |= ctor_of(cx, place) == Some(ctor)
+    });
+    any
+}
+
 /// The constructor `ctor` was `was` and is `now`: is a literal that one of `bodies` assigns to a
 /// field of its class the value the field starts with in one of the two alone?
 pub(in super::super) fn starts_differ<'b>(
