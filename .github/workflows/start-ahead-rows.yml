@@ -1,0 +1,67 @@
+# A trial, never merged: what an edit costs in `velt dev` on Windows, before and after the version of an
+# edit of main starts ahead. Runs on a push of its own branch only.
+name: start-ahead-rows
+on:
+  push:
+    branches: [claude/start-ahead-rows-wip]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - side: base
+            sha: 31576a5463bb566198cb448eacee43d00dd7926b
+          - side: head
+            sha: a464dbd37344a67913087633def1de7e5543d56f
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+      - name: rust (pinned)
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustc -vV
+          clang="C:/Program Files/LLVM/bin/clang.exe"
+          echo "CC_wasm32_wasip1=$clang" >> "$GITHUB_ENV"
+          echo "CC_wasm32_unknown_unknown=$clang" >> "$GITHUB_ENV"
+      - name: package
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File scripts/package.ps1 -NoBundledLinker -NoArchive
+          exit $LASTEXITCODE
+      - name: what was made
+        shell: bash
+        run: |
+          ls dist
+          dist/velt-*/bin/velt.exe --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: velt-${{ matrix.side }}
+          path: dist/velt-*
+          if-no-files-found: error
+          retention-days: 7
+  measure:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a464dbd37344a67913087633def1de7e5543d56f
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/toolchains
+      - name: rows
+        shell: bash
+        run: |
+          base=$(dirname "$(dirname "$(find "$RUNNER_TEMP/toolchains/velt-base" -name velt.exe | head -n 1)")")
+          head=$(dirname "$(dirname "$(find "$RUNNER_TEMP/toolchains/velt-head" -name velt.exe | head -n 1)")")
+          "$base/bin/velt.exe" --version
+          "$head/bin/velt.exe" --version
+          "$head/bin/velt.exe" run bench/reload/restart_rows.velt "$base" "$head" 5 2>&1 | tee rows.txt
+          (echo '```'; cat rows.txt; echo '```') >> "$GITHUB_STEP_SUMMARY"
