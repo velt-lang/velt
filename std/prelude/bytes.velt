@@ -16,7 +16,6 @@ import { received, textEquals } from "velt/lang/bytes/text";
 import { copyOutOfRange, copyPosition } from "velt/lang/bytes/copy_args";
 import { byteLengthIn, textBytes, utf8Bytes } from "velt/lang/bytes/encodings";
 import { fillBytes, setBytes, writeUtf8 } from "velt/lang/bytes/copy";
-import { encodedText, isUtf8Name } from "velt/lang/bytes/encoded_text";
 import {
   bytesCopy,
   bytesCopyWithin,
@@ -359,11 +358,11 @@ extend Array<u8> {
     if (to <= from) {
       return "";
     }
-    if (encoding === undefined || encoding == "utf8" || isUtf8Name(encoding)) {
+    if (encoding === undefined || encoding == "utf8") {
       // By role, as `utf8Slice`.
       return hookCall("bytes_range_text", this, from, to);
     }
-    return encodedText(this, encoding, from, to);
+    return hookCall("bytes_encoded_text", this, encoding, from, to);
   }
 
   /**

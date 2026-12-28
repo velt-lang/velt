@@ -1,0 +1,12 @@
+/** Only the dependency uses an array view, methods through any and a named encoding. */
+export function show(name: string): string {
+  const values = [3, 1, 2];
+  return sorted(values) + " " + Buffer.from("abc").toString(name);
+}
+
+function sorted(value: any): string {
+  const xs = value as number[];
+  xs.sort((x, y) => x - y);
+  const joined: any = value.join("-");
+  return joined.replace("2", "two");
+}

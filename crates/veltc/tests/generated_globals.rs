@@ -1,4 +1,5 @@
-//! The std modules a program loads for a word its code says (std/prelude/global, `// load when`),
+//! The std modules small programs load, and those they load for a word their code says
+//! (std/prelude/global, `// load when`),
 //! in a program with a generated function (velt_loader `globals::LaterGlobals`): only those its
 //! modules or the code the generator really wrote mention.
 
@@ -38,10 +39,53 @@ fn output(mut cmd: std::process::Command) -> (String, String) {
 fn std_lines(dir: &Path, main: &str) -> u64 {
     std::fs::write(dir.join("main.velt"), main).unwrap();
     let (_, said) = velt(dir, &["check", "-v"], &[]);
+    lines_loaded(&said)
+}
+
+fn lines_loaded(said: &str) -> u64 {
     let line = said.lines().find(|l| l.ends_with(" std lines loaded"));
     let line = line.unwrap_or_else(|| panic!("no count: {said}"));
     let count = line.trim_start_matches("velt: ").split(' ').next();
     count.unwrap().parse().unwrap()
+}
+
+/// Compare one target everywhere, without a prepared unit whose files can stay unread.
+/// The ceilings allow two percent growth over the loaded lines beside each program.
+#[test]
+fn small_programs_load_only_the_std_modules_they_need() {
+    let tmp = test_dir::TestDir::new();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let bench = root.join("bench/build/programs");
+    let regex = tmp.path().join("regex.velt");
+    std::fs::write(&regex, "console.log(/ab+c/.test(\"abbbc\"));\n").unwrap();
+    for (program, baseline) in [
+        (bench.join("hello.velt"), 26_569),
+        (bench.join("sync_fs.velt"), 41_710),
+        (bench.join("async_fs.velt"), 77_693),
+        (regex, 50_771),
+        (root.join("examples/http_hello.velt"), 142_374),
+    ] {
+        let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["check", "-v", "--target", "x86_64-unknown-linux-gnu"])
+            .arg(&program)
+            .current_dir(tmp.path())
+            .env("VELT_HOME", tmp.path().join("home"))
+            .env("VELT_BUILD_CACHE", "off")
+            .env("VELT_UNITS", "off")
+            .env("VELT_PREBUILT_HOOKS", "0")
+            .env_remove("VELT_EAGER_STD")
+            .env_remove("VELT_CHECK_ALL_STD");
+        let (_, said) = output(cmd);
+        let count = lines_loaded(&said);
+        let limit = baseline * 102 / 100;
+        assert!(
+            count <= limit,
+            "{} loaded {count} lines of std (limit {limit}). Check the new imports from \
+             std/prelude/index.velt and std/lang/hooks/index.velt, then follow the program's \
+             imports. Use velt check -v with VELT_UNITS=off to measure each change.",
+            program.display()
+        );
+    }
 }
 
 /// A database client with typed rows declares generated functions, which a program that only
