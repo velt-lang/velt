@@ -290,8 +290,9 @@ impl FnLower<'_, '_> {
     /// `this` for the standard library's method `def` on the value of type `ty` that `data`
     /// holds: a share when the method keeps it (passes it on as an `any`), else borrowed.
     fn builtin_this(&mut self, data: vir::Local, ty: TyId, def: DefId) -> Operand {
-        // (`invoke_ready` shares a class's object itself.)
-        if self.cx.fn_def(def).params[0].mode != PassMode::Owned || self.cx.is_class(ty) {
+        let this = &self.cx.fn_def(def).params[0];
+        // (`invoke_ready` shares one that the parameter's type says is a class's object itself.)
+        if this.mode != PassMode::Owned || self.cx.is_class(this.ty) {
             return self.any_this(data, ty);
         }
         let vp = self.any_value_place(data, ty);
