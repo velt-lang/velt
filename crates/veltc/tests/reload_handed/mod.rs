@@ -71,15 +71,49 @@ impl Case {
 }
 
 /// Edits of `main`, one after another: each version is the one the process before it built, and is found to
-/// be what its sources give. From a build cache without std's hook library, which is linked meanwhile: the
-/// versions keep to what the first one was built with.
+/// be what its sources give. Started twice with one build cache: the first time std's hook library is linked
+/// while the program runs, so that its versions keep std's hooks compiled in though the library is there
+/// from the second on; the second time they all have it.
 #[test]
 fn a_restart_runs_what_the_last_process_built() {
-    let cache = TestDir::new();
-    let cache = cache.path().to_string_lossy().into_owned();
-    let case = Case::start(&program("", "one", ""), &[("VELT_BUILD_CACHE", &cache)]);
+    let dir = TestDir::new();
+    let cache = dir.path().join("cache").to_string_lossy().into_owned();
+    std::fs::write(dir.path().join("fill.velt"), "console.log(\"filled\");\n").unwrap();
+    // The objects the library is linked from.
+    let filled = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "fill.velt"])
+        .current_dir(dir.path())
+        .env("VELT_BUILD_CACHE", &cache)
+        .env("VELT_PREBUILT_HOOKS", "fill")
+        .output()
+        .expect("velt runs");
+    assert!(filled.status.success(), "{filled:?}");
+    for has_library in [false, true] {
+        let case = Case::start(&program("", "one", ""), &[("VELT_BUILD_CACHE", &cache)]);
+        let first = Mark::default();
+        if !has_library {
+            case.says(first, "hook library is linked and open");
+        }
+        let compiled_in = case.said(first, "hook modules are compiled in") > 0;
+        assert_eq!(
+            compiled_in,
+            !has_library,
+            "{:?}",
+            case.dev.stderr_since(first)
+        );
+        edits_are_handed_over(&case);
+    }
+}
+
+const ROW: &str = "type Row = { n: number };\n";
+
+fn edits_are_handed_over(case: &Case) {
+    // (With code a generator writes, for the type's JSON.)
+    let row = "  console.log(JSON.parse<Row>(`{\"n\":7}`).n);\n";
+    let mark = case.save("main.velt", &program(ROW, "json", row));
+    case.says(mark, CHECKED);
     for text in ["two", "three", "four"] {
-        let mark = case.save("main.velt", &program("", text, ""));
+        let mark = case.save("main.velt", &program(ROW, text, row));
         case.says(mark, RESTARTED);
         assert_eq!(
             case.said(mark, RUNS),
@@ -91,7 +125,7 @@ fn a_restart_runs_what_the_last_process_built() {
         case.says(mark, CHECKED);
     }
     // From the check it made, the last one swaps a body, and restarts for a class and `main`.
-    let own = program("", "four", "").replace("own1", "own2");
+    let own = program(ROW, "four", row).replace("own1", "own2");
     let mark = case.save("main.velt", &own);
     case.says(mark, "velt dev: hot-swapped 1 ");
     case.prints(mark, "own2 part1");

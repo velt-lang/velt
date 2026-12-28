@@ -20,7 +20,7 @@ use velt_vir::CountedSeed;
 
 use super::handover::ReadFile;
 use super::watch::contents_hash;
-use crate::driver::{self, HookLibrary, Session};
+use crate::driver::{self, HookLibrary};
 
 /// `off`: every restart builds the program again.
 pub const HANDS_ENV: &str = "VELT_DEV_HANDS";
@@ -40,7 +40,7 @@ pub struct Handed {
     pub files: Vec<ReadFile>,
     /// The program's own files among them, by which an edit is told from another.
     pub own: Vec<PathBuf>,
-    /// What its generators read (`Session::generator_inputs`).
+    /// What its generators read (`driver::Session::generator_inputs`).
     pub generators: Vec<String>,
 }
 
@@ -96,15 +96,15 @@ pub fn refused(c: bool) -> Option<&'static str> {
     }
 }
 
-/// `program`, the version `sess` built, for the process that will run it.
+/// `program`, a version this process built, for the process that will run it.
 pub fn written(
-    sess: &Session,
     program: &Program,
     seed: &CountedSeed,
     closures: &ClosureNames,
     library: Option<&HookLibrary>,
     files: &[ReadFile],
     own: Vec<PathBuf>,
+    generators: &[String],
 ) -> Vec<u8> {
     let mut rest = vec![];
     let out = &mut rest;
@@ -127,7 +127,7 @@ pub fn written(
         chunks::list(out, f.contents.iter(), |out, h| chunks::number(out, *h));
     });
     chunks::list(out, own.iter(), |out, p| path(out, p));
-    chunks::list(out, sess.generator_inputs.iter(), |out, s| text(out, s));
+    chunks::list(out, generators.iter(), |out, s| text(out, s));
     chunks::put(out, &codec::encode(program));
     let mut all = Vec::with_capacity(rest.len() + 128);
     text(&mut all, compiler());

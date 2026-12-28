@@ -263,6 +263,7 @@ fn running(source: &str) -> (DevSession, super::Carried) {
         dev_program: None,
         ahead: Default::default(),
         library: None,
+        generators: vec![],
         known: true,
         unlike: false,
         handed: None,
