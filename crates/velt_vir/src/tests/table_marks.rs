@@ -52,14 +52,18 @@ fn a_type_held_as_any_after_a_cast_to_it_has_its_table() {
 fn arrays(made: &str) -> String {
     format!(
         r#"interface Mesh {{ positions: f32[]; name: string }}
-type Make = (xs: f32[]) => Mesh;
+class Shape {{
+  n: number;
+  constructor(n: number) {{ this.n = n; }}
+}}
+type Make = (xs: f32[]) => Shape;
 function sum(xs: f32[]): number {{
   let s = 0;
   for (let i = 0; i < xs.length; i++) s += xs[i];
   return s;
 }}
 const mesh: Mesh = {{ positions: [1, 2, 3], name: "m" }};
-const table: any = {{ a: 1 }};
+const table: any = {{ a: () => 1 }};
 {made}
 console.log(sum(mesh.positions));
 "#
@@ -81,9 +85,13 @@ fn views(src: &str) -> (bool, String) {
 #[test]
 fn a_function_type_only_cast_to_converts_no_arguments() {
     let (made, out) = views(&arrays(
-        "const make = table.b as Make | undefined;\nconsole.log(make === undefined);",
+        r#"if (typeof table.b === "function") {
+  const make = table.b as Make;
+  console.log(make([1]).n);
+}
+console.log(table.a());"#,
     ));
-    assert_eq!(out, "true\n6\n");
+    assert_eq!(out, "1\n6\n");
     assert!(
         !made,
         "a `f32[]` may be a view, though nothing converts one"
