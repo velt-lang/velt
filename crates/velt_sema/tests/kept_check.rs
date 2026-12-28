@@ -178,6 +178,7 @@ fn canonical(mut p: Box<velt_sema::hir::Program>) -> String {
     sorted!(
         anon_shapes,
         union_shapes,
+        union_templates,
         fn_shapes,
         type_ops,
         throwing_ops,

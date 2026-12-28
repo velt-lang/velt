@@ -29,6 +29,9 @@ pub(crate) fn analyze(
         generated_phase(cx);
         // What the phase demanded last; nothing when it had no generated code to check.
         cx.for_reload.kept_demand = cx.gen.binding.last_found.clone();
+        // A body edit starts from this copy. Give lowering's union templates their
+        // definitions now so a new closure cannot take one of their numbers.
+        cx.union_templates();
         kept::stash(cx);
         analyze_after_phase(cx);
     } else {
