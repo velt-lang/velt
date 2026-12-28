@@ -31,7 +31,7 @@ mod order;
 #[path = "module_state_reach.rs"]
 mod reach;
 
-use crate::replaced_holders::implicit::Implicit;
+use crate::replaced_holders::implicit::{Implicit, Runs};
 use facts::Facts;
 pub(crate) use facts::StateFacts;
 use reach::{propagate, vars_reached, via};
@@ -605,8 +605,9 @@ fn add_unnamed(cx: &Ctx, im: &Implicit, facts: &mut FxHashMap<DefId, Facts>) {
         let mut hooks: Vec<DefId> = vec![];
         // Most types reach none, and all with a type parameter reach the same.
         let mut lists: Vec<Rc<[DefId]>> = vec![];
-        for &t in &f.tys {
-            let of = im.hooks_reached(cx, t);
+        let used = f.tys.iter().map(|t| (*t, Runs::InUse));
+        for (t, runs) in used.chain(f.ends.iter().map(|t| (*t, Runs::AtEnd))) {
+            let of = im.hooks_reached(cx, t, runs);
             if !of.is_empty() && !lists.iter().any(|l| Rc::ptr_eq(l, &of)) {
                 hooks.extend(of.iter());
                 lists.push(of);

@@ -20,7 +20,7 @@ use crate::body::lazy_std;
 use crate::ctx::Ctx;
 use crate::defs::{is_setter_key, DefInfo};
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic as I, Lit, TyId, TyKind};
-use crate::replaced_holders::implicit::Implicit;
+use crate::replaced_holders::implicit::{Implicit, Runs};
 use crate::units::kind;
 
 /// Written as text, and as JSON: bits of [`Hidden::writes`].
@@ -137,7 +137,7 @@ impl Hidden {
             }
             // What a weak map drops is not written.
             let im = (self.implicit).get_or_init(|| Implicit::new(cx, vec![]));
-            let hooks = im.hooks_reached(cx, of.ty);
+            let hooks = im.hooks_reached(cx, of.ty, Runs::InUse);
             let run = |d: &DefId| names.iter().any(|n| self.named(cx, n).contains(d));
             out.extend(hooks.iter().copied().filter(run).map(|d| (d, i)));
         }

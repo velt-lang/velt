@@ -1,0 +1,45 @@
+// A function passed to a lock's `with`, `read` or `write` that reads a value with a dispose, or one that
+// holds such a value: whoever made the function, or gave it the value, holds it until the lock is free
+// again. So no dispose runs under the lock, and what the dispose does with module state is no matter.
+let closed = 0;
+
+class Pen {
+  color: number = 3;
+  [Symbol.dispose](): void {
+    closed += 1;
+  }
+}
+
+class Window {
+  fullScreen: boolean = false;
+  pens: Pen[] = [new Pen()];
+  size(): number {
+    return this.pens.length;
+  }
+}
+
+function each(f: (win: Window) => void): void {
+  f(new Window());
+}
+
+function colorOf(win: Window, k: number): number {
+  const at = k + 1;
+  return win.pens[k].color + at;
+}
+
+function main() {
+  const own = new Mutex<string[]>([]);
+  const other = new RwLock<number[]>([1, 2]);
+  each((win) => {
+    own.with((l) => {
+      l.push(`${win.fullScreen}`);
+    });
+    own.with((l) => l.push(`${win.size()} ${colorOf(win, 0)}`));
+    const n = other.read((xs) => xs.length + win.pens[0].color);
+    other.write((xs) => {
+      xs.push(n + win.pens.length);
+    });
+    console.log("before", closed);
+  });
+  console.log(own.with((l) => l.join(",")), other.read((xs) => xs.join(",")));
+}

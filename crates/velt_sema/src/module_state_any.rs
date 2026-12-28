@@ -192,6 +192,7 @@ pub(super) fn note_any_uses(
         if known.any_dynamic(f.tys.iter().copied()) {
             // An `unknown` holds what an `any` does.
             f.tys.insert(any);
+            f.ends.insert(any);
             names.extend(UNSAID);
             let listed = known.any_dynamic(u.to_std.iter().copied());
             let way = (u.reads || listed, u.writes, u.calls);

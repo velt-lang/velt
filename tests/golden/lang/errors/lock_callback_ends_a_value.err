@@ -1,0 +1,5 @@
+lock_callback_ends_a_value.velt:23:12: error: the function passed to `with` may use module state: it uses `closed` (through `Pen.[Symbol.dispose]`)
+lock_callback_ends_a_value.velt:27:12: error: the function passed to `with` may use module state: it uses `closed` (through `Pen.[Symbol.dispose]`)
+lock_callback_ends_a_value.velt:31:12: error: the function passed to `with` may use module state: it uses `closed` (through `Pen.[Symbol.dispose]`)
+lock_callback_ends_a_value.velt:35:12: error: the function passed to `with` may use module state: it uses `closed` (through `Pen.[Symbol.dispose]`)
+lock_callback_ends_a_value.velt:39:12: error: the function passed to `with` may use module state: it uses `closed` (through `Pen.[Symbol.dispose]`)

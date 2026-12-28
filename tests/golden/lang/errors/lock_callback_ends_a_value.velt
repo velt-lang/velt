@@ -1,0 +1,44 @@
+// A value whose last holder can end while a lock is held: its dispose would run under the lock.
+let closed = 0;
+
+class Pen {
+  color: number = 3;
+  [Symbol.dispose](): void {
+    closed += 1;
+  }
+}
+
+class Box {
+  pen: Pen = new Pen();
+}
+
+function replaced(box: Box): void {
+  box.pen = new Pen();
+}
+
+function main() {
+  const own = new Mutex<number[]>([]);
+  const pens = [new Pen(), new Pen()];
+  const box = new Box();
+  own.with((l) => {
+    const made = new Pen();
+    l.push(made.color);
+  });
+  own.with((l) => {
+    pens.pop();
+    l.push(pens.length);
+  });
+  own.with((l) => {
+    pens.length = 0;
+    l.push(1);
+  });
+  own.with((l) => {
+    replaced(box);
+    l.push(2);
+  });
+  own.with((l) => {
+    const last = box.pen;
+    l.push(last.color);
+  });
+  console.log(closed);
+}
