@@ -10,6 +10,7 @@ import { mkdirSync, renameSync } from "velt/fs";
 import { platform } from "velt/os";
 import { join } from "velt/path";
 import { execSync } from "velt/process/child";
+import { machineArch } from "#machine-arch";
 import { readTree } from "../extract/extract";
 import { Limits } from "../extract/limits";
 import { writeInto } from "../extract/write";
@@ -18,7 +19,7 @@ import { isFile } from "../files/kind";
 import { fromHost } from "../files/paths";
 import { HttpLimits } from "../http/limits";
 import { VpmError } from "../vpm_error";
-import { EXE_SUFFIX, exitStatus, hostArch } from "./host";
+import { EXE_SUFFIX, exitStatus } from "./host";
 import { unixNow } from "./index_trust";
 import { discardTree } from "./read_only";
 import { downloadFile, sha256Of } from "./release_file";
@@ -45,10 +46,14 @@ const MAX_ARCHIVE: i64 = 256 * 1024 * 1024;
 
 const ZIG = `zig${EXE_SUFFIX}`;
 
-/** This machine as zig names hosts. */
+/**
+ * This machine as zig names hosts: by its own processor, also where this program is the x86_64 build on
+ * an arm64 Windows. An emulated zig there stood still at its start now and then (#7396).
+ * crates/velt_toolchain/src/zig.rs looks for the same one.
+ */
 function hostName(): string {
   const os = platform();
-  return `${hostArch()}-${os == "darwin" ? "macos" : os == "win32" ? "windows" : os}`;
+  return `${machineArch()}-${os == "darwin" ? "macos" : os == "win32" ? "windows" : os}`;
 }
 
 /** The SHA-256 of zig's archive for `host`, or null when zig has no release for it. */
