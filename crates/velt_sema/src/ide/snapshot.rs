@@ -13,9 +13,11 @@ use super::{effects, members, Analysis, JsxTags};
 use crate::ctx::{Ctx, Item};
 use crate::defs::{DefInfo, FnKind};
 use crate::hir::{DefId, TyKind};
+use crate::module_destructure::HIDDEN;
 
 pub(super) fn build(mut cx: Ctx) -> Analysis {
     declarations(&mut cx);
+    forget_hidden(&mut cx);
     let raw_members = members::collect(&mut cx);
     let mut rec = *cx.ide.take().unwrap_or_default();
     let no_generics = rec
@@ -166,7 +168,8 @@ fn sorted_items<'a>(
     // as a type (`crate::type_meanings`), are listed by the name itself; uses resolve to them
     // through `refs`.
     let mut out: Vec<(String, DefRef)> = items
-        .filter(|(n, _)| !crate::type_meanings::is_marked_key(n))
+        // Nor a constant the check made for a pattern (`crate::module_destructure`).
+        .filter(|(n, _)| !crate::type_meanings::is_marked_key(n) && !n.starts_with('<'))
         .filter_map(|(n, it)| Some((n.clone(), resolve(&Target::of_item(*it))?)))
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
@@ -203,6 +206,53 @@ fn def_types(
         }
     }
     out
+}
+
+/// What the check recorded of a pattern at the top of a module is what it made of it
+/// (`crate::module_destructure`): a constant without a name, and in its value the pattern once more, with
+/// locals. The names in the pattern are the module's.
+fn forget_hidden(cx: &mut Ctx) {
+    let hidden = |g: &DefInfo| matches!(g, DefInfo::Global(g) if g.name.starts_with(HIDDEN));
+    let found = |cx: &Ctx, is: &dyn Fn(&DefInfo) -> bool| -> Vec<(usize, Span)> {
+        let all = cx.info.iter().enumerate().filter(|(_, d)| is(d));
+        all.map(|(i, _)| (i, cx.def_spans[i])).collect()
+    };
+    let patterns = found(cx, &hidden);
+    if patterns.is_empty() || cx.ide.is_none() {
+        return;
+    }
+    let inside = |s: Span| {
+        let holds = |p: Span| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi;
+        patterns.iter().any(|(_, p)| holds(*p))
+    };
+    let names = found(cx, &|d| matches!(d, DefInfo::Global(_)) && !hidden(d));
+    let names: FxHashMap<Span, usize> = (names.into_iter())
+        .filter(|(_, s)| inside(*s))
+        .map(|(i, s)| (s, i))
+        .collect();
+    let shown = |at: Option<Span>, t: &Target| match (t, at.and_then(|at| names.get(&at))) {
+        (Target::Local(l), name) => name.is_none() && !inside(l.decl),
+        (Target::Def(d), None) => patterns.iter().all(|(i, _)| *i != d.0 as usize),
+        (Target::Def(d), Some(name)) => *name == d.0 as usize,
+        (_, name) => name.is_none(),
+    };
+    if let Some(r) = &mut cx.ide {
+        r.refs.retain(|(at, t)| shown(Some(*at), t));
+        r.scopes.retain(|e| shown(None, &e.target));
+    }
+}
+
+/// The later declarations of an interface name the one the check made of them all
+/// (`crate::interface_merge`). `modules`: the program before that.
+pub(super) fn name_later_parts(cx: &mut Ctx, modules: &[crate::SourceModule]) {
+    let mut refs = vec![];
+    for (span, m, name) in crate::interface_merge::later_names(modules) {
+        let item = cx.scopes.get(m).and_then(|s| s.items.get(&name)).copied();
+        refs.extend(item.map(|item| (span, Target::of_item(item))));
+    }
+    if let Some(r) = &mut cx.ide {
+        r.refs.extend(refs);
+    }
 }
 
 /// Every declaration names itself: items, members, variants, aliases.

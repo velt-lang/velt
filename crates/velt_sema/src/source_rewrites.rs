@@ -158,8 +158,12 @@ impl Rewritten {
 
     /// The modules `call_sigs` reads std's function names from (`units::std_facts::of`).
     pub(crate) fn call_sigs_input<'a>(&'a self, input: &'a [SourceModule]) -> &'a [SourceModule] {
-        (self.merged.as_deref())
-            .or(self.flat.as_deref())
+        (self.merged.as_deref()).unwrap_or_else(|| self.before_merge(input))
+    }
+
+    /// The modules in which an interface may still have more than one declaration.
+    pub(crate) fn before_merge<'a>(&'a self, input: &'a [SourceModule]) -> &'a [SourceModule] {
+        (self.flat.as_deref())
             .or(self.destructured.as_deref())
             .or(self.asserted.modules.as_deref())
             .or(self.chunks.modules.as_deref())

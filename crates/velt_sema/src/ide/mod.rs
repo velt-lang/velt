@@ -115,6 +115,8 @@ fn check_on_current_thread(
         known: None,
         same: None,
     });
+    // `VELT_SEMA_TIMINGS`: as a check of a build says.
+    crate::timings::start();
     // As in `crate::check_with`: script variables module state refused move into `main`.
     let mut analysis = crate::script_locals::check(modules, root, |m| {
         crate::class_views::check(m, |m| {
@@ -123,6 +125,7 @@ fn check_on_current_thread(
         })
     });
     analysis.late_refused = kept.take_late_refused();
+    crate::timings::finish();
     analysis
 }
 
@@ -136,14 +139,17 @@ fn analyze(
 ) -> (Analysis, bool, crate::script_locals::Refused) {
     // The program `velt check` checks.
     let rewritten = crate::source_rewrites::of(modules, root, None);
-    let modules = rewritten.modules(modules);
+    let input = modules;
+    let modules = rewritten.modules(input);
     // The array literals that keep their literal types (`crate::body::kept_literals`).
     let kept = std::cell::RefCell::new(crate::body::kept_literals::Kept::default());
     let strict_catches = std::cell::Cell::new(false);
     let no_fn_keeps = std::cell::Cell::new(false);
     // The types of the class fields without one (`crate::field_inference`).
     let fields = std::cell::RefCell::new(crate::field_inference::Found::default());
+    let begun = crate::timings::Rounds::default();
     let one_cx = |held_borrows: bool, seeds: &crate::throws::FnTypeSeeds, last: bool| {
+        begun.start("round: editor");
         let mut cx = crate::ctx::Ctx::new(modules, root.min(modules.len().saturating_sub(1)));
         cx.fn_sites = crate::throws::FnSites::new(seeds.clone(), last);
         cx.stack_budget = stack_budget;
@@ -234,6 +240,9 @@ fn analyze(
     if let Some(c) = &rewritten.copied {
         let renamed = c.renamed.iter().cloned().collect();
         crate::param_copies::source_names(&mut cx.diags, &renamed);
+    }
+    if rewritten.merged.is_some() {
+        snapshot::name_later_parts(&mut cx, rewritten.before_merge(input));
     }
     (snapshot::build(cx), retried, refused)
 }
