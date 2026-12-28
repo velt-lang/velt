@@ -52,7 +52,7 @@
 /** First index capacity once a map receives its first entry. */
 export const INITIAL_SLOTS: usize = 8;
 
-/** How many keys `[MAP_NEAR]` compares before a lookup by the hash is the better way. */
+/** Up to how many keys `[MAP_PLACE]` compares them all: more are looked up by the hash. */
 export const NEAR_KEYS: usize = 8;
 
 /** Dead entries tolerated before `delete` considers compacting. */

@@ -20,6 +20,7 @@ import {
   MAP_ADDED,
   MAP_AT,
   MAP_IS_MARKED,
+  MAP_PLACE,
   MAP_LIVE_POSITIONS,
   MAP_MARK,
 } from "velt/lang/hooks/keys";
@@ -77,6 +78,7 @@ import {
   RECORD_MAP,
   RECORD_MARK_NULL_PROTO,
   RECORD_PERM,
+  RECORD_PLACE,
   RECORD_POSITIONS,
   RECORD_PUT_SYM,
   RECORD_SET,
@@ -152,6 +154,18 @@ export class Record<K, V> {
       return recordShapedGet(this, key);
     }
     return this.entries != null ? this.entries.get(key) : undefined;
+  }
+
+  /**
+   * The position in `entries` of the entry `key`; `-1` where the record has none and inherits no
+   * member of that name, `-2` where the entries don't tell: a view's, a shaped record's.
+   */
+  [RECORD_PLACE](key: K): i64 {
+    if (recordViewIs(this) || recordShapedIs(this)) {
+      return -2;
+    }
+    const e = this.entries != null ? this.entries[MAP_PLACE](key) : -1;
+    return e < 0 && objectPrototypeKey(String(key)) ? -2 : e;
   }
 
   /** The symbol key `key` set to `value` (a spread's copy; the table made by the first). */

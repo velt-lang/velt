@@ -3,17 +3,17 @@
 //! `[RECORD_GET]`, called directly. The `get` of a proxy (`Glue::ProxyGet`) gives the same, by way
 //! of an `any` key and an `any` value.
 //!
-//! `v.f` where the record is of `any`s, as `JSON.parse` makes them (`r as { f: number }`): such an
-//! object has few keys, so its first ones are compared with the field's name in order (the map's
-//! `[MAP_NEAR]`, once for the program in `Glue::RecordNear`), without a hash, and where the value is
-//! exactly of the field's type it is read in place. Any other key or value is the `get`'s. Nothing is
-//! remembered from one read to the next, so no read writes.
+//! `v.f` where the record is of `any`s, as `JSON.parse` makes them (`r as { f: number }`): the entry is
+//! found by its key alone (the record's `[RECORD_PLACE]`, once for the program in `Glue::RecordNear`),
+//! and where the value is exactly of the field's type, or the nothing it may be, it is read in place.
+//! Any other value is the `get`'s. Nothing is remembered from one read to the next, so no read
+//! writes.
 
-use velt_sema::hir::{TyId, TyKind};
+use velt_sema::hir::{Nothing, TyId, TyKind};
 
-use super::glue::Glue;
+use super::any::{TAG_NULL, TAG_UNDEFINED};
+use super::glue::{Glue, VtableKey};
 use super::operand::proj;
-use super::record_view::VIEW_FIELD;
 use super::{cint, FnLower, Work};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -95,8 +95,9 @@ impl FnLower<'_, '_> {
     }
 
     /// In the glue of a read through a proxy (`proxy`, untagged) of the member whose name is at `key`,
-    /// into `out`: where it is a view of a record as `JSON.parse` makes them, one of its first keys and
-    /// a value of exactly the type `fty` (a `T` of a `T | null`), that value and the return of `hit`. Anything else goes on.
+    /// into `out`: where it is a view of a record as `JSON.parse` makes them and the entry's value
+    /// exactly of the type `fty` (of a `T | null`: a `T`, or the nothing), that value and the return of
+    /// `hit`. Anything else goes on.
     pub(super) fn near_read(
         &mut self,
         [proxy, key, out]: [vir::Local; 3],
@@ -124,15 +125,35 @@ impl FnLower<'_, '_> {
         let [data, desc] = [0, 1].map(|i| Operand::Copy(proj(&target, Proj::Field(i))));
         let key = Operand::Copy(Place::local(key));
         let Some(at) = self.record_near((&data, &desc), key) else {
-            super::ice("a record viewed that has no first keys");
+            super::ice("a record viewed that finds no entry");
         };
         let found = self.non_null(Operand::Copy(Place::local(at)));
         self.when(found, other);
         let any = self.cx.any_ty();
         let held = self.deref_param(at, any);
         let desc = Operand::Copy(proj(&held, Proj::Field(1)));
-        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, table));
-        self.when(is, other);
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), table));
+        let to = self.deref_param(out, fty);
+        let (own, nothing) = (self.new_block(), self.new_block());
+        self.branch(is, own, nothing);
+        self.switch_to(nothing);
+        if let TyKind::Option(_, n) = self.cx.kind(fty) {
+            let tag = self.any_tag_of(desc);
+            let (op, last) = match (n.has_null(), n.has_undefined()) {
+                (true, true) => (BinOp::Le, TAG_NULL),
+                (true, _) => (BinOp::Eq, TAG_NULL),
+                _ => (BinOp::Eq, TAG_UNDEFINED),
+            };
+            let is = Rvalue::Binary(op, tag, cint(last as i128, Ty::U64));
+            let is = self.rvalue_temp(Ty::Bool, is);
+            self.when(is, other);
+            let none = self.none_value(fty);
+            self.assign(to.clone(), Rvalue::Use(none));
+            self.terminate(Terminator::Return(hit.clone()));
+        } else {
+            self.goto(other);
+        }
+        self.switch_to(own);
         let vt = self.cx.ty(of);
         let data = self.operand_place(Operand::Copy(proj(&held, Proj::Field(0))), Ty::Ptr);
         let mut value = proj(&data, Proj::Deref(vt));
@@ -146,7 +167,6 @@ impl FnLower<'_, '_> {
         if of != fty {
             value = self.some_of(fty, value);
         }
-        let to = self.deref_param(out, fty);
         self.assign(to, Rvalue::Use(value));
         self.terminate(Terminator::Return(hit));
         self.switch_to(other);
@@ -166,8 +186,8 @@ impl FnLower<'_, '_> {
     }
 
     /// Where the value of the key whose text is at `key` lies, of the object an `any` (`data`, `desc`)
-    /// holds: null unless it is a record and the key one of its first. `None` in a program that views
-    /// none.
+    /// holds, an `undefined` where the record has no such key: null where the entries of a record don't
+    /// tell. `None` in a program that views none.
     pub(super) fn record_near(
         &mut self,
         (data, desc): (&Operand, &Operand),
@@ -181,6 +201,26 @@ impl FnLower<'_, '_> {
         Some(at)
     }
 
+    /// The address of an `undefined` held as an `any`, which nothing writes.
+    fn undefined_static(&mut self) -> Operand {
+        let bool_ = self.cx.intern(TyKind::Bool);
+        let t = self.cx.intern(TyKind::Option(bool_, Nothing::Undefined));
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
+        let data = vir::Const::Static(self.cx.undefined_box());
+        let Operand::Const(table, _) = self.vtable_addr(VtableKey::Impl(imp, t)) else {
+            super::ice("a table that is no constant")
+        };
+        let id = vir::StaticId(self.cx.statics.len() as u32);
+        self.cx.statics.push(vir::StaticData {
+            bytes: vec![0; 16],
+            align: 8,
+            relocs: vec![(0, data), (8, table)],
+            mutable: None,
+            ..Default::default()
+        });
+        Operand::Const(vir::Const::Static(id), Ty::Ptr)
+    }
+
     /// `Glue::RecordNear` of the record type `rec`: [`Self::record_near`].
     pub(super) fn record_near_glue(&mut self, [data, desc, key]: [vir::Local; 3], rec: TyId) {
         let none = self.new_block();
@@ -191,28 +231,25 @@ impl FnLower<'_, '_> {
         self.when(is, none);
         let this = self.any_this(data, rec);
         let r = self.place_of(this, rec);
-        // The keys of one that is a view itself, or shaped, are not in its map (record_shaped.rs).
-        let word = Operand::Copy(self.unguarded_field_place(&r, rec, VIEW_FIELD));
-        let plain = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)));
-        self.when(plain, none);
+        let TyKind::Adt(d, targs) = self.cx.kind(rec) else {
+            super::ice("a record that is no class")
+        };
+        let find = self.class_method(d, velt_common::std_key!(record_place));
+        let i = Place::local(self.temp(Ty::I64));
+        let args = vec![Operand::Copy(r.clone()), Operand::Copy(Place::local(key))];
+        self.call_plain(find, targs, args, Some(i.clone()));
+        let found = Rvalue::Binary(BinOp::Ge, Operand::Copy(i.clone()), cint(0, Ty::I64));
+        let found = self.rvalue_temp(Ty::Bool, found);
+        let absent = self.new_block();
+        self.when(found, absent);
         let held = self.cx.adt_field_tys(rec)[0];
         let TyKind::Option(map, _) = self.cx.kind(held) else {
             super::ice("a record whose map is always there")
-        };
-        let TyKind::Adt(d, targs) = self.cx.kind(map) else {
-            super::ice("a record without a map")
         };
         let entries = self.unguarded_field_place(&r, rec, 0);
         let some = self.option_is_some(&entries, held);
         self.when(some, none);
         let m = self.some_payload(&entries, held);
-        let near = self.class_method(d, velt_common::std_key!(map_near));
-        let i = Place::local(self.temp(Ty::I64));
-        let args = vec![Operand::Copy(m.clone()), Operand::Copy(Place::local(key))];
-        self.call_plain(near, targs, args, Some(i.clone()));
-        let found = Rvalue::Binary(BinOp::Ge, Operand::Copy(i.clone()), cint(0, Ty::I64));
-        let found = self.rvalue_temp(Ty::Bool, found);
-        self.when(found, none);
         let values = (self.field_named(map, "entryValues"))
             .unwrap_or_else(|| super::ice("a map without `entryValues`"));
         let list = self.cx.member_ty(map, values);
@@ -221,7 +258,6 @@ impl FnLower<'_, '_> {
         let values = self.content(&values, list);
         let i = self.rvalue_temp(Ty::U64, Rvalue::Cast(Operand::Copy(i), Ty::U64));
         let slot = self.elem_place(&values, i, slot_t);
-        // (A deleted entry's value is null. Of a type that has one of its own it is that null.)
         let any = self.cx.any_ty();
         let slot = match self.cx.canon(slot_t) == self.cx.canon(any) {
             true => slot,
@@ -233,6 +269,12 @@ impl FnLower<'_, '_> {
         };
         let at = self.addr(slot);
         self.terminate(Terminator::Return(at));
+        self.switch_to(absent);
+        let has_none = Rvalue::Binary(BinOp::Eq, Operand::Copy(i), cint(-1, Ty::I64));
+        let has_none = self.rvalue_temp(Ty::Bool, has_none);
+        self.when(has_none, none);
+        let undefined = self.undefined_static();
+        self.terminate(Terminator::Return(undefined));
         self.switch_to(none);
         self.terminate(Terminator::Return(cint(0, Ty::Ptr)));
     }

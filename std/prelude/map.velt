@@ -24,7 +24,7 @@ import {
   MAP_LIVE_AT,
   MAP_LIVE_POSITIONS,
   MAP_MARK,
-  MAP_NEAR,
+  MAP_PLACE,
   MAP_VALUE_AT,
   MAP_WALK,
 } from "velt/lang/hooks/keys";
@@ -419,12 +419,16 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   }
 
   /**
-   * The position of the entry of `key` where it is one of the first few, `-1` for any other: found by
-   * the keys alone, without a hash. A field read through a view of parsed data asks it first (velt_vir
-   * `view_record.rs`): such an object has few keys. The entry may be a deleted one, whose value is null.
+   * The position of the entry of `key`, `-1` where there is none. A few keys are compared one by one,
+   * without a hash: a field read through a view of parsed data asks this (velt_vir `view_record.rs`),
+   * and such an object has few.
    */
-  [MAP_NEAR](key: K): i64 {
-    const n = this.entryKeys.length < NEAR_KEYS ? this.entryKeys.length : NEAR_KEYS;
+  [MAP_PLACE](key: K): i64 {
+    const n = this.entryKeys.length;
+    // (The key of a deleted entry stays where it was.)
+    if (n > NEAR_KEYS || this.dead != 0) {
+      return this.lookup(key, hash(key) * (holdsString(key) ? FIB : this.secret));
+    }
     for (let e: usize = 0; e < n; e++) {
       if (keyEq(this.entryKeys[e], key)) {
         return e as i64;
