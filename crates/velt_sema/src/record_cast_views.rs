@@ -62,6 +62,9 @@ struct Casts<'a, 'm> {
     once: FxHashSet<Span>,
     /// The function being read.
     f: DefId,
+    /// The variables a cast to a union puts its value in to test it, that hold a record: its type,
+    /// and where it comes from.
+    tested: FxHashMap<(DefId, LocalId), (TyId, Source)>,
     /// The variables that hold one, or (with that field's type) what a field of one holds: a
     /// function's, a module's.
     locals: FxHashMap<(DefId, LocalId), (Cast, Option<TyId>)>,
@@ -142,7 +145,14 @@ impl Casts<'_, '_> {
             return None;
         };
         let core = |t: TyId| self.cx.ty.opt_payload(t).unwrap_or(t);
-        let (from, to) = (core(made_dynamic(value)?), core(e.ty));
+        let (from, of) = match made_dynamic(value) {
+            Some(t) => (
+                t,
+                made_from(value).map_or(Source::Other, |e| self.source(e)),
+            ),
+            None => *self.tested.get(&(self.f, variable(value)?))?,
+        };
+        let (from, to) = (core(from), core(e.ty));
         self.cx.view_record(from)?;
         let cast = self.cx.object_impls.views.casts.contains(&value.span);
         (cast && self.cx.view_object(to)).then_some(Cast {
@@ -150,7 +160,7 @@ impl Casts<'_, '_> {
             from,
             to,
             f: self.f,
-            of: made_from(value).map_or(Source::Other, |e| self.source(e)),
+            of,
         })
     }
 
@@ -297,6 +307,10 @@ impl Visit for Casts<'_, '_> {
                 let given = (s.span, self.source(init));
                 self.given.insert(Var::Local(self.f, *local), given);
                 self.note_name(*local, init);
+            }
+            if let (Some(t), Some(e)) = (made_dynamic(init), made_from(init)) {
+                let of = self.source(e);
+                self.tested.insert((self.f, *local), (t, of));
             }
         }
         match &s.kind {
@@ -620,6 +634,7 @@ impl Ctx<'_> {
             all: vec![],
             once: FxHashSet::default(),
             f: CONSTANTS,
+            tested: FxHashMap::default(),
             locals: FxHashMap::default(),
             globals: FxHashMap::default(),
             captured: FxHashMap::default(),

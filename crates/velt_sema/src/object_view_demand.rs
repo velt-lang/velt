@@ -588,13 +588,13 @@ impl FnCx<'_, '_> {
     /// converted to an object type (or a type parameter, which may be one), a place a view may
     /// be made ([`Views::casts`]).
     pub(crate) fn note_view_cast(&mut self, h: &hir::Expr) {
-        self.note_view_cast_in(h, Target::Cast);
+        self.note_view_cast_in(h, Target::Cast, None);
     }
 
     /// [`Self::note_view_cast`] of a dynamic value given where an object type is expected, without a
     /// cast (`const r: Row = o`, an argument, a result, a field): one of [`Views::given`].
     pub(crate) fn note_given_view(&mut self, h: &hir::Expr) {
-        self.note_view_cast_in(h, Target::Given);
+        self.note_view_cast_in(h, Target::Given, None);
     }
 
     /// Is the dynamic value `v` a `new Proxy(..)` written there?
@@ -614,27 +614,33 @@ impl FnCx<'_, '_> {
     }
 
     /// [`Self::note_view_cast`], `to`: a member of the union the cast is to, each converted where
-    /// its test holds (`dynamic_to_members`), is noted as one.
-    fn note_view_cast_in(&mut self, h: &hir::Expr, to: Target) {
+    /// its test holds (`dynamic_to_members`), is noted as one. `held`: the type of the value the
+    /// variable that is tested was given.
+    fn note_view_cast_in(&mut self, h: &hir::Expr, to: Target, held: Option<TyId>) {
         let member = match to {
             Target::Given => Target::Given,
             _ => Target::Member,
         };
         match &h.kind {
             H::Block(b) => {
-                (b.value.iter()).for_each(|v| self.note_view_cast_in(v, member));
+                let given = b.stmts.iter().find_map(|s| match &s.kind {
+                    hir::StmtKind::Let { init: Some(v), .. } => made_dynamic(v),
+                    _ => None,
+                });
+                let held = held.or(given);
+                (b.value.iter()).for_each(|v| self.note_view_cast_in(v, member, held));
                 return;
             }
             H::If { then, els, .. } => {
-                self.note_view_cast_in(then, member);
-                self.note_view_cast_in(els, member);
+                self.note_view_cast_in(then, member, held);
+                self.note_view_cast_in(els, member, held);
                 return;
             }
             H::Variant { args, .. } => {
-                (args.iter()).for_each(|a| self.note_view_cast_in(a, member));
+                (args.iter()).for_each(|a| self.note_view_cast_in(a, member, held));
                 return;
             }
-            H::WrapSome(v) => return self.note_view_cast_in(v, to),
+            H::WrapSome(v) => return self.note_view_cast_in(v, to, held),
             _ => {}
         }
         let H::Call {
@@ -686,7 +692,7 @@ impl FnCx<'_, '_> {
         if !casts.contains(&(from, core)) {
             casts.push((from, core));
         }
-        let record = made_dynamic(value).is_some_and(|from| {
+        let record = made_dynamic(value).or(held).is_some_and(|from| {
             let from = self.cx.ty.opt_payload(from).unwrap_or(from);
             self.cx.view_record(from).is_some()
         });

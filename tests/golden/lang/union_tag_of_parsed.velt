@@ -1,0 +1,64 @@
+// check: no leaks
+// Which member of a union a parsed object or a record is, cast to it, where another name of the object
+// writes its tag after the cast: the member it is now, and its fields as they are now.
+type State = { kind: "on"; n: number } | { kind: "off"; n: number };
+
+const told = (s: State): string => (s.kind === "on" ? "on" : "off");
+function chosen(s: State): string {
+  switch (s.kind) {
+    case "on":
+      return `on ${s.n}`;
+    case "off":
+      return `off ${s.n}`;
+  }
+  return "none";
+}
+
+function parsed(text: string): void {
+  const p: any = JSON.parse(text);
+  const s = p as State;
+  console.log("parsed:", told(s), chosen(s));
+  p.kind = "off";
+  p.n = 2;
+  console.log("written:", told(s), chosen(s), s.n);
+  p.kind = "neither";
+  console.log("neither:", chosen(s));
+}
+function within(text: string): void {
+  const p: any = JSON.parse(text);
+  const all: State[] = [];
+  for (let i = 0; i < 2; i++) all.push(p.list[i] as State);
+  const last = p.list[1];
+  last.kind = "off";
+  console.log("in a list:", all.map(chosen).join(", "));
+}
+function named(text: string): void {
+  const p: any = JSON.parse(text);
+  const q = p;
+  const s = p as State;
+  const write = () => {
+    q.kind = "off";
+  };
+  write();
+  console.log("by another name:", chosen(s));
+}
+function record(): void {
+  const r: Record<string, any> = { kind: "on", n: 1 };
+  const s = r as State;
+  r["kind"] = "off";
+  r["n"] = 3;
+  console.log("a record:", told(s), chosen(s));
+}
+function untouched(text: string): void {
+  const p: any = JSON.parse(text);
+  p.kind = "off";
+  const s = p as State;
+  console.log("written before:", chosen(s), p.kind);
+}
+
+const text = `{"kind":"on","n":1}`;
+parsed(text);
+within(`{"list":[${text},${text}]}`);
+named(text);
+record();
+untouched(text);
