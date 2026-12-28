@@ -30,6 +30,7 @@ pub(crate) struct Rounds(std::cell::Cell<usize>);
 impl Rounds {
     /// Round `name` starts.
     pub(crate) fn start(&self, name: &'static str) {
+        velt_common::give_up::point();
         let nth = self.0.get() + 1;
         self.0.set(nth);
         note_lately(name);
@@ -137,8 +138,10 @@ pub(crate) fn start() {
     PASSES.with(|p| *p.borrow_mut() = on.then(Vec::new));
 }
 
-/// Run `f`, the pass `name`, timing it when timing is on.
+/// Run `f`, the pass `name`, timing it when timing is on. The check may be told to stop before it
+/// (`velt_common::give_up`).
 pub(crate) fn pass<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
+    velt_common::give_up::point();
     if PASSES.with(|p| p.borrow().is_none()) {
         return f();
     }

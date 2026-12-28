@@ -448,6 +448,11 @@ export class @C@ extends TypedArray implements Iterable<number> {
     return out;
   }
 
+  /** The pair of `entries()` at `i`, which must be below the length: what a loop over them reads. */
+  [ARRAY_ENTRY_AT](i: usize): [number, number] {
+    return [i as number, this.get(i)];
+  }
+
   /** The indexes, 0 to `length - 1` (JS returns an iterator). */
   keys(): number[] {
     const out: number[] = [];
@@ -892,6 +897,10 @@ export class @C@ extends TypedArray implements Iterable<number> {
 """
 
 UINT8_EXTRA = """
+  override [VIEW_UINT8](): bool {
+    return true;
+  }
+
   /**
    * A `Uint8Array` of a copy of `bytes` (Velt: `u8[]` is Velt's byte array, as in `velt/crypto`
    * and `velt/encoding`). A copy, so the buffer keeps its length whatever happens to `bytes`.
@@ -951,8 +960,8 @@ BUFFER_NAMES = ["ArrayBuffer", "element8", "element16", "element32", "elementF32
 BASE_NAMES = ["TypedArray", "ascending", "elementsOf", "localeNumber"]
 LAYOUT_NAMES = ["Layout", "layout"]
 # The keys of the methods the compiler and std call (std/lang/hooks/keys.velt).
-KEY_NAMES = ["INDEX", "INSPECT", "SET_INDEX", "TYPED_ARRAY_GET", "TYPED_ARRAY_KIND", "TYPED_ARRAY_PUT",
-             "VIEW_BYTES", "VIEW_EMPTY_TEXT", "VIEW_SIZE"]
+KEY_NAMES = ["ARRAY_ENTRY_AT", "INDEX", "INSPECT", "SET_INDEX", "TYPED_ARRAY_GET", "TYPED_ARRAY_KIND", "TYPED_ARRAY_PUT",
+             "VIEW_BYTES", "VIEW_EMPTY_TEXT", "VIEW_SIZE", "VIEW_UINT8"]
 
 
 def snake(c):

@@ -593,7 +593,10 @@ pub(crate) fn reanalyze(
             d.map_or("", |d| &d.message)
         ));
     }
-    if let Some(why) = crate::rounds::unfinished(&mut cx, &mut assumed) {
+    let left = crate::timings::pass("kept: unfinished", || {
+        crate::rounds::unfinished(&mut cx, &mut assumed)
+    });
+    if let Some(why) = left {
         return Err(why.into());
     }
     crate::union_views::finish(&mut cx);
@@ -604,7 +607,9 @@ pub(crate) fn reanalyze(
     let Ok(generated) = crate::generated::instances(&mut cx) else {
         return Err("generated code".into());
     };
-    let (program, diags) = crate::program::build_checked(cx, entry, generated, false);
+    let (program, diags) = crate::timings::pass("kept: program built", || {
+        crate::program::build_checked(cx, entry, generated, false)
+    });
     match diags.len() > before {
         true => Err("it reports something".into()),
         false => Ok((program, diags)),

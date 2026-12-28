@@ -51,9 +51,11 @@ where
         return items.iter().map(f).collect();
     }
     let next = AtomicUsize::new(0);
+    let token = velt_common::give_up::token();
     let work = || {
         let mut done = vec![];
         loop {
+            velt_common::give_up::point();
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some(item) = items.get(i) else { break };
             done.push((i, f(item)));
@@ -68,7 +70,7 @@ where
                 std::thread::Builder::new()
                     .name("velt-sema-worker".into())
                     .stack_size(SEMA_STACK_BYTES)
-                    .spawn_scoped(s, work)
+                    .spawn_scoped(s, || velt_common::give_up::go_on(token.clone(), work))
                     .ok()
             })
             .collect();

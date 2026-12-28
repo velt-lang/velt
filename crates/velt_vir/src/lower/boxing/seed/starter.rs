@@ -351,6 +351,7 @@ mod tests {
         assert!(CountedSeed::starter("web", &[]).is_empty());
         // That the program's code may throw a value is said of it again.
         let mut said = CountedSeed::default();
+        assert!(said.is_empty());
         said.any_call_keys = set(&["\u{1}thrownError"]);
         assert!(said.is_empty());
         said.any_call_keys = set(&["\u{1}thrownError", "common"]);

@@ -24,6 +24,8 @@ export {
 } from "velt/lang/intrinsics/address";
 export {
   anyDelete,
+  anyBytes,
+  anyIsBuffer,
   anyIsList,
   anyAccessor,
   anyHasAccessor,

@@ -143,6 +143,7 @@ mod iface_inherited;
 mod iface_method_checks;
 mod iface_method_values;
 mod iface_method_writes;
+mod iface_names;
 mod iface_overloads;
 mod iface_writes;
 mod impl_fns;

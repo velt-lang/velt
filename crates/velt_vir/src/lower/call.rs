@@ -192,18 +192,18 @@ impl FnLower<'_, '_> {
             }
         }
         let mut argv = pre;
-        // A quiet callee (quiet.rs) cannot reach what a borrow goes through: no shares. Nor can
-        // one quiet for borrows, except that it may move the buffer of an array it pushes onto:
-        // an argument in an array's buffer is shared then.
+        // A quiet callee (quiet.rs) cannot reach what a borrow goes through: no shares. Nor can one quiet
+        // for borrows, but it may move the buffer of an array it pushes onto, and an argument in it.
         let quiet = self.cx.quiet(def);
         let how = match quiet
             || self.cx.quiet_for_borrows(def) && !args.iter().any(|a| self.in_array_buffer(a))
         {
             true => Stabilize::Facts,
+            false if self.quiet_for_plain_array(def, args) => Stabilize::IfView,
             false => Stabilize::Direct(self.cx.callee_id(def, &targs)),
         };
-        // An index's conversion (`xs[i]` with a number `i`) reads only the number it is given.
         if quiet || f.name == FLOAT_INDEX {
+            // (An index's conversion reads only the number it is given.)
             self.note_quiet_call(fid, def, by_arg);
         }
         let outer = std::mem::replace(&mut self.frozen_args, frozen != 0);
@@ -443,8 +443,8 @@ impl FnLower<'_, '_> {
                             let reach = self.arg_reach(how, args, modes, i, changed);
                             self.stable_borrow_in(a, &args[i + 1..], true, reach)
                         }
-                        Stabilize::Facts => self.stable_borrow_as(a, &args[i + 1..], false),
                         Stabilize::No => self.borrowed_arg(a),
+                        _ => self.stable_borrow_as(a, &args[i + 1..], false),
                     };
                     // A value the callee modifies stays where it is (it may only be shared). A
                     // frozen one changes for nobody, and is not counted (frozen.rs).
@@ -498,6 +498,7 @@ impl FnLower<'_, '_> {
                     // lent, as an object is.
                     let lent = *m != PassMode::Copy || self.needs_drop(a.ty);
                     let v = match how {
+                        Stabilize::IfView if lent => self.borrow_if_plain(a),
                         _ if lent && how != Stabilize::No => {
                             let share = how != Stabilize::Facts;
                             let reach = self.arg_reach(how, args, modes, i, changed);

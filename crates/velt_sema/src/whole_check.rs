@@ -14,6 +14,9 @@ pub(crate) fn check_on_current_thread(
     stack_budget: usize,
 ) -> (Option<Checked>, Diagnostics) {
     timings::start();
+    if opts.units {
+        units::forget_refusal();
+    }
     let mut out = timings::pass("check", || {
         script_locals::check(modules, root, |m| {
             class_views::check(m, |m| {

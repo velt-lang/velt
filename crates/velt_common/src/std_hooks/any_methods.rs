@@ -23,6 +23,8 @@ pub enum Receiver {
     Str,
     /// An array of `T`: `anyArr_<name><T>(a, args)`.
     Arr,
+    /// Methods specific to a byte array (Node's Buffer), ahead of the generic array methods.
+    Bytes,
     /// A number (an integer read through `any` is a `number`): `anyNum_<name>(n, args)`.
     Num,
     /// A boolean: `anyBool_<name>(b, args)`.
@@ -48,6 +50,7 @@ impl Receiver {
         match self {
             Receiver::Str => "anyStr_",
             Receiver::Arr => "anyArr_",
+            Receiver::Bytes => "anyBytes_",
             Receiver::Num => "anyNum_",
             Receiver::Bool => "anyBool_",
             Receiver::Fn => "anyFn_",
@@ -59,9 +62,10 @@ impl Receiver {
     }
 
     /// Every receiver.
-    pub const ALL: [Receiver; 9] = [
+    pub const ALL: [Receiver; 10] = [
         Receiver::Str,
         Receiver::Arr,
+        Receiver::Bytes,
         Receiver::Num,
         Receiver::Bool,
         Receiver::Fn,
@@ -217,6 +221,9 @@ macro_rules! with_any_method_hooks {
             any_arr_reduce_right => lang_hooks_any_array_methods, "anyArr_reduceRight", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
             any_arr_flat_map => lang_hooks_any_array_methods, "anyArr_flatMap", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
             any_arr_to_string => lang_hooks_any_array_methods, "anyArr_toString", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
+            any_bytes_to_string => lang_hooks_any_array_methods, "anyBytes_toString", sig((move [u8], &[any]) -> any throws TypeError), lowered, method(Bytes);
+            any_bytes_write => lang_hooks_any_array_methods, "anyBytes_write", sig((&mut [u8], &[any]) -> any throws union(RangeError, TypeError)), lowered, method(Bytes);
+            any_bytes_equals => lang_hooks_any_array_methods, "anyBytes_equals", sig((&[u8], &[any]) -> any throws TypeError), lowered, method(Bytes);
             // A map's (also its file's) and a set's (collections/set.velt), with the value as an
             // `any` of its own class.
             any_map_for_each => lang_hooks_any_array_methods, "anyMap_forEach", sig(<A, B>(move Map(A, B), &[any], move any) -> any), lowered, method(Map);

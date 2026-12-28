@@ -285,7 +285,7 @@ fn a_start_that_names_more_of_std_than_the_program_uses_is_none() {
         let err = String::from_utf8_lossy(&out.stderr);
         let mut lines = err.lines();
         let found = lines.find(|l| l.starts_with("velt-lower: pass 0 grew: "));
-        (passes(&out), found.unwrap_or_default().to_string())
+        (self::passes(&out), found.unwrap_or_default().to_string())
     };
     let (passes, found) = start(&machine, "uses.velt");
     machine.start = Some("off");

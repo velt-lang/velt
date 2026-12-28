@@ -530,6 +530,7 @@ fn check_locked_access_of(cx: &mut Ctx) {
         withs,
         callbacks,
         proxies,
+        seen_as,
     } = scanned;
     if !state && !props {
         return;
@@ -582,6 +583,15 @@ fn check_locked_access_of(cx: &mut Ctx) {
         if let E::Closure(c) | E::FnRef(c, _) = &cb.kind {
             refused.push(*c);
         }
+        // Where the way to it leaves the code by name: at an object of a type an `any` is seen as.
+        let own = match &cb.kind {
+            E::Closure(c) | E::FnRef(c, _) => vec![*c],
+            _ => vec![],
+        };
+        let way = [own, path.clone()].concat();
+        let seen_as = (way.windows(2))
+            .find(|w| seen_as.contains_key(&w[0]) && any_uses::runs_unsaid(cx, w[1]))
+            .and_then(|w| seen_as.get(&w[0]).copied());
         let what = match path.is_empty() {
             true => what,
             false => {
@@ -589,14 +599,21 @@ fn check_locked_access_of(cx: &mut Ctx) {
                 format!("{} (through {})", what, chain.join(" -> "))
             }
         };
-        cx.error(
-            Diagnostic::error(
-                format!("the function passed to `{method}` may use module state: it {what}"),
-                span,
-            )
-            .with_note(format!("`{method}` blocks the thread while it waits for the lock, so module-level `let`s and kept constants cannot be used under it: two tasks could wait for each other"))
-            .with_note(format!("read what you need before `{method}` and pass it in, and store what it returns after")),
-        );
+        let error = Diagnostic::error(
+            format!("the function passed to `{method}` may use module state: it {what}"),
+            span,
+        )
+        .with_note(format!("`{method}` blocks the thread while it waits for the lock, so module-level `let`s and kept constants cannot be used under it: two tasks could wait for each other"));
+        let error = match seen_as {
+            Some((t, at)) => {
+                let shown = cx.display(t);
+                error
+                    .with_label(at, format!("an `any` is converted to `{shown}` here, so a value of that type may be an object of any class"))
+                    .with_note("make an object of your own there in place of converting it whole: `{ a: x.a as string, b: x.b as number }`")
+            }
+            None => error.with_note(format!("read what you need before `{method}` and pass it in, and store what it returns after")),
+        };
+        cx.error(error);
     }
     cx.state_refused.extend(vars_reached(&facts, refused));
 }

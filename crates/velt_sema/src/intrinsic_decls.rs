@@ -44,6 +44,8 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("holdsDynamic", Op(I::HoldsDynamic)),
     ("holdsString", Op(I::HoldsString)),
     ("anyIsList", Op(I::AnyIsList)),
+    ("anyIsBuffer", Op(I::AnyIsBuffer)),
+    ("anyBytes", Op(I::AnyToExact)),
     ("anyRecordSymbols", Op(I::AnyRecordSymbols)),
     ("anyProxyTarget", Op(I::AnyProxyTarget)),
     ("anyHasAccessor", Op(I::AnyHasAccessor)),

@@ -25,8 +25,7 @@
 //! function's.
 //!
 //! **Positions.** A literal of another length moves what follows it in the body: every position
-//! in the old body is paired with the new body's, which the finished body then gets. A position is
-//! also in the names of hidden locals (`<chain@1204>`).
+//! in the old body is paired with the new body's, also in the names of hidden locals (`<chain@1204>`).
 
 use rustc_hash::FxHashMap;
 

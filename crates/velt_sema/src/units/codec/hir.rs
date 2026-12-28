@@ -675,7 +675,8 @@ enums! {
         283 => WholeSource,
         284 => PromiseRejects,
         285 => FnMayThrow,
-        // The next new one is 286 (a tag is a `u16`, #4702).
+        286 => AnyIsBuffer,
+        // The next new one is 287 (a tag is a `u16`, #4702).
     }
 }
 

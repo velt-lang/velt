@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 pub mod cpu_features;
 mod deferred;
+pub mod give_up;
 pub mod half;
 pub mod hook_demand;
 pub mod hook_sig;

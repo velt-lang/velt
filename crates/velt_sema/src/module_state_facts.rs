@@ -7,7 +7,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::any_uses::{note_any_uses, AnyUses, GivenFns};
+use super::any_uses::{note_any_uses, AnyUses, GivenFns, SeenAs};
 use super::locked_props;
 use crate::ctx::{Ctx, DefTable};
 use crate::defs::DefInfo;
@@ -39,23 +39,21 @@ pub(super) struct Facts {
     pub(super) resumes: bool,
     /// It may reach a function's properties by itself (locked_props.rs).
     pub(super) props: bool,
-    /// The interface slots it calls through (`(iface, slot)`): their implementations are its
-    /// edges only when module state is checked; the walk for properties goes through the slot
-    /// once instead (locked_props.rs), so many calls of many implementations stay linear.
+    /// The interface slots it calls through: their implementations are its edges only when module state
+    /// is checked; the walk for properties goes through each slot once (locked_props.rs).
     pub(super) slots: Vec<(DefId, u32)>,
     /// Its edges as written, in the order written, until [`expand`] makes them `edges`.
-    written: Vec<Edge>,
+    pub(super) written: Vec<Edge>,
 }
 
 /// An edge of a body as written: a definition it runs, or the methods a call through a slot may
 /// run.
 #[derive(Clone, Copy)]
-enum Edge {
+pub(super) enum Edge {
     Def(DefId),
     /// A virtual call through slot `.1` of class `.0`.
     Virtual(DefId, u32),
-    /// A call through slot `.1` of interface `.0`: its implementations are edges only when
-    /// module state is checked ([`Facts::slots`]).
+    /// A call through slot `.1` of interface `.0` ([`Facts::slots`]).
     Iface(DefId, u32),
 }
 
@@ -124,6 +122,7 @@ pub(super) struct Scanned {
     /// The callbacks of every `with`, `read` and `write` (locked_props.rs).
     pub(super) callbacks: Vec<DefId>,
     pub(super) proxies: locked_props::Proxies,
+    pub(super) seen_as: SeenAs,
 }
 
 /// The facts of the bodies and initializers: a finished unit's from its summary, the unit's own
@@ -256,7 +255,7 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
         }
     }
     let of_unit = of_std.then(|| given.clone());
-    note_any_uses(cx, &hidden, (uses, given), &mut facts);
+    let seen_as = note_any_uses(cx, &hidden, (uses, given), &mut facts);
     if let Some(given) = of_unit {
         let by_def = (0..cx.info.len()).map(|i| facts.get(&DefId(i as u32)).cloned());
         cx.unit_sums.state_facts = StateFacts {
@@ -279,6 +278,7 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
         withs,
         callbacks,
         proxies,
+        seen_as,
     };
     Some((scanned, dispatch))
 }

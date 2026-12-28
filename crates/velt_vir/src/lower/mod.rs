@@ -621,6 +621,7 @@ struct FnLower<'c, 'h> {
     /// While lowering a stabilized borrow (stabilize.rs): every counted object a place
     /// projection goes through is retained until the end of the statement.
     retain_hops: bool,
+    in_view_glue: bool, // In `Glue::View`.
     /// Elements of arrays borrowed in place by the arguments being lowered when the array has
     /// no other reference: checked again just before the call (stabilize.rs).
     pending_borrows: Vec<stabilize::PendingBorrow>,
@@ -762,8 +763,7 @@ struct FnLower<'c, 'h> {
     carrying_exits: u32,
     /// Whether an error is what leaves the scopes (drops.rs `run_finally`).
     leaving: drops::Leaving,
-    /// The held bases of the assignment target being formed, by the address of their HIR
-    /// expression (index_order.rs `target_base`).
+    /// The held bases of the assignment target being formed, by their HIR expression (index_order.rs).
     held_targets: Vec<(usize, Operand)>,
     /// The `for (let …)` loops around the code (loop_cells.rs).
     for_heads: Vec<velt_sema::for_head::ForHead>,

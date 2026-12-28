@@ -6,7 +6,7 @@
 
 use velt_sema::hir::{self, TyId};
 
-use super::array_view::{ViewFlush, ViewSync};
+use super::array_view::{ViewFlush, ViewPart, ViewSync};
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::FnLower;
@@ -257,13 +257,16 @@ impl FnLower<'_, '_> {
         let payload = self.cx.payload_ty(t);
         let base = self.retained_hop(arr, t);
         let hdr = proj(&base, Proj::Deref(payload));
-        let len = Operand::Copy(proj(&hdr, Proj::Field(1)));
-        let inb = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, iu.clone(), len));
+        // In a temporary, as a plain array's check has it: the passes that join range checks know it so.
+        let len = Rvalue::Use(Operand::Copy(proj(&hdr, Proj::Field(1))));
+        let len = self.rvalue_temp(Ty::U64, len);
+        let inb = Rvalue::Binary(BinOp::Lt, iu.clone(), len.clone());
+        let inb = self.rvalue_temp(Ty::Bool, inb);
         let ep = Place::local(self.temp(Ty::Ptr));
         let past = self.view_write_past(reach, t);
         let (fast, slow, done) = (self.new_block(), self.new_block(), self.new_block());
         self.note_view_slow(&hdr, &inb);
-        self.branch(inb, fast, slow);
+        self.branch(inb.clone(), fast, slow);
         self.switch_to(fast);
         let p = self.elem_place(&hdr, iu.clone(), e);
         let a = self.addr(p);
@@ -271,6 +274,19 @@ impl FnLower<'_, '_> {
         self.went_past(past, false);
         self.goto(done);
         self.switch_to(slow);
+        if self.view_elem_call(
+            (&hdr, t),
+            (&i, ity),
+            (&inb, &len),
+            at_len.is_some(),
+            reach,
+            &ep,
+        ) {
+            self.goto(done);
+            self.switch_to(done);
+            let vt = self.cx.ty(e);
+            return Some(proj(&ep, Proj::Deref(vt)));
+        }
         self.went_past(past, true);
         if reach.mark().is_some() {
             self.undefined_set_at(&hdr, t, i.clone(), ity);
@@ -281,6 +297,8 @@ impl FnLower<'_, '_> {
             // doesn't hold may be the length, which a view asks its original for.
             let len = Operand::Copy(proj(&m, Proj::Field(1)));
             let held = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, iu.clone(), len));
+            self.view_check_next(&inb);
+            self.note_view_check(&held);
             let (inside, out) = (self.new_block(), self.new_block());
             self.branch(held, inside, out);
             self.switch_to(inside);
@@ -300,7 +318,10 @@ impl FnLower<'_, '_> {
         }
         let p = match reach.mark().is_none() && self.undefined_past_end(t) {
             true => self.elem_or_undefined(&m, t, i, ity),
-            false => self.elem_place_checked(&m, t, i, ity),
+            false => {
+                self.view_check_next(&inb);
+                self.elem_place_checked(&m, t, i, ity)
+            }
         };
         let a = self.addr(p);
         self.assign(ep.clone(), Rvalue::Use(a));
@@ -308,6 +329,54 @@ impl FnLower<'_, '_> {
         self.switch_to(done);
         let vt = self.cx.ty(e);
         Some(proj(&ep, Proj::Deref(vt)))
+    }
+
+    /// The way on past the length of the header `hdr` of the array type `t`, for a read of element `i`: one
+    /// call, whose result is the element's address ([`ViewPart::Elem`]), into `ep`. A loop's copy and a
+    /// run's have the range error alone there where the array is plain (view_unswitch). `false`: written
+    /// out, as a `catch` here takes the error, or the array may have other elements there.
+    fn view_elem_call(
+        &mut self,
+        (hdr, t): (&Place, TyId),
+        (i, ity): (&Operand, Ty),
+        (inb, len): (&Operand, &Operand),
+        at_len: bool,
+        reach: Reach,
+        ep: &Place,
+    ) -> bool {
+        let e = self.elem_ty(t);
+        if at_len
+            || reach.mark().is_some()
+            || self.dead()
+            || self.undefined_past_end(t)
+            || self.cx.is_ph(e)
+            || (self.user_body && self.cast_error_caught())
+        {
+            return false;
+        }
+        let slow = self.cur;
+        let signed = ity.is_signed();
+        let past = self.new_block();
+        self.live[past.0 as usize] = true;
+        self.switch_to(past);
+        let shown = match signed {
+            true => (i.clone(), ity),
+            false => (self.cast_to(i.clone(), ity, Ty::U64), Ty::U64),
+        };
+        self.out_of_bounds(hdr, t, shown, len.clone(), false);
+        // Only a copy goes there.
+        self.live[past.0 as usize] = false;
+        self.note_view_past(inb, past);
+        self.switch_to(slow);
+        let i = match signed {
+            true => self.cast_to(i.clone(), ity, Ty::I64),
+            false => i.clone(),
+        };
+        let from = if signed { Ty::I64 } else { ity };
+        let i = self.cast_to(i, from, Ty::U64);
+        let hdr = self.addr(hdr.clone());
+        self.view_call(ViewPart::Elem(signed), vec![hdr, i], t, Some(ep.clone()));
+        true
     }
 
     /// The element place of step `k` of a `for...of` over the array at `arr` of the view type

@@ -62,8 +62,16 @@ impl FnLower<'_, '_> {
         // They share the elements they read, which an `Atomic` can't be (#5986).
         let atomics = matches!(self.cx.kind(ty), TyKind::Array(e) if self.cx.is_atomic(e));
         let keys = &self.cx.boxing.any_call_keys;
-        let methods: Vec<(&str, DefId)> = self
-            .builtin_methods(r)
+        // As for a typed call, a byte array's own methods win over the generic ones.
+        // Uint8Array is a class, so it never comes through this branch.
+        let mut available = self.builtin_methods(r);
+        let bytes = matches!(self.cx.kind(ty), TyKind::Array(e) if matches!(self.cx.kind(e), TyKind::Int(hir::IntTy::U8)));
+        if bytes {
+            let own = self.builtin_methods(Receiver::Bytes);
+            available.retain(|(n, _)| !own.iter().any(|(m, _)| n == m));
+            available.extend(own);
+        }
+        let methods: Vec<(&str, DefId)> = available
             .into_iter()
             .filter(|_| !atomics)
             .filter(|(name, _)| keys.contains("") || keys.contains(*name))
@@ -92,6 +100,12 @@ impl FnLower<'_, '_> {
         };
         let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
         for &(name, def) in &methods {
+            // Only the generic array methods take the element type.
+            let targs = if bytes && self.cx.fn_def(def).generics == 0 {
+                &[][..]
+            } else {
+                &targs[..]
+            };
             if self.cx.fn_def(def).generics as usize != targs.len() {
                 continue;
             }
@@ -117,7 +131,7 @@ impl FnLower<'_, '_> {
             if let (TyKind::Array(e), Some(from)) = (self.cx.kind(ty), new_elements(name)) {
                 self.refuse_elements((argv, argc), from, e, out);
             }
-            self.call_builtin(def, &targs, this, (argv, argc), &outp, None);
+            self.call_builtin(def, targs, this, (argv, argc), &outp, None);
             self.switch_to(next);
         }
         // `Object.prototype`'s, of an array, a string, a function and the rest too.

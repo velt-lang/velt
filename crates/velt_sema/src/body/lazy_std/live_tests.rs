@@ -326,6 +326,22 @@ fn the_date_test_of_any_primitive_is_live_with_a_date_only() {
     }
 }
 
+/// Calling toString on an ordinary array through any doesn't bring in Buffer's encoders.
+#[test]
+fn buffer_methods_wait_for_bytes_in_an_any() {
+    for (expr, bytes) in [
+        ("[104, 105]", false),
+        ("Buffer.from(\"hi\")", true),
+        ("[Buffer.from(\"hi\")]", true),
+    ] {
+        let (_, names) = checked(&format!(
+            "const b: any = {expr};\nconsole.log(b.toString(\"hex\"));\n"
+        ));
+        let name = velt_common::std_hook!(any_bytes_to_string);
+        assert_eq!(names.iter().any(|n| n == name), bytes, "{expr}");
+    }
+}
+
 /// The `any` operators call into any_bigint.velt only behind `stdUsed("anyBigint")`, which lowering
 /// notes: it is live with velt/math's `BigInt`, whatever way one gets into an `any`, and not
 /// without (#4233).

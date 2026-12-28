@@ -9,10 +9,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
-use crate::dev::handover::reload::{reply_reload, wait_reload, Reloaded};
+use crate::dev::handover::reload::{reply_reload, say_ahead, wait_reload, Reloaded};
 use crate::dev::handover::{ReadFile, Stream};
 use velt_codegen_cl::{DevSession, Reload};
 
+use super::ahead::Word;
 use super::native::{source_files, Fingerprint};
 use ahead::{Ahead, Changed};
 
@@ -47,6 +48,8 @@ pub fn serve_reloads(
         .name("velt-dev-reload".into())
         .spawn(move || {
             let requests = Requests::of(Arc::new(channel));
+            let start = |c: &Carried| c.own.as_ref()?.start(&opts.input);
+            let mut ran = start(&carried);
             requests.next();
             carried.prepare(&requests.waiting);
             while let Some(changed) = requests.wait() {
@@ -73,8 +76,15 @@ pub fn serve_reloads(
                             .collect(),
                     }
                 } else {
+                    let likely = ran.as_ref().is_some_and(|ran| ran.is_another(&opts.input));
+                    // A supervisor that has gone away is seen at the reply.
+                    let _ = say_ahead(&requests.channel, &Word::of(likely, carried.c));
                     reload(&mut session, &opts, flags, &mut carried, &changed)
                 };
+                // (One built and not taken in is `own` too.)
+                if matches!(reply, Reloaded::Swapped { .. }) {
+                    ran = start(&carried);
+                }
                 step(Step::Done);
                 if super::host::is_ending() {
                     if crash.as_deref() == Some("exit") {
@@ -219,6 +229,8 @@ pub struct Carried {
     /// The last version's optimized program, and what the debug pipeline kept of it: a
     /// splice changes only some of its functions (`driver::Session::dev_program`).
     pub dev_program: Option<(velt_vir::vir::Program, velt_opt::DebugKept)>,
+    /// The last version built has C code of its own or a package's (`driver::Session::has_c`).
+    pub c: bool,
     /// What the last version changed of the running one, where it was not taken in.
     pub ahead: Ahead,
 }
@@ -496,6 +508,7 @@ fn attempt(
             }
         }
         if !warm {
+            carried.c = sess.has_c;
             // The previous version's kept check is dropped first, so the memory said is this
             // one's.
             carried.kept = None;
