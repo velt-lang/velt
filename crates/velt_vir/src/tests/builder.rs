@@ -556,6 +556,7 @@ impl PB {
             any_impl: None,
             array_methods_open: false,
             any_call_names: vec![],
+            std_noted: vec![],
             dyn_members: None,
             generator_throw: false,
             nothing_slots: false,
@@ -692,6 +693,7 @@ impl FB {
             self_ty: self.self_ty,
             captures: self.captures,
             shares_captures: false,
+            let_go: vec![],
             body: Body {
                 locals: self.locals,
                 block: block(stmts),

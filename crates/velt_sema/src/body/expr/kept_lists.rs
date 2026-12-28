@@ -40,10 +40,32 @@ pub(crate) struct KeptLists {
     pub(super) open: Vec<super::jsx::open_spread::OpenAttrs>,
 }
 
-#[cfg(test)]
 impl KeptLists {
     pub(crate) fn len(&self) -> usize {
         self.lists.len() + self.open.len()
+    }
+
+    /// The functions among `made`, those of bodies that are checked again: the ones not written yet,
+    /// which are taken out to be made again (`body/made_again.rs`), and those for a spread that are.
+    /// (Another one that is written stays out of both: its closure would be another in the edited
+    /// program, and the edit is refused, `body/once_done.rs`.)
+    pub(crate) fn take_made(&mut self, made: &[DefId]) -> (Vec<DefId>, Vec<DefId>) {
+        let (mut again, mut written) = (vec![], vec![]);
+        let mut stays = |def: DefId, filled: bool| {
+            let own = made.contains(&def);
+            if own {
+                if filled { &mut written } else { &mut again }.push(def);
+            }
+            !own || filled
+        };
+        (self.lists).retain(|l| l.filled && !l.spread || stays(l.def, l.filled));
+        self.open.retain(|o| stays(o.def, o.filled));
+        (again, written)
+    }
+
+    /// Is one for a spread into a host element? What it gives is known with the program.
+    pub(crate) fn spreads(&self) -> bool {
+        !self.open.is_empty() || self.lists.iter().any(|l| l.spread)
     }
 }
 
@@ -244,8 +266,9 @@ impl Ctx<'_> {
     ) -> DefId {
         let asked = (object, out, entries, spread);
         let same = |l: &&KeptList| (l.object, l.out, l.entries, l.spread) == asked;
-        if let Some(l) = self.kept_lists.lists.iter().find(same) {
-            return l.def;
+        if let Some(def) = self.kept_lists.lists.iter().find(same).map(|l| l.def) {
+            self.list_stays(def, span);
+            return def;
         }
         made_once(self, |cx| {
             let name = if spread { SPREAD_LIST } else { KEPT_LIST };
@@ -399,7 +422,14 @@ fn to_fill(cx: &mut Ctx) -> Vec<usize> {
         return vec![];
     }
     let proxies = cx.prelude_adt("Proxy").is_some();
-    let keepers = crate::body::lazy_std::live_keepers(cx);
+    // With proxies every list but a spread's is written, whoever keeps keys.
+    let keepers = match proxies {
+        true => Default::default(),
+        false => {
+            crate::view_refusal::early::told_all_fields(cx);
+            crate::body::lazy_std::live_keepers(cx)
+        }
+    };
     let own = match cx.kept_lists.lists.iter().any(|l| l.spread && !l.filled) {
         true => crate::body::lazy_std::own_keepers(cx),
         false => Default::default(),
@@ -415,4 +445,12 @@ fn to_fill(cx: &mut Ctx) -> Vec<usize> {
         .filter(|(_, l)| matches!(cx.ty.kind(l.object), TyKind::Adt(d, _) if keeps(*d, l.spread)))
         .map(|(i, _)| i)
         .collect()
+}
+
+// The encoding of a finished unit (`units::codec`). Those of a package in std's unit are all written:
+// the unit has `Proxy`, with which `to_fill` finds each, and none is for a spread
+// (`units::fit`). A program's own lists of the same type take them.
+crate::units::codec::structs! {
+    KeptLists { lists, open }
+    KeptList { def, object, out, entries, span, filled, spread }
 }

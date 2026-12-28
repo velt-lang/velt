@@ -55,6 +55,14 @@ impl LoadState {
         &self.conditions
     }
 
+    /// Writes what the load adds to std's snapshot, for a caller that doesn't drop this: a load
+    /// that finds none compares each of std's files with the toolchain's, byte by byte.
+    pub fn save_snapshot(&mut self) {
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.save();
+        }
+    }
+
     /// The hash of std file `path`'s contents ([`vpm::probe::content_hash`]) when the load took
     /// it from std's snapshot, which keeps it with the file: `None` for a file read from disk.
     pub fn std_file_hash(&self, path: &Path) -> Option<String> {
@@ -98,8 +106,15 @@ impl LoadState {
     /// ([`velt_common::SourceMap::add_deferred`]), when std's snapshot holds the file as it is on
     /// disk: noted as read for the build stamp now, as [`Self::read_std_unparsed`] notes it, and
     /// failing when the file changed meanwhile. `None`: read it now ([`Self::read_std_unparsed`]).
-    pub fn deferred_std_unparsed(&self, path: &Path) -> Option<velt_common::DeferredRead> {
-        self.snapshot.as_ref()?.deferred_unparsed(path)
+    ///
+    /// `listed`: its size and time, for a caller that has them of every std file and noted what the
+    /// build makes of them (`vpm::probe::note_tree`): neither asked for nor noted here.
+    pub fn deferred_std_unparsed(
+        &self,
+        path: &Path,
+        listed: Option<(u64, u128)>,
+    ) -> Option<velt_common::DeferredRead> {
+        self.snapshot.as_ref()?.deferred_unparsed(path, listed)
     }
 }
 

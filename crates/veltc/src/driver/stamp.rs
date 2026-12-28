@@ -17,6 +17,8 @@
 //!   the importer) is a change, and where each symbolic link to an npm package led; and the
 //!   manifests and lockfile the package graph came from, with the workspace's file, member
 //!   listings and lockfile when the package is in one;
+//! - a build by std's unit rests on every file of std: one print of the names, sizes and times of all
+//!   (`all_std::StdFiles::print`) stands for them, beside the entries of the modules it loaded;
 //! - the C headers its declarations were checked against and its constants read from, by content hash
 //!   alone (`native/headers/digest.rs` knows an unchanged one's without reading it);
 //! - extra inputs of the link, by size and time;
@@ -72,7 +74,7 @@ pub(crate) fn required<T>(build: impl FnOnce() -> T) -> T {
 }
 
 /// The key of what a build is configured by (everything but the files it reads).
-pub(super) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
+pub(crate) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
     let mut h = KeyHasher::new();
     h.part(HEADER.as_bytes());
     h.part(&crate::build_cache::compiler_identity().0);
@@ -94,7 +96,7 @@ pub(super) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
         report_numbers,
         debug_vars,
         debug_std,
-        no_generators: _, // A build with it is never stamped.
+        no_generators: _, // A build or a check with it is never stamped.
         check_variants,
         std_c_headers: _, // `velt native headers --std` checks only: never stamped.
     } = opts;
@@ -230,10 +232,16 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
         {
             continue;
         }
+        let path = vpm::relpath::absolute(&file.path);
+        // A stub of a std module that wasn't loaded: the print of all of std has it.
+        let noted = || seen.read.contains_key(path.as_os_str());
+        if seen.trees.keys().any(|std| path.starts_with(std)) && !noted() {
+            continue;
+        }
         // Read other than through `probe` (none is): no time, so it is always hashed. A file
         // `probe` read is recorded with its hash already, and is not hashed again.
         files
-            .entry(vpm::relpath::absolute(&file.path).into_os_string())
+            .entry(path.into_os_string())
             .or_insert_with(|| probe::Read {
                 stat: None,
                 hash: probe::content_hash(file.written().as_bytes()),
@@ -262,8 +270,9 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
         };
         files.entry(OsString::from(path)).or_insert(read);
     }
-    let shown = |path: &OsString| Path::new(path).display().to_string();
-    let mut lines: Vec<(String, String)> = vec![];
+    let shown = |path: &OsString| path.to_string_lossy().into_owned();
+    let seen_paths = seen.listed.len() + seen.probed.len() + seen.resolved.len() + seen.trees.len();
+    let mut lines: Vec<(String, String)> = Vec::with_capacity(files.len() + seen_paths);
     for (path, read) in &files {
         let time = read
             .stat
@@ -271,13 +280,18 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
         lines.push((format!("file {}{time}", read.hash), shown(path)));
     }
     for (dir, hash) in &seen.listed {
-        lines.push((format!("dir {hash}"), shown(dir)));
+        lines.push((["dir ", hash].concat(), shown(dir)));
     }
     for (path, kind) in &seen.probed {
-        lines.push((format!("probe {}", kind.letter()), shown(path)));
+        let mut head = String::from("probe ");
+        head.push(kind.letter());
+        lines.push((head, shown(path)));
     }
     for (path, hash) in &seen.resolved {
-        lines.push((format!("real {hash}"), shown(path)));
+        lines.push((["real ", hash].concat(), shown(path)));
+    }
+    for (dir, print) in &seen.trees {
+        lines.push((["std-tree ", print].concat(), shown(dir)));
     }
     for line in generator_lookups {
         if let Some((head, path)) = line.split_once('\t') {
@@ -336,11 +350,30 @@ fn write_entries(s: &mut String, lines: &[(String, String)]) {
     for dir in &dirs {
         let _ = writeln!(s, "d {dir}");
     }
+    // The numbers' text is made once for a run, and the parts are appended as they are: a large
+    // package has 10,000 entries, and formatting each cost as much as finding them.
+    let mut number: Option<(usize, String)> = None;
+    s.reserve(
+        (named
+            .iter()
+            .map(|(head, _, path)| head.len() + path.len() + 2))
+        .sum(),
+    );
     for (head, short, path) in &named {
-        let _ = match short {
-            Some((n, name)) => writeln!(s, "{head}\t~{n}/{name}"),
-            None => writeln!(s, "{head}\t{path}"),
-        };
+        s.push_str(head);
+        s.push('\t');
+        match short {
+            Some((n, name)) => {
+                let (_, text) = match number.take() {
+                    Some(last) if last.0 == *n => number.insert(last),
+                    _ => number.insert((*n, format!("~{n}/"))),
+                };
+                s.push_str(text);
+                s.push_str(name);
+            }
+            None => s.push_str(path),
+        }
+        s.push('\n');
     }
     let _ = writeln!(s, "end {}", lines.len());
 }
@@ -443,8 +476,24 @@ pub(crate) fn inputs_text(
     render(&Key::of(&[b"generator host inputs"]), sm, &built)
 }
 
+/// The stamp of a check asked as `key` that read the files of `sm` and what `seen` noted, with the
+/// entries `inputs` (`commands/check_kept.rs`).
+pub(crate) fn check_text(key: &Key, sm: &SourceMap, seen: &Seen, inputs: &[String]) -> String {
+    let built = Built {
+        seen,
+        virtual_root: None,
+        objects: 0,
+        link_inputs: &[],
+        std_objects: &[],
+        outside: "-",
+        generator_inputs: inputs,
+        c_libs: &[],
+    };
+    render(key, sm, &built)
+}
+
 /// The entries of stamp `text` that say what a generator host's build read (`file`, `c-file`, `dir`,
-/// `probe` and `real`): what the program's stamp and the caches built on the generators' output
+/// `probe`, `real` and `std-tree`): what the program's stamp and the caches built on the generators' output
 /// check. A stamp whose entries aren't known (none, or a path with a line break) can't say what
 /// the generators read: one entry that never matches (naming `what`) stands for them. An empty
 /// list would say "nothing".
@@ -452,7 +501,7 @@ pub(crate) fn generator_inputs_of(text: &str, what: &Path) -> Vec<String> {
     match entry_lines(text) {
         Some(lines) => (lines.into_iter())
             .filter(|l| {
-                ["file ", "c-file ", "dir ", "probe ", "real "]
+                ["file ", "c-file ", "dir ", "probe ", "real ", "std-tree "]
                     .iter()
                     .any(|k| l.starts_with(k))
             })
@@ -603,6 +652,7 @@ fn check_all(
                 Some(Kind::of(path)) == letter.next().and_then(Kind::from_letter)
             }
             "real" => probe::resolved_hash(path) == fields.next()?,
+            "std-tree" => super::all_std::std_print(path).as_deref() == Some(fields.next()?),
             "link" | "std" => {
                 let rest: Vec<&str> = fields.collect();
                 let now = probe::stat(path).map(|(n, t)| format!("{n} {t}"));

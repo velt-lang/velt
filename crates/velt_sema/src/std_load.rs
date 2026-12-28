@@ -263,7 +263,8 @@ fn rewrite(b: StdBatch) -> Batch {
         refused: _,
     } = b;
     let mut diags = vec![];
-    diags.extend(crate::call_sigs::check(&modules));
+    let looks = crate::to_rewrite::Looks::default();
+    diags.extend(crate::call_sigs::check(&modules, &looks));
     let (flat, ns_private, d) = crate::namespaces::flatten(&modules);
     diags.extend(d);
     modules = flat.unwrap_or(modules);
@@ -274,7 +275,7 @@ fn rewrite(b: StdBatch) -> Batch {
     diags.extend(d);
     modules = callable.unwrap_or(modules);
     let (mut local_fns, mut all_fns, mut unsafe_fns) = Default::default();
-    if let Some(l) = crate::generic_arrows::lift(&modules) {
+    if let Some(l) = crate::generic_arrows::lift(&modules, &looks) {
         (local_fns, all_fns, unsafe_fns) = (l.local_fns, l.all_fns, l.unsafe_fns);
         modules = l.modules;
     }
@@ -282,13 +283,13 @@ fn rewrite(b: StdBatch) -> Batch {
     let has_overloads = overloaded.is_some();
     let (mut sig_spans, mut methods, mut adapted) = Default::default();
     if let Some(o) = overloaded {
-        (sig_spans, methods, adapted) = (o.sig_spans, o.methods, o.adapted);
+        (sig_spans, methods, adapted) = (o.found.sig_spans, o.found.methods, o.found.adapted);
         modules = o.modules;
     }
     let (aliased, blocked) = crate::recursive_aliases::rewrite(&modules);
     modules = aliased.unwrap_or(modules);
     let (mut kept, mut groups) = Default::default();
-    if let Some(c) = crate::nested_closures::rewrite(&modules) {
+    if let Some(c) = crate::nested_closures::rewrite(&modules, &looks) {
         diags.extend(c.diags);
         (kept, groups) = (c.kept, c.groups);
         modules = c.modules;

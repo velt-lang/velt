@@ -13,6 +13,7 @@
 //! from several threads at once that would share one.
 
 mod boundary;
+pub(crate) mod by_program;
 mod cells;
 mod closure_names;
 pub(crate) mod derived;
@@ -35,6 +36,7 @@ mod mutation;
 mod patch;
 mod shares;
 mod soft;
+pub(crate) use soft::make_share;
 mod std_callers;
 mod validate;
 mod worklist;
@@ -56,6 +58,7 @@ pub(crate) use kept_closures::kept_closures;
 pub(crate) use kept_fns::{creates_no_closure, KeptFns};
 pub(crate) use leases::check_leases;
 pub(crate) use local_async::components;
+pub(crate) use local_async::find_dynamic_classes;
 pub(crate) use local_async::{
     app_props, check_changes_after_handover, check_crossing_changes, check_spawned_changes,
     infer_local_async, record_changed_captures, subclasses_from, subclasses_now, Crossing,

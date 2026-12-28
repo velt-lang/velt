@@ -236,6 +236,7 @@ impl FnCx<'_, '_> {
                 }
             }
             self.cx.ext_lookup.names = (n, names);
+            self.cx.ext_lookup.applicable.clear();
         }
         self.cx.ext_lookup.names.1.get(name)
     }
@@ -297,10 +298,19 @@ impl FnCx<'_, '_> {
     /// `extend` blocks with a method `name` that apply to `recv`, with their type arguments.
     fn applicable_extensions(&mut self, recv: TyId, name: &str) -> Vec<(usize, Vec<TyId>)> {
         let mut out = vec![];
-        let Some(found) = self.extensions_naming(name) else {
+        if self.extensions_naming(name).is_none() {
             return out;
-        };
-        for i in found.clone() {
+        }
+        let lookup = &self.cx.ext_lookup;
+        let kept = lookup.applicable.get(&recv).and_then(|k| k.get(name));
+        if let Some(kept) = kept {
+            return kept.clone();
+        }
+        let found = lookup.names.1[name].clone();
+        // The same at every call, but where a type parameter's bounds, or the implementations there
+        // are so far, decide.
+        let mut keep = !self.cx.has_type_params(recv);
+        for i in found {
             let target = self.cx.extensions[i].target;
             let Some(slots) = self.instance_args(target, recv) else {
                 continue;
@@ -309,9 +319,14 @@ impl FnCx<'_, '_> {
                 .iter()
                 .map(|s| s.unwrap_or(self.cx.ty.error))
                 .collect();
+            keep &= (self.cx.extensions[i].generics.bounds.iter()).all(|b| b.is_empty());
             if self.extension_bounds_hold(i, &owner) {
                 out.push((i, owner));
             }
+        }
+        if keep {
+            let kept = self.cx.ext_lookup.applicable.entry(recv).or_default();
+            kept.insert(name.to_string(), out.clone());
         }
         out
     }

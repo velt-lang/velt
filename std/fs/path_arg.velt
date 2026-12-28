@@ -11,10 +11,16 @@
 
 import { IoError } from "velt/io/error";
 import { noInline } from "velt/lang/intrinsics";
+import { holdsAscii } from "velt/lang/string/ascii_at";
+
+/** Does `path` hold a 0? */
+export function holdsNul(path: string): bool {
+  return holdsAscii(path, 0);
+}
 
 /** Throws Node's `ERR_INVALID_ARG_VALUE` when `path`, the argument `name`, holds a 0. */
 export function checkPathArg(path: string, name: string = "path") {
-  if (path.includes("\0")) {
+  if (holdsNul(path)) {
     throw nulInPath(path, name);
   }
 }
@@ -53,9 +59,9 @@ function surrogateEscape(u: i64): string {
 
 /** `s` quoted and escaped as Node's `util.inspect` shows a string. */
 export function inspectText(s: string): string {
-  const single = s.includes("'");
-  const double = s.includes('"');
-  const quote = !single ? "'" : !double ? '"' : !s.includes("`") ? "`" : "'";
+  const single = holdsAscii(s, 39);
+  const double = holdsAscii(s, 34);
+  const quote = !single ? "'" : !double ? '"' : !holdsAscii(s, 96) ? "`" : "'";
   const q = quote.charCodeAt(0) as i64;
   let out = quote;
   const n = s.length as i64;

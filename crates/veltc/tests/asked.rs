@@ -5,7 +5,9 @@
 //! The small programs here differ in what the answers are about: views, proxies, locks, weak
 //! references, caught panics, names called through `any`. `some_goldens` compares a few goldens,
 //! `every_golden` all of them (`VELT_GOLDEN=<substring>` for some, `VELT_GOLDEN_SHARD=<i>/<n>` for
-//! every n-th): that takes hours and is run by hand.
+//! every n-th): that takes hours and is run by hand. With `VELT_ASKED_CODES=<file>` it also writes
+//! what it found there, and `goldens_compared_apart` compares such files, those of a directory of
+//! that name, with each other: two goldens of different shards may be the ones that differ.
 //!
 //! For a compiler that records (`velt_vir::RECORDS_ASKED`).
 #![cfg(any(debug_assertions, feature = "asked"))]
@@ -17,9 +19,9 @@ mod test_dir;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use asked_codes::{add, wrong, Codes};
+use asked_codes::{add, read_into, written, wrong, Codes};
 
-const PROGRAMS: [(&str, &str); 15] = [
+const PROGRAMS: [(&str, &str); 17] = [
     (
         "plain",
         "const xs = [\"b\", \"a\"];\nxs.sort();\nconsole.log(xs.join(), new Map([[1, xs]]).size);\n",
@@ -127,6 +129,15 @@ console.log(all_a(b, b.inner), all_b(b, b.inner), c.inner.v, seen);
     (
         "cycle",
         "class Part { next: Part | null = null; names: string[] = [\"b\", \"a\"]; }\nconst p = new Part();\np.next = new Part();\np.next.next = p;\nconsole.log(p.names.sort().join(), new Map([[1, [\"a\"]]]).size, `${1.5}`, parseFloat(\"2.5\"));\n",
+    ),
+    // A generic function that gives an array, and an array of generic functions.
+    (
+        "gives_array",
+        "type Wrap = <T>(x: T) => T[];\nconst n = [\"b\", \"a\"].sort().join();\nconst f: Wrap = (x) => (n === \"\" ? [] : [x]);\nconst u: unknown = f;\nconsole.log(f(1).length, typeof u);\n",
+    ),
+    (
+        "array_of_generic",
+        "type Id = <T>(x: T) => T;\nconst n = [\"b\", \"a\"].sort().join();\nconst f: Id = (x) => { if (n === \"\") console.log(n); return x; };\nconst fs: Id[] = [f];\nconst u: unknown = fs;\nconsole.log(fs[0](1), typeof u);\n",
     ),
     // One type written as JSON by the program's first generated function, and by its second.
     ("json", "console.log(JSON.stringify([[1, 2], [3]]));\n"),
@@ -262,8 +273,6 @@ fn compare(files: Vec<PathBuf>) {
             .collect();
         all.into_iter().map(|t| t.join().unwrap()).collect()
     });
-    let other = other.into_inner().unwrap();
-    assert!(other.is_empty(), "other programs when asked: {other:?}");
     let mut codes = Codes::new();
     let mut again = 0;
     for (part, n) in parts {
@@ -273,16 +282,62 @@ fn compare(files: Vec<PathBuf>) {
         }
     }
     eprintln!("{} versions, {again} uses of one a worker had", codes.len());
+    // Before it is judged: whoever compares it with others wants it either way.
+    if let Some(to) = std::env::var_os("VELT_ASKED_CODES") {
+        std::fs::write(to, written(&codes)).unwrap();
+    }
+    let other = other.into_inner().unwrap();
+    assert!(other.is_empty(), "other programs when asked: {other:?}");
     let wrong = wrong(&codes);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What several runs of [`every_golden`] on parts of the goldens wrote, compared with each other.
+#[test]
+#[ignore = "compares the files in $VELT_ASKED_CODES"]
+fn goldens_compared_apart() {
+    let dir = std::env::var_os("VELT_ASKED_CODES").expect("VELT_ASKED_CODES: a directory");
+    let mut codes = Codes::new();
+    let mut files = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        read_into(
+            &std::fs::read_to_string(entry.unwrap().path()).unwrap(),
+            &mut codes,
+        );
+        files += 1;
+    }
+    eprintln!("{} versions of {files} runs", codes.len());
+    assert!(files > 1, "{files} files: nothing to compare");
+    let wrong = wrong(&codes);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Two runs that each found nothing find what differs between them.
+#[test]
+fn what_two_runs_wrote_is_compared() {
+    let one = |code: &str, program: &str| {
+        let versions = [(code.to_string(), program.to_string())].into();
+        let key = ("_Gdrop_x".to_string(), "asked".to_string());
+        Codes::from([(key, versions)])
+    };
+    let mut both = Codes::new();
+    for (code, program) in [("1 a", "first"), ("1 a", "again"), ("2 a", "second")] {
+        let codes = one(code, program);
+        assert_eq!(wrong(&codes), Vec::<String>::new());
+        read_into(&written(&codes), &mut both);
+    }
+    assert_eq!(wrong(&both).len(), 1);
 }
 
 /// What `file` is lowered to, kept or not what its functions ask; `None` where it doesn't build.
 fn lowered(file: &Path, dir: &Path, asked: bool) -> Option<Vec<u8>> {
     let mut c = no_window::command(env!("CARGO_BIN_EXE_velt"));
     c.arg("build").arg(file).args(["--emit", "vir"]);
+    // Both ways to build are compared elsewhere (units_code.rs): a program's first build may be a
+    // whole one and its next from std's unit.
     c.env("VELT_HOME", dir.join("home"))
         .env("VELT_BUILD_STAMP", "off")
+        .env("VELT_UNITS", "off")
         .env_remove("VELT_ASKED");
     if asked {
         c.env("VELT_ASKED", dir.join("asked"));

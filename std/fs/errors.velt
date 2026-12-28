@@ -3,6 +3,9 @@
 
 import { IoError } from "velt/io/error";
 import { isMac } from "velt/fs/fd/system";
+import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { asciiAt } from "velt/lang/string/ascii_at";
+import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 
 // The Linux number of a macOS errno (they agree below 35).
 function linuxErrno(e: i32): i32 {
@@ -72,21 +75,41 @@ const ERRNOS =
   "95 ENOTSUP: operation not supported on socket\n" +
   "122 EDQUOT: disk quota exceeded\n";
 
+const LINE_END: u8 = 10;
+const SPACE: u8 = 32;
+const ZERO: u8 = 48;
+const COLON: u8 = 58;
+
 /** libuv's `<name>: <message>` of the errno `e` ("UNKNOWN: unknown error" for one not listed). */
 function errnoLine(e: i32): string {
-  const key = `\n${isMac() ? linuxErrno(e) : e} `;
-  const at = ERRNOS.indexOf(key);
-  if (at < 0) {
-    return "UNKNOWN: unknown error";
+  const number = isMac() ? linuxErrno(e) : e;
+  // Line by line, by its bytes, all ASCII (std/lang/string/ascii_at.velt says why).
+  const end = strByteLen(ERRNOS) as u64;
+  let from: u64 = 1;
+  while (from < end) {
+    let of: i32 = 0;
+    let at = from;
+    while (strByteAt(ERRNOS, at) !== SPACE) {
+      of = of * 10 + ((strByteAt(ERRNOS, at) - ZERO) as i32);
+      at++;
+    }
+    const to = asciiAt(ERRNOS, LINE_END, at);
+    if (of === number) {
+      return byteSlice(ERRNOS, at + 1, to, UNCOUNTED);
+    }
+    from = to + 1;
   }
-  const from = at + (key.length as i64);
-  return ERRNOS.slice(from, ERRNOS.indexOf("\n", from));
+  return "UNKNOWN: unknown error";
+}
+
+/** The name in `line`, one of [`errnoLine`]: what stands before its colon. */
+function nameIn(line: string): string {
+  return byteSlice(line, 0, asciiAt(line, COLON), UNCOUNTED);
 }
 
 /** Node's name of the errno `e` ("ENOENT"; "UNKNOWN" for one not listed). */
 export function errnoName(e: i32): string {
-  const line = errnoLine(e);
-  return line.slice(0, line.indexOf(":"));
+  return nameIn(errnoLine(e));
 }
 
 /**
@@ -101,7 +124,7 @@ export function osError(
   dest: string | null = null,
 ): IoError {
   const line = errnoLine(e);
-  const code = line.slice(0, line.indexOf(":"));
+  const code = nameIn(line);
   const on = path == null ? "" : ` '${path}'`;
   const to = dest == null ? "" : ` -> '${dest}'`;
   return new IoError(code, `${line}, ${syscall}${on}${to}`);

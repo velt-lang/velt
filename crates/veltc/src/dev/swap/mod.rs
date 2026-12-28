@@ -131,7 +131,7 @@ pub struct Carried {
     pub own: Option<super::edits::Snapshot>,
     /// The checked program's interfaces (velt_sema `interface`): a body edit that changes another
     /// function's, or a fact of the whole program, is checked cold.
-    pub interfaces: Option<velt_sema::interface::Summary>,
+    pub interfaces: Option<std::sync::Arc<velt_sema::interface::Summary>>,
     /// The last cold build's kept check (velt_sema `KeptCheck`, dev-warm-front-end.md step 3):
     /// a save that edits function bodies alone is checked from it (`driver::compile_for_jit_warm`).
     pub kept: Option<velt_sema::KeptCheck>,
@@ -160,9 +160,9 @@ pub struct Carried {
 impl Carried {
     /// What the next reload needs and can be made while nobody waits: after the program started
     /// and after each reload was answered.
-    fn prepare(&self) {
-        if let Some(kept) = self.kept.as_ref().filter(|_| self.warm) {
-            kept.prepare();
+    fn prepare(&mut self) {
+        if self.warm {
+            driver::between_saves(self.kept.as_mut(), self.kept_lowering.as_mut());
         }
     }
 
@@ -335,6 +335,10 @@ fn attempt(
         carried.kept_lowering = sess.kept_lowering.take();
         if verbose && sess.literals_only {
             crate::style::line(format_args!("velt dev: only literals changed"));
+        } else if let Some(why) = (carried.kept.as_ref().filter(|_| verbose))
+            .and_then(velt_sema::KeptCheck::more_than_literals)
+        {
+            crate::style::line(format_args!("velt dev: more than literals changed: {why}"));
         }
         // A save that fails before its lowering leaves the last version as it was: the next save
         // still changes only some of its functions. (Lowering takes both.)

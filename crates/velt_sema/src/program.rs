@@ -13,6 +13,7 @@
 use velt_common::Diagnostics;
 
 use crate::ctx::Ctx;
+use crate::defs::DefInfo;
 use crate::generated::bind::Bound;
 use crate::type_level;
 use crate::{anon, any, body, collect, ctx, finalize, hir, layout_merge, module_state, readonly};
@@ -22,17 +23,35 @@ use crate::{anon, any, body, collect, ctx, finalize, hir, layout_merge, module_s
 /// names the part that differs and shows where, from both sides.
 pub(crate) const CLONE_CHECK_ENV: &str = "VELT_SEMA_CLONE_CHECK";
 
-/// The program of a check that reported no error: its definitions built and finished.
+/// The program of a check that reported no error: its definitions built and finished. `ends`: what it
+/// doesn't have of the context isn't freed ([`crate::CheckOptions::ends`]).
 pub(crate) fn build_checked(
     cx: Ctx,
     entry: Option<hir::DefId>,
     generated: Bound,
+    ends: bool,
 ) -> (hir::Program, Diagnostics) {
-    if std::env::var_os(CLONE_CHECK_ENV).is_none() {
-        return build(cx, entry, generated);
+    if gives_none(&cx) {
+        return (hir::Program::default(), reported(cx, entry, generated));
     }
-    let twin = build(cx.clone(), entry, generated.clone());
-    let out = build(cx, entry, generated);
+    if std::env::var_os(CLONE_CHECK_ENV).is_none() {
+        // In a debug compiler each build sees that `velt check` would report the same.
+        let reports = (cfg!(debug_assertions) && asks_nothing(&cx)).then_some(cx.diags.len());
+        finalize::known_reports::begin();
+        let out = build(cx, entry, generated, ends);
+        if let Some(before) = reports {
+            assert_eq!(
+                out.1.len() - before,
+                finalize::known_reports::count(),
+                "ICE: making this program reports what a check that makes none doesn't look for: \
+                 let `finalize::check_slots` find it, or name its programs in \
+                 `program::asks_nothing`"
+            );
+        }
+        return out;
+    }
+    let twin = build(cx.clone(), entry, generated.clone(), ends);
+    let out = build(cx, entry, generated, ends);
     if let Some(what) = differs(&out, &twin) {
         panic!("ICE: a clone of the checked context built another program: {what}");
     }
@@ -121,6 +140,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         dyn_members,
         array_methods_open,
         any_call_names,
+        std_noted,
         generator_throw,
         nothing_slots,
         any_calls_throw,
@@ -199,7 +219,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("super_calls", set(super_calls)),
         ("dyn_members", one(dyn_members.as_ref().map(set))),
         ("array_methods_open", one(array_methods_open)),
-        ("any_call_names", one(any_call_names)),
+        ("any_call_names", one((any_call_names, std_noted))),
         ("generator_throw", one((generator_throw, nothing_slots))),
         (
             "any_calls_throw",
@@ -257,6 +277,7 @@ fn build(
     mut cx: Ctx,
     entry: Option<hir::DefId>,
     mut generated: Bound,
+    ends: bool,
 ) -> (hir::Program, Diagnostics) {
     body::lazy_std::walk_throws(&mut cx);
     let mut unchecked = finalize::build_defs(&mut cx);
@@ -290,7 +311,11 @@ fn build(
     cx.debug_distinct_variants();
     let module_state = match declared_only {
         true => None,
-        false => module_state::build(&mut cx, entry),
+        false => {
+            let state = module_state::build(&mut cx, entry);
+            unchecked.extend(module_state::without_slot(&mut cx));
+            state
+        }
     };
     let type_ops = type_level::lowered_ops(&mut cx);
     let dyn_members = any::dyn_members(&mut cx);
@@ -305,7 +330,8 @@ fn build(
         false => body::lazy_std::live_defs(&mut cx, &unchecked),
     };
     let mut any_call_names = any_call_names;
-    any_call_names.extend(body::lazy_std::program_notes(&cx));
+    let std_noted = body::lazy_std::all_noted(&cx);
+    any_call_names.extend(body::lazy_std::program_notes(&std_noted));
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
@@ -379,7 +405,7 @@ fn build(
         object_impls,
         ..
     } = cx;
-    if declared_only {
+    if declared_only || ends {
         std::mem::forget((info, scopes, unit_sums));
     }
     let any_fn_views = fn_views.into_program();
@@ -424,6 +450,7 @@ fn build(
         dyn_members: dyn_members.map(|m| m.into_iter().collect()),
         array_methods_open,
         any_call_names,
+        std_noted,
         generator_throw: gen_throw,
         nothing_slots: cx.nothing_slots,
         any_calls_throw,
@@ -492,6 +519,68 @@ fn build(
     crate::gpu::fill(&mut program, gpu_made, &gpu_printed);
     sort_c_exports(&mut program);
     (program, diags)
+}
+
+/// The diagnostics of a check whose program nobody reads ([`gives_none`]), with what making it
+/// reports, and none made. A debug compiler makes it too, from the context as it was before, and
+/// sees that it reports the same.
+fn reported(mut cx: Ctx, entry: Option<hir::DefId>, generated: Bound) -> Diagnostics {
+    let whole = cfg!(debug_assertions).then(|| (cx.clone(), generated.clone()));
+    crate::timings::mark("mark: no program made");
+    body::lazy_std::walk_throws(&mut cx);
+    finalize::check_slots(&mut cx);
+    let diags = std::mem::take(&mut cx.diags);
+    // The command ends with the check: nothing is freed.
+    std::mem::forget((cx, generated));
+    if let Some((cx, generated)) = whole {
+        let (_, made) = build(cx, entry, generated, false);
+        assert_eq!(
+            format!("{made:?}"),
+            format!("{diags:?}"),
+            "ICE: a check that makes no program reports something else than one that makes it"
+        );
+    }
+    diags
+}
+
+/// Is the program of this check made for nobody? Nothing lowers it (`CheckOptions::check_only`), and
+/// what a check asks of one is how the program and its packages declare what comes from outside: C
+/// functions, variables and constants, and `declare function`s. Std's own are read by `velt native
+/// headers --std` alone, which asks for the program as a build does. With none of those,
+/// only what making it reports is left to find ([`finalize::check_slots`]). A new report of a
+/// pass of [`build`] has to be found there too, or its programs named in [`asks_nothing`]: a debug
+/// compiler stops at the first build ([`build_checked`]) or check ([`reported`]) that shows it isn't.
+fn gives_none(cx: &Ctx) -> bool {
+    let asked = |var: &str| std::env::var_os(var).is_some();
+    cx.lazy.check_only && !asked("VELT_STD_SUMMARY") && !asked("VELT_STD_KEEPS") && asks_nothing(cx)
+}
+
+/// [`gives_none`], for what the program is.
+fn asks_nothing(cx: &Ctx) -> bool {
+    // Making it reports these two: a type that tuples with an array rest make two of
+    // (`array_rest::instances`), and an implementation made for an interface with optional members
+    // that doesn't fit (`Ctx::upcast_tables`).
+    let upcasts = &cx.synth_ifaces.upcasts;
+    if !cx.ty.array_rests.is_empty() || upcasts.iter().any(|&(_, b)| cx.partial_of(b).is_some()) {
+        return false;
+    }
+    let base = cx.unit_base as usize;
+    let of_std = |i: usize| match (i < base).then(|| cx.unit_sums.places.get(i)).flatten() {
+        // Told without reading it, which decodes it. An enum has no module, and declares nothing.
+        Some((_, m)) => m == crate::units::NO_MODULE || cx.modules[m as usize].is_std,
+        None => false,
+    };
+    !(0..cx.info.len())
+        .filter(|&i| !of_std(i))
+        .any(|i| match &cx.info[i] {
+            // One with a body has its definition: the others are declared (`finalize::fixed_def`).
+            DefInfo::Fn(f) => !cx.modules[f.module].is_std && !cx.defs.holds(i),
+            // A C constant is an error in std, too.
+            DefInfo::Global(g) => {
+                g.c_const.is_some() || g.c_global.is_some() && !cx.modules[g.module].is_std
+            }
+            _ => false,
+        })
 }
 
 /// The program's `@export` functions in a fixed order, whatever order they were checked in: std's

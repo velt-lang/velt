@@ -28,10 +28,11 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::class_statics::any_param;
 use super::setters::synth;
 use crate::any::Dynamic;
 use crate::body::{FnCx, Want};
-use crate::ctx::Item;
+use crate::ctx::{Ctx, Item};
 use crate::defs::{BodyState, DefInfo, GlobalInfo, GlobalSrc};
 use crate::hir::{self, AdtKind, DefId, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
@@ -329,14 +330,38 @@ impl FnCx<'_, '_> {
             return Some(self.global_read(g, want, span));
         }
         let statics = statics && !std;
-        let ask = self.class_statics(d, statics, span).map(ty::Any::of);
-        let (printed, msg, name) = class_object_args(&printed, msg, &js_name, span);
-        let init = match ask {
-            Some(ask) if statics => hooks::class_object_statics(printed, msg, name, ask).ast(span),
-            Some(ask) => hooks::class_object_methods(printed, msg, name, ask).ast(span),
-            None => hooks::class_object(printed, msg, name).ast(span),
+        // While a constant is being checked, the static members wait: naming a class runs none
+        // of them, and what they throw is asked of their bodies, which may read the constant.
+        let late = self.cx.literal_hosts.in_constants > 0 && self.answers_statics(d, statics);
+        let ask = match late {
+            true => Some(any_param(span)),
+            false => self.class_statics(d, statics, span),
         };
-        self.ctor_global(key, d, init, None, want, span)
+        let object = ClassText {
+            printed,
+            msg,
+            name: js_name,
+            statics,
+        };
+        let h = self.ctor_global(key, d, object.init(ask, span), None, want, span)?;
+        let unanswered = !late && self.cx.lacks_static_table(d);
+        if late || unanswered {
+            let made = self.cx.objects.class_values.iter().find(|(k, _)| *k == key);
+            if let Some(&(_, global)) = made {
+                let class = d;
+                let made = LateStatics {
+                    class,
+                    global,
+                    object,
+                    span,
+                };
+                match late {
+                    true => self.cx.literal_hosts.classes.push(made),
+                    false => self.cx.literal_hosts.unanswered.push(made),
+                }
+            }
+        }
+        Some(h)
     }
 
     /// The constant under `key` in `objects.class_values`, made on first use in the module of
@@ -404,6 +429,100 @@ impl FnCx<'_, '_> {
         once.done(self.cx);
         Some(self.global_read(g, want, span))
     }
+}
+
+/// What the object of a class is made of, but for its static members.
+#[derive(Clone)]
+struct ClassText {
+    printed: String,
+    msg: String,
+    name: String,
+    /// It has static fields or accessors, which Node prints.
+    statics: bool,
+}
+
+impl ClassText {
+    /// The class's object, `ask` answering for its static members.
+    fn init(&self, ask: Option<ast::Expr>, span: Span) -> ast::Expr {
+        let (printed, msg, name) =
+            class_object_args(&self.printed, self.msg.clone(), &self.name, span);
+        match ask.map(ty::Any::of) {
+            Some(ask) if self.statics => {
+                hooks::class_object_statics(printed, msg, name, ask).ast(span)
+            }
+            Some(ask) => hooks::class_object_methods(printed, msg, name, ask).ast(span),
+            None => hooks::class_object(printed, msg, name).ast(span),
+        }
+    }
+}
+
+/// The object of a class made while a module constant was being checked, without what answers for its
+/// static members.
+#[derive(Clone)]
+pub(crate) struct LateStatics {
+    class: DefId,
+    global: DefId,
+    object: ClassText,
+    span: Span,
+}
+
+/// Once no check is under way, so at the end of each that may be the outermost: gives the objects of
+/// classes made while a module constant was being checked what answers for their static members. In a
+/// check that is undone it would lose the functions made for it, and the object may stay. (An object
+/// of an undone check is made again.)
+pub(crate) fn finish_class_objects(cx: &mut Ctx) {
+    if cx.literal_hosts.classes.is_empty() || !cx.rechecks.is_empty() {
+        return;
+    }
+    let depth = std::mem::take(&mut cx.fn_value_depth);
+    while let Some(late) = cx.literal_hosts.classes.pop() {
+        if finish_class_object(cx, &late) && cx.lacks_static_table(late.class) {
+            cx.literal_hosts.unanswered.push(late);
+        }
+    }
+    cx.fn_value_depth = depth;
+}
+
+/// Makes the object of a class again, with what answers for its static members as far as is known
+/// now. Not that of a check that was undone, which is made anew.
+fn finish_class_object(cx: &mut Ctx, late: &LateStatics) -> bool {
+    let made = |v: &((DefId, TyId), DefId)| v.1 == late.global;
+    if !cx.objects.class_values.iter().any(made) {
+        return false;
+    }
+    let Some((module, name)) = cx.global(late.global).map(|g| (g.module, g.name.clone())) else {
+        return false;
+    };
+    let once = crate::body::recheck::Once::start(cx);
+    let mut fcx = crate::body::driver::detached(cx, module, &[]);
+    fcx.fn_name = name;
+    let ask = fcx.class_statics(late.class, late.object.statics, late.span);
+    let init = fcx.expr(&late.object.init(ask, late.span), None, Want::Move);
+    if let DefInfo::Global(g) = &mut cx.info[late.global.0 as usize] {
+        g.init = Some(init);
+    }
+    once.done(cx);
+    true
+}
+
+/// The objects of `classes`, found in reach of a dynamic value once the bodies were checked, answer
+/// for the static members from now on (`crate::static_tables`).
+pub(crate) fn answer_statics(cx: &mut Ctx, classes: &[DefId]) {
+    let depth = std::mem::take(&mut cx.fn_value_depth);
+    let all = std::mem::take(&mut cx.literal_hosts.unanswered);
+    let (found, rest): (Vec<_>, Vec<_>) =
+        (all.into_iter()).partition(|l| classes.contains(&l.class));
+    cx.literal_hosts.unanswered = rest;
+    let mut made = vec![];
+    for late in found {
+        if finish_class_object(cx, &late) {
+            // The walk over the live code may have read the object as it was.
+            crate::body::lazy_std::walk_again(cx, late.global);
+            made.push(late.global);
+        }
+    }
+    crate::body::lazy_std::walk_bodies_again(cx, made);
+    cx.fn_value_depth = depth;
 }
 
 /// `maker(printed, msg)` (the hook `classObject` or `classObjectStatics`): a class's

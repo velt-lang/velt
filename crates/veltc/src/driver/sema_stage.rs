@@ -2,9 +2,15 @@
 //! demanded that could not be served in the middle of it loaded up front, and the native
 //! declarations checked against their libraries.
 
+use std::collections::BTreeSet;
+
 use velt_loader as loader;
 use velt_sema::hir;
 
+use super::packages_left_out::LeftOut;
+use super::units_background::Lacks;
+use super::units_lowering::lacks;
+use super::units_net::Doubted;
 use super::{
     load_modules, prebuilt_finder, std_cache, std_summary, units_key, BuildError, BuildOptions,
     CheckScope, Session, StdLoad,
@@ -24,10 +30,18 @@ pub(super) fn sema_stage(
     scope: &CheckScope,
     loaded: &mut loader::Loaded,
 ) -> Result<hir::Program, BuildError> {
+    let _programs = sess.generator_build.then(velt_sema::ProgramsMiss::aside);
     let mut scope = std::borrow::Cow::Borrowed(scope);
     // The files the session had before the program's load, which a load again keeps.
     let before_load = (loaded.modules.iter()).map(|m| m.file.0).min().unwrap_or(0);
+    // The errors of a check by units that a whole one has to have too.
+    let mut doubted: Option<Doubted> = None;
+    let noted = LeftOut::of(sess, opts, &scope);
+    // A generator host checks the generator itself, even when it comes from a package
+    // the outer check keeps with std. Only std is prepared for the host.
+    let mut left_out = sess.generator_build || noted.left_out();
     loop {
+        let mut again = false;
         let mut diags_before = sess.diagnostics.len();
         // A check by units that std's unit can't serve, from its load (no unit on disk for these
         // std sources) or from the check (`velt_sema::take_stubs_refused`: a program that shapes
@@ -40,17 +54,51 @@ pub(super) fn sema_stage(
                 (None, vec![], true)
             }
             None => {
+                let stored = stored(sess, opts, loaded);
+                say_kept_out(opts, stored.as_ref(), left_out);
+                let packages = velt_sema::UnitPackages::of_check(stored, left_out);
                 let (hir, refused) = sema_once(sess, opts, &scope, loaded);
+                let next = packages.left_out_next();
+                again = next != velt_sema::UnitPackagesAgain::No && scope.units;
+                noted.after(next, left_out);
                 (hir, refused, scope.units && velt_sema::take_stubs_refused())
             }
         };
+        // `units_background`'s maker asked for the unit with the packages, and has it or not.
+        if velt_sema::makes_only_packages() && !unserved && (again || refused.is_empty()) {
+            return Err(BuildError::Failed("only the packages' unit is made".into()));
+        }
+        // The packages' unit is not this program's (velt_sema `units::at`): the same load, checked
+        // once more over std's unit alone, as every check of the program from here on.
+        if again && !unserved {
+            left_out = true;
+            sess.diagnostics.truncate(diags_before);
+            sess.pending_kept = None;
+            sess.globals_wanted.clear();
+            continue;
+        }
         let globals = std::mem::take(&mut sess.globals_wanted);
         let fresh: Vec<String> = (refused.into_iter().chain(globals))
             .filter(|p| !scope.preload.contains(p))
             .collect();
-        if fresh.is_empty() && !unserved {
+        // Checked again whole for errors of a check by units, once: that scope is by no unit.
+        let late = match fresh.is_empty() && !unserved {
+            true => Doubted::of(sess, &scope, diags_before),
+            false => None,
+        };
+        if fresh.is_empty() && !unserved && late.is_none() {
+            if let Some(doubted) = doubted {
+                doubted.settle(sess, diags_before);
+            }
+            if let Some(missed) = velt_sema::take_missed_packages() {
+                if opts.target.is_none() && !scope.jit && !sess.generator_build {
+                    super::units_background::want_packages(&opts.input, missed);
+                }
+            }
             return finish_sema(sess, opts, hir);
         }
+        let unserved = unserved || late.is_some();
+        doubted = late.or(doubted);
         // What the thrown-away check reported, or kept, is not the program's; what its load
         // reported, the load below reports again.
         sess.diagnostics.truncate(diags_before);
@@ -59,6 +107,9 @@ pub(super) fn sema_stage(
         sess.diagnostics.drain(load.start.min(end)..end);
         sess.pending_kept = None;
         if unserved {
+            if let Some(missed) = velt_sema::take_missed_unit() {
+                lacks(opts, &scope, sess.units_key, Lacks::Unit(missed));
+            }
             let instead = super::all_std::unserved(&scope, opts)?;
             *scope.to_mut() = instead;
         }
@@ -68,6 +119,38 @@ pub(super) fn sema_stage(
         sess.sm.truncate(before_load as usize);
         *loaded = load_modules(sess, opts, &scope)?;
         super::all_std::settled(sess)?;
+    }
+}
+
+/// The packages that may be in std's unit, of a program whose files are `loaded`
+/// (`vpm::PackageGraph::stored`).
+fn stored(
+    sess: &Session,
+    opts: &BuildOptions,
+    loaded: &loader::Loaded,
+) -> Option<BTreeSet<String>> {
+    let graph = opts.packages.as_ref()?;
+    if !velt_sema::units_packages_asked() {
+        return None;
+    }
+    let files = (loaded.modules.iter())
+        .filter(|m| m.package.is_some())
+        .map(|m| sess.sm.get(m.file));
+    let files: Vec<_> = files.map(|f| (f.path.as_path(), f.text())).collect();
+    Some(graph.stored(&files))
+}
+
+/// Tells of each package that has the name of a tested one why it is checked with the program, where
+/// packages may be in std's unit (`VELT_UNITS_SAY`).
+fn say_kept_out(opts: &BuildOptions, stored: Option<&BTreeSet<String>>, left_out: bool) {
+    let (Some(graph), Some(stored)) = (&opts.packages, stored) else {
+        return;
+    };
+    if left_out || !velt_sema::units_packages_asked() {
+        return;
+    }
+    for (name, why) in graph.kept_out(stored) {
+        velt_sema::units_say(format_args!("`{name}` is checked with the program: {why}"));
     }
 }
 
@@ -90,6 +173,7 @@ fn sema_once(
         check_only: scope.check_only,
         make_std_known: sess.make_std_known,
         entry_world: sess.entry_world,
+        ends: sess.ends,
     };
     let packages = opts.packages.as_ref();
     sess.no_generators |= opts.no_generators;
@@ -219,6 +303,7 @@ pub(super) fn check_loaded(
     before: usize,
 ) -> Result<hir::Program, BuildError> {
     let said = sess.diagnostics.get(before..).unwrap_or_default().to_vec();
+    sess.ends &= !super::units_pay::is_large(sess, &loaded);
     let hir = sema_stage(sess, opts, scope, &mut loaded);
     // The kept check borrows the parsed modules: it takes them over, or nothing is kept.
     if let Some(h) = sess.pending_kept.take() {
@@ -240,6 +325,10 @@ pub(super) fn check_loaded(
             }
             _ => None,
         };
+    }
+    if sess.ends {
+        // Not the rest of the load, whose end writes std's snapshot.
+        std::mem::forget(std::mem::take(&mut loaded.modules));
     }
     hir
 }

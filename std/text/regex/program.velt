@@ -79,6 +79,8 @@ export class Program {
   plain: bool = true;
   /** Capture groups, not counting the whole match. */
   groups: u32 = 0;
+  /** Their names, `""` for one without (engine.velt). */
+  names: string[] = [];
   /** Characters are UTF-16 code units (no `u` flag): a pair of the subject is two. */
   units: bool = false;
   /** Every match starts at the start of the subject (`^` without the `m` flag). */
@@ -109,6 +111,9 @@ export class Program {
   gramFolded: bool = false;
   /** `SCAN_FIRST`: the first byte of every match, as four words of bits. */
   first: u64[] = [0, 0, 0, 0];
+  /** A single interval of possible first bytes, for the SIMD scan. Zero count otherwise. */
+  firstLow: u8 = 0;
+  firstCount: u8 = 0;
 
   /** The program has no assertion and few enough kinds of characters for the automaton
    * (dfa.velt), whose tables these are: where each class of characters that the program

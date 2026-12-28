@@ -28,7 +28,7 @@ pub(in crate::lower) mod all_early;
 mod all_frame;
 mod all_order;
 mod all_settle;
-mod ask;
+pub(super) mod ask;
 pub(in crate::lower) use ask::Ask;
 pub(crate) mod await_order;
 mod client_gone;
@@ -341,7 +341,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         let hir = self.cx.hir;
         let mut pick = |c: &hir::Expr| self.const_cond(c);
-        let scan = FlagScan::run_picking(hir, &f.body, Some(&mut pick));
+        let scan = FlagScan::run_picking(hir, &f.body, &f.let_go, Some(&mut pick));
         self.ref_bindings = scan.ref_bindings.iter().copied().collect();
         self.epoch_exempt = f.name.starts_with(super::epoch_sections::EPOCH_MODULE);
         let inputs = self.declare_async_locals(def, f);

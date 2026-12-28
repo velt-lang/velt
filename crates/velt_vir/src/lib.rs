@@ -256,6 +256,7 @@ pub mod parallel;
 mod refusing;
 pub use refusing::{refusing, Refusal};
 pub mod simd;
+pub mod slots;
 pub mod start_up;
 pub mod tls;
 mod verify;
@@ -435,8 +436,8 @@ pub fn lower_with_cycle_sites(
 
 pub use lower::entries::PREFIX as ENTRY_PREFIX;
 pub use lower::{
-    other_types, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED,
-    REFRESH, SLOT_INIT,
+    other_types, packages_of, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused,
+    RECORDS_ASKED, REFRESH, SLOT_INIT,
 };
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted
@@ -483,6 +484,59 @@ pub fn lower_seeded(
         true => Ok((p, seed.unwrap_or_default())),
         false => Err(diags),
     }
+}
+
+/// [`lower_checked`] starting from the counted types of the program's last build
+/// (`LowerOptions::counted_seed`), and the program's own for the next one. For debug builds: one
+/// pass when that build counted all the program needs. What it counted beyond that stays counted
+/// ([`CountedSeed::count`]), so the program may differ from the one a first build gives, in
+/// what it counts and never in what it does. An empty seed says that the next build is to start from
+/// nothing.
+pub fn lower_started(
+    program: &hir::Program,
+    opts: &LowerOptions,
+) -> Result<(vir::Program, CountedSeed), Vec<velt_common::Diagnostic>> {
+    let (p, diags, seed) = started(program, opts);
+    match diags.is_empty() {
+        true => Ok((p, seed.unwrap_or_default())),
+        false => Err(diags),
+    }
+}
+
+/// [`lower_started`], its errors apart. The seed may be of a program that had more: views, a
+/// proxy, a lock. Lowering then needs a std function the check didn't load for this one, or
+/// reports a shared type that isn't one. Either way it is lowered again without the seed.
+fn started(
+    program: &hir::Program,
+    opts: &LowerOptions,
+) -> (
+    vir::Program,
+    Vec<velt_common::Diagnostic>,
+    Option<CountedSeed>,
+) {
+    if opts.counted_seed.is_some() {
+        let seeded = || refusing::refusing(|| lower::passes::lower_program_started(program, opts));
+        match velt_common::ice::caught(seeded) {
+            Ok(Ok(done)) if done.1.is_empty() => return done,
+            // A debug compiler's proof that the seed's types were enough: not to be passed over.
+            Ok(Err(refusal)) if lower::not_counted(&refusal) => refusing::ice(refusal.0),
+            other => {
+                if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
+                    let why = match other {
+                        Ok(Err(refusal)) => refusal.0,
+                        Ok(Ok(_)) => "an error".to_string(),
+                        Err(_) => "an internal error".to_string(),
+                    };
+                    eprintln!("velt-lower: lowered again without its start: {why}");
+                }
+            }
+        }
+    }
+    let cold = LowerOptions {
+        counted_seed: None,
+        ..*opts
+    };
+    lower::passes::lower_program_started(program, &cold)
 }
 
 /// [`verify`] of a program whose functions other than `changed` passed it before (`velt dev`'s

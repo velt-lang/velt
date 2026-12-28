@@ -31,6 +31,10 @@
 //! and reload it after. Aggregate writes to frame parts (`(*state).seq = agg { … }`) are split
 //! into field writes first, so re-initializing an array in a loop keeps its fields promoted.
 //!
+//! Such a store and reload puts back what the bytes held only if the local holds every bit of them,
+//! also while they are another field's. A pointer's may not ([`holds_every_bit`]): one that shares
+//! bytes with a field read or written otherwise stays in memory.
+//!
 //! Poll functions are the ones lowering marks (`Function::is_poll`); as a sanity check they
 //! must also have the poll signature `(ptr, ptr) -> u32` (rt_abi_async.md §1) and dispatch
 //! on the frame's tag in their entry block.
@@ -140,6 +144,13 @@ fn poll_state(func: &Function) -> Option<AggId> {
     })
 }
 
+/// Does a local of type `ty` hold every bit of the bytes a field of that type has in memory? A
+/// pointer has eight there on every target, and four in a local on wasm32, which loses the upper half
+/// of a number that lies in its place.
+fn holds_every_bit(ty: Ty) -> bool {
+    ty != Ty::Ptr
+}
+
 /// Slots worth promoting and safe to promote (module docs).
 fn choose(facts: Facts) -> Vec<SlotUse> {
     let keep: Vec<bool> = facts
@@ -153,6 +164,7 @@ fn choose(facts: Facts) -> Vec<SlotUse> {
                     .slots
                     .iter()
                     .any(|o| o.path != s.path && overlaps(o.range, s.range))
+                && (holds_every_bit(s.ty) || !facts.viewed.iter().any(|v| v.reinterprets(s)))
         })
         .collect();
     facts

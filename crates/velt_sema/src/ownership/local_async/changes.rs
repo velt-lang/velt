@@ -59,7 +59,7 @@ use super::worker_callbacks::{named_fn_in, only_stores};
 use super::worker_uses::shared;
 
 /// Bodies deeper than this are not followed.
-const MAX_DEPTH: u32 = 48;
+pub(super) const MAX_DEPTH: u32 = 48;
 
 /// Report the changes the recorded crossing callbacks make to what they captured (module
 /// docs). Runs after `infer_modes`.
@@ -353,12 +353,15 @@ pub(super) fn changes(
                 }
             }
             Event::Closure(k) => {
-                if depth > MAX_DEPTH {
+                if super::settled::too_deep(cx, depth, memo) {
                     // Not looked into: no "none" that is kept may come of it.
                     if let Some(s) = &mut memo.settled {
                         s.cut();
                     }
                     continue;
+                }
+                if let Some(s) = &mut memo.settled {
+                    s.went(depth + 1);
                 }
                 let Some(kf) = body(cx, k, memo) else {
                     continue;
@@ -536,6 +539,10 @@ fn call_changes(
         Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. }
             if mutable || !direct || mode.is_none() =>
         {
+            let recv = args.first().map(|r| r.ty);
+            if mutable && direct && !super::targets::may_change(cx, callee, recv, i) {
+                return None;
+            }
             let via = format!("{base}.…(…)");
             let lits = memo.lits.clone();
             // A receiver computed from the value has no mode to go by: followed too.
@@ -655,22 +662,10 @@ pub(super) fn callee_changes(
     memo: &mut Memo,
 ) -> Option<String> {
     let key = (d, i, direct, root_ty);
-    if let Some(s) = &mut memo.settled {
-        if let Some(r) = s.known(&key) {
-            return r;
-        }
-        if depth > MAX_DEPTH {
-            s.cut();
-            return None;
-        }
-        s.enter(key);
-        let r = param_changes(cx, key, depth, memo);
-        if let Some(s) = &mut memo.settled {
-            s.leave(r.clone());
-        }
-        return r;
+    if memo.settled.is_some() {
+        return super::settled::changes_kept(cx, key, depth, memo);
     }
-    if memo.before.as_ref().is_some_and(|s| s.unchanged(&key)) {
+    if (memo.before.as_ref()).is_some_and(|s| s.unchanged(cx, &key, depth, memo)) {
         return None;
     }
     if let Some(r) = memo.calls.get(&key) {
@@ -686,7 +681,7 @@ pub(super) fn callee_changes(
 }
 
 /// [`callee_changes`], not remembered.
-fn param_changes(
+pub(super) fn param_changes(
     cx: &mut Ctx,
     (d, i, direct, root_ty): super::settled::Key,
     depth: u32,

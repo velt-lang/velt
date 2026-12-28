@@ -58,6 +58,7 @@ impl Facts {
             weak_ref_seeds
             weak_object
             dyn_types
+            fn_held
             dyn_held
             fns_asked
             object_types
@@ -65,6 +66,8 @@ impl Facts {
             dyn_to_any
             proxy_new
             proxy_targets
+            proxied
+            proxied_any
             proxy_casts
             proxy_reads
             array_view_targets

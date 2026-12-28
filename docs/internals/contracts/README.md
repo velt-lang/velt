@@ -34,6 +34,7 @@ velt build main.velt
       ├─ velt_vir::lower_checked (+ verify)           → vir::Program (with source locations)
       │    (`velt dev`: velt_vir::lower_seeded, with LowerOptions::counted_seed: the previous
       │     version's counted types in, the new version's out; design/dev-warm-front-end.md;
+      │     debug builds: velt_vir::lower_started, the last build's from the build cache;
       │     `velt check --perf`: velt_vir::lower_with_cycle_sites, the cycle-capable entries
       │     for the `perf/cycle-capable` lint, design/cycles.md "The lint")
       ├─ velt_opt::optimize                           → vir::Program (release: all passes)
@@ -348,7 +349,7 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   `dereferenceable: u64`), only on `Ptr` params. `Function::param_attr(i)` tolerates the empty list.
 - Invariant (vir.rs 9): set only where sema's exclusivity guarantees hold, and every caller
   upholds them. Lowering sets them on user functions: `BorrowMut` (inferred-modified) aggregate
-  (or class `this` borrowed mutably) → `noalias`; `Borrow` aggregate → `readonly` (not for
+  other than `string` (or class `this` borrowed mutably) → `noalias`; `Borrow` aggregate → `readonly` (not for
   values holding a `Mutex` inline, nor params the body modifies — `LocalDef::mutable`, e.g.
   closure params); the same `Borrow` params → `frozen` also when the value holds an `Atomic`
   (nothing changes the pointee during the call but atomics' words, which only `velt_atomic_*`
@@ -365,9 +366,10 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
 - A callee only borrows a `Ptr` argument for the duration of the call: it carries the
   argument's address, or one computed from it, out of the call only through a `Ptr` result,
   never by storing it in memory (module state, memory it was given, an aggregate it returns
-  through its out-pointer). The Cranelift backend relies on this to share stack slots
-  (`velt_codegen_cl` `function/slots`): a local whose address a call receives is live up to the
-  call, or up to the last use of a `Ptr` the call returns.
+  through its out-pointer). Both backends rely on this to let locals share stack slots
+  (`velt_vir::slots`: `velt_codegen_cl` `function/slots`, `velt_codegen_llvm`
+  `function/lifetimes.rs`): a local whose address a call receives is live up to the call, or up
+  to the last use of a `Ptr` the call returns.
 - A function's out-pointer (its last param, which lowering names `ret.out`) points to memory
   the caller has not initialized: the callee writes its whole result there before it reads it,
   so a call that passes `&x` there writes all of `x` (lowering passes a local of the result's type).

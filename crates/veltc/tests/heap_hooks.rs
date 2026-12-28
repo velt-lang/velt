@@ -588,6 +588,21 @@ fn the_wrappers_carry_the_runtime_allocators_attributes() {
     let realloc = define("velt.heap.realloc");
     assert!(realloc.contains(" noalias noundef ptr "), "{realloc}");
     assert!(realloc.contains("ptr noundef allocptr"), "{realloc}");
+    // A debug compiler can keep the old block in the checking allocator's
+    // quarantine. Its calls into mimalloc still free the block outright.
+    assert_eq!(
+        realloc.contains("allocptr nocapture"),
+        !cfg!(debug_assertions),
+        "{realloc}"
+    );
+    for symbol in ["mi_free", "mi_realloc", "mi_realloc_aligned"] {
+        let name = format!("@\"{symbol}\"(");
+        let decl = ir
+            .lines()
+            .find(|l| l.starts_with("declare") && l.contains(&name))
+            .unwrap_or_else(|| panic!("no declaration of {symbol}"));
+        assert!(decl.contains("ptr allocptr nocapture"), "{decl}");
+    }
     // Its attributes and its groups'.
     let attrs = |line: &str| {
         let groups = (line.split_whitespace())

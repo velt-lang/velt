@@ -12,19 +12,31 @@ use crate::ctx::Ctx;
 use crate::units::at::units_say;
 use crate::units::codec;
 use crate::{CheckOptions, SourceModule};
+use bytes::Bytes;
+
+pub(crate) mod bytes;
 
 /// Where std's unit for this check is kept: `None` when the driver gave no key or
 /// units are not kept (`super::at`). `voids`: the program keeps the `void` members of its unions
 /// (`Ctx::void_members_kept`), which a type of a package in the unit may have, and none of std's.
 /// `modules` are the check's, after the source rewrites.
-pub(crate) fn path(opts: CheckOptions, voids: bool, modules: &[SourceModule]) -> Option<PathBuf> {
-    let std_key = opts.std_key?;
-    let voids = voids && super::at::packages();
+pub(crate) fn path(
+    opts: CheckOptions,
+    voids: bool,
+    modules: &[SourceModule],
+    digests: &Digests,
+) -> Option<PathBuf> {
+    let packages = packages_key(modules, digests);
+    let std_key = match packages {
+        Some(_) => super::at::own_key(opts.std_key?),
+        None => opts.std_key?,
+    };
+    let voids = voids && super::at::may_have_packages();
     let mut h = rustc_hash::FxHasher::default();
     std::hash::Hash::hash(&(std_key, opts.eager_std, opts.jit, voids), &mut h);
     std::hash::Hash::hash(codec::FORMAT.as_slice(), &mut h);
     let key = std::hash::Hasher::finish(&h);
-    let packages = packages_key(modules).map_or(String::new(), |k| format!("-{k:032x}"));
+    let packages = packages.map_or(String::new(), |k| format!("-{k:032x}"));
     super::at::path(std_key, &format!("{key:016x}{packages}.unit"))
 }
 
@@ -52,34 +64,106 @@ pub(crate) fn missing(found: [bool; 5]) -> String {
 /// imports resolved to and where its state lives. The syntax is taken after the source rewrites
 /// and the program's `define`s, so what the program changes in a package's code changes the key.
 /// `None` for a check whose unit is std's alone.
-fn packages_key(modules: &[SourceModule]) -> Option<u128> {
+fn packages_key(modules: &[SourceModule], digests: &Digests) -> Option<u128> {
     use std::hash::{Hash, Hasher};
-    if !super::at::packages() {
-        return None;
-    }
     let first = super::at::first_unit(modules);
-    let mut packages: Vec<&SourceModule> = (modules.iter().zip(first))
-        .filter(|(m, first)| *first && !m.is_std)
-        .map(|(m, _)| m)
+    let mut packages: Vec<usize> = (0..modules.len())
+        .filter(|&i| first[i] && !modules[i].is_std)
         .collect();
     if packages.is_empty() {
         return None;
     }
-    packages.sort_by(|a, b| a.path.cmp(&b.path));
+    packages.sort_by(|&a, &b| modules[a].path.cmp(&modules[b].path));
+    digests.0.borrow_mut().resize(modules.len(), None);
     let mut halves = [0u8, 1].map(|half| {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         h.write_u8(half);
         h
     });
-    for m in packages {
-        let code = velt_syntax::encode_module(&m.ast, m.file);
-        for h in &mut halves {
-            (&m.path, &m.package, &*m.imports, &m.jsx_runtime).hash(h);
-            (m.worker_class as u8, code.as_slice()).hash(h);
-        }
+    for i in packages {
+        let digest = *digests.0.borrow_mut()[i].get_or_insert_with(|| module_digest(&modules[i]));
+        halves.iter_mut().for_each(|h| digest.hash(h));
     }
     let [a, b] = halves.map(|h| u128::from(h.finish()));
     Some(a << 64 | b)
+}
+
+/// The digests of the packages' modules in one check, by the modules' numbers: each is made once,
+/// however many units on disk the check compares itself with ([`part`]).
+#[derive(Default)]
+pub(crate) struct Digests(std::cell::RefCell<Vec<Option<[u64; 2]>>>);
+
+/// All of a package's module that a unit with it depends on ([`packages_key`]).
+fn module_digest(m: &SourceModule) -> [u64; 2] {
+    use std::hash::{Hash, Hasher};
+    let code = velt_syntax::encode_module(&m.ast, m.file);
+    [0u8, 1].map(|half| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        h.write_u8(half);
+        (&m.path, &m.package, &*m.imports, &m.jsx_runtime).hash(&mut h);
+        (m.worker_class as u8, code.as_slice()).hash(&mut h);
+        h.finish()
+    })
+}
+
+/// At most so many units on disk are looked at for one with a part of the packages: the last used ones.
+const LOOKED_AT: usize = 16;
+
+/// The modules of packages, by their paths, of the unit on disk that has the most of this program's in it and
+/// none it doesn't have, when there is none at `all`, the [`path`] of the unit with all of them. The others are
+/// checked with the program then (`at::take_part`).
+///
+/// The names a unit has at its head only say where to look: the unit is this program's when its file has the name that
+/// [`path`] gives for those modules *as this program loaded them*, as with any unit. A part whose
+/// modules import one outside it is none (`at::first_unit`).
+///
+/// No part is tried again for a program that was refused with one ([`super::made::refuse_part`]).
+pub(crate) fn part(
+    all: &Path,
+    opts: CheckOptions,
+    voids: bool,
+    modules: &[SourceModule],
+    digests: &Digests,
+) -> Option<std::collections::BTreeSet<String>> {
+    let (std, _) = all.file_stem()?.to_str()?.split_once('-')?;
+    if super::made::part_refused(all) {
+        return None;
+    }
+    let mut units: Vec<(std::time::SystemTime, PathBuf)> = (std::fs::read_dir(all.parent()?)
+        .ok()?)
+    .flatten()
+    .filter(|e| {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        name.starts_with(&format!("{std}-")) && name.ends_with(".unit")
+    })
+    .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+    .collect();
+    units.sort_unstable_by(|a, b| b.cmp(a));
+    let mine: rustc_hash::FxHashMap<&str, bool> = (modules.iter())
+        .map(|m| (m.path.as_str(), !m.is_std && m.package.is_some()))
+        .collect();
+    let mut parts: Vec<(std::collections::BTreeSet<String>, PathBuf)> = (units.into_iter())
+        .take(LOOKED_AT)
+        .filter_map(|(_, path)| {
+            let paths = codec::unit_module_paths(&bytes::open(&path)?)?;
+            // One of std's that the program lacks is asked for as with any unit ([`load`]).
+            let known: Vec<(String, bool)> = (paths.into_iter())
+                .filter(|p| !p.starts_with("std/"))
+                .map(|p| Some((mine.get(p.as_str()).copied()?, p)))
+                .map(|p| p.map(|(of_package, p)| (p, of_package)))
+                .collect::<Option<_>>()?;
+            let part = known.into_iter().filter(|(_, of)| *of).map(|(p, _)| p);
+            Some((part.collect(), path))
+        })
+        .filter(|(part, _): &(std::collections::BTreeSet<String>, _)| !part.is_empty())
+        .collect();
+    // The same choice each time, whichever was used last, as long as there are no more than are looked at.
+    parts.sort_unstable_by(|(a, p), (b, q)| (b.len(), p).cmp(&(a.len(), q)));
+    parts.into_iter().find_map(|(part, at)| {
+        super::at::take_part(part.clone());
+        (path(opts, voids, modules, digests).as_deref() == Some(&at)).then_some(part)
+    })
 }
 
 /// Can the program change what is made of the modules of the unit checked before it? Then its check
@@ -109,7 +193,7 @@ pub(crate) fn shaped_by_program(
     facts: Option<&super::std_facts::StdFacts>,
 ) -> bool {
     let unit = super::at::first_unit(modules);
-    let packages = super::at::packages();
+    let packages = super::at::may_have_packages();
     // A module a rewrite added (`module_chunks`) is the program's.
     let outside = |m: usize| packages && !unit.get(m).copied().unwrap_or(false);
     let why = match () {
@@ -174,7 +258,7 @@ pub(crate) unsafe fn load<'m>(
     modules: &[&'m SourceModule],
 ) -> Option<(Ctx<'m>, Vec<usize>, OnDisk)> {
     let t = std::time::Instant::now();
-    let bytes = std::rc::Rc::new(std::fs::read(path).ok()?);
+    let bytes = std::rc::Rc::new(bytes::open(path)?);
     let by_path: rustc_hash::FxHashMap<&str, usize> = (modules.iter().enumerate())
         .map(|(i, m)| (m.path.as_str(), i))
         .collect();
@@ -199,13 +283,27 @@ pub(crate) unsafe fn load<'m>(
         bytes,
         opened: Some(opened),
     };
-    Some((cx, at?, on_disk))
+    let at = at?;
+    super::made::have_at(path);
+    note_used(path);
+    Some((cx, at, on_disk))
+}
+
+/// The unit at `path` serves a check: its time says when it last did, by the hour, for the driver
+/// to keep those in use (veltc `units_dir`). One that can't be written keeps its time.
+fn note_used(path: &Path) {
+    const HOUR: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+    let modified = std::fs::metadata(path).and_then(|m| m.modified());
+    if modified.is_ok_and(|t| t.elapsed().is_ok_and(|a| a > HOUR)) {
+        let _ = (std::fs::File::options().write(true).open(path))
+            .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    }
 }
 
 /// std's unit as [`load`] read it or [`save`] wrote it, to decode again for a later round of the
 /// app's check, which costs less than copying the context (`units: copy std`).
 pub(crate) struct OnDisk {
-    bytes: std::rc::Rc<Vec<u8>>,
+    bytes: std::rc::Rc<Bytes>,
     /// What the first decode found, which the later ones share: the declarations are decoded once
     /// however many rounds there are.
     opened: Option<codec::Opened>,
@@ -235,7 +333,8 @@ impl OnDisk {
 /// so a check that reads it meanwhile reads the old unit or the new one. Not in a toolchain's
 /// directory (`at::read_only`). Gives the unit as it is there.
 pub(crate) fn save(path: &Path, cx: &Ctx) -> OnDisk {
-    let bytes = std::rc::Rc::new(codec::encode_unit(cx));
+    super::at::say_taken(cx);
+    let bytes = std::rc::Rc::new(Bytes::from(codec::encode_unit(cx)));
     if super::at::read_only(path) {
         return OnDisk {
             bytes,
@@ -246,8 +345,12 @@ pub(crate) fn save(path: &Path, cx: &Ctx) -> OnDisk {
     let written = path
         .parent()
         .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
-        && std::fs::write(&tmp, bytes.as_slice()).is_ok()
+        && std::fs::write(&tmp, &**bytes).is_ok()
         && std::fs::rename(&tmp, path).is_ok();
+    match written {
+        true => super::made::have_at(path),
+        false => super::made::have(false),
+    }
     match written {
         true => super::at::units_say(format_args!("std's unit written to disk")),
         false => _ = std::fs::remove_file(&tmp),

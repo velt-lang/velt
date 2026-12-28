@@ -228,12 +228,13 @@ pub const GOLDEN_SHARDS: &[(&str, usize)] = &[
 /// share. macOS had two shards until their test runs reached 25 minutes and the slower job its
 /// 40-minute limit (2026-11-22). Windows has eight: with four, its jobs' test runs took 42 to 53
 /// minutes of the 60 (the nightly of 2026-12-19). So has Linux, which runs them in every train:
-/// with four they took 30 to 40 minutes there (2026-12-23). Every runner in
-/// [`QUEUE_OSES`] needs an entry, as for [`GOLDEN_SHARDS`].
+/// with four they took 30 to 40 minutes there (2026-12-23). And macOS: with four, all of them were
+/// stopped at the 60 minutes with half of their parts done (the nightlies of 2026-12-26 and 27).
+/// Every runner in [`QUEUE_OSES`] needs an entry, as for [`GOLDEN_SHARDS`].
 pub const WASM_SHARDS: &[(&str, usize)] = &[
     ("ubuntu-latest", 8),
     ("windows-latest", 8),
-    ("macos-latest", 4),
+    ("macos-latest", 8),
 ];
 
 /// How many jobs run the unit and integration tests in parallel on each OS in the after-merge
@@ -321,7 +322,7 @@ mod tests {
             "{all}"
         );
         assert!(
-            all.contains(r#""macos-latest":["1/4","2/4","3/4","4/4"]"#),
+            all.contains(r#""macos-latest":["1/8","2/8","3/8","4/8","5/8","6/8","7/8","8/8"]"#),
             "{all}"
         );
         assert!(wasm_shards_json(&["ubuntu-latest"]).ends_with(r#""8/8"]}"#));

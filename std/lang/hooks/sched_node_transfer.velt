@@ -10,6 +10,7 @@
 
 import { fnAddress, inline, noInline, stateDrop, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
+import * as nc from "./sched_node_catch";
 import * as lost from "./sched_node_lost";
 import * as hr from "./sched_node_handed";
 import * as nd from "./sched_node";
@@ -170,7 +171,11 @@ export function finished(n: usize, task: usize): void {
       lt.unlist(task, n, fl);
     }
     if ((fl & HANDED_OVER) !== 0) {
-      finishedRare(n, fl);
+      if (stdUsed("catchesPanics")) {
+        finishedHere(n, fl);
+      } else {
+        finishedRare(n, fl);
+      }
     }
   }
 }
@@ -183,13 +188,36 @@ export function finished(n: usize, task: usize): void {
  */
 @noInline
 function finishedRare(n: usize, fl: u32): void {
-  const w = t.here();
-  if (w !== 0 && m.ld32(w + t.E_SOLO) === 0) {
-    wk.publishPrinted(w);
-  }
+  published();
   // (The glue, when there is one, is in the side block: `transfer`.)
   if ((fl & (HANDED_OVER | x.EXT | nd.PANICKED | nd.DETACHED)) === (HANDED_OVER | x.EXT)) {
     transferResult(n);
+  }
+}
+
+/**
+ * `finishedRare` as node `n` finishes. One that catches keeps a panic of its result's transfer as
+ * one of its poll, for whoever awaits it (sched_node_catch.velt).
+ */
+@noInline
+function finishedHere(n: usize, fl: u32): void {
+  if ((fl & (nd.CATCHES | x.EXT | nd.PANICKED | nd.DETACHED)) !== (nd.CATCHES | x.EXT)) {
+    return finishedRare(n, fl);
+  }
+  published();
+  const g = m.ld(x.get(n) + x.X_TRANSFER);
+  const e = t.exec();
+  if (g !== 0 && nc.caughtTransfer(e, g, n + nd.N_HEAD + 16)) {
+    nc.panicked(n, nc.caughtPanic(e));
+  }
+}
+
+/** Publishes what this thread printed, unless it is the only one at the executor. */
+@inline("always")
+function published(): void {
+  const w = t.here();
+  if (w !== 0 && m.ld32(w + t.E_SOLO) === 0) {
+    wk.publishPrinted(w);
   }
 }
 

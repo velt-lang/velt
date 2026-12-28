@@ -169,3 +169,82 @@ fn a_build_by_units_counts_only_reached_state_against_a_lock_callback() {
         vir(dir.path(), src, units);
     }
 }
+
+/// What a build of `src` says, by units with std's unit in `disk` when it is given.
+fn refusals(dir: &Path, src: &str, disk: Option<&Path>) -> String {
+    std::fs::write(dir.join("main.velt"), src).unwrap();
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["build", "--emit", "vir", "main.velt"])
+        .current_dir(dir)
+        .env("VELT_STD", std)
+        .env("VELT_BUILD_STAMP", "off");
+    match disk {
+        Some(disk) => cmd
+            .env("VELT_UNITS", "2")
+            .env("VELT_UNITS_DISK", disk)
+            .env("VELT_UNITS_MAKE", "1"),
+        None => cmd.env("VELT_UNITS", "off").env_remove("VELT_UNITS_DISK"),
+    };
+    let out = cmd.output().unwrap();
+    // Without what a check by units tells of the unit.
+    let said = String::from_utf8_lossy(&out.stderr);
+    let lines = said.lines().filter(|l| !l.starts_with("velt-units:"));
+    let said = lines.collect::<Vec<_>>().join("\n");
+    let refused = said.contains("may use module state");
+    assert_eq!(out.status.success(), !refused, "{src}\n{said}");
+    said
+}
+
+/// A build by units looks only at the std code the program has, and refuses the same callbacks under
+/// a lock as a whole-program one, with the same words: those that reach module state themselves,
+/// through a function of std that calls them back or writes their text, also from an `any`, or in std's
+/// own state.
+#[test]
+fn a_build_by_units_refuses_the_same_callbacks_under_a_lock() {
+    let program = |body: &str| {
+        format!(
+            "export {{}};
+let count = 0;
+function bump(): void {{ count += 1; }}
+class T {{ toString(): string {{ bump(); return \"t\"; }} }}
+class J {{ toJSON(): string {{ bump(); return \"j\"; }} }}
+const m = new Mutex<number>(1);
+function main() {{
+  {body}
+  console.log(count);
+}}
+main();
+"
+        )
+    };
+    let refused = [
+        "m.with((v) => { [1, 2].forEach((x) => { bump(); }); });",
+        "const xs: any = [1, 2]; m.with((v) => { xs.forEach((x: any) => { bump(); }); });",
+        "const by = (a: number, b: number): number => { bump(); return a - b; };
+  m.with((v) => { [3, 1].sort(by); });",
+        "m.with((v) => { console.log(`${new T()}`); });",
+        "const t: any = new T(); m.with((v) => { console.log(`${t}`); });",
+        "m.with((v) => { console.log(JSON.stringify([new J()])); });",
+        "m.with((v) => { performance.clearMarks(); });",
+    ];
+    // The state is touched outside of the lock only, by std's `forEach` and in std's own.
+    let allowed = [
+        "m.with((v) => { console.log([1, 2].map((x) => x + 1).join()); });",
+        "[1, 2].forEach((x) => { bump(); }); performance.clearMarks();
+  m.with((v) => { console.log([1, 2].map((x) => x + 1).join(), performance.now() > 0); });",
+    ];
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let all = (refused.iter().map(|b| (b, true))).chain(allowed.iter().map(|b| (b, false)));
+    for (body, refuses) in all {
+        let src = program(body);
+        let whole = refusals(dir.path(), &src, None);
+        assert_eq!(
+            whole.contains("may use module state"),
+            refuses,
+            "{body}\n{whole}"
+        );
+        assert_eq!(whole, refusals(dir.path(), &src, Some(&disk)), "{body}");
+    }
+}

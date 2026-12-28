@@ -41,11 +41,33 @@ pub fn source_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
 /// membership follows, [`vpm::sources::in_folder`]). A nested package's files are its own.
 fn files_where(dir: &Path, keep: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>, String> {
     let mut out = vec![];
-    collect(dir, keep, &mut out)?;
+    collect(dir, keep, &mut |path, _| out.push(path))?;
     Ok(out)
 }
 
-fn collect(dir: &Path, keep: &dyn Fn(&str) -> bool, out: &mut Vec<PathBuf>) -> Result<(), String> {
+/// A file's size and modification time (`vpm::probe::stat`), `None` where they can't be read.
+pub type Stat = Option<(u64, u128)>;
+
+/// [`source_files`], each with its size and time as the listing has them: Windows gives both with the
+/// name, and is asked nothing for each file. (A file changed through another hard link keeps its old size
+/// and time there, until it is opened by this name.)
+pub fn source_files_with_stats(dir: &Path) -> Result<Vec<(PathBuf, Stat)>, String> {
+    let mut out = vec![];
+    collect(dir, &vpm::sources::walk_keeps, &mut |path, entry| {
+        let stat = match entry.metadata() {
+            Ok(m) if !m.is_symlink() => vpm::probe::stat_of(&m),
+            _ => vpm::probe::stat(&path),
+        };
+        out.push((path, stat));
+    })?;
+    Ok(out)
+}
+
+fn collect(
+    dir: &Path,
+    keep: &dyn Fn(&str) -> bool,
+    out: &mut dyn FnMut(PathBuf, &std::fs::DirEntry),
+) -> Result<(), String> {
     // Through `probe`, so a recording (`member_stamp`) notes each directory listed: a new test
     // file is a change.
     let entries =
@@ -67,7 +89,7 @@ fn collect(dir: &Path, keep: &dyn Fn(&str) -> bool, out: &mut Vec<PathBuf>) -> R
                 collect(&path, keep, out)?;
             }
         } else if keep(&name) {
-            out.push(path);
+            out(path, &entry);
         }
     }
     Ok(())

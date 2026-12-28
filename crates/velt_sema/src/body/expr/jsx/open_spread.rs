@@ -31,11 +31,11 @@ use crate::hook_calls::{self as hooks, ty, HookTy};
 /// The function that calls `attrsSpread` for a provider's values (module docs).
 #[derive(Clone)]
 pub(crate) struct OpenAttrs {
-    def: DefId,
+    pub(in crate::body::expr) def: DefId,
     value: TyId,
     /// The provider's values may be anything: it is given everything.
     every: bool,
-    filled: bool,
+    pub(in crate::body::expr) filled: bool,
 }
 
 const OPEN: &str = "<open>";
@@ -220,13 +220,10 @@ impl Ctx<'_> {
         tys: [TyId; 4],
         at: (usize, Span),
     ) -> DefId {
-        if let Some(o) = self
-            .kept_lists
-            .open
-            .iter()
-            .find(|o| (o.value, o.every) == (value, every))
-        {
-            return o.def;
+        let same = |o: &&OpenAttrs| (o.value, o.every) == (value, every);
+        if let Some(def) = self.kept_lists.open.iter().find(same).map(|o| o.def) {
+            self.list_stays(def, at.1);
+            return def;
         }
         crate::body::recheck::made_once(self, |cx| {
             use PassMode::{Borrow, BorrowMut};
@@ -279,4 +276,9 @@ pub(crate) fn fill(cx: &mut Ctx) {
         });
         crate::body::lazy_std::walk_again(cx, def);
     }
+}
+
+// The encoding of a finished unit (`units::codec`).
+crate::units::codec::structs! {
+    OpenAttrs { def, value, every, filled }
 }

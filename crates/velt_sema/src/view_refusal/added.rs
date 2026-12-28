@@ -12,10 +12,8 @@ impl Ctx<'_> {
     /// Does the program write one of the fields `names` of a value of object type `t`, or, where
     /// `any` counts them, one of an interface's or of a type parameter's, which may be of `t`?
     pub(super) fn writes_one(&mut self, t: TyId, names: &[&str], uses: &Uses, any: bool) -> bool {
-        let writes = |n: &str| names.iter().any(|&f| n.is_empty() || n == f);
-        (uses.writes.iter()).any(|w| {
+        (names.iter()).flat_map(|n| uses.writes_of(n)).any(|w| {
             !w.delete
-                && writes(&w.name)
                 && match w.at {
                     Some(at) => at == t || self.one_type(at, t) || self.may_become(at, t),
                     None => any,
@@ -34,15 +32,20 @@ impl Ctx<'_> {
 
     /// The pair of an object of type `s` and the type `t` cast to, of values of the types `from`: a view
     /// that adds a field is one of an object such a cast is of, and one that adds a required field, of
-    /// an object whose type the cast's value says. `Some(false)`: no pair; `Some(true)`: one that is
-    /// no view; `None`: one to look at.
+    /// an object whose type the cast's value says, or of one that gets the field elsewhere
+    /// ([`Known::added`]). `Some(false)`: no pair; `Some(true)`: one that is no view; `None`: one to
+    /// look at.
     pub(super) fn adding_pair(
         &mut self,
         (s, t): (TyId, TyId),
         from: &[Option<TyId>],
         made: &mut FxHashMap<TyId, FxHashSet<TyId>>,
+        (uses, known): (&Uses, &mut Known),
     ) -> Option<bool> {
-        let required = self.lacks_field_of(s, t)?;
+        let required = self.lacks_field_of(s, t, known)?;
+        if required && from.contains(&None) && self.gets_required(s, t, (uses, &mut *known)) {
+            return None;
+        }
         let known: Vec<Option<TyId>> = (from.iter().copied())
             .filter(|f| !required || f.is_some())
             .collect();
@@ -50,25 +53,47 @@ impl Ctx<'_> {
         (!made).then_some(required)
     }
 
-    /// Does the program write each required field of `to` that the object lacks (`fits`), and one of
-    /// them all where it lacks them all?
+    /// May an object of type `s` get each required field of `t` that it lacks elsewhere than at `t`?
+    pub(super) fn gets_required(
+        &mut self,
+        s: TyId,
+        t: TyId,
+        (uses, known): (&Uses, &mut Known),
+    ) -> bool {
+        let s = self.view_core(s);
+        let (Some(have), Some(want)) = (known.fields_of(self, s), known.fields_of(self, t)) else {
+            return false;
+        };
+        let mut lacks = (want.iter()).filter(|w| !w.2 && !have.iter().any(|h| h.0 == w.0));
+        lacks.all(|w| known.added_for(self, (s, t), &w.0, uses))
+    }
+
+    /// Does the program write each required field of `to` that the object, of type `from`, lacks
+    /// (`fits`), and one of them all where it lacks them all? There, or where the object gets it
+    /// elsewhere.
     pub(super) fn adds_written(
         &mut self,
         fits: &[(String, TyId, Fit)],
-        to: TyId,
-        uses: &Uses,
+        (from, to): (TyId, TyId),
+        (uses, known): (&Uses, &mut Known),
     ) -> bool {
         let required = |f: &&(String, TyId, Fit)| matches!(f.2, Fit::Missing { required: true });
         let lacks_all = fits.iter().all(|f| matches!(f.2, Fit::Missing { .. }));
         let all: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
         let mut names = fits.iter().filter(required).map(|f| f.0.as_str());
-        (!lacks_all || self.writes_one(to, &all, uses, false))
-            && names.all(|n| self.writes_one(to, &[n], uses, false))
+        let mut writes =
+            |n: &str| known.written(self, to, &[n], uses) || known.added(self, from, n, uses);
+        (!lacks_all || all.iter().any(|n| writes(n))) && names.all(writes)
     }
 
     /// Has object type `to` a field the object of type `from` lacks: `Some`, whether a required one?
-    fn lacks_field_of(&mut self, from: TyId, to: TyId) -> Option<bool> {
-        let (have, want) = (self.view_fields(from)?, self.view_fields(to)?);
+    pub(super) fn lacks_field_of(
+        &mut self,
+        from: TyId,
+        to: TyId,
+        known: &mut Known,
+    ) -> Option<bool> {
+        let (have, want) = (known.fields_of(self, from)?, known.fields_of(self, to)?);
         let mut lacks = (want.iter()).filter(|w| !have.iter().any(|h| h.0 == w.0));
         let first = lacks.next()?;
         Some(!first.2 || lacks.any(|w| !w.2))
@@ -81,15 +106,19 @@ impl Ctx<'_> {
         while let Some(t) = self.ty.opt_payload(want) {
             want = t;
         }
-        let keeps = match *self.ty.kind(from) {
+        match self.keeps_added(from) && self.view_writes(want) {
+            true => Fit::Missing { required },
+            false => Fit::Unwritten(None),
+        }
+    }
+
+    /// Does an object of type `t` keep a key its type lacks?
+    pub(super) fn keeps_added(&self, t: TyId) -> bool {
+        match *self.ty.kind(t) {
             TyKind::Adt(d, _) => {
                 crate::extra_keys::keeps(self, d) || crate::extra_keys::class_keeps(self, d)
             }
             _ => false,
-        };
-        match keeps && self.view_writes(want) {
-            true => Fit::Missing { required },
-            false => Fit::Unwritten(None),
         }
     }
 
@@ -100,13 +129,17 @@ impl Ctx<'_> {
         uses: &Uses,
         known: &mut Known,
     ) -> Vec<TyId> {
-        let mut out = vec![];
+        let (mut out, mut found) = (vec![], FxHashSet::default());
         for &(from, to) in pairs {
+            if found.contains(&from) {
+                continue;
+            }
             let fits = (self.view_fits(from, to, (&mut *known, true))).unwrap_or_default();
             let missing: Vec<&str> = (fits.iter().filter(|f| matches!(f.2, Fit::Missing { .. })))
                 .map(|f| f.0.as_str())
                 .collect();
-            if !out.contains(&from) && self.writes_one(to, &missing, uses, true) {
+            if self.writes_one(to, &missing, uses, true) {
+                found.insert(from);
                 out.push(from);
             }
         }

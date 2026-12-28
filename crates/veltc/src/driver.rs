@@ -20,31 +20,41 @@ mod debug_runtime;
 mod executable;
 mod heap_hooks;
 mod host_modules;
+mod last_counted;
 pub(crate) mod memory;
 mod one_go;
 mod optimize;
 mod options;
+mod other_release;
 mod output;
 pub(crate) mod outside;
+pub(crate) mod package_program;
+mod packages_left_out;
 mod pipeline;
 mod recover;
 mod sema_stage;
 pub(crate) mod std_known;
 mod std_load;
 mod std_summary;
+pub(crate) mod units_background;
+pub(crate) mod units_dir;
 pub(crate) mod units_key;
 mod units_lowering;
+mod units_memory;
+mod units_net;
 mod units_pay;
+mod units_power;
 mod verify_stage;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
+pub(crate) use last_counted::{has_starter, leave_starter, Start, COUNTED_START};
 pub(crate) use sema_stage::KeptHandover;
 use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
 pub(crate) use units_pay::{apart as rounds_apart, check_starts};
-pub use warm::{compile_for_jit_warm, copy_files};
+pub use warm::{between_saves, compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
@@ -95,6 +105,9 @@ pub struct CheckScope {
     pub whole: Option<Box<CheckScope>>,
     /// Nothing lowers the checked program (`velt check`: `velt_sema::CheckOptions::check_only`).
     pub check_only: bool,
+    /// The loaded modules are read after the check ([`check_with_modules`]). Such a check never goes
+    /// by units: std's modules may be stubs then, without the items a second look at them needs.
+    pub modules_read: bool,
 }
 
 /// What a successful build produced.
@@ -128,8 +141,10 @@ pub struct Session {
     pub std_files: Vec<velt_common::FileId>,
     /// The key std's unit is kept on disk under, found once (`units_key::units_std_key`).
     pub units_key: Option<u64>,
+    /// The packages that are of another release than this velt (`other_release`).
+    pub other_releases: Vec<other_release::OtherRelease>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
-    pub std_file_list: Option<(PathBuf, Vec<PathBuf>)>,
+    pub std_file_list: Option<std::sync::Arc<all_std::StdFiles>>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
     pub stubbed: bool,
     /// This check, of all of std, keeps what it finds of its functions (`std_known::made`).
@@ -141,6 +156,8 @@ pub struct Session {
     /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`), whose
     /// load reports again what that one did. The number of diagnostics before that load.
     pub units_unserved: Option<usize>,
+    /// How many errors of a check by units had the program checked again whole (`units_net`).
+    pub(crate) whole_again: Option<usize>,
     /// Which of the session's diagnostics the last load of the program reported: a check thrown
     /// away for a load again (`sema_stage`) takes them out, as that load reports them again.
     pub load_reported: std::ops::Range<usize>,
@@ -170,9 +187,9 @@ pub struct Session {
     pub counted_seed: Option<velt_vir::CountedSeed>,
     /// `velt dev`: `Some` asks for the checked program's interface summary, which replaces it
     /// (`velt_sema::interface`). `None`: none is made.
-    pub interfaces: Option<velt_sema::interface::Summary>,
+    pub interfaces: Option<std::sync::Arc<velt_sema::interface::Summary>>,
     /// The running version's, which a warm reload may change by the edited functions alone.
-    pub running: Option<velt_sema::interface::Summary>,
+    pub running: Option<std::sync::Arc<velt_sema::interface::Summary>>,
     /// `velt dev`: keep the check of the program (`velt_sema::KeptCheck`, in [`Session::kept`]),
     /// when it can be kept (dev-warm-front-end.md step 3, "C2").
     pub keep_check: bool,
@@ -213,9 +230,16 @@ pub struct Session {
     /// The program being compiled goes to an object function by function (`one_go`), whose code is
     /// then here.
     one_go: bool,
+    /// The program is wanted as it was lowered: the optimizer leaves it alone.
+    #[cfg(test)]
+    lowered_only: bool,
     ready: Option<velt_codegen_cl::Ready>,
     /// The check's kept check and what it borrows, until the driver hands them over.
     pub(crate) pending_kept: Option<KeptHandover>,
+    /// The process ends with this build, so what the check of a small program made is left to the system
+    /// ([`units_pay::is_large`]): freeing it node by node was 3 % of its build. `velt run` frees it, as it
+    /// waits for the program.
+    pub ends: bool,
     /// `-v`: say at once that the build waits for another of its output (`std_cache::Place::lock`).
     pub verbose: bool,
     /// Reports the build was asked for (`--report`), printed after the diagnostics.
@@ -243,6 +267,9 @@ pub struct Session {
     /// (`crate::generate`): a changed generator rebuilds the program. The C headers of its
     /// constants and C functions too (`native::read_c_constants`, `native::c_stamp_inputs`).
     pub generator_inputs: Vec<String>,
+    /// The program or a package of it declares generated functions (`crate::generate`; std's own
+    /// aside): a check that ends with errors doesn't say in `generator_inputs` what their generators read.
+    pub declares_generated: bool,
     /// This builds a source generator host, whose generators must not reach outside the
     /// program (no I/O, clock, randomness or native code: [`check_generator_host`]).
     pub generator_build: bool,
@@ -280,13 +307,11 @@ impl Session {
         self.diagnostics.iter().any(|d| d.is_error())
     }
 
-    /// All diagnostics rendered, separated by one blank line (empty if none).
+    /// All diagnostics rendered, separated by one blank line (empty if none), and after them, where a
+    /// terminal shows it, what is to be said of packages of another release that have errors.
     pub fn render_diagnostics(&self) -> String {
-        let parts: Vec<String> = self
-            .diagnostics
-            .iter()
-            .map(|d| d.render(&self.sm))
-            .collect();
+        let errors = self.diagnostics.iter().map(|d| d.render(&self.sm));
+        let parts: Vec<String> = errors.chain(other_release::said(self)).collect();
         parts.join("\n\n")
     }
 
@@ -338,6 +363,7 @@ fn load_modules(
     scope: &CheckScope,
 ) -> Result<loader::Loaded, BuildError> {
     stamp::check_fetched(opts).map_err(BuildError::Failed)?;
+    sess.other_releases = other_release::of(opts);
     let t = Instant::now();
     let reported = sess.diagnostics.len();
     let loaded = all_std::load(sess, opts, scope)?;
@@ -397,12 +423,12 @@ fn compile_to_vir_linking(
     let whole = scope.clone();
     // What a check again starts from: the files and diagnostics from before this one.
     let before = (sess.sm.files().count(), sess.diagnostics.len());
-    let loaded = units_lowering::load(sess, opts, &mut scope)?;
+    let loaded = units_lowering::load(sess, opts, dest, &mut scope)?;
     let units = scope.units;
     let rounds = units_pay::Rounds::count(sess, opts, &scope, &loaded);
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
     if let Some(rounds) = rounds {
-        rounds.note(opts, true);
+        rounds.note(sess, opts, true);
     }
     let mut refused = None;
     let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));
@@ -434,7 +460,9 @@ fn lower_checked(
     // lowering.
     let sm = std::mem::take(&mut sess.sm);
     let located = pipeline::Located(&sm);
+    let last = (hir.as_deref()).and_then(|h| last_counted::LastCounted::of(sess, opts, dest, h));
     let seed_in = sess.counted_seed.take();
+    let start = last.as_ref().and_then(|l| l.seed());
     let native_threads = sess.native_threads.clone();
     let asked = std::cell::RefCell::default();
     let lower_opts = velt_vir::LowerOptions {
@@ -457,7 +485,7 @@ fn lower_checked(
         // For builds that keep code (#5249), of which there are none yet; `VELT_UNWIND_PADS=1`.
         pads: false,
         no_cpu_extensions: Backend::of_build(opts) == Backend::Cranelift,
-        counted_seed: seed_in.as_ref(),
+        counted_seed: seed_in.as_ref().or(start),
         jit: dest == VirFor::Jit,
         heap_hooks: heap_hooks::heap_hooks(dest == VirFor::Jit, &target),
         // A native build that links a debug runtime loads std's checking allocator, whose
@@ -498,7 +526,13 @@ fn lower_checked(
                             p
                         })
                     }
-                    Some(hir) => velt_vir::lower_checked(hir, &lower_opts),
+                    Some(hir) => match &last {
+                        Some(last) => velt_vir::lower_started(hir, &lower_opts).map(|(p, seed)| {
+                            last.keep(seed);
+                            p
+                        }),
+                        None => velt_vir::lower_checked(hir, &lower_opts),
+                    },
                     None => return Err(BuildError::Ice("no checked program".into())),
                 },
                 Err(diags) => Err(diags),
@@ -532,8 +566,12 @@ fn lower_checked(
     host_modules::check_build(sess, opts, lowered_hir, &program)?;
     sess.kept_lowering = kept;
     // Nothing after lowering reads the HIR: freed before the VIR is verified and optimized.
-    drop(hir);
-    memory::give_back();
+    if sess.ends {
+        std::mem::forget(hir.take());
+    } else {
+        drop(hir);
+        memory::give_back();
+    }
     if !line_info && !opts.report_numbers {
         // Panic messages already carry their locations; only debug info needs these.
         program.files.clear();
@@ -566,7 +604,7 @@ fn lower_checked(
     };
     match dev_opt {
         Some(warm::DevOpt::Done(changed)) => {
-            velt_opt::debug_delta_heap_calls(&mut program);
+            velt_opt::debug_delta_heap_calls(&mut program, &changed);
             sess.dev_changed = Some(changed);
         }
         Some(warm::DevOpt::Whole) => warm::optimize_kept(sess, &mut program)?,
@@ -596,6 +634,7 @@ fn lower_checked(
 
 /// Full build per `opts.emit`, run on a large-stack thread.
 pub fn build(sess: &mut Session, opts: &BuildOptions) -> Result<Artifact, BuildError> {
+    let _at_work = crate::build_cache::at_work();
     on_pipeline_thread(sess, |sess| {
         let built = build_on_current_thread(sess, opts);
         // `velt run` goes on to the program, which holds up no build.
@@ -650,7 +689,33 @@ pub fn check_with(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(), BuildError> {
+    let _at_work = crate::build_cache::at_work();
     on_pipeline_thread(sess, |sess| recover::check_recovering(sess, opts, scope))
+}
+
+/// [`check_with`], with what the check looked at, as a stamped build notes it, and separately the
+/// project files (manifests, lockfile, workspace) it noted: for `velt check`, which keeps its answer
+/// until something of that changes, but not when a project file changed near the run's start
+/// (`commands/check_kept.rs`).
+pub fn check_noted(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    scope: &CheckScope,
+) -> (Result<(), BuildError>, vpm::probe::Seen, vpm::probe::Seen) {
+    let mut seen = vpm::probe::Seen::default();
+    let mut project = vpm::probe::Seen::default();
+    let checked = on_pipeline_thread(sess, |sess| {
+        let (checked, noted) = vpm::probe::record(|| {
+            // The project files on their own, then folded back in so the stamp still has them.
+            let (_, noted) = vpm::probe::record(|| stamp::note_project(opts));
+            vpm::probe::merge(noted.clone());
+            project = noted;
+            recover::check_recovering(sess, opts, scope)
+        });
+        seen = noted;
+        checked
+    });
+    (checked, seen, project)
 }
 
 /// [`check_with`] that also returns the loaded modules, for a lint of them (`velt check
@@ -660,8 +725,10 @@ pub fn check_with_modules(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(loader::Loaded, Result<(), BuildError>), BuildError> {
+    let mut scope = scope.whole.as_deref().unwrap_or(scope).clone();
+    scope.modules_read = true;
     on_pipeline_thread(sess, |sess| {
-        recover::check_recovering_loaded(sess, opts, scope)
+        recover::check_recovering_loaded(sess, opts, &scope)
     })
 }
 

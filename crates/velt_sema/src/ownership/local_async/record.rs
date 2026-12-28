@@ -62,10 +62,31 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
     if !by_units && !shares_a_function(cx) {
         return;
     }
+    // Of the closures only lowering reads it; a plain check keeps no more than std's unit. The
+    // `clone()`s below then don't see what a closure in a field changes: of theirs the check itself
+    // reads `RegExp`'s alone (`ownership/many.rs`), which holds no closure.
+    let read = crate::body::lazy_std::lowers(cx) || cx.units_stage == crate::units::Stage::Std;
     let closures: Vec<DefId> = (base..cx.defs.len() as u32)
+        .filter(|_| read)
         .map(DefId)
         .filter(|d| matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if !f.captures.is_empty()))
         .collect();
+    let clones: Vec<(DefId, TyId)> = (base..cx.defs.len() as u32)
+        .map(DefId)
+        .filter_map(|d| match &cx.defs[d.0 as usize] {
+            Some(Def::Fn(f)) if f.name.ends_with(".clone") && f.self_ty.is_some() => {
+                f.self_ty.map(|t| (d, t))
+            }
+            _ => None,
+        })
+        .collect();
+    // Only closures and library clone methods ask what their bodies change. A clone
+    // defined by the program counts as a change without inspecting its body.
+    if closures.is_empty() && clones.iter().all(|&(m, _)| !in_library(cx, m)) {
+        cx.changes_held.extend(clones.into_iter().map(|(m, _)| m));
+        return;
+    }
+    crate::check_work::add_capture_setup();
     let lits = super::WholeProgram::literals(cx);
     let keyed = super::keyed::keyed_fields(cx, &lits, &closures);
     let fed = std::rc::Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied()));
@@ -77,6 +98,8 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
         fed_sites,
         lits,
         settled: Some(Default::default()),
+        deep: true,
+        checked: super::settled::checks(),
         ..Memo::default()
     };
     for c in closures {
@@ -100,15 +123,6 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
             cx.changes_held.insert(c);
         }
     }
-    let clones: Vec<(DefId, TyId)> = (base..cx.defs.len() as u32)
-        .map(DefId)
-        .filter_map(|d| match &cx.defs[d.0 as usize] {
-            Some(Def::Fn(f)) if f.name.ends_with(".clone") && f.self_ty.is_some() => {
-                f.self_ty.map(|t| (d, t))
-            }
-            _ => None,
-        })
-        .collect();
     for (m, this) in clones {
         let changes = !in_library(cx, m) || {
             callee_changes(cx, m, 0, (true, this), 1, &mut memo).is_some()

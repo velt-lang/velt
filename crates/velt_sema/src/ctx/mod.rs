@@ -61,9 +61,9 @@ pub(crate) struct Ctx<'m> {
     pub unit_base: u32,
     /// Where the program's modules start, by units ([`Ctx::in_first_unit`]).
     pub app_modules: usize,
-    /// In a check of both units in one context (`VELT_UNITS=1`), where std's definitions end
-    /// once its bodies are checked (`crate::units::check_definitions`): the live walk takes the
-    /// program to start there (`body::lazy_std::walk_base`). 0 before, and in every other check.
+    /// [`Ctx::note_package_vars`].
+    pub package_var_sets: Vec<usize>,
+    /// Where std's definitions end, with both units in one context (`lazy_std::walk_base`). Else 0.
     pub both_std_end: u32,
     /// An analysis whose answer is the program's, not std's own, is running in a check of both
     /// units in one context: the live walk applies to it (`body::lazy_std::walk_base`).
@@ -436,8 +436,8 @@ pub(crate) struct Ctx<'m> {
     pub any_kept_fns: FxHashSet<DefId>,
     /// The functions of the program that may give back a wrapper (`throws::wrappers`).
     pub wrapped_params: Option<std::rc::Rc<crate::throws::Wrapped>>,
-    /// The generators whose errors end the program, and where a promise held in a type parameter's
-    /// value may throw (`throws::any_endings`).
+    pub(crate) source_facts: Option<crate::source_facts::SourceFacts>, // One walk's answers.
+    /// The generators whose errors end the program, and values that may throw (`throws::any_endings`).
     pub any_endings: Vec<crate::throws::any_endings::AnyEnding>,
     pub held_errors: FxHashSet<Span>,
     /// Where the `catch` clauses checked are, but for std's.

@@ -137,13 +137,14 @@ fn analyze(
     let global_ns = crate::namespaces::global_namespaces(modules);
     let (flat, ns_private, ns_diags) = crate::namespaces::flatten(modules);
     let modules = flat.as_deref().unwrap_or(modules);
-    let lifted = crate::generic_arrows::lift(modules);
+    let looks = crate::to_rewrite::Looks::default();
+    let lifted = crate::generic_arrows::lift(modules, &looks);
     let modules = lifted.as_ref().map_or(modules, |l| &l.modules[..]);
     let overloaded = crate::overloads::rewrite(modules);
     let modules = overloaded.as_ref().map_or(modules, |o| &o.modules[..]);
-    let inits = crate::enum_keys::rewrite(modules);
+    let inits = crate::enum_keys::rewrite(modules, &looks);
     let modules = inits.as_deref().unwrap_or(modules);
-    let closures = crate::nested_closures::rewrite(modules);
+    let closures = crate::nested_closures::rewrite(modules, &looks);
     let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
     // The array literals that keep their literal types (`crate::body::kept_literals`).
     let kept = std::cell::RefCell::new(crate::body::kept_literals::Kept::default());
@@ -173,7 +174,7 @@ fn analyze(
         }
         if let Some(o) = &overloaded {
             cx.has_overloads = true;
-            cx.overloaded_methods = o.methods.clone();
+            cx.overloaded_methods = o.found.methods.clone();
         }
         if let Some(c) = &closures {
             cx.diags.extend(c.diags.iter().cloned());
@@ -190,7 +191,11 @@ fn analyze(
             crate::global_this::drop_site_errors(&mut cx);
         }
         if let Some(o) = &overloaded {
-            crate::overloads::report_misfits(&mut cx.diags, &o.sig_spans, &o.generic_sigs);
+            crate::overloads::report_misfits(
+                &mut cx.diags,
+                &o.found.sig_spans,
+                &o.found.generic_sigs,
+            );
         }
         crate::std_load::report_added(&mut cx);
         cx

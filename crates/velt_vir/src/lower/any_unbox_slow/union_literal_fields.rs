@@ -166,6 +166,28 @@ impl FnLower<'_, '_> {
         Some(members)
     }
 
+    /// [`Self::any_unbox_view`] at the union `core` (`ty`, or its payload): the view as the member
+    /// it is one of.
+    pub(in crate::lower) fn any_unbox_union_view(
+        &mut self,
+        p: &Place,
+        from: TyId,
+        ty: TyId,
+        core: TyId,
+    ) -> Operand {
+        let (vt, ct) = (self.cx.ty(ty), self.cx.ty(core));
+        let (out, val) = (Place::local(self.temp(vt)), Place::local(self.temp(ct)));
+        let (made, done) = (self.new_block(), self.new_block());
+        self.union_member_views(p, core, &val, made);
+        let v = self.any_unbox(p, from, ty);
+        if !self.dead() {
+            self.assign(out.clone(), Rvalue::Use(v));
+            self.goto(done);
+        }
+        self.switch_to(made);
+        self.view_goes(val, (core, ty), out, done)
+    }
+
     /// In a conversion that makes views (any_view.rs `any_unbox_view`) of the `any` at `p`
     /// (owned) to the union `ty`: an object of a type that has a view at a member, and that
     /// member's literals, as the view of it, into `out` and on to `done`. Anything else goes on
@@ -186,20 +208,29 @@ impl FnLower<'_, '_> {
             // One object member takes every object no other member's type is of.
             None => self.only_object_member(ty, n),
         };
-        for (v, pt) in members {
-            let val = Place::local(self.temp(Ty::Ptr));
-            let (made, next) = (self.new_block(), self.new_block());
-            self.any_view_of_sources(p, pt, &val, made);
-            self.goto(next);
-            self.switch_to(made);
-            let vp = proj(out, Proj::Cast(self.cx.view(ty, v)));
-            self.assign(
+        let view = |lw: &mut Self, v: u32, pt: TyId| {
+            let val = Place::local(lw.temp(Ty::Ptr));
+            let (made, next) = (lw.new_block(), lw.new_block());
+            lw.any_view_of_sources(p, pt, &val, made);
+            lw.goto(next);
+            lw.switch_to(made);
+            let vp = proj(out, Proj::Cast(lw.cx.view(ty, v)));
+            lw.assign(
                 proj(&vp, Proj::Field(0)),
                 Rvalue::Use(cint(v as i128, Ty::U32)),
             );
-            self.assign(proj(&vp, Proj::Field(1)), Rvalue::Use(Operand::Copy(val)));
-            self.goto(done);
-            self.switch_to(next);
+            lw.assign(proj(&vp, Proj::Field(1)), Rvalue::Use(Operand::Copy(val)));
+            lw.goto(done);
+            lw.switch_to(next);
+        };
+        if members.is_empty() {
+            // Several that no literal tells apart: the one the object fits, as where a copy is made
+            // (any_object_fill.rs `union_object_fill`).
+            let members = self.filled_members(ty, n);
+            return self.union_object_member(p, ty, &members, view);
+        }
+        for (v, pt) in members {
+            view(self, v, pt);
         }
     }
 

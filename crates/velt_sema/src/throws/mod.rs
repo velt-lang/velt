@@ -36,6 +36,7 @@ mod method_sites;
 mod object_sites;
 mod one_promise;
 mod own_errors;
+mod package_vars;
 mod promise_flows;
 mod promise_sites;
 mod promise_vars;
@@ -66,7 +67,7 @@ mod walk;
 mod walk_tests;
 mod wrappers;
 mod written_args;
-pub(crate) use wrappers::{gives_wrappers, Wrapped, Wraps};
+pub(crate) use wrappers::{gives_wrappers, Found as WrapperSource, Wrapped, Wraps};
 mod written_params;
 
 use rustc_hash::FxHashSet;
@@ -367,7 +368,7 @@ impl Ctx<'_> {
     /// declarations are collected).
     pub(crate) fn throw_groups(&mut self) -> &Groups {
         if self.groups.is_none() {
-            let g = groups::build(self);
+            let g = crate::finalize::known_reports::counted(self, groups::build);
             self.groups = Some(g);
         }
         self.groups.as_ref().expect("ICE: groups built")
