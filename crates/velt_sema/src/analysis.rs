@@ -19,10 +19,14 @@ pub(crate) fn analyze(
     if cx.objects.endless {
         return None;
     }
+    asked_facts::decide(cx);
+    if cx.again_refused {
+        return None;
+    }
     // A check that keeps itself keeps this point too, once the generated code is checked: a
     // reload checks edited bodies again from here and runs the rest (`reanalyze`), the
     // generated code's check only when the edit demands other instances of it.
-    if cx.body_records.is_some() {
+    if cx.for_reload.keeps {
         before_generated(cx);
         generated_phase(cx);
         // What the phase demanded last; nothing when it had no generated code to check.

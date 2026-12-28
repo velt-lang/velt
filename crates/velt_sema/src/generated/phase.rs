@@ -105,7 +105,7 @@ pub(crate) fn run(cx: &mut Ctx) {
                 let written: Vec<TyId> = reached.iter().flat_map(|(_, a)| a.clone()).collect();
                 crate::object_copies::whole_copies::find(cx, &written);
                 // Only a check that keeps itself compares it (`kept`): no copy otherwise.
-                if cx.body_records.is_some() {
+                if cx.for_reload.keeps {
                     cx.gen.binding.last_found = Some(
                         found
                             .iter()

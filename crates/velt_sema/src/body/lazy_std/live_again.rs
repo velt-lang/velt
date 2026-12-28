@@ -62,6 +62,16 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
     changed
 }
 
+/// The bodies `defs` were checked again in the round that checked them first (`crate::asked_facts`):
+/// their live code is walked again, and what it reaches checked, as after the first check.
+pub(crate) fn walk_checked(cx: &mut Ctx, defs: &[DefId]) {
+    if cx.lazy.modules.is_empty() {
+        return super::super::reach(cx);
+    }
+    let of: Vec<usize> = defs.iter().filter_map(|&d| module_of(cx, d)).collect();
+    walk_again(cx, defs, |m| of.contains(&m));
+}
+
 /// The module `d`, a function or a variable, is in.
 fn module_of(cx: &Ctx, d: DefId) -> Option<usize> {
     match &cx.info[d.0 as usize] {

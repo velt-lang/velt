@@ -87,6 +87,8 @@ pub(crate) fn hash_of_module(m: &SourceModule) -> u64 {
 /// has (`Ctx::for_reload`).
 #[derive(Clone, Default)]
 pub(crate) struct ForReload {
+    /// The check keeps itself for a reload (`crate::kept`), or this is a reload of one.
+    pub keeps: bool,
     /// Before generated code (`analysis::before_generated`): the generic methods called through
     /// `any`, by their type, and the types whose objects carry their own key order for a write by
     /// another way than their type.
@@ -390,6 +392,14 @@ pub(crate) fn same_signature(cx: &mut Ctx, def: DefId, old: &Signature) -> bool 
     for (a, b) in now.closures.iter_mut().zip(&old.closures) {
         throws(&mut a.3, &b.3);
     }
+    now == *old
+}
+
+/// [`same_signature`], but for what the function itself throws, which other bodies may never have
+/// read (`Ctx::throws_asked`).
+pub(crate) fn same_but_throws(cx: &Ctx, def: DefId, old: &Signature) -> bool {
+    let mut now = signature(cx, def);
+    now.thrown.clone_from(&old.thrown);
     now == *old
 }
 

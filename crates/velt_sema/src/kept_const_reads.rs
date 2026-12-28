@@ -20,7 +20,7 @@ use crate::visit::{self, VisitMut};
 
 /// Reads the literals of such constants at their uses (module docs).
 pub(crate) fn at_uses(cx: &mut Ctx) {
-    if cx.for_fns.kept.is_empty() || cx.body_records.is_some() || crate::error_count(cx) > 0 {
+    if cx.for_fns.kept.is_empty() || cx.for_reload.keeps || crate::error_count(cx) > 0 {
         return;
     }
     let mut inits = FxHashMap::default();
