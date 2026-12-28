@@ -379,3 +379,22 @@ function main() {
         assert!(line.contains("-> v128"), "{line}");
     }
 }
+
+/// A sort of elements that need a drop keeps the order they came in, for an error that ends it: only
+/// where the comparator may throw one. A debug build has no code for it either.
+#[test]
+fn a_sort_that_can_t_throw_keeps_no_order_to_put_back() {
+    let sorted = |throws: &str| {
+        let src = format!(
+            "function main() {{
+  const xs = process.argv.map((x) => x + \"!\");
+  xs.sort((a, b) => {{ {throws} return a.length - b.length; }});
+  console.log(xs.length);
+}}
+"
+        );
+        vir(&src, &["build", "main.velt", "--emit", "vir"]).contains("putBack")
+    };
+    assert!(!sorted(""));
+    assert!(sorted("if (a === \"\") { throw new Error(\"no\"); }"));
+}

@@ -14,8 +14,26 @@ for (let i = 0; i < 3; i++) { console.log(twice(i), `at ${i}`); }",
         "class Point { constructor(public x: number, public y: number) {} sum(): number { return this.x + this.y; } }
 console.log(new Point(1, 2).sum());",
     ];
-    for src in small {
-        assert_eq!(solved_in(|| lower_src(src)).1, 0, "{src}");
+    // Each system's own std: what writes there is another function.
+    let systems = [
+        "x86_64-pc-windows-msvc",
+        "aarch64-apple-darwin",
+        "x86_64-unknown-linux-gnu",
+    ];
+    for target in systems {
+        for src in small {
+            let mut p = std_src::check_src_for(src, Some(target));
+            // (A build leaves the functions for C of a module the program doesn't use unchecked,
+            // as a child process's: the check here has all that is loaded.)
+            let child = p.c_exports.iter().filter(|e| e.name == "std_child_exited");
+            p.unchecked.extend(child.map(|e| e.def));
+            let opts = crate::LowerOptions {
+                target: Some(target),
+                ..Default::default()
+            };
+            let solved = solved_in(|| crate::lower_with(&p, &opts)).1;
+            assert_eq!(solved, 0, "{target}: {src}");
+        }
     }
     let throws =
         "function over(n: number): number { if (n > 1) { throw new Error(\"over\"); } return n; }
