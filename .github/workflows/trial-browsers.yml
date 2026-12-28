@@ -1,0 +1,51 @@
+# A trial, on pushes to its own branch only: WebAssembly programs on several threads in the
+# browsers Playwright has. Not for merging.
+name: trial browsers
+on:
+  push:
+    branches: [claude/wasm-threads-browsers]
+permissions:
+  contents: read
+jobs:
+  rows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, browser: chromium }
+          - { os: ubuntu-latest, browser: firefox }
+          - { os: macos-latest, browser: webkit }
+          - { os: macos-latest, browser: firefox }
+          - { os: windows-latest, browser: chromium }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: trial
+    env:
+      BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: trial
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save playwright@1 && npx playwright install --with-deps "$BROWSER"
+      - run: node -e 'console.log(os.cpus().length, "cores", os.cpus()[0].model)'
+      - name: exact totals
+        if: always()
+        run: node rows.mjs . add.wasm 10 1 2 4 8
+      - name: without the headers
+        if: always()
+        run: ISOLATED=0 node rows.mjs . add.wasm 2 1 4
+      - name: Mandelbrot
+        if: always()
+        run: node rows.mjs . mandelbrot.wasm 3 1 2 4
+      - name: wakes
+        if: always()
+        run: node rows.mjs . wakes.wasm 2 4
+      - name: pictures
+        if: always()
+        run: HOST=pictures_host.mjs node rows.mjs . pictures.wasm 2 1 2 4
