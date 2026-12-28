@@ -24,6 +24,7 @@ mod same;
 
 pub(super) use later::Later;
 pub(super) use replaced::GivenTo;
+pub(super) use same::{own_values, starts_differ};
 
 use build::build;
 

@@ -18,6 +18,11 @@ fn taken(src: &str, edits: &[(&str, &str)]) -> Vec<bool> {
         let before = d.literals;
         let reloaded = d.reload(&[("main.velt", &now)]);
         assert!(matches!(reloaded, Reload::Warm), "{to}: {reloaded:?}");
+        if d.literals == before {
+            // What a failed comparison of the answers goes by.
+            let why = d.kept.as_ref().and_then(|k| k.more_than_literals());
+            println!("{to}: {}", why.unwrap_or_default());
+        }
         out.push(d.literals > before);
     }
     out
@@ -489,6 +494,62 @@ fn a_number_given_to_a_function_of_std_is_a_literal_edit() {
     ];
     assert_eq!(taken(src, &free), vec![true; free.len()]);
     assert_eq!(taken(src, &[("\"-\"", "\"+\"")]), [false]);
+}
+
+/// A literal given to a field that had it is no change, and another one is: a program that changes
+/// what it handed to a task doesn't build. The constructor's literal is what the field had.
+#[test]
+fn a_literal_a_field_may_have_already_is_no_literal_edit_beside_a_task() {
+    let src = "class C { n: number = 1; id: number; constructor() { this.id = 1; this.n = 5; } }
+async function f(c: C): Promise<number> { await sleep(1); return c.id; }
+async function round(): Promise<string> {
+  const c = new C();
+  const t = spawn(f(c));
+  c.id = 1;
+  return `task saw ${await t} main has ${c.id}`;
+}
+async function main() { console.log(await round()); }
+";
+    for (from, to) in [("  c.id = 1", "  c.id = 2"), ("this.id = 1", "this.id = 2")] {
+        let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+        let out = d.reload(&[("main.velt", &src.replacen(from, to, 1))]);
+        assert_eq!(d.literals, 0, "{to}: {out:?}");
+        assert!(!matches!(out, Reload::Warm), "{to}: {out:?}");
+    }
+    assert_eq!(taken(src, &[("this.n = 5", "this.n = 6")]), [true]);
+    // Nothing goes to a task: the values are the program's alone.
+    let alone = src.replace("spawn(f(c))", "f(c)");
+    let edits = [("  c.id = 1", "  c.id = 2"), ("this.id = 1", "this.id = 2")];
+    assert_eq!(taken(&alone, &edits), [true, true]);
+}
+
+/// A number out of the range a function of std's takes makes the call fail. A constant whose value
+/// calls such a function is made once, when the program starts, and another at each use: so an edit
+/// from the one to the other makes the program again, whatever makes the call one that can't be
+/// repeated.
+#[test]
+fn an_edit_that_makes_a_constant_s_value_fail_is_no_literal_edit() {
+    let src = "function text(): string { return (3.14159).toFixed(2); }
+const T = text();
+function main() { console.log(\"T is\", T); }
+";
+    let with = |n: u32| src.replace("toFixed(2)", &format!("toFixed({n})"));
+    assert_eq!(taken(src, &[("toFixed(2)", "toFixed(4)")]), [true]);
+    assert_eq!(taken(&with(200), &[("(200)", "(201)")]), [true]);
+    let printing = src.replace("return (3", "console.log(\"made\", \"\"); return (3");
+    for (old, new) in [
+        (src.to_string(), with(200)),
+        (with(200), src.to_string()),
+        (src.to_string(), printing.clone()),
+        (printing, src.to_string()),
+    ] {
+        let mut d = Differential::start(&[("main.velt", &old)]).expect("the program builds");
+        refused(
+            &[d.reload(&[("main.velt", &new)])],
+            "a constant's value is made",
+        );
+        assert_eq!(d.literals, 0, "{new}");
+    }
 }
 
 /// Any text `"cause"` tells that the program may give an error one, wherever it goes: an edit to it is
