@@ -93,3 +93,27 @@ try { console.log(hot(1), each(false)); } catch { console.log(\"caught\"); }
     assert!(!throws("3hot"), "{v}");
     assert!(throws("4each"));
 }
+
+/// A getter or a setter that throws is no value of a function type but where std runs one on another
+/// object: callbacks that take its object throw nothing by it.
+#[test]
+fn an_accessor_that_throws_is_no_callback() {
+    let v = lower_src(
+        "class Meter {
+  n: number = 1;
+  get level(): number { if (this.n < 0) { throw new RangeError(\"level\"); } return this.n; }
+  set level(v: number) { if (v < 0) { throw new RangeError(\"negative\"); } this.n = v; }
+}
+function reads(f: (m: Meter) => number, m: Meter): number { return f(m); }
+function writes(f: (m: Meter, v: number) => number, m: Meter): number { return f(m, 1); }
+const m = new Meter();
+const held: any = m;
+try { m.level = 2; console.log(reads((x) => x.n * 2, m), writes((x, v) => { x.n = v; return v; }, m), held.level); } catch { console.log(\"caught\"); }
+",
+    );
+    for name in ["_V5reads", "_V6writes"] {
+        let f = v.funcs.iter().find(|f| f.symbol.ends_with(name));
+        let f = f.unwrap_or_else(|| panic!("no `{name}`:\n{v}"));
+        assert_eq!(f.ret, vir::Ty::F64, "{name}");
+    }
+}

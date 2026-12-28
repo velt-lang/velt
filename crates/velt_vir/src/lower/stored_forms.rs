@@ -12,7 +12,12 @@
 //!   `VELT_CAN_THROW=strict`.
 //! - **The tag.** With `VELT_CAN_THROW=strict` alone (the goldens), a call whose result is a value or
 //!   an error writes a tag that is neither before it, and stops the program when that is still there
-//!   after it. That sees every callee on a path that runs, whatever says its form.
+//!   after it. That sees every callee on a path that runs, whatever says its form: each such call goes
+//!   by `finish_call`, but for a C callback's (c_callback.rs), which has it too, and those of a function
+//!   known by its name (entry.rs, glue/thunk.rs), which the verifier compares.
+//!
+//! A function lowered twice in a pass (late_answers.rs) notes the same forms: how values are held and
+//! what throws stay as they were for the whole pass.
 
 use rustc_hash::FxHashMap;
 use velt_sema::hir::{self, DefId, TyId, TyKind};
@@ -135,9 +140,13 @@ impl Forms {
 impl FnLower<'_, '_> {
     /// `code` is put in a function value of type `ty`, as `what` says.
     pub(super) fn note_value(&mut self, code: &Operand, ty: TyId, what: &'static str) {
-        if !checked() {
-            return;
+        if checked() {
+            self.note_form(code, ty, what, false);
         }
+    }
+
+    /// `by_place`: it is given each argument's address.
+    fn note_form(&mut self, code: &Operand, ty: TyId, what: &'static str, by_place: bool) {
         // By its canonical type, which says whether its values throw.
         let ty = self.sub(ty);
         let (
@@ -153,16 +162,21 @@ impl FnLower<'_, '_> {
             return;
         };
         let throws = self.cx.error_ty(Some(throws));
-        let form = self.cx.form(&params, ret, throws);
+        let mut form = self.cx.form(&params, ret, throws);
+        if by_place {
+            form.params.iter_mut().for_each(|p| *p = Ty::Ptr);
+        }
         self.cx.forms.values.insert((*f, form), what);
     }
 
     /// [`Self::note_value`] of the code of closure `def`.
     pub(super) fn note_closure_code(&mut self, def: DefId, code: &Operand, ty: TyId) {
-        // (A lock gives its value by its address to its callback, whatever the type.)
-        let targs = self.targs.clone();
-        let by_place = checked() && self.cx.by_ref_param(def, &targs);
-        if checked() && !by_place && !self.cx.only_called(def) {
+        if checked() && !self.cx.only_called(def) {
+            let targs = self.targs.clone();
+            // A lock gives its value by its address to its callback, whatever the type.
+            if self.cx.by_ref_param(def, &targs) {
+                return self.note_form(code, ty, "a lock's callback", true);
+            }
             self.note_value(code, ty, "a closure");
         }
     }

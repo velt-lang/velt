@@ -66,6 +66,8 @@ pub(super) struct Scan<'p, 'v> {
     pub traps: bool,
     /// Is it a constructor's body?
     pub ctor: bool,
+    /// Does it ask for an accessor as a function (`Intrinsic::AnyAccessor`)?
+    pub asks_accessors: bool,
     /// The body's variables, where it is a function's.
     pub locals: &'p [LocalDef],
     /// What a `==` of an `any` may call, which velt_sema counts as nothing: std's `anyLooseEq`.
@@ -118,6 +120,7 @@ impl<'p> Scan<'p, '_> {
             never_proxies: None,
             traps: false,
             ctor: false,
+            asks_accessors: false,
             locals: &[],
             loose_eq: None,
             arrays: None,
@@ -636,6 +639,7 @@ impl<'p> Scan<'p, '_> {
                 }
             }
             Callee::Intrinsic(i) => {
+                self.asks_accessors |= matches!(i, I::AnyAccessor);
                 let of = match i {
                     I::SlotTake => Some(ret),
                     I::SlotPut | I::SlotStore | I::SlotTransfer => args.last().map(|a| a.ty),

@@ -1,6 +1,9 @@
 //! Which definitions what throws is asked of in a way of their own.
 
-use velt_sema::hir::{self, Def, DefId, Program, TyKind};
+use velt_sema::hir::{self, Def, DefId, Program, TyId, TyKind};
+
+use super::solve::Solver;
+use super::texts;
 
 /// Does a call of `d` throw nothing by itself: is it a generator, whose errors come out of its
 /// steps, or an async function, whose errors are its promise's?
@@ -48,4 +51,24 @@ pub(super) const BARE_CALLS: &[&str] = &[
 pub(super) fn firsts(a: &hir::AdtDef) -> impl Iterator<Item = &hir::Expr> {
     (a.fields.iter().filter_map(|f| f.default.as_ref()))
         .chain(a.inherited_inits.iter().map(|i| &i.init))
+}
+
+impl Solver<'_, '_> {
+    /// Is the closure `d`, `f`, of the type `t`, only ever called, by its constant's name? Not one that
+    /// makes a promise, whose call may be put into the caller's own (async_fn/), nor one that has an
+    /// entry for another form of call.
+    pub(super) fn only_called(&self, d: DefId, f: &hir::FnDef, t: TyId) -> bool {
+        let known = self.known.filter(|_| self.p.types.one_error.is_some());
+        let plain = |t: TyId| {
+            !texts::part(self.p, &self.p.types, t, &mut |_, k| {
+                matches!(k, TyKind::Promise(..) | TyKind::Param(_) | TyKind::Op(..))
+            })
+        };
+        !f.is_async
+            && !f.is_generator
+            && matches!(self.types.kind(t), TyKind::FnPtr { rest: false, .. })
+            && !self.p.fn_wrappers.contains_key(&d)
+            && plain(f.ret)
+            && known.is_some_and(|k| k.known.only_called(d))
+    }
 }

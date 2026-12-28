@@ -122,9 +122,10 @@ impl Solver<'_, '_> {
     }
 
     /// The accessors read out of an object's descriptor as functions, whose first parameter is `this`
-    /// (any_receiver.rs `accessor_method_into`): values of that type, made where no body says so.
+    /// (any_receiver.rs `accessor_method_into`): values of that type, made where no body says so, in a
+    /// program in which std asks for one.
     pub(super) fn accessors_made(&mut self) {
-        let Some(throws) = self.p.types.one_error else {
+        let Some(throws) = self.p.types.one_error.filter(|_| self.asks_accessors) else {
             return;
         };
         for m in self.p.dyn_members.iter().flat_map(|m| m.values().flatten()) {

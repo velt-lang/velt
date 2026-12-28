@@ -13,7 +13,7 @@ use super::settlers::{reject_param, Makers};
 use super::types::{alike, fill, Binds};
 pub(super) use super::which::{firsts, is_std, quiet_call, slot_class};
 use super::which::{BARE_CALLS, FLAT_MAP, IS_GONE};
-use super::{may_throw, scan, texts, CanThrow, Closures, Made, Source, Standing, Viewed, CHAIN};
+use super::{may_throw, scan, CanThrow, Closures, Made, Source, Standing, Viewed, CHAIN};
 
 /// How many function types a generic function may throw by; one with more throws.
 const MOST: usize = 24;
@@ -70,7 +70,7 @@ pub(super) struct Solver<'p, 't> {
     /// std's `anyLooseEq` (`Scan::loose_eq`).
     loose_eq: Option<DefId>,
     /// The closure a callee is known to hold (known_calls.rs).
-    known: Option<Closures<'t>>,
+    pub(super) known: Option<Closures<'t>>,
     /// May an operation on a proxy throw?
     pub(super) traps: bool,
     /// The array types whose values may be views (`Scan::arrays`).
@@ -85,6 +85,8 @@ pub(super) struct Solver<'p, 't> {
     pub(super) trapped: bool,
     /// Does the program make a proxy whose handler std writes (`makes_handler`)?
     pub(super) any_handler: bool,
+    /// Does std run accessors on another object than their own (`Intrinsic::AnyAccessor`)?
+    pub(super) asks_accessors: bool,
     pub(super) makers: Makers,
     /// Who throws when the node does.
     then: FxHashMap<Node, Vec<Node>>,
@@ -138,6 +140,7 @@ impl<'p, 't> Solver<'p, 't> {
                 .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
             trapped: false,
             any_handler: false,
+            asks_accessors: false,
             makers: Makers::of(p),
             then: FxHashMap::default(),
             values: FxHashSet::default(),
@@ -368,6 +371,7 @@ impl<'p, 't> Solver<'p, 't> {
             ..Walked::default()
         });
         read(&mut w);
+        self.asks_accessors |= w.asks_accessors;
         let (made, closures, found) = (w.made, w.closures, w.found);
         self.out.plain.extend(w.addresses);
         self.walked.extend(w.walked.map(|w| (of, w)));
@@ -415,24 +419,6 @@ impl<'p, 't> Solver<'p, 't> {
             self.rest_entry(d);
         }
         found
-    }
-
-    /// Is the closure `d`, `f`, of the type `t`, only ever called, by its constant's name? Not one that
-    /// makes a promise, whose call may be put into the caller's own (async_fn/), nor one that has an
-    /// entry for another form of call.
-    fn only_called(&self, d: DefId, f: &hir::FnDef, t: TyId) -> bool {
-        let known = self.known.filter(|_| self.p.types.one_error.is_some());
-        let plain = |t: TyId| {
-            !texts::part(self.p, &self.p.types, t, &mut |_, k| {
-                matches!(k, TyKind::Promise(..) | TyKind::Param(_) | TyKind::Op(..))
-            })
-        };
-        !f.is_async
-            && !f.is_generator
-            && matches!(self.types.kind(t), TyKind::FnPtr { rest: false, .. })
-            && !self.p.fn_wrappers.contains_key(&d)
-            && plain(f.ret)
-            && known.is_some_and(|k| k.known.only_called(d))
     }
 
     /// The rest entry closure `d`'s environment holds (`hir::FnWrapped`), which is called as a
