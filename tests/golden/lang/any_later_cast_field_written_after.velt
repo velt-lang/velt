@@ -1,0 +1,13 @@
+// The program sees the object again only by a write of the field through another cast, after the later
+// one: that one is a view, whose field the write changes (#7757).
+type Opt = { q: number; p?: number };
+type Req = { p: number; s?: number };
+
+function run(): void {
+  const o: any = { q: 1 };
+  (o as Opt).p = 3;
+  const m = o as Req;
+  (o as Opt).p = 4;
+  console.log(m.p);
+}
+run();

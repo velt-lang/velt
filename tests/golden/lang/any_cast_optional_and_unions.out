@@ -1,0 +1,7 @@
+12 12 Param { p: 12, q: 1 } Declared { q: 1, p: 12 }
+4 4
+4 false
+4 true
+4 false
+{ q: 1, p: 14 } { q: 1, p: 14, z: 2 } { p: 14 }
+null true s

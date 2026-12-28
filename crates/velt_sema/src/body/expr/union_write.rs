@@ -130,6 +130,16 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Cast { expr, .. } => expr,
             _ => e,
         };
+        // `this.f = v`, nearly every write in a class: `this` is of its class where nothing narrows it.
+        if matches!(strip_parens(e).kind, ast::ExprKind::This) {
+            if let Some(this) = self
+                .declared_local("this")
+                .filter(|&l| !self.is_narrowed(l))
+            {
+                let ty = self.f.locals[this.0 as usize].ty;
+                self.cx.union_def(ty)?;
+            }
+        }
         if !super::method_value::is_path(inner) {
             let declared = self.declared_place(e)?;
             let core = self.cx.ty.core(declared).unwrap_or(declared);

@@ -87,5 +87,6 @@ pub(in crate::body) fn field_init(
     let mut h = fcx.stored_into(site, |fx| fx.field_init(d, own, e, Some(ty)));
     let throws = std::mem::take(&mut fcx.f.uncaught);
     crate::body::detached_closures::make_apart(cx, &mut h, names.len());
+    crate::body::init_reads::share_again(cx, &mut h);
     (h, throws)
 }
