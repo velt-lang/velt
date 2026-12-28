@@ -1,0 +1,6 @@
+// The second spread keeps a nested check after a trial has cut the first list of writes.
+function f() {
+  const r: Record<string, number> = { a: 1 };
+  console.log(Object.entries({ ...r, b: 2 }), Object.values({ ...r }));
+}
+f();

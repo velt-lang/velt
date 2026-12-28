@@ -370,7 +370,7 @@ fn or_undefined(ty: ast::TypeExpr) -> ast::TypeExpr {
 /// What the signatures of the user's modules can't have: parameter initializers (TypeScript's
 /// TS2371), in call signatures and in signatures without a body (interface methods without one,
 /// abstract methods, `declare`d functions).
-pub(crate) fn check(modules: &[SourceModule]) -> Vec<Diagnostic> {
+pub(crate) fn check(modules: &[SourceModule], looks: &crate::to_rewrite::Looks) -> Vec<Diagnostic> {
     struct Sigs(Vec<Diagnostic>);
     impl Sigs {
         fn sig(&mut self, s: &ast::CallSig) {
@@ -441,8 +441,9 @@ pub(crate) fn check(modules: &[SourceModule]) -> Vec<Diagnostic> {
         }
     }
     // Each module on its own (`crate::par`), the errors in module order.
+    let look = looks.of("look: call_sigs::check", modules);
     let own: Vec<_> = (modules.iter().enumerate())
-        .filter(|(_, m)| !m.is_std)
+        .filter(|&(i, m)| !m.is_std && look[i].bodiless_default)
         .map(|(i, m)| (i, m, ()))
         .collect();
     let found = crate::kept_scans::map("call_sigs::check", &own, |(_, m, ())| {

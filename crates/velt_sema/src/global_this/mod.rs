@@ -31,6 +31,8 @@
 mod keys;
 mod walk;
 
+pub(crate) use keys::names_global;
+
 pub(crate) use walk::{DEFINE_KEY_CHECK, DELETE_KEY_CHECK, KEY_CHECK};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -120,13 +122,16 @@ pub(crate) fn slot_name(key: &str) -> String {
 /// and the modules rewritten (`None`: no module names `globalThis`).
 pub(crate) fn rewrite(
     modules: &[SourceModule],
+    looks: &crate::to_rewrite::Looks,
 ) -> (GlobalProps, Vec<Diagnostic>, Option<Vec<SourceModule>>) {
     let mut props = GlobalProps::default();
     let mut diags = vec![];
-    let names = |m: &SourceModule| !m.is_std && keys::mentions(&m.ast);
+    let look = looks.of("look: global_this", modules);
+    let names =
+        |i: usize, m: &SourceModule| !m.is_std && look[i].global_this && keys::mentions(&m.ast);
     let typed = |m: &SourceModule| m.ast.items.iter().any(|i| declared_type(i).is_some());
     // Each module scanned on its own (`crate::par`).
-    let scanned = crate::kept_scans::each("global_this", modules, |_, m| (names(m), typed(m)));
+    let scanned = crate::kept_scans::each("global_this", modules, |i, m| (names(i, m), typed(m)));
     if !scanned.iter().any(|s| s.0 || s.1) {
         return (props, diags, None);
     }

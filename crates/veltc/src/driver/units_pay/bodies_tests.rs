@@ -1,4 +1,4 @@
-use super::{names_much, Used, FEW_FOR_BUILD, FEW_FOR_CHECK};
+use super::{names_much, uses_of, Used, FEW_FOR_BUILD, FEW_FOR_CHECK};
 
 #[test]
 fn each_way_has_a_limit_for_builds_and_one_for_checks() {
@@ -105,4 +105,34 @@ fn a_regular_expression_and_json_are_seen_in_a_text() {
     for text in ["JSON.parse(s)", "JSON.stringify(v)"] {
         assert!(names_much(false, text) && !names_much(true, text), "{text}");
     }
+}
+
+/// One walk over the program's modules finds each use for itself, in whichever module it is.
+#[test]
+fn each_use_of_the_programs_code_is_found_on_its_own() {
+    let uses = |text: &str| {
+        let parsed = ["function plain(n: number) { return JSON; }", text].map(|t| {
+            let (module, errors) = velt_syntax::parse_file(velt_common::FileId(0), t);
+            assert!(errors.is_empty(), "{text}: {errors:?}");
+            module
+        });
+        let u = uses_of(parsed.iter());
+        [u.regex, u.json, u.tasks, u.message_getter]
+    };
+    for (n, text) in [
+        (0, "const r = /ab+c/;"),
+        (0, "const r = new RegExp(\"a\");"),
+        (1, "function f(t: string) { return JSON.parse<number>(t); }"),
+        (1, "console.log([1].map((n) => JSON.stringify(n)));"),
+        (2, "async function f() {}"),
+        (2, "const f = async () => 1;"),
+        (2, "class A { async f() {} }"),
+        (3, "class A { get message(): string { return \"\"; } }"),
+    ] {
+        let mut only = [false; 4];
+        only[n] = true;
+        assert_eq!(uses(text), only, "{text}");
+    }
+    let text = "class A { static get message(): string { return \"\"; } message2 = 1; }";
+    assert_eq!(uses(text), [false; 4]);
 }

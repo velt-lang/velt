@@ -19,6 +19,9 @@ call are here, and the headers they include:
   read (`aarch64/fp_mode.c` on Linux arm64, where musl's `printf` and `strtod` call them too);
 - `__popcountdi2` (`popcountdi2.c`), which gcc calls for `__builtin_popcountll` on x86-64 without
   `popcnt`: mimalloc's bitmaps, in the musl target's archive (compiled with musl-gcc, no libgcc);
+- for macOS, `os_version_check.c`: `__isPlatformVersionAtLeast`, which clang's code calls for
+  `@available` and `__builtin_available`, with `__isPlatformOrVariantPlatformVersionAtLeast` and
+  the older `__isOSVersionAtLeast`;
 - `int_util.c`, the `__compilerrt_abort_impl` the headers' checks call;
 - for Linux arm64, the outline-atomics helpers LLVM's code calls there (`-moutline-atomics`):
   `aarch64/lse.S` with `assembly.h`, compiled once per helper as compiler-rt's CMake does

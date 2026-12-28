@@ -27,7 +27,7 @@ fn module(src: &str, is_std: bool) -> SourceModule {
 /// is rewritten.
 fn rewritten(body: &str) -> Option<Vec<String>> {
     let m = module(&format!("function f() {{ {body} }}"), false);
-    let out = rewrite(&[m]);
+    let out = rewrite(&[m], &Default::default());
     let ast::ItemKind::Function(f) = out.modules?[0].ast.items[0].kind.clone() else {
         panic!("not a function");
     };
@@ -156,7 +156,7 @@ fn nested_functions_and_values_are_rewritten() {
     );
     // A class method and a parameter default.
     let src = "class C { m(p: number = (x! = 1)) { this.n! += 1; } }";
-    let out = rewrite(&[module(src, false)]);
+    let out = rewrite(&[module(src, false)], &Default::default());
     let ast::ItemKind::Class(c) = &out.modules.as_ref().unwrap()[0].ast.items[0].kind else {
         panic!("not a class");
     };
@@ -174,7 +174,7 @@ fn modules_without_asserted_targets_are_not_copied() {
     assert_eq!(rewritten("x = 1; a[0]! + 1; y = a[0]!; f(x!);"), None);
     // Std is not rewritten.
     let m = module("function f() { x! = 1; }", true);
-    let out = rewrite(&[m]);
+    let out = rewrite(&[m], &Default::default());
     assert!(out.modules.is_none() && out.rmw.is_empty());
 }
 

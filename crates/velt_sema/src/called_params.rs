@@ -22,28 +22,31 @@ impl Ctx<'_> {
             return false;
         }
         if self.for_fns.called.is_none() {
-            let mut found = Functions::default();
-            for m in self.modules.iter().filter(|m| !m.is_std) {
-                visit::walk_module(&m.ast, &mut found);
-            }
-            let extended = |c: &str| found.extended.contains(c);
-            let methods = (found.methods.into_iter()).filter(|(c, _)| !extended(c));
-            let mut all = found.only_called;
-            all.extend(methods.flat_map(|(_, params)| params));
-            self.for_fns.called = Some(all);
+            self.for_fns.called = Some((*self.source_facts().only_called).clone());
         }
         (self.for_fns.called.as_ref()).is_some_and(|all| all.contains(&param))
     }
 }
 
+/// What the program's source has of them (`crate::source_facts`).
 #[derive(Default)]
-struct Functions<'a> {
+pub(crate) struct Functions<'a> {
     /// The functions' parameters.
     only_called: FxHashSet<Span>,
     /// Those of the methods of each class, by its name.
     methods: Vec<(&'a str, Vec<Span>)>,
     /// The names of the classes that others extend, those they are imported under too.
     extended: FxHashSet<&'a str>,
+}
+
+impl Functions<'_> {
+    /// Where the parameters are declared that are only called (module docs).
+    pub(crate) fn only_called(self) -> FxHashSet<Span> {
+        let methods = (self.methods.into_iter()).filter(|(c, _)| !self.extended.contains(c));
+        let mut all = self.only_called;
+        all.extend(methods.flat_map(|(_, params)| params));
+        all
+    }
 }
 
 impl<'a> Visit<'a> for Functions<'a> {

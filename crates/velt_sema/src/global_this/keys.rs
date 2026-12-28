@@ -13,7 +13,7 @@ use crate::SourceModule;
 pub(super) const GLOBAL_THIS: &str = "globalThis";
 
 /// The names of `globalThis` in Node: itself, and `global`.
-pub(super) fn names_global(name: &str) -> bool {
+pub(crate) fn names_global(name: &str) -> bool {
     name == GLOBAL_THIS || name == "global"
 }
 

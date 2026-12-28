@@ -1,0 +1,72 @@
+// An object held as `any` is seen as itself where its field always is there and may hold `undefined`, as one
+// declared as a constructor's parameter (#7848), and in a field that is a union of object types no literal
+// tells apart (#7849).
+type Opt = { q: number; p?: number };
+type Req = { p: number };
+
+class Param {
+  q = 1;
+  constructor(public p?: number) {}
+}
+
+class Declared {
+  q = 1;
+  p: number | undefined = undefined;
+}
+
+function seen(o: any): void {
+  (o as Opt).p = 3;
+  const r = o as Req;
+  r.p += 3;
+  const big: any = { inner: o };
+  (big as { inner: Req }).inner.p *= 2;
+}
+
+const param = new Param();
+const declared = new Declared();
+seen(param);
+seen(declared);
+console.log(param.p, declared.p, param, declared);
+
+function absent(o: any): string {
+  const r = o as Req;
+  try {
+    r.p = 4;
+    return String(r.p);
+  } catch (e) {
+    return "stopped";
+  }
+}
+
+console.log(absent(new Param(1)), absent(new Declared()));
+
+type A = { p: number };
+type B = { p: number; z: number };
+type Both = { inner: A | B | null };
+type OrText = { inner: A | B | string };
+
+function write(o: any): any {
+  const big: any = { inner: o };
+  const b = big as Both;
+  if (b.inner) {
+    b.inner.p += 1;
+    console.log(b.inner.p, "z" in b.inner);
+  }
+  const t = big as OrText;
+  if (typeof t.inner !== "string") {
+    t.inner.p += 10;
+  }
+  return o;
+}
+
+const more: any = { q: 1, p: 3 };
+const all: any = { q: 1, p: 3, z: 2 };
+const exact: any = { p: 3 };
+const none: any = { inner: null };
+const same: any = { inner: more };
+console.log(write(more), write(all), write(exact));
+console.log(
+  (none as Both).inner,
+  ((same as Both).inner as any) === more,
+  ({ inner: "s" } as any as OrText).inner,
+);

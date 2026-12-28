@@ -92,17 +92,18 @@ fn check_renaming(
         false => None,
     };
     let rewrite_start = std::time::Instant::now();
+    let looks = to_rewrite::Looks::default();
     let chunks = timings::pass("rewrite: module_chunks", || {
         module_chunks::split(modules, root)
     });
     let modules = chunks.modules.as_deref().unwrap_or(modules);
     let asserted = timings::pass("rewrite: asserted_targets", || {
-        asserted_targets::rewrite(modules)
+        asserted_targets::rewrite(modules, &looks)
     });
     let modules = asserted.modules.as_deref().unwrap_or(modules);
     let mut merge_diags = chunks.diags.clone();
     merge_diags.extend(timings::pass("rewrite: call_sigs::check", || {
-        call_sigs::check(modules)
+        call_sigs::check(modules, &looks)
     }));
     let destructured = timings::pass("rewrite: module_destructure", || {
         module_destructure::rewrite(modules)
@@ -128,7 +129,9 @@ fn check_renaming(
     });
     merge_diags.extend(diags);
     let modules = callable.as_deref().unwrap_or(modules);
-    let lifted = timings::pass("rewrite: generic_arrows", || generic_arrows::lift(modules));
+    let lifted = timings::pass("rewrite: generic_arrows", || {
+        generic_arrows::lift(modules, &looks)
+    });
     let modules = lifted.as_ref().map_or(modules, |l| &l.modules[..]);
     let overloaded = timings::pass("rewrite: overloads", || overloads::rewrite(modules));
     let modules = overloaded.as_ref().map_or(modules, |o| &o.modules[..]);
@@ -136,27 +139,31 @@ fn check_renaming(
         recursive_aliases::rewrite(modules)
     });
     let modules = rewritten.as_deref().unwrap_or(modules);
-    let (global_props, global_diags, globals) =
-        timings::pass("rewrite: global_this", || global_this::rewrite(modules));
+    let (global_props, global_diags, globals) = timings::pass("rewrite: global_this", || {
+        global_this::rewrite(modules, &looks)
+    });
     merge_diags.extend(global_diags);
     let modules = globals.as_deref().unwrap_or(modules);
     let (accessor_diags, accessors) = timings::pass("rewrite: defined_accessors", || {
-        defined_accessors::rewrite(modules)
+        defined_accessors::rewrite(modules, &looks)
     });
     merge_diags.extend(accessor_diags);
     let modules = accessors.as_deref().unwrap_or(modules);
-    let (brands, branded) =
-        timings::pass("rewrite: defined_props", || defined_props::rewrite(modules));
+    let (brands, branded) = timings::pass("rewrite: defined_props", || {
+        defined_props::rewrite(modules, &looks)
+    });
     let modules = branded.as_deref().unwrap_or(modules);
-    let inits = timings::pass("rewrite: init_this", || enum_keys::rewrite(modules));
+    let inits = timings::pass("rewrite: init_this", || enum_keys::rewrite(modules, &looks));
     let modules = inits.as_deref().unwrap_or(modules);
-    let copied = timings::pass("rewrite: param_copies", || param_copies::rewrite(modules));
+    let copied = timings::pass("rewrite: param_copies", || {
+        param_copies::rewrite(modules, &looks)
+    });
     if let Some(c) = &copied {
         renamed.extend(c.renamed.iter().cloned());
     }
     let modules = copied.as_ref().map_or(modules, |c| &c.modules[..]);
     let closures = timings::pass("rewrite: nested_closures", || {
-        nested_closures::rewrite(modules)
+        nested_closures::rewrite(modules, &looks)
     });
     let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
     let Some(root_mod) = modules.get(root) else {
@@ -210,22 +217,39 @@ fn check_renaming(
     let mut order = (opts.units && units::stage2()).then(|| units::Order::of(modules, root));
     let found = [null_proto, record_accessors, ctor_reads, gen_throw, voids];
     // Where std's unit is kept on disk (`units::disk`), unless the program shapes std's stage.
-    let shaped = order.is_some()
-        && units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref());
-    let path = || units::disk::path(opts, voids, modules).filter(|_| !shaped);
-    let mut disk = order.as_ref().and_then(|_| path());
+    let digests = units::disk::Digests::default();
+    let path = |order: &Option<units::Order>| {
+        let shaped =
+            || units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref());
+        order.as_ref().filter(|_| !shaped())?;
+        units::disk::path(opts, voids, modules, &digests)
+    };
+    let mut disk = path(&order);
     // No check waits for the unit with the program's packages to be made: until it is on disk
     // they are checked with the program, over std's unit.
     let packages = |o: &Option<units::Order>| o.as_ref().is_some_and(|o| o.has_packages(modules));
     let kept = disk.as_ref().is_some_and(|p| p.is_file());
     if packages(&order) && !kept && !units::at::making() {
-        units::at::units_say(format_args!(
-            "no unit on disk with the program's packages: checked over std's unit"
-        ));
         disk.iter().for_each(|p| units::made::miss_packages(p));
-        units::at::leave_out_packages();
+        let part =
+            (disk.as_ref()).and_then(|all| units::disk::part(all, opts, voids, modules, &digests));
+        // What is left outside the unit is the program's then, and may shape what is in it.
         order = order.map(|_| units::Order::of(modules, root));
-        disk = order.as_ref().and_then(|_| path());
+        disk = path(&order).filter(|_| part.is_some());
+        match (&part, &disk) {
+            (Some(part), Some(_)) => units::at::units_say(format_args!(
+                "a unit on disk has {} modules of the program's packages: the others are checked with it",
+                part.len()
+            )),
+            _ => {
+                units::at::units_say(format_args!(
+                    "no unit on disk with the program's packages: checked over std's unit"
+                ));
+                units::at::leave_out_packages();
+                order = order.map(|_| units::Order::of(modules, root));
+                disk = path(&order);
+            }
+        }
     }
     // A check without units is one made in the middle of another (std's error table, a generator).
     if opts.units {
@@ -460,7 +484,7 @@ fn check_renaming(
         // one `with_packages` there, as a toolchain has std's, every program without those packages
         // would look for it there and find none.
         let facts_stay = |with_packages: bool| {
-            let std_alone = || units::disk::path(opts, voids, &[]);
+            let std_alone = || units::disk::path(opts, voids, &[], &digests);
             !with_packages || std_alone().is_some_and(|p| p.is_file())
         };
         let std_cx = match loaded_std {

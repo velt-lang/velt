@@ -6,7 +6,14 @@
 import { Ptr } from "velt/ffi/ptr";
 import { wideOf, wideText } from "velt/ffi/wide";
 import { ARGS_PIN, hiddenVar, ownVar, passedName, withoutHidden } from "./env_hidden";
-import { addressLoad, arraySetLen, arrayWithCapacity, hookCall } from "velt/lang/intrinsics";
+import { asciiAt } from "velt/lang/string/ascii_at";
+import {
+  addressLoad,
+  arraySetLen,
+  arrayWithCapacity,
+  hookCall,
+  strByteLen,
+} from "velt/lang/intrinsics";
 
 declare c("c") function GetEnvironmentVariableW(
   name: readonly u16[],
@@ -26,12 +33,15 @@ declare c("c") function SetLastError(code: u32): void;
 /** `ERROR_ENVVAR_NOT_FOUND`. */
 const ENVVAR_NOT_FOUND: u32 = 203;
 
+const EQUALS: u8 = 61;
+
 /**
  * Whether Windows takes `name` as a variable's: not empty, and no "=" after its first character
  * (the per-drive variables are named `=C:`, which Node reads too).
  */
 function validName(name: string): bool {
-  return name.length > 0 && name.indexOf("=", 1) < 0;
+  // Byte 1 is the first character's second or the next character's first: no "=" but that one's.
+  return name.length > 0 && asciiAt(name, EQUALS, 1) === (strByteLen(name) as u64);
 }
 
 /** The variable `name`, or undefined when it isn't set or is one velt passes (env_hidden.velt). */

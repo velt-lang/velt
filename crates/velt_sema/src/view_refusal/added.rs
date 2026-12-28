@@ -54,7 +54,12 @@ impl Ctx<'_> {
     }
 
     /// May an object of type `s` get each required field of `t` that it lacks elsewhere than at `t`?
-    fn gets_required(&mut self, s: TyId, t: TyId, (uses, known): (&Uses, &mut Known)) -> bool {
+    pub(super) fn gets_required(
+        &mut self,
+        s: TyId,
+        t: TyId,
+        (uses, known): (&Uses, &mut Known),
+    ) -> bool {
         let s = self.view_core(s);
         let (Some(have), Some(want)) = (known.fields_of(self, s), known.fields_of(self, t)) else {
             return false;
@@ -82,7 +87,12 @@ impl Ctx<'_> {
     }
 
     /// Has object type `to` a field the object of type `from` lacks: `Some`, whether a required one?
-    fn lacks_field_of(&mut self, from: TyId, to: TyId, known: &mut Known) -> Option<bool> {
+    pub(super) fn lacks_field_of(
+        &mut self,
+        from: TyId,
+        to: TyId,
+        known: &mut Known,
+    ) -> Option<bool> {
         let (have, want) = (known.fields_of(self, from)?, known.fields_of(self, to)?);
         let mut lacks = (want.iter()).filter(|w| !have.iter().any(|h| h.0 == w.0));
         let first = lacks.next()?;

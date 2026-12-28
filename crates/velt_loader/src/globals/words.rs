@@ -8,6 +8,8 @@ use super::{ident_byte, mentions};
 pub(crate) struct Words<'s> {
     pub(crate) src: &'s str,
     pub(super) marks: std::rc::Rc<Marks>,
+    /// What the module's code has, looked for once ([`super::Holds`]). Kept with the marks.
+    pub(super) code: std::rc::Rc<std::cell::OnceCell<super::Holds>>,
 }
 
 /// One bit per hash of the identifiers of a source.
@@ -64,9 +66,18 @@ impl Marks {
 }
 
 impl<'s> Words<'s> {
+    /// What the code of `module`, whose source this is, has.
+    pub(super) fn holds(&self, module: &velt_syntax::ast::Module) -> super::Holds {
+        *self.code.get_or_init(|| super::Holds::of(module))
+    }
+
     pub(crate) fn of(src: &'s str) -> Words<'s> {
         let marks = std::rc::Rc::new(Marks::of(src));
-        Words { src, marks }
+        Words {
+            src,
+            marks,
+            code: Default::default(),
+        }
     }
 
     /// [`mentions`], for a name of identifier characters searched for only when its mark is there.
