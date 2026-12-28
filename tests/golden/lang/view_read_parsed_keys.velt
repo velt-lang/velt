@@ -54,3 +54,20 @@ const events: Event[] = raw.map((r) => r as Event);
 console.log(events.map(told).join(" "));
 events[0].by = 6;
 console.log(events.map(told).join(" "), raw[0].by);
+
+// Deleted and set again, and a record without a prototype.
+const again: any = JSON.parse(`{"id":1,"rank":2,"note":"n"}`);
+const a = again as Loose;
+delete again.rank;
+delete again.note;
+again.rank = 4;
+a.id = 5;
+console.log(a.id, a.rank, a.note, JSON.stringify(again));
+const bare: any = Object.create(null);
+bare.id = 6;
+bare.rank = null;
+const b = bare as Loose;
+b.id += 1;
+console.log(b.id, b.rank, b.note);
+bare.note = "now";
+console.log(b.note);

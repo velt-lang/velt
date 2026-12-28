@@ -1,0 +1,17 @@
+// check: no leaks
+// A field read through a view of a record held as an `any` that keeps its entries elsewhere: in another
+// object's fields, or in those of a literal.
+type Loose = { id: number; note?: string; rank: number | null };
+
+const own = { id: 1, rank: 2, note: "own" };
+const seen: any = own as Record<string, any>;
+const c = seen as Loose;
+c.id = 8;
+own.rank = 3;
+console.log(c.id, c.rank, c.note, own.id);
+const literal: Record<string, any> = { id: 1, rank: null };
+const d: any = literal;
+const e = d as Loose;
+e.id = 9;
+literal.note = "added";
+console.log(e.id, e.rank, e.note, literal.id);
