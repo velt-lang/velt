@@ -7,10 +7,14 @@ mod no_window;
 mod test_dir;
 
 fn release_vir(src: &str) -> String {
+    vir(src, &["build", "--release", "main.velt", "--emit", "vir"])
+}
+
+fn vir(src: &str, args: &[&str]) -> String {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
     let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(["build", "--release", "main.velt", "--emit", "vir"])
+        .args(args)
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -233,7 +237,8 @@ try {
 /// How `fn_name` starts the promises it keeps in a program with `rest`: for each, whether it is watched
 /// for a rejection nobody takes.
 fn starts(fn_name: &str, rest: &str) -> Vec<bool> {
-    let vir = release_vir(&format!(
+    // A debug build: a release build has none of them left as a function of its own.
+    let src = format!(
         "let seen = 0;
 async function calm(n: number): Promise<void> {{ await yieldNow(); seen += n; }}
 async function loud(n: number): Promise<void> {{ await yieldNow(); if (n > 5) {{ throw new RangeError(\"no\"); }} seen += n; }}
@@ -244,7 +249,8 @@ async function main() {{
   console.log(seen);
 }}
 "
-    ));
+    );
+    let vir = vir(&src, &["build", "main.velt", "--emit", "vir"]);
     let body = (vir.split("\nfn#").skip(1))
         .find(|f| (f.lines().next()).is_some_and(|l| l.contains(fn_name)))
         .unwrap_or_else(|| panic!("no `{fn_name}`"));
