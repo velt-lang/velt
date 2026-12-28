@@ -173,6 +173,7 @@ fn sema_once(
         check_only: scope.check_only,
         make_std_known: sess.make_std_known,
         entry_world: sess.entry_world,
+        ends: sess.ends,
     };
     let packages = opts.packages.as_ref();
     sess.no_generators |= opts.no_generators;
@@ -302,9 +303,8 @@ pub(super) fn check_loaded(
     before: usize,
 ) -> Result<hir::Program, BuildError> {
     let said = sess.diagnostics.get(before..).unwrap_or_default().to_vec();
-    let hir = sema_stage(sess, opts, scope, &mut loaded);
-    // Before a kept check takes the modules. (`velt dev` alone keeps one, and never ends with a build.)
     sess.ends &= !super::units_pay::is_large(sess, &loaded);
+    let hir = sema_stage(sess, opts, scope, &mut loaded);
     // The kept check borrows the parsed modules: it takes them over, or nothing is kept.
     if let Some(h) = sess.pending_kept.take() {
         let input = h

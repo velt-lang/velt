@@ -49,7 +49,8 @@ fn files_where(dir: &Path, keep: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>, 
 pub type Stat = Option<(u64, u128)>;
 
 /// [`source_files`], each with its size and time as the listing has them: Windows gives both with the
-/// name, and is asked nothing for each file.
+/// name, and is asked nothing for each file. (A file changed through another hard link keeps its old size
+/// and time there, until it is opened by this name.)
 pub fn source_files_with_stats(dir: &Path) -> Result<Vec<(PathBuf, Stat)>, String> {
     let mut out = vec![];
     collect(dir, &vpm::sources::walk_keeps, &mut |path, entry| {
