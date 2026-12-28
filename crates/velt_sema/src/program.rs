@@ -376,6 +376,7 @@ fn build(
     // would make it report where it has nothing to report.
     let mut closure_changes = std::mem::take(&mut cx.closure_changes);
     closure_changes.retain(|&d, _| crate::body::lazy_std::walks(&cx, d));
+    let said = cfg!(debug_assertions).then(|| crate::static_tables::said(&cx));
     let ctx::Ctx {
         ty,
         info,
@@ -520,6 +521,9 @@ fn build(
             l
         },
     };
+    if let Some(said) = said {
+        said.check(&program);
+    }
     crate::gpu::fill(&mut program, gpu_made, &gpu_printed);
     sort_c_exports(&mut program);
     (program, diags)
