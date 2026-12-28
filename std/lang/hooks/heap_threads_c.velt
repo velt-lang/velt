@@ -1,28 +1,12 @@
 // velt/lang/hooks (internal): the C library's names in a WebAssembly program of several threads. Its
 // `malloc` and the rest are std's heap (heap_spans.velt), so a block may come from either and go
-// back to either, and the library's are never linked. Its copies are: `memory.copy` and
-// `memory.fill` do the large ones. The linker calls the `__wrap_*` functions in their place
-// (velt_link `wasm.rs`), which wait until the thread sees the memory they are about to use, and
-// gives theirs the names `__real_*`. LLVM makes calls of its own copies and fills in such a program,
-// never the instructions.
+// back to either, and the library's are never linked. Its copies and fills are.
 
 import { export as cExport } from "velt/ffi/export";
 import { Ptr } from "velt/ffi/ptr";
-import { inline } from "velt/lang/intrinsics";
 import { give, place, ptr, regrow, roomOf, take } from "./heap_spans";
-import { seen } from "./thread_wait";
 
-declare c("c") function __real_memcpy(
-  dst: Ptr<u8> | null,
-  src: Ptr<u8> | null,
-  n: usize,
-): Ptr<u8> | null;
-declare c("c") function __real_memmove(
-  dst: Ptr<u8> | null,
-  src: Ptr<u8> | null,
-  n: usize,
-): Ptr<u8> | null;
-declare c("c") function __real_memset(dst: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null;
+declare c("c") function memset$heap(dst: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null;
 
 @cExport("malloc")
 export function cMalloc(size: usize): Ptr<u8> | null {
@@ -33,7 +17,13 @@ export function cMalloc(size: usize): Ptr<u8> | null {
 export function cCalloc(n: usize, size: usize): Ptr<u8> | null {
   const all = (n as u64) * (size as u64);
   const p = ptr(take(all === 0 ? 1 : all));
-  return p === null ? null : seenFill(p, 0, all as usize);
+  if (p !== null) {
+    // SAFETY: the block just taken has `all` bytes at least.
+    unsafe {
+      memset$heap(p, 0, all as usize);
+    }
+  }
+  return p;
 }
 
 @cExport("realloc")
@@ -56,33 +46,4 @@ export function cFree(p: Ptr<u8> | null): void {
   if (at !== 0) {
     give(at);
   }
-}
-
-/** Waits until this thread sees both `n` bytes at `a` and at `b` (thread_wait.velt `seen`). */
-@inline("always")
-function bothSeen(a: Ptr<u8> | null, b: Ptr<u8> | null, n: usize): void {
-  const x = Ptr.addressOf(a) as u64;
-  const y = Ptr.addressOf(b) as u64;
-  seen((x > y ? x : y) + (n as u64));
-}
-
-@cExport("__wrap_memcpy")
-export function seenCopy(dst: Ptr<u8> | null, src: Ptr<u8> | null, n: usize): Ptr<u8> | null {
-  bothSeen(dst, src, n);
-  // SAFETY: the caller's contract, `memcpy`'s.
-  return unsafe { __real_memcpy(dst, src, n) };
-}
-
-@cExport("__wrap_memmove")
-export function seenMove(dst: Ptr<u8> | null, src: Ptr<u8> | null, n: usize): Ptr<u8> | null {
-  bothSeen(dst, src, n);
-  // SAFETY: the caller's contract, `memmove`'s.
-  return unsafe { __real_memmove(dst, src, n) };
-}
-
-@cExport("__wrap_memset")
-export function seenFill(dst: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null {
-  seen((Ptr.addressOf(dst) as u64) + (n as u64));
-  // SAFETY: the caller's contract, `memset`'s.
-  return unsafe { __real_memset(dst, c, n) };
 }

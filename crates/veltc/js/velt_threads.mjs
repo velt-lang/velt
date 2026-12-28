@@ -179,15 +179,21 @@ function printer() {
 async function workerMain(message, post, begun) {
   const { module, main, count, origin } = message;
   const memory = message.memory ?? sharedMemory();
-  // Until this thread sees the memory reach `end`: an engine tells a thread a moment later that
-  // another one grew it (std/lang/hooks/thread_wait.velt `seen`). An end it does not reach
-  // within a while is a wrong address or length.
+  // This thread's own note of the memory's size reaches `end`: an engine may tell a thread late, or
+  // never, that another one grew it, but a growth by nothing gives it the size (velt_codegen_llvm
+  // `function/growth.rs`, which looks for the program itself). An end past that is a wrong address or
+  // length.
+  const behind = () => {
+    throw new Error("velt: this browser does not tell a thread that another one added memory");
+  };
   const seen = (end) => {
+    if (memory.buffer.byteLength >= end) return;
+    const has = memory.grow(0) * 65536;
+    if (has < end) throw new RangeError(`velt: bytes up to ${end} are asked for, of a memory of ${has}`);
     for (let i = 0; memory.buffer.byteLength < end; i++) {
-      if (i === 1000) {
-        throw new RangeError(`velt: bytes up to ${end} are asked for, of a memory of ${memory.buffer.byteLength}`);
-      }
-      Atomics.wait(new Int32Array(memory.buffer), 0, 0, 0.01);
+      if (i === 10000) behind();
+      Atomics.wait(new Int32Array(memory.buffer), 0, 0, 1);
+      memory.grow(0);
     }
   };
   let rt;
@@ -252,6 +258,7 @@ async function workerMain(message, post, begun) {
   rt = await loadVelt(module, {
     memory,
     seen,
+    behind,
     write,
     imports,
     trapped() {
@@ -278,6 +285,8 @@ async function workerMain(message, post, begun) {
     return enter(() => rt.exports.velt_start());
   }
   const begin = await begun;
+  // What the thread is handed may be in memory added while this worker started.
+  if (message.memory) memory.grow(0);
   // The values at the top of the thread's memory, its stack below them.
   const at = (begin.stack + begin.size - size) & -16;
   begins(at, size);
