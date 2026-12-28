@@ -195,6 +195,11 @@ fn own_size(sess: &Session, loaded: &Loaded) -> usize {
     own.map(|m| sess.sm.get(m.file).text().len()).sum()
 }
 
+/// Is it more than [`LARGE_PROGRAM`]?
+pub(super) fn is_large(sess: &Session, loaded: &Loaded) -> bool {
+    own_size(sess, loaded) > LARGE_PROGRAM
+}
+
 /// The build cache's kind for the notes.
 const KIND: &str = "rounds";
 
@@ -480,7 +485,7 @@ impl Rounds {
                     bodies::uses_much(scope.check_only, loaded),
                     bodies::names_much(scope.check_only, &text),
                 ),
-                large: own_size(sess, loaded) > LARGE_PROGRAM,
+                large: is_large(sess, loaded),
             }
         })
     }
