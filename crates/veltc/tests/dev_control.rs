@@ -381,8 +381,10 @@ fn a_program_ended_by_a_signal_and_one_velt_ends() {
     let again = dev.end_of(2, "restarted");
     assert!(again["pid"] == dev.program && dev.program != first);
     assert!(gone(&[first], Duration::ZERO));
-    // SAFETY: a plain system call on the program this test started, which runs.
-    unsafe { libc::kill(dev.program as i32, libc::SIGKILL) };
+    let pid = i32::try_from(dev.program).expect("a process id");
+    assert!(pid > 1 && processes::started_by(dev.id()).contains(&dev.program));
+    // SAFETY: a plain system call on the program this test's `velt dev` started, which runs.
+    unsafe { libc::kill(pid, libc::SIGKILL) };
     let exited = dev.event("exited");
     assert_eq!(exited["pid"], dev.program);
     assert_eq!(
