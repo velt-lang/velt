@@ -58,13 +58,20 @@ fn small_programs_load_only_the_std_modules_they_need() {
     let bench = root.join("bench/build/programs");
     let regex = tmp.path().join("regex.velt");
     std::fs::write(&regex, "console.log(/ab+c/.test(\"abbbc\"));\n").unwrap();
-    for (program, baseline) in [
-        (bench.join("hello.velt"), 26_985),
-        (bench.join("sync_fs.velt"), 41_795),
-        (bench.join("async_fs.velt"), 77_778),
-        (regex, 50_856),
-        (root.join("examples/http_hello.velt"), 142_382),
+    // A debug compiler also loads the checking allocator. Its imports overlap a different
+    // part of what each program already loads, so count both configurations per program.
+    for (program, release, debug) in [
+        (bench.join("hello.velt"), 26_985, 28_090),
+        (bench.join("sync_fs.velt"), 41_795, 42_880),
+        (bench.join("async_fs.velt"), 77_778, 78_863),
+        (regex, 50_856, 51_941),
+        (root.join("examples/http_hello.velt"), 142_382, 143_425),
     ] {
+        let baseline = if cfg!(debug_assertions) {
+            debug
+        } else {
+            release
+        };
         let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
         cmd.args(["check", "-v", "--target", "x86_64-unknown-linux-gnu"])
             .arg(&program)
