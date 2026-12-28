@@ -1,0 +1,84 @@
+// check: no leaks
+// A host element has the keys that a spread object's type lacks in a program with a `Proxy` too,
+// where a cast sees the object itself: made in a function, a method, an arrow or an async function,
+// given as a parameter or a result, cast twice, assigned again, and written through the cast. A proxy
+// gives what its traps do.
+import { renderToStringSync } from "velt/jsx";
+
+type At = { id: string };
+
+function show(e: JSX.Element): string {
+  return renderToStringSync(e);
+}
+
+function make(title: string): At {
+  return Object.assign({}, { title } as object, { id: "i" }) as any as At;
+}
+
+function local(title: string): string {
+  const at = { title, id: "i" } as any as At;
+  return show(<p {...at}>x</p>);
+}
+
+function given(at: At): string {
+  return show(<p {...at} class="c">{at.id}</p>);
+}
+
+function twice(title: string): string {
+  const at = (make(title) as any as { id: string; n?: number }) as any as At;
+  return show(<p id="before" {...at} />);
+}
+
+function again(title: string): string {
+  let at: At = { id: "z" };
+  const first = show(<p {...at} />);
+  at = make(title);
+  return first + show(<p {...at} id="after" />);
+}
+
+function written(title: string): string {
+  const o = { title, id: "i" };
+  const at = o as any as At;
+  at.id = "j";
+  return o.id + show(<p {...at} />);
+}
+
+class Page {
+  at = make("field");
+  draw(): string {
+    return show(<p {...this.at} />);
+  }
+}
+
+const arrow = (title: string) => show(<p {...make(title)} />);
+
+async function later(title: string): Promise<string> {
+  const at = make(title);
+  await Promise.resolve();
+  return show(<p {...at} />);
+}
+
+console.log(local("local"));
+console.log(given(make("given")));
+console.log(twice("twice"));
+console.log(again("again"));
+console.log(written("written"));
+console.log(new Page().draw());
+console.log(arrow("arrow"));
+console.log(await later("later"));
+
+const log: string[] = [];
+const proxied = new Proxy({ title: "behind", id: "p", hidden: "h" } as any, {
+  get(t: any, k: any) {
+    log.push(String(k));
+    return k === "title" ? "trap" : t[k];
+  },
+  ownKeys() {
+    return ["title", "id"];
+  },
+}) as At;
+
+function through(at: At): string {
+  return show(<p {...at} />);
+}
+console.log(through(proxied), log.includes("title"));

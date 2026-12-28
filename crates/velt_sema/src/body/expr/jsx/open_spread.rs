@@ -4,17 +4,19 @@
 //! them at run time, each name in the place JavaScript gives it (std/lang/hooks/attrs_spread.velt):
 //!
 //! ```text
-//! const given = KeepsKeys(o) ? <spread>(o) : [];
+//! const given = more(o) ? <spread>(o) : [];
 //! const names = ["id", "class"], values = [o.id, "c"];         // <p {...o} class="c">
-//! if (KeepsKeys(o)) <open>(names, values, ["*id", "class"], [given]);
+//! if (more(o)) <open>(names, values, ["*id", "class"], [given]);
 //! jsx("p", names, values, …)
 //! ```
 //!
-//! Which objects have other keys is known once every body is checked, and nothing the check gives a
-//! type depends on it: `<spread>`, `Object.entries(o as any)`, and `<open>`, std's `attrsSpread`, are
-//! functions whose bodies are written then ([`fill`], `kept_lists::fill`), for a type whose objects the
-//! program's own code gives other keys. Of any other type lowering takes `KeepsKeys(o)` as false and
-//! leaves all of it out.
+//! `more(o)` is `IsTypedProxy(o) || KeepsKeys(o)`: `o` stands for another object (a proxy, or in a
+//! program with one a view, which a cast makes there), or has keys its type lacks. Which objects may is
+//! known once every body is checked, and nothing the check gives a type depends on it: `<spread>`,
+//! `Object.entries(o as any)`, and `<open>`, std's `attrsSpread`, are functions whose bodies are written
+//! then ([`fill`], `kept_lists::fill`), for a type whose objects the program's own code gives other keys,
+//! and where an object may stand for another one for each. Of any other type lowering takes both questions as false
+//! and leaves all of it out.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -107,7 +109,16 @@ impl FnCx<'_, '_> {
                 return None;
             }
             let def = (self.cx).kept_list_fn((base.ty, list, true), (self.module, span), true);
-            let has = self.intrinsic(Intrinsic::KeepsKeys, vec![base.clone()], bool_, span);
+            // What a proxy or a view stands for may have others: that is asked first, as it has no
+            // keys itself.
+            let [view, keeps] = [Intrinsic::IsTypedProxy, Intrinsic::KeepsKeys]
+                .map(|test| self.intrinsic(test, vec![base.clone()], bool_, span));
+            let has = H::Logical {
+                op: hir::LogicOp::Or,
+                lhs: Box::new(view),
+                rhs: Box::new(keeps),
+            };
+            let has = self.mk(has, bool_, span);
             let call = H::Call {
                 callee: Callee::Def(def, vec![]),
                 args: vec![base],
