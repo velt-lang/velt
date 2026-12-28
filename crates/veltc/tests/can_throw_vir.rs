@@ -270,6 +270,41 @@ fn a_promise_is_watched_only_where_its_function_may_throw() {
     assert!(!timers.is_empty() && !timers.contains(&true), "{timers:?}");
 }
 
+/// How often `main` asks where a child's error was thrown, in a `Promise.all` of `children`.
+fn error_exits(children: &str) -> usize {
+    let vir = vir(
+        &format!(
+            "async function calm(n: number): Promise<number> {{ await yieldNow(); return n; }}
+async function loud(n: number): Promise<number> {{ await yieldNow(); if (n > 5) {{ throw new RangeError(\"no\"); }} return n; }}
+async function main() {{
+  const n = process.argv.length;
+  try {{
+    console.log(await Promise.all([{children}]));
+  }} catch (e) {{
+    console.log(\"caught\");
+  }}
+}}
+"
+        ),
+        &["build", "main.velt", "--emit", "vir"],
+    );
+    let body = (vir.split("\nfn#").skip(1))
+        .find(|f| (f.lines().next()).is_some_and(|l| l.contains("V4main$poll")))
+        .expect("the poll of `main`");
+    (body.lines()).filter(|l| l.contains("8thrownAt(")).count()
+}
+
+/// A child of a `Promise.all` that throws nothing is asked for no error, also beside one that may: each
+/// child had the way out of a rejection written out three times (#7066).
+#[test]
+fn only_the_children_that_may_throw_are_asked_for_an_error() {
+    let one = error_exits("loud(n)");
+    assert!(one > 0);
+    assert_eq!(error_exits("loud(n), calm(1), calm(2), calm(3)"), one);
+    assert_eq!(error_exits("calm(1), calm(2), loud(n), calm(3)"), one);
+    assert!(error_exits("loud(n), calm(1), loud(2)") > one);
+}
+
 /// Strict lowering writes a tag that is neither a value's nor an error's before a call that may
 /// throw, and stops the program that still has it after the call: a function that was called by
 /// another form than it has. A build without it has none of that.
