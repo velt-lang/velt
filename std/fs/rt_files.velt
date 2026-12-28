@@ -19,6 +19,7 @@ import {
   writeRange,
 } from "#fs-whole";
 import { Done, take } from "velt/fs/whole/done";
+import { ELSEWHERE, FAILED, failure, fileText, kernelText, went } from "velt/fs/whole/ready";
 import { list, listTyped, make, removeAt } from "#fs-tree";
 import { kernelFileBytes } from "#fs-pseudo";
 import { utf8Encode } from "velt/encoding/utf8";
@@ -51,13 +52,33 @@ export function readTextSync(path: string): string {
   return take(wholeText(cOf(path), path));
 }
 
-export async function readText(path: string): Promise<string> {
-  const c = cOf(path);
-  const now = kernelFileBytes(c, path);
-  if (now !== null) {
-    return take(await hookCall<Done<u8[]>>("sched_blocking_ready", () => now)).utf8Slice();
+/** What a call of `ready.velt` gave, with how it went. */
+struct Text {
+  text: string;
+  went: u64;
+}
+
+/** The text in `t`; throws its error if the call failed. */
+function textOf(t: Text): string {
+  if (t.went === FAILED) {
+    throw failure(t.text);
   }
-  return take(await hookCall<Done<string>>("sched_blocking_run", () => wholeText(c, path)));
+  return t.text;
+}
+
+export async function readText(path: string): Promise<string> {
+  checkPathArg(path);
+  const text = kernelText(path);
+  const now: Text = { text: text, went: went() };
+  if (now.went !== ELSEWHERE) {
+    return textOf(await hookCall<Text>("sched_blocking_ready", () => now));
+  }
+  return textOf(
+    await hookCall<Text>("sched_blocking_run", () => {
+      const text = fileText(path);
+      return { text: text, went: went() };
+    }),
+  );
 }
 
 export function readBytesSync(path: string): u8[] {
