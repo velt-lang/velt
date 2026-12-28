@@ -5,10 +5,14 @@
 // refuses to open as a file ("access denied"), which is `EISDIR` here, as everywhere else.
 
 import { Ptr } from "velt/ffi/ptr";
+import { IoError } from "velt/io/error";
+import { wideOf } from "velt/ffi/wide";
+import { osError } from "velt/fs/errors";
 import { Stats } from "velt/fs/stats";
 import { Done } from "velt/fs/whole/done";
 import { readAll } from "velt/fs/whole/read_all";
-import { winError, winPath } from "velt/fs/whole/win_path";
+import { namespacedPath, winError, winPath } from "velt/fs/whole/win_path";
+import { shownName } from "velt/fs/whole/win_resolve";
 import { errnoOfWin32 } from "velt/os/win_error";
 import {
   ATTRIBUTE_TAG_INFO,
@@ -53,16 +57,32 @@ function readRest(h: Ptr<void>): Done<u8[]> {
   const failed: u32[] = [0];
   const bytes = readAll(hint, (b, start, end) => readSome(h, b, start, end, failed));
   if (bytes === null) {
-    return { value: null, error: winError(errnoOfWin32(failed[0]), "read") };
+    return { value: null, error: osError(errnoOfWin32(failed[0]), "read") };
   }
   return { value: bytes, error: null };
 }
 
+/** `path` as [`textNamed`] opens it. */
+export function openName(path: string): string {
+  return namespacedPath(path);
+}
+
 /** The bytes of the file at `path` (`c`, its C form, is POSIX's). */
 export function readBytes(c: readonly u8[], path: string): Done<u8[]> {
-  const w = winPath(path);
+  return bytesNamed(openName(path));
+}
+
+/** The error `code` of opening the file `name` ([`openName`]). */
+function openError(code: u32, name: string): IoError {
+  // Of a copy: `textNamed` is ready in the executor's object only while it keeps no string it is given.
+  return osError(errnoOfWin32(code), "open", shownName(`${name}`));
+}
+
+/** The bytes of the file `name` ([`openName`]). */
+function bytesNamed(name: string): Done<u8[]> {
+  const w = wideOf(name);
   if (w === null) {
-    return { value: null, error: winError(errnoOfWin32(ERROR_FILE_NOT_FOUND), "open", path) };
+    return { value: null, error: openError(ERROR_FILE_NOT_FOUND, name) };
   }
   const h = open(w, GENERIC_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
   if (h === null) {
@@ -70,9 +90,9 @@ export function readBytes(c: readonly u8[], path: string): Done<u8[]> {
     // A directory refuses to open as a file: with "access denied", or, named with a separator
     // after it (`dir\`), with another code. Node reads either as EISDIR.
     if (isDirectory(w)) {
-      return { value: null, error: winError(EISDIR, "read") };
+      return { value: null, error: osError(EISDIR, "read") };
     }
-    return { value: null, error: winError(errnoOfWin32(code), "open", path) };
+    return { value: null, error: openError(code, name) };
   }
   const r = readRest(h);
   close(h);
@@ -81,7 +101,15 @@ export function readBytes(c: readonly u8[], path: string): Done<u8[]> {
 
 /** The text of the file at `path`, UTF-8 with an invalid sequence as U+FFFD. */
 export function readText(c: readonly u8[], path: string): Done<string> {
-  const r = readBytes(c, path);
+  return textNamed(openName(path));
+}
+
+/**
+ * [`readText`] of the file `name` ([`openName`]). It asks for no working directory, whose cached text
+ * is the program's alone (`ready.velt`).
+ */
+export function textNamed(name: string): Done<string> {
+  const r = bytesNamed(name);
   const bytes = r.value;
   if (bytes === null) {
     return { value: null, error: r.error };
