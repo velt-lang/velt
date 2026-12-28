@@ -196,7 +196,7 @@ export function devHelp(): CommandHelp {
     summary: "Run, then rebuild and restart on every change",
     usage: [
       "dev [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] " +
-        "[--locked] [-v] [--timings] [-- <program args>...]",
+        "[--control] [--locked] [-v] [--timings] [-- <program args>...]",
       "dev -p <member> [<dev options>]",
     ],
     about:
@@ -207,6 +207,7 @@ export function devHelp(): CommandHelp {
     options: [
       MEMBER,
       ["--exe", "link an executable for each version instead of the JIT"],
+      ["--control", "for editors: build when a line of the input says so, tell what happened in JSON lines"],
       RELEASE,
       DEBUG_INFO,
       CPU,

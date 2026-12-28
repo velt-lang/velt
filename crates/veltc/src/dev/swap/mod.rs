@@ -498,6 +498,7 @@ fn attempt(
             failure_code(&err);
             return Some(Reloaded::Failed {
                 files: files_read(&sess, opts, carried),
+                diagnostics: super::diagnostics(&sess, &err),
             });
         }
     };
