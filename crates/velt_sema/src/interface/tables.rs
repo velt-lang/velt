@@ -45,6 +45,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         dyn_members,            // "dynamic members"
         array_methods_open,     // "dynamic members"
         any_call_names,         // "dynamic members"
+        std_noted: _,           // What a start is chosen by: no code depends on it.
         generator_throw,        // "flags"
         nothing_slots,          // "flags"
         any_calls_throw,        // "flags"

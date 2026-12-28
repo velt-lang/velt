@@ -16,6 +16,9 @@ const OBJECTS: &str = "-objects";
 const ALL: &str = "-all";
 const OUT: &str = "out-";
 const HELD: &str = "held";
+const PACKAGE: &str = "-package";
+const PACKAGES_LOCK: &str = "packages.lock";
+const AT_WORK: &str = "at-work.lock";
 
 /// What a warm-up filled the cache with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +39,49 @@ pub fn warm_marker(root: &Path, toolchain: &Key, what: Warmed) -> PathBuf {
         Warmed::All => ALL,
     };
     root.join(WARM).join(format!("{}{kind}", toolchain.hex()))
+}
+
+/// The marker that what programs use of a package was compiled, or failed to be; `key` is of the package's
+/// contents and of who compiled it.
+pub fn package_marker(root: &Path, key: &Key) -> PathBuf {
+    root.join(WARM).join(format!("{}{PACKAGE}", key.hex()))
+}
+
+/// What the one who compiles packages into the cache holds, once its directory is there.
+pub fn packages_lock(root: &Path) -> std::io::Result<std::fs::File> {
+    let dir = root.join(WARM);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::File::create(dir.join(PACKAGES_LOCK))
+}
+
+/// Held by each command somebody waits for while it compiles, so that who compiles packages in the background steps
+/// aside ([`is_at_work`]). It waits for nothing and fails at nothing: without the directory, which a warm-up
+/// makes, or on a file system without locks there is none.
+pub fn at_work(root: &Path) -> Option<std::fs::File> {
+    let file = at_work_file(root)?;
+    // Who asks holds it for a moment.
+    (0..100).find_map(|_| match file.try_lock_shared() {
+        Ok(()) => Some(true),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            std::thread::yield_now();
+            None
+        }
+        Err(std::fs::TryLockError::Error(_)) => Some(false),
+    })?;
+    Some(file)
+}
+
+/// Does a command compile that somebody waits for ([`at_work`])?
+pub fn is_at_work(root: &Path) -> bool {
+    let held = |f: std::fs::File| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock));
+    at_work_file(root).is_some_and(held)
+}
+
+fn at_work_file(root: &Path) -> Option<std::fs::File> {
+    // Windows locks no file that is open for appending alone.
+    let mut how = std::fs::File::options();
+    how.create(true).write(true).truncate(false);
+    how.open(root.join(WARM).join(AT_WORK)).ok()
 }
 
 /// Where this process's warm-up puts the programs it compiles.
@@ -107,12 +153,14 @@ pub(crate) fn is_ours(dir: &Path) -> bool {
     // A lock, or a file being written, has an extension.
     let hash = |name: &str| {
         let name = name.split('.').next().unwrap_or_default();
-        let kind = [OBJECTS, ALL].iter().find_map(|k| name.strip_suffix(k));
+        let kind = [OBJECTS, ALL, PACKAGE]
+            .iter()
+            .find_map(|k| name.strip_suffix(k));
         is_hex(kind.unwrap_or(name), 64)
     };
     let hook = |name: &str, is_dir: bool| !is_dir && (name == SWEPT || hash(name));
     all(dir, |name, is_dir| match is_dir {
-        false => hash(name),
+        false => [PACKAGES_LOCK, AT_WORK].contains(&name) || hash(name),
         true => {
             let pid = name.strip_prefix(OUT);
             (name == HOOKS && all(&dir.join(name), hook))
@@ -124,6 +172,24 @@ pub(crate) fn is_ours(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Any number of commands compile at once, and who asks sees that one does, until the last ended.
+    #[test]
+    fn who_compiles_is_seen_until_he_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        assert!(at_work(root).is_none(), "no warm-up made the directory");
+        assert!(!is_at_work(root));
+        std::fs::create_dir(root.join(WARM)).unwrap();
+        assert!(!is_at_work(root));
+        let (one, two) = (at_work(root), at_work(root));
+        assert!(one.is_some() && two.is_some() && is_at_work(root));
+        drop(one);
+        assert!(is_at_work(root));
+        drop(two);
+        assert!(!is_at_work(root));
+        assert!(is_ours(&root.join(WARM)));
+    }
 
     /// What a killed warm-up left goes at the next one; what a running one holds stays.
     #[test]

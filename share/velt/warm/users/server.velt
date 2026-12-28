@@ -1,0 +1,270 @@
+// A server on std's sockets alone: requests over a source of its own, routes, JSON both ways, state
+// behind a lock and in a file, TLS, WebSockets. It does with std what a package that serves HTTP does,
+// so what such a package and its programs use of std is compiled here.
+import { utf8DecodeLossy, utf8Encode } from "velt/encoding";
+import { exists, openRead, readFile, rename, stat, writeFile } from "velt/fs";
+import { IoError } from "velt/io";
+import { listen, listenTls, TcpListener, TcpStream } from "velt/net";
+import {
+  BodyKind,
+  BodyStream,
+  ClientGoneError,
+  RequestSource,
+  responseParts,
+  serverRequest,
+  statusText,
+  switchingProtocols,
+} from "velt/net/http";
+import { WebSocket, webSocketAccept, webSocketOver } from "velt/net/websocket";
+import { Channel, channel } from "velt/sync";
+import {
+  AbortController,
+  AbortError,
+  AbortSignal,
+  catchPanic,
+  TaskScope,
+  taskScope,
+} from "velt/task";
+import { delay } from "velt/time";
+
+type Handler = (req: Request) => Promise<Response>;
+
+/** A request as it was read from a connection. */
+class Received implements RequestSource {
+  names: [string, string][] = [];
+  line: string[] = [];
+  left: u8[] = [];
+  length: number = 0;
+
+  constructor(
+    private conn: TcpStream,
+    private stop: AbortSignal,
+  ) {}
+
+  signal(): AbortSignal | null {
+    return this.stop;
+  }
+  method(): string {
+    return this.line[0].clone();
+  }
+  url(): string {
+    return `http://${this.header("host") ?? "localhost"}${this.line[1]}`;
+  }
+  header(name: string): string | null {
+    const all = this.names.filter((h) => h[0] == name).map((h) => h[1].clone());
+    return all.length > 0 ? all.join(", ") : null;
+  }
+  hasHeader(name: string): bool {
+    return this.names.some((h) => h[0] == name);
+  }
+  headers(): [string, string][] {
+    return this.names.map((h): [string, string] => [h[0].clone(), h[1].clone()]);
+  }
+  hasBody(): bool {
+    return this.length > 0;
+  }
+  async read(): Promise<u8[] | null, IoError> {
+    if (this.length <= 0) {
+      return null;
+    }
+    const piece = this.left.length > 0 ? this.left.splice(0) : await this.conn.read(65536);
+    this.length -= piece.length;
+    return piece.length > 0 ? piece : null;
+  }
+  async body(): Promise<u8[], IoError> {
+    const out: u8[] = [];
+    for (let p = await this.read(); p != null; p = await this.read()) {
+      for (const b of p) {
+        out.push(b);
+      }
+    }
+    return out;
+  }
+
+  /** Reads the next request's head; false when the client has gone. */
+  async head(): Promise<bool, IoError | RangeError> {
+    let text = utf8DecodeLossy(this.left);
+    while (!text.includes("\r\n\r\n")) {
+      if (!(await this.conn.readableWithin(5000, this.stop))) {
+        return false;
+      }
+      const more: u8[] = new Array<u8>(4096).fill(0);
+      const n = this.conn.tryRead(more);
+      if (n == null || n == 0) {
+        return false;
+      }
+      text += utf8DecodeLossy(more.slice(0, n));
+    }
+    const end = text.indexOf("\r\n\r\n");
+    const lines = text.slice(0, end).split("\r\n");
+    this.line = lines[0].split(" ");
+    this.names = [];
+    for (const l of lines.slice(1)) {
+      const at = l.indexOf(":");
+      this.names.push([l.slice(0, at).toLowerCase(), l.slice(at + 1).trim()]);
+    }
+    this.length = parseInt(this.header("content-length") ?? "0", 10);
+    this.left = utf8Encode(text.slice(end + 4));
+    return true;
+  }
+}
+
+async function answer(conn: TcpStream, res: Response): Promise<void, AbortError | IoError | TypeError> {
+  const parts = responseParts(res);
+  let head = `HTTP/1.1 ${parts.status} ${statusText(parts.status as number)}\r\n`;
+  for (let i = 0; i + 1 < (parts.headers?.length ?? 0); i += 2) {
+    head += `${parts.headers![i]}: ${parts.headers![i + 1]}\r\n`;
+  }
+  if (parts.type != null) {
+    head += `content-type: ${parts.type}\r\n`;
+  }
+  head += `date: ${new Date().toUTCString()}\r\n`;
+  if (parts.kind == BodyKind.Text) {
+    conn.writeLater(`${head}content-length: ${utf8Encode(parts.text).length}\r\n\r\n${parts.text}`);
+  } else if (parts.kind == BodyKind.Bytes && parts.bytes != null) {
+    conn.writeLater(`${head}content-length: ${parts.bytes.length}\r\n\r\n`);
+    conn.writeBytesLater(parts.bytes);
+  } else if (parts.kind == BodyKind.Stream && parts.stream != null) {
+    conn.writeLater(`${head}transfer-encoding: chunked\r\n\r\n`);
+    const pieces: BodyStream = parts.stream;
+    for await (const p of pieces) {
+      conn.writeLater(`${p.length.toString(16)}\r\n`);
+      conn.writeBytesLater(p);
+      conn.writeLater("\r\n");
+    }
+    conn.writeLater("0\r\n\r\n");
+  } else {
+    conn.writeLater(`${head}content-length: 0\r\n\r\n`);
+  }
+  await conn.drained();
+}
+
+async function connection(conn: TcpStream, handler: Handler, stop: AbortSignal) {
+  try {
+    const received = new Received(conn, stop);
+    while (await received.head()) {
+      const req = serverRequest(received);
+      const key = req.headers.get("sec-websocket-key");
+      if (key != null) {
+        await answer(conn, switchingProtocols({ "sec-websocket-accept": webSocketAccept(key) }));
+        await echo(webSocketOver(conn, true));
+        return;
+      }
+      const res = await catchPanic(async () => await handler(req));
+      await answer(conn, res);
+    }
+    await conn.halfClose();
+  } catch (e) {
+    if (e instanceof IoError && !(e instanceof ClientGoneError)) {
+      console.error(e.message);
+    }
+  } finally {
+    conn.closeLingering();
+  }
+}
+
+async function echo(ws: WebSocket) {
+  for (let m = await ws.receive(); m != null; m = await ws.receive()) {
+    await (m.isBinary ? ws.sendBytes(m.data) : ws.send(m.text));
+  }
+  await ws.close();
+}
+
+async function accept(on: TcpListener, handler: Handler, stop: AbortController) {
+  await taskScope(async (scope: TaskScope<IoError>): Promise<void> => {
+    while (!stop.signal.aborted) {
+      const conn = await on.accept();
+      const task = scope.spawn(connection(conn, handler, stop.signal));
+    }
+  });
+}
+
+type Item = { id: number; name: string; done: boolean; tags: string[] };
+
+class Items {
+  list: Item[] = [];
+  byName: Map<string, number> = new Map<string, number>();
+
+  add(name: string): Item {
+    const item: Item = { id: this.list.length + 1, name, done: false, tags: [] };
+    this.list.push(item.clone());
+    this.byName.set(name, item.id);
+    return item;
+  }
+}
+
+async function save(path: string, list: Item[]) {
+  await writeFile(`${path}.new`, JSON.stringify(list));
+  await rename(`${path}.new`, path);
+}
+
+async function* lines(of: Channel<string>): AsyncGenerator<u8[]> {
+  for await (const line of of) {
+    yield utf8Encode(line);
+  }
+}
+
+async function main() {
+  const path = process.env.ITEMS ?? "items.json";
+  const start = new Items();
+  if (await exists(path)) {
+    start.list = JSON.parse<Item[]>(await readFile(path));
+  }
+  const items = shared(new Mutex<Items>(start));
+  const handler = async (req: Request): Promise<Response> => {
+    const url = new URL(req.url);
+    // Outside the `try`: what this throws goes on to the server.
+    const page = url.pathname.match(/^\/pages\/([\w-]+)$/);
+    if (page != null) {
+      const text = await readFile(`${page[1]}.html`);
+      const years = text.match(/\b\d{4}\b/g) ?? [];
+      return Response.json({ page: page[1], years, text: text.replace(/\d+/g, "N") });
+    }
+    const parts = url.pathname.split("/").filter((p) => p != "");
+    try {
+      if (req.method == "POST") {
+        const body = await req.json<{ name: string }>();
+        const made = items.with((s) => s.add(body.name.trim()));
+        await save(path, items.with((s) => s.list.clone()));
+        return Response.json(made, { status: 201 });
+      }
+      if (url.searchParams.get("follow") != null) {
+        const news = channel<string>(1);
+        spawn(async () => {
+          await delay(10);
+          await news.send("one\n");
+          news.close();
+        });
+        return new Response(ReadableStream.from(lines(news)));
+      }
+      if (parts.length > 0 && parts[0] == "items") {
+        return Response.json(items.with((s) => s.list.clone()));
+      }
+      if (parts.length > 0 && parts[0] == "file") {
+        const info = await stat(path);
+        const file = await openRead(path);
+        const bytes = await file.read(info.size as number);
+        file.close();
+        return new Response(utf8DecodeLossy(bytes), { headers: { "content-type": "text/plain" } });
+      }
+      return new Response(`no route for ${url.pathname}`, {
+        status: 404,
+        headers: { "content-type": "text/plain" },
+      });
+    } catch (e) {
+      return new Response(String(e), { status: 400 });
+    }
+  };
+  const stop = new AbortController();
+  const on = await listen("127.0.0.1:0");
+  console.log(`listening on http://127.0.0.1:${on.port}`);
+  if (process.argv.length > 3) {
+    const [cert, key] = [await readFile(process.argv[2]), await readFile(process.argv[3])];
+    spawn(accept(await listenTls("127.0.0.1:0", { cert, key }), handler, stop));
+  }
+  spawn(accept(on, handler, stop));
+  const res = await fetch(`http://127.0.0.1:${on.port}/items`);
+  console.log(res.status, await res.text());
+  stop.abort();
+  process.exit(0);
+}
