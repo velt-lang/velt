@@ -55,7 +55,7 @@
 
 use velt_vir::vir::{BlockId, Callee, Function, Local, Operand, Place, Rvalue, Stmt, Terminator};
 
-use crate::invariant_reads::{natural_loops, Loop};
+use crate::invariant_reads::{clean_loops, Loop};
 use crate::map_probe::region::{predecessors, Dominators};
 use crate::visit::{stmt_places, successors, successors_mut, term_places};
 
@@ -226,9 +226,7 @@ pub(crate) fn run(
     }
     let preds = predecessors(func);
     let doms = Dominators::new(func, &preds);
-    let Some(loops) = natural_loops(func, &preds, &doms) else {
-        return false;
-    };
+    let (loops, all) = clean_loops(func, &preds, &doms);
     // The loops that keep their appends as a detour (module doc): `invariant_reads` takes
     // their reads out with the appends in, they are larger than a copy loop, and no float
     // of an inner loop is live across an append.
@@ -286,7 +284,7 @@ pub(crate) fn run(
     // The appends outside every loop: what follows the first of them runs in a copy too, once
     // one of them appended (module doc).
     let outside: Vec<usize> = (sites.iter().copied())
-        .filter(|&s| doms.dominates(s, s) && !loops.iter().any(|l| l.body[s]))
+        .filter(|&s| all && doms.dominates(s, s) && !loops.iter().any(|l| l.body[s]))
         .collect();
     let tail = after_appends(func, &loops, &outside)
         .filter(|tail| outside.len() >= MIN_OUTSIDE && weight(tail) <= budget.min(MAX_TAIL));
