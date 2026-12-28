@@ -1,6 +1,6 @@
 //! Accepts on one listener from an accept loop on each worker: the accept's system call runs
-//! without the listener's lock (std/net/fd_accept.velt `accept`), and a close during it leaves the
-//! descriptor to the last accept out; and an event of a closed socket is not delivered to the next socket in its slot
+//! without the listener's lock (std/net/fd_accept.velt `accept`), and a close during it waits
+//! for it, so the port is free when the close returns; and an event of a closed socket is not delivered to the next socket in its slot
 //! (std/lang/hooks/sched_io.velt `deliverOne`, with or without the worker that waits for all).
 //! The white-box test (Unix) drives the calls in flight and the stale event by hand; the churn
 //! test makes many short connections over four accept loops, every one served (with and without
@@ -22,6 +22,15 @@ fn fd_accept_white_box_tests_pass() {
     std_unix::velt_test_in_std_copy(
         "net/fd_accept.test.velt",
         include_str!("std_unix/net/fd_accept.test.velt"),
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_listener_leaves_epoll_before_it_is_closed() {
+    std_unix::velt_test_in_std_copy(
+        "net/fd_accept_epoll.test.velt",
+        include_str!("std_unix/net/fd_accept_epoll.test.velt"),
     );
 }
 

@@ -120,3 +120,23 @@ fn a_receiver_and_a_throwing_to_json_are_two_facts() {
         "const o: any = { toJSON() { throw new Error(\"no\"); } }; try { text(o); } catch (e) {}";
     assert_eq!(with(to_json), (true, false));
 }
+
+/// Reading a value's class makes the classes' objects, for which the checker tries what a static field
+/// takes: no `undefined` that the program puts where a type has no place for one, which would make every
+/// class one that may be a proxy.
+#[test]
+fn a_classs_static_field_is_no_nothing_in_a_slot() {
+    let with = |more: &str| {
+        ok_src(&format!(
+            "class Counter {{ static made = 0; n = 1; }}
+             function main() {{
+               const proxy: any = new Proxy({{}}, {{}});
+               const value: any = new Counter();
+               console.log(value.constructor === Counter, proxy.n);
+               {more}
+             }}"
+        ))
+    };
+    assert!(!with("").nothing_slots);
+    assert!(with("const none = null! as Counter; console.log(none === value);").nothing_slots);
+}
