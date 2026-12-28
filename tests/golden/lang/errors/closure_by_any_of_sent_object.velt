@@ -175,7 +175,7 @@ class PBuilt {
 }
 
 class Maker {
-  constructor(o: any, f: (a: string, b: number, c: string) => void) {
+  constructor(o: any, f: any) {
     o.built = f;
   }
 }
