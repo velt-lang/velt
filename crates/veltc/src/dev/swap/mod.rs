@@ -611,6 +611,8 @@ fn attempt(
         return again(verbose, LIBRARY_RESTARTS);
     }
     if let Some(reason) = changed {
+        let files = files_read(&sess, opts, carried);
+        super::host::hand_next(&program, next.as_ref(), &carried.closures, &files);
         carried.seed = Some(running);
         carried.not_taken(Some((&mut sess, program)), &closures, changes);
         report(&sess, verbose);
