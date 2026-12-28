@@ -297,6 +297,29 @@ fn taken(cx: &mut Ctx) -> Copies {
     copies
 }
 
+/// The writes that may be of a frozen object. Writes through record views count for the freeze checks
+/// only (`Write::view`): in the copy checks each would cost a walk of every value seen as `any`. And
+/// only where a record can be a view at all: the program converts a dynamic value to one.
+fn frozen_writes(cx: &mut Ctx, writes: &[Write], dynamic_records: bool) -> Vec<Write> {
+    let writes: Vec<Write> = (writes.iter())
+        .filter(|w| !w.view || dynamic_records)
+        .cloned()
+        .collect();
+    crate::fresh_returns::reaching_writes(cx, writes)
+}
+
+/// The part of [`check`] that finds the types whose objects may be frozen when they are written, of
+/// the looks and writes `c`.
+pub(crate) fn check_freezes(cx: &mut Ctx, mut c: Copies) {
+    units_reached::drop_unreached(cx, &mut c);
+    let writes = frozen_writes(cx, &c.writes, c.dynamic_records);
+    let spreads = c.type_spreads.iter();
+    let spreads = spreads.map(|&(part, at, into, _)| (part, at, Seen::Spread(Some(into))));
+    c.seen.extend(spreads);
+    crate::object_views::check_frozen_dynamic(cx, &c.seen, &writes, &c.view_casts);
+    crate::object_views::check_frozen(cx, &c.frozen, &c.seen, &writes, &c.defines);
+}
+
 /// Report the conversions whose copy the program could tell from the original (module docs).
 pub(crate) fn check(cx: &mut Ctx) {
     let Copies {
@@ -323,14 +346,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         c
     };
     note_uses_of(cx, (&writes, &record_writes), &seen, dynamic_records);
-    // Writes through record views count for the freeze checks only (`Write::view`): in the
-    // copy checks each would cost a walk of every value seen as `any`. And only where a record
-    // can be a view at all: the program converts a dynamic value to one.
-    let frozen_writes: Vec<Write> = (writes.iter())
-        .filter(|w| !w.view || dynamic_records)
-        .cloned()
-        .collect();
-    let frozen_writes = crate::fresh_returns::reaching_writes(cx, frozen_writes);
+    let frozen_writes = frozen_writes(cx, &writes, dynamic_records);
     let writes: Vec<Write> = writes.into_iter().filter(|w| !w.view).collect();
     let mut copies = call_results::held(cx, copies);
     let mut seen = seen;

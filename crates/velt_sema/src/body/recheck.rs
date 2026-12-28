@@ -13,6 +13,7 @@
 //!   closures it created are created again in order, their definitions (and names) reused.
 
 use super::notes::{Checked, Lens, Lists, Made, Node, Noted, Of};
+use crate::asked_facts::Asked;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, RetSource};
 use crate::hir::{Def, DefId};
@@ -50,6 +51,8 @@ pub(crate) struct Frame {
     views: usize,
     /// The outermost place of what was read here before its type was known ([`read_open`]).
     open: Option<usize>,
+    /// `Ctx::asked_freezes` of the check around it.
+    asked_freezes: bool,
     /// The functions whose throws were read here while they were being checked themselves.
     throws_read: Vec<DefId>,
 }
@@ -447,6 +450,7 @@ pub(crate) fn enter(cx: &mut Ctx) {
         started: cx.rec.done,
         defs: cx.info.len(),
         views: cx.fn_views.pending.len(),
+        asked_freezes: cx.asked_freezes.replace(false),
         ..Frame::default()
     });
 }
@@ -475,6 +479,7 @@ pub(crate) fn leave_global(cx: &mut Ctx, d: DefId, closures: (String, Option<u32
 /// The check that [`enter`] began is undone ([`Mark::rollback`]) and starts again.
 pub(crate) fn leave_undone(cx: &mut Ctx) {
     let frame = cx.rechecks.pop().unwrap_or_default();
+    cx.asked_freezes.set(frame.asked_freezes);
     frame.saved.put(cx);
 }
 
@@ -492,6 +497,9 @@ fn leave(cx: &mut Ctx, mut of: Of) {
         Of::Once => frame.open.is_some(),
         _ => frame.open.is_some_and(|at| at < frame.at),
     };
+    if cx.asked_freezes.replace(frame.asked_freezes) {
+        cx.asked_facts.push(Asked::Freezes);
+    }
     let noted = Noted::take(cx);
     cut_children(&mut frame.children, noted.lens());
     frame.saved.put(cx);

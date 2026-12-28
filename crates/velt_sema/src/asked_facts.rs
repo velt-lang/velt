@@ -26,6 +26,20 @@ pub(crate) enum Asked {
     Family(FamilyKey),
     /// The body makes one.
     MadeFamily(FamilyKey),
+    /// May an object of the type with this key be frozen when it is written (`crate::freezable`)?
+    Frozen(String),
+    /// Does the program freeze objects or arrays of any type that is?
+    Freezes,
+    /// Or arrays?
+    FreezesArrays,
+}
+
+/// What [`decide`] answered, for the rounds after it (`crate::rounds`); union views are among
+/// `UnionViews::assumed`.
+#[derive(Clone, Default)]
+pub(crate) struct Answered {
+    /// The keys of the freezable types it found (`freezable::assume_more`).
+    pub frozen: Vec<String>,
 }
 
 /// Once the bodies are checked, before anything reads what they were told (module docs).
@@ -34,20 +48,30 @@ pub(crate) fn decide(cx: &mut Ctx) {
         return;
     }
     let families = cx.union_views_found();
-    if families.is_empty() {
+    let frozen = crate::timings::pass("asked early: freezable types", || {
+        crate::freezable::found_early(cx)
+    });
+    if families.is_empty() && frozen.is_empty() {
         return;
     }
+    let (none, no_arrays) = (!cx.freezes_objects(), !cx.freezes_arrays());
+    let arrays = frozen.iter().any(|k| k.ends_with("[]"));
     let asked = |a: &Asked| match a {
         Asked::Family(k) => families.contains(k) || families.contains(&from_any(k)),
         Asked::MadeFamily(_) => false,
+        Asked::Frozen(k) => frozen.contains(k) || frozen.contains(&crate::freezable::peer(k)),
+        Asked::Freezes => none && !frozen.is_empty(),
+        Asked::FreezesArrays => no_arrays && arrays,
     };
     let bodies = crate::body::recheck::askers(cx, asked);
     crate::timings::mark("mark: bodies that asked checked again");
     crate::timings::say(|| {
-        let (n, v) = (bodies.as_ref().map_or(0, Vec::len), families.len());
-        format!("asked too early: {n} bodies checked again, for {v} union views")
+        let (v, f) = (families.len(), frozen.len());
+        let n = bodies.as_ref().map_or(0, Vec::len);
+        format!("asked too early: {n} bodies checked again, for {v} union views and {f} freezable types")
     });
     cx.assume_families(families);
+    crate::freezable::assume_more(cx, frozen);
     let refused = match &bodies {
         None => Some("code outside the bodies asked".to_string()),
         Some(b) if b.is_empty() => None,

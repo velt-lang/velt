@@ -16,6 +16,19 @@ const ONE_ROUND: &[&str] = &[
     "lang/union_view_same_object.velt",
     "lang/union_view_stale_panics.velt",
     "lang/union_view_whole.velt",
+    // Which types' objects may be frozen when they are written (`freezable`): plain and through `any`,
+    // a record and an interface, in a loop and a `catch`, arrays, and next to a script's own
+    // functions, whose notes stay.
+    "lang/any_delete_frozen.velt",
+    "lang/array_freeze_mark.velt",
+    "lang/catch_later_return.velt",
+    "lang/frozen_expected_written_generic.velt",
+    "lang/frozen_iface_write_elsewhere.velt",
+    "lang/frozen_record_view_written.velt",
+    "lang/frozen_reuse_loop_closure.velt",
+    "lang/frozen_target_set_trap.velt",
+    "lang/object_freeze_mark_forms.velt",
+    "lang/object_is_frozen_iface_value.velt",
 ];
 
 /// Those where that takes another round after all: a body checked again throws something else and

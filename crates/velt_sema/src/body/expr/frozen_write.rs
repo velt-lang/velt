@@ -43,7 +43,7 @@ impl FnCx<'_, '_> {
             if let Some(w) = self.cx.object_copies.writes.last_mut() {
                 w.checkable |= w.span == prop.span && w.ty.is_none() && !w.dynamic;
             }
-            if self.cx.objects.frozen_keys.is_empty() {
+            if !self.cx.freezes_objects() {
                 return;
             }
         } else if !self.cx.frozen_checked(t) {

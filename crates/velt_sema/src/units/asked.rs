@@ -360,7 +360,10 @@ impl Ctx<'_> {
     /// Does the program freeze objects or arrays, a write of which throws?
     pub(crate) fn freezes_objects(&self) -> bool {
         self.ask(Question::Freezes);
-        !self.objects.frozen_keys.is_empty()
+        let known = !self.objects.frozen_keys.is_empty();
+        self.asked_freezes
+            .set(self.asked_freezes.get() || !known && self.may_find_frozen());
+        known
     }
 
     /// Does the program read a `constructor`?

@@ -703,6 +703,13 @@ pub(crate) struct Ctx<'m> {
     pub body_records: Option<FxHashMap<DefId, crate::body::recheck::BodyRecord>>,
     /// What the bodies asked before it was known, each one's own (`crate::asked_facts`).
     pub asked_facts: Vec<crate::asked_facts::Asked>,
+    /// The body being checked was told that the program freezes nothing (`Asked::Freezes`): among
+    /// what it asked once its check ends (`recheck::leave`).
+    pub asked_freezes: std::cell::Cell<bool>,
+    /// Does the program's own source name `Object.freeze` or `Object.isFrozen`, once asked?
+    pub freezes_written: std::cell::OnceCell<bool>,
+    /// What was answered before this round went on, for the rounds after it.
+    pub answered: crate::asked_facts::Answered,
     /// The functions whose errors a body's check read (`throws::srcs_now`).
     pub throws_asked: FxHashSet<DefId>,
     /// Bodies are being checked again for such an answer.
