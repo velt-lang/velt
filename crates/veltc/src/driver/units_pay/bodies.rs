@@ -3,7 +3,8 @@
 //! tells how many these are. A check leaves their number in the note for the next one ([`Used`]): a
 //! whole one those whose bodies it looked at, one by the unit those it left to the unit. The two are
 //! not the same: a whole one makes a function anew for the types it is called with, and one by the
-//! unit goes through more of what a hook of the language might run. So each has its own limits.
+//! unit goes through more of what a hook of the language might run. So each has its own limits, and a
+//! check by the unit keeps what the last whole one looked at ([`Used::whole`]).
 //!
 //! Before the first, the program's load tells what it can ([`uses_much`]), and again after an edit
 //! that brings the first regular expression or takes the last away: most of what these programs use
@@ -23,11 +24,14 @@ use super::Session;
 /// unit, that of 406 leaves 273: a program between the two limits stays with the way it went.
 const FEW_FOR_BUILD: (usize, usize) = (600, 400);
 
-/// The same for a `velt check`, which knows of most of them what a program asks. Checks after an edit,
-/// whole and by the unit in ms: of 1 function 42 and 61, 75: 64 and 74, 101: 79 and 77, 112: 67 and 73,
-/// 123: 76 and 77, 138 with tasks: 130 and 78, 150: 87 and 71, 205: 110 and 76. By the unit those from
-/// 112 on leave 56 and more, and one of 164 leaves 49, one of 240 47: they would go to and fro.
-const FEW_FOR_CHECK: (usize, usize) = (105, 40);
+/// The same for a `velt check`, which knows of most of them what a program asks. By how many a whole one
+/// looks at alone, where one was made before ([`Used::as_whole`]): how many it leaves to the unit tells
+/// little of what it costs. Checks after an edit by the clock, whole and by the unit in ms, with what the
+/// unit is left: of 0 functions 44 and 56, 67: 57 and 65 (67), 94: 59 and 67 (95), 99: 63 and 73 (80),
+/// 103: 66 and 74 (84), 122: 68 and 73 (90), 123: 73 and 70 (92), 145: 73 and 68 (117), 176: 87 and 65
+/// (59), 197: 154 and 73 (115), 235: 168 and 77 (153). The second is for a program that never was checked
+/// whole.
+const FEW_FOR_CHECK: (usize, usize) = (130, 40);
 
 /// How much of std a program used in its last check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +47,11 @@ pub(super) struct Used {
     pub(super) executor: bool,
     /// What [`uses_much`] and [`names_much`] said of it.
     pub(super) much: (bool, bool),
+    /// Of one by the unit: how many functions the last whole one looked at, and how many the first by
+    /// the unit after it left. What a whole one would look at now is about as many more or fewer as the
+    /// unit is left ([`Used::as_whole`]). The two are of two checks with an edit between them: what that
+    /// edit took away or brought, the program is counted too high or too low until it goes whole.
+    pub(super) whole: Option<(usize, usize)>,
 }
 
 impl Used {
@@ -51,7 +60,8 @@ impl Used {
         let sign = |yes| if yes { '+' } else { '-' };
         let way = if self.by_unit { 'u' } else { 'w' };
         let [uses, names, executor] = [self.much.0, self.much.1, self.executor].map(sign);
-        format!("{way}{uses}{names}{executor}{}", self.functions)
+        let whole = (self.whole).map_or(String::new(), |(w, left)| format!(":{w}:{left}"));
+        format!("{way}{uses}{names}{executor}{}{whole}", self.functions)
     }
 
     pub(super) fn parse(text: &str) -> Option<Used> {
@@ -64,8 +74,15 @@ impl Used {
         let &[way, uses, names, executor] = marks.as_bytes() else {
             return None;
         };
+        let numbers = number.split(':').map(|n| n.parse().ok());
+        let (functions, whole) = match numbers.collect::<Option<Vec<usize>>>()?[..] {
+            [n] => (n, None),
+            [n, w, left] => (n, Some((w, left))),
+            _ => return None,
+        };
         Some(Used {
-            functions: number.parse().ok()?,
+            functions,
+            whole,
             by_unit: match way {
                 b'u' => true,
                 b'w' => false,
@@ -76,13 +93,38 @@ impl Used {
         })
     }
 
+    /// How many functions of std a whole check of the program would look at, as far as is known.
+    fn as_whole(&self) -> Option<usize> {
+        match (self.by_unit, self.whole) {
+            (false, _) => Some(self.functions),
+            (true, Some((whole, left))) => {
+                Some(whole.saturating_add(self.functions).saturating_sub(left))
+            }
+            (true, None) => None,
+        }
+    }
+
+    /// The same of the check after `last`, of a program that has as `much` in its text: with what the
+    /// last whole one before it looked at.
+    pub(super) fn after(self, last: Option<Used>) -> Used {
+        let last = last.filter(|u| self.by_unit && u.much.0 == self.much.0);
+        let whole = last.and_then(|u| match u.by_unit {
+            true => u.whole,
+            false => Some((u.functions, self.functions)),
+        });
+        Used { whole, ..self }
+    }
+
     /// Why a build or a check alone of the program goes whole, if it does.
     pub(super) fn why_whole(&self, check_only: bool) -> Option<String> {
         let (whole, by_unit) = match check_only {
             true => FEW_FOR_CHECK,
             false => FEW_FOR_BUILD,
         };
-        let (n, few) = (self.functions, if self.by_unit { by_unit } else { whole });
+        let (n, few) = match self.as_whole().filter(|_| check_only) {
+            Some(n) => (n, whole),
+            None => (self.functions, if self.by_unit { by_unit } else { whole }),
+        };
         (n < few && !self.executor)
             .then(|| format!("its last check used {n} functions of std, fewer than {few}"))
     }
