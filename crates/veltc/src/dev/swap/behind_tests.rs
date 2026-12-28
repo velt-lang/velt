@@ -101,6 +101,37 @@ fn the_check_behind_finds_the_version_or_says_what_differs() {
     assert!(carried.kept.is_none() && carried.own.is_none());
 }
 
+/// Versions one after another, each handed over to a process of its own: what goes along of their closures is
+/// this version's alone, however many functions with closures came and went.
+#[test]
+fn closures_that_are_gone_are_not_handed_on() {
+    let opts = |source: &str| BuildOptions {
+        input: PathBuf::from("main.velt"),
+        root_source: Some(source.to_string()),
+        ..BuildOptions::default()
+    };
+    let program = |f: &str, body: &str| {
+        format!("function {f}(n: number): () => number {{ {body} }}\nfunction main() {{ console.log({f}(1)()); }}\n")
+    };
+    let nested = "const a = () => { const b = () => n + 1; return b(); }; return a;";
+    let mut names = Arc::new(velt_sema::ClosureNames::default());
+    let mut next = |source: &str| {
+        let mut sess = cold_session(FLAGS, &Default::default(), &names);
+        driver::compile_for_jit(&mut sess, &opts(source)).expect("it builds");
+        let bytes = sess.closures.expect("the closures' numbers").written();
+        names = Arc::new(velt_sema::ClosureNames::read(&bytes).expect("whole"));
+        bytes.len()
+    };
+    let first = next(&program("f0", nested));
+    for n in 1..8 {
+        assert_eq!(next(&program(&format!("f{n}"), nested)), first, "{n}");
+    }
+    // The last closure of a function goes, and comes back.
+    let none = next("function main() { console.log(1); }\n");
+    assert!(none < first);
+    assert_eq!(next(&program("f0", nested)), first);
+}
+
 /// The same code at other lines is another program: its messages say where it is.
 #[test]
 fn a_program_whose_lines_moved_is_not_the_one_that_runs() {
