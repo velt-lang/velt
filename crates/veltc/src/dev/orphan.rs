@@ -25,7 +25,7 @@ pub fn end_with_supervisor() {
         return;
     };
     let look = move || {
-        while parent() == supervisor {
+        while !is_orphan(supervisor) {
             std::thread::sleep(LOOK);
         }
         end();
@@ -34,9 +34,16 @@ pub fn end_with_supervisor() {
     let _ = (std::thread::Builder::new().name("velt-dev-orphan".into())).spawn(look);
 }
 
-fn parent() -> libc::pid_t {
+/// Is `supervisor`, which was this process's parent, gone? Linux gives the process to `init` or to a
+/// nearer reaper then. On macOS another parent may also be a debugger that is attached (`ptrace` makes
+/// it one), so only the one that takes orphans over counts there.
+fn is_orphan(supervisor: libc::pid_t) -> bool {
     // SAFETY: a plain system call, which can't fail.
-    unsafe { libc::getppid() }
+    let parent = unsafe { libc::getppid() };
+    match cfg!(target_vendor = "apple") {
+        true => parent == 1,
+        false => parent != supervisor,
+    }
 }
 
 /// Ends this process the way a supervisor stops it: asked first (a host that still checks has

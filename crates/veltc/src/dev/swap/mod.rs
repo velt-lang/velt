@@ -172,43 +172,27 @@ impl Carried {
         }
     }
 
-    /// The version `sess` built is not taken in, as it takes std's hook library
-    /// (`driver::decline_library`): the next attempt checks cold, and `changed` is what this one
-    /// changed of the running version.
-    fn without_library(&mut self, running: velt_vir::CountedSeed, changed: Changed) {
-        self.seed = Some(running);
-        (self.kept, self.kept_lowering, self.dev_program) = (None, None, None);
-        self.ahead.stays(changed);
-    }
-
-    /// Only a restart takes in the version `sess` built, `program`, and the program that runs may go on
-    /// without one (`velt dev --control`, or a new host whose build fails): the next save is compared
-    /// with that program, whose counted types are `running` and whose closures were `closures`.
-    fn refused(
+    /// The version checked last is not taken in: `changed` is what it changed of the running one, and
+    /// `closures` are that one's, whose numbers the next version's keep. The next save changes only some
+    /// functions of `built` all the same. Not where that has other closures than the running program,
+    /// since one that is put back would be a new one to it, and not without `built` (it takes std's hook
+    /// library, `driver::decline_library`): then the next version is checked cold.
+    fn not_taken(
         &mut self,
-        (sess, program): (&mut Session, Program),
-        (running, closures): (
-            velt_vir::CountedSeed,
-            std::sync::Arc<velt_sema::ClosureNames>,
-        ),
+        built: Option<(&mut Session, Program)>,
+        closures: &std::sync::Arc<velt_sema::ClosureNames>,
         changed: Changed,
     ) {
-        if self.closures.has_those_of(&closures) {
-            self.seed = Some(running);
-            return self.keep_untaken(sess, program, changed);
-        }
-        // What is kept has other closures: one that is put back would be a new one to it.
-        self.closures = closures;
-        self.without_library(running, changed);
-    }
-
-    /// The version `sess` built, `program`, is not taken in: the next save changes only some of
-    /// its functions all the same, and `changed` is what it changed of the running one.
-    fn keep_untaken(&mut self, sess: &mut Session, program: Program, changed: Changed) {
-        self.dev_program = (sess.debug_kept.take())
-            .filter(|_| self.kept_lowering.is_some())
-            .map(|kept| (program, kept));
         self.ahead.stays(changed);
+        if !self.closures.has_those_of(closures) {
+            self.closures = closures.clone();
+        } else if let Some((sess, program)) = built {
+            self.dev_program = (sess.debug_kept.take())
+                .filter(|_| self.kept_lowering.is_some())
+                .map(|kept| (program, kept));
+            return;
+        }
+        (self.kept, self.kept_lowering, self.dev_program) = (None, None, None);
     }
 }
 
@@ -477,7 +461,7 @@ fn attempt(
             match load(&sess) {
                 Ok(()) => Ok((p, changes)),
                 Err(why) => {
-                    carried.keep_untaken(&mut sess, p, changes);
+                    carried.not_taken(Some((&mut sess, p)), &closures, changes);
                     Err(crate::driver::BuildError::Failed(why))
                 }
             }
@@ -512,7 +496,7 @@ fn attempt(
     let whole_save = sess.literals_only && !ahead && changed.is_none();
     if !last && !whole_save && overtaken() {
         carried.seed = Some(running);
-        carried.keep_untaken(&mut sess, program, changes);
+        carried.not_taken(Some((&mut sess, program)), &closures, changes);
         return again(verbose, CHANGED_MEANWHILE);
     }
     if verbose {
@@ -520,11 +504,13 @@ fn attempt(
         crate::style::line(format_args!("velt dev: {said}"));
     }
     if changed.is_some() && !last && driver::decline_library() {
-        carried.without_library(running, changes);
+        carried.seed = Some(running);
+        carried.not_taken(None, &closures, changes);
         return again(verbose, LIBRARY_RESTARTS);
     }
     if let Some(reason) = changed {
-        carried.refused((&mut sess, program), (running, closures), changes);
+        carried.seed = Some(running);
+        carried.not_taken(Some((&mut sess, program)), &closures, changes);
         report(&sess, verbose);
         let files = files_read(&sess, opts, carried);
         return Some(Reloaded::Restart { reason, files });
@@ -552,11 +538,12 @@ fn attempt(
     let restarts = matches!(outcome, Ok(Reload::Restart(_)));
     if restarts && !last && settled::unsettled(&sess, began, &missing) {
         carried.seed = Some(running);
-        carried.keep_untaken(&mut sess, program, changes);
+        carried.not_taken(Some((&mut sess, program)), &closures, changes);
         return again(verbose, CHANGED_MEANWHILE);
     }
     if restarts && !last && driver::decline_library() {
-        carried.without_library(running, changes);
+        carried.seed = Some(running);
+        carried.not_taken(None, &closures, changes);
         return again(verbose, LIBRARY_RESTARTS);
     }
     // A warm one has std's modules where the check it builds on has them.
@@ -575,9 +562,11 @@ fn attempt(
     }
     // The hook library's calls out reach the swapped-in version (`calls_out.rs`).
     crate::dev::calls_out::reloaded(session, &outcome);
-    // The version taken in is what the next splice changes.
+    // The version taken in is what the next splice changes. After a restart that was refused the program
+    // may go on: its new host fails to build.
     if !taken {
-        carried.refused((&mut sess, program), (running, closures), changes);
+        carried.seed = Some(running);
+        carried.not_taken(Some((&mut sess, program)), &closures, changes);
     } else {
         carried.seed = next;
         if carried.kept_lowering.is_some() {
