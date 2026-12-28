@@ -57,6 +57,11 @@ function use{i}(xs: number[]): number {{
     yield "plain200", work / "plain200.velt", parts + "console.log(all);\n"
     name = "any_array_methods.velt"
     yield "any", work / name, (ROOT / "tests/golden/lang" / name).read_text()
+    yield "arraytext", work / "arraytext.velt", """const b: any = [1, 2, 3, 4];
+let n = 0;
+for (let i = 0; i < 5000; i++) n += String(b).length;
+console.log(n);
+"""
 
 
 def binary_size(path):
@@ -122,7 +127,7 @@ def main():
         parser.add_argument(key, type=Path)
     parser.add_argument("--rounds", default=5, type=int)
     parser.add_argument("--buffer-controls", action="store_true",
-                        help="measure hello, plain200 and any_array_methods with ELF sizes")
+                        help="measure hello, plain200, any_array_methods and arraytext with ELF sizes")
     parser.add_argument("--icount", type=Path)
     args = parser.parse_args()
     args.work = args.work.resolve()
