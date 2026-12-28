@@ -12,13 +12,14 @@ function nested(x: Tree): number { return String(x).length; }
 function joined(x: (number | null)[]): number { return x.join(\"-\").length; }
 function date(x: Date): number { return x.toISOString().length; }
 function joinedLoud(x: Loud[]): number { return x.join().length; }
+function show<T>(x: T): number { return `${x}`.length; }
 function one(x: Loud): number { return `${x}`.length; }
 function some(x: (Loud | null)[]): number { return `${x}`.length; }
 function anything(x: any): number { return `${x}`.length; }
 const z: any = Math.random() < 2 ? 1 : new Loud();
 try {
   console.log(maybe(1), either(1), list([1]), nested([1, [2]]), joined([1, null]), date(new Date(0)));
-  console.log(anything(z), one(new Loud()), some([new Loud()]), joinedLoud([new Loud()]));
+  console.log(anything(z), one(new Loud()), some([new Loud()]), joinedLoud([new Loud()]), show(Symbol(\"s\")));
 } catch { console.log(\"caught\"); }
 ";
 
@@ -38,7 +39,7 @@ fn a_text_throws_by_the_parts_of_its_type() {
     for name in ["maybe", "either", "list", "nested", "joined", "date"] {
         assert!(throws(name).iter().all(|f| !f.1), "{:?}", throws(name));
     }
-    for name in ["one", "some", "anything", "joinedLoud"] {
+    for name in ["one", "some", "anything", "joinedLoud", "show"] {
         assert!(throws(name).iter().all(|f| f.1), "{:?}", throws(name));
     }
 }

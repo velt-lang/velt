@@ -749,6 +749,9 @@ impl FnLower<'_, '_> {
     /// After a call to a throwing function: route an error to the handler, else yield the Ok
     /// payload as an owned temporary.
     pub(super) fn check_result(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
+        if std::mem::take(&mut self.ok_next) && !self.cx.is_never(ret) {
+            return self.ok_result(res, ret, err);
+        }
         let rty = self.cx.intern(TyKind::Result(ret, err));
         let rp = Place::local(res);
         let tag = self.rvalue_temp(

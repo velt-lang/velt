@@ -3,6 +3,7 @@
 //! body and lowering ask the same: a number or `null` is no object, though the program has a
 //! `toString()` that throws.
 
+use rustc_hash::FxHashSet;
 use velt_sema::hir::{Def, Program, TyId, TyKind, TyTable};
 
 use super::{CanThrow, Viewed};
@@ -19,23 +20,25 @@ pub(super) fn part(
     t: TyId,
     is: &mut dyn FnMut(TyId, &TyKind) -> bool,
 ) -> bool {
-    Parts { p, types, is }.of(t, false, &mut vec![])
+    let seen = FxHashSet::default();
+    Parts { p, types, is, seen }.of(t, false, 0)
 }
 
 struct Parts<'a> {
     p: &'a Program,
     types: &'a TyTable,
     is: &'a mut dyn FnMut(TyId, &TyKind) -> bool,
+    seen: FxHashSet<(TyId, bool)>,
 }
 
 impl Parts<'_> {
     /// `member`: in the union's own terms, whose parameters are what its arguments say.
-    fn of(&mut self, t: TyId, member: bool, seen: &mut Vec<TyId>) -> bool {
-        // (`type Nested = number | Nested[]`.)
-        if seen.contains(&t) {
+    fn of(&mut self, t: TyId, member: bool, depth: u32) -> bool {
+        // (Also `type Nested = number | Nested[]`, and types that name each other.)
+        if !self.seen.insert((t, member)) {
             return false;
         }
-        if seen.len() as u32 > DEPTH {
+        if depth > DEPTH {
             return true;
         }
         let (p, types) = (self.p, self.types);
@@ -46,24 +49,22 @@ impl Parts<'_> {
         if (self.is)(t, k) {
             return true;
         }
-        seen.push(t);
-        let found = match k {
+        let next = depth + 1;
+        match k {
             TyKind::Option(x, _) | TyKind::Array(x) | TyKind::Shared(x) => {
-                self.of(*x, member, seen)
+                self.of(*x, member, next)
             }
-            TyKind::Tuple(xs) => xs.iter().any(|&x| self.of(x, member, seen)),
+            TyKind::Tuple(xs) => xs.iter().any(|&x| self.of(x, member, next)),
             TyKind::Adt(d, xs) => match p.def(*d) {
                 Def::Enum(e) => {
                     let mut held = e.variants.iter().flat_map(|v| &v.payload);
-                    held.any(|&x| self.of(x, true, seen))
-                        || xs.iter().any(|&x| self.of(x, member, seen))
+                    held.any(|&x| self.of(x, true, next))
+                        || xs.iter().any(|&x| self.of(x, member, next))
                 }
                 _ => false,
             },
             _ => false,
-        };
-        seen.pop();
-        found
+        }
     }
 }
 
@@ -108,7 +109,8 @@ pub(super) fn refused(p: &Program, types: &TyTable, t: TyId) -> bool {
 impl CanThrow {
     /// May what writes the text of a `t` throw?
     pub(super) fn text(&self, p: &Program, types: &TyTable, t: TyId) -> bool {
-        self.texts && by_object(p, types, t)
+        refused(p, types, t)
+            || self.texts && by_object(p, types, t)
             || self.arrays && by_view(p, types, t, &self.standing.arrays)
     }
 }

@@ -45,7 +45,12 @@ impl FnLower<'_, '_> {
             Some(None) => return self.uncaught_error(err, from),
             Some(Some((_, _, _, ty))) => Some(ty),
             // What its type says, also where it was found to throw nothing (`own_error`).
-            None => self.throws.or(self.never_throws),
+            None => {
+                if self.quiet {
+                    self.cx.miss();
+                }
+                self.throws.or(self.never_throws)
+            }
         };
         if self.of_own_collection(from, to) {
             return self.uncaught_error(err, from);
@@ -139,6 +144,7 @@ impl FnLower<'_, '_> {
             None if self.cx.is_view_fn(def) => None,
             None => self.cx.type_throws(def, targs),
         };
+        self.quiet = self.throws.is_some() && self.cx.quiet_closure(def, targs);
         self.asked_from = self.cx.user_site;
     }
 
@@ -152,13 +158,17 @@ impl FnLower<'_, '_> {
                 self.cx.miss();
             }
         }
+        if self.quiet {
+            self.cx.miss();
+        }
         self.throws
     }
 
     /// With `VELT_CAN_THROW=why`: this function was found to throw nothing, and what `from` names
     /// can go nowhere in it.
     pub(super) fn say_lost(&self, from: &str) {
-        if self.never_throws.is_some() && super::can_throw::explains() {
+        let none = self.never_throws.is_some() || self.quiet;
+        if none && super::can_throw::explains() {
             let name = |d| self.cx.fn_def(d).name.as_str();
             let of = self.cx.cur_def.map_or("?", name);
             eprintln!("can_throw: uncaught in {of}: {from}");
@@ -177,7 +187,8 @@ impl FnLower<'_, '_> {
     /// The error type of this function, where it was found to throw: not that of an async function
     /// whose promise has room for an error, for others of its type, but which never rejects.
     pub(super) fn leaves_to(&self) -> Option<TyId> {
-        self.throws.filter(|_| self.never_throws.is_none())
+        self.throws
+            .filter(|_| self.never_throws.is_none() && !self.quiet)
     }
 
     /// Is `from` an error only a program's override of a method of `Map` or `Set` throws, in a std

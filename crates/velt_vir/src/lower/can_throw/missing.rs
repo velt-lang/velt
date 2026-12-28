@@ -36,7 +36,14 @@ pub(crate) fn ignoring_errors_of<T>(name: &str, f: impl FnOnce() -> T) -> (T, us
 /// The functions of std that are still said to throw nothing where a pass missed that they throw.
 pub(crate) fn lost_misses(p: &Program) -> Vec<String> {
     let types = &mut p.types.clone();
-    let none = CanThrow::of(p, types, &BTreeSet::new(), Standing::default(), true);
+    let none = CanThrow::of(
+        p,
+        types,
+        &BTreeSet::new(),
+        Standing::default(),
+        true,
+        &|_| None,
+    );
     let missed: BTreeSet<DefId> = (0..p.defs.len() as u32)
         .map(DefId)
         .filter(|&d| matches!(p.def(d), Def::Fn(f) if is_std(&f.name) && !f.is_async && !f.is_generator))
@@ -45,7 +52,16 @@ pub(crate) fn lost_misses(p: &Program) -> Vec<String> {
     let mut lost = vec![];
     // (One at a time: what one of them throws another may.)
     for &d in missed.iter().take(40) {
-        if !CanThrow::of(p, types, &BTreeSet::from([d]), Standing::default(), true).throws(d) {
+        if !CanThrow::of(
+            p,
+            types,
+            &BTreeSet::from([d]),
+            Standing::default(),
+            true,
+            &|_| None,
+        )
+        .throws(d)
+        {
             if let Def::Fn(f) = p.def(d) {
                 lost.push(f.name.clone());
             }

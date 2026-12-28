@@ -65,6 +65,14 @@ impl KnownCalls {
         self.found.borrow().by_expr.get(&key(e)).copied()
     }
 
+    /// The closure `e` is known to be.
+    pub(super) fn closure(&self, hir: Whole<'_>, e: &hir::Expr) -> Option<DefId> {
+        match self.get(hir, e)? {
+            Held::Closure(d) => Some(d),
+            Held::Param(_) => None,
+        }
+    }
+
     pub(super) fn at(&self, hir: Whole<'_>, at: Span) -> Option<Held> {
         self.look(hir, at.file);
         self.found.borrow().at.get(&at).copied()
@@ -160,6 +168,22 @@ fn literal(e: &hir::Expr) -> Option<DefId> {
     }
 }
 
+/// The closure that the constant `l`, declared without its value, is given by one of the statements
+/// `then` of its block: closures written before it use it (velt_sema `forward_consts.rs`), and none
+/// calls it earlier.
+fn late(l: LocalId, then: &[hir::Stmt], f: &hir::FnDef) -> Option<DefId> {
+    if f.body.locals[l.0 as usize].mutable {
+        return None;
+    }
+    then.iter().find_map(|s| match &s.kind {
+        S::Expr(hir::Expr {
+            kind: K::Assign { place, value },
+            ..
+        }) if matches!(place.kind, K::Local(x, _) if x == l) => literal(value),
+        _ => None,
+    })
+}
+
 impl Walk<'_, '_> {
     /// What `e` holds: a literal, or a name or module constant holding one.
     fn holds(&self, e: &hir::Expr, names: &Names) -> Option<Held> {
@@ -179,7 +203,12 @@ impl Walk<'_, '_> {
     }
 
     fn block(&mut self, b: &hir::Block, f: &hir::FnDef, names: &mut Names) {
-        for s in &b.stmts {
+        for (i, s) in b.stmts.iter().enumerate() {
+            if let S::Let { local, init: None } = &s.kind {
+                if let Some(d) = late(*local, &b.stmts[i + 1..], f) {
+                    names.insert(*local, Held::Closure(d));
+                }
+            }
             self.stmt(s, f, names);
         }
         if let Some(e) = &b.value {

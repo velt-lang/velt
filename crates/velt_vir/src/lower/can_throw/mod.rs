@@ -41,7 +41,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_sema::hir::{DefId, Program, TyId, TyKind, TyTable};
+use velt_sema::hir::{DefId, Expr, Program, TyId, TyKind, TyTable};
 
 use types::{alike, fill};
 
@@ -83,7 +83,13 @@ enum Source {
     Viewed(TyId),
     /// Writing the text of a value of this type, a type parameter's in part (texts.rs).
     TextOf(TyId),
+    /// A call of the closure by the name of a constant that holds it (known_calls.rs): what this one
+    /// throws, not what a value of its type may.
+    Known(DefId),
 }
+
+/// The closure that the callee of a call is known to hold (known_calls.rs).
+type Closures<'a> = &'a dyn Fn(&Expr) -> Option<DefId>;
 
 /// A function made a value, or the generator a generator function's call gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,15 +206,16 @@ impl CanThrow {
     }
 
     /// Of `p`, where the functions `missed` throw whatever is found in them, and a proxy may stand
-    /// in for `standing`.
+    /// in for `standing`. `known`: the closure a callee is known to hold.
     pub(super) fn of(
         p: &Program,
         types: &mut TyTable,
         missed: &BTreeSet<DefId>,
         standing: Standing,
         shapes: bool,
+        known: Closures<'_>,
     ) -> CanThrow {
-        let mut solver = solve::Solver::new(p, types, &standing);
+        let mut solver = solve::Solver::new(p, types, &standing, known);
         solver.shapes = shapes;
         let mut c = solver.solve(missed);
         c.standing = standing;

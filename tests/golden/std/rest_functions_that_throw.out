@@ -6,6 +6,7 @@ text 1
 both 3
 loose 2
 many 6
+many of loose 3
 spread 3
 spread pair 4
 spread one 6
@@ -24,6 +25,7 @@ text RangeError texts refuses
 both RangeError pair refuses
 loose RangeError loose refuses
 many RangeError sum refuses
+many of loose RangeError loose refuses
 spread RangeError sum refuses
 spread pair RangeError pair refuses
 spread one 6

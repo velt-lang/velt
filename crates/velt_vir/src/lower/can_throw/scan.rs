@@ -12,7 +12,7 @@ use super::super::frame_envs::children;
 use super::super::proxy_typed::{own_slots, private_name};
 use super::promises::Walked;
 use super::types::viewable;
-use super::{texts, Source, Viewed};
+use super::{texts, Closures, Source, Viewed};
 
 /// The types views have (`Program::object_views`), each with the accessors of the objects they are
 /// views of: `None` for one at a type known only per instantiation.
@@ -66,6 +66,8 @@ pub(super) struct Scan<'p, 'v> {
     /// The array types whose values may be views (array_view.rs), in a program with traps that may
     /// throw: what is done with one may run a trap.
     pub arrays: Option<&'v Viewed>,
+    /// The closure a callee is known to hold, where that says what the call throws.
+    pub known: Option<Closures<'v>>,
     pub found: Vec<Source>,
     /// The named functions made values, and the closures, each with the value's type.
     pub made: Vec<(DefId, Vec<TyId>, TyId)>,
@@ -105,6 +107,7 @@ impl<'p> Scan<'p, '_> {
             ctor: false,
             loose_eq: None,
             arrays: None,
+            known: None,
             found: vec![],
             made: vec![],
             closures: vec![],
@@ -529,7 +532,10 @@ impl<'p> Scan<'p, '_> {
                     self.source(Source::Fn(*d, targs.clone()));
                 }
             }
-            Callee::Indirect(f) => self.called(f.ty),
+            Callee::Indirect(f) => match self.known.and_then(|known| known(f)) {
+                Some(d) if !super::solve::quiet_call(self.p, d) => self.source(Source::Known(d)),
+                _ => self.called(f.ty),
+            },
             Callee::Virtual { slot } => {
                 let of = args.first().map(|r| self.p.types.kind(r.ty));
                 if let (Some(TyKind::Adt(d, _)), true) = (of, self.p.types.one_error.is_some()) {
@@ -590,7 +596,10 @@ impl<'p> Scan<'p, '_> {
                 }));
                 self.finally_throws |= matches!(i, I::GeneratorEmbed | I::YieldDelegate);
                 for a in args {
-                    self.called(a.ty);
+                    // (A function pushed to a list isn't called.)
+                    if !quiet(*i) {
+                        self.called(a.ty);
+                    }
                     self.generator(a.ty);
                 }
                 if let (I::AnyLooseEq | I::LooseEq, Some(d)) = (i, self.loose_eq) {

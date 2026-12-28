@@ -471,6 +471,11 @@ struct FnLower<'c, 'h> {
     /// What the function's type says it throws where it doesn't (can_throw/): thrown after all, it
     /// would be lost.
     never_throws: Option<TyId>,
+    /// Is it a closure that throws nothing, though its type says it may (`Cx::quiet_closure`)? Calls by
+    /// its name look for no error.
+    quiet: bool,
+    /// Does the call lowered next give no error, whatever its type says?
+    ok_next: bool,
     /// `Cx::user_site` where this function's code starts: the code that asked for it first, no
     /// place of its own.
     asked_from: velt_common::Span,

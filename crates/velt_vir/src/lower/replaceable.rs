@@ -346,7 +346,7 @@ impl<'h> Cx<'h> {
     }
 
     /// What the callee or argument `e` of a call is known to be, when it is a function.
-    fn held_fn(&mut self, e: &hir::Expr) -> Option<Held> {
+    pub(super) fn held_fn(&mut self, e: &hir::Expr) -> Option<Held> {
         super::record::answer("held_fn", e.span, |_| {
             let hir = self.hir;
             // A default argument is of its declaration's file, and in the function that leaves it out.
@@ -368,6 +368,21 @@ impl<'h> Cx<'h> {
             super::ice("no known calls")
         };
         debug_assert!(known.is_of(hir), "ICE: the known calls of another program");
+        known
+    }
+
+    /// The calls of every function.
+    pub(super) fn all_known_calls(&mut self, o: super::record::Overview<'_>) -> Rc<KnownCalls> {
+        let hir = self.hir;
+        self.known_calls();
+        let Some(known) = self.known_calls.clone() else {
+            super::ice("no known calls")
+        };
+        for d in hir.all_defs(o) {
+            if let hir::Def::Fn(f) = d {
+                known.look(hir, f.span.file);
+            }
+        }
         known
     }
 

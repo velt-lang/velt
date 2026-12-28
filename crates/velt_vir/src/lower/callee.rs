@@ -276,6 +276,7 @@ impl FnLower<'_, '_> {
         let mut given = on.is_some().then(Vec::new);
         // The call that a function made to call another one passes a `spawn`'s question on to.
         let asks = std::mem::take(&mut self.ask.next);
+        let ok = std::mem::take(&mut self.ok_next);
         let spread = self.spread_last;
         let (argv, params) = self.borrow_args(args, arg_modes, receiver_mut, given.as_mut());
         if asks && !self.dead() {
@@ -284,7 +285,10 @@ impl FnLower<'_, '_> {
         let call = (target, params, ret, throws);
         match on.zip(given) {
             Some((on, given)) => self.ask_call(call, first, argv, (args, spread), (on, given)),
-            None => self.call_entry_at(call, first, argv),
+            None => {
+                self.ok_next = ok;
+                self.call_entry_at(call, first, argv)
+            }
         }
     }
 
@@ -363,6 +367,11 @@ impl FnLower<'_, '_> {
         let throws = match self.cx.kind(fty) {
             TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)),
             _ => None,
+        };
+        // One known to throw nothing gives its result as its type says, with no error in it.
+        self.ok_next = throws.is_some() && {
+            let targs = self.targs.clone();
+            self.cx.known_throws(f, &targs) == Some(false)
         };
         // Another member of this closure's recursive closure group, only ever called: its
         // code with this closure's env (frame_envs.rs).

@@ -68,12 +68,15 @@ impl Cx<'_> {
             return;
         };
         let o = crate::lower::record::between();
+        let known = self.all_known_calls(o);
+        let hir = self.hir;
         let again = CanThrow::of(
             self.hir.program(o),
             &mut self.types,
             &self.counted_missed,
             self.standing.clone(),
             self.shapes.wanted,
+            &|e| known.closure(hir, e),
         );
         if !had.same(&again) {
             ice("what can throw is another in this pass");
@@ -88,12 +91,15 @@ impl Cx<'_> {
             return c.clone();
         }
         let start = std::time::Instant::now();
+        let known = self.all_known_calls(o);
+        let hir = self.hir;
         let c = Rc::new(CanThrow::of(
             self.hir.program(o),
             &mut self.types,
             &self.counted_missed,
             self.standing.clone(),
             self.shapes.wanted,
+            &|e| known.closure(hir, e),
         ));
         if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
             eprintln!("velt-lower: what can throw: {:?}, {c}", start.elapsed());
@@ -244,6 +250,35 @@ impl Cx<'_> {
         record::answer("finally_may_throw", d, |o| {
             super::finally_may_throw(self.hir.program(o), &self.fn_def(d).body.block)
         })
+    }
+
+    /// Does the closure that the callee `f` is known to hold throw, for `targs`? `None`: it may hold
+    /// any function of its type.
+    pub(in crate::lower) fn known_throws(
+        &mut self,
+        f: &velt_sema::hir::Expr,
+        targs: &[TyId],
+    ) -> Option<bool> {
+        self.hir.types().one_error?;
+        let Some(crate::lower::known_calls::Held::Closure(d)) = self.held_fn(f) else {
+            return None;
+        };
+        let c = self.fn_def(d);
+        (!c.is_async && !c.is_generator).then(|| self.closure_throws(d, targs))
+    }
+
+    /// Does the code of the closure `d` throw, whatever another value of its type does?
+    pub(in crate::lower) fn closure_throws(&mut self, d: DefId, targs: &[TyId]) -> bool {
+        record::answer("closure_throws", (d, targs), |o| {
+            let c = self.can_throw(o);
+            let by = c.by.get(&d).into_iter().flatten();
+            c.throws(d) || by.into_iter().any(|&t| self.made_type_throws(t, targs))
+        })
+    }
+
+    /// Is `d` a closure whose type says that it may throw, which it doesn't?
+    pub(in crate::lower) fn quiet_closure(&mut self, d: DefId, targs: &[TyId]) -> bool {
+        self.closure_type(d).is_some() && !self.closure_throws(d, targs)
     }
 
     fn find_instance_throws(&mut self, o: Overview<'_>, d: DefId, targs: &[TyId]) -> bool {

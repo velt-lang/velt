@@ -89,6 +89,7 @@ for (const now of [false, true]) {
   tried("both", () => both(pair));
   tried("loose", () => both(loose));
   tried("many", () => many(sum));
+  tried("many of loose", () => many(loose));
   tried("spread", () => spread(sum, 1, 2));
   tried("spread pair", () => spread(pair, 1, "abc"));
   tried("spread one", () => spread(quiet, 3));

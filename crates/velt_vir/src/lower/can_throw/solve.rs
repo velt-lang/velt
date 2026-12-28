@@ -11,7 +11,7 @@ use super::super::array_view_ops::STABLE_SORT;
 use super::promises::Walked;
 use super::settlers::{reject_param, Makers};
 use super::types::{alike, fill, Binds};
-use super::{may_throw, scan, texts, CanThrow, Made, Source, Standing, Viewed, CHAIN};
+use super::{may_throw, scan, texts, CanThrow, Closures, Made, Source, Standing, Viewed, CHAIN};
 
 /// How many function types a generic function may throw by; one with more throws.
 const MOST: usize = 24;
@@ -65,6 +65,8 @@ pub(super) struct Solver<'p, 't> {
     never_proxies: FxHashSet<DefId>,
     /// std's `anyLooseEq` (`Scan::loose_eq`).
     loose_eq: Option<DefId>,
+    /// The closure a callee is known to hold (known_calls.rs).
+    known: Closures<'t>,
     /// May an operation on a proxy throw?
     traps: bool,
     /// The array types whose values may be views (`Scan::arrays`).
@@ -87,7 +89,12 @@ pub(super) struct Solver<'p, 't> {
 }
 
 impl<'p, 't> Solver<'p, 't> {
-    pub(super) fn new(p: &'p Program, types: &'t mut TyTable, standing: &Standing) -> Self {
+    pub(super) fn new(
+        p: &'p Program,
+        types: &'t mut TyTable,
+        standing: &Standing,
+        known: Closures<'t>,
+    ) -> Self {
         let loose_eq = HOOKS[hook_index::any_loose_eq].qualified();
         Solver {
             p,
@@ -107,6 +114,7 @@ impl<'p, 't> Solver<'p, 't> {
                 .find(|&d| super::is_generator(p, d)),
             views: scan::views(p),
             never_proxies: super::standing::never_proxies(p, standing),
+            known,
             loose_eq: (p.types.one_error)
                 .and_then(|_| {
                     p.defs
@@ -326,6 +334,7 @@ impl<'p, 't> Solver<'p, 't> {
         w.views = Some(&self.views);
         w.never_proxies = Some(&self.never_proxies);
         w.loose_eq = self.loose_eq;
+        w.known = self.p.types.one_error.map(|_| self.known);
         w.arrays = self.traps.then_some(&self.viewed);
         w.walked = (self.p.types.one_error.is_some()).then(|| Walked {
             makers: self.makers,
@@ -457,6 +466,7 @@ impl<'p, 't> Solver<'p, 't> {
                 Some(&t) => return vec![self.filled(t, *d, targs)],
                 None => (Node::Fn(*d), targs),
             },
+            Source::Known(d) => return self.by.get(&Node::Fn(*d)).cloned().unwrap_or_default(),
             Source::Inits(d, None) => {
                 return self.by.get(&Node::Inits(*d)).cloned().unwrap_or_default()
             }
@@ -587,7 +597,7 @@ impl<'p, 't> Solver<'p, 't> {
                 match s {
                     Source::Always => self.yes(n),
                     Source::Fn(d, _) if self.out.closures.contains_key(d) => {}
-                    Source::Fn(d, _) => self.edge(Node::Fn(*d), n),
+                    Source::Fn(d, _) | Source::Known(d) => self.edge(Node::Fn(*d), n),
                     // A method called on a proxy may give another promise than its own.
                     Source::Body(d) if self.proxied(*d) => self.yes(n),
                     Source::Body(d) => self.edge(Node::Body(*d), n),
@@ -625,6 +635,9 @@ impl<'p, 't> Solver<'p, 't> {
                 return;
             }
             TyKind::Ptr(x) => {
+                if texts::refused(self.p, self.types, x) {
+                    self.yes(Node::Value(t));
+                }
                 if texts::by_object(self.p, self.types, x) {
                     self.edge(Node::Text, Node::Value(t));
                 }
