@@ -32,10 +32,9 @@ use velt_common::{Diagnostic, Diagnostics, FileId, Span};
 use velt_syntax::ast::{self, ExprKind, ItemKind, Lit, ObjectProp, PatternKind, TypeExprKind};
 
 use super::{
-    check_cpu, check_dependency, check_dependency_name, check_description, check_entry,
-    check_import_source, check_keyword, check_name, check_registry, check_toolchain, check_version,
-    default_entry, schema, BuildConfig, Dependency, DetailedDependency, JsxConfig, Manifest,
-    Package, MAX_KEYWORDS,
+    check_dependency, check_dependency_name, check_description, check_entry, check_import_source,
+    check_keyword, check_name, check_registry, check_toolchain, check_version, default_entry,
+    schema, Dependency, DetailedDependency, JsxConfig, Manifest, Package, MAX_KEYWORDS,
 };
 
 /// File name of the manifest written in Velt.
@@ -389,13 +388,11 @@ impl Reader<'_> {
                         manifest.registry = Some(s.to_string());
                     }
                 }
-                "private" => match v.kind {
-                    ValueKind::Bool(b) => manifest.private = b,
-                    ref other => self.error(
-                        format!("`private` must be a boolean, not {}", other.describe()),
-                        v.span,
-                    ),
-                },
+                "private" => {
+                    if let Some(b) = self.bool(v, "private") {
+                        manifest.private = b;
+                    }
+                }
                 "registries" => manifest.registries = self.registries(v),
                 "dependencies" => manifest.dependencies = self.dependencies(v),
                 "paths" => manifest.paths = self.paths(v),
@@ -613,21 +610,6 @@ impl Reader<'_> {
         Some(config)
     }
 
-    fn build(&mut self, value: &Value) -> Option<BuildConfig> {
-        let mut config = BuildConfig::default();
-        for (key, v) in self.object(value, "`build`")? {
-            if key.name != "cpu" {
-                self.unknown_key(key, schema::BUILD);
-                continue;
-            }
-            if let Some(s) = self.string(v, "cpu") {
-                self.check(check_cpu(s), v.span);
-                config.cpu = Some(s.to_string());
-            }
-        }
-        Some(config)
-    }
-
     fn object<'v>(&mut self, value: &'v Value, what: &str) -> Option<&'v [(ast::Ident, Value)]> {
         match &value.kind {
             ValueKind::Object(fields) => Some(fields),
@@ -678,6 +660,19 @@ impl Reader<'_> {
             _ => {
                 self.error(
                     format!("`{key}` must be a whole number from 0 to 16"),
+                    value.span,
+                );
+                None
+            }
+        }
+    }
+
+    fn bool(&mut self, value: &Value, key: &str) -> Option<bool> {
+        match value.kind {
+            ValueKind::Bool(b) => Some(b),
+            ref other => {
+                self.error(
+                    format!("`{key}` must be a boolean, not {}", other.describe()),
                     value.span,
                 );
                 None
@@ -781,6 +776,7 @@ pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
 }
 
 mod allow_native;
+mod build;
 mod c_platforms;
 mod host;
 mod host_modules;

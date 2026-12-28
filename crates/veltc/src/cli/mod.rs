@@ -80,6 +80,8 @@ pub struct BuildArgs {
     pub host: Option<String>,
     /// `--cpu`.
     pub cpu: Option<String>,
+    /// `--threads`: a browser build for several threads (`commands::wasm::thread_target`).
+    pub threads: bool,
     /// `--emit`.
     pub emit: Emit,
     /// `--backend`; `None` → chosen by [`Backend::resolve`].
