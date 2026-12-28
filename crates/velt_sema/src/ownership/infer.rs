@@ -581,48 +581,55 @@ pub(super) fn kept_by_share(
 /// Does `f` share its borrowed parameter `param` (`share(p)`), directly or by
 /// passing it on to a borrowed parameter of a function that does? (`seen`: the functions and
 /// parameters already followed.)
-fn shares_param(
-    cx: &mut Ctx,
-    f: DefId,
-    param: usize,
-    seen: &mut FxHashSet<(DefId, usize)>,
-) -> bool {
+fn shares_param(cx: &Ctx, f: DefId, param: usize, seen: &mut FxHashSet<(DefId, usize)>) -> bool {
     if !seen.insert((f, param)) {
         return false;
     }
-    let mut next = Vec::new();
+    let (mut shares, mut next) = (false, Vec::new());
+    param_shares(cx, f, &mut |k, to| match to {
+        _ if k != param => {}
+        None => shares = true,
+        Some(on) => next.push(on),
+    });
+    shares || next.into_iter().any(|(g, i)| shares_param(cx, g, i, seen))
+}
+
+/// Calls `on` with each parameter of `f` that its body shares (`None`), or passes on to a borrowed
+/// parameter of a function (that and the parameter's index).
+pub(super) fn param_shares(cx: &Ctx, f: DefId, on: &mut dyn FnMut(usize, Option<(DefId, usize)>)) {
     // Read in place: `f` may be a finished unit's function (std's, in a check by units).
-    let shares = (|| {
-        let cx: &Ctx = cx;
-        let Some(Def::Fn(def)) = cx.defs.get(f.0 as usize).and_then(|d| d.as_ref()) else {
-            return false;
-        };
-        let Some(local) = def.params.get(param).map(|p| p.local) else {
-            return false;
-        };
-        let is_param = |a: &Expr| matches!(a.kind, E::Local(l, _) if l == local);
-        let mut shares = false;
-        crate::visit_ref::exprs(&def.body.block, &mut |x: &Expr| match &x.kind {
-            E::Call {
-                callee: Callee::Intrinsic(Intrinsic::Share),
-                args,
-            } => shares |= args.first().is_some_and(is_param),
-            E::Call { callee, args } => {
-                let target = super::patch::call_target(cx, callee, args);
-                if let Some(super::patch::Target::Fn(g)) = target {
-                    let modes = super::patch::modes_of(cx, g);
-                    for (i, a) in args.iter().enumerate() {
-                        if is_param(a) && modes.get(i) == Some(&PassMode::Borrow) {
-                            next.push((g, i));
-                        }
-                    }
+    let Some(Def::Fn(def)) = cx.defs.get(f.0 as usize).and_then(|d| d.as_ref()) else {
+        return;
+    };
+    let param = |a: &Expr| match a.kind {
+        E::Local(l, _) => def.params.iter().position(|p| p.local == l),
+        _ => None,
+    };
+    crate::visit_ref::exprs(&def.body.block, &mut |x: &Expr| match &x.kind {
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Share),
+            args,
+        } => {
+            if let Some(k) = args.first().and_then(param) {
+                on(k, None);
+            }
+        }
+        E::Call { callee, args } => {
+            let target = super::patch::call_target(cx, callee, args);
+            let Some(super::patch::Target::Fn(g)) = target else {
+                return;
+            };
+            let mut modes = None;
+            for (i, a) in args.iter().enumerate() {
+                let Some(k) = param(a) else { continue };
+                let modes = modes.get_or_insert_with(|| super::patch::modes_of(cx, g));
+                if modes.get(i) == Some(&PassMode::Borrow) {
+                    on(k, Some((g, i)));
                 }
             }
-            _ => {}
-        });
-        shares
-    })();
-    shares || next.into_iter().any(|(g, i)| shares_param(cx, g, i, seen))
+        }
+        _ => {}
+    });
 }
 
 fn current_mode(e: &Expr) -> Option<UseMode> {

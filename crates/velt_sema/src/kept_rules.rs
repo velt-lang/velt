@@ -69,6 +69,8 @@ impl Asked<'_> {
 pub(crate) struct Rules<'m> {
     /// What the passes before had written of the definitions' bodies and records.
     before: (Written, Written),
+    /// The tables as the inference found them, where the short ways are compared ([`checks`]).
+    tables: Vec<(&'static str, u64)>,
     modes: Kept<'m>,
 }
 
@@ -133,15 +135,23 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
     match std::mem::take(&mut cx.rules) {
         Asked::Keep(types, waiting) => {
             let before = (written(&cx.defs, |_| false), written(&cx.info, |_| false));
+            let tables = tables(cx);
             let waits = || waiting.load(Ordering::Relaxed);
             let kept = Kept::of(cx, types, &waits);
             cx.rules = match waits() {
                 true => Asked::Stopped,
-                false => Asked::Kept(kept.map(|modes| Rc::new(Rules { before, modes }))),
+                false => Asked::Kept(kept.map(|modes| {
+                    Rc::new(Rules {
+                        before,
+                        tables,
+                        modes,
+                    })
+                })),
             };
         }
         Asked::By(rules, edited) => {
             let twin = checks().then(|| cx.clone());
+            let found = tables(cx);
             let done = crate::timings::pass("kept: others as before", || {
                 rules.others_as_before(cx, &edited)
             });
@@ -154,6 +164,15 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
             if let Err(why) = done {
                 crate::timings::whole_again(&why);
                 return crate::ownership::infer_modes(cx);
+            }
+            for (_, now) in rules.tables.iter().zip(&found).filter(|(a, b)| a != b) {
+                crate::timings::say(|| format!("kept: another table before: {}", now.0));
+                assert!(
+                    UNREAD.contains(&now.0),
+                    "ICE: the edit changes `{}` before the modes are inferred: compare it in \
+                     `again::surroundings`, or name it in `UNREAD` if the inference never reads it",
+                    now.0
+                );
             }
             if let Some(mut twin) = twin {
                 crate::ownership::infer_modes(&mut twin);
@@ -171,6 +190,39 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
 /// Is every short way compared with the whole one (module docs)?
 fn checks() -> bool {
     cfg!(debug_assertions) || std::env::var_os("VELT_RELOAD_CHECK").is_some()
+}
+
+/// The tables an edit was seen to change before the inference, which goes by none of them: not what
+/// they hold, or only for the functions edited (`fn_values`, whose functions are compared, and
+/// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`).
+const UNREAD: [&str; 18] = [
+    "closure_changes",
+    "closure_counts",
+    "def_spans",
+    "diags",
+    "fn_defs",
+    "fn_shapes",
+    "fn_sites",
+    "fn_values",
+    "iface_writes",
+    "key_orders",
+    "lazy",
+    "literal_orders",
+    "method_facts",
+    "object_copies",
+    "object_impls",
+    "objects",
+    "throwing_ops",
+    "union_written",
+];
+
+/// Every table beside the definitions, by name, as a number for what it holds; none where nothing is
+/// compared.
+fn tables(cx: &Ctx) -> Vec<(&'static str, u64)> {
+    match checks() {
+        true => contents_of_all(cx),
+        false => vec![],
+    }
 }
 
 impl<'m> Rules<'m> {

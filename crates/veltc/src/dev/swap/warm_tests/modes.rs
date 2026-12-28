@@ -169,3 +169,68 @@ function main() { const xs = [1]; console.log(both(xs), run(fill), xs.length); }
     assert_eq!(asked(src, &edits), vec![None; edits.len()]);
     followed(src, &[("xs.push(1); return", "return")]);
 }
+
+/// Each of `steps`, one after another from the check of `src`.
+fn series(src: &str, steps: &[(&str, &str)]) {
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let mut now = src.to_string();
+    for (from, to) in steps {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        match d.reload(&[("main.velt", &now)]) {
+            Reload::Warm => {}
+            // The next save is still compared with a cold build of its own.
+            Reload::Refused(why) => assert!(why.starts_with("the edit changes "), "{to}: {why}"),
+        }
+    }
+}
+
+/// A function that comes to share what it borrows keeps it, though it takes it as before: a caller
+/// that gives it a part of a constant made at each use keeps that constant in the module state
+/// (`kept_by_share`), and no longer does when the function only reads again.
+#[test]
+fn a_parameter_that_is_shared_is_an_answer() {
+    let direct = "interface Point { n: number }
+const N: { a: Point } = { a: { n: 1 } };
+function g(v: Point, boxes: Point[]): void { boxes.push({ n: 2 }); console.log(v.n); }
+function main() { const boxes: Point[] = [{ n: 0 }]; boxes.fill({ n: 3 }); g(N.a, boxes); boxes[0].n = 5; console.log(N.a.n); }
+";
+    let through = "interface Point { n: number }
+const N: { a: Point } = { a: { n: 1 } };
+function g(v: Point, boxes: Point[]): void { boxes.push({ n: 2 }); console.log(v.n); }
+function h(v: Point, boxes: Point[]): void { g(v, boxes); }
+function main() { const boxes: Point[] = [{ n: 0 }]; boxes.fill({ n: 3 }); h(N.a, boxes); boxes[0].n = 5; console.log(N.a.n); }
+";
+    let (reads, keeps) = ("console.log(v.n);", "boxes.fill(v);");
+    for src in [direct, through] {
+        series(src, &[(reads, keeps), (keeps, reads), (reads, keeps)]);
+        series(
+            &src.replacen(reads, keeps, 1),
+            &[(keeps, reads), (reads, keeps)],
+        );
+    }
+}
+
+/// A module's constant that holds a function: what calls it goes by what the function changes, in a
+/// program that reads something out of a `shared`.
+#[test]
+fn a_constant_function_s_callers_follow_it() {
+    let src = "class Item { n: number; constructor(n: number) { this.n = n; } }
+const poke = (o: Item): void => { console.log(o.n); };
+function f(x: Item): void { poke(x); }
+function top(x: Item): void { f(x); }
+function main() {
+  const s = shared([new Item(1)]);
+  console.log(s[0].n);
+  const it = new Item(2);
+  top(it);
+  console.log(it.n);
+}
+";
+    let (reads, writes) = ("console.log(o.n); };", "o.n = 1; };");
+    series(src, &[(reads, writes), (writes, reads), (reads, writes)]);
+    series(
+        &src.replacen(reads, writes, 1),
+        &[(writes, reads), (reads, writes)],
+    );
+}
