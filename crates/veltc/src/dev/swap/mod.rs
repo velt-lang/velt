@@ -16,14 +16,13 @@ use velt_codegen_cl::{DevSession, Reload};
 use super::ahead::Word;
 use super::handed;
 use super::native::{source_files, Fingerprint};
-use ahead::{Ahead, Changed};
+use ahead::Changed;
 pub use behind::Behind;
-use behind::Ended;
+pub use carried::Carried;
 
 use crate::cli::BuildArgs;
 use crate::commands::{failure_code, report};
 use crate::driver::{self, BuildOptions, Session};
-use velt_vir::vir::Program;
 
 /// For tests: a host with this set crashes when asked to reload, as one whose swap faults
 /// would: `segv` by a write to an inaccessible page once the build is done, anything else by an
@@ -239,200 +238,6 @@ impl Report {
     }
 }
 
-/// What a reload takes from the running version, and leaves for the next one.
-pub struct Carried {
-    /// Lowering's counted types (velt_vir `lower_seeded`).
-    pub seed: Option<velt_vir::CountedSeed>,
-    /// The program's own definitions (`super::edits`): what the next save changed.
-    pub own: Option<super::edits::Snapshot>,
-    /// The checked program's interfaces (velt_sema `interface`): a body edit that changes another
-    /// function's, or a fact of the whole program, is checked cold.
-    pub interfaces: Option<std::sync::Arc<velt_sema::interface::Summary>>,
-    /// The last cold build's kept check (velt_sema `KeptCheck`, dev-warm-front-end.md step 3):
-    /// a save that edits function bodies alone is checked from it (`driver::compile_for_jit_warm`).
-    pub kept: Option<velt_sema::KeptCheck>,
-    /// The program's own definitions when `kept` was made: a warm reload re-checks every body
-    /// changed since, not only since the running version.
-    pub kept_own: Option<super::edits::Snapshot>,
-    /// The source files of the build that made `kept`.
-    pub kept_files: Option<velt_common::SourceMap>,
-    /// Whether a save that edits function bodies alone is checked from `kept` ([`warm_enabled`]);
-    /// with `-v` a check is kept and measured either way.
-    pub warm: bool,
-    /// How many saves were checked from `kept`.
-    pub warm_reloads: usize,
-    /// The last version's lowering (velt_vir `KeptLowering`): a warm reload lowers the edited
-    /// files' functions into it.
-    pub kept_lowering: Option<velt_vir::KeptLowering>,
-    /// The numbers of the last version's closures, which the next one's keep.
-    pub closures: std::sync::Arc<velt_sema::ClosureNames>,
-    /// The last version's optimized program, and what the debug pipeline kept of it: a
-    /// splice changes only some of its functions (`driver::Session::dev_program`).
-    pub dev_program: Option<(velt_vir::vir::Program, velt_opt::DebugKept)>,
-    /// The last version built has C code of its own or a package's (`driver::Session::has_c`).
-    pub c: bool,
-    /// What the last version changed of the running one, where it was not taken in.
-    pub ahead: Ahead,
-    /// std's hook library as the last cold check took it, which a warm version keeps.
-    pub library: Option<driver::HookLibrary>,
-    /// Is anything known of the running program but its code? Not of one this process was handed, until
-    /// its check is done ([`behind`]).
-    pub known: bool,
-    /// The program this process was handed was not what its sources give: no version is built on it any
-    /// more, and none is handed on.
-    pub unlike: bool,
-    /// The version the last save restarts into, for the process that will run it.
-    pub handed: Option<Vec<u8>>,
-}
-
-impl Carried {
-    /// Of the version a process starts with: one that was `handed` to it, or that it `built` itself, with the
-    /// program's definitions.
-    pub fn of_start(
-        handed: Option<&Behind>,
-        built: Option<(&mut Session, Option<super::edits::Snapshot>)>,
-    ) -> Carried {
-        let mut carried = Carried {
-            seed: handed.map(|h| h.seed.clone()),
-            own: None,
-            interfaces: None,
-            kept: None,
-            kept_own: None,
-            kept_files: None,
-            warm: warm_enabled(),
-            warm_reloads: 0,
-            kept_lowering: None,
-            closures: handed.map(|h| h.closures.clone()).unwrap_or_default(),
-            dev_program: None,
-            c: false,
-            ahead: Default::default(),
-            library: handed.and_then(|h| h.library.clone()),
-            known: handed.is_none(),
-            unlike: false,
-            handed: None,
-        };
-        let Some((sess, own)) = built else {
-            return carried;
-        };
-        carried.seed = sess.counted_seed.take();
-        carried.closures = sess.closures.take().unwrap_or_default();
-        carried.interfaces = sess.interfaces.take();
-        carried.dev_program = sess.dev_program.take().zip(sess.debug_kept.take());
-        if let Some(own) = &own {
-            carried.takes_cold(sess, own);
-        }
-        carried.own = own;
-        carried
-    }
-
-    /// Takes what the cold build `sess` keeps for the next version; `own`: the program's definitions.
-    fn takes_cold(&mut self, sess: &mut Session, own: &super::edits::Snapshot) {
-        self.known = true;
-        self.c = sess.has_c;
-        self.library = driver::library_checked();
-        // The previous version's kept check is dropped first, so the memory said is this one's.
-        self.kept = None;
-        self.kept = sess.kept.take();
-        self.kept_own = self.kept.as_ref().map(|_| own.clone());
-        self.kept_files = self.kept.as_ref().map(|_| driver::copy_files(&sess.sm));
-        self.kept_lowering = sess.kept_lowering.take();
-    }
-
-    /// What follows from how the check of the version this process was handed `ended`. `waiting`: a save
-    /// came that is not answered yet.
-    fn checked_behind(&mut self, ended: Ended, verbose: bool, waiting: bool) {
-        let say = |said: std::fmt::Arguments| {
-            if verbose {
-                crate::style::line(said);
-            }
-        };
-        match ended {
-            Ended::Same => {
-                say(format_args!("velt dev: the version handed over is checked"));
-            }
-            Ended::Stopped => say(format_args!(
-                "velt dev: the check of the version handed over stopped for a save"
-            )),
-            Ended::Superseded(why) => {
-                say(format_args!(
-                    "velt dev: since the version handed over, {why}"
-                ));
-                // The watcher may have seen that save before this process was there to be told.
-                if let (false, Some(socket)) = (waiting, std::env::var_os(crate::dev::SOCKET_ENV)) {
-                    let _ = crate::dev::handover::report_changed(&socket);
-                }
-            }
-            Ended::Another(why) => {
-                self.unlike = true;
-                crate::style::error(&format!(
-                    "velt dev: the version that runs {UNLIKE_HANDED}: {why}; the next save is built anew"
-                ));
-            }
-        }
-    }
-
-    /// Writes `program`, the version `sess` built and a restart runs, for the process that will run it.
-    fn hands(
-        &mut self,
-        flags: Report,
-        sess: &Session,
-        program: &Program,
-        seed: Option<&velt_vir::CountedSeed>,
-        files: &[ReadFile],
-    ) {
-        if !flags.hands_over(self) {
-            return;
-        }
-        let (Some(seed), Some(own)) = (seed, &self.own) else {
-            return;
-        };
-        let start = Instant::now();
-        let own = own.own().cloned().collect();
-        let library = self.library.as_ref();
-        let bytes = handed::written(sess, program, seed, &self.closures, library, files, own);
-        if flags.verbose {
-            crate::style::line(format_args!(
-                "velt dev: handed over in {} bytes, written in {} ms",
-                bytes.len(),
-                start.elapsed().as_millis()
-            ));
-        }
-        self.handed = Some(bytes);
-    }
-
-    /// What the next reload needs and can be made while nobody waits: after the program started
-    /// and after each reload was answered.
-    /// `waiting`: a save came meanwhile.
-    fn prepare(&mut self, waiting: &velt_sema::Waiting) {
-        if self.warm {
-            driver::between_saves(self.kept.as_mut(), self.kept_lowering.as_mut(), waiting);
-        }
-    }
-
-    /// The version checked last is not taken in: `changed` is what it changed of the running one, and
-    /// `closures` are that one's, whose numbers the next version's keep. The next save changes only some
-    /// functions of `built` all the same. Not where that has other closures than the running program,
-    /// since one that is put back would be a new one to it, and not without `built` (it takes std's hook
-    /// library, `driver::decline_library`): then the next version is checked cold.
-    fn not_taken(
-        &mut self,
-        built: Option<(&mut Session, Program)>,
-        closures: &std::sync::Arc<velt_sema::ClosureNames>,
-        changed: Changed,
-    ) {
-        self.ahead.stays(changed);
-        if !self.closures.has_those_of(closures) {
-            self.closures = closures.clone();
-        } else if let Some((sess, program)) = built {
-            self.dev_program = (sess.debug_kept.take())
-                .filter(|_| self.kept_lowering.is_some())
-                .map(|kept| (program, kept));
-            return;
-        }
-        (self.kept, self.kept_lowering, self.dev_program) = (None, None, None);
-    }
-}
-
 /// Whether `velt dev` keeps a check to reload body edits from: unless `VELT_DEV_WARM=off` (or
 /// `0`) turns it off.
 pub fn warm_enabled() -> bool {
@@ -465,8 +270,6 @@ fn cold_session(
 
 /// What `VELT_DEV_VERIFY=1` says of a warm version that isn't the cold one.
 const UNLIKE_COLD: &str = "the warm version is not the cold one";
-/// What is said of a version that was handed over and isn't what its sources give, always.
-const UNLIKE_HANDED: &str = "is not the cold one of its sources";
 
 /// What `-v` says of a kept check: its size, and the process's memory with it kept.
 pub fn kept_report(kept: &velt_sema::KeptCheck) -> String {
@@ -746,7 +549,7 @@ fn attempt(
     }
     if let Some(reason) = changed {
         let files = files_read(&sess, opts, carried);
-        carried.hands(flags, &sess, &program, next.as_ref(), &files);
+        carried.hands(flags, &program, next.as_ref(), &files);
         carried.seed = Some(running);
         carried.not_taken(Some((&mut sess, program)), &closures, changes);
         report(&sess, verbose);
@@ -803,7 +606,7 @@ fn attempt(
     // may go on: its new host fails to build.
     if restarts {
         let files = files_read(&sess, opts, carried);
-        carried.hands(flags, &sess, &program, next.as_ref(), &files);
+        carried.hands(flags, &program, next.as_ref(), &files);
     }
     if !taken {
         carried.seed = Some(running);
@@ -831,6 +634,7 @@ fn attempt(
 
 mod ahead;
 mod behind;
+mod carried;
 mod compare;
 mod settled;
 

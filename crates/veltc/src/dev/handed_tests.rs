@@ -4,8 +4,6 @@ use super::*;
 
 fn bytes(library: Option<&HookLibrary>) -> Vec<u8> {
     starts();
-    let mut sess = Session::new();
-    sess.generator_inputs = vec!["file a\tb".into()];
     let mut program = Program::default();
     let main = Function::new("velt_main".into(), vec![], Ty::I32, Linkage::Export);
     program.funcs.push(main);
@@ -18,7 +16,15 @@ fn bytes(library: Option<&HookLibrary>) -> Vec<u8> {
     ];
     let own = vec![files[0].path.clone()];
     let (seed, closures) = (CountedSeed::default(), ClosureNames::default());
-    written(&sess, &program, &seed, &closures, library, &files, own)
+    written(
+        &program,
+        &seed,
+        &closures,
+        library,
+        &files,
+        own,
+        &["file a\tb".into()],
+    )
 }
 
 fn why(bytes: &[u8]) -> String {
