@@ -1,0 +1,28 @@
+// The same with getters that throw: an object literal's own, which JSON reads, and a class's, which it doesn't.
+interface User { id: number; name: string; }
+interface Named { id: number; label(): string; }
+class Lazy { id: number = 2; get name(): string { throw new TypeError("getter"); } }
+class Tag implements Named { id: number = 7; label(): string { return "t"; } toJSON(): string { throw new RangeError("tag"); } }
+async function load(own: boolean): Promise<User> {
+  await Promise.resolve(0);
+  const lit: any = { id: 1, get name(): string { throw new TypeError("own getter"); } };
+  const cls: any = new Lazy();
+  return (own ? lit : cls) as User;
+}
+async function tag(): Promise<Named> { await Promise.resolve(0); return new Tag(); }
+function text(write: () => string): void {
+  try { console.log(write()); } catch (e) { console.log("caught", (e as Error).name, (e as Error).message); }
+}
+async function main() {
+  const a = await load(true);
+  const b = await load(false);
+  const n = await tag();
+  text(() => JSON.stringify(a));
+  text(() => JSON.stringify([a]));
+  text(() => JSON.stringify(b));
+  text(() => JSON.stringify({ b }));
+  text(() => b.name);
+  text(() => JSON.stringify(n));
+  text(() => JSON.stringify({ n }));
+}
+main();

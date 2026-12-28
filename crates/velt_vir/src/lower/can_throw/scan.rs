@@ -234,7 +234,7 @@ impl<'p> Scan<'p, '_> {
             S::Expr(e) => self.value(e),
             S::If { cond, then, els } => {
                 self.value(cond);
-                if !self.never_extended(cond) {
+                if !self.known_false(cond) {
                     self.block(then);
                 }
                 if let Some(b) = els {
