@@ -9,7 +9,7 @@
 import { Dirent } from "velt/fs/dirent";
 import { Stats } from "velt/fs/stats";
 import { hookCall } from "velt/lang/intrinsics";
-import { checkPathArg } from "velt/fs/path_arg";
+import { checkPathArg, holdsNul } from "velt/fs/path_arg";
 import {
   cBytes,
   existsAt,
@@ -170,11 +170,11 @@ export async function remove(path: string, recursive: bool): Promise<void> {
 
 /** Whether anything is at `path` (Node's `existsSync`: false, not an error, for a 0 in it). */
 export function existsSync(path: string): bool {
-  return !path.includes("\0") && existsAt(bytesOf(path), path);
+  return !holdsNul(path) && existsAt(bytesOf(path), path);
 }
 
 export async function exists(path: string): Promise<bool> {
-  if (path.includes("\0")) {
+  if (holdsNul(path)) {
     return false;
   }
   const c = bytesOf(path);
