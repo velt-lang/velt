@@ -11,12 +11,12 @@ import { asciiAt } from "velt/lang/string/ascii_at";
 import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 import { strByteLen } from "velt/lang/intrinsics";
 
-/** The call gave the file's text. */
-export const READ: u64 = 0;
+/** The call gave the file's text. No call sets 0: a thread that had none is not one that read. */
+export const READ: u64 = 1;
 /** It gave the error's code and message, with a 0 between them ([`failure`]). */
-export const FAILED: u64 = 1;
+export const FAILED: u64 = 2;
 /** It read nothing: the file isn't one of the kernel's own. */
-export const ELSEWHERE: u64 = 2;
+export const ELSEWHERE: u64 = 3;
 
 /** How the last call on this thread went. */
 const WENT = new ThreadLocal<u64>(0);
