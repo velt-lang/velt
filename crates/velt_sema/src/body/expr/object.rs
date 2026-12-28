@@ -319,8 +319,13 @@ impl FnCx<'_, '_> {
                 return h;
             }
         }
-        // A union's member by the literal's discriminants or fields (`union_member_for`).
-        let exp = match self.union_literal_member(props, exp) {
+        // A union's member by the literal's discriminants or fields (`union_member_for`), or the one
+        // this literal made (`own_member`).
+        let member = match self.own_member(exp, span) {
+            Some(own) => Ok(Some(own)),
+            None => self.union_literal_member(props, exp),
+        };
+        let exp = match member {
             Ok(Some(d)) if self.cx.dynamic(d).is_some() => {
                 let h = self.object_lit(props, None, span);
                 return self.coerce(h, d);

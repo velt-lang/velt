@@ -1,0 +1,27 @@
+// A private getter is refused through a union as on the class itself.
+class S {
+  private get q(): number {
+    return 4;
+  }
+  static make(d: number) {
+    if (d === 0) {
+      return { n: 0, q: 1 };
+    }
+    return new S();
+  }
+}
+
+const v = S.make(1);
+console.log(v.q);
+
+class T {
+  private get q(): number {
+    return 4;
+  }
+}
+
+function out(d: number): T | { q: number } {
+  return d === 0 ? { q: 1 } : new T();
+}
+
+console.log(out(1).q);

@@ -1,0 +1,301 @@
+// check: no leaks
+// The other ways to read a name that one member of a union has as a getter: chains, patterns, tests,
+// closures, `switch`, `JSON.stringify`; a class beside a literal, a union the program writes, a setter alone,
+// members that own what they give, and methods. What Node prints.
+function chain(d: number) {
+  if (d === 0) {
+    return { k: "plain", n: 0 };
+  }
+  return {
+    get k() {
+      return "two" + d;
+    },
+    n: 2,
+  };
+}
+
+function maybe(d: number) {
+  if (d < 0) {
+    return undefined;
+  }
+  if (d === 0) {
+    return { k: "plain", n: 0 };
+  }
+  return {
+    get k() {
+      return "two" + d;
+    },
+    n: 2,
+  };
+}
+
+for (const d of [0, 1]) {
+  const v = chain(d);
+  const { k, n } = v;
+  console.log(k, n);
+  console.log(v?.k, maybe(d)?.k, maybe(-1)?.k, maybe(d)?.k ?? "none");
+  if (v.k === "plain") {
+    console.log("is plain");
+  } else {
+    console.log("is", v.k);
+  }
+  console.log("k" in v, "z" in v);
+  console.log(JSON.stringify(v));
+}
+
+function ways(d: number) {
+  if (d === 0) {
+    return { k: "plain", n: 0 };
+  }
+  if (d === 3) {
+    return { n: 3 };
+  }
+  return {
+    get k() {
+      return "two" + d;
+    },
+    n: 2,
+  };
+}
+
+type Ways = ReturnType<typeof ways>;
+
+function through(v: Ways): string | undefined {
+  return v.k;
+}
+
+function open({ k, n }: Ways): string {
+  return `${k}/${n}`;
+}
+
+function held(v: Ways): () => string {
+  return () => `${v.k}`;
+}
+
+const kept: Ways[] = [ways(0), ways(1), ways(3)];
+for (const v of kept) {
+  console.log(
+    through(v),
+    open(v),
+    held(v)(),
+    v["k"],
+    v.k?.length,
+    v.k ? "some" : "none",
+    typeof v.k,
+    v.k === undefined,
+  );
+  switch (v.k) {
+    case "plain":
+      console.log("P");
+      break;
+    case "two1":
+      console.log("T");
+      break;
+    default:
+      console.log("D");
+  }
+  if ("k" in v) {
+    console.log("has", v.k);
+  } else {
+    console.log("lacks", v.n);
+  }
+  const { k = "default", n } = v;
+  console.log(k, n);
+}
+console.log(
+  kept.map((v) => v.k).join(),
+  kept.filter((v) => v.k !== undefined).length,
+  kept.find((v) => v.k === "two1")?.n,
+);
+const { k: renamed } = ways(4);
+console.log(renamed, ways(5).k, (ways(6)).k!.length);
+
+class Box {
+  get k(): string {
+    return "box" + this.n;
+  }
+  constructor(readonly n: number) {}
+}
+
+class Plain {
+  k = "field";
+  n = 7;
+}
+
+type Both = Box | Plain;
+
+
+function made(d: number): Both {
+  return d === 0 ? new Plain() : new Box(d);
+}
+
+function cls(d: number) {
+  if (d === 0) {
+    return { k: "lit", n: 0 };
+  }
+  return new Box(d);
+}
+
+function either(d: number): Box | { k: string; n: number } {
+  return d === 0 ? { k: "obj", n: 0 } : new Box(d);
+}
+
+for (const d of [0, 1]) {
+  console.log(made(d).k, cls(d).k, cls(d).n, either(d).k);
+}
+
+function setter(d: number) {
+  let kept = 0;
+  if (d === 0) {
+    return { k: 5, n: 0 };
+  }
+  return {
+    set k(v: number) {
+      kept = v;
+    },
+    get n() {
+      return kept;
+    },
+  };
+}
+
+console.log(setter(0).k, setter(1).k, setter(1).n);
+
+function owned<T>(v: T, d: number) {
+  if (d === 0) {
+    return { list: [v], s: "a".repeat(40) };
+  }
+  return {
+    get list() {
+      return [v, v];
+    },
+    get s() {
+      return "b".repeat(40 + d);
+    },
+  };
+}
+
+async function later(d: number) {
+  await null;
+  if (d === 0) {
+    return { k: [1] };
+  }
+  return {
+    get k() {
+      return [d, d];
+    },
+  };
+}
+
+async function last() {
+  for (const d of [0, 1]) {
+    const v = owned("x", d);
+    v.list.push("y");
+    const l = v.list;
+    l.push("z");
+    console.log(v.list.length, l.join(), v.s.length, owned(3, d).list.map((x) => x + 1).join());
+    console.log(
+      (await later(d)).k.length,
+      [owned("q", 0), owned("r", 1)].map((p) => p.list.join("+")).join(),
+    );
+  }
+}
+
+last();
+
+class Holder<T> {
+  constructor(readonly v: T, readonly d: number) {}
+  get part() {
+    if (this.d === 0) {
+      return { in: { k: this.v } };
+    }
+    const v = this.v;
+    return {
+      get in() {
+        return { k: v };
+      },
+    };
+  }
+  static made(d: number) {
+    if (d === 0) {
+      return { of: new Holder(1, 0), name: "zero" };
+    }
+    return {
+      of: new Holder(2, 1),
+      get name() {
+        return "n" + d;
+      },
+    };
+  }
+}
+
+for (const d of [0, 1]) {
+  const h = new Holder("t" + d, d);
+  console.log(h.part.in.k, Holder.made(d).name, Holder.made(d).of.v, Holder.made(d).of.part.in.k);
+}
+let calls = 0;
+
+function make(d: number) {
+  calls++;
+  if (d === 0) {
+    return { k: null as string | null };
+  }
+  return {
+    get k(): string | null {
+      calls++;
+      return d > 1 ? "s" : null;
+    },
+  };
+}
+
+console.log(make(0).k ?? "nil", make(1).k ?? "nil", make(2).k ?? "nil", calls);
+const m = make(2);
+if (m.k !== null) {
+  console.log(m.k?.length, calls);
+}
+
+function methods(d: number) {
+  if (d === 0) {
+    return { n: 0 };
+  }
+  if (d === 1) {
+    return {
+      n: 1,
+      m() {
+        return "m";
+      },
+    };
+  }
+  return {
+    get n() {
+      return d;
+    },
+    m() {
+      return "acc" + d;
+    },
+  };
+}
+
+for (const d of [0, 1, 2]) {
+  const v = methods(d);
+  console.log(v.n, typeof v.m, v.m !== undefined);
+}
+
+function called(d: number) {
+  if (d === 0) {
+    return { n: 0, m: () => "plain" };
+  }
+  return {
+    get n() {
+      return d;
+    },
+    m() {
+      return "acc" + d;
+    },
+  };
+}
+
+for (const d of [0, 1]) {
+  const f = called(d).m;
+  console.log(typeof f, f());
+}

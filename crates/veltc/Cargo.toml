@@ -41,7 +41,7 @@ libmimalloc-sys = { version = "0.1.49", default-features = false }
 serde_json = "1.0.151"
 notify = "8"
 velt_toolchain.workspace = true
-sha2 = "0.10"
+sha2.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # Stopping the supervised program with SIGTERM.
@@ -69,4 +69,4 @@ object = { version = "0.39", default-features = false, features = ["std", "read_
 # src/dev/host.c: what `velt dev`'s programs and std's hook library take from `velt` (build.rs).
 cc = "1.5.1"
 # The checksum of packages/http-server (crates/vpm/src/tested_files.rs).
-sha2 = "0.10"
+sha2.workspace = true
