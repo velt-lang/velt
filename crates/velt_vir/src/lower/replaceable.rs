@@ -93,6 +93,8 @@ pub(super) struct Scan {
     pub(super) moved: Vec<String>,
     /// The place being marked is moved from.
     moving: bool,
+    /// Read are first values of fields, whose variables are numbered on their own.
+    inits: bool,
     pub(super) tuples: bool,
     /// An element of an array that holds something to release may be replaced or removed.
     pub(super) arrays: bool,
@@ -361,6 +363,13 @@ impl<'h> Cx<'h> {
         })
     }
 
+    /// [`Self::held_fn`] in what `s` reads.
+    fn held_in(&mut self, e: &hir::Expr, s: &Scan) -> Option<Held> {
+        let hir = self.hir;
+        let alone = s.inits.then(|| self.known_calls().get(hir, None, e));
+        alone.unwrap_or_else(|| self.held_fn(e))
+    }
+
     pub(super) fn known_calls(&mut self) -> &KnownCalls {
         let hir = self.hir;
         if self.known_calls.is_none() {
@@ -384,7 +393,7 @@ impl<'h> Cx<'h> {
     /// Argument `x` of a call. A known function is only lent; a literal's environment is dropped
     /// after the call, with what it owns.
     fn scan_arg(&mut self, x: &hir::Expr, s: &mut Scan) {
-        if self.held_fn(x).is_none() {
+        if self.held_in(x, s).is_none() {
             return self.scan_expr(x, s);
         }
         note_taken(x, s);
@@ -557,18 +566,18 @@ impl<'h> Cx<'h> {
                 Callee::Def(..) if s.drops && args.iter().any(|x| self.never_made(x.ty)) => return,
                 Callee::Def(def, t) => {
                     let targs = t.iter().map(|&x| self.subst(x, &s.targs)).collect();
-                    let fns = args.iter().map(|x| self.held_fn(x)).collect();
+                    let fns = args.iter().map(|x| self.held_in(x, s)).collect();
                     let def = *def;
                     s.calls.push(Called { def, targs, fns });
                     return args.iter().for_each(|x| self.scan_arg(x, s));
                 }
                 // The callee itself is only read, and never the last reference.
-                Callee::Indirect(c) if self.held_fn(c).is_some() => {
+                Callee::Indirect(c) if self.held_in(c, s).is_some() => {
                     s.closures = true;
-                    match self.held_fn(c) {
+                    match self.held_in(c, s) {
                         Some(Held::Closure(def)) => {
                             let targs = s.targs.clone();
-                            let fns = args.iter().map(|x| self.held_fn(x)).collect();
+                            let fns = args.iter().map(|x| self.held_in(x, s)).collect();
                             s.calls.push(Called { def, targs, fns });
                         }
                         Some(Held::Param(i)) if i < 64 => s.params |= 1 << i,
@@ -624,6 +633,7 @@ impl<'h> Cx<'h> {
         s.unknown |= self.new_may_run_code(ty);
         let hir = self.hir;
         let outer = std::mem::take(&mut s.targs);
+        let inits = std::mem::replace(&mut s.inits, true);
         let mut at = Some(ty);
         while let Some(c) = at {
             let def = match self.raw_kind(c) {
@@ -634,9 +644,9 @@ impl<'h> Cx<'h> {
                 s.opaque = true;
                 break;
             };
-            let inits = a.inherited_inits.iter().map(|i| &i.init);
+            let inherited = a.inherited_inits.iter().map(|i| &i.init);
             let first = a.fields.iter().filter_map(|f| f.default.as_ref());
-            first.chain(inits).for_each(|e| self.scan_expr(e, s));
+            first.chain(inherited).for_each(|e| self.scan_expr(e, s));
             if let (true, Some(def)) = (c == ty, a.ctor) {
                 let targs = self.ctor_type_args(def, ty);
                 // A function it is given may be any.
@@ -648,7 +658,7 @@ impl<'h> Cx<'h> {
             }
             at = a.base;
         }
-        s.targs = outer;
+        (s.targs, s.inits) = (outer, inits);
     }
 
     /// Is a value of type `t` an object of a class or an object type, an array, or one of them or
