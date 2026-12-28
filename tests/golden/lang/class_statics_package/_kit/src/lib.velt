@@ -1,0 +1,23 @@
+export class Texture {
+  static made = 0;
+  static readonly label = "texture";
+  private constructor(readonly size: number) {
+    Texture.made += 1;
+  }
+  static create(size: number): Texture {
+    return new Texture(size);
+  }
+  static get twice(): number {
+    return this.made * 2;
+  }
+}
+
+export class Unused {
+  static label = "unused";
+}
+
+export function kindOf(v: any): any {
+  return v.constructor;
+}
+
+export const held: any[] = [];

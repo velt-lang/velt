@@ -1,0 +1,49 @@
+// check: no leaks
+// The static members of classes whose objects only an initializer makes an `any`: a static member's,
+// a constant's, a field's, a subclass's own of an inherited field, and one in a literal. What Node
+// prints.
+class OfStatic {
+  static label = "static";
+}
+class OfConstant {
+  static label = "constant";
+}
+class OfField {
+  static label = "field";
+}
+class OfInherited {
+  static label = "inherited";
+}
+class OfLiteral {
+  static get label(): string {
+    return "literal";
+  }
+}
+
+class Holder {
+  static next: any = new OfStatic();
+  field: any = new OfField();
+}
+class Sub extends Holder {
+  field: any = new OfInherited();
+}
+class Box<T> {
+  held: any = [new OfLiteral()];
+  constructor(readonly value: T) {}
+}
+
+const constant: any = new OfConstant();
+
+function shown(v: any): string {
+  return `${v.constructor.name} ${v.constructor.label}`;
+}
+
+function main(): void {
+  console.log(shown(Holder.next));
+  console.log(shown(constant));
+  console.log(shown(new Holder().field));
+  console.log(shown(new Sub().field));
+  console.log(shown(new Box(1).held[0]));
+}
+
+main();
