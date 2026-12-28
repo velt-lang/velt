@@ -1,0 +1,46 @@
+// check: no leaks
+// A field without a written type keeps what its initializer's type says beside its shape: that an
+// array is `readonly`, alone, in an object and in a function's parameter; the types by position of a
+// tuple with an array rest; and `void`.
+function row(): readonly number[] {
+  return [1, 2, 3];
+}
+type Line = readonly [string, ...number[]];
+function line(): Line {
+  return ["a", 1, 2];
+}
+function sum(xs: readonly number[]): number {
+  return xs.reduce((a, b) => a + b, 0);
+}
+function nothing(n: number): number | void {
+  if (n > 0) return n;
+}
+
+class Keep<F> {
+  f: F;
+  constructor(f: F) {
+    this.f = f;
+  }
+}
+function keep<F>(f: F): Keep<F> {
+  return new Keep(f);
+}
+
+class Sums {
+  xs = row();
+  parts = { row: row(), rows: [row(), row()] };
+  first = line();
+  kept = keep(sum);
+  all = [sum];
+  none = nothing(0);
+  some = nothing(2);
+}
+
+const s = new Sums();
+console.log(s.xs.length, s.xs[1], s.parts.row[2], s.parts.rows.length);
+const name: string = s.first[0];
+console.log(name, s.first[1], s.first.length);
+console.log(s.kept.f([1, 2]), s.all[0]([3]), s.kept.f(s.xs));
+console.log(s.none, s.some);
+s.xs = [4];
+console.log(sum(s.xs));

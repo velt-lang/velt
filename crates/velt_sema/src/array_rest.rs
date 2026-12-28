@@ -34,7 +34,7 @@ pub(crate) type ArrayRest = (Vec<TyId>, TyId);
 impl Types {
     /// The tuple type with the types by position `parts`, as a read-only twin of `elem[]`
     /// (`elem`: the union of them, [`Ctx::array_rest_type`]).
-    fn array_rest(&mut self, elem: TyId, parts: ArrayRest) -> TyId {
+    pub(crate) fn array_rest(&mut self, elem: TyId, parts: ArrayRest) -> TyId {
         let key = (elem, parts);
         if let Some(&t) = self.array_rest_ids.get(&key) {
             return t;

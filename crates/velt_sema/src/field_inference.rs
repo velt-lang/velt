@@ -49,10 +49,22 @@ enum Kept {
         args: Vec<Kept>,
         whole: bool,
     },
-    Array(Box<Kept>),
+    /// `T[]`, or (`readonly`) `readonly T[]`.
+    Array {
+        elem: Box<Kept>,
+        readonly: bool,
+    },
+    /// `readonly [...fixed, ...rest[]]` (`crate::array_rest`), an array of `elem`.
+    ArrayRest {
+        elem: Box<Kept>,
+        fixed: Vec<Kept>,
+        rest: Box<Kept>,
+    },
     Map(Box<Kept>, Box<Kept>),
     Tuple(Vec<Kept>),
     Option(Box<Kept>, Nothing),
+    /// The same with `void` for `undefined` (`Types::void_unions`).
+    OrVoid(Box<Kept>, Nothing),
     Promise(Box<Kept>, Box<Kept>),
     Shared(Box<Kept>),
     Ptr(Box<Kept>),
@@ -492,9 +504,25 @@ impl Ctx<'_> {
             | TyKind::Simd(_)
             | TyKind::Literal(_)
             | TyKind::Param(_)) => Kept::Plain(k),
-            TyKind::Array(e) => Kept::Array(self.boxed(e, left)?),
+            TyKind::Array(e) => {
+                let elem = self.boxed(e, left)?;
+                match self.ty.array_rest_of(t).cloned() {
+                    Some((fixed, rest)) => Kept::ArrayRest {
+                        elem,
+                        fixed: self.all_kept(&fixed, left)?,
+                        rest: self.boxed(rest, left)?,
+                    },
+                    None => Kept::Array {
+                        elem,
+                        readonly: self.ty.is_readonly_array(t),
+                    },
+                }
+            }
             TyKind::Map(k, v) => Kept::Map(self.boxed(k, left)?, self.boxed(v, left)?),
             TyKind::Tuple(ts) => Kept::Tuple(self.all_kept(&ts, left)?),
+            TyKind::Option(of, n) if self.ty.is_void_union(t) => {
+                Kept::OrVoid(self.boxed(of, left)?, n)
+            }
             TyKind::Option(t, n) => Kept::Option(self.boxed(t, left)?, n),
             TyKind::Promise(v, e) => Kept::Promise(self.boxed(v, left)?, self.boxed(e, left)?),
             TyKind::Shared(t) => Kept::Shared(self.boxed(t, left)?),
@@ -619,10 +647,27 @@ impl Ctx<'_> {
                     false => self.ty.core(t),
                 };
             }
-            Kept::Array(e) => TyKind::Array(self.read_kept(e, module)?),
+            Kept::Array { elem, readonly } => {
+                let elem = self.read_kept(elem, module)?;
+                if *readonly {
+                    return Some(self.ty.readonly_array(elem));
+                }
+                TyKind::Array(elem)
+            }
+            Kept::ArrayRest { elem, fixed, rest } => {
+                let elem = self.read_kept(elem, module)?;
+                let fixed = self.all_read_kept(fixed, module)?;
+                let rest = self.read_kept(rest, module)?;
+                return Some(self.ty.array_rest(elem, (fixed, rest)));
+            }
             Kept::Map(k, v) => TyKind::Map(self.read_kept(k, module)?, self.read_kept(v, module)?),
             Kept::Tuple(ts) => TyKind::Tuple(self.all_read_kept(ts, module)?),
             Kept::Option(t, n) => TyKind::Option(self.read_kept(t, module)?, *n),
+            Kept::OrVoid(t, n) => {
+                let of = self.read_kept(t, module)?;
+                let plain = self.ty.intern(TyKind::Option(of, *n));
+                return Some(self.ty.void_union(plain));
+            }
             Kept::Promise(v, e) => {
                 TyKind::Promise(self.read_kept(v, module)?, self.read_kept(e, module)?)
             }
