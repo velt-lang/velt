@@ -8,11 +8,14 @@
 //! again.
 //!
 //! **Which literals.** Strings and numbers whose value only the running program sees: an operand,
-//! an argument of the program's own functions, a value assigned, returned, stored in an object or
-//! array, or printed. Not one the check or a pass may look at: a key (`o["x"]`, `"x" in o`), an
-//! index, a pattern, a format, an argument of most of std's functions. Such a literal, and
-//! everything else of the body (its types, definitions and locals), must be as it was: two bodies
-//! are compared by their whole `Debug` text, positions and the free literals left out.
+//! an argument of the program's own functions or of a function value, a value assigned, returned,
+//! stored in an object or array, or printed; and a number given to a function of std's
+//! (`setTimeout(run, 100)`). Not one the check or a pass may look at: a key (`o["x"]`, `"x" in o`),
+//! an index, a pattern, a format, a text given to a function of std's. Such a literal, and everything
+//! else of the body (its types, definitions and locals), must be as it was: two bodies
+//! are compared by their whole `Debug` text, positions and the free literals left out. Two checks do
+//! read the value of a free one, and are asked about both: is it the value a field has already
+//! (`ownership::literals_tell`), and is it one a function of std's takes ([`std_passes`]).
 //!
 //! **Constants.** `const GAP = 18` is written into the code that reads it, by its check or by
 //! lowering, so a save that changes it checks and lowers the bodies that name it again (`veltc`
@@ -87,6 +90,8 @@ pub(crate) struct Versions {
     pub last: Option<Version>,
     /// That of the last reload, until it is taken in ([`KeptCheck::taken`]).
     pub next: Option<Version>,
+    /// Why the last reload's edit isn't one of literals alone ([`Versions::edit`]).
+    pub more_than_literals: Option<String>,
 }
 
 impl Default for Versions {
@@ -94,20 +99,36 @@ impl Default for Versions {
         Versions {
             last: Some(Version::default()),
             next: None,
+            more_than_literals: None,
         }
+    }
+}
+
+impl crate::KeptCheck {
+    /// The version the last reload gave is the one the finished program at hand is of: what the
+    /// next save is compared with ([`Reloaded::Literals`]).
+    pub fn taken(&self) {
+        let mut versions = self.versions.borrow_mut();
+        versions.last = versions.next.take();
+    }
+
+    /// What of the last reload's edit was more than literals, when it was asked for one of literals
+    /// alone and made the program instead.
+    pub fn more_than_literals(&self) -> Option<String> {
+        self.versions.borrow().more_than_literals.clone()
     }
 }
 
 impl Versions {
     /// The edit from the version with the bodies `last` to the one with `next`, checked in `cx`, a
-    /// copy of `kept`, if it is one of literals alone. `gpu`: `kept`'s.
+    /// copy of `kept`, if it is one of literals alone; otherwise what says it isn't. `gpu`: `kept`'s.
     pub(crate) fn edit(
         kept: &Ctx,
         cx: &Ctx,
         last: &Bodies,
         next: &Bodies,
         gpu: &GpuCode,
-    ) -> Option<LiteralEdit> {
+    ) -> Result<LiteralEdit, String> {
         // A function edited in one of the two versions alone is the kept check's in the other.
         let with_kept = |of: &Bodies, other: &Bodies| {
             let missing: Vec<DefId> = (other.keys().copied())
@@ -117,7 +138,9 @@ impl Versions {
             all.extend(of.iter().map(|(d, f)| (*d, f.clone())));
             Some(all)
         };
-        let (old, new) = (with_kept(last, next)?, with_kept(next, last)?);
+        let none = "an edited function has no body";
+        let old = with_kept(last, next).ok_or(none)?;
+        let new = with_kept(next, last).ok_or(none)?;
         // What the code of the graphics card is made of is the kept check's while no function of it
         // was edited since.
         let of_gpu = |(d, f): (&DefId, &Body)| gpu.has(*d, f.span());
@@ -243,16 +266,22 @@ impl GpuCode {
 
 /// The edit that makes the finished program of `old` that of `new` (the same functions' bodies as
 /// checked, `Ctx` `cx`), if they differ in free literals alone. `types`: the types the kept check
-/// has; one with a higher number may be another in each check. `gpu`: that of `new`.
+/// has; one with a higher number may be another in each check. `gpu`: that of `new`. `Err`: the first
+/// thing that differs otherwise, for `velt dev -v`.
 fn between(
     cx: &Ctx,
     old: &Bodies,
     new: &Bodies,
     types: usize,
     gpu: &GpuCode,
-) -> Option<LiteralEdit> {
+) -> Result<LiteralEdit, String> {
+    let name = |d: DefId| match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => f.name.clone(),
+        DefInfo::Global(g) => g.name.clone(),
+        _ => String::new(),
+    };
     if old.len() != new.len() {
-        return None;
+        return Err("other closures".into());
     }
     let mut edit = LiteralEdit {
         fns: vec![],
@@ -267,13 +296,43 @@ fn between(
     let mut values = rustc_hash::FxHashSet::default();
     let mut reads: FxHashMap<DefId, (usize, usize)> = FxHashMap::default();
     for (d, a) in old {
-        let f = new.get(d)?;
-        let (a, b) = (Shape::of(cx, a, types)?, Shape::of(cx, f, types)?);
-        if a.text != b.text || a.spans.len() != b.spans.len() || a.lits.len() != b.lits.len() {
-            return None;
+        let f = (new.get(d)).ok_or_else(|| format!("`{}` was replaced", name(*d)))?;
+        let shape =
+            |f| Shape::of(cx, f, types).ok_or_else(|| format!("`{}` has a new type", name(*d)));
+        let (a, b) = (shape(a)?, shape(f)?);
+        if a.text != b.text {
+            return Err(format!(
+                "`{}`: {}",
+                name(*d),
+                first_difference(&a.text, &b.text)
+            ));
+        }
+        if a.spans.len() != b.spans.len() || a.lits.len() != b.lits.len() {
+            return Err(format!("`{}` has more or fewer literals", name(*d)));
         }
         if a.spans != b.spans || a.lits != b.lits {
             changed.push((*d, f.span()));
+        }
+        if a.lits != b.lits {
+            let was = &old[d];
+            if std_passes(cx, was) != std_passes(cx, f) {
+                return Err(format!(
+                    "`{}`: a call of std's fails or no longer does",
+                    name(*d)
+                ));
+            }
+            if let (Body::Fn(was), Body::Fn(now)) = (was, f) {
+                let edited = new.iter().filter_map(|(d, b)| match b {
+                    Body::Fn(f) => Some((*d, f)),
+                    Body::Init(_) => None,
+                });
+                if crate::ownership::literals_tell(cx, *d, (was, now), edited) {
+                    return Err(format!(
+                        "`{}` gives a field the value it has, or no longer",
+                        name(*d)
+                    ));
+                }
+            }
         }
         if matches!(f, Body::Init(e) if !crate::hir::is_made(e)) && a.lits != b.lits {
             values.insert(*d);
@@ -286,15 +345,17 @@ fn between(
         }
         for (x, y) in a.spans.into_iter().zip(b.spans) {
             if *edit.spans.entry(x).or_insert(y) != y {
-                return None;
+                return Err(format!("`{}`: one place became two", name(*d)));
             }
         }
         for ((at, x), (_, y)) in a.lits.into_iter().zip(b.lits) {
             if std::mem::discriminant(&x) != std::mem::discriminant(&y) {
-                return None;
+                return Err(format!("`{}`: a literal of another kind", name(*d)));
             }
             match edit.lits.iter().find(|(s, l, _)| *s == at && *l == x) {
-                Some((.., z)) if *z != y => return None,
+                Some((.., z)) if *z != y => {
+                    return Err(format!("`{}`: one literal became two", name(*d)))
+                }
                 Some(_) => {}
                 None => edit.lits.push((at, x, y)),
             }
@@ -303,12 +364,49 @@ fn between(
     }
     // A constant's value stands where the constant is read (module docs).
     let told = |d: &DefId| reads.get(d).is_some_and(|(all, freely)| all != freely);
-    if values.iter().any(told) || changed.iter().any(|&(d, at)| gpu.has(d, at)) {
-        return None;
+    if let Some(d) = values.iter().copied().find(|d| told(d)) {
+        return Err(format!("the compiler reads the value of `{}`", name(d)));
+    }
+    if let Some(&(d, _)) = changed.iter().find(|&&(d, at)| gpu.has(d, at)) {
+        return Err(format!("`{}` is code of the graphics card", name(d)));
     }
     edit.lits.retain(|(_, x, y)| x != y);
     edit.fns.sort_unstable();
-    Some(edit)
+    Ok(edit)
+}
+
+/// Of each call of a function of std's that fails for some numbers alone (`(1.5).toFixed(200)`), in
+/// order: do its own pass? A constant whose value calls it is evaluated where it is read only then
+/// (`body::pure_init`).
+fn std_passes(cx: &Ctx, b: &Body) -> Vec<bool> {
+    use crate::body::pure_hooks::{literal_args, of_std_call};
+    let mut out = vec![];
+    let mut call = |e: &Expr| {
+        if let E::Call {
+            callee: Callee::Def(d, _),
+            args,
+        } = &e.kind
+        {
+            out.extend(of_std_call(cx, *d, &literal_args(args)));
+        }
+    };
+    match b {
+        Body::Fn(f) => crate::visit_ref::exprs(&f.body.block, &mut call),
+        Body::Init(e) => crate::visit_ref::exprs_in(e, &mut call),
+    }
+    out
+}
+
+/// The text of `a` and of `b` around where they part.
+fn first_difference(a: &str, b: &str) -> String {
+    const SHOWN: usize = 40;
+    let same = (a.char_indices().zip(b.chars())).find(|((_, x), y)| x != y);
+    let at = same.map_or(a.len().min(b.len()), |((i, _), _)| i);
+    let around = |s: &str| -> String {
+        let from = (at.saturating_sub(SHOWN)..=at).find(|&i| s.is_char_boundary(i));
+        s[from.unwrap_or(0)..].chars().take(2 * SHOWN).collect()
+    };
+    format!("`{}` was `{}`", around(b), around(a))
 }
 
 /// What a reload gives (`KeptCheck::reload_reparsed`).
@@ -500,6 +598,7 @@ impl Shape {
             cx,
             lits: vec![],
             read: vec![],
+            numbers: false,
         };
         match &mut f {
             Body::Fn(f) => {
@@ -574,12 +673,17 @@ struct Free<'a, 'm> {
     lits: Vec<(Span, Lit)>,
     /// The module variables read where a literal would be free.
     read: Vec<DefId>,
+    /// Only numbers are free where it is ([`Self::numbers`]).
+    numbers: bool,
 }
 
 impl Free<'_, '_> {
     /// `e` is a value only the running program sees: takes the literal it is, or gives.
     fn take(&mut self, e: &mut Expr) {
         match &mut e.kind {
+            E::Lit(Lit::Str(_)) | E::Global(_) if self.numbers => {}
+            // A program that has this text anywhere is another one (`names_cause`).
+            E::Lit(Lit::Str(s)) if s == crate::names_cause::CAUSE => {}
             E::Lit(l @ (Lit::Int(_) | Lit::Float(_) | Lit::Str(_))) => {
                 let blank = match l {
                     Lit::Int(_) => Lit::Int(0),
@@ -607,6 +711,17 @@ impl Free<'_, '_> {
         }
     }
 
+    /// Is `d` a function of std's whose arguments nothing after the check reads a number of, but
+    /// whether it is in the range the function takes ([`std_passes`])? What the check makes of one is
+    /// in the body, which is compared. The passes after it read numbers as an
+    /// index and as what an intrinsic is given, and texts anywhere: a name, a key, a format.
+    fn numbers(&self, d: DefId) -> bool {
+        self.cx.try_fn(d).is_some_and(|f| {
+            let std = self.cx.modules[f.module].is_std;
+            std && f.intrinsic.is_none() && f.kind != crate::defs::FnKind::Extern
+        })
+    }
+
     /// Does nothing in the compiler read the arguments of a call of `d`? Not true of std's
     /// functions, some of which are given keys, names and formats.
     fn own(&self, d: DefId) -> bool {
@@ -632,7 +747,9 @@ impl VisitMut for Free<'_, '_> {
             }
             E::Assign { value, .. } | E::CompoundAssign { value, .. } => self.take(value),
             E::Call { callee, args } => {
+                self.numbers = matches!(callee, Callee::Def(d, _) if self.numbers(*d));
                 let free = match callee {
+                    _ if self.numbers => true,
                     Callee::Def(d, _) => self.own(*d),
                     Callee::Intrinsic(i) => match i {
                         Intrinsic::StrConcat
@@ -645,11 +762,16 @@ impl VisitMut for Free<'_, '_> {
                             .any(|a| matches!(&a.kind, E::Lit(Lit::Str(s)) if s.contains('%'))),
                         _ => false,
                     },
+                    // Whatever function it is runs as any other's body does: what the compiler does
+                    // itself, reading what it is given, is no value (`body/expr/fn_refs.rs`), and a
+                    // function of std's that a call by its name treats so has a body as a value.
+                    Callee::Indirect(_) => true,
                     _ => false,
                 };
                 if free {
                     args.iter_mut().for_each(|a| self.take(a));
                 }
+                self.numbers = false;
             }
             E::AdtLit { fields: xs, .. }
             | E::ArrayLit(xs)

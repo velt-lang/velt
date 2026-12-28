@@ -3,7 +3,8 @@
 //! and implementation of an object literal that implements an interface (`expr/iface_object.rs`),
 //! the interface of its own a literal with accessors has (`expr/literal_iface.rs`), the
 //! requirement of a conversion that each instantiation decides (`TyOp::Convert`), and the adapters
-//! the body was the first to need (`expr/iface_adapt.rs`). New ones would come between the
+//! and the functions listing an object's keys the body was the first to need (`expr/iface_adapt.rs`,
+//! `expr/kept_lists.rs`). New ones would come between the
 //! definitions and types the bodies' check made and those the passes after it make, which would all
 //! get other numbers than in the running version: nothing it was lowered to could be used again
 //! (dev-warm-front-end.md step 3).
@@ -12,7 +13,7 @@ use rustc_hash::FxHashMap;
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::defs::{DefInfo, FieldInfo, IfaceInfo, IfaceMethod};
+use crate::defs::{DefInfo, FieldInfo, FnInfo, IfaceInfo, IfaceMethod};
 use crate::hir::{AdtKind, DefId, ImplDef, PassMode, TyId, TyKind, TyOp};
 
 /// The class of a literal in a body that is checked again, and its implementation.
@@ -46,6 +47,12 @@ pub(crate) struct MadeAgain {
     /// How many function types waited for theirs when the first check of each body checked again
     /// began.
     pub(super) views_before: FxHashMap<DefId, usize>,
+    /// The functions listing an object's keys (`expr/kept_lists.rs`) the bodies were the first to
+    /// need: those made again where they are (one that isn't is no longer called by them; where
+    /// another body calls it, the edit is refused, `once_done::no_orphans`), and those that stay as
+    /// they are, written by now.
+    lists: Vec<DefId>,
+    written_lists: Vec<DefId>,
     /// Why the bodies can't be checked again here: an interface came out other than it was.
     refused: Option<String>,
 }
@@ -78,6 +85,9 @@ fn methods_of(i: &IfaceInfo) -> Vec<Method> {
 /// Why an edit is refused that makes another body the first to need an adapter, whose functions
 /// carry the place of that use.
 const FIRST_USE: &str = "the edit changes where an interface is first used at other type arguments";
+
+/// The same of a function that lists an object's keys, or of its place where it is written.
+const FIRST_LIST: &str = "the edit changes where an object's keys are first listed";
 
 /// The same of a conversion from `any` to a function type.
 const FIRST_VIEW: &str = "the edit changes where a function type is first converted to from `any`";
@@ -115,6 +125,10 @@ impl Ctx<'_> {
             })
             .collect();
         let made: Vec<DefId> = made.collect();
+        let (lists, written) = self.kept_lists.take_made(&made);
+        self.object_impls.keep(written.clone(), vec![], vec![]);
+        self.rec.again.lists.extend(lists);
+        self.rec.again.written_lists.extend(written);
         let own = made.iter().filter(|d| self.literal_ifaces.contains(d));
         self.rec.again.ifaces.extend(own);
         for def in made {
@@ -164,6 +178,22 @@ impl Ctx<'_> {
         !again.adapters.iter().any(|a| a.def == def)
     }
 
+    /// The function `def`, which lists an object's keys, is needed at `at` and there: one a body
+    /// being checked again made is written by now, and stands for a place in it.
+    pub(crate) fn list_stays(&mut self, def: DefId, at: Span) {
+        let same = self.fn_info(def).span == at;
+        let again = &mut self.rec.again;
+        let body = self.checking.iter().rev().find_map(|d| again.ends.get(d));
+        let own = again.written_lists.iter().position(|d| *d == def);
+        let moved = own.is_some_and(|i| {
+            again.written_lists.remove(i);
+            !same
+        });
+        if moved || body.is_some_and(|&end| def.0 as usize >= end) {
+            again.refuse(FIRST_LIST.into());
+        }
+    }
+
     /// The adapter `key` is about to be made, as [`Self::make_again`] says of a literal.
     pub(crate) fn make_adapter_again(&mut self, key: &(DefId, Vec<TyId>, Vec<TyId>)) -> Taken {
         let def = self.iface_adapters.get(key).map(|a| a.def);
@@ -199,9 +229,11 @@ impl Ctx<'_> {
         let again = &mut self.rec.again;
         let unmade = !std::mem::take(&mut again.adapters).is_empty();
         let unseen = !std::mem::take(&mut again.views).is_empty();
+        let unlisted = !std::mem::take(&mut again.written_lists).is_empty();
         (again.refused.take())
             .or(unmade.then(|| FIRST_USE.into()))
             .or(unseen.then(|| FIRST_VIEW.into()))
+            .or(unlisted.then(|| FIRST_LIST.into()))
     }
 
     /// The definition that `info`, about to be made, is made in again, if the literal being made
@@ -215,6 +247,19 @@ impl Ctx<'_> {
                     .iter()
                     .position(|d| self.try_fn(*d).is_some_and(|m| m.name == f.name))?;
                 Some(self.rec.again.taken.methods.remove(at))
+            }
+            // (Two that agree in these are one: of one type the values' list and the entries' differ,
+            // a list of `V` and one of pairs with a `V` in them, and `<open>`'s other property
+            // follows from the type of its values.)
+            DefInfo::Fn(f) => {
+                let same = |d: &DefId| {
+                    self.try_fn(*d).is_some_and(|g| {
+                        let types = |f: &FnInfo| f.params.iter().map(|p| p.ty).collect::<Vec<_>>();
+                        g.name == f.name && g.ret == f.ret && types(g) == types(f)
+                    })
+                };
+                let at = self.rec.again.lists.iter().position(same)?;
+                Some(self.rec.again.lists.remove(at))
             }
             _ => None,
         }
