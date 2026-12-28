@@ -245,6 +245,20 @@ async function main() {
 }
 "#;
 
+/// [`READS`], and what a read says that fails: the object's word of how it went is the program's.
+const READS_AND_FAILS: &str = r#"import { readFile } from "velt/fs";
+
+async function main() {
+  for (const path of ["a.velt", "missing", ".", "a.velt"]) {
+    try {
+      console.log(path, (await readFile(path)).length > 0);
+    } catch (e) {
+      console.log(path, e.message);
+    }
+  }
+}
+"#;
+
 /// A program that reads a file checks none of std's code for a value held as `any`: neither the
 /// blocking pool nor what the object says its code does with an error's `cause` brings it in. The bound is
 /// a tenth over what was checked when it was set.
@@ -562,7 +576,15 @@ fn a_build_from_std_s_unit_calls_the_objects() {
     // The unit serves no program with a `get message()` of an error.
     let caught = CAUGHT.replace("override get message()", "own()");
     assert_ne!(caught, CAUGHT);
-    for src in [TASKS, SIGNAL, SERVER, &caught, FAILS, &calls_c] {
+    for src in [
+        TASKS,
+        SIGNAL,
+        SERVER,
+        &caught,
+        FAILS,
+        &calls_c,
+        READS_AND_FAILS,
+    ] {
         let (without, whole) = velt(dir, src, &[], &[("VELT_UNITS", "off")]);
         let say = ("VELT_UNITS_SAY", "1");
         let (err, ran) = velt(dir, src, &[], &[disk, say, ("VELT_UNITS", "always")]);
@@ -573,6 +595,17 @@ fn a_build_from_std_s_unit_calls_the_objects() {
         assert_eq!(text(&ran.stdout), text(&whole.stdout));
         assert_eq!(text(&ran.stderr), text(&whole.stderr));
         assert_eq!(ran.status.code(), whole.status.code());
+        if src == READS_AND_FAILS && SHARES {
+            // The read itself is a call into the object (std/fs/whole/ready.velt).
+            let object = dir.join(if cfg!(windows) { "a.obj" } else { "a.o" });
+            let entry = b"velt_obj__V3stdP2fsP5wholeP5readyN8fileText";
+            let own = std::fs::read(object).unwrap();
+            assert!(own.windows(entry.len()).any(|w| w == entry));
+            let said = text(&ran.stdout);
+            assert!(said.contains("missing ENOENT: "), "{said}");
+            let of_dir = "\n. EISDIR: illegal operation on a directory, read\n";
+            assert!(said.contains(of_dir), "{said}");
+        }
         let (with, without) = (functions(&err), functions(&without));
         assert!(
             with * 100 <= without * 105,
