@@ -201,4 +201,5 @@ fn a_listed_package_gets_into_the_unit_with_nothing_set() {
         assert!(!said.contains(LACKS) && !said.contains(STARTED), "{said}");
         assert!(said.contains("std's unit loaded from disk"), "{said}");
     }
+    unit_makers::ended(&home.join("build-cache"));
 }

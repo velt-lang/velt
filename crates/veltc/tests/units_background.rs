@@ -140,10 +140,13 @@ fn until(units: &Path, what: &str, done: impl Fn() -> bool) {
     }
 }
 
-/// Is a maker at work? The system takes its lock back however it ends.
+/// Is a maker at work, on the unit or on what it makes of the packages after? The system takes its locks back
+/// however it ends.
 fn working(units: &Path) -> bool {
-    let lock = std::fs::File::create(units.join("making.lock")).unwrap();
-    lock.try_lock().is_err()
+    let held = |lock: PathBuf| std::fs::File::create(lock).is_ok_and(|f| f.try_lock().is_err());
+    // `<cache>/v<n>/std-unit/own`.
+    let cache = units.ancestors().nth(3).unwrap();
+    held(units.join("making.lock")) || held(cache.join("warm/packages.lock"))
 }
 
 /// Waits for the unit, and for its maker to end.

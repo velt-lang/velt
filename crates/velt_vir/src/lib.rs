@@ -436,8 +436,8 @@ pub fn lower_with_cycle_sites(
 
 pub use lower::entries::PREFIX as ENTRY_PREFIX;
 pub use lower::{
-    other_types, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED,
-    REFRESH, SLOT_INIT,
+    other_types, packages_of, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused,
+    RECORDS_ASKED, REFRESH, SLOT_INIT,
 };
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted
@@ -520,7 +520,16 @@ fn started(
             Ok(Ok(done)) if done.1.is_empty() => return done,
             // A debug compiler's proof that the seed's types were enough: not to be passed over.
             Ok(Err(refusal)) if lower::not_counted(&refusal) => refusing::ice(refusal.0),
-            _ => {}
+            other => {
+                if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
+                    let why = match other {
+                        Ok(Err(refusal)) => refusal.0,
+                        Ok(Ok(_)) => "an error".to_string(),
+                        Err(_) => "an internal error".to_string(),
+                    };
+                    eprintln!("velt-lower: lowered again without its start: {why}");
+                }
+            }
         }
     }
     let cold = LowerOptions {

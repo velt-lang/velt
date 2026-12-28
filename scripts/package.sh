@@ -131,12 +131,8 @@ for list in programs.txt all.txt; do
         basename "$p" >>"$out/share/velt/warm/$list"
     done
 done
-# The servers among them, and the package they use, where their package.velt says it is
-# (crates/veltc/src/commands/warm.rs). No other program finds it there.
-cp -R "$repo/share/velt/warm/server" "$out/share/velt/warm/"
-mkdir -p "$out/packages/http-server"
-cp -R "$repo/packages/http-server/src" "$repo/packages/http-server/package.velt" \
-    "$out/packages/http-server/"
+# Those it builds as a user's program is built (crates/veltc/src/commands/warm.rs).
+cp -R "$repo/share/velt/warm/users" "$out/share/velt/warm/"
 if [ -d "$std_dir" ]; then
     cp -R "$std_dir/." "$out/std/"
     # std's white-box tests (`velt test std/`, docs/internals/design/std-layout.md §9) are not
@@ -175,7 +171,7 @@ Then add \`~/.velt/bin\` to PATH and run \`velt doctor\`.
     velt new app && cd app && velt run
 
 Layout: bin/ (the velt command, its compiler veltc, and the launcher), lib/ (runtime library linked into every program),
-std/ (standard library sources), share/ (debugger scripts), packages/ (what the warm-up of the build cache builds). Full guide:
+std/ (standard library sources), share/ (debugger scripts). Full guide:
 https://veltlang.com/docs/tooling/platforms/.
 EOF
 

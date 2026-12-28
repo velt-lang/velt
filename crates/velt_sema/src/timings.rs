@@ -85,6 +85,9 @@ static STD_BODIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsi
 /// Those the check by std's unit left to the unit, and one; 0 where none did (`crate::std_bodies_left`).
 static STD_BODIES_LEFT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Whether the check by std's unit reached the executor's own modules (`crate::executor_reached`).
+static EXECUTOR_REACHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// How many bodies of std's functions this process has checked so far, each as often as it was.
 pub fn std_bodies() -> usize {
     STD_BODIES.load(std::sync::atomic::Ordering::Relaxed)
@@ -100,9 +103,17 @@ pub fn std_bodies_left() -> Option<usize> {
         .checked_sub(1)
 }
 
+/// Does the program of the check since [`forget_std_bodies_left`], one by std's unit, use functions of
+/// the executor's own modules (velt_common `prebuilt::private`)? A whole check of it loads them all;
+/// most programs with `async` code call the prebuilt executor by its hooks alone.
+pub fn executor_reached() -> bool {
+    EXECUTOR_REACHED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Another check starts ([`std_bodies_left`]).
 pub fn forget_std_bodies_left() {
     STD_BODIES_LEFT.store(0, std::sync::atomic::Ordering::Relaxed);
+    note_executor_reached(false);
 }
 
 /// One more body of std is checked ([`std_bodies`]).
@@ -113,6 +124,11 @@ pub(crate) fn note_std_body() {
 /// The check by std's unit uses `n` bodies of it ([`std_bodies_left`]).
 pub(crate) fn note_std_bodies_left(n: usize) {
     STD_BODIES_LEFT.store(n + 1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The check by std's unit uses the executor's own modules, or not ([`executor_reached`]).
+pub(crate) fn note_executor_reached(yes: bool) {
+    EXECUTOR_REACHED.store(yes, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Start timing the passes of a check on this thread, when `VELT_SEMA_TIMINGS` is set.
