@@ -551,7 +551,6 @@ const READY: &[&str] = &[
     "std/fs/whole/ready::kernelText",
     "std/fs/whole/ready::went",
     "std/fs/whole/pseudo_path::kernelPath",
-    "std/fs/path_arg::nulInPath",
 ];
 
 /// How many plain functions the object has at least: 1,800 when this was set.
