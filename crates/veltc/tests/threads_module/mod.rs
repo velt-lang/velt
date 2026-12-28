@@ -53,3 +53,19 @@ pub fn module_with(name: &str, flags: &[&str], std: Option<&Path>) -> Option<Pat
     );
     Some(module)
 }
+
+/// A copy of std whose `velt/task` also exports `names` of tests/wasm_threads/`probe`.velt, which
+/// does what only std can.
+pub fn std_with(probe: &str, names: &str) -> PathBuf {
+    let root = wasm_tools::root();
+    let std = work_dir::work_dir(&root, "wasm-threads")
+        .join(format!("std-{probe}-{}", std::process::id()));
+    wasm_tools::copy_dir(&root.join("std"), &std);
+    let from = root.join(format!("crates/veltc/tests/wasm_threads/{probe}.velt"));
+    std::fs::copy(from, std.join(format!("task/{probe}.velt"))).expect("the probe");
+    let index = std.join("task/index.velt");
+    let text = std::fs::read_to_string(&index).expect("std/task/index.velt");
+    let text = format!("{text}export {{ {names} }} from \"./{probe}\";\n");
+    std::fs::write(&index, text).expect("std/task/index.velt");
+    std
+}

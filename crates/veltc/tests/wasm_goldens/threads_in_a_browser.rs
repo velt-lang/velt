@@ -10,7 +10,7 @@
 use std::fmt::Write;
 use std::path::PathBuf;
 
-use crate::threads_module::module;
+use crate::threads_module::{module_with, std_with};
 use crate::wasm_tools::{self, for_node, missing_tool, prebuilt};
 use crate::{no_window, work_dir};
 
@@ -20,6 +20,8 @@ struct Runs {
     asked: String,
     want: String,
     built: Vec<PathBuf>,
+    /// The std the next programs are built with, if not the repository's.
+    std: Option<PathBuf>,
 }
 
 impl Runs {
@@ -34,7 +36,8 @@ impl Runs {
         want: impl Fn(usize) -> String,
     ) {
         for flags in [&[][..], &["--release"]] {
-            let module = module(name, flags).expect("the tools were found");
+            let module = module_with(name, flags, self.std.as_deref());
+            let module = module.expect("the tools were found");
             for &n in workers {
                 for _ in 0..times {
                     let path = for_node(&module);
@@ -105,6 +108,9 @@ fn programs_of_several_threads_run_in_a_browser() {
     runs.add("atomic", ("no-wait", &[4]), 1, (0, 0), |_| {
         alone("this browser has no Atomics.waitAsync")
     });
+    // Memory one thread adds and another uses at once.
+    runs.std = Some(std_with("grow_probe", "adds, uses"));
+    runs.add("grows", ("shared", &[2]), 3, (0, 0), |_| "600 600\n".into());
 
     let root = wasm_tools::root();
     let list = work_dir::work_dir(&root, "wasm-threads")
@@ -122,6 +128,7 @@ fn programs_of_several_threads_run_in_a_browser() {
     assert_eq!(said, runs.want, "{:?}", out.status);
     assert!(out.status.success(), "{:?}", out.status);
     let _ = std::fs::remove_file(list);
+    let _ = runs.std.map(std::fs::remove_dir_all);
     for module in runs.built {
         let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
     }
