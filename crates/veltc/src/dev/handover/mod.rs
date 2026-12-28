@@ -44,6 +44,14 @@ use windows::receive_listener;
 #[cfg(windows)]
 pub use windows::{connect, peer_pid, reply_ok, Server, Stream};
 
+/// Whether the system tells which process is at the other end of a connection ([`peer_pid`]).
+pub const TELLS_WHO: bool = cfg!(any(
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple",
+    windows
+));
+
 /// Longest reply line accepted.
 const MAX_LINE: usize = 4096;
 /// Longest build report accepted (a few hundred paths).

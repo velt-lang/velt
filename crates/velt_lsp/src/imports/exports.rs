@@ -1,7 +1,8 @@
 //! The exports of modules that are not (or not yet) part of the document's program, read by
 //! parsing alone: their names, kinds and signatures, for completion inside `import { … }` and
 //! auto-import. Re-exports (`export { a } from "…"`, `export * from "…"`) are followed through
-//! the loader's resolution. Parsed files are cached by modification time.
+//! the loader's resolution. Parsed files are cached by modification time, and an open document counts
+//! as its text is now, by that text's number.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use velt_sema::SourceModule;
 use velt_syntax::ast;
 
 use crate::analysis::Analysis;
+use crate::documents::Documents;
 use crate::index::{self, Decl};
 use crate::{completion, signature};
 
@@ -71,7 +73,11 @@ struct ReExport {
 
 /// Parse the source file at `path` (`.ts` without JSX, else Velt); `None` if it cannot be read.
 pub fn parse_file(path: &Path) -> Option<(SourceMap, FileId, ast::Module)> {
-    let src = std::fs::read_to_string(path).ok()?;
+    parse_text(path, &std::fs::read_to_string(path).ok()?)
+}
+
+/// `src` parsed as the source file at `path`; `None` if the parser crashes.
+fn parse_text(path: &Path, src: &str) -> Option<(SourceMap, FileId, ast::Module)> {
     let mut sm = SourceMap::new();
     let file = sm.add(path, src);
     let text = sm.get(file).text();
@@ -171,6 +177,8 @@ const RECHECK: Duration = Duration::from_secs(2);
 
 /// One parsed file.
 struct Parsed {
+    /// The open document's text that was parsed ([`crate::documents::Document::edition`]).
+    edition: Option<u64>,
     modified: Option<SystemTime>,
     checked: Instant,
     exports: Arc<ModuleExports>,
@@ -185,6 +193,8 @@ pub type Resolve<'a> = &'a dyn Fn(&str, &Path) -> Option<PathBuf>;
 pub struct ExportCache {
     files: HashMap<PathBuf, Parsed>,
     resolved: HashMap<PathBuf, (Instant, Arc<Vec<Export>>)>,
+    /// The open documents' texts, with their numbers.
+    open: HashMap<PathBuf, (u64, String)>,
 }
 
 impl ExportCache {
@@ -195,10 +205,32 @@ impl ExportCache {
         self.resolved.clear();
     }
 
+    /// The open documents are `docs`: their texts count, not the files on disk.
+    pub fn open_texts(&mut self, docs: &Documents) {
+        let uris = docs.uris();
+        let now = uris.iter().filter_map(|uri| docs.get(uri));
+        let known = |path: &Path| self.open.get(path).map(|(edition, _)| *edition);
+        if uris.len() == self.open.len()
+            && (now.clone()).all(|doc| known(&doc.path) == Some(doc.edition))
+        {
+            return;
+        }
+        self.open = now
+            .map(|doc| (doc.path.clone(), (doc.edition, doc.text.clone())))
+            .collect();
+        self.resolved.clear();
+    }
+
     /// The exports of the file at `path` (empty if it cannot be read), parsed again only when it
     /// changed on disk.
     fn file(&mut self, path: &Path) -> Arc<ModuleExports> {
-        if let Some(parsed) = self.files.get_mut(path) {
+        let open = self.open.get(path);
+        let edition = open.map(|(edition, _)| *edition);
+        let known = self.files.get_mut(path);
+        if let Some(parsed) = known.filter(|p| p.edition == edition) {
+            if edition.is_some() {
+                return parsed.exports.clone();
+            }
             if parsed.checked.elapsed() < RECHECK {
                 return parsed.exports.clone();
             }
@@ -210,11 +242,12 @@ impl ExportCache {
         }
         let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
         let exports = Arc::new(
-            parse_file(path)
+            open.map_or_else(|| parse_file(path), |(_, text)| parse_text(path, text))
                 .map(|(sm, file, ast)| of_parsed(sm, file, ast))
                 .unwrap_or_default(),
         );
         let parsed = Parsed {
+            edition,
             modified,
             checked: Instant::now(),
             exports: exports.clone(),

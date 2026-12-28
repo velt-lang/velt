@@ -316,11 +316,12 @@ pub fn veltc_tests(binaries: &[String]) -> BTreeSet<String> {
 }
 
 /// How many jobs check the subset's goldens on each OS (`GOLDEN_SHARDS` in os.rs has the whole
-/// gate's): about a sixth of the goldens. macOS gets one: its runners are the scarce ones.
+/// gate's): about a sixth of the goldens. macOS has 2 because in one job they took 62 minutes, where
+/// Windows' 2 took 34 and 37 (the train of 2026-12-28 19:20).
 pub const SUBSET_GOLDEN_SHARDS: &[(&str, usize)] = &[
     ("ubuntu-latest", 1),
     ("windows-latest", 2),
-    ("macos-latest", 1),
+    ("macos-latest", 2),
 ];
 
 /// The golden shards of `oses` as `os::golden_shards_json` gives them, with the subset's counts
