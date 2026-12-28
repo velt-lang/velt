@@ -39,6 +39,8 @@ struct File {
     rest: String,
     /// The text of its top-level statements, which `rest` has too.
     script: Vec<String>,
+    /// The items the parser made ([`made`]).
+    made: Vec<String>,
 }
 
 /// One top-level definition.
@@ -195,7 +197,15 @@ impl File {
         }
         for (i, item) in items {
             let (lo, hi) = (item.span.lo as usize, item.span.hi as usize);
-            if lo < at || hi > src.len() {
+            // One the parser made of text inside another: the constant `import.meta` reads, the list
+            // of `export default function f`. Or its own import, empty at the start of the file.
+            // Whether it is there is compared, its text with that of the item it is in.
+            let own = matches!(&item.kind, ast::ItemKind::Import(i) if velt_syntax::is_synthesized_import(i));
+            if let Some(made) = made(item).filter(|_| own || hi <= at) {
+                file.made.push(made);
+                continue;
+            }
+            if lo < at || hi <= at || hi > src.len() {
                 // Definitions that overlap (a script's generated `main` spanning the file):
                 // compare the whole text.
                 file.rest = src.to_string();
@@ -209,6 +219,23 @@ impl File {
         }
         file.rest.push_str(&src[at..]);
         file
+    }
+}
+
+/// What an item the parser made is: the names it brings, and from where. `None` for one that isn't of
+/// the kinds it makes inside another, whose text may be all there is to compare.
+fn made(item: &ast::Item) -> Option<String> {
+    match &item.kind {
+        ast::ItemKind::Import(i) => {
+            let names = i.names.iter().map(|n| n.alias.as_ref().unwrap_or(&n.name));
+            let names: Vec<&str> = (names.chain(&i.namespace)).map(|n| &*n.name).collect();
+            Some(format!("{} from {}", names.join(", "), i.from))
+        }
+        ast::ItemKind::Var(ast::VarDecl { pattern, .. }) => match &pattern.kind {
+            ast::PatternKind::Ident(id) if id.name == ast::IMPORT_META => Some(id.name.to_string()),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -286,7 +313,7 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
         let (Some(a), Some(b)) = (old.files.get(&path), new.files.get(&path)) else {
             return Err(format!("{} was added or removed", path.display()));
         };
-        if a.rest != b.rest || a.defs.len() != b.defs.len() {
+        if a.rest != b.rest || a.made != b.made || a.defs.len() != b.defs.len() {
             return Err(format!(
                 "{}: a definition, comment or import outside the functions changed",
                 path.display()
@@ -437,6 +464,50 @@ function main() {
             .replace("twice(2)", "twice(3)");
         let both = vec!["User.constructor".into(), "main".into()];
         assert_eq!(edit(V1, &after), Edit::Bodies(both));
+    }
+
+    /// The parser adds items of its own to a module with a `using`, an `import.meta`, an
+    /// `import("m")` type or an `export default` before a declaration.
+    #[test]
+    fn a_body_in_a_file_with_items_of_the_parsers_own() {
+        let main = || Edit::Bodies(vec!["main".into()]);
+        for own in [
+            "using d = new D();",
+            "console.log(import.meta.url);",
+            "let u: import(\"./util\").U | null = null;",
+        ] {
+            for first in ["", "// A comment.\n"] {
+                let v = format!(
+                    "{first}class D {{ [Symbol.dispose](): void {{}} }}
+function main() {{
+  {own}
+  console.log(1);
+}}
+"
+                );
+                assert_eq!(edit(&v, &v.replace("log(1)", "log(2)")), main(), "{own}");
+                // The first of them brings its import, which the running program may not have.
+                let without = edit(&v.replace(own, ""), &v);
+                assert!(matches!(without, Edit::Other(_)), "{own}");
+                let another = edit(&v, &v.replace("./util", "./other"));
+                assert_eq!(matches!(another, Edit::Other(_)), own.contains("util"));
+            }
+        }
+        // Each declaration stays a definition of its own.
+        let rest = "console.log(2);\nfunction g(): void { console.log(3); }\n";
+        for (decl, body) in [
+            ("function f() {\n  console.log(1);\n}\n", "f"),
+            ("async function f() {\n  console.log(1);\n}\n", "f"),
+            ("class C {\n  m() { console.log(1); }\n}\n", "C.m"),
+        ] {
+            let v = format!("export default {decl}{rest}");
+            let names: Vec<String> = File::of(&v).defs.into_iter().map(|d| d.name).collect();
+            assert_eq!(names, [&body[..1], "g"], "{decl}");
+            let to = |a: &str, b: &str| edit(&v, &v.replace(a, b));
+            assert_eq!(to("log(1)", "log(5)"), Edit::Bodies(vec![body.into()]));
+            assert_eq!(to("log(3)", "log(5)"), Edit::Bodies(vec!["g".into()]));
+            assert!(matches!(to("default ", ""), Edit::Other(_)));
+        }
     }
 
     #[test]
