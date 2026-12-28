@@ -518,6 +518,7 @@ pub(super) fn note_program_code(
         cx.lazy.live.present |= Construct::View.bit();
     }
     let converted = &w.conversions[conversions..];
+    super::dynamic::descriptors(cx, converted, &w.targs[targs..]);
     super::extra_keys::note_targets(cx, converted);
     super::counted::note_conversions(cx, converted);
     let to_any = &w.into_any[into_any..];
