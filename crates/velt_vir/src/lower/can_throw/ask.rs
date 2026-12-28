@@ -19,7 +19,7 @@ pub(in crate::lower) fn explains() -> bool {
 
 /// `VELT_CAN_THROW=strict`: a function that throws where the answer was that it doesn't ends the
 /// compiler (the goldens run so), instead of a pass more.
-fn strict() -> bool {
+pub(in crate::lower) fn strict() -> bool {
     static STRICT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *STRICT.get_or_init(|| std::env::var_os("VELT_CAN_THROW").is_some_and(|v| v == "strict"))
 }

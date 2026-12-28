@@ -729,7 +729,9 @@ impl FnLower<'_, '_> {
         if let Some(out) = abi.out {
             let tmp = self.temp(out);
             argv.push(self.addr(Place::local(tmp)));
+            self.tag_neither(tmp, throws);
             self.call(callee, argv, None, never);
+            self.tag_written(tmp, throws);
             return match throws {
                 Some(e) if ok && !self.cx.is_never(ret) => self.ok_result(tmp, ret, e),
                 Some(e) => self.check_result(tmp, ret, e),

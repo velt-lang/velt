@@ -393,6 +393,7 @@ impl Cx<'_> {
         for (slot, &m) in self.adt_def(d).vtable.iter().enumerate() {
             let targs = self.method_targs(m, cls);
             let entry = self.class_slot_entry((d, slot as u32), (m, targs));
+            self.note_class_entry(cls, slot as u32, entry);
             entries.push((slot as i128, entry));
         }
         entries.push((SLOT_DROP, self.func(Work::Glue(Glue::ObjDrop, cls))));
@@ -565,13 +566,18 @@ impl Cx<'_> {
                 }
                 continue;
             }
+            let iface = self.hir.imp(index).iface;
+            let key = (iface, self.impl_iface_args(index, ty), slot as u32);
             if let Some(e) = self.slot_adds_errors(index, slot as u32, m, ty) {
                 let f = self.func(Work::Thunk(ThunkKind::SelfThrows(e), m, targs));
+                self.note_iface_entry(key, &[], f);
                 entries.push((slot as i128, f));
                 continue;
             }
             self.slot_meets(index, slot as u32, (m, &targs), ty);
-            entries.push((slot as i128, self.self_entry(m, targs)));
+            let f = self.self_entry(m, targs);
+            self.note_iface_entry(key, &[], f);
+            entries.push((slot as i128, f));
         }
         entries.push((SLOT_DROP, self.func(Work::Glue(Glue::DynDrop, ty))));
         // Clone, format, share and transfer once something dispatches them (demand.rs).

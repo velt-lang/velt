@@ -151,7 +151,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         self.note_closure_env(def, ty);
         let targs = self.targs.clone();
-        let code = self.cx.func(Work::Fn(def, targs.clone()));
+        let code = cfunc(self.cx.func(Work::Fn(def, targs.clone())));
+        self.note_closure_code(def, &code, ty);
         let ca = self.cx.closure_agg();
         let Some(env) = self.self_env else {
             // An async member holds its captures, not its env: a new env from them (each
@@ -163,7 +164,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let c = cfunc(self.cx.func(Work::EnvClone(def, targs)));
             self.fill_env_from(def, p.clone(), (d, c), true, true);
             let t = self.temp(Ty::Agg(ca));
-            self.assign(Place::local(t), Rvalue::Aggregate(ca, vec![cfunc(code), p]));
+            self.assign(Place::local(t), Rvalue::Aggregate(ca, vec![code, p]));
             let ty = self.sub(ty);
             self.own_temp(t, ty);
             return Operand::Copy(Place::local(t));
@@ -171,7 +172,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let t = self.temp(Ty::Agg(ca));
         self.assign(
             Place::local(t),
-            Rvalue::Aggregate(ca, vec![cfunc(code), Operand::Copy(Place::local(env))]),
+            Rvalue::Aggregate(ca, vec![code, Operand::Copy(Place::local(env))]),
         );
         let ty = self.sub(ty);
         let v = self.share_value(Operand::Copy(Place::local(t)), ty);
@@ -293,6 +294,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     cfunc(self.cx.func_direct(thunk, mode))
                 }
             };
+            self.note_closure_code(def, &code, ty);
             // A marked one's environment holds its header: a rest entry (closure/fn_wrappers.rs).
             if self.cx.fn_identity() || self.cx.marked_wrapper(def).is_some() {
                 return self.identity_closure(def, ty, code, borrowed || in_frame, kept);
@@ -332,6 +334,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 )
             }
         };
+        self.note_closure_code(def, &code, ty);
         let ea = self.cx.env_agg(def, &targs);
         // A closure holding shared cells owns references too: a frame env of one would have a
         // drop entry, and sharing an env with a drop entry retains it as a heap env, so a kept

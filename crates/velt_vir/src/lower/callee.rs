@@ -253,10 +253,9 @@ impl FnLower<'_, '_> {
             Some(_) => self.adapted_env(def, targs),
             None => cint(0, Ty::Ptr),
         };
-        self.rvalue_temp(
-            Ty::Agg(a),
-            Rvalue::Aggregate(a, vec![super::cfunc(thunk), env]),
-        )
+        let code = super::cfunc(thunk);
+        self.note_value(&code, ty, "a named function");
+        self.rvalue_temp(Ty::Agg(a), Rvalue::Aggregate(a, vec![code, env]))
     }
 
     /// Call `target(argv…)`, lowered already (`params`: their VIR types).

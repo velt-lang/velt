@@ -272,6 +272,7 @@ impl FnLower<'_, '_> {
         });
         let thunk = Work::Thunk(ThunkKind::Env(None), def, targs.to_vec());
         let code = cfunc(self.cx.func(thunk));
+        self.note_value(&code, fty, "a function with a receiver");
         let ca = self.cx.closure_agg();
         let v = Rvalue::Aggregate(ca, vec![code, cint(0, Ty::Ptr)]);
         let v = self.rvalue_temp(Ty::Agg(ca), v);

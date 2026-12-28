@@ -54,7 +54,7 @@ use record_views::Asked;
 use types::{alike, fill};
 
 pub(super) use array_views::Viewed;
-pub(super) use ask::explains;
+pub(super) use ask::{explains, strict};
 #[cfg(test)]
 pub(crate) use missing::{ignoring_errors_of, lost_misses};
 pub(super) use scan::finally_may_throw;

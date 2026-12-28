@@ -384,4 +384,6 @@ pub(super) struct Cx<'h> {
     pub(super) map_fields: u32,
     /// Whether calls get cleanup pads, and the last poll function's pad links (cleanup.rs).
     pub(super) unwinding: cleanup::Unwinding,
+    /// The functions in values and tables, with the forms of their callers (stored_forms.rs).
+    pub(super) forms: stored_forms::Forms,
 }

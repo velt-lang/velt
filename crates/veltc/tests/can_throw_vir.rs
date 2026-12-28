@@ -269,3 +269,29 @@ fn a_promise_is_watched_only_where_its_function_may_throw() {
     let timers = starts("timersN8schedule", keep);
     assert!(!timers.is_empty() && !timers.contains(&true), "{timers:?}");
 }
+
+/// Strict lowering writes a tag that is neither a value's nor an error's before a call that may
+/// throw, and stops the program that still has it after the call: a function that was called by
+/// another form than it has. A build without it has none of that.
+#[test]
+fn strict_calls_look_for_a_result_nobody_wrote() {
+    let dir = test_dir::TestDir::new();
+    let src = "function limited(n: number): number { if (n > 5) { throw new RangeError(\"over\"); } return n; }
+const fs: ((n: number) => number)[] = [limited];
+try { for (const f of fs) { console.log(f(1)); } } catch (e) { console.log(String(e)); }
+";
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    for (how, looks) in [("strict", true), ("", false)] {
+        let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["build", "main.velt", "--emit", "vir"])
+            .current_dir(dir.path())
+            .env("VELT_CAN_THROW", how)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{said}");
+        let vir = String::from_utf8_lossy(&out.stdout);
+        let has = vir.contains("gave neither a value nor an error");
+        assert_eq!(has, looks, "VELT_CAN_THROW={how}");
+    }
+}
