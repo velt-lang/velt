@@ -143,8 +143,16 @@ impl Ctx<'_> {
         // `extends` may be on for a write that names its object, before a class is found.
         let classes = crate::extra_keys::added_classes(self, &extended);
         let mut classes = more_than(&assumed.added_classes, classes);
-        let tests = more_than(&assumed.view_tests, self.tested_writes());
-        if views_on && all && !accepted.is_empty() && !extends && tests.is_empty() {
+        // A literal's property is given room for what is written to it (`crate::deleted_props`).
+        let unfit = std::mem::take(&mut self.object_impls.views.unfit);
+        let mut widened = more_than(&assumed.widened, unfit);
+        self.keep_literal_names(&mut widened);
+        let roomier = !widened.is_empty();
+        let tests = match roomier {
+            true => vec![],
+            false => more_than(&assumed.view_tests, self.tested_writes()),
+        };
+        if views_on && all && !accepted.is_empty() && !extends && tests.is_empty() && !roomier {
             classes = early::take_unasked(self, assumed, classes);
         }
         let late = extends || !classes.is_empty();
@@ -154,13 +162,14 @@ impl Ctx<'_> {
         if self.object_impls.views.expected && !(any && all) {
             return assumed_now(&mut assumed.no_views);
         }
-        if any && all && (late || !tests.is_empty() || !self.object_impls.views.expected) {
+        let first = !self.object_impls.views.expected;
+        if any && all && (late || !tests.is_empty() || roomier || first) {
             crate::timings::say(|| {
-                let first = !self.object_impls.views.expected;
                 let (c, t) = (assumed::told(&classes), assumed::told(&tests));
                 format!("views: first {first}, first to add a field {extends}, classes that gain one {c}, tested writes {t}")
             });
-            let mut more = !classes.is_empty() || !tests.is_empty();
+            let mut more = !classes.is_empty() || !tests.is_empty() || roomier;
+            grow(&mut assumed.widened, widened);
             more |= !std::mem::replace(&mut assumed.views, true);
             more |= late && !std::mem::replace(&mut assumed.view_extends, true);
             grow(&mut assumed.added_classes, classes);
@@ -391,8 +400,10 @@ impl Ctx<'_> {
             // With fields of wider types where a copy could be told from the object.
             if may && !fits && !getter && !record && self.cast_told(s, t, &mut known) {
                 seen.clear();
-                known.tested.on =
-                    self.stops_otherwise(s, t) || self.cast_seen((s, t), &uses, &mut known);
+                known.tested.on = self.stops_otherwise(s, t);
+                if !known.tested.on {
+                    known.tested.on = self.cast_seen((s, t), &uses, &mut known);
+                }
                 fits = self.views_as(s, t, (&uses, &mut known, true), &mut seen);
             }
             known.tested.end(fits);
@@ -420,11 +431,10 @@ impl Ctx<'_> {
                 }
             }
         }
-        self.object_impls.views.uncopied_casts =
-            self.lost_copies((&casts, &sources), &found, (&uses, &mut known));
         let extended = self.extended_by(&out, &uses, &mut known);
         self.keep_unseen_copies(&known.tested);
         self.object_impls.views.unkept = self.unkept(&found, &mut known);
+        self.object_impls.views.unfit = known.tested.unfit_names(self);
         self.object_impls.views.tested = known.tested.all();
         (out, all, extended)
     }
@@ -530,7 +540,13 @@ impl Ctx<'_> {
                     known.tested.note((from, to), name);
                     continue;
                 }
+                // (A property that may be deleted can't hold anything: one in an array or the like
+                // is copied then.)
+                if tested && known.tested.held && self.deletes_name(name) {
+                    return false;
+                }
                 if tested && known.tested.takes(w, (from, to), name) {
+                    known.tested.unfit(from, name);
                     continue;
                 }
                 // A tag's, of a value the object's own field can't hold, stops where it is made.
@@ -541,14 +557,25 @@ impl Ctx<'_> {
             // A field that holds anything takes what is written through `any`.
             let takes_all = matches!(fit, Fit::Present)
                 || matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
-            let through_any = uses.dynamic.iter().any(|n| hit(n));
+            // (An element's index, `xs[i] = v`, is no key.)
+            let keys = self.object_impls.views.unknown_keys;
+            let through_any = (uses.dynamic.iter()).any(|n| hit(n) && (keys || !n.is_empty()));
             // Nor is one a view's own where only the view's field may be absent: an `any` of the view
-            // is the object itself, which tests what is written into its field of the one type.
-            let takes_all = takes_all || matches!(fit, Fit::Checked(None)) && !tag && {
-                let want = known.fields_of(self, to).unwrap_or_default();
-                let want = want.iter().find(|f| f.0 == *name).map(|f| f.1);
-                want.is_some_and(|w| self.one_type(self.view_core(*have), self.view_core(w)))
-            };
+            // is the object itself, which tests what is written into its field of the one type. (Not
+            // where one deletes it, and the object always has it.)
+            let deleted =
+                (self.object_impls.views.deleted.iter()).any(|(at, n)| at.is_none() && hit(n));
+            let takes_all = takes_all
+                || matches!(fit, Fit::Checked(None))
+                    && !tag
+                    && !(deleted && optional != Some(true))
+                    && {
+                        let want = known.fields_of(self, to).unwrap_or_default();
+                        let want = want.iter().find(|f| f.0 == *name).map(|f| f.1);
+                        want.is_some_and(|w| {
+                            self.one_type(self.view_core(*have), self.view_core(w))
+                        })
+                    };
             // A record takes it by its own check.
             if tag && uses.names(name) || self.computed_tag(from, to, (name, *have)) {
                 known.tested.note((from, to), name);
@@ -559,7 +586,27 @@ impl Ctx<'_> {
                 && through_any
                 && *dynamic.get_or_insert_with(|| known.dynamic.has(self, to))
             {
-                return false;
+                // The object tests what it is given there, and a literal's property may hold it.
+                if !known.tested.on || deleted || self.deletes_name(name) {
+                    return false;
+                }
+                known.tested.unfit(from, name);
+            }
+            // What a field that holds anything has is an object of one of the types: each that is a
+            // view by itself is one there.
+            if matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some() {
+                let mut any = part.is_empty();
+                for &(h, w) in part {
+                    let mut own = seen.clone();
+                    if self.views_as(h, w, (uses, &mut *known, wide), &mut own) {
+                        *seen = own;
+                        any = true;
+                    }
+                }
+                if !any {
+                    return false;
+                }
+                continue;
             }
             parts.extend(part);
         }

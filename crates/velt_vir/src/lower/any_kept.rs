@@ -41,29 +41,16 @@ impl super::Cx<'_> {
     pub(super) fn unkept_sources(&mut self, ty: TyId) -> Vec<TyId> {
         super::record::answer("unkept_sources", ty, |o| {
             let all = self.hir.object_views().unkept().all(o);
-            self.sources_to(all, ty)
+            if all.is_empty() {
+                return vec![];
+            }
+            let ty = self.canon(ty);
+            (all.iter())
+                .map(|&(s, t)| (self.canon(s), self.canon(t)))
+                .filter(|&(s, t)| t == ty && s != t)
+                .map(|pair| pair.0)
+                .collect::<Vec<_>>()
         })
-    }
-
-    /// The object types whose objects no conversion the program writes copies to `ty`
-    /// (`ObjectViews::uncopied_casts`).
-    pub(super) fn uncopied_sources(&mut self, ty: TyId) -> Vec<TyId> {
-        super::record::answer("uncopied_sources", ty, |o| {
-            let all = self.hir.object_views().uncopied_casts().all(o);
-            self.sources_to(all, ty)
-        })
-    }
-
-    fn sources_to(&mut self, all: &[(TyId, TyId)], ty: TyId) -> Vec<TyId> {
-        if all.is_empty() {
-            return vec![];
-        }
-        let ty = self.canon(ty);
-        (all.iter())
-            .map(|&(s, t)| (self.canon(s), self.canon(t)))
-            .filter(|&(s, t)| t == ty && s != t)
-            .map(|pair| pair.0)
-            .collect()
     }
 }
 
@@ -147,24 +134,7 @@ impl FnLower<'_, '_> {
         let mut sources = vec![];
         for m in self.part_members(t) {
             sources.extend(self.cx.unkept_sources(m));
-            sources.extend(self.cx.uncopied_sources(m));
         }
-        self.stop_copies(p, t, sources);
-    }
-
-    /// As [`Self::part_unkept`] of the value the program itself converts
-    /// (`ObjectViews::uncopied_casts`).
-    pub(super) fn cast_uncopied(&mut self, p: &Place, t: TyId) {
-        let mut sources = vec![];
-        for m in self.part_members(t) {
-            sources.extend(self.cx.uncopied_sources(m));
-        }
-        self.stop_copies(p, t, sources);
-    }
-
-    /// The `TypeError` where the `any` at `p` holds an object of one of the types `sources`, of which
-    /// the conversion to `t` would make a copy.
-    fn stop_copies(&mut self, p: &Place, t: TyId, mut sources: Vec<TyId>) {
         if sources.is_empty() || self.cx.boxing.proxies_anywhere.get() {
             return;
         }
@@ -204,11 +174,7 @@ impl FnLower<'_, '_> {
             }
             seen.push(m);
             (self.part_members(e).into_iter())
-                .any(|m| {
-                    !self.cx.unkept_sources(m).is_empty()
-                        || !self.cx.uncopied_sources(m).is_empty()
-                        || self.items_unkept(m, seen)
-                })
+                .any(|m| !self.cx.unkept_sources(m).is_empty() || self.items_unkept(m, seen))
         })
     }
 

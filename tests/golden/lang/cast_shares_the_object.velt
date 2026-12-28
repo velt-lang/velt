@@ -88,3 +88,34 @@ for (const how of ["cast", "array", "record", "type"]) {
     shape(how, s, cast<Shape>(s));
   }
 }
+
+// A write of a value that the literal's own property wouldn't hold: the property holds anything then.
+type Wide = { u: number | string; o: { n: number } | string };
+function wide(how: string, s: any, v: Wide) {
+  v.u = "x";
+  console.log(how, text(s), text(v));
+  s.o.n = 2;
+  console.log(how, text(s), typeof v.o === "string" ? v.o : v.o.n);
+  v.o = "y";
+  s.u = 3;
+  console.log(how, text(s), text(v));
+}
+for (const how of ["cast", "array", "tuple", "record", "type", "unknown"]) {
+  const s: any = { u: 1, o: { n: 1 } };
+  const list: any = [s, s];
+  const field: any = { s };
+  if (how === "cast") {
+    wide(how, s, s as Wide);
+  } else if (how === "array") {
+    wide(how, s, (list as Wide[])[1]);
+  } else if (how === "tuple") {
+    wide(how, s, (list as [Wide, Wide])[0]);
+  } else if (how === "record") {
+    wide(how, s, (field as Record<string, Wide>)["s"]!);
+  } else if (how === "type") {
+    wide(how, s, cast<Wide>(s));
+  } else {
+    const held: unknown = [{ u: 1, o: { n: 1 } }];
+    wide(how, (held as any)[0], (held as Wide[])[0]);
+  }
+}

@@ -166,6 +166,7 @@ mod tests {
             let opts = super::Options {
                 wild: seed % 2 == 1,
                 std: false,
+                casts: false,
             };
             let p = super::program(seed, opts);
             assert_eq!(

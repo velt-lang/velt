@@ -71,7 +71,7 @@ impl super::Cx<'_> {
     /// `Program::object_views`?
     pub(super) fn view_site(&self, span: Span) -> bool {
         let views = self.hir.object_views();
-        !(views.pairs().is_empty() && views.uncopied_casts().is_empty())
+        !views.pairs().is_empty()
             && (views.casts().contains(&span)
                 || self.cur_def.is_some_and(|d| views.getters().contains(&d))
                 || self.in_element_view())
@@ -166,9 +166,6 @@ impl FnLower<'_, '_> {
     pub(super) fn any_unbox_at(&mut self, p: &Place, from: TyId, ty: TyId, span: Span) -> Operand {
         if let Some(pair) = self.lazy_pair(p, ty) {
             return pair;
-        }
-        if self.user_body || self.cx.in_element_view() {
-            self.cast_uncopied(p, ty);
         }
         self.string_site = self.cx.hir.object_views().strings().contains(&span);
         let v = match self.cx.view_site(span) {

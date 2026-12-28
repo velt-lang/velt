@@ -474,7 +474,10 @@ mod tests {
         let said = "Uncaught TypeError: no";
         assert!(stops(&of("1\n", 1), said, &node) && stops(&of("", 101), said, &node));
         assert!(!stops(&of("1\n3\n", 1), said, &node), "another value");
-        assert!(!stops(&of("1\n", 0), said, &node), "it ended as if all was well");
+        assert!(
+            !stops(&of("1\n", 0), said, &node),
+            "it ended as if all was well"
+        );
         assert!(!stops(&of("1\n", 1), "", &node), "without saying why");
     }
 

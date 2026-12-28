@@ -51,10 +51,12 @@ pub(crate) struct Views {
     pub no_fills: bool,
     /// The program's own code deletes a key through an `any` (`delete a.k`).
     pub deletes: bool,
-    /// What the program deletes, for the next round, and the names this one assumes
+    /// What the program deletes (no name: a key known only at run time), for the next round, and the names this one assumes
     /// (`crate::deleted_props`).
     pub deleted: Vec<(Option<TyId>, String)>,
     pub absent: Vec<String>,
+    /// The names of the properties this round gives room for anything (`crate::deleted_props`).
+    pub widened: Vec<String>,
     /// The program writes, through an `any`, a key known only at run time, other than the index
     /// of an array's element (`o.list[i] = v`, `FnCx::is_element_index`): it may be any field.
     pub unknown_keys: bool,
@@ -123,6 +125,9 @@ pub(crate) struct Views {
     pub accepted: Vec<(TyId, TyId)>,
     /// The fields of those that a write is tested at (`view_refusal/tested.rs`).
     pub tested: Vec<(TyId, TyId, String)>,
+    /// The names of the properties such a write names, of an object literal, which are given room for
+    /// anything (`crate::deleted_props`).
+    pub unfit: Vec<String>,
     /// A round before found them (`Assumed::view_tests`): each such write counts as one that throws
     /// (`FnCx::tested_write_src`).
     pub tests: Vec<String>,
@@ -136,9 +141,6 @@ pub(crate) struct Views {
     /// may have put such an object into one, could tell a copy, and no view works
     /// (`hir::ObjectViews::unkept`).
     pub unkept: Vec<(TyId, TyId)>,
-    /// The pairs no view works for, of a conversion the program writes, where it could tell the copy
-    /// (`hir::ObjectViews::uncopied_casts`).
-    pub uncopied_casts: Vec<(TyId, TyId)>,
     /// The object types among them that a write through a view adds a field to, which keep the
     /// keys their type lacks (`crate::extra_keys`, #5791).
     pub extended: Vec<TyId>,
@@ -213,7 +215,6 @@ impl Views {
         // The value of a call or a write through `any` (`Views::given`) is converted in glue.
         self.casts.retain(|&at| at != Span::DUMMY);
         let (uncopied, unkept) = (self.uncopied, self.unkept);
-        let uncopied_casts = self.uncopied_casts;
         if self.accepted.is_empty() {
             (self.casts, self.getters) = Default::default();
         }
@@ -221,7 +222,6 @@ impl Views {
             return hir::ObjectViews {
                 uncopied,
                 unkept,
-                uncopied_casts,
                 extended,
                 strings,
                 ..hir::ObjectViews::default()
@@ -237,7 +237,6 @@ impl Views {
             getters: self.getters,
             uncopied,
             unkept,
-            uncopied_casts,
             extended,
             anywhere: self.literals_anywhere,
             strings,
@@ -257,7 +256,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, any_writes, adding_writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, added_keys, uncopied, unkept, uncopied_casts, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, targets_unboxed, assigned, compared, parsed, records, lost, late, built, record_stopped }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, widened, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, any_writes, adding_writes, write_backs, casts, getters, accepted, tested, unfit, tests, generator_holders, added_keys, uncopied, unkept, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, targets_unboxed, assigned, compared, parsed, records, lost, late, built, record_stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -343,6 +342,7 @@ impl Ctx<'_> {
         self.object_impls.views.no_fills = assumed.no_fills;
         self.fills_early.start(assumed.fills_late);
         self.object_impls.views.absent = assumed.deleted.clone();
+        self.object_impls.views.widened = assumed.widened.clone();
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
         let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");
         self.object_impls.views.refused = assumed.no_views || off;

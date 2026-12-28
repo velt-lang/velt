@@ -119,10 +119,7 @@ impl FnLower<'_, '_> {
         let dest = self.deref_param(out, ty);
         self.push_scope(ScopeKind::Temps);
         let r = match glue {
-            Glue::FromAnyView => {
-                self.cast_uncopied(&p, ty);
-                self.any_unbox_view(&p, any, ty)
-            }
+            Glue::FromAnyView => self.any_unbox_view(&p, any, ty),
             Glue::FromAnyKept => self.any_unbox_written(&p, ty),
             Glue::FromAnyViewKept => {
                 self.part_unkept(&p, ty);

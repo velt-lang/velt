@@ -1,8 +1,10 @@
-// An object that a type can't stand for, as a write through the type would put into a field what the
-// object's own can't hold, is not copied where the write would be lost: the conversion or the write stops
-// with a `TypeError` (#7852). A program that writes to neither goes on as before.
+// A write through a type of a value that the field of a class's instance can't hold stops with a
+// `TypeError`, wherever the instance was found: it is one object with the instance, and no copy that
+// takes a write nobody else sees (#7852). A program that writes no such value goes on.
+class Row {
+  u = 1;
+}
 type Wide = { u: number | string };
-type Deep = { o: { n: number } | string };
 const said = (what: string, run: () => void) => {
   try {
     run();
@@ -11,25 +13,24 @@ const said = (what: string, run: () => void) => {
     console.log(what, (e as Error).name);
   }
 };
-const wide: any = { u: 1 };
-const deep: any = { o: { n: 1 } };
+const row: any = new Row();
+said("cast", () => {
+  const v = row as Wide;
+  v.u = "x";
+});
 said("array", () => {
-  const list: any = [wide];
+  const list: any = [row];
   const v = (list as Wide[])[0];
   v.u = "x";
 });
 said("record", () => {
-  const held: any = { wide };
-  const v = (held as Record<string, Wide>)["wide"]!;
+  const held: any = { row };
+  const v = (held as Record<string, Wide>)["row"]!;
   v.u = "x";
 });
-said("cast", () => {
-  const v = wide as Wide;
-  v.u = "x";
+said("fits", () => {
+  const list: any = [row];
+  const v = (list as Wide[])[0];
+  v.u = 2;
 });
-said("tuple", () => {
-  const pair: any = [deep, 1];
-  const v = (pair as [Deep, number])[1];
-  console.log(v);
-});
-console.log(wide.u, deep.o.n);
+console.log(row.u);

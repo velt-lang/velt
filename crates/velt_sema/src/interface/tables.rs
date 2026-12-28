@@ -263,14 +263,11 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let unkept: Vec<(u64, u64)> = (object_views.unkept.iter())
         .map(|&(s, t)| (h.ty(s), h.ty(t)))
         .collect();
-    let uncopied_casts: Vec<(u64, u64)> = (object_views.uncopied_casts.iter())
-        .map(|&(s, t)| (h.ty(s), h.ty(t)))
-        .collect();
     let extended = h.sorted_names(object_views.extended.iter().copied());
     let tested: Vec<(u64, u64, &String)> = (object_views.tested.iter())
         .map(|(s, t, f)| (h.ty(*s), h.ty(*t), f))
         .collect();
-    let views = (views, objects, tested, (uncopied, unkept, uncopied_casts), extended);
+    let views = (views, objects, tested, (uncopied, unkept), extended);
     let dynamic = finish((
         members,
         array_methods_open,

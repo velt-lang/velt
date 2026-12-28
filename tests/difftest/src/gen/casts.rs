@@ -3,8 +3,8 @@
 //! type can stand for the object and stops with a `TypeError` where it can't; a write that one of the two
 //! doesn't see is a bug (`Config::may_stop`).
 //!
-//! A seed picks a kind of value, the place the conversion stands in and one to three writes, each
-//! through either name; both are printed after each.
+//! A seed picks a kind of value, the place the conversion stands in and one to four writes, each
+//! through either name; both are printed after each. A program has one to four such parts.
 
 use super::rng::Rng;
 
@@ -27,40 +27,99 @@ const KINDS: &[Kind] = &[
         &["if (V.k === \"a\") { V.n = 9; }"],
     ),
     Kind("@ | null", "{ n: 1 }", &["if (V !== null) { V.n = 9; }"]),
-    Kind("@ | undefined", "{ n: 1 }", &["if (V !== undefined) { V.n = 9; }"]),
-    Kind("@ | string", "{ n: 1 }", &["if (typeof V !== \"string\") { V.n = 9; }"]),
+    Kind(
+        "@ | undefined",
+        "{ n: 1 }",
+        &["if (V !== undefined) { V.n = 9; }"],
+    ),
+    Kind(
+        "@ | string",
+        "{ n: 1 }",
+        &["if (typeof V !== \"string\") { V.n = 9; }"],
+    ),
     Kind("[number, string]", "[1, \"a\"]", &["V[0] = 9;"]),
-    Kind("[@, string]", "[{ n: 1 }, \"a\"]", &["V[0].n = 9;", "V[0] = { n: 8 };"]),
+    Kind(
+        "[@, string]",
+        "[{ n: 1 }, \"a\"]",
+        &["V[0].n = 9;", "V[0] = { n: 8 };"],
+    ),
     Kind("number[]", "[1, 2]", &["V[0] = 9;", "V.push(9);"]),
     Kind("i64[]", "[1, 2]", &["V[0] = 9;", "V.push(9);"]),
-    Kind("@[]", "[{ n: 1 }]", &["V[0].n = 9;", "V[0] = { n: 8 };", "V.push({ n: 7 });"]),
-    Kind("(@ | null)[]", "[{ n: 1 }, null]", &["V[0]!.n = 9;", "V[1] = { n: 8 };"]),
-    Kind("[number, string][]", "[[1, \"a\"]]", &["V[0][0] = 9;", "V.push([9, \"b\"]);"]),
-    Kind("number[] | string", "[1, 2]", &["if (typeof V !== \"string\") { V[0] = 9; }"]),
-    Kind("Map<string, number>", "new Map([[\"a\", 1]])", &["V.set(\"a\", 9);"]),
+    Kind(
+        "@[]",
+        "[{ n: 1 }]",
+        &["V[0].n = 9;", "V[0] = { n: 8 };", "V.push({ n: 7 });"],
+    ),
+    Kind(
+        "(@ | null)[]",
+        "[{ n: 1 }, null]",
+        &["V[0]!.n = 9;", "V[1] = { n: 8 };"],
+    ),
+    Kind(
+        "[number, string][]",
+        "[[1, \"a\"]]",
+        &["V[0][0] = 9;", "V.push([9, \"b\"]);"],
+    ),
+    Kind(
+        "number[] | string",
+        "[1, 2]",
+        &["if (typeof V !== \"string\") { V[0] = 9; }"],
+    ),
+    Kind(
+        "Map<string, number>",
+        "new Map([[\"a\", 1]])",
+        &["V.set(\"a\", 9);"],
+    ),
     Kind(
         "Map<string, @>",
         "new Map([[\"a\", { n: 1 }]])",
         &["V.get(\"a\")!.n = 9;", "V.set(\"a\", { n: 8 });"],
     ),
     Kind("Set<number>", "new Set([1])", &["V.add(9);"]),
-    Kind("Record<string, number>", "{ a: 1 }", &["V[\"a\"] = 9;", "V[\"b\"] = 9;"]),
+    Kind(
+        "Record<string, number>",
+        "{ a: 1 }",
+        &["V[\"a\"] = 9;", "V[\"b\"] = 9;"],
+    ),
     Kind(
         "Record<string, @>",
         "{ a: { n: 1 } }",
         &["V[\"a\"].n = 9;", "V[\"a\"] = { n: 8 };"],
     ),
     Kind("C", "new C()", &["V.n = 9;"]),
-    Kind("{ u: number | string }", "{ u: 1 }", &["V.u = \"x\";", "V.u = 9;"]),
-    Kind("{ o: @ }", "{ o: { n: 1 } }", &["V.o.n = 9;", "V.o = { n: 8 };"]),
-    Kind("{ o?: @ }", "{ o: { n: 1 } }", &["V.o!.n = 9;", "V.o = { n: 8 };"]),
+    Kind(
+        "{ u: number | string }",
+        "{ u: 1 }",
+        &["V.u = \"x\";", "V.u = 9;"],
+    ),
+    Kind(
+        "{ o: @ }",
+        "{ o: { n: 1 } }",
+        &["V.o.n = 9;", "V.o = { n: 8 };"],
+    ),
+    Kind(
+        "{ o?: @ }",
+        "{ o: { n: 1 } }",
+        &["V.o!.n = 9;", "V.o = { n: 8 };"],
+    ),
     Kind(
         "{ o: @ | string }",
         "{ o: { n: 1 } }",
-        &["if (typeof V.o !== \"string\") { V.o.n = 9; }", "V.o = \"x\";"],
+        &[
+            "if (typeof V.o !== \"string\") { V.o.n = 9; }",
+            "V.o = \"x\";",
+        ],
     ),
-    Kind("{ t: [number, string] }", "{ t: [1, \"a\"] }", &["V.t[0] = 9;"]),
-    Kind("{ x: number[] }", "{ x: [1] }", &["V.x[0] = 9;", "V.x.push(9);", "V.x = [8];"]),
+    Kind(
+        "{ t: [number, string] }",
+        "{ t: [1, \"a\"] }",
+        &["V.t[0] = 9;"],
+    ),
+    Kind(
+        "{ x: number[] }",
+        "{ x: [1] }",
+        &["V.x[0] = 9;", "V.x.push(9);", "V.x = [8];"],
+    ),
 ];
 
 /// What declares the place, and the statements that give `v`, the conversion of `s`.
@@ -76,11 +135,23 @@ const PLACES: &[(&str, &str)] = &[
         "function cast<X>(x: any): X { return x as X; }\n",
         "const v = cast<T>(s);",
     ),
-    ("", "const f: any = (): any => s;\nconst v = (f as () => T)();"),
+    (
+        "",
+        "const f: any = (): any => s;\nconst v = (f as () => T)();",
+    ),
     ("", "const h: any = [s];\nconst v = (h as T[])[0];"),
-    ("", "const h: any = [s, 1];\nconst v = (h as [T, number])[0];"),
-    ("", "const h: any = { k: s };\nconst v = (h as Record<string, T>)[\"k\"]!;"),
-    ("function given(x: T): T { return x; }\n", "const v = given(s);"),
+    (
+        "",
+        "const h: any = [s, 1];\nconst v = (h as [T, number])[0];",
+    ),
+    (
+        "",
+        "const h: any = { k: s };\nconst v = (h as Record<string, T>)[\"k\"]!;",
+    ),
+    (
+        "function given(x: T): T { return x; }\n",
+        "const v = given(s);",
+    ),
 ];
 
 /// Both names, as the text of what each holds.
@@ -88,25 +159,51 @@ const SHOW: &str = "const show = (x: any): string => x instanceof Map ? JSON.str
 
 pub fn program(seed: u64) -> String {
     let mut rng = Rng::new(seed);
-    let Kind(ty, value, writes) = rng.pick(KINDS);
-    let (declares, gives) = rng.pick(PLACES);
-    let ty = ty.replace('@', N);
-    let mut out = format!("// Generated by difftest --casts (seed {seed}).\n{SHOW}");
-    if ty == "C" {
-        out += "class C { n = 1; }\n";
-    }
-    out += &format!("type T = {ty};\n{declares}const s: any = {value};\n{gives}\n");
-    out += "console.log(show(s), show(v));\n";
-    for _ in 0..rng.range(1, 4) {
-        let write = rng.pick(writes);
-        // (`!` is for the typed name alone.)
-        out += &match rng.chance(50) {
-            true => write.replace('V', "v"),
-            false => write.replace("!.", ".").replace('V', "s"),
+    let (mut decls, mut body) = (String::new(), String::new());
+    let mut classes = false;
+    // What one part does to the types decides how another's objects are made.
+    for i in 0..rng.range(1, 4) {
+        let Kind(ty, value, writes) = rng.pick(KINDS);
+        let (declares, gives) = rng.pick(PLACES);
+        let named = |text: &str| {
+            let ends = |c: char| !c.is_alphanumeric();
+            let mut out = String::new();
+            let mut rest = text;
+            while let Some(at) = rest.find(['T', 'H']) {
+                let (before, name) = rest.split_at(at);
+                let whole = before.chars().next_back().is_none_or(ends)
+                    && name[1..].chars().next().is_none_or(ends);
+                out += before;
+                out += &name[..1];
+                out += &if whole { i.to_string() } else { String::new() };
+                rest = &name[1..];
+            }
+            (out + rest)
+                .replace("cast<", &format!("cast{i}<"))
+                .replace("given(", &format!("given{i}("))
         };
-        out += "\nconsole.log(show(s), show(v));\n";
+        classes |= *ty == "C";
+        decls += &format!("type T{i} = {};\n{}", ty.replace('@', N), named(declares));
+        body += &format!("  {{\n    const s: any = {value};\n");
+        for line in named(gives).lines() {
+            body += &format!("    {line}\n");
+        }
+        body += "    console.log(show(s), show(v));\n";
+        for _ in 0..rng.range(1, 4) {
+            let write = rng.pick(writes);
+            // (`!` is for the typed name alone.)
+            let write = match rng.chance(50) {
+                true => write.replace('V', "v"),
+                false => write.replace("!.", ".").replace('V', "s"),
+            };
+            body += &format!("    {write}\n    console.log(show(s), show(v));\n");
+        }
+        body += "  }\n";
     }
-    out
+    let class = if classes { "class C { n = 1; }\n" } else { "" };
+    format!(
+        "// Generated by difftest --casts (seed {seed}).\n{SHOW}{class}{decls}function main(): void {{\n{body}}}\n"
+    )
 }
 
 #[cfg(test)]
@@ -117,11 +214,12 @@ mod tests {
     fn every_kind_and_place_is_reached() {
         let programs: Vec<String> = (0..4000).map(program).collect();
         for Kind(ty, ..) in KINDS {
-            let ty = format!("type T = {};\n", ty.replace('@', N));
+            let ty = format!("= {};\n", ty.replace('@', N));
             assert!(programs.iter().any(|p| p.contains(&ty)), "{ty}");
         }
-        for (_, gives) in PLACES {
-            assert!(programs.iter().any(|p| p.contains(gives)), "{gives}");
+        for (declares, _) in PLACES.iter().filter(|p| !p.0.is_empty()) {
+            let start = &declares[..7];
+            assert!(programs.iter().any(|p| p.contains(start)), "{start}");
         }
         assert!(!programs.iter().any(|p| p.contains('@')));
     }

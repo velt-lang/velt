@@ -37,10 +37,15 @@ use crate::record_cast_views::UnseenCasts;
 pub(super) struct Tested {
     /// The pair looked at may have such writes.
     pub on: bool,
+    /// Only what an array, a tuple, a record or a type parameter's cast holds is converted so.
+    pub held: bool,
     /// Those of the pair looked at.
     here: Vec<(TyId, TyId, String)>,
     /// Those of the accepted ones.
     found: Vec<(TyId, TyId, String)>,
+    /// The types of the objects of `found` with the field that a write names which doesn't fit.
+    unfit: Vec<(TyId, String)>,
+    unfit_here: Vec<(TyId, String)>,
     /// What was asked of the casts (`Ctx::casts_unseen`), and the casts that stay copies.
     pub(super) casts: UnseenCasts,
     copies: Vec<(Span, TyId)>,
@@ -55,6 +60,11 @@ impl Tested {
             self.note(pair, name);
         }
         tested
+    }
+
+    /// The write that [`Self::takes`] takes is of a value the object, of type `from`, can't hold.
+    pub(super) fn unfit(&mut self, from: TyId, name: &str) {
+        self.unfit_here.push((from, name.to_string()));
     }
 
     /// Notes field `name` of a view of `pair`.
@@ -74,15 +84,32 @@ impl Tested {
 
     /// The pair is looked at: a view, or not.
     pub(super) fn end(&mut self, accepted: bool) {
-        self.on = false;
-        let here = std::mem::take(&mut self.here);
+        (self.on, self.held) = (false, false);
+        let (here, unfit) = (
+            std::mem::take(&mut self.here),
+            std::mem::take(&mut self.unfit_here),
+        );
         if accepted {
             self.found.extend(here);
+            self.unfit.extend(unfit);
         }
     }
 }
 
 impl Tested {
+    /// The names of the fields of accepted pairs that a write names which the object, a plain one, can't
+    /// hold.
+    pub(super) fn unfit_names(&self, cx: &Ctx) -> Vec<String> {
+        let mut out = vec![];
+        for (from, name) in &self.unfit {
+            let plain = cx.view_object(*from) && !cx.view_class(*from) && !cx.literal_struct(*from);
+            if plain && !out.contains(name) {
+                out.push(name.clone());
+            }
+        }
+        out
+    }
+
     /// The writes of the accepted pairs, once all are looked at.
     pub(super) fn all(mut self) -> Vec<(TyId, TyId, String)> {
         self.found.sort_unstable();
@@ -159,9 +186,16 @@ impl Ctx<'_> {
         uses: &Uses,
         known: &mut Known,
     ) -> bool {
-        let casts = &self.object_impls.views.casts_from;
+        let views = &self.object_impls.views;
         let cast = |&(f, t): &(Option<TyId>, TyId)| t == to && f.is_none_or(|f| f == from);
-        if !casts.iter().any(cast) || !self.view_object(to) {
+        // (`const v: T = s` is one of an object given without a cast.)
+        let given = |g: &(TyId, Span)| g.0 == to && g.1 != Span::DUMMY;
+        let cast = views.casts_from.iter().any(cast) || views.given.iter().any(given);
+        // What an array, a tuple or a record holds is seen there again; so may what a type parameter's
+        // cast converts be, or a call through an `any` (`Views::given` at no place).
+        let held = views.elements.contains(&to)
+            || !cast && (views.generic || views.given.iter().any(|g| g.0 == to));
+        if !(cast || held) || !self.view_object(to) {
             return false;
         }
         let fields = self.view_fields(to).unwrap_or_default();
@@ -171,102 +205,19 @@ impl Ctx<'_> {
                 return false;
             }
         }
+        if !cast {
+            known.tested.held = true;
+            return true;
+        }
         let found = self.casts_unseen(to, &uses.by_name(), &mut known.tested.casts);
         let copies = found.unseen.into_iter().map(|at| (at, to));
         known.tested.copies.extend(copies);
         found.seen
     }
 
-    /// The pairs of an object's type (of `sources`) and one that dynamic values are converted to (`casts`,
-    /// and those given, a union's members and elements), that are no view of `found` and whose copy
-    /// would lose a write: the program writes to an object of one of the two, or to one within, and may
-    /// look at the other after.
-    pub(super) fn lost_copies(
-        &mut self,
-        (casts, sources): (&[TyId], &[TyId]),
-        found: &FxHashSet<(TyId, TyId)>,
-        (uses, known): (&Uses, &mut Known),
-    ) -> Vec<(TyId, TyId)> {
-        let views = &self.object_impls.views;
-        // (An element's index, `o.list[i] = v`, is no key of an object.)
-        let keys = views.unknown_keys;
-        let writes: Vec<_> = (uses.by_name().into_iter())
-            .filter(|w| keys || w.0.is_some() || !w.1.is_empty())
-            .collect();
-        if writes.is_empty() {
-            return vec![];
-        }
-        let mut to: Vec<TyId> = casts.to_vec();
-        to.extend(views.given.iter().map(|g| g.0));
-        to.extend(views.members.iter().chain(&views.elements));
-        to.sort_unstable();
-        to.dedup();
-        let mut out = vec![];
-        for t in to {
-            let t = self.view_core(t);
-            if !self.view_object(t) || self.declared_by_std(t) {
-                continue;
-            }
-            for &s in sources {
-                let s = self.view_core(s);
-                let object = self.view_object(s) || self.view_class(s);
-                if object
-                    && !found.contains(&(s, t))
-                    && self.may_be(s, t)
-                    && self.shares_field(s, t)
-                    && !self.one_type(s, t)
-                    && self.copy_written((s, t), &writes, 0)
-                    && self.copy_seen((s, t), &writes, known)
-                {
-                    out.push((s, t));
-                }
-            }
-        }
-        out.sort_unstable();
-        out.dedup();
-        out
-    }
-
-    /// Does the program write to a field of an object of one of the two types, or of an object in a field
-    /// of it that would be copied with it? What is in an array, a tuple, a map or a record is seen
-    /// through a view of that one.
-    fn copy_written(
-        &mut self,
-        (from, to): (TyId, TyId),
-        writes: &[(Option<TyId>, String)],
-        depth: u32,
-    ) -> bool {
-        if (writes.iter()).any(|(at, name)| {
-            self.written_at(from, *at, name) || self.written_at(to, *at, name)
-        }) {
-            return true;
-        }
-        let (Some(have), Some(want)) = (self.view_fields(from), self.view_fields(to)) else {
-            return true;
-        };
-        for (name, w, _) in want {
-            let Some(&(_, h, _)) = have.iter().find(|h| h.0 == name) else {
-                continue;
-            };
-            let (h, w) = (self.view_core(h), self.view_core(w));
-            let copied = self.view_object(h) && self.view_object(w) && !self.one_type(h, w);
-            if copied && (depth > 4 || self.copy_written((h, w), writes, depth + 1)) {
-                return true;
-            }
-        }
-        false
-    }
-
-    /// May the program look at an object of type `from` again after its conversion to `to`?
-    fn copy_seen(
-        &mut self,
-        (from, to): (TyId, TyId),
-        writes: &[(Option<TyId>, String)],
-        known: &mut Known,
-    ) -> bool {
-        let casts = &self.object_impls.views.casts_from;
-        let cast = |&(f, t): &(Option<TyId>, TyId)| t == to && f.is_none_or(|f| f == from);
-        !casts.iter().any(cast) || self.casts_unseen(to, writes, &mut known.tested.casts).seen
+    /// Does the program delete a property `name` of whatever type?
+    pub(super) fn deletes_name(&self, name: &str) -> bool {
+        (self.object_impls.views.deleted.iter()).any(|(_, n)| n == name)
     }
 
     /// The casts of an object that nothing else sees, to a type whose views test a write, stay

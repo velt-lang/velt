@@ -241,7 +241,7 @@ pub(crate) fn erase(
     for (s, t) in (views.accepted.iter_mut()).chain(&mut views.literal_pairs) {
         (*s, *t) = (e(*s), e(*t));
     }
-    for (s, t) in (views.unkept.iter_mut()).chain(&mut views.uncopied_casts) {
+    for (s, t) in views.unkept.iter_mut() {
         (*s, *t) = (e(*s), e(*t));
     }
     for (s, t, _) in views.tested.iter_mut() {

@@ -113,7 +113,7 @@ impl Ctx<'_> {
     }
 
     /// Does an object of type `t` keep a key its type lacks?
-    pub(super) fn keeps_added(&self, t: TyId) -> bool {
+    pub(crate) fn keeps_added(&self, t: TyId) -> bool {
         match *self.ty.kind(t) {
             TyKind::Adt(d, _) => {
                 crate::extra_keys::keeps(self, d) || crate::extra_keys::class_keeps(self, d)
@@ -122,7 +122,8 @@ impl Ctx<'_> {
         }
     }
 
-    /// Those of the objects of the accepted `pairs` that a write through a view adds a field to.
+    /// Those of the objects of the accepted `pairs` that a write through a view adds a field to, or one
+    /// through an `any`, which the view may have become.
     pub(super) fn extended_by(
         &mut self,
         pairs: &[(TyId, TyId)],
@@ -138,7 +139,10 @@ impl Ctx<'_> {
             let missing: Vec<&str> = (fits.iter().filter(|f| matches!(f.2, Fit::Missing { .. })))
                 .map(|f| f.0.as_str())
                 .collect();
-            if self.writes_one(to, &missing, uses, true) {
+            let dynamic = self.object_impls.views.added_keys.clone();
+            let lacks = |n: &String| !n.is_empty() && !self.has_field(from, n);
+            let through_any = dynamic.iter().any(lacks) && self.keeps_added(from);
+            if through_any || self.writes_one(to, &missing, uses, true) {
                 found.insert(from);
                 out.push(from);
             }

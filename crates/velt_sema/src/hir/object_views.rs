@@ -24,9 +24,6 @@ pub struct ObjectViews {
     pub uncopied: Vec<TyId>,
     /// The same of the parts read through a view: no object of type `.0` is copied to `.1` there.
     pub unkept: Vec<(TyId, TyId)>,
-    /// The same of each conversion the program writes: an object of type `.0` that becomes no view at
-    /// `.1` is not copied, as the program writes to one of the two and may look at the other.
-    pub uncopied_casts: Vec<(TyId, TyId)>,
     /// The object types of `Program::extra_keys` that a write through a view adds a key to, or whose
     /// objects a spread reads or makes, sorted: these keep the keys in a program with proxies too.
     pub extended: Vec<DefId>,
