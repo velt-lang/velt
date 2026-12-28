@@ -14,7 +14,10 @@
 //! and shared for the statement, so a closure the callee runs cannot free it. A module `let`'s
 //! slot is such a cell too: every function reaches it, so the callee may replace its value.
 
-use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
+#[path = "plain_array_arg.rs"]
+mod plain_array_arg;
+
+use velt_sema::hir::{self, PassMode, TyId, TyKind};
 
 use super::boxing::ShareKind;
 use super::call::Stabilize;
@@ -149,75 +152,6 @@ impl FnLower<'_, '_> {
         let v = self.borrowed_arg(a);
         self.retain_hops = prev;
         v
-    }
-
-    /// Is `def` quiet where the one array among `args`, of a view type, is no view (`Quiet::PlainArrays`),
-    /// the others being plain values? Not where an argument after the array may replace what it is read
-    /// from, before the callee runs, nor where one is lent in place: the trap of a view may free or move
-    /// what it lies in, and a push of the callee the buffer.
-    pub(super) fn quiet_for_plain_array(&mut self, def: DefId, args: &[hir::Expr]) -> bool {
-        if self.cx.boxing.array_views.is_empty() {
-            return false;
-        }
-        let mut array = None;
-        for (i, a) in args.iter().enumerate() {
-            let ty = self.sub(a.ty);
-            if self.cx.array_view(ty) {
-                if array.replace(i).is_some() {
-                    return false;
-                }
-            } else if self.through_counted_value(ty) || self.lent_in_place(a, ty) {
-                return false;
-            }
-        }
-        let Some(i) = array else { return false };
-        if !self.cx.quiet_as(def, super::quiet::Quiet::PlainArrays) {
-            return false;
-        }
-        let later = self.later_each(args)[i];
-        let own = super::sequence::root_local(&args[i]);
-        !(later.memory || later.locals && later.only.is_none_or(|l| Some(l) == own))
-    }
-
-    /// Is `a`, a plain value of type `ty`, given to a callee by the address of the place it is in, which is
-    /// no variable of this function that stays as it is?
-    fn lent_in_place(&mut self, a: &hir::Expr, ty: TyId) -> bool {
-        matches!(self.cx.ty(ty), Ty::Agg(_)) && !self.fixed_local(a)
-    }
-
-    /// Does a value of type `ty` hold anything a call could free?
-    fn through_counted_value(&mut self, ty: TyId) -> bool {
-        self.cx.needs_drop(ty) || self.cx.counted(ty)
-    }
-
-    /// The argument `a` of a call that runs no code but the traps of a view it is given
-    /// ([`Self::quiet_for_plain_array`]): a view is shared for the call, as the trap may replace the place
-    /// it is read from. A plain array, which has elements or no view's header, costs one test.
-    pub(super) fn borrow_if_plain(&mut self, a: &hir::Expr) -> Operand {
-        let ty = self.sub(a.ty);
-        let v = self.stable_borrow_as(a, &[], false);
-        if !self.cx.array_view(ty)
-            || !(self.through_counted(a, ty) || self.in_shared_cell(a))
-            || !self.cx.counted(ty)
-            || self.dead()
-        {
-            return v;
-        }
-        let arr = Place::local(self.copy_to_temp(v, Ty::Ptr));
-        let shared = self.temp(Ty::Bool);
-        let flag = |b| Rvalue::Use(Operand::Const(Const::Bool(b), Ty::Bool));
-        self.assign(Place::local(shared), flag(false));
-        let payload = self.cx.payload_ty(ty);
-        let hdr = proj(&arr, Proj::Deref(payload));
-        let join = self.new_block();
-        self.view_asked(&hdr, join);
-        let s = self.share_value(Operand::Copy(arr.clone()), ty);
-        self.assign(arr.clone(), Rvalue::Use(s));
-        self.assign(Place::local(shared), flag(true));
-        self.goto(join);
-        self.switch_to(join);
-        self.own_flagged(arr.clone(), ty, shared);
-        Operand::Copy(arr)
     }
 
     /// The argument `a`, an object that what it is read from holds for the call
