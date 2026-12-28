@@ -209,7 +209,7 @@ fn iface_def(cx: &mut Ctx, d: DefId) -> InterfaceDef {
     let (getter_throws, setter_throws) = accessors.split_at(nf);
     let i = cx.iface(d).expect("ICE: interface info");
     InterfaceDef {
-        name: i.qual_name.clone(),
+        name: crate::iface_names::in_program(cx, d, &i.qual_name),
         generics: i.generics.len() as u32,
         fields: i
             .fields
