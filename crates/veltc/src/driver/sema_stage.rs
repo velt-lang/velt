@@ -324,6 +324,11 @@ pub(super) fn check_loaded(
             _ => None,
         };
     }
+    sess.ends &= !super::units_pay::is_large(sess, &loaded);
+    if sess.ends {
+        // Not the rest of the load, whose end writes std's snapshot.
+        std::mem::forget(std::mem::take(&mut loaded.modules));
+    }
     hir
 }
 
