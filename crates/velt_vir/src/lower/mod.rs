@@ -504,8 +504,7 @@ struct FnLower<'c, 'h> {
     scope_stores: Option<scope_stores::ScopeStores>,
     /// What names bound by reference refer to (lent_text.rs).
     refers: FxHashMap<hir::LocalId, lent_text::Refers>,
-    /// Function params of a `Work::Frozen` instance given closure literals: their code
-    /// (frozen.rs `KnownFn`).
+    /// Params of a `Work::Frozen` instance given closure literals: their code (frozen.rs `KnownFn`).
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,
     /// The variables that hold a generator a call has just made, with its function.
     made_here: FxHashMap<LocalId, (hir::DefId, Vec<TyId>)>,
