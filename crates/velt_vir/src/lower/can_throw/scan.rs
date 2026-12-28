@@ -395,19 +395,6 @@ impl<'p> Scan<'p, '_> {
         tested.iter().any(|(_, _, f)| Some(f.as_str()) == name)
     }
 
-    /// Does a `match` on a value of type `t` read the tag of the object it is a view of
-    /// (live_tags.rs)? A field of another object, which may be an accessor, or hold what is no tag.
-    fn asks_tag(&self, t: TyId) -> bool {
-        let types = &self.p.types;
-        let t = match types.kind(t) {
-            TyKind::Option(x, _) => *x,
-            _ => t,
-        };
-        !self.p.object_views.tested.is_empty()
-            && matches!(types.kind(t), TyKind::Adt(d, _)
-                if matches!(self.p.def(*d), Def::Enum(e) if e.is_union))
-    }
-
     /// What an operation on a value of type `t` may run, if that may be an array or a tuple that is a
     /// view of a proxy ([`Scan::arrays`]). Of an array of a type parameter's elements each instance says.
     fn viewed_array(&self, t: TyId) -> Option<Source> {

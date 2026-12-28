@@ -314,3 +314,26 @@ try { console.log(w.point(1), w.stone(1), w.row(1), w.maybe(1), w.stones.length)
         }
     }
 }
+
+/// A `match` on a union asks the object it is a view of only where a member has a tag that the program
+/// writes through another name.
+#[test]
+fn a_union_is_asked_only_for_a_tag_that_is_written() {
+    const UNIONS: &str = "type On = { st: \"on\"; n: number } | { st: \"off\"; n: number };
+class Point { constructor(public x: number) {} }
+class World {
+  of(v: number | Point): number { return typeof v === \"number\" ? v : v.x; }
+  on(u: On): number { return u.st === \"on\" ? u.n : 0; }
+}
+const s: any = { st: \"on\", n: 2 };
+const u = s as On;
+WRITE
+const w = new World();
+try { console.log(w.of(1), w.of(new Point(2)), w.on(u)); } catch { console.log(\"caught\"); }
+";
+    for (write, asks) in [("", false), ("s.st = \"off\";", true)] {
+        let v = lower_src(&UNIONS.replace("WRITE", write));
+        assert!(!method_throws(&v, "of"), "{write}");
+        assert_eq!(method_throws(&v, "on"), asks, "{write}");
+    }
+}

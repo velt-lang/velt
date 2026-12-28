@@ -94,4 +94,33 @@ impl Scan<'_, '_> {
             && record_views::record_value(|d| self.p.def(d), &self.p.types, r.ty).is_some();
         (self.records.is_some() && own).then_some(Source::Refused(r.ty))
     }
+
+    /// Does a `match` on a value of type `t` read the tag of the object it is a view of
+    /// (live_tags.rs)? A field of another object, which may be an accessor, or hold what is no tag.
+    /// Only of a union with a member that has a field of a name whose literals the program writes.
+    pub(super) fn asks_tag(&self, t: TyId) -> bool {
+        let p = self.p;
+        let tested = &p.object_views.tested;
+        let t = match p.types.kind(t) {
+            TyKind::Option(x, _) => *x,
+            _ => t,
+        };
+        let TyKind::Adt(d, _) = p.types.kind(t) else {
+            return false;
+        };
+        let Def::Enum(e) = p.def(*d) else {
+            return false;
+        };
+        let written = |m: TyId| match p.types.kind(m) {
+            TyKind::Adt(d, _) => match p.def(*d) {
+                Def::Adt(a) => (a.fields.iter()).any(|f| tested.iter().any(|(.., n)| *n == f.name)),
+                _ => false,
+            },
+            TyKind::Param(_) => true,
+            _ => false,
+        };
+        e.is_union
+            && !tested.is_empty()
+            && (e.variants.iter()).any(|v| v.payload.iter().any(|&m| written(m)))
+    }
 }
