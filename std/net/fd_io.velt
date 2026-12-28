@@ -210,15 +210,18 @@ export async function readString(h: u64, max: u64): Promise<IoResult<string>> {
     if (got.code !== 0) {
       return failed({ code: got.code, message: got.message }, "");
     }
-    const s = tb.enter(h);
-    if (s === 0) {
-      return failed(closed(), "");
-    }
     let bytes = got.value;
-    const carried = m.ld32(s + io.S_CARRY_LEN);
-    const word = m.ld32(s + io.S_CARRY);
-    m.st32(s + io.S_CARRY_LEN, 0);
-    tb.leave(s);
+    let carried: u32 = 0;
+    let word: u32 = 0;
+    const s = tb.enter(h);
+    // Another worker may have closed it since the read: what was read is the caller's all the same,
+    // as `read`'s.
+    if (s !== 0) {
+      carried = m.ld32(s + io.S_CARRY_LEN);
+      word = m.ld32(s + io.S_CARRY);
+      m.st32(s + io.S_CARRY_LEN, 0);
+      tb.leave(s);
+    }
     if (carried !== 0) {
       const all: u8[] = [];
       for (let i: u32 = 0; i < carried; i++) {
