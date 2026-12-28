@@ -92,6 +92,9 @@ pub(crate) struct Versions {
     pub next: Option<Version>,
     /// Why the last reload's edit isn't one of literals alone ([`Versions::edit`]).
     pub more_than_literals: Option<String>,
+    /// Why the last reload's passes that keep answers went over the whole program
+    /// ([`crate::kept_rules`]); `None`: they didn't.
+    pub over_all: Option<String>,
 }
 
 impl Default for Versions {
@@ -100,6 +103,7 @@ impl Default for Versions {
             last: Some(Version::default()),
             next: None,
             more_than_literals: None,
+            over_all: None,
         }
     }
 }
@@ -110,6 +114,12 @@ impl crate::KeptCheck {
     pub fn taken(&self) {
         let mut versions = self.versions.borrow_mut();
         versions.last = versions.next.take();
+    }
+
+    /// Why the last reload that made a program inferred the modes of the whole of it; `None`: only of
+    /// the edited functions and those they change.
+    pub fn over_the_whole_program(&self) -> Option<String> {
+        self.versions.borrow().over_all.clone()
     }
 
     /// What of the last reload's edit was more than literals, when it was asked for one of literals
