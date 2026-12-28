@@ -39,7 +39,6 @@ impl FnCx<'_, '_> {
                 self.note_deleted(None, &p.name);
             }
             _ => {
-                self.note_dynamic_write("", span);
                 let name = match key {
                     super::record::RecordKey::Index(e) => match &e.kind {
                         ast::ExprKind::Lit(ast::Lit::Str(name)) => name.as_str(),
@@ -47,6 +46,8 @@ impl FnCx<'_, '_> {
                     },
                     _ => "",
                 };
+                // (No name: a key known only at run time.)
+                self.note_dynamic_write(name, span);
                 self.note_deleted(None, name);
             }
         }

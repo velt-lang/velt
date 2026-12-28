@@ -576,6 +576,10 @@ const DELETES: &str = "interface Q {
 }
 type O = { h: { on: boolean; at: { url: string } }; x: number };
 const made = (): O => ({ h: { on: true, at: { url: \"/\" } }, x: 1 });
+class Inner { on = true; }
+class Other { on = true; off(): void { this.on = false; } }
+interface Whole { h: Inner; x?: number }
+interface Part { h: { on: boolean }; x?: number }
 const kept: O[] = [];
 function keep(o: O): void {
   kept.push(o);
@@ -648,6 +652,25 @@ const DELETED_THEN_SEEN: &[(&str, &str, &str)] = &[
         "undefined true",
         "const o = made(); const c = o as unknown as Q; delete c.x; return `${c.x} ${o.h.on}`;",
     ),
+    (
+        "an instance within, beside another class",
+        "false false false",
+        "const o = { h: new Inner(), x: 1 }; const c = o as unknown as Whole; \
+         const other = new Other(); other.off(); c.h.on = false; delete c.x; \
+         return `${o.h.on} ${c.h.on} ${other.on}`;",
+    ),
+    (
+        "an instance within, written to by its own name",
+        "false false",
+        "const o = { h: new Inner(), x: 1 }; const c = o as unknown as Part; delete c.x; \
+         o.h.on = false; return `${c.h.on} ${o.h.on}`;",
+    ),
+    (
+        "an instance within, seen as an object",
+        "false false",
+        "const o = { h: new Inner(), x: 1 }; const c = o as unknown as Part; c.h.on = false; \
+         delete c.x; return `${o.h.on} ${c.h.on}`;",
+    ),
 ];
 
 /// Such a cast is a copy only where no later look tells: else it is the object, which either says what
@@ -669,7 +692,10 @@ fn a_look_after_a_delete_through_a_cast_says_what_javascript_says_or_stops() {
         let stopped = !ran && out.is_empty() && err.contains("TypeError: ");
         assert!(stopped || ran && out == *right, "{name}: {out:?} {err}");
         // Nothing else has these.
-        let must = matches!(*name, "only the cast" | "an inner object");
+        let must = matches!(
+            *name,
+            "only the cast" | "an inner object" | "an instance within, beside another class"
+        );
         assert!(!must || ran, "{name} stopped: {err}");
     }
 }

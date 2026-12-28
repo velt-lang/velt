@@ -1,7 +1,6 @@
-// A write to a key the source has only a getter for stops (#5360): the converted object is another object
-// than its source, so the accessor can't run for it, and the key is no plain one to add.
-// The program's `delete` through an `any` makes it a copy: without one it is the object itself
-// (#5908, `any_given_views`).
+// A write through an `any` to a key that the object's class has only a getter for is JavaScript's
+// `TypeError` (#5360): an object given as another type is the object itself, also where the program
+// deletes a key through an `any` (#7852).
 
 type P = { n: number };
 

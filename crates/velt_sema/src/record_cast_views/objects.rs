@@ -10,6 +10,7 @@ use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::fresh_returns::fresh_callees;
+use crate::hir::UseMode;
 use crate::hir::{
     Callee, Conversion, Def, DefId, Expr, ExprKind as E, Intrinsic as I, Lit, LocalId, Pat,
     PatKind, Stmt, StmtKind as S, TyId, TyKind,
@@ -106,6 +107,8 @@ struct Walk<'a, 'm> {
     /// expression itself: two uses made of one in the source (`o ?? x`) have one span.
     callees: FxHashSet<*const Expr>,
     passes: FxHashMap<*const Expr, Look>,
+    /// The places assigned to, by the expression as well.
+    targets: FxHashSet<*const Expr>,
 }
 
 impl Ctx<'_> {
@@ -116,6 +119,7 @@ impl Ctx<'_> {
             out: Objects::default(),
             callees: FxHashSet::default(),
             passes: FxHashMap::default(),
+            targets: FxHashSet::default(),
         };
         for i in 0..self.defs.len() {
             let d = DefId(i as u32);
@@ -466,15 +470,20 @@ impl Visit for Walk<'_, '_> {
                 self.out.values.insert(Callable::Global(*d));
             }
             E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
+                self.targets.insert(std::ptr::from_ref(&**place));
                 if let E::Field { base, .. } = &place.kind {
                     if self.cx.plain_value(place.ty) {
                         self.passes(base, Look::Then);
                     }
                 }
             }
-            E::Field { base, index, .. } if self.cx.plain_value(e.ty) => {
+            E::Field { base, index, mode } if self.cx.plain_value(e.ty) => {
                 let known = self.passes.contains_key(&std::ptr::from_ref(&**base));
-                if let Some((root, path)) = self.field_path(e).filter(|_| !known) {
+                // Not one that is written to: a class's instance on the way takes it, and the writes
+                // that are listed name none of those.
+                let read =
+                    *mode != UseMode::BorrowMut && !self.targets.contains(&std::ptr::from_ref(e));
+                if let Some((root, path)) = self.field_path(e).filter(|_| read && !known) {
                     self.passes(root, Look::Path(path));
                 }
                 let name = self.field(base.ty, *index).filter(|_| !known);

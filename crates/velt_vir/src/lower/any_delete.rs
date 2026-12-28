@@ -33,6 +33,11 @@ const DEL_UNSUPPORTED: i128 = 2;
 /// A property of a fixed shape, which stays.
 const DEL_FIXED: i128 = 3;
 
+/// After the name of a field that a `delete` can't take off its object.
+const FIXED_AFTER: &str =
+    "' of this object: its type always has the property. Assign `undefined` to it \
+                           where its type allows that, or keep such properties in a `Record`";
+
 impl FnLower<'_, '_> {
     /// `AnyDelete`: `delete o[k]` with a string key on a value that is not a proxy; `refuses`:
     /// `false` for a property of a fixed shape, in place of the `TypeError`.
@@ -58,7 +63,7 @@ impl FnLower<'_, '_> {
             return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
         }
         let ka = self.addr(kp);
-        let st = self.any_slot(desc, SLOT_DELETE, vec![data, ka], vec![Ty::Ptr; 2]);
+        let st = self.any_slot(desc, SLOT_DELETE, vec![data, ka.clone()], vec![Ty::Ptr; 2]);
         let bad = self.rvalue_temp(
             Ty::Bool,
             match refuses {
@@ -69,6 +74,17 @@ impl FnLower<'_, '_> {
         let (no, ok) = (self.new_block(), self.new_block());
         self.branch(bad, no, ok);
         self.switch_to(no);
+        if !refuses {
+            // A field of the object's type, which its objects always have: which, and the way out.
+            let fixed = Rvalue::Binary(BinOp::Eq, st.clone(), cint(DEL_FIXED, Ty::U8));
+            let fixed = self.rvalue_temp(Ty::Bool, fixed);
+            let (kept, other) = (self.new_block(), self.new_block());
+            self.branch(fixed, kept, other);
+            self.switch_to(kept);
+            self.panic_with_key("TypeError: cannot delete '", &ka, FIXED_AFTER);
+            self.terminate(Terminator::Unreachable);
+            self.switch_to(other);
+        }
         self.panic_msg(
             "TypeError: deleting a property of this value through `any` is not supported yet (#823)",
         );

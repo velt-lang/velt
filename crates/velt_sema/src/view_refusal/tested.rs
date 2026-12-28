@@ -45,6 +45,8 @@ pub(super) struct Tested {
     unfit: Vec<(TyId, String)>,
     unfit_here: Vec<(TyId, String)>,
     /// The types of the views through which a `delete` of a field that the object can't lose stops.
+    /// Also of a pair that is no view in the end: it only lets casts whose object nothing else sees stay
+    /// copies, which is right for any type.
     deleted: FxHashSet<TyId>,
     /// The fields of literals that tell the members of a union.
     tags: FxHashSet<String>,
