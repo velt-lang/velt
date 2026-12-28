@@ -44,13 +44,13 @@ pub(super) struct Facts {
     /// once instead (locked_props.rs), so many calls of many implementations stay linear.
     pub(super) slots: Vec<(DefId, u32)>,
     /// Its edges as written, in the order written, until [`expand`] makes them `edges`.
-    written: Vec<Edge>,
+    pub(super) written: Vec<Edge>,
 }
 
 /// An edge of a body as written: a definition it runs, or the methods a call through a slot may
 /// run.
 #[derive(Clone, Copy)]
-enum Edge {
+pub(super) enum Edge {
     Def(DefId),
     /// A virtual call through slot `.1` of class `.0`.
     Virtual(DefId, u32),

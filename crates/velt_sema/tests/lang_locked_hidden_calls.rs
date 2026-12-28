@@ -463,3 +463,43 @@ function read<T>(x: any): T { return x as T; }";
         );
     }
 }
+
+/// The error names the first such conversion in the source, whichever function is checked first, and
+/// none where the callback calls the method itself.
+#[test]
+fn the_error_names_the_first_conversion_in_the_source() {
+    let program = |run: &str| {
+        format!(
+            "let calls = 0;
+class Item {{ n = 1; toString(): string {{ calls += 1; return \"i\"; }} }}
+type Seen = {{ n: number }};
+function later<T>(x: any): T {{ return x as T; }}
+function first(x: any): Seen {{ return x as Seen; }}
+function second(x: any): Seen {{ return x as Seen; }}
+function main(): void {{
+  const m = shared(new Mutex<{{ n: number }}>({{ n: 1 }}));
+  const item = new Item();
+  const s = second(item);
+  console.log(later<Seen>(item).n, first(item).n);
+  m.with((v) => {{ {run} }});
+}}
+"
+        )
+    };
+    let label = "an `any` is converted to `Seen` here";
+    let e = err_src(&program("v.n = `${s}`.length;"));
+    assert!(
+        e.contains("may use module state: it uses `calls`") && e.contains(label),
+        "{e}"
+    );
+    let at = |e: &str| {
+        let line = e.lines().find(|l| l.contains(label)).unwrap_or_default();
+        line.split(':').nth(1).map(str::to_string)
+    };
+    assert_eq!(at(&e).as_deref(), Some("4"), "{e}");
+    let e = err_src(&program("v.n = item.toString().length + s.n;"));
+    assert!(
+        e.contains("may use module state: it uses `calls`") && !e.contains(label),
+        "{e}"
+    );
+}
