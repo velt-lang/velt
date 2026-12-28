@@ -439,8 +439,9 @@ and returns. On both wasm targets `cx` is the executor in Velt's `VeltCx`, its w
   program ends too (sched_end.velt; exit code 13 when the root waits at a top-level `await`
   nothing can settle). Then `velt:turns.done(code)`. No-op once the program ended.
   A task that is always ready (a loop on `yieldNow()`) would keep the turn from ever returning, and
-  no host promise settles during a turn: while one is pending, a turn that has run for 4 ms (or for
-  4,096 steps on a host whose clock stands still meanwhile) asks for the next at once (`velt:turns.again()`) and returns. Timers fire within a turn, so a program that
+  no host promise settles during a turn: while one is pending, a turn asks for the next at once after 4 ms,
+  after 4,096 steps in which the host's clock did not go on (some stop it while a program runs), and
+  after 1,000,000 steps whatever it says (`velt:turns.again()`) and returns. Timers fire within a turn, so a program that
   waits for no host promise has none of this.
 - `void velt_settle(u32 id)` (export, std's): host promise `id` settled: wake the task its leaf
   registered (none if the leaf is gone), then a turn.
