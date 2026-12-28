@@ -1,0 +1,6 @@
+const c: { o: { n: number } | string } = { o: { n: 1 } };
+if (typeof c.o !== "string") {
+    const o = c.o;
+    o.n = 7;
+}
+console.log(c.o);
