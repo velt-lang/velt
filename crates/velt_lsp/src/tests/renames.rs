@@ -556,6 +556,47 @@ fn the_function_a_program_starts_with_keeps_its_name() {
     let files = [("renames_main.velt", src)];
     refused(&files, "main()", "start", "starts with");
     refused(&files, "other() {", "main", "starts with");
+    let called = "function main() { console.log(7); }\nexport function again() { main(); }\n";
+    let files = [("renames_main.velt", called)];
+    refused(&files, "main() {", "start", "starts with");
+    refused(&files, "main(); }", "start", "starts with");
+    // A script starts with its first statement.
+    let script = "function main() { console.log(7); }\nmain();\n";
+    gives(
+        script,
+        &["main() {", "main();"],
+        "start",
+        &script.replace("main", "start"),
+    );
+}
+
+/// A program with errors can be renamed in: they are the same ones after it, with the new name in them.
+#[test]
+fn an_error_that_was_there_stays_one() {
+    let src =
+        "function main() { const one = 1; const s: string = one; console.log(one, two, s); }\n";
+    let mut client = Client::start();
+    let doc = uri("renames_errors.velt");
+    client.open(&doc, src);
+    assert_eq!(
+        client.diagnostics(&doc)["diagnostics"]
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+    let (line, col) = pos_of(src, "one = 1", 0);
+    let mut params = at(&doc, line, col);
+    params["newName"] = json!("three");
+    let edit = client.request("textDocument/rename", params.clone());
+    let after = applied(src, &edit["changes"][doc.as_str()]);
+    assert_eq!(after, src.replace("one", "three"));
+    // To the name that is missing: one error less, and another program.
+    params["newName"] = json!("two");
+    assert!(client
+        .request_raw("textDocument/rename", params)
+        .response_result
+        .is_err());
+    client.shutdown();
 }
 
 /// The names in a function type and in a tuple's say nothing, and are in no one's way.
@@ -652,7 +693,10 @@ fn wrong_edits_do_not_pass_the_check() {
     let all = ["one = 1", "one, two"];
     assert_eq!(passes(&edits(&all, "three"), "three"), Ok(()));
     let left_out = passes(&edits(&all[..1], "three"), "three").unwrap_err();
-    assert!(left_out.contains("would have an error"), "{left_out}");
+    assert!(
+        left_out.contains("would have a new diagnostic"),
+        "{left_out}"
+    );
     let hidden = passes(&edits(&all, "two"), "two").unwrap_err();
     assert!(hidden.contains("would mean something else"), "{hidden}");
 }

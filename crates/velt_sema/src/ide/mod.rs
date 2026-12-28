@@ -283,7 +283,10 @@ impl Analysis {
 
     /// The definition the name at `offset` of `file` denotes (a use or the declaration itself).
     pub fn def_at(&self, file: FileId, offset: u32) -> Option<DefRef> {
-        innermost(self.refs.iter(), file, offset).cloned()
+        // Not the function the parser makes of a script's statements, whose name is empty and stands
+        // where the first of them begins, perhaps with a name.
+        let written = self.refs.iter().filter(|(s, _)| s.lo < s.hi);
+        innermost(written, file, offset).cloned()
     }
 
     /// The definition the name whose span is exactly `span` denotes (a use or the declaration

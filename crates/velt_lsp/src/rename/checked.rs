@@ -36,16 +36,36 @@ pub fn is_right(
     let to = |(path, lo): Place<'_>| moves.get(path).map_or(lo, |m| m.to(lo, Role::Own));
     let edit_at = |(path, lo): Place<'_>| moves.get(path).and_then(|m| m.edit_at(lo));
 
+    // A message may name what is renamed.
+    let mut names: BTreeSet<&str> = edits.iter().map(|(at, _)| before.snippet(*at)).collect();
+    names.insert(new);
+    let unnamed = |message: &str| {
+        let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+        let words = message.split_inclusive(|c| !is_word(c));
+        let parts = words.map(|part| {
+            let word = part.trim_end_matches(|c| !is_word(c));
+            match names.contains(word) {
+                true => format!("•{}", &part[word.len()..]),
+                false => part.to_string(),
+            }
+        });
+        parts.collect::<String>()
+    };
     let mut known: BTreeMap<_, usize> = BTreeMap::new();
-    for (severity, (path, lo), _) in said(before) {
-        *known.entry((severity, path, to((path, lo)))).or_default() += 1;
+    for (severity, (path, lo), message) in said(before) {
+        let at = to((path, lo));
+        *known
+            .entry((severity, path, at, unnamed(message)))
+            .or_default() += 1;
     }
     for (severity, (path, lo), message) in said(&after) {
-        let left = known.get_mut(&(severity, path, lo)).filter(|n| **n > 0);
+        let left = known
+            .get_mut(&(severity, path, lo, unnamed(message)))
+            .filter(|n| **n > 0);
         let Some(left) = left else {
             let file = path.file_name().unwrap_or_default().display();
             return Err(format!(
-                "with the name `{new}` {file} would have an error: {message}"
+                "with the name `{new}` {file} would have a new diagnostic: {message}"
             ));
         };
         *left -= 1;

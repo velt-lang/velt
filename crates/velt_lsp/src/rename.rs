@@ -290,21 +290,18 @@ impl<'a> Renamed<'a> {
         self.places(m).members.contains_key(&at)
     }
 
-    /// Refuses the name of the function a program starts with, which is one by its name alone.
+    /// Refuses the name of the function a program starts with, which is one by its name alone, whatever
+    /// calls it. In a script, whose statements the parser makes the start, `main` is a name like others.
     fn starts_nothing(&self, new: &str) -> Result<(), String> {
-        let items = &self.analysis.modules[self.def.module].ast.items;
-        let function = items.iter().find(|item| match &item.kind {
-            I::Function(f) => f.sig.name.span == self.def.span,
-            _ => false,
-        });
-        let Some(function) = function else {
-            return Ok(());
-        };
-        let own = |s: &Span| {
-            s.file == self.def.span.file && function.span.lo <= s.lo && s.hi <= function.span.hi
-        };
-        // (One that is called is a function like others.)
-        match new == "main" || self.name == "main" && self.refs.iter().all(own) {
+        let mut functions = (self.analysis.modules[self.def.module].ast.items.iter()).filter_map(
+            |item| match &item.kind {
+                I::Function(f) => Some(&f.sig.name),
+                _ => None,
+            },
+        );
+        let is_script = functions.clone().any(velt_syntax::is_script_main);
+        let is_function = functions.any(|name| name.span == self.def.span);
+        match !is_script && is_function && (new == "main" || self.name == "main") {
             true => Err("a program starts with the function `main`".into()),
             false => Ok(()),
         }
