@@ -742,7 +742,7 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         let is = |h: &str| cx.prelude_fn(h) == Some(*d);
         let mut float = velt_common::std_hooks::on_demand(velt_common::std_hooks::ON_DEMAND_FLOAT);
         cx.lazy.record_hooks && super::super::RECORD_HOOKS.iter().any(|h| is(h))
-            || cx.lazy.float_text && float.any(|h| is(&h))
+            || cx.lazy.float_text && float.any(is)
     };
     let waiting: Vec<DefId> = (cx.lazy.live.waiting.iter())
         .filter(|d| !needed(cx, d))

@@ -765,7 +765,7 @@ fn hook_entries() -> &'static std::collections::HashMap<String, String> {
     ENTRIES.get_or_init(|| {
         (HOOKS.iter())
             .filter(|h| h.prebuilt)
-            .map(|h| (crate::mangle::mangle(&h.qualified()), prebuilt::symbol(h)))
+            .map(|h| (crate::mangle::mangle(h.qualified()), prebuilt::symbol(h)))
             .collect()
     })
 }

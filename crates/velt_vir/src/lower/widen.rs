@@ -463,7 +463,7 @@ impl FnLower<'_, '_> {
         }
         let hook = self
             .cx
-            .std_hook_if_loaded(&HOOKS[hook_index::thrown_error].qualified())?;
+            .std_hook_if_loaded(HOOKS[hook_index::thrown_error].qualified())?;
         // What the check notes of the live set, not the set itself: that is given to lowering for its
         // assertions alone (`assert_live`), by a compiler that makes them.
         let thrown = self.cx.std_used(super::thrown_value::WRAPS);

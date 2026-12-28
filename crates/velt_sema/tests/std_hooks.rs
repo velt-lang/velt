@@ -477,7 +477,7 @@ fn wrong_hooks(p: &Program) -> Vec<String> {
     let mut wrong = vec![];
     for h in HOOKS {
         let q = h.qualified();
-        if let Some(why) = differs(p, &q, &h.sig) {
+        if let Some(why) = differs(p, q, &h.sig) {
             wrong.push(format!("{}: `{q}` is not `{}`: {why}", h.name, h.sig));
         }
     }

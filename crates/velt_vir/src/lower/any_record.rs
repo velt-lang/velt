@@ -212,7 +212,7 @@ impl FnLower<'_, '_> {
         let &(_, constant) = (hir.symbol_members().all(o).iter()).find(|(n, _)| n == name)?;
         let hook =
             &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_symbol_get];
-        self.cx.std_hook_if_loaded(&hook.qualified())?;
+        self.cx.std_hook_if_loaded(hook.qualified())?;
         let (_, v) = self.prelude_record(rec)?;
         let symbol_ty = self.cx.intern(TyKind::Symbol);
         let symbol = self.expr(&hir::Expr {
@@ -478,7 +478,7 @@ impl FnLower<'_, '_> {
     ) -> Option<(TyId, vir::BlockId)> {
         let hook =
             &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_defined_get];
-        self.cx.std_hook_if_loaded(&hook.qualified())?;
+        self.cx.std_hook_if_loaded(hook.qualified())?;
         let (k, v) = self.prelude_record(ty)?;
         if !matches!(self.cx.kind(k), TyKind::Str) {
             return None;
@@ -497,7 +497,7 @@ impl FnLower<'_, '_> {
         self.prelude_record(ty)?;
         let hook =
             &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_defined_get];
-        if self.cx.std_hook_if_loaded(&hook.qualified()).is_some() {
+        if self.cx.std_hook_if_loaded(hook.qualified()).is_some() {
             return None;
         }
         self.record_get_ready(ty)

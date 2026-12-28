@@ -167,10 +167,10 @@ impl Ctx<'_> {
     /// either: it is refused, `Ctx::std_missed`.)
     pub(crate) fn hook_fn(&mut self, hook: &'static Hook, span: Span) -> Option<DefId> {
         let qualified = hook.qualified();
-        if self.loads_std() && self.std_def(&qualified).is_none() {
-            self.demand_std(&hook.module());
+        if self.loads_std() && self.std_def(qualified).is_none() {
+            self.demand_std(hook.module());
         }
-        match self.std_def(&qualified) {
+        match self.std_def(qualified) {
             Some(Item::Def(d)) if self.try_fn(d).is_some() => Some(d),
             _ => {
                 // A refused demand throws this check away: the next has the module up front.

@@ -40,6 +40,8 @@ struct Kept {
     /// What the scans depend on beside their bodies ([`DefTable::kept_for`]).
     key: Key,
     scans: Vec<Option<Rc<Scan>>>,
+    /// The scan of every body that holds nothing.
+    nothing: Rc<Scan>,
 }
 
 /// EXPERIMENT (#2943 M2): the encoded entries of a table read from a unit, each decoded on its
@@ -221,8 +223,13 @@ impl<T> DefTable<T> {
         if let Some(Some(s)) = self.kept.borrow().scans.get(i) {
             return Some(s.clone());
         }
-        let s = Rc::new(scan(self.at(i))?);
-        let scans = &mut self.kept.borrow_mut().scans;
+        let s = scan(self.at(i))?;
+        let mut kept = self.kept.borrow_mut();
+        let s = match s.is_empty() {
+            true => kept.nothing.clone(),
+            false => Rc::new(s),
+        };
+        let scans = &mut kept.scans;
         if scans.len() <= i {
             scans.resize(self.items.len(), None);
         }

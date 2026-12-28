@@ -217,7 +217,7 @@ fn every_hook_s_module_is_loaded_up_front_or_may_be_demanded() {
     assert!(diags.is_empty(), "{diags:?}");
     let mut have: BTreeSet<String> = l.modules.iter().map(|m| m.path.clone()).collect();
     let hooks: BTreeSet<String> = (velt_common::std_hooks::HOOKS.iter())
-        .map(|h| h.module())
+        .map(|h| h.module().to_string())
         .collect();
     let mut demanded = 0;
     for path in hooks {

@@ -369,8 +369,8 @@ fn demand_hooks(cx: &mut Ctx) -> bool {
         if super::hook_stubs::declared_lowered(cx, h) || crate::std_known::unneeded(cx, h) {
             continue;
         }
-        cx.demand_std(&h.module());
-        if let Some(crate::ctx::Item::Def(d)) = cx.std_def(&h.qualified()) {
+        cx.demand_std(h.module());
+        if let Some(crate::ctx::Item::Def(d)) = cx.std_def(h.qualified()) {
             marked = true;
             mark(cx, d);
         }

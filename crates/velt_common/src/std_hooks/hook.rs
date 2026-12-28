@@ -17,6 +17,9 @@ pub struct Hook {
     pub module_entry: &'static str,
     /// Its name in that module (`f64ToString`; `ArrayView` for a class).
     pub item: &'static str,
+    /// [`Hook::qualified`]: written when the compiler is built, as each check asks for every hook's
+    /// name (sema's `seed_hooks`).
+    pub(super) qualified: &'static str,
     /// Its signature ([`crate::hook_sig`]).
     pub sig: Sig,
     /// Lowering, the optimizer or a backend calls it by name.
@@ -47,32 +50,14 @@ pub struct Hook {
 
 impl Hook {
     /// The canonical path of the module that defines it: `std/lang/hooks/number`.
-    pub fn module(&self) -> String {
-        self.module_with(0)
+    pub const fn module(&self) -> &'static str {
+        let end = self.qualified.len() - self.item.len() - "::".len();
+        self.qualified.split_at(end).0
     }
 
     /// The qualified name: `std/lang/hooks/number::f64ToString`.
-    pub fn qualified(&self) -> String {
-        let mut s = self.module_with(2 + self.item.len());
-        s.push_str("::");
-        s.push_str(self.item);
-        s
-    }
-
-    /// [`Hook::module`] with room for `more` bytes after it. Built without `format!`: sema asks
-    /// for every hook's name in each check (`seed_hooks`), and formatting was most of that.
-    fn module_with(&self, more: usize) -> String {
-        let rel = crate::std_modules::rel(self.module_entry).unwrap_or_else(|| {
-            panic!(
-                "ICE: hook module `{}` is not a std module",
-                self.module_entry
-            )
-        });
-        let prefix = crate::std_modules::CANONICAL_PREFIX;
-        let mut s = String::with_capacity(prefix.len() + rel.len() + more);
-        s.push_str(prefix);
-        s.push_str(rel);
-        s
+    pub const fn qualified(&self) -> &'static str {
+        self.qualified
     }
 }
 
@@ -138,6 +123,8 @@ macro_rules! hooks {
             name: stringify!($name),
             module_entry: stringify!($module),
             item: $item,
+            // `std_item!`, by the name in scope: a macro another one made has no path in its crate.
+            qualified: concat!("std/", std_rel!($module), "::", $item),
             sig: $crate::hook_sig!($kind $(($($sig)*))?),
             lowered: hooks!(@lowered $($flag $(($($arg)*))?)*),
             fallback: hooks!(@fallback $($flag $(($($arg)*))?)*),

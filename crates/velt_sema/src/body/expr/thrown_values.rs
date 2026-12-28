@@ -378,7 +378,7 @@ impl FnCx<'_, '_> {
     /// Is `obj` a caught error tested for a generic class (`caught_generic`)?
     pub(super) fn is_generic_instance(&self, obj: &hir::Expr) -> bool {
         let inside = match crate::throws::common::common().rules {
-            true => self.cx.prelude_fn(&HOOKS[ix::thrown_inside].qualified()),
+            true => self.cx.prelude_fn(HOOKS[ix::thrown_inside].qualified()),
             false => return false,
         };
         // The caught error is shared into the call.
