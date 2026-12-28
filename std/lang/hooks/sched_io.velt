@@ -308,12 +308,7 @@ function wait(b: usize, timeoutMs: i64, parkWord: usize, wakes: usize): void {
   const n = r.wait(rb, timeoutMs);
   if (ha.HOST_WAITS && parkWord !== 0 && ha.away()) {
     // Worker 0 of a JS host: still parked, in the host's event loop (host_away.velt).
-    if (shared) {
-      m.store32(b + IO_RLOCK, 0);
-    }
-    return;
-  }
-  if (parkWord !== 0) {
+  } else if (parkWord !== 0) {
     m.store32(parkWord, 0);
     m.incOrdered(wakes);
   }

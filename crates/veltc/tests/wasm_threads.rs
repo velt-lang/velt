@@ -24,6 +24,8 @@ fn module(name: &str, flags: &[&str]) -> Option<PathBuf> {
         return None;
     }
     let root = wasm_tools::root();
+    // The runtime of the one-thread builds serves these too.
+    wasm_tools::build_runtime(&root, "wasm32-unknown-unknown");
     let dir = work_dir::work_dir(&root, "wasm-threads").join(format!(
         "{name}{}-{}",
         flags.concat(),
@@ -31,13 +33,13 @@ fn module(name: &str, flags: &[&str]) -> Option<PathBuf> {
     ));
     std::fs::create_dir_all(&dir).expect("work dir");
     let module = dir.join(format!("{name}.wasm"));
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/wasm_threads")
-        .join(format!("{name}.velt"));
+    // The program with the scripts beside it.
+    wasm_tools::copy_dir(&root.join("crates/veltc/tests/wasm_threads"), &dir);
     let built = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .current_dir(&dir)
         .args(["build", "--target", TARGET])
         .args(flags)
-        .arg(&source)
+        .arg(format!("{name}.velt"))
         .arg("-o")
         .arg(&module)
         .output()
@@ -91,10 +93,6 @@ fn check_by(
         let Some(module) = module(name, flags) else {
             return;
         };
-        for file in ["drive.mjs", "host.mjs"] {
-            let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/wasm_threads");
-            std::fs::copy(from.join(file), module.with_file_name(file)).expect("copy a script");
-        }
         for &n in workers {
             for _ in 0..times {
                 let out = run(&module, script, n);
@@ -150,7 +148,7 @@ fn sleeps_and_timers_on_every_worker() {
 #[test]
 fn an_end_on_another_worker_is_the_programs() {
     check("panic", &[2, 4], 3, 101, |_| {
-        "on worker 1\npanic: index out of bounds: the len is 2 but the index is 2 at crates/veltc/tests/wasm_threads/panic.velt:5:15\n".into()
+        "on worker 1\npanic: index out of bounds: the len is 2 but the index is 2 at panic.velt:5:15\n".into()
     });
     check("exit", &[2, 4], 3, 7, |_| "leaving\n".into());
 }
@@ -158,7 +156,9 @@ fn an_end_on_another_worker_is_the_programs() {
 /// `main` and a task that waits for a host's promise stay where the promise is.
 #[test]
 fn a_hosts_promise_keeps_its_task_on_worker_0() {
-    check_by("drive.mjs", "host_stays", &[1, 4], 10, 0, |_| "200 0\n".into());
+    check_by("drive.mjs", "host_stays", &[1, 4], 10, 0, |_| {
+        "200 0\n".into()
+    });
 }
 
 #[test]

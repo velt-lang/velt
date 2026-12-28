@@ -201,7 +201,10 @@ mod tests {
     fn a_threads_block_has_every_value() {
         let get = |id, init| TlsCall::Get { id, bits: 64, init };
         let ir = super::thread_blocks(&program(&[get(7, 5), get(3, u64::MAX), get(7, 5)]));
-        assert!(ir.contains("<{ i64 16, [2 x i64] [i64 -1, i64 5] }>"), "{ir}");
+        assert!(
+            ir.contains("<{ i64 16, [2 x i64] [i64 -1, i64 5] }>"),
+            "{ir}"
+        );
         assert!(ir.contains("@velt_tls_first = global [2 x i64]"), "{ir}");
     }
 }

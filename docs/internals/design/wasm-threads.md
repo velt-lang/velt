@@ -93,7 +93,7 @@ the growth. The glue does the same before it makes a view.
 
 ### The heap
 
-`std/lang/hooks/heap_threads.velt` replaces wasi-libc's allocator, which is made for one thread. A
+`std/lang/hooks/heap_threads.velt` (over `heap_spans.velt` and `heap_pages.velt`) replaces wasi-libc's allocator, which is made for one thread. A
 thread owns spans of 64 KiB (512 KiB for blocks above 1 KiB) of one size class each; it takes and
 gives back its own blocks without an atomic instruction. A block freed by another thread goes on a
 stack of its owner's. Spans and large blocks come from one list of free runs under a lock, and that
@@ -148,12 +148,40 @@ glue it imports.
 
 ## Runtime cost
 
-COST
+Chromium 159 (V8 15.9), 4 cores, Linux; `bench/wasm_threads/` has the programs and the script.
+
+| Row | 1 worker | 2 | 4 | 8 |
+|---|---|---|---|---|
+| A Mandelbrot picture, 3200 × 3200, median | 2549 ms | 1290 ms | 663 ms | |
+| The same natively | 2450 ms | 1226 ms | 616 ms | |
+| Every worker has run a task, after `main` began | 0.7 ms | 9.8 ms | 19 ms | 35 ms |
+| The page's process, all workers asleep | 56 MB | 61 MB | 67 MB | 78 MB |
+
+- **Wakes.** A task sent to another worker and awaited takes 5 µs while both are awake and 0.11 ms
+  after 5 ms of quiet, when worker 0 sleeps in its event loop.
+- **Pictures.** `requestAnimationFrame` on worker 0, 300 pictures at 60 a second: the longest takes
+  17.4 ms with one worker, 20.4 ms with three others computing, and 17.3 ms with three others that
+  build meshes (growing arrays, strings, copies) until the memory holds 2 GB.
+- **Size.** The Mandelbrot program has 311 KB for threads and 237 KB for one (114 and 91 KB
+  compressed). Of the 74 KB, 64 KB is the executor's: the monitor (13 KB), the start of workers
+  (11 KB), their loop (9 KB), the view of `VELT_SCHED_DEBUG` (6 KB, which a release build could
+  leave out), and the locked paths of the rest. Output with a buffer per thread adds 6 KB; the
+  allocator is 3 KB smaller than the C library's.
+- **The check before a copy** is a read of the memory's size and a compare, in three functions of
+  54 bytes. Slices of 24 to 16,000 bytes take the same time with and without it.
+- **A build for one thread** loads the same std files and links with the same arguments as without
+  this feature.
+
+An atomic instruction costs more than a plain one, so reference counts and locks do too: that is why
+threads are a build's choice.
 
 ## Alternatives considered
 
-- **All the memory at once**, so that it never grows. Free on Linux, but Windows counts it as used,
-  and a phone may refuse it.
+- **All the memory at once**, so that it never grows and no thread is late. It needs no check, but
+  Windows counts all of it as used by every such page from its start, and a phone may refuse it.
+- **A check where a thread receives a value**, in place of the one before a copy. A value reaches
+  another thread through a task, a channel, a lock, an `Atomic` or module state, so the check would
+  be in many more places, and one left out would show in a few runs of a hundred.
 - **Threads in every module.** One build for all pages, but reference counts and locks become
   atomic instructions in programs that never start a thread.
 - **`postMessage` to wake worker 0.** Works in every browser, but the waking thread needs a call
@@ -178,3 +206,39 @@ COST
 - How a program asks for threads (an option of the build).
 - `process.env` changed on one thread is not seen on another.
 - std's prebuilt objects for this target; each build compiles the executor.
+
+## Appendix: growth seen late
+
+This C program shows what "Growth" describes without any Velt code. One thread runs `grow`, another
+`use` with a kind of access; each address `use` gets is in a page `grow` just added. In V8 12.4
+(node 22.24) kinds 1, 4 and 5 stop with "memory access out of bounds" and the others run.
+
+```c
+// clang --target=wasm32 -O2 -matomics -mbulk-memory -nostdlib -Wl,--no-entry,--shared-memory \
+//   -Wl,--import-memory,--max-memory=268435456
+#define A(p) ((_Atomic int *)(p))
+__attribute__((export_name("grow"))) void grow(int n) {
+  for (int i = 0; i < n; i++) {
+    int a = __builtin_wasm_memory_grow(0, 1) << 16;
+    __c11_atomic_store(A(4096), a, 5);
+    while (__c11_atomic_load(A(4100), 5) != a) {
+    }
+  }
+}
+__attribute__((export_name("use"))) void use(int kind, int n) {
+  int last = 0;
+  for (int i = 0; i < n; i++) {
+    int a;
+    while ((a = __c11_atomic_load(A(4096), 5)) == last) {
+    }
+    last = a;
+    if (kind == 0) *(volatile int *)a = 1;
+    if (kind == 1) __builtin_memset((void *)a, 1, n + 300);
+    if (kind == 2) __c11_atomic_fetch_add(A(a), 1, 5);
+    if (kind == 3) __c11_atomic_load(A(a), 5);
+    if (kind == 4) __builtin_wasm_memory_atomic_notify((int *)a, 1);
+    if (kind == 5) __builtin_memcpy((void *)a, (void *)2048, n + 300);
+    __c11_atomic_store(A(4100), a, 5);
+  }
+}
+```

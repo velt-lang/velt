@@ -489,7 +489,7 @@ impl FnLower<'_, '_> {
         super::host::js_host(&self.cx.target)
             && library == "c"
             && self.cx.locs.as_ref().is_some_and(|m| m.is_std(span))
-            && JS_HOST_C.contains(&base)
+            && super::c_export::JS_HOST_C.contains(&base)
     }
 
     /// A read of the C constant `d` of type `ty` (`declare c const`): its value for this target,
@@ -532,23 +532,6 @@ impl FnLower<'_, '_> {
         })
     }
 }
-
-/// The functions of wasi-libc std may call on a JS host: those that import nothing from WASI.
-const JS_HOST_C: &[&str] = &[
-    "malloc",
-    "calloc",
-    "realloc",
-    "aligned_alloc",
-    "free",
-    "memcpy",
-    "memmove",
-    "memset",
-    "memchr",
-    // The linker's names for the C library's own where it wraps them (heap_threads.velt).
-    "__real_memcpy",
-    "__real_memmove",
-    "__real_memset",
-];
 
 /// `wasm32-wasip1` (`wasm32-wasi` is its older name, `wasm32-unknown-wasip1` its full triple):
 /// WebAssembly with wasi-libc.
