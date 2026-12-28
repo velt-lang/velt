@@ -1,0 +1,21 @@
+// One object is cast to the type and not seen again, another gets to that type in a field of an object
+// that is cast: the write to that one is not lost (#7757).
+type Opt = { q: number; p?: number };
+type Req = { p: number };
+type Big = { inner: Req };
+
+function alone(): number {
+  const o: any = { q: 1 };
+  (o as Opt).p = 3;
+  return (o as Req).p;
+}
+
+function held(): void {
+  const o: any = { q: 1 };
+  (o as Opt).p = 3;
+  const big: any = { inner: o };
+  const b = big as Big;
+  b.inner.p = 6;
+  console.log(alone(), (o as Opt).p);
+}
+held();

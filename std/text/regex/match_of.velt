@@ -4,7 +4,29 @@
 import { arrayWithCapacity } from "velt/lang/intrinsics";
 import { textOf, unitOf } from "velt/text/regex/offsets";
 import { RegExpMatch } from "velt/text/regex/regexp_match";
-import { slotAt } from "velt/text/regex/words";
+import { freeWords, slotAt, wordsIn } from "velt/text/regex/words";
+
+/** The first match's index for `search`, consuming its block of slots. */
+export function indexOfMatch(s: string, list: u64): number {
+  if (list == 0) {
+    return -1;
+  }
+  const start = slotAt(list, 0) as usize;
+  freeWords(list);
+  return unitOf(s, start) as number;
+}
+
+/** The texts for `split` and non-global `match`, consuming their block of slots. */
+export function textsOf(s: string, list: u64): string[] {
+  const n = wordsIn(list);
+  const out: string[] = arrayWithCapacity(n / 2);
+  for (let k: usize = 0; k < n; k += 2) {
+    const from = slotAt(list, k);
+    out.push(from < 0 ? "" : textOf(s, from as usize, slotAt(list, k + 1) as usize));
+  }
+  freeWords(list);
+  return out;
+}
 
 /** The match of `s` whose slots (byte offsets) are the words of `list` (words.velt) from `at` on, its
  * groups named `names`. */

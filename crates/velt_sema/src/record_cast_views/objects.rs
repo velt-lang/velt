@@ -279,7 +279,8 @@ impl Walk<'_, '_> {
     /// The variable `e` is, whatever it is seen as, is in a place `Objects::passing` is of.
     fn passes(&mut self, e: &Expr, look: Look) {
         match &e.kind {
-            E::Local(..) => _ = self.passes.insert(e, look),
+            // (A write through a cast, `(o as T).f = 1`, is met again as the field it names.)
+            E::Local(..) => _ = self.passes.entry(e).or_insert(look),
             E::ToDyn { expr: x, .. } | E::WrapSome(x) | E::UnwrapSome(x, _) | E::Upcast(x) => {
                 self.passes(x, look)
             }
