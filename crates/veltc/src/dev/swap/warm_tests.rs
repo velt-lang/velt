@@ -236,11 +236,7 @@ fn random_body_edits_reload_warm_to_the_cold_program() {
         let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ ((k as u64 + 1) * 0x1234_5678));
         let mut now = src.clone();
         for _ in 0..4 {
-            let next = match in_place() {
-                true => mutate_in_place(&now, &mut rng),
-                false => mutate(&now, &mut rng),
-            };
-            let Some(next) = next else {
+            let Some(next) = mutate(&now, &mut rng) else {
                 continue;
             };
             now = next;
@@ -264,6 +260,11 @@ fn in_place() -> bool {
     std::env::var_os("VELT_WARM_IN_PLACE").is_some()
 }
 
+/// Is each edit of the long run printed (`VELT_WARM_SAY`)?
+fn said() -> bool {
+    std::env::var_os("VELT_WARM_SAY").is_some()
+}
+
 /// `edits` random body edits of the golden `name`, one after the other, by the generator `seed`
 /// gives; without `guard`, also those the interface guard would send to the cold front end. How
 /// many reloaded warm, were refused, and were spliced; `None` when no check of it is kept.
@@ -278,10 +279,14 @@ fn random_edits(
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ ((seed as u64 + 1) * 0x1234_5678));
     let (mut now, mut done) = (src.clone(), (0, 0));
     for _ in 0..edits {
-        let Some(next) = mutate(&now, &mut rng) else {
+        let next = match in_place() {
+            true => mutate_in_place(&now, &mut rng),
+            false => mutate(&now, &mut rng),
+        };
+        let Some(next) = next else {
             continue;
         };
-        if std::env::var_os("VELT_WARM_SAY").is_some() {
+        if said() {
             let differs = now.lines().zip(next.lines()).find(|(a, b)| a != b);
             println!("{name}: {differs:?}");
         }
@@ -290,7 +295,10 @@ fn random_edits(
         d.interfaces = d.interfaces.take().filter(|_| guard);
         match d.reload(&[("main.velt", &now)]) {
             Reload::Warm => done.0 += 1,
-            Reload::Refused(_) => {
+            Reload::Refused(why) => {
+                if said() {
+                    println!("  refused: {why}");
+                }
                 done.1 += 1;
                 now = match in_place() {
                     true => before,
