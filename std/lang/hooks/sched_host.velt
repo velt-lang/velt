@@ -89,8 +89,19 @@ const SLICE_NS: u64 = 4000000;
 /** The most steps between two looks at the clock. */
 const LOOK_MOST: u32 = 64;
 
-/** When this turn's slice began (0: not yet), and the steps to the next look, and from the last. */
+/**
+ * The steps after which a turn whose clock stands still ends all the same: some hosts stop it while
+ * a program runs (Cloudflare Workers), others round it.
+ */
+const STILL_MOST: u32 = 4096;
+
+/**
+ * Whether this turn's slice began and when, its steps so far, and those to the next look and from
+ * the last.
+ */
+const BEGAN = new ThreadLocal<bool>(false);
 const SLICE = new ThreadLocal<u64>(0);
+const STEPS = new ThreadLocal<u32>(0);
 const LOOK_IN = new ThreadLocal<u32>(0);
 const LOOK_GAP = new ThreadLocal<u32>(1);
 
@@ -106,18 +117,23 @@ function sliceOver(): bool {
     return false;
   }
   const now = clock();
-  const began = SLICE.get();
-  if (began === 0) {
+  if (!BEGAN.get()) {
+    BEGAN.set(true);
     SLICE.set(now);
+    STEPS.set(0);
     LOOK_GAP.set(1);
     LOOK_IN.set(1);
     return false;
   }
-  if (now - began >= SLICE_NS) {
+  const gap = LOOK_GAP.get();
+  const steps = STEPS.get() + gap;
+  STEPS.set(steps);
+  // A clock that went back has begun anew.
+  const ran = now > SLICE.get() ? now - SLICE.get() : 0;
+  if (ran >= SLICE_NS || (ran === 0 && steps >= STILL_MOST)) {
     return true;
   }
-  const gap = LOOK_GAP.get();
-  const next = (now - began) * 8 < SLICE_NS && gap < LOOK_MOST ? gap * 2 : gap;
+  const next = ran * 8 < SLICE_NS && gap < LOOK_MOST ? gap * 2 : gap;
   LOOK_GAP.set(next);
   LOOK_IN.set(next);
   return false;
@@ -143,7 +159,7 @@ function turn(): void {
   const e = workers.started();
   hs.back(e);
   if (stdUsed("hostPromises")) {
-    SLICE.set(0);
+    BEGAN.set(false);
     LOOK_IN.set(0);
   }
   while (true) {

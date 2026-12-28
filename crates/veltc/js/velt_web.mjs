@@ -114,6 +114,11 @@ export async function loadVelt(source, host = {}) {
       host.setTimer?.(-1, null);
       for (const p of rt.promises.values()) host.released?.(p.owner);
       rt.promises.clear();
+      if (channel) {
+        channel.port1.onmessage = null;
+        channel.port1.close();
+        channel.port2.close();
+      }
       if (host.ended) host.ended(code, error);
       else if (error === undefined) resolve(code);
       else reject(error);
