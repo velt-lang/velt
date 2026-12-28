@@ -180,7 +180,11 @@ impl Emitter<'_> {
         }
         let inline = match (self.atomic_call(callee), self.tls_call(callee)) {
             // An atomic instruction in place of the call (atomic.rs).
-            (Some(atomic), _) => Some(self.atomic(atomic, &params, ret, &raw)?),
+            (Some(atomic), _) => {
+                let result = self.atomic(atomic, &params, ret, &raw)?;
+                self.look_after(atomic);
+                Some(result)
+            }
             // A load or store of the thread-local value (tls.rs).
             (None, Some(tls)) => Some(self.tls(tls, &params, ret, &raw)?),
             // A WebAssembly instruction (wasm.rs).

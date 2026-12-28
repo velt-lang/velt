@@ -81,17 +81,44 @@ headers, a frame of another site) the program runs all the same, in one worker: 
 
 ### Growth
 
-V8 keeps each thread's own note of the memory's size and updates it at the thread's next check for
-interrupts, at the start of a function or of a loop's round. Until then a load, a store or an atomic
-operation on memory that another thread just added works, while `memory.copy`, `memory.fill` and
-`memory.atomic.notify` stop the program with "memory access out of bounds". One of them right where
-a value arrived meets that. So LLVM emits none of the bulk instructions in such a program (its
-feature is off, and LLVM's `thread_local`, which needs it, is not used): copies are calls, the
-linker puts std's `memcpy`, `memmove` and `memset` before the C library's (`--wrap`), and those, the
-waits and the wakes first compare the address with `memory.size`, and wait where the thread has not
-seen the growth. The glue does the same before it makes a view. An end that no growth reaches, a
-wrong address or length, is not waited for longer than a moment: the engine stops the thread at it,
-the glue throws a `RangeError`.
+An engine keeps each thread's own note of the memory's size. V8 updates it at the thread's next check
+for interrupts, at the start of a function or of a loop's round, and for a thread that starts while
+another one grows the memory it may never do so (6 of 600 starts in node 22.24, 1 of 600 in 24.24).
+Until then a load or a store in the new part works, but the engine stops the program with "memory
+access out of bounds" at a `memory.copy`, a `memory.fill`, a wait or a wake, and, in functions its
+optimizing compiler has not reached yet, at every atomic operation. `memory.grow` by 0 gives the
+thread the size at once.
+
+So the compiler keeps one rule (`crates/velt_codegen_llvm/src/function/growth.rs`): **a thread that has
+an address knows a size of the memory that covers it.**
+
+- A growth writes the new size to one word, `velt_memory_pages`, before the thread that grew can give
+  out an address in the new part. The word only grows.
+- After each atomic operation that can bring an address from another thread, the thread compares that
+  word with `memory.size`, its own note, and grows by 0 if its own is less. That is every atomic
+  load, exchange and compare-exchange, and the other operations and fences that acquire.
+
+It holds by induction. An address reaches a thread through an atomic operation (a lock's, a queue's, a
+channel's, or the fence before a value's last owner takes it apart) on a word it already may touch.
+What that operation reads was written after the word had the size, so the look after it finds the
+growth. Everything the thread then does at that address, with whatever instruction, is inside the
+size it knows, and so are all addresses it got earlier. std's executor and locks are made of the same
+atomic operations. Three things don't come that way:
+
+- What a starting thread is handed, its stack, its values and its first function's argument: the glue
+  grows by 0 before it touches them.
+- An address the program hands to a host function: the calling thread knows its size, and JavaScript's
+  view of the memory, which has a length of its own, is made after a growth by 0 if it is too short.
+- An address in memory the thread added itself: the engine has told it.
+
+Which engines need this: V8 12.4 and 13.6 (node 22 and 24) were seen to. V8 up to 15.6 has the same
+code, by its source, so the Chromes with it, up to about 156, likely do; in 15.9 (Chrome 159) a thread
+no longer has a copy of its own. Chrome 159, Firefox 162 and WebKit 27.2 run the test of this
+(`grows.velt`) right without the look, while node 22 stops in every release run.
+
+A thread whose size stays too small after a growth by 0 asks again each millisecond, and after ten
+seconds ends the program with a sentence. No engine tried does that. An address past the memory's real
+size is a wrong one, at which the engine stops the thread, or the glue throws a `RangeError`.
 
 ### The heap
 
@@ -212,8 +239,10 @@ Chromium 159 (V8 15.9), 4 cores, Linux; `bench/wasm_threads/` has the programs a
   (11 KB), their loop (9 KB), the view of `VELT_SCHED_DEBUG` (6 KB, which a release build could
   leave out), and the locked paths of the rest. Output with a buffer per thread adds 6 KB; the
   allocator is 3 KB smaller than the C library's.
-- **The check before a copy** is a read of the memory's size and a compare, in three functions of
-  54 bytes. Slices of 24 to 16,000 bytes take the same time with and without it.
+- **The look at the memory's size** is two loads and a compare after an atomic operation. JSON of 4,000
+  objects takes 60.8 ms with it and 60.9 without, a tree walked by recursion 22.7 and 23.9 ms, and a
+  program of nothing but channels and locks the same on 1, 4 and 8 workers within its spread of 8 %.
+  It adds 73 KB to the Mandelbrot program, 8 KB compressed; the size above is from before it.
 - **A build for one thread**, native or WebAssembly, generates the same code as without this
   feature: the variants are separate files, which it doesn't load.
 
@@ -238,9 +267,10 @@ threads are a build's choice.
 
 - **All the memory at once**, so that it never grows and no thread is late. It needs no check, but
   Windows counts all of it as used by every such page from its start, and a phone may refuse it.
-- **A check where a thread receives a value**, in place of the one before a copy. A value reaches
-  another thread through a task, a channel, a lock, an `Atomic` or module state, so the check would
-  be in many more places, and one left out would show in a few runs of a hundred.
+- **A check before each operation an engine may stop**, a copy, a wait or a wake, in place of the one
+  after an address arrives. Those are few in V8's optimized code, but every atomic operation is one in
+  its first, and an engine without a memory guard checks each load and store as well.
+- **To wait until the engine tells the thread** of a growth: V8 may never do it.
 - **Threads in every module.** One build for all pages, but reference counts and locks become
   atomic instructions in programs that never start a thread.
 - **`postMessage` to wake worker 0.** Works in every browser, but the waking thread needs a call
@@ -266,7 +296,8 @@ threads are a build's choice.
 
 This C program shows what "Growth" describes without any Velt code. One thread runs `grow`, another
 `use` with a kind of access; each address `use` gets is in a page `grow` just added. In V8 12.4
-(node 22.24) kinds 1, 4 and 5 stop with "memory access out of bounds" and the others run.
+(node 22.24) kinds 1, 4 and 5 stop with "memory access out of bounds" now and then, and kinds 2 and 3
+too in a thread that started while the memory grew and was not told of it.
 
 ```c
 // clang --target=wasm32 -O2 -matomics -mbulk-memory -nostdlib -Wl,--no-entry,--shared-memory \

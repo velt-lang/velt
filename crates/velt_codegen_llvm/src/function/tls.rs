@@ -49,6 +49,7 @@ pub(crate) fn tls_globals(program: &vir::Program, define: bool) -> String {
 /// - `velt_tls_first`, the block of the program's first thread.
 ///
 /// `velt_stack_low` beside them is the guard's of the threads' stacks (`llc/stack_guard.rs`).
+/// Beside them, for all threads, the size of the memory (`growth.rs`).
 pub(crate) fn thread_blocks(program: &vir::Program) -> String {
     let values: Vec<String> = (by_symbol(program).values())
         .map(|c| format!("i64 {}", signed(c.init(), 64)))
@@ -58,9 +59,11 @@ pub(crate) fn thread_blocks(program: &vir::Program) -> String {
         "@{BASE} = addrspace(1) global i32 0\n\
          @{LOW} = addrspace(1) global i32 0\n\
          @velt_tls_start = constant <{{ i64, [{n} x i64] }}> <{{ i64 {}, [{n} x i64] [{}] }}>, align 16\n\
-         @velt_tls_first = global [{n} x i64] zeroinitializer, align 16\n\n",
+         @velt_tls_first = global [{n} x i64] zeroinitializer, align 16\n\
+         @{} = global i32 0, align 4\n\n",
         n * 8,
-        values.join(", ")
+        values.join(", "),
+        super::growth::PAGES
     )
 }
 

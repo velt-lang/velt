@@ -69,13 +69,6 @@ const THREAD_ARGS: &[&str] = &[
     "--export=velt_tls_first",
     "--export=velt_stack_low",
     "--export-table",
-    // The linker lays the memory out once with bulk-memory instructions, which no object has
-    // (velt_codegen_llvm `llc.rs`): a copy goes through std's check of what the thread sees of the
-    // memory (std/lang/hooks/heap_threads_c.velt).
-    "--extra-features=bulk-memory,bulk-memory-opt",
-    "--wrap=memcpy",
-    "--wrap=memmove",
-    "--wrap=memset",
 ];
 
 /// The two supported WebAssembly flavors.
