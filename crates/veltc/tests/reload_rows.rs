@@ -331,3 +331,42 @@ fn the_first_proxy_an_edit_makes_is_heard_of() {
         assert!(bad.is_none(), "{bad:?}");
     }
 }
+
+/// Tells a union's members apart in a function of its own, where the object behind it may refuse.
+const TOLD: &str = r#"type State = { kind: "on"; n: number } | { kind: "off"; n: number };
+let refuses = false;
+function told(s: State): string { return s.kind === "on" ? "on" : "off"; }
+function asked(): string {
+  refuses = false;
+  const behind: any = new Proxy({ kind: "on", n: 1 } as any, {
+    get(o: any, k: any): any { if (refuses) throw new RangeError("no"); return o[k]; },
+  });
+  const state = behind as State;
+  try { WRITE return told(state); } catch (e) { return "caught"; }
+}
+"#;
+
+/// The first tag the program writes through another name makes every `match` on such a union ask for it:
+/// it may throw from then on.
+#[test]
+fn the_first_tag_an_edit_writes_is_heard_of() {
+    let dir = TestDir::new();
+    let main = dir.path().join("main.velt");
+    let dev = started(&dir);
+    let with = |write: &str| program(1, "a", "asked()") + &TOLD.replace("WRITE", write);
+    let edits = [
+        ("", "aon"),
+        (r#"behind.kind = "off"; refuses = true;"#, "acaught"),
+        (r#"behind.kind = "off";"#, "aoff"),
+        ("", "aon"),
+    ];
+    for (write, shown) in edits {
+        let mark = dev.mark();
+        save(&main, &with(write));
+        dev.wait_stdout(mark, shown)
+            .unwrap_or_else(|e| panic!("{write}: {e}"));
+        let said = dev.stderr_since(mark);
+        let bad = said.iter().find(|l| l.contains("is not the cold one"));
+        assert!(bad.is_none(), "{bad:?}");
+    }
+}
