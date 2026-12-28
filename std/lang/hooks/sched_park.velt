@@ -3,7 +3,6 @@
 // there (sched_end.velt), and a spare asked to retire answers as it leaves (sched_relax.velt).
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
-import * as ha from "#host-away";
 import * as dbg from "./sched_debug";
 import * as end from "./sched_end";
 import * as ex from "./sched_exit";
@@ -42,7 +41,7 @@ import * as yr from "./sched_yield_round";
  * worker 0 (sched_exit.velt `handToMain`) is looked at the same way, first: the reporting worker
  * stores it, then wakes worker 0 only if its park word is up.
  */
-function parkable(e: usize): bool {
+export function parkable(e: usize): bool {
   const g = m.ld(e + t.E_MAIN);
   // Idle: what its tasks printed reaches the OS before the worker sleeps, as the runtime's
   // workers do. A reader of a pipe waits for it, maybe for as long as the sleep (#2873).
@@ -205,11 +204,6 @@ export function park(e: usize): void {
   } else {
     io.park(b, timeout, e + t.E_PARK, e + t.E_UNPARKS);
   }
-  if (ha.HOST_WAITS && ha.away()) {
-    // Worker 0 waits in its host's event loop, the park word up: the next turn ends this park
-    // (sched_host.velt `resume`).
-    return;
-  }
   m.store32(e + t.E_PARK, 0);
   if (timed) {
     // A task from another worker may turn the spin back on (not its own timers and sockets; the
@@ -351,7 +345,7 @@ export function timersTick(e: usize, round: bool): void {
 }
 
 /** `park`'s look at the timers before it waits: how long its sleeps let it wait (ms; -1: any). */
-function timersNext(e: usize): i64 {
+export function timersNext(e: usize): i64 {
   if (stdUsed("nodeTimers")) {
     return order.next(e);
   }
@@ -453,3 +447,6 @@ export function resumed(e: usize): void {
     mon.kick(e);
   }
 }
+
+/** What else a root task's flags have (`#sched-park`): nothing, it may move as any other. */
+export const ROOT_FLAGS: u32 = 0;

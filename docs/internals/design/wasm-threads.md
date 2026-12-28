@@ -82,14 +82,14 @@ headers, a frame of another site) the program runs all the same, in one worker: 
 ### Growth
 
 V8 keeps each thread's own note of the memory's size and updates it at the thread's next check for
-interrupts. Until then a load, a store or an atomic operation on memory that another thread just
-added works, while `memory.copy`, `memory.fill` and `memory.atomic.notify` stop the program with
-"memory access out of bounds". A value sent to another thread right after the memory grew meets
-that. So LLVM emits none of the bulk instructions in such a program (its feature is off, and LLVM's
-`thread_local`, which needs it, is not used), the linker
-puts std's `memcpy`, `memmove` and `memset` before the C library's (`--wrap`), and those, the waits
-and the wakes first compare the address with `memory.size`, and wait where the thread has not seen
-the growth. The glue does the same before it makes a view.
+interrupts, at the start of a function or of a loop's round. Until then a load, a store or an atomic
+operation on memory that another thread just added works, while `memory.copy`, `memory.fill` and
+`memory.atomic.notify` stop the program with "memory access out of bounds". One of them right where
+a value arrived meets that. So LLVM emits none of the bulk instructions in such a program (its
+feature is off, and LLVM's `thread_local`, which needs it, is not used): copies are calls, the
+linker puts std's `memcpy`, `memmove` and `memset` before the C library's (`--wrap`), and those, the
+waits and the wakes first compare the address with `memory.size`, and wait where the thread has not
+seen the growth. The glue does the same before it makes a view.
 
 ### The heap
 
@@ -138,7 +138,7 @@ a target keeps the two apart. It adds the import condition `threads`, which only
 |---|---|
 | `#reactor`, `#word-wait`, `#sched-os` | waits and wakes on a word of memory |
 | `#sched-thread` | asks the glue for a thread |
-| `#host-away` | worker 0 parks in its host's event loop |
+| `#sched-park`, `#js-turns` | worker 0 parks in its host's event loop, and its turns run beside other workers |
 | `#heap-c` | the allocator above |
 | `#stdout-sys`, `#stdout-buffer`, `#sched-output`, `#panic-line` | the native ones: a buffer per thread |
 
@@ -169,8 +169,22 @@ Chromium 159 (V8 15.9), 4 cores, Linux; `bench/wasm_threads/` has the programs a
   allocator is 3 KB smaller than the C library's.
 - **The check before a copy** is a read of the memory's size and a compare, in three functions of
   54 bytes. Slices of 24 to 16,000 bytes take the same time with and without it.
-- **A build for one thread** loads the same std files and links with the same arguments as without
-  this feature.
+- **A build for one thread**, native or WebAssembly, generates the same code as without this
+  feature: the variants are separate files, which it doesn't load.
+
+The same programs elsewhere (GitHub's runners; the Mandelbrot picture on 1, 2 and 4 workers, then
+the longest of 300 pictures with none and with three others computing):
+
+| Browser | 1 | 2 | 4 | Pictures |
+|---|---|---|---|---|
+| Firefox, Linux, 4 cores | 2238 ms | 1142 ms | 692 ms | 17.2 to 18.8 ms, 18.5 to 21.3 ms |
+| Chromium, Linux, 4 cores | 4121 ms | 2094 ms | 1221 ms | 17.4 to 18.5 ms, 18.4 to 19.4 ms |
+| Chromium, Windows, 4 cores | 2423 ms | 1258 ms | 727 ms | 18.1 to 18.2 ms, 18.0 to 18.2 ms |
+| WebKit, macOS, 3 cores | 4272 ms | 2287 ms | 1524 ms | 22.1 to 22.3 ms, 41.3 to 42.5 ms |
+| Firefox, macOS, 3 cores | 4786 ms | 2363 ms | 1600 ms | 21.4 to 24.8 ms, 27.6 to 41.6 ms |
+
+With as many workers as cores nothing is left for the browser's own work: on three cores, four
+workers make a picture late now and then.
 
 An atomic instruction costs more than a plain one, so reference counts and locks do too: that is why
 threads are a build's choice.

@@ -113,8 +113,6 @@ fn check_by(
     }
 }
 
-/// `main` may print while another thread flushes: a flush at the end of `velt_main`, which returns to
-/// the host long before the program ends, shut other threads' output out in one run of five.
 #[test]
 fn additions_from_every_worker_add_up() {
     check("atomic", &[1, 2, 4, 8], 10, 0, |n| {
@@ -139,6 +137,15 @@ fn values_are_freed_on_other_workers_while_memory_grows() {
     check("frees", &[1, 2, 8], 25, 0, |_| "true\n".into());
 }
 
+/// Another worker's lines after `velt_main` returned to its host, long before the program ends: the
+/// flush at its end shut the others out of stdout.
+#[test]
+fn every_worker_prints_to_the_end() {
+    check("prints", &[1, 4], 5, 0, |_| {
+        (0..20).map(|k| format!("line {k}\n")).collect()
+    });
+}
+
 #[test]
 fn sleeps_and_timers_on_every_worker() {
     check("timers", &[4], 3, 0, |_| "11 22 30 true\ntimer\n".into());
@@ -157,7 +164,7 @@ fn an_end_on_another_worker_is_the_programs() {
 #[test]
 fn a_hosts_promise_keeps_its_task_on_worker_0() {
     check_by("drive.mjs", "host_stays", &[1, 4], 10, 0, |_| {
-        "200 0\n".into()
+        "500 200 0\n".into()
     });
 }
 

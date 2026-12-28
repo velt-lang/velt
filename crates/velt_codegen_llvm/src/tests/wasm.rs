@@ -197,3 +197,36 @@ fn the_instructions_of_threads_are_the_intrinsics() {
         assert!(ir.contains(want), "{want}:\n{ir}");
     }
 }
+
+/// A program of several threads has no `memory.copy` and no `memory.fill` of LLVM's own, optimized or
+/// not: engines stop one that reaches memory another thread added a moment ago, right where a value
+/// arrived (docs/internals/design/wasm-threads.md "Growth"). Its copies are calls, which std's
+/// functions answer. A program of one thread keeps the instructions.
+#[test]
+fn copies_are_calls_in_a_program_of_threads() {
+    if crate::find_wasm_tools().is_none() {
+        eprintln!("skipped: no llc with the WebAssembly target");
+        return;
+    }
+    let ir = "target triple = \"wasm32-unknown-unknown\"\n\
+        declare void @llvm.memcpy.p0.p0.i32(ptr, ptr, i32, i1)\n\
+        declare void @llvm.memset.p0.i32(ptr, i8, i32, i1)\n\
+        define void @f(ptr %a, ptr %b, i32 %n) {\n\
+          call void @llvm.memcpy.p0.p0.i32(ptr %a, ptr %b, i32 %n, i1 false)\n\
+          call void @llvm.memset.p0.i32(ptr %b, i8 0, i32 %n, i1 false)\n\
+          ret void\n\
+        }\n";
+    for optimize in [false, true] {
+        let object = |target: &str| {
+            let target = crate::target::normalize(target).unwrap();
+            crate::llc::compile(ir, &target, optimize).unwrap()
+        };
+        let calls = |object: &[u8]| {
+            [&b"memcpy"[..], b"memset"]
+                .iter()
+                .all(|name| object.windows(name.len()).any(|w| w == *name))
+        };
+        assert!(calls(&object("wasm32-unknown-unknown-threads")), "{optimize}");
+        assert!(!calls(&object("wasm32-unknown-unknown")), "{optimize}");
+    }
+}

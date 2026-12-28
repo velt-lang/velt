@@ -1,0 +1,60 @@
+// velt/lang/hooks (internal): `#js-turns` in a WebAssembly program of several threads: what worker
+// 0's turn (sched_host.velt) does of the executor's work beside other workers.
+
+import { hostRuns } from "./host_running";
+import * as loop from "./sched_loop";
+import * as mk from "./sched_make";
+import * as m from "./sched_mem";
+import * as pk from "./sched_park";
+import * as sp from "./sched_spread";
+import * as t from "./sched_task";
+import { flushIdle } from "./stdout";
+
+/** Whether other workers run beside this one: what they change is read atomically. */
+export const SHARED: bool = true;
+
+/** Worker 0 is parked in the host's event loop: its last turn returned from a park. */
+const AWAY = new ThreadLocal<bool>(false);
+
+/** A step of worker 0 `e`. */
+export function step(e: usize): void {
+  loop.turn(e);
+}
+
+/**
+ * A turn begins: the end of the park the last one returned from, which another worker, a timer or
+ * the host ended.
+ */
+export function back(e: usize): void {
+  // From the first turn on: what `velt_main` flushes after it is not the end.
+  hostRuns(true);
+  if (AWAY.get()) {
+    AWAY.set(false);
+    m.incOrdered(e + t.E_UNPARKS);
+    pk.resumed(e);
+  }
+}
+
+/** The turn returns to the host, worker 0 parked there; the other threads go on writing stdout. */
+export function flush(): void {
+  AWAY.set(true);
+  flushIdle();
+}
+
+/** Do tasks still run once `main` is done, on any thread? */
+export function live(e: usize): bool {
+  return mk.live(e) !== 0 || m.load(e + t.E_BLOCKING) !== 0;
+}
+
+/**
+ * The task of this poll waits for a host's promise, which is this thread's: its glue keeps it, and
+ * its event loop settles it.
+ */
+export function keep(): void {
+  sp.anchorFixed();
+}
+
+/** The program ends: the next flush is its last. */
+export function ends(): void {
+  hostRuns(false);
+}

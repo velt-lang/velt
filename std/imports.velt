@@ -292,10 +292,12 @@ export const imports: Imports = {
     default: "./lang/hooks/clock_buffer_block.velt",
   },
   /**
-   * Where worker 0 waits when it has nothing to run: in its host's event loop in a WebAssembly
-   * program of several threads (std/lang/hooks/host_away.velt), as any thread elsewhere.
+   * How a worker of the executor parks: worker 0 of a WebAssembly program of several threads waits
+   * in its host's event loop (std/lang/hooks/park_js.velt), any other thread in its reactor.
    */
-  "#host-away": { threads: "./lang/hooks/host_away.velt", default: "./lang/hooks/host_stays.velt" },
+  "#sched-park": { threads: "./lang/hooks/park_js.velt", default: "./lang/hooks/sched_park.velt" },
+  /** What a JS host's turn does of the executor's work, with one thread and with several. */
+  "#js-turns": { threads: "./lang/hooks/turns_many.velt", default: "./lang/hooks/turns_one.velt" },
   /**
    * The threads of the executor in Velt's workers (std/lang/hooks/sched.velt): `pthread_create`
    * on macOS and Linux, `CreateThread` on Windows; elsewhere none (one worker).
@@ -728,9 +730,8 @@ export const imports: Imports = {
    */
   "#tty": {
     win32: "./process/tty_win32.velt",
-    native: "./process/tty_posix.velt",
-    wasi: "./process/tty_posix.velt",
-    default: "./process/tty_wasm.velt",
+    js: "./process/tty_wasm.velt",
+    default: "./process/tty_posix.velt",
   },
   /**
    * The local time zone's offset (`Date`'s local getters, `velt/time`'s `localParts()`): the C

@@ -21,7 +21,19 @@ async function waits(k: i64): Promise<bool> {
   return got === (k as f64) + 1.0 && currentWorker() === 0;
 }
 
+async function short(k: i64): Promise<i64> {
+  return k;
+}
+
 async function main() {
+  // Woken by other workers, before any host promise holds it here.
+  let here = 0;
+  for (let i: i64 = 0; i < 500; i++) {
+    const k = await spawn(short(i), { worker: i % workerCount() });
+    if (k === i && currentWorker() === 0) {
+      here++;
+    }
+  }
   const others: Promise<i64>[] = [];
   for (let i: i64 = 1; i < workerCount(); i++) {
     others.push(spawn(busy(), { worker: i }));
@@ -35,5 +47,5 @@ async function main() {
   }
   stop.store(true);
   await Promise.all(others);
-  console.log(good, currentWorker());
+  console.log(here, good, currentWorker());
 }

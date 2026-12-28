@@ -19,19 +19,15 @@
 
 import { export as cExport } from "velt/ffi/export";
 import { addressCall, exportedAddress, inline } from "velt/lang/intrinsics";
-import * as ha from "#host-away";
+import * as hs from "#js-turns";
 import * as end from "./sched_end";
 import * as hw from "./host_wait";
-import * as loop from "./sched_loop";
-import * as mk from "./sched_make";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
-import * as pk from "./sched_park";
 import * as rt from "./sched_root";
-import * as sp from "./sched_spread";
 import * as t from "./sched_task";
 import * as workers from "./sched_workers";
-import { flushForExit, flushIdle } from "./stdout";
+import { flushForExit } from "./stdout";
 
 declare host("velt:turns") function hosted(): void;
 declare host("velt:turns") function set_timer(ms: f64): void;
@@ -52,9 +48,6 @@ const STATE = new ThreadLocal<u64>(0);
 const STATE_SIZE = new ThreadLocal<u64>(0);
 const FINISH = new ThreadLocal<u64>(0);
 
-/** Worker 0 is parked in the host's event loop while other threads run (host_away.velt). */
-const AWAY = new ThreadLocal<bool>(false);
-
 /**
  * `velt_main`'s root on a JS host: `poll` with its unpolled state of `size` bytes at `state`,
  * run in the turns the host drives; `finish(state)` (compiled, `(ptr) -> i32`) gives the exit
@@ -74,9 +67,6 @@ export function schedHostMain(poll: usize, state: usize, size: u64, finish: usiz
   STATE_SIZE.set(n as u64);
   FINISH.set(finish as u64);
   PHASE.set(ROOT_RUNS);
-  if (ha.HOST_WAITS) {
-    ha.runs(true);
-  }
   hosted();
   turn();
 }
@@ -99,16 +89,11 @@ function turn(): void {
     return;
   }
   const e = workers.started();
-  if (AWAY.get()) {
-    AWAY.set(false);
-    // Woken by another worker, a timer or the host: the end of the park that went to the host.
-    m.incOrdered(e + t.E_UNPARKS);
-    pk.resumed(e);
-  }
+  hs.back(e);
   while (true) {
     if (PHASE.get() === ROOT_RUNS) {
       const k = ROOT.get() as usize;
-      if (t.rootLeft(k, ha.HOST_WAITS)) {
+      if (t.rootLeft(k, hs.SHARED)) {
         rt.rootEnd(e, k);
         const state = STATE.get() as usize;
         // SAFETY: `finish` is the compiled `(ptr) -> i32` of this root's state, a pointer-sized
@@ -124,24 +109,15 @@ function turn(): void {
         PHASE.set(AFTER_MAIN);
         continue;
       }
-    } else if (!live(e)) {
+    } else if (!hs.live(e)) {
       rt.finishTail(e);
       ended(0);
       return;
     }
-    if (ha.HOST_WAITS) {
-      loop.turn(e);
-    } else {
-      loop.turnSolo(e);
-    }
+    hs.step(e);
     const w = hw.take();
     if (w !== hw.NONE) {
-      if (ha.HOST_WAITS) {
-        AWAY.set(true);
-        flushIdle();
-      } else {
-        flushForExit();
-      }
+      hs.flush();
       // Rounded up by the glue; -1: no timer, a host promise may still settle.
       set_timer(w as f64);
       return;
@@ -149,22 +125,11 @@ function turn(): void {
   }
 }
 
-/** Do tasks still run once `main` is done, on this thread or another? */
-@inline("always")
-function live(e: usize): bool {
-  if (ha.HOST_WAITS) {
-    return mk.live(e) !== 0 || m.load(e + t.E_BLOCKING) !== 0;
-  }
-  return rt.soloLive(e);
-}
-
 /** The program ended with `code`: no more turns, no timer, the host told. */
 function ended(code: i32): void {
   PHASE.set(NO_PROGRAM);
   set_timer(-1.0);
-  if (ha.HOST_WAITS) {
-    ha.runs(false);
-  }
+  hs.ends();
   flushForExit();
   done(code);
 }
@@ -189,10 +154,7 @@ const PENDING = new ThreadLocal<u64>(0);
 
 /** `schedHostPromise(id)`: the leaf of the host promise the glue keeps under `id`. */
 export function schedHostPromise(id: u32): usize {
-  if (ha.HOST_WAITS) {
-    // The promise is this thread's: its glue keeps it, and its event loop settles it.
-    sp.anchorFixed();
-  }
+  hs.keep();
   const f = m.zeroed(H_SIZE);
   // SAFETY: `@export`ed functions (only their addresses are read).
   m.st(f, unsafe { exportedAddress(hostPoll) });

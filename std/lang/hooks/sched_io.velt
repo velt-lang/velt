@@ -32,7 +32,6 @@
 // home (a borrow, the slot for the task woken next) and several tasks may share a socket.
 
 import { fnAddress, futDrop, inline, noInline } from "velt/lang/intrinsics";
-import * as ha from "#host-away";
 import * as r from "#reactor";
 import * as m from "./sched_mem";
 import * as tb from "./sched_io_table";
@@ -306,9 +305,7 @@ function wait(b: usize, timeoutMs: i64, parkWord: usize, wakes: usize): void {
     m.spinLock(b + IO_RLOCK);
   }
   const n = r.wait(rb, timeoutMs);
-  if (ha.HOST_WAITS && parkWord !== 0 && ha.away()) {
-    // Worker 0 of a JS host: still parked, in the host's event loop (host_away.velt).
-  } else if (parkWord !== 0) {
+  if (parkWord !== 0) {
     m.store32(parkWord, 0);
     m.incOrdered(wakes);
   }
