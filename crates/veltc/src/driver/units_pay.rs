@@ -539,8 +539,10 @@ impl Rounds {
             left.unwrap_or(0)
         ));
         // Every release build with `async` code has the executor's code, so it tells nothing.
-        let executor =
-            (!opts.release).then(|| velt_sema::executor_reached() || bodies::executor_loaded(sess));
+        let executor = (!opts.release).then(|| match left {
+            Some(_) => velt_sema::executor_reached(),
+            None => bodies::executor_loaded(sess),
+        });
         if executor == Some(true) {
             velt_sema::units_say(format_args!("it has the executor's own modules"));
         }
