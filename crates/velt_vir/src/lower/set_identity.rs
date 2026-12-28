@@ -59,7 +59,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The `any` value `undefined`.
-    fn undefined_any(&mut self) -> Operand {
+    pub(super) fn undefined_any(&mut self) -> Operand {
         let any = self.cx.any_ty();
         let vt = self.cx.ty(any);
         let out = Place::local(self.temp(vt));

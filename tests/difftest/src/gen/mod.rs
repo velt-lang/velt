@@ -8,6 +8,7 @@
 //! `new K()`), so no program depends on Velt move semantics. Output is one statement per line,
 //! blocks closing on their own line, which is what the line-based shrinker relies on.
 
+mod casts;
 mod control;
 mod decls;
 mod expr_collection;
@@ -57,6 +58,8 @@ pub struct Options {
     pub wild: bool,
     /// Programs over the std modules instead (see `stdlib`).
     pub std: bool,
+    /// Programs that write to one object through an `any` and a typed name (see `casts`).
+    pub casts: bool,
 }
 
 /// Generator state: randomness, scope, declared helpers/classes and the output buffer.
@@ -90,6 +93,9 @@ pub struct Gen {
 pub fn program(seed: u64, opts: Options) -> String {
     if opts.std {
         return stdlib::program(seed);
+    }
+    if opts.casts {
+        return casts::program(seed);
     }
     let mut g = Gen {
         rng: Rng::new(seed),
@@ -160,6 +166,7 @@ mod tests {
             let opts = super::Options {
                 wild: seed % 2 == 1,
                 std: false,
+                casts: false,
             };
             let p = super::program(seed, opts);
             assert_eq!(

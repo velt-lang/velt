@@ -36,11 +36,27 @@ impl FnCx<'_, '_> {
     /// Is the array literal of `elems` at `span`, where a `t` is expected, one of these (module
     /// docs), or one with one in it?
     pub(super) fn written_literal(&mut self, t: TyId, elems: &[ast::Expr], span: Span) -> bool {
-        self.is_any(t) && self.holds_written(elems, span)
+        let dynamic = self.is_any(t);
+        dynamic && self.holds_written(elems, span)
+            // (An `unknown` is written to through the types it is converted to.)
+            || !dynamic && self.cx.dynamic(t).is_some() && elems.iter().any(|x| self.roomy(x))
     }
 
     fn holds_written(&mut self, elems: &[ast::Expr], span: Span) -> bool {
         self.written_span(span) || elems.iter().any(|x| self.holds_written_literal(x))
+    }
+
+    /// Is `e` an object literal with a property that holds anything (`crate::deleted_props`), or an array
+    /// literal with one?
+    fn roomy(&self, e: &ast::Expr) -> bool {
+        match &strip_parens(e).kind {
+            E::Array(xs) => xs.iter().any(|x| self.roomy(x)),
+            E::Object(props) => props.iter().any(|p| match p {
+                ast::ObjectProp::KeyValue(k, v) => self.widens_member(&k.name) || self.roomy(v),
+                _ => false,
+            }),
+            _ => false,
+        }
     }
 
     /// Is `e`, the value of a property of an object literal held as an `any`, one of these, or an
@@ -53,7 +69,9 @@ impl FnCx<'_, '_> {
             E::NumArray(_) => self.written_span(e.span),
             E::Object(props) => props.iter().any(|p| match p {
                 ast::ObjectProp::KeyValue(k, v) => {
-                    self.deletes_member(&k.name) || self.holds_written_literal(v)
+                    self.deletes_member(&k.name)
+                        || self.widens_member(&k.name)
+                        || self.holds_written_literal(v)
                 }
                 _ => false,
             }),
