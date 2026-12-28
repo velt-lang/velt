@@ -1,0 +1,13 @@
+Timing of small programs' builds after a one-line edit (#7066, condition A). Throwaway.
+
+condA.py  the programs (P: readFile, order, order_root, wordfreq, regex, hello, plain200) and the helpers;
+          `python3 condA.py warm` warms a home for each install in SIDES (name=dir,...), then checks that all print the same
+trip.py   `python3 trip.py 40 <base> <new> readFile order ...`: base, base again, new, random order each round,
+          the median of the differences with its 95 % range (bootstrap). <base> and <new> are directories below D0.
+          Run `SIDES=<base>=<dir>,<new>=<dir> python3 condA.py warm` first.
+condR.py  26 more small programs; whole against by the unit. condQ.py  instructions (valgrind), builds and checks.
+wall.py   stages, user, system, page faults. rss.py + rssw.py  peak memory. unused2.py  what an unused std import costs.
+
+To set: D, D0, Z (zig) and G at the top of condA.py and trip.py, /home/user/wci in them (a checkout, for goldens and
+examples), /home/user/rows/HOLD (while it exists nothing starts). /proc is read by `busy`: elsewhere make it
+return False and wait a second instead. One build at a time, nothing else on the machine.
