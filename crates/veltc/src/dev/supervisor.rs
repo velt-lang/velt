@@ -369,6 +369,11 @@ impl Supervisor {
                 // A host started ahead of need began at the first notice of the change, and may
                 // have read a file that was still being written.
                 Ok(built) if quiet && !built.files.iter().all(ReadFile::is_current) => {
+                    if self.args.build.verbose {
+                        crate::style::line(format_args!(
+                            "velt dev: the version built ahead read a file that changed: again"
+                        ));
+                    }
                     candidate.kill(&self.dev_socket);
                     return self.rebuild_jit(None);
                 }

@@ -33,6 +33,7 @@ mod swap;
 mod versions;
 mod watch;
 
+use crate::generate::GENERATED_DIR;
 use std::process::ExitCode;
 
 use crate::cli::DevArgs;
@@ -55,9 +56,11 @@ pub fn dev_command(args: DevArgs) -> ExitCode {
 }
 
 /// The source files the build of `sess` read, with what it read of them. One whose text nothing
-/// has read yet (most of std's) is not read for this.
+/// has read yet (most of std's) is not read for this. Code that a generator wrote is in no file: there is
+/// nothing to watch, and nothing it could be compared with.
 fn read_files(sess: &crate::driver::Session) -> Vec<handover::ReadFile> {
-    let files = sess.sm.files().map(|(_, f)| handover::ReadFile {
+    let written = (sess.sm.files()).filter(|(_, f)| !f.path.starts_with(GENERATED_DIR));
+    let files = written.map(|(_, f)| handover::ReadFile {
         path: f.path.clone(),
         contents: (!f.is_unread()).then(|| watch::contents_hash(f.written().as_bytes())),
     });

@@ -62,7 +62,9 @@ pub fn serve_reloads(
                     }
                 } else {
                     let own = carried.own.as_ref();
-                    if own.is_some_and(|own| own.runs_another_start(&opts.input)) {
+                    if own.is_some_and(|own| own.runs_another_start(&opts.input))
+                        && room_for_another()
+                    {
                         // One that has gone away is seen at the reply.
                         let _ = expect_restart(&channel);
                     }
@@ -91,6 +93,13 @@ pub fn serve_reloads(
         // Without the thread the supervisor's reload request fails and it restarts instead.
         crate::style::error(&format!("velt dev: cannot start the reload thread: {e}"));
     }
+}
+
+/// Is there memory for the next version's process to build beside this one? Each takes about what this one
+/// took at its most: it has built the program once.
+fn room_for_another() -> bool {
+    let peak = driver::memory::read().map(|m| m.peak as u64);
+    peak.is_some_and(|peak| driver::units_memory::leaves(peak.saturating_mul(2)))
 }
 
 /// Set by [`CRASH_ON_RELOAD_ENV`]`=segv`: the swap step faults.
