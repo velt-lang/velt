@@ -153,7 +153,9 @@ fn a_save_while_the_next_version_starts_ends_it() {
         while dev.processes().len() != 1 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(dev.processes().len(), 1, "{what}");
+        let described = dev.described();
+        println!("{what}, `velt dev` is {}:\n{described}", dev.id());
+        assert_eq!(dev.processes().len(), 1, "{what}:\n{described}");
     };
     const BESIDE: &str = "the next version starts beside this one";
     let port = dev.port().unwrap_or_else(|e| panic!("{e}"));
