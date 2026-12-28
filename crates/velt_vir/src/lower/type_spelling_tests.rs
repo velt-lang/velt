@@ -229,6 +229,23 @@ fn texts_that_ran_together_are_told_apart() {
     });
 }
 
+/// A generic function type is an interface named by its text: an array of such functions was
+/// spelled as a function that gives an array.
+#[test]
+fn an_array_of_generic_functions_is_no_function_that_gives_an_array() {
+    let src = "type Id = <T>(x: T) => T;
+type Wrap = <T>(x: T) => T[];
+function f(a: Id[], b: Wrap, c: Id | string, d: { f: Id }): void {}
+";
+    check_pairs(src);
+    spelled(src, |_, all| {
+        let texts: Vec<&str> = all.iter().map(|(_, t)| t.as_str()).collect();
+        for t in ["dyn (<T>(T) => T)[]", "dyn (<T>(T) => T[])"] {
+            assert!(texts.contains(&t), "{t} in {texts:#?}");
+        }
+    });
+}
+
 /// A label stands in front of a whole part, and what follows it doesn't belong to the part.
 #[test]
 fn a_label_says_which_part_it_names() {

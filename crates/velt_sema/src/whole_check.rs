@@ -92,17 +92,18 @@ fn check_renaming(
         false => None,
     };
     let rewrite_start = std::time::Instant::now();
+    let looks = to_rewrite::Looks::default();
     let chunks = timings::pass("rewrite: module_chunks", || {
         module_chunks::split(modules, root)
     });
     let modules = chunks.modules.as_deref().unwrap_or(modules);
     let asserted = timings::pass("rewrite: asserted_targets", || {
-        asserted_targets::rewrite(modules)
+        asserted_targets::rewrite(modules, &looks)
     });
     let modules = asserted.modules.as_deref().unwrap_or(modules);
     let mut merge_diags = chunks.diags.clone();
     merge_diags.extend(timings::pass("rewrite: call_sigs::check", || {
-        call_sigs::check(modules)
+        call_sigs::check(modules, &looks)
     }));
     let destructured = timings::pass("rewrite: module_destructure", || {
         module_destructure::rewrite(modules)
@@ -128,7 +129,9 @@ fn check_renaming(
     });
     merge_diags.extend(diags);
     let modules = callable.as_deref().unwrap_or(modules);
-    let lifted = timings::pass("rewrite: generic_arrows", || generic_arrows::lift(modules));
+    let lifted = timings::pass("rewrite: generic_arrows", || {
+        generic_arrows::lift(modules, &looks)
+    });
     let modules = lifted.as_ref().map_or(modules, |l| &l.modules[..]);
     let overloaded = timings::pass("rewrite: overloads", || overloads::rewrite(modules));
     let modules = overloaded.as_ref().map_or(modules, |o| &o.modules[..]);
@@ -136,27 +139,31 @@ fn check_renaming(
         recursive_aliases::rewrite(modules)
     });
     let modules = rewritten.as_deref().unwrap_or(modules);
-    let (global_props, global_diags, globals) =
-        timings::pass("rewrite: global_this", || global_this::rewrite(modules));
+    let (global_props, global_diags, globals) = timings::pass("rewrite: global_this", || {
+        global_this::rewrite(modules, &looks)
+    });
     merge_diags.extend(global_diags);
     let modules = globals.as_deref().unwrap_or(modules);
     let (accessor_diags, accessors) = timings::pass("rewrite: defined_accessors", || {
-        defined_accessors::rewrite(modules)
+        defined_accessors::rewrite(modules, &looks)
     });
     merge_diags.extend(accessor_diags);
     let modules = accessors.as_deref().unwrap_or(modules);
-    let (brands, branded) =
-        timings::pass("rewrite: defined_props", || defined_props::rewrite(modules));
+    let (brands, branded) = timings::pass("rewrite: defined_props", || {
+        defined_props::rewrite(modules, &looks)
+    });
     let modules = branded.as_deref().unwrap_or(modules);
-    let inits = timings::pass("rewrite: init_this", || enum_keys::rewrite(modules));
+    let inits = timings::pass("rewrite: init_this", || enum_keys::rewrite(modules, &looks));
     let modules = inits.as_deref().unwrap_or(modules);
-    let copied = timings::pass("rewrite: param_copies", || param_copies::rewrite(modules));
+    let copied = timings::pass("rewrite: param_copies", || {
+        param_copies::rewrite(modules, &looks)
+    });
     if let Some(c) = &copied {
         renamed.extend(c.renamed.iter().cloned());
     }
     let modules = copied.as_ref().map_or(modules, |c| &c.modules[..]);
     let closures = timings::pass("rewrite: nested_closures", || {
-        nested_closures::rewrite(modules)
+        nested_closures::rewrite(modules, &looks)
     });
     let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
     let Some(root_mod) = modules.get(root) else {

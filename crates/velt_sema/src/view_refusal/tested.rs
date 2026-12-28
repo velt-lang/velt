@@ -42,7 +42,7 @@ pub(super) struct Tested {
     /// Those of the accepted ones.
     found: Vec<(TyId, TyId, String)>,
     /// What was asked of the casts (`Ctx::casts_unseen`), and the casts that stay copies.
-    casts: UnseenCasts,
+    pub(super) casts: UnseenCasts,
     copies: Vec<(Span, TyId)>,
 }
 
@@ -171,10 +171,7 @@ impl Ctx<'_> {
                 return false;
             }
         }
-        let written = uses.writes.iter().map(|w| (w.at, w.name.clone()));
-        let writes: Vec<_> =
-            (written.chain(uses.dynamic.iter().map(|n| (None, n.clone())))).collect();
-        let found = self.casts_unseen(to, &writes, &mut known.tested.casts);
+        let found = self.casts_unseen(to, &uses.by_name(), &mut known.tested.casts);
         let copies = found.unseen.into_iter().map(|at| (at, to));
         known.tested.copies.extend(copies);
         found.seen

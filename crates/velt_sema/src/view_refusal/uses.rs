@@ -48,6 +48,13 @@ impl Uses {
         at.map(|&i| &self.writes[i])
     }
 
+    /// The writes as the look for unseen objects takes them (`Ctx::casts_unseen`).
+    pub(super) fn by_name(&self) -> Vec<(Option<TyId>, String)> {
+        let written = self.writes.iter().map(|w| (w.at, w.name.clone()));
+        let dynamic = self.dynamic.iter().map(|n| (None, n.clone()));
+        written.chain(dynamic).collect()
+    }
+
     /// Does the program write a field `name` of any object, or one it knows no name of?
     pub(super) fn names(&self, name: &str) -> bool {
         self.names.contains("") || self.names.contains(name)

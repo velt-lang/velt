@@ -1,0 +1,34 @@
+// check: no leaks
+// check: heap blocks at most 18000
+// Captures from a first-byte scan, including a later candidate that needs backtracking.
+const s = "😀" + "x".repeat(63) + "2024-12 7";
+const re = /(?<year>\d+)-?(\d*)/g;
+const first = re.exec(s)!;
+console.log(first.index, first.groups?.year, first[2], re.lastIndex);
+console.log(s.search(re), re.lastIndex);
+const next = re.exec(s)!;
+console.log(next.index, next.groups?.year, next[2].length, re.lastIndex);
+console.log(re.exec(s), re.lastIndex, first.input === s, first[0], first.groups?.year);
+const sticky = /(\d+)-?(\d*)/y;
+sticky.lastIndex = first.index;
+console.log(s.search(sticky), sticky.lastIndex);
+console.log(s.match(sticky)?.join("|"), sticky.lastIndex);
+console.log(sticky.exec(s), sticky.lastIndex);
+const plain = /(\d+)-?(\d*)/;
+console.log(plain.exec(s)?.groups === undefined, s.match(plain)?.join("|"));
+const both = /(\d+a|\d+b)/g;
+console.log("12a 34b".match(both)?.join("|"));
+for (const m of "12a 34b".matchAll(both)) {
+  console.log(m.index, m[1]);
+}
+
+// The first match needs only its result. A miss needs no search memory.
+const dates = /(\d+)-?(\d*)/;
+const line = "the year 2024 and 1999, then 7 more and 12-34";
+let total = 0;
+for (let i = 0; i < 1000; i++) {
+  total += dates.exec(line)![0].length + line.match(dates)!.length;
+  total += line.search(dates) as number;
+  total += "no digits".search(dates) as number;
+}
+console.log(total);

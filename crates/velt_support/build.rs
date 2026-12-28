@@ -50,7 +50,8 @@ fn make() -> Result<()> {
 /// floats, and `__popcountdi2`, which gcc calls for mimalloc's `__builtin_popcountll` on x86-64
 /// without `popcnt` (the musl target's archive, compiled with musl-gcc, links no libgcc). MSVC
 /// targets get none: no program links one there (every golden's link map, debug and release),
-/// and `__chkstk` is the CRT's. Linux on arm64 gets more ([`aarch64_linux`]).
+/// and `__chkstk` is the CRT's. macOS and Linux on arm64 get more ([`builtins`],
+/// [`aarch64_linux`]).
 const BUILTINS: &[&str] = &[
     "ashlti3.c",
     "ashrti3.c",
@@ -75,7 +76,9 @@ const BUILTINS: &[&str] = &[
 ];
 
 /// The objects of the compiler helpers for this target (see [`BUILTINS`]), and an input older
-/// than this run for [`place`].
+/// than this run for [`place`]. macOS adds what C and Objective-C code calls for `@available`
+/// and `__builtin_available` (`__isPlatformVersionAtLeast`): `cc` links clang's own copy, which
+/// a link with the bundled lld hasn't.
 fn builtins(out: &Path) -> Result<(Vec<PathBuf>, PathBuf)> {
     let dir = PathBuf::from(var("CARGO_MANIFEST_DIR")).join("compiler-rt");
     println!("cargo::rerun-if-changed={}", dir.display());
@@ -85,8 +88,12 @@ fn builtins(out: &Path) -> Result<(Vec<PathBuf>, PathBuf)> {
     }
     let mut build = helpers_build(&dir);
     build.files(BUILTINS.iter().map(|f| dir.join(f)));
-    if var("CARGO_CFG_TARGET_ARCH") == "aarch64" && var("CARGO_CFG_TARGET_OS") == "linux" {
-        aarch64_linux(&mut build, &dir, out)?;
+    match var("CARGO_CFG_TARGET_OS").as_str() {
+        "macos" => _ = build.file(dir.join("os_version_check.c")),
+        "linux" if var("CARGO_CFG_TARGET_ARCH") == "aarch64" => {
+            aarch64_linux(&mut build, &dir, out)?;
+        }
+        _ => {}
     }
     Ok((build.try_compile_intermediates()?, license))
 }
@@ -159,10 +166,29 @@ const F128: &[&str] = &[
     "trunctfsf2.c",
 ];
 
+/// A build of C sources. For macOS they are compiled for the oldest version programs run on
+/// (velt_link's `macos_min_version`), unless `$MACOSX_DEPLOYMENT_TARGET` says another: without
+/// it cc takes the version of the SDK, and clang may then use what only that macOS has.
+fn c_build() -> cc::Build {
+    const DEPLOYMENT_TARGET: &str = "MACOSX_DEPLOYMENT_TARGET";
+    let mut build = cc::Build::new();
+    if var("CARGO_CFG_TARGET_OS") == "macos" {
+        println!("cargo::rerun-if-env-changed={DEPLOYMENT_TARGET}");
+        if var(DEPLOYMENT_TARGET).is_empty() {
+            let oldest = match var("CARGO_CFG_TARGET_ARCH") == "x86_64" {
+                true => "10.12",
+                false => "11.0",
+            };
+            build.env(DEPLOYMENT_TARGET, oldest);
+        }
+    }
+    build
+}
+
 /// A build of compiler-rt's files in `dir`, as compiler-rt builds them: optimized, no calls the
 /// helpers would make to themselves, nothing exported beyond the archive.
 fn helpers_build(dir: &Path) -> cc::Build {
-    let mut build = cc::Build::new();
+    let mut build = c_build();
     build.include(dir).opt_level(3).warnings(false);
     for flag in [
         "-fno-builtin",
@@ -295,7 +321,7 @@ fn mimalloc(out: &Path) -> Result<cc::Build> {
     let include = PathBuf::from(var("DEP_MIMALLOC_INCLUDE_DIR"));
     let src = include.join("../src");
     let source = src.join("static.c");
-    let mut build = cc::Build::new();
+    let mut build = c_build();
     build.include(&include).include(&src).opt_level(3);
     for (name, value) in [("MI_DEBUG", Some("0")), ("MI_BUILD_RELEASE", None)] {
         build.define(name, value);
