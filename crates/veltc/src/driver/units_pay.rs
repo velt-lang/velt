@@ -221,8 +221,9 @@ pub(super) struct Note {
     first: Option<bool>,
     /// How many rounds the last whole check took, whatever went by the unit since.
     last: Option<usize>,
-    /// How much of std the last check used, whichever way it went. Of any std: a rough number is
-    /// enough, and each check renews it.
+    /// How much of std the last check used, whichever way it went. A whole one's of any std: a rough
+    /// number is enough, and each renews it. One by the unit hands on what a whole one before it counted
+    /// ([`Used::whole`]), so another std or compiler forgets it.
     used: Option<Used>,
     /// The key of the unit `checks` tells of.
     std: Option<u64>,
@@ -291,6 +292,7 @@ impl Note {
     pub(super) fn of_std(mut self, std: Option<u64>) -> Note {
         if self.std != std {
             (self.std, self.checks, self.last) = (std, Checks::default(), None);
+            self.used = self.used.filter(|u| !u.by_unit);
         }
         self
     }
@@ -305,7 +307,9 @@ impl Note {
         let (unit, whole, last) = (rounds(self.unit), rounds(self.whole), rounds(self.last));
         let used = self.used.map_or("-".to_string(), |u| u.text());
         let checks = match self.std {
-            Some(std) if self.checks.tells() => format!(" {std} {}", self.checks.text()),
+            Some(std) if self.checks.tells() || self.used.is_some_and(|u| u.by_unit) => {
+                format!(" {std} {}", self.checks.text())
+            }
             _ => String::new(),
         };
         format!(

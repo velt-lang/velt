@@ -93,6 +93,9 @@ fn a_check_goes_by_what_a_whole_one_looks_at() {
     assert_eq!(checks(&[(limit - 1, 90); 4]), [false; 4]);
     assert_eq!(checks(&[(limit, 90); 4]), [false, true, true, true]);
     assert_eq!(checks(&[(limit, 30); 4]), [false, true, true, true]);
+    // A damaged note is no crash.
+    let far = Used::parse(&format!("u---{0}:{0}:1", usize::MAX)).unwrap();
+    assert!(far.why_whole(true).is_none());
     // An edit takes 20 functions away, the next one brings them back.
     let (much, less) = ((limit + 10, 90), (limit - 10, 70));
     let edits = [much, much, less, less, much, much];

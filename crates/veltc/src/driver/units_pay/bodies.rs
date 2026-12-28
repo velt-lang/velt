@@ -49,7 +49,8 @@ pub(super) struct Used {
     pub(super) much: (bool, bool),
     /// Of one by the unit: how many functions the last whole one looked at, and how many the first by
     /// the unit after it left. What a whole one would look at now is about as many more or fewer as the
-    /// unit is left ([`Used::as_whole`]).
+    /// unit is left ([`Used::as_whole`]). The two are of two checks with an edit between them: what that
+    /// edit took away or brought, the program is counted too high or too low until it goes whole.
     pub(super) whole: Option<(usize, usize)>,
 }
 
@@ -96,7 +97,9 @@ impl Used {
     fn as_whole(&self) -> Option<usize> {
         match (self.by_unit, self.whole) {
             (false, _) => Some(self.functions),
-            (true, Some((whole, left))) => Some((whole + self.functions).saturating_sub(left)),
+            (true, Some((whole, left))) => {
+                Some(whole.saturating_add(self.functions).saturating_sub(left))
+            }
             (true, None) => None,
         }
     }
