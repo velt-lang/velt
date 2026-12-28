@@ -679,8 +679,7 @@ pub(crate) struct Ctx<'m> {
     pub throwing_ops: rustc_hash::FxHashSet<velt_common::Span>,
     pub tested_reads: rustc_hash::FxHashSet<velt_common::Span>,
     pub super_calls: rustc_hash::FxHashSet<velt_common::Span>,
-    /// Those of `throwing_ops` that throw for a proxy, a view or an iterable (`FnCx::note_throwing`):
-    /// never a compile error, as nothing at the place says so.
+    /// Those of `throwing_ops` that are never a compile error (`FnCx::note_throwing`).
     pub hidden_throws: rustc_hash::FxHashSet<velt_common::Span>,
     /// Resolved type-parameter defaults (`crate::type_defaults`).
     pub type_defaults: crate::type_defaults::TypeDefaults,
