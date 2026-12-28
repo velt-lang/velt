@@ -89,6 +89,45 @@ async function awaited(n: number): Promise<number> {
   return (await later(n)) + plain(n);
 }
 
+/** The arguments throw, the closure doesn't, though others of its type do. */
+const counts: ((xs: readonly number[], n: number) => number)[] = [];
+counts.push((xs, n) => {
+  check("count");
+  return xs.length + n;
+});
+
+function argument(n: number): number {
+  const size = (xs: readonly number[], m: number): number => xs.length + m;
+  counts.push(size);
+  const xs = [1, 2, 3];
+  return size(xs, loud(n));
+}
+
+function argumentHeld(n: number): number {
+  const by = n * 10;
+  const size = (xs: readonly number[], m: number): number => xs.length + m + by;
+  counts.push(size);
+  const xs = [1, 2, 3];
+  return size(xs, loud(n));
+}
+
+function argumentOnly(n: number): number {
+  const size = (xs: readonly number[], m: number): number => xs.length + m;
+  return size([1, 2, 3], loud(n));
+}
+
+/** Only ever called by its name, also by itself, with a result of its own. */
+function down(n: number): string {
+  const names = (m: number): string[] => (m <= 0 ? [] : [...names(m - 1), `n${m}`]);
+  const none = (): void => {
+    log.push("none");
+  };
+  none();
+  return names(n).join();
+}
+
+const log: string[] = [];
+
 function tried(name: string, f: () => unknown): void {
   try {
     console.log(name, String(f()));
@@ -110,6 +149,11 @@ for (const now of [false, true]) {
   tried("generic loud", () => generic(3, loud));
   tried("changed", () => changed(2));
   tried("shown", () => shown(12));
+  tried("argument", () => argument(4));
+  tried("argument held", () => argumentHeld(4));
+  tried("argument only", () => argumentOnly(4));
+  tried("counts", () => counts.map((f) => f([1], 1)).join());
+  tried("down", () => `${down(3)} ${log.length}`);
   tried("symbol", () => shown(Symbol("s")));
   tried("list", () => list.map((f) => f(1)).join());
   try {

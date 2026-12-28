@@ -202,6 +202,21 @@ impl super::Cx<'_> {
     }
 }
 
+/// What a call gives beside its result.
+#[derive(Clone, Copy)]
+pub(super) struct Gives {
+    /// The error type its code says it throws, by which it returns its result.
+    pub throws: Option<TyId>,
+    /// Is it known to give no error all the same (`Cx::known_throws`)?
+    pub ok: bool,
+}
+
+impl From<Option<TyId>> for Gives {
+    fn from(throws: Option<TyId>) -> Gives {
+        Gives { throws, ok: false }
+    }
+}
+
 impl FnLower<'_, '_> {
     pub(super) fn resolve_param_method(
         &mut self,
@@ -251,9 +266,9 @@ impl FnLower<'_, '_> {
         argv: Vec<Operand>,
         mut params: Vec<Ty>,
         ret: TyId,
-        throws: Option<TyId>,
+        throws: Gives,
     ) -> Operand {
-        let abi = self.cx.ret_abi(ret, throws);
+        let abi = self.cx.ret_abi(ret, throws.throws);
         if abi.out.is_some() {
             params.push(Ty::Ptr);
         }
@@ -269,26 +284,22 @@ impl FnLower<'_, '_> {
         first: Operand,
         args: &[hir::Expr],
         modes: Option<&[PassMode]>,
-        (ret, throws, on): (TyId, Option<TyId>, Option<SpawnedOn>),
+        (ret, throws, on): (TyId, impl Into<Gives>, Option<SpawnedOn>),
     ) -> Operand {
         let receiver_mut = modes.is_some_and(|m| m.first() == Some(&PassMode::BorrowMut));
         let arg_modes = modes.map(|m| m.get(1..).unwrap_or_default());
         let mut given = on.is_some().then(Vec::new);
         // The call that a function made to call another one passes a `spawn`'s question on to.
         let asks = std::mem::take(&mut self.ask.next);
-        let ok = std::mem::take(&mut self.ok_next);
         let spread = self.spread_last;
         let (argv, params) = self.borrow_args(args, arg_modes, receiver_mut, given.as_mut());
         if asks && !self.dead() {
             self.pass_to(target.clone());
         }
-        let call = (target, params, ret, throws);
+        let call = (target, params, ret, throws.into());
         match on.zip(given) {
             Some((on, given)) => self.ask_call(call, first, argv, (args, spread), (on, given)),
-            None => {
-                self.ok_next = ok;
-                self.call_entry_at(call, first, argv)
-            }
+            None => self.call_entry_at(call, first, argv),
         }
     }
 
@@ -296,13 +307,13 @@ impl FnLower<'_, '_> {
     /// first, what it returns, what it throws).
     pub(super) fn call_entry_at(
         &mut self,
-        (target, mut params, ret, throws): (Operand, Vec<Ty>, TyId, Option<TyId>),
+        (target, mut params, ret, throws): (Operand, Vec<Ty>, TyId, Gives),
         first: Operand,
         mut argv: Vec<Operand>,
     ) -> Operand {
         argv.insert(0, first);
         params.insert(0, Ty::Ptr);
-        let abi = self.cx.ret_abi(ret, throws);
+        let abi = self.cx.ret_abi(ret, throws.throws);
         if abi.out.is_some() {
             params.push(Ty::Ptr);
         }
@@ -368,10 +379,11 @@ impl FnLower<'_, '_> {
             TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)),
             _ => None,
         };
-        // One known to throw nothing gives its result as its type says, with no error in it.
-        self.ok_next = throws.is_some() && {
-            let targs = self.targs.clone();
-            self.cx.known_throws(f, &targs) == Some(false)
+        let targs = self.targs.clone();
+        let throws = match self.cx.known_throws(f, &targs) {
+            Some((yes, true)) => self.cx.hir.types().one_error.filter(|_| yes).into(),
+            Some((false, false)) => Gives { throws, ok: true },
+            _ => Gives::from(throws),
         };
         // Another member of this closure's recursive closure group, only ever called: its
         // code with this closure's env (frame_envs.rs).

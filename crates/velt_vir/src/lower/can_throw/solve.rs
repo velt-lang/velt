@@ -11,6 +11,7 @@ use super::super::array_view_ops::STABLE_SORT;
 use super::promises::Walked;
 use super::settlers::{reject_param, Makers};
 use super::types::{alike, fill, Binds};
+pub(super) use super::which::{is_std, quiet_call, slot_class};
 use super::{may_throw, scan, texts, CanThrow, Closures, Made, Source, Standing, Viewed, CHAIN};
 
 /// How many function types a generic function may throw by; one with more throws.
@@ -66,7 +67,7 @@ pub(super) struct Solver<'p, 't> {
     /// std's `anyLooseEq` (`Scan::loose_eq`).
     loose_eq: Option<DefId>,
     /// The closure a callee is known to hold (known_calls.rs).
-    known: Closures<'t>,
+    known: Option<Closures<'t>>,
     /// May an operation on a proxy throw?
     traps: bool,
     /// The array types whose values may be views (`Scan::arrays`).
@@ -93,7 +94,7 @@ impl<'p, 't> Solver<'p, 't> {
         p: &'p Program,
         types: &'t mut TyTable,
         standing: &Standing,
-        known: Closures<'t>,
+        known: Option<Closures<'t>>,
     ) -> Self {
         let loose_eq = HOOKS[hook_index::any_loose_eq].qualified();
         Solver {
@@ -334,7 +335,7 @@ impl<'p, 't> Solver<'p, 't> {
         w.views = Some(&self.views);
         w.never_proxies = Some(&self.never_proxies);
         w.loose_eq = self.loose_eq;
-        w.known = self.p.types.one_error.map(|_| self.known);
+        w.known = self.known.filter(|_| self.p.types.one_error.is_some());
         w.arrays = self.traps.then_some(&self.viewed);
         w.walked = (self.p.types.one_error.is_some()).then(|| Walked {
             makers: self.makers,
@@ -348,8 +349,12 @@ impl<'p, 't> Solver<'p, 't> {
             self.made.push((t, d, Some(targs)));
         }
         for (d, t) in closures {
-            self.made.push((t, d, None));
             let Def::Fn(f) = self.p.def(d) else { continue };
+            if self.only_called(d, f, t) {
+                self.out.by_name.insert(d);
+                continue;
+            }
+            self.made.push((t, d, None));
             if f.is_async || f.is_generator {
                 // What it throws is its promise's, not its type's.
                 continue;
@@ -384,6 +389,24 @@ impl<'p, 't> Solver<'p, 't> {
             self.rest_entry(d);
         }
         found
+    }
+
+    /// Is the closure `d`, `f`, of the type `t`, only ever called, by its constant's name? Not one that
+    /// makes a promise, whose call may be put into the caller's own (async_fn/), nor one that has an
+    /// entry for another form of call.
+    fn only_called(&self, d: DefId, f: &hir::FnDef, t: TyId) -> bool {
+        let known = self.known.filter(|_| self.p.types.one_error.is_some());
+        let plain = |t: TyId| {
+            !texts::part(self.p, &self.p.types, t, &mut |_, k| {
+                matches!(k, TyKind::Promise(..) | TyKind::Param(_) | TyKind::Op(..))
+            })
+        };
+        !f.is_async
+            && !f.is_generator
+            && matches!(self.types.kind(t), TyKind::FnPtr { rest: false, .. })
+            && !self.p.fn_wrappers.contains_key(&d)
+            && plain(f.ret)
+            && known.is_some_and(|k| k.known.only_called(d))
     }
 
     /// The rest entry closure `d`'s environment holds (`hir::FnWrapped`), which is called as a
@@ -501,7 +524,9 @@ impl<'p, 't> Solver<'p, 't> {
         for (i, (_, found)) in sources.iter().enumerate() {
             for s in found {
                 match s {
-                    Source::Fn(d, _) => callers.entry(Node::Fn(*d)).or_default().push(i),
+                    Source::Fn(d, _) | Source::Known(d) => {
+                        callers.entry(Node::Fn(*d)).or_default().push(i);
+                    }
                     Source::Inits(d, _) => callers.entry(Node::Inits(*d)).or_default().push(i),
                     _ => {}
                 }
@@ -772,30 +797,3 @@ const BARE_CALLS: &[&str] = &[
     velt_common::std_hook!(view_cold),
     velt_common::std_hook!(ffi_c_string_bytes),
 ];
-
-/// Does a call of `d` throw nothing by itself: is it a generator, whose errors come out of its
-/// steps, or an async function, whose errors are its promise's?
-pub(super) fn quiet_call(p: &Program, d: DefId) -> bool {
-    matches!(p.def(d), Def::Fn(f) if f.is_generator || f.is_async)
-}
-
-/// The class highest above `d` whose table has the slot `slot` of `d`'s.
-pub(super) fn slot_class(p: &Program, d: DefId, slot: u32) -> DefId {
-    let mut at = d;
-    while let Def::Adt(a) = p.def(at) {
-        let Some(TyKind::Adt(b, _)) = a.base.map(|b| p.types.kind(b)) else {
-            break;
-        };
-        if !matches!(p.def(*b), Def::Adt(b) if (slot as usize) < b.vtable.len()) {
-            break;
-        }
-        at = *b;
-    }
-    at
-}
-
-/// Is it a function of std, or one velt_sema generates into a module of it (a `writeJson`)?
-pub(super) fn is_std(name: &str) -> bool {
-    (name.strip_prefix("<generated>/").unwrap_or(name))
-        .starts_with(velt_common::std_modules::CANONICAL_PREFIX)
-}

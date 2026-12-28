@@ -36,10 +36,12 @@ mod stored;
 mod texts;
 mod traps;
 mod types;
+mod which;
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 
+use super::{known_calls::KnownCalls, whole::Whole};
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, Expr, Program, TyId, TyKind, TyTable};
 
@@ -88,8 +90,19 @@ enum Source {
     Known(DefId),
 }
 
-/// The closure that the callee of a call is known to hold (known_calls.rs).
-type Closures<'a> = &'a dyn Fn(&Expr) -> Option<DefId>;
+/// What closures the callees of calls are known to hold (known_calls.rs).
+#[derive(Clone, Copy)]
+pub(super) struct Closures<'a> {
+    pub known: &'a KnownCalls,
+    pub hir: Whole<'a>,
+}
+
+impl Closures<'_> {
+    /// The closure that the callee `f` is, whatever else its type may hold.
+    fn callee(&self, f: &Expr) -> Option<DefId> {
+        self.known.closure(self.hir, f)
+    }
+}
 
 /// A function made a value, or the generator a generator function's call gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,6 +144,9 @@ pub(super) struct CanThrow {
     bodies: FxHashSet<DefId>,
     /// The closures, each with its function type in its own terms.
     closures: FxHashMap<DefId, TyId>,
+    /// The closures that are only called, by the name of the constant that holds each: no values of a
+    /// function type, their code gives its result as that of a function does.
+    by_name: FxHashSet<DefId>,
     /// The functions that may throw and are made values.
     made: Vec<Made>,
     /// The function types whose values std's prebuilt objects (velt_common `std_hooks/prebuilt.rs`)
@@ -168,6 +184,7 @@ impl CanThrow {
             texts,
             bodies,
             closures,
+            by_name,
             made: _,
             raw,
             promises,
@@ -200,6 +217,7 @@ impl CanThrow {
                 )
             && types(raw) == types(&other.raw)
             && *arrays == other.arrays
+            && *by_name == other.by_name
             && (!arrays || self.standing.arrays == other.standing.arrays)
             && of_values(promises) == of_values(&other.promises)
             && made(&self.made) == made(&other.made)
@@ -213,7 +231,7 @@ impl CanThrow {
         missed: &BTreeSet<DefId>,
         standing: Standing,
         shapes: bool,
-        known: Closures<'_>,
+        known: Option<Closures<'_>>,
     ) -> CanThrow {
         let mut solver = solve::Solver::new(p, types, &standing, known);
         solver.shapes = shapes;
@@ -340,7 +358,7 @@ impl CanThrow {
             ("members of an `any`", self.held == new.held),
             ("texts", self.texts == new.texts),
             ("async functions", self.bodies == new.bodies),
-            ("closures", same_closures),
+            ("closures", same_closures && self.by_name == new.by_name),
             ("function values", self.made == new.made),
             ("values of the hooks", self.raw == new.raw),
             ("promises", self.promises == new.promises),

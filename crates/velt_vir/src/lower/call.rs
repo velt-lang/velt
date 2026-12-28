@@ -6,6 +6,7 @@
 use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use super::arg_moves::PartOp;
+use super::callee::Gives;
 pub(super) use super::copied_args::transferred;
 use super::operand::proj;
 use super::spawn_args::GivenArgs;
@@ -711,8 +712,9 @@ impl FnLower<'_, '_> {
         callee: vir::Callee,
         mut argv: Vec<Operand>,
         ret: TyId,
-        throws: Option<TyId>,
+        throws: impl Into<Gives>,
     ) -> Operand {
+        let Gives { throws, ok } = throws.into();
         let never = self.cx.is_never(ret) && throws.is_none();
         let abi = match callee {
             vir::Callee::Extern(_) => self.cx.extern_ret_abi(ret),
@@ -729,6 +731,7 @@ impl FnLower<'_, '_> {
             argv.push(self.addr(Place::local(tmp)));
             self.call(callee, argv, None, never);
             return match throws {
+                Some(e) if ok && !self.cx.is_never(ret) => self.ok_result(tmp, ret, e),
                 Some(e) => self.check_result(tmp, ret, e),
                 None => self.owned_result(Some(tmp), ret),
             };
@@ -749,9 +752,6 @@ impl FnLower<'_, '_> {
     /// After a call to a throwing function: route an error to the handler, else yield the Ok
     /// payload as an owned temporary.
     pub(super) fn check_result(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
-        if std::mem::take(&mut self.ok_next) && !self.cx.is_never(ret) {
-            return self.ok_result(res, ret, err);
-        }
         let rty = self.cx.intern(TyKind::Result(ret, err));
         let rp = Place::local(res);
         let tag = self.rvalue_temp(

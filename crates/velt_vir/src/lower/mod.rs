@@ -462,22 +462,16 @@ struct FnLower<'c, 'h> {
     info: Vec<LInfo>,
     scopes: Vec<Scope>,
     out_ptr: Option<Local>,
-    /// A `struct` result returned in a register (abi.rs `RegRet`): the slot `out_ptr` points
-    /// into, whose `V128` the `return` hands back.
+    /// A `struct` result in a register (abi.rs `RegRet`): the slot `out_ptr` points into.
     reg_slot: Option<Local>,
     /// Concrete return type and thrown type of the function being lowered.
     ret_ty: Option<TyId>,
     throws: Option<TyId>,
-    /// What the function's type says it throws where it doesn't (can_throw/): thrown after all, it
-    /// would be lost.
+    /// What its type says it throws where it doesn't (can_throw/): thrown after all, it's lost.
     never_throws: Option<TyId>,
-    /// Is it a closure that throws nothing, though its type says it may (`Cx::quiet_closure`)? Calls by
-    /// its name look for no error.
+    /// Is it a closure that throws nothing, though its type says so (`Cx::quiet_closure`)?
     quiet: bool,
-    /// Does the call lowered next give no error, whatever its type says?
-    ok_next: bool,
-    /// `Cx::user_site` where this function's code starts: the code that asked for it first, no
-    /// place of its own.
+    /// `Cx::user_site` where its code starts: the code that asked for it first, no place of its own.
     asked_from: velt_common::Span,
     /// Shared `panic("division by zero")` blocks per panic location, built in `finish` if
     /// anything jumps to them.

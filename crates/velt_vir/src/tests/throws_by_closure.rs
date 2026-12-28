@@ -33,3 +33,63 @@ fn a_call_by_name_throws_what_the_closure_does() {
         assert!(throws(name), "{name}");
     }
 }
+
+/// A closure that is only ever called, by its constant's name, is no value of its type: one that
+/// throws makes no call of another throw, and one that doesn't gives its result as a function does.
+#[test]
+fn a_closure_only_called_is_no_value_of_its_type() {
+    let v = lower_src(
+        "function check(n: number): number { const loud = (m: number): number => { if (m > 1) { throw new RangeError(\"loud\"); } return m; }; return loud(n); }
+function plain(n: number): number { const add = (m: number): number => m + n; return add(n); }
+function again(n: number): number { const down = (m: number): number => m <= 0 ? 0 : down(m - 1) + n; return down(n); }
+function given(f: (n: number) => number, n: number): number { return f(n); }
+try { console.log(check(1), plain(1), again(2), given((n) => n + 1, 1)); } catch { console.log(\"caught\"); }
+",
+    );
+    let throws = |end: &str| {
+        let f = v.funcs.iter().find(|f| f.symbol.ends_with(end));
+        f.unwrap_or_else(|| panic!("no `{end}`:\n{v}")).ret != vir::Ty::F64
+    };
+    assert!(throws("5check"));
+    for name in ["5plain", "5again", "5given"] {
+        assert!(!throws(name), "{name}:\n{v}");
+    }
+}
+
+/// An `any` handed on as `unknown` fails nowhere; as `object` it is asked what it is.
+#[test]
+fn an_any_handed_on_throws_nothing() {
+    let v = lower_src(
+        "function same(x: unknown): any { return x; }
+function kind(x: unknown): number { return same(x) === 1 ? 1 : 2; }
+function asked(x: unknown): number { const o = x as object; return o === null ? 1 : 2; }
+try { console.log(kind(1), asked({ a: 1 })); } catch { console.log(\"caught\"); }
+",
+    );
+    let throws = |end: &str| {
+        let f = v.funcs.iter().find(|f| f.symbol.ends_with(end));
+        f.unwrap_or_else(|| panic!("no `{end}`:\n{v}")).ret != vir::Ty::F64
+    };
+    assert!(!throws("4kind"));
+    assert!(throws("5asked"));
+}
+
+/// What a closure calls of what its function is given is known for each instance, also through two
+/// closures that call each other's names.
+#[test]
+fn a_known_closure_throws_by_its_functions_types() {
+    let v = lower_src(
+        "function twice<T>(x: T, f: (x: T) => number): number { const one = (y: T): number => f(y) + 1; const two = (y: T): number => one(y) + 1; return two(x); }
+const kept: ((x: boolean) => number)[] = [(x) => { if (x) { throw new RangeError(\"loud\"); } return 1; }];
+function hot(n: number): number { return twice(n, (x) => x * 2); }
+function each(x: boolean): number { return twice(x, kept[0]); }
+try { console.log(hot(1), each(false)); } catch { console.log(\"caught\"); }
+",
+    );
+    let throws = |end: &str| {
+        let f = v.funcs.iter().find(|f| f.symbol.ends_with(end));
+        f.unwrap_or_else(|| panic!("no `{end}`:\n{v}")).ret != vir::Ty::F64
+    };
+    assert!(!throws("3hot"), "{v}");
+    assert!(throws("4each"));
+}

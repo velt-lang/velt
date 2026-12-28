@@ -532,7 +532,7 @@ impl<'p> Scan<'p, '_> {
                     self.source(Source::Fn(*d, targs.clone()));
                 }
             }
-            Callee::Indirect(f) => match self.known.and_then(|known| known(f)) {
+            Callee::Indirect(f) => match self.known.and_then(|k| k.callee(f)) {
                 Some(d) if !super::solve::quiet_call(self.p, d) => self.source(Source::Known(d)),
                 _ => self.called(f.ty),
             },
@@ -610,7 +610,12 @@ impl<'p> Scan<'p, '_> {
                     return;
                 }
                 if self.any(ret) || args.iter().any(|a| self.any(a.ty)) {
-                    self.source(Source::Always);
+                    // (Handed on or moved as it is; only `object` asks what it is.)
+                    let moved = matches!(i, I::AnyTo) && self.any(ret) && !self.object(ret)
+                        || matches!(i, I::SlotTake | I::SlotPut | I::SlotStore | I::SlotTransfer);
+                    if !moved {
+                        self.source(Source::Always);
+                    }
                 }
             }
         }
@@ -646,6 +651,10 @@ impl<'p> Scan<'p, '_> {
         if (self.arrays).is_some_and(|v| texts::by_view(p, types, t, v)) {
             self.source(Source::Getter);
         }
+    }
+
+    fn object(&self, t: TyId) -> bool {
+        matches!(self.p.types.kind(t), TyKind::Dyn(d, _) if self.p.object == Some(*d))
     }
 
     fn any(&self, t: TyId) -> bool {

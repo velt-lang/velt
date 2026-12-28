@@ -1,0 +1,30 @@
+//! Which definitions what throws is asked of in a way of their own.
+
+use velt_sema::hir::{Def, DefId, Program, TyKind};
+
+/// Does a call of `d` throw nothing by itself: is it a generator, whose errors come out of its
+/// steps, or an async function, whose errors are its promise's?
+pub(super) fn quiet_call(p: &Program, d: DefId) -> bool {
+    matches!(p.def(d), Def::Fn(f) if f.is_generator || f.is_async)
+}
+
+/// The class highest above `d` whose table has the slot `slot` of `d`'s.
+pub(super) fn slot_class(p: &Program, d: DefId, slot: u32) -> DefId {
+    let mut at = d;
+    while let Def::Adt(a) = p.def(at) {
+        let Some(TyKind::Adt(b, _)) = a.base.map(|b| p.types.kind(b)) else {
+            break;
+        };
+        if !matches!(p.def(*b), Def::Adt(b) if (slot as usize) < b.vtable.len()) {
+            break;
+        }
+        at = *b;
+    }
+    at
+}
+
+/// Is it a function of std, or one velt_sema generates into a module of it (a `writeJson`)?
+pub(super) fn is_std(name: &str) -> bool {
+    (name.strip_prefix("<generated>/").unwrap_or(name))
+        .starts_with(velt_common::std_modules::CANONICAL_PREFIX)
+}

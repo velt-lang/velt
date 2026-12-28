@@ -76,7 +76,7 @@ impl Cx<'_> {
             &self.counted_missed,
             self.standing.clone(),
             self.shapes.wanted,
-            &|e| known.closure(hir, e),
+            Some(super::Closures { known: &known, hir }),
         );
         if !had.same(&again) {
             ice("what can throw is another in this pass");
@@ -99,7 +99,7 @@ impl Cx<'_> {
             &self.counted_missed,
             self.standing.clone(),
             self.shapes.wanted,
-            &|e| known.closure(hir, e),
+            Some(super::Closures { known: &known, hir }),
         ));
         if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
             eprintln!("velt-lower: what can throw: {:?}, {c}", start.elapsed());
@@ -252,19 +252,25 @@ impl Cx<'_> {
         })
     }
 
-    /// Does the closure that the callee `f` is known to hold throw, for `targs`? `None`: it may hold
-    /// any function of its type.
+    /// What a call of the closure that `f` is known to hold gives, for `targs`: whether it may be an
+    /// error, and whether as that of a function is, not by its type. `None`: any function of the type.
     pub(in crate::lower) fn known_throws(
         &mut self,
         f: &velt_sema::hir::Expr,
         targs: &[TyId],
-    ) -> Option<bool> {
+    ) -> Option<(bool, bool)> {
         self.hir.types().one_error?;
         let Some(crate::lower::known_calls::Held::Closure(d)) = self.held_fn(f) else {
             return None;
         };
         let c = self.fn_def(d);
-        (!c.is_async && !c.is_generator).then(|| self.closure_throws(d, targs))
+        let known = !c.is_async && !c.is_generator;
+        known.then(|| (self.closure_throws(d, targs), self.only_called(d)))
+    }
+
+    /// Is the closure `d` only ever called, by its constant's name (`CanThrow::by_name`)?
+    pub(in crate::lower) fn only_called(&mut self, d: DefId) -> bool {
+        record::answer("only_called", d, |o| self.can_throw(o).by_name.contains(&d))
     }
 
     /// Does the code of the closure `d` throw, whatever another value of its type does?

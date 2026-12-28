@@ -191,6 +191,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let TyKind::FnPtr { throws, .. } = self.cx.kind(fty) else {
             return None;
         };
+        if self.cx.only_called(def) {
+            return None;
+        }
         let says = self.cx.error_ty(Some(throws));
         let f = self.cx.fn_def(def);
         if f.is_async || f.is_generator {

@@ -55,6 +55,10 @@ struct Found {
     by_expr: FxHashMap<usize, Held>,
     /// The same by place, as a function's questions name them (keep/again.rs).
     at: FxHashMap<Span, Held>,
+    /// The closures that a constant of a function holds, and those of them that go anywhere but to a
+    /// call as its callee.
+    named: FxHashSet<DefId>,
+    values: FxHashSet<DefId>,
     /// The functions of each file not walked yet.
     left: FxHashMap<FileId, Vec<DefId>>,
 }
@@ -71,6 +75,13 @@ impl KnownCalls {
             Held::Closure(d) => Some(d),
             Held::Param(_) => None,
         }
+    }
+
+    /// Is the closure `d` one of a function's constant that is only ever called? Of one whose file was
+    /// asked about ([`KnownCalls::look`]).
+    pub(super) fn only_called(&self, d: DefId) -> bool {
+        let found = self.found.borrow();
+        found.named.contains(&d) && !found.values.contains(&d)
     }
 
     pub(super) fn at(&self, hir: Whole<'_>, at: Span) -> Option<Held> {
@@ -206,6 +217,7 @@ impl Walk<'_, '_> {
         for (i, s) in b.stmts.iter().enumerate() {
             if let S::Let { local, init: None } = &s.kind {
                 if let Some(d) = late(*local, &b.stmts[i + 1..], f) {
+                    self.out.named.insert(d);
                     names.insert(*local, Held::Closure(d));
                 }
             }
@@ -220,8 +232,14 @@ impl Walk<'_, '_> {
         match &s.kind {
             S::Let { local, init } => {
                 let Some(init) = init else { return };
-                self.expr(init, f, names);
                 let l = &f.body.locals[local.0 as usize];
+                if let (Some(d), false, false) = (literal(init), l.mutable, l.boxed) {
+                    // (It may call itself.)
+                    self.out.named.insert(d);
+                    names.insert(*local, Held::Closure(d));
+                    return self.closure(d, names);
+                }
+                self.expr(init, f, names);
                 if let (Some(c), false, false) = (self.holds(init, names), l.mutable, l.boxed) {
                     names.insert(*local, c);
                 }
@@ -259,27 +277,44 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// The body of the closure `d`. What it captures it knows by the names its creator does, but for its
+    /// creator's arguments.
+    fn closure(&mut self, d: DefId, names: &Names) {
+        let hir::Def::Fn(c) = self.hir.def(d) else {
+            return;
+        };
+        let captured: Names = (c.captures.iter())
+            .filter_map(|cap| match names.get(&cap.outer)? {
+                h @ Held::Closure(_) => Some((cap.inner, *h)),
+                Held::Param(_) => None,
+            })
+            .collect();
+        if !captured.is_empty() {
+            let mut own = params(c);
+            own.extend(captured);
+            self.block(&c.body.block, c, &mut own);
+        }
+    }
+
     fn expr(&mut self, e: &hir::Expr, f: &hir::FnDef, names: &mut Names) {
         match &e.kind {
             K::Block(b) => return self.block(b, f, names),
-            // What it captures it knows by the names its creator does, but for its creator's
-            // arguments.
             K::Closure(d) => {
-                let hir::Def::Fn(c) = self.hir.def(*d) else {
-                    return;
-                };
-                let captured: Names = (c.captures.iter())
-                    .filter_map(|cap| match names.get(&cap.outer)? {
-                        h @ Held::Closure(_) => Some((cap.inner, *h)),
-                        Held::Param(_) => None,
-                    })
-                    .collect();
-                if !captured.is_empty() {
-                    let mut own = params(c);
-                    own.extend(captured);
-                    self.block(&c.body.block, c, &mut own);
+                self.out.values.insert(*d);
+                return self.closure(*d, names);
+            }
+            K::Local(l, _) => {
+                if let Some(Held::Closure(d)) = names.get(l) {
+                    self.out.values.insert(*d);
                 }
-                return;
+            }
+            // The value of a constant declared without it ([`late`]).
+            K::Assign { place, value } => {
+                if let (K::Local(l, _), Some(d)) = (&place.kind, literal(value)) {
+                    if names.get(l) == Some(&Held::Closure(d)) {
+                        return self.closure(d, names);
+                    }
+                }
             }
             K::Call { callee, args } => {
                 let callee = match callee {
@@ -291,6 +326,11 @@ impl Walk<'_, '_> {
                         self.out.at.entry(x.span).or_insert(h);
                         self.out.by_expr.insert(key(x), h);
                     }
+                }
+                let direct = callee
+                    .filter(|c| matches!(c.kind, K::Local(..)) && self.holds(c, names).is_some());
+                if direct.is_some() {
+                    return args.iter().for_each(|x| self.expr(x, f, names));
                 }
             }
             _ => {}
