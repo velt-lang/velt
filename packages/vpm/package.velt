@@ -37,6 +37,11 @@ export const pkg: Package = {
       win32: "./src/toolchain/file_mode_win32.velt",
       default: "./src/toolchain/file_mode_posix.velt",
     },
+    // The machine's processor, whatever this program was built for: asked of Windows, else the same.
+    "#machine-arch": {
+      win32: "./src/toolchain/machine_arch_win32.velt",
+      default: "./src/toolchain/machine_arch_posix.velt",
+    },
     // This process's arguments as the bytes it was given.
     "#own-args": {
       darwin: "./src/toolchain/own_args_darwin.velt",
