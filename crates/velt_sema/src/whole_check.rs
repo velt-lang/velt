@@ -482,7 +482,7 @@ fn check_renaming(
             // What a check of both together says of packages counts, also of their errors: this one may
             // know less.
             let made = match ended {
-                Ok((cx, _, _)) => units::over::finish(cx, &assumed.borrow(), &brands, to),
+                Ok((cx, _, _)) => units::over::finish(cx, &assumed.borrow(), brands, to),
                 Err(_) => Err("they have errors".into()),
             };
             if let Err(why) = made {
