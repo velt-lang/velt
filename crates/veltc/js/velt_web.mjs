@@ -117,7 +117,7 @@ export async function loadVelt(source, host = {}) {
       } catch (e) {
         if (e instanceof VeltExit) return rt.end(e.code);
         if (e instanceof WebAssembly.RuntimeError) {
-          write(2, new TextEncoder().encode(`wasm trap: ${e.message}\n`));
+          write(2, new TextEncoder().encode(`wasm trap: ${host.trapped?.() ?? e.message}\n`));
           return rt.end(134);
         }
         rt.end(0, e);
