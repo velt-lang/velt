@@ -16,7 +16,7 @@
 // `exe`, `fd`, `map_files`) and `/proc/kmsg` go to the pool unopened (pseudo_path.velt).
 
 import { closeFd, lastError } from "#fs-file-calls";
-import { openRetry, readFlags, readRetry } from "velt/fs/whole/posix_calls";
+import { openRetry, readFlags } from "velt/fs/whole/posix_calls";
 import { osError } from "velt/fs/errors";
 import { Done } from "velt/fs/whole/done";
 import { readAll } from "velt/fs/whole/read_all";
@@ -80,7 +80,7 @@ export function kernelFileBytes(c: readonly u8[], path: string): Done<u8[]> | nu
     return null;
   }
   const first: usize = PAGE;
-  const bytes = readAll(first, (b, start, end) => readRetry(fd, b, start, end) as i64);
+  const bytes = readAll(first, fd);
   const r: Done<u8[]> =
     bytes === null
       ? { value: null, error: osError(lastError(), "read") }

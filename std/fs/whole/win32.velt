@@ -37,7 +37,6 @@ import {
   isDirectory,
   lastWin32,
   open,
-  readSome,
   statsOfInfo,
   writeAllWin,
 } from "velt/fs/whole/win_calls";
@@ -51,7 +50,7 @@ function readRest(h: Ptr<void>): Done<u8[]> {
   const size = ((info[3] as i64) << 32) | (info[2] as i64);
   const hint: usize = known && size > 0 ? size as usize : 0;
   const failed: u32[] = [0];
-  const bytes = readAll(hint, (b, start, end) => readSome(h, b, start, end, failed));
+  const bytes = readAll(hint, { h: h, failed: failed });
   if (bytes === null) {
     return { value: null, error: winError(errnoOfWin32(failed[0]), "read") };
   }

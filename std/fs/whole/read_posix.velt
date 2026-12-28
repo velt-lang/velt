@@ -1,0 +1,12 @@
+// velt/fs (internal): one read of a whole file through the C library (`#fs-read`'s default variant,
+// std/imports.velt).
+
+import { readRetry } from "velt/fs/whole/posix_calls";
+
+/** An open file: its descriptor. */
+export type From = i32;
+
+/** Reads into `bytes[start..end]`: the count, 0 at the end, -1 for an error (`lastError()`). */
+export function readPart(from: From, bytes: u8[], start: usize, end: usize): i64 {
+  return readRetry(from, bytes, start, end) as i64;
+}

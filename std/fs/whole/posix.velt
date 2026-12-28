@@ -7,7 +7,7 @@
 // the text its error names.
 
 import { closeFd, fstatFd, lastError, statPath } from "#fs-file-calls";
-import { openRetry, readFlags, readRetry, writeAll, writeFlags } from "velt/fs/whole/posix_calls";
+import { openRetry, readFlags, writeAll, writeFlags } from "velt/fs/whole/posix_calls";
 import { statsOf } from "velt/fs/fd/sync";
 import { osError } from "velt/fs/errors";
 import { Stats } from "velt/fs/stats";
@@ -19,7 +19,7 @@ import { utf8Encode } from "velt/encoding/utf8";
 function readRest(fd: i32): Done<u8[]> {
   const st = fstatFd(fd);
   const hint: usize = st === null || st.st_size < 0 ? 0 : st.st_size as usize;
-  const bytes = readAll(hint, (b, start, end) => readRetry(fd, b, start, end) as i64);
+  const bytes = readAll(hint, fd);
   if (bytes === null) {
     // errno is this thread's slot, stored right after the failed read.
     return { value: null, error: osError(lastError(), "read") };
