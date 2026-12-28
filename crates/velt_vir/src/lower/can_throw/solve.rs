@@ -263,8 +263,10 @@ impl<'p, 't> Solver<'p, 't> {
                             }
                         }
                         if let Some(xs) = self.viewed_by(f) {
-                            for s in found.iter_mut().filter(|s| matches!(s, Source::Getter)) {
-                                *s = Source::Viewed(xs);
+                            for s in &mut found {
+                                if self.of_original(s) {
+                                    *s = Source::Viewed(xs);
+                                }
                             }
                         }
                         // (One body is every instance's of a shape: shape/mod.rs.)

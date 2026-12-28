@@ -93,6 +93,17 @@ impl Solver<'_, '_> {
         let x = element(&p.types, |d| p.def(d), f)?;
         Some(self.types.intern(TyKind::Array(x)))
     }
+
+    /// Is `s`, in one of those functions, what an operation on the view's original may run? They are
+    /// functions of their own too, for every view (std/lang/hooks/array_view_original.velt).
+    pub(super) fn of_original(&self, s: &Source) -> bool {
+        const OF: &str = velt_common::std_item!(lang_hooks_array_view_original, "");
+        match s {
+            Source::Getter => true,
+            Source::Fn(d, _) => matches!(self.p.def(*d), Def::Fn(f) if f.name.starts_with(OF)),
+            _ => false,
+        }
+    }
 }
 
 impl Cx<'_> {

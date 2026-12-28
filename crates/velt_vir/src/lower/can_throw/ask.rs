@@ -157,7 +157,7 @@ impl Cx<'_> {
             let by: Vec<_> = c.by.get(&d).into_iter().flatten().copied().collect();
             let types = |ts: &[TyId]| {
                 ts.iter()
-                    .map(|t| format!("{:?}", self.kind(*t)))
+                    .map(|t| format!("{:?}", self.raw_kind(*t)))
                     .collect::<Vec<_>>()
             };
             eprintln!(

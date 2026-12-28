@@ -116,6 +116,7 @@ table! {
     lang_hooks_array => "lang/hooks/array",
     lang_hooks_array_view => "lang/hooks/array_view",
     lang_hooks_array_view_bytes => "lang/hooks/array_view_bytes",
+    lang_hooks_array_view_original => "lang/hooks/array_view_original",
     lang_hooks_array_view_sort => "lang/hooks/array_view_sort",
     lang_hooks_async_iter => "lang/hooks/async_iter",
     lang_hooks_attrs_spread => "lang/hooks/attrs_spread",
