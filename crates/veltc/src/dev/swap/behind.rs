@@ -162,14 +162,21 @@ pub(super) fn check(
         Ok(program) => program,
         Err(_) => return Ended::Another("its sources don't build".into()),
     };
+    if std::env::var_os(BEHIND_AFTER_ENV)
+        .is_some_and(|f| std::fs::read(f).is_ok_and(|t| t == b"another"))
+    {
+        return Ended::Another(format!("asked for by {BEHIND_AFTER_ENV}"));
+    }
     let next = sess.counted_seed.take();
     let closures = sess.closures.take();
     if !next.as_ref().is_some_and(|next| next.counts_as(&running)) {
         return Ended::Another("other types are counted".into());
     }
-    if closures.as_deref() != Some(&*carried.closures) {
+    // By number: how many each function has had before matters to the closures of a process, which this one
+    // started without.
+    let Some(closures) = closures.filter(|c| c.has_those_of(&carried.closures)) else {
         return Ended::Another("its closures have other numbers".into());
-    }
+    };
     if driver::library_checked() != behind.library {
         return Ended::Another("std's hooks are elsewhere".into());
     }
@@ -186,13 +193,15 @@ pub(super) fn check(
     carried.interfaces = sess.interfaces.take();
     carried.own = Some(own);
     carried.seed = next;
+    carried.closures = closures;
     if carried.kept_lowering.is_some() {
         carried.dev_program = sess.debug_kept.take().map(|kept| (program, kept));
     }
     Ended::Same
 }
 
-/// For tests: the check of a version that was handed over is done once the file this names is there.
+/// For tests: the check of a version that was handed over is done once the file this names is there; where
+/// that says `another`, it finds another program.
 pub const BEHIND_AFTER_ENV: &str = "VELT_DEV_BEHIND_AFTER";
 
 fn wait_for_test() {

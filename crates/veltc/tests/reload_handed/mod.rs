@@ -28,10 +28,14 @@ struct Case {
 impl Case {
     /// `velt dev -v` of `main`, with `env`.
     fn start(main: &str, env: &[(&str, &str)]) -> Case {
+        Case::start_with(main, &["-v"], env)
+    }
+
+    fn start_with(main: &str, args: &[&str], env: &[(&str, &str)]) -> Case {
         let dir = TestDir::new();
         save(&dir.path().join("part.velt"), part("part1"));
         save(&dir.path().join("main.velt"), main);
-        let dev = Dev::start_with_env(dir.path(), &["-v"], env);
+        let dev = Dev::start_with_env(dir.path(), args, env);
         let case = Case { dir, dev };
         case.says(Mark::default(), "velt dev: started");
         case
@@ -215,6 +219,41 @@ fn a_version_that_panics_at_its_start_is_started_again_as_it_was() {
         case.dev.stderr_since(mark)
     );
     case.was_right();
+}
+
+/// A version that isn't what its sources give, which no program should have: it is said once, also without
+/// `-v`; the next save is built cold, and the next restart is one that builds.
+#[test]
+fn a_version_that_is_another_program_is_said_and_not_built_on() {
+    let gate = TestDir::new();
+    let gate = gate.path().join("go");
+    std::fs::write(&gate, "another").unwrap();
+    let name = gate.to_string_lossy().into_owned();
+    let env = [("VELT_DEV_BEHIND_AFTER", name.as_str())];
+    for args in [&[][..], &["-v"]] {
+        let case = Case::start_with(&program("", "one", ""), args, &env);
+        let mark = case.save("main.velt", &program("", "two", ""));
+        case.says(
+            mark,
+            "error: velt dev: the version that runs is not the cold one of its sources",
+        );
+        let own = program("", "two", "").replace("own1", "own2");
+        let mark = case.save("main.velt", &own);
+        case.prints(mark, "own2 part1");
+        let mark = case.save("main.velt", &own.replace("two", "three"));
+        case.prints(mark, "three");
+        case.prints(mark, "own2 part1");
+        case.says(mark, RESTARTED);
+        assert_eq!(case.said(mark, "not the cold one"), 0);
+        if !args.is_empty() {
+            assert_eq!(
+                case.said(mark, RUNS),
+                0,
+                "{:?}",
+                case.dev.stderr_since(mark)
+            );
+        }
+    }
 }
 
 /// Turned off, and where the program changed what the compiler in its process reads: it is built again.
