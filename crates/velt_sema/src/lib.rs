@@ -216,6 +216,7 @@ mod script_locals;
 mod script_tdz;
 mod settled_errors;
 mod solved_matches;
+mod source_answers;
 mod source_facts;
 mod source_module;
 mod source_rewrites;
