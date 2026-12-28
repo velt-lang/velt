@@ -72,10 +72,6 @@ const JS_HOST_EXPORTS: &[&str] = &[
 /// thread. Exports by name, so that the linker takes none of the library's.
 const C_HEAP: &[&str] = &["malloc", "calloc", "realloc", "aligned_alloc", "free"];
 
-/// What the linker's `--wrap` calls in place of the C library's copies in such a program
-/// (velt_link `wasm.rs`): heap_threads_c.velt says why.
-const WRAPPED: &[&str] = &["__wrap_memcpy", "__wrap_memmove", "__wrap_memset"];
-
 /// The functions of wasi-libc std may call on a JS host: those that import nothing from WASI.
 pub(super) const JS_HOST_C: &[&str] = &[
     "malloc",
@@ -87,17 +83,11 @@ pub(super) const JS_HOST_C: &[&str] = &[
     "memmove",
     "memset",
     "memchr",
-    // The linker's names for the C library's own where it wraps them (heap_threads_c.velt).
-    "__real_memcpy",
-    "__real_memmove",
-    "__real_memset",
 ];
 
 /// Does a module built for a JS host export std's C function `name`?
 fn js_host_export(name: &str) -> bool {
-    [JS_HOST_EXPORTS, C_HEAP, WRAPPED]
-        .iter()
-        .any(|names| names.contains(&name))
+    JS_HOST_EXPORTS.contains(&name) || C_HEAP.contains(&name)
 }
 
 /// std's exports that only std's own code hands to C, by their address (`exportedAddress`, which
@@ -319,9 +309,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // exports, which are the executor's, nor for std's that start no tasks.
         let name = e.name.as_str();
         let held = !(name.starts_with(SCHED_EXPORTS)
-            || [UNHELD_EXPORTS, C_HEAP, WRAPPED]
-                .iter()
-                .any(|names| names.contains(&name)));
+            || UNHELD_EXPORTS.contains(&name)
+            || C_HEAP.contains(&name));
         if held {
             lw.sched_export_call(true);
         }

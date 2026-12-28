@@ -209,7 +209,7 @@ export async function loadVelt(source, host = {}) {
   };
   const imports = hostImports(module, provided, rt);
   // A program of several threads (velt_threads.mjs) shares the memory it is given.
-  if (host.memory) imports.env = { memory: host.memory };
+  if (host.memory) imports.env = { memory: host.memory, behind: host.behind };
   const instance = await WebAssembly.instantiate(module, imports);
   rt.exports = {
     ...instance.exports,

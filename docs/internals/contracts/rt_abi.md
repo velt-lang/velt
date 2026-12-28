@@ -922,7 +922,7 @@ Three more are the same way WebAssembly's, for a program of several threads
 
 | Extern | Instruction |
 |---|---|
-| `velt_wasm_memory_grow(pages: u32) -> i32` | `memory.grow` of memory 0: its size before in pages, -1 when it can't grow |
+| `velt_wasm_memory_grow(pages: u32) -> i32` | `memory.grow` of memory 0: its size before in pages, -1 when it can't grow; in a program of several threads it also tells the others the size (wasm-threads.md "Growth") |
 | `velt_wasm_atomic_wait32(address: u32, expected: u32, ns: i64) -> i32` | `memory.atomic.wait32`: sleeps while the word is `expected`; 0 woken, 1 another value, 2 after `ns` nanoseconds (negative: no limit) |
 | `velt_wasm_atomic_notify(address: u32, count: u32) -> i32` | `memory.atomic.notify`: wakes up to `count` waiting threads; how many it woke |
 
