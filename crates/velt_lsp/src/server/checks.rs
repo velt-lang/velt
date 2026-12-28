@@ -125,7 +125,7 @@ impl Server<'_> {
             let job = Job {
                 uri: uri.clone(),
                 edition: doc.edition,
-                seen: self.changes.latest(),
+                seen: self.analyses.latest(),
                 path: doc.path.clone(),
                 overlay: self.docs.overlay(),
                 packages_changed: std::mem::take(&mut self.checks.packages_changed),
@@ -156,18 +156,17 @@ impl Server<'_> {
                     if analysis.loaded_cleanly {
                         self.slow.want(&uri);
                     }
-                    self.analyses.insert(uri.clone(), analysis);
-                    self.note_seen(&uri, seen);
+                    self.analyses.keep(&uri, analysis, seen);
                     self.publish(uri.clone(), diags, Some(version));
                 }
                 None => {
-                    self.analyses.remove(&uri);
+                    self.analyses.crashed(&uri);
                     eprintln!("velt-lsp: internal error while analyzing {uri}");
                 }
             }
             // Not where another file changed meanwhile that it may read, and it is to be checked again: it
             // is shown as it is till then, but an answer is of the files as they are.
-            if self.changes.is_fresh(&uri, seen) && !self.pending.contains_key(&uri) {
+            if self.analyses.is_fresh(&uri, seen) && !self.pending.contains_key(&uri) {
                 self.answer_waiting(&uri);
             }
         }
@@ -197,7 +196,7 @@ impl Server<'_> {
         let uri = uri.as_str().or(req.params["data"]["uri"].as_str())?;
         let uri = Url::parse(uri).ok()?;
         self.docs.get(&uri)?;
-        let fresh = self.is_checked(&uri)
+        let fresh = self.analyses.fresh(&uri).is_some()
             && !self.pending.contains_key(&uri)
             && !self.is_being_checked(&uri);
         (!fresh && !is_manifest(&uri)).then_some(uri)
@@ -215,7 +214,7 @@ impl Server<'_> {
     /// Is `uri` being checked with the files as they are now?
     fn is_being_checked(&self, uri: &Url) -> bool {
         let running = self.checks.running.as_ref();
-        running.is_some_and(|(u, seen)| u == uri && self.changes.is_fresh(uri, *seen))
+        running.is_some_and(|(u, seen)| u == uri && self.analyses.is_fresh(uri, *seen))
     }
 
     /// Answers what waited for the check of `uri`.

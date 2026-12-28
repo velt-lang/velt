@@ -41,7 +41,7 @@ use crate::registry::RegistryData;
 use crate::{manifest, workspace_symbols, ProgramLoader};
 pub(crate) use checks::work as check;
 use checks::{Checked, Checks};
-use fresh::{beside_disk, Changes, What};
+use fresh::{beside_disk, Analyses, What};
 
 /// Quiet time after an edit before the document is re-analyzed.
 const DEBOUNCE: Duration = Duration::from_millis(150);
@@ -72,7 +72,7 @@ pub(crate) fn run(
         connection,
         loader,
         docs: Documents::default(),
-        analyses: HashMap::new(),
+        analyses: Analyses::default(),
         pending: HashMap::new(),
         roots: workspace_symbols::roots_from_init(&params),
         sent_tokens: HashMap::new(),
@@ -80,7 +80,6 @@ pub(crate) fn run(
         disk_symbols: DiskIndex::default(),
         registry: RegistryData::default(),
         checks: Checks::new(jobs, done),
-        changes: Changes::default(),
         shown: HashMap::new(),
         imports: Default::default(),
         run_lenses,
@@ -102,8 +101,8 @@ struct Server<'a> {
     connection: &'a Connection,
     loader: &'a dyn ProgramLoader,
     docs: Documents,
-    /// Latest analysis per open document (stale while the document is in `pending`).
-    analyses: HashMap<Url, Analysis>,
+    /// The latest analysis per open document, and whether it is up to date.
+    analyses: Analyses,
     /// Documents awaiting (re-)analysis, with the time it is due.
     pending: HashMap<Url, Instant>,
     /// Workspace folders (searched by workspace symbols).
@@ -117,7 +116,6 @@ struct Server<'a> {
     /// Package indexes and searches for `package.velt`, fetched in the background.
     registry: RegistryData,
     checks: Checks,
-    changes: Changes,
     /// The marks shown per open document.
     shown: HashMap<Url, marks::Shown>,
     /// Parsed exports of modules outside the analyzed programs (import completion, auto-import).
@@ -321,8 +319,7 @@ impl Server<'_> {
                 let closed = self.docs.get(&uri);
                 let closed = closed.map(|d| (d.path.clone(), beside_disk(&d.path, &d.text)));
                 self.docs.close(&uri);
-                self.analyses.remove(&uri);
-                self.forget_changes(&uri);
+                self.analyses.forget(&uri);
                 // Who imports it reads the file on disk from now on.
                 if let Some((path, Some(what))) = closed {
                     self.file_changed(&path, what);
@@ -366,7 +363,7 @@ impl Server<'_> {
     /// The analysis of an open document; none for a package manifest. A request is answered once it
     /// is up to date ([`Self::take_request`]).
     fn analysis(&self, uri: &Url) -> Option<&Analysis> {
-        self.analyses.get(uri)
+        self.analyses.fresh(uri)
     }
 
     /// URI for a file: the open document's own URI if it is open (clients match diagnostics and

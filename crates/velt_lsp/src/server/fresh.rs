@@ -1,9 +1,12 @@
 //! Which analyses are of the files as they are now. An answer that looks into another file's module is
 //! only as fresh as all the files the analysis read: every change of a file, by the client or on disk,
 //! has a number, an analysis carries the one it began with, and each open document that of the latest
-//! change that may matter to it. This is the one place that says so.
+//! change that may matter to it. This is the one place that says so, and the only one that has the
+//! analyses: what is asked of a document gets one that is up to date ([`Analyses::fresh`]), and what
+//! looks into another document its module as its text is now ([`Server::current`]).
 
 use std::collections::HashMap;
+use std::ops::Deref;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -11,20 +14,40 @@ use lsp_types::Url;
 use velt_common::SourceMap;
 
 use super::{Server, DEBOUNCE};
+use crate::analysis::{self, Analysis};
 use crate::{documents, manifest};
 
-/// The changes so far.
+/// The changes so far, and the latest analysis of each open document.
 #[derive(Default)]
-pub(super) struct Changes {
-    /// The latest one's number.
+pub(super) struct Analyses {
+    /// Each with the latest change when it began. One that is no longer up to date stays until the next:
+    /// what it read says what may matter to the document.
+    kept: HashMap<Url, (Analysis, u64)>,
+    /// The latest change's number.
     latest: u64,
     /// The latest that may matter to each open document.
     matters: HashMap<Url, u64>,
-    /// The latest when each document's analysis began.
-    seen: HashMap<Url, u64>,
 }
 
-impl Changes {
+/// A document's module as its text is now: the root of an analysis that is up to date, or of the text's
+/// own parse, which has no types and no other modules.
+pub(super) enum Current<'a> {
+    Checked(&'a Analysis),
+    Parsed(Box<Analysis>),
+}
+
+impl Deref for Current<'_> {
+    type Target = Analysis;
+
+    fn deref(&self) -> &Analysis {
+        match self {
+            Current::Checked(analysis) => analysis,
+            Current::Parsed(analysis) => analysis,
+        }
+    }
+}
+
+impl Analyses {
     /// What a check that begins now has seen.
     pub(super) fn latest(&self) -> u64 {
         self.latest
@@ -33,6 +56,28 @@ impl Changes {
     /// Is what began with change `seen` of the files that matter to `uri` as they are now?
     pub(super) fn is_fresh(&self, uri: &Url, seen: u64) -> bool {
         self.matters.get(uri).is_none_or(|m| *m <= seen)
+    }
+
+    /// The analysis of `uri`, if it is of the files as they are now.
+    pub(super) fn fresh(&self, uri: &Url) -> Option<&Analysis> {
+        let (analysis, seen) = self.kept.get(uri)?;
+        self.is_fresh(uri, *seen).then_some(analysis)
+    }
+
+    /// `analysis`, which began with change `seen`, is the latest of `uri`.
+    pub(super) fn keep(&mut self, uri: &Url, analysis: Analysis, seen: u64) {
+        self.kept.insert(uri.clone(), (analysis, seen));
+    }
+
+    /// The check of `uri` crashed: it has no analysis.
+    pub(super) fn crashed(&mut self, uri: &Url) {
+        self.kept.remove(uri);
+    }
+
+    /// `uri` was closed.
+    pub(super) fn forget(&mut self, uri: &Url) {
+        self.kept.remove(uri);
+        self.matters.remove(uri);
     }
 }
 
@@ -51,10 +96,9 @@ impl Server<'_> {
     pub(super) fn text_changed(&mut self, uri: &Url, what: Option<What>, delay: Duration) {
         let due = Instant::now() + delay;
         let path = documents::uri_to_path(uri);
-        self.changes.latest += 1;
-        self.changes
-            .matters
-            .insert(uri.clone(), self.changes.latest);
+        self.analyses.latest += 1;
+        let latest = self.analyses.latest;
+        self.analyses.matters.insert(uri.clone(), latest);
         self.pending.insert(uri.clone(), due);
         if let Some(what) = what {
             self.matters_to(&path, what, due + DEBOUNCE);
@@ -68,13 +112,13 @@ impl Server<'_> {
             // The client's text counts.
             return;
         }
-        self.changes.latest += 1;
+        self.analyses.latest += 1;
         self.matters_to(path, what, Instant::now() + DEBOUNCE);
     }
 
     /// Something every open document may depend on changed: a manifest, or a folder.
     pub(super) fn all_changed(&mut self) {
-        self.changes.latest += 1;
+        self.analyses.latest += 1;
         self.matters_to(Path::new(""), What::Existence, Instant::now() + DEBOUNCE);
     }
 
@@ -82,7 +126,7 @@ impl Server<'_> {
     /// and has those checked when `due`, or as soon as they are to be anyway.
     fn matters_to(&mut self, path: &Path, what: What, due: Instant) {
         for uri in self.docs.uris() {
-            let known = self.analyses.get(&uri).filter(|_| self.is_checked(&uri));
+            let known = self.analyses.fresh(&uri);
             let may = match known {
                 // It didn't find something, which may be this.
                 Some(a) => what == What::Existence || !a.loaded_cleanly || reads(&a.sm, path),
@@ -90,30 +134,28 @@ impl Server<'_> {
                 None => true,
             };
             if may {
-                self.changes
-                    .matters
-                    .insert(uri.clone(), self.changes.latest);
+                let latest = self.analyses.latest;
+                self.analyses.matters.insert(uri.clone(), latest);
                 self.pending.entry(uri).or_insert(due);
             }
         }
     }
 
-    /// The analysis of `uri` that is kept from now on began with change `seen`.
-    pub(super) fn note_seen(&mut self, uri: &Url, seen: u64) {
-        self.changes.seen.insert(uri.clone(), seen);
-    }
-
-    /// `uri` was closed.
-    pub(super) fn forget_changes(&mut self, uri: &Url) {
-        self.changes.matters.remove(uri);
-        self.changes.seen.remove(uri);
-    }
-
-    /// Is the analysis of `uri` of the files as they are now? (An older one stays until the next, for
-    /// what asks for no more.)
-    pub(super) fn is_checked(&self, uri: &Url) -> bool {
-        let seen = self.changes.seen.get(uri);
-        self.analyses.contains_key(uri) && seen.is_some_and(|s| self.changes.is_fresh(uri, *s))
+    /// The module of the open document `uri` as its text is now (`None` for a package manifest): how one
+    /// document looks into another.
+    pub(super) fn current(&self, uri: &Url) -> Option<Current<'_>> {
+        if let Some(analysis) = self.analyses.fresh(uri) {
+            return Some(Current::Checked(analysis));
+        }
+        let doc = self.docs.get(uri)?;
+        if manifest::is_manifest(&doc.path) {
+            return None;
+        }
+        let mut parsed = analysis::parsed(&doc.path, &doc.text);
+        // Which its text doesn't say.
+        parsed.modules[0].is_std =
+            (self.analyses.kept.get(uri)).is_some_and(|(a, _)| a.is_std(a.root));
+        Some(Current::Parsed(Box::new(parsed)))
     }
 }
 

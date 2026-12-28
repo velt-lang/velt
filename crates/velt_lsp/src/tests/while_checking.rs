@@ -481,3 +481,69 @@ fn a_file_that_was_missing_is_found_once_it_is_there() {
     drop(checks);
     client.shutdown();
 }
+
+/// Another document's import that is still being checked counts for what this one's fix would break.
+#[test]
+fn a_new_default_import_keeps_the_default_export_before_its_check_ends() {
+    let (mut client, checks) = start();
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name| Url::from_file_path(dir.path().join(name)).unwrap();
+    let (lib, app) = (file("lib.velt"), file("app.velt"));
+    let source = "export default function greet(): number { return 1; }\n";
+    let empty = "function main() {}\n";
+    std::fs::write(dir.path().join("lib.velt"), source).unwrap();
+    std::fs::write(dir.path().join("app.velt"), empty).unwrap();
+    for (uri, text) in [(&lib, source), (&app, empty)] {
+        client.open(uri, text);
+        checks.begins_with(text);
+        checks.go_on();
+        client.checked(uri);
+    }
+    let params = json!({
+        "textDocument": { "uri": lib },
+        "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 10 } },
+        "context": { "diagnostics": [] },
+    });
+    let offered = |client: &mut Client| {
+        let actions = client.request("textDocument/codeAction", params.clone());
+        actions.to_string().contains("Convert to a named export")
+    };
+    assert!(offered(&mut client));
+    let using = "import hello from \"./lib\";\nfunction main() { console.log(hello()); }\n";
+    client.change(&app, 2, using);
+    checks.begins_with(using);
+    assert!(!offered(&mut client), "it would break the new import");
+    drop(checks);
+    client.shutdown();
+}
+
+/// What another document exports is what its text says now, also before that is checked.
+#[test]
+fn a_removed_export_is_not_imported_before_its_check_ends() {
+    let (mut client, checks) = start();
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name| Url::from_file_path(dir.path().join(name)).unwrap();
+    let (lib, app) = (file("lib.velt"), file("app.velt"));
+    let old = "export function measureOld(): number { return 1; }\n";
+    let new = "export function measureNew(): number { return 1; }\n";
+    let using = "function main() {\n  measure\n}\n";
+    std::fs::write(dir.path().join("lib.velt"), old).unwrap();
+    std::fs::write(dir.path().join("app.velt"), using).unwrap();
+    for (uri, text) in [(&lib, old), (&app, using)] {
+        client.open(uri, text);
+        checks.begins_with(text);
+        checks.go_on();
+        client.checked(uri);
+    }
+    let offered = |client: &mut Client, name: &str| {
+        let list = client.request("textDocument/completion", at(&app, 1, 9));
+        list.to_string().contains(name)
+    };
+    assert!(offered(&mut client, "measureOld"));
+    client.change(&lib, 2, new);
+    checks.begins_with(new);
+    assert!(offered(&mut client, "measureNew"));
+    assert!(!offered(&mut client, "measureOld"), "it is gone");
+    drop(checks);
+    client.shutdown();
+}

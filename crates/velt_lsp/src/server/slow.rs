@@ -114,13 +114,14 @@ impl Server<'_> {
             };
             self.slow.wanted.remove(&uri);
             // An edit is waiting to be analyzed, or is being: that analysis asks again.
-            if self.pending.contains_key(&uri) || !self.is_checked(&uri) {
+            if self.pending.contains_key(&uri) || self.analyses.fresh(&uri).is_none() {
                 continue;
             }
-            let (Some(doc), Some(analysis)) = (self.docs.get(&uri), self.analyses.get(&uri)) else {
+            let (Some(doc), Some(analysis)) = (self.docs.get(&uri), self.analyses.fresh(&uri))
+            else {
                 continue;
             };
-            let (path, seen) = (doc.path.clone(), self.changes.latest());
+            let (path, seen) = (doc.path.clone(), self.analyses.latest());
             let job = caught(|| {
                 let root = analysis.root;
                 (self.loader).slow_diagnostics(&path, &analysis.sm, &analysis.modules, root)
@@ -154,9 +155,9 @@ impl Server<'_> {
         };
         let doc = self.docs.get(&run.uri);
         let version = doc.map(|d| d.version);
-        let fresh = self.changes.is_fresh(&run.uri, run.seen) && self.is_checked(&run.uri);
+        let fresh = self.analyses.is_fresh(&run.uri, run.seen);
         if version.is_some() && fresh && !self.pending.contains_key(&run.uri) {
-            if let Some(analysis) = self.analyses.get(&run.uri) {
+            if let Some(analysis) = self.analyses.fresh(&run.uri) {
                 let diags = diagnostics::for_document(analysis, &found, &|p| self.uri_of(p));
                 let (file, text) = (analysis.file(), analysis.text().to_string());
                 self.publish(run.uri.clone(), diags, version);
@@ -218,7 +219,7 @@ mod tests {
             connection: &connection,
             loader: &loader,
             docs: Default::default(),
-            analyses: HashMap::new(),
+            analyses: Default::default(),
             pending: HashMap::new(),
             roots: vec![],
             sent_tokens: HashMap::new(),
@@ -226,7 +227,6 @@ mod tests {
             disk_symbols: Default::default(),
             registry: Default::default(),
             checks: Checks::new(jobs, results),
-            changes: Default::default(),
             shown: HashMap::new(),
             imports: Default::default(),
             run_lenses: false,
@@ -236,10 +236,8 @@ mod tests {
         let uri = Url::from_file_path(&path).unwrap();
         let text = "function main() {}";
         server.docs.open(uri.clone(), text.into(), 1);
-        server
-            .analyses
-            .insert(uri.clone(), analysis::parsed(&path, text));
-        server.note_seen(&uri, server.changes.latest());
+        let seen = server.analyses.latest();
+        (server.analyses).keep(&uri, analysis::parsed(&path, text), seen);
         // Make the first job due, but let the edit and its check win the race with the timer.
         server.slow.wanted.insert(uri.clone(), Instant::now());
         let params = json!({

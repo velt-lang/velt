@@ -21,14 +21,14 @@ impl Server<'_> {
     fn default_imported(&mut self, uri: &lsp_types::Url) -> bool {
         use code_actions::exports::{default_specifiers, names_module};
         let target = crate::documents::uri_to_path(uri);
-        let open = (self.analyses.iter())
-            .filter(|(other, _)| *other != uri)
-            .any(|(other, analysis)| {
-                let path = crate::documents::uri_to_path(other);
-                default_specifiers(&analysis.module().ast)
-                    .iter()
+        let open = self.docs.uris().iter().any(|other| {
+            let path = crate::documents::uri_to_path(other);
+            let current = self.current(other).filter(|_| other != uri);
+            current.is_some_and(|c| {
+                (default_specifiers(&c.module().ast).iter())
                     .any(|spec| names_module(&path, spec, &target))
-            });
+            })
+        });
         open || self.disk_symbols.imports_default_of(&self.roots, &target)
     }
 
@@ -55,11 +55,10 @@ impl Server<'_> {
         };
         let import_fixes = self.import_fixes(uri, (lo, hi));
         let converts = self
-            .analyses
-            .get(uri)
+            .analysis(uri)
             .is_some_and(|a| !code_actions::exports::fixes(a, lo, hi).is_empty());
         let imported = converts && self.default_imported(uri);
-        let analysis = self.analyses.get(uri)?;
+        let analysis = self.analyses.fresh(uri)?;
         let index = LineIndex::new(analysis.text());
         let mut fixes = code_actions::fixes(analysis, lo, hi);
         if imported {
@@ -110,23 +109,16 @@ impl Server<'_> {
         };
         // Each open document's own text first, which needs no check: it counts, and not an older one that
         // the analysis of another has of it. Then what is imported, by analyses that are up to date.
-        for uri in self.docs.uris() {
-            let of_std = self.analyses.get(&uri).is_some_and(|a| a.is_std(a.root));
-            let doc = self
-                .docs
-                .get(&uri)
-                .filter(|d| !crate::manifest::is_manifest(&d.path));
-            if let Some(doc) = doc.filter(|_| !of_std) {
-                let parsed = crate::analysis::parsed(&doc.path, &doc.text);
-                add(&parsed, parsed.root);
+        let uris = self.docs.uris();
+        for current in uris.iter().filter_map(|uri| self.current(uri)) {
+            if !current.is_std(current.root) {
+                add(&current, current.root);
             }
         }
-        for uri in self.docs.uris().iter().filter(|uri| self.is_checked(uri)) {
-            if let Some(analysis) = self.analyses.get(uri) {
-                (0..analysis.modules.len())
-                    .filter(|i| !analysis.is_std(*i))
-                    .for_each(|i| add(analysis, i));
-            }
+        for analysis in uris.iter().filter_map(|uri| self.analyses.fresh(uri)) {
+            (0..analysis.modules.len())
+                .filter(|i| !analysis.is_std(*i))
+                .for_each(|i| add(analysis, i));
         }
         self.disk_symbols.search(&self.roots, &mut search);
         search.symbols
