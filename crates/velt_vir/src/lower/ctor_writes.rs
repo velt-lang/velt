@@ -13,12 +13,13 @@
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, AdtKind, Callee, DefId, ExprKind as K, StmtKind as S, TyId, TyKind};
 
+use super::field_readers::Written;
 use super::frame_envs::children;
 use super::replaceable::{ctor_this, Scan};
 use super::Cx;
 
 /// The fields constructors write late (module docs), told apart as `FieldWrites` does.
-#[derive(Default, PartialEq, Eq)]
+#[derive(Default, Clone, PartialEq, Eq)]
 pub(super) struct LateWrites {
     classes: FxHashSet<(DefId, String)>,
     names: FxHashSet<String>,
@@ -61,12 +62,26 @@ impl<'h> Cx<'h> {
     fn find_field_rewritten(&mut self, base: TyId, index: u32) -> bool {
         self.field_written(base, index)
             || self.written_late(base, index)
-            || self.initialized_late(base, index)
+            || self.ask_field(Written::Init, base, index)
+    }
+
+    /// [`Self::field_rewritten`] for the analysis of the counted types, which every reload does again
+    /// whole and compares.
+    pub(super) fn field_rewritten_uncounted(&mut self, base: TyId, index: u32) -> bool {
+        crate::lower::record::answer("field_rewritten", (base, index), |_| {
+            let asks = [Written::Any, Written::Late, Written::Init];
+            asks.into_iter()
+                .any(|how| self.find_field(how, base, index))
+        })
     }
 
     /// Does a constructor write field `index` of a value of type `base` late? Asked after
     /// `field_written`.
     pub(super) fn written_late(&mut self, base: TyId, index: u32) -> bool {
+        self.ask_field(Written::Late, base, index)
+    }
+
+    pub(super) fn find_written_late(&mut self, base: TyId, index: u32) -> bool {
         let Some(w) = self.field_writes.clone() else {
             return true;
         };
@@ -86,7 +101,7 @@ impl<'h> Cx<'h> {
 
     /// Is the value that the initializer of field `index` of class type `base` gives possibly younger
     /// than the object (`LateWrites::inits`)?
-    fn initialized_late(&mut self, base: TyId, index: u32) -> bool {
+    pub(super) fn find_initialized_late(&mut self, base: TyId, index: u32) -> bool {
         let Some(w) = self.field_writes.clone() else {
             return true;
         };

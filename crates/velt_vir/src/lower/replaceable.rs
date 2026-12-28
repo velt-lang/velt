@@ -21,6 +21,7 @@ use velt_sema::hir::{self, AdtKind, Callee, DefId, ExprKind as K, StmtKind as S,
 
 use super::callee_stores::Stores;
 use super::ctor_writes::LateWrites;
+use super::field_readers::Written as Asks;
 use super::frame_envs::children;
 use super::known_calls::{Held, KnownCalls};
 use super::scan_intrinsics::{changes_array, runs_nothing};
@@ -124,6 +125,23 @@ pub(super) struct Scan {
     pub(super) budget: Option<u32>,
 }
 
+impl FieldWrites {
+    pub(super) fn difference(&self, was: &FieldWrites) -> String {
+        let d = |a: &Written, b: &Written| {
+            format!(
+                "plain {:?} names {:?} moved {:?} classes {:?} tuples {} keyed {}",
+                a.plain.symmetric_difference(&b.plain).collect::<Vec<_>>(),
+                a.names.symmetric_difference(&b.names).collect::<Vec<_>>(),
+                a.moved.symmetric_difference(&b.moved).collect::<Vec<_>>(),
+                a.classes.symmetric_difference(&b.classes).collect::<Vec<_>>(),
+                a.tuples != b.tuples,
+                a.keyed != b.keyed
+            )
+        };
+        format!("ALL {} LOOSE {} LATE {}", d(&self.all, &was.all), d(&self.loose, &was.loose), self.late != was.late)
+    }
+}
+
 impl Written {
     pub(super) fn add(&mut self, s: &Scan) {
         // A name is copied the first time: most are written in many places.
@@ -179,24 +197,21 @@ impl<'h> Cx<'h> {
 
     pub(super) fn field_written_as(&mut self, base: TyId, index: u32, moves: bool) -> bool {
         super::record::answer("field_written", (base, index, moves), |_| {
-            self.find_field_written(base, index, moves)
+            let how = if moves { Asks::Any } else { Asks::Assigned };
+            self.ask_field(how, base, index)
         })
-    }
-
-    fn find_field_written(&mut self, base: TyId, index: u32, moves: bool) -> bool {
-        self.written_in(base, index, moves, |w| &w.all)
     }
 
     /// May a call of a function value, or of a method chosen at run time, that isn't known give
     /// field `index` of a value of type `base` another value (loose.rs)?
     pub(in crate::lower) fn loose_may_write(&mut self, base: TyId, index: u32) -> bool {
         super::record::answer("loose_may_write", (base, index), |_| {
-            self.written_in(base, index, true, |w| &w.loose) || self.written_late(base, index)
+            self.ask_field(Asks::Loose, base, index) || self.written_late(base, index)
         })
     }
 
     /// Does the code `of` picks write field `index` of a value of type `base`?
-    fn written_in(
+    pub(super) fn written_in(
         &mut self,
         base: TyId,
         index: u32,

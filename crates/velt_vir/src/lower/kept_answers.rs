@@ -61,6 +61,8 @@
 //! **Read again for the edited code alone** (reread.rs), and compared: `reassigned_slots`,
 //! `assigned_fields`, `field_writes` and `value_params` keep what each definition says, and
 //! `callee_nodes` what each callee does by itself, of which `callee_stores` are made.
+//! What is known of the fields may be another: the functions built with an answer that is are lowered
+//! again (`readers`, field_readers.rs).
 //!
 //! **Depends only on declarations, the types, std or the options**, which a body edit leaves
 //! alone (warm sema refuses an edit of a declaration, and compares the interfaces and
@@ -115,6 +117,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId};
 
 use super::super::boxing::refs::RefsMemo;
+use super::super::field_readers::Written;
 use super::super::record::between;
 use super::super::{async_fn, clone_ring, key_order, quiet, replaceable, write_effects, Cx};
 use crate::vir;
@@ -173,6 +176,10 @@ pub(in crate::lower) enum About {
     Writes(DefId, bool),
     /// None of the kept ones: the body itself (atomic_held.rs `may_free_atomics`).
     Body(DefId),
+    /// Whether the program's code writes this field ([`super::field_readers`]).
+    Field(Written, TyId, u32),
+    /// `Cx::place_names_field`, of the field declared here.
+    Assigned(DefId, u32),
 }
 
 impl Cx<'_> {
@@ -288,7 +295,12 @@ impl Cx<'_> {
 
     /// The answers taken by [`Cx::forget_answers`] are what lowering answers now; why not.
     /// Gives the functions of other files to lower again for an answer they were built with alone.
-    pub(super) fn same_answers(&mut self, asked: Asked) -> Result<Vec<vir::FuncId>, String> {
+    /// `fields`: those about fields that are others now (`Cx::read_again`).
+    pub(super) fn same_answers(
+        &mut self,
+        asked: Asked,
+        fields: Vec<About>,
+    ) -> Result<Vec<vir::FuncId>, String> {
         let name = |cx: &Self, d: DefId| cx.fn_def(d).name.clone();
         for ((d, level), was) in asked.quiet {
             if self.quiet_as(d, level) != was {
@@ -355,8 +367,8 @@ impl Cx<'_> {
             return Err("the edit makes `await` steps observable".into());
         }
         match asked.whole {
-            Some(was) => self.same_whole(was, &asked.files),
-            None => Ok(vec![]),
+            Some(was) => self.same_whole(was, &asked.files, fields),
+            None => self.readers_of(fields),
         }
     }
 
@@ -376,6 +388,7 @@ impl Cx<'_> {
         &mut self,
         was: Whole,
         files: &[velt_common::FileId],
+        fields: Vec<About>,
     ) -> Result<Vec<vir::FuncId>, String> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
@@ -398,7 +411,7 @@ impl Cx<'_> {
             }
             self.key_orders = Some(now);
         }
-        let mut changed = vec![];
+        let mut changed = fields;
         if let Some(was) = was.fn_writes {
             let now =
                 (self.fn_writes.take()).unwrap_or_else(|| write_effects::fn_writes(hir, between()));
@@ -419,16 +432,36 @@ impl Cx<'_> {
             _ => false,
         });
         changed.extend(bodies);
+        self.readers_of(changed)
+    }
+
+    /// The functions not built since that read one of the answers `changed`.
+    fn readers_of(&self, changed: Vec<About>) -> Result<Vec<vir::FuncId>, String> {
         let mut readers = FxHashSet::default();
         for about in changed {
             for reader in self.readers.get(&about).into_iter().flatten() {
                 let Some(f) = reader else {
-                    let d = match about {
-                        About::Stores(callee) => self.callees[callee as usize].0,
-                        About::Writes(d, _) | About::Body(d) => d,
+                    let what = match about {
+                        About::Stores(callee) => {
+                            format!(
+                                "what `{}` stores",
+                                self.fn_def(self.callees[callee as usize].0).name
+                            )
+                        }
+                        About::Writes(d, _) | About::Body(d) => {
+                            format!("what `{}` stores", self.fn_def(d).name)
+                        }
+                        About::Field(_, t, i) => {
+                            format!("whether {} is written", self.field_shown(t, i))
+                        }
+                        About::Assigned(d, i) => {
+                            let name = self.field_root(d, i).map_or("?", |f| f.1);
+                            format!("whether a field `{name}` is assigned")
+                        }
                     };
-                    let name = self.fn_def(d).name.clone();
-                    return differs(&format!("what `{name}` stores"));
+                    return Err(format!(
+                        "the edit changes {what}, which code of no function reads"
+                    ));
                 };
                 readers.insert(*f);
             }

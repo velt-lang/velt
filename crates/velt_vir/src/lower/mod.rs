@@ -187,6 +187,7 @@ mod error_message;
 mod errors;
 mod expr;
 mod ext_exists;
+mod field_readers;
 mod field_scans;
 mod flags;
 mod for_of;

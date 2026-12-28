@@ -449,7 +449,7 @@ impl Cx<'_> {
         self.tables.retain(|d, _| !edited_constant(*d));
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
-        let same_callees = self.read_again(again)?;
+        let (same_callees, fields) = self.read_again(again)?;
         let asked = self.forget_answers(files, literals, same_callees);
         self.built_log = Some(vec![]);
         for (id, work) in &redo {
@@ -471,15 +471,18 @@ impl Cx<'_> {
         if self.statics_used() != statics {
             return Err("the edit uses a static atomic holding a reference".into());
         }
-        let readers = self.same_answers(asked)?;
+        let readers = self.same_answers(asked, fields)?;
         self.build_readers_again(readers)?;
         self.build_fn_tables();
         // What lowering learns of the program as it goes (`boxing::Facts`) only grows: the same
         // facts after the edited functions are lowered again mean no other function would be
-        // lowered otherwise (its counting, its parameter attributes, the glue it gets).
+        // lowered otherwise (its counting, its parameter attributes, the glue it gets). So does the
+        // same outcome below, for the facts that nothing else reads.
         let new_sites = self.facts.take_sites();
-        if self.facts != facts {
-            return Err("the edit tells lowering something new of the program".into());
+        if let Some(which) = self.facts.told_more(&facts) {
+            return Err(format!(
+                "the edit tells lowering something new of the program (`{which}`)"
+            ));
         }
         self.facts.keep_sites(&sites, files);
         self.facts.keep_sites(&new_sites, &[]);

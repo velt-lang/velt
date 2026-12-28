@@ -314,7 +314,7 @@ impl Cx<'_> {
         for (i, p) in parts.into_iter().enumerate() {
             w.later = match fields.get(i) {
                 _ if older => false,
-                Some(&f) => self.field_rewritten(t, f),
+                Some(&f) => self.field_rewritten_uncounted(t, f),
                 None => true,
             };
             self.walk_refs(b, p, w);

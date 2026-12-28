@@ -38,13 +38,13 @@ impl Cx<'_> {
     }
 
     /// `was`, of the program before, made that of the program at hand, in which only the
-    /// definitions `again` may do something else: is it the same? If not, `was` is not to be used.
+    /// definitions `again` may do something else. If it is another now: what it said before.
     pub(super) fn field_writes_again(
         &mut self,
         was: &mut FieldWrites,
         again: &[DefId],
         o: Overview<'_>,
-    ) -> bool {
+    ) -> Option<FieldWrites> {
         self.asking(|cx| cx.scan_field_writes_again(was, again, o))
     }
 
@@ -53,7 +53,7 @@ impl Cx<'_> {
         was: &mut FieldWrites,
         again: &[DefId],
         o: Overview<'_>,
-    ) -> bool {
+    ) -> Option<FieldWrites> {
         let defs = self.hir.all_defs(o);
         let (mut other, mut ctors) = (false, false);
         for &d in again {
@@ -68,20 +68,16 @@ impl Cx<'_> {
         }
         // What a constructor writes late depends on those of its base classes, and on the
         // initializers of its class that use `this`, which are methods it calls.
-        if ctors && self.scan_all_late_writes(o) != was.late {
-            return false;
+        let late = ctors.then(|| self.scan_all_late_writes(o));
+        let late = late.filter(|now| *now != was.late);
+        if !other && late.is_none() {
+            return None;
         }
-        if other {
-            let (scans, late) = (
-                std::mem::take(&mut was.scans),
-                std::mem::take(&mut was.late),
-            );
-            let now = self.field_writes_of(scans, late, o);
-            let same = now == *was;
-            *was = now;
-            return same;
-        }
-        true
+        let late = late.unwrap_or_else(|| was.late.clone());
+        let now = self.field_writes_of(std::mem::take(&mut was.scans), late, o);
+        let same = now == *was;
+        let before = std::mem::replace(was, now);
+        (!same).then_some(before)
     }
 
     /// What the code of definition `d` does itself; `None` for one that has none.

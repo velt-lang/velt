@@ -448,21 +448,30 @@ impl AssignedFields {
         out
     }
 
-    /// Of the program at hand, in which only the definitions `again` may do something else: are
-    /// they the same?
+    /// Does the program assign field `index` of `d`?
+    pub(super) fn assigns(&self, d: hir::DefId, index: u32) -> bool {
+        self.any_key || self.fields.contains(&(d, index))
+    }
+
+    /// Of the program at hand, in which only the definitions `again` may do something else. If they
+    /// are others: what they were.
     pub(super) fn read_again(
         &mut self,
         (hir, o): (Whole<'_>, Overview<'_>),
         again: &[hir::DefId],
-    ) -> bool {
+    ) -> Option<AssignedFields> {
         let was: Vec<_> = again.iter().map(|d| self.by.remove(d)).collect();
         self.read((hir, o), again.iter().copied());
         if (again.iter().zip(&was)).all(|(d, was)| self.by.get(d) == was.as_ref()) {
-            return true;
+            return None;
         }
-        let (fields, any_key) = (std::mem::take(&mut self.fields), self.any_key);
+        let before = AssignedFields {
+            fields: std::mem::take(&mut self.fields),
+            any_key: self.any_key,
+            by: Default::default(),
+        };
         self.sum_up();
-        fields == self.fields && any_key == self.any_key
+        (before != *self).then_some(before)
     }
 
     fn sum_up(&mut self) {
@@ -544,9 +553,10 @@ impl super::Cx<'_> {
     /// Does an assignment of the program name field `index` of `d`?
     pub(super) fn place_names_field(&mut self, d: hir::DefId, index: u32) -> bool {
         super::record::answer("field_assigned", (d, index), |o| {
+            self.note_reader(super::kept::About::Assigned(d, index));
             let hir = self.hir;
             let af = (self.assigned_fields).get_or_insert_with(|| AssignedFields::of(hir, o));
-            af.any_key || af.fields.contains(&(d, index))
+            af.assigns(d, index)
         })
     }
 }

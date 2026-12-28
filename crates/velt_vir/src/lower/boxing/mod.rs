@@ -34,6 +34,7 @@ mod seed;
 mod set_kinds;
 mod shapes;
 mod told;
+mod told_more;
 mod transfers;
 mod tuples;
 mod weak;
