@@ -26,12 +26,10 @@
 //! (the one the goldens run), or `VELT_LIVE_CHECK=1`, also gives the set to lowering
 //! (`hir::Program::live`), which asserts that each function it builds, and each constant or module
 //! slot it reads, is in it (`Cx::assert_live`): what is checked and built but not live could have
-//! a construct no hook was demanded for. One thing a release compiler doesn't walk: the forwarders
-//! [`live_defs`] names.
+//! a construct no hook was demanded for. A release compiler walks no forwarders ([`live_defs`]).
 //!
 //! The constructs of `hook_demand::Construct` are evaluated on live code with the operand's
-//! type. A construct present demands the integer hooks, all of them
-//! ([`constructs::demanded_for`]), and they are live.
+//! type; one present makes all the integer hooks live ([`constructs::demanded_for`]).
 
 mod codec;
 
@@ -496,6 +494,7 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     cx.lazy.dyn_held.extend(w.into_any.iter().map(|&(t, _)| t));
     cx.lazy.live.held.roots.extend(&w.formats);
     cx.lazy.live.held.targs.extend(&w.targs);
+    dynamic::compared_bytes(cx, &w.conversions);
     for &t in &w.conversions {
         if !cx.lazy.record_conversion {
             let holds = super::holds_string_record_once(cx, t);
@@ -593,6 +592,7 @@ fn open(cx: &mut Ctx) {
         dynamic::dynamic_classes(cx);
     }
     dynamic::held_members(cx);
+    dynamic::generic_bytes(cx);
     class_methods::open_methods(cx);
     let live = &cx.lazy.live;
     let now = (

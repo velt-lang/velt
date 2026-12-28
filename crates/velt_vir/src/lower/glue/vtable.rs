@@ -107,6 +107,9 @@ impl Cx<'_> {
         let key = VtableKey::Impl(self.hir.any_impl().unwrap_or(0), ty);
         let own = match self.kind(ty) {
             TyKind::Adt(d, _) => !velt_common::std_modules::is_std(&self.adt_def(d).name),
+            // A view of a number array can compare the byte descriptor without ever
+            // putting bytes into an `any`. Leave its methods out until a box needs them.
+            TyKind::Array(_) => self.types.is_byte_array(ty),
             _ => false,
         };
         // A later `velt dev` version may hold one.

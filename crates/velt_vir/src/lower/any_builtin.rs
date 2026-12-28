@@ -65,7 +65,7 @@ impl FnLower<'_, '_> {
         // As for a typed call, a byte array's own methods win over the generic ones.
         // Uint8Array is a class, so it never comes through this branch.
         let mut available = self.builtin_methods(r);
-        let bytes = matches!(self.cx.kind(ty), TyKind::Array(e) if matches!(self.cx.kind(e), TyKind::Int(hir::IntTy::U8)));
+        let bytes = self.cx.types.is_byte_array(ty);
         if bytes {
             let own = self.builtin_methods(Receiver::Bytes);
             available.retain(|(n, _)| !own.iter().any(|(m, _)| n == m));

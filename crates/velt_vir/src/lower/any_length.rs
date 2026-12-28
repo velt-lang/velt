@@ -28,9 +28,7 @@ impl Cx<'_> {
             return 0;
         }
         match self.kind(ty) {
-            TyKind::Array(e) if matches!(self.kind(e), TyKind::Int(hir::IntTy::U8)) => {
-                TAG_ARRAY_BIT | TAG_BUFFER_BIT
-            }
+            TyKind::Array(_) if self.types.is_byte_array(ty) => TAG_ARRAY_BIT | TAG_BUFFER_BIT,
             TyKind::Array(_) => TAG_ARRAY_BIT,
             _ => self.symbol_field_bits(ty),
         }

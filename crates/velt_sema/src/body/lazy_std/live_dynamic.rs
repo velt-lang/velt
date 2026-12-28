@@ -82,6 +82,11 @@ pub(super) struct Held {
     /// What was followed from those, and from every live type for what a drop runs.
     pub(super) held: Followed,
     pub(super) dropped: Followed,
+    /// Descriptor comparisons need the byte methods but don't make a type printable.
+    pub(super) compared: Followed,
+    /// Type arguments supplied by the program, including calls to generic std functions.
+    /// An unrelated use of bytes inside std doesn't specialize a user's array view.
+    pub(super) given: FxHashSet<TyId>,
     /// How many types it started from, and what else says from which.
     pub(super) from: (usize, usize, bool, bool),
 }
@@ -156,6 +161,71 @@ pub(super) fn note_generic(cx: &mut Ctx, formats: &[TyId]) {
     cx.lazy.live.held.generic |= formats.iter().any(|&t| cx.ty.mentions_param(t));
 }
 
+/// An `AnyTo` also asks for the target's descriptor (`any_holds_own` in velt_vir).
+/// Its table may have all the target's methods even if only the original is boxed
+/// (e.g. in velt dev). Follow nested types without treating a cast as a print or a box.
+pub(super) fn compared_bytes(cx: &mut Ctx, targets: &[TyId]) {
+    if targets.is_empty() || cx.lazy.live.kinds & super::roots::HELD_BYTES != 0 {
+        return;
+    }
+    let mut compared = std::mem::take(&mut cx.lazy.live.held.compared);
+    let new = compared.follow(cx, targets.to_vec());
+    cx.lazy.live.held.compared = compared;
+    note_bytes(cx, &new);
+}
+
+fn note_bytes(cx: &mut Ctx, types: &[TyId]) {
+    if cx.lazy.live.kinds & super::roots::HELD_BYTES != 0 {
+        return;
+    }
+    for &t in types {
+        if cx.ty.table.is_byte_array(t) {
+            cx.lazy.live.kinds |= super::roots::HELD_BYTES;
+            return;
+        }
+        // The walk sees T or T[] before substitution. The call giving T its type
+        // can be walked before or after this definition.
+        match cx.ty.kind(t) {
+            TyKind::Param(_) | TyKind::Op(..) => cx.lazy.live.kinds |= PARAM,
+            TyKind::Array(e) if matches!(cx.ty.kind(*e), TyKind::Param(_) | TyKind::Op(..)) => {
+                cx.lazy.live.kinds |= PARAM_ARRAY;
+            }
+            _ => {}
+        }
+    }
+}
+
+// Beside HELD_BYTES in Live::kinds. A T[] made in lowering need not occur as
+// a concrete type in the program, even when a call supplies u8 for T.
+const PARAM: u32 = 1 << 29;
+const PARAM_ARRAY: u32 = 1 << 30;
+
+pub(super) fn generic_bytes(cx: &mut Ctx) {
+    let live = &cx.lazy.live;
+    if live.kinds & super::roots::HELD_BYTES != 0 || live.kinds & PARAM == 0 {
+        return;
+    }
+    // A type argument can itself hold bytes (T = u8[][]) or introduce the array
+    // (T = U[] in a caller which another call gives U = u8).
+    let args: Vec<_> = live
+        .held
+        .given
+        .difference(&live.held.compared.types)
+        .copied()
+        .collect();
+    compared_bytes(cx, &args);
+    let live = &mut cx.lazy.live;
+    if live.kinds & PARAM_ARRAY != 0
+        && live
+            .held
+            .given
+            .iter()
+            .any(|&t| matches!(cx.ty.kind(t), TyKind::Int(crate::hir::IntTy::U8)))
+    {
+        live.kinds |= super::roots::HELD_BYTES;
+    }
+}
+
 /// The members of the unions, and the payloads of the enums, in a value that is printed, thrown
 /// or put into an `any`: lowering's glue for it (velt_vir `glue/format.rs`, `any_glue.rs`) writes
 /// or reads whichever member it is, so `console.log` of a `{ at: Date | string }` and
@@ -196,14 +266,7 @@ pub(super) fn held_members(cx: &mut Ctx) {
         members.extend(held.held.follow(cx, roots));
         roots = member_types(cx, &held.held.adts, &mut met);
     }
-    if cx.lazy.live.kinds & super::roots::HELD_BYTES == 0
-        && members.iter().any(|&t| {
-            matches!(cx.ty.kind(t), TyKind::Array(e)
-                if matches!(cx.ty.kind(*e), TyKind::Int(crate::hir::IntTy::U8)))
-        })
-    {
-        cx.lazy.live.kinds |= super::roots::HELD_BYTES;
-    }
+    note_bytes(cx, &members);
     for t in held.dropped.follow(cx, types) {
         if (cx.class_of(t)).is_some_and(|(d, _)| class_methods::disposes(cx, d)) {
             members.push(t);
