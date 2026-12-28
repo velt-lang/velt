@@ -195,8 +195,7 @@ pub struct WasmConfig {
 }
 
 impl Manifest {
-    /// `build.wasm.threads`: the package's program runs on several threads in a browser, or the
-    /// programs that depend on it must.
+    /// `build.wasm.threads`: the package's program runs on several threads in a browser.
     pub fn wasm_threads(&self) -> bool {
         let wasm = self.build.as_ref().and_then(|b| b.wasm.as_ref());
         wasm.and_then(|w| w.threads).unwrap_or(false)

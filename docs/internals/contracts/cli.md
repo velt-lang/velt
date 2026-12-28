@@ -194,9 +194,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `build.wasm.threads`, makes a build for `wasm32-unknown-unknown` one for several threads
   (`commands::wasm::thread_target`; inside the compiler it is the target
   `wasm32-unknown-unknown-threads`). `--threads` with any other target, without one, or with
-  `--host` is an error; the setting is one with a WASI target and is not used by a native or a
-  `--host` build. A dependency whose package.velt has the setting needs threads: a browser build
-  without them is an error that names it.
+  `--host` is an error; the setting is not used by those builds. A browser build without threads
+  names, in one note, the dependencies whose package.velt has the setting.
 - **CPU**: `--cpu <name>` (`velt build`, `run`, `test`, `dev --exe`), else
   `$VELT_CPU`, else the root package's `build.cpu`, reaches both backends as
   `CodegenOptions::cpu` (`commands::cpu::resolve_cpu`). Names: `baseline` (alias `x86-64`),

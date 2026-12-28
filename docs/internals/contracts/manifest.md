@@ -852,9 +852,8 @@ build: { cpu: "x86-64-v3", wasm: { threads: true } },
   against the target. An unknown key in `build` is an error.
 - `wasm` (`WasmConfig`): `threads: true` makes a browser build (`wasm32-unknown-unknown`) one for
   several threads, as `velt build --threads` (docs/internals/design/wasm-threads.md). Only the root
-  package's makes a build so (`commands::wasm::thread_target`); a native build does not use it, and
-  with a WASI target it is an error. A dependency with it needs threads: a browser build without
-  them stops and names the package.
+  package's makes a build so (`commands::wasm::thread_target`); a native, a WASI and a `--host`
+  build do not use it. A browser build without threads notes the dependencies that have it.
 - `to_velt` writes `build` last; `velt manifest --json` prints it when present.
 
 ## Toolchain requirement

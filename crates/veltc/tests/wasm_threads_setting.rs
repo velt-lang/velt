@@ -111,11 +111,11 @@ fn a_package_asks_in_its_package_velt() {
     prints(&dir, &run, "3 3\n");
     // A native build has its threads anyway.
     prints(&dir, &["run"], "3 3\n");
-    refused(
-        &dir,
-        &["build", "--target", "wasm32-wasip1"],
-        &["package.velt", "WASI"],
-    );
+    // Nor does one for WASI use the setting: one package.velt serves several targets.
+    if wasm_tools::missing_tools("wasm32-wasip1", "wasmtime").is_none() {
+        wasm_tools::build_runtime(&wasm_tools::root(), "wasm32-wasip1");
+        prints(&dir, &["run", "--target", "wasm32-wasip1"], "1 1\n");
+    }
 
     package(&dir, "app", "build: { wasm: { threads: false } }");
     prints(&dir, &run, "1 1\n");
@@ -131,8 +131,8 @@ fn a_package_asks_in_its_package_velt() {
 }
 
 #[test]
-fn a_package_that_needs_threads_is_not_built_without() {
-    let Some(dir) = work("needs") else { return };
+fn a_dependency_that_asks_for_threads_is_named_and_runs_without() {
+    let Some(dir) = work("asks") else { return };
     let app = dir.join("app");
     package(
         &dir.join("pool"),
@@ -150,9 +150,16 @@ fn a_package_that_needs_threads_is_not_built_without() {
         &format!("import {{ size }} from \"pool\";\n{program}"),
     );
     let run = ["run", "--target", BROWSER];
-    refused(&app, &run, &["package `pool` needs threads", "`--threads`"]);
-    prints(&app, &["run", "--target", BROWSER, "--threads"], "3 7 3\n");
-    prints(&app, &["run"], "3 7 3\n");
+    let notes = |args: &[&str], want: &str| {
+        let o = velt(&app, args);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(String::from_utf8_lossy(&o.stdout), want, "{args:?}: {err}");
+        err.matches("package `pool` asks for threads").count()
+    };
+    assert_eq!(notes(&run, "1 7 1\n"), 1);
+    let with = ["run", "--target", BROWSER, "--threads"];
+    assert_eq!(notes(&with, "3 7 3\n"), 0);
+    assert_eq!(notes(&["run"], "3 7 3\n"), 0);
     let own = "dependencies: { pool: { path: \"../pool\" } }, build: { wasm: { threads: true } }";
     package(&app, "app", own);
     prints(&app, &run, "3 7 3\n");

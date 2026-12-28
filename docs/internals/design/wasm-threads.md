@@ -114,10 +114,10 @@ counted. A program that a released `velt` makes has none of this code.
 
 `build: { wasm: { threads: true } }` in the root package's package.velt, or `velt build --target
 wasm32-unknown-unknown --threads` (`run` too), which is over the setting. Both make the target
-`wasm32-unknown-unknown-threads` inside the compiler; that name is not one for users. A native build
-does not use the setting. With WASI it is an error, and `--threads` is one with every target but
-`wasm32-unknown-unknown`. A dependency with the setting needs threads: a browser build without them
-stops and names it.
+`wasm32-unknown-unknown-threads` inside the compiler; that name is not one for users. Other
+builds do not use the setting; `--threads` is an error with every target but
+`wasm32-unknown-unknown`. Only the root package's setting counts: a browser build without threads
+names, in one note, the dependencies that have it.
 
 ### How many workers
 

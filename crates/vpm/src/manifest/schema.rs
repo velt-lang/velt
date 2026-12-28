@@ -536,10 +536,10 @@ pub const WASM: &[Field] = &[Field {
     required: false,
     doc:
         "Runs the program's tasks on several threads in a browser, as `velt build --threads`. For \
-          `wasm32-unknown-unknown`; a native build does not use it. The page needs the headers \
+          `wasm32-unknown-unknown`; other builds do not use it. The page needs the headers \
           `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: \
-          require-corp`; without them the program runs on one thread. In a package that others \
-          depend on: it needs threads, and a browser build without them is an error.",
+          require-corp`; without them the program runs on one thread. Only the root package's \
+          applies; a browser build without threads names the dependencies that ask for them.",
 }];
 
 /// `native.prebuilt`.

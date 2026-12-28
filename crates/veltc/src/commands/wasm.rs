@@ -44,25 +44,28 @@ pub(super) fn refuse_wasi_threads(target: &str) -> Result<(), String> {
 
 /// The target of a browser build for several threads, when `args` or the root package ask for one:
 /// `--threads`, else `build.wasm.threads` in its package.velt (`project`). `None`: the build keeps
-/// its target. An error where the target given can't have them, or where a dependency says it needs
-/// them (its own `build.wasm.threads`) and a browser build has none.
+/// its target. An error where `--threads` is given with a target that can't have them. Only the root
+/// package's setting counts: a browser build without threads notes the dependencies that have it.
 pub(super) fn thread_target(
     args: &BuildArgs,
     project: Option<&Project>,
 ) -> Result<Option<String>, String> {
     let setting = project.is_some_and(|p| p.manifest.wasm_threads());
     let target = args.target.as_deref();
-    let wants = asks_for_threads(args.threads, setting, target, args.host.is_some())?;
-    if wants {
+    if asks_for_threads(args.threads, setting, target, args.host.is_some())? {
         return Ok(Some(format!("{BROWSER}{THREADS}")));
     }
-    let browser = args.host.is_some() || target.is_some_and(is_browser);
-    if let Some(p) = project.filter(|_| browser && !target.is_some_and(has_threads)) {
+    let one_thread =
+        args.host.is_none() && target.is_some_and(|t| is_browser(t) && !has_threads(t));
+    if let Some(p) = project.filter(|_| one_thread) {
+        let mut names = vec![];
         for package in p.graph.packages().iter().filter(|dep| dep.root != p.root) {
-            let manifest = vpm::Manifest::installed_at(&package.root)?;
-            if manifest.wasm_threads() {
-                return Err(needs_threads(&package.name, args.host.as_deref()));
+            if vpm::Manifest::installed_at(&package.root)?.wasm_threads() {
+                names.push(format!("`{}`", package.name));
             }
+        }
+        if !names.is_empty() {
+            crate::style::note(&wish_for_threads(&names));
         }
     }
     Ok(None)
@@ -79,38 +82,32 @@ fn asks_for_threads(
     let wasi = target.is_some_and(is_wasi);
     let browser = target.is_some_and(is_browser);
     let target = target.map(str::trim).unwrap_or_default();
-    match (flag, setting) {
-        (true, _) if host => Err("`--threads` is for a browser; a `--host` build is for its host \
+    match flag {
+        true if host => Err("`--threads` is for a browser; a `--host` build is for its host \
                                   package's platform, which runs a program on one thread"
             .into()),
-        (true, _) if wasi => Err(format!(
+        true if wasi => Err(format!(
             "`--threads`: WASI has no threads (`{target}`); build for a browser: `--target {BROWSER}`"
         )),
-        (true, _) if !browser => Err(format!(
+        true if !browser => Err(format!(
             "`--threads` is for a browser build, with `--target {BROWSER}`; a native program runs on \
              several threads without it"
-        )),
-        (false, true) if wasi => Err(format!(
-            "package.velt asks for threads (`build: {{ wasm: {{ threads: true }} }}`), which WASI \
-             does not have (`{target}`); build for a browser: `--target {BROWSER}`"
         )),
         _ => Ok((flag || setting) && browser && !host),
     }
 }
 
-/// The error for a browser build on one thread with the dependency `name`, which needs several.
-fn needs_threads(name: &str, host: Option<&str>) -> String {
-    match host {
-        Some(host) => format!(
-            "package `{name}` needs threads (`build: {{ wasm: {{ threads: true }} }}` in its \
-             package.velt), and a build for `{host}` has one"
-        ),
-        None => format!(
-            "package `{name}` needs threads (`build: {{ wasm: {{ threads: true }} }}` in its \
-             package.velt): build with `--threads`, or write the same into this package's \
-             package.velt"
-        ),
-    }
+/// The note of a browser build on one thread whose dependencies `names` ask for several.
+fn wish_for_threads(names: &[String]) -> String {
+    let (packages, ask) = match names.len() {
+        1 => ("package", "asks"),
+        _ => ("packages", "ask"),
+    };
+    format!(
+        "{packages} {} {ask} for threads, and this build has none: write `build: {{ wasm: {{ \
+         threads: true }} }}` into your package.velt, or build with `--threads`",
+        names.join(", ")
+    )
 }
 
 fn is_wasi(target: &str) -> bool {
@@ -225,10 +222,10 @@ mod tests {
             let e = ask(true, false, target).unwrap_err();
             assert!(e.contains("--target wasm32-unknown-unknown"), "{e}");
         }
-        for (flag, says) in [(true, "`--threads`"), (false, "package.velt")] {
-            let e = ask(flag, !flag, Some("wasm32-wasip1")).unwrap_err();
-            assert!(e.starts_with(says) && e.contains("WASI"), "{e}");
-        }
+        // One package.velt serves several targets: only the flag is an error.
+        assert_eq!(ask(false, true, Some("wasm32-wasip1")), Ok(false));
+        let e = ask(true, true, Some("wasm32-wasip1")).unwrap_err();
+        assert!(e.starts_with("`--threads`") && e.contains("WASI"), "{e}");
         // A host package's platform has one thread.
         assert_eq!(asks_for_threads(false, true, None, true), Ok(false));
         let e = asks_for_threads(true, false, None, true).unwrap_err();
