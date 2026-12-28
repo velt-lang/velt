@@ -15,3 +15,7 @@ a name that is longer than one that lies in place 2 bo true NaN
 5 4 undefined {"id":5,"rank":4}
 7 null undefined
 now
+1 x true false false false false false number x
+null null null true false true false false object null
+undefined null undefined false true true false true undefined null
+7 undefined false false false false true false number undefined

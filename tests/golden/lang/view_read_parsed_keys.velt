@@ -71,3 +71,13 @@ b.id += 1;
 console.log(b.id, b.rank, b.note);
 bare.note = "now";
 console.log(b.note);
+
+// Both nothings, each as itself.
+type Both = { a?: number | null; s?: string | null; b: boolean | undefined | null };
+const made: any[] = [`{"a":1,"s":"x","b":true}`, `{"a":null,"s":null,"b":null}`, `{}`, `{"b":false,"a":2}`].map((t) => JSON.parse(t));
+const boths: Both[] = made.map((p) => p as Both);
+boths[3].a = 7;
+made[2].s = null;
+for (const x of boths) {
+  console.log(x.a, x.s, x.b, x.a === null, x.a === undefined, x.s === null, x.s === undefined, x.b === undefined, typeof x.a, `${x.s}`);
+}
