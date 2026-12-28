@@ -78,7 +78,7 @@ impl<'a> Target<'a> {
         Ok(match func {
             Func::Vir(n) => {
                 let f = self.program.funcs.get(n as usize).ok_or_else(unknown)?;
-                let sig = func_signature(self.call_conv, self.program, f)?;
+                let sig = func_signature(self.isa, self.program, f)?;
                 (sig, self.naming.defines(n as usize, f))
             }
             Func::Extern(n) => {

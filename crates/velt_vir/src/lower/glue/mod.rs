@@ -783,6 +783,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         ) {
             f.inline = vir::Inline::Never;
             f.rare = true;
+            f.keeps_registers = matches!(g, Glue::View(_));
         }
         f
     }

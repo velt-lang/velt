@@ -289,6 +289,12 @@ pub struct Function {
     /// trivial. Nothing may assume a call of it does not return. Set by lowering; `velt_opt`
     /// keeps it on clones. False promises nothing.
     pub rare: bool,
+    /// Its callers' registers are as they were after a call, where the backend has a way to say so: a
+    /// value a loop keeps in one isn't written to memory for a call the loop rarely gets to. Such a
+    /// function returns nothing (`ret` is `Unit`): a result goes where an argument points. A caller
+    /// that doesn't know of it is right too, as it expects less. Set by lowering; `velt_opt` keeps it
+    /// on clones. False promises nothing.
+    pub keeps_registers: bool,
     /// Whether optimizers and backends must inline it, must not, or decide for themselves: the
     /// std decorators `@inline` and `@noInline` (std/lang/intrinsics/decorators.velt). Set by
     /// lowering; `velt_opt` keeps it on clones.
@@ -387,6 +393,7 @@ impl Function {
             baseline: false,
             cold: false,
             rare: false,
+            keeps_registers: false,
             inline: Inline::Default,
             inline_calls: vec![],
             stops_unwind: false,

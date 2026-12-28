@@ -395,14 +395,14 @@ pub(crate) fn declare_all<M: Module>(
     let call_conv = module.isa().default_call_conv();
     let (funcs, defs) = match naming {
         Naming::Program => {
-            let funcs = declare_program_functions(module, program, call_conv)?;
+            let funcs = declare_program_functions(module, program)?;
             // An imported function's code is in another object (vir.rs invariant 11).
             let defs = (funcs.iter().zip(&program.funcs))
                 .map(|(&id, f)| (f.linkage != vir::Linkage::Import).then_some(id))
                 .collect();
             (funcs, defs)
         }
-        Naming::Dev(names, ..) => declare_dev_functions(module, program, call_conv, names)?,
+        Naming::Dev(names, ..) => declare_dev_functions(module, program, names)?,
     };
     let mut externs = Vec::with_capacity(program.externs.len());
     let (mut tls, mut tls_keys) = (FxHashMap::default(), FxHashMap::default());
@@ -606,7 +606,6 @@ impl Naming<'_> {
 fn declare_program_functions<M: Module>(
     module: &mut M,
     program: &vir::Program,
-    call_conv: CallConv,
 ) -> CodegenResult<Vec<FuncId>> {
     let internal = internal_linkage(module, program);
     let mut funcs = Vec::with_capacity(program.funcs.len());
@@ -617,7 +616,7 @@ fn declare_program_functions<M: Module>(
             vir::Linkage::Import => Linkage::Import,
         };
         // A function C calls with C structs by value has its C signature (abi.rs).
-        let sig = crate::abi::func_signature(call_conv, program, f)
+        let sig = crate::abi::func_signature(module.isa(), program, f)
             .map_err(|e| format!("codegen: function `{}`: {e}", f.symbol))?;
         let id = (module.declare_function(&f.symbol, linkage, &sig))
             .map_err(|e| format!("codegen: declaring function `{}`: {e}", f.symbol))?;
@@ -630,7 +629,6 @@ fn declare_program_functions<M: Module>(
 fn declare_dev_functions<M: Module>(
     module: &mut M,
     program: &vir::Program,
-    call_conv: CallConv,
     names: &[DevFunction],
 ) -> CodegenResult<(Vec<FuncId>, Vec<Option<FuncId>>)> {
     if names.len() != program.funcs.len() {
@@ -651,7 +649,7 @@ fn declare_dev_functions<M: Module>(
         };
         let sym = &name.reference;
         // A function C calls with C structs by value has its C signature (abi.rs).
-        let sig = crate::abi::func_signature(call_conv, program, f)
+        let sig = crate::abi::func_signature(module.isa(), program, f)
             .map_err(|e| format!("codegen: function `{sym}`: {e}"))?;
         let declare = |module: &mut M, sym: &str, linkage| {
             module

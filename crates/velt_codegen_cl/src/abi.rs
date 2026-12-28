@@ -1,7 +1,8 @@
 //! VIR types → Cranelift register types and C-ABI signatures, plus layout lookups.
 
 use cranelift_codegen::ir::{self, types, AbiParam, Signature};
-use cranelift_codegen::isa::CallConv;
+use cranelift_codegen::isa::{CallConv, TargetIsa};
+use target_lexicon::Architecture;
 use velt_vir::vir::{self, AggId, AggLayout, Ty};
 
 use crate::CodegenResult;
@@ -88,17 +89,38 @@ pub(crate) fn c_signature(
     Ok(sig)
 }
 
+/// The convention of function `f`. One that keeps its callers' registers
+/// (`vir::Function::keeps_registers`) has Cranelift's own for it on x86-64 outside Windows, where no
+/// float register is kept over a call: the allocator gives a value two pieces, then reads it from memory
+/// at each use, also in a loop that has no call. Not one defined elsewhere, which another backend may have
+/// compiled: called in the module's convention, it is right either way.
+fn convention(isa: &dyn TargetIsa, f: &vir::Function) -> CallConv {
+    let cc = isa.default_call_conv();
+    let x86_64 = isa.triple().architecture == Architecture::X86_64;
+    let told = f.keeps_registers && f.linkage != vir::Linkage::Import;
+    if !told || cc != CallConv::SystemV || !x86_64 {
+        return cc;
+    }
+    // It has no results: the registers they would be in are given back.
+    debug_assert!(
+        f.ret == Ty::Unit,
+        "ICE: `{}` keeps registers and returns",
+        f.symbol
+    );
+    CallConv::PreserveAll
+}
+
 /// The signature of function `f`: a function C calls taking or returning C structs by value
 /// (`vir::Function::c_abi`) has its C one, as a C function Velt calls does ([`c_signature`]).
 pub(crate) fn func_signature(
-    cc: CallConv,
+    isa: &dyn TargetIsa,
     program: &vir::Program,
     f: &vir::Function,
 ) -> CodegenResult<Signature> {
     let Some(c) = &f.c_abi else {
-        return make_signature(cc, &f.params, f.ret);
+        return make_signature(convention(isa, f), &f.params, f.ret);
     };
-    let mut sig = Signature::new(cc);
+    let mut sig = Signature::new(isa.default_call_conv());
     for (&p, &cp) in f.params.iter().zip(&c.params) {
         sig.params.push(c_param(p, cp)?);
     }

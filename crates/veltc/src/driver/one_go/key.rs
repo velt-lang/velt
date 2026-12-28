@@ -132,13 +132,22 @@ impl Parts {
             baseline,
             cold,
             rare,
+            keeps_registers,
             inline,
             inline_calls,
             stops_unwind,
             called_by_name,
             c_abi,
         } = func;
-        let flags = [is_poll, baseline, cold, rare, stops_unwind, called_by_name];
+        let flags = [
+            is_poll,
+            baseline,
+            cold,
+            rare,
+            keeps_registers,
+            stops_unwind,
+            called_by_name,
+        ];
         self.bytes.extend(flags.map(|&f| u8::from(f)));
         self.bytes.extend([*linkage as u8, *inline as u8]);
         // Few functions have either.
