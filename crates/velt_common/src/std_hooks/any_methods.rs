@@ -219,8 +219,8 @@ macro_rules! with_any_method_hooks {
             any_arr_to_string => lang_hooks_any_array_methods, "anyArr_toString", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
             // A map's (also its file's) and a set's (collections/set.velt), with the value as an
             // `any` of its own class.
-            any_map_for_each => lang_hooks_any_array_methods, "anyMap_forEach", sig(<A, B>(&Map(A, B), &[any], &any) -> any), lowered, method(Map);
-            any_set_for_each => collections_set, "anySet_forEach", sig(<A>(&mut Set(A), &[any], &any) -> any), lowered, method(Set);
+            any_map_for_each => lang_hooks_any_array_methods, "anyMap_forEach", sig(<A, B>(move Map(A, B), &[any], move any) -> any), lowered, method(Map);
+            any_set_for_each => collections_set, "anySet_forEach", sig(<A>(&mut Set(A), &[any], move any) -> any), lowered, method(Set);
             // lang/record/any_syms.velt, symbol_in.velt and reflect.velt: a record's, keyed by std's symbols
             // (`Receiver::Rec`).
             any_rec_sym_get => lang_record_any_syms, "anyRec_symGet", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);
