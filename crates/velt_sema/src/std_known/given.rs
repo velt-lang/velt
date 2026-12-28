@@ -29,7 +29,7 @@ pub(super) struct Given {
     calls: BTreeSet<usize>,
     /// The locals around the closure whose function values it calls.
     outer: Vec<LocalId>,
-    /// Its own parameters and what it captured, by the local around it: those nothing writes.
+    /// Its own parameters and what it captured, by the local around it: those that are what was given.
     params: FxHashMap<LocalId, usize>,
     captured: FxHashMap<LocalId, LocalId>,
     /// Constants that hold a function written in the body, or one by its name.
@@ -41,8 +41,18 @@ pub(super) struct Given {
 }
 
 impl Given {
-    pub fn of(cx: &Ctx, f: &FnDef) -> Given {
-        let written = written(cx, f);
+    pub fn of(cx: &Ctx, d: DefId, f: &FnDef) -> Given {
+        let mut written = written(cx, f);
+        // One with a default may be that, for an `undefined` too: whose code it is isn't told. (`this`
+        // comes first.)
+        let info = cx.fn_info(d);
+        let first = usize::from(info.this.is_some());
+        let told = |x: &Expr| matches!(peel(x).kind, E::Lit(_));
+        for (i, p) in info.params.iter().enumerate() {
+            if p.default.as_ref().is_some_and(|x| !told(x)) {
+                written.extend(f.params.get(first + i).map(|p| p.local));
+            }
+        }
         // (A closure's captures are among its parameters.)
         let captures: FxHashMap<_, _> = f.captures.iter().map(|c| (c.inner, c.outer)).collect();
         let own = f.params.iter().map(|p| p.local).enumerate();

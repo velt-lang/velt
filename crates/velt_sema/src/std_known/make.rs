@@ -191,7 +191,7 @@ fn look(cx: &mut Ctx, d: DefId, operators: &FxHashSet<DefId>, holds: &mut HoldsC
         }
     }
     if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
-        s.given = Given::of(cx, f);
+        s.given = Given::of(cx, d, f);
         let mut body = Body {
             s: &mut s,
             cx,

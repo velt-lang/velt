@@ -82,6 +82,13 @@ export function swaps(f: (n: number) => boolean): boolean { const other = () => 
 export function givesSwaps(n: number): boolean { return swaps(isOne); }
 export function byDefault(f: (n: number) => boolean = heldFn): boolean { return f(1); }
 export function givesDefault(n: number): boolean { return byDefault(); }
+export function givesUndefined(n: number): boolean { return byDefault(undefined); }
+export function handsOn(f?: (n: number) => boolean): boolean { return byDefault(f); }
+export function givesNothing(n: number): boolean { return handsOn(); }
+export function writesInFor(f: (n: number) => boolean): boolean { for (f of [heldFn]) { f(1); } return f(1); }
+export function givesInFor(n: number): boolean { return writesInFor(isOne); }
+export function writesApart(f: (n: number) => boolean): boolean { [f] = [heldFn]; return f(1); }
+export function givesApart(n: number): boolean { return writesApart(isOne); }
 export function wraps<F extends (n: number) => boolean>(f: F): boolean { return asks(f); }
 export function givesWraps(n: number): boolean { return wraps(isOne); }
 export function givesWrapsHeld(n: number): boolean { return wraps(heldFn); }
@@ -360,6 +367,10 @@ fn a_function_is_skipped_unless_a_program_could_tell() {
         ("swaps", 0, &["Error"]),
         ("givesSwaps", 0, &["Error"]),
         ("givesDefault", 0, &["Error"]),
+        ("givesUndefined", 0, &["Error"]),
+        ("givesNothing", 0, &["Error"]),
+        ("givesInFor", 0, &["Error"]),
+        ("givesApart", 0, &["Error"]),
         ("wraps", 0, &["Error"]),
         ("givesWrapsHeld", 0, &["Error"]),
         ("givesEither", 0, &["Error"]),
