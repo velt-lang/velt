@@ -224,6 +224,21 @@ impl Dev {
         Ok(rest.unwrap_or_default())
     }
 
+    /// Wait for a stdout line after `mark` with `text` in it; the latest such line.
+    #[allow(dead_code)]
+    pub fn stdout_line(&self, mark: Mark, text: &str) -> Result<String, String> {
+        let mut line = None;
+        self.wait(|log| {
+            let mut after = log.stdout[mark.stdout..].iter().rev();
+            line = after
+                .find(|(_, l)| l.contains(text))
+                .map(|(_, l)| l.clone());
+            line.is_some()
+        })
+        .map_err(|log| format!("no `{text}` on stdout:\n{log}"))?;
+        Ok(line.unwrap_or_default())
+    }
+
     /// The port from the program's latest `listening on ...<port>` line.
     pub fn port(&self) -> Result<u16, String> {
         let mut port = None;
