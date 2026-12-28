@@ -12,6 +12,7 @@ use velt_syntax::bodies::Owner;
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnSource, ThrowSrc};
 use crate::hir::{DefId, TyId, TyKind};
+use crate::source_answers::OfModule;
 use crate::SourceModule;
 use velt_common::Span;
 
@@ -23,6 +24,9 @@ use velt_common::Span;
 pub(crate) struct Facts {
     pub modules: Vec<u64>,
     pub rest: u64,
+    /// What the check's bodies go by of each module's source (`crate::source_answers`), of which an
+    /// edited module may give others.
+    pub answers: Vec<std::sync::Arc<Option<OfModule>>>,
 }
 
 /// Hashes what it is written (`Debug` output) without keeping it, but for the numbers of the
@@ -108,6 +112,7 @@ impl Facts {
                 .map(|h| **h)
                 .collect(),
             rest: hash_of(&rest),
+            answers: OfModule::each(modules),
         }
     }
 }
