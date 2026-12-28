@@ -22,20 +22,29 @@ function main() {
 }
 ";
 
+/// Functions that throw, reject or are generators behind an `any`: a check starts with what they may do.
+const THROUGH_ANY: &str = "function main() {
+  const o: any = { run: (n: number) => { if (n > 1) throw new RangeError(\"n\"); return n; }, later: async () => { throw new Error(\"l\"); }, *each() { yield 1; } };
+  try { console.log(o.run(1)); } catch (e) { console.log(`${e}`); }
+}
+";
+
 #[test]
 fn the_editor_goes_through_a_program_no_more_often_than_a_check() {
-    let l = load_src(PROGRAM);
-    let begun = check_rounds();
-    let said = l.check().1;
-    let check = check_rounds() - begun;
-    assert!(said.is_empty(), "{}", l.render(&said));
-    let editor = check_for_ide(&l.modules, l.root, None);
-    let editor_rounds = check_rounds() - begun - check;
-    let said = editor.diagnostics().to_vec();
-    assert!(said.is_empty(), "{}", l.render(&said));
-    assert!(check > 0 && editor_rounds > 0);
-    assert!(
-        editor_rounds <= check,
-        "{editor_rounds} rounds, a check's {check}"
-    );
+    for program in [PROGRAM, THROUGH_ANY] {
+        let l = load_src(program);
+        let begun = check_rounds();
+        let said = l.check().1;
+        let check = check_rounds() - begun;
+        assert!(said.is_empty(), "{}", l.render(&said));
+        let editor = check_for_ide(&l.modules, l.root, None);
+        let editor_rounds = check_rounds() - begun - check;
+        let said = editor.diagnostics().to_vec();
+        assert!(said.is_empty(), "{}", l.render(&said));
+        assert!(check > 0 && editor_rounds > 0);
+        assert!(
+            editor_rounds <= check,
+            "{editor_rounds} rounds, a check's {check}, of\n{program}"
+        );
+    }
 }
