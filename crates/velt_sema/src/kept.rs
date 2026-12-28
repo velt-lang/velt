@@ -627,9 +627,6 @@ impl KeptCheck {
             }
             // Bodies that aren't checked again go by the answers there were.
             crate::source_answers::ask_again(&mut cx, &probed.modules)?;
-            if matches!(cx.tag_written.take(), (1.., false)) && cx.writes_string_tag() {
-                return Err("the edit writes the program's first `[Symbol.toStringTag]`".into());
-            }
             for (m, new) in &probed.modules {
                 let of = |places: &[velt_common::Span]| -> Vec<_> {
                     (places.iter().copied())

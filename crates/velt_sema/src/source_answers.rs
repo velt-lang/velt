@@ -71,7 +71,11 @@ impl Answers {
 /// by. `cx` is a clone of that check with the `edited` modules in place, each with its index. A question
 /// nobody asked is left open, for whoever asks it now.
 pub(crate) fn ask_again(cx: &mut Ctx, edited: &[(usize, SourceModule)]) -> Result<(), String> {
-    crate::timings::pass("kept: source answers", || same_answers(cx, edited))
+    crate::timings::pass("kept: source answers", || same_answers(cx, edited))?;
+    if matches!(cx.tag_written.take(), (1.., false)) && cx.writes_string_tag() {
+        return Err("the edit writes the program's first `[Symbol.toStringTag]`".into());
+    }
+    Ok(())
 }
 
 fn same_answers(cx: &mut Ctx, edited: &[(usize, SourceModule)]) -> Result<(), String> {
