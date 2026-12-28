@@ -36,6 +36,7 @@ mod mutation;
 mod patch;
 mod shares;
 mod soft;
+pub(crate) use soft::make_share;
 mod std_callers;
 mod validate;
 mod worklist;
