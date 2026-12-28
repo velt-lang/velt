@@ -294,6 +294,8 @@ pub struct Session {
     pub c_constants: crate::native::CConstants,
     /// The `generator_inputs` of the two above.
     pub c_inputs: Vec<String>,
+    /// The program or a package of it declares C functions or variables (`native::has_c`); set by the check.
+    pub has_c: bool,
     /// The pools' sizes the manifests set, by C library (`vpm::PackageGraph::native_threads`),
     /// which lowering folds into the program's async C calls; set by the check.
     pub native_threads: Vec<(String, usize)>,

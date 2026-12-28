@@ -72,12 +72,44 @@ fn start(src: &str) -> Option<Vec<&str>> {
             walk_block(&f.body, &mut ranges);
         }
     }
-    let within =
-        |of: &[Range<u32>], t: &Range<u32>| of.iter().any(|r| r.start <= t.start && t.end <= r.end);
+    ranges.of.sort_by_key(|r| r.start);
+    ranges.not.sort_by_key(|r| r.start);
+    let (mut of, mut not) = (Within::new(&ranges.of), Within::new(&ranges.not));
     let tokens = velt_syntax::token_ranges(src).into_iter();
-    let own = tokens.filter(|t| within(&ranges.of, t) && !within(&ranges.not, t));
+    // (Both are asked of each token: they go on with it.)
+    let own = tokens.filter(|t| of.has(t) & !not.has(t));
     own.map(|t| src.get(t.start as usize..t.end as usize))
         .collect()
+}
+
+/// Whether ranges, in order of their starts and each in another or apart from it, have a token; asked of
+/// tokens in order, so that all of them take one walk.
+struct Within<'a> {
+    left: std::slice::Iter<'a, Range<u32>>,
+    /// The end of those that began.
+    end: u32,
+}
+
+impl<'a> Within<'a> {
+    fn new(ranges: &'a [Range<u32>]) -> Within<'a> {
+        Within {
+            left: ranges.iter(),
+            end: 0,
+        }
+    }
+
+    fn has(&mut self, token: &Range<u32>) -> bool {
+        while let Some(r) = self
+            .left
+            .as_slice()
+            .first()
+            .filter(|r| r.start <= token.start)
+        {
+            self.end = self.end.max(r.end);
+            self.left.next();
+        }
+        token.end <= self.end
+    }
 }
 
 fn range(span: velt_common::Span) -> Range<u32> {

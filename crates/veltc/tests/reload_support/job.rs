@@ -102,6 +102,12 @@ impl Job {
         }
     }
 
+    /// The processes in the job that haven't exited.
+    pub fn ids(&self) -> Vec<u32> {
+        let ids = self.process_ids().expect("the job can be asked");
+        ids.into_iter().map(|id| id as u32).collect()
+    }
+
     /// The ids of the processes in the job that haven't exited; `None` if the job can't be
     /// queried.
     fn process_ids(&self) -> Option<Vec<usize>> {

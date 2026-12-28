@@ -21,17 +21,24 @@ pub(super) fn enough() -> Result<(), String> {
     enough_of(memory())
 }
 
-/// Are `bytes` more there to take without swapping? Where the system only says what the machine has,
-/// they may be a quarter of it. A system that says nothing has not.
-pub(crate) fn leaves(bytes: u64) -> bool {
+/// Are `bytes` more there to take without swapping? Else why not: also where the system says only what the
+/// machine has (macOS), or nothing.
+pub(crate) fn leaves(bytes: u64) -> Result<(), String> {
     leaves_of(memory(), bytes)
 }
 
-fn leaves_of(memory: Memory, bytes: u64) -> bool {
+fn leaves_of(memory: Memory, bytes: u64) -> Result<(), String> {
+    let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
     match memory {
-        Memory::Available(n) => n >= bytes,
-        Memory::Total(n) => n / 4 >= bytes,
-        Memory::Unknown => false,
+        Memory::Available(n) if n >= bytes => Ok(()),
+        Memory::Available(n) => Err(format!(
+            "{:.1} GB of memory are available, and it may take {:.1}",
+            gb(n),
+            gb(bytes)
+        )),
+        Memory::Total(_) | Memory::Unknown => {
+            Err("the system does not say how much memory is available".into())
+        }
     }
 }
 
@@ -176,11 +183,14 @@ mod tests {
     #[test]
     fn a_second_compiler_needs_room() {
         let gb = 1u64 << 30;
-        assert!(leaves_of(Memory::Available(2 * gb), 2 * gb));
-        assert!(!leaves_of(Memory::Available(2 * gb), 2 * gb + 1));
-        assert!(leaves_of(Memory::Total(8 * gb), 2 * gb));
-        assert!(!leaves_of(Memory::Total(8 * gb), 2 * gb + 1));
-        assert!(!leaves_of(Memory::Unknown, 1));
+        assert_eq!(leaves_of(Memory::Available(2 * gb), 2 * gb), Ok(()));
+        let little = "2.0 GB of memory are available, and it may take 3.0";
+        assert_eq!(
+            leaves_of(Memory::Available(2 * gb), 3 * gb),
+            Err(little.into())
+        );
+        assert!(leaves_of(Memory::Total(64 * gb), 1).is_err());
+        assert!(leaves_of(Memory::Unknown, 1).is_err());
     }
 
     #[test]

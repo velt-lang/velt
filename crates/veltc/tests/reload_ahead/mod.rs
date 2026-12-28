@@ -3,6 +3,11 @@
 
 use super::*;
 
+/// `velt dev -v`, which starts versions ahead whatever memory the machine has free.
+fn ahead(dir: &Path) -> Dev {
+    Dev::start_with_env(dir, &["-v"], &[("VELT_DEV_AHEAD", "on")])
+}
+
 /// After a restart, the next reload starts a spare host beside the running one (Linux): a
 /// failed build's diagnostics appear once, and the spare is killed when the running host fails
 /// the build or swaps the change in.
@@ -14,7 +19,7 @@ fn spare_host_is_discarded() {
     apply(&case, dir.path());
     let main = std::fs::read_to_string(case.join("main.velt")).unwrap();
     let write = |text: String| save(&dir.path().join("main.velt"), text);
-    let dev = Dev::start(dir.path(), &[]);
+    let dev = ahead(dir.path());
     let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
     ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
     // `main` changed: a restart, so the next reload gets a spare.
@@ -45,7 +50,7 @@ fn spare_host_is_discarded() {
     let errors = dev.stderr_since(mark);
     let count = errors
         .iter()
-        .filter(|l| l.contains("is not a static method"))
+        .filter(|l| l.contains("error: `Response.txt`"))
         .count();
     assert_eq!(count, 1, "{errors:?}");
     one_program("after the failed build");
@@ -72,7 +77,7 @@ fn the_version_after_an_edit_of_main_starts_beside_the_running_one() {
     apply(&case, dir.path());
     let main = std::fs::read_to_string(case.join("main.velt")).unwrap();
     let write = |text: &str| save(&dir.path().join("main.velt"), text);
-    let dev = Dev::start(dir.path(), &["-v"]);
+    let dev = ahead(dir.path());
     let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
     ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
     let beside = |mark| dev.stderr_since(mark).iter().any(|l| l.contains(BESIDE));
@@ -110,7 +115,7 @@ fn a_version_with_generated_code_is_built_ahead_once() {
     };
     let write = |text: &str| save(&dir.path().join("main.velt"), text);
     write(&program(1));
-    let dev = Dev::start(dir.path(), &["-v"]);
+    let dev = ahead(dir.path());
     let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
     ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
     for n in [2, 3, 4] {
@@ -136,19 +141,19 @@ fn a_save_while_the_next_version_starts_ends_it() {
     apply(&case, dir.path());
     let main = std::fs::read_to_string(case.join("main.velt")).unwrap();
     let write = |text: &str| save(&dir.path().join("main.velt"), text);
-    let dev = Dev::start(dir.path(), &["-v"]);
+    let dev = ahead(dir.path());
     let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
     ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
-    // Only Linux says which processes the supervisor has.
-    #[cfg(not(target_os = "linux"))]
+    // One host, and nothing that another one left.
+    #[cfg(not(any(target_os = "linux", windows)))]
     let one_program = |_: &str| {};
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     let one_program = |what: &str| {
         let deadline = Instant::now() + Duration::from_secs(60);
-        while dev.children().len() != 1 && Instant::now() < deadline {
+        while dev.processes().len() != 1 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(dev.children().len(), 1, "{what}");
+        assert_eq!(dev.processes().len(), 1, "{what}");
     };
     const BESIDE: &str = "the next version starts beside this one";
     let port = dev.port().unwrap_or_else(|e| panic!("{e}"));

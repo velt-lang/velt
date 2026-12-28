@@ -63,7 +63,10 @@ impl Project {
             .and_then(|ws| ws.member_at(&root).map(|m| ws.effective_manifest(m)));
         warn_toolchain_mismatch(member.as_ref().unwrap_or(&manifest));
         let opened = match Cli::find() {
-            Some(_) if crate::build_cache::in_background() => {
+            Some(_)
+                if crate::build_cache::in_background()
+                    || crate::dev::ahead::refuse("install packages").is_err() =>
+            {
                 vpm::record::installed(&root, opts)?.ok_or_else(|| not_installed(&root))?
             }
             Some(cli) => vpm::record::open(&root, opts, &cli)?,

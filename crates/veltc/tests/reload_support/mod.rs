@@ -128,6 +128,28 @@ impl Dev {
             .collect()
     }
 
+    /// The processes there are of this `velt dev` without itself: hosts, and what they started, also when
+    /// whoever started it has ended. (Linux: each has the name of the dev channel in its environment.)
+    #[cfg(any(target_os = "linux", windows))]
+    #[allow(dead_code)]
+    pub fn processes(&self) -> Vec<u32> {
+        let own = self.child.id();
+        #[cfg(windows)]
+        let all = self.job.ids();
+        #[cfg(target_os = "linux")]
+        let all = {
+            let channel = format!("velt-dev-{own}-");
+            let of = |e: std::fs::DirEntry| e.file_name().to_string_lossy().parse::<u32>().ok();
+            let has = |pid: &u32| {
+                let env = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+                env.windows(channel.len()).any(|w| w == channel.as_bytes())
+            };
+            let entries = std::fs::read_dir("/proc").expect("/proc").flatten();
+            entries.filter_map(of).filter(has).collect::<Vec<_>>()
+        };
+        all.into_iter().filter(|&pid| pid != own).collect()
+    }
+
     /// Wait up to `limit` for the supervisor to exit; its exit code (128 + signal if a signal
     /// ended it).
     #[cfg(unix)]

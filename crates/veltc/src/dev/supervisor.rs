@@ -30,7 +30,9 @@ use crate::driver::{self, Artifact, BuildError, OutputPaths, Session};
 use crate::dev::handover::reload::{request_reload, Reloaded};
 use crate::dev::handover::{ReadFile, Stream};
 
+use super::ahead::Word;
 use super::child::{Launch, Running};
+use super::handover::TELLS_WHO;
 use super::host::QUIET_ENV;
 use super::interrupt;
 use super::listeners::{Built, Handover, Report};
@@ -250,8 +252,9 @@ impl Supervisor {
         outcome
     }
 
-    /// After a restart, the next host starts right away, in parallel with the request (where
-    /// reports can be told apart by process id: a host given up on may still report later).
+    /// After a restart, the next host starts in parallel with the request, once the running one says that
+    /// one may ([`Word`]; where reports can be told apart by process id: a host given up on may still
+    /// report later).
     /// After a swap it starts only when the running host expects a restart
     /// (`edits::runs_once`): a second front end beside the running host's would only slow a swap down.
     fn reload_jit_inner(&mut self) -> Outcome {
@@ -262,23 +265,19 @@ impl Supervisor {
         // A host installs changed dependencies when it starts; one that may be killed unused
         // must not be in the middle of that.
         let manifest_changed = self.manifest_stamps() != self.manifest_seen;
-        let ahead = TELLS_HOSTS_APART && !manifest_changed;
-        let mut spare = match ahead && AHEAD_AFTER_A_RESTART && self.last_restarted {
-            true => self.start_host(true).ok(),
-            false => None,
-        };
-        let restarts = || {
-            if ahead && spare.is_none() {
-                spare = self.start_host(true).ok();
-                if self.args.build.verbose {
-                    crate::style::line(format_args!(
-                        "velt dev: main changed: the next version starts beside this one"
-                    ));
-                }
+        let after_restart = AHEAD_AFTER_A_RESTART && self.last_restarted;
+        let mut spare = None;
+        let ahead = |word: Word| {
+            if TELLS_WHO && (word.likely || after_restart) {
+                let refused = match manifest_changed {
+                    true => Some("package.velt changed".into()),
+                    false => word.refused,
+                };
+                spare = self.start_ahead(refused, word.likely);
             }
         };
         let reply = match &self.channel {
-            Some(channel) => request_reload(channel, &self.watcher.changed(), restarts),
+            Some(channel) => request_reload(channel, &self.watcher.changed(), ahead),
             None => return self.rebuild_jit(spare),
         };
         match reply {
@@ -338,6 +337,24 @@ impl Supervisor {
         Running::start(&launch)
     }
 
+    /// Starts the next version's host beside the running one, unless `refused` says why not; `likely`:
+    /// for this save, not for the one before.
+    fn start_ahead(&self, refused: Option<String>, likely: bool) -> Option<Running> {
+        let started = refused.map_or_else(|| self.start_host(true), Err);
+        if self.args.build.verbose {
+            let why = match likely {
+                true => "main changed",
+                false => "the last save restarted",
+            };
+            let said = match &started {
+                Ok(_) => "starts beside this one".to_string(),
+                Err(e) => format!("doesn't start beside this one: {e}"),
+            };
+            crate::style::line(format_args!("velt dev: {why}: the next version {said}"));
+        }
+        started.ok()
+    }
+
     /// End a host that was started ahead of need and not needed after all.
     fn discard(&self, spare: Option<Running>) {
         if let Some(spare) = spare {
@@ -387,6 +404,11 @@ impl Supervisor {
                 // A quiet host printed nothing: build again where the diagnostics show (the
                 // sources changed since the running host built them).
                 Ok(_) if quiet => {
+                    if self.args.build.verbose {
+                        crate::style::line(format_args!(
+                            "velt dev: the version built ahead did not build: again"
+                        ));
+                    }
                     candidate.kill(&self.dev_socket);
                     return self.rebuild_jit(None);
                 }
@@ -639,15 +661,6 @@ fn crash(status: std::process::ExitStatus) -> Option<String> {
     let _ = status;
     None
 }
-
-/// Whether a host may be started ahead of need here, as is when the running one expects a restart: build
-/// reports must carry the host's process id, so a host given up on can be told apart.
-const TELLS_HOSTS_APART: bool = cfg!(any(
-    target_os = "linux",
-    target_os = "android",
-    target_vendor = "apple",
-    windows
-));
 
 /// Whether one is started with each request after a restart, before anything is known of the change. Not on
 /// Windows: there a second host compiling beside the running one slowed its hot swaps about 4× (process

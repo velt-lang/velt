@@ -6,12 +6,13 @@
 //! - host → supervisor: `swapped <n>\n` (n functions swapped in), `restart <reason>\n` (the
 //!   program must restart to run the new version), or `failed\n` (the new version did not
 //!   build); then one line per source file the build read, and an empty line; after `failed` one line
-//!   more, the diagnostics as JSON. Before it builds,
-//!   `restarts\n` when the save changed what ran at the program's start: the answer will most likely
-//!   be a restart, for which the supervisor can start the next host meanwhile.
+//!   more, the diagnostics as JSON. Before it builds, one
+//!   line says whether the next host may start beside it ([`Word`]).
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
+
+use crate::dev::ahead::Word;
 
 use super::{expect_line, read_line_unbuffered, ReadFile, Stream, MAX_REPORT};
 
@@ -55,9 +56,9 @@ pub fn wait_reload(stream: &Stream) -> io::Result<Vec<PathBuf>> {
     }
 }
 
-/// Host side: say that the answer will most likely be a restart.
-pub fn expect_restart(stream: &Stream) -> io::Result<()> {
-    (&*stream).write_all(b"restarts\n")
+/// Host side: say whether the next host may start meanwhile.
+pub fn say_ahead(stream: &Stream, word: &Word) -> io::Result<()> {
+    (&*stream).write_all(word.line().as_bytes())
 }
 
 /// Host side: answer a reload request.
@@ -79,11 +80,12 @@ pub fn reply_reload(stream: &Stream, reply: &Reloaded) -> io::Result<()> {
 }
 
 /// Supervisor side: ask the host on `stream` to take the current sources, of which `changed` were
-/// seen to change; blocks until it has. `restarts` is called when the host expects a restart.
+/// seen to change; blocks until it has. `ahead` is given the host's word on a version
+/// built ahead, before the answer.
 pub fn request_reload(
     stream: &Stream,
     changed: &[PathBuf],
-    mut restarts: impl FnMut(),
+    mut ahead: impl FnMut(Word),
 ) -> io::Result<Reloaded> {
     let mut request = String::from("reload\n");
     for path in changed {
@@ -104,9 +106,9 @@ pub fn request_reload(
         if reader.read_line(&mut line)? == 0 {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        match line.trim_end() {
-            "restarts" => restarts(),
-            head => break head.to_string(),
+        match Word::read(line.trim_end()) {
+            Some(word) => ahead(word),
+            None => break line.trim_end().to_string(),
         }
     };
     let files = super::read_files(&mut reader)?;
@@ -133,6 +135,13 @@ pub fn request_reload(
 mod tests {
     use super::super::{report_build, Server};
     use super::*;
+
+    fn word() -> Word {
+        Word {
+            likely: true,
+            refused: Some("the program has C code".into()),
+        }
+    }
 
     fn changed() -> Vec<PathBuf> {
         vec!["/a/b c.velt".into(), "/a/main.velt".into()]
@@ -169,7 +178,7 @@ mod tests {
             for reply in &replies {
                 assert_eq!(wait_reload(&stream).unwrap(), changed());
                 if matches!(reply, Reloaded::Restart { .. }) {
-                    expect_restart(&stream).unwrap();
+                    say_ahead(&stream, &word()).unwrap();
                 }
                 reply_reload(&stream, reply).unwrap();
             }
@@ -184,7 +193,13 @@ mod tests {
             files: files.clone(),
         };
         let mut told = 0;
-        let mut request = || request_reload(&s, &changed(), || told += 1).unwrap();
+        let mut request = || {
+            request_reload(&s, &changed(), |w| {
+                assert_eq!(w, word());
+                told += 1;
+            })
+            .unwrap()
+        };
         assert_eq!(request(), swapped);
         let restart = Reloaded::Restart {
             reason: "Point gained a field".into(),

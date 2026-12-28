@@ -9,10 +9,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
-use crate::dev::handover::reload::{expect_restart, reply_reload, wait_reload, Reloaded};
+use crate::dev::handover::reload::{reply_reload, say_ahead, wait_reload, Reloaded};
 use crate::dev::handover::{ReadFile, Stream};
 use velt_codegen_cl::{DevSession, Reload};
 
+use super::ahead::Word;
 use super::native::{source_files, Fingerprint};
 use ahead::{Ahead, Changed};
 
@@ -75,12 +76,9 @@ pub fn serve_reloads(
                             .collect(),
                     }
                 } else {
-                    if ran.as_ref().is_some_and(|ran| ran.is_another(&opts.input))
-                        && room_for_another()
-                    {
-                        // One that has gone away is seen at the reply.
-                        let _ = expect_restart(&requests.channel);
-                    }
+                    let likely = ran.as_ref().is_some_and(|ran| ran.is_another(&opts.input));
+                    // A supervisor that has gone away is seen at the reply.
+                    let _ = say_ahead(&requests.channel, &Word::of(likely, carried.c));
                     reload(&mut session, &opts, flags, &mut carried, &changed)
                 };
                 // (One built and not taken in is `own` too.)
@@ -166,13 +164,6 @@ impl Requests {
     }
 }
 
-/// Is there memory for the next version's process to build beside this one? Each takes about what this one
-/// took at its most: it has built the program once.
-fn room_for_another() -> bool {
-    let peak = driver::memory::read().map(|m| m.peak as u64);
-    peak.is_some_and(|peak| driver::units_memory::leaves(peak.saturating_mul(2)))
-}
-
 /// Set by [`CRASH_ON_RELOAD_ENV`]`=segv`: the swap step faults.
 static FAULT_IN_SWAP: AtomicBool = AtomicBool::new(false);
 
@@ -238,6 +229,8 @@ pub struct Carried {
     /// The last version's optimized program, and what the debug pipeline kept of it: a
     /// splice changes only some of its functions (`driver::Session::dev_program`).
     pub dev_program: Option<(velt_vir::vir::Program, velt_opt::DebugKept)>,
+    /// The last version built has C code of its own or a package's (`driver::Session::has_c`).
+    pub c: bool,
     /// What the last version changed of the running one, where it was not taken in.
     pub ahead: Ahead,
 }
@@ -515,6 +508,7 @@ fn attempt(
             }
         }
         if !warm {
+            carried.c = sess.has_c;
             // The previous version's kept check is dropped first, so the memory said is this
             // one's.
             carried.kept = None;

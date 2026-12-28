@@ -237,6 +237,10 @@ fn finish_sema(
     if let Some(hir) = &mut hir {
         let std_root = loader::std_root();
         let std_files = sess.std_files.iter().copied().collect();
+        sess.has_c = crate::native::has_c(hir, &std_files);
+        if sess.has_c {
+            crate::dev::ahead::refuse("compile or load C code").map_err(BuildError::Failed)?;
+        }
         let inputs = sess.generator_inputs.len();
         sess.c_constants = crate::native::read_c_constants(
             hir,
