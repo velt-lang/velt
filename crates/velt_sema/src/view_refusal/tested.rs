@@ -16,9 +16,9 @@
 //! **Tags.** A field of literals in the view's type (`kind: "a"`) whose object has another type there
 //! (`string`, `"a" | "b"`, `string | number`, `any`) takes any value of that type through another name
 //! of the object: `o.kind = v` of an `o: any`, of an `o: { kind: string }` or of a class's instance
-//! (#7010). Such a write goes on as in Node. The field is noted with the tested ones all the same, as is a getter: where a union's
-//! member is told by it, the value asks the object which member it is each time (velt_vir
-//! `live_tags.rs`).
+//! (#7010). Such a write goes on as in Node. The field is noted with the tested ones all the same, as
+//! is a getter: where a union's member is told by it, the value asks the object which member it is
+//! each time (velt_vir `live_tags.rs`).
 //!
 //! **Wider fields.** The other way round, a field of the object's of literals that the view's type
 //! has as a `string`, a `number` or a `boolean` takes the values of the view's that are its own; any
