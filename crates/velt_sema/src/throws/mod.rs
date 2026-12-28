@@ -222,11 +222,22 @@ fn def_now(cx: &mut Ctx, d: DefId, visited: &mut Visited) -> Option<TyId> {
     }
 }
 
+impl Ctx<'_> {
+    /// Notes, in a check that keeps itself, that somebody goes by what `d`'s body throws: an edit of it
+    /// that throws another error may leave no body as it was (`crate::kept_reload::same_signature`).
+    pub(crate) fn note_errors_asked(&mut self, d: DefId) {
+        if self.body_records.is_some() {
+            self.for_reload.errors_asked.insert(d);
+        }
+    }
+}
+
 /// What `d`'s body throws (its body is checked on demand).
 fn own_now(cx: &mut Ctx, d: DefId, visited: &mut Visited) -> Option<TyId> {
     if !visited.fns.insert(d) {
         return None;
     }
+    cx.note_errors_asked(d);
     if let Some(decl) = cx.try_fn(d).and_then(|f| f.declared_throws) {
         return decl.ty;
     }

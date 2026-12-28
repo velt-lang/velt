@@ -121,6 +121,7 @@ fn checked_later(cx: &mut Ctx, d: DefId) -> bool {
 
 /// What `d<targs>` throws by the previous check's hint, checked against the final inference.
 fn later_throws(cx: &mut Ctx, d: DefId, targs: &[TyId], at: Span) -> Option<TyId> {
+    cx.note_errors_asked(d);
     let hint = cx.recursion_hint(d).map(|t| cx.subst(t, targs));
     let observed = cx.canon_error(hint);
     cx.throw_checks.push(crate::throws::ThrowCheck {
