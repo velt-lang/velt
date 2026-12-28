@@ -336,6 +336,15 @@ fn a_stack_that_is_out_ends_the_program() {
     }
 }
 
+/// The glue calls back into the program from a host function (a string's bytes), on what is left of
+/// the caller's stack: its end holds for that call too.
+#[test]
+fn a_call_back_from_the_host_stops_at_the_same_end() {
+    check("stack_calls_back", &[2], 3, 134, |_| {
+        "true 51\nwasm trap: the stack ran out: calls too deep, or locals too large\n".into()
+    });
+}
+
 #[test]
 fn a_host_function_off_worker_0_stops_the_program() {
     check_by("drive.mjs", "off_zero", &[2, 4], 3, 101, |_| {
