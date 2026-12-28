@@ -1,0 +1,37 @@
+// A function an `any` puts into an object stays on its thread where what is sent has no field of
+// that name, and one that changes nothing may cross (errors/closure_by_any_in_sent_list).
+import { channel } from "velt/sync";
+
+class Other {
+  cb: ((s: string) => number) | null = null;
+}
+
+class Parcel {
+  work: (() => void) | null = null;
+}
+
+class Kept {
+  own: (() => void) | null = null;
+}
+
+function main() {
+  const o = new Other();
+  o.cb = (s) => s.length;
+  let n = 0;
+  const k = new Kept();
+  const kept: any = k;
+  kept.own = () => {
+    n += 1;
+  };
+  const p = new Parcel();
+  const a: any = p;
+  a.work = () => {
+    console.log("crossed");
+  };
+  const c = channel<Parcel[]>(1);
+  console.log(c.trySend([p]));
+  k.own!();
+  console.log(n, o.cb("abc"));
+}
+
+main();

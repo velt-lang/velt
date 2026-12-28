@@ -44,6 +44,8 @@ pub(in crate::ownership::local_async) struct FnFields {
     /// An object of a class is seen as one of an object type, or the other way round, without
     /// being made anew: their fields of a name are taken as one.
     classes_seen: bool,
+    /// What is stored in a member of an `any`: the name (none: not known) and the value's node.
+    by_any: Vec<(Option<String>, usize)>,
     /// The types dynamic values are taken as, with the function doing so.
     pub(super) converted: Vec<(DefId, TyId)>,
 }
@@ -86,7 +88,8 @@ fn plain(e: &Expr) -> bool {
 impl FnFields {
     /// The nodes of what a value whose field has key `key` holds there: a class's field holds what
     /// is stored through the class or an object type; an object type's, what is stored under that
-    /// name through any type.
+    /// name through any type. A field with no node of its own holds what is stored under its name in
+    /// an `any` (one that has a node gets that too: [`finish`]).
     pub(in crate::ownership::local_async) fn nodes_of(&self, key: &FieldKey) -> Vec<usize> {
         let mut out: Vec<usize> = match key {
             _ if !self.classes_seen => self.nodes.get(key).copied().into_iter().collect(),
@@ -99,6 +102,10 @@ impl FnFields {
                 .map(|(_, &n)| n)
                 .collect(),
         };
+        if out.is_empty() {
+            let named = |k: &Option<String>| k.as_ref().is_none_or(|k| k == key.name());
+            out.extend(self.by_any.iter().filter(|(k, _)| named(k)).map(|s| s.1));
+        }
         out.sort_unstable();
         out
     }
@@ -306,6 +313,9 @@ pub(in crate::ownership::local_async) fn finish(
         let stores = g.any_stores_in(key.name());
         g.srcs[n].extend(stores.into_iter().map(|s| (s, None)));
     }
+    g.fn_fields.by_any = (g.any_stores.iter())
+        .map(|s| (s.key.clone(), s.value))
+        .collect();
     g.fn_fields.open = open_nodes(cx, g);
 }
 
