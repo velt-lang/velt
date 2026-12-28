@@ -7,6 +7,7 @@
 use super::records::{drop_own, drop_where, Own};
 use super::Lens;
 use crate::ctx::Ctx;
+use velt_common::Diagnostic;
 
 /// The places in one list: before which of the entries left how many were, in order; and how many
 /// were left.
@@ -129,6 +130,48 @@ impl PutBack {
     }
 }
 
+/// The diagnostics of bodies that are checked again, each with how many of the others stood before it.
+pub(super) struct OwnDiags(Vec<(usize, Diagnostic)>);
+
+impl OwnDiags {
+    /// Drops the bodies' `own` from `diags`.
+    pub fn dropped(diags: &mut Vec<Diagnostic>, own: &[Own]) -> OwnDiags {
+        let (gone, at) = drop_own(diags, own, |_| true);
+        let at = (at.into_iter()).flat_map(|(at, n)| std::iter::repeat_n(at, n));
+        OwnDiags(at.zip(gone).collect())
+    }
+
+    /// Puts those of the new checks, which `diags` has from `from` on, where the first checks reported
+    /// the same: the messages are in the order of a whole check. `false` when one is new, as nothing
+    /// says where it belongs.
+    pub fn put_back(self, diags: &mut Vec<Diagnostic>, from: usize) -> bool {
+        let mut new = diags.split_off(from).into_iter().peekable();
+        let mut old = std::mem::take(diags).into_iter();
+        let mut before = 0;
+        for (at, gone) in self.0 {
+            if let Some(d) = new.next_if(|d| same(d, &gone)) {
+                diags.extend(old.by_ref().take(at - before));
+                before = at;
+                diags.push(d);
+            }
+        }
+        diags.extend(old);
+        let all = new.peek().is_none();
+        diags.extend(new);
+        all
+    }
+}
+
+/// Do `a` and `b` say the same of the same places?
+fn same(a: &Diagnostic, b: &Diagnostic) -> bool {
+    let labels = |d: &Diagnostic| -> Vec<_> {
+        let label = |l: &velt_common::Label| (l.span, l.message.clone());
+        d.labels.iter().map(label).collect()
+    };
+    (a.severity == b.severity && a.message == b.message && a.notes == b.notes)
+        && labels(a) == labels(b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,5 +199,37 @@ mod tests {
         assert_eq!(again("abcd", &two, "AD"), "AbcD");
         // Nothing was there: at the end, as in a first check.
         assert_eq!(again("ab", &[(1, 1, vec![])], "X"), "abX");
+    }
+
+    /// The diagnostics `old` without the entries in `own`, `new` reported, and these put back.
+    fn reported(old: &str, own: &[Own], new: &str) -> (String, bool) {
+        let span = velt_common::Span::default();
+        let of = |s: &str| -> Vec<Diagnostic> {
+            let each = s.chars().map(|c| Diagnostic::error(c.to_string(), span));
+            each.collect()
+        };
+        let mut v = of(old);
+        let gone = OwnDiags::dropped(&mut v, own);
+        let left = v.len();
+        v.extend(of(new));
+        let all = gone.put_back(&mut v, left);
+        (v.iter().map(|d| d.message.as_str()).collect(), all)
+    }
+
+    #[test]
+    fn what_is_reported_again_stands_where_it_was_reported() {
+        let own = [(0, 1, vec![]), (2, 5, vec![(3, 4)])];
+        let is =
+            |new: &str, all: &str| assert_eq!(reported("AbCdEf", &own, new), (all.into(), true));
+        is("ACE", "AbCdEf");
+        // Some no longer.
+        is("CE", "bCdEf");
+        is("AE", "AbdEf");
+        is("A", "Abdf");
+        is("", "bdf");
+        // One that wasn't, or not in this order.
+        assert!(!reported("AbCdEf", &own, "AXCE").1);
+        assert!(!reported("AbCdEf", &own, "CA").1);
+        assert!(!reported("bdf", &[(1, 1, vec![])], "X").1);
     }
 }

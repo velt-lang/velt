@@ -18,6 +18,8 @@ use crate::defs::{BodyState, RetSource};
 use crate::hir::{Def, DefId};
 use velt_common::Diagnostic;
 
+#[path = "recheck_inside.rs"]
+mod inside;
 #[path = "once_done.rs"]
 pub(in crate::body) mod once_done;
 #[path = "recheck_places.rs"]

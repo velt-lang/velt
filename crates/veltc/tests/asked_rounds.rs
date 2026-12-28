@@ -77,3 +77,47 @@ fn whole() {
 fn by_the_unit() {
     one_round_and_the_same_program("always");
 }
+
+/// Errors, in the order they are reported, of golden `union_view_whole` with one in a body that asks too
+/// early and one in a body after it that doesn't, and how many rounds the check took.
+fn errors(dir: &Path, round: bool) -> (Vec<String>, usize) {
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["check", "errors.velt"])
+        .current_dir(dir)
+        .env("VELT_BUILD_CACHE", "off")
+        .env("VELT_BUILD_STAMP", "off")
+        .env("VELT_SEMA_TIMINGS", "1")
+        .env_remove("VELT_ASKED_ROUND");
+    if round {
+        cmd.env("VELT_ASKED_ROUND", "1");
+    }
+    let out = cmd.output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    let errors = said.lines().filter(|l| l.contains(": error: "));
+    let starts = |l: &&str| l.starts_with("velt-sema: round ") && l.contains(" starts: ");
+    let rounds = said.lines().filter(starts).count();
+    (errors.map(str::to_string).collect(), rounds)
+}
+
+#[test]
+fn errors_are_in_the_order_of_a_whole_round() {
+    let golden =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang/union_view_whole.velt");
+    let source = std::fs::read_to_string(golden).unwrap();
+    let asks = "function desc(s: State<number>): string {\n";
+    let after = "const m = new Machine<number>();\n";
+    assert!(source.contains(asks) && source.contains(after));
+    let source = source
+        .replace(asks, &format!("{asks}  const x: string = 1;\n"))
+        .replace(
+            after,
+            &format!("function plain(): void {{\n  const y: number = false;\n  console.log(y);\n}}\n{after}plain();\n"),
+        );
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("errors.velt"), source).unwrap();
+    let (now, rounds) = errors(dir.path(), false);
+    let (before, more) = errors(dir.path(), true);
+    assert_eq!(now.len(), 2, "{now:?}");
+    assert_eq!(now, before);
+    assert!(rounds < more, "{rounds} rounds, {more} before");
+}

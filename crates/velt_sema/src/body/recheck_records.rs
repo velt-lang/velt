@@ -1,7 +1,8 @@
 //! What each body's check added, recorded for a kept check (`crate::kept`), and the bodies such a
 //! check forgets to check them again. How one check undoes a body's is `super`.
 
-use super::places::{each_list, Forget, PutBack};
+use super::inside::Inside;
+use super::places::{each_list, Forget, OwnDiags, PutBack};
 use super::*;
 use crate::asked_facts::Asked;
 use crate::kept_reload::{same_signature, signature};
@@ -134,19 +135,46 @@ pub(super) fn drop_own<T>(
     let Some(from) = own.iter().map(|(s, _, _)| *s).min() else {
         return (vec![], vec![]);
     };
+    let ranges = own_ranges(own);
+    let mut at = 0;
     drop_where(v, from, |i, x| {
-        let mine = |(s, e, keep): &Own| {
-            (*s..*e).contains(&i) && !keep.iter().any(|&(a, b)| (a..b).contains(&i))
-        };
-        own.iter().any(mine) && go(x)
+        // The elements come in order.
+        while ranges.get(at).is_some_and(|r| r.1 <= i) {
+            at += 1;
+        }
+        ranges.get(at).is_some_and(|r| r.0 <= i) && go(x)
     })
+}
+
+/// The ranges `own` consists of, in order, each with those of the others it touches: many bodies are
+/// read against one list.
+fn own_ranges(own: &[Own]) -> Vec<(usize, usize)> {
+    let mut all = vec![];
+    for (start, end, keep) in own {
+        let mut from = *start;
+        for &(a, b) in keep {
+            all.push((from, a.min(*end)));
+            from = from.max(b);
+        }
+        all.push((from, *end));
+    }
+    all.retain(|(a, b)| a < b);
+    all.sort_unstable();
+    let mut ranges: Vec<(usize, usize)> = vec![];
+    for (a, b) in all {
+        match ranges.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => ranges.push((a, b)),
+        }
+    }
+    ranges
 }
 
 /// [`drop_own`] of the elements from `from` on that `go`, by index and element.
 pub(super) fn drop_where<T>(
     v: &mut Vec<T>,
     from: usize,
-    go: impl Fn(usize, &T) -> bool,
+    mut go: impl FnMut(usize, &T) -> bool,
 ) -> (Vec<T>, Vec<(usize, usize)>) {
     let tail = v.split_off(from.min(v.len()));
     let (mut dropped, mut places) = (vec![], vec![]);
@@ -170,8 +198,8 @@ pub(super) fn drop_where<T>(
 /// All at once, against the lists as the records saw them: once a body's additions are gone, the
 /// records of the bodies after it no longer match the lists, so a context forgets once (a kept
 /// check forgets in a clone it throws away after). `Err` names a body that was not recorded
-/// (nothing changed then).
-fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
+/// (nothing changed then). `Ok`: the diagnostics that went.
+fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<OwnDiags, DefId> {
     let mut records = vec![];
     for &def in defs {
         match cx.body_records.as_ref().and_then(|m| m.get(&def)) {
@@ -223,7 +251,7 @@ fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         places: vec![],
     };
     each_list(cx, &mut lists);
-    drop_own(&mut cx.diags, &own(&|l| l.diags as usize), |_| true);
+    let diags = OwnDiags::dropped(&mut cx.diags, &own(&|l| l.diags as usize));
     // The functions of interface implementations stay (`super::keep_impl_fns`), and closures of
     // theirs.
     let mut fns = std::mem::take(&mut cx.fn_defs);
@@ -270,8 +298,8 @@ fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         },
     };
     let places: Vec<velt_common::Span> = defs.iter().map(|&d| place(d)).collect();
-    let places = Places::of(cx, defs, places);
-    let inside = |s: &velt_common::Span| places.own(s);
+    let bodies = Inside::of(cx, defs, places);
+    let inside = |s: &velt_common::Span| bodies.own(s);
     cx.offer_converts(inside);
     cx.offer_views(inside);
     cx.fn_shapes.retain(|s, _| !inside(s));
@@ -317,7 +345,7 @@ fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
             f.ret_source = RetSource::Body;
         }
     }
-    Ok(())
+    Ok(diags)
 }
 
 /// The bodies `forget_all` forgot are checked again: what they added stands where it did.
@@ -336,69 +364,6 @@ fn made_otherwise(cx: &mut Ctx) -> Option<String> {
     cx.made_otherwise()
 }
 
-/// Where the bodies checked again are, and the declarations within them.
-struct Places {
-    own: Vec<velt_common::Span>,
-    /// A function or class declared in one is a definition of its own, whose bodies aren't checked
-    /// again and record nothing anew. So is what stands next to the statements of a module: the
-    /// function these are made spans the file (`velt_syntax::parser::script`).
-    declared: Vec<velt_common::Span>,
-}
-
-/// Is `s` within `p`?
-fn within(s: &velt_common::Span, p: &velt_common::Span) -> bool {
-    p.file == s.file && p.lo <= s.lo && s.hi <= p.hi
-}
-
-impl Places {
-    /// Those of `defs`, which are at `own`.
-    fn of(cx: &Ctx, defs: &[DefId], own: Vec<velt_common::Span>) -> Places {
-        let mut p = Places {
-            own,
-            declared: vec![],
-        };
-        for &d in defs {
-            match (cx.global(d), cx.try_fn(d).map(|f| f.source.get())) {
-                (Some(g), _) => {
-                    (g.src.init.iter()).for_each(|e| velt_syntax::visit::walk_expr(e, &mut p))
-                }
-                (_, Some(Some(crate::defs::FnSource::Decl(decl)))) => {
-                    velt_syntax::visit::walk_fn(decl, &mut p)
-                }
-                _ => {}
-            }
-        }
-        let files: FxHashSet<_> = p.own.iter().map(|s| s.file).collect();
-        for m in cx
-            .modules
-            .iter()
-            .filter(|m| files.contains(&m.ast.span.file))
-        {
-            let beside = m.ast.items.iter().map(|i| i.span);
-            let beside = beside.filter(|i| p.own.iter().any(|o| within(i, o)));
-            p.declared.extend(beside.collect::<Vec<_>>());
-        }
-        p
-    }
-
-    /// Is the code at `s` of one of the bodies: is the innermost of all these places around it one of
-    /// theirs?
-    fn own(&self, s: &velt_common::Span) -> bool {
-        let own = self.own.iter().filter(|p| within(s, p));
-        let Some(own) = own.min_by_key(|p| p.hi - p.lo) else {
-            return false;
-        };
-        let inner = |d: &velt_common::Span| within(s, d) && d.hi - d.lo < own.hi - own.lo;
-        !self.declared.iter().any(inner)
-    }
-}
-
-impl<'a> velt_syntax::visit::Visit<'a> for Places {
-    fn item(&mut self, item: &'a velt_syntax::ast::Item) {
-        self.declared.push(item.span);
-    }
-}
-
 /// When `def`'s recorded check started, in the order bodies were checked (how many were done
 /// then): edited bodies are checked again in the order of their first checks.
 fn recorded_at(cx: &Ctx, def: DefId) -> Option<usize> {
@@ -413,16 +378,22 @@ pub(crate) fn askers(cx: &Ctx, hit: impl Fn(&Asked) -> bool) -> Option<Vec<DefId
         .filter(|(_, a)| hit(a))
         .map(|(i, _)| i)
         .collect();
-    let mine = |r: &BodyRecord, i: usize| {
-        let within = |a: &Lens, b: &Lens| (a.asked as usize..b.asked as usize).contains(&i);
-        within(&r.start, &r.end) && !r.segments.iter().any(|(a, b)| within(a, b))
-    };
+    let asked = |l: &Lens| l.asked as usize;
+    // Both are in order, and there may be thousands of each: every record looks at its own only.
+    let before = |i: usize| at.partition_point(|&a| a < i);
     let (mut of, mut owned) = (vec![], FxHashSet::default());
     for (d, r) in cx.body_records.iter().flat_map(Records::iter) {
-        let own: Vec<usize> = at.iter().copied().filter(|&i| mine(r, i)).collect();
-        if !own.is_empty() {
-            of.push(*d);
-            owned.extend(own);
+        let (from, to) = (before(asked(&r.start)), before(asked(&r.end)));
+        let mine = |i: &usize| {
+            let next = r.segments.partition_point(|(_, b)| asked(b) <= *i);
+            (r.segments.get(next)).is_none_or(|(a, _)| *i < asked(a))
+        };
+        let had = of.len();
+        for &i in at[from..to.max(from)].iter().filter(|i| mine(i)) {
+            owned.insert(i);
+            if of.len() == had {
+                of.push(*d);
+            }
         }
     }
     of.sort_unstable_by_key(|d: &DefId| d.0);
@@ -453,9 +424,10 @@ pub(crate) fn check_again<'m>(
     order.sort_by_key(|&(at, d)| (at, d.0));
     let before: Vec<_> = defs.iter().map(|&d| (d, signature(cx, d))).collect();
     let pure = crate::body::pure_init::asked(cx, defs);
-    if let Err(d) = forget_all(cx, defs) {
-        return Err(format!("`{}` was not recorded", name(cx, d)));
-    }
+    let diags = match forget_all(cx, defs) {
+        Ok(diags) => diags,
+        Err(d) => return Err(format!("`{}` was not recorded", name(cx, d))),
+    };
     let from = cx.diags.len();
     for &(_, d) in &order {
         swap(cx, d)?;
@@ -479,5 +451,9 @@ pub(crate) fn check_again<'m>(
         }
     }
     crate::body::pure_init::as_asked(cx, &pure)?;
+    // A reload takes the new ones from the end; the round goes on with these.
+    if cx.again.asking && !diags.put_back(&mut cx.diags, from) {
+        return Err("a body reports something else now".to_string());
+    }
     Ok(from)
 }
