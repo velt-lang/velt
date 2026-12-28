@@ -94,34 +94,38 @@ fn slow_diagnostics_follow_the_document_s_own() {
     );
     let range = &found["diagnostics"][0]["range"];
     assert_eq!(range["start"], json!({ "line": 1, "character": 21 }));
-    // Changed again: the findings stay until the next job reports (no blinking), then go.
-    client.change(&doc, 3, &text.replace("// slow", "// fast"));
+    // Changed elsewhere: the finding stays until the next job reports (no blinking), where its text is
+    // now. The job finds the same, which isn't said again.
+    let below = format!("// more\n{text}");
+    client.change(&doc, 3, &below);
     let own = client.diagnostics(&doc);
     assert_eq!(
         (own["version"].clone(), messages(&own)),
         (json!(3), vec!["slow!".to_string()])
     );
+    let start = &own["diagnostics"][0]["range"]["start"];
+    assert_eq!(*start, json!({ "line": 2, "character": 21 }));
     started.recv().unwrap();
     go.send(()).unwrap();
-    let found = client.diagnostics(&doc);
-    assert_eq!(
-        (found["version"].clone(), messages(&found)),
-        (json!(3), vec![])
-    );
-    // Findings that no longer fit the text (past its end) are not shown.
-    client.change(&doc, 4, text);
+    // Its text changed: it goes with it, and doesn't come back with the check before the next job.
+    client.change(&doc, 4, &below.replace("// slow", "// fast"));
     let own = client.diagnostics(&doc);
     assert_eq!((own["version"].clone(), messages(&own)), (json!(4), vec![]));
+    started.recv().unwrap();
+    client.change(&doc, 5, text);
+    let own = client.diagnostics(&doc);
+    assert_eq!((own["version"].clone(), messages(&own)), (json!(5), vec![]));
+    go.send(()).unwrap();
     started.recv().unwrap();
     go.send(()).unwrap();
     let found = client.diagnostics(&doc);
     assert_eq!(messages(&found), ["slow!"]);
-    client.change(&doc, 5, "function main() {}\n");
+    // Past the end of the text.
+    client.change(&doc, 6, "function main() {}\n");
     let own = client.diagnostics(&doc);
-    assert_eq!((own["version"].clone(), messages(&own)), (json!(5), vec![]));
+    assert_eq!((own["version"].clone(), messages(&own)), (json!(6), vec![]));
     started.recv().unwrap();
     go.send(()).unwrap();
-    client.diagnostics(&doc);
     client.shutdown();
 }
 

@@ -21,14 +21,14 @@ impl Server<'_> {
     fn default_imported(&mut self, uri: &lsp_types::Url) -> bool {
         use code_actions::exports::{default_specifiers, names_module};
         let target = crate::documents::uri_to_path(uri);
-        let open = (self.analyses.iter())
-            .filter(|(other, _)| *other != uri)
-            .any(|(other, analysis)| {
-                let path = crate::documents::uri_to_path(other);
-                default_specifiers(&analysis.module().ast)
-                    .iter()
+        let open = self.docs.uris().iter().any(|other| {
+            let path = crate::documents::uri_to_path(other);
+            let current = self.current(other).filter(|_| other != uri);
+            current.is_some_and(|c| {
+                (default_specifiers(&c.module().ast).iter())
                     .any(|spec| names_module(&path, spec, &target))
-            });
+            })
+        });
         open || self.disk_symbols.imports_default_of(&self.roots, &target)
     }
 
@@ -55,11 +55,10 @@ impl Server<'_> {
         };
         let import_fixes = self.import_fixes(uri, (lo, hi));
         let converts = self
-            .analyses
-            .get(uri)
+            .analysis(uri)
             .is_some_and(|a| !code_actions::exports::fixes(a, lo, hi).is_empty());
         let imported = converts && self.default_imported(uri);
-        let analysis = self.analyses.get(uri)?;
+        let analysis = self.analyses.fresh(uri)?;
         let index = LineIndex::new(analysis.text());
         let mut fixes = code_actions::fixes(analysis, lo, hi);
         if imported {
@@ -99,21 +98,27 @@ impl Server<'_> {
 
     pub(super) fn workspace_symbols(&mut self, query: &str) -> Vec<WorkspaceSymbol> {
         let mut search = Search::new(query);
-        for uri in self.docs.uris() {
-            let Some(analysis) = self.analysis(&uri) else {
-                continue;
-            };
-            for (i, module) in analysis.modules.iter().enumerate() {
-                if analysis.is_std(i) {
-                    continue;
-                }
-                let file = analysis.sm.get(module.file);
-                search.add(&SourceFile {
-                    path: &file.path,
-                    text: file.text(),
-                    ast: &module.ast,
-                });
+        let mut add = |analysis: &crate::analysis::Analysis, module: usize| {
+            let module = &analysis.modules[module];
+            let file = analysis.sm.get(module.file);
+            search.add(&SourceFile {
+                path: &file.path,
+                text: file.text(),
+                ast: &module.ast,
+            });
+        };
+        // Each open document's own text first, which needs no check: it counts, and not an older one that
+        // the analysis of another has of it. Then what is imported, by analyses that are up to date.
+        let uris = self.docs.uris();
+        for current in uris.iter().filter_map(|uri| self.current(uri)) {
+            if !current.is_std(current.root) {
+                add(&current, current.root);
             }
+        }
+        for analysis in uris.iter().filter_map(|uri| self.analyses.fresh(uri)) {
+            (0..analysis.modules.len())
+                .filter(|i| !analysis.is_std(*i))
+                .for_each(|i| add(analysis, i));
         }
         self.disk_symbols.search(&self.roots, &mut search);
         search.symbols
