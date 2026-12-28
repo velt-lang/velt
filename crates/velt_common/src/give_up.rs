@@ -1,6 +1,6 @@
-//! Work that may be told to stop while it runs. `velt dev` checks a save in the process its program
-//! runs in, which can't be ended for it: when a newer save comes, the check is told to stop by a
-//! [`Token`] and leaves at the next [`point`], between two rounds, passes or functions.
+//! Work that may be told to stop while it runs. The editor's server and `velt dev` check a text in the
+//! process they live in, which can't be ended for it: when a newer text comes, the check is told to
+//! stop by a [`Token`] and leaves at the next [`point`], between two rounds, passes or functions.
 //!
 //! It leaves by unwinding with a payload of its own, which is no internal error and prints nothing:
 //! what the work made goes as it does when a panic goes through it, and who started it gets `None`
