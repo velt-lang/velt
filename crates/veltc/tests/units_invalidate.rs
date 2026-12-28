@@ -150,3 +150,90 @@ fn an_edit_of_std_s_import_map_is_checked_again() {
         HELLO,
     );
 }
+
+/// Every file of `dir` was changed an hour ago.
+fn settle(dir: &Path) {
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        match e.path() {
+            path if path.is_dir() => settle(&path),
+            path => {
+                let file = std::fs::File::options().write(true).open(path).unwrap();
+                file.set_modified(hour_ago).unwrap();
+            }
+        }
+    }
+}
+
+/// `velt build` by std's unit over `std` in `dir`: whether it compiled anything, and whether it hashed
+/// a file of std for the unit's key.
+fn build(dir: &Path, std: &Path, src: &str) -> (bool, bool) {
+    std::fs::write(dir.join("main.velt"), src).unwrap();
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "-o", "main"])
+        .current_dir(dir)
+        .env("VELT_STD", std)
+        .env("VELT_UNITS", "always")
+        .env("VELT_UNITS_DISK", dir.join("units"))
+        .env("VELT_UNITS_MAKE", "1")
+        .env("VELT_UNITS_SAY", "1")
+        .env("VELT_UNITS_KEY_TRACE", "1")
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env_remove("VELT_BUILD_STAMP")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{said}");
+    let hashed = said.contains("velt-units: key part ");
+    (
+        !said.contains("the program is as it was built last"),
+        hashed,
+    )
+}
+
+/// The key of a std whose files have the sizes and times they had is told by these alone, and a build
+/// that rests on them is no build of the same program once a file has another, though the program
+/// doesn't load it.
+#[test]
+fn an_edit_of_an_unreached_std_file_is_seen_by_a_build_that_asked_no_file_s_hash() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let std = copy_std(dir);
+    settle(&std);
+    assert!(check(dir, &std, &dir.join("units"), HELLO).0);
+    let edited = |n: u32| format!("{HELLO}console.log({n});\n");
+    build(dir, &std, &edited(1));
+    assert_eq!(build(dir, &std, &edited(2)), (true, false));
+    assert_eq!(
+        build(dir, &std, &edited(2)),
+        (false, false),
+        "nothing changed"
+    );
+    // The stamp has the files the program loaded, and one line for all others.
+    let stamp = std::fs::read_to_string(dir.join("main.build-stamp")).unwrap();
+    let files = stamp.lines().filter(|l| l.starts_with("file ")).count();
+    assert!(files < 1000 && stamp.contains("\nstd-tree "), "{files}");
+    append_to_compress(&std, "// edited\n");
+    settle(&std);
+    assert_eq!(build(dir, &std, &edited(2)), (true, true));
+    // The same size and another time.
+    assert_eq!(build(dir, &std, &edited(3)), (true, false));
+    let index = std.join("compress/index.velt");
+    let file = std::fs::File::options().write(true).open(index).unwrap();
+    let day_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+    file.set_modified(day_ago).unwrap();
+    assert_eq!(build(dir, &std, &edited(3)), (true, true));
+    // A file more, and the same less.
+    let more = std.join("compress/brand_new.velt");
+    assert_eq!(build(dir, &std, &edited(4)), (true, false));
+    std::fs::write(
+        &more,
+        "export function brandNew(): number {\n  return 41;\n}\n",
+    )
+    .unwrap();
+    settle(&std);
+    assert_eq!(build(dir, &std, &edited(4)), (true, true));
+    assert_eq!(build(dir, &std, &edited(5)), (true, false));
+    std::fs::remove_file(more).unwrap();
+    assert!(build(dir, &std, &edited(5)).0);
+}

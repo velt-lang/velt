@@ -144,7 +144,7 @@ pub struct Session {
     /// The packages that are of another release than this velt (`other_release`).
     pub other_releases: Vec<other_release::OtherRelease>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
-    pub std_file_list: Option<(PathBuf, Vec<PathBuf>)>,
+    pub std_file_list: Option<std::sync::Arc<all_std::StdFiles>>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
     pub stubbed: bool,
     /// This check, of all of std, keeps what it finds of its functions (`std_known::made`).

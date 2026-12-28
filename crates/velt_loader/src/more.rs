@@ -106,8 +106,15 @@ impl LoadState {
     /// ([`velt_common::SourceMap::add_deferred`]), when std's snapshot holds the file as it is on
     /// disk: noted as read for the build stamp now, as [`Self::read_std_unparsed`] notes it, and
     /// failing when the file changed meanwhile. `None`: read it now ([`Self::read_std_unparsed`]).
-    pub fn deferred_std_unparsed(&self, path: &Path) -> Option<velt_common::DeferredRead> {
-        self.snapshot.as_ref()?.deferred_unparsed(path)
+    ///
+    /// `listed`: its size and time, for a caller that has them of every std file and noted what the
+    /// build makes of them (`vpm::probe::note_tree`): neither asked for nor noted here.
+    pub fn deferred_std_unparsed(
+        &self,
+        path: &Path,
+        listed: Option<(u64, u128)>,
+    ) -> Option<velt_common::DeferredRead> {
+        self.snapshot.as_ref()?.deferred_unparsed(path, listed)
     }
 }
 
