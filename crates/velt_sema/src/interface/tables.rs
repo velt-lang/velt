@@ -16,6 +16,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         impls,                  // "implementations"
         anon_shapes,            // "type tables"
         union_shapes,           // "type tables"
+        union_templates,        // "type tables"
         counted_objects,        // "counted types"
         assigned_objects,       // "declarations" (a flag sema infers from every body)
         unset_fields,           // "declarations" (with `assigned_objects`)
@@ -206,7 +207,15 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         .map(|(n, d)| (n.as_str(), h.name(*d)))
         .collect();
     let extra = ((extra, whole), sources, members, (rejecting, held), symbols);
-    let type_tables = finish((unordered(anon), unordered(unions), ops, keys, extra));
+    let templates = h.sorted_names(union_templates.values().copied());
+    let type_tables = finish((
+        unordered(anon),
+        unordered(unions),
+        templates,
+        ops,
+        keys,
+        extra,
+    ));
 
     let mut counted = h.tys(counted_objects);
     counted.sort_unstable();

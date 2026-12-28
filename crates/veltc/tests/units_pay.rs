@@ -125,13 +125,13 @@ fn a_program_that_does_not_change_goes_one_way() {
     let tmp = with_unit();
     let dir = tmp.path();
     let rounds = format!("{LITTLE}{MORE}{}", rounds());
-    // Few of std's modules behind an import and a `catch`, but many of its functions, and many modules
-    // behind a name the text of a root file isn't asked for.
+    // Few of std's modules behind an import and a `catch`, but many of its functions: it goes on by the
+    // unit it was loaded for. And many modules behind a name the text of a root file isn't asked for.
     let little = "import { join } from \"velt/path\";\ntry {\n  await sleep(1);\n} catch (e) {\n  \
                   console.log(\"no\");\n}\nconsole.log(join(\"a\", \"b\"));\n";
     for (name, text, first, then) in [
         ("rounds", rounds.as_str(), true, false),
-        ("little", little, false, true),
+        ("little", little, true, true),
         ("behind", BEHIND, true, true),
     ] {
         let main = format!("{name}.velt");
@@ -280,6 +280,36 @@ fn how_much_of_std_a_program_uses_tells_which_way_it_goes() {
     let edits = [small, regex, regex, small, small, json];
     let by_unit = [false, true, true, false, false, false];
     assert_eq!(checks("edits.velt", &edits), by_unit);
+}
+
+/// A program nothing is known of goes on by the unit it was loaded for, however few modules of std it
+/// has: it is loaded once, and its first run tells the next, which way it goes from then on.
+#[test]
+fn a_first_run_goes_on_by_the_unit_it_was_loaded_for() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    // A little of std in a text that lets expect more. (Without tasks: where std's executor isn't
+    // prebuilt, as here, one with them takes in all of its functions, whichever way it goes.)
+    let light =
+        "// Nothing here needs JSON.stringify.\nconst n = [1, 2].length;\nconsole.log(n);\n";
+    let light = ways(dir, "light.velt", "build", &[light; 5]);
+    assert_eq!(light, [true, false, false, false, false]);
+    // Much of it.
+    let order = golden("std/promise_combinators_order.velt");
+    assert_eq!(
+        self::ways(dir, "order.velt", "build", &[order.as_str(); 4]),
+        [true; 4]
+    );
+    let reads = "import { readFile } from \"velt/fs\";\n\
+                 console.log((await readFile(\"reads.velt\")).length > 0);\n";
+    for command in ["check", "build"] {
+        let ways = self::ways(dir, "reads.velt", command, &[reads; 4]);
+        assert_eq!(ways, [true; 4], "{command}");
+    }
+    let light =
+        "import { join } from \"velt/path\";\nawait sleep(1);\nconsole.log(join(\"a\", \"b\"));\n";
+    let ways = self::ways(dir, "import.velt", "check", &[light; 4]);
+    assert_eq!(ways, [true, false, false, false]);
 }
 
 /// A build finds the executor's own modules in a program that reads a file on the blocking pool,

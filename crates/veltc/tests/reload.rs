@@ -685,6 +685,33 @@ fn spare_host_is_discarded() {
     assert_eq!(get(port, "/"), Ok("v2".to_string()));
 }
 
+/// The code generated for a type's JSON is among what a build reads, and no file: a version built ahead is
+/// not taken for one of a file that changed since, and built once more.
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+#[test]
+fn a_version_with_generated_code_is_built_ahead_once() {
+    let dir = TestDir::new();
+    let program = |n: u32| {
+        format!(
+            "type Row = {{ n: number; name?: string }};\nasync function main() {{\n  const row = JSON.parse<Row>(`{{\"n\":{n}}}`);\n  console.log(\"row\", row.n, JSON.stringify(row));\n  await sleep(1000000000);\n}}\n"
+        )
+    };
+    let write = |text: &str| save(&dir.path().join("main.velt"), text);
+    write(&program(1));
+    let dev = Dev::start(dir.path(), &["-v"]);
+    let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
+    ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
+    // The second and the third are built ahead: a restart was before each.
+    for n in [2, 3, 4] {
+        let mark = dev.mark();
+        write(&program(n));
+        ok(dev.wait_stderr(mark, "velt dev: restarted (main changed"));
+        let said = dev.stderr_since(mark);
+        let has = |text: &str| said.iter().any(|l| l.contains(text));
+        assert!(!has("read a file that changed"), "{said:?}");
+    }
+}
+
 /// A host that crashes while it takes a change is reported as such, not as an ordinary reload,
 /// and a new host runs the change (#880: a crash during a hot swap printed `reloaded`).
 #[test]

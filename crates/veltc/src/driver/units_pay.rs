@@ -19,8 +19,12 @@
 //!   meets the unit, and the first is whole.
 //!
 //! The two ways load std differently, so which it is to be is guessed before the load: by the note,
-//! else by the root file's text ([`names_much`]). A program guessed wrong is loaded twice, once: the
-//! note tells the next build.
+//! else by the root file's text ([`names_much`]). A program nothing is known of that was loaded for the
+//! unit goes on by it, however little of std its load has: loading it again costs more than the unit
+//! can. First builds of small programs with tasks, by the clock, against whole: loaded again 26 to 66
+//! ms more, by the unit from 98 ms less to 37 more; first checks 47 to 67 more, and from 74 less to 3
+//! more. The note tells the next one. One loaded whole that turns out to have much of std is loaded
+//! again, once.
 //!
 //! Measured on #7066. `VELT_UNITS=always` and `VELT_UNITS=2` ask none of it.
 
@@ -68,14 +72,20 @@ const TRY_AGAIN: usize = 20;
 const LARGE_PROGRAM: usize = 40_000;
 
 /// Does a build or check of `loaded` in `scope` cost less from std's unit than whole (module docs)?
-/// `VELT_UNITS_SAY` tells why not.
-pub(super) fn pays(sess: &Session, scope: &CheckScope, note: &Note, loaded: &Loaded) -> bool {
+/// `for_unit`: it was loaded for the unit. `VELT_UNITS_SAY` tells why not.
+pub(super) fn pays(
+    sess: &Session,
+    scope: &CheckScope,
+    note: &Note,
+    loaded: &Loaded,
+    for_unit: bool,
+) -> bool {
     if all_std::always() {
         return true;
     }
     let std = std_loaded(loaded);
     let size = own_size(sess, loaded);
-    let why = if let Some(why) = little(scope, note, loaded) {
+    let why = if let Some(why) = little(scope, note, loaded, for_unit) {
         why
     } else if let Some(why) = note.many_rounds(scope.check_only) {
         why
@@ -96,7 +106,7 @@ pub(super) fn pays(sess: &Session, scope: &CheckScope, note: &Note, loaded: &Loa
 pub(super) fn none_wanted(scope: &CheckScope, note: &Note, loaded: &Loaded) -> Option<String> {
     match all_std::always() {
         true => None,
-        false => little(scope, note, loaded),
+        false => little(scope, note, loaded, false),
     }
 }
 
@@ -116,18 +126,26 @@ fn std_loaded(loaded: &Loaded) -> usize {
         .count()
 }
 
-/// Do the rounds tell which way the check of `loaded` goes, so that its note is asked?
-pub(super) fn asks_rounds(scope: &CheckScope, note: &Note, loaded: &Loaded) -> bool {
-    scope.check_only && little(scope, note, loaded).is_none()
+/// Do the rounds tell which way the check of `loaded` goes, so that its note is asked? `for_unit`: as
+/// for [`pays`].
+pub(super) fn asks_rounds(
+    scope: &CheckScope,
+    note: &Note,
+    loaded: &Loaded,
+    for_unit: bool,
+) -> bool {
+    scope.check_only && little(scope, note, loaded, for_unit).is_none()
 }
 
 /// Why the unit saves less of `loaded` than reading it takes, or can't serve it and it would be
-/// checked again, if so. By how much of std the program used the last time, where the `note` has it.
-fn little(scope: &CheckScope, note: &Note, loaded: &Loaded) -> Option<String> {
+/// checked again, if so. By how much of std the program used the last time, where the `note` has it,
+/// else by its load, but for one that was loaded `for_unit` already.
+fn little(scope: &CheckScope, note: &Note, loaded: &Loaded, for_unit: bool) -> Option<String> {
     let much = |u: &Used| u.much.0 == bodies::uses_much(scope.check_only, loaded);
     not_served(loaded).or_else(|| match note.used.filter(much) {
         _ if many_modules(scope.check_only, loaded) => None,
         Some(used) => used.why_whole(scope.check_only),
+        None if for_unit => None,
         None => little_by_load(scope, loaded),
     })
 }
@@ -479,7 +497,7 @@ impl Rounds {
             Rounds {
                 check_only: scope.check_only,
                 by_unit: scope.units,
-                little: little(scope, &note, loaded).is_some(),
+                little: little(scope, &note, loaded, scope.units).is_some(),
                 not_served: not_served(loaded).is_some(),
                 many_modules: many_modules(scope.check_only, loaded),
                 little_by_load: little_by_load(scope, loaded).is_some(),

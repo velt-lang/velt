@@ -183,6 +183,7 @@ questions! {
     tables {
         anon_shapes: Vec<(String, TyId, bool, bool)> => DefId,
         union_shapes: Vec<TyId> => DefId,
+        union_templates: u32 => DefId,
         fn_shapes: Span => FnShape,
         type_ops: TyId => TyId,
         closure_changes: DefId => (bool, Vec<(String, Span)>),
