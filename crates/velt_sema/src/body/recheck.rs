@@ -330,6 +330,8 @@ fn keep_impl_fns(cx: &mut Ctx, fns: Vec<DefId>) -> Vec<DefId> {
 fn drop_orphan(cx: &mut Ctx, d: DefId) {
     // A function's value entry made in the rolled-back check is made again at its next use.
     cx.value_entries.retain(|_, e| *e != d);
+    // So is one that lists an object's keys, or gives what a spread has to an element.
+    cx.kept_lists.forget(d);
     // (Not the declaration of a hook in a linked object: it never has one.)
     if let Some(Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
         cx.rec.orphans.insert(d);

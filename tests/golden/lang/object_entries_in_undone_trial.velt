@@ -1,0 +1,32 @@
+// check: no leaks
+// `Object.entries` and `Object.values` of an object type whose first use is in a function checked
+// within a trial that is undone: the function that lists the type's keys is made again for the use
+// that stays.
+interface T {
+  a: string;
+}
+
+function words(n: number) {
+  let s = "";
+  const w = { of: n > 0, gone: n > 1 };
+  for (const [word, on] of Object.entries(w)) {
+    s += on ? word : "";
+  }
+  return s;
+}
+
+function counts(n: number) {
+  const w = { one: n, two: n * 2 };
+  return Object.values(w).reduce((a, b) => a + b, 0);
+}
+
+function live(n: number) {
+  return new Proxy({} as any, {
+    get(t: any, k: any) {
+      return k === "a" ? words(n) : counts(n);
+    },
+  }) as T;
+}
+
+console.log(live(2).a, live(1).a, (live(3) as any).b);
+console.log(words(1), counts(1));

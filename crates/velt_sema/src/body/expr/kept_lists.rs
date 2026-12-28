@@ -63,6 +63,12 @@ impl KeptLists {
         (again, written)
     }
 
+    /// The function `def` is no longer there: a check that is undone made it.
+    pub(crate) fn forget(&mut self, def: DefId) {
+        self.lists.retain(|l| l.def != def);
+        self.open.retain(|o| o.def != def);
+    }
+
     /// Is one for a spread into a host element? What it gives is known with the program.
     pub(crate) fn spreads(&self) -> bool {
         !self.open.is_empty() || self.lists.iter().any(|l| l.spread)
