@@ -9,6 +9,8 @@
 //! class is `C` or a subclass of `C`; a member of a base class of `C`, or an interface value,
 //! is tested at run time (`expr::downcast`).
 
+mod never;
+
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 

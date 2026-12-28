@@ -35,7 +35,7 @@ impl Walk<'_, '_> {
         // A constant's own locals (`Self::local`) are none of `self.f`'s: those its literals are built in.
         let fresh = matches!(&record.kind, E::Local(l, _)
             if !self.g.consts.is_empty()
-                || self.f.body.locals[l.0 as usize].name == crate::body::expr::FRESH_RECORD);
+                || self.f.body.locals[l.0 as usize].name == crate::body::expr::record_literal::FRESH_RECORD);
         !fresh
             && crate::body::lazy_std::record_args(cx, record.ty).is_some_and(|(_, v)| {
                 super::super::types::mentions_dynamic(cx, v)

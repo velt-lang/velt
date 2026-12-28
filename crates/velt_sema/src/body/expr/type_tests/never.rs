@@ -11,7 +11,13 @@ impl FnCx<'_, '_> {
     /// A warning, as TypeScript accepts it: a value has fewer types where a `catch` always takes the
     /// error. But a value of an object type may be a function in Node, which one of Velt's isn't: a
     /// test for that is refused rather than answered `false` (#2655).
-    pub(super) fn typeof_is_never(&mut self, t: TyId, what: &str, tag: &str, span: Span) {
+    pub(in crate::body::expr) fn typeof_is_never(
+        &mut self,
+        t: TyId,
+        what: &str,
+        tag: &str,
+        span: Span,
+    ) {
         let mut d = Diagnostic::error(
             format!("this `typeof` test is always false: no member of {what} is a \"{tag}\""),
             span,
