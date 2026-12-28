@@ -9,6 +9,7 @@
 //   hosted()                 the root was handed to the turns: their `done` is the end
 //   set_timer(ms)            call velt_turn() in `ms` milliseconds, replacing the last request
 //                            (none when `ms` is negative)
+//   again()                  call velt_turn() at once, behind what the event loop has now
 //   done(code)               the program ended with `code`
 //   take(id, out)            write how host promise `id` settled to `out`, and forget it
 //   forget(id)               forget host promise `id`
@@ -81,6 +82,14 @@ export async function runVelt(source, host = {}) {
  * `done`: the outcome, told at once in the context that ended the program.
  */
 export async function loadVelt(source, host = {}) {
+  // The turn asked for at once (`again`): one, however many turns ask before it comes, as each
+  // promise that settles meanwhile runs one of its own.
+  let coming = false;
+  let channel;
+  const come = () => {
+    coming = false;
+    rt.enter(() => rt.exports.velt_turn());
+  };
   const write = host.write ?? defaultWrite();
   const refs = host.refs ?? new HostRefs();
   let resolve, reject, timer;
@@ -140,6 +149,20 @@ export async function loadVelt(source, host = {}) {
       const fire = () => rt.enter(() => rt.exports.velt_turn());
       if (host.setTimer) host.setTimer(delay, fire);
       else if (delay >= 0) timer = setTimeout(fire, delay);
+    },
+    // The next turn at once, behind what the event loop has now: settled promises, input, pictures.
+    again() {
+      clearTimeout(timer);
+      if (host.setTimer) return host.setTimer(0, come);
+      if (coming) return;
+      coming = true;
+      if (globalThis.setImmediate) return setImmediate(come);
+      // `setTimeout` waits 4 ms from its fifth call in a row on; a message does not wait.
+      if (!channel) {
+        channel = new MessageChannel();
+        channel.port1.onmessage = come;
+      }
+      channel.port2.postMessage(0);
     },
     done: (code) => rt.end(code),
     take(id, out) {

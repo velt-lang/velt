@@ -812,6 +812,7 @@ fn async_host_functions_under_node() {
             ("uncaught", host(), None, read("uncaught.out")),
             ("sync_main", host(), None, read("sync_main.out")),
             ("stuck", host(), None, read("stuck.out")),
+            ("spin", host(), None, read("spin.out")),
             ("many", Some(dir.join("many.mjs")), None, read("many.out")),
             ("order", None, None, order.clone()),
             ("spawn_yield", None, None, read("spawn_yield.out")),
