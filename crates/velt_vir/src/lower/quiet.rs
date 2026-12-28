@@ -42,6 +42,8 @@ pub(super) enum Quiet {
     Strict,
     /// Runs no user code that could replace or free what it was lent while it reads through it.
     Borrows,
+    /// `Borrows` where the arrays it is given are no views: reading one of them runs no trap.
+    PlainArrays,
 }
 
 impl Cx<'_> {
@@ -88,6 +90,15 @@ impl Cx<'_> {
     ) -> bool {
         stmts.iter().all(|s| self.quiet_stmt(s, level))
             && value.is_none_or(|v| self.quiet_expr(v, level))
+    }
+
+    /// May reading an element of the array, tuple or record `e` run a trap ([`Self::trapped_elements`])?
+    fn traps_at(&self, e: &hir::Expr, level: Quiet) -> bool {
+        // A quiet function's only arrays are those it is given (a `let` of one isn't quiet).
+        let given = level == Quiet::PlainArrays
+            && matches!(e.kind, H::Local(..))
+            && matches!(self.raw_kind(e.ty), hir::TyKind::Array(_));
+        !given && self.trapped_elements(e.ty)
     }
 
     fn quiet_block(&mut self, b: &hir::Block, level: Quiet) -> bool {
@@ -156,13 +167,13 @@ impl Cx<'_> {
                 *mode != hir::UseMode::Move
                     && !self.needs_drop(e.ty)
                     && !self.proxiable(base.ty)
-                    && !self.trapped_elements(base.ty)
+                    && !self.traps_at(base, level)
                     && self.quiet_expr(base, level)
             }
             H::Index { base, index, mode } => {
                 *mode != hir::UseMode::Move
                     && !self.needs_drop(e.ty)
-                    && !self.trapped_elements(base.ty)
+                    && !self.traps_at(base, level)
                     && self.quiet_expr(base, level)
                     && self.quiet_expr(index, level)
             }
@@ -180,7 +191,7 @@ impl Cx<'_> {
                     hir::Callee::Def(def, targs) => match self.hir.def(*def) {
                         // Whatever a call that never returns runs, runs after the borrows'
                         // last use (module docs), if it is lent none of them.
-                        hir::Def::Fn(f) if level == Quiet::Borrows && self.is_never(f.ret) => {
+                        hir::Def::Fn(f) if level != Quiet::Strict && self.is_never(f.ret) => {
                             return args.iter().all(|a| {
                                 matches!(a.kind, H::Lit(_)) || self.quiet_value(a, level)
                             });
@@ -190,9 +201,7 @@ impl Cx<'_> {
                         _ => false,
                     },
                     // Onto an array the function reaches itself, a value that needs no drop.
-                    hir::Callee::Intrinsic(hir::Intrinsic::ArrayPush)
-                        if level == Quiet::Borrows =>
-                    {
+                    hir::Callee::Intrinsic(hir::Intrinsic::ArrayPush) if level != Quiet::Strict => {
                         return match args.as_slice() {
                             [array, value] => {
                                 self.quiet_place(array, level) && self.quiet_value(value, level)
@@ -200,10 +209,18 @@ impl Cx<'_> {
                             _ => false,
                         };
                     }
+                    // `panic("…")`, as a call that never returns above.
+                    hir::Callee::Intrinsic(_)
+                        if level == Quiet::PlainArrays && self.is_never(e.ty) =>
+                    {
+                        return args
+                            .iter()
+                            .all(|a| matches!(a.kind, H::Lit(_)) || self.quiet_value(a, level));
+                    }
                     hir::Callee::Intrinsic(i) => {
                         pure_intrinsic(*i)
                             && !args.iter().any(|a| {
-                                self.trapped_elements(a.ty) || velt_sema::effects::writes_place(a)
+                                self.traps_at(a, level) || velt_sema::effects::writes_place(a)
                             })
                     }
                     _ => false,
@@ -220,11 +237,11 @@ impl Cx<'_> {
             H::Local(..) => true,
             H::Field { base, .. } => {
                 !self.proxiable(base.ty)
-                    && !self.trapped_elements(base.ty)
+                    && !self.traps_at(base, level)
                     && self.quiet_place(base, level)
             }
             H::Index { base, index, .. } => {
-                !self.trapped_elements(base.ty)
+                !self.traps_at(base, level)
                     && self.quiet_place(base, level)
                     && self.quiet_expr(index, level)
             }
