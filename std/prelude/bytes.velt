@@ -13,10 +13,12 @@
 import { hookCall, inline, noInline, strByteLen } from "velt/lang/intrinsics";
 import { includesByte, indexOfByte, lastIndexOfByte, xorMaskRange } from "velt/lang/bytes/search";
 import { received, textEquals } from "velt/lang/bytes/text";
+// A public class used by the text encoders. Dispatch on an `any` must see its methods
+// whether or not a named encoding has brought in the encoders yet.
+import "velt/text/string_builder";
 import { copyOutOfRange, copyPosition } from "velt/lang/bytes/copy_args";
 import { byteLengthIn, textBytes, utf8Bytes } from "velt/lang/bytes/encodings";
 import { fillBytes, setBytes, writeUtf8 } from "velt/lang/bytes/copy";
-import { encodedText, isUtf8Name } from "velt/lang/bytes/encoded_text";
 import {
   bytesCopy,
   bytesCopyWithin,
@@ -359,11 +361,11 @@ extend Array<u8> {
     if (to <= from) {
       return "";
     }
-    if (encoding === undefined || encoding == "utf8" || isUtf8Name(encoding)) {
+    if (encoding === undefined || encoding == "utf8") {
       // By role, as `utf8Slice`.
       return hookCall("bytes_range_text", this, from, to);
     }
-    return encodedText(this, encoding, from, to);
+    return hookCall("bytes_encoded_text", this, encoding, from, to);
   }
 
   /**

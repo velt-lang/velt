@@ -105,7 +105,7 @@ impl FnCx<'_, '_> {
         let any = self.any_ty()?;
         for m in members.iter_mut().filter(|m| m.read != Read::Refused) {
             if self.static_converts(&static_read(m, span), module, any) {
-                let write = static_write(m, any_param(span), span);
+                let write = static_write(m, some_any(span), span);
                 m.written = m.field && self.static_converts(&write, module, any);
                 continue;
             }
@@ -407,11 +407,12 @@ fn static_write(m: &Static, v: ast::Expr, span: Span) -> ast::Expr {
     )
 }
 
-/// `undefined as any`: some `any`, for a check of what takes one.
-pub(super) fn any_param(span: Span) -> ast::Expr {
+/// `false as any`: some `any`, for a check of what takes one. (Of an `undefined` that check would count
+/// as one the program puts in any slot, `FnCx::note_nothing_slot`: every class might be a proxy then.)
+fn some_any(span: Span) -> ast::Expr {
     synth(
         E::Cast {
-            expr: Box::new(synth(E::Lit(ast::Lit::Undefined), span)),
+            expr: Box::new(synth(E::Lit(ast::Lit::Bool(false)), span)),
             ty: named("any", span),
         },
         span,

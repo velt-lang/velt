@@ -24,6 +24,7 @@ mod protocol;
 mod quick_fixes;
 mod quoted_keys;
 mod refactor;
+mod rewritten_names;
 mod server_features;
 mod slow;
 mod ts_compat;

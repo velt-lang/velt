@@ -42,25 +42,24 @@ pub(crate) fn demote_local_closures(cx: &mut Ctx) {
     if !cx.held_borrows {
         return;
     }
-    let fns: Vec<DefId> = cx.unit_fns();
-    for d in fns {
+    for d in cx.unit_fns() {
+        // Most bodies hold no closure: read before one is taken out to be written.
+        let candidates = match &cx.defs[d.0 as usize] {
+            Some(Def::Fn(f)) if !f.is_async && !f.is_generator => candidates(cx, d, f),
+            _ => continue,
+        };
+        if candidates.is_empty() {
+            continue;
+        }
         let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
             continue;
         };
-        if !f.is_async && !f.is_generator {
-            let candidates = candidates(cx, d, &f);
-            // Demoting a closure changes how it captures, not what: the facts stay true.
-            let facts = (!candidates.is_empty()).then(|| {
-                let held: FxHashSet<LocalId> = candidates.iter().map(|&(l, _)| l).collect();
-                facts::Facts::of(cx, d, &f.body.block, held)
-            });
-            for (local, c) in candidates {
-                let facts = facts
-                    .as_ref()
-                    .expect("ICE: facts of a function with candidates");
-                if qualifies(cx, &f, facts, local, c) {
-                    demote(cx, c, facts);
-                }
+        // Demoting a closure changes how it captures, not what: the facts stay true.
+        let held: FxHashSet<LocalId> = candidates.iter().map(|&(l, _)| l).collect();
+        let facts = facts::Facts::of(cx, d, &f.body.block, held);
+        for (local, c) in candidates {
+            if qualifies(cx, &f, &facts, local, c) {
+                demote(cx, c, &facts);
             }
         }
         cx.defs[d.0 as usize] = Some(Def::Fn(f));
