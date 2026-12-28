@@ -9,6 +9,8 @@
 //! that brings the first regular expression or takes the last away: most of what these programs use
 //! comes with it.
 
+use std::collections::HashSet;
+
 use velt_loader::Loaded;
 use velt_syntax::ast;
 
@@ -91,9 +93,13 @@ impl Used {
 pub(super) fn executor_loaded(sess: &Session) -> bool {
     use velt_common::std_hooks::prebuilt;
     let own = prebuilt::private(prebuilt::EXECUTOR);
+    // By the name first: comparing each file's path with each module's was 5 % of hello world's build.
+    let name = |m: &&'static str| m.rsplit('/').next().map(std::ffi::OsStr::new);
+    let names: HashSet<&std::ffi::OsStr> = own.iter().filter_map(name).collect();
     let of_it = |f: &velt_common::SourceFile| {
-        let path = f.path.with_extension("");
-        !f.is_unread() && own.iter().any(|m| path.ends_with(m))
+        !f.is_unread()
+            && f.path.file_stem().is_some_and(|n| names.contains(n))
+            && own.iter().any(|m| f.path.with_extension("").ends_with(m))
     };
     (sess.std_files.iter()).any(|&f| of_it(sess.sm.get(f)))
 }
