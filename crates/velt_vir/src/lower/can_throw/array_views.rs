@@ -57,7 +57,7 @@ impl Viewed {
     /// May one of elements, or of values, `e` be a view?
     pub(super) fn may_have(&self, p: &Program, types: &TyTable, e: TyId) -> bool {
         let any = || self.0.iter().any(|n| n.as_deref() != Some(TUPLE));
-        (types.may_mention(e, Mentions::PARAM) || open(p, types, types.kind(e))) && any()
+        (types.may_mention(e, Mentions::PARAM) || open_within(p, types, e, 0)) && any()
             || self.0.contains(&named(&|d| p.def(d), types, e, 0))
             || self.0.contains(&Some(OTHER.into())) && !is_scalar(types, e)
     }
@@ -97,7 +97,7 @@ fn named(p: Defs<'_>, types: &TyTable, e: TyId, depth: u32) -> Option<String> {
         k if is_scalar(types, e) => return Some(format!("{k:?}")),
         TyKind::Array(x) => return Some(of(*x)? + "[]"),
         TyKind::Option(x, _) => return Some(of(*x)? + "?"),
-        TyKind::Shared(x) => return of(*x),
+        TyKind::Shared(x) => return named(p, types, *x, depth),
         TyKind::Adt(d, args) | TyKind::Dyn(d, args) => (*d, args),
         _ => return None,
     };
@@ -113,13 +113,28 @@ fn named(p: Defs<'_>, types: &TyTable, e: TyId, depth: u32) -> Option<String> {
     Some(name)
 }
 
+/// Is `e`, or a part of it, a type that may be another once its parameters are known ([`open`])? A union
+/// of one that is left with one member has that member's name in lowering.
+fn open_within(p: &Program, types: &TyTable, e: TyId, depth: u32) -> bool {
+    let k = types.kind(e);
+    let within = |x: &TyId| open_within(p, types, *x, depth + 1);
+    open(p, types, k)
+        || depth <= DEPTH
+            && match k {
+                TyKind::Array(x) | TyKind::Option(x, _) | TyKind::Shared(x) => within(x),
+                TyKind::Adt(_, args) | TyKind::Dyn(_, args) => args.iter().any(within),
+                _ => false,
+            }
+}
+
 /// How deep a type is named.
 const DEPTH: u32 = 4;
 
 impl Solver<'_, '_> {
     /// May an operation on an array that is a view run code that throws: a trap of a proxy the program
-    /// makes? std makes some itself, its views of objects, and never for an array. (Known once every
-    /// body is read.)
+    /// makes? std makes some itself, its views of objects, and never for an array. An element that isn't of
+    /// the view's type, or a write a frozen original refuses, is a fault: the function that asks for it
+    /// may catch it, and who calls that one can't. (Known once every body is read.)
     pub(super) fn array_views_throw(&self) -> bool {
         self.traps && (self.makes_proxy || self.any_handler)
     }

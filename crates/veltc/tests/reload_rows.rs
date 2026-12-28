@@ -303,3 +303,31 @@ fn a_constants_function_that_throws_now_is_caught_in_another_file() {
         assert!(why || name == "steps", "{name}: {}", dev.transcript());
     }
 }
+
+/// Reads an array of an `any` through a view, in a program that makes no proxy until `MADE` does.
+const VIEWED: &str = r#"function made(xs: any[]): any { return MADE; }
+function first(xs: number[]): number { return xs[0]!; }
+function read(): string {
+  try { return "read" + first(made([7, 8] as any[]) as number[]); } catch (e) { return "caught"; }
+}
+"#;
+
+/// The first proxy of the program is one more thing an array's view may run: what reads one says so from
+/// then on.
+#[test]
+fn the_first_proxy_an_edit_makes_is_heard_of() {
+    let dir = TestDir::new();
+    let main = dir.path().join("main.velt");
+    let dev = started(&dir);
+    let with = |made: &str| program(1, "a", "read()") + &VIEWED.replace("MADE", made);
+    let trap = r#"new Proxy(xs, { get(o: any, k: any): any { if (k === "0") throw new RangeError("no"); return o[k]; } })"#;
+    for (made, shown) in [("xs", "aread7"), (trap, "acaught"), ("xs", "aread7")] {
+        let mark = dev.mark();
+        save(&main, &with(made));
+        dev.wait_stdout(mark, shown)
+            .unwrap_or_else(|e| panic!("{made}: {e}"));
+        let said = dev.stderr_since(mark);
+        let bad = said.iter().find(|l| l.contains("is not the cold one"));
+        assert!(bad.is_none(), "{bad:?}");
+    }
+}

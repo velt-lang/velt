@@ -85,7 +85,8 @@ pub(super) struct Solver<'p, 't> {
     pub(super) trapped: bool,
     /// Does the program make a proxy whose handler std writes (`traps::handler_by_std`)?
     pub(super) any_handler: bool,
-    /// Does the program make a proxy itself ([`scan::Scan::makes_proxy`])?
+    /// Does the program make a proxy itself ([`scan::Scan::makes_proxy`])? (A module whose bodies aren't
+    /// read here has to say so for them.)
     pub(super) makes_proxy: bool,
     /// Does std run accessors on another object than their own (`Intrinsic::AnyAccessor`)?
     pub(super) asks_accessors: bool,

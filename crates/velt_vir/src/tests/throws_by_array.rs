@@ -79,18 +79,28 @@ fn a_program_without_a_view_pays_nothing_for_its_arrays() {
     }
 }
 
-/// With a view of one array type, what reads an array of that type may throw, and nothing else does.
+/// With a view of one array type that a proxy may be behind, what reads an array of that type may throw,
+/// and nothing else does.
 #[test]
 fn a_view_of_one_type_is_none_of_another() {
-    let texts = lower_src(&TABLES.replace("VIEW", "w.names = some([\"b\"]) as string[];"));
-    assert!(method_throws(&texts, "nameLength"));
-    assert!(!method_throws(&texts, "put") && !method_throws(&texts, "at"));
-    let numbers = lower_src(&TABLES.replace("VIEW", "w.state = some([1.5]) as number[];"));
-    assert!(method_throws(&numbers, "put") && method_throws(&numbers, "at"));
-    assert!(!method_throws(&numbers, "nameLength"));
+    let with = |field: &str, made: &str| {
+        let proxy = "const seen = (xs: any[]): any => new Proxy(xs, { get(o: any, k: any): any { if (k === \"1\") { throw new RangeError(\"trap\"); } return o[k]; } });";
+        let v = lower_src(&TABLES.replace("VIEW", &format!("{proxy}\nw.{field} = seen({made};")));
+        ["put", "at", "nameLength"].map(|name| method_throws(&v, name))
+    };
+    assert_eq!(with("names", "[\"b\"]) as string[]"), [false, false, true]);
+    assert_eq!(with("state", "[1.5]) as number[]"), [true, true, false]);
     // Of small numbers alone: `put` writes both tables.
-    let small = lower_src(&TABLES.replace("VIEW", "w.place = some([1.5]) as f32[];"));
-    assert!(method_throws(&small, "put") && !method_throws(&small, "at"));
+    assert_eq!(with("place", "[1.5]) as f32[]"), [true, false, false]);
+}
+
+/// Without a proxy a view runs no trap, whatever else throws in the program.
+#[test]
+fn a_view_without_a_proxy_throws_nothing() {
+    let v = lower_src(&TABLES.replace("VIEW", "w.names = some([\"b\"]) as string[];"));
+    for name in ["put", "at", "nameLength"] {
+        assert!(!method_throws(&v, name), "{name}");
+    }
 }
 
 /// A class whose private field a proxy's trap can't answer for beside a public one, one that no proxy
@@ -271,5 +281,36 @@ fn a_sort_that_cannot_throw_undoes_nothing() {
         ));
         let notes = |f: &vir::Function| f.symbol.contains("insertionUndone");
         assert_eq!(v.funcs.iter().any(notes), undone, "{cmp}\n{v}");
+    }
+}
+
+/// Every array but those of a number, `bool` or `string` counted as one that may run a trap where one
+/// of them may, and every such array in a program that makes no proxy.
+#[test]
+fn an_array_throws_for_the_type_of_its_elements() {
+    const LISTS: &str = "class Point { constructor(public x: number) {} }
+class Stone { constructor(public w: number) {} }
+class World {
+  points: Point[] = [];
+  stones: Stone[] = [];
+  rows: Point[][] = [];
+  perhaps: (Stone | null)[] = [];
+  point(x: number): number { this.points.push(new Point(x)); return x; }
+  stone(x: number): number { this.stones.push(new Stone(x)); return x; }
+  row(x: number): number { this.rows.push([new Point(x)]); return x; }
+  maybe(x: number): number { this.perhaps.push(null); return x; }
+}
+const boom = (k: any): void => { if (k === \"1\") { throw new RangeError(\"trap\"); } };
+const raw = (xs: any[]): any => MADE;
+const w = new World();
+w.stones = raw([new Stone(1)]) as Stone[];
+try { console.log(w.point(1), w.stone(1), w.row(1), w.maybe(1), w.stones.length); boom(\"2\"); } catch { console.log(\"caught\"); }
+";
+    const PROXY: &str = "new Proxy(xs, { get(o: any, k: any): any { boom(k); return o[k]; } })";
+    for (made, thrower) in [(PROXY, "stone"), ("xs", "")] {
+        let v = lower_src(&LISTS.replace("MADE", made));
+        for name in ["point", "stone", "row", "maybe"] {
+            assert_eq!(method_throws(&v, name), name == thrower, "{name}, {made}");
+        }
     }
 }
