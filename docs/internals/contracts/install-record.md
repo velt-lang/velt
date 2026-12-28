@@ -70,6 +70,8 @@ A record is **current** when its `format` and `velt` are the reader's; its targe
 original's record); `locked` is true if the command has `--locked`; the workspace found and
 its members are the same; every input has the hash it had; and every fetched tree passes the check a
 no-op build makes (`TreeCheck::Directories`). Otherwise `veltc` asks for `install` and reads it again.
+In the background, where nobody asked for it, it doesn't: without a current record it makes nothing. So
+`velt install`, `add` and `update` write the record of the package they install.
 
 A record is only a cache. One that can't be read, or names something that is gone, is written again, and
 `velt clean` removes it with the rest of `target/`. It grants nothing: it lies in the package's own
