@@ -8,7 +8,7 @@
 use rustc_hash::FxHashSet;
 use velt_common::Span;
 
-use super::{Fit, Known};
+use super::{Fit, Known, Uses};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 use crate::object_copies::{holders::Holders, holds_by, Seen};
@@ -78,6 +78,35 @@ impl Ctx<'_> {
             }
         }
         Some(parts)
+    }
+
+    /// Is `t` a `T | undefined` (an optional field's type), `T` no `null` either?
+    pub(super) fn undefined_option(&self, t: TyId) -> bool {
+        self.ty.nothing_of(t) == Some(crate::hir::Nothing::Undefined)
+            && self.ty.nothing_of(self.view_core(t)).is_none()
+    }
+
+    /// Is an object of one of the pairs `parts` a view, or are there none? What another noted and took
+    /// to fit is forgotten.
+    pub(super) fn any_views_as(
+        &mut self,
+        parts: &[(TyId, TyId)],
+        (uses, known, wide): (&Uses, &mut Known, bool),
+        seen: &mut FxHashSet<(TyId, TyId)>,
+    ) -> bool {
+        let mut any = parts.is_empty();
+        for &(h, w) in parts {
+            let (taken, noted) = (known.taken.len(), known.tested.noted());
+            if self.views_as(h, w, (uses, &mut *known, wide), seen) {
+                any = true;
+                continue;
+            }
+            known.tested.forget(noted);
+            for pair in known.taken.drain(taken..) {
+                seen.remove(&pair);
+            }
+        }
+        any
     }
 
     /// The pairs of a field that holds anything, of type `have`, seen at `want`.

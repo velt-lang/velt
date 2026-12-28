@@ -166,7 +166,8 @@ impl Ctx<'_> {
         if any && all && (late || !tests.is_empty() || roomier || first) {
             crate::timings::say(|| {
                 let (c, t) = (assumed::told(&classes), assumed::told(&tests));
-                format!("views: first {first}, first to add a field {extends}, classes that gain one {c}, tested writes {t}")
+                let r = assumed::told(&widened);
+                format!("views: first {first}, first to add a field {extends}, classes that gain one {c}, tested writes {t}, fields given room {r}")
             });
             let mut more = !classes.is_empty() || !tests.is_empty() || roomier;
             grow(&mut assumed.widened, widened);
@@ -612,19 +613,7 @@ impl Ctx<'_> {
             // What a field that holds anything has is an object of one of the types: each that is a
             // view by itself is one there.
             if matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some() {
-                let mut any = part.is_empty();
-                for &(h, w) in part {
-                    let (taken, noted) = (known.taken.len(), known.tested.noted());
-                    if self.views_as(h, w, (uses, &mut *known, wide), seen) {
-                        any = true;
-                        continue;
-                    }
-                    known.tested.forget(noted);
-                    for pair in known.taken.drain(taken..) {
-                        seen.remove(&pair);
-                    }
-                }
-                if !any {
+                if !self.any_views_as(part, (uses, &mut *known, wide), seen) {
                     return false;
                 }
                 continue;
@@ -747,12 +736,6 @@ impl Ctx<'_> {
             false => self.literal_object(h)?,
         };
         (self.view_object(w)).then_some(Fit::Checked(Some((h, w))))
-    }
-
-    /// Is `t` a `T | undefined` (an optional field's type), `T` no `null` either?
-    fn undefined_option(&self, t: TyId) -> bool {
-        self.ty.nothing_of(t) == Some(crate::hir::Nothing::Undefined)
-            && self.ty.nothing_of(self.view_core(t)).is_none()
     }
 
     /// `t` without its option.
