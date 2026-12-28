@@ -103,7 +103,24 @@ struct Given {
     unknown: bool,
 }
 
+impl AnyUses {
+    /// Calls `f` with each type an `any` is converted to: what the body's uses say of the program.
+    pub(super) fn each_view(&self, f: &mut dyn FnMut(TyId)) {
+        self.views.iter().for_each(|t| f(*t));
+    }
+}
+
 impl GivenFns {
+    /// Calls `f` with each field and a function stored in one of its name; `None`: one not known.
+    pub(super) fn each(&self, f: &mut dyn FnMut(&str, Option<DefId>)) {
+        for (field, given) in &self.by_field {
+            given.fns.iter().for_each(|d| f(field, Some(*d)));
+            if given.unknown {
+                f(field, None);
+            }
+        }
+    }
+
     /// Notes the functions `e` stores in fields.
     pub(super) fn note_in(&mut self, cx: &Ctx, e: &Expr) {
         match &e.kind {

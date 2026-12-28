@@ -380,24 +380,24 @@ fn written_fn(e: &hir::Expr) -> bool {
 }
 
 /// Collects a body's [`Facts`] and the callbacks of its `with` calls.
-struct FactsOf<'a, 'm> {
+pub(super) struct FactsOf<'a, 'm> {
     cx: &'a Ctx<'m>,
     std: bool,
     hidden: &'a Hidden,
     /// What it does with an `any`.
-    uses: AnyUses,
+    pub(super) uses: AnyUses,
     /// The functions it stores in fields.
-    given: GivenFns,
-    facts: Facts,
-    withs: Vec<With>,
+    pub(super) given: GivenFns,
+    pub(super) facts: Facts,
+    pub(super) withs: Vec<With>,
     /// The callbacks of every `with`, `read` and `write` written as a closure or a named
     /// function, also the standard library's (locked_props.rs).
-    callbacks: Vec<DefId>,
-    proxies: locked_props::Proxies,
+    pub(super) callbacks: Vec<DefId>,
+    pub(super) proxies: locked_props::Proxies,
 }
 
 impl<'a, 'm> FactsOf<'a, 'm> {
-    fn new(cx: &'a Ctx<'m>, std: bool, hidden: &'a Hidden) -> Self {
+    pub(super) fn new(cx: &'a Ctx<'m>, std: bool, hidden: &'a Hidden) -> Self {
         FactsOf {
             cx,
             std,

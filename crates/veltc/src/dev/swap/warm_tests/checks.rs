@@ -1,0 +1,250 @@
+//! The checks after the modes in a reload, asked again of what reaches an edit alone (velt_sema
+//! `kept_checks.rs`). `Differential` compares each version with a cold build; a debug compiler, or one
+//! with `VELT_RELOAD_CHECK`, compares each short way with the whole one.
+
+use super::differential::{Differential, Reload};
+
+/// Each of `steps`, one after another from the check of `src`, there and back.
+fn series(src: &str, steps: &[(&str, &str)]) {
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    for (from, to) in steps {
+        assert!(src.contains(from), "{from}");
+        let edited = src.replacen(from, to, 1);
+        for text in [&edited, &src.to_string()] {
+            match d.reload(&[("main.velt", text)]) {
+                Reload::Warm => {}
+                // The next save is still compared with a cold build of its own.
+                Reload::Refused(why) => {
+                    let of_the_edit = ["the edit changes ", "the cold check: "];
+                    assert!(
+                        of_the_edit.iter().any(|r| why.starts_with(r)),
+                        "{to}: {why}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// `main` lets `c` refer into `a` over the call: a share only where something below may replace `a.c`.
+/// The edit is in what the call reaches in two steps.
+#[test]
+fn what_a_call_replaces_is_followed_however_far() {
+    let src = "class C { n: number = 1; }
+class A { c: C = new C(); }
+function deep(a: A): void { console.log(a.c.n); }
+function mid(a: A): void { deep(a); }
+function top(a: A): void { mid(a); }
+function main() { const a = new A(); const c = a.c; top(a); console.log(c.n, a.c.n); }
+";
+    series(
+        src,
+        &[
+            ("console.log(a.c.n);", "a.c = new C(); a.c.n = 7;"),
+            ("{ mid(a); }", "{ mid(a); a.c = new C(); }"),
+            ("console.log(a.c.n);", "console.log(a.c.n + 1);"),
+        ],
+    );
+}
+
+/// Code that runs where nothing is called by name: a getter, a function a constant holds, a closure
+/// known by its type, a dispose.
+#[test]
+fn what_runs_without_a_call_is_followed_too() {
+    let of = |own: &str, call: &str| {
+        format!(
+            "// (A program that starts with a class and has a `using` builds each edit cold.)
+class C {{ n: number = 1; }}
+class A {{ c: C = new C(); {own} }}
+const poke = (a: A): void => {{ console.log(a.c.n); }};
+function let_go(a: A): void {{ console.log(a.c.n + 3); }}
+function main() {{
+  const a = new A();
+  const f = (b: A): void => {{ console.log(b.c.n + 2); }};
+  const c = a.c;
+  {call}
+  console.log(c.n, a.c.n);
+}}
+"
+        )
+    };
+    let getter = of(
+        "get first(): number { return this.c.n; }",
+        "console.log(a.first);",
+    );
+    series(
+        &getter,
+        &[("{ return this.c.n; }", "{ this.c = new C(); return 3; }")],
+    );
+    series(
+        &of("", "poke(a);"),
+        &[("{ console.log(a.c.n); }", "{ a.c = new C(); }")],
+    );
+    series(
+        &of("", "f(a);"),
+        &[("{ console.log(b.c.n + 2); }", "{ b.c = new C(); }")],
+    );
+    series(
+        &of("[Symbol.dispose](): void { let_go(this); }", "using u = a;"),
+        &[("{ console.log(a.c.n + 3); }", "{ a.c = new C(); }")],
+    );
+}
+
+/// A call of a function value may run any of the program's: a function whose check asked about them all
+/// is asked again when one of them is another, though it names none.
+#[test]
+fn a_function_value_nobody_names_is_asked_about() {
+    let src = "class C { n: number = 1; }
+class A { c: C = new C(); }
+const all: ((a: A) => void)[] = [];
+let kept: C | null = null;
+function use(a: A, c: C): void { for (const f of all) f(a); console.log(c.n, a.c.n); }
+function main() {
+  all.push((a) => { console.log(a.c.n); });
+  all.push((a) => { console.log(a.c.n + 1); });
+  const a = new A();
+  use(a, a.c);
+  console.log(kept === null, a.c.n);
+}
+";
+    series(
+        src,
+        &[
+            ("console.log(a.c.n + 1);", "kept = a.c;"),
+            ("console.log(a.c.n + 1);", "a.c.n = 5;"),
+            ("console.log(a.c.n + 1);", "a.c = new C();"),
+        ],
+    );
+}
+
+/// What runs under a lock: two calls below its callback, through a parameter that takes the callback,
+/// and a lock that comes and goes with the edit.
+#[test]
+fn what_runs_under_a_lock_is_followed() {
+    let src = "class Item { tags: string[] = []; }
+function deep(l: Item[]): void { l.push(new Item()); }
+function mid(l: Item[]): void { deep(l); }
+function locked(m: Mutex<Item[]>, f: (l: Item[]) => void): void { m.with(f); }
+function apart(m: Mutex<Item[]>): number { return m.with((l) => l.length); }
+function main() {
+  const m = new Mutex<Item[]>([]);
+  const it = new Item();
+  m.with((l) => { mid(l); });
+  locked(m, (l) => { mid(l); });
+  console.log(apart(m), it.tags.length);
+}
+";
+    series(
+        src,
+        &[
+            (
+                "l.push(new Item());",
+                "l.push(new Item()); l.push(new Item());",
+            ),
+            (
+                "return m.with((l) => l.length);",
+                "return m.with((l) => l.length + 1);",
+            ),
+            ("return m.with((l) => l.length);", "return 2;"),
+            (
+                "locked(m, (l) => { mid(l); });",
+                "locked(m, (l) => { mid(l); l.push(it); });",
+            ),
+            (
+                "console.log(apart(m), it.tags.length);",
+                "console.log(apart(m) + 1, it.tags.length);",
+            ),
+        ],
+    );
+}
+
+/// What the edited function does with `q` stays "reads it": no caller is another by that. But it now
+/// converts it to text, which runs a `toString` that replaces `a.c`, so `hold`, however far above,
+/// must share `c` instead of referring into `a`.
+#[test]
+fn a_function_that_starts_to_run_a_hook_is_followed_to_those_that_hold_a_part() {
+    let of = |own: &str, call: &str| {
+        format!(
+            "class C {{ n: number = 1; }}
+class A {{ c: C = new C(); toString(): string {{ this.c = new C(); this.c.n = 5; return \"A\"; }} }}
+function early<T>(q: T): void {{ console.log(`first ${{q}}`); }}
+function deep(q: A): void {{ console.log(\"q\"); }}
+{own}
+function hold(a: A): void {{ const c = a.c; {call} console.log(c.n, a.c.n); }}
+function main() {{ early(new A()); hold(new A()); }}
+"
+        )
+    };
+    let through = [
+        // Two calls away.
+        (
+            "function mid(q: A): void { deep(q); }
+function top(q: A): void { mid(q); }",
+            "top(a);",
+        ),
+        // Constants that hold a function, one of them in an object, one read from another.
+        ("const poke = (a: A): void => { deep(a); };", "poke(a);"),
+        (
+            "const o = { poke: (a: A): void => { deep(a); } };",
+            "o.poke(a);",
+        ),
+        (
+            "const poke = (a: A): void => { deep(a); };
+const again = poke;",
+            "again(a);",
+        ),
+        // A method others may stand for, and a closure another function makes.
+        (
+            "class X { go(q: A): void { deep(q); } }
+class Y extends X { override go(q: A): void { console.log(\"y\"); } }
+const xs: X[] = [new X(), new Y()];",
+            "for (const x of xs) x.go(a);",
+        ),
+        (
+            "function make() { return (x: A): void => { deep(x); }; }",
+            "const f = make(); f(a);",
+        ),
+        (
+            "const all: ((a: A) => void)[] = [];
+function fill(): void { all.push((a) => { deep(a); }); }",
+            "fill(); for (const f of all) f(a);",
+        ),
+    ];
+    for (own, call) in through {
+        series(&of(own, call), &[("console.log(\"q\");", "early(q);")]);
+    }
+}
+
+/// What the check made of a function that no edit reaches is in the next version too.
+#[test]
+fn what_the_check_changed_elsewhere_stays() {
+    let src = "class C { n: number = 1; }
+class A { c: C = new C(); }
+function change(a: A): void { a.c = new C(); }
+function hold(a: A): void { const c = a.c; change(a); console.log(c.n, a.c.n); }
+function apart(n: number): number { return n + 1; }
+function main() { hold(new A()); console.log(apart(1)); }
+";
+    series(src, &[("n + 1", "n + 2 * n")]);
+}
+
+/// Code two calls below a lock's callback starts to use the module's state: refused, as in a cold build.
+#[test]
+fn state_used_under_a_lock_is_found_again() {
+    let src = "let count = [0];
+function deep(l: number[]): void { l.push(1); }
+function mid(l: number[]): void { deep(l); }
+function main() {
+  const m = new Mutex<number[]>([]);
+  m.with((l) => { mid(l); });
+  count.push(1);
+  console.log(m.with((l) => l.length), count.length);
+}
+";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let edited = src.replace("l.push(1);", "l.push(1); count.push(2);");
+    match d.reload(&[("main.velt", &edited)]) {
+        Reload::Refused(why) => assert!(why.contains("may use module state"), "{why}"),
+        Reload::Warm => panic!("accepted"),
+    }
+}
