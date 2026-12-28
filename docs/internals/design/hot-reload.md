@@ -308,7 +308,8 @@ running host to decide, once in the new host). After a reload that restarted, th
 follows, so on Linux and Apple platforms the next host starts together with the next `reload`
 request instead of after the answer: both builds run in parallel, and on `swapped` or `failed`
 the spare host is killed before it ran any user code. So is one whose report
-names a file that holds another text by then. After a swap no spare starts: a second
+names a file that holds another text by then, or whose generators' own files are other ones by then (the
+code they wrote is no file, and not in the report otherwise). After a swap no spare starts: a second
 front end beside the running host's only slows the swap down. The spare prints nothing about its
 build (`VELT_DEV_QUIET`; the running host reports the same build), and the supervisor tells its
 build report from a stale one by the peer's process id (`SO_PEERCRED`, `LOCAL_PEERPID`). Windows

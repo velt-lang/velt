@@ -1768,6 +1768,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `Variant`s: a variant of a value whose type is no enum is the whole value. Sema treats
   members that erase to one type as one member when it re-interns an instance (`T | A` at
   `T = { a: number }` is `A`), as lowering deduplicates them.
+  Where no concrete union exists, lowering can apply a plain generic union from
+  `Program::union_templates` to the members in sema's order. This applies to unions without
+  a view and with at most one member of each kind, in order: boolean, string, number, bigint.
+  For instance, `number | U` at `U = string` gets the tags of `string | number` even if no
+  file declared that union. Two numeric members can overlap and keep the existing choice.
   A generic union whose members are not all plain types (a union or nullable member) keeps its
   own variants. An optional field `v?: T` of a generic object type at a dynamic `T` (`unknown`,
   `any`) keeps its option (`{ v?: unknown | undefined }`), as the generic def lays it out,
