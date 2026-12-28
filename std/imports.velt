@@ -595,7 +595,16 @@ export const imports: Imports = {
     default: "./lang/hooks/uncaught_none.velt",
   },
   /**
-   * velt/os's facts about the machine (`platform`, `availableParallelism`, `hostname`, `tmpdir`):
+   * Node's name for the target OS, also used to choose file descriptor flags.
+   */
+  "#os-platform": {
+    darwin: "./os/platform_darwin.velt",
+    linux: "./os/platform_linux.velt",
+    win32: "./os/platform_win32.velt",
+    default: "./os/platform_wasm.velt",
+  },
+  /**
+   * velt/os's facts about the machine (`availableParallelism`, `hostname`, `tmpdir`):
    * the C library's on macOS and Linux, Win32's and Winsock's on Windows; a WebAssembly build's
    * fixed answers elsewhere.
    */

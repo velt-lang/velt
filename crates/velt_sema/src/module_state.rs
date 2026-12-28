@@ -6,6 +6,8 @@
 //! is an error, as Node throws a `ReferenceError` there (a read only some runs reach stops with
 //! that error at run time).
 
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Diagnostic;
@@ -29,7 +31,7 @@ mod order;
 #[path = "module_state_reach.rs"]
 mod reach;
 
-use crate::replaced_holders::implicit::Implicit;
+use crate::replaced_holders::implicit::{Implicit, Runs};
 use facts::Facts;
 pub(crate) use facts::StateFacts;
 use reach::{propagate, vars_reached, via};
@@ -601,8 +603,15 @@ fn add_unnamed(cx: &Ctx, im: &Implicit, facts: &mut FxHashMap<DefId, Facts>) {
     let mut resumed = false;
     for f in facts.values_mut() {
         let mut hooks: Vec<DefId> = vec![];
-        for &t in &f.tys {
-            hooks.extend(im.hooks_reached(cx, t));
+        // Most types reach none, and all with a type parameter reach the same.
+        let mut lists: Vec<Rc<[DefId]>> = vec![];
+        let used = f.tys.iter().map(|t| (*t, Runs::InUse));
+        for (t, runs) in used.chain(f.ends.iter().map(|t| (*t, Runs::AtEnd))) {
+            let of = im.hooks_reached(cx, t, runs);
+            if !of.is_empty() && !lists.iter().any(|l| Rc::ptr_eq(l, &of)) {
+                hooks.extend(of.iter());
+                lists.push(of);
+            }
         }
         if f.resumes {
             hooks.push(ANY_GENERATOR);

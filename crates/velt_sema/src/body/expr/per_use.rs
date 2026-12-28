@@ -78,10 +78,10 @@ impl FnCx<'_, '_> {
         p: &crate::defs::ParamSig,
         std: bool,
     ) {
-        let core = self.cx.ty.core(ty).unwrap_or(ty);
-        if !self.cx.is_function_ty(core) {
+        // Asked of the parameter only where the answer matters: a reload compares it (`source_answers`).
+        let Some(d) = self.per_use_fn_root(e, ty) else {
             return;
-        }
+        };
         let declared = self.cx.ty.core(p.ty).unwrap_or(p.ty);
         let callback = matches!(self.cx.ty.kind(declared), TyKind::FnPtr { .. });
         let called = match std {
@@ -89,7 +89,7 @@ impl FnCx<'_, '_> {
             false => self.cx.only_called(p.span),
         };
         if !called {
-            self.per_use_fn(e, ty);
+            crate::kept_consts::keep_for_fn(self.cx, d);
         }
     }
 
@@ -99,13 +99,19 @@ impl FnCx<'_, '_> {
     /// constant that is an object is kept as any part taken over is, and `d.k` of a function
     /// `const d: any = f` is a property of that one function at every use.
     pub(crate) fn per_use_fn(&mut self, e: &ast::Expr, ty: TyId) {
-        let core = self.cx.ty.core(ty).unwrap_or(ty);
-        if !self.cx.is_function_ty(core) || self.is_any(core) {
-            return;
-        }
-        if let Some((d, ..)) = self.per_use_root(e, false, Parts::Take) {
+        if let Some(d) = self.per_use_fn_root(e, ty) {
             crate::kept_consts::keep_for_fn(self.cx, d);
         }
+    }
+
+    /// The constant of [`Self::per_use_fn`].
+    fn per_use_fn_root(&mut self, e: &ast::Expr, ty: TyId) -> Option<DefId> {
+        let core = self.cx.ty.core(ty).unwrap_or(ty);
+        if !self.cx.is_function_ty(core) || self.is_any(core) {
+            return None;
+        }
+        let (d, ..) = self.per_use_root(e, false, Parts::Take)?;
+        Some(d)
     }
 
     /// `wm.set(K!.a, 1)`, `new WeakRef(N.a)` (`h`: the key): a weak key is an object's

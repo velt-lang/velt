@@ -1,0 +1,4 @@
+// velt/os (internal): the darwin variant of `#os-platform` (std/imports.velt).
+
+/** Node's `process.platform` name of macOS. */
+export const PLATFORM: string = "darwin";
