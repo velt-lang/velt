@@ -505,7 +505,7 @@ fn check_locked_access_of(cx: &mut Ctx) {
     let props = !cx.lazy.check_only && cx.any.is_some_and(|a| a.imp.is_some());
     // std's stage reads its bodies' facts for the app's check, whatever its own needs
     // (`facts::scan`).
-    let for_later = cx.units_stage == crate::units::Stage::Std;
+    let for_later = cx.makes_unit();
     // std modules a program links by units have state it doesn't have ([`has_state`]).
     crate::body::lazy_std::prepare_walk(cx);
     let state = has_state(cx);

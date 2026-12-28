@@ -30,6 +30,7 @@ pub(crate) fn linked(cx: &Ctx) -> Vec<bool> {
     let all = vec![true; cx.modules.len()];
     match (cx.units, cx.units_stage) {
         (false, _) | (true, Stage::Std) => all,
+        (true, Stage::App) if cx.makes_unit() => all,
         (true, Stage::Both) => reach(cx, &named(cx, 0)),
         (true, Stage::App) => {
             let edges = merged(&cx.unit_sums.module_edges, named(cx, cx.unit_base as usize));
@@ -50,7 +51,7 @@ fn merged(std: &ModuleEdges, app: ModuleEdges) -> ModuleEdges {
 
 /// std's stage: its modules' edges, for the app's [`linked`].
 pub(crate) fn keep_edges(cx: &mut Ctx) {
-    if cx.units && cx.units_stage == Stage::Std {
+    if cx.units && cx.makes_unit() {
         cx.unit_sums.module_edges = named(cx, 0);
     }
 }

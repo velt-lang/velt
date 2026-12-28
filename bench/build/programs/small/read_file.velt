@@ -1,0 +1,3 @@
+import { readFile } from "velt/fs";
+const text = await readFile("a.txt");
+console.log(text);

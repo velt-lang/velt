@@ -16,7 +16,9 @@ const SHIP: &str = "VELT_UNITS_SHIP";
 /// [`installed_identity`] in place of the compiler's, as an install may change the executable's time.
 /// Not asked with the build cache off, as no unit is then, nor by a check that makes a unit.
 fn shipped_dir() -> Option<PathBuf> {
-    if all_std::making() || all_std::units_dir().is_none() {
+    // One with packages is made over it, in the directory of units.
+    let base = velt_sema::units_over_wanted();
+    if all_std::making() && !base || all_std::units_dir().is_none() {
         return None;
     }
     let exe = std::env::current_exe().ok()?;

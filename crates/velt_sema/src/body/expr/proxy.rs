@@ -43,7 +43,7 @@ impl FnCx<'_, '_> {
         match self.cx.units_stage {
             #[cfg(test)]
             _ if crate::units::codec::hook::proxies(self.cx) => true,
-            crate::units::Stage::Std => proxy_in_std_stage(&self.cx.modules[self.module].path),
+            _ if self.cx.makes_unit() => proxy_in_std_stage(&self.cx.modules[self.module].path),
             _ => self.cx.loads_adt("Proxy"),
         }
     }

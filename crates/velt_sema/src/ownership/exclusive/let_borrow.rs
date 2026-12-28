@@ -71,8 +71,7 @@ pub(super) fn check_fn(
     body: &mut Block,
     out: &mut Vec<Diagnostic>,
 ) {
-    let says = col.cx.units_stage == crate::units::Stage::Std
-        && std::env::var_os("VELT_UNITS_OPEN").is_some();
+    let says = col.cx.makes_unit() && std::env::var_os("VELT_UNITS_OPEN").is_some();
     let before = says.then(|| body.clone());
     check_body(col, col.locals, shared, body, out);
     if let Some(before) = before {
@@ -611,7 +610,7 @@ impl<'c> crate::value_params::Calls<'c> for Checking<'c, '_> {
 /// In the check of a unit none has a name: a program's class may have a method of the name that hands
 /// its param to a function value, which only a method without a name is taken for.
 fn method_name<'c>(cx: &'c crate::ctx::Ctx, callee: &Callee, args: &[Expr]) -> Option<&'c str> {
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.makes_unit() {
         return None;
     }
     let iface = |d, slot: &u32| {
