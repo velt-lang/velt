@@ -3,9 +3,9 @@
 //! access"): during a call, memory reachable through a `BorrowMut` param is reachable through
 //! no other param, and `Borrow` params never alias a `BorrowMut` or `Owned` one.
 //!
-//! - `BorrowMut` (inferred modified) aggregate or class object → `noalias`, unless the type is
-//!   counted or borrowed inside counted objects (semantics stage 2: other references may reach
-//!   the value, `Cx::unique_refs`);
+//! - `BorrowMut` (inferred modified) aggregate or class object → `noalias`, except for strings,
+//!   counted types and types borrowed inside counted objects (semantics stage 2: other
+//!   references may reach the value, `Cx::unique_refs`);
 //! - `Borrow` aggregate or class object → `readonly` (again only for unique types), unless the
 //!   value holds a `Mutex` inline
 //!   (`m.with(...)` writes its lock word through a shared borrow) or the body writes the param
@@ -112,7 +112,11 @@ impl Cx<'_> {
             ..ParamAttrs::default()
         };
         match mode {
-            Some(PassMode::BorrowMut) => attrs.noalias = self.unique_refs(ty),
+            // With noalias LLVM can keep all three string words across memcpy and write them
+            // back afterwards. Updating the length first lets appendBytes tail-call memcpy.
+            Some(PassMode::BorrowMut) => {
+                attrs.noalias = !matches!(self.kind(ty), TyKind::Str) && self.unique_refs(ty);
+            }
             // A counted object may be written through a share of the param (`const o = p;
             // o.x = 1`), a pointer derived from it: not read-only then.
             // A shaped record turns into a plain one in place (`recordUnshape`) behind any
