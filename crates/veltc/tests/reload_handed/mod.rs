@@ -1,0 +1,258 @@
+//! A restart runs the version the last process built (docs/internals/design/hot-reload.md, "A version handed
+//! over"), and checks it behind the program.
+
+use super::*;
+
+const RUNS: &str = "velt dev: runs the version handed over";
+const CHECKED: &str = "velt dev: the version handed over is checked";
+/// (Said for the tests alone.)
+const WAITS: &str = "velt dev: the check of the version handed over waits";
+const RESTARTED: &str = "velt dev: restarted (";
+
+/// A program that says `text` as it starts, then what `part` gives, again and again.
+fn program(classes: &str, text: &str, more: &str) -> String {
+    format!(
+        "import {{ part }} from \"./part\";\n{classes}function own(): string {{ return \"own1\"; }}\nasync function main() {{\n  console.log(\"{text}\");\n{more}  while (true) {{\n    console.log(own(), part());\n    await sleep(10);\n  }}\n}}\n"
+    )
+}
+
+fn part(text: &str) -> String {
+    format!("export function part(): string {{ return \"{text}\"; }}\n")
+}
+
+struct Case {
+    dir: TestDir,
+    dev: Dev,
+}
+
+impl Case {
+    /// `velt dev -v` of `main`, with `env`.
+    fn start(main: &str, env: &[(&str, &str)]) -> Case {
+        let dir = TestDir::new();
+        save(&dir.path().join("part.velt"), part("part1"));
+        save(&dir.path().join("main.velt"), main);
+        let dev = Dev::start_with_env(dir.path(), &["-v"], env);
+        let case = Case { dir, dev };
+        case.says(Mark::default(), "velt dev: started");
+        case
+    }
+
+    fn save(&self, name: &str, text: &str) -> Mark {
+        let mark = self.dev.mark();
+        save(&self.dir.path().join(name), text);
+        mark
+    }
+
+    fn says(&self, mark: Mark, line: &str) {
+        (self.dev.wait_stderr(mark, line)).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    fn prints(&self, mark: Mark, line: &str) {
+        (self.dev.wait_stdout(mark, line)).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    fn said(&self, mark: Mark, line: &str) -> usize {
+        let said = self.dev.stderr_since(mark);
+        said.iter().filter(|l| l.contains(line)).count()
+    }
+
+    /// Nothing was found wrong with a version that was handed over.
+    fn was_right(&self) {
+        let said = self.dev.stderr_since(Mark::default());
+        assert!(
+            !said.iter().any(|l| l.contains("is not the cold one")),
+            "{said:?}"
+        );
+    }
+}
+
+/// Edits of `main`, one after another: each version is the one the process before it built, and is found to
+/// be what its sources give. From a build cache without std's hook library, which is linked meanwhile: the
+/// versions keep to what the first one was built with.
+#[test]
+fn a_restart_runs_what_the_last_process_built() {
+    let cache = TestDir::new();
+    let cache = cache.path().to_string_lossy().into_owned();
+    let case = Case::start(&program("", "one", ""), &[("VELT_BUILD_CACHE", &cache)]);
+    for text in ["two", "three", "four"] {
+        let mark = case.save("main.velt", &program("", text, ""));
+        case.says(mark, RESTARTED);
+        assert_eq!(
+            case.said(mark, RUNS),
+            1,
+            "{:?}",
+            case.dev.stderr_since(mark)
+        );
+        case.prints(mark, text);
+        case.says(mark, CHECKED);
+    }
+    // From the check it made, the last one swaps a body, and restarts for a class and `main`.
+    let own = program("", "four", "").replace("own1", "own2");
+    let mark = case.save("main.velt", &own);
+    case.says(mark, "velt dev: hot-swapped 1 ");
+    case.prints(mark, "own2 part1");
+    let more = program(
+        "class A { x = 1; }\n",
+        "five",
+        "  console.log(new A().x);\n",
+    );
+    let mark = case.save("main.velt", &more);
+    case.says(mark, RESTARTED);
+    assert_eq!(
+        case.said(mark, RUNS),
+        1,
+        "{:?}",
+        case.dev.stderr_since(mark)
+    );
+    case.prints(mark, "five");
+    case.says(mark, CHECKED);
+    case.was_right();
+}
+
+/// Saves while the check behind the program is not done: one of a body waits for it, and is swapped in
+/// from what it leaves; one of a class stops it and is built at once.
+#[test]
+fn a_save_while_the_version_is_checked_is_taken() {
+    let gate = TestDir::new();
+    let gate = gate.path().join("go");
+    let name = gate.to_string_lossy().into_owned();
+    let env = [("VELT_DEV_BEHIND_AFTER", name.as_str())];
+    let case = Case::start(&program("", "one", ""), &env);
+    let mark = case.save("main.velt", &program("", "two", ""));
+    case.says(mark, WAITS);
+    let class = program("class A {}\n", "two", "").replace("own1", "own2");
+    let mark = case.save("main.velt", &class);
+    case.says(
+        mark,
+        "the check of the version handed over stopped for a save",
+    );
+    case.prints(mark, "own2 part1");
+    assert_eq!(case.said(mark, CHECKED), 0);
+    // The version after it is checked warm: nothing half made was kept.
+    let mark = case.save("main.velt", &class.replace("own2", "own3"));
+    case.prints(mark, "own3 part1");
+    assert_eq!(
+        case.said(mark, "the cold front end"),
+        0,
+        "{:?}",
+        case.dev.stderr_since(mark)
+    );
+
+    let mark = case.save("main.velt", &class.replace("two", "three"));
+    case.says(mark, RUNS);
+    case.says(mark, WAITS);
+    let mark = case.save("part.velt", &part("part2"));
+    std::thread::sleep(Duration::from_millis(500));
+    let early = case.dev.stderr_since(mark);
+    assert!(
+        !early
+            .iter()
+            .any(|l| l.contains("hot-swapped") || l.contains("stopped")),
+        "{early:?}"
+    );
+    std::fs::write(&gate, "").unwrap();
+    case.says(mark, CHECKED);
+    case.prints(mark, "own2 part2");
+    assert_eq!(
+        case.said(mark, "the cold front end"),
+        0,
+        "{:?}",
+        case.dev.stderr_since(mark)
+    );
+    case.was_right();
+}
+
+/// A file saved after the running process built the version and before the next one runs it: that save is
+/// not lost. And of saves in a row the last is what runs.
+#[test]
+fn a_save_during_the_hand_over_is_not_missed() {
+    let case = Case::start(&program("", "one", ""), &[]);
+    for n in 2..6 {
+        let mark = case.save("main.velt", &program("", &format!("text{n}"), ""));
+        case.says(mark, "velt dev: handed over in ");
+        let mark = case.save("part.velt", &part(&format!("part{n}")));
+        case.prints(mark, &format!("own1 part{n}"));
+    }
+    let mark = case.dev.mark();
+    for text in ["six", "seven", "eight"] {
+        case.save("main.velt", &program("", text, ""));
+        std::thread::sleep(Duration::from_millis(120));
+    }
+    case.prints(mark, "eight");
+    case.was_right();
+}
+
+/// A version that ends as it starts, as a panic does, is started again from what was handed over, and says
+/// what it says once each time.
+#[test]
+fn a_version_that_panics_at_its_start_is_started_again_as_it_was() {
+    let case = Case::start(&program("", "one", ""), &[]);
+    let panics = program(
+        "",
+        "two",
+        "  if (part() == \"part1\") { console.error(\"at the start\"); process.exit(101); }\n",
+    );
+    let mark = case.save("main.velt", &panics);
+    case.says(mark, "restarting in 2 s");
+    assert_eq!(
+        case.said(mark, RUNS),
+        2,
+        "{:?}",
+        case.dev.stderr_since(mark)
+    );
+    assert_eq!(
+        case.said(mark, "at the start"),
+        2,
+        "{:?}",
+        case.dev.stderr_since(mark)
+    );
+    let mark = case.save("part.velt", &part("part2"));
+    case.prints(mark, "own1 part2");
+    assert_eq!(
+        case.said(mark, RUNS),
+        0,
+        "{:?}",
+        case.dev.stderr_since(mark)
+    );
+    case.was_right();
+}
+
+/// Turned off, and where the program changed what the compiler in its process reads: it is built again.
+#[test]
+fn a_version_is_built_where_it_is_not_handed_over() {
+    let set = "import { setEnv } from \"velt/process\";\n";
+    let sets = "  setEnv(\"VELT_TOLD\", \"1\");\n";
+    for (import, more, env) in [("", "", &[("VELT_DEV_HANDS", "off")][..]), (set, sets, &[])] {
+        let case = Case::start(&program(import, "one", more), env);
+        case.prints(Mark::default(), "own1 part1");
+        let mark = case.save("main.velt", &program(import, "two", more));
+        case.prints(mark, "two");
+        assert_eq!(
+            case.said(mark, "handed over in "),
+            0,
+            "{:?}",
+            case.dev.stderr_since(mark)
+        );
+        assert_eq!(case.said(mark, RUNS), 0);
+    }
+}
+
+/// What the program starts has no end of the channel its versions come through.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_child_of_the_program_has_no_dev_channel() {
+    let list =
+        "  console.log(execSync(\"ls\", [\"-l\", \"/proc/self/fd\"]).stdout, \"\\nlisted\");\n";
+    let import = "import { execSync } from \"velt/process/child\";\n";
+    let case = Case::start(&program(import, "one", list), &[]);
+    case.prints(Mark::default(), "listed");
+    let mark = case.save("main.velt", &program(import, "two", list));
+    case.says(mark, RUNS);
+    case.prints(mark, "listed");
+    let printed = case.dev.stdout_since(Mark::default());
+    assert!(printed.iter().any(|l| l.contains("-> ")), "{printed:?}");
+    assert!(
+        !printed.iter().any(|l| l.contains("socket:")),
+        "{printed:?}"
+    );
+}

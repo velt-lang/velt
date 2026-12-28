@@ -17,9 +17,13 @@
 //!   sends `built ok\n` or `built failed\n`, one line per source file it read (the hash of what
 //!   it read, or `-`, a tab, the path), and an empty line. After `ok` it waits for `go\n`, which the supervisor sends once the previous version
 //!   has stopped. After the empty line of `failed` comes one line more, its diagnostics as JSON.
+//! - **Program** (JIT host): `program\n` → `program <bytes>\n` and as many bytes, the version the supervisor
+//!   has for this very process ([`program`], `dev/handed.rs`); 0: none.
+//! - **Changed** (JIT host): `changed\n`: the sources aren't those of the program it was handed any more.
 //! - **Read** (JIT host under `velt dev --control`): `read\n`, once it has read every file of its build.
 //! - **Reload channel** (hot swap): after `go` the host keeps the connection, and the supervisor
-//!   sends `reload` there, with the files that changed, for every later version ([`reload`]).
+//!   sends `reload` there, with the files that changed, for every later version ([`reload`]). An answer
+//!   that asks for a restart ends in the version to restart into, as a program's reply does.
 //! - **Stop channel** (Windows, which has no SIGTERM): `watch-stop\n` → `ok\n`; the connection
 //!   stays open and the supervisor later writes `stop\n` to ask the program to drain and exit.
 
@@ -29,6 +33,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 
+pub mod program;
 pub mod reload;
 #[cfg(unix)]
 mod unix;
@@ -107,6 +112,10 @@ pub enum Request {
     },
     /// `read`: every file of the build is read.
     Read,
+    /// `program`: the version this process is to run ([`program::send`]).
+    Program,
+    /// `changed`: a file isn't what the program this process was handed was built from.
+    Changed,
     /// `watch-stop`: keep this connection to send [`reply_stop`] later.
     WatchStop,
 }
@@ -124,6 +133,8 @@ pub fn read_request(stream: &Stream) -> io::Result<Request> {
         "built ok" => true,
         "built failed" => false,
         "read" => return Ok(Request::Read),
+        "program" => return Ok(Request::Program),
+        "changed" => return Ok(Request::Changed),
         "watch-stop" => return Ok(Request::WatchStop),
         other => return Err(io::Error::other(format!("unexpected request `{other}`"))),
     };
@@ -187,6 +198,11 @@ fn push_files(text: &mut String, files: &[ReadFile]) {
 /// Host side: every file of the build is read.
 pub fn report_read(socket: &OsStr) -> io::Result<()> {
     (&connect(socket)?).write_all(b"read\n")
+}
+
+/// Host side: the sources are other ones than those of the program this process was handed.
+pub fn report_changed(socket: &OsStr) -> io::Result<()> {
+    (&connect(socket)?).write_all(b"changed\n")
 }
 
 /// Host side: report a build to the supervisor at `socket`, one that `failed` with its diagnostics.

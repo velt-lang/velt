@@ -24,6 +24,7 @@ mod edits;
 mod fault;
 #[cfg(unix)]
 mod fault_unix;
+mod handed;
 pub mod handover;
 mod host;
 pub(crate) mod host_exports;

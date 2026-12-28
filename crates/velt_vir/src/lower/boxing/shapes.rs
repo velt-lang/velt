@@ -22,7 +22,7 @@ type Shape = Vec<(String, String)>;
 /// The shapes of a program's named definitions, by kind and qualified name. One name may be
 /// several definitions' (the hidden structs of object literals, overloads).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(in crate::lower) struct Shapes(FxHashMap<String, Vec<Shape>>);
+pub(in crate::lower) struct Shapes(pub(super) FxHashMap<String, Vec<Shape>>);
 
 impl Shapes {
     /// How a definition both versions have changed, as a restart's reason; the first by name.

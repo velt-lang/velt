@@ -20,6 +20,7 @@ use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 
 use rustc_hash::{FxHashMap, FxHasher};
+use velt_common::chunks::{self, Chunks};
 use velt_common::{FileId, SourceFile, SourceMap};
 
 use crate::hir::{Def, Program};
@@ -27,15 +28,70 @@ use crate::hir::{Def, Program};
 const MARK: &str = "::{closure#";
 
 /// The closures of a version, by the function each is in directly.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClosureNames(FxHashMap<String, Family>);
 
 /// The closures of one function, in the order of the source.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Family {
     closures: Vec<Closure>,
     /// The first number no version has used.
     next: u32,
+}
+
+impl ClosureNames {
+    /// These names for another process of the same executable ([`ClosureNames::read`]).
+    pub fn written(&self) -> Vec<u8> {
+        let mut out = vec![];
+        chunks::list(&mut out, self.0.iter(), |out, (name, family)| {
+            let Family { closures, next } = family;
+            chunks::put(out, name.as_bytes());
+            chunks::number(out, u64::from(*next));
+            chunks::list(out, closures.iter(), |out, c| {
+                let Closure {
+                    number,
+                    at,
+                    end,
+                    text,
+                    shape,
+                    captures,
+                    name,
+                } = *c;
+                for n in [number, at, end] {
+                    chunks::number(out, u64::from(n));
+                }
+                for n in [text, shape, captures] {
+                    chunks::number(out, n);
+                }
+                chunks::list(out, name.iter(), |out, n| chunks::number(out, *n));
+            });
+        });
+        out
+    }
+
+    /// The names [`ClosureNames::written`] wrote; `None` for anything else.
+    pub fn read(bytes: &[u8]) -> Option<ClosureNames> {
+        let small = |c: &mut Chunks| u32::try_from(c.number()?).ok();
+        let mut c = Chunks(bytes);
+        let families = c.list(|c| {
+            let name = c.text()?;
+            let next = small(c)?;
+            let closures = c.list(|c| {
+                Some(Closure {
+                    number: small(c)?,
+                    at: small(c)?,
+                    end: small(c)?,
+                    text: c.number()?,
+                    shape: c.number()?,
+                    captures: c.number()?,
+                    name: c.list(Chunks::number)?.pop(),
+                })
+            })?;
+            Some((name, Family { closures, next }))
+        })?;
+        c.0.is_empty()
+            .then(|| ClosureNames(families.into_iter().collect()))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
