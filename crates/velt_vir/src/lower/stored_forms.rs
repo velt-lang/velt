@@ -174,6 +174,18 @@ impl Cx<'_> {
     }
 }
 
+/// Do `a` and `b` lie the same way in memory, whatever they are called?
+fn same_layout(aggs: &[AggLayout], a: Ty, b: Ty) -> bool {
+    let (Ty::Agg(x), Ty::Agg(y)) = (a, b) else {
+        return a == b;
+    };
+    let (x, y) = (&aggs[x.0 as usize], &aggs[y.0 as usize]);
+    let mut fields = x.fields.iter().zip(&y.fields);
+    a == b
+        || (x.size, x.align, x.fields.len()) == (y.size, y.align, y.fields.len())
+            && fields.all(|(f, g)| f.1 == g.1 && same_layout(aggs, f.0, g.0))
+}
+
 impl Forms {
     /// `f` is lowered, for the first time or again: what its code said before is no longer said.
     pub(super) fn start(&mut self, f: FuncId) {
@@ -193,13 +205,9 @@ impl Forms {
             Ty::Agg(a) => Some(&aggs[a.0 as usize]),
             _ => None,
         };
-        let same = |a: Ty, b: Ty| match (layout(a), layout(b)) {
-            (Some(a), Some(b)) => (a.size, a.align, &a.fields) == (b.size, b.align, &b.fields),
-            _ => a == b,
-        };
         let differs = |f: FuncId, form: &Form| {
             let out = (self.outs.get(&f).copied(), form.out);
-            let apart = matches!(out, (Some(has), Some(wants)) if !same(has, wants));
+            let apart = matches!(out, (Some(has), Some(wants)) if !same_layout(aggs, has, wants));
             let f = funcs[f.0 as usize].as_ref()?;
             (f.params != form.params || f.ret != form.ret || apart).then_some((f, out.0))
         };
@@ -350,13 +358,20 @@ mod tests {
     /// error of it, and one that gives a text by its address where they expect a text or an error.
     #[test]
     fn a_function_called_by_another_form_is_found() {
-        let agg = |size| AggLayout {
+        let agg = |size, field| AggLayout {
             name: format!("of {size}"),
             size,
             align: 8,
-            fields: vec![(Ty::U64, 0)],
+            fields: vec![(field, 0)],
         };
-        let aggs = [agg(24), agg(32), agg(24)];
+        let part = |n| Ty::Agg(AggId(n));
+        let aggs = [
+            agg(24, part(3)),
+            agg(32, part(3)),
+            agg(24, part(4)),
+            agg(8, Ty::U64),
+            agg(8, Ty::U64),
+        ];
         let of = |n| Some(Ty::Agg(AggId(n)));
         let form = |params: &[Ty], ret, out| Form {
             params: params.to_vec(),
