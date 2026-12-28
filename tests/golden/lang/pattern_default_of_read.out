@@ -1,0 +1,29 @@
+dflt null both 1
+c1 null null 1
+plain 0
+plain
+null
+plain
+got 1
+got
+s
+got
+default2 2
+other
+nul
+assigned
+default3 3
+other
+nul
+assigned
+plain
+loop
+default
+plain 0 plain
+"any default"
+k1
+got 1 got
+null
+RangeError: no k in 2
+TypeError: no k at 2
+{"of":2}

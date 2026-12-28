@@ -1,0 +1,8 @@
+plain 0 plain 0 b0 2 true 1 0
+two1 2 got1 2 a1 1 undefined one 1
+two2 2 got2 2 a2 1 undefined undefined 2
+1 2 2 number true 4
+RangeError: k of 2
+two1
+plain
+two5 4 two5! two5
