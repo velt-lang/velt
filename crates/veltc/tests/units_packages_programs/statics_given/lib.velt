@@ -1,0 +1,17 @@
+export class Shape {
+  static made = 0;
+  static twice(xs: number[]): number {
+    return xs.length * 2;
+  }
+  constructor(public name: string) {
+    Shape.made += 1;
+  }
+}
+
+export function isShape(o: any): boolean {
+  return o.constructor === Shape;
+}
+
+export function classOf(o: any): any {
+  return o.constructor;
+}
