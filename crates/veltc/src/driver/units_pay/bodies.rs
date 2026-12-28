@@ -3,7 +3,8 @@
 //! tells how many these are. A check leaves their number in the note for the next one ([`Used`]): a
 //! whole one those whose bodies it looked at, one by the unit those it left to the unit. The two are
 //! not the same: a whole one makes a function anew for the types it is called with, and one by the
-//! unit goes through more of what a hook of the language might run. So each has its own limits.
+//! unit goes through more of what a hook of the language might run. So each has its own limits, and a
+//! check by the unit keeps what the last whole one looked at ([`Used::whole`]).
 //!
 //! Before the first, the program's load tells what it can ([`uses_much`]), and again after an edit
 //! that brings the first regular expression or takes the last away: most of what these programs use
@@ -23,11 +24,14 @@ use super::Session;
 /// unit, that of 406 leaves 273: a program between the two limits stays with the way it went.
 const FEW_FOR_BUILD: (usize, usize) = (600, 400);
 
-/// The same for a `velt check`, which knows of most of them what a program asks. Checks after an edit,
-/// whole and by the unit in ms: of 1 function 42 and 61, 75: 64 and 74, 101: 79 and 77, 112: 67 and 73,
-/// 123: 76 and 77, 138 with tasks: 130 and 78, 150: 87 and 71, 205: 110 and 76. By the unit those from
-/// 112 on leave 56 and more, and one of 164 leaves 49, one of 240 47: they would go to and fro.
-const FEW_FOR_CHECK: (usize, usize) = (105, 40);
+/// The same for a `velt check`, which knows of most of them what a program asks. By how many a whole one
+/// looks at alone, where one was made before ([`Used::as_whole`]): how many it leaves to the unit tells
+/// little of what it costs. Checks after an edit by the clock, whole and by the unit in ms, with what the
+/// unit is left: of 0 functions 44 and 56, 67: 57 and 65 (67), 94: 59 and 67 (95), 99: 63 and 73 (80),
+/// 103: 66 and 74 (84), 122: 68 and 73 (90), 123: 73 and 70 (92), 145: 73 and 68 (117), 176: 87 and 65
+/// (59), 197: 154 and 73 (115), 235: 168 and 77 (153). The second is for a program that never was checked
+/// whole.
+const FEW_FOR_CHECK: (usize, usize) = (130, 40);
 
 /// How much of std a program used in its last check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

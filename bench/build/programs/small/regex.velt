@@ -1,0 +1,4 @@
+const text = "the year 2024 and 1999";
+const years = text.match(/\d{4}/g);
+console.log(years);
+console.log(text.replace(/\d+/g, "N"));
