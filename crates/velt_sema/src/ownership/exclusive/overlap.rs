@@ -171,22 +171,33 @@ impl Replaced {
     }
 
     /// May a value of type `t` hold a part such code may replace, at any depth?
+    ///
+    /// Where it doesn't, neither does any type met on the way. Where it does, nothing is known of one
+    /// that was left at a type it leads back to: it is asked by itself.
     fn holds(&self, cx: &Ctx, t: TyId) -> bool {
-        if let Some(&h) = self.holds.borrow().get(&t) {
-            return h;
+        let mut seen = FxHashSet::default();
+        let h = self.holds_from(cx, t, &mut seen);
+        let mut known = self.holds.borrow_mut();
+        match h {
+            true => _ = known.insert(t, true),
+            false => known.extend(seen.into_iter().map(|t| (t, false))),
         }
-        // A cycle through `t` adds nothing to what the rest of the walk finds.
-        self.holds.borrow_mut().insert(t, false);
-        let h = self.holds_uncached(cx, t);
-        self.holds.borrow_mut().insert(t, h);
         h
     }
 
-    fn holds_uncached(&self, cx: &Ctx, t: TyId) -> bool {
-        let any = |ts: &mut dyn Iterator<Item = TyId>| {
+    /// [`Self::holds`], but for what the types in `seen` hold: they are being looked at.
+    fn holds_from(&self, cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+        if let Some(&h) = self.holds.borrow().get(&t) {
+            return h;
+        }
+        seen.insert(t) && self.holds_uncached(cx, t, seen)
+    }
+
+    fn holds_uncached(&self, cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+        let mut any = |ts: &mut dyn Iterator<Item = TyId>| {
             let mut hit = false;
             for x in ts {
-                hit = hit || self.holds(cx, x);
+                hit = hit || self.holds_from(cx, x, seen);
             }
             hit
         };
@@ -204,21 +215,21 @@ impl Replaced {
                 // An object typed as a class may be of any class below it.
                 self.class_hit(cx, *d)
                     || any(&mut a.fields.iter().map(|f| f.ty))
-                    || self.subclass_holds(cx, *d)
+                    || self.subclass_holds(cx, *d, seen)
             }
-            TyKind::Array(x) => self.elem() || self.holds(cx, *x),
+            TyKind::Array(x) => self.elem() || self.holds_from(cx, *x, seen),
             TyKind::Tuple(xs) => self.all || self.fields.tuples || any(&mut xs.iter().copied()),
             TyKind::Option(x, _) | TyKind::Shared(x) | TyKind::Ptr(x) | TyKind::Promise(x, _) => {
-                self.holds(cx, *x)
+                self.holds_from(cx, *x, seen)
             }
-            TyKind::Map(a, b) | TyKind::Result(a, b) => self.holds(cx, *a) || self.holds(cx, *b),
+            TyKind::Map(a, b) | TyKind::Result(a, b) => any(&mut [*a, *b].into_iter()),
             // An interface, `any`, a type parameter or an open type may be anything.
             TyKind::Dyn(..) | TyKind::Param(_) | TyKind::Op(..) => true,
             _ => false,
         }
     }
 
-    fn subclass_holds(&self, cx: &Ctx, d: DefId) -> bool {
+    fn subclass_holds(&self, cx: &Ctx, d: DefId, types: &mut FxHashSet<TyId>) -> bool {
         let mut work: Vec<DefId> = self.below.get(&d).cloned().unwrap_or_default();
         let mut seen = FxHashSet::default();
         while let Some(c) = work.pop() {
@@ -229,7 +240,7 @@ impl Replaced {
                 return true;
             }
             let fields = cx.adt(c).into_iter().flat_map(|a| a.fields.iter());
-            if fields.map(|f| f.ty).any(|t| self.holds(cx, t)) {
+            if fields.map(|f| f.ty).any(|t| self.holds_from(cx, t, types)) {
                 return true;
             }
             work.extend(self.below.get(&c).into_iter().flatten().copied());
