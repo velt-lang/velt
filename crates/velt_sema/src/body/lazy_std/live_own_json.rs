@@ -56,12 +56,20 @@ pub(super) fn own_json_root(cx: &mut Ctx, from: usize) {
 /// [`OWN_TO_JSON`], [`FN_METHODS`] and `STRING_TAG` where they were noted, as lowering keeps the `stdUsed` names
 /// among those called through `any` (`Program::any_call_names`). By units it is the walk of the
 /// program's code that notes them (`units_live_set`), whose state is its own.
-pub(crate) fn program_notes(cx: &Ctx) -> Vec<String> {
-    let walked = cx.units_walk.state.as_ref().map(|w| &w.lazy.live);
-    let lives: Vec<_> = walked.into_iter().chain([&cx.lazy.live]).collect();
+pub(crate) fn program_notes(noted: &[String]) -> Vec<String> {
     [OWN_TO_JSON, FN_METHODS, super::roots::STRING_TAG]
         .into_iter()
-        .filter(|n| lives.iter().any(|l| l.std_noted.contains(*n)))
+        .filter(|n| noted.iter().any(|m| m == n))
         .map(|n| format!("\u{1}{n}"))
         .collect()
+}
+
+/// The names live code notes (`Program::std_noted`), sorted.
+pub(crate) fn all_noted(cx: &Ctx) -> Vec<String> {
+    let walked = cx.units_walk.state.as_ref().map(|w| &w.lazy.live);
+    let lives = walked.into_iter().chain([&cx.lazy.live]);
+    let mut noted: Vec<String> = lives.flat_map(|l| &l.std_noted).cloned().collect();
+    noted.sort_unstable();
+    noted.dedup();
+    noted
 }

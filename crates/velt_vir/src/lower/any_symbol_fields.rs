@@ -15,7 +15,7 @@ use crate::vir::{BinOp, Const, Operand, Rvalue, Ty};
 const FIRST: usize = 4;
 
 /// Before a name among the noted uses ([`FnLower::any_symbol_field`]).
-const ASKED: char = '\u{2}';
+pub(super) const ASKED: char = '\u{2}';
 
 impl Cx<'_> {
     /// The bit of `name`, by its place among the names the pass before asked for; the names

@@ -1,0 +1,26 @@
+// velt-cli (internal): after an install, the compiler compiles what programs use of the installed packages.
+
+import { CLI_VAR } from "../compile/cli_var";
+import { compilerPath } from "../toolchain/compiler";
+import { ownPath } from "../toolchain/own_path";
+import { setEnv } from "velt/process";
+import { spawn } from "velt/process/child";
+
+/**
+ * Has the compiler compile what programs use of this directory's packages into the build cache, in the
+ * background (`velt cache warm-packages --background` returns at once), so that the first build compiles
+ * little more than its own code. Best effort: a failure changes nothing about the install.
+ */
+export async function warmPackages(): Promise<void> {
+  try {
+    setEnv(CLI_VAR, ownPath());
+    const child = spawn(compilerPath(), ["cache", "warm-packages", "--background"], {
+      stdin: "ignore",
+      stdout: "ignore",
+    });
+    await child.wait();
+    child.close();
+  } catch (e) {
+    // The first build compiles it.
+  }
+}

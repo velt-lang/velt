@@ -13,7 +13,7 @@ use crate::lower::{record, Cx};
 const DEPTH: u32 = 4;
 
 /// What stands between the names of definitions in a type's (type_spelling.rs).
-const BETWEEN: &[char] = &[
+pub(super) const BETWEEN: &[char] = &[
     ' ', '<', '>', ',', '(', ')', '[', ']', '{', '}', ';', '|', '?', '=', '#', '@',
 ];
 

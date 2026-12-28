@@ -269,6 +269,7 @@ use velt_common::{Diagnostic, Diagnostics, Span};
 pub fn node_global_names() -> impl Iterator<Item = &'static str> {
     body::expr::NODE_GLOBALS.iter().map(|(n, _)| *n)
 }
+pub use body::expr::made_up::program_is_made_up;
 #[cfg(debug_assertions)]
 pub use check_work::compare_views;
 pub use check_work::{check_work, CheckWork};
@@ -287,7 +288,8 @@ pub(crate) use rounds::FN_SITE_ROUNDS;
 pub use source_module::{Imports, SourceModule, WorkerClass};
 pub use std_load::{EntryFn, LoadFn, Loads, PrebuiltFn, SameFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
-pub use timings::{check_rounds, forget_std_bodies_left, std_bodies, std_bodies_left};
+pub use timings::{check_rounds, executor_reached, forget_std_bodies_left};
+pub use timings::{std_bodies, std_bodies_left};
 pub use type_walk::Walked;
 pub use units::at::{units_auto, units_on_disk, units_say, units_shipped};
 pub use units::at::{
