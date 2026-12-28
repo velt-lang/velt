@@ -262,4 +262,19 @@ impl Ctx<'_> {
             grow(&mut assumed.added_classes, classes);
         }
     }
+
+    /// Of the context a check keeps, copied before the end of its last round: the classes that end
+    /// found ([`take_unasked`]), which the reload counts as known (`assumed`). No body it keeps asked
+    /// about one; an edited one may, and nothing would look at its doubt. (No program is known where
+    /// that gave a wrong answer: each one tried was refused, or asked while running.)
+    pub(crate) fn note_late_classes(&mut self, assumed: &Assumed) {
+        let known = &mut self.object_impls.views.added_classes;
+        grow(known, more_than(known, assumed.added_classes.clone()));
+    }
+
+    /// Does the check of the edited bodies know every class its end counts as known?
+    pub(crate) fn knows_classes(&self, assumed: &Assumed) -> bool {
+        let known = &self.object_impls.views.added_classes;
+        assumed.added_classes.iter().all(|c| known.contains(c))
+    }
 }

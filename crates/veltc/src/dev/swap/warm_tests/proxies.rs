@@ -129,3 +129,35 @@ fn an_edit_that_adds_or_takes_away_a_view_is_the_program_of_a_fresh_check() {
     let warm = warm(&viewed(one), &steps);
     assert!(warm[0], "an edit that keeps the views: {warm:?}");
 }
+
+/// A view that gives one more class a field, where another function, which the edit leaves alone, spread
+/// an instance of that class: it copied the fields the class has.
+#[test]
+fn a_field_for_a_class_another_function_spreads_is_the_program_of_a_fresh_check() {
+    let program = |body: &str| {
+        format!(
+            "class Product {{ name = \"pen\"; price = 2; }}
+class Book {{ name = \"book\"; pages = 90; }}
+interface Noted {{ price: number; note?: string }}
+interface Tagged {{ pages: number; tag?: string }}
+const tracked: any = new Proxy({{ name: \"proxy\" }}, {{}});
+function copied(b: Book): string {{ return JSON.stringify({{ ...b }}); }}
+function shown(b: Book): string {{
+  const p: any = new Product();
+  const n = p as Noted;
+  n.note = \"seen\";
+  {body}
+}}
+function main(): void {{
+  const b = new Book();
+  console.log(shown(b), copied(b), tracked.name);
+}}
+"
+        )
+    };
+    let one = program("return `${p.note}`;");
+    let more = program("return `${p.note} once more`;");
+    let two = program("const a: any = b; (a as Tagged).tag = \"too\"; return `${p.note}`;");
+    let steps = [more, two, one.clone()];
+    assert_eq!(warm(&one, &steps), [true, false, false]);
+}

@@ -568,6 +568,10 @@ pub(crate) fn reanalyze(
     mut assumed: crate::body::lazy_std::Assumed,
 ) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
     let root = cx.root;
+    debug_assert!(
+        cx.knows_classes(&assumed),
+        "ICE: a class with an added field left untold"
+    );
     // The kept context checked the generated code for the instances the code demanded then.
     if let Some(kept) = cx.for_reload.kept_demand.take() {
         if kept != crate::demanded(&mut cx) {
