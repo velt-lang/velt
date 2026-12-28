@@ -116,14 +116,22 @@ set. A debug compiler checks that at the end of every lowering (`lower/boxing/ne
 Counted sets only grow within a lowering, so a type an edit stops needing stays counted until the
 host restarts: a representation the cold build would not pick, with the same behavior. The one
 counted fact that is behavior, whether an `RwLock`'s `read` is exclusive (`lock_exclusive`), is
-never seeded, nor the weak sets it is computed from; a seeded lowering that ends with a
-lock that only a weak or proxy fact makes exclusive is done again without the seed. The types that may hold a
+never seeded; a seeded lowering that ends with a lock that only a weak or proxy fact makes exclusive is
+done again without the seed. What is weak-capable is carried, as the running program's objects are
+so: an edit that drops the last `WeakRef` of a class leaves it so, or, where the program no longer
+loads what releases such objects, is lowered without the seed and restarts. The types that may hold a
 proxy are carried in a program without a lock value: each pass finds the ones that the types of the
 pass before lead to, so a program that proxies its state took three passes and more to find them
 again. A version that makes no proxy any more is lowered without the seed. Also carried is that
 nothing observes the program's `await` steps, which only a whole pass can tell. The same seed
 tells the host whether the running program's values fit the next
 version's code (`CountedSeed::representation_change`, hot-reload.md "Classification").
+
+`velt dev`'s first version starts from the counted types its last whole lowering of the program left in the
+build cache, or the last debug build where there is none: one pass, where a start from nothing takes
+two to four. A restart is such a start too. The entry is `velt dev`'s own, with the limits
+of a build's below: its versions keep every entry of every table for the versions after them, so more
+is counted, and a build that started from that would be larger than one from its own entry.
 
 A debug `velt build` or `velt run` starts from the counted types of the program's last one, kept
 in the build cache (`veltc`'s `driver/last_counted.rs`, `velt_vir::lower_started`), and lowers the
