@@ -96,21 +96,24 @@ impl FnLower<'_, '_> {
 
     /// In the glue of a read through a proxy (`proxy`, untagged) of the member whose name is at `key`,
     /// into `out`: where it is a view of a record as `JSON.parse` makes them, one of its first keys and
-    /// a value of exactly the type `fty`, that value and the return of `hit`. Anything else goes on.
+    /// a value of exactly the type `fty` (a `T` of a `T | null`), that value and the return of `hit`. Anything else goes on.
     pub(super) fn near_read(
         &mut self,
         [proxy, key, out]: [vir::Local; 3],
         fty: TyId,
         hit: Operand,
     ) {
-        let whole = matches!(
-            self.cx.kind(fty),
-            TyKind::Str | TyKind::Float(_) | TyKind::Bool
-        );
-        if !whole || self.cx.boxed(fty) || self.records_viewed().is_none() {
+        // (Of a `T | null`, a value that is a `T`.)
+        let of = match self.cx.kind(fty) {
+            TyKind::Option(of, _) => of,
+            _ => fty,
+        };
+        let kind = self.cx.kind(of);
+        let whole = matches!(kind, TyKind::Str | TyKind::Float(_) | TyKind::Bool);
+        if !whole || self.cx.boxed(of) || self.records_viewed().is_none() {
             return;
         }
-        let Some(table) = self.any_table_of(fty) else {
+        let Some(table) = self.any_table_of(of) else {
             return;
         };
         let other = self.new_block();
@@ -130,16 +133,21 @@ impl FnLower<'_, '_> {
         let desc = Operand::Copy(proj(&held, Proj::Field(1)));
         let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, table));
         self.when(is, other);
-        let vt = self.cx.ty(fty);
+        let vt = self.cx.ty(of);
         let data = self.operand_place(Operand::Copy(proj(&held, Proj::Field(0))), Ty::Ptr);
-        let value = proj(&data, Proj::Deref(vt));
-        let to = self.deref_param(out, fty);
-        if matches!(self.cx.kind(fty), TyKind::Str) {
-            self.cx.note_share(fty);
-            self.str_share_local(value, to);
-        } else {
-            self.assign(to, Rvalue::Use(Operand::Copy(value)));
+        let mut value = proj(&data, Proj::Deref(vt));
+        if matches!(kind, TyKind::Str) {
+            self.cx.note_share(of);
+            let own = Place::local(self.temp(vt));
+            self.str_share_local(value, own.clone());
+            value = own;
         }
+        let mut value = Operand::Copy(value);
+        if of != fty {
+            value = self.some_of(fty, value);
+        }
+        let to = self.deref_param(out, fty);
+        self.assign(to, Rvalue::Use(value));
         self.terminate(Terminator::Return(hit));
         self.switch_to(other);
     }
