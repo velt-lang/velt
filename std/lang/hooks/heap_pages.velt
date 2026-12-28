@@ -149,12 +149,13 @@ function grown(n: u64): u64 {
     ask = n;
   }
   let at = velt_wasm_memory_grow(ask as u32);
-  if (at < 0 && ask > n) {
-    ask = n;
+  while (at < 0) {
+    if (ask <= n) {
+      return 0;
+    }
+    // Near the most the memory may have: half as much, not at once a page for each span to come.
+    ask = ask / 2 < n ? n : ask / 2;
     at = velt_wasm_memory_grow(ask as u32);
-  }
-  if (at < 0) {
-    return 0;
   }
   const run = (at as u64) << PAGE_BITS;
   st(run + 4, ask);

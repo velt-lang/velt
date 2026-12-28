@@ -11,6 +11,9 @@ declare function velt_wasm_atomic_wait32(address: u32, expected: u32, ns: i64): 
 declare function velt_wasm_atomic_notify(address: u32, count: u32): i32;
 declare host("velt:clock") function now(): f64;
 
+/** The looks `seen` takes at the memory's size. */
+const SEEN_TRIES: u32 = 1000;
+
 /**
  * Waits until this thread sees the memory reach `end`. A thread may use memory another one added a
  * moment ago (a value sent to it), and engines tell each thread of the growth at its next check for
@@ -28,7 +31,12 @@ export function seen(end: u64): void {
 
 @noInline
 function awaitSeen(end: u64): void {
-  while ((velt_wasm_memory_size() as u64) * 65536 < end) {
+  // A growth reaches this thread within a turn or two of the loop. An address no memory reaches
+  // is a wild one: the caller goes on, and the engine says where it stops.
+  for (let i: u32 = 0; i < SEEN_TRIES; i++) {
+    if ((velt_wasm_memory_size() as u64) * 65536 >= end) {
+      return;
+    }
     yieldCore();
   }
 }

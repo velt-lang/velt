@@ -6,6 +6,8 @@ import * as loop from "./sched_loop";
 import * as mk from "./sched_make";
 import * as m from "./sched_mem";
 import * as pk from "./sched_park";
+import * as sl from "./sched_sleep";
+import * as sn from "./sched_spin";
 import * as sp from "./sched_spread";
 import * as t from "./sched_task";
 import { flushIdle } from "./stdout";
@@ -13,8 +15,17 @@ import { flushIdle } from "./stdout";
 /** Whether other workers run beside this one: what they change is read atomically. */
 export const SHARED: bool = true;
 
-/** Worker 0 is parked in the host's event loop: its last turn returned from a park. */
-const AWAY = new ThreadLocal<bool>(false);
+/**
+ * When worker 0's last turn returned from a park, which goes on in the host's event loop (0: worker
+ * 0 is not parked there).
+ */
+const AWAY = new ThreadLocal<u64>(0);
+
+/**
+ * What a wake through the host's event loop takes at least, in nanoseconds: no part of the time
+ * that decides whether worker 0 spins before it returns (sched_spin.velt `woke`).
+ */
+const WAY_BACK: u64 = 150000;
 
 /** A step of worker 0 `e`. */
 export function step(e: usize): void {
@@ -28,16 +39,26 @@ export function step(e: usize): void {
 export function back(e: usize): void {
   // From the first turn on: what `velt_main` flushes after it is not the end.
   hostRuns(true);
-  if (AWAY.get()) {
-    AWAY.set(false);
-    m.incOrdered(e + t.E_UNPARKS);
-    pk.resumed(e);
+  const left = AWAY.get();
+  if (left === 0) {
+    return;
+  }
+  AWAY.set(0);
+  m.incOrdered(e + t.E_UNPARKS);
+  const mode = m.ld32(e + t.E_MODE);
+  if (mode !== 0 && mode !== t.M_LAZY && sn.off(e)) {
+    const now = sl.clock();
+    sn.woke(e, (left + WAY_BACK < now ? left + WAY_BACK : now) as usize);
+  }
+  pk.resumed(e);
+  if ((mode & t.M_SPREAD) !== 0) {
+    sp.slept(e, m.ld(e + t.E_NOW) - (left as usize));
   }
 }
 
 /** The turn returns to the host, worker 0 parked there; the other threads go on writing stdout. */
 export function flush(): void {
-  AWAY.set(true);
+  AWAY.set(sl.clock());
   flushIdle();
 }
 

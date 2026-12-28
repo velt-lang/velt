@@ -60,6 +60,12 @@ pub(crate) fn thread_blocks(program: &vir::Program) -> String {
     )
 }
 
+/// Where each thread-local value is in its thread's block ([`thread_blocks`]), in bytes.
+fn thread_places(program: &vir::Program) -> std::collections::BTreeMap<String, usize> {
+    let names = by_symbol(program).into_keys();
+    names.enumerate().map(|(i, name)| (name, i * 8)).collect()
+}
+
 const BASE: &str = "velt_tls_base";
 
 /// The program's thread-local values by the names of their storage.
@@ -134,12 +140,13 @@ impl Emitter<'_> {
     /// The address of `call`'s value in this thread's block ([`thread_blocks`]).
     fn in_thread_block(&mut self, call: TlsCall) -> String {
         let symbol = call.data_symbol();
-        let index = by_symbol(self.program).range(..symbol).count();
+        let program = self.program;
+        let places = (self.intrinsics.thread_places).get_or_insert_with(|| thread_places(program));
+        let at = places[&symbol];
         let base = self.inst(format_args!("load i32, ptr addrspace(1) @{BASE}"));
         let block = self.inst(format_args!("inttoptr i32 {base} to ptr"));
         self.inst(format_args!(
-            "getelementptr inbounds nuw i8, ptr {block}, i32 {}",
-            index * 8
+            "getelementptr inbounds nuw i8, ptr {block}, i32 {at}"
         ))
     }
 }

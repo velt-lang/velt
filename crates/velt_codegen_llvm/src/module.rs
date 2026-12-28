@@ -3,7 +3,7 @@
 //! unit of it (see `units`).
 
 use rustc_hash::FxHashSet;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use velt_vir::vir::{self, Linkage};
@@ -49,14 +49,20 @@ const ALLOCATOR_ATTRS: [(Allocator, &str); 11] = [
     (Allocator::MiZallocAligned, "#18"),
 ];
 
-/// Intrinsic declarations requested while translating functions (deduplicated, sorted).
+/// Intrinsic declarations requested while translating functions (deduplicated, sorted), and what
+/// the functions of a module look up in one table.
 #[derive(Default)]
-pub(crate) struct Intrinsics(BTreeSet<String>);
+pub(crate) struct Intrinsics {
+    declarations: BTreeSet<String>,
+    /// Where each thread-local value is in its thread's block (function/tls.rs), made at
+    /// the first use of one.
+    pub(crate) thread_places: Option<BTreeMap<String, usize>>,
+}
 
 impl Intrinsics {
     /// Record that `declaration` (a full `declare ...` line) is needed.
     pub fn need(&mut self, declaration: String) {
-        self.0.insert(declaration);
+        self.declarations.insert(declaration);
     }
 }
 
@@ -235,7 +241,7 @@ pub(crate) fn emit_unit_capped(
         None if stated => Some(" \"target-features\"=\"+neon\""),
         None => None,
     };
-    for decl in &intrinsics.0 {
+    for decl in &intrinsics.declarations {
         // Or one the catch's definitions declare (`__C_specific_handler`, crate::eh).
         let declared = |n: &str| eh_definitions.lines().any(|l| declared_name(l) == Some(n));
         if declared_name(decl).is_some_and(|n| externs.contains(n) || declared(n)) {

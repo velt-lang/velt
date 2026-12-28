@@ -172,6 +172,14 @@ fn a_hosts_promise_keeps_its_task_on_worker_0() {
     });
 }
 
+/// Another worker awaits a host's promise, or drops it: worker 0 waits for it all the same.
+#[test]
+fn a_hosts_promise_is_awaited_from_another_worker() {
+    check_by("drive.mjs", "host_away", &[2, 4], 10, 0, |_| {
+        "100 600 200 100 100 850 100 600\n".into()
+    });
+}
+
 #[test]
 fn a_host_function_off_worker_0_stops_the_program() {
     check_by("drive.mjs", "off_zero", &[2, 4], 3, 101, |_| {

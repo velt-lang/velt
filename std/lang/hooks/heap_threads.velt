@@ -37,10 +37,15 @@ declare c("c") function __real_memset(dst: Ptr<u8> | null, c: i32, n: usize): Pt
 /** A block of `size` bytes (not 0) aligned to `align` (a power of two); 0 when refused. */
 @inline("always")
 export function blockAlloc(size: u64, align: u64): u64 {
-  if (align > 16) {
-    return takeLarge(size, align);
+  if (align <= 16) {
+    return take(size);
   }
-  return take(size);
+  if (align <= 64) {
+    // A run's first block starts at 64, and a class for a multiple of `align` (a power of two) has
+    // blocks of that size, each a multiple of `align` from the first.
+    return take((size + align - 1) & ~(align - 1));
+  }
+  return takeLarge(size, align);
 }
 
 /** `size` zero bytes (not 0) aligned to `align`; 0 when refused. */
