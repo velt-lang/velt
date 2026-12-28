@@ -1,0 +1,54 @@
+// check: no leaks
+// A pattern takes its object once, also where a default calls what replaces it. What Node prints.
+
+// a default's call, a computed key and a nested default that put another object in the variable
+type O = { a?: number; b: string; c?: { d?: number }; e?: string };
+
+let o: O = { b: "old", c: {} };
+
+function swap(n: number): number {
+  o = { a: 5, b: "new", c: { d: 6 }, e: "e new" };
+  return n;
+}
+
+const { a = swap(1), b, e = "e default" } = o;
+console.log(a, b, e, o.b);
+o = { b: "old", c: {}, e: "e old" };
+const { c: { d = swap(2) } = { d: 0 }, b: b2, e: e2 } = o;
+console.log(d, b2, e2, o.b);
+const holder = { at: { b: "old", x: 1 } as { a?: number; b: string; x: number } };
+
+function swapIn(): number {
+  holder.at = { a: 1, b: "new", x: 2 };
+  return 3;
+}
+
+const { a: a4 = swapIn(), b: b4, ...rest } = holder.at;
+console.log(a4, b4, rest.x, holder.at.b);
+let list = [
+  { a: undefined as (number | undefined), b: "l old" },
+  { a: 1, b: "m old" },
+];
+
+function swapList(): number {
+  list = [
+    { a: 7, b: "l new" },
+    { a: 8, b: "m new" },
+  ];
+  return 4;
+}
+
+const [{ a: a5 = swapList(), b: b5 }, { b: b6 }] = list;
+console.log(a5, b5, b6, list[0].b);
+
+function inside(): string {
+  let p = { a: undefined as (number | undefined), b: "p old" };
+  const put = () => {
+    p = { a: 1, b: "p new" };
+    return 9;
+  };
+  const { a = put(), b } = p;
+  return `${a} ${b} ${p.b}`;
+}
+
+console.log(inside());

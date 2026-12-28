@@ -19,7 +19,7 @@
 //!   [`Views::extended`](crate::object_view_demand::Views)); no write names one of another object,
 //!   a class instance say. An object that has none of the type's fields is a view only where the
 //!   program writes one of them, and one that lacks a field that isn't optional only where it
-//!   writes that one (#5159);
+//!   writes that one (#5159), there or where the object gets it before the cast ([`elsewhere`]);
 //! - of a type that holds the object's among others (a `string` for an `"a" | "b"` too), where a
 //!   copy could be told from the object (view_refusal/wide.rs).
 //!
@@ -70,6 +70,7 @@ mod added;
 mod assumed;
 pub(crate) mod early;
 pub(crate) mod early_fills;
+mod elsewhere;
 mod frozen;
 mod index;
 mod known;
@@ -286,6 +287,7 @@ impl Ctx<'_> {
             for t in deferred {
                 casts_of.entry(t).or_default().push(None);
             }
+            known.note_casts(self, &casts, &casts_of);
             for &t in &casts {
                 let from = casts_of.get(&t).map_or(&[][..], Vec::as_slice);
                 let may = match every {
@@ -294,7 +296,7 @@ impl Ctx<'_> {
                 };
                 crate::check_work::add_view_pairs(may.len());
                 for s in may.into_iter().map(|i| sources[i]) {
-                    match self.adding_pair((s, t), from, &mut made, &mut known) {
+                    match self.adding_pair((s, t), from, &mut made, (&uses, &mut known)) {
                         Some(false) => continue,
                         Some(true) => _ = unmade.insert((s, t)),
                         None => {}
@@ -339,6 +341,8 @@ impl Ctx<'_> {
         let mut known = known.into_inner();
         crate::check_work::add_view_pairs(pairs.len());
         let mut found: FxHashSet<(TyId, TyId)> = FxHashSet::default();
+        // Those of `Ctx::got_elsewhere`, which no cast makes: what the casts to the type are of says nothing.
+        let mut got: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         let mut out: Vec<(TyId, TyId)> = vec![];
         let mut all = true;
         let mut next = 0;
@@ -370,12 +374,12 @@ impl Ctx<'_> {
                         && converted.contains(&s)
                         && !written.contains(&(s, t));
                     let of = casts_of.get(&t).map_or(&[][..], Vec::as_slice);
-                    asked && cx.adding_pair((s, t), of, &mut made, known) == Some(true)
+                    asked && cx.adding_pair((s, t), of, &mut made, (&uses, known)) == Some(true)
                 }
             };
             let may = from
                 && self.view_object(t)
-                && !unmade(self, &mut known)
+                && (got.contains(&(s, t)) || !unmade(self, &mut known))
                 && !self.may_hold_frozen(s, &mut known)
                 && !self.may_hold_frozen(t, &mut known);
             // (Told already, where it is of a record of `any`, which holds objects of any type.)
@@ -398,6 +402,16 @@ impl Ctx<'_> {
                 let mut seen: Vec<_> = seen.into_iter().collect();
                 seen.sort_unstable();
                 self.within_records((s, t), &seen, &mut known, &mut pairs);
+                for m in self.held_as_any(&seen, &mut known) {
+                    let may = match every {
+                        true => (0..sources.len()).collect(),
+                        false => index.fitting(self, m, (&uses, &mut known)),
+                    };
+                    let may = may.into_iter().map(|i| sources[i]);
+                    let more = self.got_elsewhere(may, m, (&uses, &mut known));
+                    got.extend(more.iter().map(|p| (self.view_core(p.0), p.1)));
+                    pairs.extend(more);
+                }
                 out.extend(seen.into_iter().filter(|p| found.insert(*p)));
             } else {
                 all &= !getter;
@@ -432,7 +446,7 @@ impl Ctx<'_> {
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
         let held = known.fields_of(self, from).unwrap_or_default();
-        if !self.adds_written(&fits, to, (uses, &mut *known)) {
+        if !self.adds_written(&fits, (from, to), (uses, &mut *known)) {
             return false;
         }
         // `Object.assign` lists the type's fields, where Node lists the object's own keys, a
@@ -570,7 +584,11 @@ impl Ctx<'_> {
                         self.getter_alone(from, &name) || self.readonly_field(from, &name);
                     let fit = match self.view_fit((h, o), (w, optional)) {
                         Some(fit) => fit,
-                        None if wide && (optional || !o) => Fit::Wide(self.wide_fit(h, w, known)?),
+                        // A field that always is there and may hold `undefined`
+                        // (`constructor(public p?: T)`) is as one that may be absent.
+                        None if wide && (optional || !o && !self.undefined_option(h)) => {
+                            Fit::Wide(self.wide_fit(h, w, known)?)
+                        }
                         None if wide => self.present_fit(h, w, known)?,
                         None => Fit::Wide(self.open_lists(h, w, known)?),
                     };

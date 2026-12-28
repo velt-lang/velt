@@ -21,6 +21,24 @@ fn python() -> Option<&'static str> {
 }
 
 #[test]
+fn a_warm_build_may_have_no_functions_to_optimize() {
+    let Some(python) = python() else {
+        assert!(std::env::var_os("CI").is_none(), "no Python 3");
+        return;
+    };
+    let out = Command::new(python)
+        .arg("-B")
+        .arg(script().with_file_name("yardstick_test.py"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
 fn the_report_sets_every_measured_row_against_its_target_and_no_target_fails_the_run() {
     let Some(python) = python() else {
         assert!(

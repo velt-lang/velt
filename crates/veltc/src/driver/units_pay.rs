@@ -134,7 +134,9 @@ fn little(scope: &CheckScope, note: &Note, loaded: &Loaded) -> Option<String> {
 
 /// Why the unit can't serve `loaded`, if so.
 fn not_served(loaded: &Loaded) -> Option<String> {
-    velt_sema::may_have_error_message_getters(&loaded.modules)
+    let getters = || velt_sema::may_have_error_message_getters(&loaded.modules);
+    let any = bodies::own_uses(loaded).message_getter;
+    (any && *loaded.own.error_getters.get_or_init(getters))
         .then(|| "it has `get message()` on a class extending `Error`".to_string())
 }
 
@@ -581,21 +583,7 @@ impl Rounds {
 /// is most of what a build saves by the unit. One without reaches less of std, unless something else
 /// tells that it does not ([`bodies`]).
 pub(super) fn runs_tasks(loaded: &Loaded) -> bool {
-    use velt_syntax::ast;
-    struct Tasks(bool);
-    impl<'a> velt_syntax::visit::Visit<'a> for Tasks {
-        fn function(&mut self, sig: &'a ast::FnSig, _: &'a ast::Block) {
-            self.0 |= sig.is_async;
-        }
-        fn expr(&mut self, e: &'a ast::Expr) {
-            self.0 |= matches!(e.kind, ast::ExprKind::Arrow { is_async: true, .. });
-        }
-    }
-    (loaded.modules.iter().filter(|m| !m.is_std)).any(|m| {
-        let mut tasks = Tasks(false);
-        velt_syntax::visit::walk_module(&m.ast, &mut tasks);
-        tasks.0
-    })
+    bodies::own_uses(loaded).tasks
 }
 
 #[cfg(test)]

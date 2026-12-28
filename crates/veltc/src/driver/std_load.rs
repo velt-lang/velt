@@ -40,7 +40,9 @@ pub(super) fn load_options<'a>(
         demand_executor: !scope.eager_std && std::env::var_os("VELT_CHECK_ALL_STD").is_none(),
         preload: &scope.preload,
         refuse_out_of_rule: true,
-        std_skeletons: scope.std_stubs && !generator_build,
+        // A linked generator host outside std can take the same declarations from the
+        // unit as any other program. Std's own virtual host never has std stubs.
+        std_skeletons: scope.std_stubs,
         // A check by units keeps std's declarations, bodies included, in std's unit, which a
         // later check by units checks again (its glue): they must be whole there.
         full_std_bodies: scope.units,
