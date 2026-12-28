@@ -57,16 +57,22 @@ pub(super) fn write(dir: &Path, files: &[(&str, &str)]) {
     }
 }
 
-/// The files of `dir` (not its subdirectories), by name, the root `main.velt` first.
+/// The source files of `dir` and of the packages in it, by their path there, the root `main.velt`
+/// first.
 pub(super) fn sources(dir: &Path) -> Vec<(String, String)> {
-    let mut files: Vec<(String, String)> = (std::fs::read_dir(dir).expect("a directory"))
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_file())
-        .filter_map(|p| {
-            let name = p.file_name()?.to_string_lossy().to_string();
-            Some((name, std::fs::read_to_string(&p).ok()?))
-        })
-        .collect();
+    let (mut files, mut dirs) = (vec![], vec![dir.to_path_buf()]);
+    while let Some(d) = dirs.pop() {
+        for p in std::fs::read_dir(d).expect("a directory") {
+            let p = p.expect("an entry").path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|e| e == "velt") {
+                let name = p.strip_prefix(dir).expect("in it").to_string_lossy();
+                let text = std::fs::read_to_string(&p).expect("a source file");
+                files.push((name.replace('\\', "/"), text));
+            }
+        }
+    }
     files.sort_by_key(|(name, _)| (name != "main.velt", name.clone()));
     files
 }
