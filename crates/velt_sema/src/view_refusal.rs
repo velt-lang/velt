@@ -148,7 +148,7 @@ impl Ctx<'_> {
         let mut widened = more_than(&assumed.widened, unfit);
         self.keep_literal_names(&mut widened);
         let roomier = !widened.is_empty();
-        let tests = self.tested_writes(&widened);
+        let tests = self.tested_writes();
         let tests = more_than(&assumed.view_tests, tests);
         if views_on && all && !accepted.is_empty() && !extends && tests.is_empty() && !roomier {
             classes = early::take_unasked(self, assumed, classes);

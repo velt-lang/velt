@@ -124,7 +124,8 @@ impl Tested {
     pub(super) fn unfit_names(&self, cx: &Ctx) -> Vec<String> {
         let mut out = vec![];
         for (from, name) in &self.unfit {
-            if cx.of_literal(*from) && !self.tags.contains(name) && !out.contains(name) {
+            let plain = cx.view_object(*from) && !cx.view_class(*from) && !cx.literal_struct(*from);
+            if plain && !self.tags.contains(name) && !out.contains(name) {
                 out.push(name.clone());
             }
         }
@@ -301,14 +302,11 @@ impl Ctx<'_> {
     }
 
     /// The writes that views test, each by its type as shown and its field's name: a type may have
-    /// another number in the next round. None of a tag, which takes any, nor of a field of an object
-    /// literal that the next round gives room for anything (`roomy`), which takes the write then.
-    pub(super) fn tested_writes(&mut self, roomy: &[String]) -> Vec<String> {
+    /// another number in the next round. None of a tag, which takes any. One of a field that the next
+    /// round gives room for anything is among them: an object of std's, or of a class, gets none.
+    pub(super) fn tested_writes(&mut self) -> Vec<String> {
         let mut out: Vec<String> = vec![];
         for (s, t, name) in self.object_impls.views.tested.clone() {
-            if roomy.contains(&name) && self.of_literal(s) {
-                continue;
-            }
             let field = |cx: &mut Self, t: TyId| {
                 let fields = cx.view_fields(t).unwrap_or_default();
                 fields.iter().find(|f| f.0 == name).map(|f| f.1)
@@ -325,11 +323,6 @@ impl Ctx<'_> {
         out.sort_unstable();
         out.dedup();
         out
-    }
-
-    /// Is an object of type `t` a plain one, whose fields a literal gives it?
-    fn of_literal(&self, t: TyId) -> bool {
-        self.view_object(t) && !self.view_class(t) && !self.literal_struct(t)
     }
 
     /// The key of a write to field `name` of a value of type `t` (`Self::tested_writes`).
