@@ -163,7 +163,7 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
         u.name_again(cx, &hidden);
         uses.push((d, u));
     }
-    let of_std = cx.units_stage == Stage::Std;
+    let of_std = cx.makes_unit();
     for &d in &fns {
         let std = cx.modules[cx.fn_info(d).module].is_std;
         let Some(hir::Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {

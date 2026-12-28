@@ -12,6 +12,8 @@
 //! span of the function behind the value, so the next check turns the reads off in that
 //! function only, and the program's other reads keep their errors.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use velt_common::Span;
 use velt_syntax::ast;
 
@@ -103,86 +105,12 @@ impl FnCx<'_, '_> {
         if !self.program_makes_proxies() {
             return 0;
         }
-        {
-            #[derive(Default)]
-            struct Find<'a> {
-                handlers: Vec<&'a ast::Expr>,
-                inits: rustc_hash::FxHashMap<&'a str, Vec<&'a ast::Expr>>,
-            }
-            impl<'a> velt_syntax::visit::Visit<'a> for Find<'a> {
-                fn expr(&mut self, e: &'a ast::Expr) {
-                    // `h.get = …`, `h[k] = …`: `h` may get a trap after its declaration.
-                    // `h = …` holds what it assigns, as a declaration does (`h ??= …` too:
-                    // the assignment itself is no object literal, so it may hold a trap).
-                    if let ast::ExprKind::Assign { op, target, value } = &e.kind {
-                        match &target.kind {
-                            ast::ExprKind::Member { object, .. }
-                            | ast::ExprKind::Index { object, .. } => {
-                                if let ast::ExprKind::Ident(n) = &object.kind {
-                                    self.inits.entry(n.name.as_str()).or_default().push(e);
-                                }
-                            }
-                            ast::ExprKind::Ident(n) => {
-                                let held = if op.is_none() { value.as_ref() } else { e };
-                                self.inits.entry(n.name.as_str()).or_default().push(held);
-                            }
-                            // `[h] = …`, `({ h } = …)`: every name the pattern writes may
-                            // hold a trap.
-                            _ => {
-                                #[derive(Default)]
-                                struct Written<'a>(Vec<&'a str>);
-                                impl<'a> velt_syntax::visit::Visit<'a> for Written<'a> {
-                                    fn expr(&mut self, e: &'a ast::Expr) {
-                                        match &e.kind {
-                                            ast::ExprKind::Ident(n) => self.0.push(&n.name),
-                                            ast::ExprKind::Object(props) => {
-                                                for p in props {
-                                                    if let ast::ObjectProp::Shorthand(k) = p {
-                                                        self.0.push(&k.name);
-                                                    }
-                                                }
-                                            }
-                                            _ => {}
-                                        }
-                                    }
-                                }
-                                let mut w = Written::default();
-                                velt_syntax::visit::walk_expr(target, &mut w);
-                                for n in w.0 {
-                                    self.inits.entry(n).or_default().push(e);
-                                }
-                            }
-                        }
-                    }
-                    if let ast::ExprKind::New { class, args } = &e.kind {
-                        if let ast::TypeExprKind::Named { path, .. } = &class.kind {
-                            if path.len() == 1 && path[0].name == "Proxy" {
-                                // No handler written: one passed on (`new Proxy(...args)`).
-                                match args.get(1) {
-                                    Some(h) => self.handlers.push(h),
-                                    None => self.handlers.push(e),
-                                }
-                            }
-                        }
-                    }
-                }
-                fn var_decl(&mut self, v: &'a ast::VarDecl) {
-                    if let (ast::PatternKind::Ident(n), Some(init)) = (&v.pattern.kind, &v.init) {
-                        self.inits.entry(n.name.as_str()).or_default().push(init);
-                    }
-                }
-            }
-            let mut f = Find::default();
-            for m in self.cx.modules.iter().filter(|m| !m.is_std) {
-                velt_syntax::visit::walk_module(&m.ast, &mut f);
-            }
-            let may = |t: &str| f.handlers.iter().any(|h| may_trap(h, t, &f.inits));
-            let bit = |(i, t): (usize, &&str)| u16::from(may(t)) << i;
-            let traps: u16 = TRAPS.iter().enumerate().map(bit).sum();
-            let refuses = |t: &str| f.handlers.iter().any(|h| may_refuse(h, t, &f.inits));
-            let refused = |(i, t): (usize, &&str)| u16::from(refuses(t)) << (TRAPS.len() + i);
-            traps | REFUSING.iter().enumerate().map(refused).sum::<u16>()
+        let mut found = Handlers::default();
+        for m in self.cx.modules.iter().filter(|m| !m.is_std) {
+            velt_syntax::visit::walk_module(&m.ast, &mut found);
         }
+        let all = |bits, h: &&ast::Expr| bits | traps_of(h, &found.inits);
+        found.handlers.iter().fold(0, all)
     }
 
     /// Function value `h` refused where a function type allows what it throws: the function
@@ -270,6 +198,137 @@ impl FnCx<'_, '_> {
     }
 }
 
+/// The handlers of the proxies some code makes.
+#[derive(Default)]
+struct Handlers<'a> {
+    handlers: Vec<&'a ast::Expr>,
+    /// What each name is given, a handler's among them.
+    inits: Inits<'a>,
+}
+
+type Inits<'a> = rustc_hash::FxHashMap<&'a str, Vec<&'a ast::Expr>>;
+
+impl<'a> velt_syntax::visit::Visit<'a> for Handlers<'a> {
+    fn expr(&mut self, e: &'a ast::Expr) {
+        // `h.get = …`, `h[k] = …`: `h` may get a trap after its declaration.
+        // `h = …` holds what it assigns, as a declaration does (`h ??= …` too:
+        // the assignment itself is no object literal, so it may hold a trap).
+        if let ast::ExprKind::Assign { op, target, value } = &e.kind {
+            match &target.kind {
+                ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. } => {
+                    if let ast::ExprKind::Ident(n) = &object.kind {
+                        self.inits.entry(n.name.as_str()).or_default().push(e);
+                    }
+                }
+                ast::ExprKind::Ident(n) => {
+                    let held = if op.is_none() { value.as_ref() } else { e };
+                    self.inits.entry(n.name.as_str()).or_default().push(held);
+                }
+                // `[h] = …`, `({ h } = …)`: every name the pattern writes may
+                // hold a trap.
+                _ => {
+                    #[derive(Default)]
+                    struct Written<'a>(Vec<&'a str>);
+                    impl<'a> velt_syntax::visit::Visit<'a> for Written<'a> {
+                        fn expr(&mut self, e: &'a ast::Expr) {
+                            match &e.kind {
+                                ast::ExprKind::Ident(n) => self.0.push(&n.name),
+                                ast::ExprKind::Object(props) => {
+                                    for p in props {
+                                        if let ast::ObjectProp::Shorthand(k) = p {
+                                            self.0.push(&k.name);
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    let mut w = Written::default();
+                    velt_syntax::visit::walk_expr(target, &mut w);
+                    for n in w.0 {
+                        self.inits.entry(n).or_default().push(e);
+                    }
+                }
+            }
+        }
+        if let ast::ExprKind::New { class, args } = &e.kind {
+            if let ast::TypeExprKind::Named { path, .. } = &class.kind {
+                if path.len() == 1 && path[0].name == "Proxy" {
+                    // No handler written: one passed on (`new Proxy(...args)`).
+                    match args.get(1) {
+                        Some(h) => self.handlers.push(h),
+                        None => self.handlers.push(e),
+                    }
+                }
+            }
+        }
+    }
+    fn var_decl(&mut self, v: &'a ast::VarDecl) {
+        if let (ast::PatternKind::Ident(n), Some(init)) = (&v.pattern.kind, &v.init) {
+            self.inits.entry(n.name.as_str()).or_default().push(init);
+        }
+    }
+}
+
+/// The bits of [`TRAPS`] and [`REFUSING`] for handler `h` (`FnCx::find_traps`).
+fn traps_of(h: &ast::Expr, inits: &Inits) -> u16 {
+    let may = |(i, t): (usize, &&str)| u16::from(may_trap(h, t, inits)) << i;
+    let refuses = |(i, t): (usize, &&str)| u16::from(may_refuse(h, t, inits)) << (TRAPS.len() + i);
+    let traps: u16 = TRAPS.iter().enumerate().map(may).sum();
+    traps | REFUSING.iter().enumerate().map(refuses).sum::<u16>()
+}
+
+/// What a module's code tells of the traps on its own ([`Self::of_all`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ModuleTraps {
+    /// Of the handlers it writes out where it makes the proxy.
+    own: u16,
+    /// The names of the others.
+    named: BTreeSet<String>,
+    /// What each name is given may have.
+    inits: BTreeMap<String, u16>,
+}
+
+impl ModuleTraps {
+    pub(crate) fn of(m: &ast::Module) -> ModuleTraps {
+        let mut found = Handlers::default();
+        velt_syntax::visit::walk_module(m, &mut found);
+        let none = Inits::default();
+        let mut out = ModuleTraps::default();
+        for mut h in found.handlers {
+            while let ast::ExprKind::Paren(x) = &h.kind {
+                h = x;
+            }
+            match &h.kind {
+                ast::ExprKind::Ident(n) => drop(out.named.insert(n.name.to_string())),
+                _ => out.own |= traps_of(h, &none),
+            }
+        }
+        for (name, given) in found.inits {
+            // As `may_trap` takes a name's.
+            let of = |x: &&ast::Expr| match &x.kind {
+                ast::ExprKind::Object(_) => traps_of(x, &none),
+                _ => ANY_TRAP,
+            };
+            let bits = given.iter().map(of).fold(0, |all, b| all | b);
+            out.inits.insert(name.to_string(), bits);
+        }
+        out
+    }
+
+    /// `FnCx::find_traps` of a program of these modules.
+    pub(crate) fn of_all<'a>(all: impl Iterator<Item = &'a ModuleTraps> + Clone) -> u16 {
+        let given = |name: &String| {
+            let of = all.clone().filter_map(|m| m.inits.get(name));
+            of.copied().reduce(|a, b| a | b).unwrap_or(ANY_TRAP)
+        };
+        (all.clone())
+            .flat_map(|m| m.named.iter().map(given).chain([m.own]))
+            .fold(0, |all, b| all | b)
+    }
+}
+
 /// `h` without the conversions that keep its value (`Upcast`, `Cast`).
 fn unconverted(mut h: &hir::Expr) -> &hir::Expr {
     while let hir::ExprKind::Upcast(x) | hir::ExprKind::Cast(x) = &h.kind {
@@ -277,6 +336,9 @@ fn unconverted(mut h: &hir::Expr) -> &hir::Expr {
     }
     h
 }
+
+/// The bits of [`traps_of`] for a handler of which nothing is known.
+const ANY_TRAP: u16 = (1 << (TRAPS.len() + REFUSING.len())) - 1;
 
 /// The traps an operation on a record or a typed proxy runs.
 const TRAPS: [&str; 7] = [

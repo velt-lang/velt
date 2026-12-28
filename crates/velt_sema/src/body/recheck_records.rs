@@ -22,6 +22,36 @@ pub(crate) struct BodyRecord {
     checked: Checked,
 }
 
+/// The records of a kept check's bodies, by what each is the body of. Copies of the context share
+/// those there were when it was kept ([`Records::share`]).
+#[derive(Clone, Default)]
+pub(crate) struct Records {
+    shared: std::rc::Rc<rustc_hash::FxHashMap<DefId, BodyRecord>>,
+    since: rustc_hash::FxHashMap<DefId, BodyRecord>,
+}
+
+impl Records {
+    pub(crate) fn get(&self, d: &DefId) -> Option<&BodyRecord> {
+        self.since.get(d).or_else(|| self.shared.get(d))
+    }
+
+    fn insert(&mut self, d: DefId, record: BodyRecord) {
+        self.since.insert(d, record);
+    }
+
+    /// Copies made from here on share the records there are.
+    pub(crate) fn share(&mut self) {
+        if self.since.is_empty() {
+            return;
+        }
+        let mut all = std::mem::take(&mut self.since);
+        for (d, r) in self.shared.iter() {
+            all.entry(*d).or_insert_with(|| r.clone());
+        }
+        self.shared = std::rc::Rc::new(all);
+    }
+}
+
 /// Records the bodies and constants in `node`, which is about to be written out into the lists of
 /// `cx`, when the context records bodies (`Ctx::body_records`).
 pub(super) fn record(cx: &mut Ctx, node: &Node) {

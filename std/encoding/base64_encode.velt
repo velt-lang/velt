@@ -1,0 +1,78 @@
+// velt/encoding (internal): the two Base64 alphabets. Encoding a byte array needs no decoder.
+
+import { STD_DIGITS, URL_DIGITS } from "velt/encoding/tables";
+import { arraySetLen, arrayWithCapacity } from "velt/lang/intrinsics";
+import { utf8Bytes } from "velt/lang/bytes/encodings";
+import { asciiText } from "velt/lang/bytes/utf8_text";
+
+/** `=` */
+export const PAD: u8 = 61;
+
+/** Standard Base64 (`+/` alphabet) with `=` padding. */
+export function base64Encode(data: u8[]): string {
+  return encode64(data, false, true);
+}
+
+/** URL-safe Base64 (`-_` alphabet, RFC 4648 §5) without padding. */
+export function base64UrlEncode(data: u8[]): string {
+  return encode64(data, true, false);
+}
+
+/** Base64 of the UTF-8 bytes of `s`. */
+export function base64EncodeString(s: string): string {
+  return encode64(utf8Bytes(s), false, true);
+}
+
+function encode64(data: u8[], url: bool, pad: bool): string {
+  const n = data.length;
+  const rest = n % 3;
+  const full = n - rest;
+  let size = full / 3 * 4;
+  if (rest > 0) {
+    size += pad ? 4 : rest + 1;
+  }
+  // Sized once and written by index: no growth check per character.
+  const out = unfilled(size);
+  let o: usize = 0;
+  for (let i: usize = 0; i < full; i += 3) {
+    const t = ((data[i] as u32) << 16) | ((data[i + 1] as u32) << 8) | (data[i + 2] as u32);
+    out[o] = digit(t >> 18, url);
+    out[o + 1] = digit((t >> 12) & 63, url);
+    out[o + 2] = digit((t >> 6) & 63, url);
+    out[o + 3] = digit(t & 63, url);
+    o += 4;
+  }
+  if (rest > 0) {
+    let t = (data[full] as u32) << 16;
+    if (rest == 2) {
+      t = t | ((data[full + 1] as u32) << 8);
+    }
+    out[o] = digit(t >> 18, url);
+    out[o + 1] = digit((t >> 12) & 63, url);
+    if (rest == 2) {
+      out[o + 2] = digit((t >> 6) & 63, url);
+      if (pad) {
+        out[o + 3] = PAD;
+      }
+    } else if (pad) {
+      out[o + 2] = PAD;
+      out[o + 3] = PAD;
+    }
+  }
+  return asciiText(out);
+}
+
+/**
+ * `n` bytes that are not set to anything: each caller writes every one of them before it returns
+ * the array, and throws it away otherwise. Cheaper than `Buffer.alloc`, which zeroes them first.
+ */
+export function unfilled(n: usize): u8[] {
+  const out: u8[] = arrayWithCapacity(n);
+  arraySetLen(out, n);
+  return out;
+}
+
+// The digit for 6-bit value `v`.
+function digit(v: u32, url: bool): u8 {
+  return url ? URL_DIGITS[v as usize] : STD_DIGITS[v as usize];
+}

@@ -15,6 +15,8 @@ use crate::hir::DefId;
 /// What of the program (or, in the unit's own stage, of the packages) the unit's bodies don't
 /// know, the first there is, after the rounds that ended in `cx` with `assumed`.
 pub(crate) fn unknown_to_packages(cx: &Ctx, assumed: &Assumed) -> Option<&'static str> {
+    // Of the packages alone, also over std's finished unit.
+    let no_program = cx.units_stage != Stage::App || cx.makes_unit();
     // What the rounds found that bodies are checked otherwise for: the next stage and the program
     // that takes the unit from disk begin without it.
     let found = assumed
@@ -22,30 +24,25 @@ pub(crate) fn unknown_to_packages(cx: &Ctx, assumed: &Assumed) -> Option<&'stati
         .or_else(|| cx.fn_sites.seeds.changes_bodies())
         .or_else(|| (!cx.union_views.assumed.is_empty()).then_some("sees unions as others"));
     // The calls of `gpuCode` are numbered in the whole program, and its functions checked together.
-    let found = found.or_else(|| {
-        (cx.units_stage != Stage::App && cx.gpu.used())
-            .then_some("has functions for the graphics card")
-    });
+    let found = found
+        .or_else(|| (no_program && cx.gpu.used()).then_some("has functions for the graphics card"));
     // Their types are found when the program's bodies are checked, which starts over with them: in a
     // finished unit such a field has none.
     let found = found.or_else(|| {
-        let open = cx.units_stage != Stage::App && crate::field_inference::any_pending(cx);
+        let open = no_program && crate::field_inference::any_pending(cx);
         open.then_some("has fields without a written type")
     });
     let found = found.or_else(|| {
-        (cx.units_stage != Stage::App && cx.added_keys.writes())
-            .then_some("gives an object a key its type lacks")
+        (no_program && cx.added_keys.writes()).then_some("gives an object a key its type lacks")
     });
     // Which keys a type lacks its objects have is told by the program's own code.
     let found = found.or_else(|| {
-        (cx.units_stage != Stage::App && cx.kept_lists.spreads())
-            .then_some("spreads an object into an element")
+        (no_program && cx.kept_lists.spreads()).then_some("spreads an object into an element")
     });
     let found = found.or_else(|| {
-        (cx.units_stage != Stage::App && cx.whole.hides())
-            .then_some("copies an object whose type hides keys")
+        (no_program && cx.whole.hides()).then_some("copies an object whose type hides keys")
     });
-    if found.is_some() || cx.units_stage != Stage::App {
+    if found.is_some() || no_program {
         return found;
     }
     if cx.loads_adt("Proxy") {

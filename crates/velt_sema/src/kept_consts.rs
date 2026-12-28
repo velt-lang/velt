@@ -51,6 +51,8 @@ pub(crate) struct ForFns {
     pub kept: Vec<DefId>,
     /// The parameters only called (`crate::called_params`), found on first use.
     pub called: Option<FxHashSet<velt_common::Span>>,
+    /// Those of any function that were asked about (`crate::source_answers::ask_again`).
+    pub asked: FxHashSet<velt_common::Span>,
 }
 
 /// [`keep`] for a use of a function that is a part of `d` as a value (`body/expr/per_use.rs`): the
