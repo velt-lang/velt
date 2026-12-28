@@ -48,7 +48,9 @@ pub(crate) struct MadeAgain {
     /// began.
     pub(super) views_before: FxHashMap<DefId, usize>,
     /// The functions listing an object's keys (`expr/kept_lists.rs`) the bodies were the first to
-    /// need: those made again where they are, and those that stay as they are, written by now.
+    /// need: those made again where they are (one that isn't is no longer called by them; where
+    /// another body calls it, the edit is refused, `once_done::no_orphans`), and those that stay as
+    /// they are, written by now.
     lists: Vec<DefId>,
     written_lists: Vec<DefId>,
     /// Why the bodies can't be checked again here: an interface came out other than it was.
@@ -246,6 +248,9 @@ impl Ctx<'_> {
                     .position(|d| self.try_fn(*d).is_some_and(|m| m.name == f.name))?;
                 Some(self.rec.again.taken.methods.remove(at))
             }
+            // (Two that agree in these are one: of one type the values' list and the entries' differ,
+            // a list of `V` and one of pairs with a `V` in them, and `<open>`'s other property
+            // follows from the type of its values.)
             DefInfo::Fn(f) => {
                 let same = |d: &DefId| {
                     self.try_fn(*d).is_some_and(|g| {

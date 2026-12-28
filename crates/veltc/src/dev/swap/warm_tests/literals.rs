@@ -3,7 +3,7 @@
 //! build.
 
 use super::bodies::{gallery, gallery_with};
-use super::differential::{Differential, Reload};
+use super::differential::{refused, Differential, Reload};
 use super::golden;
 
 /// `src` with each of `edits` made on top of the one before, reloaded; how many were taken as
@@ -217,8 +217,10 @@ export function last(xs: number[]): number {{ return xs[2]; }}
         ("Links: ", "Where to go: "),
         ("wide(12)", "wide(9)"),
         ("console.log(wide(9));", "console.log(wide(9), \"more\");"),
+        ("<span {...attrs}>", "<span class={attrs.class}>"),
+        ("<span class={attrs.class}>", "<span {...attrs}>"),
     ];
-    for (attrs, warm) in [(plain, 4), (more, 2)] {
+    for (attrs, warm) in [(plain, 6), (more, 2)] {
         let mut now = app(attrs);
         let mut d = gallery(&now);
         for (from, to) in &edits[..warm] {
@@ -227,8 +229,31 @@ export function last(xs: number[]): number {{ return xs[2]; }}
             let before = d.literals;
             let out = d.reload(&[("buttons.velt", &now)]);
             assert!(matches!(out, Reload::Warm), "{attrs} {to}: {out:?}");
-            assert_eq!(d.literals > before, !to.contains("more"), "{attrs} {to}");
+            let literals = !to.contains("more") && !to.contains("<span");
+            assert_eq!(d.literals > before, literals, "{attrs} {to}");
         }
+    }
+}
+
+/// The one body with such a spread without it, and with it again: the program then has less or more of
+/// std, so each is refused, or is the cold program (`Differential`).
+#[test]
+fn a_spread_into_an_element_goes_and_comes_back() {
+    let app = "import { component } from \"kit\";
+type Attrs = { class?: string; title?: string };
+export const Buttons = component(({ signal }) => {
+  const count = signal(1);
+  const attrs: Attrs = { class: \"a\" };
+  return () => <p {...attrs}>{count.value} clicks</p>;
+});
+export const Links = component(({ signal, name }) => () => <span>{name}</span>);
+export function last(xs: number[]): number { return xs[2]; }
+";
+    let mut d = gallery(app);
+    let without = app.replace("<p {...attrs}>", "<p class={attrs.class}>");
+    for now in [&without, app, &without] {
+        let out = d.reload(&[("buttons.velt", now)]);
+        refused(&[out], "the edit ");
     }
 }
 
