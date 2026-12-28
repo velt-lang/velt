@@ -323,7 +323,7 @@ the time of the code alone, not of the front end.
   sources once more, cold, while the program runs. That keeps a check as every cold build does. Before
   anything of the running version is touched the two are compared by content
   (`velt_codegen_cl/src/dev/alike.rs`): the code of every function that is reached, with the tables it uses,
-  its lines and the places it names, the module state, the counted types, the closures' numbers and the
+  its lines, the counted types, the closures' numbers and the
   hook library. The *same*: the next save goes on from it. *Other sources* were read: a file was saved
   meanwhile, and the host tells the supervisor, in case its watcher was not there yet. *Another program of
   the same sources* is a fault of the compiler's: it is always said, the next save is built cold, and

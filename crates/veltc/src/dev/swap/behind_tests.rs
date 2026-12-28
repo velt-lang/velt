@@ -51,12 +51,12 @@ fn checked(change: impl FnOnce(&mut Program), meanwhile: impl FnOnce(&Path)) -> 
     let (opts, handed) = handed(dir.path(), change);
     let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
     session.load(&handed.program).expect("load");
-    let behind = Behind::of(handed);
+    let mut behind = Behind::of(handed);
     let mut carried = Carried::of_start(Some(&behind), None);
     meanwhile(dir.path());
     let (judge, waiting) = Default::default();
     let how = (&judge, &waiting);
-    let ended = check(&mut session, &opts, FLAGS, &mut carried, &behind, how);
+    let ended = check(&mut session, &opts, FLAGS, &mut carried, &mut behind, how);
     (ended, carried)
 }
 
@@ -141,11 +141,11 @@ fn a_program_whose_lines_moved_is_not_the_one_that_runs() {
     let (_, first) = handed(dir.path(), |_| ());
     let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
     session.load(&first.program).expect("load");
-    let places = Places::of(&first.program);
-    assert_eq!(session.is_running(&first.program, &places), Ok(()));
+    let whole = Whole::of(&first.program);
+    assert_eq!(session.is_running(&first.program, &whole), Ok(()));
     std::fs::write(&file, format!("\n\n{SOURCE}")).unwrap();
     let (_, moved) = handed(dir.path(), |_| ());
-    let unlike = session.is_running(&moved.program, &places).unwrap_err();
+    let unlike = session.is_running(&moved.program, &whole).unwrap_err();
     assert!(unlike.iter().any(|f| f.contains("broken")), "{unlike:?}");
 }
 

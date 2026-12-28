@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-use velt_codegen_cl::{DevSession, Places};
+use velt_codegen_cl::{DevSession, Whole};
+use velt_vir::vir::Program;
 
 use super::{cold_session, Carried, Report};
 use crate::dev::edits::{self, Snapshot};
@@ -29,11 +30,12 @@ pub struct Behind {
     generators: Vec<String>,
     c_libs: Vec<String>,
     c_inputs: Vec<String>,
-    places: Places,
+    /// The program, until the check begins, which needs it by content only.
+    program: Option<Program>,
 }
 
 impl Behind {
-    /// Of `handed`, whose program is loaded: it is let go.
+    /// Of `handed`, whose program is loaded.
     pub fn of(handed: Handed) -> Behind {
         let Handed {
             program,
@@ -55,7 +57,7 @@ impl Behind {
             generators,
             c_libs,
             c_inputs,
-            places: Places::of(&program),
+            program: Some(program),
         }
     }
 
@@ -133,9 +135,12 @@ pub(super) fn check(
     opts: &BuildOptions,
     flags: Report,
     carried: &mut Carried,
-    behind: &Behind,
+    behind: &mut Behind,
     (judge, waiting): (&Judge, &velt_sema::Waiting),
 ) -> Ended {
+    let Some(running) = behind.program.take().map(|p| Whole::of(&p)) else {
+        return Ended::Another("it was checked before".into());
+    };
     let texts = |p: &PathBuf| Some((p.clone(), std::fs::read_to_string(p).ok()?));
     let texts: Vec<_> = behind.own.iter().filter_map(texts).collect();
     let was = Snapshot::of(texts.iter().map(|(p, t)| (Path::new(p), t.as_str())));
@@ -147,8 +152,8 @@ pub(super) fn check(
         velt_common::stop::ask(false);
         return Ended::Stopped;
     }
-    let running = carried.seed.clone().unwrap_or_default();
-    let mut sess = cold_session(flags, &running, &carried.closures);
+    let counted = carried.seed.clone().unwrap_or_default();
+    let mut sess = cold_session(flags, &counted, &carried.closures);
     let build = || {
         let built = driver::compile_for_jit(&mut sess, opts);
         wait_for_test();
@@ -178,7 +183,7 @@ pub(super) fn check(
     }
     let next = sess.counted_seed.take();
     let closures = sess.closures.take();
-    if !next.as_ref().is_some_and(|next| next.counts_as(&running)) {
+    if !next.as_ref().is_some_and(|next| next.counts_as(&counted)) {
         return Ended::Another("other types are counted".into());
     }
     // By number: how many each function has had before matters to the closures of a process, which this one
@@ -192,7 +197,7 @@ pub(super) fn check(
     if sess.c_libs != behind.c_libs {
         return Ended::Another("it names other C libraries".into());
     }
-    if let Err(unlike) = session.is_running(&program, &behind.places) {
+    if let Err(unlike) = session.is_running(&program, &running) {
         let some = unlike[..unlike.len().min(5)].join(", ");
         let more = match unlike.len() {
             0..=5 => String::new(),
