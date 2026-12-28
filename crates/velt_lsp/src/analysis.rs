@@ -28,6 +28,8 @@ pub struct Analysis {
     pub diagnostics: Diagnostics,
     /// Loading and parsing reported no error (so sema's diagnostics are shown).
     pub loaded_cleanly: bool,
+    /// The load came to its end, with errors or not: `sm` has every file it read.
+    pub loaded_whole: bool,
     /// Sema's query tables (also for programs with errors), unless sema could not run.
     pub ide: Option<ide::Analysis>,
     /// The lint findings in the document: TypeScript compatibility (in `tsCompat` folders) and
@@ -145,6 +147,7 @@ fn analyze_once(
         root,
         diagnostics,
         loaded_cleanly,
+        loaded_whole: true,
         ide: None,
         lint: vec![],
         docs: Default::default(),
@@ -288,6 +291,7 @@ pub fn parsed(path: &Path, src: &str) -> Analysis {
         root: 0,
         diagnostics,
         loaded_cleanly: false,
+        loaded_whole: false,
         ide: None,
         lint: vec![],
         docs: Default::default(),

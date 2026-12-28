@@ -19,7 +19,7 @@ use lsp_types::Url;
 use velt_common::give_up::{self, Token};
 use velt_common::ice::caught;
 
-use super::fresh::reads;
+use super::fresh::may_read;
 use super::marks::Change;
 use super::Server;
 use crate::analysis::{self, Analysis};
@@ -65,13 +65,24 @@ struct Running {
     unsure: Vec<PathBuf>,
 }
 
+/// A request that waits for the check of `uri`.
+struct Waiting {
+    uri: Url,
+    req: Request,
+    /// How many checks it waited for that were of older files when they ended.
+    tries: u8,
+}
+
+/// So many checks a request waits for. It isn't answered then, never by older files.
+const TRIES: u8 = 3;
+
 /// The server's end of the checks' thread.
 pub(super) struct Checks {
     jobs: Sender<Job>,
     pub(super) done: Receiver<Checked>,
     running: Option<Running>,
     /// Requests that wait for the check of a document, in their order.
-    waiting: Vec<(Url, Request)>,
+    waiting: Vec<Waiting>,
     pub(super) packages_changed: bool,
     /// Documents whose check was stopped by a change that only may have mattered to it.
     stopped: HashSet<Url>,
@@ -145,7 +156,7 @@ impl Server<'_> {
         let mut due: Vec<(bool, Instant, Url)> = (self.pending.iter())
             .filter(|(_, due)| **due <= now)
             .map(|(uri, due)| {
-                let waited = self.checks.waiting.iter().any(|(u, _)| u == uri);
+                let waited = self.checks.waiting.iter().any(|w| w.uri == *uri);
                 (!waited, *due, uri.clone())
             })
             .collect();
@@ -198,15 +209,16 @@ impl Server<'_> {
         } = checked;
         let unsure = run.map_or(vec![], |r| r.unsure);
         let read_older = match &found {
-            Found::Analysis(a) => {
-                !unsure.is_empty() && (!a.loaded_cleanly || unsure.iter().any(|p| reads(&a.sm, p)))
-            }
+            Found::Analysis(a) => unsure.iter().any(|p| may_read(a, p)),
             Found::Crash => false,
             Found::GivenUp => true,
         };
         if read_older || !self.analyses.is_fresh(&uri, seen) {
             // Of files as they were: nothing is said of it, and its document is checked again.
-            if self.docs.get(&uri).is_some() {
+            if let Some(doc) = self.docs.get(&uri) {
+                if doc.edition == edition {
+                    self.count_try(&uri);
+                }
                 self.pending.entry(uri).or_insert_with(Instant::now);
             }
             return self.start_check();
@@ -247,7 +259,7 @@ impl Server<'_> {
             // Now, not when the client has been quiet for a while.
             self.pending.insert(uri.clone(), Instant::now());
         }
-        self.checks.waiting.push((uri, req));
+        self.checks.waiting.push(Waiting { uri, req, tries: 0 });
         self.start_check();
     }
 
@@ -269,7 +281,7 @@ impl Server<'_> {
 
     /// The server ends: whoever still waits is told.
     pub(super) fn end_waiting(&mut self) {
-        for (_, req) in std::mem::take(&mut self.checks.waiting) {
+        for Waiting { req, .. } in std::mem::take(&mut self.checks.waiting) {
             let code = ErrorCode::ServerCancelled as i32;
             let why = "the server shuts down".to_string();
             self.send(Response::new_err(req.id, code, why).into());
@@ -298,7 +310,7 @@ impl Server<'_> {
         if !self.is_being_checked(uri) {
             return false;
         }
-        let waited = self.checks.waiting.iter().any(|(u, _)| u == uri);
+        let waited = self.checks.waiting.iter().any(|w| w.uri == *uri);
         let later = waited || !self.checks.stopped.insert(uri.clone());
         if let Some(r) = self.checks.running.as_mut().filter(|_| later) {
             r.unsure.push(path.to_path_buf());
@@ -316,7 +328,7 @@ impl Server<'_> {
 
     /// The client doesn't want the answer to request `id` any more.
     pub(super) fn cancel(&mut self, id: &RequestId) {
-        let waits = |(_, req): &(Url, Request)| req.id == *id;
+        let waits = |w: &Waiting| w.req.id == *id;
         if let Some(at) = self.checks.waiting.iter().position(waits) {
             self.checks.waiting.remove(at);
             let code = ErrorCode::RequestCanceled as i32;
@@ -328,11 +340,10 @@ impl Server<'_> {
     /// Answers what waited for the check of `uri`.
     pub(super) fn answer_waiting(&mut self, uri: &Url) {
         let waiting = std::mem::take(&mut self.checks.waiting);
-        let (now, later) = waiting.into_iter().partition(|(u, _)| u == uri);
+        let (now, later): (Vec<_>, _) = waiting.into_iter().partition(|w| w.uri == *uri);
         self.checks.waiting = later;
-        let now: Vec<(Url, Request)> = now;
-        for (_, req) in now {
-            self.request(req);
+        for w in now {
+            self.request(w.req);
         }
     }
 
@@ -352,12 +363,28 @@ impl Server<'_> {
         };
         let waiting = std::mem::take(&mut self.checks.waiting);
         let (left, gone): (Vec<_>, Vec<_>) =
-            (waiting.into_iter()).partition(|(u, req)| u != uri || stands(req));
+            (waiting.into_iter()).partition(|w| w.uri != *uri || stands(&w.req));
         self.checks.waiting = left;
-        for (_, req) in gone {
-            let why = "the document changed before it was checked".to_string();
+        self.answer_modified(gone, "the document changed before it was checked");
+    }
+
+    /// A check of `uri` was of older files when it ended, though its text is still the same: who waited
+    /// for it often enough is told. A file that keeps changing would keep them waiting for ever.
+    fn count_try(&mut self, uri: &Url) {
+        let mut waiting = std::mem::take(&mut self.checks.waiting);
+        for w in waiting.iter_mut().filter(|w| w.uri == *uri) {
+            w.tries += 1;
+        }
+        let (gone, left): (Vec<_>, _) = waiting.into_iter().partition(|w| w.tries >= TRIES);
+        self.checks.waiting = left;
+        self.answer_modified(gone, "files it reads kept changing while it was checked");
+    }
+
+    /// Editors take this answer quietly, and may ask again.
+    fn answer_modified(&self, gone: Vec<Waiting>, why: &str) {
+        for Waiting { req, .. } in gone {
             let code = ErrorCode::ContentModified as i32;
-            self.send(Response::new_err(req.id, code, why).into());
+            self.send(Response::new_err(req.id, code, why.to_string()).into());
         }
     }
 }

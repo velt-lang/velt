@@ -131,6 +131,7 @@ pub fn of_parsed(sm: SourceMap, file: FileId, ast: ast::Module) -> ModuleExports
         root: 0,
         diagnostics: vec![],
         loaded_cleanly: false,
+        loaded_whole: false,
         ide: None,
         lint: vec![],
         docs: Default::default(),

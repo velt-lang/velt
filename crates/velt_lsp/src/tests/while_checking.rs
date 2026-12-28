@@ -645,6 +645,60 @@ fn a_file_that_keeps_changing_keeps_no_check_from_its_end() {
     client.shutdown();
 }
 
+/// Not one of the same name elsewhere either, nor where the document doesn't parse.
+#[test]
+fn a_request_is_answered_beside_a_file_of_the_same_name_that_keeps_changing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |folder: &str| {
+        std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        let path = dir.path().join(folder).join("index.velt");
+        std::fs::write(&path, GOOD).unwrap();
+        Url::from_file_path(path).unwrap()
+    };
+    let (doc, other) = (file("a"), file("b"));
+    let unfinished = GOOD.replace("console.log(n);", "console.log(n;");
+    for text in [GOOD, &unfinished] {
+        let (mut client, checks) = start();
+        client.open(&doc, text);
+        checks.begins_with(text);
+        let hover = client.send("textDocument/hover", at(&doc, 1, 8));
+        changed_on_disk(&mut client, &other);
+        checks.go_on();
+        client.answer(&hover).response_result.unwrap();
+        assert!(checks.begins.try_recv().is_err(), "it was checked again");
+        drop(checks);
+        client.shutdown();
+    }
+}
+
+/// Where each check is of older files when it ends, a request isn't kept waiting for ever, and isn't
+/// answered by those. The document is checked on.
+#[test]
+fn a_request_waits_for_three_checks() {
+    let (mut client, checks) = start();
+    let (doc, made) = (uri("held_tries.velt"), uri("held_made.velt"));
+    client.open(&doc, GOOD);
+    let hover = client.send("textDocument/hover", at(&doc, 1, 8));
+    for _ in 0..3 {
+        checks.begins_with(GOOD);
+        // A file made may be one that was looked for.
+        let changes = json!([{ "uri": made, "type": 1 }]);
+        client.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": changes }),
+        );
+        client.synced();
+        checks.go_on();
+    }
+    let error = client.answer(&hover).response_result.unwrap_err();
+    assert_eq!(error.code, ErrorCode::ContentModified as i32);
+    checks.begins_with(GOOD);
+    checks.go_on();
+    assert_eq!(marks(&mut client, &doc, 1), [""; 0]);
+    drop(checks);
+    client.shutdown();
+}
+
 /// But a file it did read: the answer is of the new text.
 #[test]
 fn what_waits_is_answered_by_the_files_as_they_are() {

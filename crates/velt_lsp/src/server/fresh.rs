@@ -7,11 +7,10 @@
 
 use std::collections::HashMap;
 use std::ops::Deref;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use lsp_types::Url;
-use velt_common::SourceMap;
 
 use super::{Server, DEBOUNCE};
 use crate::analysis::{self, Analysis};
@@ -131,8 +130,8 @@ impl Server<'_> {
         for uri in self.docs.uris() {
             let known = self.analyses.fresh(&uri);
             let may = match known {
-                // It didn't find something, which may be this.
-                Some(a) => what == What::Existence || !a.loaded_cleanly || reads(&a.sm, path),
+                // It may have looked for it and not found it.
+                Some(a) => what == What::Existence || may_read(a, path),
                 // What the check that runs, or is to come, reads isn't known.
                 None => what == What::Existence || !self.looks_later(&uri, path),
             };
@@ -162,10 +161,30 @@ impl Server<'_> {
     }
 }
 
-/// Did a program read the file at `path`? By its name alone: the same file may be written in two ways.
-pub(super) fn reads(sm: &SourceMap, path: &Path) -> bool {
-    let name = path.file_name();
-    sm.files().any(|(_, f)| f.path.file_name() == name)
+/// May the program of `analysis` have read the file at `path`? The same file may be written in two ways.
+pub(super) fn may_read(analysis: &Analysis, path: &Path) -> bool {
+    let name = |p: &Path| p.file_name().map(|n| n.to_ascii_lowercase());
+    let named = name(path);
+    let mut real = None;
+    !analysis.loaded_whole
+        || analysis.sm.files().any(|(_, f)| {
+            // (The names first: few files have the same.)
+            f.path == path
+                || name(&f.path) == named
+                    && match (
+                        real.get_or_insert_with(|| resolved(path)),
+                        resolved(&f.path),
+                    ) {
+                        (Some(a), Some(b)) => *a == b,
+                        _ => true,
+                    }
+        })
+}
+
+/// `path` without links; of a file that isn't on disk its folder's.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    let folder = || Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?));
+    path.canonicalize().ok().or_else(folder)
 }
 
 /// How the text a document has, or had, differs from the file at `path`: what that is to who reads the
