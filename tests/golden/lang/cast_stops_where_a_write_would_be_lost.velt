@@ -1,0 +1,35 @@
+// An object that a type can't stand for, as a write through the type would put into a field what the
+// object's own can't hold, is not copied where the write would be lost: the conversion or the write stops
+// with a `TypeError` (#7852). A program that writes to neither goes on as before.
+type Wide = { u: number | string };
+type Deep = { o: { n: number } | string };
+const said = (what: string, run: () => void) => {
+  try {
+    run();
+    console.log(what, "went on");
+  } catch (e) {
+    console.log(what, (e as Error).name);
+  }
+};
+const wide: any = { u: 1 };
+const deep: any = { o: { n: 1 } };
+said("array", () => {
+  const list: any = [wide];
+  const v = (list as Wide[])[0];
+  v.u = "x";
+});
+said("record", () => {
+  const held: any = { wide };
+  const v = (held as Record<string, Wide>)["wide"]!;
+  v.u = "x";
+});
+said("cast", () => {
+  const v = wide as Wide;
+  v.u = "x";
+});
+said("tuple", () => {
+  const pair: any = [deep, 1];
+  const v = (pair as [Deep, number])[1];
+  console.log(v);
+});
+console.log(wide.u, deep.o.n);
