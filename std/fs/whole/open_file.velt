@@ -1,0 +1,12 @@
+// velt/fs (internal): an open file as `readAll` (read_all.velt) and `readPart` (`#fs-read`) hold it, one
+// type for every system.
+
+import { Ptr } from "velt/ffi/ptr";
+
+/** An open file: a descriptor, or on Windows a handle. */
+export struct OpenFile {
+  fd: i32;
+  handle: Ptr<void> | null;
+  /** On Windows: where a read that fails leaves its error code (one element). */
+  failed: u32[];
+}

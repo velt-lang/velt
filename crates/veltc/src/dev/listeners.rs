@@ -8,7 +8,6 @@
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::net::TcpListener;
-use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
 use crate::dev::handover::{self, Request, Server, Stream};
@@ -19,11 +18,20 @@ pub struct Built {
     pub ok: bool,
     /// Every source file the build read.
     pub files: Vec<handover::ReadFile>,
+    /// What a build that failed says, as JSON.
+    pub diagnostics: Option<String>,
     /// The host's connection, waiting for `go`.
     pub stream: Stream,
     /// The host's process id, where the platform tells (to ignore a report from a host the
     /// supervisor has given up on).
     pub pid: Option<u32>,
+}
+
+/// What a JIT host reports.
+pub enum Report {
+    Built(Built),
+    /// The host with this process id has read every file of its build.
+    Read(Option<u32>),
 }
 
 /// The dev channel server, running on a background thread for the session.
@@ -43,19 +51,19 @@ type StopChannels = Arc<Mutex<HashMap<u32, Stream>>>;
 struct State {
     sockets: Sockets,
     stop_channels: StopChannels,
-    reports: Sender<Built>,
+    reports: Box<dyn Fn(Report) + Send>,
 }
 
 impl Handover {
     /// Create the dev channel and serve requests on a background thread; build reports go to
     /// `reports`.
-    pub fn start(reports: Sender<Built>) -> Result<Handover, String> {
+    pub fn start(reports: impl Fn(Report) + Send + 'static) -> Result<Handover, String> {
         let mut server = Server::bind().map_err(|e| e.to_string())?;
         let name = server.name().to_os_string();
         let state = State {
             sockets: Sockets::default(),
             stop_channels: StopChannels::default(),
-            reports,
+            reports: Box::new(reports),
         };
         #[cfg(windows)]
         let stop_channels = state.stop_channels.clone();
@@ -106,15 +114,21 @@ impl Handover {
 fn serve(stream: Stream, state: &State) {
     match handover::read_request(&stream) {
         Ok(Request::Listen(addr)) => hand_over(&stream, &addr, &state.sockets),
-        Ok(Request::Built { ok, files }) => {
+        Ok(Request::Built {
+            ok,
+            files,
+            diagnostics,
+        }) => {
             let pid = handover::peer_pid(&stream).ok();
-            let _ = state.reports.send(Built {
+            (state.reports)(Report::Built(Built {
                 ok,
                 files,
+                diagnostics,
                 stream,
                 pid,
-            });
+            }));
         }
+        Ok(Request::Read) => (state.reports)(Report::Read(handover::peer_pid(&stream).ok())),
         Ok(Request::WatchStop) => keep_stop_channel(stream, &state.stop_channels),
         Err(e) => {
             let _ = handover::reply_err(&stream, &e.to_string());

@@ -43,7 +43,7 @@ impl FnCx<'_, '_> {
         match self.cx.units_stage {
             #[cfg(test)]
             _ if crate::units::codec::hook::proxies(self.cx) => true,
-            crate::units::Stage::Std => proxy_in_std_stage(&self.cx.modules[self.module].path),
+            _ if self.cx.makes_unit() => proxy_in_std_stage(&self.cx.modules[self.module].path),
             _ => self.cx.loads_adt("Proxy"),
         }
     }
@@ -485,23 +485,28 @@ impl crate::ctx::Ctx<'_> {
             self.object_copies.makes_proxies = Some(true);
             return true;
         }
-        struct Find(bool);
-        impl<'a> velt_syntax::visit::Visit<'a> for Find {
-            fn expr(&mut self, e: &'a ast::Expr) {
-                if let ast::ExprKind::New { class, .. } = &e.kind {
-                    if let ast::TypeExprKind::Named { path, .. } = &class.kind {
-                        self.0 |= path.len() == 1 && path[0].name == "Proxy";
-                    }
+        let mut own = self.modules.iter().filter(|m| !m.is_std);
+        let makes = own.any(|m| makes_proxies(&m.ast));
+        self.object_copies.makes_proxies = Some(makes);
+        makes
+    }
+}
+
+/// Does the code of `m` have a `new Proxy(...)`?
+pub(crate) fn makes_proxies(m: &ast::Module) -> bool {
+    struct Find(bool);
+    impl<'a> velt_syntax::visit::Visit<'a> for Find {
+        fn expr(&mut self, e: &'a ast::Expr) {
+            if let ast::ExprKind::New { class, .. } = &e.kind {
+                if let ast::TypeExprKind::Named { path, .. } = &class.kind {
+                    self.0 |= path.len() == 1 && path[0].name == "Proxy";
                 }
             }
         }
-        let mut f = Find(false);
-        for m in self.modules.iter().filter(|m| !m.is_std) {
-            velt_syntax::visit::walk_module(&m.ast, &mut f);
-        }
-        self.object_copies.makes_proxies = Some(f.0);
-        f.0
     }
+    let mut f = Find(false);
+    velt_syntax::visit::walk_module(m, &mut f);
+    f.0
 }
 
 impl FnCx<'_, '_> {

@@ -1,0 +1,11 @@
+// velt/fs (internal): one read of a whole file through Win32 (`#fs-read`'s win32 variant,
+// std/imports.velt).
+
+import { OpenFile } from "velt/fs/whole/open_file";
+import { readSome } from "velt/fs/whole/win_calls";
+
+/** Reads into `bytes[start..end]`: the count, 0 at the end, -1 for an error (`from.failed`). */
+export function readPart(from: OpenFile, bytes: u8[], start: usize, end: usize): i64 {
+  const h = from.handle;
+  return h === null ? -1 : readSome(h, bytes, start, end, from.failed);
+}

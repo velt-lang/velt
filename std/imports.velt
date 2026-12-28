@@ -527,6 +527,8 @@ export const imports: Imports = {
     js: "./fs/whole/none.velt",
     default: "./fs/whole/posix.velt",
   },
+  /** One read of an open file (std/fs/whole/read_all.velt): a descriptor's, a handle's on Windows. */
+  "#fs-read": { win32: "./fs/whole/read_win32.velt", default: "./fs/whole/read_posix.velt" },
   /**
    * The files `readFile` and `readFileBytes` read on the calling thread rather than the blocking
    * pool: Linux's procfs and cgroup files (std/fs/whole/pseudo_linux.velt), none elsewhere.
@@ -610,7 +612,16 @@ export const imports: Imports = {
     default: "./lang/hooks/uncaught_none.velt",
   },
   /**
-   * velt/os's facts about the machine (`platform`, `availableParallelism`, `hostname`, `tmpdir`):
+   * Node's name for the target OS, also used to choose file descriptor flags.
+   */
+  "#os-platform": {
+    darwin: "./os/platform_darwin.velt",
+    linux: "./os/platform_linux.velt",
+    win32: "./os/platform_win32.velt",
+    default: "./os/platform_wasm.velt",
+  },
+  /**
+   * velt/os's facts about the machine (`availableParallelism`, `hostname`, `tmpdir`):
    * the C library's on macOS and Linux, Win32's and Winsock's on Windows; a WebAssembly build's
    * fixed answers elsewhere.
    */

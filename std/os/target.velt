@@ -1,0 +1,17 @@
+// velt/os (internal): file descriptor flags need only the build target.
+
+import { ARCH } from "#os-arch";
+import { PLATFORM } from "#os-platform";
+
+/**
+ * "darwin", "linux" or "win32" (Node's `process.platform` names); "wasi" in a WebAssembly
+ * build, which Node has no name for.
+ */
+export function platform(): string {
+  return PLATFORM;
+}
+
+/** "arm64" or "x64" (Node's `process.arch` names); "wasm32" in a WebAssembly build. */
+export function arch(): string {
+  return ARCH;
+}
