@@ -408,7 +408,7 @@ fn a_stop_in_a_build_leaves_no_program() {
                     return;
                 }
                 let dir = TestDir::new();
-                let ends = if run % 2 == 0 {
+                let ends = if run.is_multiple_of(2) {
                     "process.exit(0);\n"
                 } else {
                     ""
@@ -419,7 +419,7 @@ fn a_stop_in_a_build_leaves_no_program() {
                 dev.event("building");
                 // Some while it checks, some about when it starts.
                 let said = dev.within(Duration::from_millis(run * 37 % 1500));
-                if said.is_some_and(|e| e["event"] == "read") && run % 3 == 0 {
+                if said.is_some_and(|e| e["event"] == "read") && run.is_multiple_of(3) {
                     dev.within(Duration::from_millis(run * 13 % 60));
                 }
                 dev.stop();

@@ -207,7 +207,10 @@ export function devHelp(): CommandHelp {
     options: [
       MEMBER,
       ["--exe", "link an executable for each version instead of the JIT"],
-      ["--control", "for editors: build when a line of the input says so, tell what happened in JSON lines"],
+      [
+        "--control",
+        "for editors: build when a line of the input says so, tell what happened in JSON lines",
+      ],
       RELEASE,
       DEBUG_INFO,
       CPU,
