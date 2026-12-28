@@ -49,6 +49,10 @@ impl Project {
     /// The package rooted at `root`, installed first if it has to be. A compiler with no `velt` to
     /// do that (cargo's own build, which compiles `velt` itself) opens packages whose dependencies
     /// are all directories.
+    ///
+    /// A process that works in the background, which nobody asked for, installs nothing: whoever
+    /// removes or changes a package meanwhile would find it fetched again, from the registry of
+    /// another command, and files written that he didn't expect. It is an error there.
     pub fn open(root: &Path, opts: OpenOptions) -> Result<Project, String> {
         let root = vpm::relpath::absolute(root);
         let manifest = Manifest::from_dir(&root)?;
@@ -59,6 +63,9 @@ impl Project {
             .and_then(|ws| ws.member_at(&root).map(|m| ws.effective_manifest(m)));
         warn_toolchain_mismatch(member.as_ref().unwrap_or(&manifest));
         let opened = match Cli::find() {
+            Some(_) if crate::build_cache::in_background() => {
+                vpm::record::installed(&root, opts)?.ok_or_else(|| not_installed(&root))?
+            }
             Some(cli) => vpm::record::open(&root, opts, &cli)?,
             None => vpm::record::Opened {
                 graph: vpm::local::graph(&root, opts.target)?,
@@ -106,6 +113,13 @@ impl Project {
     pub fn target_dir(&self) -> PathBuf {
         self.root.join("target").join("velt")
     }
+}
+
+fn not_installed(root: &Path) -> String {
+    format!(
+        "the packages of `{}` are not installed as they were, and nothing is installed in the background",
+        root.display()
+    )
 }
 
 /// Why the package at `root` has nothing to build: it names the missing entry, and says the
