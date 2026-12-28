@@ -1,5 +1,0 @@
-// velt/lang/hooks (internal): the OS calls of the executor in Velt's core (`#sched-os`) in a
-// WebAssembly program of several threads: a JS host's (os_js.velt), but for the core given away.
-
-export { abortProcess, monotonicNs, writeStderr } from "./os_js";
-export { yieldCore } from "./word_wait_threads";

@@ -24,5 +24,5 @@ export function copy(dst: usize, src: usize, n: usize): void {
   }
 }
 
-/** Nothing: a JS host runs one thread. */
-export function yieldCore(): void {}
+/** Nothing where the JS host runs one thread. */
+export { yieldCore } from "#views-os";

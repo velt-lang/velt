@@ -83,7 +83,6 @@ export const imports: Imports = {
    * host (no C library) nothing to give the core to, the host's clock and the runtime's own.
    */
   "#sched-os": {
-    threads: "./lang/hooks/os_threads.velt",
     win32: "./lang/hooks/os_win32.velt",
     js: "./lang/hooks/os_js.velt",
     default: "./lang/hooks/os_posix.velt",
@@ -146,7 +145,6 @@ export const imports: Imports = {
   },
   /** The wait for the threads' output at an error on a C library's thread: native targets only. */
   "#stdout-await": {
-    threads: "./lang/hooks/out_await.velt",
     wasm: "./lang/hooks/out_await_none.velt",
     default: "./lang/hooks/out_await.velt",
   },
@@ -236,13 +234,12 @@ export const imports: Imports = {
    * blocks, and no other thread.
    */
   "#weak-os": {
-    threads: "./lang/hooks/weak_os_threads.velt",
     win32: "./lang/hooks/weak_os_win32.velt",
     js: "./lang/hooks/weak_os_js.velt",
     default: "./lang/hooks/weak_os_posix.velt",
   },
   "#views-os": {
-    threads: "./lang/hooks/os_threads.velt",
+    threads: "./lang/hooks/views_os_threads.velt",
     js: "./lang/hooks/views_os_js.velt",
     default: "./lang/hooks/views_os_c.velt",
   },
