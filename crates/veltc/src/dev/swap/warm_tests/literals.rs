@@ -463,7 +463,7 @@ function main() {
         ("1500", "250"),
         ("signal(22)", "signal(3)"),
         ("read(\"1.5\")", "read(\"length\")"),
-        ("show(\"12\")", "show(\"cause\")"),
+        ("show(\"12\")", "show(\"size\")"),
         ("pad(3, \"-\")", "pad(5, \"+\")"),
     ];
     assert_eq!(taken(src, &edits), vec![true; edits.len()]);
@@ -489,6 +489,31 @@ fn a_number_given_to_a_function_of_std_is_a_literal_edit() {
     ];
     assert_eq!(taken(src, &free), vec![true; free.len()]);
     assert_eq!(taken(src, &[("\"-\"", "\"+\"")]), [false]);
+}
+
+/// Any text `"cause"` tells that the program may give an error one, wherever it goes: an edit to it is
+/// no edit of a literal alone, nor is one from it.
+#[test]
+fn a_text_that_names_a_cause_is_no_literal_edit() {
+    let src = "function put(o: any, k: string): void { o[k] = 1; }
+function shown(show: (s: string) => string): string { return show(\"title\"); }
+function main() {
+  const o: any = {};
+  put(o, \"name\");
+  console.log(o, shown((s) => s + \"!\"));
+}
+";
+    for (from, to) in [
+        ("o, \"name\"", "o, \"cause\""),
+        ("show(\"title\")", "show(\"cause\")"),
+    ] {
+        let named = src.replacen(from, to, 1);
+        for (old, new) in [(src, &named[..]), (&named, src)] {
+            let mut d = Differential::start(&[("main.velt", old)]).expect("the program builds");
+            let out = d.reload(&[("main.velt", new)]);
+            assert_eq!(d.literals, 0, "{to}: {out:?}");
+        }
+    }
 }
 
 /// A static method is one more definition in each class that inherits it: all get the new value.

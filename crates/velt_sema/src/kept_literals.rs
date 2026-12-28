@@ -637,6 +637,8 @@ impl Free<'_, '_> {
     fn take(&mut self, e: &mut Expr) {
         match &mut e.kind {
             E::Lit(Lit::Str(_)) | E::Global(_) if self.numbers => {}
+            // A program that has this text anywhere is another one (`names_cause`).
+            E::Lit(Lit::Str(s)) if s == crate::names_cause::CAUSE => {}
             E::Lit(l @ (Lit::Int(_) | Lit::Float(_) | Lit::Str(_))) => {
                 let blank = match l {
                     Lit::Int(_) => Lit::Int(0),
