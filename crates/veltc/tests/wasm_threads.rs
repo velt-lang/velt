@@ -244,7 +244,7 @@ fn the_heap_finds_a_wrong_use_of_a_block() {
     std::fs::copy(probe, std.join("task/heap_probe.velt")).expect("the probe");
     let index = std.join("task/index.velt");
     let text = std::fs::read_to_string(&index).expect("std/task/index.velt");
-    let text = text + "export { keep, misuse } from \"./heap_probe\";\n";
+    let text = text + "export { keep, likeness, misuse, offer, together } from \"./heap_probe\";\n";
     std::fs::write(&index, text).expect("std/task/index.velt");
     for flags in [&[][..], &["--release"]] {
         let Some(module) = module_with("heap_checks", flags, Some(&std)) else {
@@ -275,6 +275,10 @@ fn the_heap_finds_a_wrong_use_of_a_block() {
                 134,
                 "velt heap: an address no block starts at was given back (",
             ),
+            ("4", 134, "velt heap: a block was written to after it was given back ("),
+            ("14", 134, "velt heap: memory was written to after it was given back ("),
+            ("5", 0, "went on\nrc stats: blocks=N/N\n"),
+            ("6", 134, "velt heap: a block was given back twice ("),
             ("700", 0, "went on\nrc stats: blocks=N+7/N\n"),
         ] {
             let vars = [("ASKED", asked), ("VELT_RC_STATS", "1")];
