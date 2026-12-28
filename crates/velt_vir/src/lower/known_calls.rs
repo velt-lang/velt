@@ -53,35 +53,41 @@ fn address(hir: Whole<'_>) -> usize {
 #[derive(Default)]
 struct Found {
     by_expr: FxHashMap<usize, Held>,
-    /// The same by place, as a function's questions name them (keep/again.rs).
-    at: FxHashMap<Span, Held>,
+    /// The same by place in the function at an address, as its questions name them (keep/again.rs): two
+    /// functions may have one place, as a static method's copies for the subclasses of its class.
+    at: FxHashMap<(usize, Span), Held>,
     /// The closures that a constant of a function holds, and those of them that go anywhere but to a
     /// call as its callee.
     named: FxHashSet<DefId>,
     values: FxHashSet<DefId>,
-    /// The variables that hold one, of the function at this address.
-    vars: FxHashSet<(usize, LocalId)>,
+    /// What the variables called or given hold, of the function at an address.
+    vars: FxHashMap<(usize, LocalId), Held>,
     /// The functions of each file not walked yet.
     left: FxHashMap<FileId, Vec<DefId>>,
 }
 
 impl KnownCalls {
-    pub(super) fn get(&self, hir: Whole<'_>, e: &hir::Expr) -> Option<Held> {
+    /// `of`: the function that `e` is in. An expression that lowering copied (a `finally` has a copy for
+    /// each way out of its `try`) isn't known by its address, but a variable is still that variable.
+    pub(super) fn get(
+        &self,
+        hir: Whole<'_>,
+        of: Option<&hir::FnDef>,
+        e: &hir::Expr,
+    ) -> Option<Held> {
         self.look(hir, e.span.file);
         let found = self.found.borrow();
-        // (Lowering copies an expression now and then, which is at the same place in the source.)
-        let copied = || {
-            found
-                .at
-                .get(&e.span)
-                .filter(|_| matches!(e.kind, K::Local(..)))
-        };
-        (found.by_expr.get(&key(e)).or_else(copied)).copied()
+        let known = found.by_expr.get(&key(e)).copied();
+        known.or_else(|| match &e.kind {
+            K::Local(l, _) => found.vars.get(&(at_address(of?), *l)).copied(),
+            K::Global(d) => self.constants.get(d).copied().map(Held::Closure),
+            _ => None,
+        })
     }
 
-    /// The closure `e` is known to be.
+    /// The closure `e` is known to be, an expression of the program itself.
     pub(super) fn closure(&self, hir: Whole<'_>, e: &hir::Expr) -> Option<DefId> {
-        match self.get(hir, e)? {
+        match self.get(hir, None, e)? {
             Held::Closure(d) => Some(d),
             Held::Param(_) => None,
         }
@@ -89,8 +95,8 @@ impl KnownCalls {
 
     /// Does the variable `l` of `f` hold one closure, for good? Asked to check what is known of a call.
     pub(super) fn held_by(&self, f: &hir::FnDef, l: LocalId) -> bool {
-        let of = std::ptr::from_ref(f) as usize;
-        self.found.borrow().vars.contains(&(of, l))
+        let found = self.found.borrow();
+        matches!(found.vars.get(&(at_address(f), l)), Some(Held::Closure(_)))
     }
 
     /// Is the closure `d` one of a function's constant that is only ever called? Of one whose file was
@@ -100,9 +106,10 @@ impl KnownCalls {
         found.named.contains(&d) && !found.values.contains(&d)
     }
 
-    pub(super) fn at(&self, hir: Whole<'_>, at: Span) -> Option<Held> {
+    pub(super) fn at(&self, hir: Whole<'_>, of: &hir::FnDef, at: Span) -> Option<Held> {
         self.look(hir, at.file);
-        self.found.borrow().at.get(&at).copied()
+        let found = self.found.borrow();
+        found.at.get(&(at_address(of), at)).copied()
     }
 
     /// Walks the functions of `file`, if none asked for them yet. An expression may be of another
@@ -161,6 +168,11 @@ impl KnownCalls {
             program: address(hir),
         }
     }
+}
+
+/// Where a function of the program is, which holds still as its expressions do.
+fn at_address(f: &hir::FnDef) -> usize {
+    std::ptr::from_ref(f) as usize
 }
 
 fn key(e: &hir::Expr) -> usize {
@@ -360,11 +372,10 @@ impl Walk<'_, '_> {
                 };
                 for x in callee.into_iter().chain(args) {
                     if let Some(h) = self.holds(x, names) {
-                        if let (K::Local(l, _), Held::Closure(_)) = (&x.kind, h) {
-                            let of = std::ptr::from_ref(f) as usize;
-                            self.out.vars.insert((of, *l));
+                        if let K::Local(l, _) = &x.kind {
+                            self.out.vars.insert((at_address(f), *l), h);
                         }
-                        self.out.at.entry(x.span).or_insert(h);
+                        self.out.at.entry((at_address(f), x.span)).or_insert(h);
                         self.out.by_expr.insert(key(x), h);
                     }
                 }

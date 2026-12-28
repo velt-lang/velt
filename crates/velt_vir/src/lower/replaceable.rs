@@ -340,20 +340,24 @@ impl<'h> Cx<'h> {
     }
 
     /// [`Self::held_fn`] of the expression at `at` (keep/again.rs).
-    pub(super) fn held_fn_at(&mut self, at: velt_common::Span) -> Option<Held> {
+    pub(super) fn held_fn_at(&mut self, d: DefId, at: velt_common::Span) -> Option<Held> {
         let hir = self.hir;
-        self.known_calls().at(hir, at)
+        match hir.def(d) {
+            hir::Def::Fn(f) => self.known_calls().at(hir, f, at),
+            _ => None,
+        }
     }
 
     /// What the callee or argument `e` of a call is known to be, when it is a function.
     pub(super) fn held_fn(&mut self, e: &hir::Expr) -> Option<Held> {
-        super::record::answer("held_fn", e.span, |_| {
-            let hir = self.hir;
+        let hir = self.hir;
+        let Some((d, hir::Def::Fn(f))) = self.cur_def.map(|d| (d, hir.def(d))) else {
+            return self.known_calls().get(hir, None, e);
+        };
+        super::record::answer("held_fn", (d, e.span), |_| {
             // A default argument is of its declaration's file, and in the function that leaves it out.
-            if let Some(hir::Def::Fn(f)) = self.cur_def.map(|d| hir.def(d)) {
-                self.look_for_calls(f.span.file);
-            }
-            self.known_calls().get(hir, e)
+            self.look_for_calls(f.span.file);
+            self.known_calls().get(hir, Some(f), e)
         })
     }
 

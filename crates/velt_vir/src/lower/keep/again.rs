@@ -272,7 +272,7 @@ impl<'h> Cx<'h> {
             field_assigned: |d, i| DefId, u32 => cx.place_names_field(d, i);
             hook_writes: |()| () => cx.hook_writes(false);
             variable_hook_writes: |()| () => cx.hook_writes(true);
-            held_fn: |at| velt_common::Span => cx.held_fn_at(at);
+            held_fn: |d, at| DefId, velt_common::Span => cx.held_fn_at(d, at);
             narrow_identity: |()| () => cx.narrow_identity();
             keeps_param: |d, i| DefId, u32 => cx.keeps_param(d, i);
             quiet: |d, level| DefId, u32 => cx.quiet_as(d, level_of(level)?);
