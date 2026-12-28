@@ -43,7 +43,9 @@ def env(side):
     home = f"{WORK}/home-{side}"
     keep = {k: os.environ[k] for k in ("PATH", "VELT_ZIG", "SystemRoot") if k in os.environ}
     units = {"VELT_UNITS": os.environ["UNITS"]} if "UNITS" in os.environ else {}
-    return {**keep, **units, "HOME": home, "VELT_HOME": home + "/velt", "LANG": "C.UTF-8"}
+    # A toolchain whose linker is of another build would fall back to the system's, and say nothing.
+    return {**keep, **units, "HOME": home, "VELT_HOME": home + "/velt", "LANG": "C.UTF-8",
+            "VELT_LINKER": "bundled"}
 
 
 def edited(side, name, n):
