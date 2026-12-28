@@ -334,3 +334,172 @@ console.log(new Item().valueOf(), calls);
     ));
     ok_src(&program("function f(e: Error): void { m.with((v) => { console.log(e); v.n = e.message.length; }); }", "new Error(\"e\")"));
 }
+
+/// `{ ...e, phase: "end" }` of a typed object makes an object of its own, in a program with a `Proxy` or
+/// a class seen as another object type too, where the spread first asks whether `e` is one: no type an
+/// `any` is seen as. One the program does see an `any` as may be an object of any class.
+#[test]
+fn a_spread_of_a_typed_object_sees_no_any_as_its_type() {
+    let of = |field: &str, given: &str, declared: &str, run: &str| {
+        format!(
+            "let calls = 0;
+class Handle {{ [Symbol.dispose](): void {{ calls += 1; }} }}
+type Event = {{ kind: \"text\"; text: string }} | {{ kind: \"point\"; phase: string; x: number{field} }};
+class Waiting {{
+  events: Event[] = [];
+  put(e: Event): boolean {{
+    if (e.kind === \"point\" && e.phase === \"end\") return false;
+    this.events.push(e);
+    return true;
+  }}
+}}
+function last(e: Event): Event {{ return e.kind === \"point\" ? {{ ...e, phase: \"end\" }} : e; }}
+{declared}
+function main(): void {{
+  const q = shared(new Mutex<Waiting>(new Waiting()));
+  const e: Event = {{ kind: \"point\", phase: \"begin\", x: 1{given} }};
+  console.log(q.with((s) => s.put(e)), last(e).kind, typeof new Handle());
+  {run}
+}}
+"
+        )
+    };
+    let program = |declared: &str, run: &str| of("", "", declared, run);
+    let look = "type Seen = { n: number };
+class Has { n = 1; m = 2; }
+function look(x: any): number { return (x as Seen).n; }";
+    for (declared, run) in [
+        ("", ""),
+        ("", "const p = new Proxy({ a: 1 }, {}); console.log(p.a);"),
+        (look, "console.log(look(new Has()));"),
+    ] {
+        ok_src(&program(declared, run));
+    }
+    // The cast is written with the type, or gets it from its callers. What it gives may be of any class,
+    // wherever it was made.
+    let held = "class Held { kind = \"point\"; phase = \"begin\"; x = 1; k = new Handle(); }";
+    let generic = "function read<T>(x: any): T { return x as T; }";
+    let inside = "console.log(q.with((s) => s.put(read(new Held()))));";
+    for (read, run) in [
+        (
+            "function read(x: any): Event { return x as Event; }",
+            inside,
+        ),
+        (
+            "function read(x: any): Event { return x as Event; }",
+            "const h = read(new Held()); console.log(q.with((s) => s.put(h)));",
+        ),
+        (
+            generic,
+            "const h = read<Event>(new Held()); console.log(q.with((s) => s.put(h)));",
+        ),
+        (
+            "function read<T>(x: any): T { return x as T; }
+function relay<U>(x: any): U { return read<U>(x); }",
+            "const h = relay<Event>(new Held()); console.log(q.with((s) => s.put(h)));",
+        ),
+        (
+            "function read<T>(x: any): T | null { return x as T | null; }",
+            "const h = read<Event>(new Held()); console.log(q.with((s) => s.put(h!)));",
+        ),
+        (
+            "function read<T>(x: any): T[] { return x as T[]; }",
+            "const h = read<Event>([new Held()]); console.log(q.with((s) => s.put(h[0])));",
+        ),
+        (
+            "type Box = { e: Event };
+function read(x: any): Box { return x as Box; }",
+            "const h = read({ e: new Held() }).e; console.log(q.with((s) => s.put(h)));",
+        ),
+        (
+            "function read(x: any): Event[] { return x as Event[]; }",
+            "const h = read([new Held()]); console.log(q.with((s) => s.put(h[0])));",
+        ),
+        (
+            "class Reader<T> { read(x: any): T { const f = (): T => x as T; return f(); } }",
+            "const h = new Reader<Event>().read(new Held()); console.log(q.with((s) => s.put(h)));",
+        ),
+    ] {
+        for proxy in ["", "const p = new Proxy({ a: 1 }, {}); console.log(p.a);"] {
+            let e = err_src(&program(
+                &format!("{read}\n{held}"),
+                &format!("{run} {proxy}"),
+            ));
+            assert!(
+                e.contains("may use module state: it uses `calls`"),
+                "{read}, {run}: {e}"
+            );
+            // It says where: which cast, and of what.
+            assert!(
+                e.contains("an `any` is converted to `{ kind: \"point\";"),
+                "{read}, {run}: {e}"
+            );
+        }
+    }
+    // The way out the error names.
+    let made = "function read(x: any): Event { return { kind: \"point\", phase: x.phase as string, x: x.x as number }; }";
+    ok_src(&program(
+        &format!("{made}\n{held}"),
+        "const h = read(new Held()); console.log(q.with((s) => s.put(h)));",
+    ));
+    // Called with other types only.
+    let other = "type Range = { from: number };
+function read<T>(x: any): T { return x as T; }";
+    ok_src(&program(
+        other,
+        "console.log(read<Range>({ from: 1 }).from); const p = new Proxy({ a: 1 }, {}); console.log(p.a);",
+    ));
+    // What a field holds is the object it was.
+    let proxy = "const p = new Proxy({ a: 1 }, {}); console.log(p.a);";
+    for (field, given) in [
+        ("; k: Handle", ", k: new Handle()"),
+        ("; k: unknown", ", k: new Handle()"),
+        ("; k: { of: Handle } | null", ", k: { of: new Handle() }"),
+    ] {
+        let e = err_src(&of(field, given, "", proxy));
+        assert!(
+            e.contains("may use module state: it uses `calls`"),
+            "{field}: {e}"
+        );
+    }
+}
+
+/// The error names the first such conversion in the source, whichever function is checked first, and
+/// none where the callback calls the method itself.
+#[test]
+fn the_error_names_the_first_conversion_in_the_source() {
+    let program = |run: &str| {
+        format!(
+            "let calls = 0;
+class Item {{ n = 1; toString(): string {{ calls += 1; return \"i\"; }} }}
+type Seen = {{ n: number }};
+function later<T>(x: any): T {{ return x as T; }}
+function first(x: any): Seen {{ return x as Seen; }}
+function second(x: any): Seen {{ return x as Seen; }}
+function main(): void {{
+  const m = shared(new Mutex<{{ n: number }}>({{ n: 1 }}));
+  const item = new Item();
+  const s = second(item);
+  console.log(later<Seen>(item).n, first(item).n);
+  m.with((v) => {{ {run} }});
+}}
+"
+        )
+    };
+    let label = "an `any` is converted to `Seen` here";
+    let e = err_src(&program("v.n = `${s}`.length;"));
+    assert!(
+        e.contains("may use module state: it uses `calls`") && e.contains(label),
+        "{e}"
+    );
+    let at = |e: &str| {
+        let line = e.lines().find(|l| l.contains(label)).unwrap_or_default();
+        line.split(':').nth(1).map(str::to_string)
+    };
+    assert_eq!(at(&e).as_deref(), Some("4"), "{e}");
+    let e = err_src(&program("v.n = item.toString().length + s.n;"));
+    assert!(
+        e.contains("may use module state: it uses `calls`") && !e.contains(label),
+        "{e}"
+    );
+}
