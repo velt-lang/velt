@@ -42,6 +42,12 @@ pub(crate) fn over() -> bool {
     OVER.load(Relaxed)
 }
 
+/// Do tests ask for it whatever is known of it, to compare what such a unit lacks? Then std's own is made first
+/// where there is none.
+pub(crate) fn forced() -> bool {
+    std::env::var_os("VELT_UNITS_OVER").is_some_and(|v| v == "force")
+}
+
 /// May one begin? Not where these packages were found not to be served.
 pub(crate) fn wanted() -> bool {
     std::env::var_os("VELT_UNITS_OVER").is_some() && !REFUSED.load(Relaxed)
@@ -78,7 +84,7 @@ pub(crate) fn end() -> bool {
 /// `raised`: what the packages raised of std.
 pub(crate) fn serves(cx: &Ctx, raised: &[(&'static str, usize)]) -> Result<(), String> {
     // Tests compare what such a unit lacks.
-    if std::env::var_os("VELT_UNITS_OVER").is_some_and(|v| v == "force") {
+    if forced() {
         return Ok(());
     }
     if let Some((what, _)) = raised.iter().find(|(_, n)| *n > 0) {
@@ -101,7 +107,7 @@ pub(crate) fn serves(cx: &Ctx, raised: &[(&'static str, usize)]) -> Result<(), S
         );
     }
     let unknown = (now.iter())
-        .filter(|(l, n)| *n > 0 && !known.contains(&**l))
+        .filter(|(l, n)| *n > 0 && !known.contains(&**l) && !started_anew(l))
         .map(|(l, _)| format!("what it needs of `{l}` isn't known"));
     let has: rustc_hash::FxHashMap<&str, usize> = now.iter().map(|(l, n)| (&**l, *n)).collect();
     let std = STD.lock().unwrap_or_else(|e| e.into_inner());

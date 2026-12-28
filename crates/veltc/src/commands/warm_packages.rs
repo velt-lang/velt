@@ -366,7 +366,12 @@ fn build(project: &Path, package: &str, dir: &Path) -> Result<Vec<String>, Failu
     std::fs::create_dir_all(dir).map_err(no)?;
     let units = driver::all_std::units_dir();
     let mut left_out = without(dir);
-    for what in What::ALL {
+    // TRIAL: the unit before all else.
+    let mut order = What::ALL;
+    if std::env::var_os("VELT_WARM_UNIT_FIRST").is_some() {
+        order.swap(0, 1);
+    }
+    for what in order {
         if what == What::Unit && driver::all_std::off() {
             continue;
         }

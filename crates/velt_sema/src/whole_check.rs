@@ -337,11 +337,11 @@ fn check_renaming(
     let mut full = disk.clone();
     if units::over::wanted() && packages(&order) && units::at::making() {
         if let Some(all) = disk.clone().filter(|p| !p.is_file()) {
-            let alone = units::disk::path(opts, voids, &[], &digests).filter(|p| p.is_file());
+            let alone = units::disk::path(opts, voids, &[], &digests)
+                .filter(|p| p.is_file() || units::over::forced());
             if let Some((alone, o)) = alone.and_then(|a| Some((a, order.take()?))) {
                 order = Some(o.over_std(modules));
                 over = Some(all);
-                units::over::begin();
                 full = Some(alone);
             }
         }
@@ -374,9 +374,6 @@ fn check_renaming(
                     install(&mut cx);
                     units::remap_module_facts(&mut cx, &|m| o.in_std(m));
                     cx.unit_base = cx.defs.len() as u32;
-                    if units::over() {
-                        units::over::note_std(&cx);
-                    }
                     order = Some(o);
                     Some(cx)
                 }
@@ -564,6 +561,8 @@ fn check_renaming(
         };
         if let Some(all) = &over {
             let t = std::time::Instant::now();
+            units::over::note_std(&std_cx);
+            units::over::begin();
             *std_snap.borrow_mut() = Some(std_cx);
             stage.set(units::Stage::App);
             let run = rounds::run(&new_cx, &|_: &ctx::Ctx| false, &assumed, false, None);
