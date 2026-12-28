@@ -20,8 +20,13 @@ pub(crate) mod bytes;
 /// units are not kept (`super::at`). `voids`: the program keeps the `void` members of its unions
 /// (`Ctx::void_members_kept`), which a type of a package in the unit may have, and none of std's.
 /// `modules` are the check's, after the source rewrites.
-pub(crate) fn path(opts: CheckOptions, voids: bool, modules: &[SourceModule]) -> Option<PathBuf> {
-    let packages = packages_key(modules);
+pub(crate) fn path(
+    opts: CheckOptions,
+    voids: bool,
+    modules: &[SourceModule],
+    digests: &Digests,
+) -> Option<PathBuf> {
+    let packages = packages_key(modules, digests);
     let std_key = match packages {
         Some(_) => super::at::own_key(opts.std_key?),
         None => opts.std_key?,
@@ -59,31 +64,106 @@ pub(crate) fn missing(found: [bool; 5]) -> String {
 /// imports resolved to and where its state lives. The syntax is taken after the source rewrites
 /// and the program's `define`s, so what the program changes in a package's code changes the key.
 /// `None` for a check whose unit is std's alone.
-fn packages_key(modules: &[SourceModule]) -> Option<u128> {
+fn packages_key(modules: &[SourceModule], digests: &Digests) -> Option<u128> {
     use std::hash::{Hash, Hasher};
     let first = super::at::first_unit(modules);
-    let mut packages: Vec<&SourceModule> = (modules.iter().zip(first))
-        .filter(|(m, first)| *first && !m.is_std)
-        .map(|(m, _)| m)
+    let mut packages: Vec<usize> = (0..modules.len())
+        .filter(|&i| first[i] && !modules[i].is_std)
         .collect();
     if packages.is_empty() {
         return None;
     }
-    packages.sort_by(|a, b| a.path.cmp(&b.path));
+    packages.sort_by(|&a, &b| modules[a].path.cmp(&modules[b].path));
+    digests.0.borrow_mut().resize(modules.len(), None);
     let mut halves = [0u8, 1].map(|half| {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         h.write_u8(half);
         h
     });
-    for m in packages {
-        let code = velt_syntax::encode_module(&m.ast, m.file);
-        for h in &mut halves {
-            (&m.path, &m.package, &*m.imports, &m.jsx_runtime).hash(h);
-            (m.worker_class as u8, code.as_slice()).hash(h);
-        }
+    for i in packages {
+        let digest = *digests.0.borrow_mut()[i].get_or_insert_with(|| module_digest(&modules[i]));
+        halves.iter_mut().for_each(|h| digest.hash(h));
     }
     let [a, b] = halves.map(|h| u128::from(h.finish()));
     Some(a << 64 | b)
+}
+
+/// The digests of the packages' modules in one check, by the modules' numbers: each is made once,
+/// however many units on disk the check compares itself with ([`part`]).
+#[derive(Default)]
+pub(crate) struct Digests(std::cell::RefCell<Vec<Option<[u64; 2]>>>);
+
+/// All of a package's module that a unit with it depends on ([`packages_key`]).
+fn module_digest(m: &SourceModule) -> [u64; 2] {
+    use std::hash::{Hash, Hasher};
+    let code = velt_syntax::encode_module(&m.ast, m.file);
+    [0u8, 1].map(|half| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        h.write_u8(half);
+        (&m.path, &m.package, &*m.imports, &m.jsx_runtime).hash(&mut h);
+        (m.worker_class as u8, code.as_slice()).hash(&mut h);
+        h.finish()
+    })
+}
+
+/// At most so many units on disk are looked at for one with a part of the packages: the last used ones.
+const LOOKED_AT: usize = 16;
+
+/// The modules of packages, by their paths, of the unit on disk that has the most of this program's in it and
+/// none it doesn't have, when there is none at `all`, the [`path`] of the unit with all of them. The others are
+/// checked with the program then (`at::take_part`).
+///
+/// The names a unit has at its head only say where to look: the unit is this program's when its file has the name that
+/// [`path`] gives for those modules *as this program loaded them*, as with any unit. A part whose
+/// modules import one outside it is none (`at::first_unit`).
+///
+/// No part is tried again for a program that was refused with one ([`super::made::refuse_part`]).
+pub(crate) fn part(
+    all: &Path,
+    opts: CheckOptions,
+    voids: bool,
+    modules: &[SourceModule],
+    digests: &Digests,
+) -> Option<std::collections::BTreeSet<String>> {
+    let (std, _) = all.file_stem()?.to_str()?.split_once('-')?;
+    if super::made::part_refused(all) {
+        return None;
+    }
+    let mut units: Vec<(std::time::SystemTime, PathBuf)> = (std::fs::read_dir(all.parent()?)
+        .ok()?)
+    .flatten()
+    .filter(|e| {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        name.starts_with(&format!("{std}-")) && name.ends_with(".unit")
+    })
+    .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+    .collect();
+    units.sort_unstable_by(|a, b| b.cmp(a));
+    let mine: rustc_hash::FxHashMap<&str, bool> = (modules.iter())
+        .map(|m| (m.path.as_str(), !m.is_std && m.package.is_some()))
+        .collect();
+    let mut parts: Vec<(std::collections::BTreeSet<String>, PathBuf)> = (units.into_iter())
+        .take(LOOKED_AT)
+        .filter_map(|(_, path)| {
+            let paths = codec::unit_module_paths(&bytes::open(&path)?)?;
+            // One of std's that the program lacks is asked for as with any unit ([`load`]).
+            let known: Vec<(String, bool)> = (paths.into_iter())
+                .filter(|p| !p.starts_with("std/"))
+                .map(|p| Some((mine.get(p.as_str()).copied()?, p)))
+                .map(|p| p.map(|(of_package, p)| (p, of_package)))
+                .collect::<Option<_>>()?;
+            let part = known.into_iter().filter(|(_, of)| *of).map(|(p, _)| p);
+            Some((part.collect(), path))
+        })
+        .filter(|(part, _): &(std::collections::BTreeSet<String>, _)| !part.is_empty())
+        .collect();
+    // The same choice each time, whichever was used last, as long as there are no more than are looked at.
+    parts.sort_unstable_by(|(a, p), (b, q)| (b.len(), p).cmp(&(a.len(), q)));
+    parts.into_iter().find_map(|(part, at)| {
+        super::at::take_part(part.clone());
+        (path(opts, voids, modules, digests).as_deref() == Some(&at)).then_some(part)
+    })
 }
 
 /// Can the program change what is made of the modules of the unit checked before it? Then its check
