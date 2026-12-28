@@ -40,6 +40,7 @@ async function closedAtOnce(server: HttpServer): Promise<string> {
 async function turns(count: shared<Atomic<i64>>, stop: shared<Atomic<bool>>) {
   while (!stop.load()) {
     count.add(1);
+    // timing: no time is waited for, `sleep(0)` only gives the other task its turn.
     await sleep(0);
   }
 }
@@ -96,6 +97,7 @@ describe("close() while another worker's listener is being bound", () => {
 
 describe("listen on an address in digits", () => {
   it("never suspends", async () => {
+    // timing: no time is waited for, `sleep(0)` only gives the other task its turn.
     const count = shared(new Atomic<i64>(0));
     const stop = shared(new Atomic<bool>(false));
     const other = spawn(turns(count, stop), { worker: currentWorker() });
