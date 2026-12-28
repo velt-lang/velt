@@ -22,7 +22,9 @@ use velt_vir::vir::Program;
 
 /// For tests: a host with this set crashes when asked to reload, as one whose swap faults
 /// would: `segv` by a write to an inaccessible page once the build is done, anything else by an
-/// abort at once; with `exit` its program ends while it does, and with `stay` the reload never ends.
+/// abort at once; with `exit` its program ends while it does, with `stay` the reload never ends, and with
+/// `panic` the compiler has an internal error, which the program outlives (`velt dev --control --exe`:
+/// each build has one).
 pub const CRASH_ON_RELOAD_ENV: &str = "VELT_DEV_CRASH_ON_RELOAD";
 
 /// Answer reload requests on `channel` on a background thread for the life of the program;
@@ -54,6 +56,7 @@ pub fn serve_reloads(
                             std::thread::park();
                         }
                     }
+                    Some("panic") => panic!("ICE: asked for by {CRASH_ON_RELOAD_ENV}"),
                     Some("segv") => FAULT_IN_SWAP.store(true, Ordering::Relaxed),
                     Some(_) => std::process::abort(),
                     None => {}
@@ -484,6 +487,7 @@ fn attempt(
             failure_code(&err);
             return Some(Reloaded::Failed {
                 files: files_read(&sess, opts, carried),
+                diagnostics: super::diagnostics(&sess, &err),
             });
         }
     };
