@@ -1,6 +1,5 @@
 //! Makes the graph of a body ([`super`]) in the order its parts run.
 
-use rustc_hash::FxHashMap;
 use velt_common::Span;
 
 use crate::ctx::Ctx;
@@ -9,6 +8,7 @@ use crate::hir::{
     StmtKind as S, TyId, TyKind,
 };
 
+use super::super::super::changes::in_library;
 use super::super::super::reach::bindings;
 use super::super::body::locals_of;
 use super::super::touched::{
@@ -31,7 +31,6 @@ pub(super) fn build(
         flow: Flow::default(),
         cur: None,
         jumps: vec![],
-        closures: FxHashMap::default(),
         within: vec![],
         given: vec![],
         span: Span::DUMMY,
@@ -73,8 +72,6 @@ struct Build<'a, 'c> {
     /// The last node made, `None` where nothing leads here.
     cur: Option<Node>,
     jumps: Vec<Jump>,
-    /// The closures `const`s hold: reading one reads what it captured.
-    closures: FxHashMap<LocalId, DefId>,
     /// The `await`s and the locals of [`Call`], where the walk is.
     within: Vec<usize>,
     given: Vec<LocalId>,
@@ -256,7 +253,7 @@ impl Build<'_, '_> {
                     self.literals.made(*local, e);
                     self.given_to(Some(*local), |b| b.value(e));
                     if let E::Closure(k) = unshared(e).kind {
-                        self.closures.insert(*local, k);
+                        self.flow.closures.insert(*local, k);
                     }
                     if let Some(of) = place(self.cx, e).filter(|_| object(self.cx, e.ty)) {
                         self.flow.parts.insert(*local, of);
@@ -586,8 +583,12 @@ impl Build<'_, '_> {
                 }
                 // What the call does with them, once all are there.
                 if let Callee::Indirect(c) = callee {
-                    if let E::Local(l, _) = unshared(c).kind {
-                        if let Some(k) = self.closures.get(&l).copied() {
+                    if let Some((Whose::Local(l), fields)) = place(self.cx, c) {
+                        let at = self.step();
+                        // Calling one reads what it captured.
+                        let own = fields.is_empty();
+                        self.flow.called.push((l, fields, at));
+                        if let Some(k) = self.flow.closures.get(&l).copied().filter(|_| own) {
                             self.captures(k);
                         }
                     }
@@ -596,6 +597,9 @@ impl Build<'_, '_> {
                     self.argument(callee, args, i, a);
                 }
                 let call = self.step();
+                if let Some((l, k)) = self.on_workers(callee, args) {
+                    self.flow.on_workers.push((l, k, call));
+                }
                 if first {
                     made.at = call;
                     self.flow.calls.insert(e.span, made);
@@ -670,6 +674,33 @@ impl Build<'_, '_> {
         }
     }
 
+    /// The install and the task's closure of a call of `Installed.spawnOn`.
+    fn on_workers(
+        &self,
+        callee: &Callee,
+        args: &[Expr],
+    ) -> Option<(LocalId, (DefId, Option<LocalId>))> {
+        let Callee::Def(d, _) = callee else {
+            return None;
+        };
+        let Some(Def::Fn(f)) = &self.cx.defs[d.0 as usize] else {
+            return None;
+        };
+        let own = f.self_ty.is_some() && in_library(self.cx, *d);
+        if !own || !f.name.contains("spawnOn") {
+            return None;
+        }
+        let Some((Whose::Local(l), fields)) = place(self.cx, args.first()?) else {
+            return None;
+        };
+        let task = args[1..].iter().find_map(|a| match unshared(a).kind {
+            E::Closure(k) => Some((k, None)),
+            E::Local(x, _) => self.flow.closures.get(&x).map(|k| (*k, Some(x))),
+            _ => None,
+        });
+        task.filter(|_| fields.is_empty()).map(|k| (l, k))
+    }
+
     fn assigned(&mut self, at: Option<(Whose, Vec<String>)>, adds: bool) {
         let Some((v, fields)) = at else { return };
         if !fields.is_empty() {
@@ -695,7 +726,21 @@ impl Build<'_, '_> {
         let (more, into) = match given(self.cx, callee, args, i) {
             Given::Read(more) => (more, None),
             Given::Into(i) => (None, Some(i)),
-            Given::Kept => return,
+            Given::Kept => {
+                if i > 0 {
+                    let at = self.step();
+                    let (into, method, span) = (None, false, self.span);
+                    let a = Access {
+                        at,
+                        fields,
+                        into,
+                        method,
+                        span,
+                    };
+                    self.flow.kept.push((v, a));
+                }
+                return;
+            }
             Given::Elements => {
                 fields.push(ELEMENT.to_string());
                 for x in &args[1..] {

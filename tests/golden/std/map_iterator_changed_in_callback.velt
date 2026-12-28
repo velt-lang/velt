@@ -1,0 +1,154 @@
+// The map or set an iterator reads is changed by the callback of a helper: the value it was called with is
+// the one it accepted, and the walk goes on over what the map holds then.
+function emptied() {
+  return new Map<string, number>([
+    ["a", 1],
+    ["b", 2],
+  ]);
+}
+
+function nth(n: number, change: () => void): () => boolean {
+  let i = 0;
+  return () => {
+    if (++i == n) {
+      change();
+    }
+    return true;
+  };
+}
+
+// Cleared and filled.
+{
+  const m = emptied();
+  const t = nth(2, () => {
+    m.clear();
+    m.set("z", 3);
+  });
+  console.log(m.keys().filter((_k) => t()).toArray());
+}
+{
+  const m = emptied();
+  const t = nth(2, () => {
+    m.clear();
+    m.set("z", 3);
+  });
+  console.log(m.values().filter((_v) => t()).toArray());
+}
+{
+  const m = emptied();
+  const t = nth(1, () => {
+    m.clear();
+    m.set("y", 3).set("z", 4);
+  });
+  for (const [k, v] of m.entries().filter((_e) => t())) {
+    console.log(k, v);
+  }
+}
+{
+  const s = new Set<number>([1, 2]);
+  const t = nth(2, () => {
+    s.clear();
+    s.add(7).add(8);
+  });
+  console.log(
+    s
+      .values()
+      .filter((_v) => t())
+      .map((x) => x * 10)
+      .toArray(),
+  );
+}
+
+// A key deleted and added again, a value replaced, and a map that grows in between.
+{
+  const m = emptied();
+  const t = nth(1, () => {
+    m.delete("a");
+    m.set("a", 9);
+  });
+  console.log(m.entries().filter((_e) => t()).toArray());
+}
+{
+  const m = emptied();
+  const t = nth(1, () => {
+    m.set("a", 9);
+  });
+  console.log(m.values().filter((_v) => t()).take(2).toArray());
+}
+{
+  const m = emptied();
+  const t = nth(2, () => {
+    for (let i = 0; i < 100; i++) {
+      m.set("k" + String(i), i);
+    }
+    m.delete("a");
+  });
+  const kept = m.keys().filter((_k) => t()).drop(1).toArray();
+  console.log(kept.length, kept[0], kept[1], kept[100]);
+}
+
+// A callback that may throw, over a helper that may too.
+{
+  const m = emptied();
+  let i = 0;
+  const checked = m
+    .keys()
+    .map((k): string => {
+      if (k == "never") {
+        throw new RangeError(k);
+      }
+      return k;
+    })
+    .filter((k): boolean => {
+      if (k == "none") {
+        throw new RangeError(k);
+      }
+      if (++i == 2) {
+        m.clear();
+        m.set("z", 3);
+      }
+      return true;
+    });
+  console.log(checked.toArray());
+}
+
+// The others, the map's own `forEach` and a loop through `any`.
+{
+  const m: any = emptied();
+  m.forEach((v: any, k: any) => {
+    if (k == "a") {
+      m.clear();
+      m.set("c", 5);
+    }
+    console.log(k, v);
+  });
+}
+{
+  const m = emptied();
+  const found = m.keys().find((k) => {
+    m.clear();
+    return k == "a";
+  });
+  console.log(found, m.size);
+  const x: any = emptied();
+  for (const e of x) {
+    console.log(e[0], e[1]);
+    if (e[0] == "b") {
+      x.clear();
+      x.set("d", 6);
+    }
+  }
+}
+{
+  const m = emptied();
+  console.log(
+    m
+      .keys()
+      .flatMap((k) => {
+        m.delete(k);
+        return [k, k];
+      })
+      .toArray(),
+    m.size,
+  );
+}

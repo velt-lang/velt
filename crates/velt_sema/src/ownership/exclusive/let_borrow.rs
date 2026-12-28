@@ -8,6 +8,8 @@
 //! `x` keeps referring to the object, like in JS); only values that cannot be shared (promises)
 //! report the conflict.
 
+mod value_calls;
+
 use velt_common::{Diagnostic, Span};
 
 use crate::hir::{
@@ -22,9 +24,64 @@ use super::stores::{primitive, Path, Stores};
 use super::this_alias;
 use super::uses::{bind_aliases, inner_aliases, Access, Aliases, Collector, Place, Proj, Use};
 use rustc_hash::{FxHashMap, FxHashSet};
+use value_calls::ValueCalls;
+
+thread_local! {
+    /// While a unit's bodies are looked at again for what a program could change
+    /// ([`says_what_is_open`]): 1, a call of an interface's method or of an overridden one may
+    /// replace what its arguments own; 2, one of any method a class of the program could override;
+    /// 3, any call.
+    static OPEN: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+fn overridable(cx: &crate::ctx::Ctx, d: DefId) -> bool {
+    cx.try_fn(d)
+        .is_some_and(|f| f.owner.is_some() && f.kind == crate::defs::FnKind::Method)
+}
+
+/// With `VELT_UNITS_OPEN`, name function `d` of a unit when a `const` of `before` that is borrowed
+/// in `after` would be a share if a program supplied the methods it calls.
+fn says_what_is_open(
+    col: &Collector,
+    d: DefId,
+    locals: &[LocalDef],
+    shared: &[bool],
+    (before, after): (&Block, &Block),
+) {
+    let decided = format!("{after:?}");
+    for level in [1, 2, 3] {
+        OPEN.set(level);
+        let mut again = before.clone();
+        check_body(col, locals, shared, &mut again, &mut vec![]);
+        OPEN.set(0);
+        if format!("{again:?}") != decided {
+            let name = &col.cx.fn_info(d).name;
+            crate::units::at::units_say(format_args!("open {level} {name}"));
+            break;
+        }
+    }
+}
+
+/// [`check_body`] of function `d`, whose body is `body`; a check that makes a unit says with
+/// `VELT_UNITS_OPEN` whether a program could change the answer.
+pub(super) fn check_fn(
+    col: &Collector,
+    d: DefId,
+    shared: &[bool],
+    body: &mut Block,
+    out: &mut Vec<Diagnostic>,
+) {
+    let says = col.cx.units_stage == crate::units::Stage::Std
+        && std::env::var_os("VELT_UNITS_OPEN").is_some();
+    let before = says.then(|| body.clone());
+    check_body(col, col.locals, shared, body, out);
+    if let Some(before) = before {
+        says_what_is_open(col, d, col.locals, shared, (&before, body));
+    }
+}
 
 /// Check every by-reference `const` in function body `body` (nested blocks included).
-pub(super) fn check_body(
+fn check_body(
     col: &Collector,
     locals: &[LocalDef],
     shared: &[bool],
@@ -550,7 +607,13 @@ impl<'c> crate::value_params::Calls<'c> for Checking<'c, '_> {
 
 /// The name of the method a call chooses at run time (`crate::value_params`), when the receiver's
 /// type says.
+///
+/// In the check of a unit none has a name: a program's class may have a method of the name that hands
+/// its param to a function value, which only a method without a name is taken for.
 fn method_name<'c>(cx: &'c crate::ctx::Ctx, callee: &Callee, args: &[Expr]) -> Option<&'c str> {
+    if cx.units_stage == crate::units::Stage::Std {
+        return None;
+    }
     let iface = |d, slot: &u32| {
         let m = cx.iface(d)?.methods.get(*slot as usize)?;
         Some(m.name.as_str())
@@ -587,135 +650,4 @@ pub(super) fn handed_to_function_value(
     };
     visit::block(body, &mut v);
     v.hit
-}
-
-struct ValueCalls<'c, 'a, 'm> {
-    col: &'c Collector<'a, 'm>,
-    place: &'c Place,
-    equal: bool,
-    hit: Option<Use>,
-    /// What the call being looked at may replace below its arguments, when its callees are known
-    /// (`stores.rs`): a part of another param it replaces nothing on the way to stays put.
-    call_stores: Option<Vec<Path>>,
-}
-
-impl ValueCalls<'_, '_, '_> {
-    /// The arguments `bits` says.
-    fn arguments(&mut self, args: &[Expr], bits: u64) {
-        for (i, a) in args.iter().enumerate().take(64) {
-            if bits >> i & 1 == 1 {
-                self.argument(a);
-            }
-        }
-    }
-
-    /// Argument `a` of such a call, when it is what owns the place.
-    fn argument(&mut self, a: &Expr) {
-        let mut x = a;
-        while let E::Upcast(y) | E::WrapSome(y) | E::ToDyn { expr: y, .. } | E::Cast(y) = &x.kind {
-            x = y;
-        }
-        let Some((p, _)) = self.col.place_of(x) else {
-            return;
-        };
-        let col = self.col;
-        self.owner(p, a.span, || col.text(x));
-    }
-
-    /// The captures of closure `def`, written (`e`) or run (a held closure's call) at `span`,
-    /// that the closure may hand to a function value: `const h = () => KK(q); const x = w.c;
-    /// h();` runs `KK(q)`.
-    fn captures(&mut self, def: DefId, span: Span) {
-        let col = self.col;
-        let Some(Def::Fn(c)) = &col.cx.defs[def.0 as usize] else {
-            return;
-        };
-        let bits = col.value_params.of_args(def, c.params.len());
-        for (k, cap) in c.captures.iter().enumerate().take(64) {
-            let held = matches!(cap.mode, PassMode::BorrowMut | PassMode::Owned);
-            if held || bits >> k & 1 == 1 {
-                let outer = cap.outer;
-                let text = || col.locals[outer.0 as usize].name.clone();
-                self.owner(col.root(outer), span, text);
-            }
-        }
-    }
-
-    /// `p`, used at `span`, when it is what owns the place.
-    fn owner(&mut self, p: Place, span: Span, text: impl FnOnce() -> String) {
-        // Another param that may be the same value as the one the place is in (`f(a, a)` of
-        // `f(w, q)`, with `const x = w.c; KK(q)` or `const x = w.xs[0]; KX(q.xs)`) may own it
-        // too: its part is taken as the same part of the place's root.
-        let group = |l| self.col.params.get(&l);
-        let beside = p.root != self.place.root
-            && group(p.root).is_some_and(|g| group(self.place.root) == Some(g));
-        let at = match beside {
-            true => Place {
-                root: self.place.root,
-                proj: p.proj.clone(),
-            },
-            false => p.clone(),
-        };
-        let mut owner =
-            (self.equal || at.proj.len() < self.place.proj.len()) && contains(&at, self.place);
-        if let (true, Some(paths)) = (beside, &self.call_stores) {
-            // What the loop binds is an element of the place.
-            let mut part = self.place.clone();
-            if self.equal {
-                part.proj.push(Proj::Index);
-            }
-            owner &= replaces_on_the_way(paths, &at, &part);
-        }
-        if owner && self.hit.is_none() {
-            self.hit = Some(Use {
-                place: p,
-                access: Access::Unique,
-                span,
-                text: text(),
-                captured: false,
-                capture: None,
-                identity: false,
-                inside: false,
-                named: false,
-                grows: false,
-            });
-        }
-    }
-}
-
-impl VisitMut for ValueCalls<'_, '_, '_> {
-    fn expr(&mut self, e: &mut Expr) {
-        if let E::New { def, args, .. } = &e.kind {
-            let bits = self.col.value_params.of_new(*def, args.len());
-            return self.arguments(args, bits);
-        }
-        if let E::Closure(def) = e.kind {
-            return self.captures(def, e.span);
-        }
-        let E::Call { callee, args } = &e.kind else {
-            return;
-        };
-        let stores = self.col.stores;
-        self.call_stores = match self.col.held_call(callee) {
-            Some(d) => stores.of_fn(d).map(<[Path]>::to_vec),
-            None => stores.of_call(self.col.cx, callee, args),
-        };
-        if let Some(def) = self.col.held_call(callee) {
-            self.captures(def, e.span);
-        }
-        match callee {
-            Callee::Indirect(_) => args.iter().for_each(|a| self.argument(a)),
-            Callee::Def(d, _) => {
-                let bits = self.col.value_params.of_args(*d, args.len());
-                self.arguments(args, bits);
-            }
-            Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => {
-                let name = method_name(self.col.cx, callee, args);
-                let bits = self.col.value_params.of_method(name, args.len());
-                self.arguments(args, bits);
-            }
-            _ => {}
-        }
-        self.call_stores = None;
-    }
 }

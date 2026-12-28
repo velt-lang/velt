@@ -1,0 +1,7 @@
+import { Held } from "lib";
+
+const h = new Held();
+class T {
+  y = h.list;
+}
+console.log(new T().y[0].id);

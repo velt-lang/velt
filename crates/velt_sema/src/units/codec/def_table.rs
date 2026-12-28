@@ -117,7 +117,7 @@ mod tests {
         t.enc(&mut w);
         7u32.enc(&mut w);
         let (bytes, files) = w.finish();
-        let (bytes, files) = (Rc::new(bytes), Rc::new(files));
+        let (bytes, files) = (Rc::new(bytes.into()), Rc::new(files));
         let arena = Arena::default();
         // SAFETY: what is decoded is dropped in this function, before `arena`.
         let mut r = unsafe { Reader::over_unit(&bytes, 0, &files, &arena) };
@@ -152,7 +152,7 @@ mod tests {
         let files = Rc::new(files);
         let arena = Arena::default();
         for cut in [1, 9, bytes.len() / 2, bytes.len() - 1] {
-            let part = Rc::new(bytes[..cut].to_vec());
+            let part = Rc::new(bytes[..cut].to_vec().into());
             // SAFETY: as above.
             let mut r = unsafe { Reader::over_unit(&part, 0, &files, &arena) };
             let _: DefTable<(u32, String)> = Codec::dec(&mut r);

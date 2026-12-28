@@ -6,8 +6,9 @@ use velt_vir::vir::{
     LocalDecl, Operand, Place, Program, Proj, Rvalue, SrcLoc, Stmt, Terminator, Ty, STR_AGG,
 };
 
-use super::slots::{plan, plan_counted, WALK_BUDGET};
+use super::slots::{plan, plan_counted};
 use crate::tests::{copy_local, int, str_agg, FuncBuilder};
+use velt_vir::slots::WALK_BUDGET;
 
 const S: Ty = Ty::Agg(STR_AGG);
 

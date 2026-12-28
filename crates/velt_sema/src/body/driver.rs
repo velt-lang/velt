@@ -365,6 +365,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     }
     super::once_errors::global_done(cx, d, mark.diags());
     recheck::leave_global(cx, d, closures);
+    super::expr::finish_class_objects(cx);
 }
 
 fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {
@@ -427,6 +428,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     cx.defs[def.0 as usize] = Some(Def::Fn(fndef));
     cx.fn_info_mut(def).state = BodyState::Done;
     recheck::settle_throws(cx, def);
+    super::expr::finish_class_objects(cx);
 }
 
 /// Checks `def`'s body; one that decides `def`'s result twice where the second check learns from
@@ -481,6 +483,7 @@ fn drop_repeated_diags(cx: &mut Ctx, def: DefId) {
 fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     let m = &cx.modules[cx.fn_info(def).module];
     let origin = if m.is_std {
+        crate::timings::note_std_body();
         "bodies: std"
     } else if m.is_dependency() {
         "bodies: packages"
@@ -693,6 +696,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             .map(|t| t.ty),
         captures: vec![],
         shares_captures: false,
+        let_go: vec![],
         body: hir::Body {
             locals: frame.locals,
             block,

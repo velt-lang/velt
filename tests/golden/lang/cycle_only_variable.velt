@@ -1,0 +1,16 @@
+// check: no leaks
+// Nothing in the program ever shares the object: only the variable that its closure captured holds it.
+class A {
+  constructor(public f: () => number, public n: number) {}
+}
+
+function one(i: number): number {
+  const a = new A(() => a.n, i);
+  return a.f();
+}
+
+let s = 0;
+for (let i = 0; i < 1000; i++) {
+  s += one(i);
+}
+console.log(s);

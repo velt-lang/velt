@@ -62,19 +62,27 @@ async function serveOne(c: TcpStream): Promise<void> {
   c.close();
 }
 
-/** Accepts `n` connections on `l`, a task for each. */
-async function acceptAll(l: TcpListener, n: i64): Promise<void> {
+/** Accepts `n` connections on `l`, a task for each: "" once all came, else what it waited for. */
+async function acceptAll(l: TcpListener, n: i64): Promise<string> {
   for (let i = 0; i < n; i++) {
-    const c = await l.accept();
-    spawn(serveOne(c));
+    try {
+      const c = await timeout(l.accept(), LIMIT);
+      spawn(serveOne(c));
+    } catch (e) {
+      return `accepting connection ${i + 1} of ${n}: ${e}`;
+    }
   }
+  return "";
 }
 
 /** Request `i` on a connection of its own: "" when answered, else what happened instead. */
 async function ask(port: number, i: i64): Promise<string> {
+  let step = "connecting";
   try {
-    const c = await connect(`127.0.0.1:${port}`);
-    await c.write(`${i}\n`);
+    const c = await timeout(connect(`127.0.0.1:${port}`), LIMIT);
+    step = "writing";
+    await timeout(c.write(`${i}\n`), LIMIT);
+    step = "reading";
     const [reply, ended] = await readAll(c);
     c.close();
     if (!ended) {
@@ -82,7 +90,7 @@ async function ask(port: number, i: i64): Promise<string> {
     }
     return reply == `hello ${i}` ? "" : `#${i}: replied ${JSON.stringify(reply)}`;
   } catch (e) {
-    return `#${i}: ${e}`;
+    return `#${i}, ${step}: ${e}`;
   }
 }
 
@@ -103,7 +111,10 @@ describe("a burst of connections", () => {
           missed.push(`burst ${burst}: ${r}`);
         }
       }
-      await server;
+      const waited = await server;
+      if (waited != "") {
+        missed.push(`burst ${burst}: ${waited}`);
+      }
       l.close();
     }
     expect(missed).toEqual([]);

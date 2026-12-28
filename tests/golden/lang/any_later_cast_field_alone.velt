@@ -1,0 +1,7 @@
+// The only write that adds the field goes through the `any`, and no other cast of the program writes one:
+// the later cast is a view all the same (#7757).
+const d: any = { a: 1 };
+d.b = 5;
+const e = d as { b: number };
+e.b++;
+console.log(d.b, e.b);

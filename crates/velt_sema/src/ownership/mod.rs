@@ -13,6 +13,7 @@
 //! from several threads at once that would share one.
 
 mod boundary;
+pub(crate) mod by_program;
 mod cells;
 mod closure_names;
 pub(crate) mod derived;
@@ -35,6 +36,7 @@ mod mutation;
 mod patch;
 mod shares;
 mod soft;
+pub(crate) use soft::make_share;
 mod std_callers;
 mod validate;
 mod worklist;

@@ -121,7 +121,7 @@ export async function run<T>(work: () => T): Promise<T> {
     }
   });
   await parkAfterWake<T>(h);
-  return h.claim()!;
+  return h.given();
 }
 
 /**
@@ -134,7 +134,7 @@ export async function ready<T>(work: () => T): Promise<T> {
   const h = shared(new HandOff<T>());
   const left = h.give(work());
   await parkAfterWake<T>(h);
-  return h.claim()!;
+  return h.given();
 }
 
 /** Jobs the pool finished since it started (tests read it to see the pool ran them). */

@@ -1,0 +1,13 @@
+export class Plugin {
+  run(x: number): number {
+    return 0;
+  }
+}
+
+export function use(p: Plugin): string {
+  try {
+    return "" + p.run(1);
+  } catch (e) {
+    return "err " + String(e);
+  }
+}

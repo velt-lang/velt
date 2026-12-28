@@ -1,0 +1,21 @@
+// error: as change_after_install.velt, with an installed async function: a field written afterwards is
+// refused once, as after a `spawn`, and an array that grows is too.
+import { installOnWorkers } from "velt/task";
+
+type Handler = (n: number) => Promise<number>;
+
+async function field(): Promise<number> {
+  const cfg = { v: 1 };
+  const inst = installOnWorkers(async (n: number): Promise<number> => n + cfg.v);
+  cfg.v = 7;
+  return await inst.spawnOn(0, async (h: Handler): Promise<number> => await h(1));
+}
+
+async function grown(): Promise<number> {
+  const xs = [1, 2];
+  const inst = installOnWorkers(async (n: number): Promise<number> => n + xs.length);
+  xs.push(3);
+  return await inst.spawnOn(0, async (h: Handler): Promise<number> => await h(1));
+}
+
+console.log(await field(), await grown());

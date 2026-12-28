@@ -96,21 +96,6 @@ impl Take {
         }))
     }
 
-    /// `e as any`.
-    fn as_any(&self, e: Expr) -> Expr {
-        let span = e.span;
-        let mut ty = self.syn.named_type("any");
-        ty.span = span;
-        Expr {
-            id: ast::NodeId(u32::MAX),
-            kind: E::Cast {
-                expr: Box::new(e),
-                ty,
-            },
-            span,
-        }
-    }
-
     /// Element `k`'s read through `take`: `take.gen ? take.next() : take.src[k]`.
     fn read(&self, take: &str, k: usize) -> Expr {
         let s = &self.syn;
@@ -337,7 +322,7 @@ impl FnCx<'_, '_> {
                 );
                 let value = t.syn.expr(E::Cond {
                     cond: Box::new(test),
-                    then: Box::new(t.as_any((**value).clone())),
+                    then: Box::new(super::pattern_defaults::as_any((**value).clone())),
                     els: Box::new(t.syn.name(&d)),
                 });
                 self.take_bind(t, take, pattern, value, out);

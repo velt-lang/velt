@@ -1,0 +1,40 @@
+// check: no leaks
+// A proxy whose target is no `Table`, given back as an `any` and cast to the class elsewhere: Node
+// takes it, Velt stops at the cast and says how to write it (#7708). Cast to an object type or where
+// the proxy is made it goes on.
+class Table {
+  p: number[] = [1, 2];
+  name: string = "tbl";
+}
+
+type Like = { p: number[]; name: string };
+
+function given(): any {
+  return new Proxy({ value: null } as any, {
+    get(_t: any, k: any, _r: any): any {
+      return k === "name" ? "far" : [5];
+    },
+  });
+}
+
+function first(t: Table): number {
+  return t.p[0];
+}
+
+const call: any = first;
+const xs: any[] = [new Table(), given()];
+for (const x of xs) {
+  try {
+    const t = x as Table;
+    console.log(t.name, t.p[0]);
+  } catch (e) {
+    console.log((e as Error).name, (e as Error).message);
+  }
+  try {
+    console.log(call(x));
+  } catch (e) {
+    console.log((e as Error).name, (e as Error).message);
+  }
+  const l = x as Like;
+  console.log(l.name, l.p[0]);
+}

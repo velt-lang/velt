@@ -348,3 +348,81 @@ fn a_class_does_not_claim_typescripts_iterator_object() {
     );
     assert!(!g.contains("IteratorObject"), "{g}");
 }
+
+/// A type of a namespace import is declared or imported by its own name: a declaration file has no
+/// such namespace.
+#[test]
+fn a_type_of_a_namespace_import_loses_the_namespace() {
+    let inputs = [
+        input("prelude/a.velt", "export class A {}\n"),
+        input("net/index.velt", "export { Engine } from \"./engine\";\n"),
+        input(
+            "net/engine.velt",
+            "import * as rr from \"./reader\";\nimport * as io from \"velt/io\";\n\n\
+             export enum Kind { One, Two }\n\n\
+             export class Engine {\n  r: rr.Reader<rr.Part>;\n  kind: Kind.One;\n\
+             \x20 fail(e: io.IoError | null, own: rr.Own): xrr.Reader { panic(\"\"); }\n}\n\n\
+             export extend Engine {\n  part(): rr.Part { panic(\"\"); }\n}\n",
+        ),
+        input(
+            "net/reader.velt",
+            "export class Part {\n  n: u8;\n}\n\nexport class Reader<T> {\n  part: T;\n}\n\nclass Own {}\n",
+        ),
+        input("io/index.velt", "export { IoError } from \"./error\";\n"),
+        input("io/error.velt", "export class IoError {\n  code: string;\n}\n"),
+    ];
+    let files: BTreeMap<String, String> = type_package(&inputs, "1.2.3").into_iter().collect();
+    let net = &files["net/index.d.ts"];
+    for w in [
+        "import type { IoError } from \"velt/io\";",
+        "\ndeclare class Reader<T> {",
+        "\ndeclare class Part {",
+        "  r: Reader<Part>;",
+        "  kind: Kind.One;",
+        "  fail(e: IoError | null, own: Own): xrr.Reader;",
+        "declare type Own = unknown;",
+        "  part(): Part;",
+    ] {
+        assert!(net.contains(w), "missing {w:?} in:\n{net}");
+    }
+    assert!(!net.contains(" rr") && !net.contains("io."), "{net}");
+}
+
+/// Where the module has a type of that name, or TypeScript does, each keeps its own.
+#[test]
+fn a_type_of_a_namespace_import_is_not_the_module_s_own_of_that_name() {
+    let inputs = [
+        input("prelude/a.velt", "export class A {}\n"),
+        input(
+            "net/index.velt",
+            "export { Engine, Part } from \"./engine\";\n",
+        ),
+        input(
+            "net/engine.velt",
+            "import * as rr from \"./reader\";\nimport * as io from \"velt/io\";\n\n\
+             export class Part {\n  own: bool;\n}\n\nexport class IoError {\n  mine: bool;\n}\n\n\
+             export class Engine {\n  a: Part;\n  b: rr.Part;\n  c: Map<string, rr.Map>;\n\
+             \x20 d: io.IoError;\n  e: IoError;\n}\n",
+        ),
+        input(
+            "net/reader.velt",
+            "export class Part {\n  n: u8;\n}\n\nexport class Map {\n  m: u8;\n}\n",
+        ),
+        input(
+            "io/index.velt",
+            "export class IoError {\n  code: string;\n}\n",
+        ),
+    ];
+    let files: BTreeMap<String, String> = type_package(&inputs, "1.2.3").into_iter().collect();
+    let net = &files["net/index.d.ts"];
+    for w in [
+        "import type { IoError as io_IoError } from \"velt/io\";",
+        "\nexport declare class Part {\n  own: boolean;",
+        "\ndeclare class rr_Part {\n  n: number;",
+        "\ndeclare class rr_Map {\n  m: number;",
+        "\ndeclare class IoError {\n  mine: boolean;",
+        "  a: Part;\n  b: rr_Part;\n  c: Map<string, rr_Map>;\n  d: io_IoError;\n  e: IoError;",
+    ] {
+        assert!(net.contains(w), "missing {w:?} in:\n{net}");
+    }
+}

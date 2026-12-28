@@ -1,6 +1,11 @@
 //! May an object that live code prints hold itself (`<ref *1>`, `[Circular *1]`)? What a value of a type
 //! holds that printing shows.
 
+use std::cell::OnceCell;
+use std::mem::{discriminant, Discriminant};
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 
@@ -23,7 +28,10 @@ pub(super) fn may_cycle(cx: &mut Ctx) -> bool {
     let seen = (
         (cx.lazy.live.adts.len(), cx.lazy.dyn_held.len()),
         (cx.lazy.dyn_generic, cx.lazy.dyn_array),
-        (insts.values().map(|e| e.0.len()).sum(), cx.impls.len()),
+        (
+            insts.generic.values().map(|e| e.0.len()).sum(),
+            cx.impls.len(),
+        ),
     );
     if cx.lazy.cycle_seen != seen {
         cx.lazy.cycle_closed.clear();
@@ -40,7 +48,7 @@ pub(super) fn may_cycle(cx: &mut Ctx) -> bool {
         types.retain(|&t| cx.lazy.dyn_held.contains(&t) || printable(cx, t));
     }
     types.sort_unstable_by_key(|t| t.0);
-    for v in insts.values_mut() {
+    for v in insts.generic.values_mut() {
         v.0.sort_unstable_by_key(|t| t.0);
     }
     let mut walk = CycleWalk {
@@ -66,9 +74,91 @@ fn printable(cx: &mut Ctx, t: TyId) -> bool {
     p
 }
 
-/// The live instantiations of each generic subclass (a class with a base and type parameters), and
-/// whether one has a type parameter in it.
-pub(super) type Insts = rustc_hash::FxHashMap<DefId, (Vec<TyId>, bool)>;
+/// What the types of one question ([`held`]) are looked up in. Made anew for each question: live code
+/// and the implementations grow between two.
+#[derive(Default)]
+pub(super) struct Insts {
+    /// The live instantiations of each generic subclass (a class with a base and type parameters),
+    /// and whether one has a type parameter in it.
+    generic: FxHashMap<DefId, (Vec<TyId>, bool)>,
+    /// What interface values hold, once one is met.
+    held: OnceCell<HeldByHead>,
+}
+
+/// The kind of a type, of which an implementation's type (generic) and a live type are both: the same
+/// class or struct, or both arrays, maps, tuples, strings and so on.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Head {
+    Adt(DefId),
+    Kind(Discriminant<TyKind>),
+}
+
+impl Head {
+    fn of(cx: &Ctx, t: TyId) -> Head {
+        match cx.ty.kind(t) {
+            TyKind::Adt(d, _) => Head::Adt(*d),
+            k => Head::Kind(discriminant(k)),
+        }
+    }
+}
+
+/// What live code puts into an `any` or an interface value (`Lazy::dyn_held`), by its head, with the
+/// heads of the types that implement each interface: so that asking what an interface's values hold
+/// doesn't go through every type for every implementation of the program.
+#[derive(Default)]
+struct HeldByHead {
+    /// The types of each head, each with its place in `dyn_held`.
+    types: FxHashMap<Head, Vec<(usize, TyId)>>,
+    /// The interface values among them, which may be of any type.
+    dynamic: Vec<(usize, TyId)>,
+    /// Of each interface, the heads of its implementations' types.
+    heads: FxHashMap<DefId, FxHashSet<Head>>,
+    /// The interfaces a type parameter implements: every type does.
+    by_all: FxHashSet<DefId>,
+}
+
+impl HeldByHead {
+    fn new(cx: &Ctx) -> HeldByHead {
+        let mut out = HeldByHead::default();
+        for (at, &t) in cx.lazy.dyn_held.iter().enumerate() {
+            match cx.ty.kind(t) {
+                TyKind::Dyn(..) => out.dynamic.push((at, t)),
+                _ => (out.types.entry(Head::of(cx, t)).or_default()).push((at, t)),
+            }
+        }
+        for imp in &cx.impls {
+            match cx.ty.kind(imp.ty) {
+                TyKind::Param(_) => {
+                    out.by_all.insert(imp.iface);
+                }
+                _ => {
+                    let heads = out.heads.entry(imp.iface).or_default();
+                    heads.insert(Head::of(cx, imp.ty));
+                }
+            }
+        }
+        crate::check_work::add_printed_steps(cx.lazy.dyn_held.len() + cx.impls.len());
+        out
+    }
+
+    /// Those a value of interface `i` may hold, in the order of `dyn_held`.
+    fn of(&self, cx: &Ctx, i: DefId) -> Vec<TyId> {
+        if self.by_all.contains(&i) {
+            crate::check_work::add_printed_steps(cx.lazy.dyn_held.len());
+            return cx.lazy.dyn_held.iter().copied().collect();
+        }
+        let heads = self.heads.get(&i).into_iter().flatten();
+        let mut found: Vec<(usize, TyId)> = heads
+            .filter_map(|h| self.types.get(h))
+            .flatten()
+            .chain(&self.dynamic)
+            .copied()
+            .collect();
+        crate::check_work::add_printed_steps(found.len());
+        found.sort_unstable_by_key(|&(at, _)| at);
+        found.into_iter().map(|(_, t)| t).collect()
+    }
+}
 
 /// The [`Insts`] among the live types `types`.
 pub(super) fn live_insts(cx: &Ctx, types: &[TyId]) -> Insts {
@@ -80,7 +170,7 @@ pub(super) fn live_insts(cx: &Ctx, types: &[TyId]) -> Insts {
                 cx.ty.visit(t, &mut |k| {
                     open |= matches!(k, TyKind::Param(_) | TyKind::Op(..))
                 });
-                let e = insts.entry(*d).or_default();
+                let e = insts.generic.entry(*d).or_default();
                 e.0.push(t);
                 e.1 |= open;
             }
@@ -97,12 +187,12 @@ pub(super) fn live_insts(cx: &Ctx, types: &[TyId]) -> Insts {
 struct CycleWalk {
     /// The types on the way from a live type, each with how many objects lowering tracks (class
     /// and struct instances, `Map`s, `Set`s and arrays) come before it.
-    path: rustc_hash::FxHashMap<TyId, u32>,
+    path: FxHashMap<TyId, u32>,
     /// The types visited whose component isn't complete, with their positions in `stack`.
-    at: rustc_hash::FxHashMap<TyId, usize>,
+    at: FxHashMap<TyId, usize>,
     stack: Vec<TyId>,
     /// The types that reach no cycle with a tracked object.
-    closed: rustc_hash::FxHashSet<TyId>,
+    closed: FxHashSet<TyId>,
 }
 
 /// Does `t` (after `tracked` tracked objects on the way) reach a cycle with a tracked object on
@@ -149,16 +239,6 @@ fn reaches_back(
     Some(low)
 }
 
-/// Are `a` (an implementation's type, generic) and `b` (a live type) the same kind of type: the
-/// same class or struct, or both arrays, maps, tuples, strings and so on?
-fn same_head(cx: &Ctx, a: TyId, b: TyId) -> bool {
-    match (cx.ty.kind(a), cx.ty.kind(b)) {
-        (TyKind::Adt(x, _), TyKind::Adt(y, _)) => x == y,
-        (TyKind::Param(_), _) => true,
-        (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y),
-    }
-}
-
 /// Does lowering track a value of type `t` for cycles (`format_once`): a class or struct
 /// instance, a `Map`, a `Set` or an array? An array of `any`s only where the program puts one
 /// into an `any`: std's own code for `any` has some, which hold no cycle.
@@ -183,13 +263,8 @@ pub(super) fn held(cx: &mut Ctx, t: TyId, insts: &Insts) -> Option<Vec<TyId>> {
         // An interface value holds what live code converts to one, of a type implementing it
         // (another interface value may be any of those).
         TyKind::Dyn(i, _) if cx.dynamic(t).is_none() => {
-            let held: Vec<TyId> = cx.lazy.dyn_held.iter().copied().collect();
-            (held.into_iter())
-                .filter(|&h| {
-                    matches!(cx.ty.kind(h), TyKind::Dyn(..))
-                        || (cx.impls.iter()).any(|x| x.iface == i && same_head(cx, x.ty, h))
-                })
-                .collect()
+            let by_head = insts.held.get_or_init(|| HeldByHead::new(cx));
+            by_head.of(cx, i)
         }
         TyKind::Dyn(..) => cx.lazy.dyn_held.iter().copied().collect(),
         TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => vec![e],
@@ -221,7 +296,7 @@ pub(super) fn held(cx: &mut Ctx, t: TyId, insts: &Insts) -> Option<Vec<TyId>> {
             {
                 // A generic subclass as each of its live instantiations: its type arguments may
                 // be how a value reaches itself. Anything when generic code makes one.
-                match (cx.adt(s), insts.get(&s)) {
+                match (cx.adt(s), insts.generic.get(&s)) {
                     (Some(sa), _) if sa.generics.names.is_empty() => {
                         parts.push(cx.ty.intern(TyKind::Adt(s, vec![])))
                     }
