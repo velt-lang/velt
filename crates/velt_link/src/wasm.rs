@@ -149,7 +149,9 @@ fn args(req: &LinkRequest, flavor: WasmFlavor) -> Result<Vec<OsString>, String> 
     args.push(libc.join("libc.a").into());
     // A signature mismatch between compiled code and the runtime would link to a trapping
     // stub; make it an error instead.
-    args.extend(["-z", STACK_SIZE, "--fatal-warnings"].map(OsString::from));
+    // The stack from address 0 up, the data above it: a program that runs over its stack stops at the
+    // memory's start. Above the data (older linkers' own choice) it would write into them first.
+    args.extend(["-z", STACK_SIZE, "--stack-first", "--fatal-warnings"].map(OsString::from));
     if req.release {
         args.push("--strip-debug".into());
     }
@@ -376,6 +378,7 @@ mod tests {
                 in_dir("libc.a").as_str(),
                 "-z",
                 STACK_SIZE,
+                "--stack-first",
                 "--fatal-warnings",
                 "--strip-debug"
             ]

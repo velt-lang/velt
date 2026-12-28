@@ -12,6 +12,7 @@ mod work_dir;
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const TARGET: &str = "wasm32-unknown-unknown-threads";
@@ -31,10 +32,13 @@ fn module_with(name: &str, flags: &[&str], std: Option<&Path>) -> Option<PathBuf
     let root = wasm_tools::root();
     // The runtime of the one-thread builds serves these too.
     wasm_tools::build_runtime(&root, "wasm32-unknown-unknown");
+    // One of this call's own: another test may run the same program, and clears its directory.
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
     let dir = work_dir::work_dir(&root, "wasm-threads").join(format!(
-        "{name}{}-{}",
+        "{name}{}-{}-{}",
         flags.concat(),
-        std::process::id()
+        std::process::id(),
+        CALLS.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&dir).expect("work dir");
     let module = dir.join(format!("{name}.wasm"));
@@ -182,6 +186,13 @@ fn a_hosts_promise_keeps_its_task_on_worker_0() {
     check_by("drive.mjs", "host_moves", &[4], 10, 0, |_| {
         "0 320 true\n".into()
     });
+}
+
+/// A thread the stall monitor adds never says it is worker 0: a task that asked before it called the
+/// host was told so, and stopped the program (one run of six on a busy machine).
+#[test]
+fn a_spare_thread_is_not_worker_0() {
+    check("spares", &[2, 4], 10, 0, |_| "20 0\n".into());
 }
 
 /// Another worker awaits a host's promise, or drops it: worker 0 waits for it all the same.

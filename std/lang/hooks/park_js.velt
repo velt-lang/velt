@@ -42,6 +42,9 @@ export {
  */
 export const ROOT_FLAGS: u32 = 1024;
 
+/** Is worker 0's thread unlike every other? Yes: a spare never names worker 0 as its own. */
+export const ZERO_ALONE: bool = true;
+
 /** Worker `e` has nothing to run: it sleeps, or worker 0 parks for its return to the host. */
 export function park(e: usize): void {
   if (e === m.ld(e + t.E_MAIN)) {

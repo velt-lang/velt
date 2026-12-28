@@ -450,3 +450,6 @@ export function resumed(e: usize): void {
 
 /** What else a root task's flags have (`#sched-park`): nothing, it may move as any other. */
 export const ROOT_FLAGS: u32 = 0;
+
+/** Is worker 0's thread unlike every other (`#sched-park`)? No: a spare may name any worker's. */
+export const ZERO_ALONE: bool = false;
