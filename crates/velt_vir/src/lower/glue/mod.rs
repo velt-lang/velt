@@ -36,6 +36,7 @@
 //! | WeakBoxTrace | `(box: ptr, visit: ptr, ctx: ptr)` | Trace of a boxed weak map value       |
 //! | ProxyGet / ProxySet | `(proxy: ptr, key: ptr, v: ptr)` | a field of type `ty` through a typed proxy's `get` / `set` trap (proxy_typed.rs) |
 //! | ProxyGetTry | `(proxy: ptr, key: ptr, v: ptr, err: ptr) -> bool` | ProxyGet, or `false` with what the trap threw at `err` (proxy_routed.rs) |
+//! | RecordNear | `(data: ptr, table: ptr, key: ptr) -> ptr` | the value of one of the first keys of a record held as an `any`, or null (view_record.rs) |
 //! | SpreadCopy | `(fields: ptr, uses: ptr, order: ptr, lacks: ptr, kept: bool) -> ptr` | the object of type `ty` a spread of a typed proxy reads (spread_source.rs) |
 //! | SpreadFields, SpreadKeep, SpreadTake | `(to: ptr, from: ptr)` | the optional fields a spread copies from an object of type `ty` (spread_run.rs) |
 //! | KeptCopy | `(obj: ptr) -> ptr` | another object with its fields and the keys it keeps that its type lacks (held_order.rs) |
@@ -239,6 +240,7 @@ pub(crate) enum Glue {
     ProxyGet,
     /// `ProxyGet` that gives back what the trap throws (proxy_routed.rs).
     ProxyGetTry,
+    RecordNear,
     /// The object a spread of a proxy reads (spread_source.rs `spread_copy_glue`).
     SpreadCopy,
     /// `(made, from)`: the optional fields the object `from` has, to `made` (spread_run.rs).
@@ -424,6 +426,7 @@ impl Glue {
             Glue::AnyAccessor => "anyaccessor",
             Glue::ProxyGet => "proxyget",
             Glue::ProxyGetTry => "proxygettry",
+            Glue::RecordNear => "recordnear",
             Glue::SpreadCopy => "spreadcopy",
             Glue::SpreadFields => "spreadfields",
             Glue::SpreadKeep => "spreadkeep",
@@ -549,6 +552,7 @@ impl Glue {
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::ProxyGetTry => (vec![Ptr, Ptr, Ptr, Ptr], Bool),
+            Glue::RecordNear => (vec![Ptr, Ptr, Ptr], Ptr),
             Glue::SpreadTaken => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::SpreadFields | Glue::SpreadKeep | Glue::SpreadTake => (vec![Ptr, Ptr], Unit),
             Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr, Bool], Ptr),
@@ -675,6 +679,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyAccessor => lw.any_accessor_body((args[0], args[1], args[2], args[3]), ty),
             Glue::AnyReflect => lw.any_reflect_glue(&args, ty),
             Glue::ProxyGet => lw.proxy_get_glue(args[0], args[1], args[2], ty),
+            Glue::RecordNear => lw.record_near_glue([args[0], args[1], args[2]], ty),
             Glue::ProxyGetTry => lw.proxy_get_try_glue([args[0], args[1], args[2], args[3]], ty),
             Glue::SpreadFields | Glue::SpreadTake => {
                 lw.spread_fields_glue((args[0], args[1]), g == Glue::SpreadTake, ty);

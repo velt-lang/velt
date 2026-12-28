@@ -704,6 +704,7 @@ impl FnLower<'_, '_> {
         out: vir::Local,
         fty: TyId,
     ) {
+        self.near_read([data, key, out], fty, super::unit());
         let pty = self.cx.proxy_class_ty();
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);

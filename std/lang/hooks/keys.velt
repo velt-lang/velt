@@ -65,6 +65,8 @@ export const MAP_VALUE_AT = Symbol("mapValueAt");
 export const MAP_ENTRY_AT = Symbol("mapEntryAt");
 /** `Map`: is the entry at a position live? */
 export const MAP_LIVE_AT = Symbol("mapLiveAt");
+/** `Map`: the position of a key that is one of the first few. */
+export const MAP_NEAR = Symbol("mapNear");
 /** `MapIterator`, `SetIterator`: brings the cursor of a loop that walks the iterator's map to it. */
 export const MAP_LOAD = Symbol("mapLoad");
 /** The same: leaves the iterator done after its last value; closes an iterator helper. */

@@ -156,6 +156,7 @@ impl FnLower<'_, '_> {
         let Some((pty, r, e)) = ready.and_then(|(p, r)| r.throws.map(|e| (p, r, e))) else {
             super::ice("a routed read of a proxy whose `get` throws nothing")
         };
+        self.near_read([data, key, out], fty, cbool(true));
         let evt = self.cx.ty(e);
         let caught = self.new_local(evt, Some("threw".into()));
         let handler = self.new_block();

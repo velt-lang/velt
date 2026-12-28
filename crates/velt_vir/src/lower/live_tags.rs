@@ -108,8 +108,7 @@ impl FnLower<'_, '_> {
                 let held = Place::local(lw.temp(avt));
                 let key = lw.str_lit(f);
                 let key = lw.operand_addr(key, Ty::Agg(STR_AGG));
-                let to = lw.addr(held.clone());
-                lw.any_get_name(&data, &desc, f, (key, to));
+                let kept = lw.tag_value((&data, &desc), f, key, &held);
                 for ((_, _, fields), is) in members.iter().zip(&mut is) {
                     let Some((_, lit)) = fields.iter().find(|(g, _)| g == f) else {
                         continue;
@@ -117,7 +116,15 @@ impl FnLower<'_, '_> {
                     let has = lw.any_is_lit(&held, lit);
                     *is = lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, is.clone(), has));
                 }
+                let done = lw.new_block();
+                if let Some(kept) = kept {
+                    let own = lw.new_block();
+                    lw.branch(kept, done, own);
+                    lw.switch_to(own);
+                }
                 lw.drop_glue(held, any);
+                lw.goto(done);
+                lw.switch_to(done);
             }
             for ((v, ..), is) in members.iter().zip(is) {
                 let next = lw.new_block();
@@ -142,6 +149,39 @@ impl FnLower<'_, '_> {
             tag,
             none: format!("the object is no `{text}` any more: its `{name}` was written"),
         })
+    }
+
+    /// The value of field `name` (its text at `key`) of the object an `any` holds, into `held`, and
+    /// whether the object keeps it: a value found among a record's first keys is only looked at.
+    fn tag_value(
+        &mut self,
+        (data, desc): (&Operand, &Operand),
+        name: &str,
+        key: Operand,
+        held: &Place,
+    ) -> Option<Operand> {
+        let near = self.record_near((data, desc), key.clone());
+        let ask = |lw: &mut Self| {
+            let to = lw.addr(held.clone());
+            lw.any_get_name(data, desc, name, (key, to));
+        };
+        let Some(at) = near else {
+            ask(self);
+            return None;
+        };
+        let any = self.cx.any_ty();
+        let kept = self.non_null(Operand::Copy(Place::local(at)));
+        let (yes, no, both) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(kept.clone(), yes, no);
+        self.switch_to(yes);
+        let v = self.deref_param(at, any);
+        self.assign(held.clone(), Rvalue::Use(Operand::Copy(v)));
+        self.goto(both);
+        self.switch_to(no);
+        ask(self);
+        self.goto(both);
+        self.switch_to(both);
+        Some(kept)
     }
 
     /// The `(data, table)` of the `any` that the untagged `Proxy` object `u` stands for (borrowed):
