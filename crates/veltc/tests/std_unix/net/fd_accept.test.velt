@@ -30,10 +30,11 @@ function acceptErrno(fd: i32): i32 {
   return r.errno();
 }
 
-/** Two accepts on listener `l` (source `s`) that a close finds in their system call. */
+/** `count` accepts on listener `l` (source `s`) that a close finds in their system call. */
 async function holdAccepts(
   l: u64,
   s: usize,
+  count: i64,
   holding: shared<Atomic<u32>>,
   returned: shared<Atomic<u32>>,
   out: shared<Atomic<u32>>,
@@ -42,7 +43,7 @@ async function holdAccepts(
   while (tb.lookup(l) !== 0) {
     m.yieldCore();
   }
-  for (let n = 0; n < 2; n++) {
+  for (let n: i64 = 0; n < count; n++) {
     for (let i = 0; i < 5000 && returned.load() === 0; i++) {
       m.yieldCore();
     }
@@ -69,7 +70,7 @@ describe("velt/net an accept outside its listener's lock", () => {
       const holding = shared(new Atomic<u32>(0));
       const returned = shared(new Atomic<u32>(0));
       const out = shared(new Atomic<u32>(0));
-      const other = spawn(holdAccepts(l, s, holding, returned, out), {
+      const other = spawn(holdAccepts(l, s, 2, holding, returned, out), {
         worker: 1 - currentWorker(),
       });
       while (holding.load() === 0) {
@@ -83,6 +84,38 @@ describe("velt/net an accept outside its listener's lock", () => {
       const again = await fs.listenOn(`127.0.0.1:${port}`);
       expect(again.code).toBe(0);
       fa.closeListener(again.value);
+      await other;
+    },
+  );
+
+  it(
+    "fails an accept that waits when the close also waits for one in its system call",
+    async () => {
+      if (workerCount() < 2) {
+        return;
+      }
+      const l = await listener();
+      const s = tb.lookup(l);
+      const worker = 1 - currentWorker();
+      // One accept waits for a connection on another worker, one is in its call there.
+      const waiting = spawn(fa.accept(l), { worker });
+      while (m.ld(s + io.S_WAITERS) === 0) {
+        m.yieldCore();
+      }
+      tb.lock(s);
+      m.st(s + io.S_ACCEPTS, m.ld(s + io.S_ACCEPTS) + 1);
+      tb.unlock(s);
+      const holding = shared(new Atomic<u32>(0));
+      const returned = shared(new Atomic<u32>(0));
+      const out = shared(new Atomic<u32>(0));
+      const other = spawn(holdAccepts(l, s, 1, holding, returned, out), { worker });
+      while (holding.load() === 0) {
+        m.yieldCore();
+      }
+      fa.closeListener(l);
+      returned.store(1);
+      // The handle is closed (`IoError` `EBADF`), told to the one that waited.
+      expect((await waiting).code).toBe(fs.closed().code);
       await other;
     },
   );
