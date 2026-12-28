@@ -28,11 +28,13 @@ pub(crate) mod glue;
 pub(crate) mod imports;
 pub(crate) mod made;
 pub(crate) mod modes;
+pub(crate) mod over;
 pub(crate) mod raised;
 pub(crate) mod std_calls;
 pub(crate) mod std_facts;
 
 pub(crate) use at::stage2;
+pub(crate) use over::over;
 
 use crate::ctx::Ctx;
 
@@ -45,17 +47,6 @@ pub(crate) enum Stage {
     Std,
     /// The app, from a copy of std's frozen unit (`VELT_UNITS=2`).
     App,
-}
-
-static OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Is the check at work one of packages over std's finished unit, whose outcome is a unit too?
-pub(crate) fn over() -> bool {
-    OVER.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-pub(crate) fn begin_over() {
-    OVER.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// What a finished unit's check keeps for a later unit's: each pass's summary of the unit's

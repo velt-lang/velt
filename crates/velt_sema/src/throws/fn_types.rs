@@ -663,7 +663,14 @@ impl Ctx<'_> {
         self.fn_sites.seeds = Default::default();
         self.fn_sites.found.hints.clear();
         self.fn_sites.found.std_catches.clear();
+        // This check met again only those that a type it resolved has.
+        let traps = self.unit_sums.trap_sites.iter().map(|(s, _)| *s);
+        self.fn_sites.found.proxy_sites.extend(traps);
         self.object_impls.own.clear();
+        // The callbacks that need no lock, for what the packages and std do: a program may do more. Each
+        // finds its own again; with none it would take a lock too many, never one too few.
+        self.lock_free_callbacks.clear();
+        self.viewless_callbacks.clear();
     }
 
     /// Record `t` as the type of the site at `span` (a user module's function type written

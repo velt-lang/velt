@@ -45,16 +45,24 @@ pub(crate) fn check_timed(
     stack_budget: usize,
 ) -> script_locals::Checked {
     let mut renamed = rustc_hash::FxHashSet::default();
-    let mut out = check_renaming(
-        modules,
-        root,
-        opts,
-        recovered,
-        gen,
-        loads,
-        stack_budget,
-        &mut renamed,
-    );
+    let check = |renamed: &mut rustc_hash::FxHashSet<String>| {
+        check_renaming(
+            modules,
+            root,
+            opts,
+            recovered,
+            gen,
+            loads,
+            stack_budget,
+            renamed,
+        )
+    };
+    let mut out = check(&mut renamed);
+    // A unit that isn't made over std's is made whole.
+    if units::over::end() {
+        renamed.clear();
+        out = check(&mut renamed);
+    }
     // A parameter `param_copies` renamed is shown by its own name.
     param_copies::source_names(&mut (out.0).1, &renamed);
     out
@@ -320,13 +328,13 @@ fn check_renaming(
     // TRIAL: the unit with the packages is made over std's finished one.
     let mut over: Option<std::path::PathBuf> = None;
     let mut full = disk.clone();
-    if std::env::var_os("VELT_UNITS_OVER").is_some() && packages(&order) && units::at::making() {
+    if units::over::wanted() && packages(&order) && units::at::making() {
         if let Some(all) = disk.clone().filter(|p| !p.is_file()) {
             let alone = units::disk::path(opts, voids, &[], &digests).filter(|p| p.is_file());
             if let Some((alone, o)) = alone.and_then(|a| Some((a, order.take()?))) {
                 order = Some(o.over_std(modules));
                 over = Some(all);
-                units::begin_over();
+                units::over::begin();
                 full = Some(alone);
             }
         }
@@ -359,6 +367,9 @@ fn check_renaming(
                     install(&mut cx);
                     units::remap_module_facts(&mut cx, &|m| o.in_std(m));
                     cx.unit_base = cx.defs.len() as u32;
+                    if units::over() {
+                        units::over::note_std(&cx);
+                    }
                     order = Some(o);
                     Some(cx)
                 }
@@ -568,6 +579,16 @@ fn check_renaming(
             for d in cx.diags.iter().filter(|d| d.is_error()).take(5) {
                 eprintln!("OVER error: {}", d.message);
             }
+            if cx.diags.iter().any(|d| d.is_error()) {
+                units::over::refuse("they have errors");
+                return ((None, vec![]), Default::default());
+            }
+            if let Some(what) = units::fit::unknown_to_packages(&cx, &assumed.borrow()) {
+                units::at::refuse_packages(format_args!("one of them {what}"));
+            }
+            if units::at::again() {
+                return ((None, vec![]), Default::default());
+            }
             let t = std::time::Instant::now();
             let r = &cx.unit_sums.raised;
             eprintln!("OVER raised: fns {} slots {} throws {} demoted {} vtables {} added {} fills {} fixed {} shares {} callers {} | glue {}", r.fns.len(), r.slots.len(), r.throws.len(), r.demoted.len(), r.vtables.len(), r.added.len(), r.added_fills.len(), r.fixed.len(), r.shares.len(), r.callers.len(), cx.unit_glue.len());
@@ -590,6 +611,7 @@ fn check_renaming(
             for d in cx.unit_glue.iter().take(12) {
                 eprintln!("OVER glue {}", cx.fn_info(*d).name);
             }
+            let raised = units::over::unknown(&cx.unit_sums.raised);
             units::modes::declared_of_raised(&mut cx);
             cx.thaw_defs();
             units::raised::apply(&mut cx);
@@ -598,6 +620,14 @@ fn check_renaming(
             units::finish_std(&mut cx);
             eprintln!("OVER finished {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
             let t = std::time::Instant::now();
+            if units::disk::direct_writes_differ(&cx, &brands) {
+                units::made::refuse("the program writes a member std reads".into());
+                return ((None, vec![]), Default::default());
+            }
+            if let Err(why) = units::over::serves(&cx, &raised) {
+                units::over::refuse(&why);
+                return ((None, vec![]), Default::default());
+            }
             dump_unit(&cx);
             units::disk::save(all, &cx);
             eprintln!("OVER saved {:.0} ms", t.elapsed().as_secs_f64() * 1e3);

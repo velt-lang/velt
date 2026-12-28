@@ -144,6 +144,10 @@ pub(crate) fn start_wanted() {
 /// May this velt start another in the background, for a unit or for packages (`commands::warm_packages`)?
 /// Else why not.
 pub(crate) fn may_start() -> Result<(), String> {
+    // It makes one itself when its turn comes, and would wait for this one.
+    if crate::build_cache::in_background() {
+        return Err("this velt works in the background itself".into());
+    }
     if !crate::commands::warm::wanted_in_background() {
         return Err("$CI is set, or $VELT_CACHE_WARM is off".into());
     }
