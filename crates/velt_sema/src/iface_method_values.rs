@@ -116,7 +116,7 @@ const IMPLICIT_CALLS: [&str; 4] = ["toString", "valueOf", "toJSON", "then"];
 /// Report the functions stored where a method reading `this` may be (module docs).
 pub(crate) fn check(cx: &mut Ctx) {
     // std's stage alone sees part of the program: its unit keeps the reads for the app's stage.
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.makes_unit() {
         return;
     }
     let mut reads = std::mem::take(&mut cx.object_impls.method_values.reads);
@@ -261,7 +261,7 @@ impl FnCx<'_, '_> {
         {
             return;
         }
-        if self.cx.units_stage == crate::units::Stage::Std {
+        if self.cx.makes_unit() {
             for n in names {
                 let users = self.cx.unit_sums.called.entry(n).or_default();
                 users.note(self.body_def);
@@ -307,9 +307,9 @@ impl FnCx<'_, '_> {
         if self.is_element(f) {
             return;
         }
-        match self.cx.units_stage {
-            crate::units::Stage::Std => self.cx.unit_sums.called_computed.note(self.body_def),
-            _ => self.cx.object_impls.method_values.called_computed = true,
+        match self.cx.makes_unit() {
+            true => self.cx.unit_sums.called_computed.note(self.body_def),
+            false => self.cx.object_impls.method_values.called_computed = true,
         }
     }
 

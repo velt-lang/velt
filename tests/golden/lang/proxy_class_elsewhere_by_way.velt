@@ -1,0 +1,75 @@
+// A proxy of an object that is no `Hull`, cast to one elsewhere than where it is made: Node reads its
+// traps, Velt throws a `TypeError` (proxy_class_elsewhere.velt), also in a program that reads a value's
+// class. A class of its own for each way, as one that a proxy may stand for is so everywhere.
+class Cast {
+  normals: number[] = [1, 2];
+  get faces(): number {
+    return this.normals.length;
+  }
+}
+
+class Class {
+  normals: number[] = [1, 2];
+  get faces(): number {
+    return this.normals.length;
+  }
+}
+
+class Listed {
+  normals: number[] = [1, 2];
+  get faces(): number {
+    return this.normals.length;
+  }
+}
+
+class Held {
+  normals: number[] = [1, 2];
+  get faces(): number {
+    return this.normals.length;
+  }
+}
+
+// Read below: makes the objects of the classes, one of which has a static field.
+class Props {
+  static made = 0;
+  a = 1;
+}
+
+const props: any = new Props();
+console.log(props.constructor === Props);
+
+function trap(t: object, k: string | symbol, r: any): any {
+  if (k === "0" || k === "normals" || k === "faces") {
+    throw new RangeError("trap");
+  }
+  return Reflect.get(t, k, r);
+}
+
+const failed = (way: string, e: unknown): void => console.log(way, (e as Error).name);
+const far = (): any => new Proxy({ normals: [1] }, { get: trap });
+const other = (): any => new Proxy(new Props(), { get: trap });
+
+try {
+  console.log("cast", (far() as Cast).faces);
+} catch (e) {
+  failed("cast", e);
+}
+try {
+  console.log("class", (other() as Class).faces);
+} catch (e) {
+  failed("class", e);
+}
+const listed: any = [far()];
+try {
+  console.log("listed", (listed as Listed[])[0]!.faces);
+} catch (e) {
+  failed("listed", e);
+}
+const held: any = { h: far() };
+try {
+  console.log("held", (held as { h: Held }).h.faces);
+} catch (e) {
+  failed("held", e);
+}
+const own = [new Cast(), new Class(), new Listed(), new Held()];
+console.log("own", own.reduce((n, h) => n + h.faces, 0));
