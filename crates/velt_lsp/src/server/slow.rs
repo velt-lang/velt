@@ -54,8 +54,8 @@ impl Slow {
         self.found.get(uri).map_or(&[], |f| &f.found[..])
     }
 
-    /// The document `uri` has another text: what was found where it changed is gone, and the rest is
-    /// where that text is now.
+    /// The document `uri` has another text: what was found where it changed is gone, but not where it
+    /// changed within that, and the rest is where that text is now.
     pub(super) fn text_changed(&mut self, uri: &Url, text: &str) {
         let Some(f) = self.found.get_mut(uri) else {
             return;
@@ -67,7 +67,8 @@ impl Slow {
                 .iter_mut()
                 .filter(|l| l.span.file == file && l.span != Span::DUMMY)
                 .all(|l| {
-                    let moved = change.moved(l.span.lo, l.span.hi);
+                    let (lo, hi) = (l.span.lo, l.span.hi);
+                    let moved = change.moved(lo, hi).or_else(|| change.around(lo, hi));
                     if let Some((lo, hi)) = moved {
                         l.span = Span::new(file, lo, hi);
                     }

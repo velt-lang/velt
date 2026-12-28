@@ -1,0 +1,28 @@
+// check: no leaks
+// Substituting the adapter's own type argument reaches the union under null and Promise.
+interface Choice<T> {
+  pick<U>(which: number, u: U): T | U | null;
+  later<U>(first: boolean, u: U): Promise<T | U>;
+}
+
+function choice<T>(x: T): Choice<T> {
+  return {
+    pick(which, u) {
+      if (which === 0) return x;
+      if (which === 1) return u;
+      return null;
+    },
+    async later(first, u) {
+      if (first) return x;
+      return u;
+    },
+  };
+}
+
+async function main() {
+  const box: Choice<any> = choice(5) as Choice<number>;
+  for (let i = 0; i < 3; i++) console.log(box.pick(i, "hi"));
+  console.log(await box.later(true, "ok"));
+  console.log(await box.later(false, "ok"));
+}
+void main();

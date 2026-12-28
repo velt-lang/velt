@@ -1,6 +1,8 @@
 //! What is said of a document's new text before its check: its grammar errors, which take a parse of
 //! this one file, and which of the marks shown don't hold any more, since the text they stood at is
-//! gone. The rest stays as it is until the check has ended.
+//! gone. The rest stays as it is until the check has ended. What a slow job found stays also where the
+//! text changed within it, till the next job has ended: one that is still wrong would be gone and come
+//! back with each letter typed there.
 
 use lsp_types::{Diagnostic, Url};
 
@@ -37,7 +39,16 @@ impl Server<'_> {
         };
         let left = match shown.grammar {
             true => vec![],
-            false => still_there(&shown.text, &doc.text, &shown.marks),
+            false => {
+                let slow = self.slow.found(uri);
+                let kept = |mark: &Diagnostic, (lo, hi): (u32, u32)| {
+                    slow.iter().any(|d| {
+                        let at = d.labels.first().map(|l| (l.span.lo, l.span.hi));
+                        at == Some((lo, hi)) && mark.message.starts_with(&d.message)
+                    })
+                };
+                still_there(&shown.text, &doc.text, &shown.marks, &kept)
+            }
         };
         if left != shown.marks {
             return self.publish(uri.clone(), left, version);
@@ -122,15 +133,30 @@ impl<'a> Change<'a> {
         }
         None
     }
+
+    /// Where the old text's `lo..hi` is in the new one if the change is within it: what it begins and
+    /// ends with is as it was.
+    pub(super) fn around(&self, lo: u32, hi: u32) -> Option<(u32, u32)> {
+        let within = (lo as usize) < self.begins && self.ends < hi as usize;
+        within.then(|| (lo, (hi as usize + self.new.len() - self.old.len()) as u32))
+    }
 }
 
-/// Those of `marks`, of the text `old`, whose text is untouched in `new`, where it is now.
-fn still_there(old: &str, new: &str, marks: &[Diagnostic]) -> Vec<Diagnostic> {
+/// Those of `marks`, of the text `old`, whose text is untouched in `new`, where it is now, and of those
+/// it changed within the ones `kept` says, given where they are now.
+fn still_there(
+    old: &str,
+    new: &str,
+    marks: &[Diagnostic],
+    kept: &dyn Fn(&Diagnostic, (u32, u32)) -> bool,
+) -> Vec<Diagnostic> {
     let change = Change::new(old, new);
     let (was, is) = (LineIndex::new(old), LineIndex::new(new));
     let moved = |mark: &Diagnostic| {
         let range = mark.range;
-        let (lo, hi) = change.moved(was.offset(range.start), was.offset(range.end))?;
+        let (lo, hi) = (was.offset(range.start), was.offset(range.end));
+        let around = || change.around(lo, hi).filter(|at| kept(mark, *at));
+        let (lo, hi) = change.moved(lo, hi).or_else(around)?;
         let mut mark = mark.clone();
         mark.range = is.range(lo, hi);
         Some(mark)
@@ -158,7 +184,24 @@ mod tests {
         let text = |d: &Diagnostic| {
             &new[index.offset(d.range.start) as usize..index.offset(d.range.end) as usize]
         };
-        still_there(old, new, &marks).iter().map(text).collect()
+        let none = |_: &Diagnostic, _: (u32, u32)| false;
+        still_there(old, new, &marks, &none)
+            .iter()
+            .map(text)
+            .collect()
+    }
+
+    #[test]
+    fn a_change_within_is_around_it() {
+        let around = |old: &str, new: &str| Change::new(old, new).around(2, 6);
+        assert_eq!(around("a [bc] d", "a [bxc] d"), Some((2, 7)));
+        assert_eq!(around("a [bc] d", "a [] d"), Some((2, 4)));
+        // Its begin or its end changed, or it is elsewhere.
+        assert_eq!(around("a [bc] d", "a (bc] d"), None);
+        assert_eq!(around("a [bc] d", "a [bc) d"), None);
+        assert_eq!(around("a [bc] d", "a d"), None);
+        assert_eq!(around("a [bc] d", ""), None);
+        assert_eq!(around("a [bc] d", "a [bc] xd"), None);
     }
 
     #[test]
