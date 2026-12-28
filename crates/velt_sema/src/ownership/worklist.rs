@@ -144,6 +144,8 @@ pub(super) fn named_by(cx: &mut Ctx, d: DefId, constants: bool) -> Vec<DefId> {
     let mut reads = vec![];
     if let Some(f) = cx.defs.lend(d) {
         visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+            // A local called may name its closure in its type alone. No program is known in which nothing
+            // else leads there: the function that makes it has the literal, and its closures count as it.
             if let TyKind::Closure(c) = cx.ty.kind(e.ty) {
                 reads.push(*c);
             }

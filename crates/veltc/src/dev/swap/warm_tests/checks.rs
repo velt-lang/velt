@@ -90,6 +90,30 @@ function main() {{
     );
 }
 
+/// A hook itself is edited: it replaces a part from now on, or puts one back. Three things ask `use`
+/// again for that, each alone enough: a hook is among what the edit reaches, `use` looks at hooks it
+/// doesn't name, and the places such code may write are others.
+#[test]
+fn an_edited_hook_is_asked_of_those_that_run_it() {
+    let src = "class C { n: number = 1; }
+class A { c: C = new C(); k: number = 0; toString(): string { this.k += 1; return \"A\"; } }
+class R { a: A = new A(); }
+function early<T>(q: T): void { console.log(`first ${q}`); }
+function use(c: C, a: A): void { early(a); console.log(c.n, a.c.n); }
+function main() {
+  const r = new R();
+  use(r.a.c, r.a);
+}
+";
+    series(
+        src,
+        &[
+            ("this.k += 1;", "this.c = new C();"),
+            ("this.k += 1;", "this.k += 2;"),
+        ],
+    );
+}
+
 /// A call of a function value may run any of the program's: a function whose check asked about them all
 /// is asked again when one of them is another, though it names none.
 #[test]

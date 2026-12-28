@@ -67,6 +67,9 @@ impl Reach {
                 continue;
             }
             for m in std::iter::once(&d).chain(closures.get(&d).into_iter().flatten()) {
+                // A method that begins to change what it is given has another mode, which its callers'
+                // own check sees; this is for one that begins to run a hook. No program is known that
+                // shows it: the edits tried change the method's mode too, and are built cold.
                 let slots = self.slots.get(m).into_iter().flatten();
                 let through = slots.flat_map(|g| &self.called[*g]);
                 for named in std::iter::once(m).chain(through) {
