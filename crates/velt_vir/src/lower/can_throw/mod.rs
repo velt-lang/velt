@@ -20,8 +20,10 @@
 //! - A generator's errors come out of the steps of who reads it: a generator type is as a
 //!   function type, its values the generators of the functions that give it.
 
+mod again;
 mod array_views;
 mod ask;
+mod calm;
 mod edits;
 mod generated;
 mod held;
@@ -39,6 +41,7 @@ mod standing;
 #[cfg(debug_assertions)]
 mod stored;
 mod stored_lists;
+mod tables;
 mod texts;
 mod traps;
 mod types;
@@ -57,8 +60,9 @@ use types::{alike, fill};
 use array_views::ArrayTraps;
 pub(super) use array_views::Viewed;
 pub(super) use ask::{explains, strict};
+pub(super) use calm::Calm;
 #[cfg(test)]
-pub(crate) use missing::{ignoring_errors_of, lost_misses};
+pub(crate) use missing::{ignoring_errors_of, lost_misses, solved_in};
 pub(super) use scan::finally_may_throw;
 pub(super) use shapes::AnsweredShapes;
 pub(super) use standing::Standing;
@@ -141,8 +145,8 @@ pub(super) struct CanThrow {
     /// The types of the functions a generic function is given and calls.
     by: FxHashMap<DefId, Vec<TyId>>,
     slots: FxHashSet<(DefId, u32)>,
-    /// The functions whose address goes to code that calls them as ones that throw nothing (a
-    /// future's poll, a callback of C): what one throws is uncaught.
+    /// The functions that may throw and whose address goes to code that calls them as ones that
+    /// don't (a future's poll, a callback of C): what one throws is uncaught.
     plain: FxHashSet<DefId>,
     /// May an accessor of an object the program has a view of throw?
     views: bool,
@@ -182,12 +186,33 @@ pub(super) struct CanThrow {
     records: bool,
     /// The function types asked about so far, and the array and record types.
     values: RefCell<FxHashMap<TyId, bool>>,
+    /// The definitions that throw nothing whatever the others do (calm.rs), by number, where any are
+    /// known: nothing of theirs was read.
+    calm: Vec<bool>,
 }
 
 impl CanThrow {
-    /// Are the two one answer? Not looked at: `values`, the questions asked so far, and by what a
-    /// proxy may stand in for they were found.
+    /// Are the two one answer?
     pub(super) fn same(&self, other: &CanThrow) -> bool {
+        self.difference(other).is_none()
+    }
+
+    /// In what the two are no one answer, with what one of them has alone. Not looked at: `values`, the
+    /// questions asked so far, and by what a proxy may stand in for they were found.
+    pub(super) fn difference(&self, other: &CanThrow) -> Option<String> {
+        fn apart<T: PartialEq + std::fmt::Debug>(name: &str, a: &T, b: &T) -> Option<String> {
+            (a != b).then(|| format!("{name}: {a:?} | {b:?}"))
+        }
+        fn alone<T: Ord + std::fmt::Debug>(
+            name: &str,
+            a: impl Iterator<Item = T>,
+            b: impl Iterator<Item = T>,
+        ) -> Option<String> {
+            let (a, b): (BTreeSet<T>, BTreeSet<T>) = (a.collect(), b.collect());
+            let (one, two): (Vec<_>, Vec<_>) =
+                (a.difference(&b).collect(), b.difference(&a).collect());
+            (!one.is_empty() || !two.is_empty()).then(|| format!("{name}: {one:?} | {two:?}"))
+        }
         let CanThrow {
             fns,
             shapes,
@@ -202,48 +227,65 @@ impl CanThrow {
             bodies,
             closures,
             by_name,
-            made: _,
+            made,
             raw,
             promises,
-            standing: _,
+            standing,
             runs_traps,
             arrays,
             records,
             values: _,
+            calm: _,
         } = self;
-        let made = |m: &[Made]| m.iter().map(|m| format!("{m:?}")).collect::<BTreeSet<_>>();
-        let types = |t: &[TyId]| t.iter().copied().collect::<FxHashSet<_>>();
-        let of_values = |p: &Option<Vec<TyId>>| p.as_deref().map(types);
-        (fns, shapes, by, slots, plain, bodies, closures)
-            == (
-                &other.fns,
-                &other.shapes,
-                &other.by,
-                &other.slots,
-                &other.plain,
-                &other.bodies,
-                &other.closures,
-            )
-            && (views, traps, trapped, held, texts, runs_traps)
-                == (
-                    &other.views,
-                    &other.traps,
-                    &other.trapped,
-                    &other.held,
-                    &other.texts,
-                    &other.runs_traps,
-                )
-            && types(raw) == types(&other.raw)
-            && *arrays == other.arrays
-            && *by_name == other.by_name
-            && (!arrays.some() || self.standing.arrays == other.standing.arrays)
-            && (*records, &self.standing.records) == (other.records, &other.standing.records)
-            && of_values(promises) == of_values(&other.promises)
-            && made(&self.made) == made(&other.made)
+        let throw = |c: &CanThrow| -> Vec<DefId> {
+            let its = c.fns.iter().zip(0..).filter(|(f, _)| **f);
+            its.map(|(_, i)| DefId(i)).collect()
+        };
+        let texts_of = |m: &[Made]| -> Vec<String> { m.iter().map(|m| format!("{m:?}")).collect() };
+        let types = |t: &Option<Vec<TyId>>| t.as_deref().map(|t| t.iter().copied().collect());
+        let promises: (Option<FxHashSet<TyId>>, _) = (types(promises), types(&other.promises));
+        let flags = [
+            views, traps, trapped, held, texts, runs_traps, records, shapes,
+        ];
+        let others = [
+            &other.views,
+            &other.traps,
+            &other.trapped,
+            &other.held,
+            &other.texts,
+            &other.runs_traps,
+            &other.records,
+            &other.shapes,
+        ];
+        let its_arrays = (standing.arrays != other.standing.arrays) && arrays.some();
+        alone(
+            "functions",
+            throw(self).into_iter(),
+            throw(other).into_iter(),
+        )
+        .or_else(|| apart("number of functions", &fns.len(), &other.fns.len()))
+        .or_else(|| alone("by", by.iter(), other.by.iter()))
+        .or_else(|| alone("slots", slots.iter(), other.slots.iter()))
+        .or_else(|| alone("plain", plain.iter(), other.plain.iter()))
+        .or_else(|| alone("bodies", bodies.iter(), other.bodies.iter()))
+        .or_else(|| alone("closures", closures.iter(), other.closures.iter()))
+        .or_else(|| alone("by name", by_name.iter(), other.by_name.iter()))
+        .or_else(|| alone("raw", raw.iter(), other.raw.iter()))
+        .or_else(|| {
+            let (a, b) = (texts_of(made), texts_of(&other.made));
+            alone("made", a.into_iter(), b.into_iter())
+        })
+        .or_else(|| apart("flags", &flags, &others))
+        .or_else(|| apart("promises", &promises.0, &promises.1))
+        .or_else(|| (*arrays != other.arrays || its_arrays).then(|| "arrays".to_string()))
+        .or_else(|| {
+            (standing.records != other.standing.records).then(|| "standing records".to_string())
+        })
     }
 
     /// Of `p`, where the functions `missed` throw whatever is found in them, and a proxy may stand
-    /// in for `standing`. `known`: the closure a callee is known to hold.
+    /// in for `standing`. `known`: the closure a callee is known to hold. `calm`: the definitions that
+    /// throw nothing whatever the others do (calm.rs), or none.
     pub(super) fn of(
         p: &Program,
         types: &mut TyTable,
@@ -251,13 +293,29 @@ impl CanThrow {
         standing: Standing,
         shapes: bool,
         known: Option<Closures<'_>>,
+        calm: Vec<bool>,
     ) -> CanThrow {
         let mut solver = solve::Solver::new(p, types, &standing, known);
         solver.shapes = shapes;
+        solver.calm = calm;
         let mut c = solver.solve(missed);
         c.standing = standing;
         c.shapes = shapes;
         c
+    }
+
+    /// May `n`, a function or a slot, throw?
+    fn otherwise(&self, n: solve::Node) -> bool {
+        match n {
+            solve::Node::Fn(d) => {
+                self.throws(d)
+                    || self.plain.contains(&d)
+                    || self.closures.contains_key(&d)
+                    || self.by.get(&d).is_some_and(|by| !by.is_empty())
+            }
+            solve::Node::Slot(d, s) => self.slots.contains(&(d, s)),
+            _ => true,
+        }
     }
 
     fn throws(&self, d: DefId) -> bool {

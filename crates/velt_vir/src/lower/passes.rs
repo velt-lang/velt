@@ -61,6 +61,7 @@ struct Handed {
     reassigned_slots: Option<super::module_state::Reassigned>,
     fn_writes: Option<super::write_effects::FnWrites>,
     can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
+    calm: Option<Option<Box<super::can_throw::Calm>>>,
     counted_missed: std::collections::BTreeSet<hir::DefId>,
 }
 
@@ -77,6 +78,7 @@ impl Handed {
             reassigned_slots: cx.reassigned_slots.take(),
             fn_writes: cx.fn_writes.take(),
             can_throw: cx.can_throw.take(),
+            calm: cx.calm.take(),
             counted_missed: std::mem::take(&mut cx.counted_missed),
         }
     }
@@ -84,6 +86,7 @@ impl Handed {
     /// Give the answers to the next pass; the source locations are returned, for the pass to
     /// set with its other options.
     fn give(self, cx: &mut Cx) -> Option<std::rc::Rc<srcloc::LocMap>> {
+        cx.calm = self.calm;
         cx.value_params = self.value_params;
         cx.field_writes = self.field_writes;
         cx.known_calls = self.known_calls;

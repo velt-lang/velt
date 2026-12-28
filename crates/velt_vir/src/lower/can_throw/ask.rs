@@ -3,9 +3,10 @@
 use std::rc::Rc;
 
 use velt_common::Span;
-use velt_sema::hir::{DefId, TyId, TyKind};
+use velt_sema::hir::{Def, DefId, TyId, TyKind};
 
-use super::{generated, CanThrow};
+use super::solve::Node;
+use super::{generated, Calm, CanThrow};
 use crate::lower::glue::SlotKey;
 use crate::lower::record::{self, Overview};
 use crate::lower::{ice, Cx, FnLower, ThunkKind, Work};
@@ -55,6 +56,7 @@ impl Cx<'_> {
         }
         self.counted_missed.append(&mut self.missed);
         self.can_throw = None;
+        self.calm = None;
         #[cfg(test)]
         super::missing::missed();
         true
@@ -67,17 +69,7 @@ impl Cx<'_> {
         let Some(had) = self.can_throw.clone().filter(|_| cfg!(debug_assertions)) else {
             return;
         };
-        let o = crate::lower::record::between();
-        let known = self.all_known_calls(o);
-        let hir = self.hir;
-        let again = CanThrow::of(
-            self.hir.program(o),
-            &mut self.types,
-            &self.counted_missed,
-            self.standing.clone(),
-            self.shapes.wanted,
-            Some(super::Closures { known: &known, hir }),
-        );
+        let again = self.solve(crate::lower::record::between(), vec![]);
         if !had.same(&again) {
             ice("what can throw is another in this pass");
         }
@@ -90,22 +82,39 @@ impl Cx<'_> {
             }
             return c.clone();
         }
+        #[cfg(test)]
+        super::missing::solved();
         let start = std::time::Instant::now();
-        let known = self.all_known_calls(o);
+        let p = self.hir.program(o);
+        let profiled = std::env::var_os("VELT_LOWER_PROFILE").is_some();
+        if let (true, Some(d)) = (profiled, self.solved_for) {
+            let loud = self.calm.iter().flatten().find_map(|c| c.loud);
+            let by = match loud.map(|d| p.def(d)) {
+                Some(Def::Fn(f)) => &f.name,
+                Some(Def::Adt(a)) => &a.name,
+                Some(Def::Global(g)) => &g.name,
+                _ => "",
+            };
+            let name = &self.fn_def(d).name;
+            eprintln!("velt-lower: what can throw is solved for `{name}`: `{by}`");
+        }
+        let calm = self.with_calm(o, |c| c.all(p)).unwrap_or_default();
+        let checked = cfg!(debug_assertions) || strict();
+        let some = !calm.is_empty();
+        let c = Rc::new(self.solve(o, calm));
+        // (After it: what the whole is found by, `known_calls`, stays.)
+        // (Solved a second time only where the checks are on.)
+        if let Some(d) = (checked && some).then(|| self.difference(o, &c)).flatten() {
+            ice(format_args!(
+                "what can throw is another without the functions that throw nothing (calm.rs): {d}"
+            ));
+        }
         let hir = self.hir;
-        let c = Rc::new(CanThrow::of(
-            self.hir.program(o),
-            &mut self.types,
-            &self.counted_missed,
-            self.standing.clone(),
-            self.shapes.wanted,
-            Some(super::Closures { known: &known, hir }),
-        ));
-        if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
+        if profiled {
             eprintln!("velt-lower: what can throw: {:?}, {c}", start.elapsed());
         }
-        if cfg!(debug_assertions) || strict() {
-            let p = self.hir.program(o);
+        if checked {
+            let known = self.all_known_calls(&[]);
             let knows = |e: &_| known.closure(hir, e);
             if let Some((d, at)) = velt_sema::closure_uses::used_otherwise(p, &c.by_name, &knows) {
                 let name = &self.fn_def(d).name;
@@ -115,7 +124,129 @@ impl Cx<'_> {
             }
         }
         self.can_throw = Some(c.clone());
+        // (It is asked no more.)
+        self.calm = None;
         c
+    }
+
+    /// What the whole solve finds that `c`, found without the functions that are calm, hasn't, by name.
+    fn difference(&mut self, o: Overview<'_>, c: &CanThrow) -> Option<String> {
+        let d = self.solve(o, vec![]).difference(c)?;
+        let mut out = String::new();
+        let mut rest = d.as_str();
+        while let Some(at) = rest.find("DefId(") {
+            let (before, from) = rest.split_at(at + "DefId(".len());
+            let end = from.find(')').unwrap_or(from.len());
+            out.push_str(before);
+            let n: Option<u32> = from[..end].parse().ok();
+            let def = n.map(|n| self.hir.program(o).def(DefId(n)));
+            match def {
+                Some(Def::Fn(f)) => out.push_str(&f.name),
+                Some(Def::Adt(a)) => out.push_str(&a.name),
+                _ => out.push_str(&from[..end]),
+            }
+            rest = &from[end..];
+        }
+        out.push_str(rest);
+        Some(out)
+    }
+
+    /// What can throw, but for the definitions that are `calm`.
+    fn solve(&mut self, o: Overview<'_>, calm: Vec<bool>) -> CanThrow {
+        let known = self.all_known_calls(&calm);
+        let hir = self.hir;
+        CanThrow::of(
+            hir.program(o),
+            &mut self.types,
+            &self.counted_missed,
+            self.standing.clone(),
+            self.shapes.wanted,
+            Some(super::Closures { known: &known, hir }),
+            calm,
+        )
+    }
+
+    /// `f` of the functions that throw nothing whatever else the program has (calm.rs), where there are
+    /// any.
+    pub(super) fn with_calm<T>(
+        &mut self,
+        o: Overview<'_>,
+        f: impl FnOnce(&mut Calm) -> T,
+    ) -> Option<T> {
+        let p = self.hir.program(o);
+        let missed = &self.counted_missed;
+        let calm = (self.calm).get_or_insert_with(|| Calm::new(p, missed).map(Box::new));
+        calm.as_mut().map(|c| f(c))
+    }
+
+    /// Is `n` known to throw nothing without the whole program having been solved? No more is looked for
+    /// once it was. A compiler with its checks on asks what was solved too.
+    fn calm(&mut self, o: Overview<'_>, n: Node) -> bool {
+        if self.can_throw.is_some() || explains() {
+            return false;
+        }
+        let p = self.hir.program(o);
+        let quiet = self.with_calm(o, |c| {
+            let quiet = c.quiet(p, n);
+            if quiet {
+                c.said.insert(n);
+            }
+            quiet
+        });
+        let quiet = quiet == Some(true);
+        if quiet && (cfg!(debug_assertions) || strict()) {
+            if self.calm_checked.is_none() {
+                self.calm_checked = Some(Rc::new(self.solve(o, vec![])));
+            }
+            if self.calm_checked.as_ref().is_some_and(|c| c.otherwise(n)) {
+                ice(format_args!(
+                    "{n:?} may throw, which calm.rs says it doesn't"
+                ));
+            }
+        }
+        quiet
+    }
+
+    /// [`Self::calm`] of the function `d`, which is no closure: what one throws goes by its type.
+    fn calm_fn(&mut self, o: Overview<'_>, d: DefId) -> bool {
+        // (Asked of every call: once the program is solved, no name is looked through.)
+        if self.can_throw.is_some() {
+            return false;
+        }
+        let f = self.fn_def(d);
+        let calm = f.captures.is_empty() && !f.name.contains('{') && self.calm(o, Node::Fn(d));
+        self.solved_for = (!calm).then_some(d);
+        calm
+    }
+
+    /// Have all functions compiled so far for ones that throw nothing (`calm`, before an edit) stayed so?
+    /// Where one may throw now, or there is no such answer any more, what is solved of the edited program
+    /// says it. `None`: they have; else what is another.
+    pub(in crate::lower) fn calm_still(&mut self, o: Overview<'_>) -> Option<String> {
+        let had = std::mem::take(&mut self.calm);
+        self.calm_checked = None;
+        let p = self.hir.program(o);
+        // (Nobody calls one that is gone.)
+        let there = |n: &Node| !matches!(n, Node::Fn(d) if d.0 as usize >= p.defs.len());
+        let said = had.flatten().map(|c| c.said.into_iter().filter(there))?;
+        let said: Vec<Node> = said.collect();
+        let still = self.with_calm(o, |c| {
+            let still = said.iter().all(|&n| c.quiet(p, n));
+            c.said.extend(said.iter().copied());
+            still
+        });
+        if still == Some(true) {
+            return None;
+        }
+        let now = self.can_throw(o);
+        if now.views || now.traps {
+            return Some("accessors".into());
+        }
+        let n = said.into_iter().find(|&n| now.otherwise(n))?;
+        Some(match n {
+            Node::Fn(d) => format!("`{}` throws something now", self.fn_def(d).name),
+            _ => "a method in a table throws something now".into(),
+        })
     }
 
     /// Does a value of the function type `t`, or a step of a generator of the type `t`, whose
@@ -143,7 +274,7 @@ impl Cx<'_> {
             if let Some(&yes) = self.instances_throw.get(&(d, targs.to_vec())) {
                 return yes;
             }
-            let yes = self.find_instance_throws(o, d, targs);
+            let yes = !self.calm_fn(o, d) && self.find_instance_throws(o, d, targs);
             self.explain_instance(o, d, targs, yes);
             self.instances_throw.insert((d, targs.to_vec()), yes);
             yes
@@ -157,7 +288,8 @@ impl Cx<'_> {
             let by: Vec<_> = c.by.get(&d).into_iter().flatten().copied().collect();
             let types = |ts: &[TyId]| {
                 ts.iter()
-                    .map(|t| format!("{:?}", self.raw_kind(*t)))
+                    // (Of a body that types share, one may be a placeholder.)
+                    .map(|t| format!("{:?}", self.types.kind(*t)))
                     .collect::<Vec<_>>()
             };
             eprintln!(
@@ -222,13 +354,16 @@ impl Cx<'_> {
     }
 
     /// Is `d` one of the functions called as ones that throw nothing, by their address or their
-    /// symbol, in a program with one error type for all? What such a one throws is uncaught.
+    /// symbol, though it may, in a program with one error type for all? What such a one throws is
+    /// uncaught.
     pub(in crate::lower) fn plain_fn(&mut self, d: DefId) -> bool {
         if self.hir.types().one_error.is_none() {
             return false;
         }
         self.hir.entry_of(d).is_some()
-            || record::answer("plain_fn", d, |o| self.can_throw(o).plain.contains(&d))
+            || record::answer("plain_fn", d, |o| {
+                !self.calm_fn(o, d) && self.can_throw(o).plain.contains(&d)
+            })
     }
 
     /// May a proxy run code of the program? With one error type for all std's methods of a proxy may
@@ -248,6 +383,10 @@ impl Cx<'_> {
     /// May an accessor read through a view of its object throw, or a trap of a proxy?
     pub(in crate::lower) fn views_throw(&mut self) -> bool {
         record::answer("views_throw", (), |o| {
+            // (There are neither proxies nor views.)
+            if self.can_throw.is_none() && self.with_calm(o, |_| ()).is_some() {
+                return false;
+            }
             let c = self.can_throw(o);
             c.views || c.traps
         })
@@ -390,7 +529,8 @@ impl Cx<'_> {
     /// one error type for all, does a method in the slot (of the class that has it first)?
     pub(in crate::lower) fn slot_can_throw(&mut self, iface: DefId, slot: u32) -> bool {
         record::answer("slot_can_throw", (iface, slot), |o| {
-            self.can_throw(o).slots.contains(&(iface, slot))
+            !self.calm(o, Node::Slot(iface, slot))
+                && self.can_throw(o).slots.contains(&(iface, slot))
         })
     }
 

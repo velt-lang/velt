@@ -126,10 +126,28 @@ impl KnownCalls {
         let Some(fns) = found.left.remove(&file) else {
             return;
         };
+        self.walk(hir, fns, &mut found);
+    }
+
+    /// [`KnownCalls::look`] of every file, but for the functions that are `calm` (can_throw/calm.rs), which
+    /// make no closure and call no function value.
+    fn look_everywhere(&self, hir: Whole<'_>, calm: &[bool]) {
+        let mut found = self.found.borrow_mut();
+        let is_calm = |d: &DefId| calm.get(d.0 as usize) == Some(&true);
+        let mut fns = vec![];
+        found.left.retain(|_, left| {
+            fns.extend(left.iter().copied().filter(|d| !is_calm(d)));
+            left.retain(is_calm);
+            !left.is_empty()
+        });
+        self.walk(hir, fns, &mut found);
+    }
+
+    fn walk(&self, hir: Whole<'_>, fns: Vec<DefId>, found: &mut Found) {
         let mut w = Walk {
             hir,
             constants: &self.constants,
-            out: &mut found,
+            out: found,
         };
         super::record::table(|o| {
             for d in fns {
@@ -403,18 +421,14 @@ impl super::Cx<'_> {
         matches!(f, hir::Def::Fn(f) if self.known_calls().held_by(f, l))
     }
 
-    /// The calls of every function.
-    pub(super) fn all_known_calls(&mut self, o: Overview<'_>) -> std::rc::Rc<KnownCalls> {
+    /// The calls of every function that isn't `calm`.
+    pub(super) fn all_known_calls(&mut self, calm: &[bool]) -> std::rc::Rc<KnownCalls> {
         let hir = self.hir;
         self.known_calls();
         let Some(known) = self.known_calls.clone() else {
             super::ice("no known calls")
         };
-        for d in hir.all_defs(o) {
-            if let hir::Def::Fn(f) = d {
-                known.look(hir, f.span.file);
-            }
-        }
+        known.look_everywhere(hir, calm);
         known
     }
 }
