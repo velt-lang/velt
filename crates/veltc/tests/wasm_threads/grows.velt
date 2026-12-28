@@ -1,0 +1,16 @@
+// Memory that one thread adds and another uses at once (grow_probe.velt).
+import { adds, uses } from "velt/task";
+
+async function added(n: i64): Promise<i64> {
+  return adds(n);
+}
+
+async function used(n: i64): Promise<i64> {
+  return uses(n);
+}
+
+async function main() {
+  const user = spawn(used(600), { worker: 1 });
+  const adder = spawn(added(600), { worker: 0 });
+  console.log(await adder, await user);
+}

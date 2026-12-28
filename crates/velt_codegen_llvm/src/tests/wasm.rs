@@ -188,7 +188,8 @@ fn the_instructions_of_threads_are_the_intrinsics() {
     pb.add(fb.finish());
     let ir = emit_ir(&pb.finish(), "wasm32-unknown-unknown-threads").unwrap();
     for want in [
-        "call i32 @llvm.wasm.memory.grow.i32(i32 0, i32 3)",
+        "call i32 @\"velt.memory.grow\"(i32 3)",
+        "call i32 @llvm.wasm.memory.grow.i32(i32 0, i32 %pages)",
         "@llvm.wasm.memory.atomic.wait32(ptr ",
         ", i32 5, i64 -1)",
         "@llvm.wasm.memory.atomic.notify(ptr ",
@@ -198,38 +199,64 @@ fn the_instructions_of_threads_are_the_intrinsics() {
     }
 }
 
-/// A program of several threads has no `memory.copy` and no `memory.fill` of LLVM's own, optimized or
-/// not: engines stop one that reaches memory another thread added a moment ago, right where a value
-/// arrived (docs/internals/design/wasm-threads.md "Growth"). Its copies are calls, which std's
-/// functions answer. A program of one thread keeps the instructions.
+/// In a program of several threads each atomic operation that can bring an address from another
+/// thread is followed by a look at the memory's size, and each growth tells the others the size
+/// (docs/internals/design/wasm-threads.md "Growth"). A program of one thread has neither.
 #[test]
-fn copies_are_calls_in_a_program_of_threads() {
-    if crate::find_wasm_tools().is_none() {
-        eprintln!("skipped: no llc with the WebAssembly target");
-        return;
-    }
-    let ir = "target triple = \"wasm32-unknown-unknown\"\n\
-        declare void @llvm.memcpy.p0.p0.i32(ptr, ptr, i32, i1)\n\
-        declare void @llvm.memset.p0.i32(ptr, i8, i32, i1)\n\
-        define void @f(ptr %a, ptr %b, i32 %n) {\n\
-          call void @llvm.memcpy.p0.p0.i32(ptr %a, ptr %b, i32 %n, i1 false)\n\
-          call void @llvm.memset.p0.i32(ptr %b, i8 0, i32 %n, i1 false)\n\
-          ret void\n\
-        }\n";
-    for optimize in [false, true] {
-        let object = |target: &str| {
-            let target = crate::target::normalize(target).unwrap();
-            crate::llc::compile(ir, &target, optimize).unwrap()
-        };
-        let calls = |object: &[u8]| {
-            [&b"memcpy"[..], b"memset"]
-                .iter()
-                .all(|name| object.windows(name.len()).any(|w| w == *name))
-        };
-        assert!(
-            calls(&object("wasm32-unknown-unknown-threads")),
-            "{optimize}"
-        );
-        assert!(!calls(&object("wasm32-unknown-unknown")), "{optimize}");
-    }
+fn a_thread_looks_at_the_memorys_size_after_it_may_have_got_an_address() {
+    use velt_vir::atomic::{AtomicCall, Order, Rmw};
+    use velt_vir::wasm::WasmCall;
+    let rmw = |op, order| AtomicCall::Rmw {
+        op,
+        bits: 64,
+        order,
+    };
+    let looks = |calls: &[AtomicCall], target: &str| {
+        let mut pb = ProgramBuilder::new();
+        let mut fb = FuncBuilder::export("velt_main", &[], I32);
+        let mut b = fb.block();
+        for call in calls {
+            let (params, ret) = call.signature();
+            let ext = pb.ext(&call.symbol(), &params, ret, false);
+            let args = params.iter().map(|&ty| match ty {
+                Ptr => int(64, Ptr),
+                ty => int(1, ty),
+            });
+            let out = (ret != Unit).then(|| fb.local(ret));
+            b = fb.call(b, Callee::Extern(ext), args.collect(), out);
+        }
+        let (params, ret) = WasmCall::MemoryGrow.signature();
+        let ext = pb.ext(WasmCall::MemoryGrow.symbol(), params, ret, false);
+        let at = fb.local(ret);
+        b = fb.call(b, Callee::Extern(ext), vec![int(3, U32)], Some(at));
+        fb.ret(b, int(0, I32));
+        pb.add(fb.finish());
+        let ir = emit_ir(&pb.finish(), target).unwrap();
+        let count = |text: &str| ir.lines().filter(|l| l.trim_start().contains(text)).count();
+        (
+            count("call void @\"velt.memory.look\"()"),
+            count("call i32 @\"velt.memory.grow\"(i32 3)"),
+        )
+    };
+    let load = |order| AtomicCall::Load { bits: 64, order };
+    let receiving = [
+        load(Order::Relaxed),
+        load(Order::Acquire),
+        rmw(Rmw::Xchg, Order::Relaxed),
+        rmw(Rmw::Sub, Order::AcqRel),
+        AtomicCall::Fence(Order::Acquire),
+    ];
+    let others = [
+        rmw(Rmw::Add, Order::Relaxed),
+        rmw(Rmw::Sub, Order::Release),
+        AtomicCall::Fence(Order::Release),
+        AtomicCall::Store {
+            bits: 64,
+            order: Order::Release,
+        },
+    ];
+    let threads = "wasm32-unknown-unknown-threads";
+    assert_eq!(looks(&receiving, threads), (receiving.len(), 1));
+    assert_eq!(looks(&others, threads), (0, 1));
+    assert_eq!(looks(&receiving, "wasm32-unknown-unknown"), (0, 0));
 }

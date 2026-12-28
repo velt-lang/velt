@@ -45,6 +45,7 @@ impl Emitter<'_> {
                     .need("declare i32 @llvm.wasm.memory.size.i32(i32)".into());
                 self.inst("call i32 @llvm.wasm.memory.size.i32(i32 0)")
             }
+            WasmCall::MemoryGrow if self.threads => self.grown_for_all(&args[0]),
             WasmCall::MemoryGrow => {
                 self.intrinsics
                     .need("declare i32 @llvm.wasm.memory.grow.i32(i32, i32)".into());
