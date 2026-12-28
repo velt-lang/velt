@@ -229,3 +229,37 @@ try {
     let vir = String::from_utf8_lossy(&out.stdout);
     assert!(vir.contains("strbufNew"), "std's hook isn't in the program");
 }
+
+/// How `fn_name` starts the promises it keeps in a program with `rest`: for each, whether it is watched
+/// for a rejection nobody takes.
+fn starts(fn_name: &str, rest: &str) -> Vec<bool> {
+    let vir = release_vir(&format!(
+        "let seen = 0;
+async function calm(n: number): Promise<void> {{ await yieldNow(); seen += n; }}
+async function loud(n: number): Promise<void> {{ await yieldNow(); if (n > 5) {{ throw new RangeError(\"no\"); }} seen += n; }}
+{rest}
+async function main() {{
+  await Promise.all(keep(process.argv.length));
+  await new Promise<void>((done) => setTimeout(done, 1));
+  console.log(seen);
+}}
+"
+    ));
+    let body = (vir.split("\nfn#").skip(1))
+        .find(|f| (f.lines().next()).is_some_and(|l| l.contains(fn_name)))
+        .unwrap_or_else(|| panic!("no `{fn_name}`"));
+    (body.lines())
+        .filter(|l| l.contains("schedStart(") && l.contains("call"))
+        .map(|l| l.contains(", true)"))
+        .collect()
+}
+
+/// A promise started where it is made is watched only where its function may throw, whatever others of
+/// its type do: each timer that had run was asked whether it had rejected (#7066).
+#[test]
+fn a_promise_is_watched_only_where_its_function_may_throw() {
+    let keep = "function keep(n: number): Promise<void>[] { return [calm(n), loud(n)]; }";
+    assert_eq!(starts("V4keep", keep), [false, true]);
+    let timers = starts("timersN8schedule", keep);
+    assert!(!timers.is_empty() && !timers.contains(&true), "{timers:?}");
+}

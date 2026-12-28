@@ -1,0 +1,83 @@
+// check: no leaks
+// Promises started of methods an override of which throws, a generic function, function values and timers. What
+// Node prints.
+// a promise handed on, a method, an override that throws, a generic, a function value, timers
+class Quiet {
+  async run(n: number): Promise<number> {
+    await null;
+    return n;
+  }
+}
+
+class Loud extends Quiet {
+  override async run(n: number): Promise<number> {
+    await null;
+    if (n > 1) {
+      throw new Error("override " + n);
+    }
+    return n * 2;
+  }
+}
+
+function pass(q: Quiet, n: number): Promise<number> {
+  return q.run(n);
+}
+
+const all: Quiet[] = [new Quiet(), new Loud()];
+for (const q of all) {
+  const p = q.run(2);
+  pass(q, 1);
+  try {
+    console.log(await p);
+  } catch (e) {
+    console.log(`${e}`);
+  }
+}
+
+async function gen<T>(v: T, f: (v: T) => T): Promise<T> {
+  await null;
+  return f(v);
+}
+
+const g1 = gen("a", (s) => s + "b");
+const g2 = gen(1, (n) => {
+  if (n > 0) {
+    throw new RangeError("in f");
+  }
+  return n;
+});
+console.log(await g1);
+try {
+  await g2;
+} catch (e) {
+  console.log(`${e}`);
+}
+const fv: (n: number) => Promise<number> = async (n) => {
+  await null;
+  if (n > 5) {
+    throw new Error("fv");
+  }
+  return n;
+};
+const h1 = fv(1);
+const h2 = fv(6);
+console.log(await h1);
+try {
+  await h2;
+} catch (e) {
+  console.log(`${e}`);
+}
+let ticks = 0;
+const t = setInterval(
+  () => {
+    ticks++;
+    if (ticks === 3) {
+      clearInterval(t);
+    }
+  },
+  1,
+);
+await new Promise<void>((r) => setTimeout(r, 30));
+console.log(ticks);
+const pr = Promise.resolve(new Quiet().run(4));
+console.log(await pr);
