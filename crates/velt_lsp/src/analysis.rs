@@ -263,7 +263,7 @@ fn standalone(path: &Path, overlay: &HashMap<PathBuf, String>, msg: String) -> A
 pub fn parsed(path: &Path, src: &str) -> Analysis {
     let mut sm = SourceMap::new();
     let file = sm.add(path, src);
-    let (ast, diagnostics) = parse(file, sm.get(file).text());
+    let (ast, diagnostics) = parse(path, file, sm.get(file).text());
     let module = SourceModule {
         path: "main".into(),
         is_std: false,
@@ -288,8 +288,14 @@ pub fn parsed(path: &Path, src: &str) -> Analysis {
     }
 }
 
-fn parse(file: FileId, src: &str) -> (ast::Module, Diagnostics) {
-    catch_unwind(|| velt_syntax::parse_file(file, src)).unwrap_or_else(|_| {
+/// The file at `path` parsed as a program's load does it.
+fn parse(path: &Path, file: FileId, src: &str) -> (ast::Module, Diagnostics) {
+    let opts = vpm::sources::parse_options(path);
+    let parsed = catch_unwind(|| {
+        let parsed = velt_syntax::parse_with(file, src, &opts);
+        (parsed.module, parsed.diags)
+    });
+    parsed.unwrap_or_else(|_| {
         let empty = ast::Module {
             items: vec![],
             span: Span::new(file, 0, 0),

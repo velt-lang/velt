@@ -8,18 +8,23 @@ use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender};
 use lsp_server::{ErrorCode, Request, Response};
-use lsp_types::request::{Formatting, Request as _, WorkspaceSymbolRequest};
+use lsp_types::request::{
+    Completion, Formatting, Request as _, SignatureHelpRequest, WorkspaceSymbolRequest,
+};
 use lsp_types::Url;
 use velt_common::ice::caught;
 
+use super::marks::Change;
 use super::Server;
 use crate::analysis::{self, Analysis};
+use crate::line_index::LineIndex;
 use crate::{diagnostics, documents, manifest, ProgramLoader};
 
 /// One document to check, with all open documents' texts.
 pub(crate) struct Job {
     uri: Url,
-    version: i32,
+    /// Which text of it.
+    edition: u64,
     path: PathBuf,
     overlay: HashMap<PathBuf, String>,
     /// Folders or manifests changed since the last check: what is known of them is read again.
@@ -29,7 +34,7 @@ pub(crate) struct Job {
 /// A check that ended; without an analysis where it had an internal error.
 pub(crate) struct Checked {
     uri: Url,
-    version: i32,
+    edition: u64,
     analysis: Option<Analysis>,
 }
 
@@ -37,8 +42,8 @@ pub(crate) struct Checked {
 pub(super) struct Checks {
     jobs: Sender<Job>,
     pub(super) done: Receiver<Checked>,
-    /// The document being checked, at which version.
-    running: Option<(Url, i32)>,
+    /// The text being checked.
+    running: Option<u64>,
     /// Requests that wait for the check of a document, in their order.
     waiting: Vec<(Url, Request)>,
     pub(super) packages_changed: bool,
@@ -56,7 +61,7 @@ pub(crate) fn work(loader: &dyn ProgramLoader, jobs: &Receiver<Job>, done: &Send
             caught(|| analysis::analyze(loader, &job.path, &job.overlay, &mut folders)).ok();
         let checked = Checked {
             uri: job.uri,
-            version: job.version,
+            edition: job.edition,
             analysis,
         };
         if done.send(checked).is_err() {
@@ -74,10 +79,6 @@ impl Checks {
             waiting: vec![],
             packages_changed: false,
         }
-    }
-
-    fn checks(&self, uri: &Url) -> bool {
-        self.running.as_ref().is_some_and(|(u, _)| u == uri)
     }
 }
 
@@ -119,14 +120,14 @@ impl Server<'_> {
             };
             let job = Job {
                 uri: uri.clone(),
-                version: doc.version,
+                edition: doc.edition,
                 path: doc.path.clone(),
                 overlay: self.docs.overlay(),
                 packages_changed: std::mem::take(&mut self.checks.packages_changed),
             };
-            let version = job.version;
+            let edition = job.edition;
             if self.checks.jobs.send(job).is_ok() {
-                self.checks.running = Some((uri, version));
+                self.checks.running = Some(edition);
             }
         }
     }
@@ -137,10 +138,11 @@ impl Server<'_> {
         self.checks.running = None;
         let Checked {
             uri,
-            version,
+            edition,
             analysis,
         } = checked;
-        if self.docs.get(&uri).map(|d| d.version) == Some(version) {
+        let doc = self.docs.get(&uri).filter(|d| d.edition == edition);
+        if let Some(version) = doc.map(|d| d.version) {
             match analysis {
                 Some(analysis) => {
                     let slow = self.slow.found(&uri);
@@ -149,6 +151,7 @@ impl Server<'_> {
                         self.slow.want(&uri);
                     }
                     self.analyses.insert(uri.clone(), analysis);
+                    self.checked.insert(uri.clone(), edition);
                     self.publish(uri.clone(), diags, Some(version));
                 }
                 None => {
@@ -170,7 +173,8 @@ impl Server<'_> {
         let Some(uri) = self.waits_for(&req) else {
             return self.request(req);
         };
-        if !self.checks.checks(&uri) || self.pending.contains_key(&uri) {
+        let running = self.checks.running == self.docs.edition(&uri);
+        if !running || self.pending.contains_key(&uri) {
             // Now, not when the client has been quiet for a while.
             self.pending.insert(uri.clone(), Instant::now());
         }
@@ -188,10 +192,26 @@ impl Server<'_> {
         let uri = uri.as_str().or(req.params["data"]["uri"].as_str())?;
         let uri = Url::parse(uri).ok()?;
         self.docs.get(&uri)?;
-        let fresh = self.analyses.contains_key(&uri)
+        let fresh = self.is_checked(&uri)
             && !self.pending.contains_key(&uri)
-            && !self.checks.checks(&uri);
+            && self.checks.running != self.docs.edition(&uri);
         (!fresh && !is_manifest(&uri)).then_some(uri)
+    }
+
+    /// The server ends: whoever still waits is told.
+    pub(super) fn end_waiting(&mut self) {
+        for (_, req) in std::mem::take(&mut self.checks.waiting) {
+            let code = ErrorCode::ServerCancelled as i32;
+            let why = "the server shuts down".to_string();
+            self.send(Response::new_err(req.id, code, why).into());
+        }
+    }
+
+    /// Is the analysis of `uri` that of its latest text? (The one before stays until then, for what
+    /// asks for no more.)
+    pub(super) fn is_checked(&self, uri: &Url) -> bool {
+        let checked = self.checked.get(uri).copied();
+        checked.is_some() && checked == self.docs.edition(uri) && self.analyses.contains_key(uri)
     }
 
     /// Answers what waited for the check of `uri`.
@@ -205,14 +225,25 @@ impl Server<'_> {
         }
     }
 
-    /// The text of `uri` changed: what was asked of the one before has no answer any more.
-    pub(super) fn drop_waiting(&mut self, uri: &Url) {
+    /// The text of `uri` was `old`: what was asked of it has no answer any more. But a completion or
+    /// a signature asked for where the text is still the same is waited for on: a client that hears it
+    /// is gone doesn't ask again for the word that is being typed.
+    pub(super) fn drop_waiting(&mut self, uri: &Url, old: &str) {
+        let Some(doc) = self.docs.get(uri) else {
+            return;
+        };
+        let change = Change::new(old, &doc.text);
+        let index = LineIndex::new(old);
+        let stands = |req: &Request| {
+            [Completion::METHOD, SignatureHelpRequest::METHOD].contains(&&*req.method)
+                && serde_json::from_value(req.params["position"].clone())
+                    .is_ok_and(|at| change.is_before(index.offset(at)))
+        };
         let waiting = std::mem::take(&mut self.checks.waiting);
-        for (u, req) in waiting {
-            if u != *uri {
-                self.checks.waiting.push((u, req));
-                continue;
-            }
+        let (left, gone): (Vec<_>, Vec<_>) =
+            (waiting.into_iter()).partition(|(u, req)| u != uri || stands(req));
+        self.checks.waiting = left;
+        for (_, req) in gone {
             let why = "the document changed before it was checked".to_string();
             let code = ErrorCode::ContentModified as i32;
             self.send(Response::new_err(req.id, code, why).into());

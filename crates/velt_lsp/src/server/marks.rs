@@ -39,7 +39,7 @@ impl Server<'_> {
             true => vec![],
             false => still_there(&shown.text, &doc.text, &shown.marks),
         };
-        if left.len() < shown.marks.len() {
+        if left != shown.marks {
             return self.publish(uri.clone(), left, version);
         }
         // Nothing was said of this text yet.
@@ -60,6 +60,8 @@ impl Server<'_> {
             return true;
         };
         let shown = self.shown.get(uri);
+        // What a check finds of a text that doesn't parse is of such a text as well.
+        let grammar = grammar || shown.is_some_and(|s| s.grammar && s.text == doc.text);
         let same = shown.is_some_and(|s| s.version == version && s.marks == marks);
         let now = Shown {
             text: doc.text.clone(),
@@ -95,6 +97,11 @@ impl<'a> Change<'a> {
             begins,
             ends,
         }
+    }
+
+    /// Is the text before `at` untouched?
+    pub(super) fn is_before(&self, at: u32) -> bool {
+        at as usize <= self.begins
     }
 
     /// Where the old text's `lo..hi` is in the new one, unless the change touches it.

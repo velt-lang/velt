@@ -128,6 +128,22 @@ impl Client {
         }
     }
 
+    /// The `publishDiagnostics` for `uri` once its latest text is checked: what was said of it before
+    /// (the marks of the text before that still stand) is passed over.
+    pub fn checked(&mut self, uri: &Url) -> Value {
+        self.request("textDocument/hover", at(uri, 0, 0));
+        let mut last = None;
+        while self.unread(uri) > 0 {
+            last = Some(self.diagnostics(uri));
+        }
+        last.expect("nothing was said of the document")
+    }
+
+    /// Waits until the server has taken every message so far, with a request that waits for no check.
+    pub fn synced(&mut self) {
+        self.request("workspace/symbol", json!({ "query": "no such name" }));
+    }
+
     /// How many `publishDiagnostics` for `uri` came that nobody read.
     pub fn unread(&self, uri: &Url) -> usize {
         let is_for = |n: &&Notification| {
@@ -161,6 +177,11 @@ impl Client {
     /// `shutdown` + `exit`; the server must stop cleanly.
     pub fn shutdown(mut self) {
         self.request("shutdown", Value::Null);
+        self.exit();
+    }
+
+    /// Finish after the test has sent its own shutdown request.
+    pub fn exit(mut self) {
         self.notify("exit", Value::Null);
         let server = self.server.take().unwrap();
         server.join().unwrap().unwrap();

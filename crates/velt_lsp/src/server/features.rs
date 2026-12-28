@@ -101,7 +101,7 @@ impl Server<'_> {
         let mut search = Search::new(query);
         // A text that waits for its check is read alone, before older ones of it that others import:
         // declarations need no check.
-        let fresh = |uri: &_| !self.pending.contains_key(uri) && self.analyses.contains_key(uri);
+        let fresh = |uri: &_| self.is_checked(uri);
         let (checked, others): (Vec<_>, Vec<_>) = self.docs.uris().into_iter().partition(fresh);
         let parsed = (others.iter())
             .filter_map(|uri| self.docs.get(uri))

@@ -28,7 +28,7 @@ use lsp_types::notification::{
     DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
     DidSaveTextDocument, Notification as _, PublishDiagnostics,
 };
-use lsp_types::request::{RegisterCapability, Request as _};
+use lsp_types::request::{RegisterCapability, Request as _, Shutdown};
 use lsp_types::{FileChangeType, PublishDiagnosticsParams, Url};
 use velt_common::ice::caught;
 
@@ -78,6 +78,7 @@ pub(crate) fn run(
         disk_symbols: DiskIndex::default(),
         registry: RegistryData::default(),
         checks: Checks::new(jobs, done),
+        checked: HashMap::new(),
         shown: HashMap::new(),
         imports: Default::default(),
         run_lenses,
@@ -114,6 +115,8 @@ struct Server<'a> {
     /// Package indexes and searches for `package.velt`, fetched in the background.
     registry: RegistryData,
     checks: Checks,
+    /// Of which text each analysis is ([`documents::Document::edition`]).
+    checked: HashMap<Url, u64>,
     /// The marks shown per open document.
     shown: HashMap<Url, marks::Shown>,
     /// Parsed exports of modules outside the analyzed programs (import completion, auto-import).
@@ -216,6 +219,9 @@ impl Server<'_> {
                     self.start_slow();
                 }
                 Some(Message::Request(req)) => {
+                    if req.method == Shutdown::METHOD {
+                        self.end_waiting();
+                    }
                     let shutdown = self
                         .connection
                         .handle_shutdown(&req)
@@ -263,8 +269,9 @@ impl Server<'_> {
                 // Full sync: the last change carries the whole text.
                 if let Some(change) = p.content_changes.into_iter().last() {
                     let doc = p.text_document;
+                    let old = self.docs.get(&doc.uri).map(|d| d.text.clone());
                     self.docs.change(&doc.uri, change.text, doc.version);
-                    self.drop_waiting(&doc.uri);
+                    self.drop_waiting(&doc.uri, &old.unwrap_or_default());
                     self.say_at_once(&doc.uri);
                     self.schedule(&doc.uri, DEBOUNCE);
                 }
@@ -281,6 +288,7 @@ impl Server<'_> {
                     let deleted = change.typ == FileChangeType::DELETED;
                     self.disk_symbols.changed(&self.roots, &path, deleted);
                     self.imports.forget(&path);
+                    self.schedule_users(&path);
                     let created = change.typ == FileChangeType::CREATED;
                     packages_changed |= affects_packages(&path, created, deleted);
                 }
@@ -292,8 +300,19 @@ impl Server<'_> {
             DidCloseTextDocument::METHOD => {
                 let p: lsp_types::DidCloseTextDocumentParams = serde_json::from_value(n.params)?;
                 let uri = p.text_document.uri;
+                let closed = self
+                    .docs
+                    .get(&uri)
+                    .map(|d| (d.path.clone(), d.text.clone()));
                 self.docs.close(&uri);
+                // Who imports it reads the file on disk from now on.
+                if let Some((path, text)) = closed {
+                    if std::fs::read_to_string(&path).ok() != Some(text) {
+                        self.schedule_users(&path);
+                    }
+                }
                 self.analyses.remove(&uri);
+                self.checked.remove(&uri);
                 self.pending.remove(&uri);
                 self.sent_tokens.remove(&uri);
                 self.slow.forget(&uri);
@@ -317,6 +336,22 @@ impl Server<'_> {
         self.pending.insert(uri.clone(), due);
         for other in self.docs.uris() {
             self.pending.entry(other).or_insert(due + DEBOUNCE);
+        }
+    }
+
+    /// The file at `path` is another on disk: schedule the open documents whose program has it, and those
+    /// of which that isn't known yet. The text of an open one is the client's.
+    fn schedule_users(&mut self, path: &Path) {
+        let open = self.docs.uris();
+        if (open.iter()).any(|u| self.docs.get(u).is_some_and(|d| d.path == path)) {
+            return;
+        }
+        let has = |a: &Analysis| a.sm.files().any(|(_, f)| f.path == path);
+        let due = Instant::now() + DEBOUNCE;
+        for uri in open {
+            if !self.is_checked(&uri) || self.analyses.get(&uri).is_some_and(has) {
+                self.pending.entry(uri).or_insert(due);
+            }
         }
     }
 

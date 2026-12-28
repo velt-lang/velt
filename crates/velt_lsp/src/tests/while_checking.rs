@@ -154,3 +154,225 @@ fn requests_wait_only_for_what_they_need() {
     drop(checks);
     client.shutdown();
 }
+
+/// A mistake that stands until its check has ended, as most do. Its mark goes with the first text that
+/// parses, also where the text it stands at is as it was.
+#[test]
+fn a_mark_in_the_grammar_goes_after_its_check_too() {
+    let (mut client, checks) = start();
+    let doc = uri("held_after.velt");
+    let wrong = GOOD.replace("= 1;", "= (1;");
+    client.open(&doc, &wrong);
+    let said = client.diagnostics(&doc);
+    let at = &said["diagnostics"][0]["range"]["start"];
+    // At the `;`, behind what is put in.
+    assert_eq!(*at, json!({ "line": 1, "character": 22 }), "{said}");
+    checks.begins_with(&wrong);
+    checks.go_on();
+    client.request("textDocument/hover", at_start(&doc));
+    client.change(&doc, 2, &wrong.replace("(1;", "(1);"));
+    assert_eq!(marks(&mut client, &doc, 2), [""; 0]);
+    drop(checks);
+    client.shutdown();
+}
+
+fn at_start(doc: &Url) -> Value {
+    at(doc, 0, 0)
+}
+
+/// A text is read as the program's load reads it: what a declaration file or a `.tsx` may have is no
+/// mistake.
+#[test]
+fn a_text_is_parsed_as_its_program_is() {
+    let (mut client, checks) = start();
+    let texts = [
+        (
+            "held_ambient.velt",
+            "declare const __DEV__: boolean;\ndeclare global { var seen: number; }\nexport {};\n",
+        ),
+        (
+            "held_env.ts",
+            "export declare const base: string;\nconst same = <T>(x: T): T => x;\n",
+        ),
+        ("held_view.tsx", "export const same = <T,>(x: T): T => x;\n"),
+    ];
+    for (name, text) in texts {
+        let doc = uri(name);
+        client.open(&doc, text);
+        client.synced();
+        assert_eq!(client.unread(&doc), 0, "{name}");
+    }
+    // And TypeScript's own rules are those of its files alone.
+    let text = "export default enum Color { Red }\n";
+    for (name, marks) in [("held_plain.ts", 1), ("held_plain.velt", 0)] {
+        let doc = uri(name);
+        client.open(&doc, text);
+        client.synced();
+        assert_eq!(client.unread(&doc), marks, "{name}");
+    }
+    drop(checks);
+    client.shutdown();
+}
+
+/// Completion is asked for at a `.`, and the next letter comes before the check ends: the answer is the
+/// newer text's at the same place. One asked for behind the change is gone.
+#[test]
+fn a_completion_is_waited_for_while_its_word_is_typed() {
+    let (mut client, checks) = start();
+    let doc = uri("held_word.velt");
+    let text = |tail: &str| {
+        format!("class Box {{\n  width: number = 1;\n}}\nfunction main() {{\n  const box = new Box();\n  box.{tail}\n}}\n")
+    };
+    client.open(&doc, &text(""));
+    checks.begins_with(&text(""));
+    let dot = client.send("textDocument/completion", at(&doc, 5, 6));
+    client.change(&doc, 2, &text("wi"));
+    let behind = client.send("textDocument/completion", at(&doc, 5, 8));
+    client.change(&doc, 3, &text("w"));
+    let gone = client.answer(&behind).response_result.unwrap_err();
+    assert_eq!(gone.code, ErrorCode::ContentModified as i32);
+    checks.go_on();
+    checks.begins_with(&text("w"));
+    checks.go_on();
+    let offered = client.answer(&dot).response_result.unwrap();
+    assert!(offered.to_string().contains("\"width\""), "{offered}");
+    drop(checks);
+    client.shutdown();
+}
+
+/// A reply that needs no check puts all earlier notifications in the client's backlog.
+fn barrier(client: &mut Client) {
+    client.request("workspace/symbol", json!({ "query": "main" }));
+}
+
+fn close(client: &mut Client, doc: &Url) {
+    client.notify(
+        "textDocument/didClose",
+        json!({ "textDocument": { "uri": doc } }),
+    );
+    let cleared = client.diagnostics(doc);
+    assert_eq!(cleared["diagnostics"], json!([]));
+    assert!(cleared["version"].is_null());
+}
+
+#[test]
+fn workspace_symbols_use_the_text_being_checked_even_after_a_previous_check() {
+    let (mut client, checks) = start();
+    let doc = uri("changing_name.velt");
+    client.open(&doc, GOOD);
+    checks.begins_with(GOOD);
+    checks.go_on();
+    marks(&mut client, &doc, 1);
+    let changed = GOOD.replace("main", "changed");
+    client.change(&doc, 2, &changed);
+    checks.begins_with(&changed);
+    let symbols = client.request("workspace/symbol", json!({ "query": "" }));
+    assert_eq!(symbols[0]["name"], "changed", "{symbols}");
+    drop(checks);
+    client.shutdown();
+}
+
+#[test]
+fn an_earlier_open_at_the_same_version_cannot_clear_a_new_error() {
+    let (mut client, checks) = start();
+    let doc = uri("reopened.velt");
+    client.open(&doc, GOOD);
+    checks.begins_with(GOOD);
+    close(&mut client, &doc);
+    let broken = GOOD.replace(" = 1;", " 1;");
+    client.open(&doc, &broken);
+    assert_eq!(marks(&mut client, &doc, 1).len(), 1);
+    checks.go_on();
+    checks.begins_with(&broken);
+    barrier(&mut client);
+    assert_eq!(client.unread(&doc), 0, "the previous open published again");
+    drop(checks);
+    client.shutdown();
+}
+
+#[test]
+fn closing_an_unsaved_import_invalidates_a_running_check_of_its_user() {
+    let (mut client, checks) = start();
+    let dir = tempfile::tempdir().unwrap();
+    let dep = Url::from_file_path(dir.path().join("dep.velt")).unwrap();
+    let doc = Url::from_file_path(dir.path().join("user.velt")).unwrap();
+    let export = "export const variable = 12;\n";
+    client.open(&dep, export);
+    checks.begins_with(export);
+    checks.go_on();
+    marks(&mut client, &dep, 1);
+    let code = "import { variable } from \"./dep\";\nfunction main() { console.log(variable); }\n";
+    client.open(&doc, code);
+    checks.begins_with(code);
+    close(&mut client, &dep);
+    // The dependency existed only in the overlay. Ask *after* the close.
+    let (line, col) = pos_of(code, "variable);", 0);
+    let query = client.send("textDocument/definition", at(&doc, line, col));
+    drop(checks);
+    let answer = client.answer(&query).response_result.unwrap();
+    assert_ne!(answer["uri"], json!(dep), "{answer}");
+    client.shutdown();
+}
+
+#[test]
+fn an_undo_clears_a_grammar_error_even_after_the_full_check() {
+    let (mut client, checks) = start();
+    let doc = uri("late_undo.velt");
+    let broken = GOOD.replace(" = 1;", " 1;");
+    client.open(&doc, &broken);
+    checks.begins_with(&broken);
+    assert_eq!(marks(&mut client, &doc, 1).len(), 1);
+    checks.go_on();
+    // Unlike workspace symbols, this waits for the full check of the broken text.
+    client.request(
+        "textDocument/documentSymbol",
+        json!({ "textDocument": { "uri": doc } }),
+    );
+    assert_eq!(client.unread(&doc), 0);
+    // Restore the missing '='. The marked token '1' itself did not change.
+    client.change(&doc, 2, GOOD);
+    checks.begins_with(GOOD);
+    barrier(&mut client);
+    assert_eq!(client.unread(&doc), 1);
+    assert!(marks(&mut client, &doc, 2).is_empty());
+    drop(checks);
+    client.shutdown();
+}
+
+#[test]
+fn an_untouched_mark_moves_before_the_check_ends() {
+    let (mut client, checks) = start();
+    let doc = uri("move_mark.velt");
+    let wrong = GOOD.replace("= 1", "= false");
+    client.open(&doc, &wrong);
+    checks.begins_with(&wrong);
+    checks.go_on();
+    assert_eq!(marks(&mut client, &doc, 1).len(), 1);
+    let shifted = format!("\n{wrong}");
+    client.change(&doc, 2, &shifted);
+    checks.begins_with(&shifted);
+    barrier(&mut client);
+    assert_eq!(client.unread(&doc), 1);
+    let moved = client.diagnostics(&doc);
+    assert_eq!(moved["version"], 2);
+    assert_eq!(moved["diagnostics"][0]["range"]["start"]["line"], 2);
+    drop(checks);
+    client.shutdown();
+}
+
+#[test]
+fn shutdown_answers_a_rename_waiting_for_a_check() {
+    let (mut client, checks) = start();
+    let doc = uri("shutting_down.velt");
+    client.open(&doc, GOOD);
+    checks.begins_with(GOOD);
+    let mut params = at(&doc, 1, 8);
+    params["newName"] = json!("other");
+    let rename = client.send("textDocument/rename", params);
+    let shutdown = client.send("shutdown", Value::Null);
+    // No edit may be handed out after shutdown. The check is still held.
+    client.answer(&rename).response_result.unwrap_err();
+    client.answer(&shutdown).response_result.unwrap();
+    drop(checks);
+    client.exit();
+}

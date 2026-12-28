@@ -37,10 +37,10 @@ struct Found {
     found: Diagnostics,
 }
 
-/// The job running: its document, the document's version, and where its findings come.
+/// The job running: its document, which text of it, and where its findings come.
 struct Running {
     uri: Url,
-    version: i32,
+    edition: u64,
     done: Receiver<Diagnostics>,
 }
 
@@ -112,14 +112,14 @@ impl Server<'_> {
                 return;
             };
             self.slow.wanted.remove(&uri);
-            // An edit is waiting to be analyzed: that analysis asks again.
-            if self.pending.contains_key(&uri) {
+            // An edit is waiting to be analyzed, or is being: that analysis asks again.
+            if self.pending.contains_key(&uri) || !self.is_checked(&uri) {
                 continue;
             }
             let (Some(doc), Some(analysis)) = (self.docs.get(&uri), self.analyses.get(&uri)) else {
                 continue;
             };
-            let (path, version) = (doc.path.clone(), doc.version);
+            let (path, edition) = (doc.path.clone(), doc.edition);
             let job = caught(|| {
                 let root = analysis.root;
                 (self.loader).slow_diagnostics(&path, &analysis.sm, &analysis.modules, root)
@@ -140,7 +140,7 @@ impl Server<'_> {
                 });
             if spawned.is_ok() {
                 let done = rx;
-                self.slow.running = Some(Running { uri, version, done });
+                self.slow.running = Some(Running { uri, edition, done });
             }
         }
     }
@@ -151,15 +151,108 @@ impl Server<'_> {
         let Some(run) = self.slow.running.take() else {
             return;
         };
-        let current = self.docs.get(&run.uri).map(|d| d.version);
-        if current == Some(run.version) && !self.pending.contains_key(&run.uri) {
+        let doc = self.docs.get(&run.uri);
+        let version = doc.filter(|d| d.edition == run.edition).map(|d| d.version);
+        if version.is_some() && !self.pending.contains_key(&run.uri) {
             if let Some(analysis) = self.analyses.get(&run.uri) {
                 let diags = diagnostics::for_document(analysis, &found, &|p| self.uri_of(p));
                 let (file, text) = (analysis.file(), analysis.text().to_string());
-                self.publish(run.uri.clone(), diags, Some(run.version));
+                self.publish(run.uri.clone(), diags, version);
                 self.slow.found.insert(run.uri, Found { file, text, found });
             }
         }
         self.start_slow();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    use lsp_server::{Connection, Notification};
+    use lsp_types::Url;
+    use serde_json::json;
+    use velt_common::{Diagnostics, SourceMap};
+    use velt_sema::SourceModule;
+
+    use crate::server::{Checks, Server};
+    use crate::{analysis, LoadedProgram, ProgramLoader, SlowJob};
+
+    struct Generator(AtomicBool);
+
+    impl ProgramLoader for Generator {
+        fn load(
+            &self,
+            _: &Path,
+            _: &HashMap<PathBuf, String>,
+            _: &mut SourceMap,
+            _: &mut Diagnostics,
+        ) -> Result<LoadedProgram, String> {
+            unreachable!("the check is held in the job channel")
+        }
+
+        fn slow_diagnostics(
+            &self,
+            _: &Path,
+            _: &SourceMap,
+            _: &[SourceModule],
+            _: usize,
+        ) -> Option<SlowJob> {
+            self.0.store(true, Ordering::SeqCst);
+            None
+        }
+    }
+
+    #[test]
+    fn a_generator_due_during_the_next_check_cannot_use_the_old_analysis() {
+        let (connection, _client) = Connection::memory();
+        let (jobs, held) = crossbeam_channel::unbounded();
+        let (_done, results) = crossbeam_channel::unbounded();
+        let loader = Generator(AtomicBool::new(false));
+        let mut server = Server {
+            connection: &connection,
+            loader: &loader,
+            docs: Default::default(),
+            analyses: HashMap::new(),
+            pending: HashMap::new(),
+            roots: vec![],
+            sent_tokens: HashMap::new(),
+            next_result_id: 0,
+            disk_symbols: Default::default(),
+            registry: Default::default(),
+            checks: Checks::new(jobs, results),
+            checked: HashMap::new(),
+            shown: HashMap::new(),
+            imports: Default::default(),
+            run_lenses: false,
+            slow: Default::default(),
+        };
+        let path = std::env::temp_dir().join("old_generator.velt");
+        let uri = Url::from_file_path(&path).unwrap();
+        let text = "function main() {}";
+        server.docs.open(uri.clone(), text.into(), 1);
+        server
+            .analyses
+            .insert(uri.clone(), analysis::parsed(&path, text));
+        let edition = server.docs.edition(&uri).unwrap();
+        server.checked.insert(uri.clone(), edition);
+        // Make the first job due, but let the edit and its check win the race with the timer.
+        server.slow.wanted.insert(uri.clone(), Instant::now());
+        let params = json!({
+            "textDocument": { "uri": uri, "version": 2 },
+            "contentChanges": [{ "text": "function main() {" }],
+        });
+        server.notification(Notification::new("textDocument/didChange".into(), params));
+        server.schedule(&uri, Duration::ZERO);
+        server.start_check();
+        assert_eq!(held.len(), 1);
+        server.start_slow();
+        assert!(
+            !loader.0.load(Ordering::SeqCst),
+            "started a generator for the old text"
+        );
     }
 }
