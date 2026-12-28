@@ -1,0 +1,25 @@
+// check: no leaks
+// A number, boolean and bigint each meet a string at the adapter's call.
+interface Choice<T> {
+  pick<U>(first: boolean, u: U): T | U;
+}
+
+function choice<T>(x: T): Choice<T> {
+  return {
+    pick(first, u) {
+      if (first) return x;
+      return u;
+    },
+  };
+}
+
+function show(box: Choice<any>) {
+  for (const first of [true, false]) {
+    const value = box.pick(first, "ok");
+    console.log(typeof value, value);
+  }
+}
+
+show(choice(7 as u8) as Choice<u8>);
+show(choice(false) as Choice<boolean>);
+show(choice(BigInt(9)) as Choice<bigint>);
