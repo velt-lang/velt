@@ -1,0 +1,184 @@
+// 183 lines of classes and functions, without tasks and with little of std.
+class Part0 { n: number = 0; name: string; constructor(name: string) { this.name = name; }
+  area(k: number): number { return this.n * k + 0; }
+  text(): string { return `${this.name}-${this.n}`; } }
+function use0(xs: number[]): number {
+  const p = new Part0("p0");
+  let sum = 0;
+  for (const x of xs) {
+    if (x > 0) { sum += p.area(x); } else { sum -= x; }
+  }
+  return sum + p.text().length;
+}
+class Part1 { n: number = 1; name: string; constructor(name: string) { this.name = name; }
+  area(k: number): number { return this.n * k + 1; }
+  text(): string { return `${this.name}-${this.n}`; } }
+function use1(xs: number[]): number {
+  const p = new Part1("p1");
+  let sum = 0;
+  for (const x of xs) {
+    if (x > 1) { sum += p.area(x); } else { sum -= x; }
+  }
+  return sum + p.text().length;
+}
+class Part2 { n: number = 2; name: string; constructor(name: string) { this.name = name; }
+  area(k: number): number { return this.n * k + 2; }
+  text(): string { return `${this.name}-${this.n}`; } }
+function use2(xs: number[]): number {
+  const p = new Part2("p2");
+  let sum = 0;
+  for (const x of xs) {
+    if (x > 2) { sum += p.area(x); } else { sum -= x; }
+  }
+  return sum + p.text().length;
+}
+class Part3 { n: number = 3; name: string; constructor(name: string) { this.name = name; }
+  area(k: number): number { return this.n * k + 3; }
+  text(): string { return `${this.name}-${this.n}`; } }
+function use3(xs: number[]): number {
+  const p = new Part3("p3");
+  let sum = 0;
+  for (const x of xs) {
+    if (x > 3) { sum += p.area(x); } else { sum -= x; }
+  }
+  return sum + p.text().length;
+}
+class Part4 { n: number = 4; name: string; constructor(name: string) { this.name = name; }
+  area(k: number): number { return this.n * k + 4; }
+  text(): string { return `${this.name}-${this.n}`; } }
+function use4(xs: number[]): number {
+  const p = new Part4("p4");
+  let sum = 0;
+  for (const x of xs) {
+    if (x > 4) { sum += p.area(x); } else { sum -= x; }
+  }
+  return sum + p.text().length;
+}
+class Part5 { n: number = 5; name: string; constructor(name: string) { this.name = name; }
+  area(k: number): number { return this.n * k + 5; }
+  text(): string { return `${this.name}-${this.n}`; } }
+function use5(xs: number[]): number {
+  const p = new Part5("p5");
+  let sum = 0;
+  for (const x of xs) {
+    if (x > 5) { sum += p.area(x); } else { sum -= x; }
+  }
+  return sum + p.text().length;
+}
+class Part6 { n: number = 6; name: string; constructor(name: string) { this.name = name; }
+  area(k: number): number { return this.n * k + 6; }
+  text(): string { return `${this.name}-${this.n}`; } }
+function use6(xs: number[]): number {
+  const p = new Part6("p6");
+  let sum = 0;
+  for (const x of xs) {
+    if (x > 6) { sum += p.area(x); } else { sum -= x; }
+  }
+  return sum + p.text().length;
+}
+class Part7 { n: number = 7; name: string; constructor(name: string) { this.name = name; }
+  area(k: number): number { return this.n * k + 7; }
+  text(): string { return `${this.name}-${this.n}`; } }
+function use7(xs: number[]): number {
+  const p = new Part7("p7");
+  let sum = 0;
+  for (const x of xs) {
+    if (x > 7) { sum += p.area(x); } else { sum -= x; }
+  }
+  return sum + p.text().length;
+}
+class Part8 { n: number = 8; name: string; constructor(name: string) { this.name = name; }
+  area(k: number): number { return this.n * k + 8; }
+  text(): string { return `${this.name}-${this.n}`; } }
+function use8(xs: number[]): number {
+  const p = new Part8("p8");
+  let sum = 0;
+  for (const x of xs) {
+    if (x > 8) { sum += p.area(x); } else { sum -= x; }
+  }
+  return sum + p.text().length;
+}
+class Part9 { n: number = 9; name: string; constructor(name: string) { this.name = name; }
+  area(k: number): number { return this.n * k + 9; }
+  text(): string { return `${this.name}-${this.n}`; } }
+function use9(xs: number[]): number {
+  const p = new Part9("p9");
+  let sum = 0;
+  for (const x of xs) {
+    if (x > 9) { sum += p.area(x); } else { sum -= x; }
+  }
+  return sum + p.text().length;
+}
+class Part10 { n: number = 10; name: string; constructor(name: string) { this.name = name; }
+  area(k: number): number { return this.n * k + 10; }
+  text(): string { return `${this.name}-${this.n}`; } }
+function use10(xs: number[]): number {
+  const p = new Part10("p10");
+  let sum = 0;
+  for (const x of xs) {
+    if (x > 10) { sum += p.area(x); } else { sum -= x; }
+  }
+  return sum + p.text().length;
+}
+class Part11 { n: number = 11; name: string; constructor(name: string) { this.name = name; }
+  area(k: number): number { return this.n * k + 11; }
+  text(): string { return `${this.name}-${this.n}`; } }
+function use11(xs: number[]): number {
+  const p = new Part11("p11");
+  let sum = 0;
+  for (const x of xs) {
+    if (x > 11) { sum += p.area(x); } else { sum -= x; }
+  }
+  return sum + p.text().length;
+}
+class Part12 { n: number = 12; name: string; constructor(name: string) { this.name = name; }
+  area(k: number): number { return this.n * k + 12; }
+  text(): string { return `${this.name}-${this.n}`; } }
+function use12(xs: number[]): number {
+  const p = new Part12("p12");
+  let sum = 0;
+  for (const x of xs) {
+    if (x > 12) { sum += p.area(x); } else { sum -= x; }
+  }
+  return sum + p.text().length;
+}
+class Part13 { n: number = 13; name: string; constructor(name: string) { this.name = name; }
+  area(k: number): number { return this.n * k + 13; }
+  text(): string { return `${this.name}-${this.n}`; } }
+function use13(xs: number[]): number {
+  const p = new Part13("p13");
+  let sum = 0;
+  for (const x of xs) {
+    if (x > 13) { sum += p.area(x); } else { sum -= x; }
+  }
+  return sum + p.text().length;
+}
+class Part14 { n: number = 14; name: string; constructor(name: string) { this.name = name; }
+  area(k: number): number { return this.n * k + 14; }
+  text(): string { return `${this.name}-${this.n}`; } }
+function use14(xs: number[]): number {
+  const p = new Part14("p14");
+  let sum = 0;
+  for (const x of xs) {
+    if (x > 14) { sum += p.area(x); } else { sum -= x; }
+  }
+  return sum + p.text().length;
+}
+const xs = [1, 5, 9, 14, 20];
+let all = 0;
+all += use0(xs);
+all += use1(xs);
+all += use2(xs);
+all += use3(xs);
+all += use4(xs);
+all += use5(xs);
+all += use6(xs);
+all += use7(xs);
+all += use8(xs);
+all += use9(xs);
+all += use10(xs);
+all += use11(xs);
+all += use12(xs);
+all += use13(xs);
+all += use14(xs);
+console.log(all);

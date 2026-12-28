@@ -281,7 +281,11 @@ export function plainNamespaced(path: string, kind: i32, cwd: string): string | 
  * the `\\?\` prefix (`C:\work\a.txt`; `\\server\share\x` for `\\?\UNC\server\share\x`).
  */
 export function shownPath(path: string, dirs: Dirs): string {
-  const n = namespaced(path, dirs);
+  return shownName(namespaced(path, dirs));
+}
+
+/** [`shownPath`] of the path that `namespaced` (or `plainNamespaced`) made `n` of. */
+export function shownName(n: string): string {
   if (n.startsWith("\\\\?\\UNC\\")) {
     return `\\\\${n.slice(8)}`;
   }

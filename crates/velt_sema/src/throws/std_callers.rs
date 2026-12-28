@@ -61,6 +61,11 @@ impl Ctx<'_> {
         self.unit_sums.typed_throws = typed;
         for (d, src, given) in more {
             let now = super::infer::src_final(self, &src);
+            // A check that makes a unit has no program, so nothing is stored into a trap.
+            let now = match self.makes_unit() {
+                true => self.assume_trap_vars_empty(now),
+                false => now,
+            };
             let given = self.canon_error(given);
             if self.join_errors(given, now) == given {
                 continue;
@@ -123,9 +128,13 @@ impl Grown {
 /// (whose stubs keep that)?
 fn function(cx: &Ctx, d: DefId) -> bool {
     let raised = &cx.unit_sums.raised.throws;
-    cx.fn_throws(d).is_some()
-        && ((cx.unit_glue.contains(&d) && unit_throws(cx, d) != Some(cx.fn_throws(d)))
-            || (raised.contains_key(&d) && raised[&d] != cx.fn_info(d).throws))
+    // `never` is what a function found to throw nothing has, or none.
+    let some = |t: Option<TyId>| t.filter(|&t| t != cx.ty.never);
+    let now = some(cx.fn_throws(d));
+    let of_unit = |t: Option<TyId>| some(t) != now;
+    now.is_some()
+        && ((cx.unit_glue.contains(&d) && unit_throws(cx, d).is_none_or(of_unit))
+            || (raised.contains_key(&d) && of_unit(cx.fn_info(d).throws)))
 }
 
 /// What std's unit has its function `d` throw; `None` where its stub isn't kept, as for a closure

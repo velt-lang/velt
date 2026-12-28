@@ -28,7 +28,7 @@ pub(crate) fn fix_modes(cx: &mut Ctx) {
     }
     let mut defs: Vec<DefId> = pairs.iter().flat_map(|&(g, body)| [g, body]).collect();
     // Std's unit, checked before any program: all it declares, as a program may reach each.
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.makes_unit() {
         defs.extend(
             (cx.info.iter().enumerate())
                 .filter(|(_, d)| matches!(d, DefInfo::Fn(f) if f.generator.is_some()))
