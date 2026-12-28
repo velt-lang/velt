@@ -703,7 +703,7 @@ fn settle_lockfile(build: &crate::cli::BuildArgs) {
         .target
         .clone()
         .unwrap_or_else(velt_codegen_cl::host_triple);
-    let _ = crate::commands::project::Project::find(&dir, build.locked, &target);
+    let _ = crate::commands::project::Project::settle(&dir, build.locked, &target);
 }
 
 /// `watcher` before the first build of `input`: it covers the program's directories, manifest

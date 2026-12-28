@@ -219,7 +219,7 @@ fn a_version_built_ahead_warns_when_it_runs() {
     ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
     let (count, said) = warned(Mark::default());
     // (The supervisor opens the package too.)
-    assert!(count > 0, "{said:?}");
+    assert_eq!(count, 1, "{said:?}");
     // The next version starts beside the running one, and takes its place.
     let mark = dev.mark();
     write("main.velt", &program(2, "a"));
