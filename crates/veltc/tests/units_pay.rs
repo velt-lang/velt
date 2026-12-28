@@ -77,6 +77,8 @@ fn velt_counting(
         .env("VELT_BUILD_CACHE", dir.join(cache))
         .env("VELT_BUILD_STAMP", "off")
         .env("VELT_UNITS_MORE_ROUNDS", more)
+        // Without std's prebuilt objects each program has the runtime's functions too.
+        .env("VELT_UNITS_FEW_FOR_BUILD", "600:610")
         .env("VELT_UNITS_SAY", "1");
     // One small program to warm with, and no clang: the rest of a warm-up takes minutes.
     cmd.env("VELT_SHARE", dir.join("share"))
