@@ -42,8 +42,8 @@ fn a_class_of_a_module_loaded_late_starts_no_round() {
         .unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{said}");
-    let rounds: Vec<&str> = (said.lines())
-        .filter_map(|l| l.split_once(" starts: ").map(|(_, why)| why))
-        .collect();
-    assert_eq!(rounds, ["first"], "{said}");
+    // The program's rounds, and those of what of std is checked by itself before it: none is a second.
+    let mut rounds = (said.lines()).filter_map(|l| l.split_once(" starts: ").map(|(_, why)| why));
+    assert_eq!(rounds.next(), Some("first"), "{said}");
+    assert_eq!(rounds.find(|why| *why != "first"), None, "{said}");
 }
