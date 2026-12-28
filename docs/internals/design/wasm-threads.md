@@ -111,6 +111,11 @@ atomic operations. Three things don't come that way:
   view of the memory, which has a length of its own, is made after a growth by 0 if it is too short.
 - An address in memory the thread added itself: the engine has told it.
 
+Which engines need this: V8 12.4 and 13.6 (node 22 and 24) were seen to. V8 up to 15.6 has the same
+code, by its source, so the Chromes with it, up to about 156, likely do; in 15.9 (Chrome 159) a thread
+no longer has a copy of its own. Chrome 159, Firefox 162 and WebKit 27.2 run the test of this
+(`grows.velt`) right without the look, while node 22 stops in every release run.
+
 A thread whose size stays too small after a growth by 0 asks again each millisecond, and after ten
 seconds ends the program with a sentence. No engine tried does that. An address past the memory's real
 size is a wrong one, at which the engine stops the thread, or the glue throws a `RangeError`.
