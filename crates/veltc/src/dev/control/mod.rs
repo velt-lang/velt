@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::cli::{DevArgs, DevMode};
-use crate::driver::Session;
+use crate::driver::{BuildError, Session};
 
 use super::child::{Launch, Running};
 use super::handover::reload::{request_reload, Reloaded};
@@ -30,6 +30,7 @@ use super::handover::{reply_go, Stream};
 use super::interrupt;
 use super::listeners::{Built, Handover, Report};
 use super::supervisor::{build_exe, host_launch, next_output, swapped};
+use super::swap::CRASH_ON_RELOAD_ENV;
 use super::versions::Versions;
 use super::watch::POLL;
 
@@ -42,6 +43,9 @@ const CONTROL: u32 = 1;
 const GRACE: Duration = Duration::from_secs(5);
 /// How long a host that went away may still be heard, or seen to end.
 const LATE: Duration = Duration::from_secs(1);
+
+/// Why a program restarts whose host no longer takes a change in.
+const SILENT: &str = "the running program stopped answering";
 
 /// What the loop hears.
 enum Heard {
@@ -260,7 +264,8 @@ impl Control {
             self.build = Some(build);
             return self.link();
         }
-        let reloads = build.order.restart != Restart::Always && self.running.is_some();
+        let restart = build.order.restart;
+        let reloads = restart != Restart::Always && self.running.is_some();
         if let Some(channel) = self.channel.clone().filter(|_| reloads) {
             let tell = self.tell.clone();
             let ask = move || {
@@ -274,7 +279,11 @@ impl Control {
             }
         }
         self.build = Some(build);
-        self.start_host();
+        match reloads {
+            // Its host can't be asked: it has stopped answering before.
+            true => self.restart(SILENT.into()),
+            false => self.start_host(),
+        }
     }
 
     /// The build under way goes on in a new host.
@@ -297,10 +306,13 @@ impl Control {
             let mut sess = Session::new();
             sess.verbose = args.build.verbose;
             let next = |exe: &std::path::Path| {
+                if std::env::var(CRASH_ON_RELOAD_ENV).is_ok_and(|how| how == "panic") {
+                    panic!("ICE: asked for by {CRASH_ON_RELOAD_ENV}");
+                }
                 let mut versions = versions.lock().unwrap_or_else(|e| e.into_inner());
                 next_output(&mut versions, exe)
             };
-            let linked = build_exe(&args, &env, &mut sess, next);
+            let linked = or_internal_error(|| build_exe(&args, &env, &mut sess, next));
             crate::commands::report(&sess, args.build.verbose);
             let linked = linked.map_err(|(err, output)| {
                 crate::commands::failure_code(&err);
@@ -330,15 +342,25 @@ impl Control {
         }
     }
 
+    /// The build that takes the place of the one under way begins, if there is one; the other's end is
+    /// said, and whether it `swapped` its code in.
+    fn next_instead(&mut self, swapped: bool) -> bool {
+        let Some((next, asked)) = self.next.take() else {
+            return false;
+        };
+        if let Some(build) = self.build.take() {
+            self.superseded(&build.order, swapped);
+        }
+        self.begin(next, asked);
+        true
+    }
+
     /// The running host answered. Where that build was superseded, its end is said and the next one
     /// begins.
     fn reloaded(&mut self, answer: std::io::Result<Reloaded>) {
         let took = matches!(answer, Ok(Reloaded::Swapped { .. })) && self.running.is_some();
-        if let Some((next, asked)) = self.next.take() {
-            if let Some(build) = self.build.take() {
-                self.superseded(&build.order, took);
-            }
-            return self.begin(next, asked);
+        if self.next_instead(took) {
+            return;
         }
         match answer {
             Ok(Reloaded::Swapped { functions, .. }) if took => {
@@ -591,19 +613,15 @@ impl Control {
                 _ => {}
             },
             Worker::Running if build.lost.is_some() && self.running.is_none() => {
-                match self.next.take() {
-                    Some((next, asked)) => {
-                        if let Some(build) = self.build.take() {
-                            self.superseded(&build.order, false);
-                        }
-                        self.begin(next, asked);
-                    }
-                    None => self.after_the_end(),
+                if !self.next_instead(false) {
+                    self.after_the_end();
                 }
             }
             Worker::Running if late => {
                 build.lost = None;
-                self.restart("the running program stopped answering".into());
+                if !self.next_instead(false) {
+                    self.restart(SILENT.into());
+                }
             }
             _ => {}
         }
@@ -683,12 +701,21 @@ impl Control {
     }
 }
 
+/// What `build` gives, or its failure where the compiler has an internal error in it: a panic, whose
+/// message is in the error output already.
+fn or_internal_error<T>(
+    build: impl FnOnce() -> Result<T, (BuildError, Option<PathBuf>)>,
+) -> Result<T, (BuildError, Option<PathBuf>)> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(build)).unwrap_or_else(|panic| {
+        let said = (panic.downcast_ref::<String>().map(String::as_str))
+            .or_else(|| panic.downcast_ref::<&str>().copied());
+        Err((BuildError::Ice(said.unwrap_or("a panic").into()), None))
+    })
+}
+
 /// `message` as `check --json` lists a failure without a place.
 fn failure(message: &str) -> String {
-    super::diagnostics(
-        &Session::new(),
-        &crate::driver::BuildError::Failed(message.into()),
-    )
+    super::diagnostics(&Session::new(), &BuildError::Failed(message.into()))
 }
 
 /// How a program ended: its exit code (Windows: as an unsigned number), or the name of the signal that

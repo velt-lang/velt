@@ -46,6 +46,9 @@ pub fn read(input: impl Read, mut each: impl FnMut(Input)) {
         let read = (&mut input)
             .take(LONGEST as u64 + 1)
             .read_until(b'\n', &mut line);
+        if let Err(e) = &read {
+            return each(cannot(e));
+        }
         // The end, also of a line that was cut off: no command that was meant to be one.
         if !matches!(read, Ok(1..)) || (line.last() != Some(&b'\n') && line.len() <= LONGEST) {
             return each(Input::Stop);
@@ -54,8 +57,8 @@ pub fn read(input: impl Read, mut each: impl FnMut(Input)) {
             command(String::from_utf8_lossy(&line).trim_end())
         } else {
             let start = String::from_utf8_lossy(&line[..200]).into_owned();
-            if input.skip_until(b'\n').is_err() {
-                return each(Input::Stop);
+            if let Err(e) = input.skip_until(b'\n') {
+                return each(cannot(&e));
             }
             Input::Bad(start, format!("a command has at most {LONGEST} bytes"))
         };
@@ -65,6 +68,12 @@ pub fn read(input: impl Read, mut each: impl FnMut(Input)) {
             return;
         }
     }
+}
+
+/// The end of an input that can't be read, which says why to people.
+fn cannot(why: &std::io::Error) -> Input {
+    crate::style::line(format_args!("velt dev: cannot read the input: {why}"));
+    Input::Stop
 }
 
 fn command(line: &str) -> Input {

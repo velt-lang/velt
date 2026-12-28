@@ -1,6 +1,6 @@
 //! Text written by a thread of its own, so that who doesn't read it holds nobody up.
 
-use std::io::Write;
+use std::io::{self, Write};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -9,6 +9,23 @@ enum Piece {
     Text(String),
     /// Says so once everything before it is written.
     Written(Sender<()>),
+}
+
+/// Writes `text` to an output that may be a pipe that doesn't block: one that is full is tried again.
+/// (It isn't made to block: others may write to it too, the starter among them.)
+fn write_all(out: &mut impl Write, mut text: &[u8]) -> io::Result<()> {
+    while !text.is_empty() {
+        match out.write(text) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => text = &text[n..],
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 /// An output with a writer thread. One that is gone or full loses what is written to it.
@@ -22,7 +39,7 @@ impl Lines {
             for piece in rx {
                 match piece {
                     Piece::Text(text) if open => {
-                        open = out.write_all(text.as_bytes()).is_ok() && out.flush().is_ok();
+                        open = write_all(&mut out, text.as_bytes()).is_ok();
                     }
                     Piece::Text(_) => {}
                     Piece::Written(done) => drop(done.send(())),

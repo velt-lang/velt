@@ -1203,6 +1203,10 @@ with an unknown option and exit code 1, having built nothing); `commands` says w
 - **An output nobody reads** holds nothing up: events and `velt dev`'s own lines are written by threads of
   their own, and the end of the input is seen in any case. What the program prints goes straight to the
   error output: a starter that doesn't read it holds the program up, as any pipe does.
+- **Pipes that don't block** are as good as others. An input that can't be read ends `velt dev` as one at
+  its end does, and the error output says why.
+- **A host that no longer takes changes in** (the compiler had an internal error in it) keeps its program:
+  a build ends in `restarted`, or with `"restart":false` in `needs_restart`.
 - **The end of the input is seen only when no process holds the other end of the pipe.** A starter that
   starts other programs later must not hand it on to them (close-on-exec; on Windows not inheritable).
 - Ctrl-C and the like end it as without the option, with exit code 128 + the signal (130 on Windows).

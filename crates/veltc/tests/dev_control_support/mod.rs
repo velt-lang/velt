@@ -35,13 +35,18 @@ pub struct Control {
     pub program: u32,
 }
 
+/// `velt dev --control` in `dir`.
+pub fn command(dir: &Path, args: &[&str]) -> std::process::Command {
+    let mut command = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
+    command.args(["dev", "--control"]).args(args);
+    command.current_dir(dir);
+    command
+}
+
 impl Control {
     pub fn start(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Control {
-        let mut child = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
-            .args(["dev", "--control"])
-            .args(args)
+        let mut child = command(dir, args)
             .envs(env.iter().copied())
-            .current_dir(dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

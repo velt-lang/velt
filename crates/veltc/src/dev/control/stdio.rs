@@ -17,6 +17,14 @@ pub fn take() -> io::Result<(File, File)> {
         }
     };
     let (input, output) = (own(0)?, own(1)?);
+    // Some starters hand over an input that doesn't block: with nothing in it, it would seem to be at
+    // its end. SAFETY: plain system calls on a descriptor that is open.
+    unsafe {
+        let flags = libc::fcntl(input.as_raw_fd(), libc::F_GETFL);
+        if flags != -1 && flags & libc::O_NONBLOCK != 0 {
+            libc::fcntl(input.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK);
+        }
+    }
     let null = File::open("/dev/null")?;
     for (from, to) in [(null.as_raw_fd(), 0), (2, 1)] {
         // SAFETY: plain system calls on descriptors that are open.

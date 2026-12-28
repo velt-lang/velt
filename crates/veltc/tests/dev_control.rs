@@ -10,7 +10,7 @@ mod test_dir;
 
 use std::time::Duration;
 
-use dev_control_support::{gone, Control, ENDS, GUARD};
+use dev_control_support::{command, gone, Control, ENDS, GUARD};
 use serde_json::{json, Value};
 use test_dir::TestDir;
 
@@ -343,6 +343,135 @@ fn a_program_that_ends_while_a_build_runs() {
         }
         dev.stop();
     }
+}
+
+/// The compiler in the running host has an internal error, and its program goes on: a build that is to
+/// keep the program keeps it, however often it is asked for.
+#[test]
+fn a_program_whose_host_no_longer_builds_is_kept() {
+    let dir = TestDir::new();
+    save(&dir, &counting("one"));
+    let panics = [("VELT_DEV_CRASH_ON_RELOAD", "panic")];
+    let mut dev = Control::start(dir.path(), &["main.velt"], &panics);
+    dev.say(r#"{"do":"build","id":1}"#);
+    dev.end_of(1, "started");
+    let program = dev.program;
+    save(&dir, &counting("two"));
+    for id in 2..5 {
+        dev.say(&format!(
+            "{{\"do\":\"build\",\"id\":{id},\"restart\":false}}"
+        ));
+        let said = dev.end_of(id, "needs_restart");
+        assert_eq!(said["reason"], "the running program stopped answering");
+    }
+    assert!(processes::runs(program));
+    dev.say(r#"{"do":"build","id":5}"#);
+    let said = dev.end_of(5, "restarted");
+    assert_eq!(said["reason"], "the running program stopped answering");
+    dev.wait_err("two 3");
+    dev.stop();
+}
+
+/// A command that comes while a build waits for a host that has gone silent.
+#[test]
+fn a_build_after_one_whose_host_is_silent_has_an_end() {
+    let dir = TestDir::new();
+    save(&dir, &counting("one"));
+    let panics = [("VELT_DEV_CRASH_ON_RELOAD", "panic")];
+    let mut dev = Control::start(dir.path(), &["main.velt"], &panics);
+    dev.say(r#"{"do":"build","id":1}"#);
+    dev.end_of(1, "started");
+    dev.say(r#"{"do":"build","id":2}"#);
+    dev.event("building");
+    dev.wait_err("ICE: asked for");
+    // The host's end of the channel is gone by now, and it has a second to end itself.
+    assert_eq!(dev.within(Duration::from_millis(400)), None);
+    dev.say(r#"{"do":"build","id":3}"#);
+    assert_eq!(dev.end_of(2, "superseded")["swapped"], false);
+    dev.end_of(3, "restarted");
+    dev.stop();
+}
+
+/// An internal error while an executable is built is the build's end, and the next build has its own.
+#[test]
+fn an_internal_error_of_an_executables_build_is_its_end() {
+    let dir = TestDir::new();
+    save(&dir, &counting("one"));
+    let panics = [("VELT_DEV_CRASH_ON_RELOAD", "panic")];
+    let mut dev = Control::start(dir.path(), &["--exe", "main.velt"], &panics);
+    for id in 1..3 {
+        dev.say(&format!("{{\"do\":\"build\",\"id\":{id}}}"));
+        let said = dev.end_of(id, "failed");
+        let message = said["diagnostics"][0]["message"].as_str().unwrap();
+        assert!(message.contains("ICE: asked for"), "{said}");
+        assert_eq!(said["running"], false);
+    }
+    dev.stop();
+}
+
+/// Pipes that don't block, as some starters make them: an input with nothing in it is not at its end,
+/// and an output that is full loses nothing.
+#[cfg(unix)]
+#[test]
+fn pipes_that_do_not_block_are_waited_for() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::os::fd::AsRawFd;
+    const LINES: usize = 3000;
+    let dir = TestDir::new();
+    let (input, mut say) = std::io::pipe().unwrap();
+    let (heard, output) = std::io::pipe().unwrap();
+    for fd in [input.as_raw_fd(), output.as_raw_fd()] {
+        // SAFETY: a plain system call on a descriptor that is open.
+        assert_eq!(
+            unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) },
+            0
+        );
+    }
+    let mut child = command(dir.path(), &["main.velt"])
+        .stdin(input)
+        .stdout(output)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut heard = BufReader::new(heard);
+    let mut line = String::new();
+    heard.read_line(&mut line).unwrap();
+    assert!(line.contains("hello"), "{line}");
+    // Long enough for it to look for a command and find none.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(child.try_wait().unwrap(), None);
+    // More than the output's pipe holds, and nobody reads until all is said.
+    for _ in 0..LINES {
+        writeln!(say, "no command").unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    writeln!(say, "{{\"do\":\"stop\"}}").unwrap();
+    let bad = heard
+        .lines()
+        .filter(|l| l.as_ref().unwrap().contains("bad"));
+    assert_eq!(bad.count(), LINES);
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(0), "{err}");
+}
+
+/// An input that can't be read ends it as one at its end does, and it says why.
+#[cfg(unix)]
+#[test]
+fn an_input_that_cannot_be_read_is_said() {
+    let dir = TestDir::new();
+    let out = command(dir.path(), &["main.velt"])
+        .stdin(std::fs::File::open(dir.path()).unwrap())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    assert!(err.contains("velt dev: cannot read the input: "), "{err}");
 }
 
 #[test]
