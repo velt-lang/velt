@@ -37,6 +37,52 @@ impl Ctx<'_> {
     fn adds_through_any(&self, name: &str) -> bool {
         (self.object_impls.views.adding_writes.iter()).any(|n| n == name)
     }
+
+    /// The object types that the views `pairs` give what is in a field their object has as `any`
+    /// (`{ inner: any }` seen as `{ inner: Req }`), each once: no cast names them.
+    pub(super) fn held_as_any(&mut self, pairs: &[(TyId, TyId)], known: &mut Known) -> Vec<TyId> {
+        let mut out = vec![];
+        for &(from, to) in pairs {
+            let Some(want) = known.fields_of(self, to) else {
+                continue;
+            };
+            let have = known.fields_of(self, from).unwrap_or_default();
+            for (name, want, _) in &*want {
+                // (What a record holds, or a field the object got, may be an `any` as well.)
+                let typed = (have.iter().find(|h| h.0 == *name))
+                    .is_some_and(|h| self.dynamic(self.view_core(h.1)).is_none());
+                if typed {
+                    continue;
+                }
+                // (The elements of an array and the values of a record are asked where any are,
+                // `Views::elements`.)
+                let core = self.view_core(*want);
+                for m in self.union_members(core).unwrap_or_else(|| vec![core]) {
+                    if self.view_object(m) && known.held_as_any.insert(m) {
+                        out.push(m);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The pairs of object type `t` and those of `sources` that lack a field it requires and get it
+    /// elsewhere: one with every field is among the parts of the view that holds it (wide.rs).
+    pub(super) fn got_elsewhere(
+        &mut self,
+        sources: impl Iterator<Item = TyId>,
+        t: TyId,
+        (uses, known): (&Uses, &mut Known),
+    ) -> Vec<(TyId, TyId)> {
+        sources
+            .filter(|&s| {
+                self.lacks_field_of(s, t, known) == Some(true)
+                    && self.gets_required(s, t, (uses, &mut *known))
+            })
+            .map(|s| (s, t))
+            .collect()
+    }
 }
 
 impl Known {

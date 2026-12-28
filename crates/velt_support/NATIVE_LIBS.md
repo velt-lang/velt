@@ -12,7 +12,8 @@ int main(void) { return velt_main(); }
 ```
 
 The archive is `velt_support.lib` (MSVC) or `libvelt_support.a` (Unix): mimalloc and, except on
-MSVC, the compiler helpers LLVM's code calls: LLVM's compiler-rt builtins (`compiler-rt/`). Where
+MSVC, the compiler helpers LLVM's code calls: LLVM's compiler-rt builtins (`compiler-rt/`), on macOS
+with the check that `@available` in C and Objective-C calls. Where
 `long double` is 128 bits (Linux arm64, WebAssembly) C code's `long double` arithmetic uses
 them too: their addition and subtraction follow the rounding mode `fesetround` sets, but
 multiplication, division and narrowing conversions always round to nearest (libgcc's follow it: `1.0L / 3.0L` under

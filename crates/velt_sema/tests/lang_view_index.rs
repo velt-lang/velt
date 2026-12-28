@@ -93,6 +93,10 @@ fn both_ways_find_the_same_views() {
         "type W = { zz?: number }; function look(x: any): void { x.zz = 1; const w = x as W; x.zz = 2; console.log(w.zz); }",
         "type W = { zz?: number }; function look(x: any): void { x.zz = 1; const w: W = x; x.zz = 2; console.log(w.zz); }",
         "type W = { zz: number }; function of(c: A): void { (c as any as { zz?: number }).zz = 1; } function look(x: any): void { of({ a: 1, b: 's' }); const w = x as W; console.log(w.zz); }",
+        // The same of an object in a field of another one that is cast (#7828).
+        "type W = { zz: number }; type H = { in: W }; function look(x: any): void { (x as { zz?: number }).zz = 1; const h: any = { in: x }; (h as H).in.zz = 5; }",
+        "type W = { zz: number }; type H = { in: W | null; n?: { at: W } }; function look(x: any): void { x.zz = 1; const h: any = { in: x, n: { at: x } }; const w = h as H; if (w.in) { w.in.zz = 5; } console.log(w.n?.at.zz); }",
+        "type W = { zz: number }; type H = { in: W }; function look(x: any): void { (x as { zz?: number }).zz = 1; const h: Record<string, any> = { in: x }; const w = h as unknown as H; w.in.zz = 5; }",
         "type W = { a: number }; const f = Object.freeze({ a: 1 }); function look(x: any): void { keep.push(f); const w = x as W; w.a = 5; }",
     ];
     let mut found = 0;

@@ -125,6 +125,7 @@ DUMP_AFTER = "*Session>::record_time"
 SKIP_CHILDREN = "*clang*,*cc,*gcc*,*ld,*ld.*,*lld*,*collect2*,*mold*"
 # Parts of `optimize`, by the inclusive instructions of their entry functions there; one not
 # found (renamed or inlined) stops the run, as its instructions would count as the rest.
+# A warm debug build can take every function before either pass runs (see all_kept).
 # VIR verification checks each function on every core: its per-function entry is counted, as a
 # thread's work is not inside the function that started the thread.
 OPTIMIZE_PARTS = [("numrep", "velt_opt::numrep::run"),
@@ -284,7 +285,7 @@ def callgrind_parts(prefix):
 def inclusive(path, functions):
     """The inclusive instructions of `functions` in one callgrind dump."""
     out = subprocess.run(["callgrind_annotate", "--inclusive=yes", "--threshold=100", path],
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True, check=True).stdout
     found = dict.fromkeys(functions, 0)
     for line in out.splitlines():
         m = re.match(r"\s*([\d,]+) \(.*?\)\s+\S*?:(.*?) \[", line)
@@ -293,7 +294,18 @@ def inclusive(path, functions):
     return found
 
 
-def stages_of(parts, names, host, other=0):
+def all_kept(err):
+    """Did the measured build itself report taking every function from the cache?"""
+    with open(err, errors="replace") as f:
+        lines = [line.rstrip() for line in f if line.startswith("velt: codegen ")]
+    if len(lines) != 1:
+        return False
+    m = re.fullmatch(r"velt: codegen +\d+\.\d+ ms +\((\d+) of (\d+) functions from the build cache"
+                     r"(?:; cpu \d+ ms)?\)", lines[0])
+    return bool(m and m[1] == m[2])
+
+
+def stages_of(parts, names, host, other, mode, err):
     """Each stage's instructions: dump i ended stage `names[i]` (`-v`'s order); the last dump
     (the exit) is `exit`. `optimize` is split into its OPTIMIZE_PARTS and the rest. A debug build
     runs those on each function right before its code generation, in the stage `compile`: what is
@@ -304,8 +316,12 @@ def stages_of(parts, names, host, other=0):
         split = name == "compile" or (name == "optimize" and "compile" not in names)
         if split:
             inc = inclusive(path, [f for _, f in OPTIMIZE_PARTS])
+            # A function found by its lowered code skips both passes. A hit later in
+            # code generation doesn't, so keep counting any work and require both names.
+            skipped = (name == "compile" and WARM_MODES.get(mode) == "debug"
+                       and not any(inc.values()) and all_kept(err))
             for label, f in OPTIMIZE_PARTS:
-                if inc[f] == 0:
+                if inc[f] == 0 and not skipped:
                     sys.exit(f"`{f}` ({label}) is not in the callgrind dump of `{name}`: "
                              "renamed or inlined now? Its instructions would count as the rest.")
                 stages[f"optimize: {label}"] = stages.get(f"optimize: {label}", 0) + inc[f]
@@ -550,7 +566,7 @@ def measure(velt, std, mode, size, src, lines, work, children, cores, ir_only=Fa
     if len(parts) != len(names) + 1:
         sys.exit(f"{mode} at {size} lines: {len(parts)} callgrind dumps for {len(names)} stages "
                  f"({', '.join(names)}): is `Session::record_time` inlined now?")
-    res["stages"] = stages_of(parts, names, host, other)
+    res["stages"] = stages_of(parts, names, host, other, mode, err)
     if children:
         for kind, n in children_totals(outdir).items():
             res["stages"][kind] = n

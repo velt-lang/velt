@@ -47,23 +47,39 @@ export function emptyWords(room: usize): u64 {
   return at as u64;
 }
 
-/** The block `list`, or the one it moved to, with the words `a` and `b` after its others. */
-export function pushWords(list: u64, a: i64, b: i64): u64 {
+/** Append `count` uninitialized slots, at most the original capacity. The caller fills
+ * them before reading any of them. As with `pushWords`, only the returned block is live. */
+export function addSlots(list: u64, count: usize): u64 {
   let at = list as usize;
-  // SAFETY: a block of this module's, which only its owner has: what `rawRealloc` gives back is
-  // the same block with more room.
+  // SAFETY: this is the only owner of the block. Doubling suffices since count <= room.
   unsafe {
     const n = addressLoad<u64>(at) as usize;
     const room = addressLoad<u64>(at + 8) as usize;
-    if (n + 2 > room) {
+    if (n + count > room) {
       at = rawRealloc(at, HEAD + 8 * room, HEAD + 16 * room);
       addressStore<u64>(at + 8, 2 * (room as u64));
     }
-    addressStore<i64>(at + HEAD + 8 * n, a);
-    addressStore<i64>(at + HEAD + 8 * n + 8, b);
-    addressStore<u64>(at, n as u64 + 2);
+    addressStore<u64>(at, (n + count) as u64);
   }
   return at as u64;
+}
+
+/** Start of the slots in a live block, valid until the next growth or free. */
+export function slotsOf(list: u64): usize {
+  return list as usize + HEAD;
+}
+
+/** The block `list`, or the one it moved to, with the words `a` and `b` after its others. */
+export function pushWords(list: u64, a: i64, b: i64): u64 {
+  const n = wordsIn(list);
+  const out = addSlots(list, 2);
+  const at = slotsOf(out) + 8 * n;
+  // SAFETY: the two slots just appended.
+  unsafe {
+    addressStore<i64>(at, a);
+    addressStore<i64>(at + 8, b);
+  }
+  return out;
 }
 
 /** How many words the block `list` has (0: no block). */
