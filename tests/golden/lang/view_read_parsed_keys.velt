@@ -1,0 +1,51 @@
+// check: no leaks
+// A field read through a view of a parsed object: what it holds now, in whatever order its keys came,
+// with few keys or many, after a write, a `delete` and a key set again through another name.
+type User = { id: number; name: string; on: boolean; score: number };
+type Loose = { id: number; note?: string; rank: number | null };
+type Event = { kind: "add"; by: number } | { kind: "drop"; by: number };
+
+const show = (u: User): string => `${u.id} ${u.name} ${u.on} ${u.score}`;
+const told = (e: Event): string => (e.kind === "add" ? `+${e.by}` : `-${e.by}`);
+
+const texts = [
+  `{"id":1,"name":"ada","on":true,"score":1.5}`,
+  `{"score":2.5,"on":false,"name":"a name that is longer than one that lies in place","id":2}`,
+  `{"a":0,"b":0,"c":0,"d":0,"e":0,"f":0,"g":0,"id":3,"h":0,"name":"far","on":true,"score":-0}`,
+];
+const parsed: any[] = texts.map((t) => JSON.parse(t));
+const users: User[] = parsed.map((p) => p as User);
+users[0].score = 4;
+for (const u of users) console.log(show(u));
+console.log(parsed[0].score, Object.is(users[2].score, -0));
+
+// Written through the other name, and the text read before stays what it was.
+const held = users[1].name;
+parsed[1].name = "bo";
+parsed[1].on = true;
+parsed[1].score = NaN;
+console.log(held, show(users[1]));
+
+// Deleted, then there again as the last key.
+delete parsed[0].id;
+parsed[0].id = 10;
+parsed[0]["name"] = "eve";
+console.log(show(users[0]), JSON.stringify(parsed[0]));
+
+// Left out, `undefined` and `null`.
+const few: any[] = [`{"id":1,"rank":null}`, `{"rank":3,"note":"n","id":2}`].map((t) => JSON.parse(t));
+for (const p of few) {
+  const l = p as Loose;
+  l.id += 1;
+  console.log(l.id, l.note, l.rank);
+  p.note = undefined;
+  p.rank = 5;
+  console.log(l.id, l.note, l.rank, "note" in l);
+}
+
+// Which member of a union it is.
+const raw: any[] = [`{"kind":"add","by":1}`, `{"by":2,"kind":"drop"}`].map((t) => JSON.parse(t));
+const events: Event[] = raw.map((r) => r as Event);
+console.log(events.map(told).join(" "));
+events[0].by = 6;
+console.log(events.map(told).join(" "), raw[0].by);

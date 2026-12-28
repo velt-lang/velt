@@ -1,0 +1,12 @@
+1 ada true 4
+2 a name that is longer than one that lies in place false 2.5
+3 far true 0
+4 true
+a name that is longer than one that lies in place 2 bo true NaN
+10 eve true 4 {"name":"eve","on":true,"score":4,"id":10}
+2 undefined null
+2 undefined 5 true
+3 n 3
+3 undefined 5 true
++1 -2
++6 -2 6
