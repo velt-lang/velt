@@ -5,10 +5,24 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{DefId, TyId, TyKind};
+use crate::defs::DefInfo;
+use crate::hir::{Def, DefId, Expr, ExprKind, TyId, TyKind};
 
-use super::graph::{Graph, Why};
+use crate::ownership::local_closures::walk::{self, Visit};
+
+use super::graph::{self, Graph, Why};
 use super::{instances, types};
+
+/// Which classes an object in a dynamic value may be of, as far as the code made so far tells: noted for
+/// those whose objects don't answer for their static members (`crate::static_tables`).
+pub(crate) fn find_dynamic_classes(cx: &mut Ctx) {
+    crate::body::lazy_std::prepare_walk(cx);
+    let mut g = graph::build(cx);
+    let below = types::subclass_map(cx);
+    graph::finish_fn_fields(cx, &mut g, &below);
+    let held = in_dynamic_values(cx, &g, &below);
+    cx.note_dynamic_classes(held);
+}
 
 /// The classes of which an object may be in a dynamic value: made one, held in one, or taken or
 /// given by a function or a method called on one. `None` where any may be: a value of a type
@@ -35,6 +49,9 @@ pub(super) fn in_dynamic_values(
     if work.iter().any(|&t| types::mentions_param(cx, t)) {
         return None;
     }
+    // One of a type parameter (a generic class's field) is left out below: what the class is made
+    // with is held by its object.
+    work.extend(made_in_initializers(cx));
     while !work.is_empty() {
         work.retain(|&t| seen_types.insert(t) && !types::mentions_param(cx, t));
         let roots: Vec<_> = (work.drain(..))
@@ -69,6 +86,40 @@ pub(super) fn in_dynamic_values(
         work.retain(|t| !seen_types.contains(t));
     }
     Some(out)
+}
+
+/// The types of what the initializers of the program's constants, static members and fields make
+/// dynamic: they are in no function, so the graph doesn't walk them.
+fn made_in_initializers(cx: &Ctx) -> Vec<TyId> {
+    struct Made<'a, 'm>(&'a Ctx<'m>, Vec<TyId>);
+    impl Visit for Made<'_, '_> {
+        fn expr(&mut self, e: &Expr) {
+            if let ExprKind::ToDyn { expr: x, .. } = &e.kind {
+                if types::is_dynamic(self.0, e.ty) {
+                    self.1.push(x.ty);
+                }
+            }
+        }
+    }
+    let mut made = Made(cx, vec![]);
+    let own = |module: usize| !cx.scopes[module].is_std;
+    for i in crate::body::lazy_std::walked(cx, cx.info.len()) {
+        match &cx.info[i] {
+            DefInfo::Global(g) if own(g.module) => {
+                g.init.iter().for_each(|e| walk::expr(e, &mut made));
+                if let Some(Def::Global(g)) = cx.defs.get(i).and_then(|d| d.as_ref()) {
+                    walk::expr(&g.init, &mut made);
+                }
+            }
+            DefInfo::Adt(a) if own(a.module) => {
+                let fields = a.fields.iter().filter_map(|f| f.default.as_ref());
+                let redefined = a.redefined.iter().filter_map(|r| r.init.as_ref());
+                (fields.chain(redefined)).for_each(|e| walk::expr(e, &mut made));
+            }
+            _ => {}
+        }
+    }
+    made.1
 }
 
 /// Is `f` std's method that gives the value an iterator is at to a loop through `any`

@@ -113,6 +113,7 @@ fn check_definitions(cx: &mut ctx::Ctx) {
 
 /// What follows the bodies' check: generated code, ownership and throws inferred, moves checked.
 fn analyze_after_bodies(cx: &mut ctx::Ctx) {
+    timings::pass("static_tables::decide", || crate::static_tables::decide(cx));
     timings::pass("views: early", || crate::view_refusal::early::decide(cx));
     before_generated(cx);
     generated_phase(cx);
