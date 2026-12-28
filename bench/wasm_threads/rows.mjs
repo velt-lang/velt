@@ -6,6 +6,7 @@
 //   cp bench/wasm_threads/page.html <dir>
 //   node bench/wasm_threads/rows.mjs <dir> mandelbrot.wasm <runs> <workers>...
 //
+// HOST=<file>.mjs: the host functions, a file of <dir> (pictures.velt's: pictures_host.mjs).
 // BROWSER=firefox or webkit for another browser than Chromium; ISOLATED=0 leaves the headers out.
 // Needs Playwright (NODE_PATH, where it is installed globally) with that browser.
 import { createServer } from "node:http";
@@ -34,14 +35,16 @@ const server = createServer(async (request, response) => {
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const playwright = createRequire(import.meta.url)("playwright");
 const browser = await playwright[process.env.BROWSER ?? "chromium"].launch();
+const host = process.env.HOST ? `&host=${process.env.HOST}` : "";
 let failed = false;
 for (let run = 0; run < Number(runs); run++) {
   for (const n of workers) {
     const page = await browser.newPage();
     page.on("pageerror", (e) => console.log("page error:", String(e)));
-    await page.goto(`http://localhost:${server.address().port}/page.html?m=${module}&n=${n}`);
-    await page.waitForFunction(() => window.result, null, { timeout: 60000 });
-    const r = await page.evaluate(() => window.result);
+    await page.goto(`http://localhost:${server.address().port}/page.html?m=${module}&n=${n}${host}`);
+    // A page that hangs is a row too.
+    await page.waitForFunction(() => window.result, null, { timeout: 60000 }).catch(() => {});
+    const r = await page.evaluate(() => window.result ?? { error: "no end within a minute" });
     failed ||= r.code !== 0;
     console.log(`asked ${n}, isolated ${r.isolated}: ${(r.out ?? "").trim()} (page ${r.ms} ms, code ${r.code ?? r.error})`);
     await page.close();

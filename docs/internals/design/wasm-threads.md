@@ -5,7 +5,7 @@ Status: proposed. Issue: [#3959](https://github.com/velt-lang/velt/issues/3959).
 ## Summary
 
 A Velt program built for a JavaScript host can run on several threads: `spawn`, a task pinned with
-`spawn(task, { worker })`, `parallel` loops, `shared`, `Atomic`, `Mutex`, `RwLock` and channels
+`spawn(task, { worker })`, `shared`, `Atomic`, `Mutex`, `RwLock` and channels
 mean what they mean natively. The executor is the native one. A build for threads swaps the parts
 of std that talk to the operating system for ones made of WebAssembly's own instructions, and the
 JavaScript glue starts the threads as Web Workers. A build for one thread is not touched: it
