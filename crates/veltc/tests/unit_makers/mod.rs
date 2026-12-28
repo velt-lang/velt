@@ -1,5 +1,8 @@
 //! For the tests that wait for a unit made in the background.
 
+// Not every test that has this module needs all of it.
+#![allow(dead_code)]
+
 use std::path::Path;
 use std::process::Command;
 
@@ -30,4 +33,18 @@ pub fn state(units: &Path) -> String {
         }
     }
     text
+}
+
+/// Waits until nobody makes anything of packages in the build cache `cache`: the maker of a unit with
+/// packages goes on, once the unit is there and its mark gone, with what else programs use of them. For a
+/// test's end, before its directory goes. The system takes the lock back however the maker ends.
+pub fn ended(cache: &Path) {
+    let start = std::time::Instant::now();
+    let lock = cache.join("warm").join("packages.lock");
+    // Without the file none began.
+    while std::fs::File::open(&lock).is_ok_and(|f| f.try_lock().is_err()) {
+        let waited = start.elapsed().as_secs();
+        assert!(waited < 240, "a maker goes on with the packages");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
