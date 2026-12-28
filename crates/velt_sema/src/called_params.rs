@@ -24,6 +24,7 @@ impl Ctx<'_> {
         if self.for_fns.called.is_none() {
             self.for_fns.called = Some((*self.source_facts().only_called).clone());
         }
+        self.for_fns.asked.insert(param);
         (self.for_fns.called.as_ref()).is_some_and(|all| all.contains(&param))
     }
 }
@@ -46,6 +47,39 @@ impl Functions<'_> {
         let mut all = self.only_called;
         all.extend(methods.flat_map(|(_, params)| params));
         all
+    }
+}
+
+/// [`Functions`] of one module, kept (`crate::source_answers`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ModuleParams {
+    only_called: FxHashSet<Span>,
+    methods: Vec<(String, Vec<Span>)>,
+    extended: FxHashSet<String>,
+}
+
+impl ModuleParams {
+    pub(crate) fn of(m: &ast::Module) -> ModuleParams {
+        let mut found = Functions::default();
+        visit::walk_module(m, &mut found);
+        let methods = found.methods.into_iter();
+        ModuleParams {
+            only_called: found.only_called,
+            methods: methods.map(|(c, ps)| (c.to_string(), ps)).collect(),
+            extended: found.extended.into_iter().map(str::to_string).collect(),
+        }
+    }
+
+    /// Where the parameters are declared that are only called, in a program of these modules.
+    pub(crate) fn of_all<'a>(all: impl Iterator<Item = &'a ModuleParams>) -> FxHashSet<Span> {
+        let mut found = Functions::default();
+        for m in all {
+            found.only_called.extend(&m.only_called);
+            let methods = m.methods.iter().map(|(c, ps)| (c.as_str(), ps.clone()));
+            found.methods.extend(methods);
+            found.extended.extend(m.extended.iter().map(String::as_str));
+        }
+        found.only_called()
     }
 }
 
