@@ -27,6 +27,17 @@ pub(super) enum ForeignBuf {
     Flush { array: Operand, ty: TyId },
 }
 
+/// Is `symbol` a SIMD operation that changes no array it is given: a load, a test of the length?
+fn only_reads(symbol: &str) -> bool {
+    use crate::simd::{Op, SimdCall};
+    match SimdCall::of_symbol(symbol) {
+        Some(SimdCall::Vector(_, op) | SimdCall::Wide(_, op)) => {
+            !matches!(op, Op::Store | Op::StorePartial)
+        }
+        _ => false,
+    }
+}
+
 impl ForeignBuf {
     pub(super) fn flush(array: Operand, ty: TyId) -> Self {
         ForeignBuf::Flush { array, ty }
@@ -408,6 +419,9 @@ impl FnLower<'_, '_> {
             .collect();
         let mut bufs = vec![];
         let mut argv = self.foreign_args(&x.params, args, true, &mut bufs);
+        if only_reads(&x.symbol) {
+            bufs.retain(|b| !matches!(b, ForeignBuf::Flush { .. }));
+        }
         let fret = self.cx.foreign_ty(x.ret);
         let ret = match fret {
             Ty::Agg(_) => Ty::Unit,

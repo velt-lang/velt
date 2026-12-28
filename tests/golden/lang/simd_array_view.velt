@@ -1,0 +1,72 @@
+// check: no leaks
+// SIMD loads and stores of an array that may be a view: a plain one and a view of a `number[]` give the
+// same, in a loop that makes a view on its way (in a call in its body), with a load past the end's
+// whole vectors, and what a store writes arrives in the array the view is of.
+import { f32x4 } from "velt/simd";
+
+function total(xs: f32[]): f32 {
+  let sum = f32x4.splat(0);
+  for (let i: usize = 0; i < xs.length; i += 4) {
+    sum = sum.add(f32x4.loadPartial(xs, i));
+  }
+  return sum.sum();
+}
+function twice(xs: f32[]): void {
+  let i: usize = 0;
+  for (; f32x4.fits(xs, i); i += 4) {
+    const v = f32x4.load(xs, i);
+    v.add(v).store(xs, i);
+  }
+  const v = f32x4.loadPartial(xs, i);
+  v.add(v).storePartial(xs, i);
+}
+
+class Rows {
+  xs: f32[] = [];
+  constructor(n: i32) {
+    for (let i: i32 = 0; i < n; i += 1) {
+      this.xs.push(i as f32);
+    }
+  }
+  // The array read is another one from step `at` on, a view when `to` is one.
+  sum(at: usize, to: f32[]): f32 {
+    let sum: f32 = 0;
+    for (let i: usize = 0; i < 12; i += 4) {
+      if (i === at) {
+        this.turn(to);
+      }
+      sum += f32x4.loadPartial(this.xs, i).sum() + this.xs[i];
+    }
+    return sum;
+  }
+  turn(to: f32[]): void {
+    this.xs = to;
+  }
+}
+
+function numbers(n: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) {
+    out.push(i * 2);
+  }
+  return out;
+}
+function seen(of: number[]): f32[] {
+  const held: any = of;
+  return held as f32[];
+}
+
+const plain: f32[] = [0, 2, 4, 6, 8, 10];
+const source = numbers(6);
+console.log(total(plain), total(seen(source)), total([]), total(seen([])));
+twice(plain);
+twice(seen(source));
+console.log(plain.join(), source.join());
+source[1] = 100;
+console.log(total(seen(source)));
+for (const at of [0, 4, 8, 20]) {
+  console.log(
+    new Rows(12).sum(at as usize, seen(numbers(12))),
+    new Rows(12).sum(at as usize, new Rows(12).xs),
+  );
+}

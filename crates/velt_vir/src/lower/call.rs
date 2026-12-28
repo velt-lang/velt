@@ -190,18 +190,18 @@ impl FnLower<'_, '_> {
             }
         }
         let mut argv = pre;
-        // A quiet callee (quiet.rs) cannot reach what a borrow goes through: no shares. Nor can
-        // one quiet for borrows, except that it may move the buffer of an array it pushes onto:
-        // an argument in an array's buffer is shared then.
+        // A quiet callee (quiet.rs) cannot reach what a borrow goes through: no shares. Nor can one quiet
+        // for borrows, but it may move the buffer of an array it pushes onto, and an argument in it.
         let quiet = self.cx.quiet(def);
         let how = match quiet
             || self.cx.quiet_for_borrows(def) && !args.iter().any(|a| self.in_array_buffer(a))
         {
             true => Stabilize::Facts,
+            false if self.quiet_for_plain_array(def, args) => Stabilize::IfView,
             false => Stabilize::Direct(self.cx.callee_id(def, &targs)),
         };
-        // An index's conversion (`xs[i]` with a number `i`) reads only the number it is given.
         if quiet || f.name == FLOAT_INDEX {
+            // (An index's conversion reads only the number it is given.)
             self.note_quiet_call(fid, def, by_arg);
         }
         let outer = std::mem::replace(&mut self.frozen_args, frozen != 0);
@@ -442,6 +442,7 @@ impl FnLower<'_, '_> {
                             self.stable_borrow_in(a, &args[i + 1..], true, reach)
                         }
                         Stabilize::Facts => self.stable_borrow_as(a, &args[i + 1..], false),
+                        Stabilize::IfView => self.borrow_if_plain(a),
                         Stabilize::No => self.borrowed_arg(a),
                     };
                     // A value the callee modifies stays where it is (it may only be shared). A
@@ -793,6 +794,7 @@ pub(super) enum Stabilize {
     Direct(super::replaceable::CalleeId),
     /// A quiet callee (quiet.rs): the same facts recorded, no shares.
     Facts,
+    IfView, // Quiet where the array it is given is no view: a view alone is shared.
     /// A runtime extern: plain borrows.
     No,
 }

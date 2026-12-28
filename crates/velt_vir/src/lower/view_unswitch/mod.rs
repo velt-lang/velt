@@ -57,115 +57,43 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::hook_calls::Construct;
 mod addrs;
 mod handover;
+mod notes;
 pub(super) mod plain;
+mod runs;
 
 use super::FnLower;
 use crate::vir::{self, BlockId, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
 use handover::HandOver;
-
-/// What lowering noted for [`FnLower::version_view_loops`].
-#[derive(Default)]
-pub(super) struct ViewLoops {
-    /// The view bit tests: the `Bool` local holding the result, the local holding the box
-    /// whose header it read with the header's type (when a local holds it).
-    tests: Vec<(Local, Option<(Local, Ty)>)>,
-    /// The tests of an element access's index against the header's length, whose false side
-    /// tests the view bit (array_view_index.rs).
-    slows: FxHashSet<Local>,
-    /// The tests of a header's length against 0, whose false side is a plain array's (a view's
-    /// own header has length 0).
-    pub(super) zeros: FxHashSet<Local>,
-    /// The header each of the tests above read.
-    pub(super) hdrs: FxHashMap<Local, Place>,
-    /// The quiet functions called directly (quiet.rs), each an instance of its definition,
-    /// and whether the instance takes its caller's location as a last argument (track_caller.rs).
-    pub(super) quiet: FxHashMap<vir::FuncId, (velt_sema::hir::DefId, bool)>,
-    /// The loops lowered: their header (the block entered from before the loop) and the
-    /// range of blocks made while lowering them.
-    loops: Vec<(BlockId, u32, u32)>,
-    /// The view word tests of tuple views (tuple_view.rs): false in a copy entered while no
-    /// tuple view is alive (module docs, "Tuple views").
-    tuples: FxHashSet<Local>,
-    /// The drop glue called directly whose drop runs no code (`Cx::drop_runs_no_code`): a
-    /// call of it makes no tuple view.
-    pub(super) silent: FxHashSet<vir::FuncId>,
-}
+pub(in crate::lower) use notes::ViewLoops;
 
 impl FnLower<'_, '_> {
-    /// The test `is` reads the view bit of the header at `hdr`. A branch on it must go to its
-    /// first target for a view (the copy of a versioned loop goes to the second).
-    pub(super) fn note_view_test(&mut self, hdr: &Place, is: &Operand) {
-        let Operand::Copy(Place { local, proj }) = is else {
-            return;
-        };
-        if !proj.is_empty() {
-            return;
-        }
-        let held = match &hdr.proj[..] {
-            [Proj::Deref(t)] if self.locals[hdr.local.0 as usize].ty == Ty::Ptr => {
-                Some((hdr.local, *t))
-            }
+    /// The branch that ends `b`, copied with `tests`, where the copy goes one way only: a plain array
+    /// past its length is past it at the bounds check too, and an empty one is no view.
+    fn one_way(&self, b: BlockId, tests: &Tests, proven: &plain::Proven) -> Option<BlockId> {
+        let branch = |b: BlockId| match &self.blocks[b.0 as usize].1 {
+            Some(Terminator::Branch {
+                cond: Operand::Copy(p),
+                then,
+                els,
+            }) if p.proj.is_empty() => Some((p.local, *then, *els)),
             _ => None,
         };
-        self.view_loops.tests.push((*local, held));
-        self.view_loops.hdrs.insert(*local, hdr.clone());
-    }
-
-    /// The test `inb` is an element access's `i < len` of the header at `hdr`, whose false side
-    /// tests the view bit.
-    pub(super) fn note_view_slow(&mut self, hdr: &Place, inb: &Operand) {
-        if let Operand::Copy(Place { local, proj }) = inb {
-            if proj.is_empty() {
-                self.view_loops.slows.insert(*local);
-                self.view_loops.hdrs.insert(*local, hdr.clone());
-            }
+        let (cond, then, els) = branch(b)?;
+        if let Some(slow) = self.view_loops.again.get(&cond) {
+            return tests.slows.contains(slow).then_some(els);
         }
-    }
-
-    /// `f`, an instance of `def`, is a quiet function called directly (`by_arg`: its last
-    /// argument is the caller's location).
-    pub(super) fn note_quiet_call(
-        &mut self,
-        f: vir::FuncId,
-        def: velt_sema::hir::DefId,
-        by_arg: bool,
-    ) {
-        if !self.cx.boxing.array_views.is_empty() || !self.cx.boxing.tuple_views.is_empty() {
-            self.view_loops.quiet.insert(f, (def, by_arg));
+        if !self.view_loops.zeros.contains(&cond) {
+            return None;
         }
-    }
-
-    /// The test `empty` is the header at `hdr`'s `length == 0`.
-    pub(super) fn note_view_zero(&mut self, hdr: &Place, empty: &Operand) {
-        if let Operand::Copy(Place { local, proj }) = empty {
-            if proj.is_empty() {
-                self.view_loops.zeros.insert(*local);
-                self.view_loops.hdrs.insert(*local, hdr.clone());
-            }
-        }
-    }
-
-    /// The test `is` reads a tuple view's word (tuple_view.rs). A branch on it must go to its
-    /// first target for a view.
-    pub(super) fn note_tuple_view_test(&mut self, is: &Operand) {
-        if let Operand::Copy(Place { local, proj }) = is {
-            if proj.is_empty() {
-                self.view_loops.tuples.insert(*local);
-            }
-        }
-    }
-
-    /// The drop glue `f` of `ty` is called directly: in a program with tuple views, a call of
-    /// it makes none when the drop runs no code.
-    pub(super) fn note_drop_call(&mut self, f: vir::FuncId, ty: velt_sema::hir::TyId) {
-        if !self.cx.boxing.tuple_views.is_empty() && self.cx.drop_runs_no_code(ty) {
-            self.view_loops.silent.insert(f);
-        }
+        let (is, _, on) = branch(then)?;
+        let plain = tests.plain.contains(&is) || proven.tests.contains(&then);
+        (plain && on == els).then_some(els)
     }
 
     /// Are there loops [`Self::version_view_loops`] would version?
     pub(super) fn has_view_loops(&self) -> bool {
-        !self.view_loops.tests.is_empty() || !self.view_loops.tuples.is_empty()
+        let l = &self.view_loops;
+        !l.tests.is_empty() || !l.slows.is_empty() || !l.tuples.is_empty()
     }
 
     /// The first block of a loop about to be lowered (for [`Self::note_loop`]).
@@ -189,8 +117,14 @@ impl FnLower<'_, '_> {
         }
         let versions = self.view_loop_versions();
         self.view_loops.loops.clear();
-        for v in versions {
-            self.version(v.h, &v.region, &v.boxes, &v.tests, params);
+        for mut v in versions {
+            if v.h == BlockId(0) {
+                let body = self.split_entry();
+                let first = v.region.iter_mut().filter(|b| **b == v.h);
+                first.for_each(|b| *b = body);
+                v.h = body;
+            }
+            self.version(&v, params);
         }
     }
 
@@ -227,14 +161,25 @@ impl FnLower<'_, '_> {
                 .filter(|t| !handled.contains(t) && used_here(t))
                 .copied()
                 .collect();
-            if here.is_empty() && tuples.is_empty() {
+            let slows: FxHashSet<Local> = (self.view_loops.slows.iter())
+                .filter(|t| !handled.contains(t) && used_here(t))
+                .copied()
+                .collect();
+            if here.is_empty() && slows.is_empty() && tuples.is_empty() {
                 continue;
             }
             handled.extend(tuples.iter().copied());
             let mut seen = FxHashSet::default();
+            // The boxes of the accesses too, in the order of their tests.
+            let mut read: Vec<(Local, (Local, Ty))> = (slows.iter())
+                .filter_map(|t| Some((*t, held_box(self.view_loops.hdrs.get(t)?)?)))
+                .filter(|(_, (b, _))| self.locals[b.0 as usize].ty == Ty::Ptr)
+                .collect();
+            read.sort_unstable_by_key(|(t, _)| t.0);
             let boxes: Vec<(Local, Ty)> = here
                 .iter()
                 .filter_map(|(_, held)| *held)
+                .chain(read.into_iter().map(|(_, held)| held))
                 .filter(|(b, _)| seen.insert(*b))
                 .filter(|(b, _)| !region.iter().any(|&r| self.block_assigns(r, *b)))
                 .filter(|(b, _)| !self.written_through(*b, &region, &addrs))
@@ -248,10 +193,6 @@ impl FnLower<'_, '_> {
             // The loops inside this one are versioned with it (the copy holds theirs, and the
             // original runs only for a view).
             handled.extend(here.iter().map(|x| x.0));
-            let slows: FxHashSet<Local> = (self.view_loops.slows.iter())
-                .filter(|t| !handled.contains(t) && used_here(t))
-                .copied()
-                .collect();
             handled.extend(slows.iter().copied());
             let tests = Tests {
                 plain,
@@ -264,8 +205,10 @@ impl FnLower<'_, '_> {
                 region,
                 boxes,
                 tests,
+                run: false,
             });
         }
+        out.extend(self.view_runs(&handled));
         out
     }
 
@@ -393,12 +336,16 @@ impl FnLower<'_, '_> {
     /// from before the loop when none of `boxes` (their header type each) is a view.
     fn version(
         &mut self,
-        h: BlockId,
-        region: &[BlockId],
-        boxes: &[(Local, Ty)],
-        tests: &Tests,
+        Version {
+            h,
+            region,
+            boxes,
+            tests,
+            run,
+        }: &Version,
         params: usize,
     ) {
+        let h = *h;
         let Tests {
             plain,
             leave,
@@ -450,7 +397,20 @@ impl FnLower<'_, '_> {
         }
         let mut fresh = FxHashMap::default();
         let mut copied = vec![];
+        // The accesses past the length of an array known plain: only the range error.
+        let proven = self.plain_headers(h, region, boxes, tests, params);
+        let (mut errors, mut added) = (FxHashMap::default(), vec![]);
         for &b in region {
+            let past = branch_on(&self.blocks, b).and_then(|c| self.view_loops.past.get(&c));
+            if let Some(&past) = past.filter(|_| proven.slows.contains(&b)) {
+                let c = self.new_block();
+                self.live[c.0 as usize] = true;
+                map.insert(past, c);
+                errors.insert(b, past);
+                added.push(past);
+            }
+        }
+        for &b in region.iter().chain(&added) {
             let (mut stmts, mut term) = self.blocks[b.0 as usize].clone();
             let mut rename = |l: &mut Local| {
                 if l.0 as usize >= params && !outside.contains(l) {
@@ -471,12 +431,15 @@ impl FnLower<'_, '_> {
         };
         // Where the copy goes on in the original, the original's locals take the values of the
         // copy's that are live there (and assigned on every way there).
-        let proven = self.plain_headers(h, region, tests, params);
         let hand = match leave.is_empty() && slows.is_empty() && tuples.is_empty() {
             true => HandOver::default(),
             false => HandOver::of(&self.blocks, h, region, fresh.keys().copied()),
         };
-        let mut edges = vec![];
+        let one_way: FxHashMap<BlockId, Option<BlockId>> = (region.iter())
+            .chain(&added)
+            .map(|&b| (b, self.one_way(b, tests, &proven)))
+            .collect();
+        let (mut edges, mut asked) = (vec![], vec![]);
         for (b, stmts, term) in copied {
             let c = map[&b];
             let locs = self.block_locs[b.0 as usize].clone();
@@ -500,6 +463,7 @@ impl FnLower<'_, '_> {
                 edge
             };
             let term = match term {
+                Some(_) if one_way[&b].is_some() => one_way[&b].map(Terminator::Goto),
                 // A test of one of `boxes`, or of a header known plain, is false in the copy, and
                 // so is a tuple view's while none is alive.
                 Some(Terminator::Branch { cond, els, .. })
@@ -530,7 +494,24 @@ impl FnLower<'_, '_> {
                     })
                 }
                 Some(Terminator::Branch { cond, then, els }) if named(leave, &cond) => {
+                    let ask =
+                        branch_on(&self.blocks, b).filter(|c| self.view_loops.asks.contains(c));
                     let then = hand_over(self, then);
+                    // Empty: a view only if it has a view's data.
+                    let then = match ask.and_then(|c| self.view_loops.hdrs.get(&c).cloned()) {
+                        Some(mut hdr) => {
+                            hdr.local = fresh.get(&hdr.local).copied().unwrap_or(hdr.local);
+                            let test = self.new_block();
+                            self.live[test.0 as usize] = true;
+                            (self.cur, self.loc) = (test, locs.1);
+                            let is = self.view_bits(&hdr);
+                            self.branch(is, then, els);
+                            // (`els` is the original's block: mapped below.)
+                            asked.push(test);
+                            test
+                        }
+                        None => then,
+                    };
                     Some(Terminator::Branch { cond, then, els })
                 }
                 // Past the header's length: a view, or an error on a plain array (which is all
@@ -541,6 +522,13 @@ impl FnLower<'_, '_> {
                     let els = hand_over(self, els);
                     Some(Terminator::Branch { cond, then, els })
                 }
+                Some(Terminator::Branch { cond, then, .. }) if errors.contains_key(&b) => {
+                    Some(Terminator::Branch {
+                        cond,
+                        then,
+                        els: errors[&b],
+                    })
+                }
                 t => t,
             };
             let term =
@@ -548,7 +536,20 @@ impl FnLower<'_, '_> {
             self.blocks[c.0 as usize] = (stmts, term);
             self.block_locs[c.0 as usize] = locs;
         }
+        for b in asked {
+            let t = self.blocks[b.0 as usize].1.take();
+            let on = |s: BlockId| map.get(&s).copied().unwrap_or(s);
+            self.blocks[b.0 as usize].1 = t.map(|t| super::cfg::remap_term(t, on));
+        }
         for (edge, then) in edges {
+            if *run {
+                // Rare too: no loop tells the backend which way runs often.
+                self.loc = self.block_locs[edge.0 as usize].1;
+                self.switch_to(edge);
+                self.view_cold(Construct::View);
+                self.goto(then);
+                continue;
+            }
             self.blocks[edge.0 as usize].1 = Some(Terminator::Goto(then));
         }
         // The test before the loop, entered by every jump into it from outside.
@@ -673,12 +674,14 @@ impl FnLower<'_, '_> {
     }
 }
 
-/// A loop to version: its header, its blocks, the boxes tested before it, and its tests.
+/// A loop to version, or a run of accesses: its header, its blocks, the boxes tested before it, and its tests.
 pub(super) struct Version {
     h: BlockId,
     region: Vec<BlockId>,
     pub(super) boxes: Vec<(Local, Ty)>,
     pub(super) tests: Tests,
+    /// A run of accesses outside loops (`runs.rs`).
+    pub(super) run: bool,
 }
 
 /// The tests in a loop's copy: false there (`plain`), going on in the original when true
@@ -689,6 +692,25 @@ pub(super) struct Tests {
     pub(super) slows: FxHashSet<Local>,
     /// Tuple view word tests: false in the copy, which runs while no tuple view is alive.
     pub(super) tuples: FxHashSet<Local>,
+}
+
+/// The local that holds the box of the header at `hdr`, and the header's type, where one does.
+fn held_box(hdr: &Place) -> Option<(Local, Ty)> {
+    match hdr.proj[..] {
+        [Proj::Deref(t)] => Some((hdr.local, t)),
+        _ => None,
+    }
+}
+
+/// The local that the branch ending `b` tests.
+fn branch_on(blocks: &addrs::Blocks, b: BlockId) -> Option<Local> {
+    match &blocks[b.0 as usize].1 {
+        Some(Terminator::Branch {
+            cond: Operand::Copy(p),
+            ..
+        }) if p.proj.is_empty() => Some(p.local),
+        _ => None,
+    }
 }
 
 fn is_local(o: &Operand, l: Local) -> bool {
