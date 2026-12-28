@@ -469,6 +469,8 @@ function hostFunction(label, fn, params, result, rt) {
     try {
       result = fn(...args(raw)[0]);
     } catch (e) {
+      // The program's end, not the promise's (velt_threads.mjs).
+      if (e instanceof VeltExit) throw e;
       result = Promise.reject(e);
     }
     if (result instanceof Deferred) {
