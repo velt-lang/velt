@@ -93,27 +93,29 @@ function main() { console.log(K, K + 1); }",
     ),
 ];
 
-/// The versions of `F`: as it was, throwing, and as it was.
-fn versions() -> [String; 2] {
-    let body = "if (n > 3) throw new RangeError(\"big\"); return n;";
-    [F.replacen("return n;", body, 1), F.to_string()]
+/// `F` throwing an error of `class`. (One that starts to throw, or throws no more, is refused by the
+/// lowering too; what else it throws is told by the types of the bodies that asked.)
+fn throwing(class: &str) -> String {
+    let body = format!("if (n > 3) throw new {class}(\"big\"); return n;");
+    F.replacen("return n;", &body, 1)
 }
+
+/// What the versions throw may be of this class, which has a field more than the others.
+const BIG: &str = "class Big extends Error { size = 3; more = [1]; }\n";
 
 #[test]
 fn an_edit_that_changes_what_a_function_throws_reaches_whoever_asked() {
     for (way, rest) in WAYS {
         // (`f` is last: the edit moves nothing.)
-        let program = |f: &str| format!("{OTHER}{rest}\n{f}");
+        let program = |f: &str| format!("{BIG}{OTHER}{rest}\n{f}");
         let start = |f: &str| Differential::start(&[("main.velt", &program(f))]);
-        let mut d = start(F).unwrap_or_else(|| panic!("{way}: the program builds"));
-        let [throws, not] = versions();
-        // (Refused, a version that no cold build takes leaves the one before in place.)
-        let _ = d.reload(&[("main.velt", &program(&throws))]);
-        let _ = d.reload(&[("main.velt", &program(&not))]);
-        // And from one that throws, where that is a program.
-        if let Some(mut d) = start(&throws) {
-            let _ = d.reload(&[("main.velt", &program(&not))]);
-            let _ = d.reload(&[("main.velt", &program(&throws))]);
+        let (range, big) = (throwing("RangeError"), throwing("Big"));
+        // One that throws, where that is a program.
+        let mut d = (start(&range).or_else(|| start(F)))
+            .unwrap_or_else(|| panic!("{way}: the program builds"));
+        for f in [&big, F, &range] {
+            // (Refused, a version that no cold build takes leaves the one before in place.)
+            let _ = d.reload(&[("main.velt", &program(f))]);
         }
     }
 }
@@ -124,10 +126,34 @@ fn an_edit_that_changes_what_another_module_throws_reaches_its_caller() {
 function g(): number { return f(5); }
 function main() { try { console.log(g(), f(1)); } catch (e) { console.log(e.name, e.message); } }
 ";
-    let lib = |f: &str| format!("export {f}");
-    let mut d = Differential::start(&[("main.velt", main), ("lib.velt", &lib(F))])
+    let lib = |f: &str| format!("{BIG}export {f}");
+    let range = throwing("RangeError");
+    let mut d = Differential::start(&[("main.velt", main), ("lib.velt", &lib(&range))])
         .expect("the program builds");
-    for f in versions() {
-        let _ = d.reload(&[("lib.velt", &lib(&f))]);
+    for f in [&throwing("Big"), F, &range] {
+        let _ = d.reload(&[("lib.velt", &lib(f))]);
+    }
+}
+
+/// What sema says a function may throw is more than what the lowering finds: what lists the keys of an
+/// object counts, and throws nothing for this one. A `catch` around a call of a function that throws
+/// nothing at all is left out by the body's check, which only sema's answer tells.
+#[test]
+fn a_catch_that_caught_nothing_is_checked_again_once_the_call_may_throw() {
+    // (One that throws an error of its own beside it has the same interface before and after.)
+    for own in ["", "if (w.b === 9) throw new Error(\"b\"); "] {
+        let src = format!(
+            "type Wide = {{ a?: string; b?: number }};
+function first(w: Wide): number {{ return Object.entries(w).length; }}
+function caught(w: Wide): number {{ {own}try {{ return late(w); }} catch (e) {{ console.log(e.message); return 0; }} }}
+function main() {{ const w: Wide = {{ a: \"x\" }}; console.log(first(w), caught(w), late(w)); }}
+function late(w: Wide): number {{ return (w.a ?? \"none\").length; }}
+"
+        );
+        let edited = src.replacen("(w.a ?? \"none\")", "Object.entries(w)", 1);
+        assert_ne!(src, edited);
+        // (A version the reload takes is compared with the cold one.)
+        let out = super::reloads(&src, &[edited, src.clone()]);
+        super::refused(&out, "sees of");
     }
 }
