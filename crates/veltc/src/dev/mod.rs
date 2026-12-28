@@ -4,16 +4,20 @@
 //!   on a change; a failed build leaves the old version running.
 //! - [`host`]: `velt dev --host`, the child that compiles the program to VIR, JIT-compiles it
 //!   and runs it inside this `velt` process (no link, no new executable for the OS to check).
+//! - [`control`]: `--control`, the loop for a program that starts `velt dev` (an editor): it builds
+//!   when told, and says what happened in lines of JSON.
 //! - [`listeners`]: the dev channel; the supervisor owns listening sockets and hands them to every
 //!   version, so a restart refuses no connection.
 //! - [`versions`]: one executable per version in `--exe` mode, deleted once it has exited.
 //! - [`child`], [`watch`]: process control and change detection (OS notifications, polling as
 //!   the fallback), shared with `velt test --watch` ([`test_watch`]);
 //! - `interrupt`: Ctrl-C, SIGTERM and friends let the supervisor stop the program and wait for
-//!   it before exiting; on Windows `job` also ties programs to the supervisor.
+//!   it before exiting; `orphan` ends a host whose supervisor was killed, and on Windows `job` ties
+//!   programs to the supervisor.
 
 mod calls_out;
 mod child;
+mod control;
 mod edits;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod fault;
@@ -27,6 +31,8 @@ mod interrupt;
 pub(crate) mod job;
 mod listeners;
 mod native;
+#[cfg(unix)]
+mod orphan;
 pub(crate) mod process_statics;
 mod supervisor;
 mod swap;
@@ -38,6 +44,7 @@ use std::process::ExitCode;
 use crate::cli::DevArgs;
 use crate::commands::test::Outcome;
 
+pub use control::Lines;
 pub use host::host_command;
 
 /// Names the supervisor's dev channel (handover), in the environment of the programs it starts.
@@ -45,6 +52,11 @@ pub const SOCKET_ENV: &str = "VELT_DEV_SOCKET";
 
 /// `velt dev` (supervisor modes). Runs until interrupted.
 pub fn dev_command(args: DevArgs) -> ExitCode {
+    if args.control {
+        let Err(msg) = control::run(args);
+        crate::style::error(&msg);
+        return ExitCode::from(1);
+    }
     match supervisor::Supervisor::new(args) {
         Ok(supervisor) => supervisor.run(),
         Err(msg) => {
@@ -52,6 +64,17 @@ pub fn dev_command(args: DevArgs) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// What a build of `sess` that failed with `err` says, as `check --json` lists it.
+fn diagnostics(sess: &crate::driver::Session, err: &crate::driver::BuildError) -> String {
+    use crate::driver::BuildError;
+    let failure = match err {
+        BuildError::Diagnostics => None,
+        BuildError::Failed(msg) => Some(msg.clone()),
+        BuildError::Ice(msg) => Some(format!("internal compiler error: {msg}")),
+    };
+    crate::commands::check::report_json(sess, failure.as_deref(), &[])["diagnostics"].to_string()
 }
 
 /// The source files the build of `sess` read, with what it read of them. One whose text nothing
