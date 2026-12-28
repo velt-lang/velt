@@ -21,6 +21,9 @@
 //! ends at once. Not in CI nor with `VELT_CACHE_WARM=off` ([`super::warm::wanted_in_background`]), nor on a machine
 //! without the memory or on its battery, as for units.
 //!
+//! **It only reads what is installed.** In the background nothing is installed or fetched, and no file of the
+//! project written ([`Project::open`]): where a package is gone or another since the install, nothing is made.
+//!
 //! **Once.** A marker (`velt_build_cache::package_marker`) says that it was done or that it failed, by this
 //! compiler for the contents of the package, of what it depends on, and of std. Nobody
 //! hears of a failure but who runs the command himself or asks with `VELT_UNITS_SAY`.
@@ -227,8 +230,15 @@ fn projects(dir: &Path) -> Vec<PathBuf> {
 /// Compiles the packages the one at `project` depends on that aren't in the cache.
 fn of_project(root: &Path, project: &Path, out: &Path) -> Result<(), String> {
     let target = BuildOptions::default().target();
-    let Some(opened) = Project::find(project, true, &target)? else {
-        return Ok(());
+    let opened = match Project::find(project, true, &target) {
+        Ok(Some(opened)) => opened,
+        Ok(None) => return Ok(()),
+        // The workspace's next member may be installed.
+        Err(why) if crate::build_cache::in_background() => {
+            say(format_args!("{why}"));
+            return Ok(());
+        }
+        Err(why) => return Err(why),
     };
     let graph = &opened.graph;
     let fixed = fixed(graph);
@@ -271,7 +281,8 @@ fn of_project(root: &Path, project: &Path, out: &Path) -> Result<(), String> {
             Err(Failure { why, .. }) => format!("{FAILED}{why}"),
         };
         say(format_args!("compiling `{name}` ahead: {said}"));
-        if done.is_err_and(|f| f.passes) {
+        // One that was removed or changed meanwhile failed for that.
+        if done.is_err_and(|f| f.passes || key_of(graph, &all, own) != Some(key)) {
             continue;
         }
         std::fs::write(&marker, format!("{said}\n{name}\n"))
@@ -474,8 +485,8 @@ fn alone(cmd: &mut Child, dir: &Path) -> Result<(bool, String), Failure> {
             std::thread::sleep(LOOKS);
         };
         if let Some(status) = ended {
-            // Killed, by a system short of memory or going down, or too slow a machine.
-            if status.code().is_none_or(|c| c == i32::from(TOO_LONG)) {
+            // Killed, by a system short of memory or going down, or too slow a machine, or the package is gone.
+            if status.code().is_none_or(|c| c == i32::from(NOT_NOW)) {
                 return Err(Failure::passing(format!("it ended early ({status})")));
             }
             let said = std::fs::read(&said).unwrap_or_default();
@@ -521,18 +532,29 @@ fn leave_out(sess: &Session, dir: &Path, main: &Path) -> bool {
     left_out.len() > before && std::fs::write(dir.join(WITHOUT), text).is_ok()
 }
 
-/// The exit code of one that reached its time limit.
-const TOO_LONG: u8 = 75;
+/// The exit code of one that reached its time limit, or whose project isn't installed any more: that says
+/// nothing of the package.
+const NOT_NOW: u8 = 75;
 
 /// `velt cache warm-package`: makes the program of one package up and builds it.
 pub fn warm_package_command(args: &PackageArgs) -> ExitCode {
     std::thread::spawn(|| {
         std::thread::sleep(driver::units_background::TIME_LIMIT);
         eprintln!("error: it takes more than five minutes");
-        std::process::exit(i32::from(TOO_LONG));
+        std::process::exit(i32::from(NOT_NOW));
     });
+    let project = match Project::find(&args.project, true, &BuildOptions::default().target()) {
+        Ok(Some(project)) => project,
+        found => {
+            eprintln!(
+                "error: {}",
+                found.err().unwrap_or("no package is there".into())
+            );
+            return ExitCode::from(NOT_NOW);
+        }
+    };
     let mut sess = Session::new();
-    match one(args, &mut sess) {
+    match one(args, project, &mut sess) {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             super::build::report(&sess, false);
@@ -542,9 +564,7 @@ pub fn warm_package_command(args: &PackageArgs) -> ExitCode {
     }
 }
 
-fn one(args: &PackageArgs, sess: &mut Session) -> Result<(), String> {
-    let target = BuildOptions::default().target();
-    let project = Project::find(&args.project, true, &target)?.ok_or("no package is there")?;
+fn one(args: &PackageArgs, project: Project, sess: &mut Session) -> Result<(), String> {
     let mut graph = project.graph;
     let at = graph
         .packages()
