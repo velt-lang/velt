@@ -52,7 +52,9 @@ const test = {
 const write = (stream, data) => writeSync(1, data);
 const imports = { test };
 // A host that stops its clock while a program runs.
-if (how === "still") imports["velt:clock"] = { now: () => 5, date: () => 5 };
+// Once it went on, by less than a turn's slice.
+let looks = 0;
+if (how === "still") imports["velt:clock"] = { now: () => (looks++ < 3 ? 5 : 6), date: () => 5 };
 const code = await runVelt(await readFile(wasm), { write, imports, refs });
 clearInterval(interval);
 console.log(`exit ${code}, ${refs.values.size} values held`);
