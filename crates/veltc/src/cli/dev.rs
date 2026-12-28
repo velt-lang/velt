@@ -5,16 +5,18 @@ use std::ffi::OsString;
 use super::build::parse_build;
 use super::{Command, DevArgs, DevMode};
 
-/// Parse `velt dev [<file>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--locked] [-v] [--timings] [-- <program args>...]` (and the internal
+/// Parse `velt dev [<file>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--control] [--locked] [-v] [--timings] [-- <program args>...]` (and the internal
 /// `--host`, which the supervisor passes to the JIT host child).
 pub(super) fn parse_dev(args: Vec<OsString>) -> Result<Command, String> {
     let split = args.iter().position(|a| a == "--").unwrap_or(args.len());
     let mut mode = DevMode::Jit;
+    let mut control = false;
     let mut rest = vec![];
     for (i, arg) in args.into_iter().enumerate() {
         match arg.to_str() {
             Some("--exe") if i < split => mode = DevMode::Exe,
             Some("--host") if i < split => mode = DevMode::Host,
+            Some("--control") if i < split => control = true,
             _ => rest.push(arg),
         }
     }
@@ -27,7 +29,12 @@ pub(super) fn parse_dev(args: Vec<OsString>) -> Result<Command, String> {
                 .into(),
         );
     }
-    Ok(Command::Dev(DevArgs { build, args, mode }))
+    Ok(Command::Dev(DevArgs {
+        build,
+        args,
+        mode,
+        control,
+    }))
 }
 
 #[cfg(test)]
@@ -58,6 +65,9 @@ mod tests {
         assert_eq!(cpu.as_deref(), Some("x86-64-v3"));
         let jit = p(&["dev", "--cpu", "x86-64-v3", "a.velt"]).unwrap_err();
         assert!(jit.contains("`--cpu` need `velt dev --exe`"), "{jit}");
+        assert!(!d.control && !dev(&["dev", "--", "--control"]).control);
+        let d = dev(&["dev", "--control", "--exe", "--locked", "a.velt"]);
+        assert!(d.control && d.mode == DevMode::Exe && d.build.locked);
         assert!(p(&["dev", "-o", "x"])
             .unwrap_err()
             .contains("unknown option"));

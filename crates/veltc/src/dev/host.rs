@@ -53,11 +53,19 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     super::fault::install();
     #[cfg(unix)]
     super::fault_unix::install();
+    if args.control {
+        crate::style::by_a_thread();
+    }
+    let socket = std::env::var_os(crate::dev::SOCKET_ENV);
     let opts = match build_options(&args.build) {
         Ok(opts) => opts,
         Err(msg) => {
             crate::style::error(&msg);
-            return ExitCode::from(1);
+            if let (true, Some(socket)) = (args.control, &socket) {
+                let failed = super::diagnostics(&Session::new(), &BuildError::Failed(msg));
+                let _ = crate::dev::handover::report_build(socket, Some(&failed), &[]);
+            }
+            return left(1);
         }
     };
     pass_program_args(&opts.input, args);
@@ -75,7 +83,12 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     sess.keep_lowering = super::swap::warm_enabled();
     sess.interfaces = (args.build.verbose || super::swap::warm_enabled()).then(Default::default);
     session.set_debug_info(std::env::var_os(DEBUG_INFO_ENV).is_none_or(|v| v != "0"));
-    let loaded = compile_and_load(&mut sess, &opts, &mut session);
+    let read = || {
+        if let (true, Some(socket)) = (args.control, &socket) {
+            let _ = crate::dev::handover::report_read(socket);
+        }
+    };
+    let loaded = compile_and_load(&mut sess, &opts, &mut session, read);
     // A host started ahead of need stays quiet: the running version reports the same build.
     if std::env::var_os(QUIET_ENV).is_none() {
         report(&sess, args.build.verbose);
@@ -85,7 +98,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     }
     // The kept check of a build that loaded, for the reload loop; none is kept otherwise.
     let mut kept = sess.kept.take().filter(|_| loaded.is_ok());
-    if let Some(socket) = std::env::var_os(crate::dev::SOCKET_ENV) {
+    if let Some(socket) = &socket {
         let mut files = super::read_files(&sess);
         let named = super::native::source_files(opts.packages.as_ref());
         files.extend(named.into_iter().map(Into::into));
@@ -94,7 +107,8 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
                 .into_iter()
                 .map(Into::into),
         );
-        let ready = crate::dev::handover::report_build(socket.as_ref(), loaded.is_ok(), &files);
+        let failed = loaded.as_ref().err().map(|e| super::diagnostics(&sess, e));
+        let ready = crate::dev::handover::report_build(socket, failed.as_deref(), &files);
         match ready {
             Ok(Some(channel)) => {
                 let seed = sess.counted_seed.take();
@@ -127,20 +141,26 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
             Ok(None) => {}
             Err(e) => {
                 crate::style::error(&format!("velt dev: {e}"));
-                return ExitCode::from(1);
+                return left(1);
             }
         }
     }
     // No reload loop: the program runs from here on without one.
     drop(kept.take());
     let Ok(loaded) = loaded else {
-        return ExitCode::from(1);
+        return left(1);
     };
     // SAFETY: C's `atexit`, given a function that only writes a word of this process's.
     unsafe { atexit(ending) };
     let code = loaded.main()();
     ending();
     std::process::exit(code)
+}
+
+/// The host ends without having run the program: what it said is written first.
+fn left(code: u8) -> ExitCode {
+    crate::style::flush();
+    ExitCode::from(code)
 }
 
 /// The program's arguments (`argv()`: the source file, then what follows it on the command
@@ -155,14 +175,16 @@ fn pass_program_args(input: &std::path::Path, args: &DevArgs) {
     std::env::set_var(SCRIPT_VAR, vpm::relpath::absolute(input));
 }
 
-/// Front end, then JIT; the JIT time is recorded as the `jit` stage, with its steps.
+/// Front end, then JIT, with `read` called once every file is read; the JIT time is recorded as the `jit` stage, with its steps.
 fn compile_and_load(
     sess: &mut Session,
     opts: &BuildOptions,
     session: &mut DevSession,
+    read: impl FnOnce(),
 ) -> Result<JitProgram, BuildError> {
     let program = driver::compile_for_jit(sess, opts)?;
     super::native::load_c_libraries(opts, &sess.c_libs).map_err(BuildError::Failed)?;
+    read();
     let start = Instant::now();
     let mut steps = vec![];
     // The hook library's calls out reach this version (`calls_out.rs`).
