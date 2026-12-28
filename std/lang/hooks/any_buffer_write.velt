@@ -1,4 +1,5 @@
-// The arguments of a Buffer's write through any. Validate the range before changing the array.
+// velt/lang/hooks (internal): the arguments of a Buffer's write through any.
+// Validate the range before changing the array.
 
 import { anyArg } from "./any_methods";
 import { anyString } from "./any_text";
