@@ -536,7 +536,7 @@ impl KeptCheck {
             let &Shared(kept, modules, assumed, copies, scans, gpu) = shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
             crate::timings::start();
-            // Declared before the clone, which borrows the modules in it: dropped after it.
+            // Before the clone, which borrows its modules: dropped after it.
             let probed;
             let mut cx: Ctx<'static> = crate::timings::pass("kept: copy", || copies.take(kept));
             // What the kept check itself could not load (it had no loader) it went on without.
@@ -726,9 +726,8 @@ fn find_fn(cx: &Ctx, name: &str) -> Result<crate::hir::DefId, String> {
 /// Checks the bodies of `defs` again in `cx`: their first checks undone, all at once
 /// (`recheck::forget_all`), each given its new declaration (`swap`) and checked again in the
 /// order of the first checks, and what they now reach of std walked. `Err` when an edit changes
-/// what other bodies' checks read of its function (`signature`), or makes std code live that the
-/// kept check did not check or load. `Ok`: how many diagnostics the context had before the
-/// bodies were checked again (the edited bodies' own went with their first checks).
+/// what other bodies' checks read of its function (`signature`), or makes std code live that wasn't
+/// checked or loaded. `Ok`: how many diagnostics there were before the bodies were checked again.
 fn check_again(
     cx: &mut Ctx<'static>,
     defs: &[DefId],
@@ -750,6 +749,7 @@ fn check_again(
     }
     order.sort_by_key(|&(at, d)| (at, d.0));
     let before: Vec<_> = defs.iter().map(|&d| (d, signature(cx, d))).collect();
+    let pure = crate::body::pure_init::asked(cx, defs);
     if let Err(d) = crate::body::recheck::forget_all(cx, defs) {
         return Err(format!("`{}` was not recorded", name(cx, d)));
     }
@@ -775,6 +775,7 @@ fn check_again(
             ));
         }
     }
+    crate::body::pure_init::as_asked(cx, &pure)?;
     let reached = crate::body::lazy_std::reach_again(cx, defs);
     if let Some(why) = cx.recheck_refused() {
         return Err(why);
