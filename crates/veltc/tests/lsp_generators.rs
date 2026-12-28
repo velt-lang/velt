@@ -17,6 +17,8 @@ struct Server {
     messages: Receiver<Value>,
     /// Messages received but not asked for yet, in order.
     skipped: Vec<Value>,
+    /// The lines of its standard error.
+    says: Receiver<String>,
 }
 
 impl Server {
@@ -32,11 +34,18 @@ impl Server {
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .expect("start velt lsp");
         let stdin = child.stdin.take().expect("stdin");
         let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+        let stderr = BufReader::new(child.stderr.take().expect("stderr"));
+        let (said, says) = channel();
+        std::thread::spawn(move || {
+            for line in stderr.lines().map_while(Result::ok) {
+                let _ = said.send(line);
+            }
+        });
         let (tx, messages) = channel();
         std::thread::spawn(move || loop {
             let mut len = 0;
@@ -67,6 +76,20 @@ impl Server {
             stdin,
             messages,
             skipped: vec![],
+            says,
+        }
+    }
+
+    /// What is said next of a document and the generators: `asked`, `right` when that has ended with
+    /// nothing wrong, or `known`.
+    /// (`VELT_SEMA_TIMINGS`.)
+    fn next_ask(&self) -> String {
+        loop {
+            let line = self.says.recv_timeout(Duration::from_secs(600));
+            let line = line.expect("a check asks for generated code");
+            if let Some(what) = line.strip_prefix("velt-lsp: generators for ") {
+                return what.to_string();
+            }
         }
     }
 
@@ -324,4 +347,191 @@ fn a_host_dies_with_a_killed_language_server() {
         "the host outlived the killed server",
         || hosts_running(&cache) == 0,
     );
+}
+
+/// A package whose generator refuses a type with a field `bad`.
+fn hello_package(dir: &Path) {
+    let files = [
+        ("package.velt", HELLO_MANIFEST),
+        (
+            "src/helper.velt",
+            "export function word(): string { return \"hi\"; }\n",
+        ),
+        (
+            "src/gen.velt",
+            "import { InstanceRequest, Output } from \"velt/generate\";
+import { word } from \"./helper\";
+export function hello(req: InstanceRequest, out: Output): void {
+  for (const f of req.model.type(req.args[0]).fields) {
+    if (f.name == \"bad\") { out.error(\"a bad field\", -1); return; }
+  }
+  out.line(`return \"${word()}\";`);
+}
+",
+        ),
+        (
+            "src/hello.velt",
+            "export declare generated(\"./gen\") function hello<T>(): string;\n",
+        ),
+        (
+            "src/inner.velt",
+            "export interface Inner { deep: number; }\n",
+        ),
+        (
+            "src/unseen.velt",
+            "export function unseen(): number { return 1; }\n",
+        ),
+        (
+            "src/types.velt",
+            "import { Inner } from \"./inner\";
+import { unseen } from \"./unseen\";
+export const size = unseen();
+export interface Item { name: string; inner: Inner; }
+export interface Wrong { bad: number; }
+",
+        ),
+    ];
+    std::fs::create_dir_all(dir.join("src")).expect("src");
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).expect(name);
+    }
+}
+
+const HELLO_MANIFEST: &str = "export const pkg: Package = { name: \"hello\", version: \"0.1.0\", define: { WORD: \"1\" } };\n";
+
+/// A document that asks for `hello<{ty}>`.
+fn asks(ty: &str) -> String {
+    format!(
+        "import {{ hello }} from \"./hello\";\nimport {{ {ty} }} from \"./types\";\nexport function say(): string {{ return hello<{ty}>(); }}\n"
+    )
+}
+
+/// The generators are asked once for an instance that is right: not again in another document, nor
+/// after a letter, but after a change of anything its code is made of. One that is wrong is asked for
+/// each time, wherever it is.
+#[test]
+fn the_generators_are_asked_once_for_what_is_right() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let dir = tmp.path().canonicalize().expect("canonical path");
+    hello_package(&dir);
+    let file = |name: &str| dir.join("src").join(name);
+    let mut server = Server::start_with(&dir, &[("VELT_SEMA_TIMINGS", "1")]);
+    server.request(1, "initialize", json!({ "capabilities": {} }));
+    server.notify("initialized", json!({}));
+    let mut version = 1;
+    let open = |server: &mut Server, name: &str, text: &str| {
+        let doc =
+            json!({ "uri": url(&file(name)), "languageId": "velt", "version": 1, "text": text });
+        server.notify("textDocument/didOpen", json!({ "textDocument": doc }));
+    };
+    let mut letter = |server: &mut Server, name: &str, text: &str| {
+        version += 1;
+        let params = json!({
+            "textDocument": { "uri": url(&file(name)), "version": version },
+            "contentChanges": [{ "text": format!("{text}// {version}\n") }],
+        });
+        server.notify("textDocument/didChange", params);
+    };
+    let changed = |server: &mut Server, path: &Path, text: &str| {
+        std::fs::write(path, text).expect("written");
+        let changes = json!([{ "uri": url(path), "type": 2 }]);
+        server.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": changes }),
+        );
+    };
+    let (item, wrong) = (asks("Item"), asks("Wrong"));
+    let own = format!("{item}export const n: number = \"one\";\n");
+    // All there before: a new file in the generator's folder may be one of its own, which asks again.
+    let docs = [
+        ("a.velt", &item),
+        ("b.velt", &item),
+        ("own.velt", &own),
+        ("c.velt", &wrong),
+        ("d.velt", &wrong),
+    ];
+    for (name, text) in docs {
+        std::fs::write(file(name), text).expect(name);
+    }
+    open(&mut server, "a.velt", &item);
+    assert_eq!(server.next_ask(), "a.velt: asked");
+    assert_eq!(server.next_ask(), "a.velt: right");
+    letter(&mut server, "a.velt", &item);
+    assert_eq!(server.next_ask(), "a.velt: known");
+    // Another document, and one that has an error of its own.
+    open(&mut server, "b.velt", &item);
+    assert_eq!(server.next_ask(), "b.velt: known");
+    open(&mut server, "own.velt", &own);
+    let said = server.wait(Duration::from_secs(600), |m| {
+        m["params"]["uri"] == json!(url(&file("own.velt")))
+    });
+    assert_eq!(
+        said["params"]["diagnostics"].as_array().map(Vec::len),
+        Some(1),
+        "{said:#}"
+    );
+    assert_eq!(server.next_ask(), "own.velt: known");
+    // Wrong, in two documents: each is told, and asks again after a letter.
+    for name in ["c.velt", "d.velt"] {
+        open(&mut server, name, &wrong);
+        assert_eq!(server.next_ask(), format!("{name}: asked"));
+        server.wait(Duration::from_secs(600), |m| {
+            m["params"]["uri"] == json!(url(&file(name))) && m.to_string().contains("a bad field")
+        });
+    }
+    letter(&mut server, "c.velt", &wrong);
+    assert_eq!(server.next_ask(), "c.velt: asked");
+    for name in ["b.velt", "own.velt", "c.velt", "d.velt"] {
+        let doc = json!({ "textDocument": { "uri": url(&file(name)) } });
+        server.notify("textDocument/didClose", doc);
+    }
+    // What its code is made of: a field two types down, a module the generator imports, the manifest.
+    let inner = "export interface Inner { deep: string; }\n";
+    changed(&mut server, &file("inner.velt"), inner);
+    asked_then_known(&mut server, &mut letter, &item);
+    // One that the types' module uses: the generator sees nothing of it, but the code it writes may.
+    let unseen = "export function unseen(): number { return 2; }\n";
+    changed(&mut server, &file("unseen.velt"), unseen);
+    asked_then_known(&mut server, &mut letter, &item);
+    let helper = "export function word(): string { return \"hello\"; }\n";
+    changed(&mut server, &file("helper.velt"), helper);
+    letter(&mut server, "a.velt", &item);
+    asked_then_known(&mut server, &mut letter, &item);
+    let manifest = HELLO_MANIFEST.replace("\"1\"", "\"22\"");
+    changed(&mut server, &dir.join("package.velt"), &manifest);
+    asked_then_known(&mut server, &mut letter, &item);
+    let doc = json!({ "textDocument": { "uri": url(&file("a.velt")) } });
+    server.notify("textDocument/didClose", doc);
+    // Also for std's generators, which don't read it themselves.
+    let parsed = "export function age(text: string): number | undefined { return JSON.parse<{ age?: number }>(text).age; }\n";
+    std::fs::write(file("json.velt"), parsed).expect("json.velt");
+    open(&mut server, "json.velt", parsed);
+    assert_eq!(server.next_ask(), "json.velt: asked");
+    assert_eq!(server.next_ask(), "json.velt: right");
+    letter(&mut server, "json.velt", parsed);
+    assert_eq!(server.next_ask(), "json.velt: known");
+    // Plain data, for which the check runs no generator.
+    let plain = parsed.replace("age?", "age");
+    std::fs::write(file("plain.velt"), &plain).expect("plain.velt");
+    open(&mut server, "plain.velt", &plain);
+    assert_eq!(server.next_ask(), "plain.velt: asked");
+    assert_eq!(server.next_ask(), "plain.velt: right");
+    let doc = json!({ "textDocument": { "uri": url(&file("plain.velt")) } });
+    server.notify("textDocument/didClose", doc);
+    changed(&mut server, &dir.join("package.velt"), HELLO_MANIFEST);
+    assert_eq!(server.next_ask(), "json.velt: asked");
+    server.request(3, "shutdown", Value::Null);
+    server.notify("exit", Value::Null);
+}
+
+/// The generators are asked for `a.velt`, and once that has ended they aren't after a letter.
+fn asked_then_known(
+    server: &mut Server,
+    letter: &mut impl FnMut(&mut Server, &str, &str),
+    text: &str,
+) {
+    assert_eq!(server.next_ask(), "a.velt: asked");
+    assert_eq!(server.next_ask(), "a.velt: right");
+    letter(server, "a.velt", text);
+    assert_eq!(server.next_ask(), "a.velt: known");
 }

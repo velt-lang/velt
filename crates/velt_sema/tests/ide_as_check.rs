@@ -71,3 +71,33 @@ fn the_editor_reports_the_errors_of_the_check() {
         assert_eq!(check, editor, "{src}");
     }
 }
+
+/// The editor's check says when `velt check` would ask a generator: then alone it has to be asked for
+/// more. Also beside an error, where the generators still run.
+#[test]
+fn the_editor_knows_whether_a_generator_is_asked() {
+    let of = |code: &str| {
+        format!("declare generated(\"./gen\") function describe<T>(): string;\n{code}")
+    };
+    let calls = of("function main() { console.log(describe<{ a: number }>()); }\n");
+    let through = of("function tell<T>(): string { return describe<T>(); }\nfunction main() { console.log(tell<{ a: number }>()); }\n");
+    let never = of("function tell<T>(): string { return describe<T>(); }\nfunction main() { console.log(1); }\n");
+    let plain = "function main() { console.log([1, 2].map((n) => n + 1).length); }\n";
+    for (src, asked) in [
+        (calls.as_str(), true),
+        (&through, true),
+        (&never, false),
+        (plain, false),
+    ] {
+        let l = load_src(src);
+        let editor = check_for_ide(&l.modules, l.root, None);
+        assert_eq!(!editor.asked_generators().is_empty(), asked, "{src}");
+        let refused = l.check().1;
+        let by_check = (refused.iter()).any(|d| d.message.contains("is a generated function"));
+        assert_eq!(by_check, asked, "{src}");
+    }
+    let wrong = format!("{calls}const n: number = \"one\";\n");
+    let l = load_src(&wrong);
+    let editor = check_for_ide(&l.modules, l.root, None);
+    assert!(!editor.asked_generators().is_empty());
+}
