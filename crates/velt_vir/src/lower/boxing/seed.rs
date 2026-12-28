@@ -615,7 +615,9 @@ impl Cx<'_> {
         };
         // Found again whole by every pass that needs them (weak.rs `close_weak`).
         let weak = (seed.traced.as_ref()).filter(|t| seed.for_build && t.weak);
-        if self.collects_cycles() || weak.is_some() {
+        // A pass finds out only at its end whether it made a closure to watch (weak.rs): one of these.
+        let watches = seed.for_build && !self.hir.closure_changes().is_empty();
+        if self.collects_cycles() || weak.is_some() || watches {
             let mut built = t(13, Holds::Class);
             built.sort_by_key(|t| t.0);
             b.built_classes.set(built);

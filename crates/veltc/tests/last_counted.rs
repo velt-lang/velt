@@ -149,6 +149,21 @@ fn a_second_build_of_a_server_lowers_it_once() {
     }
 }
 
+/// A program that makes a closure to watch in another task (velt_vir `glue/closure_left.rs`) and
+/// has no cycle collector: what its trace glue looks into is taken from the last build too.
+#[test]
+fn a_second_build_of_a_program_with_watched_closures_lowers_it_once() {
+    let program = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/golden/std/promise_combinators_order_root.velt"
+    );
+    let src = std::fs::read_to_string(program).unwrap();
+    let dir = test_dir::TestDir::new();
+    let (printed, first) = run(dir.path(), &src);
+    assert!(first >= 2, "a first build finds the closures: {first}");
+    assert_eq!(run(dir.path(), &src), (printed, 1));
+}
+
 /// The second build of a program gives the code of its first, byte for byte: its functions in one order
 /// (std's instances that are looked for by a list), and no type counted that the first build held in
 /// place (accessors in object literals, in a program with weak references to any object).
