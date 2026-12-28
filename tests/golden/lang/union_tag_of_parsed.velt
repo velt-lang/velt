@@ -44,7 +44,7 @@ function named(text: string): void {
 }
 function record(): void {
   const r: Record<string, any> = { kind: "on", n: 1 };
-  const s = r as State;
+  const s = r as any as State;
   r["kind"] = "off";
   r["n"] = 3;
   console.log("a record:", told(s), chosen(s));
@@ -55,6 +55,14 @@ function untouched(text: string): void {
   const s = p as State;
   console.log("written before:", chosen(s), p.kind);
 }
+type Point = { m: number };
+function oneType(text: string): void {
+  const p: any = JSON.parse(text);
+  const q = p.at;
+  const y = p.at as Point;
+  q.m = 6;
+  console.log("one type, by another name:", y.m);
+}
 
 const text = `{"kind":"on","n":1}`;
 parsed(text);
@@ -62,3 +70,4 @@ within(`{"list":[${text},${text}]}`);
 named(text);
 record();
 untouched(text);
+oneType(`{"at":{"m":1}}`);
