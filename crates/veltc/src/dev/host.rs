@@ -65,7 +65,9 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     let symbols = super::process_statics::symbol_table();
     let mut session = DevSession::new(&symbols);
     // Lowering's counted types, carried from each version to the next (dev-warm-front-end.md).
+    // The first starts from those the last start or debug build of the program left.
     sess.counted_seed = Some(velt_vir::CountedSeed::default());
+    sess.dev_start = driver::DevStart::First;
     sess.closures_before = Some(Default::default());
     sess.keep_check = args.build.verbose || super::swap::warm_enabled();
     sess.keep_lowering = super::swap::warm_enabled();
