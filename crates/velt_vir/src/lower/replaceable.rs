@@ -357,7 +357,7 @@ impl<'h> Cx<'h> {
         })
     }
 
-    fn known_calls(&mut self) -> &KnownCalls {
+    pub(super) fn known_calls(&mut self) -> &KnownCalls {
         let hir = self.hir;
         if self.known_calls.is_none() {
             let reassigned = self.reassigned();
@@ -368,21 +368,6 @@ impl<'h> Cx<'h> {
             super::ice("no known calls")
         };
         debug_assert!(known.is_of(hir), "ICE: the known calls of another program");
-        known
-    }
-
-    /// The calls of every function.
-    pub(super) fn all_known_calls(&mut self, o: super::record::Overview<'_>) -> Rc<KnownCalls> {
-        let hir = self.hir;
-        self.known_calls();
-        let Some(known) = self.known_calls.clone() else {
-            super::ice("no known calls")
-        };
-        for d in hir.all_defs(o) {
-            if let hir::Def::Fn(f) = d {
-                known.look(hir, f.span.file);
-            }
-        }
         known
     }
 

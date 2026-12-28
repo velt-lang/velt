@@ -59,6 +59,8 @@ struct Found {
     /// call as its callee.
     named: FxHashSet<DefId>,
     values: FxHashSet<DefId>,
+    /// The variables that hold one, of the function at this address.
+    vars: FxHashSet<(usize, LocalId)>,
     /// The functions of each file not walked yet.
     left: FxHashMap<FileId, Vec<DefId>>,
 }
@@ -66,7 +68,15 @@ struct Found {
 impl KnownCalls {
     pub(super) fn get(&self, hir: Whole<'_>, e: &hir::Expr) -> Option<Held> {
         self.look(hir, e.span.file);
-        self.found.borrow().by_expr.get(&key(e)).copied()
+        let found = self.found.borrow();
+        // (Lowering copies an expression now and then, which is at the same place in the source.)
+        let copied = || {
+            found
+                .at
+                .get(&e.span)
+                .filter(|_| matches!(e.kind, K::Local(..)))
+        };
+        (found.by_expr.get(&key(e)).or_else(copied)).copied()
     }
 
     /// The closure `e` is known to be.
@@ -75,6 +85,12 @@ impl KnownCalls {
             Held::Closure(d) => Some(d),
             Held::Param(_) => None,
         }
+    }
+
+    /// Does the variable `l` of `f` hold one closure, for good? Asked to check what is known of a call.
+    pub(super) fn held_by(&self, f: &hir::FnDef, l: LocalId) -> bool {
+        let of = std::ptr::from_ref(f) as usize;
+        self.found.borrow().vars.contains(&(of, l))
     }
 
     /// Is the closure `d` one of a function's constant that is only ever called? Of one whose file was
@@ -344,6 +360,10 @@ impl Walk<'_, '_> {
                 };
                 for x in callee.into_iter().chain(args) {
                     if let Some(h) = self.holds(x, names) {
+                        if let (K::Local(l, _), Held::Closure(_)) = (&x.kind, h) {
+                            let of = std::ptr::from_ref(f) as usize;
+                            self.out.vars.insert((of, *l));
+                        }
                         self.out.at.entry(x.span).or_insert(h);
                         self.out.by_expr.insert(key(x), h);
                     }
@@ -357,5 +377,28 @@ impl Walk<'_, '_> {
             _ => {}
         }
         children(e, &mut |x| self.expr(x, f, names));
+    }
+}
+
+impl super::Cx<'_> {
+    /// Does the variable `l` of `d` hold one closure for good ([`KnownCalls::held_by`])?
+    pub(super) fn held_for_good(&mut self, d: DefId, l: hir::LocalId) -> bool {
+        let f = self.hir.def(d);
+        matches!(f, hir::Def::Fn(f) if self.known_calls().held_by(f, l))
+    }
+
+    /// The calls of every function.
+    pub(super) fn all_known_calls(&mut self, o: Overview<'_>) -> std::rc::Rc<KnownCalls> {
+        let hir = self.hir;
+        self.known_calls();
+        let Some(known) = self.known_calls.clone() else {
+            super::ice("no known calls")
+        };
+        for d in hir.all_defs(o) {
+            if let hir::Def::Fn(f) = d {
+                known.look(hir, f.span.file);
+            }
+        }
+        known
     }
 }

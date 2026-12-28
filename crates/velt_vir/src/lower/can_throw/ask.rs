@@ -290,6 +290,23 @@ impl Cx<'_> {
         known.then(|| (self.closure_throws(d, targs), self.only_called(d)))
     }
 
+    /// A call of `f` goes by its type. A compiler with its checks on stops where `f` is a variable that
+    /// holds one closure: its code may have another form (a copy of the call that isn't known).
+    pub(in crate::lower) fn check_unknown(&mut self, f: &velt_sema::hir::Expr) {
+        if !(cfg!(debug_assertions) || strict()) || self.hir.types().one_error.is_none() {
+            return;
+        }
+        let (velt_sema::hir::ExprKind::Local(l, _), Some(d)) = (&f.kind, self.cur_def) else {
+            return;
+        };
+        if self.held_for_good(d, *l) && self.held_fn(f).is_none() {
+            ice(format_args!(
+                "the call at {:?} doesn't know which closure it is of",
+                f.span
+            ));
+        }
+    }
+
     /// Is the closure `d` only ever called, by its constant's name (`CanThrow::by_name`)?
     pub(in crate::lower) fn only_called(&mut self, d: DefId) -> bool {
         record::answer("only_called", d, |o| self.can_throw(o).by_name.contains(&d))

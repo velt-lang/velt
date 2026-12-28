@@ -382,7 +382,11 @@ impl FnLower<'_, '_> {
         let throws = match self.cx.known_throws(f, &targs) {
             Some((yes, true)) => self.cx.hir.types().one_error.filter(|_| yes).into(),
             Some((false, false)) => Gives { throws, ok: true },
-            _ => Gives::from(throws),
+            None => {
+                self.cx.check_unknown(f);
+                Gives::from(throws)
+            }
+            Some((true, false)) => Gives::from(throws),
         };
         // Another member of this closure's recursive closure group, only ever called: its
         // code with this closure's env (frame_envs.rs).
