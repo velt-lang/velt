@@ -22,15 +22,22 @@ const LOOK: Duration = Duration::from_millis(100);
 /// How many mistakes this process said that the whole check then didn't find.
 static UNCONFIRMED: AtomicUsize = AtomicUsize::new(0);
 
-/// A mistake as a reader knows it again: file, line and message.
-pub(super) type Mistake = (PathBuf, usize, String);
+/// A mistake as a reader knows it again: file, line and column, and message.
+pub(super) type Mistake = (PathBuf, (usize, usize), String);
 
 pub(super) fn mistake(d: &Diagnostic, sm: &SourceMap) -> Mistake {
     let Some(at) = d.labels.first().map(|l| l.span) else {
-        return (PathBuf::new(), 0, d.message.clone());
+        return (PathBuf::new(), (0, 0), d.message.clone());
     };
-    let line = sm.line_col(at.file, at.lo).0;
-    (sm.get(at.file).path.clone(), line, d.message.clone())
+    let place = sm.line_col(at.file, at.lo);
+    (sm.get(at.file).path.clone(), place, d.message.clone())
+}
+
+/// Does `found`, an error of the whole check, confirm `said`? Its words can differ: a type is
+/// written with what is known of it, and the whole check knows more (`Promise<T, any>` is
+/// `Promise<T>` once it is known what rejects).
+pub(super) fn confirms(found: &Mistake, said: &Mistake) -> bool {
+    found == said || (found.1 != (0, 0) && (&found.0, found.1) == (&said.0, said.1))
 }
 
 /// What was said of a save before its whole check.
@@ -115,17 +122,24 @@ impl Said {
     /// The whole check has ended, with errors or not (`built`): takes those already said out of
     /// `sess`, and says which of them it doesn't confirm.
     pub(super) fn settle(self, sess: &mut Session, built: bool) {
+        if let Some(line) = unconfirmed(self.open(sess), built, &UNCONFIRMED) {
+            crate::style::line(format_args!("{line}"));
+        }
+    }
+
+    /// Takes the errors already said out of `sess`; how many of those said it doesn't confirm.
+    fn open(&self, sess: &mut Session) -> usize {
         let sm = &sess.sm;
         let mut open = self.mistakes.clone();
         sess.diagnostics.retain(|d| {
             let m = mistake(d, sm);
-            let said = d.is_error() && self.mistakes.contains(&m);
-            open.remove(&m);
-            !said
+            if !d.is_error() {
+                return true;
+            }
+            open.retain(|said| !confirms(&m, said));
+            !self.mistakes.contains(&m)
         });
-        if let Some(line) = unconfirmed(open.len(), built, &UNCONFIRMED) {
-            crate::style::line(format_args!("{line}"));
-        }
+        open.len()
     }
 }
 
@@ -204,6 +218,29 @@ mod tests {
                 (true, "no `d`", 19)
             ]
         );
+    }
+
+    /// An error of the whole check at the same place is the mistake that was said, also in other
+    /// words, which are said then; at another place, or a warning, it is not.
+    #[test]
+    fn an_error_at_the_same_place_confirms_what_was_said() {
+        let mut sess = Session::new();
+        let file = sess.sm.add("main.velt", "let a = b.c;\n".to_string());
+        let at = |lo: u32| Span::new(file, lo, lo + 1);
+        let mistake_at = |d: Diagnostic, sess: &Session| mistake(&d, &sess.sm);
+        let said = mistake_at(Diagnostic::error("no `c` on `P<T, any>`", at(8)), &sess);
+        let found = mistake_at(Diagnostic::error("no `c` on `P<T>`", at(8)), &sess);
+        assert!(confirms(&found, &said));
+        let elsewhere = mistake_at(Diagnostic::error("no `c` on `P<T>`", at(10)), &sess);
+        assert!(!confirms(&elsewhere, &said));
+
+        sess.warm_errors = vec![Diagnostic::error("no `c` on `P<T, any>`", at(8))];
+        let said = Said::of(&mut sess).expect("an error");
+        sess.diagnostics = vec![Diagnostic::error("no `c` on `P<T>`", at(8))];
+        assert_eq!(said.open(&mut sess), 0);
+        assert_eq!(sess.diagnostics.len(), 1, "its other words are reported");
+        sess.diagnostics = vec![Diagnostic::warning("no `c` on `P<T, any>`", at(8))];
+        assert_eq!(said.open(&mut sess), 1, "a warning confirms nothing");
     }
 
     #[test]

@@ -314,7 +314,7 @@ that changes the kept lowering in its place: stopped before, it leaves everythin
 
 **The host ends with its supervisor**, also when that is killed: on Windows by a job object
 (`dev/job.rs`), elsewhere by a thread that asks for the parent's process id five times a second
-(`dev/orphan.rs`). The program is asked to end first, as for its next version, and killed after 1.5 s.
+(`dev/orphan.rs`). The program is asked to end first, as for its next version, and killed after 1 s.
 
 A restart runs the front end twice (once in the
 running host to decide, once in the new host). After a reload that restarted, the same kind of edit likely

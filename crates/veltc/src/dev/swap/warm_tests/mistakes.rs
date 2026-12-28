@@ -34,8 +34,18 @@ fn mistakes_in(name: &str, seed: usize, edits: usize, counts: &mut Counts) {
         counts.said += 1;
         let back = said.into_iter().filter(|(_, found)| !found);
         (counts.taken_back)
-            .extend(back.map(|((_, line, what), _)| format!("{name}:{line}: {what}")));
+            .extend(back.map(|((_, at, what), _)| format!("{name}:{}: {what}", at.0)));
     }
+}
+
+/// The warm check knows less of what a promise rejects with and words the type otherwise.
+#[test]
+fn a_mistake_with_a_promise_in_its_words_is_confirmed() {
+    let src = golden("any_held_promises_generic");
+    let mut d = Differential::start(&[("main.velt", &src)]).expect("compiles");
+    let wrong = src.replacen("b.n++", "b.missingName++", 1);
+    let said = d.said(&[("main.velt", &wrong)]).expect("said at once");
+    assert!(said.iter().all(|(_, found)| *found), "{said:?}");
 }
 
 #[test]

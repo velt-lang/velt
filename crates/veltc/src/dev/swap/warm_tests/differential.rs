@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::super::compare::comparable;
-use super::super::early::{mistake, Mistake};
+use super::super::early::{confirms, mistake, Mistake};
 use super::super::warm_harness::lines;
 use crate::dev::edits::{located_since, Snapshot};
 use crate::driver::{self, BuildError, BuildOptions, Session};
@@ -223,7 +223,8 @@ impl Differential {
             .collect();
         assert_eq!(built.is_err(), !found.is_empty(), "{files:?}");
         let said = warm.warm_errors.iter().map(|d| mistake(d, &warm.sm));
-        Some(said.map(|m| (m.clone(), found.contains(&m))).collect())
+        let found = |m: &Mistake| found.iter().any(|f| confirms(f, m));
+        Some(said.map(|m| (m.clone(), found(&m))).collect())
     }
 
     /// The sources as `files` now (the others as they were): the warm reload from the kept
