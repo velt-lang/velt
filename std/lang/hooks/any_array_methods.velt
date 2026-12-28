@@ -5,7 +5,7 @@
 import { anyArg, anyComparatorError, anyFnArg, anyIntArg } from "./any_methods";
 import { anyJoin, anyString, anyText } from "./any_text";
 import { anySort } from "./any_array_sort";
-import { anyToKept, hookCall } from "velt/lang/intrinsics";
+import { anyToKept, hookCall, isExactClass } from "velt/lang/intrinsics";
 
 // Arrays: `T` is the element type of the array held; arguments are converted to it as
 // `x as T` converts them (a value of another type is a `TypeError`; a number for an integer `T`
@@ -339,10 +339,21 @@ export function anyArr_toString<T>(a: T[], args: any[]): any {
  */
 export function anyMap_forEach<K, V>(m: Map<K, V>, args: any[], whole: any): any {
   const f = anyFnArg(args, 0);
-  m.forEach((v, k) => {
+  if (!isExactClass(m)) {
+    // A subclass may have a `forEach` of its own.
+    m.forEach((v, k) => {
+      const value: any = v;
+      const key: any = k;
+      f(value, key, whole);
+    });
+    return undefined;
+  }
+  // Not by `m.forEach`: a function of a `V` and a `K` that throws what `f` does would be a value of each
+  // type with two parameters, whose calls then all count as ones that may throw (velt_vir `can_throw`).
+  for (const [k, v] of m) {
     const value: any = v;
     const key: any = k;
     f(value, key, whole);
-  });
+  }
   return undefined;
 }
