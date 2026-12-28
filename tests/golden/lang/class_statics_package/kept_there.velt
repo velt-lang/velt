@@ -1,0 +1,15 @@
+// The program only compares the class of a value; a function of the package gives it away, and what the
+// program reads from it then has the static members.
+import { kindOf } from "kit";
+
+class Own {
+  static label = "own";
+  static twice(xs: number[]): number {
+    return xs.length * 2;
+  }
+}
+
+const o: any = new Own();
+console.log(o.constructor === Own);
+const k = kindOf(o);
+console.log(k.label, k.twice([1, 2]));

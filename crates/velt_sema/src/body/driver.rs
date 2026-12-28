@@ -495,6 +495,7 @@ fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
 }
 
 fn check_body_timed(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
+    velt_common::give_up::point();
     cx.checking.push(def);
     let in_return = std::mem::take(&mut cx.rec.in_return);
     let names = cx.fn_info(def).generics.names.clone();

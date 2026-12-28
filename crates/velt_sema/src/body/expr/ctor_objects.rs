@@ -66,7 +66,6 @@ impl FnCx<'_, '_> {
             );
             return Some(self.error_expr(span));
         }
-        self.cx.note_named_class(d);
         let h = self.class_object(d, want, span)?;
         Some(self.coerce(h, exp))
     }

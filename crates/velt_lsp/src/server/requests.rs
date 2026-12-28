@@ -278,8 +278,7 @@ impl Server<'_> {
 
     fn references(&mut self, p: &lsp_types::ReferenceParams) -> Option<Vec<Location>> {
         let pos = &p.text_document_position;
-        self.analysis(&pos.text_document.uri)?;
-        let analysis = self.analyses.get(&pos.text_document.uri)?;
+        let analysis = self.analysis(&pos.text_document.uri)?;
         let spans = references::references(
             analysis,
             offset(analysis, pos),
@@ -298,10 +297,7 @@ impl Server<'_> {
         p: &lsp_types::RenameParams,
     ) -> Result<Option<WorkspaceEdit>, RequestError> {
         let pos = &p.text_document_position;
-        if self.analysis(&pos.text_document.uri).is_none() {
-            return Ok(None);
-        }
-        let Some(analysis) = self.analyses.get(&pos.text_document.uri) else {
+        let Some(analysis) = self.analysis(&pos.text_document.uri) else {
             return Ok(None);
         };
         let spans = references::rename(analysis, offset(analysis, pos), &p.new_name)
@@ -328,8 +324,7 @@ impl Server<'_> {
     }
 
     fn definition(&mut self, pos: &TextDocumentPositionParams) -> Option<GotoDefinitionResponse> {
-        self.analysis(&pos.text_document.uri)?;
-        let analysis = self.analyses.get(&pos.text_document.uri)?;
+        let analysis = self.analysis(&pos.text_document.uri)?;
         let at = offset(analysis, pos);
         let span = match sema_query::def_at(analysis, at) {
             Some(def) => def.span,
