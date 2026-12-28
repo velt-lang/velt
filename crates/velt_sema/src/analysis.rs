@@ -118,6 +118,7 @@ fn analyze_after_bodies(cx: &mut ctx::Ctx) {
     generated_phase(cx);
     body::expr::kept_lists::fill(cx);
     analyze_after_phase(cx);
+    crate::late_count::dump(cx);
 }
 
 /// What the checked bodies make of the program that generated code reads: the implementations a

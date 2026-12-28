@@ -96,7 +96,7 @@ fn decorators<'a>(ds: &'a [ast::Decorator], v: &mut dyn Visit<'a>) {
     ds.iter().for_each(|d| walk_expr(&d.expr, v));
 }
 
-pub(crate) fn walk_item<'a>(item: &'a ast::Item, v: &mut dyn Visit<'a>) {
+pub fn walk_item<'a>(item: &'a ast::Item, v: &mut dyn Visit<'a>) {
     v.item(item);
     match &item.kind {
         ast::ItemKind::Function(f) => walk_fn(f, v),

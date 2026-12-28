@@ -12,6 +12,7 @@ impl Ctx<'_> {
         if let Some(global) = name.strip_prefix(crate::global_this::GLOBAL_READ) {
             return self.prelude_or_hook(global);
         }
+        crate::late_count::named(self, module, name);
         let own = self.scopes[module].items.get(name).copied();
         let Some(it) = own else {
             return self.prelude_or_hook(name);

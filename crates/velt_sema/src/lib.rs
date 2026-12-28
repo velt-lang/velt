@@ -30,6 +30,7 @@ mod absent_fields;
 mod added_define_fns;
 mod analysis;
 mod ctx_lookup;
+mod late_count;
 mod lib_dom_names;
 mod literal_ifaces_via_any;
 mod not_found_notes;

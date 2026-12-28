@@ -24,6 +24,7 @@ const LITERAL_PASSES: usize = 3;
 
 pub(crate) fn check_bodies(cx: &mut Ctx) {
     super::lazy_std::plan(cx);
+    crate::late_count::stage(1);
     super::added_bodies::check_bodies_from(cx, 0);
     crate::timings::pass("expansive_types::check_early", || {
         crate::expansive_types::check_early(cx)
@@ -40,7 +41,9 @@ pub(crate) fn finish_bodies(cx: &mut Ctx, from: u32) {
     crate::view_refusal::early_fills::decide(cx);
     // What the checked code refers to of the standard library's deferred definitions.
     super::recheck::once_done::check_left(cx);
+    crate::late_count::stage(2);
     super::lazy_std::reach(cx);
+    crate::late_count::stage(3);
     super::returns::check_deferred(cx);
     static_copy_uses(cx);
     super::once_errors::report_dropped(cx);

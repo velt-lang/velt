@@ -111,6 +111,7 @@ pub(crate) fn collect_generated(cx: &mut Ctx, ms: &[usize]) -> ItemDefs {
 }
 
 pub(crate) fn collect(cx: &mut Ctx) -> ItemDefs {
+    crate::late_count::stage(0);
     let mut items = ItemDefs::new();
     declare::declare_all(cx, &mut items);
     // Before any type is resolved: `any | null` is `any` (crate::unions).

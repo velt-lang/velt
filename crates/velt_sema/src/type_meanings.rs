@@ -156,6 +156,7 @@ impl Ctx<'_> {
     /// a variable) does not hide a type of the same name further out, as in TypeScript; when no
     /// type is found the innermost value is the answer, for the error.
     pub fn lookup_type_item_at(&self, module: usize, name: &str, at: Span) -> Option<Item> {
+        crate::late_count::named(self, module, name);
         let file = self.modules[module].file;
         let mut nested: Vec<_> = (self.nested.iter())
             .filter(|n| n.module == module && n.name == name && at.file == file)
