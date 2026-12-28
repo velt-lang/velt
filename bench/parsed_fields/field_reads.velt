@@ -1,0 +1,85 @@
+// Reads of a field of parsed objects held as their type, through views of them (a field of the type
+// is written, so the casts are views). `mode` is what the objects have in common: "same" has the
+// keys in one order, "turns" in two that take turns, "missing" lacks the field, "text" reads a
+// string, "null" a field that may be null, "far" has the field behind nine others, and "shared"
+// reads under an RwLock, as several threads may.
+// Run: velt run field_reads.velt -- <mode> <rounds>
+type Row = { id: number; n: number; text: string; left?: number; or: number | null };
+
+const COUNT = 1000;
+
+function rowText(mode: string, i: number): string {
+  const n = i % 7;
+  if (mode === "turns" && i % 2 === 1) {
+    return `{"text":"t","or":${n},"n":${n},"id":${i}}`;
+  }
+  const front = mode === "far" ? `"a":1,"b":1,"c":1,"d":1,"e":1,"f":1,"g":1,"h":1,"i":1,` : "";
+  return `{${front}"id":${i},"n":${n},"or":${i % 2 === 0 ? "null" : n},"text":"t"}`;
+}
+
+class Table {
+  rows: Row[] = [];
+}
+
+function filled(mode: string): Table {
+  const texts: string[] = [];
+  for (let i = 0; i < COUNT; i++) {
+    texts.push(rowText(mode, i));
+  }
+  const parsed: any = JSON.parse(`[${texts.join(",")}]`);
+  const t = new Table();
+  for (let i = 0; i < COUNT; i++) {
+    t.rows.push(parsed[i] as Row);
+  }
+  t.rows[0].n = 7;
+  return t;
+}
+
+function numbers(t: Table): number {
+  let sum = 0;
+  for (const r of t.rows) {
+    sum += r.n;
+  }
+  return sum;
+}
+
+function texts(t: Table): number {
+  let sum = 0;
+  for (const r of t.rows) {
+    sum += r.text.length;
+  }
+  return sum;
+}
+
+function missing(t: Table): number {
+  let sum = 0;
+  for (const r of t.rows) {
+    sum += r.left === undefined ? 1 : 2;
+  }
+  return sum;
+}
+
+function nulls(t: Table): number {
+  let sum = 0;
+  for (const r of t.rows) {
+    sum += r.or ?? 1;
+  }
+  return sum;
+}
+
+const mode = process.argv[2] ?? "same";
+const rounds = Number(process.argv[3] ?? "200");
+let all = 0;
+if (mode === "shared") {
+  const table = new RwLock(filled(mode));
+  for (let k = 0; k < rounds; k++) {
+    all += table.read(numbers);
+  }
+} else {
+  const table = filled(mode);
+  const read = mode === "text" ? texts : mode === "missing" ? missing : mode === "null" ? nulls : numbers;
+  for (let k = 0; k < rounds; k++) {
+    all += read(table);
+  }
+}
+console.log(all);
