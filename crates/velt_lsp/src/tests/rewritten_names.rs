@@ -146,7 +146,7 @@ fn words(src: &str, name: &str) -> Vec<(u32, u32)> {
 /// stands its references are all the places it stands, and a rename changes these.
 #[test]
 fn a_name_is_one_wherever_it_stands() {
-    let programs: [(&str, &[&str]); 9] = [
+    let programs: [(&str, &[&str]); 10] = [
         (
             "type Tree = { kids: Tree[]; size: number };
 function total(tree: Tree): number { let sum = tree.size; for (const kid of tree.kids) { sum += total(kid); } return sum; }
@@ -206,6 +206,13 @@ function main() { console.log(right, left, start); }
 }
 ",
             &["one", "two", "three", "others", "four", "five", "at", "item"],
+        ),
+        (
+            "const given: { grow?: (n: number) => number } = {};
+const { grow = (count: number) => { const more = count + 1; return more; } } = given;
+function main() { console.log(grow(1)); }
+",
+            &["given", "count", "more"],
         ),
         (
             "const same = <T>(item: T): T => item;

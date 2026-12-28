@@ -231,7 +231,7 @@ fn forget_hidden(cx: &mut Ctx) {
         .map(|(i, s)| (s, i))
         .collect();
     let shown = |at: Option<Span>, t: &Target| match (t, at.and_then(|at| names.get(&at))) {
-        (Target::Local(l), name) => name.is_none() && !inside(l.decl),
+        (Target::Local(l), name) => name.is_none() && !names.contains_key(&l.decl),
         (Target::Def(d), None) => patterns.iter().all(|(i, _)| *i != d.0 as usize),
         (Target::Def(d), Some(name)) => *name == d.0 as usize,
         (_, name) => name.is_none(),
