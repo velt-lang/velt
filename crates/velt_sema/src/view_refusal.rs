@@ -148,10 +148,8 @@ impl Ctx<'_> {
         let mut widened = more_than(&assumed.widened, unfit);
         self.keep_literal_names(&mut widened);
         let roomier = !widened.is_empty();
-        let tests = match roomier {
-            true => vec![],
-            false => more_than(&assumed.view_tests, self.tested_writes()),
-        };
+        let tests = self.tested_writes(&widened);
+        let tests = more_than(&assumed.view_tests, tests);
         if views_on && all && !accepted.is_empty() && !extends && tests.is_empty() && !roomier {
             classes = early::take_unasked(self, assumed, classes);
         }
@@ -224,9 +222,9 @@ impl Ctx<'_> {
         #[cfg(debug_assertions)]
         if crate::check_work::views_compared() {
             let before = self.object_impls.views.clone();
-            let every = self.find_accepted(true);
+            let every = self.with_types_kept(|cx| cx.find_accepted(true));
             let after = std::mem::replace(&mut self.object_impls.views, before);
-            let found = self.find_accepted(false);
+            let found = self.with_types_kept(|cx| cx.find_accepted(false));
             // Their order says nothing: a pair two casts make may be found at the later one.
             let told = |found: &Accepted, v: &crate::object_view_demand::Views| {
                 let (mut pairs, all, mut extended) = found.clone();
@@ -246,7 +244,7 @@ impl Ctx<'_> {
             );
             return found;
         }
-        self.find_accepted(false)
+        self.with_types_kept(|cx| cx.find_accepted(false))
     }
 
     /// [`Self::accepted_views`]; `every`: with a look at each pair, not those of the [`Index`] alone.
