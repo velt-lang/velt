@@ -36,7 +36,30 @@ pub(crate) struct Slots<T> {
     /// Whether each slot is filled; empty when every slot is (a table built in memory, as all
     /// but a unit's decoded on demand are: its reads test this vector's length, not a flag).
     ready: Vec<Cell<bool>>,
+    /// The slots that were written, each once, while it is there ([`Slots::note_writes`]). Every
+    /// way to a slot's value to write ([`Slots::get_mut`], [`Slots::put`], [`Slots::all_mut`])
+    /// notes it; a slot filled on first read ([`Slots::set`]) is no write.
+    wrote: Option<Box<Wrote>>,
     _owns: PhantomData<T>,
+}
+
+/// Which slots were written ([`Slots::note_writes`]).
+#[derive(Clone, Default)]
+struct Wrote {
+    list: Vec<u32>,
+    /// Whether each slot is in the list; those past its end are not.
+    seen: Vec<bool>,
+}
+
+impl Wrote {
+    fn note(&mut self, i: usize) {
+        if self.seen.len() <= i {
+            self.seen.resize(i + 1, false);
+        }
+        if !std::mem::replace(&mut self.seen[i], true) {
+            self.list.push(i as u32);
+        }
+    }
 }
 
 /// Drops the filled slots of a [`Slots`] and frees its allocation.
@@ -97,6 +120,7 @@ impl<T> Slots<T> {
             }),
             ready,
             free,
+            wrote: None,
             _owns: PhantomData,
         }
     }
@@ -111,7 +135,9 @@ impl<T> Slots<T> {
 
     /// `n` empty slots.
     pub(crate) fn empty(n: usize) -> Self {
-        let v = (0..n).map(|_| MaybeUninit::uninit()).collect();
+        let mut v = Vec::with_capacity(n);
+        // SAFETY: a `MaybeUninit` needs no initialization (and no page of it is touched here).
+        unsafe { v.set_len(n) };
         Slots::from_vec(v, (0..n).map(|_| Cell::new(false)).collect())
     }
 
@@ -170,9 +196,42 @@ impl<T> Slots<T> {
         }
     }
 
+    /// From now on the slots written are listed ([`Slots::wrote`]).
+    pub(crate) fn note_writes(&mut self) {
+        self.wrote = Some(Box::default());
+    }
+
+    /// The slots written since [`Slots::note_writes`], each once; the pushed ones are not in it.
+    pub(crate) fn wrote(&self) -> &[u32] {
+        self.wrote.as_ref().map_or(&[], |w| &w.list)
+    }
+
+    /// Writes `x` to slot `i`, filled or not.
+    ///
+    /// # Safety
+    ///
+    /// As [`Slots::set`]'s: `x` is valid for the type these slots were made with.
+    pub(crate) unsafe fn put(&mut self, i: usize, x: T) {
+        match self.get_mut(i) {
+            Some(slot) => *slot = x,
+            None => {
+                // SAFETY: the caller's promise.
+                unsafe { self.set(i, x) };
+                if let Some(w) = &mut self.wrote {
+                    w.note(i);
+                }
+            }
+        }
+    }
+
     /// Slot `i` to write, when it is filled.
     pub(crate) fn get_mut(&mut self, i: usize) -> Option<&mut T> {
         assert!(i < self.len, "ICE: definition {i} past the table's end");
+        if self.wrote.is_some() && self.filled(i) {
+            if let Some(w) = &mut self.wrote {
+                w.note(i);
+            }
+        }
         // SAFETY: as in `get`, with `&mut self`.
         self.filled(i)
             .then(|| unsafe { (*self.ptr.as_ptr().add(i)).assume_init_mut() })
@@ -197,12 +256,38 @@ impl<T> Slots<T> {
         self.sync();
     }
 
+    /// Moves every filled slot of `over` (as long as this or longer) here; those past the end are
+    /// added.
+    pub(crate) fn take_over(&mut self, over: Slots<T>) {
+        let me = std::mem::ManuallyDrop::new(over);
+        for i in 0..me.len {
+            if !me.filled(i) {
+                continue;
+            }
+            // SAFETY: a filled slot, read once: `me` drops none of them.
+            let x = unsafe { (*me.ptr.as_ptr().add(i)).assume_init_read() };
+            if i >= self.len {
+                self.push(x);
+            } else {
+                // SAFETY: a value of a table made for the same type.
+                unsafe { self.put(i, x) };
+            }
+        }
+        // SAFETY: the allocation's own parts, whose slots are moved out; the flags are `me`'s own.
+        drop(unsafe { Vec::from_raw_parts(me.ptr.as_ptr(), 0, me.cap) });
+        // SAFETY: `me` is not dropped, so its flags and its list are freed here alone.
+        drop(unsafe { (std::ptr::read(&me.ready), std::ptr::read(&me.wrote)) });
+    }
+
     /// Every slot to write, when all are filled (panics otherwise).
     pub(crate) fn all_mut(&mut self) -> &mut [T] {
         assert!(
             self.ready.iter().all(Cell::get),
             "ICE: a definition table written whole with entries not decoded"
         );
+        if let Some(w) = &mut self.wrote {
+            (0..self.len).for_each(|i| w.note(i));
+        }
         // SAFETY: every slot is initialized, `MaybeUninit<T>` has `T`'s layout, and `&mut self`.
         unsafe { std::slice::from_raw_parts_mut(self.ptr.as_ptr().cast::<T>(), self.len) }
     }
@@ -215,8 +300,8 @@ impl<T> Slots<T> {
         );
         let (ptr, len, cap) = (self.ptr.as_ptr(), self.len, self.cap);
         let mut me = std::mem::ManuallyDrop::new(self);
-        // The flags are freed here; the slots go to the vector.
-        drop(std::mem::take(&mut me.ready));
+        // The flags and the list are freed here; the slots go to the vector.
+        drop((std::mem::take(&mut me.ready), me.wrote.take()));
         // SAFETY: every slot is initialized, and `MaybeUninit<T>` has `T`'s layout.
         unsafe { Vec::from_raw_parts(ptr.cast::<T>(), len, cap) }
     }
@@ -231,7 +316,9 @@ impl<T: Clone> Clone for Slots<T> {
                 None => MaybeUninit::uninit(),
             });
         }
-        Slots::from_vec(v, self.ready.clone())
+        let mut s = Slots::from_vec(v, self.ready.clone());
+        s.wrote = self.wrote.clone();
+        s
     }
 }
 
@@ -299,5 +386,28 @@ mod tests {
         assert!(!l.full());
         assert!(l.get(0).is_none());
         assert_eq!(l.get(1).map(String::as_str), Some("y"));
+    }
+
+    #[test]
+    fn slots_taken_over_are_moved_once() {
+        let mut base: Slots<std::rc::Rc<str>> = ["a", "b"].into_iter().map(Into::into).collect();
+        let mut over: Slots<std::rc::Rc<str>> = Slots::empty(2);
+        let b: std::rc::Rc<str> = "B".into();
+        // SAFETY: an owned value of the slots' type.
+        unsafe { over.set(1, b.clone()) };
+        over.push("c".into());
+        base.take_over(over);
+        assert_eq!(
+            std::rc::Rc::strong_count(&b),
+            2,
+            "moved, not copied or dropped"
+        );
+        assert_eq!(base.len(), 3);
+        assert_eq!(
+            (0..3).map(|i| &**base.get(i).unwrap()).collect::<String>(),
+            "aBc"
+        );
+        drop(base);
+        assert_eq!(std::rc::Rc::strong_count(&b), 1);
     }
 }
