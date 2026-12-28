@@ -285,10 +285,9 @@ fn report(cx: &mut Ctx, d: Diagnostic) {
 /// no program's modules may change, leaves them out too (none of std's other modules loads this
 /// one): a program that has it raises what they throw (`std_callers`).
 fn operators_left_out(cx: &Ctx) -> Option<usize> {
-    use crate::units::Stage;
     let ops = crate::collect::exports::std_module(cx, velt_common::std_module!(ops_operators))?;
     let extra = cx.modules.get(ops).is_some_and(|m| m.extra);
-    (cx.units_stage == Stage::Std || extra).then_some(ops)
+    (cx.makes_unit() || extra).then_some(ops)
 }
 
 /// The methods whose groups are left out ([`operators_left_out`]): what they throw is still a

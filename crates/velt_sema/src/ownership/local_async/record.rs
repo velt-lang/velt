@@ -65,7 +65,7 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
     // Of the closures only lowering reads it; a plain check keeps no more than std's unit. The
     // `clone()`s below then don't see what a closure in a field changes: of theirs the check itself
     // reads `RegExp`'s alone (`ownership/many.rs`), which holds no closure.
-    let read = crate::body::lazy_std::lowers(cx) || cx.units_stage == crate::units::Stage::Std;
+    let read = crate::body::lazy_std::lowers(cx) || cx.makes_unit();
     let closures: Vec<DefId> = (base..cx.defs.len() as u32)
         .filter(|_| read)
         .map(DefId)

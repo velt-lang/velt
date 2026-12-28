@@ -180,7 +180,7 @@ pub(super) fn take_unasked(
 /// "no views" more, and must come out as they do without.
 pub(crate) fn decide(cx: &mut Ctx) {
     let views = &cx.object_impls.views;
-    let std = cx.units_stage == crate::units::Stage::Std;
+    let std = cx.makes_unit();
     if std || views.refused || !views.asked() || cx.any.is_none() || off() {
         return;
     }

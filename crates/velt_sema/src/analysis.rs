@@ -34,7 +34,7 @@ pub(crate) fn analyze(
     }
     // std's unit alone has no root of its own (`crate::units`). Its aliases nothing used are
     // checked here, with its unit: a check from it then checks only the app's.
-    if cx.units_stage == units::Stage::Std {
+    if cx.makes_unit() {
         alias_expand::check_unused_aliases(cx);
         return None;
     }
@@ -151,7 +151,7 @@ fn generated_phase(cx: &mut ctx::Ctx) {
     // Code is generated for a program (`crate::units`): std's unit holds no generated module
     // (`generating::install` adds the ones the driver hands in to the app's copies), so it does not depend
     // on the check's generator; the app's stage generates for std's demands too.
-    if cx.units_stage == units::Stage::Std {
+    if cx.makes_unit() {
         return;
     }
     timings::pass("generated::phase", || generated::phase::run(cx));
