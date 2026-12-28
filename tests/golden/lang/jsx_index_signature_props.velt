@@ -1,0 +1,61 @@
+// check: no leaks
+// A component whose props have named members and any other key (`{ id: string; [k: string]: any }`)
+// gets each attribute, written or spread, and the keys a spread object has that no type names, in
+// JavaScript's order; in a program with a `Proxy` too.
+import { renderToStringSync, type Child } from "velt/jsx";
+
+type Open = { id: string; tone?: string; [k: string]: any };
+type At = { id: string };
+
+function show(e: JSX.Element): void {
+  console.log(renderToStringSync(e).replaceAll("&quot;", "'"));
+}
+
+function Row(p: Open): JSX.Element {
+  return <b>{`${p.id} ${p.tone} ${Object.keys(p).join()} ${JSON.stringify(p)}`}</b>;
+}
+
+function Box(p: { title: string; children?: Child; [k: string]: any }): JSX.Element {
+  return <div class={p.title}>{p.children}</div>;
+}
+
+function Texts(p: { [k: string]: string } & { id: string }): JSX.Element {
+  const { id, ...rest } = p;
+  return <i>{`${id} ${JSON.stringify(rest)}`}</i>;
+}
+
+const Call = ({ id, onRun, ...rest }: { id: string; onRun: (n: number) => number; [k: string]: any }): JSX.Element => (
+  <u>{`${id} ${onRun(2)} ${Object.keys(rest).join()}`}</u>
+);
+
+const at: At = { id: "i" };
+const more = { title: "t", id: "m", n: 1 } as any as At;
+
+show(<Row id="written" title="t" data-x="1" on />);
+show(<Row {...at} />);
+show(<Row {...at} tone="after" id="last" />);
+show(<Row tone="before" {...more} />);
+show(<Row key="k" {...more} {...{ id: "two", extra: [1] }} />);
+show(<Box title="one">text</Box>);
+show(
+  <Box title="many" lang="en">
+    text
+    <b>bold</b>
+    {1 + 1}
+  </Box>,
+);
+show(<Texts id="s" a="1" {...{ b: "2" }} />);
+show(<Call id="c" onRun={(n) => n + 1} {...{ z: 1 }} y={2} />);
+
+function inside(title: string): void {
+  const seen = Object.assign({}, { title } as object, { id: "f" }) as any as At;
+  show(<Row {...seen} />);
+}
+inside("in a function");
+
+const proxied = new Proxy({ id: "p", title: "behind" } as any, {
+  get(t: any, k: any) {
+    return k === "title" ? "trap" : t[k];
+  },
+}) as At;
+show(<Row {...proxied} />);

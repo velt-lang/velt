@@ -23,6 +23,9 @@
 //!
 //! `const { id, ...rest } = x` is such a spread too (`object_rest.rs`), of the keys the pattern
 //! didn't take: as in JavaScript, no trap runs for a key it took (`SpreadRead::taken`).
+//!
+//! A host element has the keys `x`'s type lacks too (`jsx/open_spread.rs`): there the list the traps
+//! gave is a variable of its own, `<listed>` (`SpreadRead::wants_entries`).
 
 #[path = "spread_class.rs"]
 mod spread_class;
@@ -30,6 +33,7 @@ mod spread_class;
 use velt_common::Span;
 
 use super::spread::Src;
+use crate::body::object_rest::ReadEntries;
 use crate::body::places::set_place_mode;
 use crate::body::FnCx;
 use crate::hir::{self, ExprKind as H, Intrinsic, TyId, UseMode};
@@ -93,8 +97,21 @@ impl FnCx<'_, '_> {
         span: Span,
         lets: &mut Vec<hir::Stmt>,
     ) -> Option<ProxyRead> {
-        let fields = self.read_entries(x, Some(&names), span)?;
-        let proxy = self.is_proxy(x, there, span);
+        let mut fields = self.read_entries(x, Some(&names), span)?;
+        let mut proxy = self.is_proxy(x, there, span);
+        if self.spread_read.wants_entries {
+            // Read once, for the object and for the keys that has no room for.
+            proxy = self.temp("<proxy>", proxy, lets);
+            set_place_mode(&mut proxy, UseMode::Copy);
+            let none = self.mk(H::ArrayLit(vec![]), fields.ty, span);
+            let list = self.spread_if(proxy.clone(), fields, none, span);
+            fields = self.temp("<listed>", list, lets);
+            self.spread_read.entries = Some(ReadEntries {
+                proxy: proxy.clone(),
+                list: fields.clone(),
+                fields: names.len(),
+            });
+        }
         let copy = self.intrinsic(Intrinsic::AnyTo, vec![fields], x.ty, span);
         let source = match &x.kind {
             // Told missing by the source itself.
@@ -213,7 +230,15 @@ impl FnCx<'_, '_> {
         set_place_mode(&mut proxy, UseMode::Copy);
         let entries = self.only_if(&proxy, read, span);
         let entries = self.temp("<entries>", entries, lets);
-        Some(ProxySource { proxy, entries })
+        let source = ProxySource { proxy, entries };
+        if self.spread_read.wants_entries {
+            self.spread_read.entries = Some(ReadEntries {
+                proxy: source.proxy.clone(),
+                list: self.entry_list(&source, span),
+                fields: 0,
+            });
+        }
+        Some(source)
     }
 
     /// `cond ? v : undefined`.

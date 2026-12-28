@@ -2,7 +2,7 @@
 // A host element has the keys that a spread object's type lacks in a program with a `Proxy` too,
 // where a cast sees the object itself: made in a function, a method, an arrow or an async function,
 // given as a parameter or a result, cast twice, assigned again, and written through the cast. A proxy
-// gives what its traps do.
+// gives what its traps do, which run once.
 import { renderToStringSync } from "velt/jsx";
 
 type At = { id: string };
@@ -81,4 +81,4 @@ const proxied = new Proxy({ title: "behind", id: "p", hidden: "h" } as any, {
 function through(at: At): string {
   return show(<p {...at} />);
 }
-console.log(through(proxied), log.includes("title"));
+console.log(through(proxied), log.join());

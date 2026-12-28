@@ -86,6 +86,9 @@ macro_rules! with_object_hooks {
             proxy_spread_fields => lang_hooks_proxy_spread, "proxySpreadFields", sig((move any, &string, &string) -> [any]);
             /// The same where a trap's error has nowhere to go.
             proxy_spread_fields_uncaught => lang_hooks_proxy_spread, "proxySpreadFieldsUncaught", sig((move any, &string, &string) -> [any]);
+            /// The entries behind the first of `proxySpreadFields`'s list, as pairs, for a host element's
+            /// attributes (`velt_sema` `jsx/open_spread.rs`).
+            proxy_spread_rest => lang_hooks_proxy_spread, "proxySpreadRest", sig((&[any], f64) -> [tuple(string, any)]);
             /// The order of those entries, as a key order word of the names given.
             proxy_spread_order => lang_hooks_proxy_spread, "proxySpreadOrder", sig((&[any], &[string]) -> u64);
 

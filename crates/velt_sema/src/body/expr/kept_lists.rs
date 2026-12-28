@@ -79,7 +79,7 @@ pub(crate) struct KeptList {
     span: Span,
     filled: bool,
     /// For a spread into a host element (`super::jsx::open_spread`): only for a type whose objects the
-    /// program's own code gives other keys or that may stand for another object, and empty else.
+    /// program's own code gives other keys, and empty else.
     spread: bool,
 }
 
@@ -434,12 +434,9 @@ fn to_fill(cx: &mut Ctx) -> Vec<usize> {
         true => crate::body::lazy_std::own_keepers(cx),
         false => Default::default(),
     };
-    // A spread's where an object may stand for another: a proxy, or a view, which any cast makes in a
-    // program that makes proxies.
-    let stands = cx.sees_through_objects();
     let keeps = |d: DefId, spread: bool| {
         let keepers = if spread { &own } else { &keepers };
-        (if spread { stands } else { proxies })
+        proxies && !spread
             || keepers.contains(&d)
             || crate::extra_keys::twin_of(cx, d).is_some_and(|t| keepers.contains(&t))
     };

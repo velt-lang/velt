@@ -73,7 +73,9 @@ impl FnCx<'_, '_> {
         for a in el.attrs.iter().filter(|a| !is_key(a)) {
             match a {
                 ast::JsxAttr::Spread { expr, span } => {
+                    self.spread_read.wants_entries = true;
                     let fields = self.spread_source(expr, lets);
+                    self.spread_read.wants_entries = false;
                     let names = fields.iter().map(|f| f.0.clone()).collect();
                     self.open_spread(names, open, lets);
                     for (name, h, _) in fields {

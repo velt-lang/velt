@@ -20,6 +20,9 @@ use crate::body::FnCx;
 use crate::hir::{self, DefId, TyId};
 use crate::ide::record::Target;
 
+#[path = "record_props.rs"]
+mod record_props;
+
 /// The props being built.
 struct Filled {
     /// Field types, mentioning the component's type parameters (`slots`).
@@ -48,6 +51,25 @@ struct Filled {
     common: Option<(DefId, Vec<CommonField>)>,
     /// The attributes that matched only `common`, in source order.
     extra: Vec<Extra>,
+}
+
+impl Filled {
+    /// Props without fields: only for the attributes of `common`.
+    fn provided(common: Option<(DefId, Vec<CommonField>)>) -> Filled {
+        Filled {
+            fields: vec![],
+            values: vec![],
+            seq: vec![],
+            staged: vec![],
+            given: vec![],
+            plan: vec![],
+            lost: vec![],
+            written: vec![],
+            slots: vec![],
+            common,
+            extra: vec![],
+        }
+    }
 }
 
 /// A field of `JSX.IntrinsicAttributes`.
@@ -114,6 +136,9 @@ impl FnCx<'_, '_> {
         lets: &mut Vec<hir::Stmt>,
     ) -> Option<ElementProps> {
         let name_span = el.name.as_ref().map_or(el.span, |n| n.span());
+        if self.cx.record_view(c.props).is_some() {
+            return self.record_props(p, el, c, name_span, lets);
+        }
         let Some((d, fields)) = self.object_fields(c.props) else {
             let shown = self.cx.display(c.props);
             self.cx.err(

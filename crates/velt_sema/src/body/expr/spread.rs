@@ -272,8 +272,12 @@ impl FnCx<'_, '_> {
         let called = self.getters_called(e);
         let e = called.as_ref().unwrap_or(e);
         let hint = hint.or_else(|| self.cond_spread_hint(e));
+        // (Not for a spread within `e`.)
+        let wants_entries = std::mem::take(&mut self.spread_read.wants_entries);
         let h = self.expr(e, hint, Want::Borrow);
         self.spread_read.base = None;
+        self.spread_read.entries = None;
+        self.spread_read.wants_entries = wants_entries;
         let h = self.held_to_first(h);
         let h = self.partial_own(h);
         if !record_ok && self.record_args(h.ty).is_some() {

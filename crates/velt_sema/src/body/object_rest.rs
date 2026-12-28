@@ -39,6 +39,22 @@ pub(crate) struct SpreadRead {
     pub fieldless: Option<hir::Expr>,
     /// The source just read, to read again, and what says that it is there where it may be missing.
     pub base: Option<(hir::Expr, Option<hir::Expr>)>,
+    /// The source read next is wanted with all it gives, the keys its type lacks too (a host element's
+    /// attributes): where it is a proxy or a view, its entries are kept in a variable.
+    pub wants_entries: bool,
+    /// Those of the source just read.
+    pub entries: Option<ReadEntries>,
+}
+
+/// The entries of a spread's source that may be a proxy or a view (`expr/spread_proxy.rs`).
+#[derive(Clone)]
+pub(crate) struct ReadEntries {
+    /// Whether it is one.
+    pub proxy: hir::Expr,
+    /// The list, if so: std's `proxySpreadFields`, or `proxySpread` for a class instance.
+    pub list: hir::Expr,
+    /// How many fields the first has before the entries.
+    pub fields: usize,
 }
 
 /// Does `p` contain an object pattern with `...rest`?

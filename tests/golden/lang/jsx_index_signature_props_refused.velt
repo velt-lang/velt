@@ -1,0 +1,13 @@
+// What a component's props with an index signature can't take is an error, as in an object literal.
+type Texts = { id: string; [k: string]: string };
+
+function Row(p: Texts): JSX.Element {
+  return <b>{p.id}</b>;
+}
+
+const n = { count: 1 };
+console.log(<Row />);
+console.log(<Row id={1} />);
+console.log(<Row id="a" size={2} />);
+console.log(<Row id="a" {...n} />);
+console.log(<Row id="a" id="b" />);
