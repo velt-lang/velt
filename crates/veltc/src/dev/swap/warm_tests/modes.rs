@@ -1,0 +1,171 @@
+//! The mode inference of a reload, asked of the edited functions alone (velt_sema `ownership/again.rs`).
+//! `Differential` compares each version with a cold build; a debug compiler compares the answers
+//! themselves with those over the whole program (`kept_rules.rs`).
+
+use super::differential::{Differential, Reload};
+
+/// Why the last reload of `d` asked the whole program; `None`: it didn't.
+fn over_all(d: &Differential) -> Option<String> {
+    d.kept.as_ref().expect("kept").over_the_whole_program()
+}
+
+/// Each of `edits`, made of `src` alone, reloaded from the check of `src`: why it asked the whole
+/// program, where it did.
+fn asked(src: &str, edits: &[(&str, &str)]) -> Vec<Option<String>> {
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    (edits.iter())
+        .map(|(from, to)| {
+            assert!(src.contains(from), "{from}");
+            let out = d.reload(&[("main.velt", &src.replacen(from, to, 1))]);
+            assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+            over_all(&d)
+        })
+        .collect()
+}
+
+/// Each of `edits`, made of `src` alone, from a check of its own: warm, or built anew because it
+/// changes how a function that wasn't edited takes what it is given. (Either way the answers were made,
+/// and in a debug compiler compared.)
+fn followed(src: &str, edits: &[(&str, &str)]) {
+    for (from, to) in edits {
+        assert!(src.contains(from), "{from}");
+        let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+        match d.reload(&[("main.velt", &src.replacen(from, to, 1))]) {
+            Reload::Warm => assert_eq!(over_all(&d), None, "{to}"),
+            Reload::Refused(why) => assert!(why.starts_with("the edit changes "), "{to}: {why}"),
+        }
+    }
+}
+
+/// `total` reads its list and `change` writes its own; `twice`, `outer` and `main` go by them.
+const CALLS: &str = "function total(xs: number[]): number {
+  let sum = 0;
+  for (const x of xs) sum += x;
+  return sum;
+}
+function change(xs: number[]): number {
+  xs.push(4);
+  return xs.length;
+}
+function twice(xs: number[]): number { return total(xs) + total(xs); }
+function outer(xs: number[]): number { return twice(xs) + 1; }
+function apart(n: number): number { return n * 2; }
+function main() {
+  const xs = [1, 2, 3];
+  console.log(outer(xs), change(xs), total(xs), apart(xs.length), xs.length);
+}
+";
+
+#[test]
+fn an_edit_that_changes_no_answer_asks_nobody_else() {
+    let edits = [
+        ("return n * 2", "return n * 2 + n"),
+        ("return sum;", "if (sum > 99) return 99; return sum;"),
+        ("xs.push(4);", "xs.push(4); xs.push(5);"),
+        ("let sum = 0;", "let sum = 0; sum += xs.length;"),
+    ];
+    assert_eq!(asked(CALLS, &edits), vec![None; edits.len()]);
+}
+
+/// A parameter that is changed now, and one that no longer is: what calls the function, and what
+/// calls that, follows, in both directions.
+#[test]
+fn an_answer_that_changes_reaches_those_that_go_by_it() {
+    let edits = [
+        ("let sum = 0;", "let sum = 0; xs.push(7);"),
+        ("xs.push(4);", "console.log(xs.length);"),
+        ("let sum = 0;", "let sum = 0; xs = [1];"),
+    ];
+    followed(CALLS, &edits);
+}
+
+/// The edits one after another: each is of the kept check, whatever was edited between.
+#[test]
+fn answers_come_and_go_over_a_series() {
+    let mut d = Differential::start(&[("main.velt", CALLS)]).expect("the program builds");
+    let mut now = CALLS.to_string();
+    let steps = [
+        ("return sum;", "if (sum > 99) return 99; return sum;"),
+        ("xs.push(4);", "xs.push(4); xs.push(5);"),
+        ("return n * 2", "return n * 3 + n"),
+        ("if (sum > 99) return 99; return sum;", "return sum;"),
+        ("xs.push(4); xs.push(5);", "xs.push(4);"),
+        ("return n * 3 + n", "return n * 2"),
+    ];
+    for (from, to) in steps {
+        now = now.replacen(from, to, 1);
+        let out = d.reload(&[("main.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        assert_eq!(over_all(&d), None, "{to}");
+    }
+}
+
+/// Closures: what one changes of what it captured, and one kept or not.
+#[test]
+fn closures_are_asked_with_the_function_that_makes_them() {
+    let src =
+        "function each(xs: number[], f: (n: number) => void): void { for (const x of xs) f(x); }
+function count(xs: number[]): number {
+  let n = 0;
+  const seen: number[] = [];
+  each(xs, (x) => { n += x; });
+  return n + seen.length;
+}
+function main() { const xs = [1, 2]; console.log(count(xs), xs.length); }
+";
+    let edits = [
+        ("n += x;", "n += x; seen.push(x);"),
+        ("n += x;", "n -= x;"),
+        ("n += x;", "n = x;"),
+        // It makes no closure any more.
+        ("each(xs, (x) => { n += x; });", "n += xs.length;"),
+        (
+            "for (const x of xs) f(x);",
+            "for (const x of xs) { f(x); f(x); }",
+        ),
+    ];
+    followed(src, &edits);
+}
+
+/// Where another function may hold up an edited one's answer, or be raised by it, the whole program
+/// is asked.
+#[test]
+fn circles_and_shared_slots_are_asked_as_a_whole() {
+    let circle = "function even(xs: number[], n: number): boolean { return n === 0 ? true : odd(xs, n - 1); }
+function odd(xs: number[], n: number): boolean { return n === 0 ? false : even(xs, n - 1); }
+function main() { const xs = [1]; console.log(even(xs, 4), xs.length); }
+";
+    let why = asked(
+        circle,
+        &[("return n === 0 ? true", "n -= 0; return n === 0 ? true")],
+    );
+    assert_eq!(why, [Some("a circle of calls".into())]);
+    let slot = "class Shape { size(xs: number[]): number { return xs.length; } }
+class Square extends Shape { override size(xs: number[]): number { return xs.length * 2; } }
+function sized(s: Shape, xs: number[]): number { return s.size(xs); }
+function main() { const xs = [1]; console.log(sized(new Square(), xs), sized(new Shape(), xs), xs.length); }
+";
+    let edits = [("return xs.length * 2", "return xs.length * 3 + 1")];
+    assert_eq!(asked(slot, &edits), [None]);
+    followed(
+        slot,
+        &[("return xs.length * 2", "xs.push(1); return xs.length * 2")],
+    );
+}
+
+/// A function used as a value has its changed parameters lowered in the end (`finish.rs`); those that
+/// call it by its name go by what it had before.
+#[test]
+fn a_function_used_as_a_value_is_lowered_again() {
+    let src = "function fill(xs: number[]): number { xs.push(1); return xs.length; }
+function both(xs: number[]): number { return fill(xs) + 1; }
+function run(f: (xs: number[]) => number): number { return f([5]); }
+function main() { const xs = [1]; console.log(both(xs), run(fill), xs.length); }
+";
+    let edits = [
+        ("return fill(xs) + 1", "return fill(xs) + 2 + xs.length"),
+        ("xs.push(1); return", "xs.push(1); xs.push(2); return"),
+    ];
+    assert_eq!(asked(src, &edits), vec![None; edits.len()]);
+    followed(src, &[("xs.push(1); return", "return")]);
+}

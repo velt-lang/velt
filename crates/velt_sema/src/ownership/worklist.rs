@@ -134,7 +134,7 @@ impl Worklist {
 }
 
 /// The defs whose state patching and inferring `d`'s body reads, sorted and deduplicated.
-fn reads_of(cx: &mut Ctx, d: DefId) -> Vec<DefId> {
+pub(super) fn reads_of(cx: &mut Ctx, d: DefId) -> Vec<DefId> {
     let mut reads = vec![];
     with_body(cx, d, |cx, f| {
         visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| match &e.kind {
