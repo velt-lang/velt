@@ -7,6 +7,7 @@
 //! front end handles. Comparing source text is conservative: a comment or a blank line inside a
 //! body counts as a body edit, and one between definitions as another change.
 
+mod runs_once;
 mod users;
 
 use std::path::{Path, PathBuf};

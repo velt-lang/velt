@@ -309,12 +309,15 @@ follows, so on Linux and Apple platforms the next host starts together with the 
 request instead of after the answer: both builds run in parallel, and on `swapped` or `failed`
 the spare host is killed before it ran any user code. So is one whose report
 names a file that holds another text by then, or whose generators' own files are other ones by then (the
-code they wrote is no file, and not in the report otherwise). After a swap no spare starts: a second
+code they wrote is no file, and not in the report otherwise). After a swap a spare starts only for a save
+that changed what ran at the program's start: the statements of `main` or of a script, without the code of
+the functions written there (`edits/runs_once.rs`). The running host says so before it builds
+(`restarts`), where there is memory for two compilers, and decides as ever. For any other save a second
 front end beside the running host's only slows the swap down. The spare prints nothing about its
 build (`VELT_DEV_QUIET`; the running host reports the same build), and the supervisor tells its
 build report from a stale one by the peer's process id (`SO_PEERCRED`, `LOCAL_PEERPID`). Windows
-starts no spare: there a spare on every save made hot swaps about 4× slower and restarts no
-faster, because process creation and the on-access scan cost more than the overlap saves.
+starts one only when the running host expects a restart: a spare on every save after a restart made hot
+swaps about 4× slower there, because of process creation and the on-access scan.
 
 **Runtime audit**: the only stored code pointers are vtables and future headers, plus the drop
 glue kept with a value in flight (a join's or a spawned task's result), which matches a layout a

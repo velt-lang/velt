@@ -40,7 +40,7 @@ pub(crate) mod units_background;
 pub(crate) mod units_dir;
 pub(crate) mod units_key;
 mod units_lowering;
-mod units_memory;
+pub(crate) mod units_memory;
 mod units_net;
 mod units_pay;
 mod units_power;
