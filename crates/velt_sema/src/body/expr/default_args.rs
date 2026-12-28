@@ -279,7 +279,7 @@ impl FnCx<'_, '_> {
     /// Whether std's bodies, or those of the packages checked with it, are being checked by units,
     /// before any program exists (#3789).
     fn std_by_units(&self) -> bool {
-        self.cx.units && self.cx.in_first_unit(self.module)
+        self.cx.units && (self.cx.makes_unit() || self.cx.in_first_unit(self.module))
     }
 
     /// The argument of type `ty` at position `k` of the call at `call` (after spreads of a known

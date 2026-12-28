@@ -183,6 +183,7 @@ export async function addCommand(args: AddArgs): Promise<void> throws VpmError {
   const dep: Dependency =
     path == null ? { ...NO_FIELDS, simple: version } : { ...NO_FIELDS, version, path };
   const installed = await addDependency(root, name, dep, loc, how, format);
+  recordAdded(root, installed, loc, how);
   sayWarnings(installed);
   const what =
     version == null ? `path ${path}` : path == null ? version : `${version} (path ${path})`;
@@ -196,6 +197,21 @@ export function parseRemove(args: string[]): string throws UsageError {
     throw new UsageError("`velt remove` takes one package (e.g. `velt remove json`)");
   }
   return args[0];
+}
+
+/**
+ * Leaves the record of an install with a new dependency, for what works in the background after it. Not
+ * with a warning: some are for this command alone, and every command repeats a record's.
+ */
+function recordAdded(
+  root: string,
+  installed: Installed,
+  loc: Locations,
+  how: InstallOptions,
+): void throws VpmError {
+  if (installed.warnings.length == 0) {
+    writeRecord(root, installed, loc, how);
+  }
 }
 
 /** Takes a dependency out of the current package and installs. */
@@ -215,6 +231,7 @@ async function addArchive(
   how: InstallOptions,
 ): Promise<void> throws VpmError {
   const { name, spec, installed } = await addUrl(root, url, path, loc, how, format);
+  recordAdded(root, installed, loc, how);
   sayWarnings(installed);
   status("Adding", `\`${name}\` from ${spec.url}`);
   const strip = spec.strip == 0 ? "" : `, strip ${spec.strip}`;

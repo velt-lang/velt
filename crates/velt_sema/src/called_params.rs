@@ -18,7 +18,7 @@ impl Ctx<'_> {
     /// Is the parameter declared at `param` only called (module docs)?
     pub(crate) fn only_called(&mut self, param: Span) -> bool {
         // std's stage of a check by units: the program isn't there yet, and std's constants aren't kept.
-        if self.units_stage == crate::units::Stage::Std {
+        if self.makes_unit() {
             return false;
         }
         if self.for_fns.called.is_none() {

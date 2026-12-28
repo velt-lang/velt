@@ -152,7 +152,7 @@ impl<'m> Ctx<'m> {
     /// (`crate::units`) has no program: its context's root (module 0) is a std module, named
     /// as in any other check (passes know std's methods by their `std/` names).
     pub(crate) fn names_unqualified(&self, module: usize) -> bool {
-        module == self.root && self.units_stage != crate::units::Stage::Std
+        module == self.root && !self.makes_unit()
     }
 
     /// Fully qualified name of a module-level item.
@@ -171,6 +171,18 @@ impl Ctx<'_> {
         self.defs.freeze();
         self.info.freeze();
         self.def_spans.freeze();
+    }
+
+    /// Is this the check of a unit, before there is a program: std's own, or one of packages over std's
+    /// finished unit (`units::over`)? What it can't know of a program it leaves open or notes for the
+    /// program's check. In the second there is a finished unit below too, as in a program's
+    /// (`units::Stage::App`).
+    pub(crate) fn makes_unit(&self) -> bool {
+        match self.units_stage {
+            crate::units::Stage::Std => true,
+            crate::units::Stage::App => crate::units::over(),
+            crate::units::Stage::Both => false,
+        }
     }
 
     /// Is module `m` of the unit checked before the program's (`crate::units`): std's, and the
@@ -212,7 +224,7 @@ impl Ctx<'_> {
         notes: &[T],
         of: impl Fn(&Self, &T) -> Option<usize>,
     ) -> Vec<T> {
-        if self.units_stage != crate::units::Stage::Std {
+        if !self.makes_unit() {
             return vec![];
         }
         let package = |n: &&T| of(self, n).is_some_and(|m| !self.modules[m].is_std);
