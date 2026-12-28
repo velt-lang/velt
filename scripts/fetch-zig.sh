@@ -17,7 +17,15 @@ arch=$(uname -m)
 case "$(uname -s)" in
     Darwin) host="$arch-macos" ext=tar.xz exe=zig ;;
     Linux) host="$arch-linux" ext=tar.xz exe=zig ;;
-    *) host="$arch-windows" ext=zip exe=zig.exe ;;
+    *)
+        # The machine's own, as Windows keeps it: Git Bash is an x86_64 program on an arm64 machine too,
+        # and `uname -m` says so. The emulated zig stood still at its start there now and then (#7396).
+        machine=$(MSYS_NO_PATHCONV=1 reg query \
+            'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' \
+            /v PROCESSOR_ARCHITECTURE 2>/dev/null) || machine=
+        case "$machine" in *ARM64*) arch=aarch64 ;; esac
+        host="$arch-windows" ext=zip exe=zig.exe
+        ;;
 esac
 sha=$(sed -n "s/^ *\\[\"$host\", \"\\([0-9a-f]*\\)\"\\],\$/\\1/p" "$pins")
 if [ -z "$version" ] || [ -z "$sha" ]; then

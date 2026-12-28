@@ -20,7 +20,7 @@ use crate::body::lazy_std;
 use crate::ctx::Ctx;
 use crate::defs::{is_setter_key, DefInfo};
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic as I, Lit, TyId, TyKind};
-use crate::replaced_holders::implicit::Implicit;
+use crate::replaced_holders::implicit::{Implicit, Runs};
 use crate::units::kind;
 
 /// Written as text, and as JSON: bits of [`Hidden::writes`].
@@ -34,6 +34,9 @@ const TO_JSON: &str = "toJSON";
 /// What the hidden calls are found by, each part when it is first asked for.
 #[derive(Default)]
 pub(crate) struct Hidden {
+    /// By type: may code that is only lent a value of it end something the value holds
+    /// (`module_state::facts`)?
+    pub(crate) changes_lent: RefCell<FxHashMap<TyId, bool>>,
     /// The program's methods and accessors, by name.
     methods: OnceCell<FxHashMap<String, Vec<DefId>>>,
     implicit: OnceCell<Implicit>,
@@ -137,9 +140,9 @@ impl Hidden {
             }
             // What a weak map drops is not written.
             let im = (self.implicit).get_or_init(|| Implicit::new(cx, vec![]));
-            let hooks = im.hooks_reached(cx, of.ty);
+            let hooks = im.hooks_reached(cx, of.ty, Runs::InUse);
             let run = |d: &DefId| names.iter().any(|n| self.named(cx, n).contains(d));
-            out.extend(hooks.into_iter().filter(run).map(|d| (d, i)));
+            out.extend(hooks.iter().copied().filter(run).map(|d| (d, i)));
         }
         out.sort_by_key(|t| (t.0 .0, t.1));
         out.dedup();
