@@ -196,6 +196,14 @@ pub(super) fn held_members(cx: &mut Ctx) {
         members.extend(held.held.follow(cx, roots));
         roots = member_types(cx, &held.held.adts, &mut met);
     }
+    if cx.lazy.live.kinds & super::roots::HELD_BYTES == 0
+        && members.iter().any(|&t| {
+            matches!(cx.ty.kind(t), TyKind::Array(e)
+                if matches!(cx.ty.kind(*e), TyKind::Int(crate::hir::IntTy::U8)))
+        })
+    {
+        cx.lazy.live.kinds |= super::roots::HELD_BYTES;
+    }
     for t in held.dropped.follow(cx, types) {
         if (cx.class_of(t)).is_some_and(|(d, _)| class_methods::disposes(cx, d)) {
             members.push(t);
