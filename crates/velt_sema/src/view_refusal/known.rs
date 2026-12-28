@@ -45,6 +45,8 @@ pub(super) struct Known {
     written: FxHashMap<TyId, FxHashMap<String, bool>>,
     /// What the program's casts add to its objects ([`Known::added`]).
     pub(super) elsewhere: Elsewhere,
+    /// The object types that a view gives what an object holds as `any` ([`Ctx::held_as_any`]).
+    pub(super) held_as_any: FxHashSet<TyId>,
 }
 
 /// The fields of an object type as a view sees them: name, type, whether optional.
@@ -69,6 +71,7 @@ impl Known {
             fields: FxHashMap::default(),
             written: FxHashMap::default(),
             elsewhere: Elsewhere::default(),
+            held_as_any: FxHashSet::default(),
         }
     }
 
