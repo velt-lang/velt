@@ -174,6 +174,27 @@ function main() { const w: Wide = { a: \"x\" }; (w as any).c = 1; console.log(fi
     );
 }
 
+/// Of a type whose objects have its keys alone that function isn't written: the first body that lists
+/// one makes it again as it was, at its place now. An edit that lists one in an earlier body gives it
+/// another place, and one in a later body doesn't.
+#[test]
+fn a_type_first_listed_in_an_earlier_body() {
+    let src = "type Wide = { a?: string; b?: number };
+function early(w: Wide): number { return (w.a ?? \"\").length; }
+function first(w: Wide): number { const n = 1; return Object.entries(w).length + n; }
+function late(w: Wide): number { return (w.a ?? \"none\").length; }
+function main() { const w: Wide = { a: \"x\" }; console.log(early(w), first(w), late(w)); }
+";
+    let out = edit(src, "const n = 1;", "const n = 1 + w.a!.length;");
+    assert!(out.iter().all(|r| matches!(r, Reload::Warm)), "{out:?}");
+    let out = edit(src, "(w.a ?? \"none\")", "Object.entries(w)");
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
+    refused(
+        &edit(src, "(w.a ?? \"\")", "Object.entries(w)"),
+        "first listed",
+    );
+}
+
 /// The function that makes a function type of an `any` has the place of the first conversion to it: an
 /// edit that writes one in an earlier body gives it another place, and one in a later body doesn't.
 #[test]

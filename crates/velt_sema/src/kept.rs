@@ -276,7 +276,7 @@ pub struct KeptCheck {
     copies: Copies,
     owned: Owned,
     /// What the last version was made from, for a save that changes literals alone.
-    versions: RefCell<Versions>,
+    pub(crate) versions: RefCell<Versions>,
     /// What it asks of the kept check, found once.
     gpu: std::sync::OnceLock<GpuCode>,
     /// Where the rewrites' copy the context checked is, when `owned.stage` holds it.
@@ -328,13 +328,6 @@ impl KeptCheck {
     /// Is the next reload's copy made ([`Self::prepare`])?
     pub fn is_prepared(&self) -> bool {
         self.copies.is_ready()
-    }
-
-    /// The version the last reload gave is the one the finished program at hand is of: what the
-    /// next save is compared with ([`Reloaded::Literals`]).
-    pub fn taken(&self) {
-        let mut versions = self.versions.borrow_mut();
-        versions.last = versions.next.take();
     }
 
     /// The modules the context checked, their paths in order (generated ones included).
@@ -539,7 +532,7 @@ impl KeptCheck {
         );
         let last = self.versions.borrow().last.clone();
         self.versions.borrow_mut().next = None;
-        let (mut out, next) = crate::generating::on_sema_thread(|_| {
+        let (mut out, next, why) = crate::generating::on_sema_thread(|_| {
             let &Shared(kept, modules, assumed, copies, scans, gpu) = shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
             crate::timings::start();
@@ -665,26 +658,35 @@ impl KeptCheck {
             })?;
             crate::timings::record("kept: bodies again", again.elapsed());
             let next = kept_literals::bodies(&cx, ids.iter().copied());
+            let mut why = None;
             if let (true, Some(last), Some(next)) = (literals, &last, &next) {
                 let said = last.said.as_ref().unwrap_or(kept_said);
-                if cx.diags.len() == from && !kept_literals::said_in(said, &were) {
+                if cx.diags.len() != from || kept_literals::said_in(said, &were) {
+                    why = Some("something is reported of the edited code".to_string());
+                } else {
                     let edit = crate::timings::pass("kept: versions compared", || {
                         let gpu = gpu.get_or_init(|| GpuCode::of(kept));
                         Versions::edit(kept, &cx, &last.bodies, next, gpu)
                     });
-                    if let Some(edit) = edit {
-                        crate::timings::finish();
-                        copies.drop_later(cx);
-                        let next = Version::of(next.clone(), said);
-                        return Ok((Reloaded::Literals(edit, said.clone()), Some(next)));
+                    match edit {
+                        Ok(edit) => {
+                            crate::timings::finish();
+                            copies.drop_later(cx);
+                            let next = Version::of(next.clone(), said);
+                            return Ok((Reloaded::Literals(edit, said.clone()), Some(next), None));
+                        }
+                        Err(what) => why = Some(what),
                     }
                 }
             }
             let (program, diags) = finish(cx, opts, from, assumed.clone())?;
             let next = next.map(|bodies| Version::of(bodies, &diags));
-            Ok((Reloaded::Program(program, diags), next))
+            Ok((Reloaded::Program(program, diags), next, why))
         })?;
-        self.versions.borrow_mut().next = next;
+        let mut versions = self.versions.borrow_mut();
+        versions.next = next;
+        versions.more_than_literals = why;
+        drop(versions);
         if let Reloaded::Program(program, _) = &mut out {
             self.c.give(program);
         }

@@ -23,11 +23,13 @@ use crate::{anon, any, body, collect, ctx, finalize, hir, layout_merge, module_s
 /// names the part that differs and shows where, from both sides.
 pub(crate) const CLONE_CHECK_ENV: &str = "VELT_SEMA_CLONE_CHECK";
 
-/// The program of a check that reported no error: its definitions built and finished.
+/// The program of a check that reported no error: its definitions built and finished. `ends`: what it
+/// doesn't have of the context isn't freed ([`crate::CheckOptions::ends`]).
 pub(crate) fn build_checked(
     cx: Ctx,
     entry: Option<hir::DefId>,
     generated: Bound,
+    ends: bool,
 ) -> (hir::Program, Diagnostics) {
     if gives_none(&cx) {
         return (hir::Program::default(), reported(cx, entry, generated));
@@ -36,7 +38,7 @@ pub(crate) fn build_checked(
         // In a debug compiler each build sees that `velt check` would report the same.
         let reports = (cfg!(debug_assertions) && asks_nothing(&cx)).then_some(cx.diags.len());
         finalize::known_reports::begin();
-        let out = build(cx, entry, generated);
+        let out = build(cx, entry, generated, ends);
         if let Some(before) = reports {
             assert_eq!(
                 out.1.len() - before,
@@ -48,8 +50,8 @@ pub(crate) fn build_checked(
         }
         return out;
     }
-    let twin = build(cx.clone(), entry, generated.clone());
-    let out = build(cx, entry, generated);
+    let twin = build(cx.clone(), entry, generated.clone(), ends);
+    let out = build(cx, entry, generated, ends);
     if let Some(what) = differs(&out, &twin) {
         panic!("ICE: a clone of the checked context built another program: {what}");
     }
@@ -277,6 +279,7 @@ fn build(
     mut cx: Ctx,
     entry: Option<hir::DefId>,
     mut generated: Bound,
+    ends: bool,
 ) -> (hir::Program, Diagnostics) {
     body::lazy_std::walk_throws(&mut cx);
     let mut unchecked = finalize::build_defs(&mut cx);
@@ -405,7 +408,7 @@ fn build(
         object_impls,
         ..
     } = cx;
-    if declared_only {
+    if declared_only || ends {
         std::mem::forget((info, scopes, unit_sums));
     }
     let any_fn_views = fn_views.into_program();
@@ -534,7 +537,7 @@ fn reported(mut cx: Ctx, entry: Option<hir::DefId>, generated: Bound) -> Diagnos
     // The command ends with the check: nothing is freed.
     std::mem::forget((cx, generated));
     if let Some((cx, generated)) = whole {
-        let (_, made) = build(cx, entry, generated);
+        let (_, made) = build(cx, entry, generated, false);
         assert_eq!(
             format!("{made:?}"),
             format!("{diags:?}"),
