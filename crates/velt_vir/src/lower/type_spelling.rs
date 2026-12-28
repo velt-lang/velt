@@ -247,7 +247,16 @@ impl Graph<'_, '_> {
             // Only in a generic def's own fields: an instance's are reduced (`Cx::subst`).
             TyKind::Op(op, ts) => self.args(op_name(op), ts, env),
             TyKind::Adt(d, ts) => self.adt(t, *d, ts, env),
-            TyKind::Dyn(d, ts) => self.args(format!("dyn {}", cx.def_name(*d)), ts, env),
+            TyKind::Dyn(d, ts) => {
+                // A generic function type is named by its text, which would run into what follows:
+                // `(<T>(T) => T)[]` is not `<T>(T) => T[]`.
+                let name = cx.def_name(*d);
+                let name = match name.contains("=>") {
+                    true => format!("dyn ({name})"),
+                    false => format!("dyn {name}"),
+                };
+                self.args(name, ts, env)
+            }
             TyKind::Ptr(e) => self.args("Ptr", &[*e], env),
             TyKind::Map(k, v) => self.args("Map", &[*k, *v], env),
             TyKind::Option(e, n) => {

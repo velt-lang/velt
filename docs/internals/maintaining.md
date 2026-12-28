@@ -176,7 +176,8 @@ not a reason for another round.
   the unit on every OS; a pull request checks the goldens it adds or edits by units in its
   golden jobs, `crates/xtask/src/check/goldens.rs`), what the functions of a
   third of the goldens asked while they were lowered against the code they got (`asked-goldens`,
-  #5249, another third each night: `crates/veltc/tests/asked.rs`), and the `tsc` oracle for
+  #5249, another third each night, in three parts that are then compared with each other:
+  `crates/veltc/tests/asked.rs`), and the `tsc` oracle for
   `velt check --ts-compat` (`crates/velt_tscompat/tests/oracle.rs` against the `typescript`
   pinned in `tests/tscompat-oracle`), a Worker under workerd with its start-up and CPU budgets
   (`crates/veltc/tests/workerd.rs` with `VELT_WORKERD_TIMINGS=1`, the Miniflare pinned in
