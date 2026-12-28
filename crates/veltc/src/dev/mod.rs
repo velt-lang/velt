@@ -78,12 +78,34 @@ fn diagnostics(sess: &crate::driver::Session, err: &crate::driver::BuildError) -
 }
 
 /// The source files the build of `sess` read, with what it read of them. One whose text nothing
-/// has read yet (most of std's) is not read for this.
+/// has read yet (most of std's) is not read for this. Nor is there anything to watch of code that a
+/// generator wrote.
 fn read_files(sess: &crate::driver::Session) -> Vec<handover::ReadFile> {
-    let files = sess.sm.files().map(|(_, f)| handover::ReadFile {
-        path: f.path.clone(),
-        contents: (!f.is_unread()).then(|| watch::contents_hash(f.written().as_bytes())),
-    });
+    files_of(sess, false)
+}
+
+/// [`read_files`] of a version built ahead of need, which the supervisor takes only while each file holds
+/// what was read of it. What the generators read isn't among them: where that is other now, the code they
+/// wrote is, as files that nowhere hold it.
+///
+/// A generator saved after this and before the supervisor looks, a moment later, is not seen; nor does an
+/// edit of a generator alone start a reload.
+fn read_files_ahead(sess: &crate::driver::Session) -> Vec<handover::ReadFile> {
+    let mut files = read_files(sess);
+    if !crate::driver::stamp::holds(&sess.generator_inputs) {
+        files.extend(files_of(sess, true));
+    }
+    files
+}
+
+/// The files of `sess` that a generator wrote, or the others.
+fn files_of(sess: &crate::driver::Session, generated: bool) -> Vec<handover::ReadFile> {
+    let files = (sess.sm.files())
+        .filter(|(_, f)| f.path.starts_with(crate::generate::GENERATED_DIR) == generated)
+        .map(|(_, f)| handover::ReadFile {
+            path: f.path.clone(),
+            contents: (!f.is_unread()).then(|| watch::contents_hash(f.written().as_bytes())),
+        });
     files.collect()
 }
 
