@@ -19,7 +19,7 @@ const KINDS: &[Kind] = &[
     Kind(
         "{ n?: number; m?: number }",
         "{ n: 1 }",
-        &["V.n = 9;", "V.m = 9;", "delete V.n;"],
+        &["V.n = 9;", "V.m = 9;", "delete V.n;", "V.n = undefined;"],
     ),
     Kind(
         "{ k: \"a\"; n: number } | { k: \"b\"; s: string }",
@@ -182,7 +182,7 @@ pub fn program(seed: u64) -> String {
                 .replace("cast<", &format!("cast{i}<"))
                 .replace("given(", &format!("given{i}("))
         };
-        classes |= *ty == "C";
+        classes |= value.contains("new C(");
         decls += &format!("type T{i} = {};\n{}", ty.replace('@', N), named(declares));
         body += &format!("  {{\n    const s: any = {value};\n");
         for line in named(gives).lines() {

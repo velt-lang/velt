@@ -36,17 +36,13 @@ impl FnCx<'_, '_> {
     }
 
     /// Is property `name`, of type `t`, of an object literal held as an `any` one that may be
-    /// deleted (module docs)? Not one that holds anything or a function,
-    /// which can't be deleted yet.
+    /// deleted (module docs)? Not a function, which can't be deleted yet.
     fn may_be_deleted(&mut self, name: &ast::Ident, t: TyId) -> bool {
         let ty = &self.cx.ty;
         ty.opt_payload(t).is_none()
-            && !matches!(
-                ty.kind(t),
-                TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Dyn(..)
-            )
+            && !matches!(ty.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_))
+            && (self.cx.dynamic(t).is_some() || !matches!(ty.kind(t), TyKind::Dyn(..)))
             && !ty.is_bottom(t)
-            && self.cx.dynamic(t).is_none()
             && self.deletes_member(&name.name)
     }
 
@@ -58,15 +54,17 @@ impl FnCx<'_, '_> {
         h: hir::Expr,
         dynamic: bool,
     ) -> (hir::Expr, ShapeField) {
+        let h = match self
+            .any_ty()
+            .filter(|_| dynamic && self.widens_member(&name.name))
+        {
+            Some(any) => self.coerce(h, any),
+            None => h,
+        };
         let mut field = ShapeField::plain(&name.name, h.ty);
-        if dynamic && self.widens_member(&name.name) && self.cx.dynamic(h.ty).is_none() {
-            if let Some(any) = self.any_ty() {
-                field.ty = any;
-                return (self.coerce(h, any), field);
-            }
-        }
         field.optional = dynamic && self.may_be_deleted(name, h.ty);
-        if !field.optional {
+        // (An absent one that holds anything reads as `undefined` by itself.)
+        if !field.optional || self.cx.dynamic(h.ty).is_some() {
             return (h, field);
         }
         let maybe = self.cx.ty.option_of(h.ty, hir::Nothing::Undefined);

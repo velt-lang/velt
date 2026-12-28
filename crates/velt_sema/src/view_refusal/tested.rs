@@ -37,8 +37,6 @@ use crate::record_cast_views::UnseenCasts;
 pub(super) struct Tested {
     /// The pair looked at may have such writes.
     pub on: bool,
-    /// Only what an array, a tuple, a record or a type parameter's cast holds is converted so.
-    pub held: bool,
     /// Those of the pair looked at.
     here: Vec<(TyId, TyId, String)>,
     /// Those of the accepted ones.
@@ -46,6 +44,8 @@ pub(super) struct Tested {
     /// The types of the objects of `found` with the field that a write names which doesn't fit.
     unfit: Vec<(TyId, String)>,
     unfit_here: Vec<(TyId, String)>,
+    /// The fields of literals that tell the members of a union.
+    tags: FxHashSet<String>,
     /// What was asked of the casts (`Ctx::casts_unseen`), and the casts that stay copies.
     pub(super) casts: UnseenCasts,
     copies: Vec<(Span, TyId)>,
@@ -67,6 +67,17 @@ impl Tested {
         self.unfit_here.push((from, name.to_string()));
     }
 
+    /// The same of an object of an accepted pair.
+    pub(super) fn unfit_found(&mut self, from: TyId, name: &str) {
+        self.unfit.push((from, name.to_string()));
+    }
+
+    /// Notes the tag `name` of a view of `pair`.
+    pub(super) fn tag(&mut self, pair: (TyId, TyId), name: &str) {
+        self.tags.insert(name.to_string());
+        self.note(pair, name);
+    }
+
     /// Notes field `name` of a view of `pair`.
     pub(super) fn note(&mut self, pair: (TyId, TyId), name: &str) {
         if !self.here.iter().any(|t| (t.0, t.1) == pair && t.2 == name) {
@@ -84,7 +95,7 @@ impl Tested {
 
     /// The pair is looked at: a view, or not.
     pub(super) fn end(&mut self, accepted: bool) {
-        (self.on, self.held) = (false, false);
+        self.on = false;
         let (here, unfit) = (
             std::mem::take(&mut self.here),
             std::mem::take(&mut self.unfit_here),
@@ -98,12 +109,12 @@ impl Tested {
 
 impl Tested {
     /// The names of the fields of accepted pairs that a write names which the object, a plain one, can't
-    /// hold.
+    /// hold. Not a union's tag, by whose literals its members are told.
     pub(super) fn unfit_names(&self, cx: &Ctx) -> Vec<String> {
         let mut out = vec![];
         for (from, name) in &self.unfit {
             let plain = cx.view_object(*from) && !cx.view_class(*from) && !cx.literal_struct(*from);
-            if plain && !out.contains(name) {
+            if plain && !self.tags.contains(name) && !out.contains(name) {
                 out.push(name.clone());
             }
         }
@@ -206,18 +217,12 @@ impl Ctx<'_> {
             }
         }
         if !cast {
-            known.tested.held = true;
             return true;
         }
         let found = self.casts_unseen(to, &uses.by_name(), &mut known.tested.casts);
         let copies = found.unseen.into_iter().map(|at| (at, to));
         known.tested.copies.extend(copies);
         found.seen
-    }
-
-    /// Does the program delete a property `name` of whatever type?
-    pub(super) fn deletes_name(&self, name: &str) -> bool {
-        (self.object_impls.views.deleted.iter()).any(|(_, n)| n == name)
     }
 
     /// The casts of an object that nothing else sees, to a type whose views test a write, stay

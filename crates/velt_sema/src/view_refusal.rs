@@ -481,9 +481,10 @@ impl Ctx<'_> {
                 return false;
             }
             let part = match fit {
-                // Nothing deletes a dynamic field through `any` yet.
+                // A dynamic field that always is there is not deleted.
                 Fit::Same if self.dynamic(self.view_core(*have)).is_some() => {
-                    if (uses.writes_of(name)).any(|w| w.delete && w.name == *name) {
+                    let kept = !held.iter().any(|f| f.0 == *name && f.2);
+                    if kept && (uses.writes_of(name)).any(|w| w.delete && w.name == *name) {
                         return false;
                     }
                     continue;
@@ -540,11 +541,6 @@ impl Ctx<'_> {
                     known.tested.note((from, to), name);
                     continue;
                 }
-                // (A property that may be deleted can't hold anything: one in an array or the like
-                // is copied then.)
-                if tested && known.tested.held && self.deletes_name(name) {
-                    return false;
-                }
                 if tested && known.tested.takes(w, (from, to), name) {
                     known.tested.unfit(from, name);
                     continue;
@@ -578,7 +574,7 @@ impl Ctx<'_> {
                     };
             // A record takes it by its own check.
             if tag && uses.names(name) || self.computed_tag(from, to, (name, *have)) {
-                known.tested.note((from, to), name);
+                known.tested.tag((from, to), name);
             }
             if !tag
                 && record.is_none()
@@ -587,7 +583,7 @@ impl Ctx<'_> {
                 && *dynamic.get_or_insert_with(|| known.dynamic.has(self, to))
             {
                 // The object tests what it is given there, and a literal's property may hold it.
-                if !known.tested.on || deleted || self.deletes_name(name) {
+                if !known.tested.on || deleted && optional != Some(true) {
                     return false;
                 }
                 known.tested.unfit(from, name);

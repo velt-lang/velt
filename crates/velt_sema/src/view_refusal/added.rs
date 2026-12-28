@@ -142,6 +142,16 @@ impl Ctx<'_> {
             let dynamic = self.object_impls.views.added_keys.clone();
             let lacks = |n: &String| !n.is_empty() && !self.has_field(from, n);
             let through_any = dynamic.iter().any(lacks) && self.keeps_added(from);
+            if through_any {
+                // What is written there may be anything.
+                for name in uses.dynamic.iter().filter(|n| !n.is_empty()) {
+                    let typed = (known.fields_of(self, from).unwrap_or_default().iter())
+                        .any(|f| f.0 == *name && self.dynamic(self.view_core(f.1)).is_none());
+                    if typed {
+                        known.tested.unfit_found(from, name);
+                    }
+                }
+            }
             if through_any || self.writes_one(to, &missing, uses, true) {
                 found.insert(from);
                 out.push(from);

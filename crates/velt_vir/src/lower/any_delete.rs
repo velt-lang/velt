@@ -139,9 +139,11 @@ impl FnLower<'_, '_> {
                 // But one it only declares, as the class of an object literal with `this` does, is no
                 // key once deleted.
                 let declared = class && self.cx.adt_def(d).fields[i].declared_only;
+                // (An optional one that holds anything has a flag of its own beside its value.)
+                let flagged = self.cx.presence_slot(ty, i as u32).is_some();
                 if *optional
                     && (!class || declared)
-                    && matches!(self.cx.kind(fty), TyKind::Option(..))
+                    && (flagged || matches!(self.cx.kind(fty), TyKind::Option(..)))
                 {
                     let fp = self.field_place(&vp, ty, i as u32);
                     if let Some(slot) = self.cx.presence_slot(ty, i as u32) {
@@ -152,7 +154,10 @@ impl FnLower<'_, '_> {
                         let f = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
                         self.assign(flag, Rvalue::Use(f));
                     }
-                    let none = self.none_value(fty);
+                    let none = match self.cx.is_dynamic(fty) {
+                        true => self.undefined_any(),
+                        false => self.none_value(fty),
+                    };
                     self.any_replace(fp.clone(), none, fty);
                     if declared {
                         self.class_order_deleted(&fp, ty, i as u32);
