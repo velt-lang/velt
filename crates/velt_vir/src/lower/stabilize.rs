@@ -14,7 +14,7 @@
 //! and shared for the statement, so a closure the callee runs cannot free it. A module `let`'s
 //! slot is such a cell too: every function reaches it, so the callee may replace its value.
 
-use velt_sema::hir::{self, PassMode, TyId, TyKind};
+use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use super::boxing::ShareKind;
 use super::call::Stabilize;
@@ -149,6 +149,59 @@ impl FnLower<'_, '_> {
         let v = self.borrowed_arg(a);
         self.retain_hops = prev;
         v
+    }
+
+    /// Is `def` quiet where the one array among `args`, of a view type, is no view (`Quiet::PlainArrays`),
+    /// the others being plain values?
+    pub(super) fn quiet_for_plain_array(&mut self, def: DefId, args: &[hir::Expr]) -> bool {
+        if self.cx.boxing.array_views.is_empty() {
+            return false;
+        }
+        let mut arrays = 0;
+        for a in args {
+            let ty = self.sub(a.ty);
+            if self.cx.array_view(ty) {
+                arrays += 1;
+            } else if self.through_counted_value(ty) {
+                return false;
+            }
+        }
+        arrays == 1 && self.cx.quiet_as(def, super::quiet::Quiet::PlainArrays)
+    }
+
+    /// Does a value of type `ty` hold anything a call could free?
+    fn through_counted_value(&mut self, ty: TyId) -> bool {
+        self.cx.needs_drop(ty) || self.cx.counted(ty)
+    }
+
+    /// The argument `a` of a call that runs no code but the traps of a view it is given
+    /// ([`Self::quiet_for_plain_array`]): a view is shared for the call, as the trap may replace the place
+    /// it is read from. A plain array, which has elements or no view's header, costs one test.
+    pub(super) fn borrow_if_plain(&mut self, a: &hir::Expr) -> Operand {
+        let ty = self.sub(a.ty);
+        let v = self.stable_borrow_as(a, &[], false);
+        if !self.cx.array_view(ty)
+            || !(self.through_counted(a, ty) || self.in_shared_cell(a))
+            || !self.cx.counted(ty)
+            || self.dead()
+        {
+            return v;
+        }
+        let arr = Place::local(self.copy_to_temp(v, Ty::Ptr));
+        let shared = self.temp(Ty::Bool);
+        let flag = |b| Rvalue::Use(Operand::Const(Const::Bool(b), Ty::Bool));
+        self.assign(Place::local(shared), flag(false));
+        let payload = self.cx.payload_ty(ty);
+        let hdr = proj(&arr, Proj::Deref(payload));
+        let join = self.new_block();
+        self.view_asked(&hdr, join);
+        let s = self.share_value(Operand::Copy(arr.clone()), ty);
+        self.assign(arr.clone(), Rvalue::Use(s));
+        self.assign(Place::local(shared), flag(true));
+        self.goto(join);
+        self.switch_to(join);
+        self.own_flagged(arr.clone(), ty, shared);
+        Operand::Copy(arr)
     }
 
     /// The argument `a`, an object that what it is read from holds for the call

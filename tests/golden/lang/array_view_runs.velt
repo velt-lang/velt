@@ -1,0 +1,97 @@
+// check: no leaks
+// Accesses of an array one after another outside loops, in a program where the array's type may be a
+// view: each function is given a plain array and a view of a `number[]`. An index, an array and a
+// length may change between two of them, by a write through another name too, in a call, after an
+// `await`; a range error comes after the writes before it.
+type Box = { xs: f32[]; at: number };
+
+function norm(p: f32[], at: number): number {
+  return Math.sqrt(p[at] * p[at] + p[at + 1] * p[at + 1] + p[at + 2] * p[at + 2]);
+}
+function put(b: Box, x: number): void {
+  b.xs[b.at++] = x as f32;
+  b.xs[b.at++] = (x + 1) as f32;
+  b.xs[b.at] += b.xs[b.at - 1];
+}
+function through(a: Box, b: Box): string {
+  const first = a.xs[0];
+  b.xs[0] = 9;
+  const second = a.xs[0];
+  b.xs.push(4);
+  return `${first} ${second} ${a.xs[a.xs.length - 1]} ${a.xs.length}`;
+}
+function other(b: Box, to: f32[]): number {
+  const one = b.xs[1];
+  b.xs = to;
+  return one * 100 + b.xs[1] * 10 + b.xs[0];
+}
+function shorter(xs: f32[]): string {
+  const last = xs[2];
+  xs.length = 1;
+  xs[1] = 7;
+  return `${last} ${xs[1]} ${xs.length}`;
+}
+const shared: Box = { xs: [], at: 0 };
+function change(): void {
+  shared.xs[0] = 4;
+  shared.xs[1] = 8;
+}
+function called(f: () => void): number {
+  const xs = shared.xs;
+  const a = xs[0];
+  f();
+  return a * 1000 + xs[0] * 100 + xs[1];
+}
+function either(xs: f32[], ys: f32[], left: boolean): number {
+  const zs = left ? xs : ys;
+  if (zs[0] > 1) {
+    return zs[0] + zs[1] + xs[1];
+  }
+  return zs[1] - xs[0] - ys[1];
+}
+async function waited(xs: f32[], next: Promise<void>): Promise<number> {
+  const a = xs[0] + xs[1];
+  await next;
+  return a * 100 + xs[0] + xs[1];
+}
+const seen: string[] = [];
+function outside(xs: f32[], at: number): number {
+  xs[0] = 5;
+  seen.push(`wrote ${xs[0]}`);
+  xs[1] = 6;
+  return xs[0] + xs[at] + xs[1];
+}
+
+const plain = (): f32[] => [1, 2, 3];
+const source: number[][] = [];
+function view(): f32[] {
+  const from: number[] = [1, 2, 3];
+  source.push(from);
+  const held: any = from;
+  return held as f32[];
+}
+
+for (const make of [plain, view]) {
+  console.log(norm(make(), 0).toFixed(3));
+  const b: Box = { xs: make(), at: 0 };
+  put(b, 10);
+  console.log(b.xs.join(), b.at);
+  const xs = make();
+  const one: Box = { xs, at: 0 };
+  console.log(through(one, { xs, at: 1 }), through({ xs: make(), at: 0 }, { xs: make(), at: 0 }));
+  console.log(other({ xs: make(), at: 0 }, make()), other({ xs: plain(), at: 0 }, view()));
+  console.log(shorter(make()));
+  shared.xs = make();
+  console.log(called(change), shared.xs.join());
+  console.log(either(make(), plain(), true), either(plain(), make(), false));
+  const zs = make();
+  let go: () => void = () => {};
+  const p = waited(zs, new Promise<void>((done) => { go = done; }));
+  zs[0] = 7;
+  zs[1] = 1;
+  go();
+  console.log(await p);
+  const os = make();
+  console.log(outside(os, 2), os.join(), seen.join());
+}
+console.log(source.map((s) => s.join()).join(" "));
