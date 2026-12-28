@@ -3,6 +3,7 @@
 //! and the modules it would have loaded.
 
 use rustc_hash::FxHashSet;
+use velt_common::std_hooks::prebuilt;
 
 use super::super::live_set::LiveSet;
 use super::roots::{seed_units, seed_units_named};
@@ -472,6 +473,13 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> LiveSet {
         _ => false,
     });
     crate::timings::note_std_bodies_left(fns.count());
+    let of_executor = |&i: &usize| match &cx.info[i] {
+        DefInfo::Fn(f) => {
+            prebuilt::private(prebuilt::EXECUTOR).contains(&&*cx.modules[f.module].path)
+        }
+        _ => false,
+    };
+    crate::timings::note_executor_reached(std_defs.iter().any(of_executor));
     cx.units_walk.defs = Some(((sizes.0, sizes.1, set.len()), std_defs));
     let set = LiveSet::new(set);
     cx.lazy.units_live_memo = Some((sizes.0, sizes.1, set.clone()));

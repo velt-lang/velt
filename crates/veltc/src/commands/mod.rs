@@ -27,6 +27,7 @@ pub mod test;
 mod ts_compat;
 pub(crate) mod version;
 pub(crate) mod warm;
+pub(crate) mod warm_packages;
 mod wasm;
 
 use std::process::ExitCode;
@@ -71,9 +72,13 @@ fn execute_command(cmd: Command) -> ExitCode {
             eprintln!("velt: wrote the generator host to {}", dir.display());
         }),
         Command::MakeStdUnit { mark } => crate::driver::units_background::make_std(&mark),
-        Command::MakePackagesUnit { mark, program } => {
+        Command::MakePackagesUnit { mark, program } => warm_packages::after(&program, || {
             crate::driver::units_background::make_packages(&mark, &program)
+        }),
+        Command::WarmPackages { background, dir } => {
+            warm_packages::warm_packages_command(background, dir.as_deref())
         }
+        Command::WarmPackage(args) => return warm_packages::warm_package_command(&args),
         Command::CacheHookLibrary {
             target,
             key,

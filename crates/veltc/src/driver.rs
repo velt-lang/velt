@@ -28,6 +28,7 @@ mod options;
 mod other_release;
 mod output;
 pub(crate) mod outside;
+pub(crate) mod package_program;
 mod packages_left_out;
 mod pipeline;
 mod recover;
@@ -46,6 +47,7 @@ mod units_power;
 mod verify_stage;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
+pub(crate) use last_counted::{has_starter, leave_starter, Start, COUNTED_START};
 pub(crate) use sema_stage::KeptHandover;
 use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;
@@ -426,7 +428,7 @@ fn compile_to_vir_linking(
     let rounds = units_pay::Rounds::count(sess, opts, &scope, &loaded);
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
     if let Some(rounds) = rounds {
-        rounds.note(opts, true);
+        rounds.note(sess, opts, true);
     }
     let mut refused = None;
     let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));
@@ -458,7 +460,7 @@ fn lower_checked(
     // lowering.
     let sm = std::mem::take(&mut sess.sm);
     let located = pipeline::Located(&sm);
-    let last = last_counted::LastCounted::of(sess, opts, dest);
+    let last = (hir.as_deref()).and_then(|h| last_counted::LastCounted::of(sess, opts, dest, h));
     let seed_in = sess.counted_seed.take();
     let start = last.as_ref().and_then(|l| l.seed());
     let native_threads = sess.native_threads.clone();
@@ -632,6 +634,7 @@ fn lower_checked(
 
 /// Full build per `opts.emit`, run on a large-stack thread.
 pub fn build(sess: &mut Session, opts: &BuildOptions) -> Result<Artifact, BuildError> {
+    let _at_work = crate::build_cache::at_work();
     on_pipeline_thread(sess, |sess| {
         let built = build_on_current_thread(sess, opts);
         // `velt run` goes on to the program, which holds up no build.
@@ -686,6 +689,7 @@ pub fn check_with(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(), BuildError> {
+    let _at_work = crate::build_cache::at_work();
     on_pipeline_thread(sess, |sess| recover::check_recovering(sess, opts, scope))
 }
 

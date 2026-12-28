@@ -197,6 +197,14 @@ pub enum Command {
     /// `velt cache make-packages-unit --mark <file> --program <file>` (internal): the same for the unit
     /// of std with the packages of a program.
     MakePackagesUnit { mark: PathBuf, program: PathBuf },
+    /// `velt cache warm-packages [--background] [--dir <dir>]` (internal): compile what programs use of the
+    /// packages the one at `dir` (here) depends on into the build cache (`commands::warm_packages`).
+    WarmPackages {
+        background: bool,
+        dir: Option<PathBuf>,
+    },
+    /// `velt cache warm-package …` (internal): one of those packages, for one CPU.
+    WarmPackage(crate::commands::warm_packages::PackageArgs),
     /// `velt cache hook-library --target <t> --key <hex> [--say] <input>...` (internal, not in
     /// the help): link `velt dev`'s library of prebuilt hook objects and store it in the build
     /// cache, started detached by the host that found none (veltc `std_cache/prebuilt_jit.rs`);
@@ -362,6 +370,12 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
                 Err("usage: `velt cache make-packages-unit --mark <file> --program <file>`".into())
             }
         },
+        Some((action, rest)) if action == "warm-packages" => {
+            crate::commands::warm_packages::parse_all(rest)
+        }
+        Some((action, rest)) if action == "warm-package" => {
+            crate::commands::warm_packages::parse_one(rest).map(Command::WarmPackage)
+        }
         // Internal: started by `velt dev`'s host with arguments it made (`CacheHookLibrary`).
         Some((action, rest)) if action == "hook-library" => match rest {
             [t, target, k, key, rest @ ..] if t == "--target" && k == "--key" => {

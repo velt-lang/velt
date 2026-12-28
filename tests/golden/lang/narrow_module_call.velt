@@ -1,0 +1,24 @@
+// A field read after a call sees the change, while a captured copy keeps
+// its earlier value. A call in a constant initializer happens just once.
+type Cell = { v: number | string };
+let calls = 0;
+function make(): Cell {
+  calls += 1;
+  return { v: "one" };
+}
+const cell = make();
+
+function read(): void {
+  if (typeof cell.v === "string") {
+    const saved = cell.v;
+    const up = () => saved.toUpperCase();
+    change();
+    console.log(up(), cell.v, typeof cell.v);
+  }
+}
+function change(): void {
+  cell.v = 7;
+}
+
+read();
+console.log(cell.v, calls);

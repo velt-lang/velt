@@ -1,7 +1,7 @@
 //! What closures that cross to other threads change is asked once the program's error types are
 //! settled, not in a round that is checked again for them (#7066): it only reports.
 
-use super::common::programs::{err_src, ok_src};
+use super::common::programs::{err_src, load_src, load_with_package, ok_src};
 use super::{check_work, serial};
 
 /// A program checked in three rounds: what its functions throw is settled by the last.
@@ -11,6 +11,55 @@ fn golden() -> String {
         "/../../tests/golden/lang/any_call_under_lock.velt"
     );
     std::fs::read_to_string(path).unwrap()
+}
+
+/// Only lowering needs the flag for the captured number. The same program checked
+/// for a build has to inspect the closure, so the counter must move then.
+#[test]
+fn capture_setup_needs_a_body_to_inspect() {
+    let _serial = serial();
+    let l = load_src(
+        "function main() {
+           const x = 3;
+           const read = shared(() => x);
+           console.log(read());
+         }",
+    );
+    for check_only in [true, false] {
+        let before = check_work().capture_setups;
+        let opts = velt_sema::CheckOptions {
+            check_only,
+            ..Default::default()
+        };
+        let (_, d) = velt_sema::check_with(&l.modules, l.root, opts);
+        assert!(!d.iter().any(|d| d.is_error()), "{}", l.render(&d));
+        assert_eq!(check_work().capture_setups - before, u64::from(!check_only));
+    }
+}
+
+/// A library clone method still needs the walk even when the closure captures nothing.
+#[test]
+fn a_library_clone_still_asks_what_it_changes() {
+    let _serial = serial();
+    let l = load_with_package(
+        "export class Stamp {
+           n = 0;
+           clone(): Stamp { this.n++; return new Stamp(); }
+         }",
+        "import { Stamp } from \"./pack\";
+         function main() {
+           const read = shared(() => new Stamp().clone().n);
+           console.log(read());
+         }",
+    );
+    let before = check_work().capture_setups;
+    let opts = velt_sema::CheckOptions {
+        check_only: true,
+        ..Default::default()
+    };
+    let (_, d) = velt_sema::check_with(&l.modules, l.root, opts);
+    assert!(!d.iter().any(|d| d.is_error()), "{}", l.render(&d));
+    assert!(check_work().capture_setups > before);
 }
 
 /// The rounds `check` took, and in how many of them was asked.

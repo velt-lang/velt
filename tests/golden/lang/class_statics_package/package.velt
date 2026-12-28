@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+// A dependency's classes, whose static members a program reaches through an `any`.
+export const pkg: Package = {
+  name: "class-statics-package",
+  version: "0.1.0",
+  dependencies: { kit: { path: "_kit" } },
+};
