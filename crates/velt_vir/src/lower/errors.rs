@@ -212,9 +212,9 @@ impl FnLower<'_, '_> {
             self.say_lost("an error reported as uncaught");
         }
         let vt = self.cx.ty(from);
-        let p = match vt {
-            Ty::Unit => Place::local(self.temp(Ty::U8)),
-            _ => Place::local(self.copy_to_temp(err, vt)),
+        let place = |lw: &mut Self, err| match vt {
+            Ty::Unit => Place::local(lw.temp(Ty::U8)),
+            _ => Place::local(lw.copy_to_temp(err, vt)),
         };
         // Out of line: a frozen write's error (frozen_mark.rs `frozen_fault`), and every error where
         // all have one type (it may arrive as an `any` too): one may come after almost every call,
@@ -227,17 +227,27 @@ impl FnLower<'_, '_> {
             let std = self.uncaught_glue == UncaughtVia::StdErrorGlue
                 || self.leaves_to().is_none() && !self.in_try() && !self.user_throws();
             if std && from == self.cx.any_ty() {
+                let p = place(self, err);
                 return self.uncaught_std_error(p);
             }
-            let at = self.addr(p);
+            // Transfer the owned object itself to the report. Taking its address here
+            // would give every error exit a separate stack slot for the pointer.
+            let arg = match vt {
+                Ty::Ptr => err,
+                _ => {
+                    let p = place(self, err);
+                    self.addr(p)
+                }
+            };
             let f = self
                 .cx
                 .func(super::Work::Glue(super::glue::Glue::Uncaught, from));
-            return self.call(vir::Callee::Func(f), vec![at], None, true);
+            return self.call(vir::Callee::Func(f), vec![arg], None, true);
         }
         // What the report itself calls may throw by its type: that is reported by a call, not by
         // another report written out here.
         let via = std::mem::replace(&mut self.uncaught_glue, UncaughtVia::Glue);
+        let p = place(self, err);
         self.report_uncaught(&p, from);
         if vt != Ty::Unit {
             self.drop_glue(p, from);

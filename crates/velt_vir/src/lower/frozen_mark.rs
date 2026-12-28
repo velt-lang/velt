@@ -666,11 +666,14 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The body of `Glue::Uncaught` for an error of type `ty` at `*err`: the report
-    /// `errors.rs` `uncaught_error` makes inline, made once per error type.
+    /// The report shared by all exits with an uncaught error of type `ty`.
+    /// `uncaught_error` passes a pointer value directly and other errors by address.
     pub(super) fn uncaught_body(&mut self, err: vir::Local, ty: TyId) {
         let vt = self.cx.ty(ty);
-        let ep = proj(&Place::local(err), Proj::Deref(vt));
+        let ep = match vt {
+            Ty::Ptr => Place::local(err),
+            _ => proj(&Place::local(err), Proj::Deref(vt)),
+        };
         self.report_uncaught(&ep, ty);
         if vt != Ty::Unit {
             self.drop_glue(ep, ty);
