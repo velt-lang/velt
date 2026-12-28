@@ -4,6 +4,7 @@
 
 import { IoError } from "velt/io";
 import { listen, TcpListener } from "velt/net";
+import { Backoff } from "velt/sync";
 import { AbortController, AbortSignal, TaskScope, taskScope } from "velt/task";
 import { drained } from "velt/dev";
 import { delay } from "velt/time";
@@ -130,29 +131,64 @@ async function ownListener(
   later: string,
   own: shared<Mutex<OwnListeners>>,
 ): Promise<TcpListener | null> {
+  if (!own.with((o) => o.begins())) {
+    return null;
+  }
   const l = await listenOwn(later);
-  if (l == null) {
-    return null;
-  }
-  const got = l;
-  const kept = own.with((o) => {
-    if (o.closed) {
-      return false;
-    }
-    o.listeners.push(got);
-    return true;
-  });
-  if (!kept) {
-    got.close();
-    return null;
-  }
-  return got;
+  return own.with((o) => o.ends(l));
 }
 
-/** The listeners `ownListener` bound, which `close()` closes; none bound once it did (`closed`). */
+/**
+ * The listeners `ownListener` bound, which `closeAll` closes, and how many are being bound now. A
+ * bind runs without the lock (`listen` is async), between `begins` and `ends`, on an address in
+ * digits: such a `listen` never suspends, so a thread that waits for the bind waits for another
+ * thread, never for a task of its own worker.
+ */
 export class OwnListeners {
-  listeners: TcpListener[] = [];
-  closed: bool = false;
+  private listeners: TcpListener[] = [];
+  private closed: bool = false;
+  private binding: i64 = 0;
+
+  /** A bind begins; false once the server is closed: none may. */
+  begins(): bool {
+    if (!this.closed) {
+      this.binding++;
+    }
+    return !this.closed;
+  }
+
+  /** The bind that `begins` allowed made `l`: kept, or closed when the server was meanwhile. */
+  ends(l: TcpListener | null): TcpListener | null {
+    let kept = l;
+    if (l != null) {
+      if (this.closed) {
+        l.close();
+        kept = null;
+      } else {
+        this.listeners.push(l);
+      }
+    }
+    this.binding--;
+    return kept;
+  }
+
+  /** Closes what is bound; whether one is being bound still. No bind begins after it. */
+  closes(): bool {
+    this.closed = true;
+    for (const l of this.listeners) {
+      l.close();
+    }
+    this.listeners = [];
+    return this.binding > 0;
+  }
+}
+
+/** Closes every listener of `own`, one that another worker is binding now included. */
+export function closeAll(own: shared<Mutex<OwnListeners>>): void {
+  const wait = Backoff.create();
+  while (own.with((o) => o.closes())) {
+    wait.snooze();
+  }
 }
 
 /**

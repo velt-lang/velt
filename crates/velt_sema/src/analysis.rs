@@ -234,8 +234,11 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     units::app_reads_shared(cx);
     crate::gpu::share_params(cx);
     cx.body_errors = crate::rounds::plain_errors(&cx.diags);
+    if cx.rules.over() {
+        return;
+    }
     let sites = timings::pass("ownership_passes", || ownership_passes(cx));
-    if cx.fn_sites.again() {
+    if cx.fn_sites.again() || cx.rules.over() {
         return;
     }
     ownership::sync_hidden_entries(cx);
@@ -272,7 +275,13 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     timings::pass("ownership::infer_local_async", || {
         ownership::infer_local_async(cx)
     });
-    timings::pass("ownership::infer_modes", || ownership::infer_modes(cx));
+    if cx.rules.over() {
+        return None;
+    }
+    timings::pass("ownership::infer_modes", || kept_rules::infer_modes(cx));
+    if cx.rules.over() {
+        return None;
+    }
     let (before, at) = (error_count(cx), cx.diags.len());
     timings::pass("throws::infer_all", || throws::infer_all(cx));
     // What throws doesn't depend on what a closure borrows: another check that shares reports
