@@ -530,6 +530,7 @@ impl PB {
             impls: self.impls,
             anon_shapes: Default::default(),
             union_shapes: Default::default(),
+            union_templates: Default::default(),
             counted_objects: Vec::new(),
             assigned_objects: Default::default(),
             unset_fields: Default::default(),
