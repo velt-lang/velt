@@ -359,15 +359,16 @@ impl FnLower<'_, '_> {
             shown,
             sig,
         });
-        let id = self.cx.extern_sym_c(link, vparams, vret, c.variadic, None);
-        self.cx.externs[id.0 as usize].c_decl = Some(decl);
+        let callee = match self.cx.own_c_heap(link) {
+            Some(f) => vir::Callee::Func(f),
+            None => {
+                let id = self.cx.extern_sym_c(link, vparams, vret, c.variadic, None);
+                self.cx.externs[id.0 as usize].c_decl = Some(decl);
+                vir::Callee::Extern(id)
+            }
+        };
         let dest = (vret != Ty::Unit).then(|| self.temp(vret));
-        self.call(
-            vir::Callee::Extern(id),
-            cargs,
-            dest.map(Place::local),
-            false,
-        );
+        self.call(callee, cargs, dest.map(Place::local), false);
         // Before any drop or other call of the statement, for `lastOsError()`. Only where the
         // declaration asks: it is about 9% of a query that reads a hundred rows from SQLite.
         if c.errno {
@@ -542,6 +543,7 @@ const JS_HOST_C: &[&str] = &[
     "memcpy",
     "memmove",
     "memset",
+    "memchr",
 ];
 
 /// `wasm32-wasip1` (`wasm32-wasi` is its older name, `wasm32-unknown-wasip1` its full triple):

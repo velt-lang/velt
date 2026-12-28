@@ -1,0 +1,5 @@
+// velt/lang/hooks (internal): `#weak-os` in a WebAssembly program of several threads: a JS host's
+// memory (weak_os_js.velt), with other threads to give the core to.
+
+export { copy, release, zeroed } from "./weak_os_js";
+export { yieldCore } from "./word_wait_threads";

@@ -53,6 +53,21 @@ const BROWSER_EXPORTS: &[&str] = &[
     "--export-if-defined=velt_host_bytes_new",
 ];
 
+/// What a browser module of several threads (`wasm32-unknown-unknown-threads`,
+/// docs/internals/design/wasm-threads.md) has besides [`BROWSER_EXPORTS`]: a shared memory, which
+/// the glue makes and every thread's instance imports, and what a thread's instance starts with:
+/// its thread-local values, its stack pointer and the table its first function is in.
+const THREAD_ARGS: &[&str] = &[
+    "--import-memory",
+    "--shared-memory",
+    "--initial-memory=33554432",
+    "--max-memory=2147483648",
+    "--export=__wasm_init_tls",
+    "--export=__tls_size",
+    "--export=__tls_align",
+    "--export-table",
+];
+
 /// The two supported WebAssembly flavors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WasmFlavor {
@@ -67,7 +82,9 @@ impl WasmFlavor {
     pub fn from_triple(target: &str) -> Option<WasmFlavor> {
         match target.trim() {
             "wasm32-wasip1" | "wasm32-wasi" | "wasm32-unknown-wasip1" => Some(WasmFlavor::Wasi),
-            "wasm32-unknown-unknown" => Some(WasmFlavor::Browser),
+            "wasm32-unknown-unknown" | "wasm32-unknown-unknown-threads" => {
+                Some(WasmFlavor::Browser)
+            }
             _ => None,
         }
     }
@@ -113,6 +130,9 @@ fn args(req: &LinkRequest, flavor: WasmFlavor) -> Result<Vec<OsString>, String> 
         WasmFlavor::Browser => {
             args.push("--no-entry".into());
             args.extend(BROWSER_EXPORTS.iter().map(OsString::from));
+            if req.target.trim().ends_with("-threads") {
+                args.extend(THREAD_ARGS.iter().map(OsString::from));
+            }
             wasi_libc_dir(req.runtime_lib, flavor)?
         }
     };

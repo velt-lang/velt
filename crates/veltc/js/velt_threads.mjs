@@ -1,0 +1,247 @@
+// JS glue for Velt programs of several threads in WebAssembly (`--target
+// wasm32-unknown-unknown-threads`, unstable; docs/internals/design/wasm-threads.md), over
+// velt_web.mjs, which every browser module has beside it.
+//
+// The whole program runs in workers: the page's thread makes them, prints and hears the end, and
+// runs no Velt code, so it never waits. Worker 0 runs `main` in turns of its own event loop
+// (velt_web.mjs), so host functions, promises and an OffscreenCanvas belong to it. The executor's
+// other threads each get a worker with an instance of its own of the same module over the same
+// memory, where they sleep when they have nothing to do. A start of one (`velt:threads.begin`) is a
+// message to the page's thread, which hands it to a worker it has ready.
+//
+// Browser:  import { runVelt } from "./velt_threads.mjs";
+//           const code = await runVelt(fetch("app.wasm"), {
+//             workers: 4,                         // the machine's cores by default
+//             host: new URL("./host.mjs", import.meta.url),  // its default export, called on
+//             data: { canvas }, transfer: [canvas],          // worker 0 with `data`, gives the
+//           });                                              // host functions by import module
+// Node:     node velt_threads.mjs app.wasm
+//
+// Sharing memory needs a page that is cross-origin isolated (the headers
+// `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`). On
+// any other page the program runs all the same, in worker 0 alone: `workerCount()` is 1 there.
+
+import { VeltExit, clockHost, envHost, loadVelt } from "./velt_web.mjs";
+
+const node = globalThis.process?.getBuiltinModule;
+const threads = node?.("node:worker_threads");
+const URL_HERE = import.meta.url;
+/** How a message that starts a worker is told from any other. */
+const TAG = "velt-thread";
+
+/**
+ * Run a Velt program of several threads.
+ * @param {BufferSource | WebAssembly.Module | Response | Promise<Response>} source
+ * @param {{ workers?: number, write?: (stream: number, bytes: Uint8Array) => void,
+ *           host?: URL | string, data?: unknown, transfer?: Transferable[] }} options
+ * @returns {Promise<number>} the exit code, as velt_web.mjs's `runVelt`
+ */
+export async function runVelt(source, options = {}) {
+  const module = await compile(await source);
+  const shares = threads !== undefined || globalThis.crossOriginIsolated === true;
+  const count = shares ? Math.max(1, options.workers ?? cores()) : 1;
+  const memory = shares ? sharedMemory() : null;
+  // One clock for all: each worker's `performance.now()` counts from its own start.
+  const common = { tag: TAG, module, memory, count, origin: performance.timeOrigin };
+  const ready = [];
+  const all = [];
+  return new Promise((resolve, reject) => {
+    const end = (code, error) => {
+      for (const w of all) w.terminate();
+      if (error === undefined) resolve(code);
+      else reject(error);
+    };
+    const make = (first) => {
+      const w = newWorker((message) => {
+        if (message.write) (options.write ?? printer())(message.write, message.bytes);
+        else if (message.begin) (ready.pop() ?? make({ prints })).postMessage(message);
+        else if (message.end) end(message.code, message.error);
+        else if (message.loaded) spare();
+      }, (error) => end(0, error));
+      all.push(w);
+      w.postMessage({ ...common, ...first }, first.transfer ?? []);
+      return w;
+    };
+    // The other workers and the executor's monitor, while `main` already runs. Not before worker 0
+    // has its instance: the first one lays out the memory, and its thread-local values are the
+    // module's own.
+    const prints = options.write !== undefined;
+    const spare = () => {
+      for (let i = 0; i < count && count > 1; i++) ready.push(make({ prints }));
+    };
+    make({
+      main: true,
+      host: options.host && String(options.host),
+      data: options.data,
+      transfer: options.transfer,
+      prints,
+    });
+  });
+}
+
+function cores() {
+  return Math.min(threads ? node("node:os").availableParallelism() : (navigator.hardwareConcurrency ?? 1), 16);
+}
+
+async function compile(source) {
+  if (source instanceof WebAssembly.Module) return source;
+  if (typeof Response !== "undefined" && source instanceof Response) source = await source.arrayBuffer();
+  return WebAssembly.compile(source);
+}
+
+/**
+ * The memory a module of several threads imports: its first and its most pages are the linker's
+ * (velt_link `wasm.rs`, `THREAD_ARGS`). A smaller maximum where the engine refuses to reserve that.
+ */
+function sharedMemory() {
+  const [initial, maximum] = [512, 32768];
+  for (let most = maximum; ; most >>= 1) {
+    try {
+      return new WebAssembly.Memory({ initial, maximum: Math.max(most, initial), shared: true });
+    } catch (e) {
+      if (most <= initial) throw e;
+    }
+  }
+}
+
+/** A worker running this file; `heard` gets its messages. */
+function newWorker(heard, failed) {
+  if (threads) {
+    const w = new threads.Worker(new URL(URL_HERE));
+    w.on("message", heard);
+    w.on("error", failed);
+    return w;
+  }
+  const w = new Worker(URL_HERE, { type: "module" });
+  w.onmessage = (e) => heard(e.data);
+  w.onerror = (e) => failed(new Error(`velt: a worker failed: ${e.message}`));
+  return w;
+}
+
+/** Prints a worker's output: node's standard streams, a page's console by the line. */
+function printer() {
+  const fs = node?.("node:fs");
+  return (stream, bytes) => fs.writeSync(stream, bytes);
+}
+
+// ---- In a worker ----
+
+/** `velt:threads` and what else of a program of several threads differs from one of one. */
+async function workerMain(message, post, begun) {
+  const { module, main, count, origin } = message;
+  const memory = message.memory ?? sharedMemory();
+  const words = () => new Int32Array(memory.buffer);
+  let rt;
+  // Worker 0's wait in its event loop: one `waitAsync` at a time on its reactor's word, which any
+  // thread's wake notifies; a wait a timer or a promise ended stays for the next.
+  let wanted = 0;
+  let armed = false;
+  const channel = new MessageChannel();
+  const turn = () => {
+    armed = false;
+    enter(() => rt.exports.velt_turn());
+  };
+  channel.port1.onmessage = turn;
+  channel.port1.unref?.();
+  const arm = () => {
+    if (wanted === 0 || armed || rt.ended) return;
+    armed = true;
+    const wait = Atomics.waitAsync(words(), wanted >> 2, 0);
+    wanted = 0;
+    if (wait.async) wait.value.then(turn);
+    else channel.port2.postMessage(0);
+  };
+  const enter = (f) => {
+    rt.enter(f);
+    arm();
+  };
+  const threadsHost = {
+    count: () => count,
+    begin: (start, arg, stack, size) => post({ begin: { start, arg, stack, size } }),
+    idle(word) {
+      wanted = word;
+      // A turn `velt_web.mjs` runs (a timer's, a promise's) arms the wait once it returned.
+      queueMicrotask(arm);
+    },
+  };
+  const write = message.prints
+    ? (stream, bytes) => post({ write: stream, bytes })
+    : threads
+      ? printer()
+      : undefined;
+  const env = envHost();
+  for (const [name, value] of Object.entries(message.env ?? {})) env.set(name, value);
+  const clock = clockHost();
+  const since = performance.timeOrigin - origin;
+  const provided = {
+    "velt:threads": threadsHost,
+    "velt:clock": { now: () => since + clock.now(), date: clock.date },
+    "velt:env": env,
+  };
+  if (main && message.host) {
+    const { default: host } = await import(message.host);
+    Object.assign(provided, typeof host === "function" ? await host(message.data ?? {}) : host);
+  }
+  const say = write ?? ((_, bytes) => console.error(new TextDecoder().decode(bytes).trimEnd()));
+  const imports = main ? provided : onWorkerZero(module, provided, say);
+  rt = await loadVelt(module, {
+    memory,
+    write,
+    imports,
+    ended: (code, error) => post({ end: true, code, error }),
+  });
+  if (main) {
+    post({ loaded: true });
+    return enter(() => rt.exports.velt_start());
+  }
+  const begin = await begun;
+  const { __stack_pointer, __tls_size, __tls_align, __wasm_init_tls, __indirect_function_table } =
+    rt.exports;
+  // The thread-local values at the top of the thread's block, its stack below them.
+  const align = Math.max(__tls_align.value, 16);
+  const tls = (begin.stack + begin.size - __tls_size.value) & -align;
+  __stack_pointer.value = tls;
+  __wasm_init_tls(tls);
+  rt.enter(() => __indirect_function_table.get(begin.start)(begin.arg));
+}
+
+/**
+ * The host functions of a thread that isn't worker 0's: the embedder's, and std's that hold a JS
+ * value or a promise, belong to worker 0, whose values and event loop they are. A call of one
+ * here stops the program and says so.
+ */
+function onWorkerZero(module, provided, write) {
+  const out = { ...provided };
+  for (const { module: name, name: f } of WebAssembly.Module.imports(module)) {
+    if (["env", "velt:out", "velt:turns", "velt:random"].includes(name) || provided[name]) continue;
+    (out[name] ??= {})[f] = () => {
+      const text = `panic: host function ${name}.${f} is called off worker 0, which alone may call the host's functions: give its task to worker 0, spawn(task, { worker: 0 })\n`;
+      write(2, new TextEncoder().encode(text));
+      throw new VeltExit(101);
+    };
+  }
+  return out;
+}
+
+/** A worker's first message says what it is; a later one, which may come while it loads, starts its thread. */
+function listen(on, post) {
+  let begun;
+  const begin = new Promise((resolve) => (begun = resolve));
+  on((message) => {
+    if (message?.begin) begun(message.begin);
+    else if (message?.tag === TAG) {
+      workerMain(message, post, begin).catch((error) => post({ end: true, code: 0, error }));
+    }
+  });
+}
+
+if (threads && !threads.isMainThread) {
+  const port = threads.parentPort;
+  listen((f) => port.on("message", f), (m) => port.postMessage(m));
+} else if (typeof WorkerGlobalScope !== "undefined" && globalThis instanceof WorkerGlobalScope) {
+  listen((f) => addEventListener("message", (e) => f(e.data)), (m) => postMessage(m));
+} else if (threads && process.argv[1] && URL_HERE === node("node:url").pathToFileURL(process.argv[1]).href) {
+  const file = process.argv[2];
+  const workers = Number(process.env.VELT_THREADS) || undefined;
+  process.exit(await runVelt(node("node:fs").readFileSync(file), { workers }));
+}

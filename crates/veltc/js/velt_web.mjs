@@ -178,7 +178,10 @@ export async function loadVelt(source, host = {}) {
     "velt:out": out,
     ...host.imports,
   };
-  const instance = await WebAssembly.instantiate(module, hostImports(module, provided, rt));
+  const imports = hostImports(module, provided, rt);
+  // A program of several threads (velt_threads.mjs) shares the memory it is given.
+  if (host.memory) imports.env = { memory: host.memory };
+  const instance = await WebAssembly.instantiate(module, imports);
   rt.exports = {
     ...instance.exports,
     velt_start() {
@@ -187,7 +190,7 @@ export async function loadVelt(source, host = {}) {
       if (!rt.hosted) rt.end(code);
     },
   };
-  rt.memory = instance.exports.memory;
+  rt.memory = host.memory ?? instance.exports.memory;
   return rt;
 }
 
@@ -331,7 +334,11 @@ function hostFunction(label, fn, params, result, rt) {
     u64: (v) => BigInt.asUintN(64, v),
     f64: (v) => v,
     bool: (v) => (v & 1) === 1,
-    str: (s) => utf8.decoder.decode(bytes(rt.exports.velt_host_str_ptr(s), rt.exports.velt_host_str_len(s))),
+    str: (s) => {
+      const text = bytes(rt.exports.velt_host_str_ptr(s), rt.exports.velt_host_str_len(s));
+      // Browsers decode no bytes of a shared memory.
+      return utf8.decoder.decode(rt.host.memory ? text.slice() : text);
+    },
     ref: (slot) => rt.refs.get(slot >>> 0),
     "ref?": (slot) => (slot === 0 ? null : rt.refs.get(slot >>> 0)),
   };

@@ -3,6 +3,7 @@
 // there (sched_end.velt), and a spare asked to retire answers as it leaves (sched_relax.velt).
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as ha from "#host-away";
 import * as dbg from "./sched_debug";
 import * as end from "./sched_end";
 import * as ex from "./sched_exit";
@@ -203,6 +204,11 @@ export function park(e: usize): void {
     ld.park(e, b, timeout);
   } else {
     io.park(b, timeout, e + t.E_PARK, e + t.E_UNPARKS);
+  }
+  if (ha.HOST_WAITS && ha.away()) {
+    // Worker 0 waits in its host's event loop, the park word up: the next turn ends this park
+    // (sched_host.velt `resume`).
+    return;
   }
   m.store32(e + t.E_PARK, 0);
   if (timed) {

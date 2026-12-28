@@ -185,7 +185,7 @@ impl Emitter<'_> {
             (None, Some(tls)) => Some(self.tls(tls, &params, ret, &raw)?),
             // A WebAssembly instruction (wasm.rs).
             (None, None) => match self.wasm_call(callee) {
-                Some(call) => Some(self.wasm(call, &params, ret)?),
+                Some(call) => Some(self.wasm(call, &params, ret, &raw)?),
                 None => None,
             },
         };

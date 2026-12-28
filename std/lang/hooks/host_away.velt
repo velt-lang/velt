@@ -1,0 +1,20 @@
+// velt/lang/hooks (internal): `#host-away` in a WebAssembly program of several threads
+// (docs/internals/design/wasm-threads.md): the thread of worker 0 belongs to a JS host's event
+// loop, whose promises, messages and pictures only come while no Velt code runs. So where another
+// worker would sleep, worker 0 leaves its park as it is, the park word up, and returns to the host
+// (sched_host.velt); another worker's wake takes the word down and has the host call the next
+// turn, which ends the park.
+
+import { inline } from "velt/lang/intrinsics";
+import * as hw from "./host_wait";
+
+export { hostRuns as runs } from "./host_running";
+
+/** Whether worker 0 of this program waits in the host's event loop while other threads run. */
+export const HOST_WAITS: bool = true;
+
+/** Did the wait this thread just asked its reactor for end in a return to the host? */
+@inline("always")
+export function away(): bool {
+  return hw.asked();
+}
