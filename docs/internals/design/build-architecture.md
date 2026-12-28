@@ -135,6 +135,10 @@ its packages' units made whole until it is looked at, and `units_packages_over.r
 With `VELT_UNITS_OVER=force` every unit with packages is made this way, also for a program: the tests of
 such units are run so too.
 
+Two things no list tells: a new fact kept in a definition itself (`FnInfo`, `AdtInfo`), and a new pass that asks
+`units_stage == Stage::Std` where it means `makes_unit()`. A change that adds either runs the
+`units_packages*` tests with `VELT_UNITS_OVER=force`.
+
 An error a check by units finds after the bodies' check (locks, moves, what is thrown, what crosses
 to another thread) rests on what the unit and the program make together, so the program is checked
 once more, whole, and that check's errors are shown (veltc `driver/units_net.rs`). A program without
