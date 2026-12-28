@@ -2,6 +2,8 @@
 //! [`super::ANY_BIGINT`], [`super::ANY_COLLECTIONS`], [`super::OWN_TO_JSON`]), and the definitions with
 //! a block that waits for one.
 
+use rustc_hash::FxHashSet;
+
 use super::{def_name, live_classes, OWN_TO_JSON};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
@@ -72,7 +74,17 @@ pub(super) fn joins_symbols(
         return false;
     }
     let texts = w.prints[prints..].iter().filter(|p| p.1).map(|p| p.0);
-    (w.targs[targs..].iter().copied().chain(texts)).any(|t| holds_symbol(cx, t, 0))
+    let holds = |t: TyId| {
+        if cx.lazy.live.without_symbol.contains(&t) {
+            return false;
+        }
+        let found = holds_symbol(cx, t, 0);
+        if !found {
+            cx.lazy.live.without_symbol.insert(t);
+        }
+        found
+    };
+    (w.targs[targs..].iter().copied().chain(texts)).any(holds)
 }
 
 /// Can a value of type `t` be a symbol, or an array, a tuple or a union with one?
@@ -139,8 +151,10 @@ const GIVEN: &str = "rejecterGiven";
 pub(super) const THROWN_CALLED: &str = "thrownError";
 
 /// Notes it where live definition `d`, the program's own, may throw a value that is no `Error` or
-/// give std one to throw (`crate::values_thrown`).
-pub(super) fn note_thrown(cx: &Ctx, d: DefId, noted: &mut Vec<String>) {
+/// give std one to throw (`crate::values_thrown`). `types`: those of its expressions. Std takes a value
+/// to throw as an `any`, so where none of them holds one, nor a type parameter, it gives none, and its
+/// body isn't looked through again.
+pub(super) fn note_thrown(cx: &mut Ctx, d: DefId, types: &[TyId], noted: &mut Vec<String>) {
     let there = cx.lazy.live.std_noted.contains(THROWN_MADE);
     // (std's own tests are programs.)
     let module = |m: usize| &cx.modules[m];
@@ -151,17 +165,29 @@ pub(super) fn note_thrown(cx: &Ctx, d: DefId, noted: &mut Vec<String>) {
     if there || !own {
         return;
     }
-    if crate::values_thrown::throws_value(cx, d) {
+    // (A class's defaults are no body.)
+    let body = !matches!(cx.info[d.0 as usize], DefInfo::Adt(_));
+    let may = !body || types.iter().any(|&t| !told(cx, t));
+    debug_assert!(
+        may || !crate::values_thrown::throws_value(cx, d)
+            && !crate::values_thrown::may_reject_with_value(cx, d),
+        "ICE: a body without an `any` throws a value"
+    );
+    if may && crate::values_thrown::throws_value(cx, d) {
         return noted.push(THROWN_MADE.to_string());
     }
     // A rejecter kept, and a call that may be one of it: either may be met first.
     let mut both = true;
-    for (name, here) in [
-        (KEPT, crate::rejecters::keeps as fn(&Ctx, DefId) -> bool),
-        (GIVEN, crate::values_thrown::may_reject_with_value),
+    for (name, asked, here) in [
+        (
+            KEPT,
+            true,
+            crate::rejecters::keeps as fn(&Ctx, DefId) -> bool,
+        ),
+        (GIVEN, may, crate::values_thrown::may_reject_with_value),
     ] {
         let known = cx.lazy.live.std_noted.contains(name) || noted.iter().any(|n| n == name);
-        let now = !known && here(cx, d);
+        let now = !known && asked && here(cx, d);
         if now {
             noted.push(name.to_string());
         }
@@ -170,6 +196,28 @@ pub(super) fn note_thrown(cx: &Ctx, d: DefId, noted: &mut Vec<String>) {
     if both {
         noted.push(THROWN_MADE.to_string());
     }
+}
+
+/// Does type `t` hold no `any` and no type parameter, wherever it is in it: what a value of it is, or a
+/// function of it takes, is told?
+fn told(cx: &mut Ctx, t: TyId) -> bool {
+    if cx.lazy.live.told.contains(&t) {
+        return true;
+    }
+    let (mut seen, mut todo) = (FxHashSet::default(), vec![t]);
+    while let Some(t) = todo.pop() {
+        if cx.lazy.live.told.contains(&t) || !seen.insert(t) {
+            continue;
+        }
+        let kind = cx.ty.kind(t);
+        if cx.dynamic(t).is_some() || matches!(kind, TyKind::Param(_) | TyKind::Op(..)) {
+            return false;
+        }
+        todo.extend(crate::types::contents(kind));
+        todo.extend(cx.union_members(t).into_iter().flatten());
+    }
+    cx.lazy.live.told.extend(seen);
+    true
 }
 
 fn is_thrown_value(cx: &Ctx, d: DefId) -> bool {

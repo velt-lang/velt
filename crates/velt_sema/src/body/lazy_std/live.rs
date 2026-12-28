@@ -65,6 +65,10 @@ pub(crate) struct Live {
     todo: Vec<DefId>,
     /// The types met in live code.
     types: FxHashSet<TyId>,
+    /// Those of the program's code found to hold no symbol ([`std_uses::joins_symbols`]), and no value
+    /// of a type that says too little ([`std_uses::note_thrown`]).
+    without_symbol: FxHashSet<TyId>,
+    told: FxHashSet<TyId>,
     /// The classes and structs met in live code.
     adts: FxHashSet<DefId>,
     /// Per class or struct: all its methods and constructors, of how many definitions (made when
@@ -433,7 +437,7 @@ fn walk_set(cx: &mut Ctx) {
             super::hook_stubs::demand_hook_calls(cx, d);
             extra_keys::note_dynamic(cx, d, &mut w, start.2);
             let program = program_code(cx, d);
-            std_uses::note_thrown(cx, d, &mut w.std_noted);
+            std_uses::note_thrown(cx, d, &w.types[start.0..], &mut w.std_noted);
             let boxed = sets::boxed(cx, &w, (start.2, prints));
             sets::note_held(
                 cx,

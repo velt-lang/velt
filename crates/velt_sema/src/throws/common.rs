@@ -121,18 +121,16 @@ pub(crate) fn thrown<'e>(cx: &Ctx, x: &'e crate::hir::Expr) -> &'e crate::hir::E
 
 /// `thrownError`, in a program that has it.
 pub(crate) fn thrown_error(cx: &Ctx) -> Option<crate::hir::DefId> {
-    use velt_common::std_hooks::{hook_index as ix, HOOKS};
     match common().rules {
-        true => cx.prelude_fn(&HOOKS[ix::thrown_error].qualified()),
+        true => cx.prelude_fn(velt_common::std_hook!(thrown_error)),
         false => None,
     }
 }
 
 /// `thrownInside`, in a program that has it.
 pub(crate) fn thrown_inside(cx: &Ctx) -> Option<crate::hir::DefId> {
-    use velt_common::std_hooks::{hook_index as ix, HOOKS};
     match common().rules {
-        true => cx.prelude_fn(&HOOKS[ix::thrown_inside].qualified()),
+        true => cx.prelude_fn(velt_common::std_hook!(thrown_inside)),
         false => None,
     }
 }
