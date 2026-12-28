@@ -6,7 +6,12 @@ import { EncodingError } from "velt/encoding/errors";
 import { utf8Decode } from "velt/encoding/utf8";
 import { storedBytes } from "velt/lang/bytes/utf8_text";
 
-export { base64Encode, base64EncodeString, base64UrlEncode, PAD } from "velt/encoding/base64_encode";
+export {
+  base64Encode,
+  base64EncodeString,
+  base64UrlEncode,
+  PAD,
+} from "velt/encoding/base64_encode";
 
 /**
  * Decodes standard Base64; padding is optional. Throws `EncodingError` on a character outside the

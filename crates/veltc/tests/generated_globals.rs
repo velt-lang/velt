@@ -59,11 +59,11 @@ fn small_programs_load_only_the_std_modules_they_need() {
     let regex = tmp.path().join("regex.velt");
     std::fs::write(&regex, "console.log(/ab+c/.test(\"abbbc\"));\n").unwrap();
     for (program, baseline) in [
-        (bench.join("hello.velt"), 26_569),
-        (bench.join("sync_fs.velt"), 41_710),
-        (bench.join("async_fs.velt"), 77_693),
-        (regex, 50_771),
-        (root.join("examples/http_hello.velt"), 142_374),
+        (bench.join("hello.velt"), 26_985),
+        (bench.join("sync_fs.velt"), 41_795),
+        (bench.join("async_fs.velt"), 77_778),
+        (regex, 50_856),
+        (root.join("examples/http_hello.velt"), 142_382),
     ] {
         let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
         cmd.args(["check", "-v", "--target", "x86_64-unknown-linux-gnu"])

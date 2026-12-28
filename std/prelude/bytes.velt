@@ -13,6 +13,9 @@
 import { hookCall, inline, noInline, strByteLen } from "velt/lang/intrinsics";
 import { includesByte, indexOfByte, lastIndexOfByte, xorMaskRange } from "velt/lang/bytes/search";
 import { received, textEquals } from "velt/lang/bytes/text";
+// A public class used by the text encoders. Dispatch on an `any` must see its methods
+// whether or not a named encoding has brought in the encoders yet.
+import "velt/text/string_builder";
 import { copyOutOfRange, copyPosition } from "velt/lang/bytes/copy_args";
 import { byteLengthIn, textBytes, utf8Bytes } from "velt/lang/bytes/encodings";
 import { fillBytes, setBytes, writeUtf8 } from "velt/lang/bytes/copy";

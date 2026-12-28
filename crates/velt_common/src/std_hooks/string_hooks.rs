@@ -191,7 +191,7 @@ macro_rules! with_string_hooks {
                 bench("bytes_utf8");
             /// `b.toString(encoding, start, end)` with its positions clamped and a named encoding.
             bytes_encoded_text => lang_bytes_encoded_text, "encodedText",
-                sig((&[u8], &string, usize, usize) -> string throws TypeError);
+                sig((move [u8], &string, usize, usize) -> string throws TypeError);
 
             // velt/lang/hooks/process_argv: the command-line arguments (#2196), which `argList`
             // (`process.argv`, velt/process's `argv`) reads by role, one at a time, so a program
