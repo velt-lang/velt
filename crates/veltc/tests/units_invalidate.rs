@@ -210,7 +210,10 @@ fn an_edit_of_an_unreached_std_file_is_seen_by_a_build_that_asked_no_file_s_hash
         "nothing changed"
     );
     // The stamp has the files the program loaded, and one line for all others.
-    let stamp = std::fs::read_to_string(dir.join("main.build-stamp")).unwrap();
+    let stamp = std::fs::read_to_string(
+        dir.join(format!("main{}.build-stamp", std::env::consts::EXE_SUFFIX)),
+    )
+    .unwrap();
     let files = stamp.lines().filter(|l| l.starts_with("file ")).count();
     assert!(files < 1000 && stamp.contains("\nstd-tree "), "{files}");
     append_to_compress(&std, "// edited\n");
