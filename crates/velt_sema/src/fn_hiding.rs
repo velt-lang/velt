@@ -751,7 +751,7 @@ fn report(
 /// `new Promise<void>((resolve) => setTimeout(resolve, 1))`, whose `resolve` takes a parameter that a
 /// `() => void` hides, and not one that writes `() => resolve()`: a finer rule would let it in.
 fn refuse_in_unit(cx: &Ctx, events: &[Event]) {
-    if cx.units_stage != crate::units::Stage::Std {
+    if !cx.makes_unit() {
         return;
     }
     let of_std = |s: &Span| cx.modules.iter().any(|m| m.is_std && m.file == s.file);

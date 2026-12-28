@@ -48,3 +48,25 @@ pub fn ended(cache: &Path) {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
+
+/// Does a warm-up of the build cache `cache` work now? One in the background has its lock from its start to
+/// its end.
+pub fn warms(cache: &Path) -> bool {
+    let all = std::fs::read_dir(cache.join("warm"))
+        .into_iter()
+        .flatten()
+        .flatten();
+    all.map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "lock"))
+        .any(|p| std::fs::File::open(p).is_ok_and(|f| f.try_lock().is_err()))
+}
+
+/// Waits until no warm-up works in the build cache `cache`. For a test's end, before its directory goes.
+pub fn warm_up_ended(cache: &Path) {
+    let start = std::time::Instant::now();
+    while warms(cache) {
+        let waited = start.elapsed().as_secs();
+        assert!(waited < 240, "a warm-up goes on");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}

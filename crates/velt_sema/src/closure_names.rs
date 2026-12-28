@@ -209,6 +209,18 @@ fn distinct(all: &[Closure]) -> bool {
 }
 
 impl ClosureNames {
+    /// Are the closures of `other` those of this version, by function and number, and no more?
+    pub fn has_those_of(&self, other: &ClosureNames) -> bool {
+        let numbers = |of: &ClosureNames| {
+            let mut all: Vec<(String, u32)> = (of.0.iter())
+                .flat_map(|(f, family)| family.closures.iter().map(|c| (f.clone(), c.number)))
+                .collect();
+            all.sort_unstable();
+            all
+        };
+        numbers(self) == numbers(other)
+    }
+
     /// Those of `p`, the version after this one, whose edit changed literals of `files` alone and
     /// left every closure the name of the one in its place. `None`: a closure is another one's by
     /// its text (two that differ in a literal changed places), so its name isn't its own.

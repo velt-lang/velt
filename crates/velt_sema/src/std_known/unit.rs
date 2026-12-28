@@ -70,6 +70,19 @@ impl UnitKnown {
         out
     }
 
+    /// Those of std's finished unit, `self`, with packages checked over it: a program can do without none of
+    /// the packages' functions, which only a check of them all could tell (`units::over`).
+    pub(super) fn with_packages(self, cx: &Ctx) -> UnitKnown {
+        let of_std = (0..cx.info.len()).map(|i| self.skips.get(i).unwrap_or(0));
+        UnitKnown {
+            skips: of_std.collect::<Vec<_>>().into(),
+            brings: self.brings || brings_code(cx),
+            packages: true,
+            extended: extended(cx),
+            classes: self.classes,
+        }
+    }
+
     /// May a check do without the body of the unit's function `d`?
     #[cfg(test)]
     pub(crate) fn may_leave_out(&self, d: DefId) -> bool {
@@ -96,6 +109,8 @@ pub(crate) fn plan_unit(cx: &mut Ctx) {
     let on = cx.std_known.usable
         && cx.units_stage == crate::units::Stage::App
         && !crate::body::lazy_std::lowers(cx)
+        // A unit is to have them for programs that can't.
+        && !cx.makes_unit()
         && !cx.unit_sums.known.brings
         && !brings_code(cx);
     let mut known = Applied::default();
