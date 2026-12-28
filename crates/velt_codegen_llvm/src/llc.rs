@@ -177,10 +177,11 @@ fn compile_at(ir: &str, target: &Target, debug: Option<&'static str>) -> Codegen
     run_piped(cmd, &input, "llc")
 }
 
-/// What a program of several threads uses of WebAssembly beyond the default: atomic instructions,
-/// and the bulk-memory ones that lay out a shared memory once. Without them LLVM lowers atomic
-/// operations and thread-local values to plain ones, which the linker then refuses to share.
-const THREAD_FEATURES: &str = "-mattr=+atomics,+bulk-memory";
+/// The features of a program of several threads: atomic instructions, without which LLVM lowers
+/// atomic operations to plain ones and the linker refuses to share the memory; and no `memory.copy` or `memory.fill` of LLVM's own, which engines stop where the memory
+/// was added by another thread a moment ago (std/lang/hooks/word_wait_threads.velt `seen`): it calls
+/// `memcpy`, `memmove` and `memset`, which wait for that.
+const THREAD_FEATURES: &str = "-mattr=+atomics,-bulk-memory-opt";
 
 /// zig's name for a WebAssembly target.
 fn zig_target(triple: &str) -> &'static str {
@@ -206,7 +207,7 @@ pub(crate) fn compile_with_zig(
     std::fs::write(&input, ir).map_err(|e| format!("codegen: cannot write the IR for zig: {e}"))?;
     let mut cmd = Command::new(zig);
     let cpu = match target.threads {
-        true => "-mcpu=generic+atomics+bulk_memory",
+        true => "-mcpu=generic+atomics-bulk_memory_opt",
         false => "-mcpu=generic",
     };
     cmd.args(["cc", "-target", zig_target(&target.triple), cpu])

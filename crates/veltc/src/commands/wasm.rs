@@ -22,6 +22,24 @@ pub fn is_wasm(target: &str) -> bool {
     velt_codegen_llvm::is_wasm(target)
 }
 
+/// The error for a build for WASI on several threads, which no host runs: wasmtime dropped its
+/// support for them (version 47). Without it the target would be an unknown one.
+pub(super) fn refuse_wasi_threads(target: &str) -> Result<(), String> {
+    let wasi = target.trim().strip_suffix("-threads").map(is_wasi);
+    match wasi {
+        Some(true) => Err(format!(
+            "`{target}`: WASI has no threads (wasmtime removed `wasi-threads`); build for \
+             wasm32-wasip1, where the program runs on one thread, or for a browser with \
+             `--target wasm32-unknown-unknown-threads`"
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn is_wasi(target: &str) -> bool {
+    is_wasm(target) && !is_browser(target)
+}
+
 pub(super) fn is_browser(target: &str) -> bool {
     matches!(
         target.trim(),
@@ -98,8 +116,30 @@ mod tests {
         write_glue("wasm32-unknown-unknown", &module).unwrap();
         let glue = std::fs::read_to_string(dir.path().join(GLUE_FILE)).unwrap();
         assert!(glue.contains("export async function runVelt"));
+        assert!(!dir.path().join(THREADS_GLUE_FILE).exists());
+        let threads = "wasm32-unknown-unknown-threads";
+        write_glue(threads, &module).unwrap();
+        assert!(dir.path().join(THREADS_GLUE_FILE).exists());
+        let cmd = runner(threads, &module, &[]).unwrap();
+        let glue = cmd.get_args().next().unwrap().to_string_lossy();
+        assert!(glue.ends_with(THREADS_GLUE_FILE), "{glue}");
         let cmd = runner("wasm32-unknown-unknown", &module, &["x".into()]).unwrap();
         assert_eq!(cmd.get_program(), "node");
         assert_eq!(cmd.get_args().count(), 3);
+    }
+
+    #[test]
+    fn wasi_on_threads_says_why_not() {
+        for target in ["wasm32-wasip1-threads", "wasm32-wasi-threads"] {
+            let e = refuse_wasi_threads(target).unwrap_err();
+            assert!(e.contains("WASI has no threads"), "{e}");
+        }
+        for target in [
+            "wasm32-wasip1",
+            "wasm32-unknown-unknown-threads",
+            "x-threads",
+        ] {
+            refuse_wasi_threads(target).unwrap();
+        }
     }
 }

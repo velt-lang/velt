@@ -162,3 +162,38 @@ fn memory_size_is_the_instruction_on_wasm_only() {
         "{err:#}"
     );
 }
+
+/// Each instruction of a program of several threads is LLVM's intrinsic for it, its arguments in
+/// place, and the module it is in names LLVM's own triple.
+#[test]
+fn the_instructions_of_threads_are_the_intrinsics() {
+    use velt_vir::wasm::WasmCall;
+    let mut pb = ProgramBuilder::new();
+    let mut fb = FuncBuilder::export("velt_main", &[], I32);
+    let mut b = fb.block();
+    for (call, args) in [
+        (WasmCall::MemoryGrow, vec![int(3, U32)]),
+        (
+            WasmCall::AtomicWait32,
+            vec![int(64, U32), int(5, U32), int(-1, I64)],
+        ),
+        (WasmCall::AtomicNotify, vec![int(64, U32), int(1, U32)]),
+    ] {
+        let (params, ret) = call.signature();
+        let out = fb.local(ret);
+        let ext = pb.ext(call.symbol(), params, ret, false);
+        b = fb.call(b, Callee::Extern(ext), args, Some(out));
+    }
+    fb.ret(b, int(0, I32));
+    pb.add(fb.finish());
+    let ir = emit_ir(&pb.finish(), "wasm32-unknown-unknown-threads").unwrap();
+    for want in [
+        "call i32 @llvm.wasm.memory.grow.i32(i32 0, i32 3)",
+        "@llvm.wasm.memory.atomic.wait32(ptr ",
+        ", i32 5, i64 -1)",
+        "@llvm.wasm.memory.atomic.notify(ptr ",
+        "target triple = \"wasm32-unknown-unknown\"",
+    ] {
+        assert!(ir.contains(want), "{want}:\n{ir}");
+    }
+}

@@ -72,9 +72,15 @@ const JS_HOST_EXPORTS: &[&str] = &[
 /// thread. Exports by name, so that the linker takes none of the library's.
 const C_HEAP: &[&str] = &["malloc", "calloc", "realloc", "aligned_alloc", "free"];
 
+/// What the linker's `--wrap` calls in place of the C library's copies in such a program
+/// (velt_link `wasm.rs`): heap_threads.velt says why.
+const WRAPPED: &[&str] = &["__wrap_memcpy", "__wrap_memmove", "__wrap_memset"];
+
 /// Does a module built for a JS host export std's C function `name`?
 fn js_host_export(name: &str) -> bool {
-    JS_HOST_EXPORTS.contains(&name) || C_HEAP.contains(&name)
+    [JS_HOST_EXPORTS, C_HEAP, WRAPPED]
+        .iter()
+        .any(|names| names.contains(&name))
 }
 
 /// std's exports that only std's own code hands to C, by their address (`exportedAddress`, which

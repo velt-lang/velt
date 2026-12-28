@@ -33,7 +33,8 @@ const TAG = "velt-thread";
  * Run a Velt program of several threads.
  * @param {BufferSource | WebAssembly.Module | Response | Promise<Response>} source
  * @param {{ workers?: number, write?: (stream: number, bytes: Uint8Array) => void,
- *           host?: URL | string, data?: unknown, transfer?: Transferable[] }} options
+ *           host?: URL | string, data?: unknown, transfer?: Transferable[],
+ *           env?: Record<string, string> }} options `env`: the program's variables at its start
  * @returns {Promise<number>} the exit code, as velt_web.mjs's `runVelt`
  */
 export async function runVelt(source, options = {}) {
@@ -42,20 +43,33 @@ export async function runVelt(source, options = {}) {
   const count = shares ? Math.max(1, options.workers ?? cores()) : 1;
   const memory = shares ? sharedMemory() : null;
   // One clock for all: each worker's `performance.now()` counts from its own start.
-  const common = { tag: TAG, module, memory, count, origin: performance.timeOrigin };
+  const common = { tag: TAG, module, memory, count, origin: performance.timeOrigin, env: options.env };
+  // The writes every worker sent so far: messages of two workers may come in either order, and the
+  // end, which one of them tells, must not overtake what another printed before it.
+  if (shares) common.sent = new Int32Array(new SharedArrayBuffer(4));
+  let printed = 0;
+  let ending;
   const ready = [];
   const all = [];
   return new Promise((resolve, reject) => {
-    const end = (code, error) => {
+    const end = (code, error, writes = 0) => {
+      if (printed < writes) {
+        ending = () => end(code, error, writes);
+        return;
+      }
       for (const w of all) w.terminate();
       if (error === undefined) resolve(code);
       else reject(error);
     };
     const make = (first) => {
       const w = newWorker((message) => {
-        if (message.write) (options.write ?? printer())(message.write, message.bytes);
+        if (message.write) {
+          printed++;
+          options.write(message.write, message.bytes);
+          ending?.();
+        }
         else if (message.begin) (ready.pop() ?? make({ prints })).postMessage(message);
-        else if (message.end) end(message.code, message.error);
+        else if (message.end) end(message.code, message.error, message.writes);
         else if (message.loaded) spare();
       }, (error) => end(0, error));
       all.push(w);
@@ -63,8 +77,7 @@ export async function runVelt(source, options = {}) {
       return w;
     };
     // The other workers and the executor's monitor, while `main` already runs. Not before worker 0
-    // has its instance: the first one lays out the memory, and its thread-local values are the
-    // module's own.
+    // has its instance: the first one lays out the memory.
     const prints = options.write !== undefined;
     const spare = () => {
       for (let i = 0; i < count && count > 1; i++) ready.push(make({ prints }));
@@ -130,7 +143,11 @@ function printer() {
 async function workerMain(message, post, begun) {
   const { module, main, count, origin } = message;
   const memory = message.memory ?? sharedMemory();
-  const words = () => new Int32Array(memory.buffer);
+  // Until this thread sees the memory reach `end`: an engine tells a thread a moment later that
+  // another one grew it (std/lang/hooks/word_wait_threads.velt `seen`).
+  const seen = (end) => {
+    while (memory.buffer.byteLength < end) Atomics.wait(new Int32Array(memory.buffer), 0, 0, 0.01);
+  };
   let rt;
   // Worker 0's wait in its event loop: one `waitAsync` at a time on its reactor's word, which any
   // thread's wake notifies; a wait a timer or a promise ended stays for the next.
@@ -146,7 +163,8 @@ async function workerMain(message, post, begun) {
   const arm = () => {
     if (wanted === 0 || armed || rt.ended) return;
     armed = true;
-    const wait = Atomics.waitAsync(words(), wanted >> 2, 0);
+    seen(wanted + 4);
+    const wait = Atomics.waitAsync(new Int32Array(memory.buffer), wanted >> 2, 0);
     wanted = 0;
     if (wait.async) wait.value.then(turn);
     else channel.port2.postMessage(0);
@@ -165,7 +183,10 @@ async function workerMain(message, post, begun) {
     },
   };
   const write = message.prints
-    ? (stream, bytes) => post({ write: stream, bytes })
+    ? (stream, bytes) => {
+        if (message.sent) Atomics.add(message.sent, 0, 1);
+        post({ write: stream, bytes });
+      }
     : threads
       ? printer()
       : undefined;
@@ -186,22 +207,32 @@ async function workerMain(message, post, begun) {
   const imports = main ? provided : onWorkerZero(module, provided, say);
   rt = await loadVelt(module, {
     memory,
+    seen,
     write,
     imports,
-    ended: (code, error) => post({ end: true, code, error }),
+    ended: (code, error) =>
+      post({ end: true, code, error, writes: message.sent && Atomics.load(message.sent, 0) }),
   });
+  const { velt_tls_base, velt_tls_start, velt_tls_first, __stack_pointer, __indirect_function_table } =
+    rt.exports;
+  // A thread's own values (velt_codegen_llvm `function/tls.rs`): their bytes at its start behind
+  // their count, copied to the thread's block at `at`.
+  const begins = (at, size) => {
+    seen(at + size);
+    new Uint8Array(memory.buffer).copyWithin(at, velt_tls_start.value + 8, velt_tls_start.value + 8 + size);
+    velt_tls_base.value = at;
+  };
+  const size = new DataView(memory.buffer).getUint32(velt_tls_start.value, true);
   if (main) {
+    begins(velt_tls_first.value, size);
     post({ loaded: true });
     return enter(() => rt.exports.velt_start());
   }
   const begin = await begun;
-  const { __stack_pointer, __tls_size, __tls_align, __wasm_init_tls, __indirect_function_table } =
-    rt.exports;
-  // The thread-local values at the top of the thread's block, its stack below them.
-  const align = Math.max(__tls_align.value, 16);
-  const tls = (begin.stack + begin.size - __tls_size.value) & -align;
-  __stack_pointer.value = tls;
-  __wasm_init_tls(tls);
+  // The values at the top of the thread's memory, its stack below them.
+  const at = (begin.stack + begin.size - size) & -16;
+  begins(at, size);
+  __stack_pointer.value = at;
   rt.enter(() => __indirect_function_table.get(begin.start)(begin.arg));
 }
 
@@ -243,5 +274,7 @@ if (threads && !threads.isMainThread) {
 } else if (threads && process.argv[1] && URL_HERE === node("node:url").pathToFileURL(process.argv[1]).href) {
   const file = process.argv[2];
   const workers = Number(process.env.VELT_THREADS) || undefined;
-  process.exit(await runVelt(node("node:fs").readFileSync(file), { workers }));
+  // What std reads for itself; a JS host passes no other variables (velt_web.mjs `envHost`).
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("VELT_")));
+  process.exit(await runVelt(node("node:fs").readFileSync(file), { workers, env }));
 }

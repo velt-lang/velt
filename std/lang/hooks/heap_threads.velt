@@ -25,7 +25,7 @@ import {
   inline,
   noInline,
 } from "velt/lang/intrinsics";
-import { wordWait, wordWake } from "./word_wait_threads";
+import { seen, wordWait, wordWake } from "./word_wait_threads";
 
 declare function velt_wasm_memory_size(): u32;
 declare function velt_wasm_memory_grow(pages: u32): i32;
@@ -433,7 +433,9 @@ function unlist(h: u64, s: u64): void {
 /** Takes back what other threads gave this heap's spans. */
 function drain(h: u64): void {
   // SAFETY: the heap's stack, changed only atomically.
-  let b = unsafe { addressAtomicRmw<u32>((h + H_REMOTE) as usize, "exchange", 0, "acquire") } as u64;
+  let b = unsafe {
+    addressAtomicRmw<u32>((h + H_REMOTE) as usize, "exchange", 0, "acquire")
+  } as u64;
   while (b !== 0) {
     const next = ld(b);
     giveOwn(h, runOf(b), b);
@@ -629,4 +631,49 @@ export function cFree(p: Ptr<u8> | null): void {
   if (at !== 0) {
     give(at);
   }
+}
+
+// The C library's copies, whose large ones are `memory.copy` and `memory.fill`: the linker calls
+// these in their place (velt_link `wasm.rs`, `--wrap`), and theirs by the names `__real_*`. LLVM
+// makes calls of its own copies and fills in such a program, never the instructions.
+
+declare c("c") function __real_memcpy(
+  dst: Ptr<u8> | null,
+  src: Ptr<u8> | null,
+  n: usize,
+): Ptr<u8> | null;
+declare c("c") function __real_memmove(
+  dst: Ptr<u8> | null,
+  src: Ptr<u8> | null,
+  n: usize,
+): Ptr<u8> | null;
+declare c("c") function __real_memset(dst: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null;
+
+/** Waits until this thread sees both `n` bytes at `a` and at `b` (word_wait_threads.velt `seen`). */
+@inline("always")
+function bothSeen(a: Ptr<u8> | null, b: Ptr<u8> | null, n: usize): void {
+  const x = Ptr.addressOf(a) as u64;
+  const y = Ptr.addressOf(b) as u64;
+  seen((x > y ? x : y) + (n as u64));
+}
+
+@cExport("__wrap_memcpy")
+export function seenCopy(dst: Ptr<u8> | null, src: Ptr<u8> | null, n: usize): Ptr<u8> | null {
+  bothSeen(dst, src, n);
+  // SAFETY: the caller's contract, `memcpy`'s.
+  return unsafe { __real_memcpy(dst, src, n) };
+}
+
+@cExport("__wrap_memmove")
+export function seenMove(dst: Ptr<u8> | null, src: Ptr<u8> | null, n: usize): Ptr<u8> | null {
+  bothSeen(dst, src, n);
+  // SAFETY: the caller's contract, `memmove`'s.
+  return unsafe { __real_memmove(dst, src, n) };
+}
+
+@cExport("__wrap_memset")
+export function seenFill(dst: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null {
+  seen((Ptr.addressOf(dst) as u64) + (n as u64));
+  // SAFETY: the caller's contract, `memset`'s.
+  return unsafe { __real_memset(dst, c, n) };
 }

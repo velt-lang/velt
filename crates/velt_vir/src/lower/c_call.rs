@@ -544,6 +544,10 @@ const JS_HOST_C: &[&str] = &[
     "memmove",
     "memset",
     "memchr",
+    // The linker's names for the C library's own where it wraps them (heap_threads.velt).
+    "__real_memcpy",
+    "__real_memmove",
+    "__real_memset",
 ];
 
 /// `wasm32-wasip1` (`wasm32-wasi` is its older name, `wasm32-unknown-wasip1` its full triple):

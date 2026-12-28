@@ -1,6 +1,6 @@
 # Threads in WebAssembly
 
-Status: proposed. Issue: ISSUE.
+Status: proposed. Issue: [#3959](https://github.com/velt-lang/velt/issues/3959).
 
 ## Summary
 
@@ -56,17 +56,40 @@ as the holder lets go within microseconds.
 | Rule of the platform | How it is met |
 |---|---|
 | Shared memory needs a maximum | 2 GiB, half of it and so on where the engine refuses to reserve that. Past it an allocation fails as natively: `out of memory`, exit code 101 |
-| Atomics and bulk memory in every object | `opt` and `llc` get `+atomics,+bulk-memory`. Of wasi-libc only `memcpy`, `memmove`, `memset`, `memcmp` and `memchr` are linked, which use neither; the linker refuses any object that would not be safe |
-| A stack and thread-local values for each thread | LLVM's `thread_local`, the linker's `__wasm_init_tls`; std allocates 8 MiB of address space for each thread, whose pages take memory when touched |
+| Atomics in every object | `opt` and `llc` get `+atomics`. Of wasi-libc only `memcpy`, `memmove`, `memset`, `memcmp` and `memchr` are linked, which keep no state; the linker refuses an object that would not be safe |
+| A thread hears late that another one grew the memory | "Growth" below |
+| A stack and thread-local values for each thread | A block per thread, its address in a WebAssembly global of the thread's instance (`crates/velt_codegen_llvm/src/function/tls.rs`); std allocates 8 MiB of address space for each stack, whose pages take memory when touched |
 | Waiting | `memory.atomic.wait32` and `memory.atomic.notify`, as `velt_wasm_*` externs |
 | A heap for several threads | an allocator in Velt (below) |
 | A page without isolation | runs the same module in worker 0 alone, `workerCount()` 1 |
 | `performance.now()` starts at 0 in each worker | the glue adds the difference of `timeOrigin`, so deadlines agree |
 
-Sharing memory between workers needs the page to be cross-origin isolated: the headers
-`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. The
-glue asks `crossOriginIsolated`. A shared `WebAssembly.Memory` can be made without isolation, only
-not sent to another worker, so one module serves both pages.
+### What a page sends
+
+Two headers, with the page and with its worker scripts:
+
+```text
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+They make the page *cross-origin isolated*, without which a browser shares no memory between
+workers. The glue asks `crossOriginIsolated`. On a page without them (a static host that can't set
+headers, a frame of another site) the program runs all the same, in one worker: `workerCount()` is
+1, as natively on a machine with one core. The same module serves both, since a shared
+`WebAssembly.Memory` can be made anywhere, only not sent to another worker.
+
+### Growth
+
+V8 keeps each thread's own note of the memory's size and updates it at the thread's next check for
+interrupts. Until then a load, a store or an atomic operation on memory that another thread just
+added works, while `memory.copy`, `memory.fill` and `memory.atomic.notify` stop the program with
+"memory access out of bounds". A value sent to another thread right after the memory grew meets
+that. So LLVM emits none of the bulk instructions in such a program (its feature is off, and LLVM's
+`thread_local`, which needs it, is not used), the linker
+puts std's `memcpy`, `memmove` and `memset` before the C library's (`--wrap`), and those, the waits
+and the wakes first compare the address with `memory.size`, and wait where the thread has not seen
+the growth. The glue does the same before it makes a view.
 
 ### The heap
 
@@ -81,7 +104,8 @@ std's `declare c` of them use the same heap.
 
 `runVelt(source, { workers })`, else the browser's `navigator.hardwareConcurrency`, 16 at most.
 The page makes them while `main` already runs, and a start of a thread takes one that is ready. A
-task pinned to a worker that is not ready yet waits for it, as natively.
+task pinned to a worker that is not ready yet waits for it, as natively. `main`,
+and a task that waits for a host's promise, stay on worker 0.
 
 ### Ends
 
@@ -128,6 +152,8 @@ COST
 
 ## Alternatives considered
 
+- **All the memory at once**, so that it never grows. Free on Linux, but Windows counts it as used,
+  and a phone may refuse it.
 - **Threads in every module.** One build for all pages, but reference counts and locks become
   atomic instructions in programs that never start a thread.
 - **`postMessage` to wake worker 0.** Works in every browser, but the waking thread needs a call
@@ -138,6 +164,10 @@ COST
 
 ## Limitations
 
+- WASI has no threads: wasmtime removed `wasi-threads` in version 47. A build for
+  `wasm32-wasip1-threads` is refused with that reason.
+- A loop that runs for seconds in one call stays in V8's first, slower code, which it does not swap
+  while a function runs. Work that calls a function or awaits in each round gets the fast code.
 - WebAssembly has no way to run host functions of one thread's JavaScript values on another.
 - The depth of a thread's stack is not checked: an overflow of the stack in linear memory is
   caught only for the first thread. The engine's own limit on nested calls comes first in the
@@ -148,4 +178,3 @@ COST
 - How a program asks for threads (an option of the build).
 - `process.env` changed on one thread is not seen on another.
 - std's prebuilt objects for this target; each build compiles the executor.
-- WASI: `wasm32-wasip1-threads` with `wasi_thread_spawn`.

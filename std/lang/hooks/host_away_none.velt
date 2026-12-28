@@ -15,3 +15,6 @@ export function away(): bool {
 
 /** Nobody asks here. */
 export function runs(on: bool): void {}
+
+/** What else a root task's flags have: nothing, it may move as any other. */
+export const ROOT_FLAGS: u32 = 0;

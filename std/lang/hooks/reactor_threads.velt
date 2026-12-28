@@ -9,6 +9,7 @@
 import { addressAtomicRmw } from "velt/lang/intrinsics";
 import * as hw from "./host_wait";
 import * as m from "./sched_mem";
+import * as ww from "./word_wait_threads";
 
 export {
   SUPPORTED,
@@ -46,8 +47,6 @@ export {
 } from "./reactor_none";
 export { wordWait, wordWaitFor, wordWake } from "./word_wait_threads";
 
-declare function velt_wasm_atomic_wait32(address: u32, expected: u32, ns: i64): i32;
-declare function velt_wasm_atomic_notify(address: u32, count: u32): i32;
 declare host("velt:threads") function idle(word: u32): void;
 
 /** The reactor's words: a wake came; whether the thread that waits in it is the host's. */
@@ -65,9 +64,13 @@ export function open(): usize {
   return r;
 }
 
-/** Waits until a wake or for `timeoutMs` (-1: no limit); no events: 0. */
+/**
+ * Waits until a wake or for `timeoutMs` (-1: no limit); no events: 0. A look (0) leaves a wake where
+ * it is: the stall monitor looks at another worker's reactor (sched_io.velt `turnFor`), whose wake
+ * is that worker's, and a busy worker's own look finds nothing else here.
+ */
 export function wait(r: usize, timeoutMs: i64): usize {
-  if (taken(r) || timeoutMs === 0) {
+  if (timeoutMs === 0 || taken(r)) {
     return 0;
   }
   if (m.ld32(r + R_HOST) !== 0) {
@@ -75,7 +78,7 @@ export function wait(r: usize, timeoutMs: i64): usize {
     idle((r + R_WOKEN) as u32);
     return 0;
   }
-  velt_wasm_atomic_wait32(r as u32, 0, timeoutMs < 0 ? -1 : timeoutMs * 1000000);
+  ww.wordWaitNs(r, 0, timeoutMs < 0 ? -1 : timeoutMs * 1000000);
   taken(r);
   return 0;
 }
@@ -90,6 +93,6 @@ function taken(r: usize): bool {
 export function wake(r: usize): void {
   // SAFETY: as `taken`.
   if (unsafe { addressAtomicRmw<u32>(r + R_WOKEN, "exchange", 1, "seqcst") } === 0) {
-    velt_wasm_atomic_notify(r as u32, 1);
+    ww.wordWake(r);
   }
 }

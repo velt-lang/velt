@@ -4,6 +4,7 @@
 // (sched_host.velt), which run the same steps in calls of the host instead of one loop.
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as ha from "#host-away";
 import * as dbg from "./sched_debug";
 import * as end from "./sched_end";
 import * as fg from "./sched_foreign";
@@ -43,7 +44,7 @@ export function rootBegin(e: usize, poll: usize, state: usize): usize {
   }
   m.st(k + t.T_JOIN_STATE, 0);
   m.st(k + t.T_ROOT, state);
-  m.st32(k + t.T_FLAGS, m.ld32(k + t.T_FLAGS) | t.ROOT);
+  m.st32(k + t.T_FLAGS, m.ld32(k + t.T_FLAGS) | t.ROOT | ha.ROOT_FLAGS);
   // What the synchronous code before printed comes first: another worker may take the root from
   // this queue and poll it before this thread polls anything.
   wk.publishPrinted(e);

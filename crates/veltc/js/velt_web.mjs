@@ -157,6 +157,7 @@ export async function loadVelt(source, host = {}) {
   };
   const out = {
     write(stream, ptr, len) {
+      host.seen?.(ptr + len);
       write(stream, new Uint8Array(rt.memory.buffer, ptr, len).slice());
     },
     exit(code) {
@@ -322,7 +323,10 @@ const INT_RANGES = {
  * converted back. A result that does not fit the declared type is a TypeError, never wrapped.
  */
 function hostFunction(label, fn, params, result, rt) {
-  const bytes = (ptr, len) => new Uint8Array(rt.memory.buffer, ptr >>> 0, len >>> 0);
+  const bytes = (ptr, len) => {
+    rt.host.seen?.((ptr >>> 0) + (len >>> 0));
+    return new Uint8Array(rt.memory.buffer, ptr >>> 0, len >>> 0);
+  };
   const fromWasm = {
     i8: (v) => (v << 24) >> 24,
     i16: (v) => (v << 16) >> 16,
@@ -422,6 +426,7 @@ function hostFunction(label, fn, params, result, rt) {
     ref: "setUint32", "ref?": "setUint32",
   };
   const store = (v, at) => {
+    rt.host.seen?.(at + 8);
     const setter = SETTERS[promised];
     if (setter) {
       const w = toWasm[promised](v);

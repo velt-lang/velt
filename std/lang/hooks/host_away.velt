@@ -18,3 +18,9 @@ export const HOST_WAITS: bool = true;
 export function away(): bool {
   return hw.asked();
 }
+
+/**
+ * What else a root task's flags have: `PINNED` (sched_task.velt). `main` stays on
+ * worker 0, whose thread alone has the host's functions, values and promises.
+ */
+export const ROOT_FLAGS: u32 = 1024;

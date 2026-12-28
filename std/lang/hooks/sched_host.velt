@@ -28,6 +28,7 @@ import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import * as pk from "./sched_park";
 import * as rt from "./sched_root";
+import * as sp from "./sched_spread";
 import * as t from "./sched_task";
 import * as workers from "./sched_workers";
 import { flushForExit, flushIdle } from "./stdout";
@@ -188,6 +189,10 @@ const PENDING = new ThreadLocal<u64>(0);
 
 /** `schedHostPromise(id)`: the leaf of the host promise the glue keeps under `id`. */
 export function schedHostPromise(id: u32): usize {
+  if (ha.HOST_WAITS) {
+    // The promise is this thread's: its glue keeps it, and its event loop settles it.
+    sp.anchorFixed();
+  }
   const f = m.zeroed(H_SIZE);
   // SAFETY: `@export`ed functions (only their addresses are read).
   m.st(f, unsafe { exportedAddress(hostPoll) });

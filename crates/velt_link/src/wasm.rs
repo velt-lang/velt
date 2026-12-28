@@ -56,16 +56,24 @@ const BROWSER_EXPORTS: &[&str] = &[
 /// What a browser module of several threads (`wasm32-unknown-unknown-threads`,
 /// docs/internals/design/wasm-threads.md) has besides [`BROWSER_EXPORTS`]: a shared memory, which
 /// the glue makes and every thread's instance imports, and what a thread's instance starts with:
-/// its thread-local values, its stack pointer and the table its first function is in.
+/// its thread-local values (velt_codegen_llvm `function/tls.rs`), its stack pointer and the table its
+/// first function is in.
 const THREAD_ARGS: &[&str] = &[
     "--import-memory",
     "--shared-memory",
     "--initial-memory=33554432",
     "--max-memory=2147483648",
-    "--export=__wasm_init_tls",
-    "--export=__tls_size",
-    "--export=__tls_align",
+    "--export=velt_tls_base",
+    "--export=velt_tls_start",
+    "--export=velt_tls_first",
     "--export-table",
+    // The linker lays the memory out once with bulk-memory instructions, which no object has
+    // (velt_codegen_llvm `llc.rs`): a copy goes through std's check of what the thread sees of the
+    // memory (std/lang/hooks/heap_threads.velt).
+    "--extra-features=bulk-memory,bulk-memory-opt",
+    "--wrap=memcpy",
+    "--wrap=memmove",
+    "--wrap=memset",
 ];
 
 /// The two supported WebAssembly flavors.
@@ -372,6 +380,13 @@ mod tests {
                 "--strip-debug"
             ]
         );
+        assert!(args.iter().all(|a| !THREAD_ARGS.contains(&a.as_str())));
+        let threads = LinkRequest {
+            target: "wasm32-unknown-unknown-threads",
+            ..req
+        };
+        let args = super::args(&threads, WasmFlavor::Browser).unwrap();
+        assert!(THREAD_ARGS.iter().all(|t| args.iter().any(|a| a == t)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -352,6 +352,10 @@ mod tests {
             conditions("wasm32-unknown-unknown", None),
             ["wasm", "js", "default"]
         );
+        assert_eq!(
+            conditions("wasm32-unknown-unknown-threads", None),
+            ["wasm", "js", "threads", "default"]
+        );
         // A host package's condition comes after the target's.
         assert_eq!(
             conditions("wasm32-unknown-unknown", Some("edge")),
