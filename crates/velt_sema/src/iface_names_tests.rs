@@ -8,6 +8,8 @@ fn a_text_is_told_from_a_declared_name() {
         "A & B",
         "Pick<Shape, \"area\">",
         "Partial<Shape>",
+        "Pick<Shape, \"a::b\">",
+        "{ \"a::b\": Shape }",
     ] {
         assert!(is_text(text), "{text}");
     }
@@ -17,6 +19,7 @@ fn a_text_is_told_from_a_declared_name() {
         "shapes/circle::Round",
         "Outer.Inner",
         "$a_b",
+        "my shapes (old) & new/items::Item",
     ] {
         assert!(!is_text(name), "{name}");
     }

@@ -99,13 +99,6 @@ pub(crate) struct GenericSig {
     pub rest: bool,
 }
 
-impl GenericFns {
-    /// The interfaces made here.
-    pub(crate) fn interfaces(&self) -> impl Iterator<Item = DefId> + '_ {
-        self.made.keys().copied()
-    }
-}
-
 impl Ctx<'_> {
     /// `<T…>(params) => ret` written in `env`: the interface value type of its shape.
     pub(crate) fn resolve_generic_fn(

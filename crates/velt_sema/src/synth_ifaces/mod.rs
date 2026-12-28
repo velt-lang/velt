@@ -78,13 +78,6 @@ pub(crate) struct SynthIfaces {
     implied: Vec<implied::Implied>,
 }
 
-impl SynthIfaces {
-    /// The interfaces made here.
-    pub(crate) fn interfaces(&self) -> impl Iterator<Item = DefId> + '_ {
-        self.forms.keys().copied()
-    }
-}
-
 impl Ctx<'_> {
     /// Is `t` an interface value of an interface with methods (not `any`, `unknown`, `object`
     /// or `Function`)?

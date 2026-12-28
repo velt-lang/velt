@@ -4,12 +4,12 @@
 use std::fmt::Write as _;
 
 use rustc_hash::FxHashSet;
-use velt_sema::hir::{AdtKind, Def, TyId, TyKind};
+use velt_sema::hir::{self, AdtKind, Def, TyId, TyKind};
 
 use super::parts_of;
 use crate::lower::whole::Whole;
 use crate::lower::Cx;
-use crate::tests::std_src::check_src;
+use crate::tests::std_src::{check_src, check_src_at};
 
 /// Compares types by what they hold, going around cycles: a pair being compared is assumed equal.
 struct Same<'a, 'h> {
@@ -143,8 +143,17 @@ fn written(dice: &mut Dice, depth: usize) -> String {
 
 /// The types of `src`, as lowering has them, with their spellings.
 fn spelled<R>(src: &str, use_them: impl FnOnce(&mut Cx, Vec<(TyId, String)>) -> R) -> R {
-    let hir = check_src(&format!("{src}function main() {{}}\n"));
-    let mut cx = Cx::new(Whole::new(&hir), hir.types.clone(), Default::default());
+    spelled_of(
+        &check_src(&format!("{src}function main() {{}}\n")),
+        use_them,
+    )
+}
+
+fn spelled_of<R>(
+    hir: &hir::Program,
+    use_them: impl FnOnce(&mut Cx, Vec<(TyId, String)>) -> R,
+) -> R {
+    let mut cx = Cx::new(Whole::new(hir), hir.types.clone(), Default::default());
     let mut all: Vec<TyId> = (0..hir.types.len() as u32)
         .map(TyId)
         .filter(|&t| !cx.mentions_params(t))
@@ -285,7 +294,7 @@ function early(a: Early): void {}
     let with = names(&format!("{more}{src}"));
     assert!(all.iter().all(|n| with.contains(n)), "{all:#?}\n{with:#?}");
     assert_eq!(with.len(), 10, "{with:#?}");
-    // Each alone in a program, where no number tells it from the others: the digest it has beside them.
+    // Each alone in a program: the digest it has beside the others.
     // (The text has the letters the program wrote first: `<T>(x: T) => T` and `<U>(y: U) => U` are one
     // type.)
     let digests = |names: Vec<String>| {
@@ -309,24 +318,52 @@ function early(a: Early): void {}
     assert_eq!(digests(alone), digests(all));
 }
 
-/// Two types alike in all that makes a type, as two bounds with a function type in them are (each has a
-/// set of its own for what it throws), are told apart by a number, as are those made of them.
+/// Two modules' helper types with one body are one type while deferred, known by the one the program
+/// meets first: the digest is the same whichever that is.
 #[test]
-fn types_that_no_text_tells_apart_have_a_number() {
-    let src = "interface Shape { area(): number; name: string }
-interface Named { name: string; tell(): string }
-type A = <F extends () => void>(f: F) => F;
-type B = <F extends () => void>(f: F) => F;
-type C = <F extends { on: () => number }>(f: F) => F;
-type D = <F extends { on: () => number }>(f: F) => F;
-type E = Shape & { on: () => number };
-type F = Shape & { on: () => number };
-type G = Pick<Shape, \"area\">;
-type H = Omit<Shape, \"name\">;
-type I = Shape & Named;
-function f(a: A, b: B[], c: C, d: D | string, e: E, f: F, g: G, h: H, i: I): void {}
+fn a_digest_is_the_same_whichever_alias_comes_first() {
+    let (a, b) = (
+        "type A<T> = T extends string ? number : T[];\ntype F = <X>(x: X) => A<X>;\n",
+        "type B<U> = U extends string ? number : U[];\ntype G = <X>(x: X) => B<X>;\n",
+    );
+    let digest = |src: String| {
+        spelled(&src, |_, all| {
+            let mut of = all.into_iter().filter(|(_, t)| t.starts_with("dyn (<X"));
+            let one = of.next().expect("the function type").1;
+            assert!(of.next().is_none(), "one type");
+            one.rsplit_once('@').expect("a digest").1.to_string()
+        })
+    };
+    let first = digest(format!("{a}{b}function f(a: F, b: G): void {{}}\n"));
+    let then = digest(format!("{b}{a}function f(b: G, a: F): void {{}}\n"));
+    assert_eq!(first, then);
+}
+
+/// A module's path has any character its folder's name has: what is declared in one is no text for it.
+#[test]
+fn an_interface_is_its_module_s_whatever_the_folder_is_called() {
+    let dir = std::env::temp_dir().join(format!("velt-iface-names-{}", std::process::id()));
+    for of in ["dir A & more", "dir B (old)"] {
+        std::fs::create_dir_all(dir.join(of)).unwrap();
+        let item = "export interface Item { ping(): void }\n";
+        std::fs::write(dir.join(of).join("items.velt"), item).unwrap();
+    }
+    let src = "import { Item as A } from \"./dir A & more/items\";
+import { Item as B } from \"./dir B (old)/items\";
+type F = <T extends A>(x: T) => T;
+type G = <T extends B>(x: T) => T;
+function f(a: F, b: G): void {}
+function main() {}
 ";
-    check_pairs(src);
+    let (hir, _) = check_src_at(&dir.join("main.velt"), src, None);
+    let _ = std::fs::remove_dir_all(&dir);
+    spelled_of(&hir, |_, all| {
+        let of: Vec<&str> = (all.iter().map(|(_, t)| t.as_str()))
+            .filter(|t| t.starts_with("dyn (<T>(T) => T@"))
+            .collect();
+        assert_eq!(of.len(), 2, "{all:#?}");
+        assert_ne!(of[0], of[1]);
+    });
 }
 
 /// A label stands in front of a whole part, and what follows it doesn't belong to the part.
