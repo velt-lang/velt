@@ -11,6 +11,7 @@ use velt_vir::tls::TlsCall;
 use velt_vir::vir::{self, Callee, Ty};
 
 use super::Emitter;
+use crate::llc::stack_guard::LOW;
 use crate::CodegenResult;
 
 /// The definitions (`define`) or declarations of the program's thread-local globals, in the
@@ -46,6 +47,8 @@ pub(crate) fn tls_globals(program: &vir::Program, define: bool) -> String {
 /// - `velt_tls_base`, that global, which the glue sets before the thread runs any code;
 /// - `velt_tls_start`, a block's bytes at a thread's start behind their count, 8 bytes;
 /// - `velt_tls_first`, the block of the program's first thread.
+///
+/// `velt_stack_low` beside them is the guard's of the threads' stacks (`llc/stack_guard.rs`).
 pub(crate) fn thread_blocks(program: &vir::Program) -> String {
     let values: Vec<String> = (by_symbol(program).values())
         .map(|c| format!("i64 {}", signed(c.init(), 64)))
@@ -53,6 +56,7 @@ pub(crate) fn thread_blocks(program: &vir::Program) -> String {
     let n = values.len();
     format!(
         "@{BASE} = addrspace(1) global i32 0\n\
+         @{LOW} = addrspace(1) global i32 0\n\
          @velt_tls_start = constant <{{ i64, [{n} x i64] }}> <{{ i64 {}, [{n} x i64] [{}] }}>, align 16\n\
          @velt_tls_first = global [{n} x i64] zeroinitializer, align 16\n\n",
         n * 8,

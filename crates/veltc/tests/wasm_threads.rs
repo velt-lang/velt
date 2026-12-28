@@ -244,7 +244,7 @@ fn the_heap_finds_a_wrong_use_of_a_block() {
     std::fs::copy(probe, std.join("task/heap_probe.velt")).expect("the probe");
     let index = std.join("task/index.velt");
     let text = std::fs::read_to_string(&index).expect("std/task/index.velt");
-    let text = text + "export { keep, misuse } from \"./heap_probe\";\n";
+    let text = text + "export { keep, likeness, misuse, offer, together } from \"./heap_probe\";\n";
     std::fs::write(&index, text).expect("std/task/index.velt");
     for flags in [&[][..], &["--release"]] {
         let Some(module) = module_with("heap_checks", flags, Some(&std)) else {
@@ -275,6 +275,18 @@ fn the_heap_finds_a_wrong_use_of_a_block() {
                 134,
                 "velt heap: an address no block starts at was given back (",
             ),
+            (
+                "4",
+                134,
+                "velt heap: a block was written to after it was given back (",
+            ),
+            (
+                "14",
+                134,
+                "velt heap: memory was written to after it was given back (",
+            ),
+            ("5", 0, "went on\nrc stats: blocks=N/N\n"),
+            ("6", 134, "velt heap: a block was given back twice ("),
             ("700", 0, "went on\nrc stats: blocks=N+7/N\n"),
         ] {
             let vars = [("ASKED", asked), ("VELT_RC_STATS", "1")];
@@ -301,6 +313,36 @@ fn the_heap_finds_a_wrong_use_of_a_block() {
         let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
     }
     let _ = std::fs::remove_dir_all(std);
+}
+
+/// A worker whose stack is out ends the program, before it writes into the memory below.
+#[test]
+fn a_stack_that_is_out_ends_the_program() {
+    for flags in [&[][..], &["--release"]] {
+        let Some(module) = module("stacks", flags) else {
+            return;
+        };
+        for worker in ["0", "1", "3"] {
+            let out = run_with(&module, "drive.mjs", 4, &[("ASKED", worker)]);
+            let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+            assert_eq!(
+                said,
+                "true written\nwasm trap: the stack ran out: calls too deep, or locals too large\n",
+                "worker {worker} {flags:?}"
+            );
+            assert_eq!(out.status.code(), Some(134), "worker {worker} {flags:?}");
+        }
+        let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
+    }
+}
+
+/// The glue calls back into the program from a host function (a string's bytes), on what is left of
+/// the caller's stack: its end holds for that call too.
+#[test]
+fn a_call_back_from_the_host_stops_at_the_same_end() {
+    check("stack_calls_back", &[2], 3, 134, |_| {
+        "true 51\nwasm trap: the stack ran out: calls too deep, or locals too large\n".into()
+    });
 }
 
 #[test]
