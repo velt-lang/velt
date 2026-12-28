@@ -1,0 +1,47 @@
+// check: no leaks
+// A pattern taken apart further in what a getter gives, or a union has; and a `length`. What Node prints.
+class In {
+  constructor(readonly d: number) {}
+  get o(): string {
+    return "o" + this.d;
+  }
+}
+
+class Out {
+  constructor(readonly d: number) {}
+  get inner(): In {
+    return new In(this.d);
+  }
+}
+
+const { inner: { o: a } } = new Out(1);
+console.log(a);
+for (const { inner: { o } } of [new Out(2), new Out(3)]) {
+  console.log(o);
+}
+const [{ inner: { o: b } }] = [new Out(4)];
+console.log(b);
+
+function f(d: number) {
+  if (d === 0) {
+    return { p: new In(5), n: 0 };
+  }
+  return {
+    get p() {
+      return new In(6);
+    },
+    n: d,
+  };
+}
+
+const { p: { o: c } } = f(1);
+console.log(c);
+for (const { p: { o }, n } of [f(0), f(1)]) {
+  console.log(o, n);
+}
+
+for (const { length } of ["ab", "abc"]) {
+  console.log(length);
+}
+const [{ length: l }] = [[1, 2, 3]];
+console.log(l);

@@ -491,8 +491,14 @@ impl FnCx<'_, '_> {
         if let ast::PatternKind::Object { fields, rest: None } = &v.pattern.kind {
             if self.reads_properties(init.ty, fields) {
                 self.note_getters_run();
-                if let Some(src) = self.method_source(fields, e, init.clone(), out) {
-                    return self.object_decls(v.kind, fields, None, &src, out);
+                let ty = init.ty;
+                let src = match self.runs_getters(ty, fields) {
+                    true => Some(self.held_source(e, init.clone(), true, out)),
+                    false => self.method_source(fields, e, init.clone(), out),
+                };
+                if let Some(src) = src {
+                    self.object_decls(v.kind, fields, None, &src, out);
+                    return self.note_names_apart(v.kind, fields, ty);
                 }
                 return self.property_decls(v.kind, fields, init, out);
             }
@@ -502,6 +508,10 @@ impl FnCx<'_, '_> {
             Ok(()) => return,
             Err(init) => self.destructured(&v.pattern, init),
         };
+        if self.getters_inside(&v.pattern, init.ty) {
+            let src = self.held_source(e, init, true, out);
+            return self.decl_with_defaults(v.kind, &v.pattern, src, out);
+        }
         let place = super::places::is_place(&init);
         let ctx = BindCtx::Let {
             mutable: v.kind == ast::VarKind::Let,

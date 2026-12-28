@@ -1,0 +1,40 @@
+plain 0
+plain plain undefined plain
+is plain
+true false
+{"k":"plain","n":0}
+two1 2
+two1 two1 undefined two1
+is two1
+true false
+{"k":"two1","n":2}
+plain plain/0 plain plain 5 some string false
+P
+has plain
+plain 0
+two1 two1/2 two1 two1 4 some string false
+T
+has two1
+two1 2
+undefined undefined/3 undefined undefined undefined none undefined true
+D
+lacks 3
+default 3
+plain,two1, 2 2
+two4 two5 4
+field lit 0 obj
+box1 box1 1 box1
+5 undefined 0
+3 x,y,z 40 4
+t0 zero 1 1
+t1 n1 2 2
+nil nil s 5
+1 8
+0 undefined false
+1 function true
+2 function true
+function plain
+function acc1
+1 q,r+r
+2 x,x,z 41 4,4
+2 q,r+r
