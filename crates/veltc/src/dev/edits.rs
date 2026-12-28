@@ -39,6 +39,8 @@ struct File {
     rest: String,
     /// The text of its top-level statements, which `rest` has too.
     script: Vec<String>,
+    /// The items the parser made ([`made`]).
+    made: Vec<String>,
 }
 
 /// One top-level definition.
@@ -195,6 +197,14 @@ impl File {
         }
         for (i, item) in items {
             let (lo, hi) = (item.span.lo as usize, item.span.hi as usize);
+            // One the parser made of text inside another: the constant `import.meta` reads, the list
+            // of `export default function f`. Or its own import, empty at the start of the file.
+            // Whether it is there is compared, its text with that of the item it is in.
+            let own = matches!(&item.kind, ast::ItemKind::Import(i) if velt_syntax::is_synthesized_import(i));
+            if own || hi <= at {
+                file.made.push(made(item));
+                continue;
+            }
             if lo < at || hi > src.len() {
                 // Definitions that overlap (a script's generated `main` spanning the file):
                 // compare the whole text.
@@ -209,6 +219,22 @@ impl File {
         }
         file.rest.push_str(&src[at..]);
         file
+    }
+}
+
+/// What an item the parser made is: the names it brings, and from where.
+fn made(item: &ast::Item) -> String {
+    match &item.kind {
+        ast::ItemKind::Import(i) => {
+            let names = i.names.iter().map(|n| n.alias.as_ref().unwrap_or(&n.name));
+            let names: Vec<&str> = (names.chain(&i.namespace)).map(|n| &*n.name).collect();
+            format!("{} from {}", names.join(", "), i.from)
+        }
+        ast::ItemKind::Var(ast::VarDecl { pattern, .. }) => match &pattern.kind {
+            ast::PatternKind::Ident(id) => id.name.to_string(),
+            _ => String::new(),
+        },
+        _ => String::new(),
     }
 }
 
@@ -286,7 +312,7 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
         let (Some(a), Some(b)) = (old.files.get(&path), new.files.get(&path)) else {
             return Err(format!("{} was added or removed", path.display()));
         };
-        if a.rest != b.rest || a.defs.len() != b.defs.len() {
+        if a.rest != b.rest || a.made != b.made || a.defs.len() != b.defs.len() {
             return Err(format!(
                 "{}: a definition, comment or import outside the functions changed",
                 path.display()
@@ -437,6 +463,39 @@ function main() {
             .replace("twice(2)", "twice(3)");
         let both = vec!["User.constructor".into(), "main".into()];
         assert_eq!(edit(V1, &after), Edit::Bodies(both));
+    }
+
+    /// The parser adds items of its own to a module with a `using`, an `import.meta`, an
+    /// `import("m")` type or an `export default` before a declaration.
+    #[test]
+    fn a_body_in_a_file_with_items_of_the_parsers_own() {
+        let main = || Edit::Bodies(vec!["main".into()]);
+        for own in [
+            "using d = new D();",
+            "console.log(import.meta.url);",
+            "let u: import(\"./util\").U | null = null;",
+        ] {
+            for first in ["", "// A comment.\n"] {
+                let v = format!(
+                    "{first}class D {{ [Symbol.dispose](): void {{}} }}
+function main() {{
+  {own}
+  console.log(1);
+}}
+"
+                );
+                assert_eq!(edit(&v, &v.replace("log(1)", "log(2)")), main(), "{own}");
+                // The first of them brings its import, which the running program may not have.
+                let without = edit(&v.replace(own, ""), &v);
+                assert!(matches!(without, Edit::Other(_)), "{own}");
+                let another = edit(&v, &v.replace("./util", "./other"));
+                assert_eq!(matches!(another, Edit::Other(_)), own.contains("util"));
+            }
+        }
+        let v = "export default function main() {\n  console.log(1);\n}\n";
+        assert_eq!(edit(v, &v.replace("log(1)", "log(2)")), main());
+        let named = edit(v, &v.replace("default ", ""));
+        assert!(matches!(named, Edit::Other(_)));
     }
 
     #[test]
