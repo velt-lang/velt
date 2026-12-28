@@ -16,11 +16,12 @@ const PROGRAM: &str = "import { pid } from \"velt/process\";
 function word(): string { return \"one\"; }
 async function main() {
   console.log(`pid ${pid()}`);
-  while (true) { await sleep(50); if (word() === \"\") break; }
+  // Ends by itself where the test fails.
+  for (let i = 0; i < 3000 && word() !== \"\"; i++) await sleep(50);
 }
 ";
 
-/// The hang guard of a wait: without what is tested the processes stay for good.
+/// The hang guard of a wait: without what is tested the processes stay for minutes.
 const GUARD: Duration = Duration::from_secs(60);
 
 /// `program` under `velt dev`, started.
@@ -41,11 +42,6 @@ fn killed(mut dev: Dev, pids: &[u32], what: &str) {
     let at = Instant::now();
     while let Some(pid) = pids.iter().find(|&&p| processes::runs(p)) {
         if at.elapsed() > GUARD {
-            #[cfg(unix)]
-            // SAFETY: a plain system call on a process this test started, seen to run just now.
-            unsafe {
-                libc::kill(*pid as libc::pid_t, libc::SIGKILL)
-            };
             panic!("{what}: process {pid} outlived `velt dev`");
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -56,7 +52,9 @@ fn killed(mut dev: Dev, pids: &[u32], what: &str) {
 /// The program's process, which is its host.
 fn program_of(dev: &Dev) -> u32 {
     let pid = dev.stdout_after("pid ").unwrap_or_else(|e| panic!("{e}"));
-    pid.trim().parse().expect("a process id")
+    let pid = pid.trim().parse().expect("a process id");
+    assert!(pid > 1, "a process id: {pid}");
+    pid
 }
 
 #[test]
@@ -107,8 +105,8 @@ fn a_program_that_does_not_end_when_asked() {
             "import { ignoreTheRequestToEnd } from \"deaf\";\nimport {",
         )
         .replace(
-            "  while",
-            "  ignoreTheRequestToEnd();\n  console.log(\"ready\");\n  while",
+            "  // Ends",
+            "  ignoreTheRequestToEnd();\n  console.log(\"ready\");\n  // Ends",
         );
     let dir = TestDir::new();
     std::fs::create_dir_all(dir.path().join("deaf/src")).expect("made");
