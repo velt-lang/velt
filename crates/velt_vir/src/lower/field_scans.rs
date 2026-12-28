@@ -72,11 +72,10 @@ impl Cx<'_> {
             return false;
         }
         if other {
-            let (scans, late) = (
-                std::mem::take(&mut was.scans),
-                std::mem::take(&mut was.late),
-            );
-            let now = self.field_writes_of(scans, late, o);
+            // The late writes are the ones there were (above): they stay in `was`, as the comparison
+            // takes them in.
+            let scans = std::mem::take(&mut was.scans);
+            let now = self.field_writes_of(scans, was.late.clone(), o);
             let same = now == *was;
             *was = now;
             return same;
