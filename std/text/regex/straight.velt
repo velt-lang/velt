@@ -1,8 +1,6 @@
-// velt/text (internal): the groups of a match that is known to be there (the automaton found
-// its ends, dfa.velt), read off in one pass when the program never has to choose: at every
-// split the next character says which way goes on (hints.velt), and no span has to give
-// back. It keeps no stack and counts no steps; where the program does have to choose, it
-// stops, and the groups are the backtracker's work.
+// velt/text (internal): one path from a known start. After the automaton has found the
+// match, read its groups up to the known end. Before a search, try the preferred path at
+// the first candidate. In either case a failure leaves the choice to the full matcher.
 
 import {
   addressLoad,
@@ -14,6 +12,16 @@ import {
 } from "velt/lang/intrinsics";
 import { byteAt, charAt } from "velt/text/regex/decode";
 import { AT_END } from "velt/text/regex/node";
+import { candidate } from "velt/text/regex/prefilter";
+import {
+  addSlots,
+  cutWords,
+  emptyWords,
+  freeWords,
+  slotAt,
+  slotsOf,
+  wordsIn,
+} from "velt/text/regex/words";
 import {
   OP_ASSERT,
   OP_CHAR,
@@ -32,10 +40,62 @@ import {
  * and ends at `end` (all of them: a group the match does not enter is -1); false, with `slots`
  * in any state, when the program has to choose. */
 export function straight(prog: Program, s: string, start: usize, end: usize, slots: i64[]): bool {
-  // Every group has its slots, so a save is a store.
   if (prog.hintAt.length == 0 || slots.length != 2 * (prog.groups as usize) + 2) {
     return false;
   }
+  // SAFETY: the array stays borrowed and never grows for the duration of the read.
+  const at = unsafe { arrayDataAddress(slots) };
+  return read(prog, s, start, end, at, false);
+}
+
+/** Follow one path from the first candidate, writing directly into the engine's result.
+ * Each success consumes the bytes read. On the first uncertainty let the full search
+ * start over, so the extra work is at most one pass even with many near misses. */
+export function readMatches(prog: Program, s: string, start: usize, all: bool, groups: bool): u64 {
+  if (prog.hintAt.length == 0) {
+    return 0;
+  }
+  const count = 2 * (prog.groups as usize) + 2;
+  const len = strByteLen(s);
+  let list = emptyWords(count);
+  while (true) {
+    const n = wordsIn(list);
+    list = addSlots(list, count);
+    if (!read(prog, s, start, len, slotsOf(list) + 8 * n, true)) {
+      freeWords(list);
+      return 0;
+    }
+    if (!groups) {
+      cutWords(list, n + 2);
+    }
+    if (!all) {
+      return list;
+    }
+    const end = slotAt(list, n + 1) as usize;
+    if (end <= start) {
+      freeWords(list);
+      return 0;
+    }
+    const at = candidate(prog, null, s, end, len);
+    if (at < 0) {
+      return list;
+    }
+    start = at as usize;
+  }
+  return 0;
+}
+
+/** `slotsAt` has two slots per group and two for the match. With no known end (`first`),
+ * greedy spans take everything they can and splits take the preferred alternative unless
+ * its first character rules it out. A success skips no higher-priority match. */
+function read(
+  prog: Program,
+  s: string,
+  start: usize,
+  end: usize,
+  slotsAt: usize,
+  first: bool,
+): bool {
   const base = strDataAddress(s);
   // SAFETY: the program never changes once compiled and this call borrows it; these addresses
   // are only read through, below.
@@ -46,14 +106,14 @@ export function straight(prog: Program, s: string, start: usize, end: usize, slo
   const hints = unsafe { arrayReadAddress(prog.hints) };
   // SAFETY: as `code`.
   const ascii = unsafe { arrayReadAddress(prog.ascii) };
-  const count = slots.length;
+  const count = 2 * (prog.groups as usize) + 2;
   // A group the match does not enter is unset, whatever an earlier attempt left there.
   for (let k: usize = 0; k < count; k++) {
-    slots[k] = -1;
+    // SAFETY: both callers supply count live, writable slots.
+    unsafe {
+      addressStore<i64>(slotsAt + 8 * k, -1);
+    }
   }
-  // SAFETY: `slots` is borrowed for the call and its length is fixed from here on (nothing
-  // pushes to it); the stores below are inside it.
-  const slotsAt = unsafe { arrayDataAddress(slots) };
   let pc: usize = 0;
   let pos = start;
   while (true) {
@@ -66,7 +126,7 @@ export function straight(prog: Program, s: string, start: usize, end: usize, slo
       const slot = unsafe { addressLoad<u32>(code + 12 * pc + 4) } as usize;
       // SAFETY: the third word of instruction `pc`.
       const then = unsafe { addressLoad<u32>(code + 12 * pc + 8) } as usize;
-      // SAFETY: a save's slot is below `2 * groups + 2`, which `slots` has, as checked above.
+      // SAFETY: a save's slot is below `2 * groups + 2`, available in both callers.
       unsafe {
         addressStore<i64>(slotsAt + 8 * slot, pos as i64);
       }
@@ -83,6 +143,14 @@ export function straight(prog: Program, s: string, start: usize, end: usize, slo
       // SAFETY: `hintAt` has one entry per instruction (hints.velt), and it is not empty here.
       const hint = unsafe { addressLoad<u32>(hintAt + 4 * pc) } as usize;
       const next = pos < end ? byteAt(base, pos) as usize : 0x80;
+      if (first) {
+        // A split always names two instructions. An ASCII literal cannot start at the
+        // end, on a non-ASCII byte, or on a different ASCII byte.
+        const literal = (prog.code[3 * a] & OP_MASK) == OP_CHAR;
+        const c = prog.code[3 * a + 1];
+        pc = literal && c < 0x80 && next != (c as usize) ? b : a;
+        continue;
+      }
       if (hint == 0 || next >= 0x80) {
         return false;
       }
@@ -112,7 +180,7 @@ export function straight(prog: Program, s: string, start: usize, end: usize, slo
     switch (op) {
       case OP_CHAR: {
         // Only ASCII is read here; anything else is the backtracker's.
-        if (pos >= end || byteAt(base, pos) as usize != a) {
+        if (a >= 0x80 || pos >= end || byteAt(base, pos) as usize != a) {
           return false;
         }
         pos++;
@@ -133,7 +201,7 @@ export function straight(prog: Program, s: string, start: usize, end: usize, slo
       }
       case OP_SPAN: {
         // A span that might have to give back is a choice.
-        if (b == 0) {
+        if (!first && b == 0) {
           return false;
         }
         pos = spanEnd(prog, base, pos, end, a);
@@ -142,13 +210,16 @@ export function straight(prog: Program, s: string, start: usize, end: usize, slo
       }
       case OP_CLEAR: {
         for (let k = a; k < b && k < count; k++) {
-          slots[k] = -1;
+          // SAFETY: k is below count.
+          unsafe {
+            addressStore<i64>(slotsAt + 8 * k, -1);
+          }
         }
         pc++;
         break;
       }
       default: {
-        return op == OP_MATCH && pos == end;
+        return op == OP_MATCH && (first || pos == end);
       }
     }
   }

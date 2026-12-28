@@ -5,7 +5,8 @@
 //!   modified in the caller: the next round propagates it). Module constants cannot be.
 //! - Callbacks: a call that also passes a function value which may modify its arguments hands
 //!   the callee a way to modify the other arguments. A closure literal or named function that
-//!   modifies a non-Copy param makes every other argument borrowed mutably; a function value
+//!   modifies a non-Copy param makes every other argument borrowed mutably (one that takes only
+//!   values no write changes, strings and numbers, modifies none); a function value
 //!   of unknown origin (a variable, param or field) conservatively does the same for arguments
 //!   in their root's own memory (`p`, `p.f` — not array elements, which the callee's own
 //!   exclusivity checks cover at the call site that knows the closure).
@@ -21,7 +22,8 @@ use super::infer::force_move;
 use crate::body::places::{frozen_root, is_place, set_place_mode};
 use crate::ctx::Ctx;
 use crate::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, PassMode, TyKind, UseMode,
+    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, PassMode, TyId, TyKind,
+    UseMode,
 };
 use crate::visit;
 
@@ -598,7 +600,7 @@ fn callback(cx: &mut Ctx, a: &Expr) -> Callback {
     let TyKind::FnPtr { params, .. } = cx.ty.kind(a.ty).clone() else {
         return Callback::None;
     };
-    if params.iter().all(|t| cx.is_copy(*t)) {
+    if params.iter().all(|t| cx.is_copy(*t) || unchanging(cx, *t)) {
         return Callback::None;
     }
     let modifies = match &a.kind {
@@ -615,6 +617,25 @@ fn callback(cx: &mut Ctx, a: &Expr) -> Callback {
     match modifies {
         true => Callback::Modifies,
         false => Callback::None,
+    }
+}
+
+/// Is a value of type `t` one that no write changes, though it isn't copied: a string, a union or an
+/// option of those and of numbers? A function given one can at most assign its own parameter.
+fn unchanging(cx: &Ctx, t: TyId) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::Option(t, _) => unchanging(cx, *t),
+        TyKind::Int(_)
+        | TyKind::Float(_)
+        | TyKind::Bool
+        | TyKind::Str
+        | TyKind::Unit
+        | TyKind::Never
+        | TyKind::Literal(_)
+        | TyKind::Symbol => true,
+        _ => (cx.union_def(t))
+            .and_then(|(d, _)| cx.enum_info(d))
+            .is_some_and(|e| e.variants.iter().all(|v| unchanging(cx, v.payload[0]))),
     }
 }
 

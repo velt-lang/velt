@@ -106,6 +106,32 @@ impl FnCx<'_, '_> {
         self.split_in(p, ty, tag, out)
     }
 
+    /// Does a pattern inside `p`, over values of type `ty`, call getters, or read a union's members
+    /// ([`Self::read_by_getters`])? Then the names are declared one by one, in the order written
+    /// (`pattern_defaults.rs`): what is read after a getter sees what the getter did.
+    pub(super) fn getters_inside(&mut self, p: &ast::Pattern, ty: TyId) -> bool {
+        let ty = self.cx.ty.opt_payload(ty).unwrap_or(ty);
+        match &p.kind {
+            ast::PatternKind::Array { elems, .. } => (elems.iter().enumerate())
+                .any(|(k, e)| (self.elem_type(ty, k)).is_some_and(|t| self.calls_getters(e, t))),
+            ast::PatternKind::Object { fields, .. } => fields.iter().any(|(name, sub)| {
+                let field = self.cx.field_of(ty, &name.name);
+                field.is_some_and(|(_, t)| self.calls_getters(sub, t))
+            }),
+            _ => false,
+        }
+    }
+
+    /// Does `p`, or a pattern inside it ([`Self::getters_inside`])?
+    pub(super) fn calls_getters(&mut self, p: &ast::Pattern, ty: TyId) -> bool {
+        let ty = self.cx.ty.core(ty).unwrap_or(ty);
+        let own = match &p.kind {
+            ast::PatternKind::Object { fields, .. } => self.read_by_getters(ty, fields),
+            _ => false,
+        };
+        own || self.getters_inside(p, ty)
+    }
+
     /// The type of element `k` of an array or tuple type.
     fn elem_type(&self, ty: TyId, k: usize) -> Option<TyId> {
         match self.cx.ty.kind(ty) {

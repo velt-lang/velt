@@ -1,0 +1,148 @@
+// A function value that takes only values no write changes (strings, numbers, unions of them) can't
+// change what goes with it to another function, so neither call here is one that may modify `check`.
+class Tree {
+  names: string[] = ["a", "b", "c"];
+  count = 1;
+  label = "L";
+  at(n: number): string {
+    return this.names[n % 3];
+  }
+}
+
+class Check {
+  readonly found: number[] = [1, 2];
+  readonly tree: Tree = new Tree();
+}
+
+function quoted(s: string): string {
+  return `"${s}"`;
+}
+
+function scalar(tree: Tree, n: number, words: (t: string) => string): string {
+  return words(tree.at(n));
+}
+
+function printed(tree: Tree, n: number, words: (t: string) => string): string {
+  return scalar(tree, n, words);
+}
+
+function one(n: number, check: Check): string {
+  return printed(check.tree, n, quoted);
+}
+
+const check = new Check();
+for (const f of check.found) {
+  console.log(one(f, check), check.found.length);
+}
+
+// The same with a closure beside the call that captures the object.
+function beside(tree: Tree, n: number, words: (t: string) => string): string {
+  const first = () => tree.at(0);
+  return scalar(tree, n, words) + first();
+}
+
+function held(n: number, check: Check): string {
+  return beside(check.tree, n, quoted);
+}
+
+for (const f of check.found) {
+  console.log(held(f, check));
+}
+
+// Other types of values, and a generic function whose type parameter is one.
+function kinds(
+  tree: Tree,
+  a: (t: string | null) => string,
+  b: (t: string | number | boolean) => string,
+  c: (t: "x" | "y") => string,
+): string {
+  return a(null) + b(tree.count) + c("x");
+}
+
+function all(check: Check): string {
+  return kinds(check.tree, (t) => t ?? "none", (t) => `${t}`, (t) => t + t);
+}
+
+function given<T>(tree: Tree, v: T, f: (t: T) => string): string {
+  return f(v) + tree.label;
+}
+
+for (const f of check.found) {
+  console.log(all(check), given(check.tree, "s", (t: string) => t + f));
+}
+
+// What such a function changes through what it captured is seen at once: in a module's variable, a
+// field, an array, an interface's method and an async function.
+function seen(tree: Tree, n: number, words: (t: string) => string): string {
+  let sum = 0;
+  for (let i = 0; i < 3; i++) {
+    sum += tree.count;
+    const w = words(tree.at(n));
+    sum += tree.count + tree.names.length + tree.label.length + w.length;
+  }
+  return `${sum} ${tree.count} ${tree.label}`;
+}
+
+const g = new Check();
+
+class Box {
+  words: (t: string) => string = (t) => {
+    g.tree.count++;
+    g.tree.label += "y";
+    return t;
+  };
+  all: ((t: string) => string)[] = [
+    (t) => {
+      g.tree.names.push(t);
+      return t + t;
+    },
+  ];
+}
+
+const box = new Box();
+console.log(seen(g.tree, 1, box.words), seen(g.tree, 2, box.all[0]), g.tree.names.length);
+
+interface Say {
+  words(t: string): string;
+}
+
+class Louder implements Say {
+  words(t: string): string {
+    g.tree.count += 3;
+    g.tree.label += "s";
+    return t;
+  }
+}
+
+function through(tree: Tree, s: Say): string {
+  return seen(tree, 1, (t) => s.words(t));
+}
+
+console.log(through(g.tree, new Louder()), g.tree.count);
+
+async function later(tree: Tree, words: (t: string) => string): Promise<string> {
+  const before = tree.count;
+  await null;
+  const w = words(tree.at(1));
+  const now = tree.count;
+  await null;
+  return `${before} ${now} ${tree.count} ${w} ${tree.names.length}`;
+}
+
+console.log(await later(g.tree, box.words));
+
+// Its own parameter is the function's: a text it lengthens is no field of the object.
+function name(tree: Tree, f: (t: string) => string): string {
+  return `${f(tree.label)},${tree.label},${f(tree.names[0])},${tree.names[0]}`;
+}
+
+const t = new Tree();
+console.log(
+  name(t, (s) => {
+    s += "!";
+    s += "?".repeat(30);
+    return s;
+  }),
+  t.label,
+  t.names[0],
+);

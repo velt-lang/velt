@@ -22,6 +22,7 @@ impl FnCx<'_, '_> {
     /// borrow it instead). `Err(obj)` when a member has no such field, except for `value` on an
     /// `IteratorResult<T>`, which reads as `T | undefined` (`undefined` when done), as in
     /// TypeScript (`g().next().value`), and for a field of the literals a function returns.
+    /// A member's getter is called, once a read.
     pub(crate) fn union_field(
         &mut self,
         obj: hir::Expr,
@@ -37,6 +38,7 @@ impl FnCx<'_, '_> {
             .typed_variants(&obj)
             .unwrap_or_else(|| (0..members.len() as u32).collect());
         let mut fields = vec![];
+        let mut getters = vec![];
         let mut without = vec![];
         let owner = self.name_owner(&prop.name);
         for &v in &live {
@@ -50,6 +52,7 @@ impl FnCx<'_, '_> {
                     .and_then(|_| self.cx.member_field_ty(m, &prop.name))
                 {
                     Some(fty) => fields.push((v, m, None, fty)),
+                    None if self.has_getter(m, &prop.name) => getters.push((v, m)),
                     None => without.push((v, m)),
                 },
             }
@@ -60,10 +63,14 @@ impl FnCx<'_, '_> {
             && fields.iter().all(|f| f.3 != self.cx.ty.unit)
             && self.cx.is_iterator_result(obj.ty);
         // The object literals a function returns (`differing_objects.rs`).
-        let missing = !without.is_empty() && !fields.is_empty() && !value_or_undefined;
+        let none_has = fields.is_empty() && getters.is_empty();
+        let missing = !without.is_empty() && !none_has && !value_or_undefined;
         let value_or_undefined =
             value_or_undefined || (missing && self.cx.reads_missing_field(obj.ty));
-        if !without.is_empty() && !value_or_undefined {
+        // Getters alone, of classes, are called on each member (`union_getter`).
+        let classes = getters.iter().all(|g| self.cx.class_of(g.1).is_some());
+        let called = fields.is_empty() && without.is_empty() && !getters.is_empty() && classes;
+        if !without.is_empty() && !value_or_undefined || called {
             return Err(obj);
         }
         // Every member's field must be usable here (`private`, `#x`), as on a single value. A
@@ -97,7 +104,18 @@ impl FnCx<'_, '_> {
             );
             return Ok(self.error_expr(span));
         }
-        let ftys: Vec<TyId> = fields.iter().map(|f| f.3).collect();
+        // What a member's getter gives, called on the member.
+        let got: Vec<_> = (getters.into_iter())
+            .map(|(v, m)| {
+                let b = self.new_local("<member>", m, false, span, LocalKind::Bind);
+                let base = self.mk(H::Local(b, UseMode::Borrow), m, span);
+                let read = self.getter_read(base, prop, span);
+                let read = read.unwrap_or_else(|_| self.error_expr(span));
+                (v, m, b, read)
+            })
+            .collect();
+        let ftys = fields.iter().map(|f| f.3).chain(got.iter().map(|g| g.3.ty));
+        let ftys: Vec<TyId> = ftys.collect();
         let ty = self.cx.union_with(
             &ftys,
             value_or_undefined.then_some(hir::Nothing::Undefined),
@@ -166,6 +184,23 @@ impl FnCx<'_, '_> {
                 ),
                 guard: None,
                 body,
+            });
+        }
+        for (v, m, b, read) in got {
+            let mode = match consume {
+                true => UseMode::Move,
+                false => UseMode::Borrow,
+            };
+            let member = self.pat(P::Binding(b, mode), m, span);
+            let variant = P::Variant {
+                def,
+                variant: v,
+                args: vec![member],
+            };
+            arms.push(hir::Arm {
+                pat: self.pat(variant, obj.ty, span),
+                guard: None,
+                body: self.coerce(read, ty),
             });
         }
         let what = "reading a field";

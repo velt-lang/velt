@@ -1,0 +1,67 @@
+// check: no leaks
+// `replace` and `replaceAll` with a function that changes the very variable, field, constant's text
+// or element it searches, or the text it looks for: what is searched is the old text, as in
+// JavaScript.
+let g = "a-b-a-b-a".concat("x".repeat(0));
+
+class Box {
+  text: string;
+  constructor(t: string) {
+    this.text = t;
+  }
+}
+
+function fresh(n: number): string {
+  return "x".repeat(n);
+}
+
+function main(): void {
+  let s = "a-b-a-b-a".concat(fresh(1));
+  let from = "a".concat(fresh(0));
+  console.log(
+    s.replaceAll(from, (m, at) => {
+      s = fresh(30 + at);
+      from = fresh(20);
+      return m + at;
+    }),
+    s.length,
+    from.length,
+  );
+  s = "b-a".concat(fresh(2));
+  from = "a".concat(fresh(0));
+  console.log(
+    s.replace(from, (m, at) => {
+      s = fresh(40);
+      from = fresh(9);
+      return m + m + at;
+    }),
+    s.length,
+    from.length,
+  );
+  const b = new Box("q-a-q".concat(fresh(1)));
+  console.log(
+    b.text.replaceAll("q", (m) => {
+      b.text = fresh(50);
+      return m + b.text.length;
+    }),
+    b.text.length,
+  );
+  console.log(
+    g.replaceAll("a", (m, at, all) => {
+      g = fresh(60);
+      return all.length + m;
+    }),
+    g.length,
+  );
+  const xs = ["a-a".concat(fresh(3))];
+  console.log(
+    xs[0].replaceAll("a", (m) => {
+      xs[0] = fresh(70);
+      xs.push(fresh(5));
+      return m + xs.length;
+    }),
+    xs.length,
+  );
+}
+
+main();
