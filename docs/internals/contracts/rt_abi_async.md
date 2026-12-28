@@ -438,6 +438,10 @@ and returns. On both wasm targets `cx` is the executor in Velt's `VeltCx`, its w
   can wake a task any more (no timer, no keep-alive reference, no unsettled host promise), the
   program ends too (sched_end.velt; exit code 13 when the root waits at a top-level `await`
   nothing can settle). Then `velt:turns.done(code)`. No-op once the program ended.
+  A task that is always ready (a loop on `yieldNow()`) would keep the turn from ever returning, and
+  no host promise settles during a turn: while one is pending, a turn that has run for 4 ms asks for
+  the next at once (`velt:turns.again()`) and returns. Timers fire within a turn, so a program that
+  waits for no host promise has none of this.
 - `void velt_settle(u32 id)` (export, std's): host promise `id` settled: wake the task its leaf
   registered (none if the leaf is gone), then a turn.
 - `velt_start` (export) is `velt_main`: it returns the exit code, which the glue takes as the end
@@ -445,7 +449,8 @@ and returns. On both wasm targets `cx` is the executor in Velt's `VeltCx`, its w
 
 The turns call the host functions of the glue (crates/veltc/js/velt_web.mjs) of
 `velt:turns`: `hosted()`, `set_timer(f64 ms)` (call `velt_turn` in `ms` milliseconds, replacing
-the previous request; a negative `ms` cancels it), `done(i32 code)` (the program ended),
+the previous request; a negative `ms` cancels it), `again()` (call `velt_turn` once, behind what the
+event loop has now; not with `setTimeout`, which waits), `done(i32 code)` (the program ended),
 `take(u32 id, u32 out)` and `forget(u32 id)` (§1.4). `velt:out.exit(code)` throws (`process.exit`, a
 panic): the instance is done then. velt_link exports `__stack_pointer` (so a host can check that
 turns leave it where it was) from every browser module, and `velt_turn` and `velt_settle` from

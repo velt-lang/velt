@@ -11,6 +11,10 @@
 // code); when that is 0, the tasks `main` started go on, as natively, until none is left or none
 // can run again (sched_end.velt). The exit code reaches the host through `done`.
 //
+// A turn whose tasks are always ready (a loop on `yieldNow()`) never comes to that wait, and no host
+// promise settles while it runs. So while one is pending, a turn that has run for `SLICE_NS` returns
+// too and has the host call the next one at once (`again`).
+//
 // Host promises (`declare host("m") async function`, rt_abi_async.md §1.4) are leaves of this
 // executor (`schedHostPromise`): a heap future under the id the glue keeps the JS promise by,
 // which `velt_settle(id)` wakes; polled then, it has the glue write the outcome into its result
@@ -18,19 +22,28 @@
 // one keeps the program alive, as a keep-alive reference.
 
 import { export as cExport } from "velt/ffi/export";
-import { addressCall, exportedAddress, inline } from "velt/lang/intrinsics";
+import {
+  addressCall,
+  exportedAddress,
+  inline,
+  noInline,
+  noteStdUse,
+  stdUsed,
+} from "velt/lang/intrinsics";
 import * as hs from "#js-turns";
 import * as end from "./sched_end";
 import * as hw from "./host_wait";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import * as rt from "./sched_root";
+import { clock } from "./sched_sleep";
 import * as t from "./sched_task";
 import * as workers from "./sched_workers";
 import { flushForExit } from "./stdout";
 
 declare host("velt:turns") function hosted(): void;
 declare host("velt:turns") function set_timer(ms: f64): void;
+declare host("velt:turns") function again(): void;
 declare host("velt:turns") function done(code: i32): void;
 declare host("velt:turns") function take(id: u32, out: u32): void;
 declare host("velt:turns") function forget(id: u32): void;
@@ -71,6 +84,45 @@ export function schedHostMain(poll: usize, state: usize, size: u64, finish: usiz
   turn();
 }
 
+/** How long a turn runs on, in nanoseconds, while a host promise is pending. */
+const SLICE_NS: u64 = 4000000;
+/** The most steps between two looks at the clock. */
+const LOOK_MOST: u32 = 64;
+
+/** When this turn's slice began (0: not yet), and the steps to the next look, and from the last. */
+const SLICE = new ThreadLocal<u64>(0);
+const LOOK_IN = new ThreadLocal<u32>(0);
+const LOOK_GAP = new ThreadLocal<u32>(1);
+
+/**
+ * After a step with a host promise pending: has this turn run for its slice? The clock is a call of
+ * the host's, so quick steps look at it seldom, slow ones each time.
+ */
+@noInline
+function sliceOver(): bool {
+  const left = LOOK_IN.get();
+  if (left > 1) {
+    LOOK_IN.set(left - 1);
+    return false;
+  }
+  const now = clock();
+  const began = SLICE.get();
+  if (began === 0) {
+    SLICE.set(now);
+    LOOK_GAP.set(1);
+    LOOK_IN.set(1);
+    return false;
+  }
+  if (now - began >= SLICE_NS) {
+    return true;
+  }
+  const gap = LOOK_GAP.get();
+  const next = (now - began) * 8 < SLICE_NS && gap < LOOK_MOST ? gap * 2 : gap;
+  LOOK_GAP.set(next);
+  LOOK_IN.set(next);
+  return false;
+}
+
 /** `velt_turn()`: a turn (module docs). Nothing to do once the program ended. */
 @cExport("velt_turn")
 export function velt_turn(): void {
@@ -90,6 +142,10 @@ function turn(): void {
   }
   const e = workers.started();
   hs.back(e);
+  if (stdUsed("hostPromises")) {
+    SLICE.set(0);
+    LOOK_IN.set(0);
+  }
   while (true) {
     if (PHASE.get() === ROOT_RUNS) {
       const k = ROOT.get() as usize;
@@ -121,6 +177,13 @@ function turn(): void {
       // Rounded up by the glue; -1: no timer, a host promise may still settle.
       set_timer(w as f64);
       return;
+    }
+    if (stdUsed("hostPromises")) {
+      if (PENDING.get() !== 0 && sliceOver()) {
+        hs.pause();
+        again();
+        return;
+      }
     }
   }
 }
@@ -154,6 +217,7 @@ const PENDING = new ThreadLocal<u64>(0);
 
 /** `schedHostPromise(id)`: the leaf of the host promise the glue keeps under `id`. */
 export function schedHostPromise(id: u32): usize {
+  noteStdUse("hostPromises");
   hs.keep();
   const f = m.zeroed(H_SIZE);
   // SAFETY: `@export`ed functions (only their addresses are read).
