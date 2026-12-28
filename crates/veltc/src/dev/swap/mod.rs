@@ -22,7 +22,7 @@ use velt_vir::vir::Program;
 
 /// For tests: a host with this set crashes when asked to reload, as one whose swap faults
 /// would: `segv` by a write to an inaccessible page once the build is done, anything else by an
-/// abort at once; with `exit` its program ends while it does.
+/// abort at once; with `exit` its program ends while it does, and with `stay` the reload never ends.
 pub const CRASH_ON_RELOAD_ENV: &str = "VELT_DEV_CRASH_ON_RELOAD";
 
 /// Answer reload requests on `channel` on a background thread for the life of the program;
@@ -48,6 +48,12 @@ pub fn serve_reloads(
                 step(Step::Started);
                 match crash.as_deref() {
                     Some("exit") => super::host::ending(),
+                    Some("stay") => {
+                        crate::style::line(format_args!("velt dev: a reload that stays"));
+                        loop {
+                            std::thread::park();
+                        }
+                    }
                     Some("segv") => FAULT_IN_SWAP.store(true, Ordering::Relaxed),
                     Some(_) => std::process::abort(),
                     None => {}
@@ -175,6 +181,27 @@ impl Carried {
         self.ahead.stays(changed);
     }
 
+    /// Only a restart takes in the version `sess` built, `program`, and the program that runs may go on
+    /// without one (`velt dev --control`, or a new host whose build fails): the next save is compared
+    /// with that program, whose counted types are `running` and whose closures were `closures`.
+    fn refused(
+        &mut self,
+        (sess, program): (&mut Session, Program),
+        (running, closures): (
+            velt_vir::CountedSeed,
+            std::sync::Arc<velt_sema::ClosureNames>,
+        ),
+        changed: Changed,
+    ) {
+        if self.closures.has_those_of(&closures) {
+            self.seed = Some(running);
+            return self.keep_untaken(sess, program, changed);
+        }
+        // What is kept has other closures: one that is put back would be a new one to it.
+        self.closures = closures;
+        self.without_library(running, changed);
+    }
+
     /// The version `sess` built, `program`, is not taken in: the next save changes only some of
     /// its functions all the same, and `changed` is what it changed of the running one.
     fn keep_untaken(&mut self, sess: &mut Session, program: Program, changed: Changed) {
@@ -288,6 +315,7 @@ fn attempt(
     // baseline until a version is taken in (swapped in, or restarted into). A version that fails
     // after lowering never ran, so its seed must not become the next comparison's baseline.
     let running = carried.seed.take().unwrap_or_default();
+    let closures = carried.closures.clone();
     let mut sess = cold_session(flags, &running, &carried.closures);
     // A save that edits function bodies alone is checked from the kept check; anything else, or
     // anything it refuses, goes through the cold front end (which keeps a new check).
@@ -495,7 +523,7 @@ fn attempt(
         return again(verbose, LIBRARY_RESTARTS);
     }
     if let Some(reason) = changed {
-        carried.seed = next;
+        carried.refused((&mut sess, program), (running, closures), changes);
         report(&sess, verbose);
         let files = files_read(&sess, opts, carried);
         return Some(Reloaded::Restart { reason, files });
@@ -534,7 +562,7 @@ fn attempt(
     if !warm && matches!(outcome, Ok(Reload::Swapped { .. })) {
         driver::library_runs();
     }
-    carried.seed = next;
+    let taken = matches!(outcome, Ok(Reload::Swapped { .. }));
     if verbose && !session.made_again().is_empty() {
         let names = session.made_again();
         let some = names[..names.len().min(5)].join(", ");
@@ -547,8 +575,13 @@ fn attempt(
     // The hook library's calls out reach the swapped-in version (`calls_out.rs`).
     crate::dev::calls_out::reloaded(session, &outcome);
     // The version taken in is what the next splice changes.
-    if let (Ok(Reload::Swapped { .. }), true) = (&outcome, carried.kept_lowering.is_some()) {
-        carried.dev_program = sess.debug_kept.take().map(|kept| (program, kept));
+    if !taken {
+        carried.refused((&mut sess, program), (running, closures), changes);
+    } else {
+        carried.seed = next;
+        if carried.kept_lowering.is_some() {
+            carried.dev_program = sess.debug_kept.take().map(|kept| (program, kept));
+        }
     }
     sess.timings.push(("jit", start.elapsed()));
     sess.record_details("jit", &steps);

@@ -272,10 +272,15 @@ fn a_version_that_failed_after_lowering_is_not_the_baseline() {
         Err("no library".into()),
     );
     assert!(matches!(failed, Reloaded::Failed { .. }), "{failed:?}");
-    match host_reload(&mut session, &mut carried, COUNTED, Ok(())) {
-        Reloaded::Restart { reason, .. } => assert_eq!(reason, "class Node is now counted"),
-        other => panic!("{other:?}"),
+    // Nor is one that only a restart takes in, when the program goes on without it.
+    for _ in 0..2 {
+        match host_reload(&mut session, &mut carried, COUNTED, Ok(())) {
+            Reloaded::Restart { reason, .. } => assert_eq!(reason, "class Node is now counted"),
+            other => panic!("{other:?}"),
+        }
     }
+    let back = host_reload(&mut session, &mut carried, UNCOUNTED, Ok(()));
+    assert!(matches!(back, Reloaded::Swapped { .. }), "{back:?}");
 }
 
 /// A `velt dev` version keeps every glue entry of its tables, also those nothing in it
