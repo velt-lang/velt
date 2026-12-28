@@ -344,6 +344,7 @@ fn the_first_proxy_an_edit_makes_is_heard_of() {
 }
 
 /// Tells a union's members apart in a function of its own, and the object behind it has another name.
+/// (One with accessors keeps the tag it had when it was cast: that it may throw is never asked.)
 const TOLD: &str = r#"type State = { kind: "on"; n: number } | { kind: "off"; n: number };
 function told(s: State): string { return s.kind === "on" ? "on" : "off"; }
 function asked(): string {
