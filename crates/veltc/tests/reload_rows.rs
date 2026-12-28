@@ -321,7 +321,10 @@ fn the_first_proxy_an_edit_makes_is_heard_of() {
     let dev = started(&dir);
     let with = |made: &str| program(1, "a", "read()") + &VIEWED.replace("MADE", made);
     let trap = r#"new Proxy(xs, { get(o: any, k: any): any { if (k === "0") throw new RangeError("no"); return o[k]; } })"#;
-    let object = format!("xs.length > 9 ? {} : xs", trap.replacen("xs", "{} as any", 1));
+    let object = format!(
+        "xs.length > 9 ? {} : xs",
+        trap.replacen("xs", "{} as any", 1)
+    );
     let edits = [
         ("xs", "aread7"),
         (trap, "acaught"),
@@ -346,9 +349,12 @@ let refuses = false;
 function told(s: State): string { return s.kind === "on" ? "on" : "off"; }
 function asked(): string {
   refuses = false;
-  const behind: any = new Proxy({ kind: "on", n: 1 } as any, {
-    get(o: any, k: any): any { if (refuses) throw new RangeError("no"); return o[k]; },
-  });
+  let kind = "on";
+  const behind: any = {
+    get kind(): any { if (refuses) throw new RangeError("no"); return kind; },
+    set kind(to: any) { kind = to as string; },
+    n: 1,
+  };
   const state = behind as State;
   try { WRITE return told(state); } catch (e) { return "caught"; }
 }
