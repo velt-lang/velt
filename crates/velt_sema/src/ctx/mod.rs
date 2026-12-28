@@ -698,19 +698,19 @@ pub(crate) struct Ctx<'m> {
     pub checked: Vec<crate::body::Node>,
     /// What a reload from this check compares its own with (crate `kept`).
     pub for_reload: crate::kept_reload::ForReload,
-    /// Each body's check, for a kept one to do it again (`recheck::record`), in a check that is kept.
+    /// Each body's check, to do it again: for a kept check, and `asked_facts` (`recheck::record`).
     pub body_records: Option<FxHashMap<DefId, crate::body::recheck::BodyRecord>>,
-    /// A std module was demanded that the check could not load (it loads none: a kept check's
-    /// clone, `kept`).
-    pub std_missed: bool,
+    /// What the bodies asked before it was known, each one's own (`crate::asked_facts`).
+    pub asked_facts: Vec<crate::asked_facts::Asked>,
+    /// The bodies checked again for such an answer, or for a reload.
+    pub again: crate::asked_facts::Again,
     /// The hooks `hook_fn` found missing and reported (each once, not again at every use).
     pub missing_hooks: Vec<&'static str>,
     /// A write through `any` may be refused: live code has `Construct::Refusals`.
     pub write_refusals: bool,
     /// One in a `try` with a `catch`, or a call through `any` (`hir::Program::refusals_caught`).
     pub refusals_caught: bool,
-    /// A body calls std's `addedDefine` (`body::expr::added_props`): live code has
-    /// `Construct::AddedProps`.
+    /// A body calls std's `addedDefine` (`expr::added_props`): live code has `Construct::AddedProps`.
     pub added_props: bool,
     /// The keys it gives such a call that makes the property non-enumerable: a value whose type
     /// declares one may show it where Node wouldn't (`object_copies::added_hidden`).

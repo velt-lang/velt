@@ -29,7 +29,9 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    whole, while the error sets of function types written without `throws` grow, and once more with
    sharing when a held borrow caused an error (the checks after that one share too;
    `check_on_current_thread` in `whole_check.rs`). `VELT_SEMA_TIMINGS=1` prints each pass's time in each of
-   these rounds to stderr. Work that only reads the AST or the HIR runs on several threads
+   these rounds to stderr. A body that asked something only the whole program answers, before it was
+   answered, is checked again alone, in the same round (`asked_facts.rs`). Work that only reads the
+   AST or the HIR runs on several threads
    (`par.rs`): the source rewrites and scans in front of the check (each module on its own) and the
    move check's per-function dataflow (`moves`). Their results are applied in order, so the output
    does not depend on the thread count, and work below `par::MIN_WEIGHT` stays on the checking

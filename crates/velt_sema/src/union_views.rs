@@ -27,6 +27,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use crate::anon::ShapeField;
+use crate::asked_facts::Asked;
 use crate::ctx::Ctx;
 use crate::hir::{self, Def, DefId, PatKind, TyId, TyKind};
 use crate::synth_ifaces::Member;
@@ -63,6 +64,11 @@ const FROM_ANY: &str = "any:";
 /// ([`Ctx::without_views_from_any`]).
 const NOT_FROM_ANY: &str = "no any:";
 
+/// How a family is named that views are made of from an `any`.
+pub(crate) fn from_any(family: &str) -> FamilyKey {
+    format!("{FROM_ANY}{family}")
+}
+
 /// The families of a check in which no family's view is made from an `any`.
 pub(crate) fn none_from_any() -> Families {
     Families::from_iter([NOT_FROM_ANY.to_string()])
@@ -77,7 +83,8 @@ pub(crate) struct UnionViews {
     /// views of (`lib.rs` checks again when a round makes a view of another family). A program
     /// that makes no view checks every use as before.
     pub(crate) assumed: Families,
-    /// The families a view value is made of.
+    /// The families a view value is made of; those the bodies make are among what they noted
+    /// (`Asked::MadeFamily`) until [`Ctx::note_views_made`].
     made: Families,
     /// The fields each member of the union of a view interface requires.
     needs: FxHashMap<DefId, Vec<Vec<String>>>,
@@ -115,6 +122,7 @@ impl Ctx<'_> {
     /// variant, view type).
     pub(crate) fn union_view_new(&mut self, u: TyId) -> Option<(DefId, u32, TyId)> {
         let (d, args) = self.union_def(u)?;
+        self.asks_family(d);
         let v = self.union_view_of(d).filter(|v| !v.any_only)?;
         Some((d, v.variant, self.subst(v.iface, &args)))
     }
@@ -125,14 +133,27 @@ impl Ctx<'_> {
         let (d, _) = self.union_def(u)?;
         let key = self.family_key(d)?;
         if !self.union_views.assumed.contains(&key) {
+            self.asks_family(d);
             return None;
         }
         self.view_at(u)
     }
 
+    /// The code being checked is told what this round knows of views of the family of union `d`. More
+    /// of them may be found, also that one is made from an `any`, which changes the view itself.
+    fn asks_family(&mut self, d: DefId) {
+        if self.family_marked(d, FROM_ANY) {
+            return;
+        }
+        if let Some(k) = self.family_key(d) {
+            self.asked_facts.push(Asked::Family(k));
+        }
+    }
+
     /// The view of union type `u` at its arguments, whatever it may be made from.
     pub(crate) fn view_at(&mut self, u: TyId) -> Option<(DefId, u32, TyId)> {
         let (d, args) = self.union_def(u)?;
+        self.asks_family(d);
         let v = self.union_view_of(d)?;
         Some((d, v.variant, self.subst(v.iface, &args)))
     }
@@ -235,15 +256,59 @@ impl Ctx<'_> {
     pub(crate) fn union_view_made(&mut self, d: DefId) {
         if self.union_view_of(d).is_some() {
             if let Some(k) = self.family_key(d) {
-                self.union_views.made.insert(k);
+                self.asked_facts.push(Asked::MadeFamily(k));
             }
         }
+    }
+
+    /// The families of the views the checked bodies make, noted as made.
+    fn note_views_made(&mut self) {
+        let made = self.asked_facts.iter().filter_map(|a| match a {
+            Asked::MadeFamily(k) => Some(k.clone()),
+            Asked::Family(_) => None,
+        });
+        let made: Vec<FamilyKey> = made.collect();
+        self.union_views.made.extend(made);
+    }
+
+    /// The families that views are made of by the bodies as they are, which this round did not
+    /// assume (`crate::asked_facts`).
+    pub(crate) fn union_views_found(&mut self) -> Families {
+        // Those from an `any` are noted as made for good: which objects an `any` may hold doesn't
+        // depend on the views.
+        self.make_views_from_any();
+        let made = std::mem::take(&mut self.union_views.made);
+        self.note_views_made();
+        let all = std::mem::replace(&mut self.union_views.made, made);
+        let v = &mut self.union_views;
+        let found: Families = (all.union(&v.made))
+            .filter(|k| !v.assumed.contains(*k))
+            .cloned()
+            .collect();
+        found
+    }
+
+    /// The rest of the round has views of the families `found`. What was made of a view that is one
+    /// from an `any` after all is made anew: its fields can be written.
+    pub(crate) fn assume_families(&mut self, found: Families) {
+        let from_any: Families = (found.iter())
+            .filter_map(|k| k.strip_prefix(FROM_ANY).map(str::to_string))
+            .collect();
+        let v = &mut self.union_views;
+        let of = |keys: &FxHashMap<DefId, Option<FamilyKey>>, d: &DefId| matches!(keys.get(d), Some(Some(k)) if from_any.contains(k));
+        let keys = &v.keys;
+        v.by_def.retain(|d, _| !of(keys, d));
+        v.from_any.retain(|(d, _)| !of(keys, d));
+        // The bodies checked again look at the types they convert an `any` to as the first check did.
+        v.walked.clear();
+        v.assumed.extend(found);
     }
 
     /// The families made views of that this round did not assume: with them, the families
     /// the next round assumes. `None` when there are none.
     pub(crate) fn union_views_grown(&mut self) -> Option<Families> {
         self.make_views_from_any();
+        self.note_views_made();
         let v = &self.union_views;
         if v.made.is_subset(&v.assumed) {
             return None;

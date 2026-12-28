@@ -50,6 +50,7 @@ pub(super) fn each_list(cx: &mut Ctx, f: &mut impl PerList) {
     f.list(&mut c.defines, &|l| l.defines as usize);
     f.list(&mut c.left_out.made, &|l| l.left_out as usize);
     f.list(&mut cx.fn_values, &|l| l.fn_values as usize);
+    f.list(&mut cx.asked_facts, &|l| l.asked as usize);
     f.list(&mut cx.iface_writes.part_sites, &|l| l.part_sites as usize);
     f.list(&mut cx.iface_writes.write_sites, &|l| {
         l.write_sites as usize

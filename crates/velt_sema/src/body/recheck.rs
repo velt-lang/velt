@@ -25,7 +25,7 @@ mod places;
 #[path = "recheck_records.rs"]
 mod records;
 pub(in crate::body) use places::ListPlaces;
-pub(crate) use records::{forget_all, made_otherwise, put_back, recorded_at, BodyRecord};
+pub(crate) use records::{askers, check_again, BodyRecord};
 
 /// One body being checked (`Ctx::rechecks`, innermost last), or something else whose notes are
 /// kept apart (`super::notes`).
@@ -574,6 +574,13 @@ impl Ctx<'_> {
 pub(super) fn read_open(cx: &mut Ctx, at: usize) {
     if let Some(f) = cx.rechecks.last_mut() {
         f.open = f.open.into_iter().chain([at]).min();
+    }
+}
+
+/// What function `d` throws is read: by the body being checked, if one is.
+pub(crate) fn asks_throws(cx: &mut Ctx, d: DefId) {
+    if !cx.rechecks.is_empty() {
+        cx.again.throws_read.insert(d);
     }
 }
 

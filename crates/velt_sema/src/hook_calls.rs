@@ -334,7 +334,7 @@ fn debug_check(cx: &Ctx<'_>, d: DefId, name: &str, targs: &[TyId], args: &[hir::
 fn hook_or_missed(cx: &Ctx<'_>, name: &str) -> Option<DefId> {
     match cx.prelude_fn(name) {
         Some(d) => Some(d),
-        None if cx.std_missed => None,
+        None if cx.again.std_missed => None,
         None => panic!("ICE: the prelude without `{name}`"),
     }
 }

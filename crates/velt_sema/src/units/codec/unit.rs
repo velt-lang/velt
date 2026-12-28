@@ -144,7 +144,7 @@ unit_fields! {
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
         loads_added, unit_base, app_modules, package_var_sets, both_std_end, program_walk, copies_checked, fills_early, views_early, added_keys, takes_never, unit_glue, units_stage,
-        stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, std_missed,
+        stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, asked_facts, again,
         never_call_memo, open_unions,
         missing_hooks,
         // The syntax of defaults, which a unit's functions don't keep.

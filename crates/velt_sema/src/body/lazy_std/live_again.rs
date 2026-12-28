@@ -13,7 +13,7 @@ use crate::hir::DefId;
 /// late, a module it cannot load) needs the cold check, which checks it in its place.
 pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
     if cx.lazy.modules.is_empty() {
-        return cx.std_missed;
+        return cx.again.std_missed;
     }
     // The program's own code newly live (a closure the edit adds) is checked already; std's
     // is what the kept check may not have checked, and what lowering is told to build.
@@ -49,17 +49,27 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
     let before = state(cx);
     let edited: Vec<usize> = defs.iter().filter_map(|&d| module_of(cx, d)).collect();
     walk_again(cx, defs, |m| edited.contains(&m));
-    let changed = state(cx) != before || cx.std_missed;
+    let changed = state(cx) != before || cx.again.std_missed;
     #[cfg(debug_assertions)]
     if !changed {
         let live = cx.lazy.live.live.clone();
         walk_again(cx, defs, |_| true);
         assert!(
-            state(cx) == before && !cx.std_missed && cx.lazy.live.live == live,
+            state(cx) == before && !cx.again.std_missed && cx.lazy.live.live == live,
             "ICE: code of a module without an edit reaches more after it"
         );
     }
     changed
+}
+
+/// The bodies `defs` were checked again in the round that checked them first (`crate::asked_facts`):
+/// their live code is walked again, and what it reaches checked, as after the first check.
+pub(crate) fn walk_checked(cx: &mut Ctx, defs: &[DefId]) {
+    if cx.lazy.modules.is_empty() {
+        return super::super::reach(cx);
+    }
+    let of: Vec<usize> = defs.iter().filter_map(|&d| module_of(cx, d)).collect();
+    walk_again(cx, defs, |m| of.contains(&m));
 }
 
 /// The module `d`, a function or a variable, is in.

@@ -87,6 +87,8 @@ pub(crate) fn hash_of_module(m: &SourceModule) -> u64 {
 /// has (`Ctx::for_reload`).
 #[derive(Clone, Default)]
 pub(crate) struct ForReload {
+    /// The check keeps itself for a reload (`crate::kept`), or this is a reload of one.
+    pub keeps: bool,
     /// Before generated code (`analysis::before_generated`): the generic methods called through
     /// `any`, by their type, and the types whose objects carry their own key order for a write by
     /// another way than their type.
@@ -377,18 +379,23 @@ impl PartialEq for Thrown {
 
 impl Eq for Thrown {}
 
-/// Do other bodies' checks read the same of `def`, checked again, as before (`old`)?
+/// Do other bodies' checks read the same of `def`, checked again, as before (`old`)? What it throws, or
+/// a closure its type names, may be another where no body has read that (`Again::throws_read`), in a
+/// check whose errors are not inferred yet (`crate::asked_facts`).
 pub(crate) fn same_signature(cx: &mut Ctx, def: DefId, old: &Signature) -> bool {
     let mut now = signature(cx, def);
-    let mut throws = |now: &mut Thrown, old: &Thrown| {
-        if now != old && crate::throws::srcs_now(cx, &now.0) == crate::throws::srcs_now(cx, &old.0)
+    let mut throws = |d: DefId, now: &mut Thrown, old: &Thrown| {
+        let unread = cx.again.asking && !cx.again.throws_read.contains(&d);
+        if now != old
+            && (unread
+                || crate::throws::srcs_now(cx, &now.0) == crate::throws::srcs_now(cx, &old.0))
         {
             now.clone_from(old);
         }
     };
-    throws(&mut now.thrown, &old.thrown);
+    throws(def, &mut now.thrown, &old.thrown);
     for (a, b) in now.closures.iter_mut().zip(&old.closures) {
-        throws(&mut a.3, &b.3);
+        throws(a.0, &mut a.3, &b.3);
     }
     now == *old
 }
