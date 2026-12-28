@@ -12,6 +12,17 @@ use super::{
     class_methods, hook_class, live_classes, live_types, note_std_uses, units_walk, ANY_BIGINT,
 };
 
+/// Lowering can call these hooks by name once it has an `any`. A program with none doesn't
+/// need their modules. A build by units seeds the same hooks, which wait for their live types.
+pub(super) const DYNAMIC_MODULES: &[&str] = &[
+    velt_common::std_module!(lang_hooks_any_array_methods),
+    velt_common::std_module!(lang_hooks_any_methods),
+    velt_common::std_module!(lang_hooks_any_string_patterns),
+    velt_common::std_module!(lang_hooks_array_view),
+    velt_common::std_module!(lang_hooks_array_view_bytes),
+    velt_common::std_module!(lang_hooks_array_view_sort),
+];
+
 /// The classes of the values lowering's glue makes from an `any` or finds in one, which no code
 /// in the program has to mention: the `ArrayView` an `any` converted to an array is
 /// (`velt_vir` `array_view.rs`), and the `Error`s it may hold, that its text and an uncaught
@@ -19,6 +30,16 @@ use super::{
 /// operations throw among their subclasses.
 pub(super) fn dynamic_classes(cx: &mut Ctx) {
     if !std::mem::replace(&mut cx.lazy.live.dynamic_classes, true) {
+        if super::super::lowers(cx) && !cx.lazy.live.units {
+            if cx.lazy.live.finishing {
+                // A definition made after the passes first needed an `any`.
+                cx.lazy.live.late.constructs |= super::Construct::Dynamic.bit();
+                return;
+            }
+            for path in DYNAMIC_MODULES {
+                cx.demand_std(path);
+            }
+        }
         let view = hook_class(cx, hook_index::array_view);
         let error = cx.prelude_adt("Error");
         live_classes(cx, view);

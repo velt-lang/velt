@@ -420,7 +420,7 @@ impl FnCx<'_, '_> {
                     && !held_by_std.contains(&d)
                     && self.cx.adt(d).is_some_and(|a| {
                         // A `declare c type` is never an object (#4125).
-                        a.kind == AdtKind::Class && !is_internal(&a.name) && !a.c_type
+                        a.kind == AdtKind::Class && !a.c_type
                     })
             })
             .collect::<Vec<_>>()
@@ -780,7 +780,11 @@ fn std_string_tag(s: &FnCx<'_, '_>, d: DefId, name: &str) -> Option<&'static str
 /// keys an object has that its type lacks (std/lang/hooks/extra_keys.velt, #5360). A
 /// dispatch over the classes a dynamic value may hold leaves them out, so it is the same whether
 /// their modules were loaded when it was written or not.
-const NEVER_DYNAMIC: [&str; 7] = [
+const NEVER_DYNAMIC: [&str; 9] = [
+    // A view converts to `any` as its original array. The marker of a class object's rest
+    // parameter is never made. Use the definitions, since a program can use either short name.
+    velt_common::std_hook!(array_view),
+    velt_common::std_hook!(class_marker),
     velt_common::std_hook!(record_view_source),
     velt_common::std_hooks::INSPECT_LAYOUT_STATE,
     velt_common::std_hook!(tuple_view),
@@ -789,9 +793,3 @@ const NEVER_DYNAMIC: [&str; 7] = [
     velt_common::std_hook!(extra_keys),
     velt_common::std_hooks::ANY_WALK,
 ];
-
-/// A prelude class whose objects never reach an `any`: an array view's state
-/// (std/lang/hooks; a view converts to `any` as the array it views).
-fn is_internal(name: &str) -> bool {
-    name == velt_common::std_hook!(array_view) || name == velt_common::std_hook!(class_marker)
-}
