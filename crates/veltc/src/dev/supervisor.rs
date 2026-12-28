@@ -89,6 +89,16 @@ pub struct Supervisor {
 /// must not leave the server down.
 const PANIC_EXIT: i32 = 101;
 
+/// For tests: with this set, the versions the supervisor hands over are damaged.
+pub const DAMAGE_ENV: &str = "VELT_DEV_DAMAGE_HANDED";
+
+fn damaged_for_test(mut program: Vec<u8>) -> Vec<u8> {
+    if let (Some(_), Some(last)) = (std::env::var_os(DAMAGE_ENV), program.last_mut()) {
+        *last ^= 1;
+    }
+    program
+}
+
 /// Why [`Supervisor::wait_for_change`] returned.
 enum Wake {
     /// The watched files changed (since then).
@@ -274,7 +284,10 @@ impl Supervisor {
                 let changed = self.watcher.changed();
                 let mut program = None;
                 let reply = request_reload(channel, &changed, ahead, &mut program);
-                self.handed = program.filter(|_| !manifest_changed).map(Arc::new);
+                self.handed = program
+                    .filter(|_| !manifest_changed)
+                    .map(damaged_for_test)
+                    .map(Arc::new);
                 reply
             }
             None => return self.rebuild_jit(spare),

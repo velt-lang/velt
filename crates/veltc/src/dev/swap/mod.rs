@@ -234,7 +234,7 @@ struct Report {
 
 impl Report {
     fn hands_over(&self, carried: &Carried) -> bool {
-        self.hands && !carried.unlike && handed::refused(carried.c).is_none()
+        self.hands && !carried.unlike && handed::refused().is_none()
     }
 }
 

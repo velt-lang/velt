@@ -52,6 +52,10 @@ pub struct Carried {
     pub library: Option<driver::HookLibrary>,
     /// What the generators read at the last cold check, whose code a warm version keeps.
     pub generators: Vec<String>,
+    /// The C libraries it named, likewise: a body that is edited names no other.
+    pub c_libs: Vec<String>,
+    /// The C headers its constants came from, likewise.
+    pub c_inputs: Vec<String>,
     /// Is anything known of the running program but its code? Not of one this process was handed, until
     /// its check is done ([`behind`]).
     pub known: bool,
@@ -85,6 +89,8 @@ impl Carried {
             ahead: Default::default(),
             library: handed.and_then(|h| h.library.clone()),
             generators: vec![],
+            c_libs: vec![],
+            c_inputs: vec![],
             known: handed.is_none(),
             unlike: false,
             handed: None,
@@ -109,9 +115,12 @@ impl Carried {
         self.c = sess.has_c;
         self.library = driver::library_checked();
         self.generators = sess.generator_inputs.clone();
+        self.c_libs = sess.c_libs.clone();
         // The previous version's kept check is dropped first, so the memory said is this one's.
         self.kept = None;
         self.kept = sess.kept.take();
+        let headers = self.kept.as_ref().map(|k| k.c_inputs().to_vec());
+        self.c_inputs = headers.unwrap_or_default();
         self.kept_own = self.kept.as_ref().map(|_| own.clone());
         self.kept_files = self.kept.as_ref().map(|_| driver::copy_files(&sess.sm));
         self.kept_lowering = sess.kept_lowering.take();
@@ -174,7 +183,7 @@ impl Carried {
             library,
             files,
             own,
-            &self.generators,
+            [&self.generators, &self.c_libs, &self.c_inputs],
         );
         if flags.verbose {
             crate::style::line(format_args!(

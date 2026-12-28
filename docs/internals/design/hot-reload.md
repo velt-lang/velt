@@ -331,7 +331,9 @@ the time of the code alone, not of the front end.
 - **A save meanwhile.** One that changes only bodies waits for the check, once that has read the sources: the
   rest of it is never longer than another. Any other stops it (`velt_common::stop`, asked between two
   functions) and is built at once; nothing of a stopped check is kept.
-- **Not handed over**: a program with C code, one that changed its directory or the variables the compiler
+- **C code**: the names of the libraries go along, and the new host loads them itself before it takes over, as one
+  that builds does. The headers constants come from are among the sources.
+- **Not handed over**: a program that changed its directory or the variables the compiler
   reads, `velt dev --control`, and with `VELT_DEV_HANDS=off`.
 
 Where nothing is handed over a restart runs the front end twice, once in the running host to decide, once in

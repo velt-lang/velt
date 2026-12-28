@@ -39,7 +39,7 @@ fn handed(dir: &Path, change: impl FnOnce(&mut Program)) -> (BuildOptions, Hande
         driver::library_checked().as_ref(),
         &crate::dev::read_files(&sess),
         own.own().cloned().collect(),
-        &sess.generator_inputs,
+        [&sess.generator_inputs, &sess.c_libs, &[]],
     );
     (opts, handed::read(&bytes).expect("whole"))
 }

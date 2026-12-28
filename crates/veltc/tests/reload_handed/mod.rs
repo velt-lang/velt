@@ -290,6 +290,29 @@ fn a_version_that_is_another_program_is_said_and_not_built_on() {
     }
 }
 
+/// A version that can't be taken is built by the process it is for, while the one before runs on: nothing
+/// is lost, and `-v` says why.
+#[test]
+fn a_version_that_is_damaged_is_built_instead() {
+    let env = [("VELT_DEV_DAMAGE_HANDED", "1")];
+    let case = Case::start(&program("", "one", ""), &env);
+    for text in ["two", "three"] {
+        let mark = case.save("main.velt", &program("", text, ""));
+        case.says(
+            mark,
+            "velt dev: the version handed over is built here: it is damaged",
+        );
+        case.says(mark, RESTARTED);
+        case.prints(mark, text);
+        // The one before was not stopped for it.
+        let printed = case.dev.stdout_since(mark);
+        let before = printed.iter().take_while(|l| *l != text);
+        assert!(before.count() > 5, "{printed:?}");
+        assert_eq!(case.said(mark, RUNS), 0);
+    }
+    case.was_right();
+}
+
 /// Turned off, and where the program changed what the compiler in its process reads: it is built again.
 #[test]
 fn a_version_is_built_where_it_is_not_handed_over() {
