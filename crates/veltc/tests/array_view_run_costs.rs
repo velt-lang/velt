@@ -67,23 +67,34 @@ fn each_run_costs_a_build_the_same() {
     );
 }
 
+/// How many runs of `long`, of `n` statements, have a copy.
+fn copies(n: usize, args: &[&str]) -> usize {
+    let (vir, _) = build(n, args);
+    let long = vir.split("\nfn#").find(|f| {
+        let head = f.lines().next().unwrap_or_default();
+        head.contains("long(")
+    });
+    let long = long.unwrap_or_else(|| panic!("no `long`:\n{vir}"));
+    let cold = velt_common::std_hook_name!(view_cold);
+    let calls = long.lines().filter(|l| l.contains("call fn#"));
+    calls.filter(|l| l.contains(cold)).count()
+}
+
 /// A run's copy is for the optimizer: in a debug build it would only be more to compile.
 #[test]
 fn a_debug_build_has_no_copies_of_runs() {
-    let cold = |args: &[&str]| {
-        let (vir, _) = build(20, args);
-        let long = vir.split("\nfn#").find(|f| {
-            let head = f.lines().next().unwrap_or_default();
-            head.contains("long(")
-        });
-        let long = long.unwrap_or_else(|| panic!("no `long`:\n{vir}"));
-        let cold = velt_common::std_hook_name!(view_cold);
-        let calls = long.lines().filter(|l| l.contains("call fn#"));
-        calls.filter(|l| l.contains(cold)).count()
-    };
-    assert!(
-        cold(&["--release"]) > 0,
-        "no run has a copy in a release build"
-    );
-    assert_eq!(cold(&[]), 0);
+    assert!(copies(20, &["--release"]) > 0, "none in a release build");
+    assert_eq!(copies(20, &[]), 0);
+}
+
+/// Cranelift compiles a run's copy and the original in full: a large function has a few.
+#[test]
+fn a_function_has_a_few_copies_of_runs_by_cranelift() {
+    let cranelift = ["--release", "--backend", "cranelift"];
+    let llvm = ["--release", "--backend", "llvm"];
+    let (some, more) = (copies(80, &cranelift), copies(160, &cranelift));
+    assert!(some > 0, "none in a function of 80 statements");
+    assert_eq!(some, more, "more copies for more statements");
+    let (some, more) = (copies(80, &llvm), copies(160, &llvm));
+    assert!(more * 10 > some * 18, "{some} and {more} by LLVM");
 }
