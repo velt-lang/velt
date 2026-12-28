@@ -9,7 +9,7 @@ use crate::units::Stage;
 pub(crate) fn check(cx: &mut Ctx) {
     let mut checks = std::mem::take(&mut cx.fresh_checks);
     checks.append(&mut cx.object_impls.fresh_checks);
-    if cx.units_stage != Stage::Std {
+    if !cx.makes_unit() {
         return kept(cx, checks);
     }
     let (of_std, others): (Vec<_>, Vec<_>) =

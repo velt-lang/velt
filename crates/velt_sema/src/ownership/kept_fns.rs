@@ -70,8 +70,11 @@ pub(crate) fn creates_no_closure(cx: &Ctx, d: DefId) -> bool {
 
 /// Record the function creating each closure of `fns`, and those creating none.
 pub(super) fn find_parents(cx: &mut Ctx, fns: &[DefId]) {
-    cx.kept_fns.parents = FxHashMap::default();
-    cx.kept_fns.closure_free = FxHashSet::default();
+    // A unit made over std's finished one has std's too, whose bodies this pass has not.
+    if !cx.makes_unit() {
+        cx.kept_fns.parents = FxHashMap::default();
+        cx.kept_fns.closure_free = FxHashSet::default();
+    }
     note_parents(cx, fns);
 }
 
