@@ -2,7 +2,7 @@
 // functions, with macOS's `fcntl` commands and `struct stat`. `fsync` is `F_FULLFSYNC` (to the
 // disk itself), else `F_BARRIERFSYNC`, else `fsync`, as libuv does.
 
-import { arch } from "velt/os/machine";
+import { arch } from "velt/os/target";
 import { Stat } from "velt/fs/fd/system";
 import {
   closeFd as posixCloseFd,

@@ -17,7 +17,7 @@ use crate::hir::{DefId, PassMode, TyId, TyKind};
 fn program_types(cx: &Ctx) -> Vec<DefId> {
     if !cx.any.is_some_and(|a| a.members)
         || cx.method_facts.call_names.is_empty()
-        || cx.units_stage == crate::units::Stage::Std
+        || cx.makes_unit()
     {
         return vec![];
     }

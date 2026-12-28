@@ -18,7 +18,7 @@ use crate::units::asked::Question;
 /// Makes the functions of the program's arrows' defaults (module docs).
 pub(crate) fn default_fns(cx: &mut Ctx) {
     cx.arrow_defaults.clear();
-    if cx.any.is_none() || cx.units_stage == crate::units::Stage::Std {
+    if cx.any.is_none() || cx.makes_unit() {
         return;
     }
     // std's arrows are left out below, and reading one of std's unit decodes it.

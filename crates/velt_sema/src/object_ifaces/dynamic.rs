@@ -15,7 +15,7 @@ pub(crate) fn make_dynamic_object_impls(cx: &mut Ctx) {
     let generic = std::mem::take(&mut cx.object_impls.generic_targets);
     // The bodies of a unit convert the objects of the programs too, which aren't known yet: each
     // program makes the implementations for its own, from the targets the unit keeps.
-    let for_programs = (cx.units_stage == crate::units::Stage::Std).then(|| generic.clone());
+    let for_programs = (cx.makes_unit()).then(|| generic.clone());
     let params = generic
         .iter()
         .any(|t| matches!(cx.ty.kind(*t), TyKind::Param(_)));
