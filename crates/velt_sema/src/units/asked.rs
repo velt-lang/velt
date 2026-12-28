@@ -290,7 +290,7 @@ pub(crate) fn begin(cx: &mut Ctx) -> BTreeSet<Question> {
 /// The check of `d`'s body ended; `outer` is what [`begin`] gave.
 pub(crate) fn end(cx: &mut Ctx, d: DefId, outer: BTreeSet<Question>) {
     let asked = std::mem::replace(cx.asking.get_mut(), outer);
-    if cx.units_stage != Stage::Std && !cx.checks_std_first() {
+    if !cx.makes_unit() && !cx.checks_std_first() {
         return;
     }
     match asked.is_empty() {
@@ -314,7 +314,7 @@ impl Ctx<'_> {
             Stage::Both => {
                 self.checks_std_first() && !matches!(q, Question::Proxy | Question::TypedProxies)
             }
-            Stage::App => false,
+            Stage::App => self.makes_unit(),
         };
         if noted && q != Question::Pass {
             self.asking.borrow_mut().insert(q);

@@ -32,7 +32,7 @@ pub(super) fn converts_with_hooks(cx: &Ctx, t: TyId) -> bool {
                 cx.adt(*d)
                     .is_some_and(|a| a.kind == crate::hir::AdtKind::Class)
             };
-            cx.hooked_classes.contains(d) || cx.units_stage == crate::units::Stage::Std && derived()
+            cx.hooked_classes.contains(d) || cx.makes_unit() && derived()
         }
         _ => true,
     }
@@ -78,7 +78,7 @@ pub(crate) fn code_written(cx: &Ctx) -> CodeWritten {
 ///
 /// In the check of a unit, before a program's functions are known, everything.
 pub(super) fn borrowed_code_written(cx: &Ctx) -> CodeWritten {
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.makes_unit() {
         return CodeWritten {
             any: true,
             ..CodeWritten::default()
