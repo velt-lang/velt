@@ -303,11 +303,12 @@ fn functions() -> Vec<Function> {
     }));
     let mut all = vec![f];
     // Each flag on its own: two that changed places would show.
-    let flags: [fn(&mut Function); 6] = [
+    let flags: [fn(&mut Function); 7] = [
         |f| f.is_poll = true,
         |f| f.baseline = true,
         |f| f.cold = true,
         |f| f.rare = true,
+        |f| f.keeps_registers = true,
         |f| f.stops_unwind = true,
         |f| f.called_by_name = true,
     ];
