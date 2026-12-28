@@ -87,6 +87,8 @@ pub(crate) struct Versions {
     pub last: Option<Version>,
     /// That of the last reload, until it is taken in ([`KeptCheck::taken`]).
     pub next: Option<Version>,
+    /// Why the last reload's edit isn't one of literals alone ([`Versions::edit`]).
+    pub more_than_literals: Option<String>,
 }
 
 impl Default for Versions {
@@ -94,20 +96,36 @@ impl Default for Versions {
         Versions {
             last: Some(Version::default()),
             next: None,
+            more_than_literals: None,
         }
+    }
+}
+
+impl crate::KeptCheck {
+    /// The version the last reload gave is the one the finished program at hand is of: what the
+    /// next save is compared with ([`Reloaded::Literals`]).
+    pub fn taken(&self) {
+        let mut versions = self.versions.borrow_mut();
+        versions.last = versions.next.take();
+    }
+
+    /// What of the last reload's edit was more than literals, when it was asked for one of literals
+    /// alone and made the program instead.
+    pub fn more_than_literals(&self) -> Option<String> {
+        self.versions.borrow().more_than_literals.clone()
     }
 }
 
 impl Versions {
     /// The edit from the version with the bodies `last` to the one with `next`, checked in `cx`, a
-    /// copy of `kept`, if it is one of literals alone. `gpu`: `kept`'s.
+    /// copy of `kept`, if it is one of literals alone; otherwise what says it isn't. `gpu`: `kept`'s.
     pub(crate) fn edit(
         kept: &Ctx,
         cx: &Ctx,
         last: &Bodies,
         next: &Bodies,
         gpu: &GpuCode,
-    ) -> Option<LiteralEdit> {
+    ) -> Result<LiteralEdit, String> {
         // A function edited in one of the two versions alone is the kept check's in the other.
         let with_kept = |of: &Bodies, other: &Bodies| {
             let missing: Vec<DefId> = (other.keys().copied())
@@ -117,7 +135,9 @@ impl Versions {
             all.extend(of.iter().map(|(d, f)| (*d, f.clone())));
             Some(all)
         };
-        let (old, new) = (with_kept(last, next)?, with_kept(next, last)?);
+        let none = "an edited function has no body";
+        let old = with_kept(last, next).ok_or(none)?;
+        let new = with_kept(next, last).ok_or(none)?;
         // What the code of the graphics card is made of is the kept check's while no function of it
         // was edited since.
         let of_gpu = |(d, f): (&DefId, &Body)| gpu.has(*d, f.span());
@@ -243,16 +263,22 @@ impl GpuCode {
 
 /// The edit that makes the finished program of `old` that of `new` (the same functions' bodies as
 /// checked, `Ctx` `cx`), if they differ in free literals alone. `types`: the types the kept check
-/// has; one with a higher number may be another in each check. `gpu`: that of `new`.
+/// has; one with a higher number may be another in each check. `gpu`: that of `new`. `Err`: the first
+/// thing that differs otherwise, for `velt dev -v`.
 fn between(
     cx: &Ctx,
     old: &Bodies,
     new: &Bodies,
     types: usize,
     gpu: &GpuCode,
-) -> Option<LiteralEdit> {
+) -> Result<LiteralEdit, String> {
+    let name = |d: DefId| match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => f.name.clone(),
+        DefInfo::Global(g) => g.name.clone(),
+        _ => String::new(),
+    };
     if old.len() != new.len() {
-        return None;
+        return Err("other closures".into());
     }
     let mut edit = LiteralEdit {
         fns: vec![],
@@ -267,10 +293,19 @@ fn between(
     let mut values = rustc_hash::FxHashSet::default();
     let mut reads: FxHashMap<DefId, (usize, usize)> = FxHashMap::default();
     for (d, a) in old {
-        let f = new.get(d)?;
-        let (a, b) = (Shape::of(cx, a, types)?, Shape::of(cx, f, types)?);
-        if a.text != b.text || a.spans.len() != b.spans.len() || a.lits.len() != b.lits.len() {
-            return None;
+        let f = (new.get(d)).ok_or_else(|| format!("`{}` was replaced", name(*d)))?;
+        let shape =
+            |f| Shape::of(cx, f, types).ok_or_else(|| format!("`{}` has a new type", name(*d)));
+        let (a, b) = (shape(a)?, shape(f)?);
+        if a.text != b.text {
+            return Err(format!(
+                "`{}`: {}",
+                name(*d),
+                first_difference(&a.text, &b.text)
+            ));
+        }
+        if a.spans.len() != b.spans.len() || a.lits.len() != b.lits.len() {
+            return Err(format!("`{}` has more or fewer literals", name(*d)));
         }
         if a.spans != b.spans || a.lits != b.lits {
             changed.push((*d, f.span()));
@@ -286,15 +321,17 @@ fn between(
         }
         for (x, y) in a.spans.into_iter().zip(b.spans) {
             if *edit.spans.entry(x).or_insert(y) != y {
-                return None;
+                return Err(format!("`{}`: one place became two", name(*d)));
             }
         }
         for ((at, x), (_, y)) in a.lits.into_iter().zip(b.lits) {
             if std::mem::discriminant(&x) != std::mem::discriminant(&y) {
-                return None;
+                return Err(format!("`{}`: a literal of another kind", name(*d)));
             }
             match edit.lits.iter().find(|(s, l, _)| *s == at && *l == x) {
-                Some((.., z)) if *z != y => return None,
+                Some((.., z)) if *z != y => {
+                    return Err(format!("`{}`: one literal became two", name(*d)))
+                }
                 Some(_) => {}
                 None => edit.lits.push((at, x, y)),
             }
@@ -303,12 +340,27 @@ fn between(
     }
     // A constant's value stands where the constant is read (module docs).
     let told = |d: &DefId| reads.get(d).is_some_and(|(all, freely)| all != freely);
-    if values.iter().any(told) || changed.iter().any(|&(d, at)| gpu.has(d, at)) {
-        return None;
+    if let Some(d) = values.iter().copied().find(|d| told(d)) {
+        return Err(format!("the compiler reads the value of `{}`", name(d)));
+    }
+    if let Some(&(d, _)) = changed.iter().find(|&&(d, at)| gpu.has(d, at)) {
+        return Err(format!("`{}` is code of the graphics card", name(d)));
     }
     edit.lits.retain(|(_, x, y)| x != y);
     edit.fns.sort_unstable();
-    Some(edit)
+    Ok(edit)
+}
+
+/// The text of `a` and of `b` around where they part.
+fn first_difference(a: &str, b: &str) -> String {
+    const SHOWN: usize = 40;
+    let same = (a.char_indices().zip(b.chars())).find(|((_, x), y)| x != y);
+    let at = same.map_or(a.len().min(b.len()), |((i, _), _)| i);
+    let around = |s: &str| -> String {
+        let from = (at.saturating_sub(SHOWN)..=at).find(|&i| s.is_char_boundary(i));
+        s[from.unwrap_or(0)..].chars().take(2 * SHOWN).collect()
+    };
+    format!("`{}` was `{}`", around(b), around(a))
 }
 
 /// What a reload gives (`KeptCheck::reload_reparsed`).

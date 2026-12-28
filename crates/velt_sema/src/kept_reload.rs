@@ -596,7 +596,7 @@ pub(crate) fn reanalyze(
     let Ok(generated) = crate::generated::instances(&mut cx) else {
         return Err("generated code".into());
     };
-    let (program, diags) = crate::program::build_checked(cx, entry, generated);
+    let (program, diags) = crate::program::build_checked(cx, entry, generated, false);
     match diags.len() > before {
         true => Err("it reports something".into()),
         false => Ok((program, diags)),

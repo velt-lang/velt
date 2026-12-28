@@ -81,6 +81,39 @@ fn attributes_for(target: Option<&str>) {
 }
 
 #[test]
+fn a_mutable_string_skips_noalias_but_a_shared_string_stays_readonly() {
+    let mut pb = PB::new();
+    let t = pb.t;
+    let mut f = FB::new("append", t.unit);
+    f.param("dst", t.str, PassMode::BorrowMut);
+    let src = f.param("src", t.str, PassMode::Borrow);
+    f.immutable(src);
+    let append = pb.add_fn(f.build(vec![]));
+    let mut main = FB::new("main", t.unit);
+    let a = main.local("a", t.str);
+    let b = main.local("b", t.str);
+    let body = vec![
+        let_(a, s("a", t)),
+        let_(b, s("b", t)),
+        se(call(append, vec![main.bm(a), main.bw(b)], t.unit)),
+    ];
+    pb.add_main(main.build(body));
+    let v = lower_ok(&pb.finish());
+    let f = v.funcs.iter().find(|f| f.symbol == "_V6append").unwrap();
+    let dst = ParamAttrs {
+        nonnull: true,
+        dereferenceable: 24,
+        ..ParamAttrs::default()
+    };
+    let src = ParamAttrs {
+        readonly: true,
+        frozen: true,
+        ..dst
+    };
+    assert_eq!(f.param_attrs, vec![dst, src]);
+}
+
+#[test]
 fn modified_class_param_is_seen_by_the_caller() {
     let out = super::run_src(PROGRAM);
     assert_eq!(out.stdout, "[ 1 ]\ndone\n5\n5\n[ 7 ]\n");

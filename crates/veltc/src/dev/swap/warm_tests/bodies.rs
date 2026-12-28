@@ -134,6 +134,11 @@ export function last(xs: number[]): number { return xs[7]; }
 /// A program drawn by a JSX runtime in a package beside it: `app` is its `buttons.velt`, which has
 /// the views `Buttons` and `Links` and a function `last`.
 pub(super) fn gallery(app: &str) -> Differential {
+    gallery_with(app, &[])
+}
+
+/// [`gallery`] with the files `more` beside the app's.
+pub(super) fn gallery_with(app: &str, more: &[(&str, &str)]) -> Differential {
     let runtime = |name: &str| golden(&format!("_jsx_test_provider/{name}"));
     let (jsx, render, types) = (runtime("jsx-runtime"), runtime("render"), runtime("types"));
     let kit = "import { Element } from \"./render\";
@@ -157,7 +162,7 @@ async function main() {
   console.log(await render(Buttons()), await render(Links()), last([1, 2, 3]));
 }
 ";
-    let files = [
+    let mut files = vec![
         ("main.velt", main),
         ("buttons.velt", app),
         (
@@ -182,6 +187,7 @@ export const pkg: Package = { name: \"kit\", version: \"0.1.0\" };
         ("_kit/src/render.velt", &render),
         ("_kit/src/types.velt", &types),
     ];
+    files.extend(more);
     Differential::start(&files).expect("the program builds")
 }
 
