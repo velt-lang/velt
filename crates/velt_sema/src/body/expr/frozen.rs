@@ -60,7 +60,7 @@ impl FnCx<'_, '_> {
         if !(m.is_std && m.path == velt_common::std_module!(sync_epoch_reclaim)) {
             self.cx.frozen_reads = true;
             // std's unit notes where, for the app's stage (`units::app_reads_shared`).
-            if self.cx.units_stage == crate::units::Stage::Std {
+            if self.cx.makes_unit() {
                 self.cx.unit_sums.shared_readers.note(self.body_def);
             }
         }

@@ -86,7 +86,7 @@ impl Stores {
                 _ => None,
             },
             // A program's class may override it too.
-            Callee::Virtual { .. } if cx.units_stage == crate::units::Stage::Std => None,
+            Callee::Virtual { .. } if cx.makes_unit() => None,
             Callee::Virtual { slot } => {
                 let (class, _) = cx.class_of(args.first()?.ty)?;
                 self.virtuals.get(&(class, *slot)).cloned()
