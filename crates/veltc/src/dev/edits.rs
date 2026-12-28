@@ -201,11 +201,11 @@ impl File {
             // of `export default function f`. Or its own import, empty at the start of the file.
             // Whether it is there is compared, its text with that of the item it is in.
             let own = matches!(&item.kind, ast::ItemKind::Import(i) if velt_syntax::is_synthesized_import(i));
-            if own || hi <= at {
-                file.made.push(made(item));
+            if let Some(made) = made(item).filter(|_| own || hi <= at) {
+                file.made.push(made);
                 continue;
             }
-            if lo < at || hi > src.len() {
+            if lo < at || hi <= at || hi > src.len() {
                 // Definitions that overlap (a script's generated `main` spanning the file):
                 // compare the whole text.
                 file.rest = src.to_string();
@@ -222,19 +222,20 @@ impl File {
     }
 }
 
-/// What an item the parser made is: the names it brings, and from where.
-fn made(item: &ast::Item) -> String {
+/// What an item the parser made is: the names it brings, and from where. `None` for one that isn't of
+/// the kinds it makes inside another, whose text may be all there is to compare.
+fn made(item: &ast::Item) -> Option<String> {
     match &item.kind {
         ast::ItemKind::Import(i) => {
             let names = i.names.iter().map(|n| n.alias.as_ref().unwrap_or(&n.name));
             let names: Vec<&str> = (names.chain(&i.namespace)).map(|n| &*n.name).collect();
-            format!("{} from {}", names.join(", "), i.from)
+            Some(format!("{} from {}", names.join(", "), i.from))
         }
         ast::ItemKind::Var(ast::VarDecl { pattern, .. }) => match &pattern.kind {
-            ast::PatternKind::Ident(id) => id.name.to_string(),
-            _ => String::new(),
+            ast::PatternKind::Ident(id) if id.name == ast::IMPORT_META => Some(id.name.to_string()),
+            _ => None,
         },
-        _ => String::new(),
+        _ => None,
     }
 }
 
@@ -492,10 +493,21 @@ function main() {{
                 assert_eq!(matches!(another, Edit::Other(_)), own.contains("util"));
             }
         }
-        let v = "export default function main() {\n  console.log(1);\n}\n";
-        assert_eq!(edit(v, &v.replace("log(1)", "log(2)")), main());
-        let named = edit(v, &v.replace("default ", ""));
-        assert!(matches!(named, Edit::Other(_)));
+        // Each declaration stays a definition of its own.
+        let rest = "console.log(2);\nfunction g(): void { console.log(3); }\n";
+        for (decl, body) in [
+            ("function f() {\n  console.log(1);\n}\n", "f"),
+            ("async function f() {\n  console.log(1);\n}\n", "f"),
+            ("class C {\n  m() { console.log(1); }\n}\n", "C.m"),
+        ] {
+            let v = format!("export default {decl}{rest}");
+            let names: Vec<String> = File::of(&v).defs.into_iter().map(|d| d.name).collect();
+            assert_eq!(names, [&body[..1], "g"], "{decl}");
+            let to = |a: &str, b: &str| edit(&v, &v.replace(a, b));
+            assert_eq!(to("log(1)", "log(5)"), Edit::Bodies(vec![body.into()]));
+            assert_eq!(to("log(3)", "log(5)"), Edit::Bodies(vec!["g".into()]));
+            assert!(matches!(to("default ", ""), Edit::Other(_)));
+        }
     }
 
     #[test]
