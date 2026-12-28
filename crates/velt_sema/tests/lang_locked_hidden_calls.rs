@@ -375,11 +375,80 @@ function look(x: any): number { return (x as Seen).n; }";
     ] {
         ok_src(&program(declared, run));
     }
-    let read = "function read(x: any): Event { return x as Event; }
-class Held { kind = \"point\"; phase = \"begin\"; x = 1; k = new Handle(); }";
-    let run = "console.log(q.with((s) => s.put(read(new Held()))));";
-    let e = err_src(&program(read, run));
-    assert!(e.contains("may use module state: it uses `calls`"), "{e}");
+    // The cast is written with the type, or gets it from its callers. What it gives may be of any class,
+    // wherever it was made.
+    let held = "class Held { kind = \"point\"; phase = \"begin\"; x = 1; k = new Handle(); }";
+    let generic = "function read<T>(x: any): T { return x as T; }";
+    let inside = "console.log(q.with((s) => s.put(read(new Held()))));";
+    for (read, run) in [
+        (
+            "function read(x: any): Event { return x as Event; }",
+            inside,
+        ),
+        (
+            "function read(x: any): Event { return x as Event; }",
+            "const h = read(new Held()); console.log(q.with((s) => s.put(h)));",
+        ),
+        (
+            generic,
+            "const h = read<Event>(new Held()); console.log(q.with((s) => s.put(h)));",
+        ),
+        (
+            "function read<T>(x: any): T { return x as T; }
+function relay<U>(x: any): U { return read<U>(x); }",
+            "const h = relay<Event>(new Held()); console.log(q.with((s) => s.put(h)));",
+        ),
+        (
+            "function read<T>(x: any): T | null { return x as T | null; }",
+            "const h = read<Event>(new Held()); console.log(q.with((s) => s.put(h!)));",
+        ),
+        (
+            "function read<T>(x: any): T[] { return x as T[]; }",
+            "const h = read<Event>([new Held()]); console.log(q.with((s) => s.put(h[0])));",
+        ),
+        (
+            "type Box = { e: Event };
+function read(x: any): Box { return x as Box; }",
+            "const h = read({ e: new Held() }).e; console.log(q.with((s) => s.put(h)));",
+        ),
+        (
+            "function read(x: any): Event[] { return x as Event[]; }",
+            "const h = read([new Held()]); console.log(q.with((s) => s.put(h[0])));",
+        ),
+        (
+            "class Reader<T> { read(x: any): T { const f = (): T => x as T; return f(); } }",
+            "const h = new Reader<Event>().read(new Held()); console.log(q.with((s) => s.put(h)));",
+        ),
+    ] {
+        for proxy in ["", "const p = new Proxy({ a: 1 }, {}); console.log(p.a);"] {
+            let e = err_src(&program(
+                &format!("{read}\n{held}"),
+                &format!("{run} {proxy}"),
+            ));
+            assert!(
+                e.contains("may use module state: it uses `calls`"),
+                "{read}, {run}: {e}"
+            );
+            // It says where: which cast, and of what.
+            assert!(
+                e.contains("an `any` is converted to `{ kind: \"point\";"),
+                "{read}, {run}: {e}"
+            );
+        }
+    }
+    // The way out the error names.
+    let made = "function read(x: any): Event { return { kind: \"point\", phase: x.phase as string, x: x.x as number }; }";
+    ok_src(&program(
+        &format!("{made}\n{held}"),
+        "const h = read(new Held()); console.log(q.with((s) => s.put(h)));",
+    ));
+    // Called with other types only.
+    let other = "type Range = { from: number };
+function read<T>(x: any): T { return x as T; }";
+    ok_src(&program(
+        other,
+        "console.log(read<Range>({ from: 1 }).from); const p = new Proxy({ a: 1 }, {}); console.log(p.a);",
+    ));
     // What a field holds is the object it was.
     let proxy = "const p = new Proxy({ a: 1 }, {}); console.log(p.a);";
     for (field, given) in [
