@@ -48,6 +48,21 @@ export function readText(c: readonly u8[], path: string): Done<string> {
   return { value: bytes.utf8Slice(), error: null };
 }
 
+/** `path` as [`textNamed`] opens it. */
+export function openName(path: string): string {
+  return path;
+}
+
+/** `path` as [`textNamed`]'s errors name it. */
+export function errorName(path: string): string {
+  return path;
+}
+
+/** [`readText`] of the file `name` ([`openName`]), which errors name `shown` ([`errorName`]). */
+export function textNamed(name: string, shown: string): Done<string> {
+  return readText(cBytes(name), shown);
+}
+
 /** Writes `bytes[start..end]` to the file at `c`, created if missing, truncated (or `append`ed to). */
 export function writeRange(
   c: readonly u8[],

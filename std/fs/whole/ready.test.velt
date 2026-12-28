@@ -1,11 +1,23 @@
 // velt/fs (tests): white-box tests of ready.velt, the call `readFile` makes, run by `velt test std/`:
 // a debug build has it from the executor's object, a release one compiles it.
-import { appendFileSync, readFile, readFileSync, unlinkSync, writeFileSync } from "velt/fs";
+import { errorName, openName } from "#fs-whole";
+import { appendFileSync, readFile, readFileSync, rmSync, writeFileSync } from "velt/fs";
 import { platform, tmpdir } from "velt/os";
 import { describe, expect, it } from "velt/test";
-import { ELSEWHERE, FAILED, READ, failure, fileText, kernelText, went } from "velt/fs/whole/ready";
+import {
+  ELSEWHERE,
+  FAILED,
+  READ,
+  failure,
+  fileText as textNamed,
+  kernelText,
+  went,
+} from "velt/fs/whole/ready";
 
 const at = (name: string): string => `${tmpdir()}/velt-ready-${name}`;
+
+/** The ready read of `path`, as `readFile` calls it. */
+const fileText = (path: string): string => textNamed(openName(path), errorName(path));
 
 /** What `path`'s read rejects with. */
 async function refused(path: string): Promise<string> {
@@ -30,7 +42,7 @@ describe("a file's text in one call", () => {
     writeFileSync(path, bytes);
     expect(fileText(path)).toBe("a\ufffd\0b");
     expect(await readFile(path)).toBe(readFileSync(path));
-    unlinkSync(path);
+    rmSync(path);
   });
 
   it("gives an error's code and message", async () => {
@@ -46,11 +58,16 @@ describe("a file's text in one call", () => {
     }
     expect(`${e.name} ${e.message}`).toBe(sync);
     expect(await refused(path)).toBe(sync);
+    const dir = failure(fileText(tmpdir()));
+    expect(`${dir.code} ${dir.message}`).toBe(
+      "EISDIR EISDIR: illegal operation on a directory, read",
+    );
+    expect(await refused(tmpdir())).toBe(`${dir.name} ${dir.message}`);
     // How the next call goes is its own.
     writeFileSync(path, "there");
     expect(fileText(path)).toBe("there");
     expect(went()).toBe(READ);
-    unlinkSync(path);
+    rmSync(path);
   });
 
   it("reads only the kernel's own files where it says so", () => {
@@ -63,7 +80,7 @@ describe("a file's text in one call", () => {
       expect(went()).toBe(READ);
       expect(failure(kernelText("/proc/no-such")).code).toBe("ENOENT");
     }
-    unlinkSync(path);
+    rmSync(path);
   });
 
   it("reads a file others append to and read at once", async () => {
@@ -79,6 +96,6 @@ describe("a file's text in one call", () => {
       expect(text.length >= 5000 && text === "x".repeat(text.length as i64)).toBe(true);
     }
     expect((await missing).includes("ENOENT")).toBe(true);
-    unlinkSync(path);
+    rmSync(path);
   });
 });
