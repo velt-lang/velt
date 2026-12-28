@@ -222,7 +222,7 @@ impl<'p> Scan<'p, '_> {
                     self.made_here.insert(*local, (made.0, made.1.to_vec()));
                 }
                 if let Some(e) = init {
-                    self.stored(e);
+                    self.kept(e);
                     self.value(e);
                 }
             }
@@ -560,7 +560,7 @@ impl<'p> Scan<'p, '_> {
         }
         match callee {
             Callee::Def(d, targs) => {
-                args.iter().for_each(|x| self.stored(x));
+                self.arguments(self.p.def(*d), args);
                 if let Def::Fn(f) = self.p.def(*d) {
                     // Lowered here where an element may have no text (template/symbol_join.rs).
                     let refuses = args

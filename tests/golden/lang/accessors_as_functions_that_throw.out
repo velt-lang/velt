@@ -1,0 +1,10 @@
+read 1
+write true
+twice 10
+name gauge 5
+own 2
+read RangeError no read
+write RangeError no write
+twice 10
+name gauge 5
+own 2

@@ -56,7 +56,7 @@ pub(super) struct Solver<'p, 't> {
     /// The function types a generic function or class throws by, in its own parameters.
     pub(super) by: FxHashMap<Node, Vec<TyId>>,
     /// The functions made values, those named with their type arguments.
-    made: Vec<(TyId, DefId, Option<Vec<TyId>>)>,
+    pub(super) made: Vec<(TyId, DefId, Option<Vec<TyId>>)>,
     /// The generator functions, with the type of what each gives.
     generated: Vec<(TyId, DefId)>,
     /// The generated functions, of which each instance has its own answer (generated.rs).
@@ -149,6 +149,7 @@ impl<'p, 't> Solver<'p, 't> {
     pub(super) fn solve(mut self, missed: &BTreeSet<DefId>) -> CanThrow {
         self.read(missed);
         self.missed.clone_from(missed);
+        self.accessors_made();
         self.find_by();
         self.find_made();
         self.edges();

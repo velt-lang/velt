@@ -367,6 +367,11 @@ impl Solver<'_, '_> {
         let Def::Fn(f) = self.p.def(d) else {
             return true;
         };
+        // (`g.return(v)` of a generator held in an `any`: any_generator.rs.)
+        let returns = velt_common::std_key!(generator_return_value).to_string();
+        if f.name.rsplit('.').next() == Some(returns.as_str()) {
+            return true;
+        }
         hooks
             .get_or_insert_with(|| HOOKS.iter().map(|h| h.qualified()).collect())
             .contains(&f.name)

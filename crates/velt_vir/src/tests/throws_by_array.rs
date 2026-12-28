@@ -170,17 +170,20 @@ class Named { items: string[]; constructor() { this.items = []; } }
 function bag(depth: number): number { return depth > 0 ? bag(depth - 1) : new Bag().count; }
 function named(depth: number): number { new Named(); return depth; }
 function shape(depth: number): number { const s = { items: [\"a\"], n: 1 }; const l: string[] = depth > 1 ? [] : [\"b\"]; return s.n; }
+function make(depth: number): string[] { return depth > 0 ? make(depth - 1) : []; }
+function pass(list: string[], depth: number): number { const same = list; return depth > 0 ? pass(same, depth - 1) : depth; }
+function made(depth: number): number { const l = make(depth); return pass(l, 1); }
 function first(list: string[], depth: number): number { return depth > 0 ? first(list, depth - 1) : list[0].length; }
 const list: any = new Proxy([\"x\", \"y\"], { get(t: any, k: string | symbol): any { if (k === \"1\") { throw new TypeError(\"trap\"); } return t[k]; } });
 const names = list as string[];
-try { console.log(bag(2), named(2), shape(2), first(names, 2), first([\"a\"], 1)); } catch { console.log(\"caught\"); }
+try { console.log(bag(2), named(2), shape(2), first(names, 2), first([\"a\"], 1), made(2)); } catch { console.log(\"caught\"); }
 ",
     );
     let throws = |end: &str| {
         let f = v.funcs.iter().find(|f| f.symbol.ends_with(end));
         f.unwrap_or_else(|| panic!("no `{end}`:\n{v}")).ret != vir::Ty::F64
     };
-    for name in ["_V3bag", "_V5named", "_V5shape"] {
+    for name in ["_V3bag", "_V5named", "_V5shape", "_V4pass", "_V4made"] {
         assert!(!throws(name), "{name}");
     }
     assert!(throws("_V5first"));

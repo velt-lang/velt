@@ -97,7 +97,8 @@ function replaceByText(s: string, from: string, w: any, all: bool): string {
   let last: i64 = 0;
   let at = s.indexOf(from, 0);
   while (at >= 0) {
-    out += s.slice(last, at) + anyString(w(from.slice(0), at as number, s.slice(0)), "");
+    out += s.slice(last, at);
+    out += anyString(w(from, at as number, s), "");
     last = at + size;
     // An empty one is found before each unit and at the end.
     const next = size > 0 ? last : at + 1;

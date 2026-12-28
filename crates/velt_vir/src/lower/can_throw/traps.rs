@@ -121,6 +121,30 @@ impl Solver<'_, '_> {
         }
     }
 
+    /// The accessors read out of an object's descriptor as functions, whose first parameter is `this`
+    /// (any_receiver.rs `accessor_method_into`): values of that type, made where no body says so.
+    pub(super) fn accessors_made(&mut self) {
+        let Some(throws) = self.p.types.one_error else {
+            return;
+        };
+        for m in self.p.dyn_members.iter().flat_map(|m| m.values().flatten()) {
+            use hir::DynMemberKind::{Getter, Setter};
+            let Def::Fn(f) = self.p.def(m.def) else {
+                continue;
+            };
+            if !matches!(m.kind, Getter | Setter) || f.self_ty.is_none() {
+                continue;
+            }
+            let t = self.types.intern(hir::TyKind::FnPtr {
+                params: f.params.iter().map(|p| p.ty).collect(),
+                ret: f.ret,
+                throws,
+                rest: false,
+            });
+            self.made.push((t, m.def, None));
+        }
+    }
+
     /// `n` runs `d`, at whatever type arguments.
     fn runs(&mut self, d: DefId, n: Node) {
         self.edge(Node::Fn(d), n);

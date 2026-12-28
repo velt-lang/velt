@@ -159,7 +159,10 @@ impl FnLower<'_, '_> {
 
     /// [`Self::note_value`] of the code of closure `def`.
     pub(super) fn note_closure_code(&mut self, def: DefId, code: &Operand, ty: TyId) {
-        if checked() && !self.cx.only_called(def) {
+        // (A lock gives its value by its address to its callback, whatever the type.)
+        let targs = self.targs.clone();
+        let by_place = checked() && self.cx.by_ref_param(def, &targs);
+        if checked() && !by_place && !self.cx.only_called(def) {
             self.note_value(code, ty, "a closure");
         }
     }
