@@ -1,15 +1,20 @@
 //! The server: handshake, main loop, document notifications and the analysis cache.
 //!
-//! Diagnostics are debounced: an edit schedules its document (and every other open document, which
-//! may import it) for analysis [`DEBOUNCE`] later; further edits push the deadline back. A request
-//! on a document with a pending analysis runs it first, so answers always match the latest text.
+//! Diagnostics are debounced: an edit schedules its document (and those open that may read it, [`fresh`])
+//! for analysis [`DEBOUNCE`] later; further edits push the deadline back. The analyses
+//! run on a thread of their own, one at a time ([`checks`]). A request on a document with a pending
+//! analysis waits for it, so answers always match the latest text. What needs no check, a text's
+//! grammar errors first of all, is said when the text comes ([`marks`]).
 //! Closing a `package.velt`, a manifest changing on disk and a folder appearing or disappearing
 //! schedule every open document too: they decide which files are in `tsCompat` folders.
 //! Diagnostics too slow for every edit (the source generators') follow each analysis on a thread
 //! of their own ([`slow`]).
 
+mod checks;
 mod completion;
 mod features;
+mod fresh;
+mod marks;
 mod requests;
 mod slow;
 mod tokens;
@@ -18,21 +23,25 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crossbeam_channel::{Receiver, Sender};
 use lsp_server::{Connection, Message, Notification, Request, RequestId};
 use lsp_types::notification::{
     DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
     DidSaveTextDocument, Notification as _, PublishDiagnostics,
 };
-use lsp_types::request::{RegisterCapability, Request as _};
+use lsp_types::request::{RegisterCapability, Request as _, Shutdown};
 use lsp_types::{FileChangeType, PublishDiagnosticsParams, Url};
 use velt_common::ice::caught;
 
-use crate::analysis::{self, Analysis};
+use crate::analysis::Analysis;
 use crate::disk_index::DiskIndex;
 use crate::documents::{self, Documents};
 use crate::imports::ImportHelp;
 use crate::registry::RegistryData;
-use crate::{diagnostics, lint, manifest, workspace_symbols, ProgramLoader};
+use crate::{manifest, workspace_symbols, ProgramLoader};
+pub(crate) use checks::work as check;
+use checks::{Checked, Checks};
+use fresh::{beside_disk, Analyses, What};
 
 /// Quiet time after an edit before the document is re-analyzed.
 const DEBOUNCE: Duration = Duration::from_millis(150);
@@ -40,7 +49,13 @@ const DEBOUNCE: Duration = Duration::from_millis(150);
 const REGISTRY_POLL: Duration = Duration::from_millis(250);
 
 /// Handshake with the client, then serve until `exit` or disconnection.
-pub fn run(connection: &Connection, loader: &dyn ProgramLoader) -> Result<(), String> {
+/// `jobs`, `done`: the way to the thread that runs [`check`], and back.
+pub(crate) fn run(
+    connection: &Connection,
+    loader: &dyn ProgramLoader,
+    jobs: Sender<checks::Job>,
+    done: Receiver<checks::Checked>,
+) -> Result<(), String> {
     let (id, params) = connection
         .initialize_start()
         .map_err(|e| format!("language server handshake failed: {e}"))?;
@@ -57,14 +72,15 @@ pub fn run(connection: &Connection, loader: &dyn ProgramLoader) -> Result<(), St
         connection,
         loader,
         docs: Documents::default(),
-        analyses: HashMap::new(),
+        analyses: Analyses::default(),
         pending: HashMap::new(),
         roots: workspace_symbols::roots_from_init(&params),
         sent_tokens: HashMap::new(),
         next_result_id: 0,
         disk_symbols: DiskIndex::default(),
         registry: RegistryData::default(),
-        ts_folders: Default::default(),
+        checks: Checks::new(jobs, done),
+        shown: HashMap::new(),
         imports: Default::default(),
         run_lenses,
         slow: Default::default(),
@@ -85,8 +101,8 @@ struct Server<'a> {
     connection: &'a Connection,
     loader: &'a dyn ProgramLoader,
     docs: Documents,
-    /// Latest analysis per open document (stale while the document is in `pending`).
-    analyses: HashMap<Url, Analysis>,
+    /// The latest analysis per open document, and whether it is up to date.
+    analyses: Analyses,
     /// Documents awaiting (re-)analysis, with the time it is due.
     pending: HashMap<Url, Instant>,
     /// Workspace folders (searched by workspace symbols).
@@ -99,8 +115,9 @@ struct Server<'a> {
     disk_symbols: DiskIndex,
     /// Package indexes and searches for `package.velt`, fetched in the background.
     registry: RegistryData,
-    /// The packages' `tsCompat` folders (cleared when folders appear or disappear on disk).
-    ts_folders: lint::FolderCache,
+    checks: Checks,
+    /// The marks shown per open document.
+    shown: HashMap<Url, marks::Shown>,
     /// Parsed exports of modules outside the analyzed programs (import completion, auto-import).
     imports: ImportHelp,
     /// Serve the run and debug code lenses ([`run_lenses`]).
@@ -165,19 +182,21 @@ enum Event {
     Message(Option<Option<Message>>),
     /// The slow diagnostics' job is done.
     SlowDone(velt_common::Diagnostics),
+    /// A document's check has ended (`None`: the thread is gone, which only a crash of it is).
+    Checked(Option<Box<Checked>>),
 }
 
 impl Server<'_> {
     fn main_loop(&mut self) -> Result<(), String> {
         loop {
-            let next = (self.pending.values().copied())
-                .chain(self.slow.next_due())
-                .min();
+            let next = self.next_due().into_iter().chain(self.slow.next_due());
+            let next = next.min();
             let timer = next.map_or_else(crossbeam_channel::never, crossbeam_channel::at);
             let slow_done = self.slow.done();
             let event = crossbeam_channel::select! {
                 recv(self.connection.receiver) -> msg => Event::Message(msg.ok().map(Some)),
                 recv(slow_done) -> found => Event::SlowDone(found.unwrap_or_default()),
+                recv(self.checks.done) -> checked => Event::Checked(checked.ok().map(Box::new)),
                 recv(timer) -> _ => Event::Message(Some(None)),
             };
             let received = match event {
@@ -187,13 +206,21 @@ impl Server<'_> {
                     self.finish_slow(found);
                     continue;
                 }
+                Event::Checked(Some(checked)) => {
+                    self.finish_check(*checked);
+                    continue;
+                }
+                Event::Checked(None) => return Err("the thread that checks is gone".into()),
             };
             match received {
                 None => {
-                    self.flush_due();
+                    self.start_check();
                     self.start_slow();
                 }
                 Some(Message::Request(req)) => {
+                    if req.method == Shutdown::METHOD {
+                        self.end_waiting();
+                    }
                     let shutdown = self
                         .connection
                         .handle_shutdown(&req)
@@ -201,7 +228,7 @@ impl Server<'_> {
                     if shutdown {
                         return Ok(());
                     }
-                    self.request(req);
+                    self.take_request(req);
                 }
                 Some(Message::Notification(n)) if n.method == "exit" => return Ok(()),
                 Some(Message::Notification(n)) => self.notification(n),
@@ -232,21 +259,36 @@ impl Server<'_> {
             DidOpenTextDocument::METHOD => {
                 let p: lsp_types::DidOpenTextDocumentParams = serde_json::from_value(n.params)?;
                 let doc = p.text_document;
+                let new = beside_disk(&documents::uri_to_path(&doc.uri), &doc.text);
                 self.docs.open(doc.uri.clone(), doc.text, doc.version);
-                self.schedule(&doc.uri, Duration::ZERO);
+                self.say_at_once(&doc.uri);
+                self.text_changed(&doc.uri, new, Duration::ZERO);
             }
             DidChangeTextDocument::METHOD => {
                 let p: lsp_types::DidChangeTextDocumentParams = serde_json::from_value(n.params)?;
                 // Full sync: the last change carries the whole text.
                 if let Some(change) = p.content_changes.into_iter().last() {
                     let doc = p.text_document;
+                    let old = self.docs.get(&doc.uri).map(|d| d.text.clone());
                     self.docs.change(&doc.uri, change.text, doc.version);
-                    self.schedule(&doc.uri, DEBOUNCE);
+                    self.drop_waiting(&doc.uri, &old.unwrap_or_default());
+                    self.say_at_once(&doc.uri);
+                    let what = match manifest::is_manifest(&documents::uri_to_path(&doc.uri)) {
+                        true => What::Existence,
+                        false => What::Text,
+                    };
+                    self.text_changed(&doc.uri, Some(what), DEBOUNCE);
                 }
             }
             DidSaveTextDocument::METHOD => {
                 let p: lsp_types::DidSaveTextDocumentParams = serde_json::from_value(n.params)?;
-                self.schedule(&p.text_document.uri, Duration::ZERO);
+                let uri = p.text_document.uri;
+                if manifest::is_manifest(&documents::uri_to_path(&uri)) {
+                    self.all_changed();
+                }
+                if self.docs.get(&uri).is_some() {
+                    self.pending.insert(uri, Instant::now());
+                }
             }
             DidChangeWatchedFiles::METHOD => {
                 let p: lsp_types::DidChangeWatchedFilesParams = serde_json::from_value(n.params)?;
@@ -257,100 +299,59 @@ impl Server<'_> {
                     self.disk_symbols.changed(&self.roots, &path, deleted);
                     self.imports.forget(&path);
                     let created = change.typ == FileChangeType::CREATED;
+                    if vpm::sources::is_source_file(&path) || !(created || deleted) {
+                        let what = match created || deleted {
+                            true => What::Existence,
+                            false => What::Text,
+                        };
+                        self.file_changed(&path, what);
+                    }
                     packages_changed |= affects_packages(&path, created, deleted);
                 }
                 if packages_changed {
-                    self.ts_folders.clear();
-                    self.schedule_open();
+                    self.checks.packages_changed = true;
+                    self.all_changed();
                 }
             }
             DidCloseTextDocument::METHOD => {
                 let p: lsp_types::DidCloseTextDocumentParams = serde_json::from_value(n.params)?;
                 let uri = p.text_document.uri;
+                let closed = self.docs.get(&uri);
+                let closed = closed.map(|d| (d.path.clone(), beside_disk(&d.path, &d.text)));
                 self.docs.close(&uri);
-                self.analyses.remove(&uri);
+                self.analyses.forget(&uri);
+                // Who imports it reads the file on disk from now on.
+                if let Some((path, Some(what))) = closed {
+                    self.file_changed(&path, what);
+                }
                 self.pending.remove(&uri);
                 self.sent_tokens.remove(&uri);
                 self.slow.forget(&uri);
-                let closed_manifest = manifest::is_manifest(&documents::uri_to_path(&uri));
+                self.answer_waiting(&uri);
                 self.publish(uri, vec![], None);
-                if closed_manifest {
-                    // Its unsaved text no longer counts: the file on disk does.
-                    self.schedule_open();
-                }
             }
             _ => {}
         }
         Ok(())
     }
 
-    /// Schedule `uri` for analysis after `delay`, and every other open document too (they may
-    /// import it); an already scheduled deadline moves later, never earlier than `delay` allows.
-    fn schedule(&mut self, uri: &Url, delay: Duration) {
-        let due = Instant::now() + delay;
-        self.pending.insert(uri.clone(), due);
-        for other in self.docs.uris() {
-            self.pending.entry(other).or_insert(due + DEBOUNCE);
-        }
-    }
-
-    /// Schedule every open document for analysis after [`DEBOUNCE`] (a package's manifest or
-    /// folders changed under them), keeping earlier deadlines.
-    fn schedule_open(&mut self) {
-        let due = Instant::now() + DEBOUNCE;
-        for uri in self.docs.uris() {
-            self.pending.entry(uri).or_insert(due);
-        }
-    }
-
-    /// Analyze and publish every document whose deadline passed.
-    fn flush_due(&mut self) {
-        let now = Instant::now();
-        let due: Vec<Url> = self
-            .pending
-            .iter()
-            .filter(|(_, deadline)| **deadline <= now)
-            .map(|(uri, _)| uri.clone())
-            .collect();
-        for uri in due {
-            let analyzed = caught(|| self.refresh(&uri));
-            if analyzed.is_err() {
-                self.pending.remove(&uri);
-                eprintln!("velt-lsp: internal error while analyzing {uri}");
-            }
-        }
-    }
-
-    /// Re-analyze `uri` now and publish its diagnostics.
-    fn refresh(&mut self, uri: &Url) {
+    /// Says what is wrong in the open manifest `uri`: data, not a program, so the reader's and the
+    /// registry's diagnostics.
+    fn refresh_manifest(&mut self, uri: &Url) {
         self.pending.remove(uri);
         let Some(doc) = self.docs.get(uri) else {
             return;
         };
-        let (path, version) = (doc.path.clone(), doc.version);
-        if manifest::is_manifest(&path) {
-            // Data, not a program: the reader's and the registry's diagnostics, no analysis.
-            let (diags, waiting) = manifest::diagnostics(&doc.text, &self.registry, path.parent());
-            self.analyses.remove(uri);
-            self.publish(uri.clone(), diags, Some(version));
-            if waiting {
-                // Registry data these diagnostics need is on its way: look again when it may have
-                // arrived. Decided by what the lookups answered, not by whether a fetch is still
-                // running now: one that finished since then has data these diagnostics lack.
-                self.pending
-                    .insert(uri.clone(), Instant::now() + REGISTRY_POLL);
-            }
-            return;
-        }
-        let overlay = self.docs.overlay();
-        let analysis = analysis::analyze(self.loader, &path, &overlay, &mut self.ts_folders);
-        let slow = self.slow.found(uri);
-        let diags = diagnostics::for_document(&analysis, slow, &|p| self.uri_of(p));
-        if analysis.loaded_cleanly {
-            self.slow.want(uri);
-        }
-        self.analyses.insert(uri.clone(), analysis);
+        let (diags, waiting) = manifest::diagnostics(&doc.text, &self.registry, doc.path.parent());
+        let version = doc.version;
         self.publish(uri.clone(), diags, Some(version));
+        if waiting {
+            // Registry data these diagnostics need is on its way: look again when it may have
+            // arrived. Decided by what the lookups answered, not by whether a fetch is still
+            // running now: one that finished since then has data these diagnostics lack.
+            self.pending
+                .insert(uri.clone(), Instant::now() + REGISTRY_POLL);
+        }
     }
 
     /// The text of an open package manifest (which has no analysis).
@@ -359,16 +360,10 @@ impl Server<'_> {
         manifest::is_manifest(&doc.path).then_some(doc.text.as_str())
     }
 
-    /// The up-to-date analysis of an open document (analyzing it now if an edit is pending); none
-    /// for a package manifest.
-    fn analysis(&mut self, uri: &Url) -> Option<&Analysis> {
-        if self.manifest_text(uri).is_some() {
-            return None;
-        }
-        if self.pending.contains_key(uri) || !self.analyses.contains_key(uri) {
-            self.refresh(uri);
-        }
-        self.analyses.get(uri)
+    /// The analysis of an open document; none for a package manifest. A request is answered once it
+    /// is up to date ([`Self::take_request`]).
+    fn analysis(&self, uri: &Url) -> Option<&Analysis> {
+        self.analyses.fresh(uri)
     }
 
     /// URI for a file: the open document's own URI if it is open (clients match diagnostics and
@@ -381,7 +376,21 @@ impl Server<'_> {
             .or_else(|| documents::path_to_uri(path))
     }
 
-    fn publish(&self, uri: Url, diagnostics: Vec<lsp_types::Diagnostic>, version: Option<i32>) {
+    fn publish(&mut self, uri: Url, diagnostics: Vec<lsp_types::Diagnostic>, version: Option<i32>) {
+        self.publish_of(uri, diagnostics, version, false);
+    }
+
+    /// Shows `diagnostics` for `uri`, those of a text that doesn't parse if `grammar`.
+    fn publish_of(
+        &mut self,
+        uri: Url,
+        diagnostics: Vec<lsp_types::Diagnostic>,
+        version: Option<i32>,
+        grammar: bool,
+    ) {
+        if !self.is_new(&uri, &diagnostics, version, grammar) {
+            return;
+        }
         let params = PublishDiagnosticsParams {
             uri,
             diagnostics,

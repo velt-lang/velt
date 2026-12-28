@@ -27,6 +27,19 @@ fn goldens() -> Vec<PathBuf> {
     all
 }
 
+/// The builds for a debugger below describe their variables on every system, whoever links there.
+#[test]
+fn an_object_for_a_debugger_has_its_debug_information_on_windows_too() {
+    let of = |emit| BuildOptions {
+        target: Some("x86_64-pc-windows-msvc".into()),
+        debug_vars: true,
+        emit,
+        ..Default::default()
+    };
+    assert!(of(Emit::Obj).line_info(|| false));
+    assert!(!of(Emit::Exe).line_info(|| false));
+}
+
 /// Some goldens, as `velt dev` builds them and as a build for a debugger; `VELT_CODEC_STEP=1`: all of them.
 #[test]
 fn a_program_comes_back_as_it_was_written() {
@@ -38,6 +51,11 @@ fn a_program_comes_back_as_it_was_written() {
             let opts = BuildOptions {
                 input: input.clone(),
                 debug_vars,
+                emit: match debug_vars {
+                    // Where MSVC's linker links, an executable has no debug information.
+                    true => Emit::Obj,
+                    false => Emit::Exe,
+                },
                 ..Default::default()
             };
             let mut sess = Session::new();

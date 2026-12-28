@@ -1,0 +1,16 @@
+// The class of a value compared by a function, which reads a static member where it is the one.
+
+class Shape {
+  static made = 3;
+  static twice(xs: number[]): number {
+    return xs.length * 2;
+  }
+  constructor(public n: number) {}
+}
+
+const o: any = new Shape(1);
+console.log(o.constructor === Shape);
+function isIt(k: any, other: any): number {
+  return k === other ? k.made : 0;
+}
+console.log(isIt(o.constructor, (new Shape(2) as any).constructor), isIt(o.constructor, 1));

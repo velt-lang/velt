@@ -33,6 +33,7 @@ fn reload_both(before: &str, after: &str) -> Vec<Reloaded> {
         session.load(&first).expect("load");
         let own = Snapshot::of_build(&sess, &opts.input);
         let mut carried = super::Carried {
+            c: false,
             seed: sess.counted_seed.take(),
             own: Some(own.clone()),
             interfaces: None,
