@@ -736,7 +736,7 @@ with_proxied_hooks! {
 
 #[macro_use]
 mod keys;
-pub use keys::{is_registered, Key, KEYS};
+pub use keys::{is_registered, is_stds_own, Key, KEYS};
 mod scheduler;
 pub use scheduler::{SCHED_EXTERNS, SCHED_UNREF_DUE};
 mod lookup;

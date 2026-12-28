@@ -25,6 +25,16 @@ pub fn is_registered(name: &str) -> bool {
     })
 }
 
+/// Is the member name `name` the key of a symbol of std's that the compiler doesn't say: neither in this
+/// table, nor a record's by its method's name ([`super::record_key`])? Only code that names a method by
+/// one calls it.
+pub fn is_stds_own(name: &str) -> bool {
+    let Some(of) = (name.strip_prefix("\u{FFFF}Symbol(")).and_then(|n| n.strip_suffix(')')) else {
+        return false;
+    };
+    !of.starts_with("record") && !KEYS.iter().any(|k| k.description == of)
+}
+
 macro_rules! keys {
     (@registered) => { false };
     (@registered registered) => { true };

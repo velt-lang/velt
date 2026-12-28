@@ -718,3 +718,19 @@ fn fn_methods_is_noted_with_such_a_call_only() {
         assert!(noted(&format!("{proxy}{with}")), "not noted: {with}");
     }
 }
+
+/// A method of std's keyed by a symbol that only std's code says is live where that code is, not with
+/// its class: `RegExp`'s that calls a function for each match, and all that a match is.
+#[test]
+fn a_method_keyed_by_a_symbol_of_stds_own_is_live_where_it_is_called() {
+    let has = |src: &str, name: &str| {
+        let (_, names) = checked(src);
+        (names.iter()).any(|n| n.starts_with("std/text/regex/") && n.contains(name))
+    };
+    let tests = "function main() { console.log(/\\d+/.test(\"a1\")); }";
+    let calls = "function main() { console.log(\"a1\".replace(/\\d+/, (m) => m + m)); }";
+    for name in ["Symbol(replaceCalling)", "RegExpMatch.groups"] {
+        assert!(!has(tests, name), "{name}");
+        assert!(has(calls, name), "{name}");
+    }
+}

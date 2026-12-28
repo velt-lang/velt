@@ -26,7 +26,9 @@
 //!   member of an `any` (or makes an object literal with accessors). Then every method of a
 //!   live class is live, as every one was before #3580.
 //!
-//! Every other method, a method or static method with a plain name, is live only where live
+//! Every other method, a method or static method with a plain name or keyed by a symbol of std's
+//! that the compiler never says (`std_hooks::is_stds_own`: `RegExp`'s `[REPLACE_CALLING]`, whose
+//! function takes a match, brought in all that a match and its groups are), is live only where live
 //! code names it (a call, a function value: [`super::walk`]), a base class's included when
 //! called on a subclass's value (sema names the base's method). `VELT_LIVE_ALL_METHODS=1`
 //! makes every method of a live class live, the rule before #3580.
@@ -257,7 +259,9 @@ fn named_only(cx: &Ctx, owner: DefId, m: DefId) -> bool {
         return false;
     };
     let text = key == hooks::TO_STRING;
-    (plain_name(key) || !any_live(cx) && (BEHIND_ANY.contains(&key) || writes_any(cx, f, key)))
+    let own = cx.modules[f.module].is_std && velt_common::std_hooks::is_stds_own(key);
+    let behind_any = BEHIND_ANY.contains(&key) || writes_any(cx, f, key);
+    (plain_name(key) || own || !any_live(cx) && behind_any)
         && !BY_NAME.contains(&key)
         && !(text && (cx.lazy.live.texts_generic || is_error_class(cx, owner)))
         && a.methods.get(key).is_some_and(|r| r.def == m)
