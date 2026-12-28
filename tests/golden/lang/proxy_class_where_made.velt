@@ -6,24 +6,28 @@ class Cast {
     return this.normals.length;
   }
 }
+
 class Made {
   normals: number[] = [1, 2];
   get faces(): number {
     return this.normals.length;
   }
 }
+
 class Listed {
   normals: number[] = [1, 2];
   get faces(): number {
     return this.normals.length;
   }
 }
+
 class Below {
   normals: number[] = [1, 2];
   get faces(): number {
     return this.normals.length;
   }
 }
+
 class Under extends Below {
   b = 2;
 }
@@ -33,6 +37,7 @@ class Props {
   static made = 0;
   a = 1;
 }
+
 const props: any = new Props();
 console.log(props.constructor === Props);
 

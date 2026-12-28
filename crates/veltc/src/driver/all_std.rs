@@ -306,6 +306,10 @@ pub(crate) fn add_stubs(
             file_of.entry(path).or_insert_with(|| (file.clone(), *stat));
         }
     }
+    // The build rests on all of std: noted here once for the stubs, whose files aren't noted one by one.
+    if let Some(print) = &listed.print {
+        vpm::probe::note_tree(&std, print);
+    }
     let have: std::collections::HashSet<String> = (loaded.modules.iter())
         .filter(|m| m.is_std)
         .map(|m| m.path.clone())
@@ -323,7 +327,6 @@ pub(crate) fn add_stubs(
         // stubs' never are ([`settled`] reports a read that fails). An unreadable file has
         // no stub: std's unit then has a module the load lacks and is refused, and the check
         // loads all of std, which reports the file.
-        // (The unit's key, asked above, noted all of std for the stamp.)
         let stat = stat.filter(|_| listed.print.is_some());
         let id = match loaded.state.deferred_std_unparsed(&file, stat) {
             Some(read) => sess.sm.add_deferred(file, read),

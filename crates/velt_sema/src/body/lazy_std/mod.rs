@@ -241,11 +241,10 @@ struct Mode {
 /// What is checked on demand in one check.
 #[derive(Clone)]
 pub(crate) struct Lazy {
-    /// Off for the editor's analysis (`ide`), which checks everything, unless it has a load
-    /// callback: then `check_all`.
+    /// Off for the editor's analysis (`ide`) without a load callback, which checks everything.
     pub on: bool,
-    /// Check every body (the editor's analysis), and still work the live set out, for one demand
-    /// set with `velt check` (`std_load`): nothing is [`deferred`].
+    /// Check every body (the editor's analysis of one of std's files), and still work the live set
+    /// out, for one demand set with `velt check` (`std_load`): nothing is [`deferred`].
     pub check_all: bool,
     /// The build is for the `velt dev` JIT (`CheckOptions::jit`): a `with` demands the hooks that
     /// count its `Mutex` (`Construct::MutexHeld`).

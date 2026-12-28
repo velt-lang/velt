@@ -744,7 +744,8 @@ pub(crate) use ast_refs::{Arena, AstNode};
 pub(crate) use frags::Frags;
 #[allow(unused_imports)] // Until the unit is saved (#2943 M2).
 pub(crate) use unit::{
-    decode_unit, encode_unit, encode_unit_sized, unit_module_paths, Opened, FORMAT,
+    content_of, contents_of_all, decode_unit, encode_unit, encode_unit_sized, unit_module_paths,
+    Opened, FORMAT,
 };
 
 impl Reader<'_> {

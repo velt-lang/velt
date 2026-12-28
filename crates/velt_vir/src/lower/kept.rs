@@ -42,6 +42,8 @@ pub struct KeptLowering {
     hir: Option<Box<hir::Program>>,
     /// The counted types the lowering ended with: a splice keeps them.
     seed: super::CountedSeed,
+    /// What the next start of `velt dev` on the program begins with.
+    start: Option<super::CountedSeed>,
     /// The files each function's code has places of.
     places: Places,
     /// The interfaces of `hir`, when known ([`Self::with_interfaces`]).
@@ -117,7 +119,8 @@ impl KeptLowering {
         // SAFETY: the context lives in the `KeptLowering` that owns `program`, and is dropped
         // first; the box keeps the program's address.
         let hir: &'static hir::Program = unsafe { &*(program.as_ref() as *const hir::Program) };
-        let (mut p, diags, seed, cx) = super::lower_program_kept(hir, opts, true, true);
+        let lower = |opts: &LowerOptions| super::lower_program_kept(hir, opts, true, true);
+        let (mut p, diags, seeds, cx) = crate::from_start(opts, lower, |done| done.1.is_empty());
         if !diags.is_empty() {
             return Err(diags);
         }
@@ -135,16 +138,22 @@ impl KeptLowering {
                 p.funcs[i as usize].locs = f.locs;
             }
         }
-        let seed = seed.unwrap_or_default();
+        let seed = seeds.version.unwrap_or_default();
         let kept = KeptLowering {
             cx,
             hir: Some(program),
             seed: seed.clone(),
+            start: seeds.start,
             places,
             interfaces: None,
             replaced: None,
         };
         Ok((p, seed, kept))
+    }
+
+    /// What the program's next start begins with. `None` where that is nothing, or is taken.
+    pub fn take_start(&mut self) -> Option<super::CountedSeed> {
+        self.start.take()
     }
 
     /// Gives it the interfaces of its program (`Summary::of`), for the next splice to compare with.

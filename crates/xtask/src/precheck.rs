@@ -4,7 +4,7 @@
 //!
 //! The changed files are the ones `cargo xtask check` sees (crates/xtask/src/changes.rs). They
 //! select:
-//! - `cargo fmt --check -p <crates with changed Rust files>` (`--all` when the build
+//! - `cargo fmt --check -p <crates with changed Rust files>` (every crate when the build
 //!   configuration changed);
 //! - the gate's own `velt fmt --check std examples packages` when anything under them
 //!   changed, or when the formatter (`velt_fmt`) or a crate it depends on did (it takes about a
@@ -248,7 +248,7 @@ impl Runner<'_> {
 }
 
 /// Runs the checks `sel` selects. `Err` lists the failures and their fixes.
-pub fn run(root: &Path, sel: &Selection, reason: &str) -> Result<(), String> {
+pub fn run(root: &Path, graph: &Graph, sel: &Selection, reason: &str) -> Result<(), String> {
     println!("precheck: {reason}");
     crate::old_extension::check(root)?;
     let start = Instant::now();
@@ -257,14 +257,17 @@ pub fn run(root: &Path, sel: &Selection, reason: &str) -> Result<(), String> {
         failures: vec![],
         timings: vec![],
     };
-    match &sel.rustfmt {
-        Crates::None => {}
-        Crates::Workspace => format(&mut r, &[], "run `cargo fmt --all`"),
-        Crates::Packages(p) => {
-            let names: Vec<String> = p.iter().cloned().collect();
-            let fix = format!("run `cargo fmt -p {}`", names.join(" -p "));
-            format(&mut r, &names, &fix);
+    if sel.rustfmt != Crates::None {
+        let packages = match &sel.rustfmt {
+            Crates::Packages(names) => Some(names),
+            _ => None,
+        };
+        let start = Instant::now();
+        let name = "cargo fmt --check";
+        if let Err(fix) = crate::check::fmt_groups::check(root, graph, packages, false) {
+            r.fail(name, fix);
         }
+        r.timings.push((name.into(), start.elapsed().as_secs_f64()));
     }
     if sel.velt_fmt {
         velt_fmt(&mut r);
@@ -298,18 +301,6 @@ pub fn run(root: &Path, sel: &Selection, reason: &str) -> Result<(), String> {
         );
     }
     summary(&r, start.elapsed().as_secs_f64())
-}
-
-/// `cargo fmt --check` of `crates` (none: the workspace), in pieces (`crate::rustfmt`).
-fn format(r: &mut Runner, crates: &[String], fix: &str) {
-    let name = "cargo fmt --check";
-    println!("\x1b[36m==> {name}\x1b[0m");
-    let start = Instant::now();
-    if !crate::rustfmt::check(r.root, crates) {
-        r.fail(name, fix);
-    }
-    r.timings
-        .push((name.to_string(), start.elapsed().as_secs_f64()));
 }
 
 /// `velt fmt --check std examples packages`, with this checkout's `velt` (built first: a no-op

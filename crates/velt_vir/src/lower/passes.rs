@@ -100,12 +100,21 @@ impl Handed {
 
 /// What [`lower_program_kept`] gives: the program, its diagnostics, its counted types, and the
 /// final pass's context.
-type Kept<'h> = (
+pub(super) type Kept<'h> = (
     vir::Program,
     Vec<velt_common::Diagnostic>,
-    Option<CountedSeed>,
+    Seeds,
     Option<Cx<'h>>,
 );
+
+/// The counted types a lowering ended with, for those that ask for them ([`Want`]).
+#[derive(Default)]
+pub(super) struct Seeds {
+    /// For the next version of the running program.
+    pub(super) version: Option<CountedSeed>,
+    /// For the next build or start of the program. `None` where that is to start from nothing.
+    pub(super) start: Option<CountedSeed>,
+}
 
 /// [`lower_program`], starting from `opts.counted_seed` and returning the final counted types
 /// as a seed when `want_seed` (boxing/seed.rs).
@@ -119,7 +128,7 @@ pub(crate) fn lower_program_seeded(
     Option<CountedSeed>,
 ) {
     let (p, d, s, _) = lower_program_kept(hir, opts, want_seed, false);
-    (p, d, s)
+    (p, d, s.version)
 }
 
 /// [`lower_program`] from the counted types of the last build ([`crate::lower_started`]), also
@@ -132,8 +141,8 @@ pub(crate) fn lower_program_started(
     Vec<velt_common::Diagnostic>,
     Option<super::CountedSeed>,
 ) {
-    let (program, diags, seed, _) = lower_passes(hir, opts, Want::Start, false);
-    (program, diags, seed)
+    let (program, diags, seeds, _) = lower_passes(hir, opts, Want::Start, false);
+    (program, diags, seeds.start)
 }
 
 /// What a lowering gives beside the program.
@@ -141,10 +150,43 @@ pub(crate) fn lower_program_started(
 enum Want {
     Program,
     /// The counted types, for the next version of a running program (`velt dev`), which stay
-    /// counted in it.
+    /// counted in it, and for its next start.
     Seed,
     /// The counted types, for the next build to start from.
     Start,
+}
+
+/// What the next build or start of the program begins with, after a lowering that ended with `next`
+/// and began with `last`. `None` where it is to begin with nothing.
+fn start_after(
+    cx: &mut Cx,
+    next: &boxing::Boxing,
+    last: Option<&CountedSeed>,
+) -> Option<CountedSeed> {
+    // The next one would have to go without.
+    if cx.excludes_by_facts(next) {
+        return None;
+    }
+    let asks = cx.asks();
+    if last.is_some_and(|s| boxing::outgrown(&s.asks, &asks)) {
+        if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
+            eprintln!("velt-lower: the next build starts from nothing");
+        }
+        return None;
+    }
+    let borrowed = last.is_some_and(|s| s.borrowed);
+    let mut start = match borrowed {
+        // Not what only the other programs count (starter.rs).
+        true => {
+            let needs = cx.needed();
+            cx.start(&needs)
+        }
+        false => cx.start(next),
+    };
+    (start.started, start.for_build) = (last.is_some() && !borrowed, true);
+    start.asks = asks;
+    start.note_glue(cx.traces.made);
+    Some(start)
 }
 
 /// [`lower_program_seeded`], also returning the final pass's context when `keep` (kept.rs: a
@@ -409,7 +451,7 @@ fn lower_passes<'h>(
         }
         if profile && next != counted {
             eprintln!("velt-lower: pass {pass} grew: {}", counted.changes(&next));
-            if pass > 0 {
+            if pass > 0 || seeded {
                 let late = cx.found_names(&counted, &next).join("; ");
                 eprintln!("velt-lower: pass {pass} found: {late}");
             }
@@ -464,35 +506,26 @@ fn lower_passes<'h>(
             diags.extend(cx.unreduced_diagnostics());
             diags.extend(cx.instance_diagnostics());
             cx.unfreeze_module_reach();
-            let seed = match want {
-                Want::Program => None,
-                Want::Seed => Some(cx.seed(&next)),
-                // None where the next build would have to go without.
-                Want::Start if cx.excludes_by_facts(&next) => None,
-                Want::Start => {
+            let last = opts.counted_seed.filter(|_| seeded);
+            let seeds = match want {
+                Want::Program => Seeds::default(),
+                Want::Seed => {
                     let asks = cx.asks();
-                    let last = opts.counted_seed.filter(|_| seeded);
-                    if last.is_some_and(|s| boxing::outgrown(&s.asks, &asks)) {
-                        if profile {
-                            eprintln!("velt-lower: the next build starts from nothing");
-                        }
-                        None
-                    } else {
-                        let borrowed = last.is_some_and(|s| s.borrowed);
-                        let mut start = match borrowed {
-                            // Not what only the other programs count (starter.rs).
-                            true => {
-                                let needs = cx.needed();
-                                cx.start(&needs)
-                            }
-                            false => cx.start(&next),
-                        };
-                        (start.started, start.for_build) = (seeded && !borrowed, true);
-                        start.asks = asks;
-                        start.note_glue(cx.traces.made);
-                        Some(start)
+                    let mut version = cx.seed(&next);
+                    version.outgrown =
+                        last.is_some_and(|s| s.outgrown || boxing::outgrown(&s.asks, &asks));
+                    version.asks = asks;
+                    // The versions of a running program keep what one of them has left.
+                    let start = (!version.outgrown).then(|| start_after(&mut cx, &next, last));
+                    Seeds {
+                        version: Some(version),
+                        start: start.flatten(),
                     }
                 }
+                Want::Start => Seeds {
+                    version: None,
+                    start: start_after(&mut cx, &next, last),
+                },
             };
             let types_now = cx.types.clone();
             let (missed, thrown) = (cx.counted_missed.clone(), cx.can_throw.clone());
@@ -540,7 +573,7 @@ fn lower_passes<'h>(
                 counted_passes += 1;
                 continue;
             }
-            return (program, diags, seed, cx);
+            return (program, diags, seeds, cx);
         }
         // The program is lowered again anyway: without the `await` steps when nothing of it so far
         // observes them, which saves the pass that would leave them out at the end.

@@ -45,8 +45,8 @@ pub(crate) fn carries_values(cx: &Ctx) -> bool {
 /// throw; `None` where one may be anything. Asked first while every body is in its definition: a check
 /// may take the one it looks at out.
 pub(crate) fn values_thrown<'c>(cx: &'c Ctx) -> Option<&'c Vec<TyId>> {
-    // Std's own stage doesn't know the program.
-    if cx.units_stage == crate::units::Stage::Std {
+    // A unit is made without knowing the program.
+    if cx.makes_unit() {
         return None;
     }
     (cx.values_thrown.get_or_init(|| find_thrown(cx))).as_ref()

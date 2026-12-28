@@ -3,6 +3,7 @@
 // (http1/connection.velt, and HTTP/2 in h2/). Nothing on the request path is module state (#1487).
 
 import { variant } from "velt/compiler";
+import { lookupOne } from "velt/net/dns";
 import { listen, listenTls, reusePortSpreads, spreadsConnections, TcpListener } from "velt/net";
 import { AbortController, AbortSignal, workerCount } from "velt/task";
 import { joinStop } from "velt/dev";
@@ -10,7 +11,7 @@ import { SocketWatch } from "./websocket/watch";
 import { ConnectionLimit } from "./connection_limit";
 import { H2Options, h2Options, Http2, NoHttp2 } from "./h2/options";
 import { SpeaksH2 } from "./h2/serve";
-import { acceptEach, acceptOn, OwnListeners } from "./accept";
+import { acceptEach, acceptOn, closeAll, OwnListeners } from "./accept";
 import { HEADERS_MS, IDLE_MS, Limits, REQUEST_MS } from "./http1/connection";
 import { byteClasses } from "./http1/head_parser";
 import { HeadParts } from "./http1/head_parts";
@@ -108,15 +109,37 @@ async function servePlain<H extends Http2>(
   addr: string,
   http2: H,
 ): Promise<HttpServer> {
-  if (!ownListeners()) {
+  const host = ownListeners() ? await inDigits(opts.host ?? DEFAULT_HOST) : null;
+  if (host == null) {
     return await serveOn(opts, handler, await listen(addr), false, "", http2);
   }
   // A port another socket has (this program's own servers included) fails as without
   // `reusePort`, which would let this server join the other's share of it. Not by a listener
   // opened and closed first: it reset the clients that connected to it meanwhile.
-  const first = await listen(addr, { reusePort: true, exclusive: true });
-  const at = `${opts.host ?? DEFAULT_HOST}:${first.port}`;
-  return await serveOn(opts, handler, first, false, at, http2);
+  const first = await listen(`${host}:${opts.port}`, { reusePort: true, exclusive: true });
+  return await serveOn(opts, handler, first, false, `${host}:${first.port}`, http2);
+}
+
+/**
+ * `host` as an address in digits, a name looked up once for all of a server's listeners: they are
+ * all bound at the same address, and the later ones without a lookup (`OwnListeners`). Null for a
+ * name that isn't found: `listen` says so.
+ */
+async function inDigits(host: string): Promise<string | null> {
+  let digits = true;
+  for (let i = 0; i < host.length && digits; i++) {
+    const c = host.charCodeAt(i);
+    digits = c == 46 || c == 58 || (c >= 48 && c <= 57);
+  }
+  if (digits || host.includes(":")) {
+    return host;
+  }
+  try {
+    const found = await lookupOne(host);
+    return found.includes(":") ? `[${found}]` : found;
+  } catch (e) {
+    return null;
+  }
 }
 
 /**
@@ -254,13 +277,7 @@ async function serveOn<H extends Http2>(
   // All closed at once, so the port is free when `close()` returns (#1020).
   const close = (): void => {
     listener.close();
-    own.with((o) => {
-      o.closed = true;
-      for (const l of o.listeners) {
-        l.close();
-      }
-      o.listeners = [];
-    });
+    closeAll(own);
   };
   return new HttpServer(listener.port, close, stop, done);
 }

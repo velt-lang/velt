@@ -20,9 +20,9 @@
 //! again (below).
 //!
 //! `lock_reach` makes it of the weak sets (`weak_roots`, `weak`, and `weak_object` with its
-//! `dyn_types`) and the proxy sets. The weak sets are carried only for a build
-//! ([`CountedSeed::for_build`]): `velt dev` finds them again to tell whether its live objects fit.
-//! The proxy sets are carried ([`ProxySeed`]): each pass finds the
+//! `dyn_types`) and the proxy sets. The weak sets are carried: a class that only an earlier version
+//! held weakly stays weak-capable, as its live objects are, and one the next version newly holds so
+//! is a reason to restart. The proxy sets are carried ([`ProxySeed`]): each pass finds the
 //! types the conversions made for the ones of the pass before may hold, so a program that proxies
 //! its state took two or three passes to find them all again, at every reload. They are left out
 //! where the next version calls fewer of std's hooks than this one, as the code of a possible
@@ -134,11 +134,14 @@ pub struct Counted {
     /// cycle collector or weak maps, and for a build the rest of what weak maps need. Not compared: an
     /// environment that isn't found is left out.
     traced: Option<traced::TracedSeed>,
-    /// For a build, where no live value has a representation: what is weak-capable is carried too
-    /// (`unseeded_types` and the two after it), not only compared.
+    /// The start of a build or of `velt dev`, by the names [`Cx::numbered_names`] gives, not a running
+    /// version's.
     pub(in crate::lower) for_build: bool,
-    /// What the lowering asked for (`Cx::asks`), of a build.
+    /// What the lowering asked for (`Cx::asks`).
     pub(in crate::lower) asks: Vec<bool>,
+    /// It is of a version of a running program that no longer asks for something an earlier one did
+    /// (`boxing::outgrown`): the program's next start is from nothing.
+    pub(in crate::lower) outgrown: bool,
     /// The lowering it is of started from a seed.
     pub(in crate::lower) started: bool,
     /// It is what other programs share (starter.rs), not what an earlier build of this one counted.
@@ -148,7 +151,7 @@ pub struct Counted {
     /// The implementation tables of each interface (its name) that the trace glue dispatches on:
     /// their implementation's index and type. Not compared: no live value carries them.
     iface_tables: Vec<(String, u32, String)>,
-    /// The sets never seeded but compared ([`CountedSeed::representation_change`]): live values
+    /// More sets that are compared ([`CountedSeed::representation_change`]): live values
     /// carry them too (a weak-capable object's flag, a tagged proxy pointer). Weak-capable
     /// types and class hierarchies, then the types and hierarchies that may hold a proxy.
     unseeded_types: Vec<BTreeSet<String>>,
@@ -396,10 +399,9 @@ impl Cx<'_> {
             any_write_keys,
             recursive,
             transferred,
-            // Not seeded: whether a class or type is weak-capable decides whether an `RwLock` read
-            // of it is exclusive (locks.rs `lock_reach`), which is behavior (module docs). Each
-            // lowering finds them again; the seed records them only to compare versions
-            // (`unseeded_types`).
+            // Whether a class or type is weak-capable decides whether an `RwLock` read of it is
+            // exclusive (locks.rs `lock_reach`), which is behavior (module docs): a lowering that it
+            // may have come from is done again without the seed (`Cx::seed_outlived`).
             weak_roots,
             weak_graph_roots,
             weak,
@@ -626,8 +628,10 @@ impl Cx<'_> {
                 .collect()
         };
         // Found again whole by every pass that needs them (weak.rs `close_weak`).
-        let weak = (seed.traced.as_ref()).filter(|t| seed.for_build && t.weak);
-        if self.collects_cycles() || weak.is_some() {
+        let weak = (seed.traced.as_ref()).filter(|t| t.weak);
+        // A pass finds out only at its end whether it made a closure to watch (weak.rs): one of these.
+        let watches = !self.hir.closure_changes().is_empty();
+        if self.collects_cycles() || weak.is_some() || watches {
             let mut built = t(13, Holds::Class);
             built.sort_by_key(|t| t.0);
             b.built_classes.set(built);
@@ -701,17 +705,15 @@ impl Cx<'_> {
         }
         b.any_call_keys.extend(seed.any_call_keys.iter().cloned());
         b.any_write_keys.extend(seed.any_write_keys.iter().cloned());
-        if seed.for_build {
-            b.weak
-                .extend(named(seed.unseeded_types.first(), Holds::Counted));
-            let roots = |i: usize| named_defs(seed.unseeded_defs.get(i), HoldsDefs::Roots);
-            b.weak_roots.extend(roots(0));
-            b.weak_graph_roots.extend(roots(2));
-            b.weak_object |= seed.unseeded_flags.contains(&true);
-            if let Some(traced) = weak {
-                b.weak_graph.set(true);
-                with_weak(&mut b, traced, &tys);
-            }
+        b.weak
+            .extend(named(seed.unseeded_types.first(), Holds::Counted));
+        let roots = |i: usize| named_defs(seed.unseeded_defs.get(i), HoldsDefs::Roots);
+        b.weak_roots.extend(roots(0));
+        b.weak_graph_roots.extend(roots(2));
+        b.weak_object |= seed.unseeded_flags.contains(&true);
+        if let Some(traced) = weak {
+            b.weak_graph.set(true);
+            with_weak(&mut b, traced, &tys);
         }
         if let Some((p, class)) = self.seeded_proxies(seed) {
             b.proxies_anywhere.set(p.anywhere);
@@ -720,13 +722,11 @@ impl Cx<'_> {
             (b.proxy_types).extend(named(Some(&p.types), Holds::Proxiable));
             (b.proxy_traced).extend(named(Some(&p.traced), Holds::Any));
         }
-        if seed.for_build {
-            // A lock that the shape of its value makes exclusive is so before any pass says it.
-            let locks: Vec<TyId> = b.lock_values.all(record::between()).copied().collect();
-            for v in locks {
-                if !self.lock_reach_by(None, v, &mut vec![]) {
-                    b.lock_exclusive.insert(v);
-                }
+        // A lock that the shape of its value makes exclusive is so before any pass says it.
+        let locks: Vec<TyId> = b.lock_values.all(record::between()).copied().collect();
+        for v in locks {
+            if !self.lock_reach_by(None, v, &mut vec![]) {
+                b.lock_exclusive.insert(v);
             }
         }
         b

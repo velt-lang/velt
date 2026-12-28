@@ -17,7 +17,7 @@ use crate::units::Stage;
 const EXTRAS: &str = "ErrorExtras";
 /// The options an error's constructor takes.
 const OPTIONS: &str = "ErrorOptions";
-const CAUSE: &str = "cause";
+pub(crate) const CAUSE: &str = "cause";
 const SETTER: &str = "set cause";
 /// Its field with the options a cause is in.
 const GIVEN: &str = "given";

@@ -159,7 +159,7 @@ fn holds(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
         // An error holds nothing of a dynamic type in a program that gives none a `cause`; std's own
         // stage doesn't know the program.
         TyKind::Adt(d, _)
-            if cx.units_stage != crate::units::Stage::Std
+            if !cx.makes_unit()
                 && crate::names_cause::holds_no_cause(cx, d) =>
         {
             false

@@ -457,6 +457,8 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> LiveSet {
     }
     cx.units_walk.facts = now;
     let set = match cx.objects.endless {
+        // A unit has all there is, whatever a program will reach of it.
+        _ if cx.makes_unit() => (0..cx.info.len() as u32).map(DefId).collect(),
         true => FxHashSet::default(),
         false => walk_units_live_set(cx),
     };
@@ -545,8 +547,15 @@ pub(crate) fn prepare_walk(cx: &mut Ctx) {
 /// lazy std would have checked is the program's ([`units_live_set`], found by
 /// [`prepare_walk`]) and every body of the packages checked with it, which a whole-program check
 /// has checked whether or not the program reaches them; otherwise every body the check has.
+///
+/// Asked of each definition by each analysis, so it doesn't ask whether this check makes a unit: the set
+/// then has every definition, where there is one.
 pub(crate) fn walks(cx: &Ctx, d: DefId) -> bool {
-    walk_base(cx).is_none_or(|base| {
+    let base = match cx.units_stage {
+        crate::units::Stage::App => Some(cx.unit_base),
+        _ => walk_base(cx),
+    };
+    base.is_none_or(|base| {
         d.0 >= base
             || cx.of_unit_package(d)
             || (cx.lazy.units_live_memo.as_ref()).is_none_or(|(_, _, live)| live.contains(&d))
@@ -560,7 +569,7 @@ pub(crate) fn walks(cx: &Ctx, d: DefId) -> bool {
 /// in any other check: every body there is the program's.
 pub(crate) fn walk_base(cx: &Ctx) -> Option<u32> {
     match cx.units_stage {
-        crate::units::Stage::App => Some(cx.unit_base),
+        crate::units::Stage::App => (!cx.makes_unit()).then_some(cx.unit_base),
         crate::units::Stage::Both if cx.program_walk && cx.both_std_end > 0 => {
             Some(cx.both_std_end)
         }
@@ -614,7 +623,7 @@ pub(crate) fn program_walk<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T 
 /// to: in a check by units, with the state the program's walk ended in, as the check's own has
 /// nothing of it ([`units_live_set`]).
 pub(in crate::body::lazy_std) fn as_walked<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T {
-    if !cx.units || cx.units_stage == crate::units::Stage::Std {
+    if !cx.units || cx.makes_unit() {
         return f(cx);
     }
     program_walk(cx, |cx| {

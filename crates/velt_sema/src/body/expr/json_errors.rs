@@ -69,6 +69,13 @@ pub(super) struct OwnCode {
 }
 
 impl OwnCode {
+    pub(super) fn with_reads() -> OwnCode {
+        OwnCode {
+            found: 0,
+            reads: true,
+        }
+    }
+
     fn note(&mut self, bits: u16, throws: bool) {
         self.found |= u16::from(throws) * bits;
     }
@@ -173,13 +180,10 @@ impl FnCx<'_, '_> {
     /// What [`OwnCode`] finds over what the first walk `found` ([`Self::program_facts`]): where there
     /// is a getter that throws, a member read may throw as well.
     pub(super) fn find_json_code(&self, found: u16) -> u16 {
-        if found & GETTER_THROWS == 0 {
+        if !super::own_facts::Finds::read_too(found) {
             return 0;
         }
-        let mut find = OwnCode {
-            found: 0,
-            reads: true,
-        };
+        let mut find = OwnCode::with_reads();
         for m in self.cx.modules.iter().filter(|m| !m.is_std) {
             visit::walk_module(&m.ast, &mut find);
         }

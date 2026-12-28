@@ -70,8 +70,18 @@ pub(crate) fn creates_no_closure(cx: &Ctx, d: DefId) -> bool {
 
 /// Record the function creating each closure of `fns`, and those creating none.
 pub(super) fn find_parents(cx: &mut Ctx, fns: &[DefId]) {
-    let mut parents = FxHashMap::default();
-    let mut closure_free = FxHashSet::default();
+    // A unit made over std's finished one has std's too, whose bodies this pass has not.
+    if !cx.makes_unit() {
+        cx.kept_fns.parents = FxHashMap::default();
+        cx.kept_fns.closure_free = FxHashSet::default();
+    }
+    note_parents(cx, fns);
+}
+
+/// The same of `fns` alone, bodies checked again.
+pub(super) fn note_parents(cx: &mut Ctx, fns: &[DefId]) {
+    let mut parents = std::mem::take(&mut cx.kept_fns.parents);
+    let mut closure_free = std::mem::take(&mut cx.kept_fns.closure_free);
     for &d in fns {
         let Some(Def::Fn(f)) = &mut cx.defs[d.0 as usize] else {
             continue;
@@ -83,9 +93,10 @@ pub(super) fn find_parents(cx: &mut Ctx, fns: &[DefId]) {
                 creates = true;
             }
         });
-        if !creates {
-            closure_free.insert(d);
-        }
+        match creates {
+            true => closure_free.remove(&d),
+            false => closure_free.insert(d),
+        };
     }
     cx.kept_fns.parents = parents;
     cx.kept_fns.closure_free = closure_free;
@@ -212,28 +223,28 @@ pub(super) fn local_of(e: &Expr) -> Option<LocalId> {
 /// Does some function with fixed modes keep a borrowed function variable (the errors
 /// `super::validate` would report otherwise)?
 pub(super) fn any_kept(cx: &mut Ctx, fns: &[DefId]) -> bool {
-    for &d in fns {
-        let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
-            continue;
-        };
-        // A parameter of a function with inferred modes that the body keeps is owned (the HIR
-        // params get their inferred modes only after inference).
-        let fixed = cx.has_fixed_modes(d);
-        let kinds = &cx.fn_info(d).local_kinds;
-        // A variable of a generic type may hold a function too (`put(t: T) { this.items.push(t);
-        // }` in a class implementing `Sink<T>`).
-        let borrowed: FxHashSet<LocalId> = super::fn_values::borrowed_fn_locals(cx, d, &f)
-            .into_iter()
-            .chain(borrowed_generic_locals(cx, d, &f))
-            .filter(|l| fixed || kinds.get(l.0 as usize) != Some(&LocalKind::Param))
-            .collect();
-        let kept = !borrowed.is_empty() && !exposed(cx, &f, &borrowed, false).is_empty();
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
-        if kept {
-            return true;
-        }
-    }
-    false
+    fns.iter().any(|&d| keeps(cx, d))
+}
+
+/// Does `d`, a function with fixed modes, keep one ([`any_kept`])?
+pub(super) fn keeps(cx: &mut Ctx, d: DefId) -> bool {
+    let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
+        return false;
+    };
+    // A parameter of a function with inferred modes that the body keeps is owned (the HIR
+    // params get their inferred modes only after inference).
+    let fixed = cx.has_fixed_modes(d);
+    let kinds = &cx.fn_info(d).local_kinds;
+    // A variable of a generic type may hold a function too (`put(t: T) { this.items.push(t);
+    // }` in a class implementing `Sink<T>`).
+    let borrowed: FxHashSet<LocalId> = super::fn_values::borrowed_fn_locals(cx, d, &f)
+        .into_iter()
+        .chain(borrowed_generic_locals(cx, d, &f))
+        .filter(|l| fixed || kinds.get(l.0 as usize) != Some(&LocalKind::Param))
+        .collect();
+    let kept = !borrowed.is_empty() && !exposed(cx, &f, &borrowed, false).is_empty();
+    cx.defs[d.0 as usize] = Some(Def::Fn(f));
+    kept
 }
 
 /// Do the functions that settle a promise, which keep the borrowed functions they are given, wait

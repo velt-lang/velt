@@ -143,7 +143,7 @@ fn a_conversion_in_std_s_glue_makes_no_view_type() {
 }
 
 /// A string's methods called through an `any`: lowering calls std's functions for them by name
-/// (std/lang/hooks/any_methods), in a module the prelude imports and the program doesn't name,
+/// (std/lang/hooks/any_methods), in a module demanded for an `any` that the program doesn't name,
 /// whose own calls by role reach the string modules. Those had no externs and constants in the
 /// program built (an internal error).
 #[test]

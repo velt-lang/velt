@@ -311,15 +311,34 @@ fn a_reload_from_the_copy_made_ahead_gives_the_same_program() {
             canonical(r.unwrap_or_else(|e| panic!("{e}")).0)
         };
         let copied_then = reload();
-        kept.prepare();
+        kept.prepare(&Default::default());
         assert!(kept.is_prepared());
         assert!(reload() == copied_then, "{to}: from the copy made ahead");
         assert!(!kept.is_prepared(), "used once");
     }
     // The kept context itself is as it was.
-    kept.prepare();
+    kept.prepare(&Default::default());
     assert!(kept.borrows_only_what_it_owns());
     drop(kept);
+}
+
+/// The passes' answers are made between saves, and left for the next time where a save comes
+/// meanwhile: the reload has its copy, and asks the whole program.
+#[test]
+fn a_save_that_comes_meanwhile_stops_the_making_of_the_answers() {
+    let (_, kept) = program_and_kept(BODIES);
+    let l = load_src(&BODIES.replace("bad ${text}", "BAD ${text}"));
+    let names = [("main".to_string(), "parse".to_string())];
+    let asked = |waits: bool| {
+        kept.prepare(&std::sync::Arc::new(waits.into()));
+        assert!(kept.is_prepared());
+        let r = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+        r.unwrap_or_else(|e| panic!("{e}"));
+        kept.over_the_whole_program()
+    };
+    assert_eq!(asked(true).as_deref(), Some("no answers are kept"));
+    assert_eq!(asked(false), None);
+    assert_eq!(asked(true), None, "made once");
 }
 
 /// [`assert_warm_reload_matches_spans`] from the kept check of `base`.

@@ -582,7 +582,8 @@ pub(crate) fn finish(cx: &mut Ctx) {
 /// The implementations and gated roots that the live classes, interfaces and kinds open, when
 /// those changed since the last time.
 fn open(cx: &mut Ctx) {
-    if cx.lazy.live.kinds & DYNAMIC != 0 {
+    // Including an `any` found too late in an earlier round.
+    if cx.lazy.live.kinds & DYNAMIC != 0 || cx.lazy.live.present & Construct::Dynamic.bit() != 0 {
         dynamic::dynamic_classes(cx);
     }
     dynamic::held_members(cx);

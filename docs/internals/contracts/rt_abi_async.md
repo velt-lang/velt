@@ -1084,8 +1084,13 @@ per file it saw change and an empty line; the host
 builds the current sources while the program runs and answers `swapped <n>\n` (n functions
 swapped into the running program), `restart <reason>\n` (the program must restart to run the
 new version; nothing was changed) or `failed\n` (the build failed; the host printed the
-diagnostics), each followed by one line per source file the build read and an empty line. A
+diagnostics), each followed by one line per source file the build read and an empty line; after
+`failed` comes one line more, the diagnostics as `check --json` lists them. A
 closed channel means the other side has gone away.
+
+On macOS and Linux `VELT_DEV_SUPERVISOR` gives a host the supervisor's process id. The host takes it
+out of its environment before the program runs, and ends itself, with the program, once that process
+is no longer its parent. On Windows the supervisor's job object ends its programs.
 
 ### 13.4 Hosting JIT code in `velt`
 A JIT program calls no runtime function: `velt` holds no copy of the runtime. What it takes from

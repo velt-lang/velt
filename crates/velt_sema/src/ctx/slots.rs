@@ -36,7 +36,32 @@ pub(crate) struct Slots<T> {
     /// Whether each slot is filled; empty when every slot is (a table built in memory, as all
     /// but a unit's decoded on demand are: its reads test this vector's length, not a flag).
     ready: Vec<Cell<bool>>,
+    /// The slots that were written, each once, while it is there ([`Slots::note_writes`]). Every
+    /// way to a slot's value to write ([`Slots::get_mut`], [`Slots::put`], [`Slots::all_mut`])
+    /// notes it; a slot filled on first read ([`Slots::set`]) is no write.
+    wrote: Option<Box<Wrote>>,
+    /// Shared by copies of a table ([`Slots::seal`]): no slot of it is written or filled any more.
+    sealed: bool,
     _owns: PhantomData<T>,
+}
+
+/// Which slots were written ([`Slots::note_writes`]).
+#[derive(Clone, Default)]
+struct Wrote {
+    list: Vec<u32>,
+    /// Whether each slot is in the list; those past its end are not.
+    seen: Vec<bool>,
+}
+
+impl Wrote {
+    fn note(&mut self, i: usize) {
+        if self.seen.len() <= i {
+            self.seen.resize(i + 1, false);
+        }
+        if !std::mem::replace(&mut self.seen[i], true) {
+            self.list.push(i as u32);
+        }
+    }
 }
 
 /// Drops the filled slots of a [`Slots`] and frees its allocation.
@@ -97,6 +122,8 @@ impl<T> Slots<T> {
             }),
             ready,
             free,
+            wrote: None,
+            sealed: false,
             _owns: PhantomData,
         }
     }
@@ -111,7 +138,9 @@ impl<T> Slots<T> {
 
     /// `n` empty slots.
     pub(crate) fn empty(n: usize) -> Self {
-        let v = (0..n).map(|_| MaybeUninit::uninit()).collect();
+        let mut v = Vec::with_capacity(n);
+        // SAFETY: a `MaybeUninit` needs no initialization (and no page of it is touched here).
+        unsafe { v.set_len(n) };
         Slots::from_vec(v, (0..n).map(|_| Cell::new(false)).collect())
     }
 
@@ -157,6 +186,10 @@ impl<T> Slots<T> {
     /// sees (the slots are covariant: module docs). A table's own decoder makes such values.
     pub(crate) unsafe fn set(&self, i: usize, x: T) {
         assert!(i < self.len, "ICE: definition {i} past the table's end");
+        assert!(
+            !self.sealed,
+            "ICE: definition {i} written where copies share it"
+        );
         if self.filled(i) {
             return;
         }
@@ -170,9 +203,49 @@ impl<T> Slots<T> {
         }
     }
 
+    /// Copies of a table share these slots from now on: none is filled or written any more, by the
+    /// one way there is without `&mut self` ([`Slots::set`]).
+    pub(crate) fn seal(mut self) -> Self {
+        self.sealed = true;
+        self
+    }
+
+    /// From now on the slots written are listed ([`Slots::wrote`]).
+    pub(crate) fn note_writes(&mut self) {
+        self.wrote = Some(Box::default());
+    }
+
+    /// The slots written since [`Slots::note_writes`], each once; the pushed ones are not in it.
+    pub(crate) fn wrote(&self) -> &[u32] {
+        self.wrote.as_ref().map_or(&[], |w| &w.list)
+    }
+
+    /// Writes `x` to slot `i`, filled or not.
+    ///
+    /// # Safety
+    ///
+    /// As [`Slots::set`]'s: `x` is valid for the type these slots were made with.
+    pub(crate) unsafe fn put(&mut self, i: usize, x: T) {
+        match self.get_mut(i) {
+            Some(slot) => *slot = x,
+            None => {
+                // SAFETY: the caller's promise.
+                unsafe { self.set(i, x) };
+                if let Some(w) = &mut self.wrote {
+                    w.note(i);
+                }
+            }
+        }
+    }
+
     /// Slot `i` to write, when it is filled.
     pub(crate) fn get_mut(&mut self, i: usize) -> Option<&mut T> {
         assert!(i < self.len, "ICE: definition {i} past the table's end");
+        if self.wrote.is_some() && self.filled(i) {
+            if let Some(w) = &mut self.wrote {
+                w.note(i);
+            }
+        }
         // SAFETY: as in `get`, with `&mut self`.
         self.filled(i)
             .then(|| unsafe { (*self.ptr.as_ptr().add(i)).assume_init_mut() })
@@ -203,6 +276,9 @@ impl<T> Slots<T> {
             self.ready.iter().all(Cell::get),
             "ICE: a definition table written whole with entries not decoded"
         );
+        if let Some(w) = &mut self.wrote {
+            (0..self.len).for_each(|i| w.note(i));
+        }
         // SAFETY: every slot is initialized, `MaybeUninit<T>` has `T`'s layout, and `&mut self`.
         unsafe { std::slice::from_raw_parts_mut(self.ptr.as_ptr().cast::<T>(), self.len) }
     }
@@ -215,8 +291,8 @@ impl<T> Slots<T> {
         );
         let (ptr, len, cap) = (self.ptr.as_ptr(), self.len, self.cap);
         let mut me = std::mem::ManuallyDrop::new(self);
-        // The flags are freed here; the slots go to the vector.
-        drop(std::mem::take(&mut me.ready));
+        // The flags and the list are freed here; the slots go to the vector.
+        drop((std::mem::take(&mut me.ready), me.wrote.take()));
         // SAFETY: every slot is initialized, and `MaybeUninit<T>` has `T`'s layout.
         unsafe { Vec::from_raw_parts(ptr.cast::<T>(), len, cap) }
     }
@@ -224,14 +300,17 @@ impl<T> Slots<T> {
 
 impl<T: Clone> Clone for Slots<T> {
     fn clone(&self) -> Self {
-        let mut v = Vec::with_capacity(self.len);
-        for i in 0..self.len {
-            v.push(match self.get(i) {
-                Some(x) => MaybeUninit::new(x.clone()),
-                None => MaybeUninit::uninit(),
-            });
+        let mut v: Vec<MaybeUninit<T>> = Vec::with_capacity(self.len);
+        // SAFETY: a `MaybeUninit` needs no initialization; no page of an empty slot is touched.
+        unsafe { v.set_len(self.len) };
+        for (i, slot) in v.iter_mut().enumerate() {
+            if let Some(x) = self.get(i) {
+                slot.write(x.clone());
+            }
         }
-        Slots::from_vec(v, self.ready.clone())
+        let mut s = Slots::from_vec(v, self.ready.clone());
+        s.wrote = self.wrote.clone();
+        s
     }
 }
 

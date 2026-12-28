@@ -288,6 +288,7 @@ table! {
     lang_typed_array_buffer_view => "lang/typed_array/buffer_view",
     lang_bytes_view_bytes => "lang/bytes/view_bytes",
     lang_bytes_range_text => "lang/bytes/range_text",
+    lang_bytes_encoded_text => "lang/bytes/encoded_text",
     lang_typed_array_core => "lang/typed_array/core",
     lang_typed_array_native_inspect => "lang/typed_array/native_inspect",
     lang_typed_array_named_inspect => "lang/typed_array/named_inspect",

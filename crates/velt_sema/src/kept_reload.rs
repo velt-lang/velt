@@ -12,6 +12,7 @@ use velt_syntax::bodies::Owner;
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnSource, ThrowSrc};
 use crate::hir::{DefId, TyId, TyKind};
+use crate::source_answers::OfModule;
 use crate::SourceModule;
 use velt_common::Span;
 
@@ -97,6 +98,9 @@ pub(crate) struct ForReload {
     pub rounds_warned: bool,
     /// What the source rewrites and scans found; `None` unless the check keeps itself.
     pub source_facts: Option<std::sync::Arc<Facts>>,
+    /// What the bodies go by of each module's source, of which an edited module may give others.
+    /// Empty unless the check keeps itself.
+    pub answers: std::sync::Arc<Vec<Option<OfModule>>>,
     /// The generated code demanded when the check was kept (`crate::kept::stash`).
     pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
 }
@@ -596,7 +600,7 @@ pub(crate) fn reanalyze(
     let Ok(generated) = crate::generated::instances(&mut cx) else {
         return Err("generated code".into());
     };
-    let (program, diags) = crate::program::build_checked(cx, entry, generated);
+    let (program, diags) = crate::program::build_checked(cx, entry, generated, false);
     match diags.len() > before {
         true => Err("it reports something".into()),
         false => Ok((program, diags)),

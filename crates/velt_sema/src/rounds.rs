@@ -440,7 +440,7 @@ fn run_from<'m>(
             return Some(Err(Box::new(((out, cx.diags), Default::default()))));
         }
         // std's unit binds no instance: the app's stage does (`crate::units`).
-        let generated = match cx.units_stage == crate::units::Stage::Std {
+        let generated = match cx.makes_unit() {
             true => Ok(Default::default()),
             false => timings::pass("generated::instances", || generated::instances(&mut cx)),
         };

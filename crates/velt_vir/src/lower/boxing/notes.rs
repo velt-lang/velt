@@ -537,7 +537,7 @@ impl Cx<'_> {
 
     /// The counted types of `boxing`, those borrowed inside one, those a transfer copies, the
     /// members' names called and written through `any` and the closures traced, by name.
-    fn names_of(&self, boxing: &super::Boxing) -> [(&'static str, Vec<String>); 8] {
+    fn names_of(&self, boxing: &super::Boxing) -> [(&'static str, Vec<String>); 9] {
         let o = record::between();
         let class = |d: &DefId| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => a.name.to_string(),
@@ -562,6 +562,12 @@ impl Cx<'_> {
                 "moved",
                 (boxing.transferred.all(o))
                     .map(|&t| self.type_name(t))
+                    .collect(),
+            ),
+            (
+                "compared",
+                (boxing.identity_dyns.all(o))
+                    .map(|&t| self.type_key(t))
                     .collect(),
             ),
             ("called", boxing.any_call_keys.all(o).map(name).collect()),

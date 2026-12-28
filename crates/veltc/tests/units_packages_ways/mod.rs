@@ -97,7 +97,12 @@ pub fn write(dir: &Path, name: &str, helper: &str, app: &str) {
 #[derive(Clone, Copy)]
 pub enum How {
     Whole,
-    Units { packages: &'static str, make: bool },
+    Units {
+        packages: &'static str,
+        make: bool,
+    },
+    /// The packages in a unit made over std's finished one, whatever is known of them (velt_sema `units::over`).
+    Over,
 }
 
 pub const ALL: How = How::Units {
@@ -127,14 +132,25 @@ pub fn run_as(dir: &Path, how: How, args: &[&str]) -> Ran {
         .current_dir(dir.join("app"))
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env("VELT_UNITS", "off")
+        // Each run checks: an unchanged program would only be run again.
+        .env("VELT_BUILD_STAMP", "off")
         .env_remove("VELT_UNITS_MAKE")
         .env_remove("VELT_UNITS_DECODE_TRACE")
         // A write to the finished unit fails the build instead of being counted.
         .env("VELT_UNITS_FREEZE", "panic");
-    if let How::Units { packages, make } = how {
+    // (`VELT_UNITS_OVER=force` of the environment has all of these made so.)
+    let units = match how {
+        How::Whole => None,
+        How::Units { packages, make } => Some((packages, make, "units")),
+        How::Over => {
+            cmd.env("VELT_UNITS_OVER", "force");
+            Some(("all", true, "units-over"))
+        }
+    };
+    if let Some((packages, make, units)) = units {
         cmd.env("VELT_UNITS", "2")
             .env("VELT_UNITS_PACKAGES", packages)
-            .env("VELT_UNITS_DISK", dir.join("units"));
+            .env("VELT_UNITS_DISK", dir.join(units));
         if make {
             cmd.env("VELT_UNITS_MAKE", "1");
         }
@@ -153,11 +169,15 @@ pub fn run_as(dir: &Path, how: How, args: &[&str]) -> Ran {
 
 /// Runs the program both ways: the same output and errors. Gives the run by units.
 pub fn same(dir: &Path, how: How) -> Ran {
-    let whole = run(dir, How::Whole);
+    same_as(&run(dir, How::Whole), dir, how)
+}
+
+/// Runs the program by units: the output and errors of `whole`, a run of it whole.
+fn same_as(whole: &Ran, dir: &Path, how: How) -> Ran {
     let units = run(dir, how);
     assert_eq!(
-        (whole.out, whole.err, whole.ok),
-        (units.out.clone(), units.err.clone(), units.ok),
+        (&whole.out, &whole.err, whole.ok),
+        (&units.out, &units.err, units.ok),
         "by units:\n{}",
         units.said
     );
@@ -220,8 +240,13 @@ pub fn check_programs(folder: &str, programs: &[(&str, Option<&str>)]) {
     for (name, why) in programs {
         let program = from.join(format!("{name}.velt"));
         std::fs::copy(program, dir.join("app/main.velt")).unwrap();
-        for from in ["made", "loaded"] {
-            let ran = same(dir, ALL);
+        let whole = run(dir, How::Whole);
+        for (from, how) in [
+            ("made", ALL),
+            ("loaded", ALL),
+            ("made over std's", How::Over),
+        ] {
+            let ran = same_as(&whole, dir, how);
             assert!(!ran.out.is_empty() || !ran.ok, "{name}: {}", ran.said);
             assert_eq!(
                 left_out(&ran),

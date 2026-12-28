@@ -33,7 +33,7 @@ use crate::dev::handover::{ReadFile, Stream};
 use super::child::{Launch, Running};
 use super::host::QUIET_ENV;
 use super::interrupt;
-use super::listeners::{Built, Handover};
+use super::listeners::{Built, Handover, Report};
 use super::versions::Versions;
 use super::watch::{Watcher, POLL};
 
@@ -131,7 +131,11 @@ impl Supervisor {
     /// Prepare a session (starts the dev channel server).
     pub fn new(args: DevArgs) -> Result<Supervisor, String> {
         let (tx, reports) = std::sync::mpsc::channel();
-        let dev_socket = Handover::start(tx)?;
+        let dev_socket = Handover::start(move |report| {
+            if let Report::Built(built) = report {
+                let _ = tx.send(built);
+            }
+        })?;
         let env = vec![(
             crate::dev::SOCKET_ENV.into(),
             dev_socket.name().to_os_string(),
@@ -272,7 +276,7 @@ impl Supervisor {
                 self.discard(spare);
                 Outcome::Swapped(functions, files)
             }
-            Ok(Reloaded::Failed { files }) => {
+            Ok(Reloaded::Failed { files, .. }) => {
                 self.discard(spare);
                 Outcome::Failed(files)
             }
@@ -317,17 +321,11 @@ impl Supervisor {
 
     /// Start a JIT host (`quiet`: one that prints nothing about its build).
     fn start_host(&self, quiet: bool) -> Result<Running, String> {
-        let program = std::env::current_exe().map_err(|e| format!("cannot locate velt: {e}"))?;
-        let mut env = self.env.clone();
+        let mut launch = host_launch(&self.args, &self.env)?;
         if quiet {
-            env.push((QUIET_ENV.into(), "1".into()));
+            launch.env.push((QUIET_ENV.into(), "1".into()));
         }
-        Running::start(&Launch {
-            program,
-            args: host_args(&self.args),
-            env,
-            output: None,
-        })
+        Running::start(&launch)
     }
 
     /// End a host that was started ahead of need and not needed after all.
@@ -398,7 +396,10 @@ impl Supervisor {
     fn rebuild_exe(&mut self) -> Outcome {
         let mut sess = Session::new();
         sess.verbose = self.args.build.verbose;
-        let launch = self.build_exe(&mut sess);
+        let versions = &mut self.versions;
+        let launch = build_exe(&self.args, &self.env, &mut sess, |exe| {
+            next_output(versions, exe)
+        });
         report(&sess, self.args.build.verbose);
         let files = super::read_files(&sess);
         let launch = match launch {
@@ -421,41 +422,6 @@ impl Supervisor {
                 self.retire(launch.output);
                 Outcome::Failed(files)
             }
-        }
-    }
-
-    /// Link the next version; on failure also its output path (it may hold partial files).
-    fn build_exe(&mut self, sess: &mut Session) -> Result<Launch, (BuildError, Option<PathBuf>)> {
-        let mut opts =
-            build_options(&self.args.build).map_err(|e| (BuildError::Failed(e), None))?;
-        let target = opts.target();
-        opts.cpu = crate::commands::cpu::for_running_here(opts.cpu.take(), &target, opts.release);
-        let default = OutputPaths::new(&opts.input, opts.output.as_deref(), Emit::Exe, &target);
-        let versions = self.versions.get_or_insert_with(|| {
-            let stem = default
-                .executable
-                .file_stem()
-                .map_or_else(|| "program".into(), |s| s.to_string_lossy().into_owned());
-            let dir = default.executable.parent().unwrap_or(Path::new("."));
-            Versions::new(dir.join("dev"), stem)
-        });
-        let output = versions.next_output();
-        opts.output = Some(output.clone());
-        opts.emit = Emit::Exe;
-        // `velt dev --exe` builds what a debugger attaches to.
-        opts.debug_vars = true;
-        match driver::build(sess, &opts) {
-            Ok(Artifact::Executable(exe)) => Ok(Launch {
-                program: vpm::relpath::absolute(&exe),
-                args: self.args.args.clone(),
-                env: self.env.clone(),
-                output: Some(output),
-            }),
-            Ok(other) => Err((
-                BuildError::Ice(format!("dev build produced {other:?}")),
-                Some(output),
-            )),
-            Err(err) => Err((err, Some(output))),
         }
     }
 
@@ -548,12 +514,76 @@ impl Supervisor {
     }
 }
 
+/// How to start a JIT host for `args`, with `env` for its program.
+pub(super) fn host_launch(args: &DevArgs, env: &[(OsString, OsString)]) -> Result<Launch, String> {
+    let program = std::env::current_exe().map_err(|e| format!("cannot locate velt: {e}"))?;
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut env = env.to_vec();
+    #[cfg(unix)]
+    env.push((
+        super::orphan::SUPERVISOR_ENV.into(),
+        std::process::id().to_string().into(),
+    ));
+    Ok(Launch {
+        program,
+        args: host_args(args),
+        env,
+        output: None,
+        own_group: args.control,
+    })
+}
+
+/// `--exe`: links the next version where `next` says, given where a build would put it; on failure
+/// also gives that path (it may hold partial files).
+pub(super) fn build_exe(
+    args: &DevArgs,
+    env: &[(OsString, OsString)],
+    sess: &mut Session,
+    next: impl FnOnce(&Path) -> PathBuf,
+) -> Result<Launch, (BuildError, Option<PathBuf>)> {
+    let mut opts = build_options(&args.build).map_err(|e| (BuildError::Failed(e), None))?;
+    let target = opts.target();
+    opts.cpu = crate::commands::cpu::for_running_here(opts.cpu.take(), &target, opts.release);
+    let default = OutputPaths::new(&opts.input, opts.output.as_deref(), Emit::Exe, &target);
+    let output = next(&default.executable);
+    opts.output = Some(output.clone());
+    opts.emit = Emit::Exe;
+    // `velt dev --exe` builds what a debugger attaches to.
+    opts.debug_vars = true;
+    match driver::build(sess, &opts) {
+        Ok(Artifact::Executable(exe)) => Ok(Launch {
+            program: vpm::relpath::absolute(&exe),
+            args: args.args.clone(),
+            env: env.to_vec(),
+            output: Some(output),
+            own_group: args.control,
+        }),
+        Ok(other) => Err((
+            BuildError::Ice(format!("dev build produced {other:?}")),
+            Some(output),
+        )),
+        Err(err) => Err((err, Some(output))),
+    }
+}
+
+/// The next version's output path; `exe`: where a build would put the program.
+pub(super) fn next_output(versions: &mut Option<Versions>, exe: &Path) -> PathBuf {
+    let versions = versions.get_or_insert_with(|| {
+        let stem = exe
+            .file_stem()
+            .map_or_else(|| "program".into(), |s| s.to_string_lossy().into_owned());
+        let dir = exe.parent().unwrap_or(Path::new("."));
+        Versions::new(dir.join("dev"), stem)
+    });
+    versions.next_output()
+}
+
 /// How long a host whose reload channel failed gets to finish exiting.
 const LOST_HOST_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// What a save that swapped in `functions` functions did. With 0 it says that no function differs from
 /// the running one (a comment changed), so that it doesn't read as an edit that was left out.
-fn swapped(functions: usize) -> String {
+pub(super) fn swapped(functions: usize) -> String {
     match functions {
         0 => "hot-swapped 0 functions (the code is the same)".into(),
         1 => "hot-swapped 1 function".into(),
@@ -609,6 +639,9 @@ const SPECULATE: bool = cfg!(any(
 /// `dev --host [<file>] [--locked] [-v | --timings] -- <program args>`.
 fn host_args(args: &DevArgs) -> Vec<OsString> {
     let mut out: Vec<OsString> = vec!["dev".into(), "--host".into()];
+    if args.control {
+        out.push("--control".into());
+    }
     out.extend(args.build.input.iter().map(|p| p.into()));
     if args.build.locked {
         out.push("--locked".into());

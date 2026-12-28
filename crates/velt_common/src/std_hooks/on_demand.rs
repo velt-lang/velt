@@ -75,6 +75,13 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/number_write",
     "std/lang/hooks/number_float",
     "std/lang/hooks/any_record",
+    // Built-in methods of an `any` and views of one as an array (lazy_std/live_dynamic.rs).
+    "std/lang/hooks/any_array_methods",
+    "std/lang/hooks/any_methods",
+    "std/lang/hooks/any_string_patterns",
+    "std/lang/hooks/array_view",
+    "std/lang/hooks/array_view_bytes",
+    "std/lang/hooks/array_view_sort",
     // `{ ...r }` of a record that may give `r` itself (#379), demanded by sema for such a
     // literal. Its variant for a program that can define properties on records
     // (lang/record/spread_defined) is demanded only where those are loaded, and is not here.
@@ -213,6 +220,7 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/date_zone_name",
     // A byte range as a string, which the prelude's `utf8Slice` calls by role (#2196).
     "std/lang/bytes/range_text",
+    "std/lang/bytes/encoded_text",
     // The CPU's features (#3222 step 3): every program with an entry demands it (`velt_main`
     // calls `cpuStart` first thing; velt_sema `lazy_std` `cpu_hook`).
     "std/lang/hooks/cpu",

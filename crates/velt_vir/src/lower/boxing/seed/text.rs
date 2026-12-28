@@ -61,6 +61,7 @@ impl CountedSeed {
             traced,
             for_build: _,
             asks,
+            outgrown: _,
             started: _,
             borrowed: _,
             modules,

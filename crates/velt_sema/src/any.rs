@@ -673,7 +673,7 @@ impl Ctx<'_> {
         let std_bodies = match self.units_stage {
             crate::units::Stage::Std => true,
             crate::units::Stage::Both => self.units && self.both_std_end == 0,
-            crate::units::Stage::App => false,
+            crate::units::Stage::App => self.makes_unit(),
         };
         if std_bodies {
             self.unit_sums.member_readers.note(by);

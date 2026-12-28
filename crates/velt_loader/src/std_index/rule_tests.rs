@@ -29,6 +29,27 @@ fn loaded(src: &str, sm: &mut SourceMap) -> crate::Loaded {
     l
 }
 
+/// A read of a whole file needs the target's descriptor flags. Probing a re-export for
+/// side effects reads its file too, so count the modules the loader actually kept.
+#[test]
+fn reading_a_file_leaves_out_other_file_apis_and_machine_statistics() {
+    let mut sm = SourceMap::default();
+    let src = r#"import { readFileSync } from "velt/fs";
+console.log(readFileSync("input"));
+"#;
+    let program = loaded(src, &mut sm);
+    let has = |path| program.modules.iter().any(|m| m.path == path);
+    assert!(has("std/fs/files"));
+    for path in [
+        "std/fs/mapped_file",
+        "std/fs/stream_sched",
+        "std/os/machine",
+        "std/os/sys_linux",
+    ] {
+        assert!(!has(path), "readFileSync loaded {path}");
+    }
+}
+
 /// The modules a reach-time demand would load that break the rule, with the reason: the design
 /// (#2161 §2) expected none. `velt/io/error`'s `IoError` extends the prelude's `Error`, a loaded
 /// class, so loading it in place would change `Error`'s subclass closure. Until it is moved

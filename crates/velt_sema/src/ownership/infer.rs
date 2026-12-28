@@ -27,6 +27,11 @@ use crate::hir::{
 use crate::visit::{self, VisitMut};
 
 pub(crate) fn infer_modes(cx: &mut Ctx) {
+    infer_noting(cx, None);
+}
+
+/// [`infer_modes`]; `note` gets what a kept check asks of single functions later (`super::again`).
+pub(super) fn infer_noting(cx: &mut Ctx, mut note: Option<&mut super::again::Noted>) {
     crate::std_known::modes(cx);
     // The unit's functions (`crate::units`): a finished unit's modes are settled.
     let fns: Vec<DefId> = (cx.unit_fns().into_iter())
@@ -35,43 +40,58 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
     let dispatch = super::mutation::Dispatch::new(cx);
     super::kept_fns::find_parents(cx, &fns);
     settle(cx, &fns, &dispatch, None);
+    let on = match &mut note {
+        Some(n) => n.first_run(cx, &fns),
+        None => super::kept_fns::any_kept(cx, &fns) || super::kept_fns::settlers_wait(cx),
+    };
+    if on {
+        settle_kept_fns(cx, &fns, &dispatch);
+    }
+    if let Some(n) = note {
+        n.settled(cx);
+    }
+    super::finish::demote_fn_values(cx);
+    fns.iter().for_each(|&d| finish_body(cx, d));
+}
+
+/// [`settle`] again in a program that keeps borrowed function values.
+pub(super) fn settle_kept_fns(cx: &mut Ctx, fns: &[DefId], dispatch: &super::mutation::Dispatch) {
     // A program that keeps borrowed function values runs again under the rules that make
     // keeping them sound (`super::kept_fns`); modes only grow, so the second run continues
     // from the first one's. It starts from the bodies the rules may visit differently: every
     // other body is at the first run's fixpoint, and is visited again only when what it reads
     // changes.
-    if super::kept_fns::any_kept(cx, &fns) || super::kept_fns::settlers_wait(cx) {
-        cx.kept_fns.on = true;
-        let before = cx.diags.len();
-        let ruled = super::kept_fns::ruled(cx, &fns);
-        settle(cx, &fns, &dispatch, Some(&ruled));
-        // What the first run reported is reported once.
-        let again: Vec<Diagnostic> = cx.diags.drain(before..).collect();
-        for e in again {
-            let seen = cx.diags[..before].iter().any(|o| {
-                o.message == e.message
-                    && o.labels.first().map(|l| l.span) == e.labels.first().map(|l| l.span)
-            });
-            if !seen {
-                cx.diags.push(e);
-            }
+    cx.kept_fns.on = true;
+    let before = cx.diags.len();
+    let ruled = super::kept_fns::ruled(cx, fns);
+    settle(cx, fns, dispatch, Some(&ruled));
+    // What the first run reported is reported once.
+    let again: Vec<Diagnostic> = cx.diags.drain(before..).collect();
+    for e in again {
+        let seen = cx.diags[..before].iter().any(|o| {
+            o.message == e.message
+                && o.labels.first().map(|l| l.span) == e.labels.first().map(|l| l.span)
+        });
+        if !seen {
+            cx.diags.push(e);
         }
     }
-    super::finish::demote_fn_values(cx);
-    for &d in &fns {
-        with_body(cx, d, |cx, f| {
-            super::finish::reassigned_fixed_params(cx, d, f);
-            super::finish::soft_args(cx, d, f);
-            super::finish::frozen_bindings(cx, f);
-            sync_params(cx, d, f);
-            false
-        });
-    }
+}
+
+/// What is done of `d`'s body once every mode is settled.
+pub(super) fn finish_body(cx: &mut Ctx, d: DefId) {
+    with_body(cx, d, |cx, f| {
+        super::finish::reassigned_fixed_params(cx, d, f);
+        super::finish::soft_args(cx, d, f);
+        super::finish::frozen_bindings(cx, f);
+        sync_params(cx, d, f);
+        false
+    });
 }
 
 /// [`fixpoint`], and by units again for the bodies that call a std function it made change what
 /// it is given (`super::std_callers`), until there is no more of them.
-fn settle(
+pub(super) fn settle(
     cx: &mut Ctx,
     fns: &[DefId],
     dispatch: &super::mutation::Dispatch,
@@ -561,48 +581,55 @@ pub(super) fn kept_by_share(
 /// Does `f` share its borrowed parameter `param` (`share(p)`), directly or by
 /// passing it on to a borrowed parameter of a function that does? (`seen`: the functions and
 /// parameters already followed.)
-fn shares_param(
-    cx: &mut Ctx,
-    f: DefId,
-    param: usize,
-    seen: &mut FxHashSet<(DefId, usize)>,
-) -> bool {
+fn shares_param(cx: &Ctx, f: DefId, param: usize, seen: &mut FxHashSet<(DefId, usize)>) -> bool {
     if !seen.insert((f, param)) {
         return false;
     }
-    let mut next = Vec::new();
+    let (mut shares, mut next) = (false, Vec::new());
+    param_shares(cx, f, &mut |k, to| match to {
+        _ if k != param => {}
+        None => shares = true,
+        Some(on) => next.push(on),
+    });
+    shares || next.into_iter().any(|(g, i)| shares_param(cx, g, i, seen))
+}
+
+/// Calls `on` with each parameter of `f` that its body shares (`None`), or passes on to a borrowed
+/// parameter of a function (that and the parameter's index).
+pub(super) fn param_shares(cx: &Ctx, f: DefId, on: &mut dyn FnMut(usize, Option<(DefId, usize)>)) {
     // Read in place: `f` may be a finished unit's function (std's, in a check by units).
-    let shares = (|| {
-        let cx: &Ctx = cx;
-        let Some(Def::Fn(def)) = cx.defs.get(f.0 as usize).and_then(|d| d.as_ref()) else {
-            return false;
-        };
-        let Some(local) = def.params.get(param).map(|p| p.local) else {
-            return false;
-        };
-        let is_param = |a: &Expr| matches!(a.kind, E::Local(l, _) if l == local);
-        let mut shares = false;
-        crate::visit_ref::exprs(&def.body.block, &mut |x: &Expr| match &x.kind {
-            E::Call {
-                callee: Callee::Intrinsic(Intrinsic::Share),
-                args,
-            } => shares |= args.first().is_some_and(is_param),
-            E::Call { callee, args } => {
-                let target = super::patch::call_target(cx, callee, args);
-                if let Some(super::patch::Target::Fn(g)) = target {
-                    let modes = super::patch::modes_of(cx, g);
-                    for (i, a) in args.iter().enumerate() {
-                        if is_param(a) && modes.get(i) == Some(&PassMode::Borrow) {
-                            next.push((g, i));
-                        }
-                    }
+    let Some(Def::Fn(def)) = cx.defs.get(f.0 as usize).and_then(|d| d.as_ref()) else {
+        return;
+    };
+    let param = |a: &Expr| match a.kind {
+        E::Local(l, _) => def.params.iter().position(|p| p.local == l),
+        _ => None,
+    };
+    crate::visit_ref::exprs(&def.body.block, &mut |x: &Expr| match &x.kind {
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Share),
+            args,
+        } => {
+            if let Some(k) = args.first().and_then(param) {
+                on(k, None);
+            }
+        }
+        E::Call { callee, args } => {
+            let target = super::patch::call_target(cx, callee, args);
+            let Some(super::patch::Target::Fn(g)) = target else {
+                return;
+            };
+            let mut modes = None;
+            for (i, a) in args.iter().enumerate() {
+                let Some(k) = param(a) else { continue };
+                let modes = modes.get_or_insert_with(|| super::patch::modes_of(cx, g));
+                if modes.get(i) == Some(&PassMode::Borrow) {
+                    on(k, Some((g, i)));
                 }
             }
-            _ => {}
-        });
-        shares
-    })();
-    shares || next.into_iter().any(|(g, i)| shares_param(cx, g, i, seen))
+        }
+        _ => {}
+    });
 }
 
 fn current_mode(e: &Expr) -> Option<UseMode> {
