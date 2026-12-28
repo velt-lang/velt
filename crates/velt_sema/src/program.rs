@@ -111,6 +111,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         impls,
         anon_shapes,
         union_shapes,
+        union_templates,
         counted_objects,
         assigned_objects,
         unset_fields,
@@ -194,6 +195,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("impls", one(impls)),
         ("anon_shapes", set(anon_shapes)),
         ("union_shapes", set(union_shapes)),
+        ("union_templates", set(union_templates)),
         ("counted_objects", one(counted_objects)),
         ("assigned_objects", set(assigned_objects)),
         ("unset_fields", set(unset_fields)),
@@ -286,6 +288,7 @@ fn build(
     unchecked.extend(body::lazy_std::unasked_tag_text(&mut cx));
     let built = cx.info.len();
     let hooks_demanded = body::lazy_std::hooks_demanded(&mut cx);
+    let union_templates = cx.union_templates();
     finalize::build_late_adts(&mut cx, built);
     layout_merge::merge(&mut cx);
     // Nothing lowers a check's program: the std definitions it never read stay unread.
@@ -424,6 +427,7 @@ fn build(
         // The HIR contract keeps std maps; the checker builds Fx maps.
         anon_shapes: anon_shapes.into_iter().collect(),
         union_shapes: union_shapes.into_iter().collect(),
+        union_templates: union_templates.into_iter().collect(),
         counted_objects,
         assigned_objects: assigned_objects.into_iter().collect(),
         unset_fields: unset_fields.into_iter().collect(),
