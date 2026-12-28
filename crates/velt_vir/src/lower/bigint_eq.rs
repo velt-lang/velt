@@ -15,12 +15,16 @@ use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
 const BIGINT: &str = velt_common::std_item!(math_bigint, "BigInt");
 
 impl Cx<'_> {
+    pub(super) fn is_bigint_type(&self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.raw_kind(t) else {
+            return false;
+        };
+        matches!(self.hir.def(*d), hir::Def::Adt(a) if a.name == BIGINT)
+    }
+
     /// Records, when a pass ends, that the program can hold a bigint as `any`.
     pub(super) fn note_any_bigint(&mut self) {
-        let held = (self.facts.dyn_types.iter()).any(|t| match self.raw_kind(*t) {
-            TyKind::Adt(d, _) => matches!(self.hir.def(*d), hir::Def::Adt(a) if a.name == BIGINT),
-            _ => false,
-        });
+        let held = self.facts.dyn_types.iter().any(|t| self.is_bigint_type(*t));
         if held {
             self.note_std_use(ANY_BIGINT);
         }
@@ -30,10 +34,7 @@ impl Cx<'_> {
 impl FnLower<'_, '_> {
     /// Is the concrete type `t` velt/math's `BigInt`?
     pub(super) fn is_bigint(&self, t: TyId) -> bool {
-        let TyKind::Adt(d, _) = self.cx.kind(t) else {
-            return false;
-        };
-        matches!(self.cx.hir.def(d), hir::Def::Adt(a) if a.name == BIGINT)
+        self.cx.is_bigint_type(t)
     }
 
     /// In `typeof` of an `any` whose tag is an object's (any.rs): when the program holds bigints

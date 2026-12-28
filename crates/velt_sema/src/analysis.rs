@@ -23,10 +23,15 @@ pub(crate) fn analyze(
     // reload checks edited bodies again from here and runs the rest (`reanalyze`), the
     // generated code's check only when the edit demands other instances of it.
     if cx.body_records.is_some() {
+        // Before the point that is kept: the edited bodies are checked with its answer.
+        timings::pass("views: early", || crate::view_refusal::early::decide(cx));
         before_generated(cx);
         generated_phase(cx);
         // What the phase demanded last; nothing when it had no generated code to check.
         cx.for_reload.kept_demand = cx.gen.binding.last_found.clone();
+        // A body edit starts from this copy. Give lowering's union templates their
+        // definitions now so a new closure cannot take one of their numbers.
+        cx.union_templates();
         kept::stash(cx);
         analyze_after_phase(cx);
     } else {
