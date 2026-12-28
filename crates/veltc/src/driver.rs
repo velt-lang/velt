@@ -424,7 +424,7 @@ fn compile_to_vir_linking(
     let rounds = units_pay::Rounds::count(sess, opts, &scope, &loaded);
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
     if let Some(rounds) = rounds {
-        rounds.note(opts, true);
+        rounds.note(sess, opts, true);
     }
     let mut refused = None;
     let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));
