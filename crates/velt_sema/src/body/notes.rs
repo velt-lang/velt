@@ -164,6 +164,7 @@ lists! {
     write_sites: (DefId, velt_common::Span) = iface_writes.write_sites;
     setterless: (u32, Option<(velt_common::Span, String)>) = iface_writes.setterless;
     closures: DefId = closure_defs;
+    asked: crate::asked_facts::Asked = asked_facts;
     this_calls: crate::ctor_reads::ThisCall = ctor_this_calls;
     key_orders: (DefId, Vec<u32>) = key_orders;
     literal_orders: (velt_common::Span, Vec<u32>) = literal_orders;
@@ -400,6 +401,12 @@ impl Node {
     /// How long the lists it is written out as are.
     pub(super) fn len(&self) -> Lens {
         (self.children.iter()).fold(self.noted.lens(), |n, c| n.plus(c.len()))
+    }
+
+    /// Did it, or anything checked meanwhile, ask something (`Ctx::asked_facts`)?
+    pub(super) fn asks(&self) -> bool {
+        let own = |l: &Lists| !l.asked.is_empty();
+        self.noted.0.as_ref().is_some_and(|l| own(l)) || self.children.iter().any(Node::asks)
     }
 
     /// `f` of it and all in it, in the order they were done.

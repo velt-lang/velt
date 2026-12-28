@@ -332,9 +332,9 @@ impl Ctx<'_> {
 
 impl<'m> Ctx<'m> {
     /// Does this check load the std modules it demands? So does a kept check's reload, which has them
-    /// loaded or refuses (`std_missed`): a body checked again takes the way its first check took.
+    /// loaded or refuses (`Again::std_missed`): a body checked again takes the way its first check took.
     pub(crate) fn loads_std(&self) -> bool {
-        self.loads.is_some() || self.body_records.is_some()
+        self.loads.is_some() || self.for_reload.keeps
     }
 
     /// A hook of std module `path` is needed: add the module to the check unless it is loaded.
@@ -355,7 +355,7 @@ impl<'m> Ctx<'m> {
             return;
         }
         let Some(loads) = self.loads else {
-            self.std_missed = true;
+            self.again.std_missed = true;
             return;
         };
         let Some(batch) = loads.serve(path) else {

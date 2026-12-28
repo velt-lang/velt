@@ -69,7 +69,7 @@ pub(in crate::body) fn no_orphans(cx: &mut Ctx, d: DefId, refs: &[DefId]) {
     let gone = |r: &&DefId| {
         cx.rec.orphans.contains(r) && crate::body::lazy_std::stub_hook(cx, **r).is_none()
     };
-    let reload = cx.body_records.is_some();
+    let reload = cx.for_reload.keeps || cx.again.asking;
     if !(cfg!(debug_assertions) || reload) || cx.rec.orphans.is_empty() {
         return;
     }

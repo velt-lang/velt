@@ -239,8 +239,7 @@ fn check_renaming(
         std_known::install(cx, loads, opts, (input, brands, global_ns, found));
         generating::install(cx, gen, generator.as_ref());
         cx.stack_budget = stack_budget;
-        // A check that keeps itself records its bodies, for the kept check to check them again.
-        cx.body_records = kept::wanted(input).then(Default::default);
+        cx.for_reload.keeps = kept::wanted(input);
         cx.for_reload.source_facts = facts.clone();
         cx.for_reload.answers = answers.clone();
         rewritten.install(cx, std_facts.as_ref());
@@ -398,6 +397,12 @@ fn check_renaming(
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
         }
         let cx_root = cx.root;
+        // The bodies' checks, for a kept check to do them again, and for `asked_facts`. (Not those of
+        // a unit, which other checks start from.)
+        let records = cx.for_reload.keeps || !cx.makes_unit();
+        cx.body_records = records.then(Default::default);
+        cx.asked_facts.clear();
+        cx.again.throws_read.clear();
         cx.views_early = view_refusal::early::Early::after(found_views.take());
         #[cfg(test)]
         units::codec::hook::assume_facts(&mut cx);
