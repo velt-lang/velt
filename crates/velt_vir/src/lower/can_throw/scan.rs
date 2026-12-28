@@ -68,6 +68,8 @@ pub(super) struct Scan<'p, 'v> {
     pub ctor: bool,
     /// Does it ask for an accessor as a function (`Intrinsic::AnyAccessor`)?
     pub asks_accessors: bool,
+    /// Is it a function of std whose assertions never fail, as it says that it throws nothing?
+    pub sure: bool,
     /// Does it make a proxy, and one whose handler std writes ([`handler_by_std`])?
     pub makes_proxy: Option<bool>,
     /// The body's variables, where it is a function's.
@@ -123,6 +125,7 @@ impl<'p> Scan<'p, '_> {
             traps: false,
             ctor: false,
             asks_accessors: false,
+            sure: false,
             makes_proxy: None,
             locals: &[],
             loose_eq: None,
@@ -631,7 +634,8 @@ impl<'p> Scan<'p, '_> {
             Callee::Intrinsic(I::KeyRead | I::KeyWrite) => self.source(Source::Always),
             // A type assertion or a conversion that failed is a `TypeError`.
             Callee::Intrinsic(I::Panic)
-                if matches!(args, [Expr { kind: E::Lit(velt_sema::hir::Lit::Str(s)), .. }]
+                if !self.sure
+                    && matches!(args, [Expr { kind: E::Lit(velt_sema::hir::Lit::Str(s)), .. }]
                     if velt_sema::hir::failed_conversion(s).or(velt_sema::hir::failed_assertion(s)).is_some()) =>
             {
                 self.source(Source::Always);

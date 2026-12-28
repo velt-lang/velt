@@ -295,3 +295,26 @@ try { for (const f of fs) { console.log(f(1)); } } catch (e) { console.log(Strin
         assert_eq!(has, looks, "VELT_CAN_THROW={how}");
     }
 }
+
+/// std's `vec3f` and `vec4f` tell their overloads apart with casts that never fail: neither may throw,
+/// in a program whose getters may too, so that a vector comes back in a register. As ones that may,
+/// they made functions of plain arithmetic run two thirds more instructions.
+#[test]
+fn a_vector_comes_back_in_a_register_where_getters_may_throw() {
+    let src = "import { vec2f, vec3f, vec4f } from \"velt/gpu\";
+class Odd { get value(): number { if (process.argv.length > 90) { throw new Error(\"no\"); } return 1; } }
+function read(x: any): number { return x.value; }
+function main() {
+  const n = process.argv.length as f32;
+  try { console.log(read(new Odd())); } catch (e) { console.log(\"caught\"); }
+  console.log(vec3f(n, 1, 2), vec3f(vec2f(n, 1), 2), vec4f(n, 1, 2, 3), vec4f(vec3f(n, 1, 2), 3));
+}
+";
+    let vir = vir(src, &["build", "main.velt", "--emit", "vir"]);
+    for name in ["P5vec3fN5vec3f", "P5vec4fN5vec4f"] {
+        let line = (vir.lines())
+            .find(|l| l.starts_with("fn#") && l.contains(name))
+            .unwrap_or_else(|| panic!("no function {name}"));
+        assert!(line.contains("-> v128"), "{line}");
+    }
+}

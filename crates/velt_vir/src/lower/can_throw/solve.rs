@@ -208,10 +208,12 @@ impl<'p, 't> Solver<'p, 't> {
                         .then(|| f.name.split("::").next())
                         .flatten()
                         .is_some_and(velt_common::std_hooks::prebuilt::entry_module);
+                    let sure = is_std(&f.name) && !self.says_throws(f) && !missed.contains(&d);
                     let mut raw = vec![];
                     let mut found = self.body(Node::Fn(d), |w| {
                         w.traps = traps;
                         w.ctor = ctor;
+                        w.sure = sure;
                         w.locals = &f.body.locals;
                         if let Some(k) = &mut w.walked {
                             k.reject = reject_param(p, f);
@@ -257,8 +259,7 @@ impl<'p, 't> Solver<'p, 't> {
                         // velt_sema says of some of std's functions that what they do with an
                         // `any` throws nothing: it throws what code of the program throws that
                         // it runs. (Not of one an earlier pass found to throw.)
-                        let says = self.says_throws(f) || missed.contains(&d);
-                        if !says && is_std(&f.name) {
+                        if sure {
                             for s in &mut found {
                                 if matches!(s, Source::Always) {
                                     *s = Source::Getter;
