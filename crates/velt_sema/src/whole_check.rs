@@ -543,7 +543,7 @@ fn check_renaming(
         stage.set(units::Stage::App);
     }
     units::take_late_errors();
-    let (mut cx, entry, generated) = match rounds::run(
+    let (cx, entry, generated) = match rounds::run(
         &new_cx,
         &doubt,
         &assumed,
@@ -566,12 +566,7 @@ fn check_renaming(
         }
     }
     // Not with std as a unit of its own: a kept check reloads over the load's module order.
-    let kept = (kept::wanted(input) && order.is_none()).then(|| {
-        // Keep lowering's union templates with the checked definitions. Otherwise a
-        // closure added on reload takes a template's number before HIR is built.
-        cx.union_templates();
-        kept::detach(cx.clone())
-    });
+    let kept = (kept::wanted(input) && order.is_none()).then(|| kept::detach(cx.clone()));
     let checked = (modules.as_ptr(), modules.len());
     let wanted = class_views::wanted(&cx);
     let (program, diags) = program::build_checked(cx, entry, generated, opts.ends);
