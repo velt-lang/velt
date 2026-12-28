@@ -361,7 +361,8 @@ impl Ctx<'_> {
     pub(crate) fn freezes_objects(&self) -> bool {
         self.ask(Question::Freezes);
         let known = !self.objects.frozen_keys.is_empty();
-        self.again.freezes_asked
+        self.again
+            .freezes_asked
             .set(self.again.freezes_asked.get() || !known && self.may_find_frozen());
         known
     }

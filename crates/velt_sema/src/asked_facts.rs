@@ -37,6 +37,9 @@ pub(crate) enum Asked {
     Freezes,
     /// Or arrays?
     FreezesArrays,
+    /// Does a write to a record count what the object it may be a view of refuses
+    /// (`crate::throws::record_views`)?
+    RecordRefusals,
 }
 
 /// Bodies checked again, and what that needs to know of the check so far.
@@ -59,6 +62,8 @@ pub(crate) struct Again {
     pub freezes_asked: Cell<bool>,
     /// Does the program's own source name `Object.freeze` or `Object.isFrozen`, once asked?
     pub freezes_written: OnceCell<bool>,
+    /// The writes to records count what a view's object refuses (`Ctx::record_refusals_early`).
+    pub refusals: bool,
 }
 
 /// Once the bodies are checked, before anything reads what they were told (module docs).
@@ -70,7 +75,8 @@ pub(crate) fn decide(cx: &mut Ctx) {
     let frozen = crate::timings::pass("asked early: freezable types", || {
         crate::freezable::found_early(cx)
     });
-    if families.is_empty() && frozen.is_empty() {
+    let refusals = cx.record_refusals_early();
+    if families.is_empty() && frozen.is_empty() && !refusals {
         return;
     }
     let (none, no_arrays) = (!cx.freezes_objects(), !cx.freezes_arrays());
@@ -81,13 +87,19 @@ pub(crate) fn decide(cx: &mut Ctx) {
         Asked::Frozen(k) => frozen.contains(k) || frozen.contains(&crate::freezable::peer(k)),
         Asked::Freezes => none && !frozen.is_empty(),
         Asked::FreezesArrays => no_arrays && arrays,
+        Asked::RecordRefusals => refusals,
     };
     let bodies = crate::body::recheck::askers(cx, asked);
     crate::timings::mark("mark: bodies that asked checked again");
     crate::timings::say(|| {
         let (v, f) = (families.len(), frozen.len());
         let n = bodies.as_ref().map_or(0, Vec::len);
-        format!("asked too early: {n} bodies checked again, for {v} union views and {f} freezable types")
+        let r = if refusals {
+            ", and what records refuse"
+        } else {
+            ""
+        };
+        format!("asked too early: {n} bodies checked again, for {v} union views and {f} freezable types{r}")
     });
     cx.assume_families(families);
     crate::freezable::assume_more(cx, frozen);

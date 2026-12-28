@@ -119,7 +119,10 @@ impl Ctx<'_> {
     pub(crate) fn may_find_frozen(&self) -> bool {
         self.body_records.is_some()
             && !self.for_reload.keeps
-            && *self.again.freezes_written.get_or_init(|| freezes_written(self))
+            && *self
+                .again
+                .freezes_written
+                .get_or_init(|| freezes_written(self))
     }
 
     /// The key of object type `d` that stays the same from round to round (a `DefId` of an
