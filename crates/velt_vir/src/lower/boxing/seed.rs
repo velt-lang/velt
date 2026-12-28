@@ -216,6 +216,9 @@ const ARRAY_VIEWS: usize = 4;
 /// And of the tuples that may be views.
 const TUPLE_VIEWS: usize = 10;
 
+/// And the records.
+const RECORD_VIEWS: usize = 8;
+
 /// Which of [`CountedSeed::defs`] are the cycle-capable class hierarchies.
 const CYCLE_CAPABLE: usize = 4;
 
@@ -600,7 +603,7 @@ impl Cx<'_> {
         b.lock_values.extend(t(5, Holds::Any));
         b.lock_boxes.extend(t(6, Holds::Boxed));
         b.set_fns.extend(t(7, Holds::Object));
-        b.record_views.extend(t(8, Holds::Record));
+        b.record_views.extend(t(RECORD_VIEWS, Holds::Record));
         b.frozen_arrays.extend(t(9, Holds::Array));
         b.tuple_views.extend(t(TUPLE_VIEWS, Holds::Tuple));
         b.record_shaped.extend(t(11, Holds::Record));

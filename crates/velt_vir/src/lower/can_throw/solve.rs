@@ -11,7 +11,7 @@ use super::super::array_view_ops::STABLE_SORT;
 use super::promises::Walked;
 use super::settlers::{reject_param, Makers};
 use super::types::{alike, fill, Binds};
-pub(super) use super::which::{is_std, quiet_call, slot_class};
+pub(super) use super::which::{firsts, is_std, quiet_call, slot_class};
 use super::{may_throw, scan, texts, CanThrow, Closures, Made, Source, Standing, Viewed, CHAIN};
 
 /// How many function types a generic function may throw by; one with more throws.
@@ -58,6 +58,8 @@ pub(super) struct Solver<'p, 't> {
     made: Vec<(TyId, DefId, Option<Vec<TyId>>)>,
     /// The generator functions, with the type of what each gives.
     generated: Vec<(TyId, DefId)>,
+    /// The generated functions, of which each instance has its own answer (generated.rs).
+    instances: FxHashSet<DefId>,
     /// The class of generators.
     generators: Option<DefId>,
     /// The types of views of objects with accessors, and what those throw.
@@ -69,9 +71,11 @@ pub(super) struct Solver<'p, 't> {
     /// The closure a callee is known to hold (known_calls.rs).
     known: Option<Closures<'t>>,
     /// May an operation on a proxy throw?
-    traps: bool,
+    pub(super) traps: bool,
     /// The array types whose values may be views (`Scan::arrays`).
-    viewed: Viewed,
+    pub(super) viewed: Viewed,
+    /// The record types whose values may be views (record_views.rs).
+    pub(super) records: Viewed,
     /// Do instances of one shape share a body in this build (shape/mod.rs)?
     pub(super) shapes: bool,
     /// Does the program have std's `Proxy`?
@@ -110,6 +114,7 @@ impl<'p, 't> Solver<'p, 't> {
             by: FxHashMap::default(),
             made: vec![],
             generated: vec![],
+            instances: FxHashSet::default(),
             generators: (0..p.defs.len() as u32)
                 .map(DefId)
                 .find(|&d| super::is_generator(p, d)),
@@ -125,6 +130,7 @@ impl<'p, 't> Solver<'p, 't> {
                 .map(|i| DefId(i as u32)),
             traps: false,
             viewed: standing.arrays.clone(),
+            records: standing.records.clone(),
             shapes: false,
             proxies: (p.defs.iter())
                 .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
@@ -252,8 +258,12 @@ impl<'p, 't> Solver<'p, 't> {
                         }
                         // (One body is every instance's of a shape: shape/mod.rs.)
                         if self.shapes && super::super::shape::shares(&f.name) {
-                            for s in found.iter_mut().filter(|s| matches!(s, Source::Viewed(_))) {
-                                *s = Source::Getter;
+                            for s in &mut found {
+                                match s {
+                                    Source::Viewed(_) => *s = Source::Getter,
+                                    Source::Refused(_) => *s = Source::Always,
+                                    _ => {}
+                                }
                             }
                         }
                         self.sources.push((Node::Fn(d), found));
@@ -303,8 +313,10 @@ impl<'p, 't> Solver<'p, 't> {
             }
         }
         for (&(d, _), &made) in &p.generated {
-            self.same(Node::Fn(d), Node::Fn(made));
+            // (Of one that is made a value or fills a slot: any of its instances.)
+            self.edge(Node::Fn(made), Node::Fn(d));
             self.fixed.extend([d, made]);
+            self.instances.insert(d);
         }
     }
 
@@ -337,6 +349,7 @@ impl<'p, 't> Solver<'p, 't> {
         w.loose_eq = self.loose_eq;
         w.known = self.known.filter(|_| self.p.types.one_error.is_some());
         w.arrays = self.traps.then_some(&self.viewed);
+        w.records = Some(&self.records);
         w.walked = (self.p.types.one_error.is_some()).then(|| Walked {
             makers: self.makers,
             ..Walked::default()
@@ -485,8 +498,12 @@ impl<'p, 't> Solver<'p, 't> {
             Source::Value(t) | Source::Viewed(t) => return vec![*t],
             // Asked for as a pointer to it, which is no value that throws.
             Source::TextOf(t) => return vec![self.types.intern(TyKind::Ptr(*t))],
+            Source::Refused(t) => return vec![self.types.intern(TyKind::Shared(*t))],
             Source::Fn(d, targs) => match self.out.closures.get(d) {
                 Some(&t) => return vec![self.filled(t, *d, targs)],
+                None if self.instances.contains(d) => {
+                    return vec![self.types.intern(TyKind::Dyn(*d, targs.clone()))]
+                }
                 None => (Node::Fn(*d), targs),
             },
             Source::Known(d) => return self.by.get(&Node::Fn(*d)).cloned().unwrap_or_default(),
@@ -622,6 +639,7 @@ impl<'p, 't> Solver<'p, 't> {
                 match s {
                     Source::Always => self.yes(n),
                     Source::Fn(d, _) if self.out.closures.contains_key(d) => {}
+                    Source::Fn(d, _) if self.instances.contains(d) => {}
                     Source::Fn(d, _) | Source::Known(d) => self.edge(Node::Fn(*d), n),
                     // A method called on a proxy may give another promise than its own.
                     Source::Body(d) if self.proxied(*d) => self.yes(n),
@@ -631,7 +649,10 @@ impl<'p, 't> Solver<'p, 't> {
                     Source::Text => self.edge(Node::Text, n),
                     Source::Slot(d, s) => self.edge(Node::Slot(*d, *s), n),
                     Source::Inits(d, _) => self.edge(Node::Inits(*d), n),
-                    Source::Value(_) | Source::Viewed(_) | Source::TextOf(_) => {}
+                    Source::Value(_)
+                    | Source::Viewed(_)
+                    | Source::TextOf(_)
+                    | Source::Refused(_) => {}
                 }
                 for t in self.values_of(s) {
                     // What it throws by its type parameters is asked per instance.
@@ -652,26 +673,8 @@ impl<'p, 't> Solver<'p, 't> {
         if !self.values.insert(t) {
             return;
         }
-        match *self.types.kind(t) {
-            TyKind::Array(_) => {
-                if self.traps && self.viewed.may(self.p, self.types, t) {
-                    self.edge(Node::Getter, Node::Value(t));
-                }
-                return;
-            }
-            TyKind::Ptr(x) => {
-                if texts::refused(self.p, self.types, x) {
-                    self.yes(Node::Value(t));
-                }
-                if texts::by_object(self.p, self.types, x) {
-                    self.edge(Node::Text, Node::Value(t));
-                }
-                if self.traps && texts::by_view(self.p, self.types, x, &self.viewed) {
-                    self.edge(Node::Getter, Node::Value(t));
-                }
-                return;
-            }
-            _ => {}
+        if self.question(t) {
+            return;
         }
         // What `throw(e)` of a generator gives it comes back out of it.
         let given = self.p.generator_throw && matches!(self.types.kind(t), TyKind::Adt(..));
@@ -737,6 +740,7 @@ impl<'p, 't> Solver<'p, 't> {
         }
         self.finish_traps();
         self.out.arrays = self.traps && self.yes.contains(&Node::Getter);
+        self.out.records = !self.records.is_empty() && self.yes.contains(&Node::Getter);
         self.out.texts = self.yes.contains(&Node::Text);
         for d in self.out.plain.clone() {
             self.yes.remove(&Node::Fn(d));
@@ -776,12 +780,6 @@ impl<'p, 't> Solver<'p, 't> {
         self.out.held = self.yes.contains(&Node::Held);
         self.out
     }
-}
-
-/// What the fields of `a` begin with.
-fn firsts(a: &hir::AdtDef) -> impl Iterator<Item = &hir::Expr> {
-    (a.fields.iter().filter_map(|f| f.default.as_ref()))
-        .chain(a.inherited_inits.iter().map(|i| &i.init))
 }
 
 /// Whether a key in a map is a deleted one's (std/lang/map/gone.velt).

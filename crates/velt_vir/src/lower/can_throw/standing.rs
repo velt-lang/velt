@@ -24,6 +24,8 @@ pub(in crate::lower) struct Standing {
     pub shapes: BTreeSet<Vec<String>>,
     /// The arrays that may be views.
     pub arrays: Viewed,
+    /// The records that may be views.
+    pub records: Viewed,
 }
 
 fn shape(a: &hir::AdtDef) -> Vec<String> {
@@ -63,6 +65,14 @@ pub(super) fn constructs(p: &Program, d: DefId, f: &hir::FnDef) -> bool {
     })
 }
 
+impl CanThrow {
+    /// Would `s` have given other answers than what this was found by? (Of a program in which no
+    /// trap throws only the records say anything.)
+    fn found_by_another(&self, s: &Standing) -> bool {
+        self.standing.records != s.records || self.runs_traps && self.standing != *s
+    }
+}
+
 impl Cx<'_> {
     /// The names of the fields of the object types `types`.
     pub(in crate::lower) fn field_names_of<'a>(
@@ -89,10 +99,15 @@ impl Cx<'_> {
         if b.tuple_views.all(o).next().is_some() {
             arrays.note_tuple();
         }
+        let mut records = Viewed::default();
+        for v in (b.record_views.all(o)).filter_map(|&t| self.view_record_value(t)) {
+            records.note_of(&self.types, v);
+        }
         Standing {
             roots: b.proxy_roots.all(o).copied().collect(),
             shapes: self.field_names_of(b.proxy_types.all(o)),
             arrays,
+            records,
         }
     }
 
@@ -100,8 +115,10 @@ impl Cx<'_> {
     /// proxy may stand in for? One that started from a seed goes by what the seed says of them
     /// ([`Self::take_can_throw`]), which may miss one: its text leaves out a name with a line break.
     pub(in crate::lower) fn stands_otherwise(&self, b: &Boxing) -> bool {
-        (self.can_throw.as_ref())
-            .is_some_and(|c| c.runs_traps && c.standing != self.standing_of(b, record::between()))
+        let Some(c) = &self.can_throw else {
+            return false;
+        };
+        c.found_by_another(&self.standing_of(b, record::between()))
     }
 
     /// Takes over the answers `c` of the pass before, unless it found more that a proxy may stand
@@ -112,6 +129,6 @@ impl Cx<'_> {
         seeded: Option<Standing>,
     ) {
         self.standing = seeded.unwrap_or_else(|| self.standing_of(&self.boxing, record::between()));
-        self.can_throw = c.filter(|c| !c.runs_traps || c.standing == self.standing);
+        self.can_throw = c.filter(|c| !c.found_by_another(&self.standing));
     }
 }

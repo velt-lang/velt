@@ -1,6 +1,6 @@
 //! Which definitions what throws is asked of in a way of their own.
 
-use velt_sema::hir::{Def, DefId, Program, TyKind};
+use velt_sema::hir::{self, Def, DefId, Program, TyKind};
 
 /// Does a call of `d` throw nothing by itself: is it a generator, whose errors come out of its
 /// steps, or an async function, whose errors are its promise's?
@@ -27,4 +27,10 @@ pub(super) fn slot_class(p: &Program, d: DefId, slot: u32) -> DefId {
 pub(super) fn is_std(name: &str) -> bool {
     (name.strip_prefix("<generated>/").unwrap_or(name))
         .starts_with(velt_common::std_modules::CANONICAL_PREFIX)
+}
+
+/// What the fields of `a` begin with.
+pub(super) fn firsts(a: &hir::AdtDef) -> impl Iterator<Item = &hir::Expr> {
+    (a.fields.iter().filter_map(|f| f.default.as_ref()))
+        .chain(a.inherited_inits.iter().map(|i| &i.init))
 }

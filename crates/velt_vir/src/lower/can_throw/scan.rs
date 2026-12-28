@@ -12,7 +12,9 @@ use super::super::frame_envs::children;
 use super::super::proxy_typed::{own_slots, private_name};
 use super::promises::Walked;
 use super::types::viewable;
-use super::{texts, Closures, Source, Viewed};
+use super::{record_views, texts, Closures, Source, Viewed};
+
+mod marks;
 
 /// The types views have (`Program::object_views`), each with the accessors of the objects they are
 /// views of: `None` for one at a type known only per instantiation.
@@ -68,6 +70,8 @@ pub(super) struct Scan<'p, 'v> {
     pub arrays: Option<&'v Viewed>,
     /// The closure a callee is known to hold, where that says what the call throws.
     pub known: Option<Closures<'v>>,
+    /// The record types whose values may be views (record_views.rs); `None`: any may.
+    pub records: Option<&'v Viewed>,
     pub found: Vec<Source>,
     /// The named functions made values, and the closures, each with the value's type.
     pub made: Vec<(DefId, Vec<TyId>, TyId)>,
@@ -108,6 +112,7 @@ impl<'p> Scan<'p, '_> {
             loose_eq: None,
             arrays: None,
             known: None,
+            records: None,
             found: vec![],
             made: vec![],
             closures: vec![],
@@ -207,7 +212,9 @@ impl<'p> Scan<'p, '_> {
             S::Expr(e) => self.value(e),
             S::If { cond, then, els } => {
                 self.value(cond);
-                self.block(then);
+                if !self.never_extended(cond) {
+                    self.block(then);
+                }
                 if let Some(b) = els {
                     self.block(b);
                 }
@@ -275,7 +282,8 @@ impl<'p> Scan<'p, '_> {
         // (velt_sema marks a field's read in a program that makes a proxy, whatever the type.)
         let trapless = self.trapless(e) || self.wraps_read(e);
         if self.p.throwing_ops.contains(&e.span) && !trapless {
-            self.source(Source::Always);
+            let of = self.record_marked(e).unwrap_or(Source::Always);
+            self.source(of);
         }
         if let Some(s) = self.viewed_array(e.ty) {
             self.source(s);
@@ -373,7 +381,9 @@ impl<'p> Scan<'p, '_> {
     fn trapless(&self, e: &Expr) -> bool {
         match &e.kind {
             E::Field { base, index, .. } => self.no_trap(base.ty, *index),
-            E::Call { callee, args } => self.method_no_trap(callee, args),
+            E::Call { callee, args } => {
+                self.method_no_trap(callee, args) || self.says_itself(callee, args)
+            }
             _ => false,
         }
     }
@@ -393,7 +403,8 @@ impl<'p> Scan<'p, '_> {
             return false;
         };
         let read = matches!(&x.kind, E::Field { .. })
-            || matches!(&x.kind, E::Call { callee, args } if self.method(callee, args).is_some());
+            || matches!(&x.kind, E::Call { callee, args }
+                if self.method(callee, args).is_some() || self.says_itself(callee, args));
         x.span == e.span && (read || self.wraps_read(x))
     }
 
@@ -574,9 +585,12 @@ impl<'p> Scan<'p, '_> {
             {
                 self.source(Source::Always);
             }
-            Callee::Intrinsic(I::RecordViewGet) => self.source(Source::Getter),
-            Callee::Intrinsic(I::RecordViewSet | I::RecordViewDelete) => {
-                self.source(Source::Always);
+            Callee::Intrinsic(i @ (I::RecordViewGet | I::RecordViewSet | I::RecordViewDelete)) => {
+                let of = args.first().map(|r| r.ty);
+                let throws = of.and_then(|t| record_views::source(self.p, self.records, *i, t));
+                if let Some(s) = throws {
+                    self.source(s);
+                }
             }
             Callee::Intrinsic(I::FnAddress | I::ExportedAddress | I::CFunctionOf) => {
                 for a in args {

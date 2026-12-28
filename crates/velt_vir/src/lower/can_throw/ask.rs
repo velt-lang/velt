@@ -5,7 +5,7 @@ use std::rc::Rc;
 use velt_common::Span;
 use velt_sema::hir::{DefId, TyId, TyKind};
 
-use super::CanThrow;
+use super::{generated, CanThrow};
 use crate::lower::glue::SlotKey;
 use crate::lower::record::{self, Overview};
 use crate::lower::{ice, Cx, FnLower, ThunkKind, Work};
@@ -292,6 +292,9 @@ impl Cx<'_> {
         if let Some(&t) = c.closures.get(&d) {
             return self.made_type_throws(t, targs);
         }
+        if let Some(yes) = self.generated_throws(d, targs) {
+            return yes;
+        }
         let by = c.by.get(&d).into_iter().flatten();
         c.throws(d) || by.into_iter().any(|&t| self.made_type_throws(t, targs))
     }
@@ -301,10 +304,20 @@ impl Cx<'_> {
         // The type is asked about, not used here: what may hold both nothings is for the function to
         // say whose code uses it, also where one it calls does (`(V | null)[]` of a record's order).
         let clashes = self.nothing_clashes.len();
+        if let Some((d, of)) = generated::instance(|d| self.hir.def(d), &self.types, t) {
+            let of: Vec<TyId> = of.to_vec().iter().map(|&t| self.subst(t, targs)).collect();
+            self.nothing_clashes.truncate(clashes);
+            return self.instance_throws(d, &of);
+        }
         let t = self.subst(t, targs);
         self.nothing_clashes.truncate(clashes);
         match self.kind(t) {
             TyKind::FnPtr { throws, .. } => self.error_ty(Some(throws)).is_some(),
+            // What an operation on a record does (record_views.rs).
+            TyKind::Shared(r) => self.any_view_of(r) && (self.value_throws(t) || self.lost_view(r)),
+            TyKind::Adt(..) if self.is_record(t) => {
+                self.any_view_of(t) && (self.value_throws(t) || self.lost_view(t))
+            }
             TyKind::Adt(_, args) if args.len() > 1 => {
                 self.error_ty(Some(args[1])).is_some() && self.value_throws(t)
             }
@@ -314,12 +327,13 @@ impl Cx<'_> {
         }
     }
 
-    /// May an array of the type `t` be a view by lowering's own set, and not by the one that what throws
+    /// May an array or a record of the type `t` be a view by lowering's own set, and not by the one that what throws
     /// was found by? The two are one (standing.rs), so this is a mistake there, and a silent one: no
     /// operation of velt_sema's says that such a read may throw, and its error would end the program as
     /// uncaught. Counted as throwing, whoever calls for it misses it aloud.
     fn lost_view(&mut self, t: TyId) -> bool {
-        let lost = self.array_view(t)
+        let viewed = self.array_view(t) || self.record_view(t);
+        let lost = viewed
             && record::answer("lost_view", t, |o| {
                 let p = self.hir.program(o);
                 (self.can_throw(o)).lost_view(p, &self.types, t)

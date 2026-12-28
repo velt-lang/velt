@@ -252,7 +252,7 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
 }
 
 /** Is `t` the prelude's `Error` or a class that extends it? */
-function isError(model: Model, t: Type): bool {
+export function isError(model: Model, t: Type): bool {
   if (t.kind != "class") {
     return false;
   }

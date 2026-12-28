@@ -160,3 +160,84 @@ fn a_field_no_trap_answers_for_throws_nothing() {
         assert!(!throws(name), "{name}");
     }
 }
+
+/// Sorts, callbacks and records in a program whose getter throws, read through an `any`; and `VIEW`.
+const BESIDE: &str = "class Late { get t(): number { if (Math.random() < 2) { throw new RangeError(\"late\"); } return 1; } }
+const late: any = new Late();
+const some = (x: any): any => Math.random() < 2 ? x : late;
+const held: any = some(new Map<string, number>([[\"a\", 1]]));
+const each: any = some(new Set([1]));
+const text: any = some(\"abc\");
+const fails = (v: any): any => { if (v !== 0) { throw new RangeError(\"given\"); } return v; };
+class World {
+  counts: Record<string, number> = {};
+  names: Record<string, string> = {};
+  least(a: number[]): number { a.sort((x, y) => x < y ? -1 : 1); return a[0]; }
+  sum(m: Map<string, number>): number { let n = 0; m.forEach((v) => { n += v; }); return n; }
+  sumOf(m: Set<number>): number { let n = 0; m.forEach((v) => { n += v; }); return n; }
+  places(s: string): number { return s.replaceAll(\"b\", (m, at) => m + at).length; }
+  count(k: string): number { put(this.counts, k, 1); return of(this.counts, k) ?? 0; }
+  name(k: string): number { put(this.names, k, k); return of(this.names, k)!.length; }
+}
+function put<V>(r: Record<string, V>, k: string, v: V): void { r[k] = v; }
+function of<V>(r: Record<string, V>, k: string): V | undefined { return r[k]; }
+const w = new World();
+VIEW
+try {
+  held.forEach(fails); each.forEach(fails); text.replace(\"b\", fails); text.replaceAll(\"b\", fails);
+  console.log(late.t, w.least([2, 1]), w.sum(new Map([[\"a\", 1]])), w.sumOf(new Set([1])), w.places(\"abc\"), w.count(\"a\"), w.name(\"b\"));
+} catch { console.log(\"caught\"); }
+";
+
+const METHODS: [&str; 6] = ["least", "sum", "sumOf", "places", "count", "name"];
+
+/// std gave `forEach` and `replace` a function of its own that throws what one held as `any` does, and
+/// the sort of a view was one for all arrays: each of these methods threw.
+#[test]
+fn what_an_any_runs_is_no_callback_of_the_program() {
+    let v = lower_src(&BESIDE.replace("VIEW", ""));
+    for name in METHODS {
+        assert!(!method_throws(&v, name), "{name}");
+    }
+}
+
+/// A sort may run a trap where an array of its type may be a view, and an operation on a record where
+/// one of its type may be.
+#[test]
+fn a_sort_and_a_record_throw_for_their_own_types() {
+    for (view, throws) in [
+        ("w.least(some([2, 1]) as number[]);", "least"),
+        (
+            "w.counts = some({ a: 1 }) as Record<string, number>;",
+            "count",
+        ),
+        (
+            "w.names = some({ a: \"b\" }) as Record<string, string>;",
+            "name",
+        ),
+    ] {
+        let v = lower_src(&BESIDE.replace("VIEW", view));
+        for name in METHODS {
+            assert_eq!(method_throws(&v, name), name == throws, "{name}, {view}");
+        }
+    }
+}
+
+/// A sort by a comparator that throws nothing keeps no note of where its elements came from.
+#[test]
+fn a_sort_that_cannot_throw_undoes_nothing() {
+    for (cmp, undone) in [
+        ("return a - b;", false),
+        (
+            "if (a > 4) { throw new RangeError(\"cmp\"); } return a - b;",
+            true,
+        ),
+    ] {
+        let v = lower_src(&format!(
+            "function cmp(a: number, b: number): number {{ {cmp} }}
+             try {{ console.log([3, 5, 1].sort(cmp)[0]); }} catch {{ console.log(\"caught\"); }}"
+        ));
+        let notes = |f: &vir::Function| f.symbol.contains("insertionUndone");
+        assert_eq!(v.funcs.iter().any(notes), undone, "{cmp}\n{v}");
+    }
+}

@@ -22,10 +22,13 @@
 
 mod array_views;
 mod ask;
+mod generated;
 mod held;
 #[cfg(test)]
 mod missing;
 mod promises;
+mod questions;
+mod record_views;
 mod scan;
 mod settlers;
 mod shapes;
@@ -45,6 +48,7 @@ use super::{known_calls::KnownCalls, whole::Whole};
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, Expr, Program, TyId, TyKind, TyTable};
 
+use record_views::Asked;
 use types::{alike, fill};
 
 pub(super) use array_views::Viewed;
@@ -82,12 +86,16 @@ enum Source {
     Value(TyId),
     /// An operation on an array of this type, whose elements are of a type parameter: where such
     /// an array may be a view of a proxy, it may run a trap (`Scan::arrays`).
+    /// Of a record of this type, a read, which may run an accessor.
     Viewed(TyId),
     /// Writing the text of a value of this type, a type parameter's in part (texts.rs).
     TextOf(TyId),
     /// A call of the closure by the name of a constant that holds it (known_calls.rs): what this one
     /// throws, not what a value of its type may.
     Known(DefId),
+    /// A write into a record of this type, or a `delete` from it, whose values are of a type
+    /// parameter: where such a record may be a view, its object may refuse it (record_views.rs).
+    Refused(TyId),
 }
 
 /// What closures the callees of calls are known to hold (known_calls.rs).
@@ -163,7 +171,9 @@ pub(super) struct CanThrow {
     runs_traps: bool,
     /// May an array that is a view throw (`Standing::arrays`)?
     arrays: bool,
-    /// The function types asked about so far, and the array types.
+    /// May a read of a record that is a view throw (`Standing::records`)?
+    records: bool,
+    /// The function types asked about so far, and the array and record types.
     values: RefCell<FxHashMap<TyId, bool>>,
 }
 
@@ -191,6 +201,7 @@ impl CanThrow {
             standing: _,
             runs_traps,
             arrays,
+            records,
             values: _,
         } = self;
         let made = |m: &[Made]| m.iter().map(|m| format!("{m:?}")).collect::<BTreeSet<_>>();
@@ -219,6 +230,7 @@ impl CanThrow {
             && *arrays == other.arrays
             && *by_name == other.by_name
             && (!arrays || self.standing.arrays == other.standing.arrays)
+            && (*records, &self.standing.records) == (other.records, &other.standing.records)
             && of_values(promises) == of_values(&other.promises)
             && made(&self.made) == made(&other.made)
     }
@@ -279,6 +291,16 @@ impl CanThrow {
             &TyKind::Ptr(x) => return self.text(p, types, x),
             _ => {}
         }
+        let viewed = &self.standing.records;
+        match record_views::asked(p, types, t) {
+            Some(Asked::Read(v)) => return self.records && viewed.may_have(p, types, v),
+            Some(Asked::Write(v)) => return viewed.may_have(p, types, v),
+            None => {}
+        }
+        if let Some((d, targs)) = generated::instance(|d| p.def(d), types, t) {
+            let of = generated::bodies(p, types, d, targs);
+            return of.into_iter().any(|b| self.throws(b));
+        }
         let given = p.generator_throw && matches!(types.kind(t), TyKind::Adt(..));
         if chain > CHAIN || given {
             return true;
@@ -302,9 +324,12 @@ impl CanThrow {
         })
     }
 
-    /// Is `t`, an array type lowering has views of, none by the set this was found by, where a view may
-    /// throw?
+    /// Is `t`, an array or record type lowering has views of, none by the set this was found by, where a
+    /// view may throw?
     fn lost_view(&self, p: &Program, types: &TyTable, t: TyId) -> bool {
+        if let Some(v) = record_views::record_value(|d| p.def(d), types, t) {
+            return !self.standing.records.may_have(p, types, v);
+        }
         self.arrays && !self.standing.arrays.may(p, types, t)
     }
 
@@ -353,6 +378,10 @@ impl CanThrow {
             (
                 "arrays that may be views",
                 (self.arrays, &self.standing.arrays) == (new.arrays, &new.standing.arrays),
+            ),
+            (
+                "records that may be views",
+                (self.records, &self.standing.records) == (new.records, &new.standing.records),
             ),
             ("a proxy's code", self.trapped == new.trapped),
             ("members of an `any`", self.held == new.held),
