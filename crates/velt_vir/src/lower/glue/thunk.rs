@@ -210,7 +210,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             _ => throws,
         };
         let abi = lw.cx.ret_abi(ret, own);
-        let out = abi.out.map(|_| {
+        let out = abi.out.map(|out| {
+            lw.cx.note_out(out);
             params.push(Ty::Ptr);
             lw.new_local(Ty::Ptr, Some("ret.out".into()))
         });

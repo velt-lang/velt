@@ -549,6 +549,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .cx
             .ret_abi(self.ret_ty.unwrap_or_else(|| ice("ret")), self.throws);
         if let Some(out) = abi.out {
+            self.cx.note_out(out);
             self.out_ptr = Some(self.new_local(Ty::Ptr, Some("ret.out".into())));
             params.push(Ty::Ptr);
             attrs.push(self.cx.out_ptr_attrs(out));
