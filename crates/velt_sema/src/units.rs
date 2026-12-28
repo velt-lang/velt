@@ -481,8 +481,14 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
         cx.unit_sums.trap_sites = cx.std_trap_sites();
     }
     if std::env::var_os("VELT_LB").is_some() {
-        for (w, l) in [("held", &cx.changes_held), ("lockfree", &cx.lock_free_callbacks), ("viewless", &cx.viewless_callbacks)] {
-            for d in l { eprintln!("SET {w} {}", cx.fn_info(*d).name); }
+        for (w, l) in [
+            ("held", &cx.changes_held),
+            ("lockfree", &cx.lock_free_callbacks),
+            ("viewless", &cx.viewless_callbacks),
+        ] {
+            for d in l {
+                eprintln!("SET {w} {}", cx.fn_info(*d).name);
+            }
         }
     }
     cx.unit_sums.any_seen = cx.object_impls.seen.clone();

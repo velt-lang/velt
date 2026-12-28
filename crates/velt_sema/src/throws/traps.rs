@@ -22,7 +22,11 @@ impl Ctx<'_> {
             .copied()
             .collect();
         out.sort_by_key(|(s, t)| (s.file.0, s.lo, t.0));
-        if std::env::var_os("VELT_LB").is_some() { for (s, t) in &out { eprintln!("TRAP {s:?} {}", self.display(*t)); } }
+        if std::env::var_os("VELT_LB").is_some() {
+            for (s, t) in &out {
+                eprintln!("TRAP {s:?} {}", self.display(*t));
+            }
+        }
         out
     }
 
@@ -33,7 +37,11 @@ impl Ctx<'_> {
     /// program existed, with the sites empty. So the app's fixpoint takes them in again and
     /// raises their error types (`units::raised`).
     pub(crate) fn std_trap_callers(&self) -> Vec<DefId> {
-        if self.units_stage != crate::units::Stage::App || self.unit_sums.trap_sites.is_empty() {
+        // A check that makes a unit has no program, nor its traps.
+        if self.units_stage != crate::units::Stage::App
+            || self.makes_unit()
+            || self.unit_sums.trap_sites.is_empty()
+        {
             return vec![];
         }
         let std_fns = self.std_code();
