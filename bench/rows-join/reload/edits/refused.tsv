@@ -1,0 +1,253 @@
+reason	program	file	function	kind	new lines
+signature	any_call_caught	main.velt	pick	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	any_object_proto_methods	main.velt	toString	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	any_object_proto_methods	main.velt	valueOf	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	array_push_void	main.velt	nullJoins	await added	await Promise.resolve();
+signature	array_push_void	main.velt	voidPush	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	array_view_loop_addressed	main.velt	view	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	async_param_cell	main.velt	changes	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	callback_grows_walked_array_routes	main.velt	all	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	catch_functions_throw_on	main.velt	job2	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	checked_read_kept	main.velt	fields	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	clone_cycle	main.velt	tag	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	clone_cycle	main.velt	twoNodes	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	cycle_in_lock_callback	main.velt	closing	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	datetime	main.velt	formatting	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	datetime	main.velt	localTime	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	dom_never_write	main.velt	inClosure	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	dom_never_write	main.velt	localBang	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	element_test_then_read	main.velt	constructor	statement removed	
+signature	enum_thrown_equal	main.velt	f	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	enum_thrown_equal	main.velt	g	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	errors_async	main.velt	main	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	errors_async	main.velt	main	statement removed	
+signature	generator_narrower_result	main.velt	made	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	generator_narrower_result	main.velt	words	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	generic_fn_values	main.velt	id	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	guarded_object_writes	main.velt	isOuter	condition changed	return typeof x !== "object" && x !== null && "inner" in x;
+signature	guarded_object_writes	main.velt	isOuter	condition changed	return typeof x === "object" || x !== null && "inner" in x;
+signature	guarded_value_throws	main.velt	isGenerator	condition changed	return typeof x === "object" || x !== null && Symbol.iterator in x;
+signature	guarded_value_throws	main.velt	isStep	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	guarded_value_throws	main.velt	isTagged	condition changed	return typeof x !== "object" && x !== null && "tag" in x;
+signature	inspect_layout_nesting	main.velt	main	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	json_float_parse	main.velt	split	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	map_deleted_key_kinds	main.velt	area	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	map_deleted_key_kinds	main.velt	hi	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	map_deleted_key_kinds	main.velt	hi	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	nested_function_self_identity	main.velt	sort	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	never_param_calls	main.velt	constructor	statement removed	
+signature	never_param_calls	main.velt	slow	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	object_literal_interfaces	main.velt	topic	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	object_literal_this	main.velt	cell	call added	console.log("edited");
+signature	object_literal_this	main.velt	cell	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+signature	object_literal_this	main.velt	cell	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	object_literal_this	main.velt	cell	param aliased	const other = initial; console.log(other === initial);
+signature	object_literal_this	main.velt	cell	return through a variable	const kept = this.value; return kept;
+signature	object_literal_this	main.velt	useAction	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	pattern_default_of_read	main.velt	beside	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	pattern_default_of_read	main.velt	pick	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	promise_handed_rejection_busy_claim	main.velt	holder	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	promise_reject_container_matrix	main.velt	once	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	range_error_lengths	main.velt	pe	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	regex_subclass_exec	main.velt	count	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f18.velt	label	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f19.velt	print19	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f2.velt	name	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f2.velt	toJson2	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f3.velt	total	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f30.velt	handle	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f34.velt	fromJson34	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f35.velt	toJson35	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f37.velt	label	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f42.velt	list	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f42.velt	print42	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f44.velt	list	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f45.velt	list	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f51.velt	list	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f52.velt	label	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f56.velt	name	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f57.velt	label	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f58.velt	add	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f6.velt	get	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f62.velt	fromJson62	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f62.velt	list	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f69.velt	handle	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f72.velt	list	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f73.velt	label	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f76.velt	help	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f81.velt	run81	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f82.velt	name	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	service	f85.velt	remove	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	spawn_args_one_object	main.velt	holds	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	spawn_unknown_callee	main.velt	pick	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	spawn_unknown_callee	main.velt	values	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+signature	string_case_wide	main.velt	main	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	string_views_suspend	main.velt	main	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	struct_spread_any_key	main.velt	check	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	struct_spread_any_key	main.velt	main	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	this_result_receiver_replaced	main.velt	m	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	this_result_receiver_replaced	main.velt	resetMap	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	tuple_assign_owner_first	main.velt	gt10	call added	console.log("edited");
+signature	tuple_assign_owner_first	main.velt	gt10	param aliased	const other = c; console.log(other === c);
+signature	tuple_assign_owner_first	main.velt	gt10	statement removed	
+signature	tuple_assign_owner_first	main.velt	h	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	tuple_to_array	main.velt	count	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	tuple_to_array	main.velt	last	call added	console.log("edited");
+signature	tuple_to_array	main.velt	last	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	union_literal_members	main.velt	pickNoUndef	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+signature	union_literal_members	main.velt	wrap	param aliased	const other = x; console.log(other === x);
+signature	unknown_eq_narrowing	main.velt	g	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+std	any_call_caught	main.velt	later	await added	await Promise.resolve();
+std	any_call_caught	main.velt	later	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	any_call_caught	main.velt	pick	param captured	const size = () => s.length; console.log(size());
+std	any_call_caught	main.velt	pick	param read	console.log(s.length);
+std	array_push_void	main.velt	noteJ	statement guarded	if (Date.now() > 0) { ysJ.push("n" + s); }
+std	array_view_loop_addressed	main.velt	grow	param captured	const size = () => tail.length; console.log(size());
+std	array_view_loop_addressed	main.velt	grow	param read	console.log(tail.length);
+std	array_view_loop_addressed	main.velt	spreads	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	async_param_cell	main.velt	waits	statement guarded	if (Date.now() > 0) { o = new B(); }
+std	callback_grows_walked_array_routes	main.velt	step2	statement guarded	if (Date.now() > 0) { add2(q); }
+std	clone_cycle	main.velt	throughArray	callee swapped	k.kids.unshift(t);
+std	clone_cycle	main.velt	throughArray	callee swapped	t.kids.unshift(t);
+std	clone_cycle	main.velt	throughInterface	statement guarded	if (Date.now() > 0) { r.l = r; }
+std	cycle_in_lock_callback	main.velt	main	statement guarded	if (Date.now() > 0) { cycles.collect();
+std	dom_never_write	main.velt	bang	param captured	const size = () => v.length; console.log(size());
+std	dom_never_write	main.velt	chained	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	dom_never_write	main.velt	localBang	param read	console.log(v.length);
+std	dom_never_write	main.velt	style	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	dom_never_write	main.velt	style	param captured	const size = () => innerHTML.length; console.log(size());
+std	errors_async	main.velt	constructor	statement guarded	if (Date.now() > 0) { super(`timed out after ${ms}ms`); }
+std	errors_async	main.velt	fetchAfter	await added	await Promise.resolve();
+std	errors_async	main.velt	fetchAfter	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	errors_async	main.velt	main	callee swapped	tasks.unshift(spawn(fetchValue(ms)));
+std	errors_async	main.velt	slow	await added	await Promise.resolve();
+std	guarded_value_throws	main.velt	isStep	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	inferred_mutation	main.velt	moved	statement guarded	if (Date.now() > 0) { n += 1; }
+std	inferred_mutation	main.velt	odd	guarded return? throw added	if (Date.now() < 0) { throw new Error("edited"); }
+std	inferred_mutation	main.velt	rebind	callee swapped	xs.unshift(1);
+std	inspect_layout_nesting	main.velt	constructor	statement guarded	if (Date.now() > 0) { this.x = x; }
+std	inspect_layout_nesting	main.velt	main	statement guarded	if (Date.now() > 0) { console.log(small);
+std	json_float_parse	main.velt	next	statement guarded	if (Date.now() > 0) { seed = (seed * 48271) % 2147483647; }
+std	json_float_parse	main.velt	split	callee swapped	while (a / 2 == Math.ceil(a / 2)) {
+std	map_deleted_key_kinds	main.velt	area	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	map_deleted_key_kinds	main.velt	hi	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	map_deleted_key_kinds	main.velt	hi	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	never_param_calls	main.velt	pick	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	never_param_calls	main.velt	slow	param captured	const size = () => s.length; console.log(size());
+std	never_param_calls	main.velt	two	param read	console.log(s.length);
+std	promise_handed_rejection_busy_claim	main.velt	claimer	await added	await Promise.resolve();
+std	promise_handed_rejection_busy_claim	main.velt	quickDropper	await added	await Promise.resolve();
+std	promise_handed_rejection_busy_claim	main.velt	rejectsLater	statement guarded	if (Date.now() > 0) { await sleep(2); }
+std	promise_reject_container_matrix	main.velt	bad	param captured	const size = () => m.length; console.log(size());
+std	promise_reject_container_matrix	main.velt	bad	param read	console.log(m.length);
+std	promise_reject_container_matrix	main.velt	grid	await added	await Promise.resolve();
+std	promise_reject_container_matrix	main.velt	inner	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	range_error_lengths	main.velt	pd	param captured	const size = () => f.length; console.log(size());
+std	range_error_lengths	main.velt	pe	param read	console.log(s.length);
+std	range_error_lengths	main.velt	red2	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	range_error_lengths	main.velt	tc	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	range_error_lengths	main.velt	tc	param aliased	const other = ys; console.log(other.length);
+std	service	common.velt	dispatch	param read	console.log(path.length);
+std	service	f0.velt	handle	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f0.velt	toJson0	param aliased	const other = items; console.log(other.length);
+std	service	f1.velt	handle	param captured	const size = () => args.length; console.log(size());
+std	service	f10.velt	fromJson10	param read	console.log(text.length);
+std	service	f10.velt	toJson10	param captured	const size = () => items.length; console.log(size());
+std	service	f11.velt	name	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f12.velt	handle	param aliased	const other = args; console.log(other.length);
+std	service	f12.velt	parse12	param read	console.log(text.length);
+std	service	f13.velt	name	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f14.velt	fromJson14	param read	console.log(text.length);
+std	service	f17.velt	apply	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f17.velt	list	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f17.velt	parse17	param read	console.log(text.length);
+std	service	f20.velt	remove	param read	console.log(name.length);
+std	service	f21.velt	print21	param captured	const size = () => items.length; console.log(size());
+std	service	f21.velt	remove	param captured	const size = () => name.length; console.log(size());
+std	service	f21.velt	total	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f23.velt	print23	param captured	const size = () => items.length; console.log(size());
+std	service	f24.velt	fromJson24	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f24.velt	fromJson24	param captured	const size = () => text.length; console.log(size());
+std	service	f27.velt	handle	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f28.velt	get	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f28.velt	parse28	param captured	const size = () => text.length; console.log(size());
+std	service	f30.velt	get	param read	console.log(name.length);
+std	service	f30.velt	list	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f32.velt	fromJson32	param read	console.log(text.length);
+std	service	f33.velt	print33	param captured	const size = () => items.length; console.log(size());
+std	service	f35.velt	parse35	param read	console.log(text.length);
+std	service	f35.velt	toJson35	param captured	const size = () => items.length; console.log(size());
+std	service	f39.velt	remove	param read	console.log(name.length);
+std	service	f4.velt	print4	param aliased	const other = items; console.log(other.length);
+std	service	f41.velt	parse41	param captured	const size = () => text.length; console.log(size());
+std	service	f41.velt	print41	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f42.velt	handle	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f43.velt	fromJson43	param captured	const size = () => text.length; console.log(size());
+std	service	f44.velt	fromJson44	param read	console.log(text.length);
+std	service	f45.velt	fromJson45	param read	console.log(text.length);
+std	service	f45.velt	handle	param aliased	const other = args; console.log(other.length);
+std	service	f45.velt	remove	param read	console.log(name.length);
+std	service	f46.velt	fromJson46	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f46.velt	name	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f49.velt	label	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f49.velt	parse49	param captured	const size = () => text.length; console.log(size());
+std	service	f5.velt	print5	param aliased	const other = items; console.log(other.length);
+std	service	f50.velt	handle	param captured	const size = () => args.length; console.log(size());
+std	service	f50.velt	remove	param captured	const size = () => name.length; console.log(size());
+std	service	f51.velt	remove	param read	console.log(name.length);
+std	service	f53.velt	remove	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f54.velt	parse54	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f55.velt	toJson55	param captured	const size = () => items.length; console.log(size());
+std	service	f56.velt	handle	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f56.velt	handle	param captured	const size = () => args.length; console.log(size());
+std	service	f57.velt	remove	param captured	const size = () => name.length; console.log(size());
+std	service	f57.velt	toJson57	param aliased	const other = items; console.log(other.length);
+std	service	f57.velt	toJson57	param captured	const size = () => items.length; console.log(size());
+std	service	f58.velt	handle	param aliased	const other = args; console.log(other.length);
+std	service	f58.velt	parse58	param read	console.log(text.length);
+std	service	f59.velt	apply	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f6.velt	handle	param aliased	const other = args; console.log(other.length);
+std	service	f6.velt	remove	param captured	const size = () => name.length; console.log(size());
+std	service	f62.velt	fromJson62	param read	console.log(text.length);
+std	service	f63.velt	add	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f63.velt	parse63	param read	console.log(text.length);
+std	service	f63.velt	remove	param read	console.log(name.length);
+std	service	f63.velt	toJson63	param captured	const size = () => items.length; console.log(size());
+std	service	f64.velt	print64	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f65.velt	handle	param captured	const size = () => args.length; console.log(size());
+std	service	f66.velt	parse66	param captured	const size = () => text.length; console.log(size());
+std	service	f68.velt	get	param read	console.log(name.length);
+std	service	f69.velt	get	param read	console.log(name.length);
+std	service	f7.velt	remove	param read	console.log(name.length);
+std	service	f70.velt	handle	param aliased	const other = args; console.log(other.length);
+std	service	f71.velt	handle	param captured	const size = () => args.length; console.log(size());
+std	service	f71.velt	print71	param aliased	const other = items; console.log(other.length);
+std	service	f73.velt	add	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f73.velt	fromJson73	param captured	const size = () => text.length; console.log(size());
+std	service	f73.velt	get	param read	console.log(name.length);
+std	service	f73.velt	help	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f75.velt	parse75	param read	console.log(text.length);
+std	service	f75.velt	toJson75	param captured	const size = () => items.length; console.log(size());
+std	service	f76.velt	remove	param read	console.log(name.length);
+std	service	f77.velt	get	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f77.velt	get	param read	console.log(name.length);
+std	service	f77.velt	handle	param aliased	const other = args; console.log(other.length);
+std	service	f78.velt	name	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f79.velt	help	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f79.velt	toJson79	param captured	const size = () => items.length; console.log(size());
+std	service	f8.velt	handle	param captured	const size = () => args.length; console.log(size());
+std	service	f80.velt	parse80	param read	console.log(text.length);
+std	service	f81.velt	name	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f81.velt	parse81	param read	console.log(text.length);
+std	service	f82.velt	print82	param aliased	const other = items; console.log(other.length);
+std	service	f83.velt	apply	closure added	const twice = (k: number) => k * 2; console.log(twice(2));
+std	service	f83.velt	get	param read	console.log(name.length);
+std	service	f83.velt	parse83	param captured	const size = () => text.length; console.log(size());
+std	spawn_args_one_object	main.velt	within	await added	await Promise.resolve();
+std	spawn_unknown_callee	main.velt	main	statement guarded	if (Date.now() > 0) { await through(alone, "interface"); }
+std	string_case_wide	main.velt	main	statement guarded	if (Date.now() > 0) { show("others", "Ⰰⰰ Ⲁⲁ Ꙁꙁ ⅷⅧ ⓐⒶ ａＡ"); }
+std	string_views_suspend	main.velt	awaitInLoop	await added	await Promise.resolve();
+std	string_views_suspend	main.velt	viaSend	statement guarded	if (Date.now() > 0) { await ch.send(rest);
+std	this_result_receiver_replaced	main.velt	main	statement guarded	if (Date.now() > 0) { h.s.add(7).add(8); }
+std	tuple_assign_owner_first	main.velt	next	statement guarded	if (Date.now() > 0) { this.o.t = [2, "z", 0, "", ""]; }
+std	union_literal_members	main.velt	later	await added	await Promise.resolve();

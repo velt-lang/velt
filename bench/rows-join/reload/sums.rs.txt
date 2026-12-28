@@ -1,0 +1,199 @@
+//! COUNTS ONLY (#7066, brief 42 step 0, thrown away): after each whole-program rule of a reload, for
+//! which functions its answers differ from those it gives for the same functions checked again
+//! unedited. `VELT_SUMS=<file>`: one line per rule and edit is added to it.
+
+use std::cell::RefCell;
+use std::fmt::Write as _;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::ctx::Ctx;
+use crate::defs::DefInfo;
+use crate::hir::{Def, DefId};
+use crate::units::codec::{content_of, contents_of_all};
+
+struct Snap {
+    info: Vec<u64>,
+    defs: Vec<u64>,
+    fields: Vec<(&'static str, u64)>,
+    own: Vec<u64>,
+}
+
+#[derive(Default)]
+struct State {
+    ids: Vec<DefId>,
+    base: FxHashMap<&'static str, Snap>,
+    editing: bool,
+    out: String,
+    sizes: (u32, u32),
+}
+
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn wanted() -> bool {
+    std::env::var_os("VELT_SUMS").is_some()
+}
+
+pub(crate) fn begin(cx: &Ctx, ids: &[DefId]) {
+    let sizes = (cx.info.len() as u32, cx.ty.table.len() as u32);
+    STATE.with(|s| *s.borrow_mut() = Some(State { ids: ids.to_vec(), sizes, ..State::default() }));
+}
+
+/// From here on it is the edited program.
+pub(crate) fn editing() {
+    STATE.with(|s| s.borrow_mut().as_mut().unwrap().editing = true);
+}
+
+pub(crate) fn end(what: &str) {
+    if let Some(s) = STATE.with(|s| s.borrow_mut().take()) {
+        use std::io::Write as _;
+        let Some(p) = std::env::var_os("VELT_SUMS") else { return };
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap();
+        writeln!(f, "EDIT {} {what}\n{}", std::env::var("VELT_SUMS_EDIT").unwrap_or_default(), s.out.trim_end()).unwrap();
+    }
+}
+
+/// The functions edited and the closures in them, however deep.
+fn own(cx: &Ctx, ids: &[DefId]) -> FxHashSet<DefId> {
+    let name = |i: usize| match &cx.info[i] {
+        DefInfo::Fn(f) => f.name.as_str(),
+        _ => "",
+    };
+    let of: Vec<String> = ids.iter().map(|d| format!("{}::", name(d.0 as usize))).collect();
+    (0..cx.info.len())
+        .filter(|&i| of.iter().any(|o| name(i).starts_with(o.as_str())))
+        .map(|i| DefId(i as u32))
+        .chain(ids.iter().copied())
+        .collect()
+}
+
+thread_local! {
+    /// The context being read, and how many definitions and types there were before the edit: a
+    /// later one is written as what it is, not by its number.
+    static OVER: std::cell::Cell<(*const (), u32, u32)> = const { std::cell::Cell::new((std::ptr::null(), 0, 0)) };
+    static KNOWN: RefCell<FxHashMap<u32, u64>> = RefCell::default();
+}
+
+/// What stands for type `t`, a new one.
+pub(crate) fn of_type(t: u32) -> Option<u64> {
+    let (cx, _, types) = OVER.get();
+    if cx.is_null() || t < types {
+        return None;
+    }
+    if let Some(h) = KNOWN.with(|k| k.borrow().get(&t).copied()) {
+        return Some(h);
+    }
+    // SAFETY: set by `mark` for the time it reads.
+    let cx = unsafe { &*cx.cast::<Ctx<'static>>() };
+    KNOWN.with(|k| k.borrow_mut().insert(t, 1));
+    let h = match (t as usize) < cx.ty.table.len() {
+        true => content_of(cx.ty.table.kind(crate::hir::TyId(t))) | 1 << 40,
+        false => 2,
+    };
+    KNOWN.with(|k| k.borrow_mut().insert(t, h));
+    Some(h)
+}
+
+/// The same of a definition.
+pub(crate) fn of_def(d: u32) -> Option<u64> {
+    let (cx, defs, _) = OVER.get();
+    if cx.is_null() || d < defs {
+        return None;
+    }
+    // SAFETY: as above.
+    let cx = unsafe { &*cx.cast::<Ctx<'static>>() };
+    let name = match (d as usize) < cx.info.len() {
+        true => match &cx.info[d as usize] {
+            DefInfo::Fn(f) => f.name.clone(),
+            DefInfo::Adt(a) => a.name.clone(),
+            DefInfo::Global(g) => g.name.clone(),
+            _ => "?".into(),
+        },
+        false => String::new(),
+    };
+    Some(content_of(&name) | 1 << 40)
+}
+
+/// What others may read of a function's record: what its callers go by.
+fn exported(cx: &Ctx, d: DefId) -> u64 {
+    let (DefInfo::Fn(f), Some(Def::Fn(b))) = (&cx.info[d.0 as usize], &cx.defs[d.0 as usize]) else {
+        return 0;
+    };
+    let mut s = String::new();
+    let _ = write!(
+        s,
+        "{:?} {:?} {:?} {:?} {:?} {} {} {:?} {} {} {} {} {} {} {} {:?}",
+        f.this, f.params, f.ret, f.throws, f.fixed_modes, f.escaping, f.keeps_fn_params, f.soft_params,
+        f.modified_params, f.modified_captures, f.written_params, f.written_captures, f.known_params,
+        f.known_captures, f.lent_fn_params, (&b.params, b.ret, b.throws)
+    );
+    // Places of parameters stand as they were: only a body is edited.
+    content_of(&s)
+}
+
+/// Rule `name` has run (or is about to).
+pub(crate) fn mark(cx: &Ctx, name: &'static str) {
+    if STATE.with(|s| s.borrow().is_none()) {
+        return;
+    }
+    let ids = STATE.with(|s| s.borrow().as_ref().unwrap().ids.clone());
+    let (defs0, types0) = STATE.with(|s| s.borrow().as_ref().unwrap().sizes);
+    KNOWN.with(|k| k.borrow_mut().clear());
+    OVER.set((std::ptr::from_ref(cx).cast(), defs0, types0));
+    let snap = Snap {
+        info: (0..cx.info.len()).map(|i| content_of(&cx.info[i])).collect(),
+        defs: (0..cx.defs.len()).map(|i| content_of(&cx.defs[i])).collect(),
+        fields: contents_of_all(cx),
+        own: ids.iter().map(|&d| exported(cx, d)).collect(),
+    };
+    OVER.set((std::ptr::null(), 0, 0));
+    let own = own(cx, &ids);
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let s = s.as_mut().unwrap();
+        if !s.editing {
+            s.base.insert(name, snap);
+            return;
+        }
+        let Some(b) = s.base.get(name) else { return };
+        let n = s.sizes.0 as usize;
+        let other = |i: &usize| !own.contains(&DefId(*i as u32));
+        // Those made since, wherever they stand (an edited function's own among them).
+        let new = |a: &[u64], b: &[u64], out: &mut Vec<usize>| {
+            let mut left: FxHashMap<u64, i64> = FxHashMap::default();
+            a[n..].iter().for_each(|h| *left.entry(*h).or_default() += 1);
+            for i in (n..b.len()).filter(other) {
+                let c = left.entry(b[i]).or_default();
+                *c -= 1;
+                if *c < 0 {
+                    out.push(i);
+                }
+            }
+        };
+        let differ = |a: &[u64], b: &[u64]| -> Vec<usize> {
+            let mut out: Vec<usize> = (0..n).filter(other).filter(|&i| a[i] != b[i]).collect();
+            new(a, b, &mut out);
+            out
+        };
+        let (info, defs) = (differ(&b.info, &snap.info), differ(&b.defs, &snap.defs));
+        let fields: Vec<&str> = (b.fields.iter().zip(&snap.fields)).filter(|(a, b)| a.1 != b.1).map(|(a, _)| a.0).collect();
+        let name_of = |i: &usize| match &cx.info[*i] {
+            DefInfo::Fn(f) => f.name.clone(),
+            DefInfo::Adt(a) => format!("type {}", a.name),
+            DefInfo::Enum(e) => format!("enum {}", e.name),
+            DefInfo::Iface(e) => format!("interface {}", e.name),
+            DefInfo::Global(g) => format!("const {}", g.name),
+        };
+        let _ = writeln!(
+            s.out,
+            "{name}|own {}|info {} {:?}|defs {} {:?}|defs+ {}|fields {}",
+            if b.own == snap.own { "same" } else { "differs" },
+            info.len(), info.iter().take(3).map(name_of).collect::<Vec<_>>(),
+            defs.len(), defs.iter().take(3).map(name_of).collect::<Vec<_>>(),
+            snap.info.len() as i64 - b.info.len() as i64,
+            fields.join(",")
+        );
+    });
+}

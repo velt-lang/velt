@@ -1,0 +1,2 @@
+cd /home/user/b9/rel; CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=/home/user/b9/relt CARGO_INCREMENTAL=1 RUSTC_WRAPPER= CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=64 cargo test --release -p veltc --lib --no-run > ../out/st0build.txt 2>&1; echo "rc $?" >> ../out/st0build.txt; grep -E "^error" -A9 ../out/st0build.txt | head -20
+cd ..; bash st0run.sh service /home/user/b9/st0/service; bash st0run.sh progs "$(cat st0/dirs.txt)"

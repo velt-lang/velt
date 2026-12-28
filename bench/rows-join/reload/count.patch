@@ -1,0 +1,524 @@
+diff --git a/crates/velt_sema/src/analysis.rs b/crates/velt_sema/src/analysis.rs
+index 2cc62c6b48..c1c6d5bb3c 100644
+--- a/crates/velt_sema/src/analysis.rs
++++ b/crates/velt_sema/src/analysis.rs
+@@ -167,6 +167,7 @@ pub(crate) fn demanded(cx: &mut ctx::Ctx) -> Vec<(hir::DefId, Vec<hir::TyId>)> {
+ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
+     // Set once the object copies' check below has run (`Ctx::copies_checked`); a context copied
+     // from std's unit may carry its stage's.
++    crate::sums::mark(cx, "bodies again");
+     cx.copies_checked = false;
+     timings::pass("global_this::check_sites", || global_this::check_sites(cx));
+     // Before the passes that read conversions, and after every body is made.
+@@ -243,12 +244,14 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
+     cx.objects.layouts.sealed = true;
+     layout_merge::check_looks(cx);
+     timings::pass("object_copies::check", || object_copies::check(cx));
++    crate::sums::mark(cx, "object_copies");
+     cx.copies_checked = true;
+     timings::pass("fn_hiding::check", || {
+         let sites = sites.map(|(uses, defs)| fn_hiding::Sites::found(cx, uses, defs));
+         fn_hiding::check(cx, sites.unwrap_or_default())
+     });
+     timings::pass("replaced_holders::check", || replaced_holders::check(cx));
++    crate::sums::mark(cx, "replaced_holders");
+     timings::pass("gpu::check", || crate::gpu::check(cx));
+     kept_const_reads::at_uses(cx);
+     cx.module_slots = module_state::order(cx);
+@@ -256,21 +259,26 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
+     timings::pass("module_state::check_locked_access", || {
+         crate::body::lazy_std::program_walk(cx, module_state::check_locked_access)
+     });
++    crate::sums::mark(cx, "check_locked_access");
+ }
+ 
+ /// The passes from `demote_local_closures` on: the ones whose errors may come from a held
+ /// closure or `const me = this` borrowing ([`retry_sharing`]). The instantiation sites it found, and
+ /// how many definitions there were then; `None` when the program is checked again anyway.
+ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::Uses)>, usize)> {
++    crate::sums::mark(cx, "before ownership");
+     timings::pass("ownership::demote_local_closures", || {
+         ownership::demote_local_closures(cx)
+     });
+     timings::pass("ownership::infer_local_async", || {
+         ownership::infer_local_async(cx)
+     });
++    crate::sums::mark(cx, "infer_local_async");
+     timings::pass("ownership::infer_modes", || ownership::infer_modes(cx));
++    crate::sums::mark(cx, "infer_modes");
+     let (before, at) = (error_count(cx), cx.diags.len());
+     timings::pass("throws::infer_all", || throws::infer_all(cx));
++    crate::sums::mark(cx, "throws");
+     // What throws doesn't depend on what a closure borrows: another check that shares reports
+     // the same.
+     cx.throws_errors = error_count(cx) - before;
+@@ -292,8 +300,10 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
+     let uses = timings::pass("record_keys::check_instantiations", || {
+         record_keys::check_instantiations(cx)
+     });
++    crate::sums::mark(cx, "record_keys");
+     let defs = cx.defs.len();
+     timings::pass("json::check_json_types", || json::check_json_types(cx));
++    crate::sums::mark(cx, "json");
+     timings::pass("struct_tuples::check_instantiations", || {
+         struct_tuples::check_instantiations(cx);
+         struct_tuples::check_generic_bodies(cx, &uses);
+@@ -303,12 +313,15 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
+     timings::pass("undefined_args::check_instantiations", || {
+         undefined_args::check_instantiations(cx)
+     });
++    crate::sums::mark(cx, "undefined_args");
+     timings::pass("ownership::check_leases", || ownership::check_leases(cx));
+     timings::pass("ownership::soften_moves", || ownership::soften_moves(cx));
+     timings::pass("ownership::validate_moves", || {
+         ownership::validate_moves(cx)
+     });
++    crate::sums::mark(cx, "validate_moves");
+     let moved = timings::pass("moves::check_all", || moves::check_all(cx));
++    crate::sums::mark(cx, "moves");
+     timings::pass("ownership::clone_reused", || {
+         ownership::clone_reused(cx, &moved.reused);
+     });
+@@ -325,9 +338,11 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
+     timings::pass("ownership::check_exclusive", || {
+         ownership::check_exclusive(cx)
+     });
++    crate::sums::mark(cx, "check_exclusive");
+     timings::pass("ownership::check_boundaries", || {
+         ownership::check_boundaries(cx)
+     });
++    crate::sums::mark(cx, "check_boundaries");
+     timings::pass("ownership::check_spawned_changes", || {
+         ownership::check_spawned_changes(cx)
+     });
+@@ -335,9 +350,11 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
+         ownership::check_changes_after_handover(cx)
+     });
+     let weak = timings::pass("ownership::check_locked", || ownership::check_locked(cx));
++    crate::sums::mark(cx, "check_locked");
+     timings::pass("ownership::record_changed_captures", || {
+         ownership::record_changed_captures(cx)
+     });
++    crate::sums::mark(cx, "record_changed_captures");
+     timings::pass("ownership::check_many_threads", || {
+         ownership::check_many_threads(cx)
+     });
+diff --git a/crates/velt_sema/src/kept.rs b/crates/velt_sema/src/kept.rs
+index ba8fd898e0..d1453567dd 100644
+--- a/crates/velt_sema/src/kept.rs
++++ b/crates/velt_sema/src/kept.rs
+@@ -647,6 +647,18 @@ impl KeptCheck {
+                 }
+             }
+             let ids: Vec<DefId> = defs.iter().map(|d| d.0).collect();
++            if crate::sums::wanted() {
++                // The same functions checked again as they were, and every rule after them.
++                let mut same: Ctx<'static> = kept.clone();
++                same.std_missed = false;
++                crate::sums::begin(kept, &ids);
++                let from = check_again(&mut same, &ids, |_, _| Ok(()))?;
++                if let Err(why) = crate::kept_reload::reanalyze(same, opts, from, assumed.clone()) {
++                    crate::sums::end(&format!("unedited refused: {why}"));
++                } else {
++                    crate::sums::editing();
++                }
++            }
+             let again = std::time::Instant::now();
+             let from = check_again(&mut cx, &ids, |cx, def| {
+                 match (defs.iter().find(|d| d.0 == def)).map(|d| d.1) {
+@@ -680,7 +692,11 @@ impl KeptCheck {
+                     }
+                 }
+             }
+-            let (program, diags) = finish(cx, opts, from, assumed.clone())?;
++            let done = finish(cx, opts, from, assumed.clone());
++            if crate::sums::wanted() {
++                crate::sums::end(&done.as_ref().map_or_else(|why| format!("refused: {why}"), |_| "ok".into()));
++            }
++            let (program, diags) = done?;
+             let next = next.map(|bodies| Version::of(bodies, &diags));
+             Ok((Reloaded::Program(program, diags), next))
+         })?;
+diff --git a/crates/velt_sema/src/lib.rs b/crates/velt_sema/src/lib.rs
+index bc944a90d0..97c5d0b447 100644
+--- a/crates/velt_sema/src/lib.rs
++++ b/crates/velt_sema/src/lib.rs
+@@ -221,6 +221,7 @@ mod source_module;
+ mod source_scans;
+ pub mod spread_sources;
+ pub mod std_known;
++mod sums;
+ mod std_load;
+ mod struct_tuples;
+ mod suggest;
+diff --git a/crates/velt_sema/src/sums.rs b/crates/velt_sema/src/sums.rs
+new file mode 100644
+index 0000000000..d73223815d
+--- /dev/null
++++ b/crates/velt_sema/src/sums.rs
+@@ -0,0 +1,199 @@
++//! COUNTS ONLY (#7066, brief 42 step 0, thrown away): after each whole-program rule of a reload, for
++//! which functions its answers differ from those it gives for the same functions checked again
++//! unedited. `VELT_SUMS=<file>`: one line per rule and edit is added to it.
++
++use std::cell::RefCell;
++use std::fmt::Write as _;
++
++use rustc_hash::{FxHashMap, FxHashSet};
++
++use crate::ctx::Ctx;
++use crate::defs::DefInfo;
++use crate::hir::{Def, DefId};
++use crate::units::codec::{content_of, contents_of_all};
++
++struct Snap {
++    info: Vec<u64>,
++    defs: Vec<u64>,
++    fields: Vec<(&'static str, u64)>,
++    own: Vec<u64>,
++}
++
++#[derive(Default)]
++struct State {
++    ids: Vec<DefId>,
++    base: FxHashMap<&'static str, Snap>,
++    editing: bool,
++    out: String,
++    sizes: (u32, u32),
++}
++
++thread_local! {
++    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
++}
++
++pub(crate) fn wanted() -> bool {
++    std::env::var_os("VELT_SUMS").is_some()
++}
++
++pub(crate) fn begin(cx: &Ctx, ids: &[DefId]) {
++    let sizes = (cx.info.len() as u32, cx.ty.table.len() as u32);
++    STATE.with(|s| *s.borrow_mut() = Some(State { ids: ids.to_vec(), sizes, ..State::default() }));
++}
++
++/// From here on it is the edited program.
++pub(crate) fn editing() {
++    STATE.with(|s| s.borrow_mut().as_mut().unwrap().editing = true);
++}
++
++pub(crate) fn end(what: &str) {
++    if let Some(s) = STATE.with(|s| s.borrow_mut().take()) {
++        use std::io::Write as _;
++        let Some(p) = std::env::var_os("VELT_SUMS") else { return };
++        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap();
++        writeln!(f, "EDIT {} {what}\n{}", std::env::var("VELT_SUMS_EDIT").unwrap_or_default(), s.out.trim_end()).unwrap();
++    }
++}
++
++/// The functions edited and the closures in them, however deep.
++fn own(cx: &Ctx, ids: &[DefId]) -> FxHashSet<DefId> {
++    let name = |i: usize| match &cx.info[i] {
++        DefInfo::Fn(f) => f.name.as_str(),
++        _ => "",
++    };
++    let of: Vec<String> = ids.iter().map(|d| format!("{}::", name(d.0 as usize))).collect();
++    (0..cx.info.len())
++        .filter(|&i| of.iter().any(|o| name(i).starts_with(o.as_str())))
++        .map(|i| DefId(i as u32))
++        .chain(ids.iter().copied())
++        .collect()
++}
++
++thread_local! {
++    /// The context being read, and how many definitions and types there were before the edit: a
++    /// later one is written as what it is, not by its number.
++    static OVER: std::cell::Cell<(*const (), u32, u32)> = const { std::cell::Cell::new((std::ptr::null(), 0, 0)) };
++    static KNOWN: RefCell<FxHashMap<u32, u64>> = RefCell::default();
++}
++
++/// What stands for type `t`, a new one.
++pub(crate) fn of_type(t: u32) -> Option<u64> {
++    let (cx, _, types) = OVER.get();
++    if cx.is_null() || t < types {
++        return None;
++    }
++    if let Some(h) = KNOWN.with(|k| k.borrow().get(&t).copied()) {
++        return Some(h);
++    }
++    // SAFETY: set by `mark` for the time it reads.
++    let cx = unsafe { &*cx.cast::<Ctx<'static>>() };
++    KNOWN.with(|k| k.borrow_mut().insert(t, 1));
++    let h = match (t as usize) < cx.ty.table.len() {
++        true => content_of(cx.ty.table.kind(crate::hir::TyId(t))) | 1 << 40,
++        false => 2,
++    };
++    KNOWN.with(|k| k.borrow_mut().insert(t, h));
++    Some(h)
++}
++
++/// The same of a definition.
++pub(crate) fn of_def(d: u32) -> Option<u64> {
++    let (cx, defs, _) = OVER.get();
++    if cx.is_null() || d < defs {
++        return None;
++    }
++    // SAFETY: as above.
++    let cx = unsafe { &*cx.cast::<Ctx<'static>>() };
++    let name = match (d as usize) < cx.info.len() {
++        true => match &cx.info[d as usize] {
++            DefInfo::Fn(f) => f.name.clone(),
++            DefInfo::Adt(a) => a.name.clone(),
++            DefInfo::Global(g) => g.name.clone(),
++            _ => "?".into(),
++        },
++        false => String::new(),
++    };
++    Some(content_of(&name) | 1 << 40)
++}
++
++/// What others may read of a function's record: what its callers go by.
++fn exported(cx: &Ctx, d: DefId) -> u64 {
++    let (DefInfo::Fn(f), Some(Def::Fn(b))) = (&cx.info[d.0 as usize], &cx.defs[d.0 as usize]) else {
++        return 0;
++    };
++    let mut s = String::new();
++    let _ = write!(
++        s,
++        "{:?} {:?} {:?} {:?} {:?} {} {} {:?} {} {} {} {} {} {} {} {:?}",
++        f.this, f.params, f.ret, f.throws, f.fixed_modes, f.escaping, f.keeps_fn_params, f.soft_params,
++        f.modified_params, f.modified_captures, f.written_params, f.written_captures, f.known_params,
++        f.known_captures, f.lent_fn_params, (&b.params, b.ret, b.throws)
++    );
++    // Places of parameters stand as they were: only a body is edited.
++    content_of(&s)
++}
++
++/// Rule `name` has run (or is about to).
++pub(crate) fn mark(cx: &Ctx, name: &'static str) {
++    if STATE.with(|s| s.borrow().is_none()) {
++        return;
++    }
++    let ids = STATE.with(|s| s.borrow().as_ref().unwrap().ids.clone());
++    let (defs0, types0) = STATE.with(|s| s.borrow().as_ref().unwrap().sizes);
++    KNOWN.with(|k| k.borrow_mut().clear());
++    OVER.set((std::ptr::from_ref(cx).cast(), defs0, types0));
++    let snap = Snap {
++        info: (0..cx.info.len()).map(|i| content_of(&cx.info[i])).collect(),
++        defs: (0..cx.defs.len()).map(|i| content_of(&cx.defs[i])).collect(),
++        fields: contents_of_all(cx),
++        own: ids.iter().map(|&d| exported(cx, d)).collect(),
++    };
++    OVER.set((std::ptr::null(), 0, 0));
++    let own = own(cx, &ids);
++    STATE.with(|s| {
++        let mut s = s.borrow_mut();
++        let s = s.as_mut().unwrap();
++        if !s.editing {
++            s.base.insert(name, snap);
++            return;
++        }
++        let Some(b) = s.base.get(name) else { return };
++        let n = s.sizes.0 as usize;
++        let other = |i: &usize| !own.contains(&DefId(*i as u32));
++        // Those made since, wherever they stand (an edited function's own among them).
++        let new = |a: &[u64], b: &[u64], out: &mut Vec<usize>| {
++            let mut left: FxHashMap<u64, i64> = FxHashMap::default();
++            a[n..].iter().for_each(|h| *left.entry(*h).or_default() += 1);
++            for i in (n..b.len()).filter(other) {
++                let c = left.entry(b[i]).or_default();
++                *c -= 1;
++                if *c < 0 {
++                    out.push(i);
++                }
++            }
++        };
++        let differ = |a: &[u64], b: &[u64]| -> Vec<usize> {
++            let mut out: Vec<usize> = (0..n).filter(other).filter(|&i| a[i] != b[i]).collect();
++            new(a, b, &mut out);
++            out
++        };
++        let (info, defs) = (differ(&b.info, &snap.info), differ(&b.defs, &snap.defs));
++        let fields: Vec<&str> = (b.fields.iter().zip(&snap.fields)).filter(|(a, b)| a.1 != b.1).map(|(a, _)| a.0).collect();
++        let name_of = |i: &usize| match &cx.info[*i] {
++            DefInfo::Fn(f) => f.name.clone(),
++            DefInfo::Adt(a) => format!("type {}", a.name),
++            DefInfo::Enum(e) => format!("enum {}", e.name),
++            DefInfo::Iface(e) => format!("interface {}", e.name),
++            DefInfo::Global(g) => format!("const {}", g.name),
++        };
++        let _ = writeln!(
++            s.out,
++            "{name}|own {}|info {} {:?}|defs {} {:?}|defs+ {}|fields {}",
++            if b.own == snap.own { "same" } else { "differs" },
++            info.len(), info.iter().take(3).map(name_of).collect::<Vec<_>>(),
++            defs.len(), defs.iter().take(3).map(name_of).collect::<Vec<_>>(),
++            snap.info.len() as i64 - b.info.len() as i64,
++            fields.join(",")
++        );
++    });
++}
+diff --git a/crates/velt_sema/src/units/codec.rs b/crates/velt_sema/src/units/codec.rs
+index 31f6afbe89..9dee7a330a 100644
+--- a/crates/velt_sema/src/units/codec.rs
++++ b/crates/velt_sema/src/units/codec.rs
+@@ -744,6 +744,7 @@ pub(crate) use ast_refs::{Arena, AstNode};
+ pub(crate) use frags::Frags;
+ #[allow(unused_imports)] // Until the unit is saved (#2943 M2).
+ pub(crate) use unit::{
++    content_of, contents_of_all,
+     decode_unit, encode_unit, encode_unit_sized, unit_module_paths, Opened, FORMAT,
+ };
+ 
+diff --git a/crates/velt_sema/src/units/codec/unit.rs b/crates/velt_sema/src/units/codec/unit.rs
+index b5d9ab2711..5f5fe6900f 100644
+--- a/crates/velt_sema/src/units/codec/unit.rs
++++ b/crates/velt_sema/src/units/codec/unit.rs
+@@ -79,6 +79,19 @@ macro_rules! unit_fields {
+             ]
+         }
+ 
++        /// A hash of the encoding of each field a unit saves, but the definitions.
++        pub(crate) fn contents_of_all(cx: &Ctx) -> Vec<(&'static str, u64)> {
++            let mut out = vec![];
++            $(
++                if !matches!(stringify!($p), "defs" | "info" | "std_stubs" | "std_walks") {
++                    let mut w = Writer::new();
++                    Codec::enc(&cx.$p, &mut w);
++                    out.push((stringify!($p), hash_all(&w)));
++                }
++            )*
++            out
++        }
++
+         /// How many entries each list in the fields a unit saves holds, by its place; a flag, whose
+         /// place ends in `?`, one when it is set.
+         pub(crate) fn saved_lists(cx: &Ctx) -> Vec<(String, usize)> {
+@@ -702,3 +715,18 @@ super::enums! {
+         2 => Ctor(ctor),
+     }
+ }
++
++fn hash_all(w: &Writer) -> u64 {
++    use std::hash::Hasher;
++    let mut h = rustc_hash::FxHasher::default();
++    h.write(&w.out);
++    h.write(&w.frags);
++    h.finish()
++}
++
++/// A hash of the encoding of `x`.
++pub(crate) fn content_of<T: Codec>(x: &T) -> u64 {
++    let mut w = Writer::new();
++    x.enc(&mut w);
++    hash_all(&w)
++}
+diff --git a/crates/velt_sema/src/units/codec/values.rs b/crates/velt_sema/src/units/codec/values.rs
+index c3d471dfde..31869442a4 100644
+--- a/crates/velt_sema/src/units/codec/values.rs
++++ b/crates/velt_sema/src/units/codec/values.rs
+@@ -232,9 +232,12 @@ impl Codec for FileId {
+ 
+ /// Ids of a unit's own tables, stored as they are, or put aside (`content`).
+ macro_rules! ids {
+-    ($($t:ident $aside:ident),*) => {$(
++    ($($t:ident $aside:ident $as:ident),*) => {$(
+         impl Codec for $t {
+             fn enc(&self, w: &mut Writer) {
++                if let Some(h) = crate::sums::$as(self.0) {
++                    return w.uint(h);
++                }
+                 if !w.puts_aside(Aside::$aside(*self)) {
+                     w.uint(u64::from(self.0));
+                 }
+@@ -245,7 +248,7 @@ macro_rules! ids {
+         }
+     )*};
+ }
+-ids!(DefId Def, TyId Ty);
++ids!(DefId Def of_def, TyId Ty of_type);
+ 
+ /// A variable's number in its own function.
+ impl Codec for LocalId {
+diff --git a/crates/veltc/src/dev/swap/warm_tests.rs b/crates/veltc/src/dev/swap/warm_tests.rs
+index 02477aa5bc..3d7e18c2ad 100644
+--- a/crates/veltc/src/dev/swap/warm_tests.rs
++++ b/crates/veltc/src/dev/swap/warm_tests.rs
+@@ -24,6 +24,7 @@ mod plain_tuples;
+ mod readers;
+ mod same_types;
+ mod std_modules;
++mod step0;
+ 
+ use differential::{edit, refused, reloads, write, Differential, Reload};
+ 
+diff --git a/crates/veltc/src/dev/swap/warm_tests/step0.rs b/crates/veltc/src/dev/swap/warm_tests/step0.rs
+new file mode 100644
+index 0000000000..9d55769ba9
+--- /dev/null
++++ b/crates/veltc/src/dev/swap/warm_tests/step0.rs
+@@ -0,0 +1,66 @@
++//! COUNTS ONLY (#7066, brief 42 step 0): generated edits of a program, each reloaded from the same
++//! kept check. `STEP0_DIR`: the programs, `:` between; beside each `<program>.tsv`: lines of `kind \t file \t text \t instead`,
++//! with `\n` for line ends; `VELT_SUMS`: where velt_sema writes what each rule answered.
++
++use super::differential::{sources, Differential};
++use crate::dev::edits::{located_since, Snapshot};
++use crate::driver::{self, Session};
++
++#[test]
++#[ignore = "counts, by hand"]
++fn step0() {
++    for dir in std::env::var("STEP0_DIR").expect("STEP0_DIR").split(':') {
++        println!("== {dir}");
++        of(std::path::Path::new(dir));
++    }
++}
++
++fn of(dir: &std::path::Path) {
++    let files = sources(dir);
++    let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
++    let Some(mut d) = Differential::start(&files) else {
++        println!("no kept check");
++        return;
++    };
++    let edits = std::fs::read_to_string(dir.with_extension("tsv")).expect("edits");
++    let mut n = 0;
++    let most: usize = std::env::var("STEP0_MOST").ok().and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
++    for (i, line) in edits.lines().enumerate() {
++        let part: Vec<String> = line.split('\t').map(|p| p.replace('␊', "\n")).collect();
++        let [kind, file, from, to] = &part[..] else { continue };
++        let old = files.iter().find(|f| f.0 == file).expect("a file").1;
++        if old.matches(from.as_str()).count() != 1 {
++            println!("{i} {kind} {file}: text not found once");
++            continue;
++        }
++        let new = old.replacen(from.as_str(), to, 1);
++        // SAFETY: this test runs alone.
++        unsafe { std::env::set_var("VELT_SUMS_EDIT", format!("{i} {kind} {file}")) };
++        std::fs::write(d.dir.path().join(file), &new).expect("written");
++        let mut warm = Session::new();
++        warm.kept = d.kept.take();
++        let (base, input) = (d.base.clone(), d.opts.input.clone());
++        let edited = move |s: &Session| {
++            let now = Snapshot::of_build_after(s, &input, Some(&base));
++            located_since(&base, None, &now)
++        };
++        let out = driver::compile_for_jit_warm(&mut warm, &d.opts, &d.cold_files, edited);
++        let why = warm.warm_refused.take();
++        println!("{i} {kind} {file}: {}", match (&out, why) {
++            (Ok(Some(_)), _) => "warm".to_string(),
++            (Ok(None), why) => format!("refused: {}", why.unwrap_or_default().replace('\n', " ")),
++            (Err(_), _) => "does not build".into(),
++        });
++        std::fs::write(d.dir.path().join(file), old).expect("written");
++        n += usize::from(matches!(out, Ok(Some(_))));
++        d.kept = warm.kept.take();
++        if d.kept.is_none() {
++            println!("the kept check is gone: started again");
++            d = Differential::start(&files).expect("the program builds");
++        }
++        if n >= most {
++            break;
++        }
++    }
++    println!("step0: {n} reloaded warm");
++}

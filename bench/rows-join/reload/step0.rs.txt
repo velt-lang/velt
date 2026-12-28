@@ -1,0 +1,66 @@
+//! COUNTS ONLY (#7066, brief 42 step 0): generated edits of a program, each reloaded from the same
+//! kept check. `STEP0_DIR`: the programs, `:` between; beside each `<program>.tsv`: lines of `kind \t file \t text \t instead`,
+//! with `\n` for line ends; `VELT_SUMS`: where velt_sema writes what each rule answered.
+
+use super::differential::{sources, Differential};
+use crate::dev::edits::{located_since, Snapshot};
+use crate::driver::{self, Session};
+
+#[test]
+#[ignore = "counts, by hand"]
+fn step0() {
+    for dir in std::env::var("STEP0_DIR").expect("STEP0_DIR").split(':') {
+        println!("== {dir}");
+        of(std::path::Path::new(dir));
+    }
+}
+
+fn of(dir: &std::path::Path) {
+    let files = sources(dir);
+    let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let Some(mut d) = Differential::start(&files) else {
+        println!("no kept check");
+        return;
+    };
+    let edits = std::fs::read_to_string(dir.with_extension("tsv")).expect("edits");
+    let mut n = 0;
+    let most: usize = std::env::var("STEP0_MOST").ok().and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
+    for (i, line) in edits.lines().enumerate() {
+        let part: Vec<String> = line.split('\t').map(|p| p.replace('␊', "\n")).collect();
+        let [kind, file, from, to] = &part[..] else { continue };
+        let old = files.iter().find(|f| f.0 == file).expect("a file").1;
+        if old.matches(from.as_str()).count() != 1 {
+            println!("{i} {kind} {file}: text not found once");
+            continue;
+        }
+        let new = old.replacen(from.as_str(), to, 1);
+        // SAFETY: this test runs alone.
+        unsafe { std::env::set_var("VELT_SUMS_EDIT", format!("{i} {kind} {file}")) };
+        std::fs::write(d.dir.path().join(file), &new).expect("written");
+        let mut warm = Session::new();
+        warm.kept = d.kept.take();
+        let (base, input) = (d.base.clone(), d.opts.input.clone());
+        let edited = move |s: &Session| {
+            let now = Snapshot::of_build_after(s, &input, Some(&base));
+            located_since(&base, None, &now)
+        };
+        let out = driver::compile_for_jit_warm(&mut warm, &d.opts, &d.cold_files, edited);
+        let why = warm.warm_refused.take();
+        println!("{i} {kind} {file}: {}", match (&out, why) {
+            (Ok(Some(_)), _) => "warm".to_string(),
+            (Ok(None), why) => format!("refused: {}", why.unwrap_or_default().replace('\n', " ")),
+            (Err(_), _) => "does not build".into(),
+        });
+        std::fs::write(d.dir.path().join(file), old).expect("written");
+        n += usize::from(matches!(out, Ok(Some(_))));
+        d.kept = warm.kept.take();
+        if d.kept.is_none() {
+            println!("the kept check is gone: started again");
+            d = Differential::start(&files).expect("the program builds");
+        }
+        if n >= most {
+            break;
+        }
+    }
+    println!("step0: {n} reloaded warm");
+}

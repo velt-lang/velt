@@ -1,0 +1,53 @@
+service 259 {'any others': 40, 'own differs': 68, 'neither': 191, 'own differs, others not': 28, ('infer_modes', 'others'): 40, ('infer_modes', 'own'): 68, ('validate_moves', 'others'): 11, ('check_exclusive', 'others'): 8} how many others: [(1, 47), (2, 12)]
+progs 373 {'any others': 12, 'own differs': 22, 'neither': 351, 'own differs, others not': 10, ('infer_modes', 'own'): 22, ('check_exclusive', 'others'): 1, ('infer_modes', 'others'): 11, ('validate_moves', 'others'): 5} how many others: [(1, 13), (2, 3), (3, 1)]
+== service
+edits that reload warm: 259  not: 37
+    18 : the cold check: it reports something: field `x` is not initialized b
+    8 : the cold check: it reports something: no method named `x` found for 
+    5 : the cold check: it reports something: value of type `x` may be undef
+    4 : the cold check: it reports something: `x` must run exactly once on e
+    1 : the cold check: it reports something: `x` is called once, as a state
+    1 : the cold check: it reports something: the constructor of `x` must ca
+after rule               others same  own record same  both  rule itself changes one
+bodies again                  92.3%         100.0%    92.3%    20    object_impls 192, fn_sites 74, def_spans 46, throwing_ops 40, fn_shapes 26, lazy 25, ty 20, unions 20, fn_defs 10, closure_counts 10
+before ownership              92.3%         100.0%    92.3%     0    
+infer_local_async             92.3%         100.0%    92.3%     0    closure_changes 10
+infer_modes                   77.2%          73.7%    66.4%    68    kept_fns 10
+throws                        84.6%          73.7%    73.7%    20    fn_sites 17
+record_keys                   84.6%          73.7%    73.7%     0    
+json                          84.6%          73.7%    73.7%     0    
+undefined_args                84.6%          73.7%    73.7%     0    
+validate_moves                84.6%          73.7%    73.7%    11    
+moves                         84.6%          73.7%    73.7%     0    
+check_exclusive               84.6%          73.7%    73.7%     8    
+check_boundaries              84.6%          73.7%    73.7%     0    
+check_locked                  84.6%          73.7%    73.7%     0    
+record_changed_captures       84.6%          73.7%    73.7%     0    closure_changes 8
+object_copies                 84.6%          73.7%    73.7%     0    
+replaced_holders              84.6%          73.7%    73.7%     0    
+check_locked_access           84.6%          73.7%    73.7%     0    
+== progs
+edits that reload warm: 373  not: 9
+    3 : the cold check: it reports something: field `x` is not initialized b
+    2 : the cold check: it reports something: cannot cast `x` as `x`
+    2 : the cold check: it reports something: mismatched types
+    1 : the cold check: it reports something: an `x` value must be narrowed 
+    1 : the cold check: it reports something: value of type `x` may be null
+after rule               others same  own record same  both  rule itself changes one
+bodies again                  97.6%         100.0%    97.6%     9    object_impls 193, fn_shapes 146, def_spans 144, fn_sites 139, lazy 77, closure_counts 69, fn_defs 69, ty 56, throwing_ops 47, object_copies 25, iface_writes 11, literal_orders 7, objects 5, fn_values 4, super_calls 3, key_orders 3
+before ownership              97.6%         100.0%    97.6%     0    
+infer_local_async             97.6%         100.0%    97.6%     0    held_borrows_used 43, closure_changes 17
+infer_modes                   94.6%          94.1%    91.7%    22    kept_fns 69
+throws                        94.6%          94.1%    91.7%     0    
+record_keys                   94.6%          94.1%    91.7%     0    
+json                          94.6%          94.1%    91.7%     0    object_copies 27
+undefined_args                94.6%          94.1%    91.7%     0    
+validate_moves                94.6%          94.1%    91.7%     5    
+moves                         94.6%          94.1%    91.7%     0    
+check_exclusive               94.4%          94.1%    91.7%     1    
+check_boundaries              94.4%          94.1%    91.7%     0    
+check_locked                  94.4%          94.1%    91.7%     0    
+record_changed_captures       94.4%          94.1%    91.7%     0    
+object_copies                 94.4%          94.1%    91.7%     0    fn_sites 2, object_impls 1, ty 1
+replaced_holders              94.4%          94.1%    91.7%     0    
+check_locked_access           94.4%          94.1%    91.7%     0    viewless_callbacks 1, lock_free_callbacks 1

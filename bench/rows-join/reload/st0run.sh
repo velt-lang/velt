@@ -1,0 +1,3 @@
+cd /home/user/b9; until grep -q "^rc" out/st0build.txt; do sleep 3; done; X=$(grep -oE "\(/?[^ ]*deps/veltc-[0-9a-f]+\)" out/st0build.txt | tail -1 | tr -d '()'); case $X in /*) ;; *) X=/home/user/b9/rel/$X;; esac; echo "bin $X"; ls -la $X
+export HOME=/home/user/b9/coldh/vir-tl0 TMPDIR=/home/user/b9/tmp VELT_STD=/home/user/b9/rel/std RUST_MIN_STACK=67108864; cd rel/crates/veltc
+: > /home/user/b9/st0/sums-$1.txt; VELT_SUMS=/home/user/b9/st0/sums-$1.txt STEP0_DIR=$2 $X --ignored --exact --nocapture dev::swap::warm_tests::step0::step0 > /home/user/b9/st0/log-$1.txt 2>&1; echo "rc $?"; grep -c ": warm" /home/user/b9/st0/log-$1.txt; tail -2 /home/user/b9/st0/log-$1.txt; echo ST0 END $1
