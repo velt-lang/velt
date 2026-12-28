@@ -378,6 +378,26 @@ impl Ctx<'_> {
         false
     }
 
+    /// A template with one parameter per tag lets lowering put even a fixed
+    /// member (`number` in `number | U`) in its place after substitution. There
+    /// are at most four distinct kinds, in the `canon_key` order used by
+    /// `builtin_union` in velt_vir: boolean, string, number and bigint.
+    pub(crate) fn union_templates(&mut self) -> FxHashMap<u32, DefId> {
+        let mut out = FxHashMap::default();
+        if !self.unions.is_empty() {
+            let params: Vec<_> = (0..4).map(|i| self.ty.param(i)).collect();
+            for n in 2..=params.len() {
+                let members = &params[..n];
+                let d = match self.unions.get(members) {
+                    Some(d) => *d,
+                    None => self.new_union_def(members.to_vec(), n),
+                };
+                out.insert(n as u32, d);
+            }
+        }
+        out
+    }
+
     /// The union enum over canonical (sorted, distinct) `members`, applied to their params.
     fn union_enum(&mut self, members: &[TyId]) -> TyId {
         let mut params: Vec<u32> = vec![];
