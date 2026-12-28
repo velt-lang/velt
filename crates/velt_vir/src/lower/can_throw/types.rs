@@ -72,8 +72,14 @@ impl Alike<'_> {
                 if let TyKind::Param(n) = self.types.kind(*t) {
                     bind(binds, *n, *u);
                 }
-                // A rest parameter that is a tuple becomes parameters of their own.
-                (*a || *b || self.all(xs, ys, binds, depth)) && self.ty(*r, *s, binds, depth + 1)
+                // A rest parameter that is a tuple becomes parameters of their own. One that is an
+                // array is one parameter, and a function of that form is no value of another.
+                let apart = |rest: bool, ps: &[TyId]| {
+                    rest && !(ps.last())
+                        .is_some_and(|&t| matches!(self.types.kind(t), TyKind::Array(_)))
+                };
+                (apart(*a, xs) || apart(*b, ys) || a == b && self.all(xs, ys, binds, depth))
+                    && self.ty(*r, *s, binds, depth + 1)
             }
             _ => ka == kb,
         }
