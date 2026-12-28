@@ -243,6 +243,15 @@ impl Dev {
             .collect()
     }
 
+    /// The lines on standard output since `mark`.
+    #[allow(dead_code)]
+    pub fn stdout_since(&self, mark: Mark) -> Vec<String> {
+        let log = self.log.lock().unwrap();
+        (log.stdout[mark.stdout..].iter())
+            .map(|(_, l)| l.clone())
+            .collect()
+    }
+
     /// Wait for the stdout line `line` after `mark`.
     pub fn wait_stdout(&self, mark: Mark, line: &str) -> Result<(), String> {
         self.wait(|log| log.stdout[mark.stdout..].iter().any(|(_, l)| l == line))

@@ -32,11 +32,22 @@ pub enum Report {
     Built(Built),
     /// The host with this process id has read every file of its build.
     Read(Option<u32>),
+    /// The sources are other ones than those of the program the host with this process id was handed.
+    Changed(Option<u32>),
 }
+
+/// The version a host is to run, and its process id: nobody else is given it.
+struct Offer {
+    to: u32,
+    program: Arc<Vec<u8>>,
+}
+
+type Offered = Arc<Mutex<Option<Offer>>>;
 
 /// The dev channel server, running on a background thread for the session.
 pub struct Handover {
     name: OsString,
+    offered: Offered,
     /// Open stop channels by program process id (Windows).
     #[cfg(windows)]
     stop_channels: StopChannels,
@@ -51,6 +62,7 @@ type StopChannels = Arc<Mutex<HashMap<u32, Stream>>>;
 struct State {
     sockets: Sockets,
     stop_channels: StopChannels,
+    offered: Offered,
     reports: Box<dyn Fn(Report) + Send>,
 }
 
@@ -63,8 +75,10 @@ impl Handover {
         let state = State {
             sockets: Sockets::default(),
             stop_channels: StopChannels::default(),
+            offered: Offered::default(),
             reports: Box::new(reports),
         };
+        let offered = state.offered.clone();
         #[cfg(windows)]
         let stop_channels = state.stop_channels.clone();
         std::thread::Builder::new()
@@ -79,9 +93,23 @@ impl Handover {
             .map_err(|e| format!("cannot start the handover thread: {e}"))?;
         Ok(Handover {
             name,
+            offered,
             #[cfg(windows)]
             stop_channels,
         })
+    }
+
+    /// `start`s a host that asks for `program`, whose process id it gives. It may ask before that is
+    /// known here: it waits.
+    pub fn offer<T>(
+        &self,
+        program: Arc<Vec<u8>>,
+        start: impl FnOnce() -> Result<(T, u32), String>,
+    ) -> Result<T, String> {
+        let mut offered = self.offered.lock().unwrap_or_else(|e| e.into_inner());
+        let (host, to) = start()?;
+        *offered = Some(Offer { to, program });
+        Ok(host)
     }
 
     /// Name to pass in `VELT_DEV_SOCKET`.
@@ -137,6 +165,21 @@ fn serve(stream: Stream, state: &State) {
                 stream,
                 pid,
             }));
+        }
+        Ok(Request::Program) => {
+            let offered = {
+                let mut offered = state.offered.lock().unwrap_or_else(|e| e.into_inner());
+                let asks = handover::peer_pid(&stream).ok();
+                offered.take_if(|o| Some(o.to) == asks)
+            };
+            // (One that has gone doesn't read it.)
+            let program = offered.as_ref().map(|o| &o.program[..]);
+            let _ = handover::program::send(&stream, program);
+        }
+        Ok(Request::Changed) => {
+            if let Ok(pid) = sender(&stream) {
+                (state.reports)(Report::Changed(pid));
+            }
         }
         Ok(Request::Read) => {
             if let Ok(pid) = sender(&stream) {

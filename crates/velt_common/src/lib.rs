@@ -5,6 +5,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub mod chunks;
 pub mod cpu_features;
 mod deferred;
 pub mod half;
@@ -16,6 +17,7 @@ pub mod pure_std;
 mod room;
 pub mod std_hooks;
 pub mod std_modules;
+pub mod stop;
 
 /// Index into a [`SourceMap`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]

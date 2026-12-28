@@ -1,0 +1,137 @@
+use velt_vir::vir::{Const, Operand, Program, Rvalue, Stmt};
+
+use super::*;
+use crate::dev::handed;
+
+const SOURCE: &str = "class Point { x = 1; }
+function told(p: Point): number { return p.x * 4711; }
+function broken(): number { throw new Error(\"here\"); }
+async function main() {
+  const p = new Point();
+  const say = () => console.log(told(p));
+  say();
+  if (p.x > 2) broken();
+}
+";
+
+const FLAGS: Report = Report {
+    verbose: false,
+    details: false,
+    hands: true,
+};
+
+/// The version of `dir`'s program as another process hands it over, after `change` of it; the bytes are
+/// whole again.
+fn handed(dir: &Path, change: impl FnOnce(&mut Program)) -> (BuildOptions, Handed) {
+    handed::starts();
+    let opts = BuildOptions {
+        input: dir.join("main.velt"),
+        ..BuildOptions::default()
+    };
+    let mut sess = cold_session(FLAGS, &Default::default(), &Default::default());
+    let mut program = driver::compile_for_jit(&mut sess, &opts).expect("it builds");
+    change(&mut program);
+    let own = Snapshot::of_build(&sess, &opts.input);
+    let bytes = handed::written(
+        &sess,
+        &program,
+        &sess.counted_seed.clone().expect("the counted types"),
+        &sess.closures.clone().expect("the closures' numbers"),
+        driver::library_checked().as_ref(),
+        &crate::dev::read_files(&sess),
+        own.own().cloned().collect(),
+    );
+    (opts, handed::read(&bytes).expect("whole"))
+}
+
+/// Runs a version handed over (its `main` is not called) and checks it once `meanwhile` is done.
+fn checked(change: impl FnOnce(&mut Program), meanwhile: impl FnOnce(&Path)) -> (Ended, Carried) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.velt"), SOURCE).unwrap();
+    let (opts, handed) = handed(dir.path(), change);
+    let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
+    session.load(&handed.program).expect("load");
+    let behind = Behind::of(handed);
+    let mut carried = Carried::of_start(Some(&behind), None);
+    meanwhile(dir.path());
+    let (judge, waiting) = Default::default();
+    let how = (&judge, &waiting);
+    let ended = check(&mut session, &opts, FLAGS, &mut carried, &behind, how);
+    (ended, carried)
+}
+
+/// Turns the constant 4711 of `told` into another.
+fn turned(p: &mut Program) {
+    let mut found = 0;
+    let stmts = p.funcs.iter_mut().flat_map(|f| &mut f.blocks);
+    for stmt in stmts.flat_map(|b| &mut b.stmts) {
+        let Stmt::Assign(_, Rvalue::Binary(_, _, Operand::Const(c, _))) = stmt else {
+            continue;
+        };
+        let other = match c {
+            Const::Int(n) if *n == 4711 => Const::int(4712),
+            Const::Float(x) if *x == 4711.0 => Const::Float(4712.0),
+            _ => continue,
+        };
+        *c = other;
+        found += 1;
+    }
+    assert!(found > 0, "no such constant");
+}
+
+#[test]
+fn the_check_behind_finds_the_version_or_says_what_differs() {
+    let (ended, carried) = checked(|_| (), |_| ());
+    assert_eq!(ended, Ended::Same);
+    assert!(carried.kept.is_some() && carried.own.is_some() && carried.dev_program.is_some());
+
+    let (ended, carried) = checked(turned, |_| ());
+    match &ended {
+        Ended::Another(why) => assert!(why.contains("told"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(carried.kept.is_none() && carried.own.is_none());
+
+    // The same code, another line in the message: the sources changed.
+    let (ended, carried) = checked(
+        |_| (),
+        |dir| std::fs::write(dir.join("main.velt"), format!("\n\n{SOURCE}")).unwrap(),
+    );
+    assert!(matches!(ended, Ended::Superseded(_)), "{ended:?}");
+    assert!(carried.kept.is_none() && carried.own.is_none());
+}
+
+/// The same code at other lines is another program: its messages say where it is.
+#[test]
+fn a_program_whose_lines_moved_is_not_the_one_that_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.velt");
+    std::fs::write(&file, SOURCE).unwrap();
+    let (_, first) = handed(dir.path(), |_| ());
+    let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
+    session.load(&first.program).expect("load");
+    let places = Places::of(&first.program);
+    assert_eq!(session.is_running(&first.program, &places), Ok(()));
+    std::fs::write(&file, format!("\n\n{SOURCE}")).unwrap();
+    let (_, moved) = handed(dir.path(), |_| ());
+    let unlike = session.is_running(&moved.program, &places).unwrap_err();
+    assert!(unlike.iter().any(|f| f.contains("broken")), "{unlike:?}");
+}
+
+#[test]
+fn a_save_stops_the_check_only_for_more_than_bodies() {
+    let path = PathBuf::from("/a/main.velt");
+    let was = Snapshot::of([(path.as_path(), SOURCE)]);
+    let edited = |to: &str| {
+        let mut now = was.clone();
+        now.replace(&path, to).unwrap();
+        edits::located(&was, &now).is_ok()
+    };
+    assert!(edited(&SOURCE.replace("4711", "4712")));
+    assert!(edited(&SOURCE.replace("p.x > 2", "p.x > 3")));
+    assert!(!edited(
+        &SOURCE.replace("class Point", "class Q {}\nclass Point")
+    ));
+    let mut now = was.clone();
+    assert!(now.replace(Path::new("/a/new.velt"), "").is_none());
+}

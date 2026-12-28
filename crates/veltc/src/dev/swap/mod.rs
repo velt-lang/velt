@@ -14,8 +14,11 @@ use crate::dev::handover::{ReadFile, Stream};
 use velt_codegen_cl::{DevSession, Reload};
 
 use super::ahead::Word;
+use super::handed;
 use super::native::{source_files, Fingerprint};
 use ahead::{Ahead, Changed};
+pub use behind::Behind;
+use behind::Ended;
 
 use crate::cli::BuildArgs;
 use crate::commands::{failure_code, report};
@@ -36,11 +39,13 @@ pub fn serve_reloads(
     opts: BuildOptions,
     mut session: DevSession,
     mut carried: Carried,
-    args: &BuildArgs,
+    behind: Option<Behind>,
+    (args, hands): (&BuildArgs, bool),
 ) {
     let flags = Report {
         verbose: args.verbose,
         details: args.timings,
+        hands,
     };
     let natives = Fingerprint::of(opts.packages.as_ref());
     let crash = std::env::var(CRASH_ON_RELOAD_ENV).ok();
@@ -51,6 +56,22 @@ pub fn serve_reloads(
             let start = |c: &Carried| c.own.as_ref()?.start(&opts.input);
             let mut ran = start(&carried);
             requests.next();
+            if let Some(behind) = behind {
+                let ended = behind::check(
+                    &mut session,
+                    &opts,
+                    flags,
+                    &mut carried,
+                    &behind,
+                    (&requests.judge, &requests.waiting),
+                );
+                carried.checked_behind(
+                    ended,
+                    flags.verbose,
+                    requests.waiting.load(Ordering::Relaxed),
+                );
+                ran = start(&carried);
+            }
             carried.prepare(&requests.waiting);
             while let Some(changed) = requests.wait() {
                 step(Step::Started);
@@ -77,8 +98,13 @@ pub fn serve_reloads(
                     }
                 } else {
                     let likely = ran.as_ref().is_some_and(|ran| ran.is_another(&opts.input));
+                    let word = match (carried.known, flags.hands_over(&carried)) {
+                        (false, _) => Word::refused("nothing is known of the program yet"),
+                        (_, true) => Word::refused("a version that restarts is handed over"),
+                        _ => Word::of(likely, carried.c),
+                    };
                     // A supervisor that has gone away is seen at the reply.
-                    let _ = say_ahead(&requests.channel, &Word::of(likely, carried.c));
+                    let _ = say_ahead(&requests.channel, &word);
                     reload(&mut session, &opts, flags, &mut carried, &changed)
                 };
                 // (One built and not taken in is `own` too.)
@@ -92,7 +118,8 @@ pub fn serve_reloads(
                     }
                     break;
                 }
-                if reply_reload(&requests.channel, &reply).is_err() {
+                let program = carried.handed.take();
+                if reply_reload(&requests.channel, &reply, program.as_deref()).is_err() {
                     break;
                 }
                 // The new code runs; what the next save's comparison needs is made while the
@@ -117,6 +144,8 @@ struct Requests {
     channel: Arc<Stream>,
     /// One was read, and not taken yet.
     waiting: velt_sema::Waiting,
+    /// Whether a save stops the check of the version this process was handed ([`behind::saved`]).
+    judge: behind::Judge,
     /// Asks for the next to be read. Only once the last is answered: on Windows a read of the channel
     /// under way holds up a write of it.
     next: mpsc::Sender<()>,
@@ -128,7 +157,8 @@ impl Requests {
         let (next, asked) = mpsc::channel::<()>();
         let (give, read) = mpsc::channel();
         let waiting = velt_sema::Waiting::default();
-        let (from, seen) = (channel.clone(), waiting.clone());
+        let judge = behind::Judge::default();
+        let (from, seen, was) = (channel.clone(), waiting.clone(), judge.clone());
         // Without the thread `wait` gives none, and the supervisor restarts instead.
         let _ = std::thread::Builder::new()
             .name("velt-dev-requests".into())
@@ -138,6 +168,7 @@ impl Requests {
                         return;
                     };
                     seen.store(true, Ordering::Relaxed);
+                    behind::saved(&was, &changed);
                     if give.send(changed).is_err() {
                         return;
                     }
@@ -146,6 +177,7 @@ impl Requests {
         Requests {
             channel,
             waiting,
+            judge,
             next,
             read,
         }
@@ -197,6 +229,14 @@ struct Report {
     verbose: bool,
     /// `--timings`: each stage's breakdown too.
     details: bool,
+    /// A version that restarts the program goes to the process that will run it (`dev/handed.rs`).
+    hands: bool,
+}
+
+impl Report {
+    fn hands_over(&self, carried: &Carried) -> bool {
+        self.hands && !carried.unlike && handed::refused(carried.c).is_none()
+    }
 }
 
 /// What a reload takes from the running version, and leaves for the next one.
@@ -233,9 +273,133 @@ pub struct Carried {
     pub c: bool,
     /// What the last version changed of the running one, where it was not taken in.
     pub ahead: Ahead,
+    /// std's hook library as the last cold check took it, which a warm version keeps.
+    pub library: Option<driver::HookLibrary>,
+    /// Is anything known of the running program but its code? Not of one this process was handed, until
+    /// its check is done ([`behind`]).
+    pub known: bool,
+    /// The program this process was handed was not what its sources give: no version is built on it any
+    /// more, and none is handed on.
+    pub unlike: bool,
+    /// The version the last save restarts into, for the process that will run it.
+    pub handed: Option<Vec<u8>>,
 }
 
 impl Carried {
+    /// Of the version a process starts with: one that was `handed` to it, or that it `built` itself, with the
+    /// program's definitions.
+    pub fn of_start(
+        handed: Option<&Behind>,
+        built: Option<(&mut Session, Option<super::edits::Snapshot>)>,
+    ) -> Carried {
+        let mut carried = Carried {
+            seed: handed.map(|h| h.seed.clone()),
+            own: None,
+            interfaces: None,
+            kept: None,
+            kept_own: None,
+            kept_files: None,
+            warm: warm_enabled(),
+            warm_reloads: 0,
+            kept_lowering: None,
+            closures: handed.map(|h| h.closures.clone()).unwrap_or_default(),
+            dev_program: None,
+            c: false,
+            ahead: Default::default(),
+            library: handed.and_then(|h| h.library.clone()),
+            known: handed.is_none(),
+            unlike: false,
+            handed: None,
+        };
+        let Some((sess, own)) = built else {
+            return carried;
+        };
+        carried.seed = sess.counted_seed.take();
+        carried.closures = sess.closures.take().unwrap_or_default();
+        carried.interfaces = sess.interfaces.take();
+        carried.dev_program = sess.dev_program.take().zip(sess.debug_kept.take());
+        if let Some(own) = &own {
+            carried.takes_cold(sess, own);
+        }
+        carried.own = own;
+        carried
+    }
+
+    /// Takes what the cold build `sess` keeps for the next version; `own`: the program's definitions.
+    fn takes_cold(&mut self, sess: &mut Session, own: &super::edits::Snapshot) {
+        self.known = true;
+        self.c = sess.has_c;
+        self.library = driver::library_checked();
+        // The previous version's kept check is dropped first, so the memory said is this one's.
+        self.kept = None;
+        self.kept = sess.kept.take();
+        self.kept_own = self.kept.as_ref().map(|_| own.clone());
+        self.kept_files = self.kept.as_ref().map(|_| driver::copy_files(&sess.sm));
+        self.kept_lowering = sess.kept_lowering.take();
+    }
+
+    /// What follows from how the check of the version this process was handed `ended`. `waiting`: a save
+    /// came that is not answered yet.
+    fn checked_behind(&mut self, ended: Ended, verbose: bool, waiting: bool) {
+        let say = |said: std::fmt::Arguments| {
+            if verbose {
+                crate::style::line(said);
+            }
+        };
+        match ended {
+            Ended::Same => {
+                say(format_args!("velt dev: the version handed over is checked"));
+            }
+            Ended::Stopped => say(format_args!(
+                "velt dev: the check of the version handed over stopped for a save"
+            )),
+            Ended::Superseded(why) => {
+                say(format_args!(
+                    "velt dev: since the version handed over, {why}"
+                ));
+                // The watcher may have seen that save before this process was there to be told.
+                if let (false, Some(socket)) = (waiting, std::env::var_os(crate::dev::SOCKET_ENV)) {
+                    let _ = crate::dev::handover::report_changed(&socket);
+                }
+            }
+            Ended::Another(why) => {
+                self.unlike = true;
+                crate::style::error(&format!(
+                    "velt dev: the version that runs {UNLIKE_HANDED}: {why}; the next save is built anew"
+                ));
+            }
+        }
+    }
+
+    /// Writes `program`, the version `sess` built and a restart runs, for the process that will run it.
+    fn hands(
+        &mut self,
+        flags: Report,
+        sess: &Session,
+        program: &Program,
+        seed: Option<&velt_vir::CountedSeed>,
+        files: &[ReadFile],
+    ) {
+        if !flags.hands_over(self) {
+            return;
+        }
+        let (Some(seed), Some(own)) = (seed, &self.own) else {
+            return;
+        };
+        let start = Instant::now();
+        let own = own.own().cloned().collect();
+        let library = self.library.as_ref();
+        let bytes = handed::written(sess, program, seed, &self.closures, library, files, own);
+        if flags.verbose {
+            crate::style::line(format_args!(
+                "velt dev: handed over in {} bytes, written in {} ms",
+                bytes.len(),
+                start.elapsed().as_millis()
+            ));
+        }
+        self.handed = Some(bytes);
+    }
+
     /// What the next reload needs and can be made while nobody waits: after the program started
     /// and after each reload was answered.
     /// `waiting`: a save came meanwhile.
@@ -301,6 +465,8 @@ fn cold_session(
 
 /// What `VELT_DEV_VERIFY=1` says of a warm version that isn't the cold one.
 const UNLIKE_COLD: &str = "the warm version is not the cold one";
+/// What is said of a version that was handed over and isn't what its sources give, always.
+const UNLIKE_HANDED: &str = "is not the cold one of its sources";
 
 /// What `-v` says of a kept check: its size, and the process's memory with it kept.
 pub fn kept_report(kept: &velt_sema::KeptCheck) -> String {
@@ -384,6 +550,7 @@ fn attempt(
     // Why every function is lowered again, for `-v`.
     let mut whole = match (carried.warm, &carried.kept) {
         (false, _) => "warm reloads are off (`VELT_DEV_WARM=1`)",
+        (true, None) if !carried.known => "nothing was known yet of the version handed over",
         (true, None) => {
             "the last build kept no check (it failed, or a script's variables moved into `main`)"
         }
@@ -508,14 +675,7 @@ fn attempt(
             }
         }
         if !warm {
-            carried.c = sess.has_c;
-            // The previous version's kept check is dropped first, so the memory said is this
-            // one's.
-            carried.kept = None;
-            carried.kept = sess.kept.take();
-            carried.kept_own = carried.kept.as_ref().map(|_| own.clone());
-            carried.kept_files = carried.kept.as_ref().map(|_| driver::copy_files(&sess.sm));
-            carried.kept_lowering = sess.kept_lowering.take();
+            carried.takes_cold(&mut sess, &own);
             if let (true, Some(kept)) = (verbose, &carried.kept) {
                 crate::style::line(format_args!("velt dev: {}", kept_report(kept)));
             }
@@ -585,10 +745,11 @@ fn attempt(
         return again(verbose, LIBRARY_RESTARTS);
     }
     if let Some(reason) = changed {
+        let files = files_read(&sess, opts, carried);
+        carried.hands(flags, &sess, &program, next.as_ref(), &files);
         carried.seed = Some(running);
         carried.not_taken(Some((&mut sess, program)), &closures, changes);
         report(&sess, verbose);
-        let files = files_read(&sess, opts, carried);
         return Some(Reloaded::Restart { reason, files });
     }
     step(Step::Swapping);
@@ -640,6 +801,10 @@ fn attempt(
     crate::dev::calls_out::reloaded(session, &outcome);
     // The version taken in is what the next splice changes. After a restart that was refused the program
     // may go on: its new host fails to build.
+    if restarts {
+        let files = files_read(&sess, opts, carried);
+        carried.hands(flags, &sess, &program, next.as_ref(), &files);
+    }
     if !taken {
         carried.seed = Some(running);
         carried.not_taken(Some((&mut sess, program)), &closures, changes);
@@ -665,6 +830,7 @@ fn attempt(
 }
 
 mod ahead;
+mod behind;
 mod compare;
 mod settled;
 

@@ -20,7 +20,9 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Receiver;
+use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use crate::cli::{DevArgs, DevMode, Emit};
@@ -32,6 +34,7 @@ use crate::dev::handover::{ReadFile, Stream};
 
 use super::ahead::Word;
 use super::child::{Launch, Running};
+use super::handed::HANDED_ENV;
 use super::handover::TELLS_WHO;
 use super::host::QUIET_ENV;
 use super::interrupt;
@@ -65,6 +68,11 @@ pub struct Supervisor {
     /// Versions in a row that ended with [`PANIC_EXIT`] before [`STABLE_RUN`]: each waits twice
     /// as long before it starts again ([`after_panic`]).
     quick_panics: u32,
+    /// The version that runs, as the process before it built it (`dev/handed.rs`): what a restart runs
+    /// until the next save.
+    handed: Option<Arc<Vec<u8>>>,
+    /// The process id of a host whose sources changed since the version it was handed; 0: none.
+    changed: Arc<AtomicU32>,
     /// Why the next rebuild runs without a change: the running version ended with this exit
     /// code (a panic, [`PANIC_EXIT`]), so the same sources start again.
     restart_after: Option<i32>,
@@ -133,10 +141,14 @@ impl Supervisor {
     /// Prepare a session (starts the dev channel server).
     pub fn new(args: DevArgs) -> Result<Supervisor, String> {
         let (tx, reports) = std::sync::mpsc::channel();
-        let dev_socket = Handover::start(move |report| {
-            if let Report::Built(built) = report {
+        let changed = Arc::new(AtomicU32::new(0));
+        let of = changed.clone();
+        let dev_socket = Handover::start(move |report| match report {
+            Report::Built(built) => {
                 let _ = tx.send(built);
             }
+            Report::Changed(pid) => of.store(pid.unwrap_or(0), Ordering::Release),
+            Report::Read(_) => {}
         })?;
         let env = vec![(
             crate::dev::SOCKET_ENV.into(),
@@ -164,6 +176,8 @@ impl Supervisor {
             started: None,
             quick_panics: 0,
             restart_after: None,
+            handed: None,
+            changed,
         })
     }
 
@@ -260,6 +274,10 @@ impl Supervisor {
     fn reload_jit_inner(&mut self) -> Outcome {
         let alive = self.running.as_mut().is_some_and(|r| r.exited().is_none());
         if !(alive && self.channel.is_some()) {
+            // A program that ended starts again as it was, unless a save came.
+            if self.restart_after.is_none() || !self.watcher.changed().is_empty() {
+                self.handed = None;
+            }
             return self.rebuild_jit(None);
         }
         // A host installs changed dependencies when it starts; one that may be killed unused
@@ -277,7 +295,13 @@ impl Supervisor {
             }
         };
         let reply = match &self.channel {
-            Some(channel) => request_reload(channel, &self.watcher.changed(), ahead),
+            Some(channel) => {
+                let changed = self.watcher.changed();
+                let mut program = None;
+                let reply = request_reload(channel, &changed, ahead, &mut program);
+                self.handed = program.filter(|_| !manifest_changed).map(Arc::new);
+                reply
+            }
             None => return self.rebuild_jit(spare),
         };
         match reply {
@@ -289,10 +313,20 @@ impl Supervisor {
                 self.discard(spare);
                 Outcome::Failed(files)
             }
-            Ok(Reloaded::Restart { reason, .. }) => match self.rebuild_jit(spare) {
-                Outcome::Replaced(files) => Outcome::Restarted(reason, files),
-                other => other,
-            },
+            Ok(Reloaded::Restart { reason, .. }) => {
+                // What was started ahead builds what is there already.
+                let spare = match self.handed {
+                    Some(_) => {
+                        self.discard(spare);
+                        None
+                    }
+                    None => spare,
+                };
+                match self.rebuild_jit(spare) {
+                    Outcome::Replaced(files) => Outcome::Restarted(reason, files),
+                    other => other,
+                }
+            }
             // The host went away (crashed or exited meanwhile, perhaps with the new code already
             // taken in, which nothing runs): say so and start a new one.
             Ok(Reloaded::Swapped { .. }) | Err(_) => {
@@ -329,12 +363,23 @@ impl Supervisor {
     }
 
     /// Start a JIT host (`quiet`: one that prints nothing about its build).
+    ///
+    /// One that isn't quiet runs the version the last process built, where that is this one.
     fn start_host(&self, quiet: bool) -> Result<Running, String> {
         let mut launch = host_launch(&self.args, &self.env)?;
         if quiet {
             launch.env.push((QUIET_ENV.into(), "1".into()));
+            return Running::start(&launch);
         }
-        Running::start(&launch)
+        let Some(program) = self.handed.clone() else {
+            return Running::start(&launch);
+        };
+        launch.env.push((HANDED_ENV.into(), "1".into()));
+        self.dev_socket.offer(program, || {
+            let host = Running::start(&launch)?;
+            let id = host.id();
+            Ok((host, id))
+        })
     }
 
     /// Starts the next version's host beside the running one, unless `refused` says why not; `likely`:
@@ -492,6 +537,11 @@ impl Supervisor {
             if let Some(since) = self.watcher.poll() {
                 self.quick_panics = 0;
                 return Wake::Changed(since);
+            }
+            // A host was handed a program whose sources had changed by the time it looked.
+            let changed = self.changed.swap(0, Ordering::AcqRel);
+            if changed != 0 && self.running.as_ref().is_some_and(|r| r.id() == changed) {
+                return Wake::Changed(Instant::now());
             }
             if let Some((_, code)) = restart.filter(|(at, _)| Instant::now() >= *at) {
                 return Wake::Ended(code);
