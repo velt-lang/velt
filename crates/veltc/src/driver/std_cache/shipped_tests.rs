@@ -515,3 +515,93 @@ fn a_build_looks_at_each_file_once() {
     assert_eq!(check.stat(&file), first);
     assert_eq!(Check::new(None).stat(&file).map(|(size, _)| size), Some(24));
 }
+
+/// A build that has std's print looks at no std file for an object that checked out with the print; any
+/// change, of std, of the object or of its manifest, or a lost record, has it checked file by file.
+#[test]
+fn an_object_checked_out_with_std_s_print_is_found_by_it() {
+    let (tmp, std_root) = std_with("print", &FILES);
+    let dir = tmp.path().join("prefix/lib/hooks/t");
+    write(
+        &dir,
+        "m",
+        &built(&std_root, &RELS),
+        &std_root,
+        "velt 1",
+        "t",
+    )
+    .unwrap();
+    let ages = |secs| {
+        for f in ["m.o", "m.manifest"] {
+            set_age(&dir.join(f), secs);
+        }
+    };
+    ages(60);
+    let cache = cache_in(tmp.path());
+    let print = || crate::driver::all_std::std_print(&std_root).expect("a print");
+    // One build with the print it listed: whether the object is found, and the std files looked at.
+    let build = |cache, print: &str| {
+        let before = LOOKED.with(|n| n.get());
+        let mut check = Check::new(cache);
+        check.of_std(&std_root, print);
+        let found = find(&check, &dir, "m", &std_root, "velt 1", "t");
+        check.keep();
+        let looked = LOOKED.with(|n| n.get()) - before;
+        (found.map(|f| f.entries.len()), looked)
+    };
+    let some = Some(cache);
+    let whole = (Some(1), RELS.len());
+    let first = print();
+    assert_eq!(build(some, &first), whole);
+    assert_eq!(build(some, &first), (Some(1), 0));
+    // Without a cache there is no record, and a build without a print takes none.
+    assert_eq!(build(None, &first), whole);
+    let before = LOOKED.with(|n| n.get());
+    assert!(find(&Check::new(some), &dir, "m", &std_root, "velt 1", "t").is_some());
+    assert_eq!(LOOKED.with(|n| n.get()) - before, RELS.len());
+    // Another compiler's object isn't taken by the print either.
+    let mut other = Check::new(some);
+    other.of_std(&std_root, &first);
+    assert!(find(&other, &dir, "m", &std_root, "velt 2", "t").is_none());
+
+    // The object or its manifest written again: the first time file by file.
+    ages(50);
+    assert_eq!(build(some, &first), whole);
+    assert_eq!(build(some, &first), (Some(1), 0));
+
+    // An edit of std is another print: the object is of other sources.
+    let (rel, src) = FILES[1];
+    let file = under(&std_root, rel);
+    std::fs::write(&file, src.replace("10", "11")).unwrap();
+    set_age(&file, 30);
+    let edited = print();
+    assert_ne!(edited, first);
+    assert_eq!(build(some, &edited).0, None);
+    assert_eq!(build(some, &edited).0, None);
+    // A build that listed std before the edit took back: nothing is kept for a print std hasn't any more.
+    std::fs::write(&file, src).unwrap();
+    set_age(&file, 20);
+    assert_eq!(build(some, &edited), whole);
+    assert_eq!(build(some, &edited), whole);
+    let back = print();
+    assert_eq!(build(some, &back), whole);
+    assert_eq!(build(some, &back), (Some(1), 0));
+
+    // One byte of the object changed, its size the same: its time tells, and its hash that it isn't the one
+    // of the manifest. (With its old time too it would be taken, as every file here is.)
+    let object = dir.join("m.o");
+    let mut bytes = std::fs::read(&object).unwrap();
+    let len = bytes.len();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(&object, &bytes).unwrap();
+    set_age(&object, 40);
+    assert_eq!(std::fs::metadata(&object).unwrap().len(), len as u64);
+    assert_eq!(build(some, &back).0, None);
+    assert_eq!(build(some, &back).0, None);
+    // The right one again, at that time: found, and by the print from the next build on.
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(&object, &bytes).unwrap();
+    set_age(&object, 35);
+    assert_eq!(build(some, &back), whole);
+    assert_eq!(build(some, &back), (Some(1), 0));
+}
