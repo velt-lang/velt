@@ -599,7 +599,7 @@ pub(super) fn defaults(cx: &mut Ctx, d: DefId) {
             crate::visit_ref::exprs_in(e, &mut |e| walk_expr(ty, e, &mut w));
         }
         if !cx.modules[a.module].is_std {
-            super::dynamic::descriptors(cx, &w.conversions, &w.targs);
+            cx.lazy.live.held.given.extend(&w.targs);
         }
     }
     crate::body::recheck::once_done::no_orphans(cx, d, &w.refs);

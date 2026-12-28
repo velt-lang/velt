@@ -84,8 +84,8 @@ pub(super) struct Held {
     pub(super) dropped: Followed,
     /// Descriptor comparisons need the byte methods but don't make a type printable.
     pub(super) compared: Followed,
-    /// Only the program supplies types for its own generic conversions. In particular
-    /// std's internal use of byte buffers says nothing about an array viewed by the user.
+    /// Type arguments supplied by the program, including calls to generic std functions.
+    /// An unrelated use of bytes inside std doesn't specialize a user's array view.
     pub(super) given: FxHashSet<TyId>,
     /// How many types it started from, and what else says from which.
     pub(super) from: (usize, usize, bool, bool),
@@ -164,12 +164,7 @@ pub(super) fn note_generic(cx: &mut Ctx, formats: &[TyId]) {
 /// An `AnyTo` also asks for the target's descriptor (`any_holds_own` in velt_vir).
 /// Its table may have all the target's methods even if only the original is boxed
 /// (e.g. in velt dev). Follow nested types without treating a cast as a print or a box.
-pub(super) fn descriptors(cx: &mut Ctx, targets: &[TyId], args: &[TyId]) {
-    cx.lazy.live.held.given.extend(args);
-    compared_bytes(cx, targets);
-}
-
-fn compared_bytes(cx: &mut Ctx, targets: &[TyId]) {
+pub(super) fn compared_bytes(cx: &mut Ctx, targets: &[TyId]) {
     if targets.is_empty() || cx.lazy.live.kinds & super::roots::HELD_BYTES != 0 {
         return;
     }

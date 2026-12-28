@@ -481,6 +481,7 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     cx.lazy.dyn_held.extend(w.into_any.iter().map(|&(t, _)| t));
     cx.lazy.live.held.roots.extend(&w.formats);
     cx.lazy.live.held.targs.extend(&w.targs);
+    dynamic::compared_bytes(cx, &w.conversions);
     for &t in &w.conversions {
         if !cx.lazy.record_conversion {
             let holds = super::holds_string_record_once(cx, t);
