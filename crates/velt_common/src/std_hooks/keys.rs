@@ -84,7 +84,7 @@ keys! {
     map_value_at => "MAP_VALUE_AT", "mapValueAt";
     map_entry_at => "MAP_ENTRY_AT", "mapEntryAt";
     map_live_at => "MAP_LIVE_AT", "mapLiveAt";
-    map_near => "MAP_NEAR", "mapNear";
+    map_place => "MAP_PLACE", "mapPlace";
     // MapIterator, SetIterator: a step of a loop over a held iterator that walks its map
     // directly (`velt_sema` `for_map.rs`).
     map_load => "MAP_LOAD", "mapLoad";
@@ -157,6 +157,7 @@ keys! {
     record_set_keyed => "RECORD_SET_KEYED", "recordSetKeyed";
     record_set_sym => "RECORD_SET_SYM", "recordSetSym";
     record_descriptor => "RECORD_DESCRIPTOR", "recordDescriptor";
+    record_place => "RECORD_PLACE", "recordPlace";
     record_put_sym => "RECORD_PUT_SYM", "recordPutSym";
     // Proxy: what an operation on `any` asks a proxy (`velt_vir` `any_proxy.rs` & co.).
     proxy_view => "PROXY_VIEW", "proxyView";

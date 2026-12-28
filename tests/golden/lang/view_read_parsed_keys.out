@@ -8,5 +8,7 @@ a name that is longer than one that lies in place 2 bo true NaN
 2 undefined 5 true
 3 n 3
 3 undefined 5 true
+4 undefined null
+4 undefined 5 true
 +1 -2
 +6 -2 6

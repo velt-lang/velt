@@ -36,7 +36,7 @@
 //! | WeakBoxTrace | `(box: ptr, visit: ptr, ctx: ptr)` | Trace of a boxed weak map value       |
 //! | ProxyGet / ProxySet | `(proxy: ptr, key: ptr, v: ptr)` | a field of type `ty` through a typed proxy's `get` / `set` trap (proxy_typed.rs) |
 //! | ProxyGetTry | `(proxy: ptr, key: ptr, v: ptr, err: ptr) -> bool` | ProxyGet, or `false` with what the trap threw at `err` (proxy_routed.rs) |
-//! | RecordNear | `(data: ptr, table: ptr, key: ptr) -> ptr` | the value of one of the first keys of a record held as an `any`, or null (view_record.rs) |
+//! | RecordNear | `(data: ptr, table: ptr, key: ptr) -> ptr` | the value a record held as an `any` has for the key, or null where its entries don't tell (view_record.rs) |
 //! | SpreadCopy | `(fields: ptr, uses: ptr, order: ptr, lacks: ptr, kept: bool) -> ptr` | the object of type `ty` a spread of a typed proxy reads (spread_source.rs) |
 //! | SpreadFields, SpreadKeep, SpreadTake | `(to: ptr, from: ptr)` | the optional fields a spread copies from an object of type `ty` (spread_run.rs) |
 //! | KeptCopy | `(obj: ptr) -> ptr` | another object with its fields and the keys it keeps that its type lacks (held_order.rs) |

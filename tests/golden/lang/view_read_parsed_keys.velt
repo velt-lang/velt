@@ -33,7 +33,12 @@ parsed[0]["name"] = "eve";
 console.log(show(users[0]), JSON.stringify(parsed[0]));
 
 // Left out, `undefined` and `null`.
-const few: any[] = [`{"id":1,"rank":null}`, `{"rank":3,"note":"n","id":2}`].map((t) => JSON.parse(t));
+const few: any[] = [
+  `{"id":1,"rank":null}`,
+  `{"rank":3,"note":"n","id":2}`,
+  `{"id":3,"a":0,"b":0,"c":0,"d":0,"e":0,"f":0,"g":0,"h":0,"rank":null}`,
+].map((t) => JSON.parse(t));
+delete few[2].a;
 for (const p of few) {
   const l = p as Loose;
   l.id += 1;
