@@ -1,0 +1,35 @@
+before Failure
+1 failure Failure first
+after Failure
+1 failure Failure first
+2 none
+2 none
+3 none
+3 none
+4 other Error: fourth
+4 other Error: fourth
+5 none
+5 none
+1 none
+1 none
+before 7
+2 refused 7 second
+after 7
+2 refused 7 second
+before 30
+3 expired 30 third
+after 30
+3 expired 30 third
+4 none
+4 none
+5 none
+5 none
+declared Failure
+1 failure Failure plain
+declared 42
+2 refused 42 declared
+declared 9
+3 expired 9 declared
+declared 3
+4 other Error: plain
+5 none

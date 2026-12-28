@@ -67,8 +67,9 @@ pub(crate) struct Live {
     types: FxHashSet<TyId>,
     /// The classes and structs met in live code.
     adts: FxHashSet<DefId>,
-    /// Per class or struct: all its methods and constructors (made when first needed).
-    methods: Option<FxHashMap<DefId, Vec<DefId>>>,
+    /// Per class or struct: all its methods and constructors, of how many definitions (made when
+    /// first needed, more added as there are).
+    methods: Option<(FxHashMap<DefId, Vec<DefId>>, usize)>,
     /// Every method of a live class is live, not only those live with it ([`class_methods`]:
     /// a member of an `any` is read).
     all_methods: bool,
