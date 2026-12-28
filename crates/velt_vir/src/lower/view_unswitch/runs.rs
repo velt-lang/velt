@@ -11,6 +11,8 @@
 //!
 //! A run is the blocks from one access to others near it that only it leads to, outside every loop. A
 //! lone access is left as it is: there is nothing after it to do twice.
+//!
+//! Release builds only.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -27,6 +29,11 @@ const MOST: usize = 600;
 impl FnLower<'_, '_> {
     /// The runs of the function, whose tests are not in `handled`, those of its loops' versions.
     pub(super) fn view_runs(&self, handled: &FxHashSet<Local>) -> Vec<Version> {
+        // A debug build (as `LowerOptions::shapes` says) has none: its code reads memory again at
+        // every access anyway, and the copy would only be more to compile.
+        if self.cx.finds_keys_in_tables {
+            return vec![];
+        }
         let new = |t: &&Local| !handled.contains(*t);
         let slows: FxHashSet<Local> = (self.view_loops.slows.iter().filter(new).copied()).collect();
         let tests: FxHashSet<Local> = (self.view_loops.tests.iter().map(|t| &t.0))
