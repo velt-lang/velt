@@ -8,7 +8,7 @@ declare host("velt:clock") function now(): f64;
 declare host("velt:out") function write(stream: u32, ptr: u32, len: u32): void;
 
 /** Nothing where the program has one thread. */
-export { yieldCore } from "#views-os";
+export { yieldThread as yieldCore } from "#thread-yield";
 
 /** The monotonic clock in nanoseconds (the host has one: `clock` is the reactor's `MONOTONIC`). */
 export function monotonicNs(clock: i32): u64 {

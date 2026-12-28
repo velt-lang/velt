@@ -1,4 +1,0 @@
-// velt/lang/hooks (internal): `#views-os` in a WebAssembly program of several threads: the core given
-// away at a spin lock, there and for the executor and the weak core (os_js.velt, weak_os_js.velt).
-
-export { yieldCore } from "./word_wait_threads";

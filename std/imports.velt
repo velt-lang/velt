@@ -1,11 +1,13 @@
 // std/imports.velt: the standard library's conditional imports, as a package's `imports` field
-// (https://veltlang.com/docs/reference/modules/ "Conditional imports"). A std module imports `#name`, and the build's
-// conditions pick the file. Paths are relative to std/; each variant is an internal file of the
-// module that imports it, and the variants of one name export the same API (`velt check --std`,
-// `velt test` and the loader's tests compare them).
+// (https://veltlang.com/docs/reference/modules/ "Conditional imports").
 
 import type { Imports } from "velt/package";
 
+/**
+ * A std module imports `#name`, and the build's conditions pick the file. Paths are relative to
+ * std/; each variant is an internal file of the module that imports it, and the variants of one
+ * name export the same API (`velt check --std`, `velt test` and the loader's tests compare them).
+ */
 export const imports: Imports = {
   /**
    * `fetch`'s transport: `send` and the `Fetched` response it resolves with. On JS hosts the
@@ -238,11 +240,7 @@ export const imports: Imports = {
     js: "./lang/hooks/weak_os_js.velt",
     default: "./lang/hooks/weak_os_posix.velt",
   },
-  "#views-os": {
-    threads: "./lang/hooks/views_os_threads.velt",
-    js: "./lang/hooks/views_os_js.velt",
-    default: "./lang/hooks/views_os_c.velt",
-  },
+  "#views-os": { js: "./lang/hooks/views_os_js.velt", default: "./lang/hooks/views_os_c.velt" },
   /**
    * Letting another thread run, for `Backoff.snooze` (std/sync/backoff.velt) once spinning stops
    * paying off: `sched_yield`, on Windows `SwitchToThread`, and nothing on WebAssembly's one
@@ -450,9 +448,8 @@ export const imports: Imports = {
    */
   "#stdin-sys": {
     win32: "./process/stdin_win32.velt",
-    native: "./process/stdin_posix.velt",
-    wasi: "./process/stdin_posix.velt",
-    default: "./process/stdin_none.velt",
+    js: "./process/stdin_none.velt",
+    default: "./process/stdin_posix.velt",
   },
   /**
    * velt/process/child's child processes: with the executor in Velt (native builds) its own

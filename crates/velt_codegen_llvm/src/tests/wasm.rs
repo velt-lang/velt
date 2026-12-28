@@ -226,7 +226,10 @@ fn copies_are_calls_in_a_program_of_threads() {
                 .iter()
                 .all(|name| object.windows(name.len()).any(|w| w == *name))
         };
-        assert!(calls(&object("wasm32-unknown-unknown-threads")), "{optimize}");
+        assert!(
+            calls(&object("wasm32-unknown-unknown-threads")),
+            "{optimize}"
+        );
         assert!(!calls(&object("wasm32-unknown-unknown")), "{optimize}");
     }
 }

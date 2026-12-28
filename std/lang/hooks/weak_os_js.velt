@@ -25,4 +25,4 @@ export function copy(dst: usize, src: usize, n: usize): void {
 }
 
 /** Nothing where the JS host runs one thread. */
-export { yieldCore } from "#views-os";
+export { yieldThread as yieldCore } from "#thread-yield";
