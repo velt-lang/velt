@@ -114,3 +114,111 @@ fn a_row_of_saves_is_seen_on_its_way() {
     let again = said.iter().any(|l| l.contains("meanwhile: again"));
     assert!(!again, "a value waited for the next:\n{}", dev.transcript());
 }
+
+/// A closure called by its constant's name, beside one of the same type that throws.
+const BY_NAME: &str = r#"function twice(n: number): number {
+  const by = (i: number): number => i * 2;
+  return by(n) + by(1);
+}
+function far(n: number): number {
+  const no = (i: number): number => {
+    if (i > 900) throw new RangeError("far");
+    return i;
+  };
+  return no(n);
+}
+function sum(n: number): number {
+  try {
+    return twice(n) + far(n);
+  } catch {
+    return -1;
+  }
+}
+"#;
+
+/// An edit of other code says nothing about what that closure throws: it moved in memory alone.
+#[test]
+fn an_edit_beside_a_closure_called_by_name_lowers_what_it_changed() {
+    let dir = TestDir::new();
+    let main = dir.path().join("main.velt");
+    let dev = started(&dir);
+    let with = |size, code: &str| program(size, "a", code) + BY_NAME;
+    let mark = dev.mark();
+    save(&main, &with(1, "sum(size())"));
+    dev.wait_stdout(mark, "a5")
+        .unwrap_or_else(|e| panic!("{e}"));
+    for i in 2..=4 {
+        let mark = dev.mark();
+        save(&main, &with(1, &format!("(sum(size()) * {i} + size())")));
+        dev.wait_stdout(mark, &format!("a{}", 5 * i + 1))
+            .unwrap_or_else(|e| panic!("{i}: {e}"));
+        from_what_was_kept(&dev, mark);
+    }
+}
+
+/// Closures of one type kept in a list, two that throw nothing about one that does.
+const KEPT: &str = r#"function clicks(n: number): number {
+  const text = "ab";
+  const all: (() => number)[] = [
+    () => { return n; },
+    () => { if (n > 900) throw new RangeError("far"); return 1; },
+    () => { return `${text}c`.length; },
+  ];
+  let sum = 0;
+  for (const click of all) sum += click();
+  return sum;
+}
+function clicked(n: number): number {
+  try { return clicks(n); } catch { return -1; }
+}
+"#;
+
+/// An edit of a closure's own code leaves what the closures of its type throw as it was: only what
+/// it changed is lowered again.
+#[test]
+fn an_edit_in_a_closure_lowers_what_it_changed() {
+    let dir = TestDir::new();
+    let main = dir.path().join("main.velt");
+    let dev = started(&dir);
+    let whole = program(1, "a", "(sum(size()) * 100 + clicked(size()))") + BY_NAME + KEPT;
+    let mark = dev.mark();
+    save(&main, &whole);
+    dev.wait_stdout(mark, "a505")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let edits = [
+        // A text, a line, and in one called by its name.
+        ("}c`", "}cde`", "a507"),
+        (
+            "{ return n; }",
+            "{ let again = 1; again += 1; return n + again; }",
+            "a507",
+        ),
+        (
+            "=> i * 2;",
+            "=> { let k = i; k += 1; return k * 2; };",
+            "a905",
+        ),
+    ];
+    for (from, to, shown) in edits {
+        let edited = whole.replacen(from, to, 1);
+        assert_ne!(edited, whole, "{from}");
+        for (text, shown) in [(&edited, shown), (&whole, "a505")] {
+            let mark = dev.mark();
+            save(&main, text);
+            dev.wait_stdout(mark, shown)
+                .unwrap_or_else(|e| panic!("{from}: {e}"));
+            from_what_was_kept(&dev, mark);
+        }
+    }
+    // One more that throws, as one of its type does already.
+    let more = "  let sum = 0;\n  all.push(() => { if (n > 800) throw new RangeError(\"on\"); return 2; });";
+    let edited = whole.replacen("  let sum = 0;", more, 1);
+    let mark = dev.mark();
+    save(&main, &edited);
+    dev.wait_stdout(mark, "a507")
+        .unwrap_or_else(|e| panic!("one more: {e}"));
+    // (It is lowered whole for what else is new; not for what may throw.)
+    let said = dev.stderr_since(mark);
+    let bad = said.iter().find(|l| l.contains("what can throw"));
+    assert!(bad.is_none(), "{bad:?}");
+}

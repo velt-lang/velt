@@ -125,6 +125,8 @@ impl KeptLowering {
         let mut cx = cx.map(Box::new);
         let mut places = Places::default();
         if let Some(cx) = cx.as_mut() {
+            // What an edit is compared with ([`Cx::relower`]).
+            cx.check_can_throw();
             let n = cx.funcs.len();
             for (i, f) in cx.take_bodies(0..n) {
                 places.insert(i, &f);
@@ -388,11 +390,12 @@ impl Cx<'_> {
                 "the edit gives the number of a function made after the bodies to `{name}`"
             ));
         }
+        self.calls_again(again)?;
         if let Some(before) = self.can_throw.take() {
             // Callers elsewhere are compiled for what throws.
             let between = super::record::between();
             let now = self.can_throw(between);
-            if let Some(of) = before.other_answers(&now, self.hir.program(between)) {
+            if let Some(of) = before.other_answers(&now, self.hir.program(between), again) {
                 return Err(format!("the edit changes what can throw ({of})"));
             }
             // What was found of a closure's number is another closure's now. (One the edit removed
