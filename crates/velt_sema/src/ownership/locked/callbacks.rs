@@ -9,8 +9,8 @@ use rustc_hash::FxHashSet;
 use super::values::Resolver;
 use crate::ctx::Ctx;
 use crate::defs::FnKind;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId};
-use crate::visit;
+use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId};
+use crate::visit_ref;
 
 #[derive(Default)]
 pub(super) struct Found {
@@ -143,11 +143,11 @@ fn calls_in(
     pick: impl Fn(&Callee, usize) -> bool,
     mut called: Option<&mut FxHashSet<DefId>>,
 ) -> Calls {
-    let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+    let Some(f) = cx.defs.lend(d) else {
         return vec![];
     };
     let mut args_found: Vec<(Vec<Expr>, bool)> = vec![];
-    visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| {
+    visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
         if let E::Call { callee, args } = &e.kind {
             if let (Callee::Def(g, _), Some(called)) = (callee, called.as_deref_mut()) {
                 called.insert(*g);
@@ -169,7 +169,7 @@ fn calls_in(
         }
     });
     let params: Vec<LocalId> = f.params.iter().map(|p| p.local).collect();
-    cx.defs[d.0 as usize] = Some(Def::Fn(f));
+    cx.defs.give(d, f);
     args_found
         .into_iter()
         .map(|(a, read)| (a, params.clone(), read))

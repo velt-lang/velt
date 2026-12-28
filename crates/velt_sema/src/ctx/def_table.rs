@@ -37,6 +37,10 @@ pub(crate) struct DefTable<T> {
     /// `T::clone`, of a table that is shared.
     /// Without its type, as `slots::Free` keeps its own: the table stays covariant.
     clone_entry: Option<unsafe fn(*const (), *mut ())>,
+    /// The shared entries lent now ([`DefTable::lend`]): a table's own would be missing meanwhile, so
+    /// a pass that asks for one goes by another answer in a reload than in a whole check.
+    #[cfg(debug_assertions)]
+    lent: RefCell<Vec<u32>>,
 }
 
 /// What `any_iface_sites` reads out of each body of a table: empty past its end, and for an entry
@@ -98,6 +102,35 @@ struct Layer<T> {
     below: Option<Rc<Layer<T>>>,
 }
 
+/// A function lent to be read ([`DefTable::lend`]).
+pub(crate) struct Lent(Held);
+
+/// (One at a time, on the stack: a box would cost more than its room.)
+#[allow(clippy::large_enum_variant)]
+enum Held {
+    Own(crate::hir::Def),
+    /// In one of `_layers`, which are never written ([`Slots::seal`]) and are there as long as this is.
+    Shared {
+        f: std::ptr::NonNull<crate::hir::FnDef>,
+        _layers: Rc<Layer<Option<crate::hir::Def>>>,
+    },
+}
+
+impl std::ops::Deref for Lent {
+    type Target = crate::hir::FnDef;
+
+    #[inline]
+    fn deref(&self) -> &crate::hir::FnDef {
+        match &self.0 {
+            Held::Own(crate::hir::Def::Fn(f)) => f,
+            Held::Own(_) => unreachable!("ICE: only a function is lent"),
+            // SAFETY: a filled slot of a sealed layer stays where it is, unwritten, while the
+            // layer lives, and this holds the layer.
+            Held::Shared { f, .. } => unsafe { f.as_ref() },
+        }
+    }
+}
+
 /// Writes a copy of the `T` at `from` to `to`.
 ///
 /// # Safety
@@ -153,6 +186,8 @@ impl<T> Default for DefTable<T> {
             kept: Default::default(),
             under: None,
             clone_entry: None,
+            #[cfg(debug_assertions)]
+            lent: Default::default(),
         }
     }
 }
@@ -169,6 +204,8 @@ impl<T> DefTable<T> {
             kept: Default::default(),
             under: None,
             clone_entry: None,
+            #[cfg(debug_assertions)]
+            lent: Default::default(),
         }
     }
 
@@ -183,6 +220,11 @@ impl<T> DefTable<T> {
 
     #[cold]
     fn decode(&self, i: usize) -> &T {
+        #[cfg(debug_assertions)]
+        assert!(
+            !self.lent.borrow().contains(&(i as u32)),
+            "ICE: definition {i} asked for while it is lent"
+        );
         if let Some(x) = self.under(i) {
             return x;
         }
@@ -406,6 +448,40 @@ impl DefTable<Option<crate::hir::Def>> {
         *self.at_mut(i) = Some(def);
     }
 
+    /// Function `d` to read while the context is used otherwise. One all copies share is read where
+    /// it is, and stays unwritten; the table's own is taken out until [`DefTable::give`], as
+    /// [`DefTable::lift`] does. Nothing may ask the table for `d` meanwhile.
+    pub(crate) fn lend(&mut self, d: crate::hir::DefId) -> Option<Lent> {
+        use crate::hir::Def;
+        let i = d.0 as usize;
+        if self.items.get(i).is_none() {
+            if let Some(x) = self.under(i) {
+                let Some(Def::Fn(f)) = x else { return None };
+                let f = std::ptr::NonNull::from(f);
+                let _layers = self.under.clone().expect("ICE: a shared table");
+                #[cfg(debug_assertions)]
+                self.lent.borrow_mut().push(d.0);
+                return Some(Lent(Held::Shared { f, _layers }));
+            }
+        }
+        if !matches!(self.at(i), Some(Def::Fn(_))) {
+            return None;
+        }
+        let def = self.at_mut(i).take();
+        def.map(|def| Lent(Held::Own(def)))
+    }
+
+    /// Function `d` back, which [`DefTable::lend`] gave.
+    pub(crate) fn give(&mut self, d: crate::hir::DefId, lent: Lent) {
+        match lent.0 {
+            Held::Own(def) => *self.at_mut(d.0 as usize) = Some(def),
+            Held::Shared { .. } => {
+                #[cfg(debug_assertions)]
+                self.lent.borrow_mut().retain(|l| *l != d.0);
+            }
+        }
+    }
+
     /// Mark every entry not decoded yet absent, without decoding it: the std definitions a
     /// check by units that nothing lowers never read (`CheckOptions::check_only`), which the
     /// passes over every definition after the bodies would otherwise decode.
@@ -536,6 +612,8 @@ impl<T> From<Vec<T>> for DefTable<T> {
             kept: Default::default(),
             under: None,
             clone_entry: None,
+            #[cfg(debug_assertions)]
+            lent: Default::default(),
         }
     }
 }

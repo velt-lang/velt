@@ -117,18 +117,15 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
         if !crate::body::lazy_std::walks(cx, DefId(i as u32)) {
             continue;
         }
-        if !matches!(cx.defs[i], Some(Def::Fn(_))) {
-            continue;
-        }
-        let Some(Def::Fn(f)) = cx.defs.lift(i) else {
+        let Some(f) = cx.defs.lend(DefId(i as u32)) else {
             continue;
         };
-        let (mut found, mut r, closures) = scan(cx, &stores, &f);
+        let (mut found, mut r, closures) = scan(cx, &stores, (DefId(i as u32), &f));
         // Its body in a program may do more.
         if may_be_another(cx, DefId(i as u32)) {
             (found, r.runs) = (None, true);
         }
-        cx.defs.give_back(i, Def::Fn(f));
+        cx.defs.give(DefId(i as u32), f);
         runs.push((DefId(i as u32), r));
         (stores.passed).extend(closures.into_iter().filter(|c| !cx.fn_info(*c).escaping));
         if cx.fn_info(DefId(i as u32)).kind == FnKind::Closure {
@@ -323,9 +320,10 @@ type Own = Option<(Vec<Path>, Vec<Call>)>;
 /// What `f`'s own body replaces, and its calls; `None` when it may replace anything (it awaits,
 /// constructs, or calls a function not known where the call is written). And, from the same
 /// walk, what the body tells `runs_code.rs` ([`Runs`]), and the closures it makes.
-fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> (Own, Runs, Vec<DefId>) {
+fn scan(cx: &mut Ctx, stores: &Stores, (of, f): (DefId, &FnDef)) -> (Own, Runs, Vec<DefId>) {
     struct Scan<'a, 'm> {
         cx: &'a mut Ctx<'m>,
+        of: DefId,
         stores: &'a Stores,
         params: FxHashSet<LocalId>,
         /// Locals never assigned again, holding a value the function made.
@@ -539,7 +537,8 @@ fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> (Own, Runs, Vec<DefId>) {
                         }
                     }
                     // A called closure replaces below what it captured too.
-                    for c in &callees {
+                    // (Its own are its params, which the arguments stand for.)
+                    for c in callees.iter().filter(|c| **c != self.of) {
                         let caps: Vec<LocalId> = match &self.cx.defs[c.0 as usize] {
                             Some(Def::Fn(g)) => g.captures.iter().map(|k| k.outer).collect(),
                             _ => vec![],
@@ -560,6 +559,7 @@ fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> (Own, Runs, Vec<DefId>) {
     }
     let mut s = Scan {
         cx,
+        of,
         stores,
         params: f.params.iter().map(|p| p.local).collect(),
         fresh: FxHashSet::default(),
