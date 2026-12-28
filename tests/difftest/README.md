@@ -44,7 +44,7 @@ rolled-over fields, ISO parsing, format patterns, calendar arithmetic, durations
 statement per line, each in its own `try`. Node runs them through `shims/std/**/*.ts` (below).
 
 **Casts mode.** `--casts` generates small programs that make an object as an `any`, convert it to a type
-at one of ten places (a cast, an assignment, a field, an array's element, a type parameter, …) and write
+at one of fifteen places (a cast, an assignment, a field, an array's element, a type parameter, …) and write
 to it through either name, printing both after each write. In Node both names are one object. `velt`
 shares it too, or stops with a `TypeError` where the type can't stand for the object: that counts as
 `ok`, after the output Node has. A write the other name doesn't show is a mismatch.
