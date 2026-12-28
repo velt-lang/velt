@@ -275,6 +275,12 @@ impl Cx<'_> {
         // transfer_held.velt): nothing is weakly held for either.
         if next.weak_graph.get() || self.collects_cycles() || self.watches_closures() {
             self.trace_facts(next);
+        } else {
+            // Nor for a program that a seed says it of and that has left it (seed.rs).
+            next.env_traced.set(Default::default());
+            next.closures_traced.set(false);
+            next.built_classes.set(vec![]);
+            next.iface_traced.set(Default::default());
         }
         if next.weak_graph.get() {
             let envs = !next.env_traced.whole(record::between()).is_empty();
