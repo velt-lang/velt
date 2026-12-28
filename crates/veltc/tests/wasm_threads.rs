@@ -7,60 +7,15 @@
 //! Needs what the browser goldens need (tests/wasm_goldens.rs).
 
 mod no_window;
+mod threads_module;
 mod wasm_tools;
 mod work_dir;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Output;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-const TARGET: &str = "wasm32-unknown-unknown-threads";
-
-/// `name` of tests/wasm_threads/ built with `flags`: its module, with the glue beside it. `None`
-/// where a tool is missing (tests/missing_tool says whether that is a failure).
-fn module(name: &str, flags: &[&str]) -> Option<PathBuf> {
-    module_with(name, flags, None)
-}
-
-/// [`module`], with another std than the repository's.
-fn module_with(name: &str, flags: &[&str], std: Option<&Path>) -> Option<PathBuf> {
-    if let Some(missing) = wasm_tools::missing_tools("wasm32-unknown-unknown", "node") {
-        eprintln!("note: {missing} not available; skipping {name}");
-        return None;
-    }
-    let root = wasm_tools::root();
-    // The runtime of the one-thread builds serves these too.
-    wasm_tools::build_runtime(&root, "wasm32-unknown-unknown");
-    // One of this call's own: another test may run the same program, and clears its directory.
-    static CALLS: AtomicUsize = AtomicUsize::new(0);
-    let dir = work_dir::work_dir(&root, "wasm-threads").join(format!(
-        "{name}{}-{}-{}",
-        flags.concat(),
-        std::process::id(),
-        CALLS.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir).expect("work dir");
-    let module = dir.join(format!("{name}.wasm"));
-    // The program with the scripts beside it.
-    wasm_tools::copy_dir(&root.join("crates/veltc/tests/wasm_threads"), &dir);
-    let built = no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .current_dir(&dir)
-        .envs(std.map(|std| ("VELT_STD", std)))
-        .args(["build", "--target", TARGET])
-        .args(flags)
-        .arg(format!("{name}.velt"))
-        .arg("-o")
-        .arg(&module)
-        .output()
-        .expect("run velt");
-    assert!(
-        built.status.success(),
-        "{name}:\n{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    Some(module)
-}
+use threads_module::{module, module_with};
 
 /// One run of `module` on `workers` workers by `script`, a file beside it; a program that waits for ever is stopped and fails.
 fn run(module: &Path, script: &str, workers: usize) -> Output {
