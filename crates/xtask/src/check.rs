@@ -14,6 +14,7 @@ use crate::plan::{Goldens, Plan};
 use halves::Half;
 
 mod archive;
+pub(crate) mod fmt_groups;
 mod goldens;
 mod halves;
 mod shard;
@@ -178,10 +179,7 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
     };
     let steps = part.has(Part::Steps) && shard::runs_the_other_steps(test_shard);
     if part.has(Part::Lint) {
-        gate.step(
-            "cargo fmt --check",
-            &mut cargo(&["fmt", "--all", "--check"]),
-        )?;
+        gate.rustfmt(graph)?;
         gate.timing_lint()?;
     }
     let goldens = part.has(Part::Golden) && plan.goldens != Goldens::None;
