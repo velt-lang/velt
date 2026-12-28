@@ -113,6 +113,8 @@ export const imports: Imports = {
     "debug-runtime": "./lang/hooks/heap_check.velt",
     default: "./lang/hooks/heap_mimalloc.velt",
   },
+  /** Whether the heap of a WebAssembly program of several threads checks its blocks. */
+  "#marks": { "debug-runtime": "./lang/hooks/marks.velt", default: "./lang/hooks/no_marks.velt" },
   /** std's checking allocator's calls of the C library (heap_check.velt), and its guard. */
   "#heap-os": {
     win32: "./lang/hooks/heap_check_os_win32.velt",

@@ -19,8 +19,15 @@ import {
   inline,
   noInline,
 } from "velt/lang/intrinsics";
+import { MARKS } from "#marks";
+import * as marks from "./heap_marks";
 import { PAGE, PAGE_BITS, ld, pagesGive, pagesTake, runOf, st } from "./heap_pages";
 
+declare c("c") function memcpy$heap(
+  dst: Ptr<u8> | null,
+  src: Ptr<u8> | null,
+  n: usize,
+): Ptr<u8> | null;
 declare c("c") function memset$heap(dst: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null;
 
 /** The most bytes a block holds on wasm32 (heap_wasm.velt). */
@@ -130,6 +137,9 @@ export function take(size: u64): u64 {
         if (b !== 0) {
           st(s + R_FREE, ld(b));
           st(s + R_USED, ld(s + R_USED) + 1);
+          if (MARKS) {
+            marks.handed(b, ld(s + R_SIZE));
+          }
           return b;
         }
       }
@@ -171,6 +181,9 @@ function takeSlow(size: u64): u64 {
   const b = ld(s + R_FREE);
   st(s + R_FREE, ld(b));
   st(s + R_USED, ld(s + R_USED) + 1);
+  if (MARKS) {
+    marks.handed(b, ld(s + R_SIZE));
+  }
   return b;
 }
 
@@ -194,6 +207,11 @@ function refill(s: u64): bool {
     n--;
   }
   st(last, 0);
+  if (MARKS) {
+    for (let b = first; b < at; b += size) {
+      marks.fresh(b);
+    }
+  }
   st(s + R_FREE, first);
   st(s + R_NEXT_NEW, at);
   return true;
@@ -272,13 +290,26 @@ export function takeLarge(size: u64, align: u64): u64 {
   }
   st(s + R_SIZE, 0);
   st(s + R_PAGES, pages);
-  return (s + from) & ~(align - 1);
+  const p = (s + from) & ~(align - 1);
+  if (MARKS) {
+    // The word a span has its free blocks in.
+    st(s + R_FREE, p);
+  }
+  return p;
 }
 
 /** Gives back the live block `p`. */
 @inline("always")
 export function give(p: u64): void {
   const s = runOf(p);
+  if (MARKS) {
+    marks.runLive(p, s + R_PAGES);
+    if (ld(s + R_SIZE) !== 0) {
+      marks.returned(p, ld(s + R_SIZE), s + R_HEADER);
+    } else {
+      marks.starts(p, ld(s + R_FREE));
+    }
+  }
   const h = HEAP.get();
   if (ld(s + R_SIZE) !== 0 && ld(s + R_HEAP) === h) {
     giveOwn(h, s, p);
@@ -307,6 +338,12 @@ function giveRare(h: u64, s: u64, used: u64): void {
   // The only one of its class stays: a block taken and given back in turns keeps it.
   if (used === 0 && (ld(s + R_NEXT) !== 0 || ld(s + R_PREV) !== 0)) {
     unlist(h, s);
+    if (MARKS) {
+      const size = ld(s + R_SIZE);
+      for (let b = s + R_HEADER; b < ld(s + R_NEXT_NEW); b += size) {
+        marks.untouched(b, size);
+      }
+    }
     pagesGive(s, ld(s + R_PAGES));
   }
 }
@@ -338,4 +375,40 @@ export function roomOf(p: u64): u64 {
   const s = runOf(p);
   const size = ld(s + R_SIZE);
   return size !== 0 ? size : s + (ld(s + R_PAGES) << PAGE_BITS) - p;
+}
+
+/** A block of `size` bytes (not 0) aligned to `align` (a power of two); 0 when refused. */
+@inline("always")
+export function place(size: u64, align: u64): u64 {
+  if (align <= 16) {
+    return take(size);
+  }
+  if (align <= 64) {
+    // A run's first block starts at 64, and a class for a multiple of `align` (a power of two) has
+    // blocks of that size, each a multiple of `align` from the first.
+    return take((size + align - 1) & ~(align - 1));
+  }
+  return takeLarge(size, align);
+}
+
+/**
+ * The live block `p` of `old` bytes (both not 0), allocated with `align`, grown or shrunk to
+ * `size` bytes (not 0); 0 when refused, and `p` is still the caller's then.
+ */
+@noInline
+export function regrow(p: u64, old: u64, align: u64, size: u64): u64 {
+  const room = roomOf(p);
+  if (size <= room && size > room / 2) {
+    return p;
+  }
+  const q = place(size, align);
+  if (q !== 0) {
+    const n = old < size ? old : size;
+    // SAFETY: `n` bytes of two live blocks, the new one not yet seen by anybody.
+    unsafe {
+      memcpy$heap(ptr(q), ptr(p), n as usize);
+    }
+    give(p);
+  }
+  return q;
 }

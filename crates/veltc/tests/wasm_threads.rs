@@ -19,6 +19,11 @@ const TARGET: &str = "wasm32-unknown-unknown-threads";
 /// `name` of tests/wasm_threads/ built with `flags`: its module, with the glue beside it. `None`
 /// where a tool is missing (tests/missing_tool says whether that is a failure).
 fn module(name: &str, flags: &[&str]) -> Option<PathBuf> {
+    module_with(name, flags, None)
+}
+
+/// [`module`], with another std than the repository's.
+fn module_with(name: &str, flags: &[&str], std: Option<&Path>) -> Option<PathBuf> {
     if let Some(missing) = wasm_tools::missing_tools("wasm32-unknown-unknown", "node") {
         eprintln!("note: {missing} not available; skipping {name}");
         return None;
@@ -37,6 +42,7 @@ fn module(name: &str, flags: &[&str]) -> Option<PathBuf> {
     wasm_tools::copy_dir(&root.join("crates/veltc/tests/wasm_threads"), &dir);
     let built = no_window::command(env!("CARGO_BIN_EXE_velt"))
         .current_dir(&dir)
+        .envs(std.map(|std| ("VELT_STD", std)))
         .args(["build", "--target", TARGET])
         .args(flags)
         .arg(format!("{name}.velt"))
@@ -54,10 +60,16 @@ fn module(name: &str, flags: &[&str]) -> Option<PathBuf> {
 
 /// One run of `module` on `workers` workers by `script`, a file beside it; a program that waits for ever is stopped and fails.
 fn run(module: &Path, script: &str, workers: usize) -> Output {
+    run_with(module, script, workers, &[])
+}
+
+/// [`run`], with more environment variables.
+fn run_with(module: &Path, script: &str, workers: usize, vars: &[(&str, &str)]) -> Output {
     let mut child = no_window::command("node")
         .arg(wasm_tools::for_node(&module.with_file_name(script)))
         .arg(wasm_tools::for_node(module))
         .env("VELT_THREADS", workers.to_string())
+        .envs(vars.iter().copied())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -178,6 +190,98 @@ fn a_hosts_promise_is_awaited_from_another_worker() {
     check_by("drive.mjs", "host_away", &[2, 4], 10, 0, |_| {
         "100 600 200 100 100 850 100 600\n".into()
     });
+}
+
+/// A start that fails, an error of the page's `write` and a wrong number of workers reject, and leave
+/// no worker behind: node would not end.
+#[test]
+fn a_run_that_fails_leaves_no_worker() {
+    check_by("ends.mjs", "prints", &[1, 4], 3, 0, |_| {
+        let wrong = ["0", "-1", "1.5", "NaN", "Infinity", "1000000000"].map(|n| {
+            format!(
+                "workers {n}: RangeError velt: workers is {n}, not a whole number from 1 to 256\n"
+            )
+        });
+        format!(
+            "transfer: DataCloneError \nmodule: TypeError \nwrite: RangeError the page's own\n\
+             writes heard: 1\n{}whole: 0\n",
+            wrong.concat()
+        )
+    });
+}
+
+/// The heap's checks, which a program of a debug-built `velt` has: what they say of each wrong use, and
+/// the count of blocks. The program is built with a copy of std that has the wrong uses in it.
+#[test]
+fn the_heap_finds_a_wrong_use_of_a_block() {
+    if let Some(missing) = wasm_tools::missing_tools("wasm32-unknown-unknown", "node") {
+        eprintln!("note: {missing} not available; skipping the heap's checks");
+        return;
+    }
+    let root = wasm_tools::root();
+    let std = work_dir::work_dir(&root, "wasm-threads").join(format!("std-{}", std::process::id()));
+    wasm_tools::copy_dir(&root.join("std"), &std);
+    let probe = root.join("crates/veltc/tests/wasm_threads/heap_probe.velt");
+    std::fs::copy(probe, std.join("task/heap_probe.velt")).expect("the probe");
+    let index = std.join("task/index.velt");
+    let text = std::fs::read_to_string(&index).expect("std/task/index.velt");
+    let text = text + "export { keep, misuse } from \"./heap_probe\";\n";
+    std::fs::write(&index, text).expect("std/task/index.velt");
+    for flags in [&[][..], &["--release"]] {
+        let Some(module) = module_with("heap_checks", flags, Some(&std)) else {
+            return;
+        };
+        // ASKED: the blocks kept, whether the block has pages of its own, the use.
+        for (asked, code, want) in [
+            ("0", 0, "went on\nrc stats: blocks=N/N\n"),
+            ("1", 134, "velt heap: a block was given back twice ("),
+            ("11", 134, "velt heap: a block was given back twice ("),
+            (
+                "2",
+                134,
+                "velt heap: a block was written to after it was given back (",
+            ),
+            (
+                "12",
+                134,
+                "velt heap: memory was written to after it was given back (",
+            ),
+            (
+                "3",
+                134,
+                "velt heap: an address no block starts at was given back (",
+            ),
+            (
+                "13",
+                134,
+                "velt heap: an address no block starts at was given back (",
+            ),
+            ("700", 0, "went on\nrc stats: blocks=N+7/N\n"),
+        ] {
+            let vars = [("ASKED", asked), ("VELT_RC_STATS", "1")];
+            let out = run_with(&module, "drive.mjs", 2, &vars);
+            let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(code), "{asked} {flags:?}: {said}");
+            // The count itself is the program's; what was kept is over what came back.
+            let said = match said
+                .trim_end()
+                .rsplit_once("blocks=")
+                .and_then(|(a, n)| Some((a, n.split_once('/')?)))
+            {
+                Some((a, (made, back))) => {
+                    let [made, back] = [made, back].map(|n| n.parse::<i64>().expect("a count"));
+                    match made - back {
+                        0 => format!("{a}blocks=N/N\n"),
+                        kept => format!("{a}blocks=N+{kept}/N\n"),
+                    }
+                }
+                None => said.into_owned(),
+            };
+            assert!(said.starts_with(want), "{asked} {flags:?}: {said}");
+        }
+        let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
+    }
+    let _ = std::fs::remove_dir_all(std);
 }
 
 #[test]

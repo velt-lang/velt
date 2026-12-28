@@ -229,7 +229,7 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
     // The functions a JS host's glue calls are std's, under the glue's names: the turns
     // (std/lang/hooks/sched_host.velt) and the conversions of host functions' values
     // (std/host/rt.velt); so are velt.h's (std/ffi/velt_h.velt), and a C
-    // library's allocator of std's own (std/lang/hooks/heap_threads.velt).
+    // library's allocator of std's own (std/lang/hooks/heap_threads_c.velt).
     let host_turn = (JS_HOST_EXPORTS.contains(&name.as_str())
         || VELT_H_EXPORTS.contains(&name.as_str())
         || C_HEAP.contains(&name.as_str()))
@@ -383,7 +383,7 @@ fn crossing(cx: &mut Ctx, d: DefId, sig: &ast::FnSig) -> Option<(Vec<CTy>, CTy)>
 }
 
 /// The C library's allocator, which std defines for a WebAssembly program of several threads
-/// (std/lang/hooks/heap_threads.velt), as wasi-libc's is made for one, and what the linker calls in
+/// (std/lang/hooks/heap_threads_c.velt), as wasi-libc's is made for one, and what the linker calls in
 /// place of its copies.
 const C_HEAP: &[&str] = &[
     "malloc",

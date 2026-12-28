@@ -180,7 +180,7 @@ fn compile_at(ir: &str, target: &Target, debug: Option<&'static str>) -> Codegen
 /// The features of a program of several threads: atomic instructions, without which LLVM lowers
 /// atomic operations to plain ones and the linker refuses to share the memory; and no `memory.copy`
 /// or `memory.fill` of LLVM's own, which engines stop where the memory was added by another thread
-/// a moment ago (std/lang/hooks/word_wait_threads.velt `seen`): it calls `memcpy`, `memmove` and
+/// a moment ago (std/lang/hooks/thread_wait.velt `seen`): it calls `memcpy`, `memmove` and
 /// `memset`, which wait for that.
 const THREAD_FEATURES: &str = "-mattr=+atomics,-bulk-memory-opt";
 

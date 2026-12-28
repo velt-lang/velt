@@ -68,12 +68,12 @@ const JS_HOST_EXPORTS: &[&str] = &[
 ];
 
 /// The C library's allocator as std defines it in a WebAssembly program of several threads
-/// (std/lang/hooks/heap_threads.velt), whose one heap every thread uses: wasi-libc's is made for one
+/// (std/lang/hooks/heap_threads_c.velt), whose one heap every thread uses: wasi-libc's is made for one
 /// thread. Exports by name, so that the linker takes none of the library's.
 const C_HEAP: &[&str] = &["malloc", "calloc", "realloc", "aligned_alloc", "free"];
 
 /// What the linker's `--wrap` calls in place of the C library's copies in such a program
-/// (velt_link `wasm.rs`): heap_threads.velt says why.
+/// (velt_link `wasm.rs`): heap_threads_c.velt says why.
 const WRAPPED: &[&str] = &["__wrap_memcpy", "__wrap_memmove", "__wrap_memset"];
 
 /// The functions of wasi-libc std may call on a JS host: those that import nothing from WASI.
@@ -87,7 +87,7 @@ pub(super) const JS_HOST_C: &[&str] = &[
     "memmove",
     "memset",
     "memchr",
-    // The linker's names for the C library's own where it wraps them (heap_threads.velt).
+    // The linker's names for the C library's own where it wraps them (heap_threads_c.velt).
     "__real_memcpy",
     "__real_memmove",
     "__real_memset",

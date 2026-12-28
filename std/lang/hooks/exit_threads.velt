@@ -3,10 +3,12 @@
 // other one.
 
 import * as js from "./exit_js";
+import { heapEnds } from "./heap_ends";
 import { hostRuns } from "./host_running";
 
 /** Ends the program with `code`. */
 export function exitProcess(code: i32): never {
   hostRuns(false);
+  heapEnds();
   js.exitProcess(code);
 }

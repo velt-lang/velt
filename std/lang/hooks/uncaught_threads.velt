@@ -3,7 +3,7 @@
 // (uncaught.velt), which stops every worker.
 
 import { atomicAddress, noInline } from "velt/lang/intrinsics";
-import { wordWait } from "./word_wait_threads";
+import { wordWait } from "./thread_wait";
 
 /** A word no thread wakes. */
 const ENDED = new Atomic<u32>(0);

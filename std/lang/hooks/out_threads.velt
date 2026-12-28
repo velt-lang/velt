@@ -2,7 +2,7 @@
 // host's (out_js.velt), whose glue takes every thread's writes, but for the waits at the writer's
 // lock.
 
-import * as ww from "./word_wait_threads";
+import * as ww from "./thread_wait";
 import { atomicAddress } from "velt/lang/intrinsics";
 
 export {
@@ -18,7 +18,7 @@ export {
   writeReached,
   writeStarts,
 } from "./out_js";
-export { wordWait, wordWake } from "./word_wait_threads";
+export { wordWait, wordWake } from "./thread_wait";
 
 /** Gives the core away. */
 export function yieldThread(): void {

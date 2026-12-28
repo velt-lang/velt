@@ -28,6 +28,8 @@ const threads = node?.("node:worker_threads");
 const URL_HERE = import.meta.url;
 /** How a message that starts a worker is told from any other. */
 const TAG = "velt-thread";
+/** The most workers a program is given. */
+const MOST_WORKERS = 256;
 
 /**
  * Run a Velt program of several threads.
@@ -38,9 +40,13 @@ const TAG = "velt-thread";
  * @returns {Promise<number>} the exit code, as velt_web.mjs's `runVelt`
  */
 export async function runVelt(source, options = {}) {
+  const wanted = options.workers ?? cores();
+  if (!Number.isInteger(wanted) || wanted < 1 || wanted > MOST_WORKERS) {
+    throw new RangeError(`velt: workers is ${wanted}, not a whole number from 1 to ${MOST_WORKERS}`);
+  }
   const module = await compile(await source);
   const shares = threads !== undefined || globalThis.crossOriginIsolated === true;
-  const count = shares ? Math.max(1, options.workers ?? cores()) : 1;
+  const count = shares ? wanted : 1;
   const memory = shares ? sharedMemory() : null;
   // One clock for all: each worker's `performance.now()` counts from its own start.
   const common = { tag: TAG, module, memory, count, origin: performance.timeOrigin, env: options.env };
@@ -49,20 +55,34 @@ export async function runVelt(source, options = {}) {
   if (shares) common.sent = new Int32Array(new SharedArrayBuffer(4));
   let printed = 0;
   let ending;
+  let over = false;
   const ready = [];
   const all = [];
   return new Promise((resolve, reject) => {
+    // Every end comes here, once: the program's, a failed worker's, an error of the page's own
+    // `write` or of a start that never came about. No worker outlives it, and what one sent before
+    // it was stopped is not looked at.
     const end = (code, error, writes = 0) => {
+      if (over) return;
       if (printed < writes) {
         ending = () => end(code, error, writes);
         return;
       }
+      over = true;
       for (const w of all) w.terminate();
       if (error === undefined) resolve(code);
       else reject(error);
     };
+    const orFails = (f) => (value) => {
+      if (over) return;
+      try {
+        f(value);
+      } catch (error) {
+        end(0, error ?? new Error("velt: the program could not go on"));
+      }
+    };
     const make = (first) => {
-      const w = newWorker((message) => {
+      const w = newWorker(orFails((message) => {
         if (message.write) {
           printed++;
           options.write(message.write, message.bytes);
@@ -71,7 +91,7 @@ export async function runVelt(source, options = {}) {
         else if (message.begin) (ready.pop() ?? make({ prints })).postMessage(message);
         else if (message.end) end(message.code, message.error, message.writes);
         else if (message.loaded) spare();
-      }, (error) => end(0, error));
+      }), (error) => end(0, error));
       all.push(w);
       w.postMessage({ ...common, ...first }, first.transfer ?? []);
       return w;
@@ -82,7 +102,7 @@ export async function runVelt(source, options = {}) {
     const spare = () => {
       for (let i = 0; i < count && count > 1; i++) ready.push(make({ prints }));
     };
-    make({
+    orFails(make)({
       main: true,
       host: options.host && String(options.host),
       data: options.data,
@@ -144,9 +164,15 @@ async function workerMain(message, post, begun) {
   const { module, main, count, origin } = message;
   const memory = message.memory ?? sharedMemory();
   // Until this thread sees the memory reach `end`: an engine tells a thread a moment later that
-  // another one grew it (std/lang/hooks/word_wait_threads.velt `seen`).
+  // another one grew it (std/lang/hooks/thread_wait.velt `seen`). An end it does not reach
+  // within a while is a wrong address or length.
   const seen = (end) => {
-    while (memory.buffer.byteLength < end) Atomics.wait(new Int32Array(memory.buffer), 0, 0, 0.01);
+    for (let i = 0; memory.buffer.byteLength < end; i++) {
+      if (i === 1000) {
+        throw new RangeError(`velt: bytes up to ${end} are asked for, of a memory of ${memory.buffer.byteLength}`);
+      }
+      Atomics.wait(new Int32Array(memory.buffer), 0, 0, 0.01);
+    }
   };
   let rt;
   // Worker 0's wait in its event loop: one `waitAsync` at a time on its reactor's word, which any

@@ -10,7 +10,9 @@ import {
   inline,
   noInline,
 } from "velt/lang/intrinsics";
-import { wordWait, wordWake } from "./word_wait_threads";
+import { MARKS } from "#marks";
+import * as marks from "./heap_marks";
+import { wordWait, wordWake } from "./thread_wait";
 
 declare function velt_wasm_memory_size(): u32;
 declare function velt_wasm_memory_grow(pages: u32): i32;
@@ -126,6 +128,9 @@ export function pagesTake(n: u64): u64 {
     st(before, next);
   }
   unlock();
+  if (MARKS) {
+    marks.runUntouched(run, run + (n << PAGE_BITS));
+  }
   // A large block's inner pages too: an aligned block starts in one.
   const page = run >> PAGE_BITS;
   for (let i: u64 = 0; i < n && i < 65536; i++) {
@@ -158,6 +163,9 @@ function grown(n: u64): u64 {
     at = velt_wasm_memory_grow(ask as u32);
   }
   const run = (at as u64) << PAGE_BITS;
+  if (MARKS) {
+    marks.fill(run, run + (ask << PAGE_BITS));
+  }
   st(run + 4, ask);
   return run;
 }
@@ -176,11 +184,18 @@ function release(run: u64, n: u64): void {
   let pages = n;
   if (after !== 0 && run + (n << PAGE_BITS) === after) {
     pages += ld(after + 4);
+    const joined = after;
     after = ld(after);
+    if (MARKS) {
+      marks.fill(joined, joined + 8);
+    }
   }
   if (before !== 0 && before + (ld(before + 4) << PAGE_BITS) === run) {
     st(before + 4, ld(before + 4) + pages);
     st(before, after);
+    if (MARKS) {
+      marks.fill(run, run + 8);
+    }
     return;
   }
   st(run, after);
@@ -194,6 +209,9 @@ function release(run: u64, n: u64): void {
 
 @noInline
 export function pagesGive(run: u64, n: u64): void {
+  if (MARKS) {
+    marks.fill(run, run + (n << PAGE_BITS));
+  }
   lock();
   release(run, n);
   unlock();

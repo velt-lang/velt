@@ -1,6 +1,7 @@
 // velt/lang/hooks (internal): `#js-turns` in a WebAssembly program of several threads: what worker
 // 0's turn (sched_host.velt) does of the executor's work beside other workers.
 
+import { heapEnds } from "./heap_ends";
 import { hostRuns } from "./host_running";
 import * as loop from "./sched_loop";
 import * as mk from "./sched_make";
@@ -78,4 +79,5 @@ export function keep(): void {
 /** The program ends: the next flush is its last. */
 export function ends(): void {
   hostRuns(false);
+  heapEnds();
 }

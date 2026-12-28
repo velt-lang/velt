@@ -9,7 +9,7 @@
 import { addressAtomicRmw } from "velt/lang/intrinsics";
 import * as hw from "./host_wait";
 import * as m from "./sched_mem";
-import * as ww from "./word_wait_threads";
+import * as ww from "./thread_wait";
 
 export {
   SUPPORTED,
@@ -45,7 +45,7 @@ export {
   nest,
   rearmNest,
 } from "./reactor_none";
-export { wordWait, wordWaitFor, wordWake } from "./word_wait_threads";
+export { wordWait, wordWaitFor, wordWake } from "./thread_wait";
 
 declare host("velt:threads") function idle(word: u32): void;
 
