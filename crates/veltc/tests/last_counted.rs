@@ -149,6 +149,62 @@ fn a_second_build_of_a_server_lowers_it_once() {
     }
 }
 
+/// A program that makes a closure to watch in another task (velt_vir `glue/closure_left.rs`) and
+/// has no cycle collector: what its trace glue looks into is taken from the last build too.
+#[test]
+fn a_second_build_of_a_program_with_watched_closures_lowers_it_once() {
+    let program = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/golden/std/promise_combinators_order_root.velt"
+    );
+    let src = std::fs::read_to_string(program).unwrap();
+    let dir = test_dir::TestDir::new();
+    let (printed, first) = run(dir.path(), &src);
+    assert!(first >= 2, "a first build finds the closures: {first}");
+    assert_eq!(run(dir.path(), &src), (printed, 1));
+}
+
+/// After an edit that leaves the program without a watched closure, nothing is kept for them: a class's
+/// table would have a function nobody calls for as long as builds start from one another.
+#[test]
+fn a_program_that_left_its_watched_closures_keeps_nothing_for_them() {
+    let program = |end: &str| {
+        format!(
+            "async function twice(f: () => Promise<void>): Promise<void> {{
+  await Promise.all([f(), f()]);
+}}
+async function counts(): Promise<number> {{
+  let n = 0;
+  await twice(async () => {{ await yieldNow(); n += 1; }});
+  return n;
+}}
+class Leaf {{ v = 1; }}
+class Base {{ say(): number {{ return 1; }} }}
+class Sub extends Base {{
+  constructor(public leaf: Leaf) {{ super(); }}
+  override say(): number {{ return this.leaf.v; }}
+}}
+async function main() {{
+  const leaf = new Leaf();
+  const all: Base[] = [new Base(), new Sub(leaf), new Sub(leaf)];
+  const same = all[1];
+  leaf.v = 3;
+  for (const b of all) console.log(b.say());
+  console.log(same.say());
+  console.log({end});
+}}
+"
+        )
+    };
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let (with, without) = (program("await counts()"), program("\"end\""));
+    assert_eq!(run(dir, &with).0, "1\n3\n3\n3\n2\n");
+    // The pass after the edit finds that nothing is watched, which is another program.
+    assert_eq!(run(dir, &without), ("1\n3\n3\n3\nend\n".into(), 2));
+    assert_eq!(run(dir, &without).1, 1);
+}
+
 /// The second build of a program gives the code of its first, byte for byte: its functions in one order
 /// (std's instances that are looked for by a list), and no type counted that the first build held in
 /// place (accessors in object literals, in a program with weak references to any object).

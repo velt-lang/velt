@@ -116,14 +116,22 @@ set. A debug compiler checks that at the end of every lowering (`lower/boxing/ne
 Counted sets only grow within a lowering, so a type an edit stops needing stays counted until the
 host restarts: a representation the cold build would not pick, with the same behavior. The one
 counted fact that is behavior, whether an `RwLock`'s `read` is exclusive (`lock_exclusive`), is
-never seeded, nor the weak sets it is computed from; a seeded lowering that ends with a
-lock that only a weak or proxy fact makes exclusive is done again without the seed. The types that may hold a
+never seeded; a seeded lowering that ends with a lock that only a weak or proxy fact makes exclusive is
+done again without the seed. What is weak-capable is carried, as the running program's objects are
+so: an edit that drops the last `WeakRef` of a class leaves it so, or, where the program no longer
+loads what releases such objects, is lowered without the seed and restarts. The types that may hold a
 proxy are carried in a program without a lock value: each pass finds the ones that the types of the
 pass before lead to, so a program that proxies its state took three passes and more to find them
 again. A version that makes no proxy any more is lowered without the seed. Also carried is that
 nothing observes the program's `await` steps, which only a whole pass can tell. The same seed
 tells the host whether the running program's values fit the next
 version's code (`CountedSeed::representation_change`, hot-reload.md "Classification").
+
+`velt dev`'s first version starts from the counted types its last whole lowering of the program left in the
+build cache, or the last debug build where there is none: one pass, where a start from nothing takes
+two to four. A restart is such a start too. The entry is `velt dev`'s own, with the limits
+of a build's below: its versions keep every entry of every table for the versions after them, so more
+is counted, and a build that started from that would be larger than one from its own entry.
 
 A debug `velt build` or `velt run` starts from the counted types of the program's last one, kept
 in the build cache (`veltc`'s `driver/last_counted.rs`, `velt_vir::lower_started`), and lowers the
@@ -285,11 +293,16 @@ making anew what lowering knows of the whole program.
 
 A literal counts only where its value goes to the running program and nowhere else: an operand, a
 value assigned, returned, stored or printed, an argument of one of the program's own functions or
-classes, a member of a union. A text between tags is one like a text in quotes.
-Not a key, an index, a pattern, a format, or an argument of std's functions; and one whose type
+classes or of a function value (`const count = signal(1)`), a number given to a function of std's
+(`setTimeout(run, 100)`), a member of a union. A text between tags is one like a text in quotes.
+Not a key, an index, a pattern, a format, or a text given to one of std's functions; and one whose type
 changes with it (a literal type) makes another body. The bodies are compared by their whole text,
 without the free literals and positions, so whatever else differs takes the way above; `velt dev -v`
-says what differed first. So does an edit in a `@gpu` function or in one it may call: `gpuCode`'s
+says what differed first. Two checks read the value of a free literal, and are asked about the old
+and the new body: whether a field that is assigned one has it already (a change after a `spawn`
+counts, one that changes nothing doesn't), and whether a function of std's takes the number
+(`toFixed(200)` fails, so a constant made of it is made once). Where the answer differs, the edit
+takes the way above. So does an edit in a `@gpu` function or in one it may call: `gpuCode`'s
 text of them, printed from their bodies, is in the finished program.
 
 The value of a constant is such a literal too. That of one made by a function of its own (an object,

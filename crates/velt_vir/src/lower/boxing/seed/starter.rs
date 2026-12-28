@@ -218,6 +218,7 @@ impl CountedSeed {
             any_write_keys: in_all(&using, |s| Some(&s.any_write_keys)),
             traced: traced_in_all(&using),
             iface_tables: tables.cloned().collect(),
+            outgrown: false,
             for_build: true,
             // Left out (module docs). A new field has to be placed too.
             unseeded_flags: vec![false],

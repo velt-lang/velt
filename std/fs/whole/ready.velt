@@ -1,0 +1,64 @@
+// velt/fs (internal): a whole file read as text in one call that takes a string and gives a string,
+// so that a debug build calls it ready in the executor's object (velt_common
+// `std_hooks/entry_modules.rs`): `readFile` compiled some hundred functions of opening, reading,
+// decoding and describing errors into every program that has it. How the call went stands beside
+// its text ([`went`]), as C's errno does.
+
+import { cBytes, textNamed } from "#fs-whole";
+import { kernelFileBytes } from "#fs-pseudo";
+import { IoError } from "velt/io/error";
+import { asciiAt } from "velt/lang/string/ascii_at";
+import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
+import { strByteLen } from "velt/lang/intrinsics";
+
+/** The call gave the file's text. No call sets 0: a thread that had none is not one that read. */
+export const READ: u64 = 1;
+/** It gave the error's code and message, with a 0 between them ([`failure`]). */
+export const FAILED: u64 = 2;
+/** It read nothing: the file isn't one of the kernel's own. */
+export const ELSEWHERE: u64 = 3;
+
+/** How the last call on this thread went. */
+const WENT = new ThreadLocal<u64>(0);
+
+/** How the last of the calls below on this thread went. */
+export function went(): u64 {
+  return WENT.get();
+}
+
+/**
+ * The text of the file `name` (`openName` of its path, which holds no 0), UTF-8 with an invalid
+ * sequence as U+FFFD, or its error's code and message. The caller makes the name: on Windows it rests
+ * on the working directory, whose cached text is the program's.
+ */
+export function fileText(name: string): string {
+  const r = textNamed(name);
+  return r.error === null ? given(r.value) : told(r.error);
+}
+
+/** [`fileText`] of a file of the kernel's own file systems, whose read never waits (`#fs-pseudo`). */
+export function kernelText(path: string): string {
+  const r = kernelFileBytes(cBytes(path), path);
+  if (r === null) {
+    WENT.set(ELSEWHERE);
+    return "";
+  }
+  return r.error === null ? given(r.value?.utf8Slice() ?? null) : told(r.error);
+}
+
+function given(text: string | null): string {
+  WENT.set(READ);
+  return text ?? "";
+}
+
+function told(e: IoError | null): string {
+  WENT.set(FAILED);
+  return e === null ? "" : `${e.code}\0${e.message}`;
+}
+
+/** The error that a call which [`FAILED`] gave as `told`. */
+export function failure(told: string): IoError {
+  const at = asciiAt(told, 0);
+  const code = byteSlice(told, 0, at, UNCOUNTED);
+  return new IoError(code, byteSlice(told, at + 1, strByteLen(told) as u64, UNCOUNTED));
+}
