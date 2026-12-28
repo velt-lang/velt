@@ -1,0 +1,13 @@
+45:nopqrs|250:mnopqr|250:mnopqr|250:mnopqr|250:mnopqr|60|455:mnopqr
+455:mnopqr|455:mnopqr|455:mnopqr|60 660:mnopqr
+48:qrstuv|48:qrstuv|48:qrstuv|60 49:rstuvx
+49:rstuvx|49:rstuvx|49:rstuvx|60 250:mnopqr
+250:mnopqr|251:nopqr!|250:mnopqr|60 0:
+44:mnopqr|44:mnopqr|44:mnopqr|60|195:opqrst
+50:stuvwx|52:uvwx51|50:stuvwx|60 51:tuvwxx
+51:tuvwxx|54:wxx352|51:tuvwxx|60 352:ijklmn
+abcdefghijklmnopqrstuvwxyz-60abcdefghijklmnopqrstuvwxyz-abcde 60:abcdex
+abcdefghijklmnopqrstuvwxyz-150abcdefghijklmnopqrstuvwxyz-240abcdex 240:ghijkl
+<41>-<41> 203:wxyzab
+<41>+<41> 85:lmnoxx 201:wxyzab
+47:pqrstu|48:qrstu1|70 148:qrstuv false

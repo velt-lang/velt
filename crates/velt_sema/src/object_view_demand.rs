@@ -108,6 +108,9 @@ pub(crate) struct Views {
     pub added_keys: Vec<String>,
     /// The names of those of them that go through an `any` itself, not to an entry of a record.
     pub any_writes: Vec<String>,
+    /// Those of the writes that may add a key to an object an `any` holds: these, and where the program
+    /// converts an `any` to a record, which may be a view of the object, those to an entry of one.
+    pub adding_writes: Vec<String>,
     /// The setter calls that write back the value just read, after a part of it changed
     /// (`iface_nested.rs`), by span.
     pub write_backs: Vec<Span>,
@@ -248,7 +251,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, any_writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, added_keys, uncopied, unkept, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, targets_unboxed, assigned, compared, parsed, records, lost, late, built, record_stopped }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, any_writes, adding_writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, added_keys, uncopied, unkept, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, targets_unboxed, assigned, compared, parsed, records, lost, late, built, record_stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that

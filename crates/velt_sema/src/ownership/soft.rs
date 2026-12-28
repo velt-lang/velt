@@ -15,7 +15,7 @@ use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, Us
 use crate::visit;
 
 /// Turn the place `e` (moved) into `share(e)`.
-pub(super) fn make_share(e: &mut Expr) {
+pub(crate) fn make_share(e: &mut Expr) {
     wrap_place(e, Intrinsic::Share);
 }
 
