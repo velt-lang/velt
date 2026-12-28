@@ -259,7 +259,7 @@ pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
 /// widens, and a generic target is converted to at the program's types: packages that convert so
 /// are not checked in std's unit, before there is a program (`units::at`).
 fn refuse_in_unit(cx: &Ctx) {
-    if cx.units_stage != crate::units::Stage::Std {
+    if !cx.makes_unit() {
         return;
     }
     let package = |m: usize| !cx.modules[m].is_std;

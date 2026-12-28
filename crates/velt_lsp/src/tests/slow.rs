@@ -124,3 +124,55 @@ fn slow_diagnostics_follow_the_document_s_own() {
     client.diagnostics(&doc);
     client.shutdown();
 }
+
+/// Whether a parse on this thread runs right here, not on a thread of its own.
+fn parses_in_place() -> bool {
+    let here = std::thread::current().id();
+    velt_syntax::with_parser_stack(|| std::thread::current().id()) == here
+}
+
+/// [`TestLoader`] that tells the test whether parses run in place, in a load and in a slow job.
+struct ParseLoader(Mutex<Sender<(&'static str, bool)>>);
+
+impl ProgramLoader for ParseLoader {
+    fn load(
+        &self,
+        root: &Path,
+        overlay: &HashMap<PathBuf, String>,
+        sm: &mut SourceMap,
+        diags: &mut Diagnostics,
+    ) -> Result<LoadedProgram, String> {
+        let _ = self.0.lock().unwrap().send(("load", parses_in_place()));
+        TestLoader.load(root, overlay, sm, diags)
+    }
+
+    fn slow_diagnostics(
+        &self,
+        _: &Path,
+        _: &SourceMap,
+        _: &[SourceModule],
+        _: usize,
+    ) -> Option<SlowJob> {
+        let seen = self.0.lock().unwrap().clone();
+        Some(Box::new(move || {
+            let _ = seen.send(("slow", parses_in_place()));
+            Diagnostics::default()
+        }))
+    }
+}
+
+/// The server's threads have more stack than the parser's: what they parse or read back (each
+/// function body of std) runs there, not on a new thread each time.
+#[test]
+fn the_server_parses_on_its_own_threads() {
+    let (tx, seen) = channel();
+    let loader = ParseLoader(Mutex::new(tx));
+    let mut client = Client::start_on(json!({ "capabilities": {} }), loader);
+    client.open(&uri("place.velt"), "function main() {}\n");
+    let mut slow = false;
+    while !slow {
+        let (what, in_place) = seen.recv().unwrap();
+        assert!(in_place, "a {what} parses on a new thread");
+        slow = what == "slow";
+    }
+}

@@ -1,0 +1,50 @@
+// velt/encoding (internal): lowercase hex, sixteen bytes at a time.
+
+import { unfilled } from "velt/encoding/base64_encode";
+import {
+  velt_simd_u8x16_add,
+  velt_simd_u8x16_and,
+  velt_simd_u8x16_gt,
+  velt_simd_u8x16_load,
+  velt_simd_u8x16_select,
+  velt_simd_u8x16_shr,
+  velt_simd_u8x16_splat,
+  velt_simd_u8x16_store,
+  velt_simd_u8x16_zip_high,
+  velt_simd_u8x16_zip_low,
+} from "velt/encoding/rt";
+import { asciiText } from "velt/lang/bytes/utf8_text";
+
+/** Lowercase hex, two digits per byte. */
+export function hexEncode(data: u8[]): string {
+  const n = data.length;
+  // Sized once and written by index: the SIMD stores and the loop after them write every byte.
+  const out = unfilled(n * 2);
+  let i: usize = 0;
+  // Sixteen bytes per step: each half byte becomes its digit (`0` + n, or `a` - 10 + n past 9),
+  // and the digits of the high and low halves are written in turn.
+  const nine = velt_simd_u8x16_splat(9);
+  const digit = velt_simd_u8x16_splat(48);
+  const letter = velt_simd_u8x16_splat(87);
+  while (i + 16 <= n) {
+    const v = velt_simd_u8x16_load(data, i as u64);
+    const high = hexDigits(velt_simd_u8x16_shr(v, 4), nine, digit, letter);
+    const low = hexDigits(velt_simd_u8x16_and(v, velt_simd_u8x16_splat(15)), nine, digit, letter);
+    velt_simd_u8x16_store(velt_simd_u8x16_zip_low(high, low), out, (i * 2) as u64);
+    velt_simd_u8x16_store(velt_simd_u8x16_zip_high(high, low), out, (i * 2 + 16) as u64);
+    i += 16;
+  }
+  while (i < n) {
+    const high = data[i] >> 4;
+    const low = data[i] & 15;
+    out[i * 2] = high + (high > 9 ? 87 : 48);
+    out[i * 2 + 1] = low + (low > 9 ? 87 : 48);
+    i++;
+  }
+  return asciiText(out);
+}
+
+// The hex digits of sixteen values below 16.
+function hexDigits(v: u8x16, nine: u8x16, digit: u8x16, letter: u8x16): u8x16 {
+  return velt_simd_u8x16_add(v, velt_simd_u8x16_select(velt_simd_u8x16_gt(v, nine), letter, digit));
+}

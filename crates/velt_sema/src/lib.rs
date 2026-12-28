@@ -159,9 +159,11 @@ mod kept_c;
 mod kept_const_reads;
 mod kept_consts;
 mod kept_copies;
+mod kept_facts;
 mod kept_literals;
 mod kept_probe;
 mod kept_reload;
+mod kept_rules;
 mod kept_scans;
 mod key_groups;
 mod known;
@@ -216,8 +218,10 @@ mod script_locals;
 mod script_tdz;
 mod settled_errors;
 mod solved_matches;
+mod source_answers;
 mod source_facts;
 mod source_module;
+mod source_rewrites;
 mod source_scans;
 pub mod spread_sources;
 pub mod std_known;
@@ -281,6 +285,7 @@ pub use generating::{check_generating, check_generating_kept, Checked};
 pub use kept::{KeptCheck, PendingKept, Refused};
 pub use kept_literals::{LiteralEdit, Reloaded};
 pub use kept_reload::{body_name, member_name};
+pub use kept_rules::Waiting;
 pub use module_names::ModuleNames;
 pub use module_state::locked_access_work;
 pub use options::CheckOptions;
@@ -300,6 +305,7 @@ pub use units::made::{
     have_packages_unit, have_unit, make_only_with_packages, makes_only_packages, refused_packages,
     take_missed as take_missed_unit, take_missed_packages, MissedUnit, ProgramsMiss,
 };
+pub use units::over::units_over_wanted;
 pub use units::{
     late_error_planted, left_out_read, set_program_load, take_late_errors, take_stubs_refused,
     units_kept_any, units_std_modules,

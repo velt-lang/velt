@@ -121,6 +121,24 @@ of them. Then:
 
 The unit with all of them is made in the background, and serves from then on.
 
+**A unit with packages made over std's** (`velt_sema` `units/over.rs`). The process that makes a unit with
+packages doesn't check std again. It checks the packages as a program is checked, over std's finished unit,
+and saves both as one unit. For `http-server` that takes 1.6 s in place of 3.8. Such a unit has to be the one a
+check of both together makes, so its check answers as the making of a unit does wherever a program could
+matter (`Ctx::makes_unit`): it notes what programs ask, and leaves open what one may change. Std's own notes are
+taken over, as std's sources are left out of its unit.
+
+A unit is made whole instead where that isn't known to be the same: the packages raise something of std other
+than what an interface's methods change and what functions throw, or a list of the unit holds entries that no
+comparison covered (`units/over_lists.txt`), or fewer than std's own unit has. So a list that somebody adds has
+its packages' units made whole until it is looked at, and `units_packages_over.rs` says so for `http-server`.
+With `VELT_UNITS_OVER=force` every unit with packages is made this way, also for a program: the tests of
+such units are run so too.
+
+Two things no list tells: a new fact kept in a definition itself (`FnInfo`, `AdtInfo`), and a new pass that asks
+`units_stage == Stage::Std` where it means `makes_unit()`. A change that adds either runs the
+`units_packages*` tests with `VELT_UNITS_OVER=force`.
+
 An error a check by units finds after the bodies' check (locks, moves, what is thrown, what crosses
 to another thread) rests on what the unit and the program make together, so the program is checked
 once more, whole, and that check's errors are shown (veltc `driver/units_net.rs`). A program without

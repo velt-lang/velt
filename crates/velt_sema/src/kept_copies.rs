@@ -2,8 +2,10 @@
 //! before anybody waits for one, and dropped after. And the copies of the modules it was given.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use crate::ctx::Ctx;
+use crate::kept_rules::{Rules, Waiting};
 use crate::SourceModule;
 
 type Slot = RefCell<Option<Box<Ctx<'static>>>>;
@@ -16,6 +18,8 @@ pub(crate) struct Copies {
     /// The last reload's, dropped with the next [`Self::prepare`]: that takes as long as a small
     /// edit's check. (Dropping it reads nothing it borrows, `crate::kept`.)
     used: Slot,
+    /// The answers of the passes over the kept context ([`Self::rules`]), once they were looked for.
+    rules: RefCell<Option<Option<Rc<Rules<'static>>>>>,
 }
 
 impl Copies {
@@ -38,9 +42,46 @@ impl Copies {
         ready.map_or_else(|| kept.clone(), |copy| *copy)
     }
 
+    /// What the passes over `kept` answer, if that was looked for ([`Self::find_rules`]).
+    pub(crate) fn rules(&self) -> Option<Rc<Rules<'static>>> {
+        self.rules.borrow().clone().flatten()
+    }
+
+    /// Looks for the answers of the passes over `kept`, unless that is done: as long as a reload
+    /// without them takes, so when nobody waits: they are left for the next time once somebody does. On
+    /// sema's thread, for which this one does.
+    pub(crate) fn find_rules(&self, kept: &Ctx<'static>, waiting: &Waiting) {
+        struct Shared<'a>(&'a Copies, &'a Ctx<'static>, &'a Waiting);
+        // SAFETY: both are used on sema's thread alone while this thread waits for it, so the `Rc`s
+        // in them are never touched from two threads at once.
+        unsafe impl Sync for Shared<'_> {}
+        impl Shared<'_> {
+            // A method, so that the closure captures the wrapper, not its fields.
+            fn find(&self) {
+                *self.0.rules.borrow_mut() = crate::kept_rules::of(self.1.clone(), self.2);
+            }
+        }
+        if self.rules.borrow().is_none() {
+            let shared = Shared(self, kept, waiting);
+            crate::generating::on_sema_thread(|_| shared.find());
+        }
+    }
+
     /// `cx` is used: to drop when nobody waits.
     pub(crate) fn drop_later(&self, cx: Ctx<'static>) {
         self.used.replace(Some(Box::new(cx)));
+    }
+}
+
+/// Makes the copies of the kept context `cx` share what is large in it: each takes only the
+/// definitions written in it.
+pub(crate) fn share(cx: &mut Ctx) {
+    cx.defs.share();
+    cx.info.share();
+    cx.std_stubs.share();
+    cx.std_walks.share();
+    if let Some(records) = &mut cx.body_records {
+        records.share();
     }
 }
 

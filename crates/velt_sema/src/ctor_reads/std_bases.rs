@@ -69,9 +69,13 @@ fn called_by(cx: &Ctx, d: DefId) -> Vec<String> {
 
 /// [`crate::units::Summaries::ctor_calls`] of std's finished stage.
 pub(crate) fn ctor_calls(cx: &Ctx) -> FxHashMap<DefId, Vec<String>> {
-    let classes = (0..cx.info.len() as u32).map(DefId);
+    // A unit made over std's finished one has std's as they were noted: their sources are left out.
+    let kept = cx.unit_sums.ctor_calls.clone();
+    let classes = (cx.unit_base..cx.info.len() as u32).map(DefId);
     let calls = classes.map(|d| (d, called_on_this(cx, d)));
-    calls.filter(|(_, names)| !names.is_empty()).collect()
+    (kept.into_iter())
+        .chain(calls.filter(|(_, names)| !names.is_empty()))
+        .collect()
 }
 
 /// The methods the constructor of `d` calls on `this`, as its source has them, but for `private` ones, which

@@ -4,7 +4,7 @@
 // `declare c("c")` declarations behind darwin.velt's and linux.velt's safe wrappers, or
 // unsupported.velt where the C library has no such functions.
 
-import { platform } from "velt/os/machine";
+import { platform } from "velt/os/target";
 
 /** The fields of `struct stat` `fstatSync` reads (the `#fd-system` variant reads them per target). */
 export struct Stat {

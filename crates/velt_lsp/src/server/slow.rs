@@ -103,7 +103,9 @@ impl Server<'_> {
                 .stack_size(crate::SERVER_STACK_BYTES)
                 .spawn(move || {
                     // A crash in the job costs its findings, not the server.
-                    let found = caught(job).unwrap_or_default();
+                    let found =
+                        velt_syntax::with_stack_of(crate::SERVER_STACK_BYTES, || caught(job));
+                    let found = found.unwrap_or_default();
                     let _ = tx.send(found);
                 });
             if spawned.is_ok() {

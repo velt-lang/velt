@@ -188,6 +188,48 @@ pub(crate) fn augments(modules: &[SourceModule], unit: &[bool]) -> bool {
     })
 }
 
+/// Where `modules`, as they are before [`rewrite`], name an interface in a later declaration of it,
+/// with the module that has it and its name there: the editor shows them as that interface's.
+pub(crate) fn later_names(modules: &[SourceModule]) -> Vec<(Span, usize, String)> {
+    let by_path: FxHashMap<String, usize> = (modules.iter().enumerate())
+        .map(|(i, m)| (m.path.clone(), i))
+        .collect();
+    let mut out = vec![];
+    for (at, m) in modules.iter().enumerate().filter(|(_, m)| needs_rewrite(m)) {
+        for item in &m.ast.items {
+            match &item.kind {
+                ast::ItemKind::Interface(d) => {
+                    out.push((d.name.span, at, d.name.name.clone()));
+                }
+                ast::ItemKind::Augment(a) => {
+                    let target = |spec: &String| {
+                        let (_, path) = m.imports.iter().find(|(s, _)| s == spec)?;
+                        by_path.get(path).copied()
+                    };
+                    for item in &a.items {
+                        let ast::ItemKind::Interface(d) = &item.kind else {
+                            continue;
+                        };
+                        let name = &d.name.name;
+                        let found = match &a.module {
+                            None => Some((at, name.clone())),
+                            Some((spec, _)) => target(spec)
+                                .and_then(|t| find_interface(modules, &by_path, t, name))
+                                .and_then(|(t, i)| match &modules[t].ast.items[i].kind {
+                                    ast::ItemKind::Interface(d) => Some((t, d.name.name.clone())),
+                                    _ => None,
+                                }),
+                        };
+                        out.extend(found.map(|(t, name)| (d.name.span, t, name)));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 /// Does module `m` have an augmentation block, an interface declared twice or one that extends
 /// a record (`crate::record_interfaces`)?
 fn needs_rewrite(m: &SourceModule) -> bool {

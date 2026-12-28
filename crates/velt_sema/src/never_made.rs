@@ -90,7 +90,7 @@ impl Ctx<'_> {
     /// assumes (module docs): it and every program interface extending it are candidates, not
     /// found made by an earlier round. Recorded as an assumption when true.
     pub(crate) fn never_made(&mut self, d: DefId) -> bool {
-        if self.objects.never_made.off || self.units_stage == crate::units::Stage::Std {
+        if self.objects.never_made.off || self.makes_unit() {
             return false;
         }
         let answer = match (self.objects.never_made.answers.iter()).find(|(x, _)| *x == d) {

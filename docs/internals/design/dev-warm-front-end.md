@@ -61,6 +61,9 @@ A save takes the cold front end when:
 - what the source rewrites and scans find of the program differs from the kept check's: every
   rewritten module but the edited ones, whose bodies are checked as the rewrites leave them, and
   the scans' and rewrites' side outputs, such as which generators are thrown into;
+- the program's source answers a question otherwise that the kept bodies went by (velt_sema
+  `source_answers`): whether the program makes a `Proxy`, which traps their handlers may have, or
+  whether a parameter somebody asked about is only called. Another edit of such code stays warm;
 - the edit changes which array and object literals are written through `any` in code it did not
   touch: that code's checks read it;
 - the edit moves any other definition of its file: the kept code of those definitions holds its
@@ -283,6 +286,26 @@ before them.
   does each body's (`recheck_records::record_global`). The refusals listed under "When a save takes the warm path" are in
   `crates/velt_sema/src/kept_reload.rs`.
 
+- *C4, answers that still hold* (`crates/velt_sema/src/kept_rules.rs`). Between saves, once, a
+  clone goes through the passes up to the mode inference, and what they answered is kept. Every
+  reload starts from the kept check and checks all functions edited since again, so these answers
+  are always the kept check's and no series of edits makes them stale. A reload runs the passes
+  before the inference over the whole program. Where they leave every other function as they left it
+  for the kept check, and the edit made no definition and no type, the inference
+  (`ownership/again.rs`) visits only the edited functions, with their closures, in the kept check's
+  finished surroundings, from their bodies as checked. What others can read of them (their modes,
+  what they change; `answers` names every field of both records, so a new one doesn't compile
+  without a decision) is compared with what the same visit gave of the kept check's body. The same:
+  nobody else is asked. Another: those that read it are visited too, each from its body as checked,
+  since an answer may have become weaker. Every other function is then as the inference left it for
+  the kept check. A circle of calls (which can hold up its own answer), a changed method that shares
+  a slot with others, a program that begins or ends to keep borrowed function values: the whole
+  program is asked, as before. A debug compiler, or `VELT_RELOAD_CHECK=1`, runs the whole inference
+  beside it and compares every definition and table.
+
+  The clones share the definition tables (`DefTable::share`): each has an entry of its own from its
+  first write on, and a write of the shared part stops the compiler.
+
 **Literals alone** (`crates/velt_sema/src/kept_literals.rs`). Most saves of a program one looks at
 while writing it change a text or a number in a body. After the edited bodies are checked again
 (C3), they are compared with the running version's, as that version's check left them. When they
@@ -409,10 +432,10 @@ memory.
 
 ## Not yet implemented
 
-- **D. Per-function passes.** The passes after `check_bodies` (ownership modes, throws, moves,
-  exclusive access, the lock and thread checks) run for the edited functions with every other
-  definition's results fixed, instead of over the whole program. This is most of a warm save's
-  remaining time.
+- **D. Per-function passes.** The other passes after `check_bodies` (the closures that stay on their
+  task, throws, moves, exclusive access, the lock and thread checks) run for the edited functions
+  with every other definition's results fixed, as the mode inference does (C4), instead of over the
+  whole program. This is most of a warm save's remaining time.
 - **Warm parse for every edit.** The host keeps each file's AST keyed by its contents' hash and the
   parse options (conditions, `define`s), with one source map for the session so unchanged files
   keep their `FileId`s; a reload that takes the cold front end parses only files whose hash

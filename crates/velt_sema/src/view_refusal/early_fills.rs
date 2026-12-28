@@ -49,8 +49,7 @@ impl EarlyFills {
 /// Once the program's own bodies are checked, before std is walked (module docs).
 pub(crate) fn decide(cx: &mut Ctx) {
     let views = &cx.object_impls.views;
-    let std = cx.units_stage == Stage::Std
-        || cx.units && cx.units_stage == Stage::Both && cx.both_std_end == 0;
+    let std = cx.makes_unit() || cx.units && cx.units_stage == Stage::Both && cx.both_std_end == 0;
     let none = views.fills.is_empty() || views.no_fills || views.refused || views.expected;
     if std || none || cx.fills_early.asked || cx.fills_early.members_asked || off() {
         return;
