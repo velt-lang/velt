@@ -428,3 +428,28 @@ fn a_large_object_type_that_reaches_itself_gets_a_name() {
     let found = changes(&with("number"), &with("string"));
     assert!(found.contains(&changed_fn("wrap")), "{found:?}");
 }
+
+/// A program of more functions than one thread takes at a time: each is in the summary once, and an
+/// edit of one is that one's.
+#[test]
+fn every_function_of_a_large_program_is_in_its_summary() {
+    let program = |ret: &str| {
+        let fns: String = (0..1300)
+            .map(|i| {
+                let ret = if i == 700 { ret } else { "1" };
+                format!("function f{i}(a: number) {{ return {ret}; }}\n")
+            })
+            .collect();
+        format!("{fns}function main() {{ console.log(f0(1), f700(2), f1299(3)); }}\n")
+    };
+    let (before, after) = (program("1"), program("\"one\""));
+    let sum = Summary::of(&ok_src(&before));
+    let small = Summary::of(&ok_src("function main() { console.log(1, \"one\", 3); }\n"));
+    assert!(sum.functions() >= small.functions() + 1300);
+    assert_eq!(sum, Summary::of(&ok_src(&before)));
+    let changed: Vec<String> = changes(&before, &after)
+        .iter()
+        .map(|c| c.to_string())
+        .collect();
+    assert_eq!(changed, ["f700"]);
+}

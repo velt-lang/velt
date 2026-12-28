@@ -35,7 +35,7 @@ pub use std_defs::{std_def_texts, std_defs, std_keeps, StdDef};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::hir::{self, Def, DefId};
-use hashing::Hashing;
+use hashing::{Defaults, Hashing};
 
 /// The interfaces of a checked program's functions and its program-wide facts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -93,24 +93,51 @@ impl std::fmt::Display for Change {
     }
 }
 
+/// How many definitions a thread takes at a time.
+const PART: usize = 512;
+
+/// The functions among [`PART`] definitions from `from` on, each with its hash; `None` for one left
+/// unchecked.
+fn functions<'p>(h: &mut Hashing<'p>, from: usize) -> Vec<(&'p String, Option<u64>)> {
+    let p = h.p;
+    let ids = from..(from + PART).min(p.defs.len());
+    ids.filter_map(|i| {
+        let (Def::Fn(f), id) = (&p.defs[i], DefId(i as u32)) else {
+            return None;
+        };
+        let hash = (!p.unchecked.contains(&id)).then(|| h.function(id, f));
+        Some((&f.name, hash))
+    })
+    .collect()
+}
+
 impl Summary {
     /// The summary of a checked program.
     pub fn of(p: &hir::Program) -> Summary {
-        let mut h = Hashing::new(p);
+        let defaults = Defaults::of(p);
+        // A part of the functions each, and the facts: read only, on several threads.
+        let mut parts = vec![None];
+        parts.extend((0..p.defs.len()).step_by(PART).map(Some));
+        let done = crate::par::map(&parts, p.defs.len(), |part| {
+            let mut h = Hashing::new(p, &defaults);
+            match *part {
+                None => (vec![], tables::facts(&mut h)),
+                Some(from) => (functions(&mut h, from), vec![]),
+            }
+        });
         let mut fns: FxHashMap<String, Vec<u64>> = FxHashMap::default();
         let mut unchecked = FxHashSet::default();
-        for (i, d) in p.defs.iter().enumerate() {
-            let Def::Fn(f) = d else { continue };
-            let id = DefId(i as u32);
-            if p.unchecked.contains(&id) {
-                unchecked.insert(f.name.clone());
-            } else {
-                let hash = h.function(id, f);
-                fns.entry(f.name.clone()).or_default().push(hash);
+        let mut facts = vec![];
+        for (hashes, found) in done {
+            facts.extend(found);
+            for (name, hash) in hashes {
+                match hash {
+                    Some(hash) => fns.entry(name.clone()).or_default().push(hash),
+                    None => drop(unchecked.insert(name.clone())),
+                }
             }
         }
         fns.values_mut().for_each(|hashes| hashes.sort_unstable());
-        let facts = tables::facts(&mut h);
         Summary {
             fns,
             facts,

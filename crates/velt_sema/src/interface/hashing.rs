@@ -6,6 +6,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use rustc_hash::FxHashMap;
+use velt_common::Span;
 
 use crate::hir::{self, Def, DefId, FnDef, TyId, TyKind};
 
@@ -25,12 +26,27 @@ pub(super) fn unordered(mut items: Vec<(String, u64)>) -> u64 {
 pub(super) struct Hashing<'p> {
     pub p: &'p hir::Program,
     tys: FxHashMap<TyId, u64>,
+    defaults: &'p Defaults,
+}
+
+/// `Program::arrow_defaults` by the arrow's span: asked of every function.
+pub(super) struct Defaults(FxHashMap<Span, Vec<(u32, DefId)>>);
+
+impl Defaults {
+    pub fn of(p: &hir::Program) -> Defaults {
+        let mut out: FxHashMap<Span, Vec<(u32, DefId)>> = FxHashMap::default();
+        for (at, i, e) in &p.arrow_defaults {
+            out.entry(*at).or_default().push((*i, *e));
+        }
+        Defaults(out)
+    }
 }
 
 impl<'p> Hashing<'p> {
-    pub fn new(p: &'p hir::Program) -> Self {
+    pub fn new(p: &'p hir::Program, defaults: &'p Defaults) -> Self {
         Self {
             p,
+            defaults,
             tys: FxHashMap::default(),
         }
     }
@@ -242,8 +258,7 @@ impl<'p> Hashing<'p> {
         let shape = p.fn_shapes.get(span);
         let shape = shape.map(|sh| (&sh.name, sh.length, self.opt_name(sh.wraps)));
         shape.hash(&mut s);
-        let defaults = (p.arrow_defaults.iter()).filter(|(at, ..)| at == span);
-        for (_, i, e) in defaults {
+        for (i, e) in self.defaults.0.get(span).into_iter().flatten() {
             (i, self.name(*e)).hash(&mut s);
         }
         s.finish()
