@@ -65,20 +65,32 @@ pub(crate) fn available() -> Result<u64, String> {
     let pressure = (failed == 0).then_some(pressure);
     // SAFETY: a structure of numbers, for which zeros are values.
     let mut pages: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
-    let mut count = libc::HOST_VM_INFO64_COUNT;
-    // SAFETY: `pages` is what `HOST_VM_INFO64` fills, and `count` its size in `integer_t`s.
-    #[allow(deprecated)] // The crate it points to is a dependency for this one call.
-    let failed = unsafe {
-        libc::host_statistics64(
-            libc::mach_host_self(),
-            libc::HOST_VM_INFO64,
-            (&raw mut pages).cast(),
-            &raw mut count,
-        )
+    let (mut count, mut size) = (libc::HOST_VM_INFO64_COUNT, 0);
+    // SAFETY: `pages` is what `HOST_VM_INFO64` fills, `count` its size in `integer_t`s, and `size` the
+    // kernel's size of a page (the process's own, `vm_page_size`, is another under Rosetta). The right
+    // to `host` is this call's own, given back once.
+    #[allow(deprecated)] // The crate it points to is a dependency for these calls alone.
+    let known = unsafe {
+        let host = libc::mach_host_self();
+        let info = (&raw mut pages).cast();
+        let counted = libc::host_statistics64(host, libc::HOST_VM_INFO64, info, &raw mut count);
+        let sized = host_page_size(host, &raw mut size);
+        mach_port_deallocate(libc::mach_task_self(), host);
+        counted == libc::KERN_SUCCESS && sized == libc::KERN_SUCCESS
     };
-    let pages = (failed == libc::KERN_SUCCESS).then_some([pages.free_count, pages.inactive_count]);
-    // SAFETY: the system sets it before the program starts, and never again.
-    free_of(pressure, pages, unsafe { libc::vm_page_size } as u64)
+    let pages = known.then_some([pages.free_count, pages.inactive_count]);
+    free_of(pressure, pages, size as u64)
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    /// The size of the pages the kernel counts.
+    fn host_page_size(host: libc::mach_port_t, size: *mut libc::vm_size_t) -> libc::kern_return_t;
+    /// Gives back a right of `task` to the port `name`.
+    fn mach_port_deallocate(
+        task: libc::mach_port_t,
+        name: libc::mach_port_t,
+    ) -> libc::kern_return_t;
 }
 
 /// What macOS has free: its free and its inactive `pages`, of `size` bytes each, while its memory
