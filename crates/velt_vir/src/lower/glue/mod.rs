@@ -265,9 +265,8 @@ pub(crate) enum Glue {
     /// `(desc)`, never returning: the `TypeError` of a value that is not a number, for
     /// `AnyNumericOrError` (any_number.rs).
     AnyNumberError,
-    /// `(err: ptr)`, never returning: Node's uncaught report of the owned error of type `ty` at
-    /// `err`, then the process's end with 1: one copy per error type for the frozen writes
-    /// outside a `catch` that takes their error (frozen_mark.rs `frozen_fault`).
+    /// `(err: ptr)`, never returning: report the owned error and exit with 1.
+    /// A pointer error is passed by value, any other error by address.
     Uncaught,
     /// `(f: *fn)`: calls the function value `*f`, which takes and gives nothing, for a caller that
     /// takes no error (attempt.rs `catch_unwind`).
