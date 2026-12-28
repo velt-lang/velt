@@ -149,6 +149,7 @@ pub(crate) fn offer(
         .map(|Detached(mut b)| {
             b.loads = None;
             b.gen.generate = None;
+            b.note_late_classes(&assumed);
             crate::kept_copies::share(&mut b);
             ManuallyDrop::new(Box::new(b))
         });

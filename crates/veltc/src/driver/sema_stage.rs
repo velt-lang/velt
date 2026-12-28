@@ -182,9 +182,13 @@ fn sema_once(
     let demands = !scope.eager_std;
     let generator_build = sess.generator_build;
     sess.later_globals = loaded.later.clone();
-    let finder = prebuilt_finder(sess, opts, scope);
+    let mut finder = prebuilt_finder(sess, opts, scope);
     let known = super::std_known::open(sess, scope, (&loaded.state, &loaded.modules));
     // A check by units has all of std: it asks only for what the objects define.
+    let print = sess.std_file_list.as_ref().and_then(|l| l.print.clone());
+    if let (true, Some(finder), Some(print)) = (scope.units && !demands, &mut finder, print) {
+        finder.of_std(&print);
+    }
     let (finder, of_unit) = match scope.units && !demands {
         true => (None, finder.map(std::sync::Arc::new)),
         false => (finder, None),

@@ -22,13 +22,14 @@ runs:
   using: composite
   steps:
     # Caches saved by pull request and merge queue runs can't be restored by other branches: the
-    # nightly's, from main, is the one they find, which keeps them off ziglang.org.
+    # nightly's, from main, is the one they find, which keeps them off ziglang.org. The script picks which
+    # zig a machine gets, so it is in the key too.
     - uses: actions/cache@v4
       id: cache
       with:
         path: ~/.velt-zig
-        key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/vpm/src/toolchain/zig.velt') }}
-    # From the cache (its key is zig.velt, which pins the version) without building anything, as
+        key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/vpm/src/toolchain/zig.velt', 'scripts/fetch-zig.sh') }}
+    # From the cache (its key has zig.velt, which pins the version) without building anything, as
     # the golden shards build nothing else; otherwise downloaded and checked by scripts/fetch-zig.sh.
     - name: the pinned zig
       shell: bash

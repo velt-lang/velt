@@ -21,20 +21,26 @@ fn each_way_has_a_limit_for_builds_and_one_for_checks() {
 
 /// Which of the builds of a program go by the unit, one after another, each of which uses as many
 /// functions of std as a whole one and one by the unit count, and has the executor's own modules or not.
-fn ways_with(builds: &[(usize, usize, bool)]) -> Vec<bool> {
+/// The first goes `first`.
+fn ways_from(first: bool, builds: &[(usize, usize, bool)]) -> Vec<bool> {
     let mut last: Option<Used> = None;
     let mut goes = |&(whole, left, executor): &(usize, usize, bool)| {
-        let by_unit = last.is_some_and(|u| u.why_whole(false).is_none());
-        last = Some(Used {
+        let by_unit = last.map_or(first, |u| u.why_whole(false).is_none());
+        let used = Used {
             functions: if by_unit { left } else { whole },
             by_unit,
             executor,
             much: (false, false),
             whole: None,
-        });
+        };
+        last = Some(used.after(last));
         by_unit
     };
     builds.iter().map(&mut goes).collect()
+}
+
+fn ways_with(builds: &[(usize, usize, bool)]) -> Vec<bool> {
+    ways_from(false, builds)
 }
 
 fn ways(builds: &[(usize, usize)]) -> Vec<bool> {
@@ -53,10 +59,10 @@ fn a_program_with_the_executor_s_modules_goes_by_the_unit() {
     assert_eq!(ways_with(&[(465, 378, false); 4]), [false; 4]);
 }
 
-/// A program between the two limits stays with the way it went, whatever its edits, and one that
-/// crosses them changes its way once.
+/// What a whole build looked at decides, so a program changes its way once for an edit that takes it
+/// over the limit, and an edit back takes it back.
 #[test]
-fn a_program_between_the_limits_stays_with_the_way_it_went() {
+fn a_build_goes_by_what_a_whole_one_looks_at() {
     let (small, between, much) = ((141, 35), (559, 519), (689, 468));
     let edits = [small, between, between, small, between];
     assert_eq!(ways(&edits), [false; 5]);
@@ -64,6 +70,35 @@ fn a_program_between_the_limits_stays_with_the_way_it_went() {
     let edits = [much, between, between, much, between, small, between, small];
     let by_unit = [false, true, true, true, true, true, false, false];
     assert_eq!(ways(&edits), by_unit);
+}
+
+/// A program whose first build went by the unit, as its text told, stays with it where it uses much, and
+/// else goes whole from the second on: each count is one of a program that was built both ways.
+#[test]
+fn a_program_first_built_by_the_unit_goes_to_and_fro_at_no_count() {
+    let from_unit = |whole, left| ways_from(true, &[(whole, left, false); 6]);
+    // `sleep`, a `catch`, `Promise.all`, timers, and timers with an import.
+    for (whole, left) in [(141, 35), (235, 139), (274, 505), (399, 600), (456, 606)] {
+        let by_unit = [true, false, false, false, false, false];
+        assert_eq!(from_unit(whole, left), by_unit, "{whole} {left}");
+    }
+    // `Promise.race` and the others, and a program that waits for a file.
+    assert_eq!(from_unit(962, 638), [true; 6]);
+    assert_eq!(ways_from(true, &[(465, 378, true); 6]), [true; 6]);
+    // Much without tasks: whole once, and by the unit from then on.
+    let by_unit = [true, false, true, true, true, true];
+    assert_eq!(from_unit(689, 468), by_unit);
+    // Whatever the counts, two changes at the most.
+    for whole in (0..1200).step_by(50) {
+        for left in (0..1200).step_by(50) {
+            let ways = from_unit(whole, left);
+            let changes = ways.windows(2).filter(|w| w[0] != w[1]).count();
+            assert!(
+                changes <= 2 && ways[2..].iter().all(|w| *w == ways[2]),
+                "{whole} {left}: {ways:?}"
+            );
+        }
+    }
 }
 
 /// Which of the checks of a program go by the unit: as [`ways`] of builds.

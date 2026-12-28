@@ -122,8 +122,8 @@ pub(super) fn load_check(
 
 /// Load the program with `load`, in the scope `by_units` where std's unit on disk pays
 /// ([`units_pay::pays`]), which `scope` then is. Only the program's own load tells; its root file's
-/// text tells it of most programs before ([`units_pay::loads_for_unit`]), and only one guessed
-/// wrong is loaded twice.
+/// text tells it of most programs before ([`units_pay::loads_for_unit`]). One that nothing is known of
+/// goes on by the unit it was loaded for: loading it again costs more than the unit can.
 fn load_where_it_pays(
     sess: &mut Session,
     opts: &BuildOptions,
@@ -166,15 +166,16 @@ fn load_where_it_pays(
         sess.units_unserved = None;
     };
     let note = units_pay::Note::of(opts, scope);
+    let for_unit = units_pay::loads_for_unit(opts, scope, &note);
     let pays = |sess: &mut Session, scope: &CheckScope, loaded: &velt_loader::Loaded| {
         let mut note = note.clone();
         // What a check's note tells of rounds is of one unit, whose key only a load tells.
-        if units_pay::asks_rounds(scope, &note, loaded) {
+        if units_pay::asks_rounds(scope, &note, loaded, for_unit) {
             note = note.of_std(super::units_key::units_std_key(sess, &by_units, loaded));
         }
-        units_pay::pays(sess, scope, &note, loaded)
+        units_pay::pays(sess, scope, &note, loaded, for_unit)
     };
-    if units_pay::loads_for_unit(opts, scope, &note) {
+    if for_unit {
         // Loaded for the unit at once. What it reports it reports again below, as the load of a
         // whole-program check does.
         let loaded = load(sess, opts, &by_units);
