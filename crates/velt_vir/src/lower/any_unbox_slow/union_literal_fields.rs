@@ -208,20 +208,29 @@ impl FnLower<'_, '_> {
             // One object member takes every object no other member's type is of.
             None => self.only_object_member(ty, n),
         };
-        for (v, pt) in members {
-            let val = Place::local(self.temp(Ty::Ptr));
-            let (made, next) = (self.new_block(), self.new_block());
-            self.any_view_of_sources(p, pt, &val, made);
-            self.goto(next);
-            self.switch_to(made);
-            let vp = proj(out, Proj::Cast(self.cx.view(ty, v)));
-            self.assign(
+        let view = |lw: &mut Self, v: u32, pt: TyId| {
+            let val = Place::local(lw.temp(Ty::Ptr));
+            let (made, next) = (lw.new_block(), lw.new_block());
+            lw.any_view_of_sources(p, pt, &val, made);
+            lw.goto(next);
+            lw.switch_to(made);
+            let vp = proj(out, Proj::Cast(lw.cx.view(ty, v)));
+            lw.assign(
                 proj(&vp, Proj::Field(0)),
                 Rvalue::Use(cint(v as i128, Ty::U32)),
             );
-            self.assign(proj(&vp, Proj::Field(1)), Rvalue::Use(Operand::Copy(val)));
-            self.goto(done);
-            self.switch_to(next);
+            lw.assign(proj(&vp, Proj::Field(1)), Rvalue::Use(Operand::Copy(val)));
+            lw.goto(done);
+            lw.switch_to(next);
+        };
+        if members.is_empty() {
+            // Several that no literal tells apart: the one the object fits, as where a copy is made
+            // (any_object_fill.rs `union_object_fill`).
+            let members = self.filled_members(ty, n);
+            return self.union_object_member(p, ty, &members, view);
+        }
+        for (v, pt) in members {
+            view(self, v, pt);
         }
     }
 

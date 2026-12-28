@@ -43,6 +43,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast::{self, ExprKind as E, ItemKind as I, StmtKind as S};
 use velt_syntax::visit::{self, Visit};
 
+use crate::to_rewrite::Looks;
 use crate::SourceModule;
 
 /// Does `e` call `Object.defineProperty` with an accessor descriptor literal?
@@ -193,11 +194,16 @@ fn declares_object(module: &ast::Module) -> bool {
 }
 
 /// The rewritten modules (`None`: no module defines an accessor), and the errors found.
-pub(crate) fn rewrite(modules: &[SourceModule]) -> (Vec<Diagnostic>, Option<Vec<SourceModule>>) {
-    let wanted =
-        |m: &SourceModule| !m.is_std && defines_accessors(&m.ast) && !declares_object(&m.ast);
-    let done = crate::kept_scans::each("defined_accessors", modules, |_, m| {
-        wanted(m).then(|| {
+pub(crate) fn rewrite(
+    modules: &[SourceModule],
+    looks: &Looks,
+) -> (Vec<Diagnostic>, Option<Vec<SourceModule>>) {
+    let look = looks.of("look: defined_accessors", modules);
+    let wanted = |i: usize, m: &SourceModule| {
+        !m.is_std && look[i].accessor && defines_accessors(&m.ast) && !declares_object(&m.ast)
+    };
+    let done = crate::kept_scans::each("defined_accessors", modules, |i, m| {
+        wanted(i, m).then(|| {
             let mut diags = vec![];
             let mut w = Bodies { diags: &mut diags };
             let m = m.changed(|items| items.iter_mut().for_each(|i| w.item(i)));

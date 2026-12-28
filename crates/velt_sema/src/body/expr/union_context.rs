@@ -6,7 +6,10 @@
 //! the property declare, leaving out the members the literal's own literals rule out
 //! (`kind: "b"`). Several function types count where they take the same parameters; one with
 //! fewer parameters than the function written is left out.
+//!
+//! And the member that a literal with accessors made itself ([`FnCx::own_member`]).
 
+use velt_common::Span;
 use velt_syntax::ast;
 
 use super::assign_paths::strip_parens;
@@ -14,6 +17,23 @@ use crate::body::FnCx;
 use crate::hir::{TyId, TyKind};
 
 impl FnCx<'_, '_> {
+    /// The member of the union expected where `exp` is that is the own interface of the literal at
+    /// `span`. A function's body may be checked again once its result is inferred
+    /// (`crate::body::recursion`): the literal it returns then meets the interface it was given the
+    /// first time, beside members that its names may fit as well.
+    pub(super) fn own_member(&mut self, exp: Option<TyId>, span: Span) -> Option<TyId> {
+        let u = self.hint(exp)?;
+        self.cx.union_def(u)?;
+        let members = self.cx.union_members(u)?;
+        members.into_iter().find(|t| match self.cx.ty.kind(*t) {
+            TyKind::Dyn(d, _) => {
+                self.cx.literal_ifaces.contains(d)
+                    && self.cx.iface(*d).is_some_and(|i| i.span == span)
+            }
+            _ => false,
+        })
+    }
+
     /// Keep, for each property of the literal `props` that has an untyped parameter in its value,
     /// the type the members of the expected union give it ([`Self::context_of`]).
     pub(super) fn note_union_context(&mut self, props: &[ast::ObjectProp], exp: Option<TyId>) {

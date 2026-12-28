@@ -1,0 +1,58 @@
+// A field added to an object through one cast is there at a later cast that requires it: a view, whose
+// writes reach the object (#7757).
+interface Opt {
+  a: number;
+  b?: number;
+}
+
+interface Req {
+  b: number;
+}
+
+interface Both {
+  a: number;
+  b: number;
+}
+
+const o: any = { a: 1 };
+(o as Opt).b = 5;
+const c = o as Req;
+c.b++;
+console.log(o.b, c.b);
+o.b = 9;
+console.log(c.b, (o as Opt).b);
+
+// Of an `unknown`, at a type with its own field too.
+const u: unknown = { a: 1 };
+(u as Opt).b = 5;
+const both = u as Both;
+both.b++;
+both.a++;
+console.log((u as Opt).b, both.b, JSON.stringify(u));
+
+// A cast that may give nothing.
+const n: any = { a: 1 };
+(n as Opt).b = 5;
+const m = n as (Req | undefined);
+if (m) {
+  m.b++;
+  console.log(n.b, m.b);
+}
+
+// A field each cast adds, one after the other.
+const two: any = { a: 1 };
+(two as Opt).b = 1;
+(two as { b: number; c?: number }).c = 2;
+const third = two as { c: number };
+third.c++;
+const every = two as { a: number; b: number; c: number };
+every.c++;
+every.b++;
+console.log(JSON.stringify(two), third.c, every.c);
+
+// Read alone, the later cast sees what is written afterwards.
+const r: any = { a: 1 };
+(r as Opt).b = 5;
+const read = r as { b: number; a?: number };
+(r as Opt).b = 8;
+console.log(read.b);

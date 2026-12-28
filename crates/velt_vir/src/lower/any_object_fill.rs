@@ -271,6 +271,16 @@ impl FnLower<'_, '_> {
         self.switch_to(no);
     }
 
+    /// The members of the union `ty` (`n` variants) that an object of another type may be built as.
+    pub(super) fn filled_members(&mut self, ty: TyId, n: u32) -> Vec<(u32, TyId)> {
+        (0..n)
+            .filter_map(|v| match self.cx.variant_tys(ty, v)[..] {
+                [pt] if self.object_fills(pt, false) => Some((v, pt)),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// In `AnyTo` to the union `ty` (`n` variants) of the `any` at `p` (of type `from`, owned)
     /// that holds none of its members, in a program without proxies: an object of another type
     /// built as the first member it fits (any_union_object.rs) of those [`Self::any_object_fill`]
@@ -287,12 +297,7 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: BlockId,
     ) {
-        let members: Vec<(u32, TyId)> = (0..n)
-            .filter_map(|v| match self.cx.variant_tys(ty, v)[..] {
-                [pt] if self.object_fills(pt, false) => Some((v, pt)),
-                _ => None,
-            })
-            .collect();
+        let members = self.filled_members(ty, n);
         self.union_object_member(p, ty, &members, |lw, v, pt| {
             let vt = lw.cx.ty(pt);
             let val = Place::local(lw.temp(vt));

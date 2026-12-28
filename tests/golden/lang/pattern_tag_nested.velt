@@ -1,0 +1,45 @@
+// check: no leaks
+// A tag taken out of a union tells what another name of the pattern is, also where a third is taken
+// apart further, and in a `for...of`. What Node prints.
+type R =
+  | { ok: true; data: string; meta: { id: number } }
+  | { ok: false; data: null; meta: { id: number } };
+
+function r(good: boolean): R {
+  return good
+    ? { ok: true, data: "abc", meta: { id: 1 } }
+    : { ok: false, data: null, meta: { id: 2 } };
+}
+
+const { ok, data, meta: { id } } = r(true);
+if (ok) {
+  console.log(data.length, id);
+}
+const held = r(false);
+const { ok: fine, data: text, meta: { id: number } } = held;
+console.log(fine ? text.length : "nothing", number);
+for (const { ok: k, data: d, meta: { id: i } } of [r(true), r(false)]) {
+  if (k) {
+    console.log(d.length, i);
+  } else {
+    console.log(d, i);
+  }
+}
+type Step =
+  | { done: false; value: { of: number }; at: { n: number } }
+  | { done: true; value: null; at: { n: number } };
+
+function step(n: number): Step {
+  return n < 2
+    ? { done: false, value: { of: n }, at: { n } }
+    : { done: true, value: null, at: { n } };
+}
+
+for (let n = 0;; n++) {
+  const { done, value, at: { n: at } } = step(n);
+  if (done) {
+    console.log("end", at);
+    break;
+  }
+  console.log(value.of, at);
+}

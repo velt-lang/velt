@@ -1,0 +1,67 @@
+// check: no leaks
+// A pattern takes its names in the order written: a getter that writes is seen by what is read after
+// it. What Node prints.
+class Tick {
+  constructor(readonly of: { n: number }) {}
+  get next(): number {
+    this.of.n += 1;
+    return this.of.n;
+  }
+}
+
+const box = { n: 0 };
+const all = { t: new Tick(box), box };
+const { t: { next: a }, box: { n: b } } = all;
+console.log("two objects", a, b);
+
+class Own {
+  n = 0;
+  readonly part = new Part(this);
+}
+
+class Part {
+  constructor(readonly own: Own) {}
+  get next(): number {
+    this.own.n += 1;
+    return this.own.n;
+  }
+}
+
+const own = new Own();
+const { part: { next: c }, n: d } = own;
+console.log("one object", c, d);
+
+const nums = [0, 0];
+
+class Bump {
+  get next(): number {
+    nums[1] += 1;
+    return nums[1];
+  }
+}
+
+const pair: [Bump, { n: number }] = [new Bump(), { n: 5 }];
+
+class Swap {
+  get next(): number {
+    pair[1] = { n: 6 };
+    return 1;
+  }
+}
+
+const list: (Swap | Bump)[] = [new Swap(), new Bump()];
+const [{ next: e }] = list;
+console.log("list", e, pair[1].n);
+
+class Row {
+  constructor(readonly rows: Row[], readonly id: number) {}
+  get next(): number {
+    this.rows[1] = new Row(this.rows, 9);
+    return this.id;
+  }
+}
+
+const rows: Row[] = [];
+rows.push(new Row(rows, 1), new Row(rows, 2));
+const [{ next: f }, { id: g }] = rows;
+console.log("rows", f, g);
