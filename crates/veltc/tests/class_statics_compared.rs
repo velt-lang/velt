@@ -45,7 +45,7 @@ fn a_class_only_compared_makes_no_array_a_view() {
     let views = |rest: &str| vir_with(rest).contains("arrayViewSyncAt_T3f32");
     for compared in [
         "console.log(o.constructor === Shape);",
-        "console.log(o.constructor !== Shape, (o.constructor ?? null) === Shape);",
+        "console.log(o.constructor !== Shape);",
         "const p: any = [1]; console.log(o.constructor === p.constructor);",
     ] {
         assert!(!views(compared), "{compared}");

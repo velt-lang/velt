@@ -4,6 +4,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
+use crate::defs::DefInfo;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic};
 
 /// The objects of classes that are more than compared.
@@ -31,7 +32,7 @@ pub(super) fn find(cx: &Ctx, classes: &[DefId]) -> Kept {
         }
         // By address: a comparison is visited before its operands.
         let mut compared: FxHashSet<*const Expr> = FxHashSet::default();
-        crate::visit_ref::def_exprs(cx, d, &mut |e| match &e.kind {
+        code_of(cx, d, &mut |e| match &e.kind {
             E::Call {
                 callee: Callee::Intrinsic(Intrinsic::AnyStrictEq),
                 args,
@@ -56,8 +57,25 @@ pub(super) fn find(cx: &Ctx, classes: &[DefId]) -> Kept {
     kept
 }
 
+/// Calls `f` on every expression of `d`'s code: also of what a function's parameters are without an
+/// argument, and of the initializers a class gives fields it inherits.
+fn code_of(cx: &Ctx, d: DefId, f: &mut dyn FnMut(&Expr)) {
+    match cx.info.get(d.0 as usize) {
+        Some(DefInfo::Fn(info)) => {
+            let defaults = info.params.iter().filter_map(|p| p.default.as_ref());
+            defaults.for_each(|e| crate::visit_ref::exprs_in(e, f));
+        }
+        Some(DefInfo::Adt(info)) => {
+            let again = info.redefined.iter().filter_map(|r| r.init.as_ref());
+            again.for_each(|e| crate::visit_ref::exprs_in(e, f));
+        }
+        _ => {}
+    }
+    crate::visit_ref::def_exprs(cx, d, f);
+}
+
 /// Notes `e`, an operand of a comparison, and what gives its value as it is.
-fn operands(e: &Expr, compared: &mut FxHashSet<*const Expr>) {
+pub(super) fn operands(e: &Expr, compared: &mut FxHashSet<*const Expr>) {
     compared.insert(e);
     match &e.kind {
         E::ToDyn { expr, .. } => operands(expr, compared),

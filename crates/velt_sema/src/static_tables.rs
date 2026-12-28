@@ -22,8 +22,11 @@
 //! `VELT_STATICS_ROUND=1` leaves the question to the local-async pass (for the tests, which compare).
 
 mod kept;
+mod lowered;
 
 use rustc_hash::FxHashSet;
+
+pub(crate) use lowered::said;
 
 use crate::ctx::Ctx;
 use crate::hir::DefId;
@@ -35,6 +38,8 @@ pub(crate) struct StaticTables {
     pub(crate) reached: FxHashSet<String>,
     /// The classes with static members whose object doesn't answer for them.
     pub(crate) without: Vec<DefId>,
+    /// The program does more with some object `x.constructor` gives than compare it ([`kept`]).
+    kept_read: bool,
     /// Those of `without` found in reach.
     pub(crate) late: Vec<DefId>,
     /// The keys of the classes [`decide`] found in reach: known to the rounds something else starts.
@@ -83,6 +88,7 @@ impl Ctx<'_> {
             false => Some(FxHashSet::default()),
         };
         let tables = &mut self.objects.static_tables;
+        tables.kept_read = kept.read;
         for &d in &tables.without {
             let reached = kept.named.contains(&d) || held.as_ref().is_none_or(|h| h.contains(&d));
             if reached && !tables.late.contains(&d) {
@@ -146,5 +152,5 @@ pub(crate) fn grown(cx: &Ctx, reached: &mut Vec<String>) -> bool {
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
-    StaticTables { reached, without, late, early, }
+    StaticTables { reached, without, kept_read, late, early, }
 }
