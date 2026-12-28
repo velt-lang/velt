@@ -5,7 +5,9 @@
 //!   line;
 //! - host → supervisor: `swapped <n>\n` (n functions swapped in), `restart <reason>\n` (the
 //!   program must restart to run the new version), or `failed\n` (the new version did not
-//!   build); then one line per source file the build read, and an empty line.
+//!   build); then one line per source file the build read, and an empty line. Before it builds,
+//!   `restarts\n` when the save changed what ran at the program's start: the answer will most likely
+//!   be a restart, for which the supervisor can start the next host meanwhile.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -50,6 +52,11 @@ pub fn wait_reload(stream: &Stream) -> io::Result<Vec<PathBuf>> {
     }
 }
 
+/// Host side: say that the answer will most likely be a restart.
+pub fn expect_restart(stream: &Stream) -> io::Result<()> {
+    (&*stream).write_all(b"restarts\n")
+}
+
 /// Host side: answer a reload request.
 pub fn reply_reload(stream: &Stream, reply: &Reloaded) -> io::Result<()> {
     let (head, files) = match reply {
@@ -65,8 +72,12 @@ pub fn reply_reload(stream: &Stream, reply: &Reloaded) -> io::Result<()> {
 }
 
 /// Supervisor side: ask the host on `stream` to take the current sources, of which `changed` were
-/// seen to change; blocks until it has.
-pub fn request_reload(stream: &Stream, changed: &[PathBuf]) -> io::Result<Reloaded> {
+/// seen to change; blocks until it has. `restarts` is called when the host expects a restart.
+pub fn request_reload(
+    stream: &Stream,
+    changed: &[PathBuf],
+    mut restarts: impl FnMut(),
+) -> io::Result<Reloaded> {
     let mut request = String::from("reload\n");
     for path in changed {
         let path = path.to_string_lossy();
@@ -81,11 +92,16 @@ pub fn request_reload(stream: &Stream, changed: &[PathBuf]) -> io::Result<Reload
     request.push('\n');
     (&*stream).write_all(request.as_bytes())?;
     let mut reader = BufReader::new(stream.take(MAX_REPORT));
-    let mut line = String::new();
-    if reader.read_line(&mut line)? == 0 {
-        return Err(io::ErrorKind::UnexpectedEof.into());
-    }
-    let head = line.trim_end().to_string();
+    let head = loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        match line.trim_end() {
+            "restarts" => restarts(),
+            head => break head.to_string(),
+        }
+    };
     let files = super::read_files(&mut reader)?;
     if let Some(n) = head.strip_prefix("swapped ") {
         let functions = n
@@ -139,6 +155,9 @@ mod tests {
             ];
             for reply in &replies {
                 assert_eq!(wait_reload(&stream).unwrap(), changed());
+                if matches!(reply, Reloaded::Restart { .. }) {
+                    expect_restart(&stream).unwrap();
+                }
                 reply_reload(&stream, reply).unwrap();
             }
             // The supervisor hangs up: the host's wait ends with an error.
@@ -151,16 +170,16 @@ mod tests {
             functions: 3,
             files: files.clone(),
         };
-        assert_eq!(request_reload(&s, &changed()).unwrap(), swapped);
+        let mut told = 0;
+        let mut request = || request_reload(&s, &changed(), || told += 1).unwrap();
+        assert_eq!(request(), swapped);
         let restart = Reloaded::Restart {
             reason: "Point gained a field".into(),
             files: vec![],
         };
-        assert_eq!(request_reload(&s, &changed()).unwrap(), restart);
-        assert_eq!(
-            request_reload(&s, &changed()).unwrap(),
-            Reloaded::Failed { files }
-        );
+        assert_eq!(request(), restart);
+        assert_eq!(request(), Reloaded::Failed { files });
+        assert_eq!(told, 1);
         drop(s);
         host.join().unwrap();
     }

@@ -685,6 +685,35 @@ fn spare_host_is_discarded() {
     assert_eq!(get(port, "/"), Ok("v2".to_string()));
 }
 
+/// A save that changes what `main` did at the start restarts the program: the next version starts while
+/// the running one still builds the change, not after it. One that changes the code of a handler written
+/// in `main` starts none, and is swapped in.
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+#[test]
+fn the_version_after_an_edit_of_main_starts_beside_the_running_one() {
+    const BESIDE: &str = "velt dev: main changed: the next version starts beside this one";
+    let dir = TestDir::new();
+    let case = root().join("tests/reload/hello_server/1");
+    apply(&case, dir.path());
+    let main = std::fs::read_to_string(case.join("main.velt")).unwrap();
+    let write = |text: &str| save(&dir.path().join("main.velt"), text);
+    let dev = Dev::start(dir.path(), &["-v"]);
+    let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
+    ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
+    let beside = |mark| dev.stderr_since(mark).iter().any(|l| l.contains(BESIDE));
+    let mark = dev.mark();
+    let handler = main.replace("v1", "v2");
+    write(&handler);
+    ok(dev.wait_stderr(mark, "velt dev: hot-swapped"));
+    assert!(!beside(mark), "{:?}", dev.stderr_since(mark));
+    let mark = dev.mark();
+    write(&handler.replace("1000000000", "1000000001"));
+    ok(dev.wait_stderr(mark, "velt dev: restarted (main changed"));
+    assert!(beside(mark), "{:?}", dev.stderr_since(mark));
+    let port = dev.port().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(get(port, "/"), Ok("v2".to_string()));
+}
+
 /// A host that crashes while it takes a change is reported as such, not as an ordinary reload,
 /// and a new host runs the change (#880: a crash during a hot swap printed `reloaded`).
 #[test]

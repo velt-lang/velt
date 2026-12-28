@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use crate::dev::handover::reload::{reply_reload, wait_reload, Reloaded};
+use crate::dev::handover::reload::{expect_restart, reply_reload, wait_reload, Reloaded};
 use crate::dev::handover::{ReadFile, Stream};
 use velt_codegen_cl::{DevSession, Reload};
 
@@ -61,6 +61,11 @@ pub fn serve_reloads(
                             .collect(),
                     }
                 } else {
+                    let own = carried.own.as_ref();
+                    if own.is_some_and(|own| own.runs_another_start(&opts.input)) {
+                        // One that has gone away is seen at the reply.
+                        let _ = expect_restart(&channel);
+                    }
                     reload(&mut session, &opts, flags, &mut carried, &changed)
                 };
                 step(Step::Done);
