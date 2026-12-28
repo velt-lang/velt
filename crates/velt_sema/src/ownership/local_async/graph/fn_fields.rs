@@ -19,6 +19,7 @@ use crate::hir::{
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::super::{call_sites, types};
+use super::any_stores::{self, Stored};
 use super::{field_key, FieldKey, Graph, Node, Walk, Why, STORED};
 
 /// What the graph knows of the fields of a function type.
@@ -44,8 +45,8 @@ pub(in crate::ownership::local_async) struct FnFields {
     /// An object of a class is seen as one of an object type, or the other way round, without
     /// being made anew: their fields of a name are taken as one.
     classes_seen: bool,
-    /// What is stored in a member of an `any`: the name (none: not known) and the value's node.
-    by_any: Vec<(Option<String>, usize)>,
+    /// What is stored in a member of an `any`, which may be a field.
+    by_any: Vec<Stored>,
     /// The types dynamic values are taken as, with the function doing so.
     pub(super) converted: Vec<(DefId, TyId)>,
 }
@@ -88,8 +89,8 @@ fn plain(e: &Expr) -> bool {
 impl FnFields {
     /// The nodes of what a value whose field has key `key` holds there: a class's field holds what
     /// is stored through the class or an object type; an object type's, what is stored under that
-    /// name through any type. A field with no node of its own holds what is stored under its name in
-    /// an `any` (one that has a node gets that too: [`finish`]).
+    /// name through any type. A field with no node of its own holds what is stored in it through an
+    /// `any` (one that has a node gets that too: [`finish`]).
     pub(in crate::ownership::local_async) fn nodes_of(&self, key: &FieldKey) -> Vec<usize> {
         let mut out: Vec<usize> = match key {
             _ if !self.classes_seen => self.nodes.get(key).copied().into_iter().collect(),
@@ -103,11 +104,21 @@ impl FnFields {
                 .collect(),
         };
         if out.is_empty() {
-            let named = |k: &Option<String>| k.as_ref().is_none_or(|k| k == key.name());
-            out.extend(self.by_any.iter().filter(|(k, _)| named(k)).map(|s| s.1));
+            out.extend(self.any_stores_in(key));
         }
         out.sort_unstable();
         out
+    }
+
+    /// The nodes of what a store in a member of an `any` may put in the field `key`.
+    fn any_stores_in<'a>(&'a self, key: &'a FieldKey) -> impl Iterator<Item = usize> + 'a {
+        let stores = self.by_any.iter().filter(|s| s.may_be(key));
+        stores.map(|s| s.value)
+    }
+
+    /// May entry `k` of `Graph::any_stores` be a store in any object with a field of that name?
+    pub(in crate::ownership::local_async) fn in_any_object(&self, k: usize) -> bool {
+        self.by_any.get(k).is_none_or(Stored::in_any_object)
     }
 
     /// May the field hold a function the graph can't trace?
@@ -305,17 +316,15 @@ pub(in crate::ownership::local_async) fn finish(
     if g.fn_fields.all_open {
         return;
     }
+    g.fn_fields.by_any = any_stores::stored(cx, g, below);
     // What is stored in a member of an `any` may be stored in each field of that name.
     let keys: Vec<(FieldKey, usize)> = (g.fn_fields.nodes.iter())
         .map(|(k, &n)| (k.clone(), n))
         .collect();
     for (key, n) in keys {
-        let stores = g.any_stores_in(key.name());
+        let stores: Vec<usize> = g.fn_fields.any_stores_in(&key).collect();
         g.srcs[n].extend(stores.into_iter().map(|s| (s, None)));
     }
-    g.fn_fields.by_any = (g.any_stores.iter())
-        .map(|s| (s.key.clone(), s.value))
-        .collect();
     g.fn_fields.open = open_nodes(cx, g);
 }
 
@@ -369,7 +378,7 @@ fn open_nodes(cx: &Ctx, g: &Graph) -> Vec<bool> {
 }
 
 /// Is `node` a parameter of a function (no method, no closure) that nothing calls or uses as a value?
-fn never_called(cx: &Ctx, g: &Graph, node: &Node) -> bool {
+pub(super) fn never_called(cx: &Ctx, g: &Graph, node: &Node) -> bool {
     let Node::Local(d, l) = node else {
         return false;
     };

@@ -1,0 +1,36 @@
+closure_by_any_of_sent_object.velt:185:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:187:5: but it is stored in a `PBox[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:195:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:197:5: but it is stored in a `PDerived[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:203:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:205:5: but it is stored in a `Leaf[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:212:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:214:5: but it is stored in a `PSecond[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:222:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:224:5: but it is stored in a `PAssigned[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:235:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:237:5: but it is stored in a `PTurned[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:244:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:246:5: but it is stored in a `PReturned[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:254:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:256:5: but it is stored in a `PField[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:263:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:265:5: but it is stored in a `PElement[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:283:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:285:5: but it is stored in a `PValue[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:291:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:293:5: but it is stored in a `PGeneric[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:302:9: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:305:5: but it is stored in a `PCaught[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:312:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:314:5: but it is stored in a `PEither[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:322:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:324:5: but it is stored in a `PSlot[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:332:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:334:5: but it is stored in a `PCalled[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:340:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:342:5: but it is stored in a `PLater[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:350:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:352:5: but it is stored in a `PWritten[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:273:9: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:276:5: but it is stored in a `PEach[]`, which is sent on a channel here

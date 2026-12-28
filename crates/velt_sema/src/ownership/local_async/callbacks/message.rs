@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ownership::fn_values::made_of;
+use crate::ownership::local_async::Home;
 
 /// Where a handler calls a function value that may be closure `c` (of type `ty`), as written
 /// (`i.onChange`), with the call's span: in a request's closure first, else in another closure
@@ -259,6 +260,51 @@ fn fix(kind: Kind, t: &str, init: Option<&str>) -> String {
     }
 }
 
+/// A store in a field of an `any`: where, the field's name, and may it be one of any object?
+pub(super) type InAny = (Span, Option<String>, bool);
+
+/// Where the program stores closure `c` in a field of an `any`, if it does: the place, the field's name
+/// if it is known, and whether that may be a field of any object, as far as the graph shows.
+pub(super) fn stored_in_any(g: &Graph, c: DefId) -> Option<InAny> {
+    let lit = *g.ids.get(&Node::Lit(c))?;
+    (g.any_stores.iter().enumerate()).find_map(|(k, s)| {
+        let Node::UntypedCallee(call) = g.nodes[s.object] else {
+            return None;
+        };
+        let call = &g.untyped_calls[call as usize];
+        let (mut seen, mut work) = (FxHashSet::default(), vec![s.value]);
+        while let Some(n) = work.pop() {
+            if n == lit {
+                let any = g.fn_fields.in_any_object(k);
+                return (call.home == Home::Program).then(|| (call.span, s.key.clone(), any));
+            }
+            if seen.insert(n) {
+                work.extend(g.srcs[n].iter().map(|&(m, _)| m));
+            }
+        }
+        None
+    })
+}
+
+/// Says of an error for a closure stored in a field of an `any` where that is, and the way out where it
+/// is taken for a store in any object.
+fn with_any_store(d: Diagnostic, (at, name, any): InAny) -> Diagnostic {
+    let d = match &name {
+        Some(name) => d.with_label(at, format!("it is stored in `{name}` of an `any` here")),
+        None => d.with_label(
+            at,
+            "it is stored in a field of an `any` here, by a name that isn't known",
+        ),
+    };
+    if !any {
+        return d;
+    }
+    let field = name.as_deref().unwrap_or("field");
+    d.with_note(format!(
+        "what the `any` is isn't known here, so it may be the object that is sent; if it is another, store the function through that object's own type (`k.{field} = …`, with `k` of its class)"
+    ))
+}
+
 pub(super) fn report(
     cx: &mut Ctx,
     name: &str,
@@ -266,7 +312,7 @@ pub(super) fn report(
     at: Span,
     call: Option<(String, Span)>,
     init: Option<String>,
-    why: Why,
+    (why, in_any): (Why, Option<InAny>),
 ) {
     let installed = why.boundary == Boundary::Install;
     let mut d = match &call {
@@ -288,6 +334,9 @@ pub(super) fn report(
         ),
     };
     d = super::super::with_why(cx, d, &why);
+    if let Some(store) = in_any {
+        d = with_any_store(d, store);
+    }
     // `shared` alone holds a 64-bit integer (`add`, `get`, `set`); any other value goes in a
     // `Mutex`, and one that is not copied (a string, an object) in an object there, since a
     // `with` callback can replace the fields of what it gets but not the value itself.
