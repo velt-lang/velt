@@ -59,9 +59,10 @@ fn spare_host_is_discarded() {
     assert_eq!(get(port, "/"), Ok("v2".to_string()));
 }
 
-/// A save that changes what `main` did at the start restarts the program: the next version starts while
-/// the running one still builds the change, not after it. One that changes the code of a handler written
-/// in `main` starts none, and is swapped in.
+/// A save that changes what `main` did at the start, and something beside it, restarts the program: the
+/// next version starts while the running one still builds the change, not after it. One that changes the
+/// code of a handler written in `main` starts none, and is swapped in; nor does one of `main` alone, which
+/// the running one tells at once.
 #[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
 #[test]
 fn the_version_after_an_edit_of_main_starts_beside_the_running_one() {
@@ -81,9 +82,17 @@ fn the_version_after_an_edit_of_main_starts_beside_the_running_one() {
     ok(dev.wait_stderr(mark, "velt dev: hot-swapped"));
     assert!(!beside(mark), "{:?}", dev.stderr_since(mark));
     let mark = dev.mark();
-    write(&handler.replace("1000000000", "1000000001"));
+    let more = handler.replace(
+        "async function main",
+        "class Added {}\n\nasync function main",
+    );
+    write(&more.replace("1000000000", "1000000001"));
     ok(dev.wait_stderr(mark, "velt dev: restarted (main changed"));
     assert!(beside(mark), "{:?}", dev.stderr_since(mark));
+    let mark = dev.mark();
+    write(&more.replace("1000000000", "1000000002"));
+    ok(dev.wait_stderr(mark, "velt dev: restarted (main changed"));
+    assert!(!beside(mark), "{:?}", dev.stderr_since(mark));
     let port = dev.port().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(get(port, "/"), Ok("v2".to_string()));
 }
@@ -96,7 +105,7 @@ fn a_version_with_generated_code_is_built_ahead_once() {
     let dir = TestDir::new();
     let program = |n: u32| {
         format!(
-            "type Row = {{ n: number; name?: string }};\nasync function main() {{\n  const row = JSON.parse<Row>(`{{\"n\":{n}}}`);\n  console.log(\"row\", row.n, JSON.stringify(row));\n  await sleep(1000000000);\n}}\n"
+            "type Row = {{ n: number; name?: string }};\nclass Added{n} {{}}\nasync function main() {{\n  const row = JSON.parse<Row>(`{{\"n\":{n}}}`);\n  console.log(\"row\", row.n, JSON.stringify(row));\n  await sleep(1000000000);\n}}\n"
         )
     };
     let write = |text: &str| save(&dir.path().join("main.velt"), text);
@@ -145,7 +154,10 @@ fn a_save_while_the_next_version_starts_ends_it() {
     let port = dev.port().unwrap_or_else(|e| panic!("{e}"));
 
     let mark = dev.mark();
-    let second = main.replace("1000000000", "1000000001");
+    let second = (main.replace("1000000000", "1000000001")).replace(
+        "async function main",
+        "class Added {}\n\nasync function main",
+    );
     write(&second);
     ok(dev.wait_stderr(mark, BESIDE));
     write(&second.replace("new Response(", "Response.txt("));

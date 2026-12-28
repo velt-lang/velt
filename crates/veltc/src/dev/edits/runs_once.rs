@@ -5,15 +5,21 @@
 //!
 //! A guess: the running version decides as it does without it. The code of a function written in
 //! `main` (a server's handler) is none of these: an edit of it is swapped in.
+//!
+//! Nor is it worth it for an edit of `main`'s body alone: the running version tells that restart in a
+//! fraction of a second, from the check it keeps, and two builds at once take back what starting sooner
+//! gains (bench/reload/RESULTS.md). It is for a save that changes something else too, or a script's
+//! statements: such a version is built whole before it is known to restart.
 
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use velt_common::FileId;
 use velt_syntax::ast::{self, ArrowBody, ExprKind, ItemKind};
 use velt_syntax::visit::{walk_block, Visit};
 
-use super::Snapshot;
+use super::{located, File, Snapshot};
 
 /// The root module of the version that runs, as it was when that version was made.
 pub struct Start(String);
@@ -29,11 +35,21 @@ impl Snapshot {
 }
 
 impl Start {
-    /// Does the file `root` hold other such statements now? Not where it can't be read or parsed: that is
-    /// no version yet.
+    /// Does the file `root` hold other such statements now, and something else that changed? Not where it
+    /// can't be read or parsed: that is no version yet.
     pub fn is_another(&self, root: &Path) -> bool {
-        std::fs::read_to_string(root).is_ok_and(|now| now != self.0 && differ(&self.0, &now))
+        std::fs::read_to_string(root)
+            .is_ok_and(|now| now != self.0 && !only_bodies(&self.0, &now) && differ(&self.0, &now))
     }
+}
+
+/// Did only the bodies of functions change, which the kept check answers for?
+fn only_bodies(was: &str, now: &str) -> bool {
+    let of = |src: &str| Snapshot {
+        files: [(PathBuf::new(), Arc::new(File::of(src)))].into(),
+        others: vec![],
+    };
+    located(&of(was), &of(now)).is_ok()
 }
 
 fn differ(was: &str, now: &str) -> bool {
@@ -91,7 +107,7 @@ impl<'a> Visit<'a> for Ranges {
 
 #[cfg(test)]
 mod tests {
-    use super::differ;
+    use super::{differ, only_bodies};
 
     const SERVER: &str = "import { serve } from \"http-server\";
 function greet(): string { return \"hi\"; }
@@ -134,5 +150,17 @@ async function main() {
         let script = "const twice = (n: number) => n * 2;\nconsole.log(twice(2));\n";
         assert!(differ(script, &script.replace("twice(2)", "twice(3)")));
         assert!(!differ(script, &script.replace("n * 2", "n * 3")));
+        assert!(!only_bodies(
+            script,
+            &script.replace("twice(2)", "twice(3)")
+        ));
+    }
+
+    #[test]
+    fn main_s_body_alone_is_told_without_it() {
+        let main = SERVER.replace("\"up\"", "\"ready\"");
+        assert!(only_bodies(SERVER, &main));
+        let more = main.replace("async function main", "class A {}\nasync function main");
+        assert!(!only_bodies(SERVER, &more) && differ(SERVER, &more));
     }
 }

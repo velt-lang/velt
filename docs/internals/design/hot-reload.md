@@ -310,8 +310,9 @@ request instead of after the answer: both builds run in parallel, and on `swappe
 the spare host is killed before it ran any user code. So is one whose report
 names a file that holds another text by then, or whose generators' own files are other ones by then (the
 code they wrote is no file, and not in the report otherwise). After a swap a spare starts only for a save
-that changed what ran at the program's start: the statements of `main` or of a script, without the code of
-the functions written there (`edits/runs_once.rs`). The running host says so before it builds
+that changed what ran at the program's start, the statements of `main` or of a script without the code of
+the functions written there, and more than the bodies of functions (`edits/runs_once.rs`): the kept check
+tells the restart of an edit of `main` alone at once. The running host says so before it builds
 (`restarts`), where there is memory for two compilers, and decides as ever. For any other save a second
 front end beside the running host's only slows the swap down. The spare prints nothing about its
 build (`VELT_DEV_QUIET`; the running host reports the same build), and the supervisor tells its

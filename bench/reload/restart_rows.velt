@@ -251,7 +251,7 @@ export const pkg: Package = { name: "rows", version: "0.1.0", dependencies: { "h
     { name: "base again", velt: base, cache: join(here, "cache-base") },
     { name: "head", velt: veltOf(args[1]), cache: join(here, "cache-head") },
   ];
-  const dirs = [base, sides[2].velt].map((velt) => dirname(dirname(realpathSync(velt))));
+  const dirs = [base, sides[2].velt].map((velt) => dirname(dirname(realpathSync(velt).replaceAll("\\", "/"))));
   // This one may be run by one of the two.
   const before = await running(dirs);
   const look = async (): Promise<void> => {
