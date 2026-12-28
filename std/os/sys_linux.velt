@@ -30,9 +30,6 @@ const SC_CLK_TCK: i32 = 2;
 /** `_SC_PAGESIZE` on Linux: cgroup v1's "no limit" is `LONG_MAX` rounded down to it. */
 const SC_PAGESIZE: i32 = 30;
 
-/** Node's `process.platform` name of Linux. */
-export const PLATFORM: string = "linux";
-
 /** The CPUs this thread may run on (its affinity mask), or -1 when it can't be read. */
 function affinityCount(): i64 {
   const p = rawAlloc(CPU_SET_BYTES);

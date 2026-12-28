@@ -8,11 +8,14 @@
 //! again.
 //!
 //! **Which literals.** Strings and numbers whose value only the running program sees: an operand,
-//! an argument of the program's own functions, a value assigned, returned, stored in an object or
-//! array, or printed. Not one the check or a pass may look at: a key (`o["x"]`, `"x" in o`), an
-//! index, a pattern, a format, an argument of most of std's functions. Such a literal, and
-//! everything else of the body (its types, definitions and locals), must be as it was: two bodies
-//! are compared by their whole `Debug` text, positions and the free literals left out.
+//! an argument of the program's own functions or of a function value, a value assigned, returned,
+//! stored in an object or array, or printed; and a number given to a function of std's
+//! (`setTimeout(run, 100)`). Not one the check or a pass may look at: a key (`o["x"]`, `"x" in o`),
+//! an index, a pattern, a format, a text given to a function of std's. Such a literal, and everything
+//! else of the body (its types, definitions and locals), must be as it was: two bodies
+//! are compared by their whole `Debug` text, positions and the free literals left out. Two checks do
+//! read the value of a free one, and are asked about both: is it the value a field has already
+//! (`ownership::literals_tell`), and is it one a function of std's takes ([`std_passes`]).
 //!
 //! **Constants.** `const GAP = 18` is written into the code that reads it, by its check or by
 //! lowering, so a save that changes it checks and lowers the bodies that name it again (`veltc`
@@ -310,6 +313,27 @@ fn between(
         if a.spans != b.spans || a.lits != b.lits {
             changed.push((*d, f.span()));
         }
+        if a.lits != b.lits {
+            let was = &old[d];
+            if std_passes(cx, was) != std_passes(cx, f) {
+                return Err(format!(
+                    "`{}`: a call of std's fails or no longer does",
+                    name(*d)
+                ));
+            }
+            if let (Body::Fn(was), Body::Fn(now)) = (was, f) {
+                let edited = new.iter().filter_map(|(d, b)| match b {
+                    Body::Fn(f) => Some((*d, f)),
+                    Body::Init(_) => None,
+                });
+                if crate::ownership::literals_tell(cx, *d, (was, now), edited) {
+                    return Err(format!(
+                        "`{}` gives a field the value it has, or no longer",
+                        name(*d)
+                    ));
+                }
+            }
+        }
         if matches!(f, Body::Init(e) if !crate::hir::is_made(e)) && a.lits != b.lits {
             values.insert(*d);
         }
@@ -349,6 +373,28 @@ fn between(
     edit.lits.retain(|(_, x, y)| x != y);
     edit.fns.sort_unstable();
     Ok(edit)
+}
+
+/// Of each call of a function of std's that fails for some numbers alone (`(1.5).toFixed(200)`), in
+/// order: do its own pass? A constant whose value calls it is evaluated where it is read only then
+/// (`body::pure_init`).
+fn std_passes(cx: &Ctx, b: &Body) -> Vec<bool> {
+    use crate::body::pure_hooks::{literal_args, of_std_call};
+    let mut out = vec![];
+    let mut call = |e: &Expr| {
+        if let E::Call {
+            callee: Callee::Def(d, _),
+            args,
+        } = &e.kind
+        {
+            out.extend(of_std_call(cx, *d, &literal_args(args)));
+        }
+    };
+    match b {
+        Body::Fn(f) => crate::visit_ref::exprs(&f.body.block, &mut call),
+        Body::Init(e) => crate::visit_ref::exprs_in(e, &mut call),
+    }
+    out
 }
 
 /// The text of `a` and of `b` around where they part.
@@ -552,6 +598,7 @@ impl Shape {
             cx,
             lits: vec![],
             read: vec![],
+            numbers: false,
         };
         match &mut f {
             Body::Fn(f) => {
@@ -626,12 +673,17 @@ struct Free<'a, 'm> {
     lits: Vec<(Span, Lit)>,
     /// The module variables read where a literal would be free.
     read: Vec<DefId>,
+    /// Only numbers are free where it is ([`Self::numbers`]).
+    numbers: bool,
 }
 
 impl Free<'_, '_> {
     /// `e` is a value only the running program sees: takes the literal it is, or gives.
     fn take(&mut self, e: &mut Expr) {
         match &mut e.kind {
+            E::Lit(Lit::Str(_)) | E::Global(_) if self.numbers => {}
+            // A program that has this text anywhere is another one (`names_cause`).
+            E::Lit(Lit::Str(s)) if s == crate::names_cause::CAUSE => {}
             E::Lit(l @ (Lit::Int(_) | Lit::Float(_) | Lit::Str(_))) => {
                 let blank = match l {
                     Lit::Int(_) => Lit::Int(0),
@@ -659,6 +711,17 @@ impl Free<'_, '_> {
         }
     }
 
+    /// Is `d` a function of std's whose arguments nothing after the check reads a number of, but
+    /// whether it is in the range the function takes ([`std_passes`])? What the check makes of one is
+    /// in the body, which is compared. The passes after it read numbers as an
+    /// index and as what an intrinsic is given, and texts anywhere: a name, a key, a format.
+    fn numbers(&self, d: DefId) -> bool {
+        self.cx.try_fn(d).is_some_and(|f| {
+            let std = self.cx.modules[f.module].is_std;
+            std && f.intrinsic.is_none() && f.kind != crate::defs::FnKind::Extern
+        })
+    }
+
     /// Does nothing in the compiler read the arguments of a call of `d`? Not true of std's
     /// functions, some of which are given keys, names and formats.
     fn own(&self, d: DefId) -> bool {
@@ -684,7 +747,9 @@ impl VisitMut for Free<'_, '_> {
             }
             E::Assign { value, .. } | E::CompoundAssign { value, .. } => self.take(value),
             E::Call { callee, args } => {
+                self.numbers = matches!(callee, Callee::Def(d, _) if self.numbers(*d));
                 let free = match callee {
+                    _ if self.numbers => true,
                     Callee::Def(d, _) => self.own(*d),
                     Callee::Intrinsic(i) => match i {
                         Intrinsic::StrConcat
@@ -697,11 +762,16 @@ impl VisitMut for Free<'_, '_> {
                             .any(|a| matches!(&a.kind, E::Lit(Lit::Str(s)) if s.contains('%'))),
                         _ => false,
                     },
+                    // Whatever function it is runs as any other's body does: what the compiler does
+                    // itself, reading what it is given, is no value (`body/expr/fn_refs.rs`), and a
+                    // function of std's that a call by its name treats so has a body as a value.
+                    Callee::Indirect(_) => true,
                     _ => false,
                 };
                 if free {
                     args.iter_mut().for_each(|a| self.take(a));
                 }
+                self.numbers = false;
             }
             E::AdtLit { fields: xs, .. }
             | E::ArrayLit(xs)

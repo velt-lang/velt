@@ -63,7 +63,7 @@ impl Made {
 /// Takes out the arms whose member the program never makes (module docs).
 pub(crate) fn strip_unmade(cx: &mut Ctx) {
     // What a program makes isn't known in a unit: a package's arms stay there.
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.makes_unit() {
         return;
     }
     let own: Vec<usize> = (cx.unit_fns().into_iter())

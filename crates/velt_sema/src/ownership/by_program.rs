@@ -17,11 +17,10 @@ use crate::ctx::{Ctx, Item};
 use crate::defs::FnKind;
 use crate::hir::{AdtKind, Callee, DefId};
 use crate::source_module::SourceModule;
-use crate::units::Stage;
 
 /// In the check of a unit: is `d` a method, a getter or a setter that a program's class may override?
 pub(crate) fn may_override(cx: &Ctx, d: DefId) -> bool {
-    if cx.units_stage != Stage::Std {
+    if !cx.makes_unit() {
         return false;
     }
     let Some(f) = cx.try_fn(d) else {
@@ -64,7 +63,7 @@ pub(crate) fn std_wrote(cx: &Ctx, at: Span) -> bool {
 /// In the check of a unit: may a program's class extend class `d`, or one that extends it? Or, of a
 /// constant, may a program name it?
 pub(crate) fn may_extend(cx: &Ctx, d: DefId) -> bool {
-    if cx.units_stage != Stage::Std {
+    if !cx.makes_unit() {
         return false;
     }
     let known = cx.export_memo.borrow().extendable.clone();
@@ -145,7 +144,7 @@ fn named_def(cx: &Ctx, mut item: Item) -> Option<DefId> {
 /// than the one here (`units::glue::may_check_again`)? It may run the program's code then
 /// (`Object.entries` of a proxy), and those that call it are not checked again for that.
 pub(crate) fn may_be_another(cx: &Ctx, mut d: DefId) -> bool {
-    if cx.units_stage != Stage::Std {
+    if !cx.makes_unit() {
         return false;
     }
     while let Some(&outer) = cx.kept_fns.parents.get(&d) {
@@ -159,9 +158,7 @@ pub(crate) fn may_be_another(cx: &Ctx, mut d: DefId) -> bool {
 pub(super) fn may_run_program(cx: &Ctx, callee: &Callee) -> bool {
     match callee {
         Callee::Def(d, _) => may_override(cx, *d),
-        Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => {
-            cx.units_stage == Stage::Std
-        }
+        Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => cx.makes_unit(),
         Callee::Indirect(_) | Callee::Intrinsic(_) => false,
     }
 }

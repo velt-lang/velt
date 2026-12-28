@@ -16,7 +16,7 @@
 
 use std::rc::Rc;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, AdtKind, Callee, DefId, ExprKind as K, StmtKind as S, TyId, TyKind};
 
 use super::callee_stores::Stores;
@@ -52,8 +52,8 @@ pub(super) struct FieldWrites {
     pub(super) loose: Written,
     /// Fields constructors write once others may see the object (ctor_writes.rs).
     pub(super) late: LateWrites,
-    /// What each definition does, by its number (field_scans.rs), which the rest is made of.
-    pub(super) scans: Vec<Scan>,
+    /// What each definition that has code does (field_scans.rs), which the rest is made of.
+    pub(super) scans: FxHashMap<DefId, Scan>,
 }
 
 /// The same answers, whatever definitions they come from.

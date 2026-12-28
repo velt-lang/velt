@@ -1,0 +1,20 @@
+// check: no leaks
+// Both the wrapped value and the method argument cross the adapter as the result.
+interface Box<T> {
+  pick<U>(first: boolean, value: U): T | U;
+}
+
+function box<T>(t: T): Box<T> {
+  return {
+    pick(first, value) {
+      if (first) return t;
+      return value;
+    },
+  };
+}
+
+const b: Box<any> = box(3) as Box<number>;
+for (let i = 0; i < 2; i++) {
+  const x = b.pick(i === 0, "hi");
+  console.log(typeof x, x);
+}
