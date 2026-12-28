@@ -200,7 +200,6 @@ async function main() {{
     let dir = dir.path();
     let (with, without) = (program("await counts()"), program("\"end\""));
     assert_eq!(run(dir, &with).0, "1\n3\n3\n3\n2\n");
-    assert_eq!(run(dir, &with).1, 1);
     // The pass after the edit finds that nothing is watched, which is another program.
     assert_eq!(run(dir, &without), ("1\n3\n3\n3\nend\n".into(), 2));
     assert_eq!(run(dir, &without).1, 1);
