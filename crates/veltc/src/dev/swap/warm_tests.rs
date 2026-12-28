@@ -359,6 +359,7 @@ function twice(n: number): number { return n * 2; }
         session.load(&first).expect("load");
         let own = Snapshot::of_build(&sess, &opts.input);
         let mut carried = super::Carried {
+            c: false,
             seed: sess.counted_seed.take(),
             own: Some(own.clone()),
             interfaces: None,
