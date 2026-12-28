@@ -460,6 +460,7 @@ impl FnCx<'_, '_> {
     /// imported with `import type` is reported).
     pub fn lookup_item(&mut self, name: &str, at: Span) -> Option<Item> {
         let item = self.cx.lookup_item_at(self.module, name, at);
+        let item = item.or_else(|| self.made_up_variant(name).map(Item::Def));
         self.cx.rec_item(at, item);
         let scope = &self.cx.scopes[self.module];
         if item.is_some() && scope.type_only.contains(name) {

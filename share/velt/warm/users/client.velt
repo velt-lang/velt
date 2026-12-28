@@ -1,0 +1,22 @@
+// A client of the web: TLS, `fetch`, JSON messages over a WebSocket.
+import { connectWebSocket } from "velt/net/websocket";
+
+type Message = { type: "say"; text: string } | { type: "leave" };
+
+async function main() {
+  if (process.argv.length < 3) {
+    return;
+  }
+  const page = await fetch(process.argv[2], { headers: { accept: "text/html" } });
+  console.log(page.status, await page.text());
+  const ws = await connectWebSocket(process.argv[2].replace("http", "ws"));
+  await ws.send(JSON.stringify({ type: "say", text: "hello" }));
+  for (let m = await ws.receive(); m != null; m = await ws.receive()) {
+    const said = JSON.parse<Message>(m.text);
+    if (said.type == "leave") {
+      break;
+    }
+    console.log(said.text);
+  }
+  await ws.close();
+}

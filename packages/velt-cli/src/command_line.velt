@@ -16,6 +16,7 @@ import {
   parseRemove,
   removeCommand,
 } from "./package/install_command";
+import { warmPackages } from "./package/warm_packages";
 import { archiveCommand, parseArchives } from "./package/archive_command";
 import { currentDirectory } from "./package/current";
 import { locatedMistake } from "./package/refused_manifest";
@@ -104,16 +105,19 @@ async function run(name: string, args: string[]): Promise<i32> {
       return 0;
     case "add":
       await addCommand(parseAdd(args));
+      await warmPackages();
       return 0;
     case "remove":
       await removeCommand(parseRemove(args));
       return 0;
     case "install":
       await installCommand(parseInstall(args), false);
+      await warmPackages();
       return 0;
     case "update":
       none("update", args);
       await installCommand(false, true);
+      await warmPackages();
       return 0;
     case "publish":
       await publishCommand(parsePublish(args));

@@ -37,6 +37,11 @@ impl<T> Known<T> {
     pub(super) fn set(&mut self, to: T) {
         self.0 = to;
     }
+
+    /// The answer, not told as one a function asked for: none that is kept follows it.
+    pub(super) fn peek(&self) -> &T {
+        &self.0
+    }
 }
 
 impl<K: Eq + Hash + Say, V: Say> Known<rustc_hash::FxHashMap<K, V>> {
@@ -128,6 +133,14 @@ impl<T: Eq + Hash> Extend<T> for Set<T> {
 pub(super) struct Sorted<T: Ord>(BTreeSet<T>);
 
 impl<T: Ord> Sorted<T> {
+    /// Whether it has `t`, not told as a question of a function: none that is kept follows it.
+    pub(super) fn peek<Q: Ord + ?Sized>(&self, t: &Q) -> bool
+    where
+        T: std::borrow::Borrow<Q>,
+    {
+        self.0.contains(t)
+    }
+
     #[inline]
     pub(super) fn contains<Q: Ord + Say + ?Sized>(&self, t: &Q) -> bool
     where

@@ -138,6 +138,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         dyn_members,
         array_methods_open,
         any_call_names,
+        std_noted,
         generator_throw,
         nothing_slots,
         any_calls_throw,
@@ -216,7 +217,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("super_calls", set(super_calls)),
         ("dyn_members", one(dyn_members.as_ref().map(set))),
         ("array_methods_open", one(array_methods_open)),
-        ("any_call_names", one(any_call_names)),
+        ("any_call_names", one((any_call_names, std_noted))),
         ("generator_throw", one((generator_throw, nothing_slots))),
         (
             "any_calls_throw",
@@ -326,7 +327,8 @@ fn build(
         false => body::lazy_std::live_defs(&mut cx, &unchecked),
     };
     let mut any_call_names = any_call_names;
-    any_call_names.extend(body::lazy_std::program_notes(&cx));
+    let std_noted = body::lazy_std::all_noted(&cx);
+    any_call_names.extend(body::lazy_std::program_notes(&std_noted));
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
@@ -445,6 +447,7 @@ fn build(
         dyn_members: dyn_members.map(|m| m.into_iter().collect()),
         array_methods_open,
         any_call_names,
+        std_noted,
         generator_throw: gen_throw,
         nothing_slots: cx.nothing_slots,
         any_calls_throw,
