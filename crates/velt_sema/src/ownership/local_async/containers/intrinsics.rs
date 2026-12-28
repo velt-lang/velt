@@ -214,6 +214,7 @@ pub(super) fn on_container(i: Intrinsic) -> OnContainer {
         | I::HoldsString
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
+        | I::FnMayThrow
         | I::FieldUnset
         | I::FieldLeftUnset
         | I::FnLength

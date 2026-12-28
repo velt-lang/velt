@@ -992,6 +992,9 @@ functions with a written clause.
   propagates the env constant into specialized callees); elsewhere it is tested at run time.
   The stable sort sorts a short array of elements that need no drop in place when its
   comparator captures nothing, and through a copy otherwise.
+  `Intrinsic::FnMayThrow(f)` (std only, `f` a function value, not evaluated): a `bool` constant of the
+  instance, whether a call of a value of `f`'s type may throw in the program (velt_vir `can_throw`).
+  The stable sort keeps the order the elements came in only for such a comparator.
 - Lowering's representation (counted objects, boxed arrays/objects, stabilized borrows) is its
   own business ([semantics.md](../design/semantics.md#which-types-are-counted)); it may turn a move
   out of a part of a counted value into a share.

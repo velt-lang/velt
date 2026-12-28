@@ -64,13 +64,12 @@ fn scalar(types: &TyTable, e: TyId) -> Option<String> {
 }
 
 impl Solver<'_, '_> {
-    /// What the stable sort of an array that is a view calls instead, for the sort's own type
-    /// parameters (array_view_ops.rs `view_sort_branch`): it may throw where the sort doesn't.
-    pub(super) fn view_sort(&mut self) -> Option<Source> {
-        let hook = velt_common::std_hook!(array_view_sort);
-        let sort = (self.p.defs.iter()).position(|d| matches!(d, Def::Fn(f) if f.name == hook))?;
-        let own = [0, 1].map(|i| self.types.intern(TyKind::Param(i)));
-        Some(Source::Fn(DefId(sort as u32), own.to_vec()))
+    /// What the stable sort of an array that is a view may throw besides (array_view_ops.rs
+    /// `view_sort_branch`), for the sort's own type parameter: where no array of the type is a view it
+    /// has no such branch.
+    pub(super) fn view_sort(&mut self) -> Source {
+        let own = self.types.intern(TyKind::Param(0));
+        Source::Viewed(self.types.intern(TyKind::Array(own)))
     }
 
     /// The `T[]` whose view one of std's functions of an `ArrayView<T>` is given. What the function does

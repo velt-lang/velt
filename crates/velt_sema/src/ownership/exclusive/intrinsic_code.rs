@@ -195,6 +195,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::HoldsString
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
+        | I::FnMayThrow
         | I::FieldUnset
         | I::FieldLeftUnset
         | I::FnLength

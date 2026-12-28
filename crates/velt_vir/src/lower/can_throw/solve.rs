@@ -228,7 +228,7 @@ impl<'p, 't> Solver<'p, 't> {
                     } else if self.type_throws(f) {
                         let mut found = found;
                         if f.name == STABLE_SORT {
-                            found.extend(self.view_sort());
+                            found.push(self.view_sort());
                         }
                         // (It asks for the text of a `K` where that is a string alone.)
                         if f.name == IS_GONE {

@@ -710,6 +710,7 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::HoldsString
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
+        | I::FnMayThrow
         | I::FnLength
         | I::FnName
         | I::Sqrt

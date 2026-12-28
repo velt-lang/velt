@@ -559,7 +559,8 @@ impl<'p> Scan<'p, '_> {
                 _ => self.source(Source::Always),
             },
             Callee::ParamMethod { iface, slot, .. } => self.source(Source::Slot(*iface, *slot)),
-            Callee::Intrinsic(I::Attempt) => {}
+            // (`FnMayThrow` asks of a function, and calls none.)
+            Callee::Intrinsic(I::Attempt | I::FnMayThrow) => {}
             Callee::Intrinsic(I::ToString | I::ConcatToString | I::TemplateToString) => {
                 args.iter().for_each(|a| self.text(a.ty));
             }

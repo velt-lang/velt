@@ -793,8 +793,8 @@ pub enum Intrinsic {
     /// the most threads the pool of C library `library` runs as the manifests set it (the
     /// root's `nativeThreads`, else the package's `native.c.<lib>.threads`), 0 where neither
     /// does. Lowering folds it to a constant from `LowerOptions::native_threads`; `library` is the
-    /// string literal sema writes in an async C function's wrapper (`collect/c_async.rs`), and
-    /// any other argument gives 0. Additive.
+    /// string literal of `collect/c_async.rs`; any other argument gives 0. Additive.
     NativeThreads,
+    FnMayThrow, // `(f: borrow F) -> bool` (`fnMayThrow`): may a value of the function type throw?
     PromiseRejects, // std's `promiseRejectsOfFirst` (std/lang/intrinsics/slot.velt).
 }
