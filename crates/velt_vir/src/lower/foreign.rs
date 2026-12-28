@@ -464,7 +464,9 @@ impl FnLower<'_, '_> {
         if !fits || !self.cx.array_view(*ty) || !self.view_called(*ty) {
             return None;
         }
-        let v = self.expr(array);
+        // The index may replace the array where it is read from: the test is of the one read first.
+        let later = self.later_of(at);
+        let v = self.expr_held(array, later);
         let bx = self.operand_place(v, Ty::Ptr);
         let at = self.expr(at);
         let at = self.rvalue_temp(Ty::U64, Rvalue::Use(at));

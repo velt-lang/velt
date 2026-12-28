@@ -152,21 +152,37 @@ impl FnLower<'_, '_> {
     }
 
     /// Is `def` quiet where the one array among `args`, of a view type, is no view (`Quiet::PlainArrays`),
-    /// the others being plain values?
+    /// the others being plain values? Not where an argument after the array may replace what it is read
+    /// from, before the callee runs, nor where one is lent in place: the trap of a view may free or move
+    /// what it lies in, and a push of the callee the buffer.
     pub(super) fn quiet_for_plain_array(&mut self, def: DefId, args: &[hir::Expr]) -> bool {
         if self.cx.boxing.array_views.is_empty() {
             return false;
         }
-        let mut arrays = 0;
-        for a in args {
+        let mut array = None;
+        for (i, a) in args.iter().enumerate() {
             let ty = self.sub(a.ty);
             if self.cx.array_view(ty) {
-                arrays += 1;
-            } else if self.through_counted_value(ty) {
+                if array.replace(i).is_some() {
+                    return false;
+                }
+            } else if self.through_counted_value(ty) || self.lent_in_place(a, ty) {
                 return false;
             }
         }
-        arrays == 1 && self.cx.quiet_as(def, super::quiet::Quiet::PlainArrays)
+        let Some(i) = array else { return false };
+        if !self.cx.quiet_as(def, super::quiet::Quiet::PlainArrays) {
+            return false;
+        }
+        let later = self.later_each(args)[i];
+        let own = super::sequence::root_local(&args[i]);
+        !(later.memory || later.locals && later.only.is_none_or(|l| Some(l) == own))
+    }
+
+    /// Is `a`, a plain value of type `ty`, given to a callee by the address of the place it is in, which is
+    /// no variable of this function that stays as it is?
+    fn lent_in_place(&mut self, a: &hir::Expr, ty: TyId) -> bool {
+        matches!(self.cx.ty(ty), Ty::Agg(_)) && !self.fixed_local(a)
     }
 
     /// Does a value of type `ty` hold anything a call could free?
