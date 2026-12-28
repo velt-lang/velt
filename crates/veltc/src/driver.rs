@@ -792,3 +792,5 @@ pub fn check_generator_host(sess: &mut Session, program: &vir::Program) -> Resul
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vir_codec_tests;
