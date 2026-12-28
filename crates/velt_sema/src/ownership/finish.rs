@@ -55,29 +55,33 @@ pub(super) fn demote_fn_values(cx: &mut Ctx) {
             }
             continue;
         }
-        // Already demoted (std's functions, in a later unit): nothing to write.
-        if !cx
-            .fn_info(d)
-            .params
-            .iter()
-            .any(|p| p.mode == PassMode::BorrowMut)
-        {
-            continue;
-        }
-        let info = cx.fn_info_mut(d);
-        let mut demoted = vec![];
-        for (k, p) in info.params.iter_mut().enumerate() {
-            if p.mode == PassMode::BorrowMut {
-                p.mode = PassMode::Borrow;
-                demoted.push(k);
-            }
-        }
-        let skip = usize::from(info.this.is_some());
-        if let Some(crate::hir::Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
-            for k in demoted {
-                if let Some(p) = f.params.get(skip + k) {
-                    f.body.locals[p.local.0 as usize].mutable = true;
-                }
+        demote(cx, d);
+    }
+}
+
+/// The parameters of `d` that [`demote`] lowers.
+pub(super) fn to_demote(cx: &Ctx, d: DefId) -> Vec<usize> {
+    let params = cx.fn_info(d).params.iter().enumerate();
+    let changed = params.filter(|(_, p)| p.mode == PassMode::BorrowMut);
+    changed.map(|(k, _)| k).collect()
+}
+
+/// Demote the modified params of `d`, a named function used as a value.
+pub(super) fn demote(cx: &mut Ctx, d: DefId) {
+    let demoted = to_demote(cx, d);
+    // Already demoted (std's functions, in a later unit): nothing to write.
+    if demoted.is_empty() {
+        return;
+    }
+    let info = cx.fn_info_mut(d);
+    for &k in &demoted {
+        info.params[k].mode = PassMode::Borrow;
+    }
+    let skip = usize::from(info.this.is_some());
+    if let Some(crate::hir::Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
+        for k in demoted {
+            if let Some(p) = f.params.get(skip + k) {
+                f.body.locals[p.local.0 as usize].mutable = true;
             }
         }
     }

@@ -296,12 +296,20 @@ may still be writing. A version one of whose files holds another text by the tim
 not swapped in but built again. A failure or a restart is answered only once every file the build
 read has been quiet for 30 ms and holds what was read, and a file that was missing is still not
 there, so a half-written or half-renamed file shows no error
-(`crates/veltc/src/dev/swap/settled.rs`). A restart runs the front end twice (once in the
+(`crates/veltc/src/dev/swap/settled.rs`).
+
+**The host ends with its supervisor**, also when that is killed: on Windows by a job object
+(`dev/job.rs`), elsewhere by a thread that asks for the parent's process id five times a second
+(`dev/orphan.rs`). The program is asked to end first, as for its next version, and killed after 1 s.
+(An executable of `--exe` has no such thread on macOS and Linux.)
+
+A restart runs the front end twice (once in the
 running host to decide, once in the new host). After a reload that restarted, the same kind of edit likely
 follows, so on Linux and Apple platforms the next host starts together with the next `reload`
 request instead of after the answer: both builds run in parallel, and on `swapped` or `failed`
 the spare host is killed before it ran any user code. So is one whose report
-names a file that holds another text by then. After a swap no spare starts: a second
+names a file that holds another text by then, or whose generators' own files are other ones by then (the
+code they wrote is no file, and not in the report otherwise). After a swap no spare starts: a second
 front end beside the running host's only slows the swap down. The spare prints nothing about its
 build (`VELT_DEV_QUIET`; the running host reports the same build), and the supervisor tells its
 build report from a stale one by the peer's process id (`SO_PEERCRED`, `LOCAL_PEERPID`). Windows

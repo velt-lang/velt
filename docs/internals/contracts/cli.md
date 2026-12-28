@@ -10,7 +10,7 @@ velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--static] [--cpu 
 velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|review]] [--json] [--locked] [--no-generators] [-v]
 velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [-v]
 velt check --std [--json] [-v]
-velt dev   [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--locked] [-v] [--timings] [-- <program args>...]
+velt dev   [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--control] [--locked] [-v] [--timings] [-- <program args>...]
 velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--jobs <n> | -j <n>] [--no-cache] [--no-fallback] [--watch] [-v]
 velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] --no-run [--json]
 velt new   <name> [--template app|cli|api|websocket|lib] [--lib]
@@ -871,6 +871,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     accepted only with `--exe`.
   - Listening sockets survive restarts: the supervisor owns them and hands them to each version
     (`VELT_DEV_SOCKET`), so no connection is refused during a reload and port 0 keeps its port.
+  - `--control`: for a program that starts it, an editor say: "velt dev --control" below.
 - `test --watch`: runs the tests, then again after every change to a file the test builds read,
   a test file or the manifest/lockfile (each run discovers test files anew). Runs until
   interrupted.
@@ -1136,3 +1137,109 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `sha256:<hex>` of registry packages; `native` maps each published target triple to the checksum
   of its prebuilt library; `velt` is the toolchain version that builds the package (the launcher
   runs it when the package's pin accepts it). The root package itself is not listed.
+
+## `velt dev --control`
+
+For a program that starts `velt dev`, an editor say. It builds and runs only what a command asks for,
+says what happened in a form a program reads, and ends when its starter is gone
+(`crates/veltc/src/dev/control/`). Without the option nothing of it applies.
+
+Commands are lines on `velt dev`'s input, events lines on its output: one JSON object a line, UTF-8 both
+ways. Nothing else is written to the output. The program that runs reads an empty input, and what it
+prints goes to `velt dev`'s error output as it is, as do `velt dev`'s own lines for people.
+
+No code is built or run but by a command: nothing at the start, nothing when a file changes, no new
+start after a panic. Package generators and installs run inside a build alone. A build takes every file
+as it is on disk then, also one the starter didn't save itself.
+
+| Command | |
+|---|---|
+| `{"do":"build","id":7}` | Builds what is on disk and brings it in: starts, swaps or restarts. `id`, any number, is in each event of the build. With `"restart":false` what can't be swapped changes nothing: the build ends with `needs_restart`. Where no program runs, it starts one all the same, but for one that was left (below). |
+| `{"do":"restart","id":8}` | The same, always with a fresh start: the program's state is given up. |
+| `{"do":"stop"}` | Ends the program, then `velt dev`, with exit code 0. The end of the input is the same. |
+
+`"spare":true` in a `build` or `restart` allows a second host ahead of need; it is read and changes
+nothing yet. A field that isn't known is passed over; a command that isn't gives `bad`. A line has at most
+64 KiB.
+
+| Event | Fields | |
+|---|---|---|
+| `hello` | `control`, `velt`, `commands` | The first line, before anything is read or built. |
+| `building` | `id` | The build begins. |
+| `read` | `id` | Every file of the build is read: one saved after this line is the next build's. One saved between the command and this line may be in or not. Std's own files are not meant. At most once a build, before its end. |
+| `started` | `id`, `ms`, `pid` | No program ran; this one does. |
+| `swapped` | `id`, `ms`, `functions` | The running program has the new code; 0 functions when it is the same. |
+| `restarted` | `id`, `ms`, `pid`, `reason` | A new program took the place of the running one. |
+| `needs_restart` | `id`, `ms`, `reason` | Only with `"restart":false`: nothing changed. |
+| `failed` | `id`, `ms`, `diagnostics`, `running` | `diagnostics` is the list of `check --json`, by the same encoder and with the same paths; what has no place (a linker, a manifest) has `location` null. `running`: the version before still runs. |
+| `superseded` | `id`, `swapped` | A later command took its place, or `stop` or the end of the input did. `swapped`: its code is in the running program all the same. |
+| `exited` | `pid`, `code`, `signal`, `ms` | The program ended by itself, `ms` after its start. By a signal: `code` null and `signal` its name (`"SIGSEGV"`), else `signal` null. On Windows always a code, as an unsigned number. Never for a program that `velt dev` ended or replaced. |
+| `bad` | `line`, `message` | A line that is no command. |
+
+Under control 1 these stay as they are: events and fields may be added, none is changed or removed. So
+pass over what you don't know. A `velt` whose first line isn't `hello` is too old for the option (it ends
+with an unknown option and exit code 1, having built nothing); `commands` says what it can be told.
+
+- **Ends.** Each `build` and `restart` ends in exactly one of `started`, `swapped`, `restarted`,
+  `needs_restart`, `failed`, `superseded`. Only the end counts. `ms` is since the command was read.
+- **One build at a time.** A command that comes during a build takes its place. A build in a host of its
+  own is ended at once. One the running program's host does can't be: the program lives there, so it goes
+  on to its end, and may have been swapped in by then. So does a build of `--exe`.
+- **`read` in a restart.** A build that ends in a restart reads twice, once in each host; `read` comes after
+  the last. In the running host it comes once it is clear that no second is needed.
+- **The program ends by itself during a build.** `exited` comes first. The build then ends in `started`,
+  but for one that was left.
+- **A program that was left**, one whose last end was by itself with exit code 0 (somebody closed its
+  window, say), is not started again by a build with `"restart":false`: that ends in `needs_restart`, "the
+  program has ended". It makes no difference whether the program ended before the command, during the build
+  or while the build waited for another, since `exited` and `build` can cross in the pipes. The very first
+  build and one after a crash start a program.
+- **A restart** leaves the old program running until the new code is built. Then it is ended, and the new
+  one starts once it is gone. When a restart is superseded after the old program was asked to end, and the
+  next build fails, no program runs any more: that build's `failed` says so with `"running":false`, and no
+  `exited` comes.
+- **Ending a program**, for a restart, `stop` or the end of the input: the stop request of
+  [rt_abi_async.md §13.2](rt_abi_async.md) (SIGTERM; on Windows the stop channel, and a program that never
+  opened one is ended at once), then 5 s, then it is killed. After `stop` or the end of the input nothing
+  starts any more. A build that runs is ended at once, with what it runs to build (Unix: the host's process
+  group; Windows: the job object).
+- **What isn't in `diagnostics`:** findings of the lint, which `check --json` adds. Warnings of a build that
+  succeeds are in the error output only.
+- **Paths** in diagnostics are as `velt` read the file: a relative one is from the directory `velt dev` was
+  started in.
+- **An output nobody reads** holds nothing up: events and `velt dev`'s own lines are written by threads of
+  their own, and the end of the input is seen in any case. What the program prints goes straight to the
+  error output: a starter that doesn't read it holds the program up, as any pipe does.
+- **Pipes that don't block** are as good as others. An input that can't be read ends `velt dev` as one at
+  its end does, and the error output says why.
+- **A host that no longer takes changes in** (the compiler had an internal error in it) keeps its program:
+  a build ends in `restarted`, or with `"restart":false` in `needs_restart`.
+- **The end of the input is seen only when no process holds the other end of the pipe.** A starter that
+  starts other programs later must not hand it on to them (close-on-exec; on Windows not inheritable).
+- Ctrl-C and the like end it as without the option, with exit code 128 + the signal (130 on Windows).
+- `--locked`, `--exe`, `-v` and program arguments go together with `--control`.
+
+A starter in Node:
+
+```js
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+
+const dev = spawn("velt", ["dev", "--control", "src/main.velt"], { stdio: ["pipe", "pipe", "inherit"] });
+let id = 0;
+const build = () => dev.stdin.write(JSON.stringify({ do: "build", id: ++id }) + "\n");
+createInterface({ input: dev.stdout }).on("line", (line) => {
+  const event = JSON.parse(line);
+  switch (event.event) {
+    case "hello":
+      return build();
+    case "failed":
+      return event.diagnostics.forEach((d) => console.log(d.location?.file, d.location?.line, d.message));
+    case "started":
+    case "swapped":
+    case "restarted":
+      return console.log(`${event.event} in ${event.ms} ms`);
+  }
+});
+process.stdin.on("data", build); // Enter builds again
+```

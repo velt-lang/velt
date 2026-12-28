@@ -52,9 +52,15 @@ try {
 
 /// How many rounds the check of `program` takes (those named `of`, all with ""), whole or by units with std's unit in `disk`.
 fn rounds(program: &str, of: &str, dir: &Path, disk: Option<&Path>) -> usize {
+    rounds_by(&["check"], program, of, dir, disk)
+}
+
+/// [`rounds`] of the check that `velt <by> main.velt` makes.
+fn rounds_by(by: &[&str], program: &str, of: &str, dir: &Path, disk: Option<&Path>) -> usize {
     std::fs::write(dir.join("main.velt"), program).unwrap();
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
-    cmd.args(["check", "main.velt"])
+    cmd.args(by)
+        .arg("main.velt")
         .current_dir(dir)
         .env("VELT_BUILD_CACHE", "off")
         .env("VELT_SEMA_TIMINGS", "1")
@@ -140,5 +146,16 @@ fn views_that_need_a_round_each_get_it_by_units_too() {
             whole,
             "{unit}"
         );
+    }
+}
+
+/// `velt dev` keeps its check for the saves after it, and finds the views as early as another check
+/// does: in the round that checks the bodies.
+#[test]
+fn velt_dev_finds_the_views_in_its_first_round() {
+    let program = include_str!("../../../tests/golden/lang/any_view_spread.velt");
+    let dir = test_dir::TestDir::new();
+    for by in [&["check"][..], &["dev", "--host"]] {
+        assert_eq!(rounds_by(by, program, "", dir.path(), None), 1, "{by:?}");
     }
 }

@@ -15,7 +15,6 @@ use crate::ctx::Ctx;
 use crate::error_message::error_class;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic as I, TyId, TyKind};
 use crate::ownership::locked::hidden::{written, Hidden};
-use crate::units::Stage;
 
 /// What runs without a name in the code: for being a number, a text or JSON, listed, printed,
 /// iterated or dropped.
@@ -74,7 +73,7 @@ impl AnyUses {
             _ => return,
         };
         self.members.extend(hidden.members(cx, i, args));
-        if cx.units_stage == Stage::Std && Hidden::reads_member(i) {
+        if cx.makes_unit() && Hidden::reads_member(i) {
             self.named.push((i, args.clone()));
         }
         let key = args.get(1).and_then(written);
@@ -192,6 +191,7 @@ pub(super) fn note_any_uses(
         if known.any_dynamic(f.tys.iter().copied()) {
             // An `unknown` holds what an `any` does.
             f.tys.insert(any);
+            f.ends.insert(any);
             names.extend(UNSAID);
             let listed = known.any_dynamic(u.to_std.iter().copied());
             let way = (u.reads || listed, u.writes, u.calls);

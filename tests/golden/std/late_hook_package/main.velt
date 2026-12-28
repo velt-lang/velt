@@ -1,0 +1,12 @@
+// check: no leaks
+// The dependency alone asks for the hooks, including the encoding chosen by the caller.
+import { show } from "show";
+
+for (const name of ["hex", "base64", "UTF-8", "missing"]) {
+  try {
+    console.log(show(name));
+  } catch (e) {
+    const error = e as Error;
+    console.log(error.name, error.message);
+  }
+}

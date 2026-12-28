@@ -12,6 +12,7 @@ use velt_syntax::bodies::Owner;
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnSource, ThrowSrc};
 use crate::hir::{DefId, TyId, TyKind};
+use crate::source_answers::OfModule;
 use crate::SourceModule;
 use velt_common::Span;
 
@@ -97,6 +98,9 @@ pub(crate) struct ForReload {
     pub rounds_warned: bool,
     /// What the source rewrites and scans found; `None` unless the check keeps itself.
     pub source_facts: Option<std::sync::Arc<Facts>>,
+    /// What the bodies go by of each module's source, of which an edited module may give others.
+    /// Empty unless the check keeps itself.
+    pub answers: std::sync::Arc<Vec<Option<OfModule>>>,
     /// The generated code demanded when the check was kept (`crate::kept::stash`).
     pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
 }
@@ -564,6 +568,10 @@ pub(crate) fn reanalyze(
     mut assumed: crate::body::lazy_std::Assumed,
 ) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
     let root = cx.root;
+    debug_assert!(
+        cx.knows_classes(&assumed),
+        "ICE: a class with an added field left untold"
+    );
     // The kept context checked the generated code for the instances the code demanded then.
     if let Some(kept) = cx.for_reload.kept_demand.take() {
         if kept != crate::demanded(&mut cx) {
