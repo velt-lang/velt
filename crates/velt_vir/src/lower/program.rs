@@ -425,6 +425,7 @@ impl<'h> Cx<'h> {
             return;
         }
         self.glue_slots.enter(fid);
+        self.forms.start(fid);
         let outer_noes = self.late.enter();
         super::record::enter();
         if let Some(d) = work_def(work) {

@@ -16,16 +16,18 @@
 //!   by `finish_call`, but for a C callback's (c_callback.rs), which has it too, and those of a function
 //!   known by its name (entry.rs, glue/thunk.rs), which the verifier compares.
 //!
-//! A function lowered twice in a pass (late_answers.rs) notes the same forms: how values are held and
-//! what throws stay as they were for the whole pass.
+//! A function lowered twice, for a late answer or in the next version of `velt dev`, says what its new
+//! code does alone.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::glue::SlotKey;
 use super::operand::proj;
 use super::{can_throw, cint, ice, Cx, FnLower};
-use crate::vir::{self, BinOp, Const, FuncId, Function, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{
+    self, AggLayout, BinOp, Const, FuncId, Function, Operand, Place, Proj, Rvalue, Ty,
+};
 
 /// The tag of a result that no function has written.
 const NEITHER: i128 = 0xA5;
@@ -35,6 +37,9 @@ const NEITHER: i128 = 0xA5;
 pub(super) struct Form {
     params: Vec<Ty>,
     ret: Ty,
+    /// What is behind the pointer to the result: a value alone and one or an error have the same
+    /// parameters.
+    out: Option<Ty>,
 }
 
 /// A slot of tables that calls go through.
@@ -49,9 +54,19 @@ pub(super) enum Slot {
 /// What lowering noted of the functions in values and tables, and of the calls through tables.
 #[derive(Default)]
 pub(super) struct Forms {
-    values: FxHashMap<(FuncId, Form), &'static str>,
+    /// What the code of each function says (`None`: of code built outside every function's). Gone
+    /// when that function is lowered again, whose new code says it with the answers of then.
+    said: FxHashMap<Option<FuncId>, Said>,
+    /// What each function writes behind the pointer to its result.
+    outs: FxHashMap<FuncId, Ty>,
+    /// The functions in each slot. Tables are made once.
     entries: FxHashMap<Slot, Vec<FuncId>>,
-    calls: FxHashMap<Slot, Vec<Form>>,
+}
+
+#[derive(Default)]
+struct Said {
+    values: FxHashMap<(FuncId, Form), &'static str>,
+    calls: FxHashSet<(Slot, Form)>,
 }
 
 fn checked() -> bool {
@@ -73,6 +88,14 @@ impl Cx<'_> {
         Form {
             params,
             ret: abi.ret,
+            out: abi.out,
+        }
+    }
+
+    /// The function being lowered writes its result as an `out`.
+    pub(super) fn note_out(&mut self, out: Ty) {
+        if let Some(f) = self.cur_func.filter(|_| checked()) {
+            self.forms.outs.insert(f, out);
         }
     }
 
@@ -104,41 +127,59 @@ impl Cx<'_> {
 
     /// Stops the compiler where a function in a value or a table has another form than its callers use.
     pub(super) fn check_forms(&self) {
-        if let Some(wrong) = self.forms.wrong(&self.funcs) {
+        if let Some(wrong) = self.forms.wrong(&self.funcs, &self.aggs) {
             ice(wrong);
         }
     }
 }
 
 impl Forms {
+    /// `f` is lowered, for the first time or again: what its code said before is no longer said.
+    pub(super) fn start(&mut self, f: FuncId) {
+        self.said.remove(&Some(f));
+        self.outs.remove(&f);
+    }
+
     /// The first function of `funcs` that has another form than its callers use, in words.
-    fn wrong(&self, funcs: &[Option<Function>]) -> Option<String> {
-        let values = self
-            .values
-            .iter()
-            .map(|((f, form), what)| (*f, form, (*what).to_string()));
-        let slots = self.calls.iter().flat_map(|(slot, forms)| {
-            let entries = self.entries.get(slot).into_iter().flatten();
-            entries.flat_map(move |f| {
-                forms
-                    .iter()
-                    .map(move |form| (*f, form, format!("{slot:?}")))
-            })
-        });
-        values.chain(slots).find_map(|(f, form, by)| {
+    fn wrong(&self, funcs: &[Option<Function>], aggs: &[AggLayout]) -> Option<String> {
+        let layout = |t: Ty| match t {
+            Ty::Agg(a) => Some(&aggs[a.0 as usize]),
+            _ => None,
+        };
+        let same = |a: Ty, b: Ty| match (layout(a), layout(b)) {
+            (Some(a), Some(b)) => (a.size, a.align, &a.fields) == (b.size, b.align, &b.fields),
+            _ => a == b,
+        };
+        let differs = |f: FuncId, form: &Form| {
+            let out = (self.outs.get(&f).copied(), form.out);
+            let apart = matches!(out, (Some(has), Some(wants)) if !same(has, wants));
             let f = funcs[f.0 as usize].as_ref()?;
-            (f.params != form.params || f.ret != form.ret).then(|| {
+            (f.params != form.params || f.ret != form.ret || apart).then_some((f, out.0))
+        };
+        let words =
+            |(f, out): (&Function, Option<Ty>), form: &Form, by: &dyn std::fmt::Debug| {
+                let name = |t: Option<Ty>| t.and_then(layout).map_or("", |a| a.name.as_str());
                 format!(
-                    "`{}` takes {:?} and returns {:?}, and is called as {:?} to {:?} ({by})",
-                    f.symbol, f.params, f.ret, form.params, form.ret
-                )
+                "`{}` takes {:?} and returns {:?} {}, and is called as {:?} to {:?} {} ({by:?})",
+                f.symbol, f.params, f.ret, name(out), form.params, form.ret, name(form.out)
+            )
+            };
+        self.said.values().find_map(|said| {
+            let mut values = said.values.iter();
+            let value =
+                values.find_map(|((f, form), what)| Some(words(differs(*f, form)?, form, what)));
+            value.or_else(|| {
+                said.calls.iter().find_map(|(slot, form)| {
+                    let mut entries = self.entries.get(slot).into_iter().flatten();
+                    entries.find_map(|f| Some(words(differs(*f, form)?, form, slot)))
+                })
             })
         })
     }
 }
 
 impl FnLower<'_, '_> {
-    /// `code` is put in a function value of type `ty`, as `what` says.
+    /// `code` is put in a function value whose callers go by the type `ty`, as `what` says.
     pub(super) fn note_value(&mut self, code: &Operand, ty: TyId, what: &'static str) {
         if checked() {
             self.note_form(code, ty, what, false);
@@ -166,7 +207,9 @@ impl FnLower<'_, '_> {
         if by_place {
             form.params.iter_mut().for_each(|p| *p = Ty::Ptr);
         }
-        self.cx.forms.values.insert((*f, form), what);
+        let by = self.cx.cur_func;
+        let said = self.cx.forms.said.entry(by).or_default();
+        said.values.insert((*f, form), what);
     }
 
     /// [`Self::note_value`] of the code of closure `def`.
@@ -219,10 +262,9 @@ impl FnLower<'_, '_> {
             return;
         }
         let form = self.cx.form(&types, ret, throws);
-        let forms = self.cx.forms.calls.entry(slot).or_default();
-        if !forms.contains(&form) {
-            forms.push(form);
-        }
+        let by = self.cx.cur_func;
+        let said = self.cx.forms.said.entry(by).or_default();
+        said.calls.insert((slot, form));
     }
 
     /// Before a call that writes a value or an error to `res`: a tag that is neither.
@@ -252,30 +294,67 @@ impl FnLower<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vir::Linkage;
+    use crate::vir::{AggId, Linkage};
 
     /// A function that gives a number, in a value and in a slot whose callers expect a number or an
-    /// error of it.
+    /// error of it, and one that gives a text by its address where they expect a text or an error.
     #[test]
     fn a_function_called_by_another_form_is_found() {
-        let form = |params: &[Ty], ret| Form {
+        let agg = |size| AggLayout {
+            name: format!("of {size}"),
+            size,
+            align: 8,
+            fields: vec![(Ty::U64, 0)],
+        };
+        let aggs = [agg(24), agg(32), agg(24)];
+        let of = |n| Some(Ty::Agg(AggId(n)));
+        let form = |params: &[Ty], ret, out| Form {
             params: params.to_vec(),
             ret,
+            out,
         };
-        let own = form(&[Ty::Ptr, Ty::F64], Ty::F64);
-        let throws = form(&[Ty::Ptr, Ty::F64, Ty::Ptr], Ty::Unit);
-        let f = Function::new("f".into(), own.params.clone(), own.ret, Linkage::Internal);
-        let (funcs, id) = (vec![Some(f)], FuncId(0));
-        for (called, wrong) in [(&own, false), (&throws, true)] {
-            let mut value = Forms::default();
-            value.values.insert((id, called.clone()), "a closure");
-            assert_eq!(value.wrong(&funcs).is_some(), wrong, "a value: {called:?}");
+        let number = form(&[Ty::Ptr, Ty::F64], Ty::F64, None);
+        let number_or = form(&[Ty::Ptr, Ty::F64, Ty::Ptr], Ty::Unit, of(1));
+        let text = form(&[Ty::Ptr, Ty::Ptr], Ty::Unit, of(0));
+        let same_text = form(&[Ty::Ptr, Ty::Ptr], Ty::Unit, of(2));
+        let text_or = form(&[Ty::Ptr, Ty::Ptr], Ty::Unit, of(1));
+        for (own, called, wrong) in [
+            (&number, &number, false),
+            (&number, &number_or, true),
+            (&text, &text, false),
+            (&text, &same_text, false),
+            (&text, &text_or, true),
+        ] {
+            let f = Function::new("f".into(), own.params.clone(), own.ret, Linkage::Internal);
+            let (funcs, id, by) = (vec![Some(f)], FuncId(0), FuncId(7));
+            let outs: FxHashMap<_, _> = own.out.map(|out| (id, out)).into_iter().collect();
+            let forms = || Forms {
+                outs: outs.clone(),
+                ..Forms::default()
+            };
+            let mut value = forms();
+            let said = value.said.entry(Some(by)).or_default();
+            said.values.insert((id, called.clone()), "a closure");
+            let found = value.wrong(&funcs, &aggs);
+            assert_eq!(found.is_some(), wrong, "a value: {called:?}");
+            value.start(by);
+            assert_eq!(
+                value.wrong(&funcs, &aggs),
+                None,
+                "said by code there is no more"
+            );
             let slot = Slot::Class(TyId(1), 2);
-            let mut table = Forms::default();
+            let mut table = forms();
             table.entries.insert(slot.clone(), vec![id]);
-            assert_eq!(table.wrong(&funcs), None, "a slot no call goes through");
-            table.calls.insert(slot, vec![called.clone()]);
-            assert_eq!(table.wrong(&funcs).is_some(), wrong, "a slot: {called:?}");
+            assert_eq!(
+                table.wrong(&funcs, &aggs),
+                None,
+                "a slot no call goes through"
+            );
+            let said = table.said.entry(Some(by)).or_default();
+            said.calls.insert((slot, called.clone()));
+            let found = table.wrong(&funcs, &aggs);
+            assert_eq!(found.is_some(), wrong, "a slot: {called:?}");
         }
     }
 }
