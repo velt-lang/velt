@@ -232,6 +232,19 @@ fn some_goldens() {
     compare(files);
 }
 
+/// Two programs whose generic function types have one text and are two types (they differ in what their
+/// type parameters extend): what is made for them has two names.
+#[test]
+fn types_of_one_text_have_names_of_their_own() {
+    let mut files = all_goldens();
+    files.retain(|f| {
+        let name = f.file_stem().unwrap_or_default();
+        name == "overload_set_casts_generic" || name == "record_view_function_plain"
+    });
+    assert_eq!(files.len(), 2, "{files:?}");
+    compare(files);
+}
+
 #[test]
 #[ignore = "lowers every golden: by hand, for a change of what lowering asks (lower/record.rs)"]
 fn every_golden() {
