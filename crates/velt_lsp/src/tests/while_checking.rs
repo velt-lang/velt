@@ -376,3 +376,108 @@ fn shutdown_answers_a_rename_waiting_for_a_check() {
     drop(checks);
     client.exit();
 }
+
+#[test]
+fn closing_a_new_import_during_a_recheck_forgets_it() {
+    let (mut client, checks) = start();
+    let dir = tempfile::tempdir().unwrap();
+    let dep = Url::from_file_path(dir.path().join("dep.velt")).unwrap();
+    let doc = Url::from_file_path(dir.path().join("user.velt")).unwrap();
+    let code = "import { variable } from \"./dep\";\nfunction main() { console.log(variable); }\n";
+    // The first analysis of the importer has no dep in its source map.
+    client.open(&doc, code);
+    checks.begins_with(code);
+    checks.go_on();
+    let first = client.checked(&doc);
+    assert!(!first["diagnostics"].as_array().unwrap().is_empty());
+    let export = "export const variable = 12;\n";
+    client.open(&dep, export);
+    checks.begins_with(export);
+    checks.go_on();
+    marks(&mut client, &dep, 1);
+    // The second load has dep in its overlay, but the importer still has its first text.
+    checks.begins_with(code);
+    close(&mut client, &dep);
+    let (line, col) = pos_of(code, "variable);", 0);
+    let query = client.send("textDocument/definition", at(&doc, line, col));
+    drop(checks);
+    let answer = client.answer(&query).response_result.unwrap();
+    assert_ne!(answer["uri"], json!(dep), "{answer}");
+    client.shutdown();
+}
+
+#[test]
+fn a_closed_unsaved_import_is_gone_from_workspace_symbols_during_a_recheck() {
+    let (mut client, checks) = start();
+    let dir = tempfile::tempdir().unwrap();
+    let dep = Url::from_file_path(dir.path().join("dep.velt")).unwrap();
+    let doc = Url::from_file_path(dir.path().join("user.velt")).unwrap();
+    let export = "export const uniqueVariable = 12;\n";
+    client.open(&dep, export);
+    checks.begins_with(export);
+    checks.go_on();
+    marks(&mut client, &dep, 1);
+    let code = "import { uniqueVariable } from \"./dep\";\nfunction main() { console.log(uniqueVariable); }\n";
+    client.open(&doc, code);
+    checks.begins_with(code);
+    checks.go_on();
+    client.checked(&doc);
+    // There may be another check of dep from opening doc. A close clears dep either way.
+    client.notify(
+        "textDocument/didClose",
+        json!({ "textDocument": { "uri": dep } }),
+    );
+    client.synced();
+    checks.begins_with(code);
+    let symbols = client.request("workspace/symbol", json!({ "query": "uniqueVariable" }));
+    assert_eq!(symbols, json!([]));
+    drop(checks);
+    client.shutdown();
+}
+
+/// A file on disk that an import looked for and didn't find is there now: the path was in no program.
+/// One that nobody reads changes nothing.
+#[test]
+fn a_file_that_was_missing_is_found_once_it_is_there() {
+    let (mut client, checks) = start();
+    let dir = tempfile::tempdir().unwrap();
+    let in_dir = |name: &str| Url::from_file_path(dir.path().join(name)).unwrap();
+    let doc = in_dir("user.velt");
+    let code = "import { variable } from \"./dep\";\nfunction main() { console.log(variable); }\n";
+    std::fs::write(dir.path().join("user.velt"), code).unwrap();
+    client.open(&doc, code);
+    checks.begins_with(code);
+    checks.go_on();
+    let first = client.checked(&doc);
+    assert_eq!(first["diagnostics"].as_array().unwrap().len(), 1, "{first}");
+    let event = |client: &mut Client, name: &str, kind: u32| {
+        let change = json!({ "uri": in_dir(name), "type": kind });
+        client.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [change] }),
+        );
+    };
+    std::fs::write(dir.path().join("dep.velt"), "export const variable = 12;\n").unwrap();
+    event(&mut client, "dep.velt", 1);
+    let (line, col) = pos_of(code, "variable);", 0);
+    let query = client.send("textDocument/definition", at(&doc, line, col));
+    checks.begins_with(code);
+    checks.go_on();
+    let answer = client.answer(&query).response_result.unwrap();
+    assert_eq!(answer["uri"], json!(in_dir("dep.velt")), "{answer}");
+    // Another file's text: no check, and the next answer is there.
+    std::fs::write(dir.path().join("other.velt"), "export const other = 1;\n").unwrap();
+    event(&mut client, "other.velt", 2);
+    client.request("textDocument/definition", at(&doc, line, col));
+    assert!(checks.begins.try_recv().is_err());
+    // Another document's: it alone is checked.
+    let text = "export const other = 2;\n";
+    client.open(&in_dir("other.velt"), text);
+    client.request("textDocument/definition", at(&doc, line, col));
+    checks.begins_with(text);
+    checks.go_on();
+    client.checked(&in_dir("other.velt"));
+    assert!(checks.begins.try_recv().is_err());
+    drop(checks);
+    client.shutdown();
+}

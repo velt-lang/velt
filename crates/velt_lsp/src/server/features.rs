@@ -99,27 +99,33 @@ impl Server<'_> {
 
     pub(super) fn workspace_symbols(&mut self, query: &str) -> Vec<WorkspaceSymbol> {
         let mut search = Search::new(query);
-        // A text that waits for its check is read alone, before older ones of it that others import:
-        // declarations need no check.
-        let fresh = |uri: &_| self.is_checked(uri);
-        let (checked, others): (Vec<_>, Vec<_>) = self.docs.uris().into_iter().partition(fresh);
-        let parsed = (others.iter())
-            .filter_map(|uri| self.docs.get(uri))
-            .filter(|doc| !crate::manifest::is_manifest(&doc.path))
-            .map(|doc| crate::analysis::parsed(&doc.path, &doc.text));
-        let parsed: Vec<_> = parsed.collect();
-        let checked = checked.iter().filter_map(|uri| self.analysis(uri));
-        for analysis in parsed.iter().chain(checked) {
-            for (i, module) in analysis.modules.iter().enumerate() {
-                if analysis.is_std(i) {
-                    continue;
-                }
-                let file = analysis.sm.get(module.file);
-                search.add(&SourceFile {
-                    path: &file.path,
-                    text: file.text(),
-                    ast: &module.ast,
-                });
+        let mut add = |analysis: &crate::analysis::Analysis, module: usize| {
+            let module = &analysis.modules[module];
+            let file = analysis.sm.get(module.file);
+            search.add(&SourceFile {
+                path: &file.path,
+                text: file.text(),
+                ast: &module.ast,
+            });
+        };
+        // Each open document's own text first, which needs no check: it counts, and not an older one that
+        // the analysis of another has of it. Then what is imported, by analyses that are up to date.
+        for uri in self.docs.uris() {
+            let of_std = self.analyses.get(&uri).is_some_and(|a| a.is_std(a.root));
+            let doc = self
+                .docs
+                .get(&uri)
+                .filter(|d| !crate::manifest::is_manifest(&d.path));
+            if let Some(doc) = doc.filter(|_| !of_std) {
+                let parsed = crate::analysis::parsed(&doc.path, &doc.text);
+                add(&parsed, parsed.root);
+            }
+        }
+        for uri in self.docs.uris().iter().filter(|uri| self.is_checked(uri)) {
+            if let Some(analysis) = self.analyses.get(uri) {
+                (0..analysis.modules.len())
+                    .filter(|i| !analysis.is_std(*i))
+                    .for_each(|i| add(analysis, i));
             }
         }
         self.disk_symbols.search(&self.roots, &mut search);

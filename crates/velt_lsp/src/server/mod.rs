@@ -1,7 +1,7 @@
 //! The server: handshake, main loop, document notifications and the analysis cache.
 //!
-//! Diagnostics are debounced: an edit schedules its document (and every other open document, which
-//! may import it) for analysis [`DEBOUNCE`] later; further edits push the deadline back. The analyses
+//! Diagnostics are debounced: an edit schedules its document (and those open that may read it, [`fresh`])
+//! for analysis [`DEBOUNCE`] later; further edits push the deadline back. The analyses
 //! run on a thread of their own, one at a time ([`checks`]). A request on a document with a pending
 //! analysis waits for it, so answers always match the latest text. What needs no check, a text's
 //! grammar errors first of all, is said when the text comes ([`marks`]).
@@ -13,6 +13,7 @@
 mod checks;
 mod completion;
 mod features;
+mod fresh;
 mod marks;
 mod requests;
 mod slow;
@@ -40,6 +41,7 @@ use crate::registry::RegistryData;
 use crate::{manifest, workspace_symbols, ProgramLoader};
 pub(crate) use checks::work as check;
 use checks::{Checked, Checks};
+use fresh::{beside_disk, Changes, What};
 
 /// Quiet time after an edit before the document is re-analyzed.
 const DEBOUNCE: Duration = Duration::from_millis(150);
@@ -78,7 +80,7 @@ pub(crate) fn run(
         disk_symbols: DiskIndex::default(),
         registry: RegistryData::default(),
         checks: Checks::new(jobs, done),
-        checked: HashMap::new(),
+        changes: Changes::default(),
         shown: HashMap::new(),
         imports: Default::default(),
         run_lenses,
@@ -115,8 +117,7 @@ struct Server<'a> {
     /// Package indexes and searches for `package.velt`, fetched in the background.
     registry: RegistryData,
     checks: Checks,
-    /// Of which text each analysis is ([`documents::Document::edition`]).
-    checked: HashMap<Url, u64>,
+    changes: Changes,
     /// The marks shown per open document.
     shown: HashMap<Url, marks::Shown>,
     /// Parsed exports of modules outside the analyzed programs (import completion, auto-import).
@@ -260,9 +261,10 @@ impl Server<'_> {
             DidOpenTextDocument::METHOD => {
                 let p: lsp_types::DidOpenTextDocumentParams = serde_json::from_value(n.params)?;
                 let doc = p.text_document;
+                let new = beside_disk(&documents::uri_to_path(&doc.uri), &doc.text);
                 self.docs.open(doc.uri.clone(), doc.text, doc.version);
                 self.say_at_once(&doc.uri);
-                self.schedule(&doc.uri, Duration::ZERO);
+                self.text_changed(&doc.uri, new, Duration::ZERO);
             }
             DidChangeTextDocument::METHOD => {
                 let p: lsp_types::DidChangeTextDocumentParams = serde_json::from_value(n.params)?;
@@ -273,12 +275,22 @@ impl Server<'_> {
                     self.docs.change(&doc.uri, change.text, doc.version);
                     self.drop_waiting(&doc.uri, &old.unwrap_or_default());
                     self.say_at_once(&doc.uri);
-                    self.schedule(&doc.uri, DEBOUNCE);
+                    let what = match manifest::is_manifest(&documents::uri_to_path(&doc.uri)) {
+                        true => What::Existence,
+                        false => What::Text,
+                    };
+                    self.text_changed(&doc.uri, Some(what), DEBOUNCE);
                 }
             }
             DidSaveTextDocument::METHOD => {
                 let p: lsp_types::DidSaveTextDocumentParams = serde_json::from_value(n.params)?;
-                self.schedule(&p.text_document.uri, Duration::ZERO);
+                let uri = p.text_document.uri;
+                if manifest::is_manifest(&documents::uri_to_path(&uri)) {
+                    self.all_changed();
+                }
+                if self.docs.get(&uri).is_some() {
+                    self.pending.insert(uri, Instant::now());
+                }
             }
             DidChangeWatchedFiles::METHOD => {
                 let p: lsp_types::DidChangeWatchedFilesParams = serde_json::from_value(n.params)?;
@@ -288,80 +300,42 @@ impl Server<'_> {
                     let deleted = change.typ == FileChangeType::DELETED;
                     self.disk_symbols.changed(&self.roots, &path, deleted);
                     self.imports.forget(&path);
-                    self.schedule_users(&path);
                     let created = change.typ == FileChangeType::CREATED;
+                    if vpm::sources::is_source_file(&path) || !(created || deleted) {
+                        let what = match created || deleted {
+                            true => What::Existence,
+                            false => What::Text,
+                        };
+                        self.file_changed(&path, what);
+                    }
                     packages_changed |= affects_packages(&path, created, deleted);
                 }
                 if packages_changed {
                     self.checks.packages_changed = true;
-                    self.schedule_open();
+                    self.all_changed();
                 }
             }
             DidCloseTextDocument::METHOD => {
                 let p: lsp_types::DidCloseTextDocumentParams = serde_json::from_value(n.params)?;
                 let uri = p.text_document.uri;
-                let closed = self
-                    .docs
-                    .get(&uri)
-                    .map(|d| (d.path.clone(), d.text.clone()));
+                let closed = self.docs.get(&uri);
+                let closed = closed.map(|d| (d.path.clone(), beside_disk(&d.path, &d.text)));
                 self.docs.close(&uri);
-                // Who imports it reads the file on disk from now on.
-                if let Some((path, text)) = closed {
-                    if std::fs::read_to_string(&path).ok() != Some(text) {
-                        self.schedule_users(&path);
-                    }
-                }
                 self.analyses.remove(&uri);
-                self.checked.remove(&uri);
+                self.forget_changes(&uri);
+                // Who imports it reads the file on disk from now on.
+                if let Some((path, Some(what))) = closed {
+                    self.file_changed(&path, what);
+                }
                 self.pending.remove(&uri);
                 self.sent_tokens.remove(&uri);
                 self.slow.forget(&uri);
                 self.answer_waiting(&uri);
-                let closed_manifest = manifest::is_manifest(&documents::uri_to_path(&uri));
                 self.publish(uri, vec![], None);
-                if closed_manifest {
-                    // Its unsaved text no longer counts: the file on disk does.
-                    self.schedule_open();
-                }
             }
             _ => {}
         }
         Ok(())
-    }
-
-    /// Schedule `uri` for analysis after `delay`, and every other open document too (they may
-    /// import it); an already scheduled deadline moves later, never earlier than `delay` allows.
-    fn schedule(&mut self, uri: &Url, delay: Duration) {
-        let due = Instant::now() + delay;
-        self.pending.insert(uri.clone(), due);
-        for other in self.docs.uris() {
-            self.pending.entry(other).or_insert(due + DEBOUNCE);
-        }
-    }
-
-    /// The file at `path` is another on disk: schedule the open documents whose program has it, and those
-    /// of which that isn't known yet. The text of an open one is the client's.
-    fn schedule_users(&mut self, path: &Path) {
-        let open = self.docs.uris();
-        if (open.iter()).any(|u| self.docs.get(u).is_some_and(|d| d.path == path)) {
-            return;
-        }
-        let has = |a: &Analysis| a.sm.files().any(|(_, f)| f.path == path);
-        let due = Instant::now() + DEBOUNCE;
-        for uri in open {
-            if !self.is_checked(&uri) || self.analyses.get(&uri).is_some_and(has) {
-                self.pending.entry(uri).or_insert(due);
-            }
-        }
-    }
-
-    /// Schedule every open document for analysis after [`DEBOUNCE`] (a package's manifest or
-    /// folders changed under them), keeping earlier deadlines.
-    fn schedule_open(&mut self) {
-        let due = Instant::now() + DEBOUNCE;
-        for uri in self.docs.uris() {
-            self.pending.entry(uri).or_insert(due);
-        }
     }
 
     /// Says what is wrong in the open manifest `uri`: data, not a program, so the reader's and the

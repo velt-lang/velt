@@ -57,11 +57,6 @@ impl Documents {
         self.docs.remove(uri);
     }
 
-    /// The edition of the open document `uri`.
-    pub fn edition(&self, uri: &Url) -> Option<u64> {
-        self.docs.get(uri).map(|d| d.edition)
-    }
-
     /// The document at `uri`, if open.
     pub fn get(&self, uri: &Url) -> Option<&Document> {
         self.docs.get(uri)

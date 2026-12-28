@@ -37,10 +37,11 @@ struct Found {
     found: Diagnostics,
 }
 
-/// The job running: its document, which text of it, and where its findings come.
+/// The job running: its document, and where its findings come.
 struct Running {
     uri: Url,
-    edition: u64,
+    /// The change its analysis had seen.
+    seen: u64,
     done: Receiver<Diagnostics>,
 }
 
@@ -119,7 +120,7 @@ impl Server<'_> {
             let (Some(doc), Some(analysis)) = (self.docs.get(&uri), self.analyses.get(&uri)) else {
                 continue;
             };
-            let (path, edition) = (doc.path.clone(), doc.edition);
+            let (path, seen) = (doc.path.clone(), self.changes.latest());
             let job = caught(|| {
                 let root = analysis.root;
                 (self.loader).slow_diagnostics(&path, &analysis.sm, &analysis.modules, root)
@@ -140,7 +141,7 @@ impl Server<'_> {
                 });
             if spawned.is_ok() {
                 let done = rx;
-                self.slow.running = Some(Running { uri, edition, done });
+                self.slow.running = Some(Running { uri, seen, done });
             }
         }
     }
@@ -152,8 +153,9 @@ impl Server<'_> {
             return;
         };
         let doc = self.docs.get(&run.uri);
-        let version = doc.filter(|d| d.edition == run.edition).map(|d| d.version);
-        if version.is_some() && !self.pending.contains_key(&run.uri) {
+        let version = doc.map(|d| d.version);
+        let fresh = self.changes.is_fresh(&run.uri, run.seen) && self.is_checked(&run.uri);
+        if version.is_some() && fresh && !self.pending.contains_key(&run.uri) {
             if let Some(analysis) = self.analyses.get(&run.uri) {
                 let diags = diagnostics::for_document(analysis, &found, &|p| self.uri_of(p));
                 let (file, text) = (analysis.file(), analysis.text().to_string());
@@ -170,7 +172,7 @@ mod tests {
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use lsp_server::{Connection, Notification};
     use lsp_types::Url;
@@ -224,7 +226,7 @@ mod tests {
             disk_symbols: Default::default(),
             registry: Default::default(),
             checks: Checks::new(jobs, results),
-            checked: HashMap::new(),
+            changes: Default::default(),
             shown: HashMap::new(),
             imports: Default::default(),
             run_lenses: false,
@@ -237,8 +239,7 @@ mod tests {
         server
             .analyses
             .insert(uri.clone(), analysis::parsed(&path, text));
-        let edition = server.docs.edition(&uri).unwrap();
-        server.checked.insert(uri.clone(), edition);
+        server.note_seen(&uri, server.changes.latest());
         // Make the first job due, but let the edit and its check win the race with the timer.
         server.slow.wanted.insert(uri.clone(), Instant::now());
         let params = json!({
@@ -246,7 +247,7 @@ mod tests {
             "contentChanges": [{ "text": "function main() {" }],
         });
         server.notification(Notification::new("textDocument/didChange".into(), params));
-        server.schedule(&uri, Duration::ZERO);
+        server.pending.insert(uri.clone(), Instant::now());
         server.start_check();
         assert_eq!(held.len(), 1);
         server.start_slow();

@@ -25,6 +25,8 @@ pub(crate) struct Job {
     uri: Url,
     /// Which text of it.
     edition: u64,
+    /// The latest change of a file it sees ([`super::fresh`]).
+    seen: u64,
     path: PathBuf,
     overlay: HashMap<PathBuf, String>,
     /// Folders or manifests changed since the last check: what is known of them is read again.
@@ -35,6 +37,7 @@ pub(crate) struct Job {
 pub(crate) struct Checked {
     uri: Url,
     edition: u64,
+    seen: u64,
     analysis: Option<Analysis>,
 }
 
@@ -42,8 +45,8 @@ pub(crate) struct Checked {
 pub(super) struct Checks {
     jobs: Sender<Job>,
     pub(super) done: Receiver<Checked>,
-    /// The text being checked.
-    running: Option<u64>,
+    /// The document being checked, and the latest change its check sees.
+    running: Option<(Url, u64)>,
     /// Requests that wait for the check of a document, in their order.
     waiting: Vec<(Url, Request)>,
     pub(super) packages_changed: bool,
@@ -62,6 +65,7 @@ pub(crate) fn work(loader: &dyn ProgramLoader, jobs: &Receiver<Job>, done: &Send
         let checked = Checked {
             uri: job.uri,
             edition: job.edition,
+            seen: job.seen,
             analysis,
         };
         if done.send(checked).is_err() {
@@ -121,13 +125,14 @@ impl Server<'_> {
             let job = Job {
                 uri: uri.clone(),
                 edition: doc.edition,
+                seen: self.changes.latest(),
                 path: doc.path.clone(),
                 overlay: self.docs.overlay(),
                 packages_changed: std::mem::take(&mut self.checks.packages_changed),
             };
-            let edition = job.edition;
+            let seen = job.seen;
             if self.checks.jobs.send(job).is_ok() {
-                self.checks.running = Some(edition);
+                self.checks.running = Some((uri, seen));
             }
         }
     }
@@ -139,6 +144,7 @@ impl Server<'_> {
         let Checked {
             uri,
             edition,
+            seen,
             analysis,
         } = checked;
         let doc = self.docs.get(&uri).filter(|d| d.edition == edition);
@@ -151,7 +157,7 @@ impl Server<'_> {
                         self.slow.want(&uri);
                     }
                     self.analyses.insert(uri.clone(), analysis);
-                    self.checked.insert(uri.clone(), edition);
+                    self.note_seen(&uri, seen);
                     self.publish(uri.clone(), diags, Some(version));
                 }
                 None => {
@@ -159,9 +165,9 @@ impl Server<'_> {
                     eprintln!("velt-lsp: internal error while analyzing {uri}");
                 }
             }
-            // Not where it is to be checked again, since a document it may import changed: it is shown as
-            // it is till then, but an answer is of the latest texts.
-            if !self.pending.contains_key(&uri) {
+            // Not where another file changed meanwhile that it may read, and it is to be checked again: it
+            // is shown as it is till then, but an answer is of the files as they are.
+            if self.changes.is_fresh(&uri, seen) && !self.pending.contains_key(&uri) {
                 self.answer_waiting(&uri);
             }
         }
@@ -173,8 +179,7 @@ impl Server<'_> {
         let Some(uri) = self.waits_for(&req) else {
             return self.request(req);
         };
-        let running = self.checks.running == self.docs.edition(&uri);
-        if !running || self.pending.contains_key(&uri) {
+        if !self.is_being_checked(&uri) || self.pending.contains_key(&uri) {
             // Now, not when the client has been quiet for a while.
             self.pending.insert(uri.clone(), Instant::now());
         }
@@ -194,7 +199,7 @@ impl Server<'_> {
         self.docs.get(&uri)?;
         let fresh = self.is_checked(&uri)
             && !self.pending.contains_key(&uri)
-            && self.checks.running != self.docs.edition(&uri);
+            && !self.is_being_checked(&uri);
         (!fresh && !is_manifest(&uri)).then_some(uri)
     }
 
@@ -207,11 +212,10 @@ impl Server<'_> {
         }
     }
 
-    /// Is the analysis of `uri` that of its latest text? (The one before stays until then, for what
-    /// asks for no more.)
-    pub(super) fn is_checked(&self, uri: &Url) -> bool {
-        let checked = self.checked.get(uri).copied();
-        checked.is_some() && checked == self.docs.edition(uri) && self.analyses.contains_key(uri)
+    /// Is `uri` being checked with the files as they are now?
+    fn is_being_checked(&self, uri: &Url) -> bool {
+        let running = self.checks.running.as_ref();
+        running.is_some_and(|(u, seen)| u == uri && self.changes.is_fresh(uri, *seen))
     }
 
     /// Answers what waited for the check of `uri`.
