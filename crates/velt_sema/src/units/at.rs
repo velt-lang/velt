@@ -316,7 +316,7 @@ pub(crate) fn path(std_key: u64, name: &str) -> Option<PathBuf> {
 /// takes what they noted. What a package's code notes there is lost to the program's check, unless
 /// it is known not to matter (veltc `tests/units_packages_lists.rs`).
 pub(crate) fn say_lists(cx: &crate::ctx::Ctx) {
-    if cx.units_stage != super::Stage::Std || std::env::var_os("VELT_UNITS_LISTS").is_none() {
+    if !cx.makes_unit() || std::env::var_os("VELT_UNITS_LISTS").is_none() {
         return;
     }
     for (field, shape) in super::codec::unit::left_out(cx) {
