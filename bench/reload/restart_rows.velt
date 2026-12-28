@@ -6,23 +6,59 @@
 // `base` and `head` are unpacked toolchains, or a `velt` each. Everything is done in a directory of its own
 // below the system's temporary one, which goes at the end, with a build cache for each toolchain. One round
 // before the counted ones warms both. Nothing else should run on the machine meanwhile.
+//
+// At the end it lists the processes of the two toolchains that it saw, and waits for each to have ended:
+// one that hasn't is named, and the exit code is 1. It ends only the `velt dev`s it started itself.
 
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
   readDirSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "velt/fs";
 import { availableParallelism, freemem, platform, tmpdir, totalmem } from "velt/os";
-import { basename, dirname, join } from "velt/path";
-import { ChildProcess, spawn } from "velt/process/child";
+import { dirname, join } from "velt/path";
+import { ChildProcess, exec, spawn } from "velt/process/child";
 
 /** A toolchain, and where its own build cache is. */
 type Side = { name: string; velt: string; cache: string };
+
+/** The processes of the two toolchains that began after this one, by their id. */
+const seen = new Map<string, string>();
+
+/** The processes that run now whose program is below one of `dirs`: id and program. */
+async function running(dirs: string[]): Promise<Map<string, string>> {
+  const windows = platform() == "win32";
+  const said =
+    windows
+      ? await exec("powershell", [
+        "-NoProfile",
+        "-Command",
+        "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath } | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.ExecutablePath }",
+      ])
+      : await exec("ps", ["-eo", "pid=,args="]);
+  if (said.code != 0) {
+    throw new Error(`the processes can't be listed: ${said.stderr}`);
+  }
+  // Windows takes a path in any case and with either separator.
+  const plain = (path: string) => (windows ? path.replaceAll("\\", "/").toLowerCase() : path);
+  const wanted = dirs.map(plain);
+  const found = new Map<string, string>();
+  for (const line of said.stdout.split("\n")) {
+    const text = line.trim();
+    const at = text.indexOf(" ") as i64;
+    const program = at < 0 ? "" : text.slice(at + 1).trim();
+    if (wanted.some((dir) => plain(program).startsWith(dir))) {
+      found.set(text.slice(0, at), program);
+    }
+  }
+  return found;
+}
 
 /** What was measured, in ms, by what was done and the side. */
 const all = new Map<string, number[]>();
@@ -114,7 +150,13 @@ function copyDir(from: string, to: string): void {
 }
 
 /** One start of `velt dev` and the edits, one after the other. */
-async function round(side: Side, dir: string, counted: bool, tag: string): Promise<void> {
+async function round(
+  side: Side,
+  dir: string,
+  counted: bool,
+  tag: string,
+  look: () => Promise<void>,
+): Promise<void> {
   const file = join(dir, "main.velt");
   const note = (what: string, ms: number) => {
     if (counted) {
@@ -127,25 +169,46 @@ async function round(side: Side, dir: string, counted: bool, tag: string): Promi
   const start = performance.now();
   const dev = new Dev(side, dir);
   const reading = Promise.all([dev.read(false), dev.read(true)]);
-  note("first start", await dev.until(`up ${tag}a`, 0, start));
+  try {
+    note("first start", await dev.until(`up ${tag}a`, 0, start));
 
-  /** An edit, and until the program has it: `text` is said then. */
-  const edit = async (what: string, program: string, text: string): Promise<void> => {
-    await sleep(1500);
-    const from = dev.said.length as i64;
-    const saved = performance.now();
-    save(file, program);
-    note(what, await dev.until(text, from, saved));
-  };
-  await edit("handler", server(`${tag}a`, "two", 1), " ms");
-  await edit("main", server(`${tag}b`, "two", 1), `up ${tag}b`);
-  await edit("main again", server(`${tag}c`, "two", 1), `up ${tag}c`);
-  await edit("handler after", server(`${tag}c`, "three", 1), " ms");
-  await edit("main and a class", server(`${tag}d`, "three", 2), `up ${tag}d`);
-  dev.child.kill();
-  await dev.child.wait();
-  await reading;
-  dev.child.close();
+    /** An edit, and until the program has it: `text` is said then. */
+    const edit = async (what: string, program: string, text: string): Promise<void> => {
+      await sleep(1500);
+      const from = dev.said.length as i64;
+      const saved = performance.now();
+      save(file, program);
+      note(what, await dev.until(text, from, saved));
+    };
+    await edit("handler", server(`${tag}a`, "two", 1), " ms");
+    await edit("main", server(`${tag}b`, "two", 1), `up ${tag}b`);
+    await edit("main again", server(`${tag}c`, "two", 1), `up ${tag}c`);
+    await edit("handler after", server(`${tag}c`, "three", 1), " ms");
+    await edit("main and a class", server(`${tag}d`, "three", 2), `up ${tag}d`);
+    await look();
+  } finally {
+    dev.child.kill();
+    await dev.child.wait();
+    await reading;
+    dev.child.close();
+  }
+}
+
+/** Those that began after this one and are still there after ten seconds at most. */
+async function stillThere(
+  dirs: string[],
+  before: Map<string, string>,
+): Promise<Map<string, string>> {
+  for (let tries = 0;; tries++) {
+    const left = await running(dirs);
+    for (const id of before.keys()) {
+      left.delete(id);
+    }
+    if (left.size == 0 || tries == 20) {
+      return left;
+    }
+    await sleep(500);
+  }
 }
 
 function median(of: number[]): number {
@@ -188,6 +251,16 @@ export const pkg: Package = { name: "rows", version: "0.1.0", dependencies: { "h
     { name: "base again", velt: base, cache: join(here, "cache-base") },
     { name: "head", velt: veltOf(args[1]), cache: join(here, "cache-head") },
   ];
+  const dirs = [base, sides[2].velt].map((velt) => dirname(dirname(realpathSync(velt))));
+  // This one may be run by one of the two.
+  const before = await running(dirs);
+  const look = async (): Promise<void> => {
+    for (const [id, program] of await running(dirs)) {
+      if (!before.has(id)) {
+        seen.set(id, program);
+      }
+    }
+  };
   const gb = (n: i64) => ((n as number) / 2 ** 30).toFixed(1);
   console.log(
     `${platform()}, ${availableParallelism()} cores, ${gb(freemem())} of ${gb(totalmem())} GB free, ${rounds} rounds`,
@@ -195,7 +268,7 @@ export const pkg: Package = { name: "rows", version: "0.1.0", dependencies: { "h
   try {
     for (let n = 0; n <= rounds; n++) {
       for (let i = 0; i < sides.length; i++) {
-        await round(sides[(n + i) % sides.length], app, n > 0, `${n}${i}`);
+        await round(sides[(n + i) % sides.length], app, n > 0, `${n}${i}`, look);
       }
       console.log(n == 0 ? "warmed" : `round ${n}`);
     }
@@ -215,6 +288,26 @@ export const pkg: Package = { name: "rows", version: "0.1.0", dependencies: { "h
       console.log(`${what.padEnd(18)}${row.join("   ")}`);
     }
   } finally {
+    const left = await stillThere(dirs, before);
+    console.log(`\n${seen.size} processes of the two toolchains were seen at the end of a round:`);
+    for (const [id, program] of seen) {
+      console.log(`  ${id} ${left.has(id) ? "STILL RUNS" : "ended"} ${program}`);
+    }
+    for (const [id, program] of left) {
+      if (!seen.has(id)) {
+        console.log(`  ${id} STILL RUNS ${program}`);
+      }
+    }
+    const listed = seen.size > 0;
+    if (!listed) {
+      console.log("none: the list of processes can't be right, please look yourself");
+    } else {
+      console.log(left.size == 0 ? "all have ended" : `${left.size} still run`);
+    }
     rmSync(here, { recursive: true, force: true });
+    console.log(`${here} ${existsSync(here) ? "is STILL THERE" : "is removed"}`);
+    if (left.size > 0 || !listed) {
+      process.exit(1);
+    }
   }
 }
