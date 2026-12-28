@@ -78,6 +78,23 @@ export function givesGiven(n: number): boolean { return givesOn((x) => x > n); }
 export function givesOpen(n: number): boolean { return asks((x) => { throughValue(() => {}); walks([] as Iterable<number>); return x === n; }); }
 export let heldFn: (n: number) => boolean = isOne;
 export function givesHeld(n: number): boolean { return asks(heldFn); }
+export function swaps(f: (n: number) => boolean): boolean { const other = () => { f = heldFn; }; other(); return asks((x) => f(x)) && f(1); }
+export function givesSwaps(n: number): boolean { return swaps(isOne); }
+export function byDefault(f: (n: number) => boolean = heldFn): boolean { return f(1); }
+export function givesDefault(n: number): boolean { return byDefault(); }
+export function wraps<F extends (n: number) => boolean>(f: F): boolean { return asks(f); }
+export function givesWraps(n: number): boolean { return wraps(isOne); }
+export function givesWrapsHeld(n: number): boolean { return wraps(heldFn); }
+export function either(f: string | ((n: number) => boolean)): boolean { return typeof f === "function" ? f(1) : false; }
+export function givesEither(n: number): boolean { return either(heldFn); }
+export function writesLater(f: (n: number) => boolean): boolean { let is = false; for (let i = 0; i < 2; i++) { is = f(i); try { is = f(1); } catch (e) { f = heldFn; } } return is; }
+export function givesLater(n: number): boolean { return writesLater(isOne); }
+export interface Asked { ask(n: number): boolean; }
+export class AskedHeld implements Asked { ask(n: number): boolean { return heldFn(n); } }
+export function inValue<T extends Asked>(x: T): boolean { return x.ask(1); }
+export function givesInValue(n: number): boolean { return inValue(new AskedHeld()); }
+export function inList(fs: ((n: number) => boolean)[]): boolean { return fs[0]!(1); }
+export function givesInList(n: number): boolean { return inList([heldFn]); }
 export function asksAgain(f: (n: number) => boolean, n: number): boolean { return n > 0 ? asksAgain(heldFn, n - 1) : f(n); }
 export function givesAgain(n: number): boolean { return asksAgain(isOne, n); }
 
@@ -256,9 +273,13 @@ fn open(bytes: Vec<u8>) -> StdKnown {
 
 /// What `known` says of function `name` of the tests' module: its flags and what it throws.
 fn says(known: &StdKnown, name: &str) -> (u16, Vec<String>) {
-    let at = PROBE
-        .find(&format!(" {name}("))
-        .or(PROBE.find(&format!(" {name}<")));
+    // (Declared, not called: a method has no word before its name.)
+    let at = [("function ", "("), ("function ", "<"), ("", "(")].iter();
+    let at = at.filter_map(|(word, end)| {
+        let found = PROBE.find(&format!(" {word}{name}{end}"))?;
+        Some(found + word.len())
+    });
+    let at = at.min();
     let functions = known.functions("std/probe");
     let owner = ["step", "twice"].contains(&name).then_some("Base.");
     let full = format!("std/probe::{}{name}", owner.unwrap_or_default());
@@ -305,6 +326,7 @@ fn a_function_is_skipped_unless_a_program_could_tell() {
     let known = open(table("function main() {}"));
     let closed = CLOSED | CLOSED_BEYOND;
     let both = closed | SKIPS | SKIPS_BEYOND;
+    let mut wrong = vec![];
     for (name, flags, throws) in [
         ("plain", both, &[][..]),
         ("throwsOne", both, &["ProbeError"]),
@@ -334,6 +356,16 @@ fn a_function_is_skipped_unless_a_program_could_tell() {
         ("givesHeld", 0, &["Error"]),
         ("givesOpen", 0, &["Error"]),
         ("givesAgain", 0, &["Error"]),
+        // Written by a closure, left out for a default nobody tells, or behind another type.
+        ("swaps", 0, &["Error"]),
+        ("givesSwaps", 0, &["Error"]),
+        ("givesDefault", 0, &["Error"]),
+        ("wraps", 0, &["Error"]),
+        ("givesWrapsHeld", 0, &["Error"]),
+        ("givesEither", 0, &["Error"]),
+        ("givesLater", 0, &["Error"]),
+        ("givesInValue", 0, &["Error"]),
+        ("givesInList", 0, &["Error"]),
         // What it throws is known, but its body is looked at: it uses module state.
         ("usesState", closed, &[]),
         ("reachesState", closed, &[]),
@@ -353,8 +385,11 @@ fn a_function_is_skipped_unless_a_program_could_tell() {
     ] {
         let throws = throws.iter().map(|t| t.to_string()).collect();
         let (found, thrown) = says(&known, name);
-        assert_eq!((found & both, thrown), (flags, throws), "{name}");
+        if (found & both, &thrown) != (flags, &throws) {
+            wrong.push((name, found & both, thrown));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 /// A function that runs code of a module its own doesn't import is skipped only by a check that

@@ -3,15 +3,19 @@
 //! calls none but those is no guess where std gives it functions of its own, as one with a `throws`
 //! clause for what they throw isn't.
 
+use std::collections::BTreeSet;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::hir::{self, DefId, Expr, ExprKind as E, FnDef, LocalId, StmtKind, TyKind};
+use crate::ctx::Ctx;
+use crate::hir::{self, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, StmtKind};
 use crate::throws::given_fns::{assigned, peel};
-use crate::types::Types;
 
-/// What a call gives for the function values the callee takes.
+/// What a call gives for a parameter.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Gives {
+    /// A function of the body's, or none: the body makes it, or names it.
+    Known,
     /// This local of the caller's.
     Local(LocalId),
     /// Another value: whose code it is isn't told.
@@ -21,36 +25,42 @@ enum Gives {
 /// What a body does with function values.
 #[derive(Clone, Default)]
 pub(super) struct Given {
-    /// It calls one that it is given itself.
-    pub calls: bool,
+    /// The parameters it calls, by their position in a call.
+    calls: BTreeSet<usize>,
     /// The locals around the closure whose function values it calls.
     outer: Vec<LocalId>,
-    /// Its own parameters, never written, and what it captured, by the local around it.
-    params: FxHashSet<LocalId>,
+    /// Its own parameters and what it captured, by the local around it: those nothing writes.
+    params: FxHashMap<LocalId, usize>,
     captured: FxHashMap<LocalId, LocalId>,
-    /// The locals it writes.
-    written: FxHashSet<LocalId>,
     /// Constants that hold a function written in the body, or one by its name.
     known: FxHashSet<LocalId>,
-    /// The calls of functions, with what each gives beside functions known here.
+    /// The calls of functions, with what each gives.
     gives: Vec<(DefId, Vec<Gives>)>,
     /// The closures it makes.
     makes: Vec<DefId>,
 }
 
 impl Given {
-    pub fn of(f: &FnDef) -> Given {
-        let written = assigned(f);
+    pub fn of(cx: &Ctx, f: &FnDef) -> Given {
+        let written = written(cx, f);
         // (A closure's captures are among its parameters.)
-        let captured: FxHashMap<_, _> = f.captures.iter().map(|c| (c.inner, c.outer)).collect();
+        let captures: FxHashMap<_, _> = f.captures.iter().map(|c| (c.inner, c.outer)).collect();
+        let own = f.params.iter().map(|p| p.local).enumerate();
         Given {
-            params: (f.params.iter().map(|p| p.local))
-                .filter(|l| !written.contains(l) && !captured.contains_key(l))
+            params: own
+                .filter(|(_, l)| !written.contains(l) && !captures.contains_key(l))
+                .map(|(i, l)| (l, i))
                 .collect(),
-            captured,
-            written,
+            captured: (captures.into_iter())
+                .filter(|(l, _)| !written.contains(l))
+                .collect(),
             ..Given::default()
         }
+    }
+
+    /// Does it call what it is given?
+    pub fn calls(&self) -> bool {
+        !self.calls.is_empty()
     }
 
     /// The body has the statement `s`.
@@ -76,9 +86,9 @@ impl Given {
     fn local(&mut self, l: LocalId) -> bool {
         if self.known.contains(&l) {
             // The body makes it, or names it: it runs it.
-        } else if self.params.contains(&l) {
-            self.calls = true;
-        } else if let Some(&outer) = self.captured.get(&l).filter(|_| !self.written.contains(&l)) {
+        } else if let Some(&i) = self.params.get(&l) {
+            self.calls.insert(i);
+        } else if let Some(&outer) = self.captured.get(&l) {
             if !self.outer.contains(&outer) {
                 self.outer.push(outer);
             }
@@ -89,20 +99,13 @@ impl Given {
     }
 
     /// The body calls `g` with `args`.
-    pub fn gives(&mut self, ty: &Types, g: DefId, args: &[Expr]) {
-        let gives = args.iter().filter_map(|x| {
-            let t = ty.core(x.ty).unwrap_or(x.ty);
-            if !matches!(ty.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_)) {
-                return None;
-            }
-            match peel(x).kind {
-                E::Closure(_) | E::FnRef(..) | E::Lit(_) => None,
-                E::Local(l, _) => Some(Gives::Local(l)),
-                _ => Some(Gives::Other),
-            }
+    pub fn gives(&mut self, g: DefId, args: &[Expr]) {
+        let gives = args.iter().map(|x| match peel(x).kind {
+            E::Closure(_) | E::FnRef(..) | E::Lit(_) => Gives::Known,
+            E::Local(l, _) => Gives::Local(l),
+            _ => Gives::Other,
         });
-        let gives = gives.collect();
-        self.gives.push((g, gives));
+        self.gives.push((g, gives.collect()));
     }
 
     /// The body makes the closure `g`.
@@ -120,18 +123,26 @@ impl Given {
     ) -> bool {
         let mut open = false;
         let mut called: Vec<LocalId> = vec![];
-        let calls = |g: DefId| match g == me {
-            true => self.calls,
-            false => of(g).is_some_and(|s| s.calls),
-        };
-        for &g in runs.iter().filter(|&&g| calls(g)) {
+        for &g in runs {
+            let asks = match g == me {
+                true => &self.calls,
+                false => match of(g) {
+                    Some(s) => &s.calls,
+                    None => continue,
+                },
+            };
+            if asks.is_empty() {
+                continue;
+            }
             let mut seen = false;
             for (_, gives) in self.gives.iter().filter(|(h, _)| *h == g) {
                 seen = true;
-                for give in gives {
-                    match give {
-                        Gives::Local(l) => called.push(*l),
-                        Gives::Other => open = true,
+                for &i in asks {
+                    // (Left out of the call: what it is then isn't told here.)
+                    match gives.get(i) {
+                        Some(Gives::Known) => {}
+                        Some(Gives::Local(l)) => called.push(*l),
+                        Some(Gives::Other) | None => open = true,
                     }
                 }
             }
@@ -148,6 +159,20 @@ impl Given {
 
     /// How much is known of it: it only grows.
     pub fn size(&self) -> usize {
-        usize::from(self.calls) + self.outer.len()
+        self.calls.len() + self.outer.len()
     }
+}
+
+/// The locals of `f` that its body writes, or a closure in it.
+fn written(cx: &Ctx, f: &FnDef) -> FxHashSet<LocalId> {
+    let mut out = assigned(f);
+    crate::visit_ref::exprs(&f.body.block, &mut |e| {
+        let E::Closure(g) = e.kind else { return };
+        if let Some(Def::Fn(g)) = &cx.defs[g.0 as usize] {
+            let within = written(cx, g);
+            let captures = g.captures.iter().filter(|c| within.contains(&c.inner));
+            out.extend(captures.map(|c| c.outer));
+        }
+    });
+    out
 }

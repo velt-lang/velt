@@ -59,7 +59,7 @@ struct Seen {
 impl Seen {
     /// Is which code runs in it a program's to say, or its caller's?
     fn guessed(&self) -> bool {
-        self.open || self.given.calls
+        self.open || self.given.calls()
     }
 }
 
@@ -191,7 +191,7 @@ fn look(cx: &mut Ctx, d: DefId, operators: &FxHashSet<DefId>, holds: &mut HoldsC
         }
     }
     if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
-        s.given = Given::of(f);
+        s.given = Given::of(cx, f);
         let mut body = Body {
             s: &mut s,
             cx,
@@ -261,7 +261,7 @@ impl Visit for Body<'_, '_> {
             E::Call { callee, args } => match callee {
                 Callee::Def(g, _) => {
                     self.s.runs.push(*g);
-                    self.s.given.gives(&self.cx.ty, *g, args);
+                    self.s.given.gives(*g, args);
                 }
                 Callee::Indirect(x) => {
                     self.calls.insert(e.span);
