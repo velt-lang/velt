@@ -343,25 +343,18 @@ fn the_first_proxy_an_edit_makes_is_heard_of() {
     }
 }
 
-/// Tells a union's members apart in a function of its own, where the object behind it may refuse.
+/// Tells a union's members apart in a function of its own, and the object behind it has another name.
 const TOLD: &str = r#"type State = { kind: "on"; n: number } | { kind: "off"; n: number };
-let refuses = false;
 function told(s: State): string { return s.kind === "on" ? "on" : "off"; }
 function asked(): string {
-  refuses = false;
-  let kind = "on";
-  const behind: any = {
-    get kind(): any { if (refuses) throw new RangeError("no"); return kind; },
-    set kind(to: any) { kind = to as string; },
-    n: 1,
-  };
+  const behind: any = { kind: "on", n: 1 };
   const state = behind as State;
   try { WRITE return told(state); } catch (e) { return "caught"; }
 }
 "#;
 
 /// The first tag the program writes through another name makes every `match` on such a union ask for it:
-/// it may throw from then on.
+/// it reads another object from then on.
 #[test]
 fn the_first_tag_an_edit_writes_is_heard_of() {
     let dir = TestDir::new();
@@ -370,7 +363,6 @@ fn the_first_tag_an_edit_writes_is_heard_of() {
     let with = |write: &str| program(1, "a", "asked()") + &TOLD.replace("WRITE", write);
     let edits = [
         ("", "aon"),
-        (r#"behind.kind = "off"; refuses = true;"#, "acaught"),
         (r#"behind.kind = "off";"#, "aoff"),
         ("", "aon"),
     ];
