@@ -22,6 +22,18 @@ export function readText(c: readonly u8[], path: string): Done<string> {
   return unsupported("open", path);
 }
 
+export function openName(path: string): string {
+  return path;
+}
+
+export function errorName(path: string): string {
+  return path;
+}
+
+export function textNamed(name: string, shown: string): Done<string> {
+  return unsupported("open", shown);
+}
+
 export function writeRange(
   c: readonly u8[],
   path: string,

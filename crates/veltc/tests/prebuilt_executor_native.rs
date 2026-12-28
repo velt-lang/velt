@@ -634,7 +634,10 @@ fn a_build_from_std_s_unit_calls_the_objects() {
             let entry = b"velt_obj__V3stdP2fsP5wholeP5readyN8fileText";
             let own = std::fs::read(object).unwrap();
             assert!(own.windows(entry.len()).any(|w| w == entry));
-            assert!(text(&ran.stdout).contains("missing ENOENT: "), "{ran:?}");
+            let said = text(&ran.stdout);
+            assert!(said.contains("missing ENOENT: "), "{said}");
+            let of_dir = "\n. EISDIR: illegal operation on a directory, read\n";
+            assert!(said.contains(of_dir), "{said}");
         }
         let (with, without) = (functions(&err), functions(&without));
         assert!(
