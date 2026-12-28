@@ -698,10 +698,10 @@ pub(crate) struct Ctx<'m> {
     pub checked: Vec<crate::body::Node>,
     /// What a reload from this check compares its own with (crate `kept`).
     pub for_reload: crate::kept_reload::ForReload,
+    pub(crate) rules: crate::kept_rules::Asked<'m>, // `kept_rules.rs`
     /// Each body's check, for a kept one to do it again (`recheck::record`), in a check that is kept.
-    pub body_records: Option<FxHashMap<DefId, crate::body::recheck::BodyRecord>>,
-    /// A std module was demanded that the check could not load (it loads none: a kept check's
-    /// clone, `kept`).
+    pub body_records: Option<crate::body::recheck::Records>,
+    /// A std module was demanded that the check could not load (a kept check's clone loads none).
     pub std_missed: bool,
     /// The hooks `hook_fn` found missing and reported (each once, not again at every use).
     pub missing_hooks: Vec<&'static str>,

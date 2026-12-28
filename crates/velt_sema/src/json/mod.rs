@@ -132,7 +132,7 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
     // A finished unit's conversions (`units::Summaries`), then the unit's own.
     let unit = cx.unit_sums.converted.clone();
     converted.impls.extend(unit.impls);
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.makes_unit() {
         cx.unit_sums.converted = converted.clone();
     }
     let mut dispatch = Dispatch::default();
@@ -272,7 +272,7 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
     sort_by_span(&mut cx.diags[reported..]);
     work += any_dispatch.work;
     add_work(Pass::Json, work);
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.makes_unit() {
         cx.unit_sums.json_needs = JsonNeeds(needs);
     }
 }

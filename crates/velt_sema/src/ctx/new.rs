@@ -348,6 +348,7 @@ impl<'m> Ctx<'m> {
             checked: vec![],
             for_reload: Default::default(),
             body_records: None,
+            rules: Default::default(),
             std_missed: false,
             missing_hooks: vec![],
             write_refusals: false,

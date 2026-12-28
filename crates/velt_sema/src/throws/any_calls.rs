@@ -103,7 +103,7 @@ impl FnCx<'_, '_> {
             }
             // Whether they throw is the program's: its check by units checks such a body of
             // std's again (`units::glue`).
-            if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
+            if let (true, Some(d)) = (self.cx.makes_unit(), self.body_def) {
                 self.cx.glue_bodies.insert(d);
             }
             // In a closure whose function type can take no `any` error, the error leaves only to

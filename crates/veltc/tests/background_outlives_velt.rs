@@ -141,10 +141,22 @@ fn a_warm_up_in_the_background_outlives_the_launcher() {
     let Some(launcher) = install(dir) else { return };
     let cache = dir.join("cache");
     let args = ["cache", "warm", "--background"];
+    // It waits for std's unit, which nobody makes here, and has the lock of its own by then: a second
+    // warm-up never overtakes it.
+    let units = velt_build_cache::Cache::new(&cache, u64::MAX);
+    let units = units.own_dir_for_write("std-unit").unwrap();
+    let making = std::fs::File::create(units.join("making.lock")).unwrap();
+    making.lock().unwrap();
     let said = said(&mut velt(&launcher, dir, &cache, &args));
     assert!(said.contains("in the background"), "{said}");
+    let start = Instant::now();
+    while !unit_makers::warms(&cache) {
+        assert!(start.elapsed() < Duration::from_secs(60), "no lock");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(making);
     made(&cache);
-    // The rest of it goes on in the test's directory: a second warm-up waits for it.
+    // The rest of it goes on in the test's directory: a second warm-up says when it has ended.
     let start = Instant::now();
     loop {
         let args = ["cache", "warm"];

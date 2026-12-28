@@ -79,7 +79,7 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
     if cx.make_std_known {
         crate::std_known::make(cx, fns);
     }
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.makes_unit() {
         crate::std_known::make_unit(cx, fns);
     }
 }

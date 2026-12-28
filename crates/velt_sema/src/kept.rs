@@ -149,6 +149,8 @@ pub(crate) fn offer(
         .map(|Detached(mut b)| {
             b.loads = None;
             b.gen.generate = None;
+            b.note_late_classes(&assumed);
+            crate::kept_copies::share(&mut b);
             ManuallyDrop::new(Box::new(b))
         });
     let pending = PendingKept {
@@ -300,7 +302,7 @@ pub struct KeptCheck {
 unsafe impl Send for KeptCheck {}
 
 impl KeptCheck {
-    fn cx(&self) -> &Ctx<'static> {
+    pub(crate) fn cx(&self) -> &Ctx<'static> {
         &self.owned.ctx
     }
 
@@ -318,9 +320,12 @@ impl KeptCheck {
     /// Makes the copy of the kept context that the next reload checks its edit in, unless there
     /// is one. It takes longer than the check of a small edit, so the dev host makes it once it
     /// has answered a reload, when nobody waits for it.
-    pub fn prepare(&self) {
+    /// Then what the passes over the kept context answer, once (`crate::kept_rules`), unless a save
+    /// comes meanwhile and sets `waiting`.
+    pub fn prepare(&self, waiting: &crate::Waiting) {
         if let Some(before) = &self.owned.before {
             self.copies.prepare(before);
+            self.copies.find_rules(before, waiting);
             self.gpu.get_or_init(|| GpuCode::of(before));
         }
     }
@@ -328,21 +333,6 @@ impl KeptCheck {
     /// Is the next reload's copy made ([`Self::prepare`])?
     pub fn is_prepared(&self) -> bool {
         self.copies.is_ready()
-    }
-
-    /// The modules the context checked, their paths in order (generated ones included).
-    pub fn module_paths(&self) -> Vec<&str> {
-        self.cx().modules.iter().map(|m| m.path.as_str()).collect()
-    }
-
-    /// The source file of each module, and whether it is std's, in the order of
-    /// [`module_paths`](Self::module_paths).
-    pub fn module_files(&self) -> Vec<(velt_common::FileId, bool)> {
-        self.cx()
-            .modules
-            .iter()
-            .map(|m| (m.file, m.is_std))
-            .collect()
     }
 
     /// Does the context borrow the source rewrites' copy of the modules (which the kept check
@@ -375,16 +365,6 @@ impl KeptCheck {
         modules
             .iter()
             .all(|m| inside(*m as *const SourceModule as usize))
-    }
-
-    /// The number of the context's definitions.
-    pub fn definitions(&self) -> usize {
-        self.cx().defs.len()
-    }
-
-    /// The number of top-level items of each module, read through the context's borrows.
-    pub fn items(&self) -> usize {
-        self.cx().modules.iter().map(|m| m.ast.items.len()).sum()
     }
 
     /// The program again, with the bodies of the functions named `names` checked again (as
@@ -532,7 +512,7 @@ impl KeptCheck {
         );
         let last = self.versions.borrow().last.clone();
         self.versions.borrow_mut().next = None;
-        let (mut out, next, why) = crate::generating::on_sema_thread(|_| {
+        let (mut out, next, why, over_all) = crate::generating::on_sema_thread(|_| {
             let &Shared(kept, modules, assumed, copies, scans, gpu) = shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
             crate::timings::start();
@@ -625,10 +605,8 @@ impl KeptCheck {
                 // Found by place in the module's text.
                 cx.decorator_scopes.borrow_mut().remove(m);
             }
-            // Bodies that aren't checked again go by the answer there was.
-            if matches!(cx.tag_written.take(), (1.., false)) && cx.writes_string_tag() {
-                return Err("the edit writes the program's first `[Symbol.toStringTag]`".into());
-            }
+            // Bodies that aren't checked again go by the answers there were.
+            crate::source_answers::ask_again(&mut cx, &probed.modules)?;
             for (m, new) in &probed.modules {
                 let of = |places: &[velt_common::Span]| -> Vec<_> {
                     (places.iter().copied())
@@ -673,41 +651,37 @@ impl KeptCheck {
                             crate::timings::finish();
                             copies.drop_later(cx);
                             let next = Version::of(next.clone(), said);
-                            return Ok((Reloaded::Literals(edit, said.clone()), Some(next), None));
+                            return Ok((
+                                Reloaded::Literals(edit, said.clone()),
+                                Some(next),
+                                None,
+                                None,
+                            ));
                         }
                         Err(what) => why = Some(what),
                     }
                 }
             }
+            if let Some(rules) = copies.rules() {
+                cx.rules = crate::kept_rules::Asked::By(rules, ids);
+            }
             let (program, diags) = finish(cx, opts, from, assumed.clone())?;
             let next = next.map(|bodies| Version::of(bodies, &diags));
-            Ok((Reloaded::Program(program, diags), next, why))
+            Ok((
+                Reloaded::Program(program, diags),
+                next,
+                why,
+                crate::kept_rules::left(),
+            ))
         })?;
         let mut versions = self.versions.borrow_mut();
         versions.next = next;
-        versions.more_than_literals = why;
+        (versions.more_than_literals, versions.over_all) = (why, over_all);
         drop(versions);
         if let Reloaded::Program(program, _) = &mut out {
             self.c.give(program);
         }
         Ok(out)
-    }
-
-    /// The names of the program's own functions with a recorded body (the root module and the
-    /// other modules that aren't std's or a package's), in definition order.
-    pub fn own_functions(&self) -> Vec<String> {
-        let cx = self.cx();
-        let records = cx.body_records.as_ref();
-        (0..cx.defs.len())
-            .map(|i| crate::hir::DefId(i as u32))
-            .filter(|d| records.is_some_and(|r| r.contains_key(d)))
-            .filter(|d| cx.try_fn(*d).is_some())
-            .filter(|d| {
-                let m = cx.fn_info(*d).module;
-                !cx.modules[m].is_std && !cx.modules[m].is_dependency()
-            })
-            .map(|d| cx.fn_info(d).name.clone())
-            .collect()
     }
 }
 

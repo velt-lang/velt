@@ -2,7 +2,7 @@
 // functions, with Linux's `fcntl` commands, `fdatasync` and `struct stat` (glibc and musl agree
 // on it per architecture).
 
-import { arch } from "velt/os/machine";
+import { arch } from "velt/os/target";
 import { linuxOpenDir, Stat } from "velt/fs/fd/system";
 import {
   closeFd as posixCloseFd,

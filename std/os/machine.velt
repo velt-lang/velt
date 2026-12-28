@@ -1,22 +1,11 @@
 // velt/os (internal): facts about the machine: its platform, architecture, CPUs, memory, load,
 // uptime, host name, temporary directory, line terminator and byte order.
 
-import { ARCH } from "#os-arch";
+import { PLATFORM } from "#os-platform";
 import * as sys from "#os-sys";
 import type { CpuInfo } from "./cpu_info";
 
-/**
- * "darwin", "linux" or "win32" (Node's `process.platform` names); "wasi" in a WebAssembly
- * build, which Node has no name for.
- */
-export function platform(): string {
-  return sys.PLATFORM;
-}
-
-/** "arm64" or "x64" (Node's `process.arch` names); "wasm32" in a WebAssembly build. */
-export function arch(): string {
-  return ARCH;
-}
+export { arch, platform } from "./target";
 
 /** Logical CPUs this process may use (at least 1). */
 export function availableParallelism(): i64 {
@@ -120,5 +109,5 @@ export function hostname(): string {
 
 /** The line terminator of the platform: "\r\n" on Windows, "\n" elsewhere. */
 export function eol(): string {
-  return sys.PLATFORM == "win32" ? "\r\n" : "\n";
+  return PLATFORM == "win32" ? "\r\n" : "\n";
 }
