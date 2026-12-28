@@ -508,6 +508,9 @@ impl FnLower<'_, '_> {
             }
             (I::NullAs, []) => self.null_as(ty),
             (I::FnCapturesNothing, [f]) => self.fn_captures_nothing(f),
+            (I::FnMayThrow, [f]) => {
+                Operand::Const(crate::vir::Const::Bool(self.fn_may_throw(f.ty)), Ty::Bool)
+            }
             (I::FieldUnset, [f]) => self.field_unset(f),
             (I::FieldLeftUnset, [f]) => self.field_left_unset(f),
             (I::FnLength, [f]) => self.fn_length(f),

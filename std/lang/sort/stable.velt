@@ -55,6 +55,7 @@ import {
   arraySetLen,
   arrayWithCapacity,
   fnCapturesNothing,
+  fnMayThrow,
   needsDrop,
 } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
@@ -73,10 +74,17 @@ export function stableSort<T, C>(xs: T[], cmp: (x: T, y: T) => C, neg: (c: C) =>
   const n = xs.length;
   // `xs[0]` only names the element type: it is not evaluated.
   const plain = !needsDrop(xs[0]);
+  // Only what may throw needs the order the elements came in.
+  const undone = fnMayThrow(cmp) || fnMayThrow(neg);
   // In place only for elements without drop and a comparator that captures nothing: such a
   // comparator reaches no array, through its environment or its arguments.
   if (n <= SMALL_SORT && plain && fnCapturesNothing(cmp)) {
-    insertionUndone(xs, n, cmp, neg);
+    // (Asked here again: only one of the two is built.)
+    if (fnMayThrow(cmp) || fnMayThrow(neg)) {
+      insertionUndone(xs, n, cmp, neg);
+    } else {
+      insertionTail(xs, 0, 1, n, cmp, neg);
+    }
     return;
   }
   if (n < 2) {
@@ -84,13 +92,15 @@ export function stableSort<T, C>(xs: T[], cmp: (x: T, y: T) => C, neg: (c: C) =>
   }
   // One path for the rest, so that `xs` itself is never passed to a call the optimizer keeps.
   // Behind elements that need a drop are their bits in the order they came in, for `putBack`.
-  const from = plain ? 0 : n;
+  const from = plain || !undone ? 0 : n;
   const work: T[] = arrayWithCapacity(n + from);
   arraySetLen(work, n + from);
   arrayMove(work, 0, xs, 0, n);
   if (!plain) {
-    arrayMove(work, n, xs, 0, n);
-    arraySetLen(work, n);
+    if (from > 0) {
+      arrayMove(work, n, xs, 0, n);
+      arraySetLen(work, n);
+    }
     arraySetLen(xs, 0);
   }
   // (`finally`, as in `insertionUndone`.)
@@ -99,7 +109,7 @@ export function stableSort<T, C>(xs: T[], cmp: (x: T, y: T) => C, neg: (c: C) =>
     driftsort(work, cmp, neg);
     sorted = true;
   } finally {
-    if (!sorted && !plain) {
+    if (!sorted && from > 0) {
       putBack(xs, work, n);
     }
   }

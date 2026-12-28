@@ -187,6 +187,7 @@ export {
   dropMayDispose,
   fieldLeftUnset,
   fnCapturesNothing,
+  fnMayThrow,
   holdsNull,
   isExactClass,
   mayAlias,
