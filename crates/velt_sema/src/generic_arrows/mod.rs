@@ -108,41 +108,32 @@ pub(crate) fn lift(modules: &[SourceModule], looks: &crate::to_rewrite::Looks) -
     if !any {
         return None;
     }
-    let mut locals = local::Rewriter::new(&types);
-    let mut module_fns = vec![];
-    let mut lift_item = |k: usize, j: usize, i: &ast::Item| {
-        locals.module = k;
-        let (mut i, has) = match as_function(i, k, &types, scanned[k].cyclic.contains(&j)) {
-            Some(f) => {
-                if let ast::ItemKind::Function(f) = &f.kind {
-                    if !f.sig.is_generator {
-                        module_fns.push(f.sig.name.span);
-                    }
-                }
-                let has = local::item_has_local(&f, &types, k);
-                (f, has)
-            }
-            None => (i.clone(), scanned[k].has[j]),
-        };
-        if has {
-            locals.item(&mut i);
-        }
-        i
-    };
-    let modules = modules
-        .iter()
-        .enumerate()
-        .map(|(k, m)| match scanned[k].any {
-            false => m.clone(),
-            true => m.with_items(
-                (m.ast.items.iter().enumerate())
-                    .map(|(j, i)| lift_item(k, j, i))
-                    .collect(),
-            ),
-        })
+    // Kept as it is made: with a new tree every later scan would read the module again.
+    let work: Vec<_> = (modules.iter().enumerate())
+        .filter(|(k, _)| scanned[*k].any)
+        .map(|(k, m)| (k, m, ()))
         .collect();
-    let unsafe_fns = locals.unsafe_lifted.into_iter().collect();
-    let local_fns: FxHashSet<Span> = locals.lifted.into_iter().collect();
+    let holds = |m: &Made| {
+        let fixed = |(name, was): &(String, bool)| types.fixed_name(m.index, name) == *was;
+        m.named.iter().all(|n| !types.may_name(n)) && m.fixed.iter().all(fixed)
+    };
+    let made = crate::kept_scans::map_while("generic_arrows: made", &work, holds, |&(k, m, ())| {
+        lift_module(k, m, &scanned[k], &types)
+    });
+    let mut out = modules.to_vec();
+    for m in &made {
+        out[m.index] = m.module.clone();
+    }
+    let modules = out;
+    let unsafe_fns = made
+        .iter()
+        .flat_map(|m| m.unsafe_fns.iter().copied())
+        .collect();
+    let local_fns: FxHashSet<Span> = made
+        .iter()
+        .flat_map(|m| m.local_fns.iter().copied())
+        .collect();
+    let module_fns = made.iter().flat_map(|m| m.module_fns.iter().copied());
     let all_fns = local_fns.iter().copied().chain(module_fns).collect();
     Some(Lifted {
         modules,
@@ -150,6 +141,56 @@ pub(crate) fn lift(modules: &[SourceModule], looks: &crate::to_rewrite::Looks) -
         all_fns,
         unsafe_fns,
     })
+}
+
+/// A module [`lift`] rewrote.
+struct Made {
+    index: usize,
+    module: SourceModule,
+    /// The name spans of the functions made of local constants, of those in unsafe code, and of
+    /// the module's own.
+    local_fns: Vec<Span>,
+    unsafe_fns: Vec<Span>,
+    module_fns: Vec<Span>,
+    /// What was asked of the program's types: [`Scanned::named`], `Rewriter::fixed`.
+    named: Vec<String>,
+    fixed: Vec<(String, bool)>,
+}
+
+fn lift_module(k: usize, m: &SourceModule, s: &Scanned, types: &typed::GenericFnTypes) -> Made {
+    let mut locals = local::Rewriter::new(types);
+    locals.module = k;
+    let mut module_fns = vec![];
+    let mut lift_item = |j: usize, i: &ast::Item| {
+        let (mut i, has) = match as_function(i, k, types, s.cyclic.contains(&j)) {
+            Some(f) => {
+                if let ast::ItemKind::Function(f) = &f.kind {
+                    if !f.sig.is_generator {
+                        module_fns.push(f.sig.name.span);
+                    }
+                }
+                let has = local::item_has_local(&f, types, k);
+                (f, has)
+            }
+            None => (i.clone(), s.has[j]),
+        };
+        if has {
+            locals.item(&mut i);
+        }
+        i
+    };
+    let items = (m.ast.items.iter().enumerate())
+        .map(|(j, i)| lift_item(j, i))
+        .collect();
+    Made {
+        index: k,
+        module: m.with_items(items),
+        local_fns: locals.lifted,
+        unsafe_fns: locals.unsafe_lifted,
+        module_fns,
+        named: s.named.clone(),
+        fixed: locals.fixed,
+    }
 }
 
 /// A module-level `const f = <T>(x: T): R => body;` as `function f<T>(x: T): R { return body; }`

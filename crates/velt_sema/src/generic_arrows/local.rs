@@ -180,6 +180,9 @@ pub(super) struct Rewriter<'t, 'm> {
     /// The module of the item being rewritten.
     pub module: usize,
     types: &'t GenericFnTypes<'m>,
+    /// The named types it asked [`GenericFnTypes::fixed_name`] about, with the answers: what the
+    /// result depends on of other modules, beside the names of [`item_has_asking`].
+    pub fixed: Vec<(String, bool)>,
     /// Where the outermost function (or initializer) being rewritten names something it does
     /// not declare (a module-level name): a name an arrow in it takes from its surroundings
     /// anywhere else is bound by an enclosing function (by scope, as `velt_syntax::scope`
@@ -198,6 +201,7 @@ impl<'t, 'm> Rewriter<'t, 'm> {
             unsafe_depth: 0,
             module: 0,
             types,
+            fixed: vec![],
             outer_free: None,
             values: FxHashSet::default(),
         }
@@ -216,7 +220,14 @@ impl<'t, 'm> Rewriter<'t, 'm> {
             .collect();
         self.outer_free = Some(names);
         let (types, module) = (self.types, self.module);
-        self.values = value_uses(&root, &|t| types.fixed_fn(module, t));
+        let asked = std::cell::RefCell::new(vec![]);
+        self.values = value_uses(&root, &|t| {
+            let fixed = types.fixed_fn(module, t);
+            let name = super::typed::plain_name(t).map(|n| (n.to_string(), fixed));
+            asked.borrow_mut().extend(name);
+            fixed
+        });
+        self.fixed.append(&mut asked.into_inner());
         let out = f(self);
         self.outer_free = None;
         self.values.clear();

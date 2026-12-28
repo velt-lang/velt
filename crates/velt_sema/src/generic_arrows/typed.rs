@@ -272,12 +272,21 @@ impl<'m> GenericFnTypes<'m> {
     fn fixed_at(&self, module: usize, t: &ast::TypeExpr, depth: u32) -> bool {
         match &t.kind {
             K::Function { .. } => true,
-            K::Named { path, args } if path.len() == 1 && args.is_empty() && depth < 16 => {
-                match self.alias(module, &path[0].name, 0) {
-                    Some((m, a)) if a.generics.is_empty() => self.fixed_at(m, &a.ty, depth + 1),
-                    _ => false,
-                }
+            _ if depth < 16 => {
+                plain_name(t).is_some_and(|name| self.fixed_name_at(module, name, depth))
             }
+            _ => false,
+        }
+    }
+
+    /// [`Self::fixed_fn`] of the type named `name`.
+    pub(super) fn fixed_name(&self, module: usize, name: &str) -> bool {
+        self.fixed_name_at(module, name, 0)
+    }
+
+    fn fixed_name_at(&self, module: usize, name: &str, depth: u32) -> bool {
+        match self.alias(module, name, 0) {
+            Some((m, a)) if a.generics.is_empty() => self.fixed_at(m, &a.ty, depth + 1),
             _ => false,
         }
     }
@@ -291,6 +300,14 @@ impl<'m> GenericFnTypes<'m> {
             return None;
         }
         self.alias(m, exported, depth + 1)
+    }
+}
+
+/// The name `t` is, without type arguments.
+pub(super) fn plain_name(t: &ast::TypeExpr) -> Option<&str> {
+    match &t.kind {
+        K::Named { path, args } if path.len() == 1 && args.is_empty() => Some(&path[0].name),
+        _ => None,
     }
 }
 

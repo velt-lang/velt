@@ -278,3 +278,64 @@ fn the_rewrite_of_enums_hands_on_the_trees_it_made_before() {
     modules[1] = user("const o = [Object.keys(A), Object.keys(B)];");
     assert_eq!(same(&first, &rewrite(&modules)), [false; 3]);
 }
+
+/// And a module with generic arrow constants, made functions: which of them are is told by the types
+/// other modules declare.
+#[test]
+fn a_tree_with_lifted_arrows_is_handed_on_while_the_types_it_names_stay() {
+    let types = |n: &str, g: &str, more: &str| {
+        module(
+            0,
+            &format!("export type N = {n}; export type G = {g}; {more}"),
+        )
+    };
+    let importing = |src: &str| {
+        let mut m = module(1, src);
+        m.imports = [("./types".to_string(), "m0".to_string())]
+            .into_iter()
+            .collect();
+        m
+    };
+    let local = "import { N } from \"./types\";
+function f(): number { const id = <T>(x: T): T => x; const p: N = id; return id(1); }";
+    let named = "import { G } from \"./types\";
+const id: G = (x) => x;";
+    let (fixed, generic) = ("(x: number) => number", "<T>(x: T) => T");
+    let changes = |src: &str, others: [SourceModule; 3]| {
+        let mut scans = Scans::default();
+        let mut lift = |types: &SourceModule, m: &SourceModule| {
+            let modules = [types.clone(), m.clone()];
+            let looks = Default::default();
+            let out = with(&mut scans, || crate::generic_arrows::lift(&modules, &looks));
+            out.map(|l| (l.modules[1].ast.clone(), l.local_fns.len(), l.all_fns.len()))
+        };
+        let m = importing(src);
+        let first = lift(&types(fixed, generic, ""), &m).expect("one is lifted");
+        others.map(|types| {
+            let kept = lift(&types, &m);
+            // As a rewrite that keeps nothing makes it.
+            let alone = lift_alone(&types, &m);
+            let shown = |l: &Option<(Arc<_>, usize, usize)>| format!("{l:?}");
+            assert_eq!(shown(&kept), shown(&alone));
+            kept.is_some_and(|k| Arc::ptr_eq(&k.0, &first.0))
+        })
+    };
+    fn lift_alone(
+        types: &SourceModule,
+        m: &SourceModule,
+    ) -> Option<(Arc<velt_syntax::ast::Module>, usize, usize)> {
+        let modules = [types.clone(), m.clone()];
+        let l = crate::generic_arrows::lift(&modules, &Default::default())?;
+        Some((l.modules[1].ast.clone(), l.local_fns.len(), l.all_fns.len()))
+    }
+    let others = || {
+        [
+            types(fixed, generic, "function other() {}"),
+            types("string", generic, ""),
+            types(fixed, "<T>(x: T) => T[]", ""),
+        ]
+    };
+    assert_eq!(changes(local, others()), [true, false, true]);
+    // A constant whose type may be a generic one is looked at each time.
+    assert_eq!(changes(named, others()), [false, false, false]);
+}
