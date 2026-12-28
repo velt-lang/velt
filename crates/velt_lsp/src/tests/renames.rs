@@ -5,6 +5,7 @@ use lsp_types::Url;
 use serde_json::{json, Value};
 
 use super::client::{at, pos_of, uri, Client};
+use super::loader::TestLoader;
 
 /// The files' texts after what stands at `needle` in the last of `files` is renamed, or why it isn't.
 /// Each file imports those before it.
@@ -548,6 +549,60 @@ fn a_name_that_is_a_value_and_a_type_is_both() {
     gives(&src, &["other: number"], "A", &src.replace("other", "A"));
 }
 
+/// A program starts with `main`, whatever calls it.
+#[test]
+fn the_function_a_program_starts_with_keeps_its_name() {
+    let src = "function other() { console.log(1); }\nfunction main() { other(); }\n";
+    let files = [("renames_main.velt", src)];
+    refused(&files, "main()", "start", "starts with");
+    refused(&files, "other() {", "main", "starts with");
+}
+
+/// The names in a function type and in a tuple's say nothing, and are in no one's way.
+#[test]
+fn a_name_in_a_function_type_is_no_use() {
+    let src = "type Take = (x: number, two?: number) => number;\ntype Pair = [x: number, two: number];\nfunction id(x: number): number { return x; }\nfunction main() { const f: Take = (n) => id(n); const p: Pair = [1, 2]; console.log(f(1), p[0]); }\n";
+    let after = src.replace(
+        "id(x: number): number { return x;",
+        "id(two: number): number { return two;",
+    );
+    gives(src, &["x: number): number {", "x; }"], "two", &after);
+}
+
+/// `#x` is another name than `x`.
+#[test]
+fn a_private_name_is_another_name() {
+    let src = "class Pin { #code: number; constructor(code: number) { this.#code = code; } is(code: number): boolean { return this.#code == code; } }\nfunction main() { console.log(new Pin(7).is(7)); }\n";
+    let after = src.replace(
+        "constructor(code: number) { this.#code = code;",
+        "constructor(given: number) { this.#code = given;",
+    );
+    gives(
+        src,
+        &["code: number) { this", "code; } is"],
+        "given",
+        &after,
+    );
+}
+
+/// What a function's body declares is in the scope of its parameters, and a `catch`'s of what it caught.
+#[test]
+fn a_name_of_the_parameters_is_taken_in_the_body() {
+    let rows = [
+        "function pick(one: number): number { const two = 2; return two; }\nfunction main() { console.log(pick(7)); }\n",
+        "function main() { const pick = (one: number) => { const two = 2; return two; }; console.log(pick(7)); }\n",
+        "function main() { try { console.log(1); } catch (one) { const two = 2; console.log(two); } }\n",
+    ];
+    for src in rows {
+        let files = [("renames_scope.velt", src)];
+        refused(&files, "two = 2", "one", "would mean something else");
+        gives(src, &["two = 2"], "three", &src.replace("two", "three"));
+    }
+    // A block of its own has its own names.
+    let src = "function main() { const one = 1; { const two = 2; console.log(two); } console.log(one); }\n";
+    gives(src, &["two = 2"], "one", &src.replace("two", "one"));
+}
+
 /// A parameter's name in the type predicate that tells of it.
 #[test]
 fn a_predicate_tells_of_its_parameter() {
@@ -571,4 +626,33 @@ fn the_default_of_a_type_parameter_is_not_captured() {
         "Amount",
         &src.replace("Count", "Amount"),
     );
+}
+
+/// Edits that are wrong, given to the check of the edited program by itself: one place left out, and two
+/// names of one type that trade places, which no diagnostic tells of.
+#[test]
+fn wrong_edits_do_not_pass_the_check() {
+    let path = &crate::documents::uri_to_path(&uri("renames_checked.velt"));
+    let check = |text: &str| {
+        let overlay = [(path.clone(), text.to_string())].into();
+        crate::analysis::check(&TestLoader, path, &overlay)
+    };
+    let src = "function main() { const one = 1; { const two = 2; console.log(one, two); } }\n";
+    let before = check(src);
+    let edits = |needles: &[&str], new: &str| -> Vec<_> {
+        let span = |n: &&str| {
+            let lo = src.find(n).expect(n) as u32;
+            velt_common::Span::new(before.file(), lo, lo + 3)
+        };
+        needles.iter().map(|n| (span(n), new.to_string())).collect()
+    };
+    let passes = |edits: &[_], new: &str| {
+        crate::rename::is_right(&before, edits, new, |texts| check(&texts[path]))
+    };
+    let all = ["one = 1", "one, two"];
+    assert_eq!(passes(&edits(&all, "three"), "three"), Ok(()));
+    let left_out = passes(&edits(&all[..1], "three"), "three").unwrap_err();
+    assert!(left_out.contains("would have an error"), "{left_out}");
+    let hidden = passes(&edits(&all, "two"), "two").unwrap_err();
+    assert!(hidden.contains("would mean something else"), "{hidden}");
 }

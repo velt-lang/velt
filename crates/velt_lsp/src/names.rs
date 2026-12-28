@@ -314,7 +314,11 @@ struct Found<'a> {
 
 impl<'a> Found<'a> {
     fn generics(&mut self, params: &'a [ast::GenericParam]) {
-        params.iter().for_each(|p| self.inner_type(&p.name));
+        for p in params {
+            self.inner_type(&p.name);
+            // (The walk leaves out the defaults, and an element's type arguments.)
+            p.default.iter().for_each(|t| visit::walk_type(t, self));
+        }
     }
 
     /// A name that is a type somewhere inside the module.
@@ -370,6 +374,7 @@ impl<'a> Found<'a> {
 
     fn element(&mut self, el: &'a ast::JsxElement) {
         use ast::{JsxAttr, JsxAttrName, JsxAttrValue, JsxChild, JsxName};
+        el.type_args.iter().for_each(|t| visit::walk_type(t, self));
         let names = [&el.name, &el.closing_name];
         for name in names.into_iter().flatten() {
             if let JsxName::Member(path) = name {

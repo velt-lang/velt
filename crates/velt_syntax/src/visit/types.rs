@@ -5,7 +5,7 @@ use crate::ast::{self, TypeExprKind as T};
 use super::Visit;
 
 /// Visit `t` and every type inside it.
-pub(super) fn walk_type<'a>(t: &'a ast::TypeExpr, v: &mut dyn Visit<'a>) {
+pub fn walk_type<'a>(t: &'a ast::TypeExpr, v: &mut dyn Visit<'a>) {
     v.ty(t);
     match &t.kind {
         T::Named { args, .. } => args.iter().for_each(|a| walk_type(a, v)),
@@ -77,11 +77,10 @@ pub(super) fn opt_type<'a>(t: Option<&'a ast::TypeExpr>, v: &mut dyn Visit<'a>) 
     }
 }
 
-/// The bounds and the defaults of type parameters (`T extends A & B = C`).
+/// The bounds of type parameters (`T extends A & B`).
 pub(super) fn walk_generics<'a>(generics: &'a [ast::GenericParam], v: &mut dyn Visit<'a>) {
     for g in generics {
         g.bounds.iter().for_each(|b| walk_type(b, v));
-        opt_type(g.default.as_ref(), v);
     }
 }
 
@@ -114,27 +113,6 @@ pub(super) fn expr_types<'a>(e: &'a ast::Expr, v: &mut dyn Visit<'a>) {
         | E::Cast { ty, .. }
         | E::InstanceOf { ty, .. }
         | E::StructLit { name: ty, .. } => walk_type(ty, v),
-        E::Jsx(el) => element_types(el, v),
         _ => {}
-    }
-}
-
-/// The type arguments of `el` (`<List<Item> …>`) and of the elements in it, which are no expressions of
-/// their own.
-fn element_types<'a>(el: &'a ast::JsxElement, v: &mut dyn Visit<'a>) {
-    el.type_args.iter().for_each(|t| walk_type(t, v));
-    for attr in &el.attrs {
-        if let ast::JsxAttr::Named {
-            value: Some(ast::JsxAttrValue::Element(inner)),
-            ..
-        } = attr
-        {
-            element_types(inner, v);
-        }
-    }
-    for child in &el.children {
-        if let ast::JsxChild::Element(inner) = child {
-            element_types(inner, v);
-        }
     }
 }

@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 mod lsp_support;
 
-use lsp_support::{url, Server};
+use lsp_support::{applied, position, url, Server};
 
 const LIB: &str = "function measure(): number { return 1; }
 export { measure as size };
@@ -64,33 +64,6 @@ const RENAMES: &[(&str, &str)] = &[
     ("sum({ left: 1", "plus"),
     ("add(total)", "more"),
 ];
-
-fn position(text: &str, at: usize) -> Value {
-    let before = &text[..at];
-    let start = before.rfind('\n').map_or(0, |i| i + 1);
-    json!({ "line": before.matches('\n').count(), "character": at - start })
-}
-
-fn applied(text: &str, edits: &Value) -> String {
-    let offset = |p: &Value| {
-        let line = p["line"].as_u64().unwrap() as usize;
-        let before: usize = text.split_inclusive('\n').take(line).map(str::len).sum();
-        before + p["character"].as_u64().unwrap() as usize
-    };
-    let mut edits: Vec<(usize, usize, String)> = (edits.as_array().into_iter().flatten())
-        .map(|e| {
-            let range = &e["range"];
-            let new = e["newText"].as_str().unwrap().to_string();
-            (offset(&range["start"]), offset(&range["end"]), new)
-        })
-        .collect();
-    edits.sort();
-    let mut out = text.to_string();
-    for (lo, hi, new) in edits.into_iter().rev() {
-        out.replace_range(lo..hi, &new);
-    }
-    out
-}
 
 /// What the program in `dir` prints, and what `velt check` says of it, without where.
 fn run(dir: &Path) -> (String, String) {
@@ -152,8 +125,13 @@ fn a_renamed_program_is_the_same_program() {
 fn renamed(src: &str, needle: &str, new: &str) -> Result<String, String> {
     let tmp = tempfile::tempdir().expect("temp dir");
     std::fs::write(tmp.path().join("main.velt"), src).expect("main");
-    let main = url(&tmp.path().join("main.velt"));
-    let mut server = Server::start(tmp.path());
+    renamed_in(tmp.path(), src, needle, new)
+}
+
+/// [`renamed`] of the program `dir` holds, whose `main.velt` is `src`.
+fn renamed_in(dir: &Path, src: &str, needle: &str, new: &str) -> Result<String, String> {
+    let main = url(&dir.join("main.velt"));
+    let mut server = Server::start(dir);
     server.request(1, "initialize", json!({ "capabilities": {} }));
     server.notify("initialized", json!({}));
     let doc = json!({ "uri": main, "languageId": "velt", "version": 1, "text": src });
@@ -213,6 +191,34 @@ fn a_name_that_would_hide_a_value_is_refused() {
         );
         let after = src.replace("one", "three");
         assert_eq!(renamed(&src, "one = 1", "three"), Ok(after));
+    }
+}
+
+/// `K` of `import { KEY as K }` in a computed key, which its rename from another use can't follow.
+#[test]
+fn an_alias_in_a_computed_key_is_not_left_behind() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let write = |name: &str, text: &str| std::fs::write(tmp.path().join(name), text).expect(name);
+    let src = "import { KEY as K } from \"./lib\";
+function main() { console.log(K, { [K]: 1 }); }
+main();
+";
+    write("lib.velt", "export const KEY = \"slot\";\n");
+    write("main.velt", src);
+    run(tmp.path());
+    let said = renamed_in(tmp.path(), src, "K, {", "Z");
+    match said {
+        Err(why) => assert!(why.contains("main.velt:2"), "{why}"),
+        Ok(after) => {
+            assert_eq!(
+                after,
+                src.replace("K)", "Z)")
+                    .replace("K,", "Z,")
+                    .replace("[K]", "[Z]")
+            );
+            write("main.velt", &after);
+            run(tmp.path());
+        }
     }
 }
 

@@ -306,6 +306,14 @@ impl Server<'_> {
         };
         let edits = rename::rename(analysis, offset(analysis, pos), &p.new_name)
             .map_err(RequestError::InvalidParams)?;
+        let path = analysis.sm.get(analysis.file()).path.clone();
+        let check = |texts| {
+            let mut overlay = self.docs.overlay();
+            overlay.extend(texts);
+            crate::analysis::check(self.loader, &path, &overlay)
+        };
+        rename::is_right(analysis, &edits, &p.new_name, check)
+            .map_err(RequestError::InvalidParams)?;
         let mut changes: std::collections::HashMap<Url, Vec<TextEdit>> = Default::default();
         for (at, text) in edits {
             let loc = self.location(analysis, at).ok_or_else(|| {

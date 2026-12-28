@@ -82,22 +82,33 @@ impl Renamed<'_> {
             }
             if !moves[m].0.is_empty() {
                 let text = self.analysis.sm.get(modules[m].file).text();
-                self.is_understood((m, text), before, new, |at| at)?;
+                // (An import's own name for it is another than the definition's.)
+                let old: Vec<&str> = [self.name]
+                    .into_iter()
+                    .chain(
+                        moves[m]
+                            .0
+                            .iter()
+                            .map(|e| &text[e.lo as usize..e.hi as usize]),
+                    )
+                    .chain([new])
+                    .collect();
+                self.is_understood((m, text), before, (&old, new), |at| at)?;
                 let first = moves[m].0[0].lo;
                 let changed = moves[m].applied(text);
-                self.is_understood((m, &changed), after, new, |_| first)?;
+                self.is_understood((m, &changed), after, (&old, new), |_| first)?;
             }
         }
         Ok(())
     }
 
-    /// Refuses a word of module `m`'s text spelled as the old name or as `new` that the resolver came across
+    /// Refuses a word of module `m`'s text spelled as one of `spelled`, the names before and after, that the resolver came across
     /// nowhere (`names`): that the check knows it doesn't say that a rename leaves it what it was.
     fn is_understood(
         &self,
         (m, text): (usize, &str),
         names: &names::Names,
-        new: &str,
+        (spelled, new): (&[&str], &str),
         before: impl Fn(u32) -> u32,
     ) -> Result<(), String> {
         for t in text_scan::scan(text, text.len()) {
@@ -111,7 +122,12 @@ impl Renamed<'_> {
                     || names.given_outside.contains(&t.lo)
                     || names.texts.iter().any(in_text)
             };
-            if (word == new || word == self.name) && !known() {
+            // `(x: T) => R`, `[x: A, y?: B]`: the names in such types say nothing. (In `c ? x : y` it is known.)
+            let after = text[t.hi as usize..].trim_start();
+            let is_label = || after.starts_with(':') || after.starts_with("?:");
+            // `#x` is a private name, another than `x`.
+            let is_private = || text[..t.lo as usize].ends_with('#');
+            if spelled.contains(&word) && !known() && !is_label() && !is_private() {
                 return Err(self.refusal(new, m, before(t.lo)));
             }
         }
@@ -143,7 +159,7 @@ pub(super) fn parsed_as(path: &std::path::Path, text: &str) -> (ast::Module, usi
 }
 
 /// The edits of one file, in order, with where each one's new name is in its text.
-struct Moves<'a>(Vec<Move<'a>>);
+pub(super) struct Moves<'a>(Vec<Move<'a>>);
 
 struct Move<'a> {
     lo: u32,
@@ -155,7 +171,7 @@ struct Move<'a> {
 }
 
 impl<'a> Moves<'a> {
-    fn of(edits: &'a [(Span, String)], file: FileId, new: &str) -> Moves<'a> {
+    pub(super) fn of(edits: &'a [(Span, String)], file: FileId, new: &str) -> Moves<'a> {
         let here = edits.iter().filter(|(at, _)| at.file == file);
         let mut moves: Vec<Move> = here
             .map(|(at, text)| {
@@ -177,7 +193,24 @@ impl<'a> Moves<'a> {
         Moves(moves)
     }
 
-    fn applied(&self, text: &str) -> String {
+    /// The edit whose new text has the offset `at` of the text after the edits, by where that begins.
+    pub(super) fn edit_at(&self, at: u32) -> Option<u32> {
+        let mut moved = 0i64;
+        for e in &self.0 {
+            let from = (i64::from(e.lo) + moved) as u32;
+            if from <= at && at < from + e.text.len() as u32 {
+                return Some(from);
+            }
+            moved += e.text.len() as i64 - i64::from(e.hi - e.lo);
+        }
+        None
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(super) fn applied(&self, text: &str) -> String {
         let mut out = text.to_string();
         for e in self.0.iter().rev() {
             out.replace_range(e.lo as usize..e.hi as usize, e.text);
@@ -186,7 +219,7 @@ impl<'a> Moves<'a> {
     }
 
     /// Where the name at `lo`, which stands there as `role`, is after the edits.
-    fn to(&self, lo: u32, role: Role) -> u32 {
+    pub(super) fn to(&self, lo: u32, role: Role) -> u32 {
         let before = self.0.iter().take_while(|e| e.lo < lo);
         let at = before.fold(lo, |at, e| at + e.text.len() as u32 - (e.hi - e.lo));
         let here = self.0.iter().find(|e| e.lo == lo && role != Role::Outer);

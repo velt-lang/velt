@@ -113,6 +113,35 @@ impl Server {
     }
 }
 
+/// Where the offset `at` of `text` is, for the protocol.
+pub fn position(text: &str, at: usize) -> Value {
+    let before = &text[..at];
+    let start = before.rfind('\n').map_or(0, |i| i + 1);
+    json!({ "line": before.matches('\n').count(), "character": at - start })
+}
+
+/// `text` with `edits` made.
+pub fn applied(text: &str, edits: &Value) -> String {
+    let offset = |p: &Value| {
+        let line = p["line"].as_u64().unwrap() as usize;
+        let before: usize = text.split_inclusive('\n').take(line).map(str::len).sum();
+        before + p["character"].as_u64().unwrap() as usize
+    };
+    let mut edits: Vec<(usize, usize, String)> = (edits.as_array().into_iter().flatten())
+        .map(|e| {
+            let range = &e["range"];
+            let new = e["newText"].as_str().unwrap().to_string();
+            (offset(&range["start"]), offset(&range["end"]), new)
+        })
+        .collect();
+    edits.sort();
+    let mut out = text.to_string();
+    for (lo, hi, new) in edits.into_iter().rev() {
+        out.replace_range(lo..hi, &new);
+    }
+    out
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.child.kill();

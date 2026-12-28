@@ -385,8 +385,22 @@ impl<'a, 'w> Walker<'a, 'w> {
                 self.pattern_defaults(pat);
             }
         }
-        self.block(&body.stmts);
+        self.body_block(&body.stmts, own.filter(|o| !o.name.is_empty()).is_some());
         self.scopes.pop();
+    }
+
+    /// The block of a function whose parameters are the innermost scope, after its own name if it is
+    /// `named`: a name declared in it is none of theirs.
+    fn body_block(&mut self, stmts: &'a [Stmt], named: bool) {
+        if self.uses.is_some() {
+            let mut names = vec![];
+            self.block_names(stmts, &mut names);
+            let params = self.scopes.last().map_or(&[][..], |s| s.as_slice());
+            let params = &params[usize::from(named).min(params.len())..];
+            names.retain(|id| params.iter().any(|p| p.name == id.name));
+            self.twice.extend(names);
+        }
+        self.block(stmts);
     }
 
     fn var(&mut self, v: &'a VarDecl) {
@@ -504,7 +518,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                     if let Some(p) = param {
                         self.pattern_defaults(p);
                     }
-                    self.block(&b.stmts);
+                    self.body_block(&b.stmts, false);
                     self.scopes.pop();
                 }
                 if let Some(b) = finally {
@@ -625,7 +639,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 }
                 match body {
                     ArrowBody::Expr(x) => self.expr(x),
-                    ArrowBody::Block(b) => self.block(&b.stmts),
+                    ArrowBody::Block(b) => self.body_block(&b.stmts, false),
                 }
                 self.scopes.pop();
             }

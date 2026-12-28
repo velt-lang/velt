@@ -8,7 +8,8 @@
 //!
 //! A rename is right or refused with the reason, never half. Whatever was edited, it is held against one
 //! rule before it is given: with the edits made and the files read again, every name denotes what it did
-//! (`Renamed::is_the_same`), and the name at the cursor is the new one.
+//! (`Renamed::is_the_same`), and the name at the cursor is the new one. Then the edited program is checked
+//! ([`is_right`]).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -23,8 +24,10 @@ use crate::analysis::Analysis;
 use crate::index;
 use crate::references::{declarations, named_at, uses};
 
+mod checked;
 mod same;
 
+pub use checked::is_right;
 use same::parsed_as;
 
 /// The texts that rename the definition at `offset` to `new_name`, or why it cannot be renamed.
@@ -68,6 +71,7 @@ pub fn rename(
         def,
         places: Default::default(),
     };
+    what.starts_nothing(new_name)?;
     let edits = match what.local_import(offset, alias) {
         Some(import) => what.local(import, new_name)?,
         None => what.everywhere(new_name)?,
@@ -284,6 +288,26 @@ impl<'a> Renamed<'a> {
     /// Is `at`, in module `m`, a later part of a path (`ns.f`)?
     fn is_member(&self, m: usize, at: Span) -> bool {
         self.places(m).members.contains_key(&at)
+    }
+
+    /// Refuses the name of the function a program starts with, which is one by its name alone.
+    fn starts_nothing(&self, new: &str) -> Result<(), String> {
+        let items = &self.analysis.modules[self.def.module].ast.items;
+        let function = items.iter().find(|item| match &item.kind {
+            I::Function(f) => f.sig.name.span == self.def.span,
+            _ => false,
+        });
+        let Some(function) = function else {
+            return Ok(());
+        };
+        let own = |s: &Span| {
+            s.file == self.def.span.file && function.span.lo <= s.lo && s.hi <= function.span.hi
+        };
+        // (One that is called is a function like others.)
+        match new == "main" || self.name == "main" && self.refs.iter().all(own) {
+            true => Err("a program starts with the function `main`".into()),
+            false => Ok(()),
+        }
     }
 
     /// `import` gives it a local name: that one, here only.
