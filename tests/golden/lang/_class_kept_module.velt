@@ -1,0 +1,12 @@
+export class Far {
+  static made = 12;
+  static twice(xs: number[]): number {
+    return xs.length * 2;
+  }
+}
+export function classOf(v: any): any {
+  return v.constructor;
+}
+export function isFar(v: any): boolean {
+  return v.constructor === Far;
+}
