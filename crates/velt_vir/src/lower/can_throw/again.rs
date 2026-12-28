@@ -106,6 +106,7 @@ fn same_tables(was: &Program, is: &Program) -> bool {
         && was.generated == is.generated
         && (&a.pairs, &a.tested, a.anywhere) == (&b.pairs, &b.tested, b.anywhere)
         && was.generator_throw == is.generator_throw
+        && was.any_held == is.any_held
 }
 
 impl Cx<'_> {
