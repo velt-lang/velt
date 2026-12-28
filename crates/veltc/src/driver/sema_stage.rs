@@ -304,6 +304,8 @@ pub(super) fn check_loaded(
 ) -> Result<hir::Program, BuildError> {
     let said = sess.diagnostics.get(before..).unwrap_or_default().to_vec();
     let hir = sema_stage(sess, opts, scope, &mut loaded);
+    // Before a kept check takes the modules. (`velt dev` alone keeps one, and never ends with a build.)
+    sess.ends &= !super::units_pay::is_large(sess, &loaded);
     // The kept check borrows the parsed modules: it takes them over, or nothing is kept.
     if let Some(h) = sess.pending_kept.take() {
         let input = h
@@ -324,6 +326,10 @@ pub(super) fn check_loaded(
             }
             _ => None,
         };
+    }
+    if sess.ends {
+        // Not the rest of the load, whose end writes std's snapshot.
+        std::mem::forget(std::mem::take(&mut loaded.modules));
     }
     hir
 }

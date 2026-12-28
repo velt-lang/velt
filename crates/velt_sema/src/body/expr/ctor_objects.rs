@@ -344,17 +344,21 @@ impl FnCx<'_, '_> {
             statics,
         };
         let h = self.ctor_global(key, d, object.init(ask, span), None, want, span)?;
-        if late {
+        let unanswered = !late && self.cx.lacks_static_table(d);
+        if late || unanswered {
             let made = self.cx.objects.class_values.iter().find(|(k, _)| *k == key);
             if let Some(&(_, global)) = made {
                 let class = d;
-                let late = LateStatics {
+                let made = LateStatics {
                     class,
                     global,
                     object,
                     span,
                 };
-                self.cx.literal_hosts.classes.push(late);
+                match late {
+                    true => self.cx.literal_hosts.classes.push(made),
+                    false => self.cx.literal_hosts.unanswered.push(made),
+                }
             }
         }
         Some(h)
@@ -472,24 +476,52 @@ pub(crate) fn finish_class_objects(cx: &mut Ctx) {
     }
     let depth = std::mem::take(&mut cx.fn_value_depth);
     while let Some(late) = cx.literal_hosts.classes.pop() {
-        let made = |v: &((DefId, TyId), DefId)| v.1 == late.global;
-        if !cx.objects.class_values.iter().any(made) {
-            continue;
+        if finish_class_object(cx, &late) && cx.lacks_static_table(late.class) {
+            cx.literal_hosts.unanswered.push(late);
         }
-        let Some((module, name)) = cx.global(late.global).map(|g| (g.module, g.name.clone()))
-        else {
-            continue;
-        };
-        let once = crate::body::recheck::Once::start(cx);
-        let mut fcx = crate::body::driver::detached(cx, module, &[]);
-        fcx.fn_name = name;
-        let ask = fcx.class_statics(late.class, late.object.statics, late.span);
-        let init = fcx.expr(&late.object.init(ask, late.span), None, Want::Move);
-        if let DefInfo::Global(g) = &mut cx.info[late.global.0 as usize] {
-            g.init = Some(init);
-        }
-        once.done(cx);
     }
+    cx.fn_value_depth = depth;
+}
+
+/// Makes the object of a class again, with what answers for its static members as far as is known
+/// now. Not that of a check that was undone, which is made anew.
+fn finish_class_object(cx: &mut Ctx, late: &LateStatics) -> bool {
+    let made = |v: &((DefId, TyId), DefId)| v.1 == late.global;
+    if !cx.objects.class_values.iter().any(made) {
+        return false;
+    }
+    let Some((module, name)) = cx.global(late.global).map(|g| (g.module, g.name.clone())) else {
+        return false;
+    };
+    let once = crate::body::recheck::Once::start(cx);
+    let mut fcx = crate::body::driver::detached(cx, module, &[]);
+    fcx.fn_name = name;
+    let ask = fcx.class_statics(late.class, late.object.statics, late.span);
+    let init = fcx.expr(&late.object.init(ask, late.span), None, Want::Move);
+    if let DefInfo::Global(g) = &mut cx.info[late.global.0 as usize] {
+        g.init = Some(init);
+    }
+    once.done(cx);
+    true
+}
+
+/// The objects of `classes`, found in reach of a dynamic value once the bodies were checked, answer
+/// for the static members from now on (`crate::static_tables`).
+pub(crate) fn answer_statics(cx: &mut Ctx, classes: &[DefId]) {
+    let depth = std::mem::take(&mut cx.fn_value_depth);
+    let all = std::mem::take(&mut cx.literal_hosts.unanswered);
+    let (found, rest): (Vec<_>, Vec<_>) =
+        (all.into_iter()).partition(|l| classes.contains(&l.class));
+    cx.literal_hosts.unanswered = rest;
+    let mut made = vec![];
+    for late in found {
+        if finish_class_object(cx, &late) {
+            // The walk over the live code may have read the object as it was.
+            crate::body::lazy_std::walk_again(cx, late.global);
+            made.push(late.global);
+        }
+    }
+    crate::body::lazy_std::walk_bodies_again(cx, made);
     cx.fn_value_depth = depth;
 }
 

@@ -474,13 +474,17 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> LiveSet {
         _ => false,
     });
     crate::timings::note_std_bodies_left(fns.count());
-    let of_executor = |&i: &usize| match &cx.info[i] {
-        DefInfo::Fn(f) => {
-            prebuilt::private(prebuilt::EXECUTOR).contains(&&*cx.modules[f.module].path)
-        }
-        _ => false,
-    };
-    crate::timings::note_executor_reached(std_defs.iter().any(of_executor));
+    // Their modules, each asked once: a module's definitions follow one another.
+    let mut modules: Vec<usize> = (std_defs.iter())
+        .filter_map(|&i| match &cx.info[i] {
+            DefInfo::Fn(f) => Some(f.module),
+            _ => None,
+        })
+        .collect();
+    modules.dedup();
+    let own = prebuilt::private(prebuilt::EXECUTOR);
+    let reached = (modules.iter()).any(|&m| own.contains(&cx.modules[m].path.as_str()));
+    crate::timings::note_executor_reached(reached);
     cx.units_walk.defs = Some(((sizes.0, sizes.1, set.len()), std_defs));
     let set = LiveSet::new(set);
     cx.lazy.units_live_memo = Some((sizes.0, sizes.1, set.clone()));

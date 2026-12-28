@@ -66,6 +66,7 @@ mod containers;
 mod converts;
 mod dyn_fields;
 mod dynamic_classes;
+pub(crate) use dynamic_classes::find_dynamic_classes;
 mod events;
 mod fed;
 mod fn_names;

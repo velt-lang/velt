@@ -145,7 +145,7 @@ pub struct Session {
     /// The packages that are of another release than this velt (`other_release`).
     pub other_releases: Vec<other_release::OtherRelease>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
-    pub std_file_list: Option<(PathBuf, Vec<PathBuf>)>,
+    pub std_file_list: Option<std::sync::Arc<all_std::StdFiles>>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
     pub stubbed: bool,
     /// This check, of all of std, keeps what it finds of its functions (`std_known::made`).
@@ -237,6 +237,10 @@ pub struct Session {
     ready: Option<velt_codegen_cl::Ready>,
     /// The check's kept check and what it borrows, until the driver hands them over.
     pub(crate) pending_kept: Option<KeptHandover>,
+    /// The process ends with this build, so what the check of a small program made is left to the system
+    /// ([`units_pay::is_large`]): freeing it node by node was 3 % of its build. `velt run` frees it, as it
+    /// waits for the program.
+    pub ends: bool,
     /// `-v`: say at once that the build waits for another of its output (`std_cache::Place::lock`).
     pub verbose: bool,
     /// Reports the build was asked for (`--report`), printed after the diagnostics.
@@ -563,8 +567,12 @@ fn lower_checked(
     host_modules::check_build(sess, opts, lowered_hir, &program)?;
     sess.kept_lowering = kept;
     // Nothing after lowering reads the HIR: freed before the VIR is verified and optimized.
-    drop(hir);
-    memory::give_back();
+    if sess.ends {
+        std::mem::forget(hir.take());
+    } else {
+        drop(hir);
+        memory::give_back();
+    }
     if !line_info && !opts.report_numbers {
         // Panic messages already carry their locations; only debug info needs these.
         program.files.clear();
