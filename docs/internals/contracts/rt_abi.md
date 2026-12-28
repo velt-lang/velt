@@ -1522,17 +1522,24 @@ which later passes and backends must keep:
 
 | Function | Result | Parameters | Function attributes |
 |---|---|---|---|
-| `velt_heap_alloc`, `velt.heap.alloc` | `noalias noundef` | `align`: `allocalign` | `nounwind allockind("alloc,uninitialized,aligned") allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
-| `velt_heap_realloc`, `velt.heap.realloc` | `noalias noundef` | `p`: `allocptr`; `align`: `allocalign` | `nounwind allockind("realloc,aligned") allocsize(3) memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
-| `velt_heap_free` | | `p`: `allocptr` | `nounwind allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
-| `mi_malloc`, `mi_malloc_aligned` | `noalias` | | `nounwind memory(inaccessiblemem: readwrite)` |
-| `mi_realloc`, `mi_realloc_aligned`, `mi_free` | | | `nounwind memory(argmem: readwrite, inaccessiblemem: readwrite)` |
+| `velt_heap_alloc` | `noalias noundef` | `align` has `allocalign` | `nounwind allockind("alloc,uninitialized,aligned") allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
+| `velt.heap.alloc` | `noalias noundef` | | `nounwind allocsize(0) memory(inaccessiblemem: readwrite)` |
+| `velt_heap_realloc`, `velt.heap.realloc` | `noalias noundef` | `p` has `allocptr nocapture` except as described below, `align` has `allocalign` | `nounwind allockind("realloc,aligned") allocsize(3) memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
+| `velt_heap_free` | | `p` has `allocptr nocapture` | `nounwind allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
+| `mi_malloc`, `mi_malloc_aligned`, `mi_zalloc`, `mi_zalloc_aligned` | `noalias` | Any alignment has `allocalign` | `nounwind allocsize(0) memory(inaccessiblemem: readwrite)` and the mimalloc attributes below |
+| `mi_realloc`, `mi_realloc_aligned` | `noalias` | `p` has `allocptr nocapture`, any alignment has `allocalign` | `nounwind allocsize(1) memory(argmem: readwrite, inaccessiblemem: readwrite)` and the mimalloc attributes below |
+| `mi_free` | | `p` has `allocptr nocapture` | `nounwind memory(argmem: readwrite, inaccessiblemem: readwrite)` and the mimalloc attributes below |
 
-Every parameter of these functions is `noundef`. The `mi_*` declarations have no `allockind`: with
-it LLVM deletes an allocation whose block is never read together with the hook's null check after
-it, so a request larger than memory would no longer stop the program
-(tests/golden/lang/array_from_past_memory.velt). A call of the runtime's functions or of a wrapper
-keeps its check inside, where LLVM doesn't see it. Every native AOT build, debug or release,
+LLVM reads `nocapture` as `captures(none)`. A successful reallocation returns a new
+allocation even when its address is unchanged. A debug compiler omits `nocapture`
+on the first parameter of `velt.heap.realloc`. Its checking allocator keeps the old
+address in quarantine to check the freed block for writes.
+
+All parameters except mimalloc's pointer inputs carry `noundef`. The `mi_*` declarations
+have `"alloc-family"="mimalloc"` and the matching `allockind` (see `runtime::Allocator`).
+LLVM may delete an unused allocation together with its null check. For a request
+that may fail, an out-of-line wrapper keeps the check
+(`tests/golden/lang/array_from_past_memory.velt`). Every native AOT build, debug or release,
 calls std's hooks, and so do the prebuilt hook objects it links (veltc's
 driver/heap_hooks.rs `prebuilt_heap`): no code of a linked native program calls the runtime's
 allocator. A debug `velt` compiles std's checking variant (std/lang/hooks/heap_check.velt), which checks and counts

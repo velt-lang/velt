@@ -408,12 +408,17 @@ impl Allocator {
         }
     }
 
-    /// Attributes of param `i`: `allocptr` marks the block, `allocalign` its alignment.
-    pub(crate) fn param_attrs(self, i: usize) -> &'static str {
+    /// `nocapture` (the spelling LLVM 16 accepts for `captures(none)`) lets a
+    /// loop keep an array's data pointer across a free. A successful realloc
+    /// returns a fresh allocation even if its address is unchanged.
+    pub(crate) fn param_attrs(self, i: usize, checking_wrapper: bool) -> &'static str {
         match (self, i) {
-            (Allocator::Realloc | Allocator::Free, 0) => " noundef allocptr",
+            // The checking wrapper can quarantine the old pointer and read
+            // its poison later (heap_check_state.velt, park and modified).
+            (Allocator::Realloc, 0) if checking_wrapper => " noundef allocptr",
+            (Allocator::Realloc | Allocator::Free, 0) => " noundef allocptr nocapture",
             (Allocator::MiRealloc | Allocator::MiReallocAligned | Allocator::MiFree, 0) => {
-                " allocptr"
+                " allocptr nocapture"
             }
             (Allocator::Alloc, 1) | (Allocator::Realloc, 2) => " noundef allocalign",
             (Allocator::MiMallocAligned | Allocator::MiZallocAligned, 1)
@@ -483,6 +488,16 @@ impl Allocator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_old_block_is_nocapture_except_in_the_checking_wrapper() {
+        use Allocator::{Free, MiFree, MiRealloc, MiReallocAligned, Realloc};
+        for kind in [Free, Realloc, MiFree, MiRealloc, MiReallocAligned] {
+            assert!(kind.param_attrs(0, false).contains("allocptr nocapture"));
+            assert!(!kind.param_attrs(1, false).contains("nocapture"));
+        }
+        assert_eq!(Realloc.param_attrs(0, true), " noundef allocptr");
+    }
 
     #[test]
     fn classification() {
@@ -563,7 +578,7 @@ mod tests {
         assert!(za.contains("allockind(\"alloc,zeroed,aligned\")"), "{za}");
         assert!(za.contains(MI_FAMILY), "{za}");
         assert_eq!(
-            Allocator::MiZallocAligned.param_attrs(1),
+            Allocator::MiZallocAligned.param_attrs(1, false),
             " noundef allocalign"
         );
     }

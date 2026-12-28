@@ -633,7 +633,7 @@ fn host_manifest(program: &vir::Program) -> String {
 fn allocator_declaration(e: &vir::ExternFn, kind: Allocator) -> CodegenResult<String> {
     let mut params = Vec::with_capacity(e.params.len());
     for (i, &p) in e.params.iter().enumerate() {
-        params.push(format!("{}{}", abi_type(p)?, kind.param_attrs(i)));
+        params.push(format!("{}{}", abi_type(p)?, kind.param_attrs(i, false)));
     }
     let group = ALLOCATOR_ATTRS
         .iter()
@@ -674,7 +674,10 @@ fn parameters(func: &vir::Function, named: bool) -> CodegenResult<String> {
             false => abi_type(p)?,
         };
         if let Some(kind) = allocator {
-            t.push_str(kind.param_attrs(i));
+            // Match veltc's debug_runtime(), including --release programs
+            // built by a debug compiler. Declarations and definitions agree.
+            let checked = cfg!(debug_assertions) && func.symbol == velt_vir::heap::REALLOC_WRAPPER;
+            t.push_str(kind.param_attrs(i, checked));
         }
         let a = func.param_attr(i);
         if a.noalias {
