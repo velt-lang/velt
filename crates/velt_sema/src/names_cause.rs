@@ -125,14 +125,22 @@ pub(crate) fn names_cause(cx: &Ctx, from: usize) -> bool {
 /// [`names_cause`], `reads`: also where it is only read.
 fn named(cx: &Ctx, from: usize, reads: bool) -> bool {
     let mut own = cx.modules.iter().skip(from).filter(|m| !m.is_std);
-    own.any(|m| {
-        let mut v = Named {
-            found: false,
-            reads,
-        };
-        walk_module(&m.ast, &mut v);
-        v.found
-    })
+    own.any(|m| named_in(&m.ast, reads))
+}
+
+/// [`named`] of one module.
+fn named_in(m: &ast::Module, reads: bool) -> bool {
+    let mut v = Named {
+        found: false,
+        reads,
+    };
+    walk_module(m, &mut v);
+    v.found
+}
+
+/// Does the module name a `cause` ([`names_cause`]), and other than to read it ([`writes_cause`])?
+pub(crate) fn of_module(m: &ast::Module) -> (bool, bool) {
+    (named_in(m, true), named_in(m, false))
 }
 
 /// Does the program's text name a `cause` other than to read it, or what writes keys it is given? The
