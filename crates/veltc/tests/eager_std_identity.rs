@@ -263,6 +263,9 @@ fn every_golden_has_the_same_vir_with_std_up_front_and_on_demand() {
 /// transfer entry began a transfer with the map's module loaded up front though nothing in the
 /// program starts one, #3584).
 const ALWAYS: &[&str] = &[
+    // A package alone uses array views and named encodings. Their modules used to change
+    // which classes a dispatch through `any` tested, and in which order.
+    "std/late_hook_package/main.velt",
     "lang/kept_fn_generic_sink.velt",
     "lang/method_value_on_off.velt",
     // Iterator helpers and walks through `any`, whose modules a check demands (#4034).
