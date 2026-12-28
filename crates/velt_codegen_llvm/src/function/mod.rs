@@ -12,6 +12,7 @@ mod wasm;
 pub(crate) use tls::{thread_blocks, tls_globals};
 mod cast;
 mod funclets;
+mod growth;
 mod lanes;
 mod lifetimes;
 mod loop_exits;

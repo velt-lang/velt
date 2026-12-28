@@ -228,6 +228,46 @@ fn a_run_that_fails_leaves_no_worker() {
     });
 }
 
+/// A copy of std whose `velt/task` also exports `names` of tests/wasm_threads/`probe`.velt, which
+/// does what only std can.
+fn std_with(probe: &str, names: &str) -> PathBuf {
+    let root = wasm_tools::root();
+    let std = work_dir::work_dir(&root, "wasm-threads")
+        .join(format!("std-{probe}-{}", std::process::id()));
+    wasm_tools::copy_dir(&root.join("std"), &std);
+    let from = root.join(format!("crates/veltc/tests/wasm_threads/{probe}.velt"));
+    std::fs::copy(from, std.join(format!("task/{probe}.velt"))).expect("the probe");
+    let index = std.join("task/index.velt");
+    let text = std::fs::read_to_string(&index).expect("std/task/index.velt");
+    let text = format!("{text}export {{ {names} }} from \"./{probe}\";\n");
+    std::fs::write(&index, text).expect("std/task/index.velt");
+    std
+}
+
+/// A thread uses an address in memory that another one added a moment ago, with each kind of
+/// operation an engine stops where the thread has not heard of the growth: V8 stopped nearly every
+/// such run, and one in some hundred of the programs above.
+#[test]
+fn a_thread_knows_the_memory_another_one_added() {
+    if let Some(missing) = wasm_tools::missing_tools("wasm32-unknown-unknown", "node") {
+        eprintln!("note: {missing} not available; skipping the memory's growth");
+        return;
+    }
+    let std = std_with("grow_probe", "adds, uses");
+    for flags in [&[][..], &["--release"]] {
+        let Some(module) = module_with("grows", flags, Some(&std)) else {
+            return;
+        };
+        for _ in 0..3 {
+            let out = run(&module, "velt_threads.mjs", 2);
+            let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+            assert_eq!(said, "600 600\n", "{flags:?}");
+        }
+        let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
+    }
+    let _ = std::fs::remove_dir_all(std);
+}
+
 /// The heap's checks, which a program of a debug-built `velt` has: what they say of each wrong use, and
 /// the count of blocks. The program is built with a copy of std that has the wrong uses in it.
 #[cfg(debug_assertions)]
@@ -237,15 +277,7 @@ fn the_heap_finds_a_wrong_use_of_a_block() {
         eprintln!("note: {missing} not available; skipping the heap's checks");
         return;
     }
-    let root = wasm_tools::root();
-    let std = work_dir::work_dir(&root, "wasm-threads").join(format!("std-{}", std::process::id()));
-    wasm_tools::copy_dir(&root.join("std"), &std);
-    let probe = root.join("crates/veltc/tests/wasm_threads/heap_probe.velt");
-    std::fs::copy(probe, std.join("task/heap_probe.velt")).expect("the probe");
-    let index = std.join("task/index.velt");
-    let text = std::fs::read_to_string(&index).expect("std/task/index.velt");
-    let text = text + "export { keep, misuse } from \"./heap_probe\";\n";
-    std::fs::write(&index, text).expect("std/task/index.velt");
+    let std = std_with("heap_probe", "keep, misuse");
     for flags in [&[][..], &["--release"]] {
         let Some(module) = module_with("heap_checks", flags, Some(&std)) else {
             return;

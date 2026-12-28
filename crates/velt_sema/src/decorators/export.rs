@@ -383,18 +383,8 @@ fn crossing(cx: &mut Ctx, d: DefId, sig: &ast::FnSig) -> Option<(Vec<CTy>, CTy)>
 }
 
 /// The C library's allocator, which std defines for a WebAssembly program of several threads
-/// (std/lang/hooks/heap_threads_c.velt), as wasi-libc's is made for one, and what the linker calls in
-/// place of its copies.
-const C_HEAP: &[&str] = &[
-    "malloc",
-    "calloc",
-    "realloc",
-    "aligned_alloc",
-    "free",
-    "__wrap_memcpy",
-    "__wrap_memmove",
-    "__wrap_memset",
-];
+/// (std/lang/hooks/heap_threads_c.velt), as wasi-libc's is made for one.
+const C_HEAP: &[&str] = &["malloc", "calloc", "realloc", "aligned_alloc", "free"];
 
 /// Why `name` can't name a C symbol, if it can't.
 fn c_name(name: &str) -> Result<(), String> {
