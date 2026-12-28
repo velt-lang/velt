@@ -139,7 +139,7 @@ impl Cx<'_> {
                 self.func(Work::Thunk(ThunkKind::SelfThrows(e), *def, all))
             }
         };
-        self.note_iface_entry(key.clone(), margs, f);
+        self.note_iface_entry(key.clone(), margs, f, None);
         let data = &mut self.statics[id.0 as usize];
         let at = 8 * data.relocs.len();
         data.bytes.resize(data.bytes.len().max(at + 8), 0);

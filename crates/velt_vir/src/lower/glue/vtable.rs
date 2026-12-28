@@ -144,6 +144,7 @@ impl Cx<'_> {
     /// [`Self::vtable`] for code that only compares a value's descriptor with it (`x as any[]`),
     /// which makes no dynamic value hold one.
     pub(in crate::lower) fn vtable_compared(&mut self, key: VtableKey) -> StaticId {
+        self.note_table(key);
         record::named("table", || key.say());
         if let Some(&s) = self.lay.vtables.get(&key) {
             return s;
@@ -351,6 +352,7 @@ impl Cx<'_> {
             }
         }
         for (slot, target) in targets {
+            self.note_conversion(key, target);
             let t = self.vtable(target);
             let at = (8 * (slot + HIDDEN)) as u32;
             self.statics[id.0 as usize]
@@ -570,13 +572,13 @@ impl Cx<'_> {
             let key = (iface, self.impl_iface_args(index, ty), slot as u32);
             if let Some(e) = self.slot_adds_errors(index, slot as u32, m, ty) {
                 let f = self.func(Work::Thunk(ThunkKind::SelfThrows(e), m, targs));
-                self.note_iface_entry(key, &[], f);
+                self.note_iface_entry(key, &[], f, Some(VtableKey::Impl(index, ty)));
                 entries.push((slot as i128, f));
                 continue;
             }
             self.slot_meets(index, slot as u32, (m, &targs), ty);
             let f = self.self_entry(m, targs);
-            self.note_iface_entry(key, &[], f);
+            self.note_iface_entry(key, &[], f, Some(VtableKey::Impl(index, ty)));
             entries.push((slot as i128, f));
         }
         entries.push((SLOT_DROP, self.func(Work::Glue(Glue::DynDrop, ty))));

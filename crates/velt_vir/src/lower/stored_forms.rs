@@ -22,7 +22,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
-use super::glue::SlotKey;
+use super::glue::{SlotKey, VtableKey};
 use super::operand::proj;
 use super::{can_throw, cint, ice, Cx, FnLower};
 use crate::vir::{
@@ -59,8 +59,17 @@ pub(super) struct Forms {
     said: FxHashMap<Option<FuncId>, Said>,
     /// What each function writes behind the pointer to its result.
     outs: FxHashMap<FuncId, Ty>,
-    /// The functions in each slot. Tables are made once.
-    entries: FxHashMap<Slot, Vec<FuncId>>,
+    /// The functions in each slot, with the table each is in, of one that may be there for a
+    /// conversion alone. Tables are made once.
+    entries: FxHashMap<Slot, Vec<(FuncId, Option<VtableKey>)>>,
+    /// The tables that code or data names.
+    asked: FxHashSet<VtableKey>,
+    /// The tables in another one's, for a value of the first interface converted to the second: a
+    /// table has one for each interface that values of its own are converted to anywhere, also at type
+    /// arguments no conversion has. Nothing reads such a one, whose functions may have any form.
+    converts: Vec<(VtableKey, (TyId, TyId))>,
+    /// The table asked for next is one of those.
+    converting: bool,
 }
 
 #[derive(Default)]
@@ -100,10 +109,36 @@ impl Cx<'_> {
     }
 
     /// `code` is the entry of slot `key` of an interface, at the slot's own type arguments `margs`.
-    pub(super) fn note_iface_entry(&mut self, key: SlotKey, margs: &[TyId], code: FuncId) {
+    /// `table`: the table it is in, if that may be there for a conversion alone.
+    pub(super) fn note_iface_entry(
+        &mut self,
+        key: SlotKey,
+        margs: &[TyId],
+        code: FuncId,
+        table: Option<VtableKey>,
+    ) {
         if checked() {
             let slot = Slot::Iface(self.slot_key(key), margs.to_vec());
-            self.forms.entries.entry(slot).or_default().push(code);
+            let entries = self.forms.entries.entry(slot).or_default();
+            entries.push((code, table));
+        }
+    }
+
+    /// The table `key` is asked for, by code, or by another table's conversion
+    /// ([`Self::note_conversion`]).
+    pub(super) fn note_table(&mut self, key: VtableKey) {
+        if checked() && !std::mem::take(&mut self.forms.converting) {
+            self.forms.asked.insert(key);
+        }
+    }
+
+    /// The next table asked for is `target`, in the table `of`: for a value of the interface of `of`
+    /// that is converted to the target's.
+    pub(super) fn note_conversion(&mut self, of: VtableKey, target: VtableKey) {
+        if let (true, VtableKey::Impl(i, ty), VtableKey::Impl(j, _)) = (checked(), of, target) {
+            let pair = (self.impl_iface_ty(i, ty), self.impl_iface_ty(j, ty));
+            self.forms.converts.push((target, pair));
+            self.forms.converting = true;
         }
     }
 
@@ -111,7 +146,8 @@ impl Cx<'_> {
     pub(super) fn note_class_entry(&mut self, cls: TyId, slot: u32, code: FuncId) {
         if checked() {
             let slot = self.first_with(cls, slot);
-            self.forms.entries.entry(slot).or_default().push(code);
+            let entries = self.forms.entries.entry(slot).or_default();
+            entries.push((code, None));
         }
     }
 
@@ -127,7 +163,12 @@ impl Cx<'_> {
 
     /// Stops the compiler where a function in a value or a table has another form than its callers use.
     pub(super) fn check_forms(&self) {
-        if let Some(wrong) = self.forms.wrong(&self.funcs, &self.aggs) {
+        let converted = (self.forms.converts.iter())
+            .filter(|(_, (from, to))| self.converts_iface(*from, *to))
+            .map(|(table, _)| *table);
+        let read: FxHashSet<VtableKey> =
+            converted.chain(self.forms.asked.iter().copied()).collect();
+        if let Some(wrong) = self.forms.wrong(&self.funcs, &self.aggs, &read) {
             ice(wrong);
         }
     }
@@ -140,8 +181,14 @@ impl Forms {
         self.outs.remove(&f);
     }
 
-    /// The first function of `funcs` that has another form than its callers use, in words.
-    fn wrong(&self, funcs: &[Option<Function>], aggs: &[AggLayout]) -> Option<String> {
+    /// The first function of `funcs` that has another form than its callers use, in words. `read`:
+    /// the tables that something reads.
+    fn wrong(
+        &self,
+        funcs: &[Option<Function>],
+        aggs: &[AggLayout],
+        read: &FxHashSet<VtableKey>,
+    ) -> Option<String> {
         let layout = |t: Ty| match t {
             Ty::Agg(a) => Some(&aggs[a.0 as usize]),
             _ => None,
@@ -171,7 +218,10 @@ impl Forms {
             value.or_else(|| {
                 said.calls.iter().find_map(|(slot, form)| {
                     let mut entries = self.entries.get(slot).into_iter().flatten();
-                    entries.find_map(|f| Some(words(differs(*f, form)?, form, slot)))
+                    entries.find_map(|(f, table)| {
+                        table.is_none_or(|t| read.contains(&t)).then_some(())?;
+                        Some(words(differs(*f, form)?, form, slot))
+                    })
                 })
             })
         })
@@ -335,26 +385,40 @@ mod tests {
             let mut value = forms();
             let said = value.said.entry(Some(by)).or_default();
             said.values.insert((id, called.clone()), "a closure");
-            let found = value.wrong(&funcs, &aggs);
+            let found = value.wrong(&funcs, &aggs, &FxHashSet::default());
             assert_eq!(found.is_some(), wrong, "a value: {called:?}");
             value.start(by);
             assert_eq!(
-                value.wrong(&funcs, &aggs),
+                value.wrong(&funcs, &aggs, &FxHashSet::default()),
                 None,
                 "said by code there is no more"
             );
+            let key = VtableKey::Class(TyId(1));
+            let none = FxHashSet::default();
             let slot = Slot::Class(TyId(1), 2);
             let mut table = forms();
-            table.entries.insert(slot.clone(), vec![id]);
+            table.entries.insert(slot.clone(), vec![(id, None)]);
             assert_eq!(
-                table.wrong(&funcs, &aggs),
+                table.wrong(&funcs, &aggs, &none),
                 None,
                 "a slot no call goes through"
             );
             let said = table.said.entry(Some(by)).or_default();
-            said.calls.insert((slot, called.clone()));
-            let found = table.wrong(&funcs, &aggs);
+            said.calls.insert((slot.clone(), called.clone()));
+            let found = table.wrong(&funcs, &aggs, &none);
             assert_eq!(found.is_some(), wrong, "a slot: {called:?}");
+            table.entries.insert(slot, vec![(id, Some(key))]);
+            let unread = table.wrong(&funcs, &aggs, &none);
+            assert_eq!(
+                unread, None,
+                "of a table that is there for a conversion nobody makes"
+            );
+            let found = table.wrong(&funcs, &aggs, &[key].into_iter().collect());
+            assert_eq!(
+                found.is_some(),
+                wrong,
+                "of a table that is read: {called:?}"
+            );
         }
     }
 }
