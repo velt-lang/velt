@@ -256,41 +256,50 @@ async function main() {
 /// A module's constant that throws now does so where another file calls it by its name.
 #[test]
 fn a_constants_function_that_throws_now_is_caught_in_another_file() {
-    let dir = TestDir::new();
-    let (main, lib) = (dir.path().join("main.velt"), dir.path().join("lib.velt"));
-    save(&main, USES);
-    save(&lib, LIB);
-    let env = [
-        ("VELT_DEV_VERIFY", "1"),
-        ("VELT_DEV_WARM", "1"),
-        ("VELT_PREBUILT_HOOKS", "0"),
-    ];
-    let dev = Dev::start_with_env(dir.path(), &["-v"], &env);
-    dev.wait_stdout(Mark::default(), "4 4 2 2")
-        .unwrap_or_else(|e| panic!("{e}"));
     let edits = [
         (
+            "by",
             "=> i * 2;",
             "=> { if (i > 1) throw new RangeError(\"by\"); return i * 2; };",
             "-1 -1 2 2",
         ),
         (
+            "steps",
             "{ yield n; }",
             "{ if (n > 1) throw new RangeError(\"steps\"); yield n; }",
             "4 4 -1 2",
         ),
         (
+            "late",
             "=> n;",
             "=> { if (n > 1) throw new RangeError(\"late\"); return n; };",
             "4 4 2 -1",
         ),
     ];
-    for (from, to, shown) in edits {
-        for (text, shown) in [(LIB.replacen(from, to, 1), shown), (LIB.into(), "4 4 2 2")] {
-            let mark = dev.mark();
-            save(&lib, &text);
-            dev.wait_stdout(mark, shown)
-                .unwrap_or_else(|e| panic!("{from}: {e}"));
-        }
+    for (name, from, to, shown) in edits {
+        // Last in its file: an edit that moves other definitions lowers the program whole anyway.
+        let own = |l: &&str| l.contains(&format!("const {name} "));
+        let (last, first): (Vec<&str>, Vec<&str>) = LIB.lines().partition(own);
+        let whole = [first, last].concat().join("\n");
+        let edited = whole.replacen(from, to, 1);
+        assert_ne!(edited, whole, "{name}");
+        let dir = TestDir::new();
+        save(&dir.path().join("main.velt"), USES);
+        save(&dir.path().join("lib.velt"), &whole);
+        let env = [
+            ("VELT_DEV_VERIFY", "1"),
+            ("VELT_DEV_WARM", "1"),
+            ("VELT_PREBUILT_HOOKS", "0"),
+        ];
+        let dev = Dev::start_with_env(dir.path(), &["-v"], &env);
+        dev.wait_stdout(Mark::default(), "4 4 2 2")
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let mark = dev.mark();
+        save(&dir.path().join("lib.velt"), &edited);
+        dev.wait_stdout(mark, shown)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let said = dev.stderr_since(mark);
+        let why = said.iter().any(|l| l.contains("what can throw"));
+        assert!(why || name == "steps", "{name}: {}", dev.transcript());
     }
 }

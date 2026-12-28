@@ -234,7 +234,8 @@ fn what_an_any_runs_is_no_callback_of_the_program() {
 #[test]
 fn a_sort_and_a_record_throw_for_their_own_types() {
     for (view, throws) in [
-        ("w.least(some([2, 1]) as number[]);", "least"),
+        // (A getter is no part of an array: a view without a proxy behind it runs nothing.)
+        ("w.least(some([2, 1]) as number[]);", ""),
         (
             "w.counts = some({ a: 1 }) as Record<string, number>;",
             "count",
@@ -249,6 +250,9 @@ fn a_sort_and_a_record_throw_for_their_own_types() {
             assert_eq!(method_throws(&v, name), name == throws, "{name}, {view}");
         }
     }
+    let trap = "w.least(new Proxy([2, 1] as any[], { get(xs: any[], k: any): any { return fails((xs as any)[k]); } }) as any as number[]);";
+    let v = lower_src(&BESIDE.replace("VIEW", trap));
+    assert!(method_throws(&v, "least"), "{trap}");
 }
 
 /// A sort by a comparator that throws nothing keeps no note of where its elements came from.
