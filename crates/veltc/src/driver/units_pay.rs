@@ -519,12 +519,16 @@ impl Rounds {
             looked_at
         };
         match ended {
-            true => Some(Used {
-                functions,
-                by_unit,
-                executor: executor.unwrap_or(self.note.used.is_some_and(|u| u.executor)),
-                much: self.much,
-            }),
+            true => {
+                let used = Used {
+                    functions,
+                    by_unit,
+                    executor: executor.unwrap_or(self.note.used.is_some_and(|u| u.executor)),
+                    much: self.much,
+                    whole: None,
+                };
+                Some(used.after(self.note.used))
+            }
             false => self.note.used,
         }
     }

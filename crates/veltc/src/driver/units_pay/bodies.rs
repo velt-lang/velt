@@ -43,6 +43,10 @@ pub(super) struct Used {
     pub(super) executor: bool,
     /// What [`uses_much`] and [`names_much`] said of it.
     pub(super) much: (bool, bool),
+    /// Of one by the unit: how many functions the last whole one looked at, and how many the first by
+    /// the unit after it left. What a whole one would look at now is about as many more or fewer as the
+    /// unit is left ([`Used::as_whole`]).
+    pub(super) whole: Option<(usize, usize)>,
 }
 
 impl Used {
@@ -51,7 +55,8 @@ impl Used {
         let sign = |yes| if yes { '+' } else { '-' };
         let way = if self.by_unit { 'u' } else { 'w' };
         let [uses, names, executor] = [self.much.0, self.much.1, self.executor].map(sign);
-        format!("{way}{uses}{names}{executor}{}", self.functions)
+        let whole = (self.whole).map_or(String::new(), |(w, left)| format!(":{w}:{left}"));
+        format!("{way}{uses}{names}{executor}{}{whole}", self.functions)
     }
 
     pub(super) fn parse(text: &str) -> Option<Used> {
@@ -64,8 +69,15 @@ impl Used {
         let &[way, uses, names, executor] = marks.as_bytes() else {
             return None;
         };
+        let numbers = number.split(':').map(|n| n.parse().ok());
+        let (functions, whole) = match numbers.collect::<Option<Vec<usize>>>()?[..] {
+            [n] => (n, None),
+            [n, w, left] => (n, Some((w, left))),
+            _ => return None,
+        };
         Some(Used {
-            functions: number.parse().ok()?,
+            functions,
+            whole,
             by_unit: match way {
                 b'u' => true,
                 b'w' => false,
@@ -76,13 +88,36 @@ impl Used {
         })
     }
 
+    /// How many functions of std a whole check of the program would look at, as far as is known.
+    fn as_whole(&self) -> Option<usize> {
+        match (self.by_unit, self.whole) {
+            (false, _) => Some(self.functions),
+            (true, Some((whole, left))) => Some((whole + self.functions).saturating_sub(left)),
+            (true, None) => None,
+        }
+    }
+
+    /// The same of the check after `last`, of a program that has as `much` in its text: with what the
+    /// last whole one before it looked at.
+    pub(super) fn after(self, last: Option<Used>) -> Used {
+        let last = last.filter(|u| self.by_unit && u.much.0 == self.much.0);
+        let whole = last.and_then(|u| match u.by_unit {
+            true => u.whole,
+            false => Some((u.functions, self.functions)),
+        });
+        Used { whole, ..self }
+    }
+
     /// Why a build or a check alone of the program goes whole, if it does.
     pub(super) fn why_whole(&self, check_only: bool) -> Option<String> {
         let (whole, by_unit) = match check_only {
             true => FEW_FOR_CHECK,
             false => FEW_FOR_BUILD,
         };
-        let (n, few) = (self.functions, if self.by_unit { by_unit } else { whole });
+        let (n, few) = match self.as_whole().filter(|_| check_only) {
+            Some(n) => (n, whole),
+            None => (self.functions, if self.by_unit { by_unit } else { whole }),
+        };
         (n < few && !self.executor)
             .then(|| format!("its last check used {n} functions of std, fewer than {few}"))
     }
