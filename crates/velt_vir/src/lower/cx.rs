@@ -344,6 +344,8 @@ pub(super) struct Cx<'h> {
     /// The function whose instance is being built (for `nothing_clashes`).
     pub(super) cur_def: Option<DefId>,
     pub(super) why: Vec<String>,
+    /// What asked for each first.
+    pub(super) why_by: std::collections::HashMap<String, String>,
     /// The function being built.
     pub(super) cur_func: Option<FuncId>,
     /// The read mode of the function being built (`Work::Checked`, `Work::Read`).

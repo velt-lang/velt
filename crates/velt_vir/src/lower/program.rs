@@ -192,6 +192,7 @@ impl<'h> Cx<'h> {
             generated_canon: None,
             cur_def: None,
             why: vec![],
+            why_by: Default::default(),
             cur_func: None,
             cur_mode: super::LkMode::Plain,
             cur_own: false,
@@ -360,6 +361,11 @@ impl<'h> Cx<'h> {
         if self.user_site != velt_common::Span::DUMMY {
             self.fn_sites.insert(id, self.user_site);
             self.inst.outer_sites.insert(id, self.inst.site);
+        }
+        if why_on() {
+            let by = self.why.last().cloned().unwrap_or_default();
+            let w = self.why_name(&work);
+            self.why_by.entry(w).or_insert(by);
         }
         self.queue.push_back((id, work));
         if let Some(w) = shared {
@@ -818,8 +824,14 @@ impl Cx<'_> {
 
     pub(super) fn say_why(&self, what: &str, t: hir::TyId) {
         if why_on() {
-            let by = self.why.last().map_or("nothing being built", String::as_str);
-            eprintln!("why: {} {what} | {by}", self.type_name(t));
+            let mut chain = vec![];
+            let mut at = self.why.last();
+            while let Some(w) = at.filter(|w| !w.is_empty() && !chain.contains(w) && chain.len() < 14) {
+                chain.push(w);
+                at = self.why_by.get(w);
+            }
+            let by: Vec<&str> = chain.iter().map(|w| w.as_str()).collect();
+            eprintln!("why: {} {what} | {}", self.type_name(t), by.join(" <- "));
         }
     }
 }
