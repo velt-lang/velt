@@ -94,6 +94,7 @@ mod global_narrow;
 mod guard_consts;
 mod guard_views;
 mod index_keys;
+mod init_reads;
 mod inline_markers;
 mod inside;
 pub(crate) mod iter_helpers;

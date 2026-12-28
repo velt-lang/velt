@@ -29,12 +29,14 @@
 
 mod bigint_type;
 mod console_json;
+mod holds;
 mod in_code;
 mod later;
 mod perf_now;
 mod run_time_accessors;
 mod words;
 
+use holds::Holds;
 use words::Marks;
 pub(super) use words::Words;
 
@@ -71,19 +73,19 @@ pub(super) struct Said {
     scanned: usize,
     /// The files of the conditional globals one of them mentions a word of.
     files: HashSet<PathBuf>,
-    /// The marks of the modules already walked for the other globals, by file.
-    marks: std::collections::HashMap<velt_common::FileId, std::rc::Rc<Marks>>,
+    /// What the [`Words`] of the modules already walked for the other globals keep, by file.
+    marks: std::collections::HashMap<velt_common::FileId, Kept>,
 }
+
+type Kept = (std::rc::Rc<Marks>, std::rc::Rc<std::cell::OnceCell<Holds>>);
 
 impl Said {
     /// The [`Words`] of the module in `file`, whose text is `src`: its text is walked once.
     pub(super) fn words<'s>(&mut self, file: velt_common::FileId, src: &'s str) -> Words<'s> {
-        let marks = self.marks.entry(file);
-        let marks = marks.or_insert_with(|| std::rc::Rc::new(Marks::of(src)));
-        Words {
-            src,
-            marks: marks.clone(),
-        }
+        let kept = self.marks.entry(file);
+        let kept = kept.or_insert_with(|| (std::rc::Rc::new(Marks::of(src)), Default::default()));
+        let (marks, code) = kept.clone();
+        Words { src, marks, code }
     }
 
     /// The files of the conditional globals of `globals` due: their std module is loaded and a
@@ -265,10 +267,10 @@ pub(super) fn names_global(
     in_code: impl FnOnce() -> bool,
 ) -> bool {
     (words.has(name) && in_code() && (name != "performance" || perf_now::beyond_now(module)))
-        || (name == "RegExp" && words.src.contains('/') && has_regex(module))
+        || (name == "RegExp" && words.src.contains('/') && words.holds(module).regex)
         || (name == "Proxy"
             && (words.has("null") || words.has("undefined"))
-            && has_nothing_slot(module))
+            && words.holds(module).nothing_slot)
         || (name == "Proxy"
             && words.has("prototype")
             && !velt_syntax::array_prototype_reads(module).is_empty())
@@ -281,7 +283,7 @@ pub(super) fn names_global(
 /// `Proxy` of ([`run_time_accessors`]): it needs what a mention of `Proxy` loads, the global and
 /// the conditional ones.
 fn makes_proxy(words: &Words, module: &ast::Module) -> bool {
-    (words.has("get") || words.has("set")) && run_time_accessors::has_run_time_accessor(module)
+    (words.has("get") || words.has("set")) && words.holds(module).run_time_accessor
 }
 
 /// Whether module `module` (its source's `words`) needs global `name` for code the compiler
@@ -367,55 +369,6 @@ fn has_this_fn(module: &ast::Module) -> bool {
                 && sig.generics.is_empty()
                 && !sig.is_async
                 && !sig.is_generator;
-        }
-    }
-    let mut find = Find(false);
-    visit::walk_module(module, &mut find);
-    find.0
-}
-
-/// Whether `module` asserts a literal `null` or `undefined` non-null (`null!`) or casts one to a
-/// type written without a nothing (`null as any`, `null as Foo`; not `null as Foo | null`).
-fn has_nothing_slot(module: &ast::Module) -> bool {
-    fn nothing(e: &ast::Expr) -> bool {
-        match &e.kind {
-            ast::ExprKind::Paren(inner) => nothing(inner),
-            ast::ExprKind::Lit(ast::Lit::Null | ast::Lit::Undefined) => true,
-            _ => false,
-        }
-    }
-    fn names_nothing(t: &ast::TypeExpr) -> bool {
-        match &t.kind {
-            ast::TypeExprKind::Union(parts) => parts.iter().any(names_nothing),
-            ast::TypeExprKind::Null | ast::TypeExprKind::Undefined => true,
-            _ => false,
-        }
-    }
-    struct Find(bool);
-    impl<'a> Visit<'a> for Find {
-        fn expr(&mut self, e: &'a ast::Expr) {
-            match &e.kind {
-                ast::ExprKind::NonNull(inner) => self.0 |= nothing(inner),
-                ast::ExprKind::Cast { expr, ty } => self.0 |= nothing(expr) && !names_nothing(ty),
-                _ => {}
-            }
-        }
-    }
-    let mut find = Find(false);
-    visit::walk_module(module, &mut find);
-    find.0
-}
-
-/// Whether `module` holds a `new RegExp(…)` (what the parser makes of a regex literal).
-fn has_regex(module: &ast::Module) -> bool {
-    struct Find(bool);
-    impl<'a> Visit<'a> for Find {
-        fn expr(&mut self, e: &'a ast::Expr) {
-            if let ast::ExprKind::New { class, .. } = &e.kind {
-                if let ast::TypeExprKind::Named { path, .. } = &class.kind {
-                    self.0 |= matches!(path.as_slice(), [id] if id.name == "RegExp");
-                }
-            }
         }
     }
     let mut find = Find(false);

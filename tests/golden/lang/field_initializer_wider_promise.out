@@ -1,0 +1,14 @@
+2,4,6 1,2,3 3
+3 3 3 undefined 3
+3 3 3
+3 3 a
+RangeError: no
+RangeError: no [ 3, 3 ]
+3 null 3 s
+3 3 3 undefined 3
+3 3 3
+3 3 b
+RangeError: no
+RangeError: no [ 3, 3 ]
+3 null 3 s
+3 true 3

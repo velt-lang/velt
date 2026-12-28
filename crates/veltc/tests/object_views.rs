@@ -467,6 +467,36 @@ count(\"a\");
 console.log(f.p, make(1), make(2), other.q, m.p, l.p);
 ";
 
+/// An object that got a field through one cast is copied by a later one, whose fields are only read.
+const GOT_A_FIELD: &str = "type Opt = { q: number; p?: number };
+type Req = { p: number; s?: number };
+function sum(n: number): number {
+  const o: any = { q: n };
+  (o as Opt).p = n + 1;
+  const m = o as Req;
+  LATER
+  return m.p + (m.s ?? 0);
+}
+console.log(sum(1), sum(2));
+";
+
+/// A later cast of an object that got its field elsewhere is a view only where the program may tell it from a
+/// copy: by a write after it to either that the other shows (#7757).
+#[test]
+fn a_later_cast_is_a_view_only_where_a_write_may_follow() {
+    // What a view's object of type `Req` is shared with, as an `any`.
+    let shared = "_Gdynshare_57_7b_20p_3a_20f64_3b_20s_3f";
+    for (later, view) in [
+        ("", false),
+        ("m.p = 9;", false),
+        ("(o as Opt).p = 9;", true),
+        ("m.p = 9; n = (o as Opt).p ?? 0;", true),
+    ] {
+        let vir = vir_of_source("later", &GOT_A_FIELD.replace("LATER", later), true);
+        assert_eq!(vir.contains(shared), view, "written later: `{later}`");
+    }
+}
+
 /// Uses of a view and of dynamic values beside it: its fields, its keys, `in`, `delete` and JSON.
 const ALONE: &str = "interface A { p: number; q?: string; r: number }
 interface B { p: number; q?: string }

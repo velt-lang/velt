@@ -265,6 +265,8 @@ mod literal_receiver;
 mod literal_reserved_keys;
 mod literal_this;
 mod literal_this_result;
+pub(crate) mod own_facts;
+mod plain_values;
 mod protected;
 mod species;
 mod timer_task;
@@ -359,7 +361,7 @@ mod promise_union;
 mod prop_values;
 pub(crate) mod proxy;
 mod proxy_call;
-pub(in crate::body) mod proxy_field_errors;
+pub(crate) mod proxy_field_errors;
 pub(crate) mod proxy_method_values;
 mod proxy_record_errors;
 mod proxy_refusals;
@@ -513,24 +515,16 @@ impl FnCx<'_, '_> {
         let h = self.missing_in_call(e, h);
         let h = self.missing_json(e, h);
         let made = node.map(|node| self.any_node_end(e.span, node));
-        // A value typed by error-set variables (a rejection reason): its set must be known
-        // (`throws::var_known`).
-        self.cx.value_typed_by_vars(h.ty);
-        // A check by units: std's traps as this round's seeds give them (`seeded_trap_value`).
-        let h = self.seeded_trap_value(h);
+        let plain = self.is_everyday(h.ty);
+        let h = if plain { h } else { self.found_typed(h) };
         let temps = std::mem::replace(&mut self.call_temps, outer);
         let h = self.with_lets(temps, h);
         // `s.add(x)`: the receiver it hands back, read as `want` says (`hand_back`).
         let h = self.hand_back_want(h, want);
-        // An `f32` that the body joins with a number (`number_reads`).
-        let h = self.read_as_number(h, e.span);
-        // An integer from the standard library is a number in user code (`numbers`).
-        let h = self.std_number(h);
-        // An `any | null` (a generic `T | undefined` with `T = any`: `Map.get`, `find`, an
-        // optional field) is an `any` in user code, as in TypeScript.
-        let h = self.collapse_dynamic_option(h);
-        // A generic union holding `null` / `undefined` through a member, in its written form.
-        let h = self.flatten_hidden_nothings(h);
+        let h = match plain {
+            true => h,
+            false => self.read_as_typed(h, e.span),
+        };
         // A string a test found to be an enum's member, where one is wanted (`enum_values`).
         let h = self.tested_enum(e, h, exp);
         // The operand of a reflective operation sees a class instance brand's class.
@@ -561,7 +555,13 @@ impl FnCx<'_, '_> {
 
     fn expr_kind(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
         use ast::ExprKind as A;
-        let span = e.span;
+        // A name, a literal or `this`, more than half of all: it has no operand to note.
+        if matches!(e.kind, A::Ident(_) | A::Lit(_) | A::This) {
+            return match self.literal_typed(e, exp) {
+                Some(h) => h,
+                None => self.expr_by_kind(e, exp, want),
+            };
+        }
         self.keep_tested_casts(e);
         self.note_key_uses(e, exp);
         if let Some(h) = self.literal_typed(e, exp) {
@@ -592,9 +592,15 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.short_circuit(e, exp, want) {
             return h;
         }
-        if let Some(h) = self.per_branch_expr(e, span) {
+        if let Some(h) = self.per_branch_expr(e, e.span) {
             return h;
         }
+        self.expr_by_kind(e, exp, want)
+    }
+
+    fn expr_by_kind(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
+        use ast::ExprKind as A;
+        let span = e.span;
         match &e.kind {
             A::Lit(l) => self.lit(l, exp, span, false),
             A::Template { quasis, exprs } => self.template(quasis, exprs, span),

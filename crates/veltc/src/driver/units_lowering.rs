@@ -64,14 +64,34 @@ pub(super) fn whole_again(
 ///
 /// A build by units lowers what a check by units checks (`all_std`). With a unit on disk a debug
 /// build calls what std's prebuilt objects define (`velt_sema::entries`); one that every build is
-/// asked for compiles std with the program. A source generator's host is built apart, as a check by
-/// units builds it.
+/// asked for compiles std with the program.
 pub(super) fn load(
     sess: &mut Session,
     opts: &BuildOptions,
+    dest: VirFor,
     scope: &mut CheckScope,
 ) -> Result<velt_loader::Loaded, BuildError> {
-    if sess.generator_build || !(all_std::by_units() || all_std::auto(opts.release)) {
+    if sess.generator_build {
+        // The executable host always brings the generator protocol, even when its short
+        // root has none of the signs of a large build in `units_pay`. Use a prepared unit
+        // directly, with the usual whole-program fallback. Never make one inside a check.
+        // Std's own virtual host is an extra std module the unit doesn't contain. The
+        // JIT host and the separate worlds that make prebuilt objects stay whole too.
+        if dest == VirFor::Link
+            && all_std::auto(opts.release)
+            && opts
+                .input
+                .parent()
+                .zip(velt_loader::std_root())
+                .is_some_and(|(dir, std)| !velt_loader::in_std(dir, &std))
+        {
+            // `check_generator_host` must see every call in the VIR to check purity.
+            scope.prebuilt = false;
+            *scope = all_std::auto_units(scope.clone());
+        }
+        return super::load_stage(sess, opts, scope);
+    }
+    if !(all_std::by_units() || all_std::auto(opts.release)) {
         return super::load_stage(sess, opts, scope);
     }
     if all_std::by_units() {

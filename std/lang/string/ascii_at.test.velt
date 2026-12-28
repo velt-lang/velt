@@ -1,0 +1,51 @@
+// velt/lang/string (internal): white-box tests of ascii_at.velt, run by `velt test std/`.
+import { describe, expect, it } from "velt/test";
+import { asciiAt, holdsAscii } from "velt/lang/string/ascii_at";
+
+const COLON: u8 = 58;
+
+describe("asciiAt", () => {
+  it("gives the first one from a byte on, and the end where there is none", () => {
+    expect(asciiAt("a:b:c", COLON)).toBe(1);
+    expect(asciiAt("a:b:c", COLON, 1)).toBe(1);
+    expect(asciiAt("a:b:c", COLON, 2)).toBe(3);
+    expect(asciiAt("a:b:c", COLON, 4)).toBe(5);
+    expect(asciiAt("abc:", COLON)).toBe(3);
+    expect(asciiAt("abc", COLON)).toBe(3);
+    expect(asciiAt("", COLON)).toBe(0);
+    // Past the end is the end.
+    expect(asciiAt("", COLON, 1)).toBe(0);
+    expect(asciiAt("a:", COLON, 7)).toBe(2);
+  });
+
+  it("finds it at each place of a text of several sixteens", () => {
+    for (let n = 0; n < 50; n++) {
+      for (let at = 0; at < n; at++) {
+        const text = `${"a".repeat(at)}:${"b".repeat(n - at - 1)}`;
+        expect(asciiAt(text, COLON)).toBe(at as u64);
+        expect(asciiAt(text, COLON, at as u64)).toBe(at as u64);
+        expect(asciiAt(text, COLON, (at + 1) as u64)).toBe(n as u64);
+      }
+      expect(asciiAt("a".repeat(n), COLON)).toBe(n as u64);
+    }
+  });
+
+  it("counts bytes, and takes none of another character's for one", () => {
+    expect(asciiAt("é漢😀:x", COLON)).toBe(9);
+    // U+043A and U+3A3A have 3A in their number, and none in their bytes.
+    expect(asciiAt("к㨺", COLON)).toBe(5);
+    expect(asciiAt(`${String.fromCharCode(0xd83a)}:`, COLON)).toBe(3);
+  });
+});
+
+describe("holdsAscii", () => {
+  it("finds a 0 at the start, in the middle and at the end", () => {
+    expect(holdsAscii("\0ab", 0)).toBe(true);
+    expect(holdsAscii("a\0b", 0)).toBe(true);
+    expect(holdsAscii("ab\0", 0)).toBe(true);
+    expect(holdsAscii("a path longer than what a string holds in itself\0", 0)).toBe(true);
+    expect(holdsAscii("a path longer than what a string holds in itself", 0)).toBe(false);
+    expect(holdsAscii("é", 0)).toBe(false);
+    expect(holdsAscii("", 0)).toBe(false);
+  });
+});

@@ -3,6 +3,12 @@
 // `root`, `exe`, `fd`, `map_files`), whose open could reach a file system that waits (a network
 // one), and not `/proc/kmsg`, whose read waits for the kernel's next message.
 
+import { strByteLen } from "velt/lang/intrinsics";
+import { asciiAt } from "velt/lang/string/ascii_at";
+import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
+
+const SLASH: u8 = 47;
+
 /** Whether `path` names a file under /proc/ or /sys/ without going through a link out of them. */
 export function kernelPath(path: string): bool {
   if (!path.startsWith("/proc/") && !path.startsWith("/sys/")) {
@@ -11,17 +17,28 @@ export function kernelPath(path: string): bool {
   if (path == "/proc/kmsg") {
     return false;
   }
-  for (const part of path.split("/")) {
-    if (
-      part == ".." ||
-      part == "cwd" ||
-      part == "root" ||
-      part == "exe" ||
-      part == "fd" ||
-      part == "map_files"
-    ) {
+  const end = strByteLen(path) as u64;
+  let from: u64 = 0;
+  while (true) {
+    const to = asciiAt(path, SLASH, from);
+    if (leavesKernel(byteSlice(path, from, to, UNCOUNTED))) {
       return false;
     }
+    if (to === end) {
+      return true;
+    }
+    from = to + 1;
   }
-  return true;
+}
+
+/** Whether `part` of a path is a link out of /proc, or the way up. */
+function leavesKernel(part: string): bool {
+  return (
+    part == ".." ||
+    part == "cwd" ||
+    part == "root" ||
+    part == "exe" ||
+    part == "fd" ||
+    part == "map_files"
+  );
 }

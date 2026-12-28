@@ -1,0 +1,71 @@
+// check: no leaks
+// An object pattern inside another pattern or in a `for...of`, of a union in which one member has the
+// name as a getter, or of a class with one: the getter is called. What Node prints.
+class C {
+  constructor(readonly d: number) {}
+  get o(): string {
+    return "c" + this.d;
+  }
+}
+
+function f(d: number) {
+  if (d === 0) {
+    return { o: "plain", n: 0 };
+  }
+  return {
+    get o() {
+      return "got" + d;
+    },
+    n: d,
+  };
+}
+
+function g(d: number) {
+  if (d === 0) {
+    return { o: "plain" };
+  }
+  return { n: d };
+}
+
+const arr = [f(0), f(1)];
+const [{ o: p }, { o: q, n }] = arr;
+console.log(p, q, n);
+const [{ o: c0 }] = [new C(7)];
+console.log(c0);
+const { in: { o: deep } } = { in: f(2) };
+console.log(deep);
+for (const { o } of arr) {
+  console.log(o);
+}
+for (const [i, { o }] of arr.entries()) {
+  console.log(i, o);
+}
+const [, { o: h = "dflt" }] = [g(0), g(1)];
+console.log(h);
+const pair: [number, ReturnType<typeof f>] = [1, f(3)];
+const [one, { o: two }] = pair;
+console.log(one, two);
+console.log(arr.map(({ o }) => o).join());
+
+class Obj {
+  constructor(readonly d: number) {}
+  get list(): string[] {
+    return ["a" + this.d];
+  }
+  own = [7];
+}
+
+const objs = [new Obj(1), new Obj(2)];
+const [{ list: l1, own: o1 }, { list: l2 }] = objs;
+l1.push("x");
+o1.push(9);
+console.log(l1.join(), l2.join(), objs[0].own.join(), objs[0].list.join());
+for (const { list, own } of objs) {
+  own.push(0);
+  console.log(list.length, own.join());
+}
+for (const [k, { list }] of new Map([["m", new Obj(3)]])) {
+  console.log(k, list[0]);
+}
+const { a: { list: nested } } = { a: new Obj(4) };
+console.log(nested[0]);

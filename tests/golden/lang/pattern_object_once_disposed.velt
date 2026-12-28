@@ -1,0 +1,89 @@
+// check: no leaks
+// A pattern keeps the object it takes apart when a getter puts another one in the variable: the old
+// one's `[Symbol.dispose]` runs once, after its last use. (Node runs none here: nothing is `using`.)
+class C {
+  constructor(readonly n: number, public b: string) {}
+  get a(): number {
+    cur = new C(9, "new");
+    return this.n;
+  }
+  [Symbol.dispose](): void {
+    if (this.b !== "") {
+      console.log("end of", this.b);
+    }
+  }
+}
+
+let cur = new C(1, "old");
+
+function apart(): void {
+  const { a, b } = cur;
+  console.log(a, b, cur.b);
+}
+
+apart();
+{
+  using held = new C(5, "used");
+  const { a, b } = held;
+  console.log(a, b, held.b);
+}
+console.log("last");
+
+// A union of two such classes, and an interface's value.
+class D implements Seen {
+  constructor(readonly n: number, public b: string) {}
+  get a(): number {
+    either = new D(8, "new d");
+    seen = new D(7, "new seen");
+    return this.n;
+  }
+  more(): void {}
+  [Symbol.dispose](): void {
+    if (this.b !== "") {
+      console.log("end of", this.b);
+    }
+  }
+}
+
+class E implements Seen {
+  constructor(readonly n: number, public b: string) {}
+  get a(): number {
+    either = new E(6, "new e");
+    return this.n;
+  }
+  more(): void {}
+  [Symbol.dispose](): void {
+    if (this.b !== "") {
+      console.log("end of", this.b);
+    }
+  }
+}
+
+interface Seen {
+  readonly a: number;
+  b: string;
+  more(): void;
+}
+
+let seen: Seen = new E(0, "none");
+let either: D | E = new D(1, "old d");
+
+function union(): void {
+  const { a, b } = either;
+  console.log(a, b, either.b);
+}
+
+function through(): void {
+  seen = new E(2, "old seen");
+  const { a, b } = seen;
+  console.log(a, b, seen.b);
+}
+
+union();
+union();
+through();
+// What the variables hold ends without a word.
+cur.b = "";
+either.b = "";
+seen.b = "";
+console.log("done");
