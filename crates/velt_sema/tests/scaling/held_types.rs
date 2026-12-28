@@ -4,7 +4,7 @@
 //! thousands of types more than 15 minutes.
 
 use super::common::programs::load_src;
-use super::{assert_linear_counted, check_work, serial};
+use super::{assert_linear_counted, check_work, counted_work, serial};
 
 /// `n` object types, each holding the one before, all of them converted to `any`, and `n` casts of
 /// an `any` to types of their own that hold each other the same way.
@@ -243,4 +243,39 @@ fn what_values_made_dynamic_hold_is_walked_once_for_all_spreads() {
     let program = |n| load_src(&spreads_beside_any(n));
     let counts = ["held_types", "related"];
     assert_linear_counted(&[50, 100, 200], program, counts, steps, 1.5);
+}
+
+/// `n` interfaces, each implemented by a class of its own and held by another that is printed.
+fn holders(n: usize) -> String {
+    let mut out = String::new();
+    for i in 0..n {
+        out += &format!(
+            "interface Rule{i} {{ apply(n: number): number }}\n\
+             class Fixed{i} implements Rule{i} {{\n  constructor(public by: number) {{}}\n  \
+             apply(n: number): number {{ return n + this.by; }}\n}}\n\
+             class Price{i} {{\n  constructor(public rule: Rule{i}) {{}}\n}}\n"
+        );
+    }
+    out += "function main() {\n";
+    for i in 0..n {
+        out += &format!(
+            "  const any{i}: any = new Fixed{i}({i});\n  console.log(any{i}, new Price{i}(new Fixed{i}({i})));\n"
+        );
+    }
+    out + "}\n"
+}
+
+/// What a printed interface value may hold, asked to tell whether a printed object may hold itself
+/// (`velt_sema` `body/lazy_std/live_circular.rs`): for each interface, every type put into an `any`
+/// was compared with every implementation of the program.
+#[test]
+fn what_an_interface_holds_is_looked_up() {
+    let steps = || [check_work().printed_steps];
+    let load = |n| load_src(&holders(n));
+    assert_linear_counted(&[20, 40, 80], load, ["steps"], steps, 1.5);
+    let _serial = serial();
+    assert!(
+        counted_work(&load(20), &steps)[0] >= 20,
+        "nothing is looked up"
+    );
 }
