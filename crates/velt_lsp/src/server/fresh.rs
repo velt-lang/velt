@@ -164,17 +164,15 @@ impl Server<'_> {
 /// May the program of `analysis` have read the file at `path`? The same file may be written in two ways.
 pub(super) fn may_read(analysis: &Analysis, path: &Path) -> bool {
     let name = |p: &Path| p.file_name().map(|n| n.to_ascii_lowercase());
-    let named = name(path);
-    let mut real = None;
+    // A link may have another name than its file.
+    let real = resolved(path);
+    let names = [name(path), real.as_deref().and_then(name)];
     !analysis.loaded_whole
         || analysis.sm.files().any(|(_, f)| {
             // (The names first: few files have the same.)
             f.path == path
-                || name(&f.path) == named
-                    && match (
-                        real.get_or_insert_with(|| resolved(path)),
-                        resolved(&f.path),
-                    ) {
+                || names.contains(&name(&f.path))
+                    && match (&real, resolved(&f.path)) {
                         (Some(a), Some(b)) => *a == b,
                         _ => true,
                     }
@@ -197,5 +195,27 @@ pub(super) fn beside_disk(path: &Path, text: &str) -> Option<What> {
     match std::fs::read_to_string(path) {
         Ok(on_disk) => (on_disk != text).then_some(What::Text),
         Err(_) => Some(What::Existence),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A change is told of by the link's name, and the program read the file it leads to.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_the_file_it_leads_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| dir.path().join(name);
+        for name in ["dep.velt", "other.velt"] {
+            std::fs::write(file(name), "").unwrap();
+        }
+        std::os::unix::fs::symlink(file("dep.velt"), file("alias.velt")).unwrap();
+        let mut analysis = analysis::parsed(&file("dep.velt"), "");
+        analysis.loaded_whole = true;
+        assert!(may_read(&analysis, &file("alias.velt")));
+        assert!(may_read(&analysis, &file("dep.velt")));
+        assert!(!may_read(&analysis, &file("other.velt")));
     }
 }
