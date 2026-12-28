@@ -486,8 +486,8 @@ impl Ctx<'_> {
             // An optional field can be deleted, unlike one that is always there and may hold
             // `undefined`; of one the object lacks (`None`) a `delete` does nothing.
             let optional = held.iter().find(|f| f.0 == *name).map(|f| f.2);
-            let told = record.is_none() && self.tag_of(to, name, *have);
-            let tag = told && matches!(fit, Fit::Checked(None) | Fit::Wide(_));
+            let told = self.tag_of(to, name, *have);
+            let tag = told && record.is_none() && matches!(fit, Fit::Checked(None) | Fit::Wide(_));
             for w in uses.writes_of(name) {
                 let here = match w.at {
                     None => true,
@@ -541,7 +541,6 @@ impl Ctx<'_> {
             let takes_all = matches!(fit, Fit::Present)
                 || matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
             let through_any = uses.dynamic.iter().any(|n| hit(n));
-            // A record takes it by its own check.
             if told && (uses.names(name) || self.has_getter(from, name)) {
                 known.tested.note((from, to), name);
             }

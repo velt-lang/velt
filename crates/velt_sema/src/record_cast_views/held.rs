@@ -57,6 +57,9 @@ struct Sites<'a, 'm> {
     changed: FxHashSet<Var>,
     /// Where the program puts a value into one through an `any` (`raw.name = "b"`).
     sets: Vec<(Var, Span)>,
+    /// The variables given what another holds, or a member of it, with that one: of the program's
+    /// (`const q = raw.item`), of a cast to a union, which tests its value first, and of a closure.
+    given: FxHashMap<Var, Var>,
     loops: Vec<(DefId, Span)>,
     /// The casts of what such a variable holds, or of a part of it, by the span of the value; the
     /// variables the results are given to, and the writes to a field of one.
@@ -174,6 +177,15 @@ impl Sites<'_, '_> {
         self.sets.iter().any(|s| s.0 == v && after(s.1)) || self.set_within(v)
     }
 
+    /// The variable whose value, or a member of it, `v` was given.
+    fn first_name(&self, v: Var) -> Var {
+        let (mut v, mut hops) = (v, 0);
+        while let (Some(&of), true) = (self.given.get(&v), hops < 64) {
+            (v, hops) = (of, hops + 1);
+        }
+        v
+    }
+
     /// Does a closure put a value into what `v` holds?
     fn set_within(&self, v: Var) -> bool {
         (self.captured.get(&v).into_iter().flatten())
@@ -223,6 +235,10 @@ impl Visit for Sites<'_, '_> {
                 }
             }
             self.results.extend(cast_at(init).map(|c| (at, c)));
+            if self.cx.dynamic(init.ty).is_some() {
+                let of = looks::path(self.cx, init).map(|(l, ..)| (at, (self.f, l)));
+                self.given.extend(of);
+            }
         }
         if matches!(s.kind, S::While { .. } | S::ForOf { .. }) {
             self.loops.push((self.f, s.span));
@@ -241,6 +257,7 @@ impl Visit for Sites<'_, '_> {
                     *self.named.entry((self.f, k.outer)).or_default() += 1;
                     let inner = self.captured.entry((self.f, k.outer)).or_default();
                     inner.push((*c, k.inner));
+                    self.given.insert((*c, k.inner), (self.f, k.outer));
                 }
             }
         }
@@ -371,12 +388,21 @@ impl Ctx<'_> {
     }
 
     /// The types of the casts of a variable into whose value the program puts one after it, through
-    /// the `any`.
+    /// the `any` of that name or another.
     fn set_casts(&self) -> FxHashSet<TyId> {
         let sites = self.dynamic_casts();
-        (sites.of.iter())
-            .filter(|(at, (v, ..))| sites.set_after(*v, **at))
-            .map(|(_, of)| of.2)
+        let mut names: FxHashMap<Var, Vec<Var>> = FxHashMap::default();
+        for &v in sites.given.keys() {
+            names.entry(sites.first_name(v)).or_default().push(v);
+        }
+        let set = |v: Var, at: Span| {
+            let first = sites.first_name(v);
+            let mut others = names.get(&first).into_iter().flatten();
+            sites.set_after(first, at) || others.any(|&v| sites.set_after(v, at))
+        };
+        (sites.casts.iter())
+            .filter(|(at, ..)| sites.of.get(at).is_some_and(|(v, ..)| set(*v, *at)))
+            .map(|c| c.1)
             .collect()
     }
 
@@ -518,6 +544,7 @@ impl Ctx<'_> {
             captured: FxHashMap::default(),
             changed: FxHashSet::default(),
             sets: vec![],
+            given: FxHashMap::default(),
             loops: vec![],
             of: FxHashMap::default(),
             results: FxHashMap::default(),
