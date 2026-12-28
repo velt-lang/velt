@@ -243,23 +243,7 @@ mod tests {
         let (jobs, held) = crossbeam_channel::unbounded();
         let (_done, results) = crossbeam_channel::unbounded();
         let loader = Generator(AtomicBool::new(false));
-        let mut server = Server {
-            connection: &connection,
-            loader: &loader,
-            docs: Default::default(),
-            analyses: Default::default(),
-            pending: HashMap::new(),
-            roots: vec![],
-            sent_tokens: HashMap::new(),
-            next_result_id: 0,
-            disk_symbols: Default::default(),
-            registry: Default::default(),
-            checks: Checks::new(jobs, results),
-            shown: HashMap::new(),
-            imports: Default::default(),
-            run_lenses: false,
-            slow: Default::default(),
-        };
+        let mut server = Server::for_tests(&connection, &loader, Checks::new(jobs, results));
         let path = std::env::temp_dir().join("old_generator.velt");
         let uri = Url::from_file_path(&path).unwrap();
         let text = "function main() {}";

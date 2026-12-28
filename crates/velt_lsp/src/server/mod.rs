@@ -422,3 +422,31 @@ impl Server<'_> {
         }
     }
 }
+
+#[cfg(test)]
+impl<'a> Server<'a> {
+    /// A server whose checks the test makes itself.
+    fn for_tests(
+        connection: &'a Connection,
+        loader: &'a dyn ProgramLoader,
+        checks: Checks,
+    ) -> Server<'a> {
+        Server {
+            connection,
+            loader,
+            docs: Default::default(),
+            analyses: Default::default(),
+            pending: HashMap::new(),
+            roots: vec![],
+            sent_tokens: HashMap::new(),
+            next_result_id: 0,
+            disk_symbols: Default::default(),
+            registry: Default::default(),
+            checks,
+            shown: HashMap::new(),
+            imports: Default::default(),
+            run_lenses: false,
+            slow: Default::default(),
+        }
+    }
+}

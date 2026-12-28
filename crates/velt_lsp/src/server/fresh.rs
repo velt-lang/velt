@@ -134,7 +134,7 @@ impl Server<'_> {
                 // It didn't find something, which may be this.
                 Some(a) => what == What::Existence || !a.loaded_cleanly || reads(&a.sm, path),
                 // What the check that runs, or is to come, reads isn't known.
-                None => true,
+                None => what == What::Existence || !self.looks_later(&uri, path),
             };
             if may {
                 let latest = self.analyses.latest;
@@ -163,7 +163,7 @@ impl Server<'_> {
 }
 
 /// Did a program read the file at `path`? By its name alone: the same file may be written in two ways.
-fn reads(sm: &SourceMap, path: &Path) -> bool {
+pub(super) fn reads(sm: &SourceMap, path: &Path) -> bool {
     let name = path.file_name();
     sm.files().any(|(_, f)| f.path.file_name() == name)
 }

@@ -2,9 +2,12 @@
 //! one runs: a newer text's grammar errors are said at once ([`super::marks`]), and what needs no
 //! check is answered. A request that needs the document's check waits for it here. A check of files that
 //! have changed since is told to stop (`velt_common::give_up`), so the newer text doesn't wait for it.
+//! What a check reads is known when it has ended: a change that only may matter to it stops it once and
+//! not where a request waits, so that a file that changes all the time doesn't keep it from its end. It
+//! is looked at then whether it read that file.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender};
@@ -16,6 +19,7 @@ use lsp_types::Url;
 use velt_common::give_up::{self, Token};
 use velt_common::ice::caught;
 
+use super::fresh::reads;
 use super::marks::Change;
 use super::Server;
 use crate::analysis::{self, Analysis};
@@ -57,6 +61,8 @@ struct Running {
     uri: Url,
     seen: u64,
     stop: Token,
+    /// Files that changed since and that it may have read.
+    unsure: Vec<PathBuf>,
 }
 
 /// The server's end of the checks' thread.
@@ -67,6 +73,8 @@ pub(super) struct Checks {
     /// Requests that wait for the check of a document, in their order.
     waiting: Vec<(Url, Request)>,
     pub(super) packages_changed: bool,
+    /// Documents whose check was stopped by a change that only may have mattered to it.
+    stopped: HashSet<Url>,
 }
 
 /// The checks' thread: checks what comes until the server is gone.
@@ -103,6 +111,7 @@ impl Checks {
             running: None,
             waiting: vec![],
             packages_changed: false,
+            stopped: HashSet::new(),
         }
     }
 
@@ -167,7 +176,12 @@ impl Server<'_> {
             };
             let (seen, stop) = (job.seen, job.stop.clone());
             if self.checks.jobs.send(job).is_ok() {
-                self.checks.running = Some(Running { uri, seen, stop });
+                self.checks.running = Some(Running {
+                    uri,
+                    seen,
+                    stop,
+                    unsure: vec![],
+                });
             }
         }
     }
@@ -175,17 +189,31 @@ impl Server<'_> {
     /// A check ended: says what it found, if the text is still the document's, and answers who waited
     /// for it.
     pub(super) fn finish_check(&mut self, checked: Checked) {
-        self.checks.running = None;
+        let run = self.checks.running.take();
         let Checked {
             uri,
             edition,
             seen,
             found,
         } = checked;
-        if matches!(found, Found::GivenUp) {
-            // Who told it to stop had the document put back among those to check.
+        let unsure = run.map_or(vec![], |r| r.unsure);
+        let read_older = match &found {
+            Found::Analysis(a) => {
+                !unsure.is_empty() && (!a.loaded_cleanly || unsure.iter().any(|p| reads(&a.sm, p)))
+            }
+            Found::Crash => false,
+            Found::GivenUp => true,
+        };
+        if read_older || !self.analyses.is_fresh(&uri, seen) {
+            // Of files as they were: nothing is said of it, and its document is checked again.
+            if self.docs.get(&uri).is_some() {
+                self.pending.entry(uri).or_insert_with(Instant::now);
+            }
             return self.start_check();
         }
+        self.checks.stopped.remove(&uri);
+        // None of the changes since matters to it.
+        let seen = self.analyses.latest();
         let doc = self.docs.get(&uri).filter(|d| d.edition == edition);
         if let Some(version) = doc.map(|d| d.version) {
             match found {
@@ -203,9 +231,7 @@ impl Server<'_> {
                     eprintln!("velt-lsp: internal error while analyzing {uri}");
                 }
             }
-            // Not where another file changed meanwhile that it may read, and it is to be checked again: it
-            // is shown as it is till then, but an answer is of the files as they are.
-            if self.analyses.is_fresh(&uri, seen) && !self.pending.contains_key(&uri) {
+            if !self.pending.contains_key(&uri) {
                 self.answer_waiting(&uri);
             }
         }
@@ -266,8 +292,23 @@ impl Server<'_> {
             .end_unless(|uri, seen| self.analyses.is_fresh(uri, seen));
     }
 
+    /// The file at `path` has another text, which may matter to `uri`, whose check runs: is that to be
+    /// looked at when the check ends, instead of stopping it?
+    pub(super) fn looks_later(&mut self, uri: &Url, path: &Path) -> bool {
+        if !self.is_being_checked(uri) {
+            return false;
+        }
+        let waited = self.checks.waiting.iter().any(|(u, _)| u == uri);
+        let later = waited || !self.checks.stopped.insert(uri.clone());
+        if let Some(r) = self.checks.running.as_mut().filter(|_| later) {
+            r.unsure.push(path.to_path_buf());
+        }
+        later
+    }
+
     /// `uri` was closed: nobody asks what a check of it finds.
-    pub(super) fn end_check_of(&self, uri: &Url) {
+    pub(super) fn end_check_of(&mut self, uri: &Url) {
+        self.checks.stopped.remove(uri);
         if self.checks.of().is_some_and(|(u, _)| u == uri) {
             self.checks.give_up();
         }
@@ -323,4 +364,74 @@ impl Server<'_> {
 
 fn is_manifest(uri: &Url) -> bool {
     manifest::is_manifest(&documents::uri_to_path(uri))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use lsp_server::{Connection, Notification};
+    use serde_json::json;
+    use velt_common::{Diagnostic, Diagnostics, SourceMap, Span};
+
+    use super::*;
+    use crate::LoadedProgram;
+
+    struct NoLoader;
+
+    impl ProgramLoader for NoLoader {
+        fn load(
+            &self,
+            _: &Path,
+            _: &HashMap<PathBuf, String>,
+            _: &mut SourceMap,
+            _: &mut Diagnostics,
+        ) -> Result<LoadedProgram, String> {
+            unreachable!("the test makes the checks")
+        }
+    }
+
+    /// A check may have passed its last place to stop when a file it read changes.
+    #[test]
+    fn a_check_that_ended_before_it_heard_is_not_shown() {
+        let (connection, client) = Connection::memory();
+        let (jobs, held) = crossbeam_channel::unbounded();
+        let (_done, results) = crossbeam_channel::unbounded();
+        let mut server = Server::for_tests(&connection, &NoLoader, Checks::new(jobs, results));
+        let path = std::env::temp_dir().join("late_stop.velt");
+        let uri = Url::from_file_path(&path).unwrap();
+        let text = "function main() {}";
+        server.docs.open(uri.clone(), text.into(), 1);
+        server.pending.insert(uri.clone(), Instant::now());
+        server.start_check();
+        let job: Job = held.try_recv().unwrap();
+        let ended = |job: Job| {
+            let mut analysis = analysis::parsed(&path, text);
+            let span = Span::new(analysis.file(), 0, 8);
+            analysis
+                .diagnostics
+                .push(Diagnostic::error("of then", span));
+            Checked {
+                uri: job.uri,
+                edition: job.edition,
+                seen: job.seen,
+                found: Found::Analysis(analysis.into()),
+            }
+        };
+        let checked = ended(job);
+        // A file that wasn't there is now.
+        let made = Url::from_file_path(std::env::temp_dir().join("late_made.velt")).unwrap();
+        let params = json!({ "changes": [{ "uri": made, "type": 1 }] });
+        let method = "workspace/didChangeWatchedFiles";
+        server.notification(Notification::new(method.into(), params));
+        server.finish_check(checked);
+        assert!(client.receiver.try_recv().is_err(), "it was shown");
+        assert!(server.analyses.fresh(&uri).is_none());
+        // It is checked again, and that is shown.
+        server.pending.insert(uri.clone(), Instant::now());
+        server.start_check();
+        server.finish_check(ended(held.try_recv().unwrap()));
+        assert!(client.receiver.try_recv().is_ok());
+        assert!(server.analyses.fresh(&uri).is_some());
+    }
 }
