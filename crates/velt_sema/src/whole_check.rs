@@ -569,7 +569,10 @@ fn check_renaming(
     let kept = (kept::wanted(input) && order.is_none()).then(|| kept::detach(cx.clone()));
     let checked = (modules.as_ptr(), modules.len());
     let wanted = class_views::wanted(&cx);
-    let (program, diags) = program::build_checked(cx, entry, generated);
+    let (program, diags) = program::build_checked(cx, entry, generated, opts.ends);
+    if opts.ends {
+        std::mem::forget((std_bytes.take(), std_snap.take()));
+    }
     if let Some(kept) = kept {
         let vec = |v: Option<Vec<SourceModule>>| -> kept::Stage {
             (v.as_ref().map(|m| m.as_ptr()), Box::new(v))
