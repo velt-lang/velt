@@ -8,6 +8,7 @@ fn each_way_has_a_limit_for_builds_and_one_for_checks() {
                 let used = Used {
                     functions,
                     by_unit,
+                    executor: false,
                     much: (false, false),
                 };
                 used.why_whole(check_only).is_some()
@@ -18,19 +19,36 @@ fn each_way_has_a_limit_for_builds_and_one_for_checks() {
 }
 
 /// Which of the builds of a program go by the unit, one after another, each of which uses as many
-/// functions of std as a whole one and one by the unit count.
-fn ways(builds: &[(usize, usize)]) -> Vec<bool> {
+/// functions of std as a whole one and one by the unit count, and has the executor's own modules or not.
+fn ways_with(builds: &[(usize, usize, bool)]) -> Vec<bool> {
     let mut last: Option<Used> = None;
-    let mut goes = |&(whole, left): &(usize, usize)| {
+    let mut goes = |&(whole, left, executor): &(usize, usize, bool)| {
         let by_unit = last.is_some_and(|u| u.why_whole(false).is_none());
         last = Some(Used {
             functions: if by_unit { left } else { whole },
             by_unit,
+            executor,
             much: (false, false),
         });
         by_unit
     };
     builds.iter().map(&mut goes).collect()
+}
+
+fn ways(builds: &[(usize, usize)]) -> Vec<bool> {
+    let without = |&(whole, left): &(usize, usize)| (whole, left, false);
+    ways_with(&builds.iter().map(without).collect::<Vec<_>>())
+}
+
+/// `await readFile(…)` goes by the unit though it uses fewer functions of std than either limit, and
+/// goes whole again as soon as an edit takes it away.
+#[test]
+fn a_program_with_the_executor_s_modules_goes_by_the_unit() {
+    let (reads, hello) = ((465, 378, true), (143, 39, false));
+    let edits = [reads, reads, reads, hello, hello, reads, reads];
+    let by_unit = [false, true, true, true, false, false, true];
+    assert_eq!(ways_with(&edits), by_unit);
+    assert_eq!(ways_with(&[(465, 378, false); 4]), [false; 4]);
 }
 
 /// A program between the two limits stays with the way it went, whatever its edits, and one that
@@ -48,10 +66,12 @@ fn a_program_between_the_limits_stays_with_the_way_it_went() {
 
 #[test]
 fn what_was_used_reads_back_and_a_damaged_one_is_none() {
-    for text in ["w--0", "u+-1076", "w-+141", "u++9"] {
+    for text in ["w---0", "u+-+1076", "w-+-141", "u+++9"] {
         assert_eq!(Used::parse(text).map(|u| u.text()).as_deref(), Some(text));
     }
-    for text in ["", "w", "1076", "w--", "x--1", "w-?1", "w--1x", "w-ä7"] {
+    for text in [
+        "", "w", "1076", "w---", "x---1", "w-?-1", "w--1", "w---1x", "w--ä7",
+    ] {
         assert_eq!(Used::parse(text), None, "{text}");
     }
 }
