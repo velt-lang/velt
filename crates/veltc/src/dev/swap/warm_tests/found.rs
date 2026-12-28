@@ -179,10 +179,12 @@ function main() { const w: Wide = { a: \"x\" }; (w as any).c = 1; console.log(fi
 /// another place, and one in a later body doesn't.
 #[test]
 fn a_type_first_listed_in_an_earlier_body() {
+    // (What lists keys may throw: a function that throws nothing else is refused for that.)
     let src = "type Wide = { a?: string; b?: number };
-function early(w: Wide): number { return (w.a ?? \"\").length; }
+function known(w: Wide): void { if (w.b === 9) throw new Error(\"b\"); }
+function early(w: Wide): number { known(w); return (w.a ?? \"\").length; }
 function first(w: Wide): number { const n = 1; return Object.entries(w).length + n; }
-function late(w: Wide): number { return (w.a ?? \"none\").length; }
+function late(w: Wide): number { known(w); return (w.a ?? \"none\").length; }
 function main() { const w: Wide = { a: \"x\" }; console.log(early(w), first(w), late(w)); }
 ";
     let out = edit(src, "const n = 1;", "const n = 1 + w.a!.length;");
