@@ -168,7 +168,8 @@ fn every_std_definition_lowering_names_is_a_root() {
     // uncaught error that ends only its task, async_fn/client_gone.rs; `reportHeld`: its panic names a
     // place of the program itself, srcloc.rs; `promiseNew` and the like: who may reject a promise the
     // program settles, can_throw/settlers.rs; `proxyNewAny` and `literalObject`: which code makes a
-    // proxy whose traps run the program's, can_throw/traps.rs), never looks up: a call of one is checked code calling
+    // proxy whose traps run the program's, can_throw/traps.rs; `isGone`: a map's test of a deleted key,
+    // which throws nothing, can_throw/which.rs), never looks up: a call of one is checked code calling
     // a checked function.
     const RECOGNIZED: &[(&str, &str)] = &[
         ("std/lang/string/positions", "sliceWide"),
@@ -188,6 +189,7 @@ fn every_std_definition_lowering_names_is_a_root() {
         ("std/prelude/promise", "promiseWithResolvers"),
         ("std/lang/promise/settle", "settled"),
         ("std/lang/hooks/proxy", "proxyNewAny"),
+        ("std/lang/map/gone", "isGone"),
         ("std/lang/hooks/proxy_literal", "literalObject"),
     ];
     let missing: Vec<_> = (names.iter())
