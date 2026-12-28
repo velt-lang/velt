@@ -1,5 +1,6 @@
 // A cast of an `any` shares the object where the program also deletes a property of the same name:
 // that property may then be absent, and holds anything, in every literal that has it (#7852).
+// check: no leaks
 type Few = { n?: number; m?: number };
 type Holds = { o: { n: number } };
 type Maybe = { o?: { n: number } };
@@ -50,4 +51,3 @@ function main(): void {
   }
 }
 main();
-// check: no leaks
