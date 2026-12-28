@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 mod installed;
 mod no_window;
 mod test_dir;
+mod unit_makers;
 
 use installed::*;
 
@@ -154,6 +155,7 @@ fn an_installed_toolchain_makes_the_unit_with_packages_once() {
         (1, 0),
         "a unit of std alone was made"
     );
+    unit_makers::ended(&cache);
 }
 
 /// Two programs with a package of theirs, in two versions, and two without, in one home: each has its
@@ -263,6 +265,7 @@ fn a_unit_with_packages_leaves_the_toolchain_s_in_use() {
     }
     serves("app1");
     assert_eq!((of("unit"), of("facts")), (2, 0));
+    unit_makers::ended(&cache);
 }
 
 /// A toolchain carries std checked as a unit of its own (`lib/std-unit`, written by
