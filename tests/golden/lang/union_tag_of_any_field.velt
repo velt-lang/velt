@@ -82,13 +82,13 @@ function classField(): void {
   b.kind = "off";
   ask("a class's field", s);
 }
-function writtenBothWays(first: string | number): void {
+function noAny(first: string | number): void {
   const b = { kind: first, n: 6 };
   const s = b as any as State;
   b.kind = "off";
   ask("no any at all", s);
-  s.kind = "on";
-  s.n = 7;
+  b.kind = "on";
+  b.n = 7;
   console.log(b.kind, b.n, told(s));
 }
 
@@ -97,4 +97,4 @@ wideField("on");
 anyAccessor("on");
 wideAccessor();
 classField();
-writtenBothWays("on");
+noAny("on");
