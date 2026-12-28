@@ -193,7 +193,13 @@ fn compile_and_load(
     session: &mut DevSession,
     read: impl FnOnce(),
 ) -> Result<JitProgram, BuildError> {
-    let program = driver::compile_for_jit(sess, opts)?;
+    let program = match std::env::var_os("VELT_HAND_IN") {
+        Some(from) => hand_in(from.as_ref()),
+        None => driver::compile_for_jit(sess, opts)?,
+    };
+    if let Some(to) = std::env::var_os("VELT_HAND_OUT") {
+        hand_out(&program, to.as_ref());
+    }
     super::native::load_c_libraries(opts, &sess.c_libs).map_err(BuildError::Failed)?;
     read();
     let start = Instant::now();
@@ -211,4 +217,57 @@ fn compile_and_load(
         sess.dev_program = Some(program);
     }
     loaded
+}
+
+/// Trial: `program` written out for another process.
+fn hand_out(program: &velt_vir::vir::Program, to: &std::path::Path) {
+    let start = Instant::now();
+    let bytes = velt_vir::vir::codec::encode(program);
+    let encoded = start.elapsed();
+    std::fs::write(to, &bytes).unwrap();
+    let written = start.elapsed();
+    if let Some((file, symbols)) = velt_codegen_cl::loaded_hook_library() {
+        let text = format!("{}\n{}", file.display(), symbols.join("\n"));
+        std::fs::write(to.with_extension("lib"), text).unwrap();
+    }
+    let back = velt_vir::vir::codec::decode(&bytes).expect("decodes");
+    assert!(
+        velt_vir::vir::codec::encode(&back) == bytes,
+        "the same again"
+    );
+    assert!(
+        format!("{back:?}") == format!("{program:?}"),
+        "the same program"
+    );
+    crate::style::line(format_args!(
+        "hand: out {} functions {} statics {} locals {} bytes; encode {:.1} ms, with write {:.1} ms",
+        program.funcs.len(),
+        program.statics.len(),
+        program.funcs.iter().map(|f| f.locals.len()).sum::<usize>(),
+        bytes.len(),
+        encoded.as_secs_f64() * 1e3,
+        written.as_secs_f64() * 1e3,
+    ));
+}
+
+/// Trial: the program another process wrote.
+fn hand_in(from: &std::path::Path) -> velt_vir::vir::Program {
+    let start = Instant::now();
+    let bytes = std::fs::read(from).unwrap();
+    let read = start.elapsed();
+    let program = velt_vir::vir::codec::decode(&bytes).expect("decodes");
+    let decoded = start.elapsed();
+    if let Ok(text) = std::fs::read_to_string(from.with_extension("lib")) {
+        let mut lines = text.lines().map(String::from);
+        let file = lines.next().unwrap();
+        velt_codegen_cl::load_hook_library(file.as_ref(), &lines.collect::<Vec<_>>()).unwrap();
+    }
+    crate::style::line(format_args!(
+        "hand: in {} bytes; read {:.1} ms, decoded {:.1} ms, library {:.1} ms",
+        bytes.len(),
+        read.as_secs_f64() * 1e3,
+        decoded.as_secs_f64() * 1e3,
+        start.elapsed().as_secs_f64() * 1e3,
+    ));
+    program
 }

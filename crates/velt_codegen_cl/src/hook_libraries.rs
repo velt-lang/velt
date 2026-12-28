@@ -258,3 +258,10 @@ mod platform {
         (!address.is_null()).then_some(address as *const u8)
     }
 }
+
+/// The library last loaded, and the symbols taken from it (trial of the hand-over).
+pub fn loaded_hook_library() -> Option<(std::path::PathBuf, Vec<String>)> {
+    let loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    let symbols = loaded.entries.iter().map(|e| e.0.clone()).collect();
+    Some((loaded.file.clone()?, symbols))
+}
