@@ -136,8 +136,11 @@ pub struct Counted {
     /// The start of a build or of `velt dev`, by the names [`Cx::numbered_names`] gives, not a running
     /// version's.
     pub(in crate::lower) for_build: bool,
-    /// What the lowering asked for (`Cx::asks`), of a build.
+    /// What the lowering asked for (`Cx::asks`).
     pub(in crate::lower) asks: Vec<bool>,
+    /// It is of a version of a running program that no longer asks for something an earlier one did
+    /// (`boxing::outgrown`): the program's next start is from nothing.
+    pub(in crate::lower) outgrown: bool,
     /// The lowering it is of started from a seed.
     pub(in crate::lower) started: bool,
     /// It is what other programs share (starter.rs), not what an earlier build of this one counted.

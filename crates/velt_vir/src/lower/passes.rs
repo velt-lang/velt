@@ -493,11 +493,26 @@ fn lower_passes<'h>(
             diags.extend(cx.unreduced_diagnostics());
             diags.extend(cx.instance_diagnostics());
             cx.unfreeze_module_reach();
-            let seeds = Seeds {
-                version: (want == Want::Seed).then(|| cx.seed(&next)),
-                start: (want != Want::Program)
-                    .then(|| start_after(&mut cx, &next, opts.counted_seed.filter(|_| seeded)))
-                    .flatten(),
+            let last = opts.counted_seed.filter(|_| seeded);
+            let seeds = match want {
+                Want::Program => Seeds::default(),
+                Want::Seed => {
+                    let asks = cx.asks();
+                    let mut version = cx.seed(&next);
+                    version.outgrown =
+                        last.is_some_and(|s| s.outgrown || boxing::outgrown(&s.asks, &asks));
+                    version.asks = asks;
+                    // The versions of a running program keep what one of them has left.
+                    let start = (!version.outgrown).then(|| start_after(&mut cx, &next, last));
+                    Seeds {
+                        version: Some(version),
+                        start: start.flatten(),
+                    }
+                }
+                Want::Start => Seeds {
+                    version: None,
+                    start: start_after(&mut cx, &next, last),
+                },
             };
             let types_now = cx.types.clone();
             let (missed, thrown) = (cx.counted_missed.clone(), cx.can_throw.clone());

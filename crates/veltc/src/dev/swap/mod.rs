@@ -207,7 +207,7 @@ fn cold_session(
     sess.verbose = flags.verbose;
     sess.counted_seed = Some(running.clone());
     // For the next start: the restart of a version that can't be swapped in is one.
-    sess.leaves_counted = true;
+    sess.dev_start = driver::DevStart::Next;
     sess.closures_before = Some(closures.clone());
     sess.keep_check = flags.verbose || warm_enabled();
     sess.keep_lowering = warm_enabled();

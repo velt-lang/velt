@@ -185,9 +185,9 @@ pub struct Session {
     /// `velt dev`: the counted types of the previous version, which lowering starts from, and
     /// after lowering the new version's (`velt_vir::lower_seeded`). `None`: lowering as always.
     pub counted_seed: Option<velt_vir::CountedSeed>,
-    /// `velt dev`: a program lowered whole leaves its counted types for the next start of it and for
-    /// its debug builds (`last_counted.rs`), and one without a version before it starts from those.
-    pub leaves_counted: bool,
+    /// `velt dev`: what a program lowered whole does with the counted types of its last start
+    /// (`last_counted.rs`).
+    pub dev_start: DevStart,
     /// `velt dev`: `Some` asks for the checked program's interface summary, which replaces it
     /// (`velt_sema::interface`). `None`: none is made.
     pub interfaces: Option<std::sync::Arc<velt_sema::interface::Summary>>,
@@ -399,6 +399,19 @@ pub fn compile_to_vir(sess: &mut Session, opts: &BuildOptions) -> Result<vir::Pr
     compile_to_vir_linking(sess, opts, VirFor::Other)
 }
 
+/// What a whole lowering of `velt dev` does with the counted types kept for its starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DevStart {
+    /// It isn't one: nothing.
+    #[default]
+    Not,
+    /// The first version of a start: it begins with those the last one left, and leaves its own.
+    First,
+    /// A version of the running program, which begins with those of the version before: it leaves its
+    /// own, as a restart is a start too.
+    Next,
+}
+
 /// Where the VIR [`compile_to_vir_linking`] makes goes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum VirFor {
@@ -466,7 +479,6 @@ fn lower_checked(
     let last = (hir.as_deref()).and_then(|h| last_counted::LastCounted::of(sess, opts, dest, h));
     let seed_in = sess.counted_seed.take();
     let start = last.as_ref().and_then(|l| l.seed());
-    let version = seed_in.as_ref().filter(|s| !s.is_empty());
     let native_threads = sess.native_threads.clone();
     let asked = std::cell::RefCell::default();
     let lower_opts = velt_vir::LowerOptions {
@@ -489,7 +501,7 @@ fn lower_checked(
         // For builds that keep code (#5249), of which there are none yet; `VELT_UNWIND_PADS=1`.
         pads: false,
         no_cpu_extensions: Backend::of_build(opts) == Backend::Cranelift,
-        counted_seed: version.or(start).or(seed_in.as_ref()),
+        counted_seed: start.or(seed_in.as_ref()),
         jit: dest == VirFor::Jit,
         heap_hooks: heap_hooks::heap_hooks(dest == VirFor::Jit, &target),
         // A native build that links a debug runtime loads std's checking allocator, whose

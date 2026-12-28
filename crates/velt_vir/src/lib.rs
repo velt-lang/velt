@@ -531,7 +531,16 @@ fn from_start<T>(
             Ok(Ok(done)) if good(&done) => return done,
             // A debug compiler's proof that the seed's types were enough: not to be passed over.
             Ok(Err(refusal)) if lower::not_counted(&refusal) => refusing::ice(refusal.0),
-            _ => {}
+            other => {
+                if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
+                    let why = match other {
+                        Ok(Err(refusal)) => refusal.0,
+                        Ok(Ok(_)) => "an error".to_string(),
+                        Err(_) => "an internal error".to_string(),
+                    };
+                    eprintln!("velt-lower: lowered again without its start: {why}");
+                }
+            }
         }
     }
     let cold = LowerOptions {

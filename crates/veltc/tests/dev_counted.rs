@@ -155,10 +155,11 @@ fn a_build_and_velt_dev_have_an_entry_each() {
 }
 
 /// A class that only the version before held weakly stays weak-capable, as its live objects are: an
-/// edit that drops one of two `WeakRef`s is swapped in.
+/// edit that drops one of two `WeakRef`s is swapped in where it lowers the whole program too, as a new
+/// function has it do.
 #[test]
 fn an_edit_that_drops_a_weak_ref_is_swapped_in() {
-    let program = |body: &str| {
+    let program = |body: &str, more: &str| {
         format!(
             "class Config {{ n = 1; }}
 class Other {{ n = 2; }}
@@ -174,26 +175,41 @@ async function main() {{
     await sleep(1);
   }}
 }}
-"
+{more}"
         )
     };
     let both = "const a = new WeakRef(c); const b = new WeakRef(o); return `a${a.deref()?.n}${b.deref()?.n}`;";
     let one = "const b = new WeakRef(o); return `b${b.deref()?.n}${c.n}`;";
     let dir = test_dir::TestDir::new();
-    let main = dir.path().join("main.velt");
-    std::fs::write(&main, program(both)).unwrap();
-    let env = [("VELT_DEV_VERIFY", "1"), ("VELT_PREBUILT_HOOKS", "0")];
-    let dev = Dev::start_with_env(dir.path(), &["-v"], &env);
-    dev.wait_stdout(Mark::default(), "a12")
+    let one = program(one, "function added(): number { return 1; }\n");
+    let said = edited(dir.path(), (&program(both, ""), "a12"), (&one, "b21"));
+    let bad = ["restarted", "is not the cold one"];
+    let bad = said.iter().find(|l| bad.iter().any(|b| l.contains(b)));
+    assert!(bad.is_none(), "{bad:?}:\n{}", said.join("\n"));
+}
+
+/// Runs the first of two versions of `dir`'s program in `velt dev`, each with the line it prints, then
+/// the other in its place: what was said of the edit.
+fn edited(dir: &Path, first: (&str, &str), then: (&str, &str)) -> Vec<String> {
+    let main = dir.join("main.velt");
+    std::fs::write(&main, first.0).unwrap();
+    let cache = dir.join("cache").to_string_lossy().into_owned();
+    let env = [
+        ("VELT_DEV_VERIFY", "1"),
+        ("VELT_PREBUILT_HOOKS", "0"),
+        ("VELT_BUILD_CACHE", cache.as_str()),
+    ];
+    let dev = Dev::start_with_env(dir, &["-v"], &env);
+    dev.wait_stdout(Mark::default(), first.1)
         .unwrap_or_else(|e| panic!("{e}"));
     let mark = dev.mark();
     let beside = main.with_extension("tmp");
-    std::fs::write(&beside, program(one)).unwrap();
+    std::fs::write(&beside, then.0).unwrap();
     std::fs::rename(&beside, &main).unwrap();
-    dev.wait_stdout(mark, "b21")
+    dev.wait_stdout(mark, then.1)
         .unwrap_or_else(|e| panic!("{e}"));
-    let said = dev.stderr_since(mark);
-    let bad = ["restarted", "is not the cold one"];
-    let bad = said.iter().find(|l| bad.iter().any(|b| l.contains(b)));
-    assert!(bad.is_none(), "{bad:?}:\n{}", dev.transcript());
+    // The program prints before what became of the edit is told.
+    dev.wait_stderr_any(mark, &["velt dev: hot-swapped", "velt dev: restarted"])
+        .unwrap_or_else(|e| panic!("{e}"));
+    dev.stderr_since(mark)
 }

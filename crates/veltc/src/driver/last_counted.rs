@@ -34,7 +34,7 @@ use velt_build_cache::Key;
 use velt_sema::hir;
 use velt_vir::CountedSeed;
 
-use super::{vir_key, BuildOptions, Emit, Session, VirFor};
+use super::{vir_key, BuildOptions, DevStart, Emit, Session, VirFor};
 use crate::build_cache;
 
 /// The build cache's kind of entry.
@@ -202,7 +202,7 @@ pub(crate) fn leave_starter(package: &str, start: Start, programs: &[impl AsRef<
 
 impl LastCounted {
     /// For a debug build of an executable and a whole lowering of `velt dev`
-    /// ([`Session::leaves_counted`]), with a build cache; `None` for any other. A build that gives its
+    /// ([`Session::dev_start`]), with a build cache; `None` for any other. A build that gives its
     /// key (`vir_key`) lowers as if it were the first.
     pub(super) fn of(
         sess: &Session,
@@ -211,7 +211,7 @@ impl LastCounted {
         program: &hir::Program,
     ) -> Option<LastCounted> {
         let linked = dest == VirFor::Link && opts.emit == Emit::Exe && !sess.generator_build;
-        let dev = dest == VirFor::Jit && sess.leaves_counted;
+        let dev = dest == VirFor::Jit && sess.dev_start != DevStart::Not;
         let build = linked && sess.counted_seed.is_none() && !vir_key::wanted();
         if opts.release || !(build || dev) {
             return None;
@@ -225,7 +225,7 @@ impl LastCounted {
             true => key(&target, &[input, b"\0dev"].concat()),
             false => built,
         };
-        let version = dev && sess.counted_seed.as_ref().is_some_and(|s| !s.is_empty());
+        let version = sess.dev_start == DevStart::Next;
         let (last, starter) = match std::env::var(COUNTED_START).as_deref() {
             Ok("off") => (Entry::default(), None),
             Ok(package) => {
@@ -255,6 +255,7 @@ impl LastCounted {
     /// The types to start from; `None` for a build from nothing.
     pub(super) fn seed(&self) -> Option<&CountedSeed> {
         match self.last.is_fit() {
+            _ if self.version => None,
             true => Some(&self.last.seed),
             false => self.starter.as_ref(),
         }

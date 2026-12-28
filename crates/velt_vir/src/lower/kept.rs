@@ -42,7 +42,7 @@ pub struct KeptLowering {
     hir: Option<Box<hir::Program>>,
     /// The counted types the lowering ended with: a splice keeps them.
     seed: super::CountedSeed,
-    /// What the program's next start, or a debug build, begins with (`crate::lower_started`).
+    /// What the next start of `velt dev` on the program begins with.
     start: Option<super::CountedSeed>,
     /// The files each function's code has places of.
     places: Places,
