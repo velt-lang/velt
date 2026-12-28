@@ -56,6 +56,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
@@ -133,7 +134,7 @@ pub(crate) struct Implicit {
     weak_entries: Vec<(Option<TyId>, TyId)>,
     /// [`Reach`] of each type seen without type arguments known (types mentioning type
     /// parameters keep them as [`Reach::param`]).
-    memo: RefCell<FxHashMap<TyId, std::rc::Rc<Reach>>>,
+    memo: RefCell<FxHashMap<TyId, Rc<Reach>>>,
     /// The lowest position on the walk's stack, from 1, a walk below the current object type
     /// found its way back to (`usize::MAX`: none; 0: it left out what `visited` has, so nothing
     /// around it is complete): a type whose walk returned to no type above it is complete, and
@@ -151,6 +152,9 @@ pub(crate) struct Implicit {
     /// The complete [`Reach`] of the types of several parts ([`Self::parts_in`]), each with what
     /// its type parameters stand for.
     parts: RefCell<FxHashMap<Walked, Reach>>,
+    /// [`Self::hooks_reached`] of each type asked about, and of every type with a type parameter.
+    reached: RefCell<FxHashMap<TyId, Rc<[DefId]>>>,
+    every: std::cell::OnceCell<Rc<[DefId]>>,
 }
 
 impl Implicit {
@@ -251,6 +255,8 @@ impl Implicit {
             visited: RefCell::default(),
             numbers: RefCell::default(),
             parts: RefCell::default(),
+            reached: RefCell::default(),
+            every: Default::default(),
         };
         im.captures_reach = im.captures.iter().any(|&t| {
             let r = im.reach(cx, t);
@@ -266,14 +272,14 @@ impl Implicit {
     }
 
     /// What a value of type `t` reaches (memoized).
-    pub(super) fn reach(&self, cx: &Ctx, t: TyId) -> std::rc::Rc<Reach> {
+    pub(super) fn reach(&self, cx: &Ctx, t: TyId) -> Rc<Reach> {
         if let Some(r) = self.memo.borrow().get(&t) {
             return r.clone();
         }
         let mut r = Reach::default();
         self.visited.borrow_mut().clear();
         self.reach_in(cx, t, None, &mut Vec::new(), &mut r);
-        let r = std::rc::Rc::new(r);
+        let r = Rc::new(r);
         self.memo.borrow_mut().insert(t, r.clone());
         r
     }
@@ -354,9 +360,7 @@ impl Implicit {
                 let cut = self.cut.get();
                 self.cut.set(outer.min(cut));
                 if concrete && cut > depth {
-                    self.memo
-                        .borrow_mut()
-                        .insert(t, std::rc::Rc::new(mine.clone()));
+                    self.memo.borrow_mut().insert(t, Rc::new(mine.clone()));
                 }
                 out.add(&mine);
             }
@@ -476,7 +480,7 @@ impl Implicit {
         let next = numbers.len() as u32;
         Args {
             number: *numbers.entry(key).or_insert(next),
-            given: std::rc::Rc::new(given),
+            given: Rc::new(given),
         }
     }
 
@@ -507,23 +511,33 @@ impl Implicit {
     /// Every hook a value of type `t` may run when it is dropped, formatted, serialised or
     /// copied, with no type arguments known: a type parameter may run any class's. A function
     /// value's captures are left to the closure that captures them (module_state.rs counts what
-    /// a closure's body handles where the closure is made).
-    pub(crate) fn hooks_reached(&self, cx: &Ctx, t: TyId) -> Vec<DefId> {
-        let r = self.reach(cx, t);
-        if r.param {
-            let mut all: Vec<DefId> = self
-                .hooks
-                .values()
-                .flat_map(|(d, g)| d.iter().chain(g))
-                .copied()
-                .collect();
-            all.sort();
-            all.dedup();
-            return all;
+    /// a closure's body handles where the closure is made). In order, each once; the same list for
+    /// the same type.
+    pub(crate) fn hooks_reached(&self, cx: &Ctx, t: TyId) -> Rc<[DefId]> {
+        if let Some(known) = self.reached.borrow().get(&t) {
+            return known.clone();
         }
-        let mut v = self.hooks_of(&r, true);
-        v.extend(self.hooks_of(&r, false));
-        v
+        let list = |mut of: Vec<DefId>| -> Rc<[DefId]> {
+            of.sort_unstable();
+            of.dedup();
+            of.into()
+        };
+        let r = self.reach(cx, t);
+        let hooks = match r.param {
+            true => (self.every)
+                .get_or_init(|| {
+                    let all = self.hooks.values().flat_map(|(d, g)| d.iter().chain(g));
+                    list(all.copied().collect())
+                })
+                .clone(),
+            false => {
+                let mut v = self.hooks_of(&r, true);
+                v.extend(self.hooks_of(&r, false));
+                list(v)
+            }
+        };
+        self.reached.borrow_mut().insert(t, hooks.clone());
+        hooks
     }
 
     /// The `[Symbol.dispose]()` hooks (`dispose`) or glue hooks of the classes in `r`.
@@ -735,7 +749,24 @@ mod tests {
             visited: Default::default(),
             numbers: RefCell::default(),
             parts: Default::default(),
+            reached: Default::default(),
+            every: Default::default(),
         }
+    }
+
+    /// A program's bodies ask about the same few types over and over: each is answered once, and all
+    /// that hold a type parameter share one list.
+    #[test]
+    fn the_hooks_of_a_type_are_gathered_once() {
+        let (mut cx, [a, b, _]) = program();
+        let [t, u] = [0, 1].map(|i| cx.ty.intern(TyKind::Param(i)));
+        let list = cx.ty.intern(TyKind::Array(t));
+        let im = implicit();
+        let of = |t| im.hooks_reached(&cx, t);
+        assert!(Rc::ptr_eq(&of(a), &of(a)));
+        assert!(Rc::ptr_eq(&of(t), &of(u)) && Rc::ptr_eq(&of(t), &of(list)));
+        assert_eq!((&of(b)[..], &of(t)[..]), (&[DefId(9)][..], &[DefId(9)][..]));
+        assert!(of(TyId(0)).is_empty());
     }
 
     /// What a type reaches is the same whatever was asked before: a walk that leaves out what it
@@ -756,7 +787,7 @@ mod tests {
                 let im = implicit();
                 im.reach(&cx, first);
                 assert_eq!(
-                    im.hooks_reached(&cx, then),
+                    im.hooks_reached(&cx, then)[..],
                     [DefId(9)],
                     "{:?} after {:?}",
                     cx.ty.kind(then),
