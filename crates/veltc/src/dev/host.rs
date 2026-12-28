@@ -90,7 +90,8 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     };
     let loaded = compile_and_load(&mut sess, &opts, &mut session, read);
     // A host started ahead of need stays quiet: the running version reports the same build.
-    if std::env::var_os(QUIET_ENV).is_none() {
+    let ahead = std::env::var_os(QUIET_ENV).is_some();
+    if !ahead {
         report(&sess, args.build.verbose);
         if let Err(ref err) = loaded {
             failure_code(err);
@@ -99,7 +100,10 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     // The kept check of a build that loaded, for the reload loop; none is kept otherwise.
     let mut kept = sess.kept.take().filter(|_| loaded.is_ok());
     if let Some(socket) = &socket {
-        let mut files = super::read_files(&sess);
+        let mut files = match ahead {
+            true => super::read_files_ahead(&sess),
+            false => super::read_files(&sess),
+        };
         let named = super::native::source_files(opts.packages.as_ref());
         files.extend(named.into_iter().map(Into::into));
         files.extend(

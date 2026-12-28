@@ -454,6 +454,12 @@ pub(crate) fn unknown_entry(what: &Path) -> String {
     format!("unknown\t{}", what.display())
 }
 
+/// Is what `entries` say was read still so, by its contents alone?
+pub(crate) fn holds(entries: &[String]) -> bool {
+    let key = Key::of(&[b"what was read"]);
+    check(&compose(&key, 0, entries), &key, None).is_some()
+}
+
 /// A stamp of what a build that produced no executable read (a generator host the JIT runs,
 /// `velt __generate-host`): the files of `sm` but the virtual root, what `seen` noted, and the
 /// entries of the generators it ran (`generator_inputs`). [`generator_inputs_of`] reads it.
