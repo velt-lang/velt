@@ -8,6 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::facts::{Facts, FactsOf};
 use super::locked_props;
 use crate::ctx::Ctx;
+use crate::defs::DefInfo;
 use crate::hir::{self, DefId, ExprKind as E, TyKind};
 use crate::ownership::locked::hidden::Hidden;
 use crate::units::codec::content_of;
@@ -60,6 +61,29 @@ pub(crate) fn says_of_locks(cx: &mut Ctx, d: DefId) -> Box<[u64]> {
     v.given
         .each(&mut |field, f| say(2, &|h| (field, f).hash(h)));
     v.uses.each_view(&mut |t| say(3, &|h| t.hash(h)));
+    // A conversion in a generic function is one to what it is called with.
+    crate::visit_ref::exprs(&f.body.block, &mut |e| {
+        let (g, with) = match &e.kind {
+            E::Call {
+                callee: hir::Callee::Def(g, with),
+                ..
+            }
+            | E::FnRef(g, with) => (*g, with),
+            E::New { def, .. } | E::AdtLit { def, .. } => match cx.ty.kind(e.ty) {
+                TyKind::Adt(_, with) => (*def, with),
+                _ => return,
+            },
+            _ => return,
+        };
+        let module = match &cx.info[g.0 as usize] {
+            DefInfo::Fn(f) => f.module,
+            DefInfo::Adt(a) => a.module,
+            _ => return,
+        };
+        if !with.is_empty() && !cx.modules[module].is_std {
+            say(3, &|h| (g, with).hash(h));
+        }
+    });
     v.proxies.each(&mut |a, b| say(4, &|h| (a, b).hash(h)));
     assigned.iter().for_each(|t| say(5, &|h| t.hash(h)));
     said.sort_unstable();

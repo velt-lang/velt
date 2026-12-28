@@ -130,7 +130,7 @@ struct Given {
 impl AnyUses {
     /// Calls `f` with each type an `any` is converted to: what the body's uses say of the program.
     pub(super) fn each_view(&self, f: &mut dyn FnMut(TyId)) {
-        self.views.iter().for_each(|t| f(*t));
+        self.views.iter().for_each(|v| f(v.0));
     }
 }
 

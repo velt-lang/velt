@@ -365,3 +365,58 @@ function main() {
 ";
     series(src, &[("console.log(\"x\");", "also(o);")]);
 }
+
+/// A type an `any` is converted to counts as any class under a lock, for the whole program: an edit far
+/// from the lock that converts one, or that calls a generic function doing it, makes the callback one to
+/// refuse; one that calls it with another type doesn't.
+#[test]
+fn a_type_an_any_is_converted_to_is_asked_of_every_lock() {
+    let src = "let calls = 0;
+class Handle { [Symbol.dispose](): void { calls += 1; } }
+type Point = { x: number; y: number };
+type Range = { from: number };
+class Waiting { all: Point[] = []; put(e: Point): number { this.all.push(e); return this.all.length; } }
+function read<T>(x: any): T { return x as T; }
+function relay<T>(x: any): T { return read<T>(x); }
+function seen(x: any): number { return (x as Range).from; }
+function far(x: any): void { console.log(typeof x); }
+function main() {
+  const q = shared(new Mutex<Waiting>(new Waiting()));
+  far({ x: 1, y: 2, from: 3 });
+  console.log(q.with((s) => s.put({ x: 1, y: 2 })), typeof new Handle(), calls);
+  console.log(relay<Range>({ from: 1 }).from, seen({ from: 2 }));
+}
+";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let edits = [
+        (
+            "if ((x as Point).x > 5) return; console.log(typeof x);",
+            true,
+        ),
+        (
+            "if (read<Point>(x).x > 5) return; console.log(typeof x);",
+            true,
+        ),
+        (
+            "if (relay<Point>(x).x > 5) return; console.log(typeof x);",
+            true,
+        ),
+        (
+            "if (relay<Range>(x).from > 5) return; console.log(typeof x);",
+            false,
+        ),
+    ];
+    let mut told = vec![];
+    for (to, _) in edits {
+        let edited = src.replacen("console.log(typeof x);", to, 1);
+        told.push(d.reload(&[("main.velt", &edited)]));
+        d.reload(&[("main.velt", src)]);
+    }
+    let by_the_lock =
+        |r: &Reload| matches!(r, Reload::Refused(why) if why.contains("may use module state"));
+    let as_expected = (told.iter().zip(edits)).all(|(r, (_, refused))| match refused {
+        true => by_the_lock(r),
+        false => matches!(r, Reload::Warm),
+    });
+    assert!(as_expected, "{told:?}");
+}
