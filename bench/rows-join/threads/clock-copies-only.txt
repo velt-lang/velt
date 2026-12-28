@@ -1,0 +1,90 @@
+== service99: a tenth of a thread's share at a time
+load (0.91162109375, 1.283203125, 1.533203125) cores 4
+service99  plain      best   2185.1  median   2330.9  (   +0.0)  peak    439 MB
+     paths taken: set()
+service99  N1         best   2410.2  median   2615.5  ( +284.6)  peak    509 MB
+     paths taken: {'not decoded yet (20711, 22325)'}
+     threads: 10519 functions, 1 threads, 1050 at a time; not decoded yet (20711, 22325); copies made at 8.5, checked at 975.0 ms
+     threads: 0: 10519 functions, from 8.5 to 975.0, on a core 963.8, waiting 0.0 ms; longest main 6.3 ms; 0 modules more
+     put: ms {"1 numbers of types": 2.7, "2 numbers of definitions": 5.8, "3 implementations": 0.5, "4 what is known of each function": 20.4, "5 bodies": 11.1, "6 notes (with those checked inside)": 8.4, "7 new definitions": 5.0, "8 notes written out": 2.9, "9 tables (compared whole)": 36.6, "9a of it what is new": 15.8, "9b implementations that were there": 0.6}
+     put: fields, ms: [("fn_sites", 11.8), ("object_impls", 11.2), ("fn_shapes", 9.6), ("fn_defs", 0.4), ("defaults_checked", 0.4), ("kept_fns", 0.4), ("throwing_ops", 0.4), ("unions", 0.3), ("sigq", 0.3), ("closure_counts", 0.3), ("defs", 0.2), ("js_api_modules", 0.2), ("field_only_of", 0.2), ("field_only", 0.2)]
+     threads: joined at 1099.4, copies dropped at 1110.1, all at 1112.7 ms; rss 514 MB
+service99  N2         best   1953.9  median   2124.1  ( -206.8)  peak    558 MB
+     paths taken: {'not decoded yet (20711, 22325)'}
+     threads: 10519 functions, 2 threads, 525 at a time; not decoded yet (20711, 22325); copies made at 17.5, checked at 521.4 ms
+     threads: 0: 5794 functions, from 18.0 to 519.5, on a core 500.0, waiting 0.0 ms; longest main 8.3 ms; 0 modules more
+     threads: 1: 4725 functions, from 18.4 to 521.0, on a core 499.7, waiting 0.0 ms; longest f131::install131 4.3 ms; 0 modules more
+     put: ms {"1 numbers of types": 2.4, "2 numbers of definitions": 4.8, "3 implementations": 0.5, "4 what is known of each function": 21.0, "5 bodies": 10.9, "6 notes (with those checked inside)": 8.6, "7 new definitions": 5.1, "8 notes written out": 2.9, "9 tables (compared whole)": 45.0, "9a of it what is new": 16.1, "9b implementations that were there": 1.2}
+     put: fields, ms: [("fn_sites", 17.1), ("object_impls", 11.9), ("fn_shapes", 10.0), ("kept_fns", 0.6), ("defaults_checked", 0.6), ("sigq", 0.6), ("fn_defs", 0.5), ("js_api_modules", 0.4), ("throwing_ops", 0.4), ("unions", 0.4), ("closure_counts", 0.4), ("field_only_of", 0.3), ("field_only", 0.3), ("defs", 0.2)]
+     threads: joined at 652.4, copies dropped at 661.4, all at 663.8 ms; rss 560 MB
+service99  N4         best   1792.1  median   1945.2  ( -385.7)  peak    642 MB
+     paths taken: {'not decoded yet (20711, 22325)'}
+     threads: 10519 functions, 4 threads, 262 at a time; not decoded yet (20711, 22325); copies made at 24.5, checked at 286.5 ms
+     threads: 0: 3144 functions, from 24.8 to 286.2, on a core 256.1, waiting 3.9 ms; longest main 7.5 ms; 0 modules more
+     threads: 1: 2397 functions, from 24.9 to 283.6, on a core 257.7, waiting 0.0 ms; longest f65::install65 5.7 ms; 0 modules more
+     threads: 2: 2358 functions, from 25.0 to 284.0, on a core 257.6, waiting 0.1 ms; longest f196::install196 4.8 ms; 0 modules more
+     threads: 3: 2620 functions, from 25.0 to 285.9, on a core 257.6, waiting 0.0 ms; longest f130::run130 3.8 ms; 0 modules more
+     put: ms {"1 numbers of types": 2.4, "2 numbers of definitions": 4.6, "3 implementations": 0.5, "4 what is known of each function": 21.1, "5 bodies": 10.8, "6 notes (with those checked inside)": 8.4, "7 new definitions": 4.9, "8 notes written out": 2.9, "9 tables (compared whole)": 59.8, "9a of it what is new": 16.5, "9b implementations that were there": 2.3}
+     put: fields, ms: [("fn_sites", 27.9), ("object_impls", 12.1), ("fn_shapes", 10.4), ("sigq", 1.4), ("kept_fns", 1.2), ("defaults_checked", 0.7), ("field_only", 0.7), ("js_api_modules", 0.7), ("field_only_of", 0.7), ("fn_defs", 0.6), ("throwing_ops", 0.4), ("prelude", 0.4), ("unions", 0.4), ("closure_counts", 0.4)]
+     threads: joined at 433.4, copies dropped at 439.7, all at 442.3 ms; rss 647 MB
+service99  N8         best   1835.7  median   2024.8  ( -306.1)  peak    817 MB
+     paths taken: {'not decoded yet (20711, 22325)'}
+     threads: 10519 functions, 8 threads, 131 at a time; not decoded yet (20711, 22325); copies made at 60.7, checked at 337.6 ms
+     threads: 0: 1834 functions, from 61.4 to 337.2, on a core 199.9, waiting 78.5 ms; longest f416::Add416.handle 4.4 ms; 0 modules more
+     threads: 1: 1179 functions, from 61.2 to 332.9, on a core 113.3, waiting 156.0 ms; longest main 24.3 ms; 0 modules more
+     threads: 2: 1179 functions, from 61.3 to 334.0, on a core 133.2, waiting 135.9 ms; longest f32::install32 14.8 ms; 0 modules more
+     threads: 3: 1310 functions, from 61.5 to 330.8, on a core 133.4, waiting 135.7 ms; longest f98::install98 12.5 ms; 0 modules more
+     threads: 4: 1310 functions, from 66.7 to 336.4, on a core 117.3, waiting 150.7 ms; longest f232::run232 12.5 ms; 0 modules more
+     threads: 5: 1218 functions, from 62.8 to 330.2, on a core 131.9, waiting 132.0 ms; longest f163::install163 11.2 ms; 0 modules more
+     threads: 6: 1179 functions, from 62.8 to 331.7, on a core 135.7, waiting 132.6 ms; longest f131::install131 9.2 ms; 0 modules more
+     threads: 7: 1310 functions, from 62.9 to 336.7, on a core 115.9, waiting 156.0 ms; longest f196::install196 25.5 ms; 0 modules more
+     put: ms {"1 numbers of types": 2.4, "2 numbers of definitions": 5.0, "3 implementations": 0.5, "4 what is known of each function": 20.5, "5 bodies": 10.7, "6 notes (with those checked inside)": 8.4, "7 new definitions": 4.9, "8 notes written out": 2.9, "9 tables (compared whole)": 91.6, "9a of it what is new": 17.8, "9b implementations that were there": 4.7}
+     put: fields, ms: [("fn_sites", 50.5), ("object_impls", 14.6), ("fn_shapes", 11.0), ("kept_fns", 2.5), ("sigq", 2.0), ("field_only_of", 1.4), ("field_only", 1.4), ("js_api_modules", 1.2), ("fn_defs", 1.1), ("defaults_checked", 0.9), ("prelude", 0.8), ("unions", 0.5), ("throwing_ops", 0.5), ("cpu_targets", 0.4)]
+     threads: joined at 517.1, copies dropped at 524.8, all at 527.3 ms; rss 840 MB
+load (1.36328125, 1.43896484375, 1.552734375)
+== service20: a tenth of a thread's share at a time
+load (1.36328125, 1.43896484375, 1.552734375) cores 4
+service20  plain      best    476.6  median    498.3  (   +0.0)  peak    237 MB
+     paths taken: set()
+service20  N1         best    534.6  median    556.9  (  +58.6)  peak    288 MB
+     paths taken: {'not decoded yet (20711, 22325)'}
+     threads: 2095 functions, 1 threads, 210 at a time; not decoded yet (20711, 22325); copies made at 5.0, checked at 191.8 ms
+     threads: 0: 2095 functions, from 5.0 to 191.8, on a core 188.0, waiting 0.0 ms; longest f0::install0 3.0 ms; 0 modules more
+     put: ms {"1 numbers of types": 0.5, "2 numbers of definitions": 2.2, "3 implementations": 0.1, "4 what is known of each function": 4.1, "5 bodies": 2.0, "6 notes (with those checked inside)": 1.6, "7 new definitions": 1.4, "8 notes written out": 0.6, "9 tables (compared whole)": 8.9, "9a of it what is new": 3.2, "9b implementations that were there": 0.2}
+     put: fields, ms: [("fn_sites", 2.5), ("fn_shapes", 2.3), ("object_impls", 2.2), ("kept_fns", 0.3), ("sigq", 0.3), ("js_api_modules", 0.2), ("defaults_checked", 0.1), ("prelude", 0.1), ("unions", 0.1), ("fn_defs", 0.1), ("throwing_ops", 0.1), ("closure_counts", 0.1), ("field_only", 0.1), ("cpu_targets", 0.1)]
+     threads: joined at 223.9, copies dropped at 227.1, all at 227.7 ms; rss 280 MB
+service20  N2         best    463.7  median    470.7  (  -27.6)  peak    322 MB
+     paths taken: {'not decoded yet (20711, 22325)'}
+     threads: 2095 functions, 2 threads, 105 at a time; not decoded yet (20711, 22325); copies made at 8.6, checked at 107.8 ms
+     threads: 0: 1155 functions, from 8.8 to 105.3, on a core 96.0, waiting 0.0 ms; longest f0::install0 3.4 ms; 0 modules more
+     threads: 1: 940 functions, from 9.0 to 107.5, on a core 95.9, waiting 0.0 ms; longest f26::install26 3.1 ms; 0 modules more
+     put: ms {"1 numbers of types": 0.5, "2 numbers of definitions": 2.3, "3 implementations": 0.1, "4 what is known of each function": 3.9, "5 bodies": 2.0, "6 notes (with those checked inside)": 1.5, "7 new definitions": 1.0, "8 notes written out": 0.6, "9 tables (compared whole)": 10.9, "9a of it what is new": 3.2, "9b implementations that were there": 0.4}
+     put: fields, ms: [("fn_sites", 3.6), ("object_impls", 2.3), ("fn_shapes", 2.0), ("kept_fns", 0.6), ("sigq", 0.5), ("js_api_modules", 0.3), ("prelude", 0.2), ("defaults_checked", 0.2), ("cpu_targets", 0.1), ("fn_defs", 0.1), ("gen", 0.1), ("unions", 0.1), ("throwing_ops", 0.1), ("lazy", 0.1)]
+     threads: joined at 141.6, copies dropped at 143.9, all at 144.5 ms; rss 318 MB
+service20  N4         best    434.9  median    445.5  (  -52.8)  peak    384 MB
+     paths taken: {'not decoded yet (20711, 22325)'}
+     threads: 2095 functions, 4 threads, 52 at a time; not decoded yet (20711, 22325); copies made at 18.7, checked at 72.5 ms
+     threads: 0: 520 functions, from 19.0 to 72.0, on a core 52.0, waiting 0.0 ms; longest f0::install0 2.9 ms; 0 modules more
+     threads: 1: 624 functions, from 19.1 to 70.8, on a core 50.8, waiting 0.0 ms; longest f13::install13 4.2 ms; 0 modules more
+     threads: 2: 468 functions, from 19.1 to 72.2, on a core 50.8, waiting 0.0 ms; longest f26::install26 2.9 ms; 0 modules more
+     threads: 3: 483 functions, from 19.2 to 71.2, on a core 50.7, waiting 0.0 ms; longest f39::install39 2.8 ms; 0 modules more
+     put: ms {"1 numbers of types": 0.5, "2 numbers of definitions": 3.5, "3 implementations": 0.1, "4 what is known of each function": 3.8, "5 bodies": 1.9, "6 notes (with those checked inside)": 1.6, "7 new definitions": 0.9, "8 notes written out": 0.6, "9 tables (compared whole)": 16.0, "9a of it what is new": 3.3, "9b implementations that were there": 0.9}
+     put: fields, ms: [("fn_sites", 5.9), ("object_impls", 2.4), ("fn_shapes", 2.2), ("kept_fns", 1.2), ("sigq", 1.0), ("js_api_modules", 0.6), ("prelude", 0.4), ("cpu_targets", 0.2), ("defaults_checked", 0.2), ("gen", 0.2), ("field_only", 0.1), ("field_only_of", 0.1), ("fn_defs", 0.1), ("lazy", 0.1)]
+     threads: joined at 114.2, copies dropped at 118.3, all at 118.9 ms; rss 384 MB
+service20  N8         best    470.3  median    487.7  (  -10.6)  peak    514 MB
+     paths taken: {'not decoded yet (20711, 22325)'}
+     threads: 2095 functions, 8 threads, 26 at a time; not decoded yet (20711, 22325); copies made at 33.4, checked at 94.4 ms
+     threads: 0: 598 functions, from 33.8 to 91.3, on a core 56.7, waiting 0.0 ms; longest f6::install6 2.8 ms; 0 modules more
+     threads: 1: 286 functions, from 33.7 to 92.5, on a core 28.8, waiting 29.6 ms; longest f0::fromJson0 8.5 ms; 0 modules more
+     threads: 2: 119 functions, from 33.9 to 91.5, on a core 16.7, waiting 40.0 ms; longest f13::install13 19.2 ms; 0 modules more
+     threads: 3: 234 functions, from 33.9 to 92.6, on a core 28.7, waiting 29.1 ms; longest f19::install19 11.6 ms; 0 modules more
+     threads: 4: 182 functions, from 38.8 to 93.1, on a core 21.1, waiting 33.1 ms; longest f40::run40 8.4 ms; 0 modules more
+     threads: 5: 234 functions, from 38.7 to 92.0, on a core 27.9, waiting 24.0 ms; longest f12::Add12.handle 4.5 ms; 0 modules more
+     threads: 6: 234 functions, from 38.6 to 91.5, on a core 28.0, waiting 24.0 ms; longest f64::run64 4.5 ms; 0 modules more
+     threads: 7: 208 functions, from 42.7 to 94.2, on a core 20.0, waiting 30.2 ms; longest f48::run48 8.4 ms; 0 modules more
+     put: ms {"1 numbers of types": 0.5, "2 numbers of definitions": 2.3, "3 implementations": 0.1, "4 what is known of each function": 3.9, "5 bodies": 1.9, "6 notes (with those checked inside)": 1.6, "7 new definitions": 0.9, "8 notes written out": 0.6, "9 tables (compared whole)": 25.4, "9a of it what is new": 3.5, "9b implementations that were there": 1.7}
+     put: fields, ms: [("fn_sites", 10.5), ("object_impls", 2.8), ("kept_fns", 2.4), ("fn_shapes", 2.4), ("sigq", 1.9), ("js_api_modules", 1.1), ("prelude", 0.8), ("cpu_targets", 0.4), ("gen", 0.3), ("field_only", 0.3), ("field_only_of", 0.3), ("defaults_checked", 0.2), ("lazy", 0.2), ("fn_defs", 0.2)]
+     threads: joined at 142.2, copies dropped at 148.1, all at 148.7 ms; rss 518 MB
+load (1.74072265625, 1.53076171875, 1.578125)
+FINAL3 END
+GOLD END

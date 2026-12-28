@@ -1,0 +1,2 @@
+# vir2.sh <kit> <dir> <file> <out> [ENV=…]: the VIR of one program of another folder
+k=$1 d=$2 f=$3 o=$4; shift 4; cd $d; env HOME=/home/user/b9/coldh/vir-tl0 TMPDIR=/home/user/b9/tmp VELT_BUILD_STAMP=off VELT_CACHE_WARM=off VELT_ZIG=$(ls /home/user/b9/zighome/cache/zig/*/*/zig) "$@" /home/user/b9/pk/$k/bin/veltc build --emit=vir $f -o $o.bin > $o 2> $o.err; echo "rc $? $(grep -cE . $o.err) lines on stderr"

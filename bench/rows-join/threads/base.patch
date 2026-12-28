@@ -1,0 +1,2855 @@
+diff --git a/crates/velt_loader/src/globals/holds.rs b/crates/velt_loader/src/globals/holds.rs
+new file mode 100644
+index 0000000000..2878583502
+--- /dev/null
++++ b/crates/velt_loader/src/globals/holds.rs
+@@ -0,0 +1,112 @@
++//! What a module's code has that loads `RegExp` or `Proxy` without naming it (`super::names_global`),
++//! found by one walk: nearly every program's source has a word that makes the loader ask.
++
++use velt_syntax::ast;
++use velt_syntax::visit::{self, Both, Visit};
++
++use super::run_time_accessors;
++
++#[derive(Clone, Copy)]
++pub(crate) struct Holds {
++    /// A `new RegExp(…)` (what the parser makes of a regex literal).
++    pub(super) regex: bool,
++    /// A literal `null` or `undefined` asserted non-null (`null!`) or cast to a type written without
++    /// a nothing (`null as any`, `null as Foo`; not `null as Foo | null`).
++    pub(super) nothing_slot: bool,
++    /// An object literal that may have an accessor whose key is known only at run time
++    /// ([`run_time_accessors`]).
++    pub(super) run_time_accessor: bool,
++}
++
++impl Holds {
++    pub(super) fn of(module: &ast::Module) -> Holds {
++        let mut found = Both(Find::default(), run_time_accessors::Find::default());
++        visit::walk_module(module, &mut found);
++        Holds {
++            regex: found.0.regex,
++            nothing_slot: found.0.nothing_slot,
++            run_time_accessor: found.1.may_have_one(module),
++        }
++    }
++}
++
++#[derive(Default)]
++struct Find {
++    regex: bool,
++    nothing_slot: bool,
++}
++
++impl<'a> Visit<'a> for Find {
++    fn expr(&mut self, e: &'a ast::Expr) {
++        match &e.kind {
++            ast::ExprKind::New { class, .. } => {
++                if let ast::TypeExprKind::Named { path, .. } = &class.kind {
++                    self.regex |= matches!(path.as_slice(), [id] if id.name == "RegExp");
++                }
++            }
++            ast::ExprKind::NonNull(inner) => self.nothing_slot |= nothing(inner),
++            ast::ExprKind::Cast { expr, ty } => {
++                self.nothing_slot |= nothing(expr) && !names_nothing(ty);
++            }
++            _ => {}
++        }
++    }
++}
++
++fn nothing(e: &ast::Expr) -> bool {
++    match &e.kind {
++        ast::ExprKind::Paren(inner) => nothing(inner),
++        ast::ExprKind::Lit(ast::Lit::Null | ast::Lit::Undefined) => true,
++        _ => false,
++    }
++}
++
++fn names_nothing(t: &ast::TypeExpr) -> bool {
++    match &t.kind {
++        ast::TypeExprKind::Union(parts) => parts.iter().any(names_nothing),
++        ast::TypeExprKind::Null | ast::TypeExprKind::Undefined => true,
++        _ => false,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// One walk finds each of the three for itself.
++    #[test]
++    fn each_is_found_on_its_own() {
++        let holds = |text: &str| {
++            let (module, errors) = velt_syntax::parse_file(velt_common::FileId(0), text);
++            assert!(errors.is_empty(), "{text}: {errors:?}");
++            let h = Holds::of(&module);
++            [h.regex, h.nothing_slot, h.run_time_accessor]
++        };
++        for (n, text) in [
++            (0, "const r = /ab+c/;"),
++            (0, "function f() { return new RegExp(\"a\"); }"),
++            (1, "class A { next: A = null!; }"),
++            (1, "function f() { return (null) as any; }"),
++            (1, "const s = undefined as string;"),
++            (
++                2,
++                "function f(k: string) { return { get [k]() { return 1; } }; }",
++            ),
++            (
++                2,
++                "function f() { return { get [\"a\" + 1]() { return 1; } }; }",
++            ),
++        ] {
++            let mut only = [false; 3];
++            only[n] = true;
++            assert_eq!(holds(text), only, "{text}");
++        }
++        for text in [
++            "const s = null as string | null;",
++            "const K = \"k\"; const o = { get [K]() { return 1; } };",
++            "class RegExps {} const r = new RegExps();",
++        ] {
++            assert_eq!(holds(text), [false; 3], "{text}");
++        }
++    }
++}
+diff --git a/crates/velt_loader/src/globals/mod.rs b/crates/velt_loader/src/globals/mod.rs
+index 73f2303dcd..99084d77af 100644
+--- a/crates/velt_loader/src/globals/mod.rs
++++ b/crates/velt_loader/src/globals/mod.rs
+@@ -29,12 +29,14 @@
+ 
+ mod bigint_type;
+ mod console_json;
++mod holds;
+ mod in_code;
+ mod later;
+ mod perf_now;
+ mod run_time_accessors;
+ mod words;
+ 
++use holds::Holds;
+ use words::Marks;
+ pub(super) use words::Words;
+ 
+@@ -71,19 +73,19 @@ pub(super) struct Said {
+     scanned: usize,
+     /// The files of the conditional globals one of them mentions a word of.
+     files: HashSet<PathBuf>,
+-    /// The marks of the modules already walked for the other globals, by file.
+-    marks: std::collections::HashMap<velt_common::FileId, std::rc::Rc<Marks>>,
++    /// What the [`Words`] of the modules already walked for the other globals keep, by file.
++    marks: std::collections::HashMap<velt_common::FileId, Kept>,
+ }
+ 
++type Kept = (std::rc::Rc<Marks>, std::rc::Rc<std::cell::OnceCell<Holds>>);
++
+ impl Said {
+     /// The [`Words`] of the module in `file`, whose text is `src`: its text is walked once.
+     pub(super) fn words<'s>(&mut self, file: velt_common::FileId, src: &'s str) -> Words<'s> {
+-        let marks = self.marks.entry(file);
+-        let marks = marks.or_insert_with(|| std::rc::Rc::new(Marks::of(src)));
+-        Words {
+-            src,
+-            marks: marks.clone(),
+-        }
++        let kept = self.marks.entry(file);
++        let kept = kept.or_insert_with(|| (std::rc::Rc::new(Marks::of(src)), Default::default()));
++        let (marks, code) = kept.clone();
++        Words { src, marks, code }
+     }
+ 
+     /// The files of the conditional globals of `globals` due: their std module is loaded and a
+@@ -265,10 +267,10 @@ pub(super) fn names_global(
+     in_code: impl FnOnce() -> bool,
+ ) -> bool {
+     (words.has(name) && in_code() && (name != "performance" || perf_now::beyond_now(module)))
+-        || (name == "RegExp" && words.src.contains('/') && has_regex(module))
++        || (name == "RegExp" && words.src.contains('/') && words.holds(module).regex)
+         || (name == "Proxy"
+             && (words.has("null") || words.has("undefined"))
+-            && has_nothing_slot(module))
++            && words.holds(module).nothing_slot)
+         || (name == "Proxy"
+             && words.has("prototype")
+             && !velt_syntax::array_prototype_reads(module).is_empty())
+@@ -281,7 +283,7 @@ pub(super) fn names_global(
+ /// `Proxy` of ([`run_time_accessors`]): it needs what a mention of `Proxy` loads, the global and
+ /// the conditional ones.
+ fn makes_proxy(words: &Words, module: &ast::Module) -> bool {
+-    (words.has("get") || words.has("set")) && run_time_accessors::has_run_time_accessor(module)
++    (words.has("get") || words.has("set")) && words.holds(module).run_time_accessor
+ }
+ 
+ /// Whether module `module` (its source's `words`) needs global `name` for code the compiler
+@@ -374,55 +376,6 @@ fn has_this_fn(module: &ast::Module) -> bool {
+     find.0
+ }
+ 
+-/// Whether `module` asserts a literal `null` or `undefined` non-null (`null!`) or casts one to a
+-/// type written without a nothing (`null as any`, `null as Foo`; not `null as Foo | null`).
+-fn has_nothing_slot(module: &ast::Module) -> bool {
+-    fn nothing(e: &ast::Expr) -> bool {
+-        match &e.kind {
+-            ast::ExprKind::Paren(inner) => nothing(inner),
+-            ast::ExprKind::Lit(ast::Lit::Null | ast::Lit::Undefined) => true,
+-            _ => false,
+-        }
+-    }
+-    fn names_nothing(t: &ast::TypeExpr) -> bool {
+-        match &t.kind {
+-            ast::TypeExprKind::Union(parts) => parts.iter().any(names_nothing),
+-            ast::TypeExprKind::Null | ast::TypeExprKind::Undefined => true,
+-            _ => false,
+-        }
+-    }
+-    struct Find(bool);
+-    impl<'a> Visit<'a> for Find {
+-        fn expr(&mut self, e: &'a ast::Expr) {
+-            match &e.kind {
+-                ast::ExprKind::NonNull(inner) => self.0 |= nothing(inner),
+-                ast::ExprKind::Cast { expr, ty } => self.0 |= nothing(expr) && !names_nothing(ty),
+-                _ => {}
+-            }
+-        }
+-    }
+-    let mut find = Find(false);
+-    visit::walk_module(module, &mut find);
+-    find.0
+-}
+-
+-/// Whether `module` holds a `new RegExp(…)` (what the parser makes of a regex literal).
+-fn has_regex(module: &ast::Module) -> bool {
+-    struct Find(bool);
+-    impl<'a> Visit<'a> for Find {
+-        fn expr(&mut self, e: &'a ast::Expr) {
+-            if let ast::ExprKind::New { class, .. } = &e.kind {
+-                if let ast::TypeExprKind::Named { path, .. } = &class.kind {
+-                    self.0 |= matches!(path.as_slice(), [id] if id.name == "RegExp");
+-                }
+-            }
+-        }
+-    }
+-    let mut find = Find(false);
+-    visit::walk_module(module, &mut find);
+-    find.0
+-}
+-
+ /// Whether module `module` (its source's `words`) uses a conditional global's word: mentions
+ /// `name` as a whole identifier, or for `.name` reads property `name` ([`reads_property`]).
+ pub(super) fn mentions_word(words: &Words, module: &ast::Module, word: &str) -> bool {
+diff --git a/crates/velt_loader/src/globals/run_time_accessors.rs b/crates/velt_loader/src/globals/run_time_accessors.rs
+index ce8e99747a..cefef7d52f 100644
+--- a/crates/velt_loader/src/globals/run_time_accessors.rs
++++ b/crates/velt_loader/src/globals/run_time_accessors.rs
+@@ -2,23 +2,11 @@
+ //! sema makes a proxy of a record (velt_sema's `body/expr/run_time_accessors.rs`).
+ 
+ use velt_syntax::ast;
+-use velt_syntax::visit::{self, Visit};
+-
+-/// Whether `module` may hold such a literal: an accessor whose key is an expression, or a `[key]`
+-/// that names no constant of a known value and no enum the module declares at its top, or whose
+-/// name a function of the module declares again. (An imported one may be known to sema: then
+-/// `Proxy` is loaded, and nothing uses it.)
+-pub(super) fn has_run_time_accessor(module: &ast::Module) -> bool {
+-    let mut find = Find::default();
+-    visit::walk_module(module, &mut find);
+-    find.expression
+-        || find.roots.iter().any(|root| {
+-            !declares(module, root) || find.params.contains(root) || find.local(module, root)
+-        })
+-}
++use velt_syntax::visit::Visit;
+ 
++/// Looks for such a literal.
+ #[derive(Default)]
+-struct Find<'a> {
++pub(super) struct Find<'a> {
+     /// An accessor has an expression as its key.
+     expression: bool,
+     /// The first names of the accessors' `[key]`s and `[E.A]`s.
+@@ -54,6 +42,17 @@ impl<'a> Visit<'a> for Find<'a> {
+ }
+ 
+ impl<'a> Find<'a> {
++    /// Whether `module`, which this walked, may hold such a literal: an accessor whose key is an
++    /// expression, or a `[key]` that names no constant of a known value and no enum the module
++    /// declares at its top, or whose name a function of the module declares again. (An imported one
++    /// may be known to sema: then `Proxy` is loaded, and nothing uses it.)
++    pub(super) fn may_have_one(&self, module: &'a ast::Module) -> bool {
++        self.expression
++            || self.roots.iter().any(|root| {
++                !declares(module, root) || self.params.contains(root) || self.local(module, root)
++            })
++    }
++
+     fn property(&mut self, p: &'a ast::ObjectProp) {
+         match p {
+             ast::ObjectProp::KeyValue(k, v) if k.name.starts_with('[') && is_accessor(v) => {
+diff --git a/crates/velt_loader/src/globals/words.rs b/crates/velt_loader/src/globals/words.rs
+index d7c4343fdc..9e4ed61d74 100644
+--- a/crates/velt_loader/src/globals/words.rs
++++ b/crates/velt_loader/src/globals/words.rs
+@@ -8,6 +8,8 @@ use super::{ident_byte, mentions};
+ pub(crate) struct Words<'s> {
+     pub(crate) src: &'s str,
+     pub(super) marks: std::rc::Rc<Marks>,
++    /// What the module's code has, looked for once ([`super::Holds`]). Kept with the marks.
++    pub(super) code: std::rc::Rc<std::cell::OnceCell<super::Holds>>,
+ }
+ 
+ /// One bit per hash of the identifiers of a source.
+@@ -64,9 +66,18 @@ impl Marks {
+ }
+ 
+ impl<'s> Words<'s> {
++    /// What the code of `module`, whose source this is, has.
++    pub(super) fn holds(&self, module: &velt_syntax::ast::Module) -> super::Holds {
++        *self.code.get_or_init(|| super::Holds::of(module))
++    }
++
+     pub(crate) fn of(src: &'s str) -> Words<'s> {
+         let marks = std::rc::Rc::new(Marks::of(src));
+-        Words { src, marks }
++        Words {
++            src,
++            marks,
++            code: Default::default(),
++        }
+     }
+ 
+     /// [`mentions`], for a name of identifier characters searched for only when its mark is there.
+diff --git a/crates/velt_loader/src/lib.rs b/crates/velt_loader/src/lib.rs
+index a65410c5eb..170cdb232f 100644
+--- a/crates/velt_loader/src/lib.rs
++++ b/crates/velt_loader/src/lib.rs
+@@ -62,6 +62,7 @@ mod more;
+ mod old_extension;
+ mod once;
+ mod options;
++mod own_code;
+ mod packages;
+ mod paths;
+ mod pick;
+@@ -90,6 +91,7 @@ use locate::Origin;
+ pub use locate::{module_path, PackageImports, PackageResolver};
+ pub use more::{demand_std_on, load_more, loaded_up_front, LoadState};
+ pub use options::{lazy_std_bodies, LoadOptions};
++pub use own_code::{OwnCode, OwnUses};
+ use paths::{file_key, is_std_path, shown_in_package, shown_path};
+ pub use resolve::resolve_module;
+ pub use spec::{package_module, resolve_spec, ModuleRef};
+@@ -107,6 +109,8 @@ pub struct Loaded {
+     pub state: LoadState,
+     /// The globals left out that generated code may need.
+     pub later: LaterGlobals,
++    /// What was asked of the program's own code, whose modules a load has from the start.
++    pub own: OwnCode,
+ }
+ 
+ /// Read and parse the root file, the extra roots ([`LoadOptions::extra_roots`]) and everything
+@@ -215,6 +219,7 @@ pub fn load_program(
+         root: root_index,
+         later,
+         state: loader.into_state(),
++        own: OwnCode::default(),
+     })
+ }
+ 
+diff --git a/crates/velt_loader/src/own_code.rs b/crates/velt_loader/src/own_code.rs
+new file mode 100644
+index 0000000000..b9c5d0dd5f
+--- /dev/null
++++ b/crates/velt_loader/src/own_code.rs
+@@ -0,0 +1,24 @@
++//! What is asked of the program's own code more than once in a load, kept with it ([`crate::Loaded`]).
++
++use std::cell::OnceCell;
++
++/// Answers about the code outside std, kept once somebody asked.
++#[derive(Default)]
++pub struct OwnCode {
++    /// Has it a class with a `get message()` that may extend `Error`?
++    pub error_getters: OnceCell<bool>,
++    pub uses: OnceCell<OwnUses>,
++}
++
++/// What it has of the things that bring much of std into a program.
++#[derive(Clone, Copy, Default)]
++pub struct OwnUses {
++    /// A regular expression.
++    pub regex: bool,
++    /// `JSON.parse` or `JSON.stringify`.
++    pub json: bool,
++    /// An `async` function.
++    pub tasks: bool,
++    /// A class with a `get message()`.
++    pub message_getter: bool,
++}
+diff --git a/crates/velt_sema/src/asserted_targets.rs b/crates/velt_sema/src/asserted_targets.rs
+index 069204bd4a..557860945c 100644
+--- a/crates/velt_sema/src/asserted_targets.rs
++++ b/crates/velt_sema/src/asserted_targets.rs
+@@ -23,6 +23,7 @@ use velt_syntax::ast::{self, ExprKind as E, ItemKind as I, StmtKind as S};
+ use velt_syntax::visit::{self, Visit};
+ 
+ use crate::ast_walk::children_mut;
++use crate::to_rewrite::Looks;
+ use crate::SourceModule;
+ 
+ /// What [`rewrite`] did.
+@@ -36,9 +37,10 @@ pub(crate) struct Asserted {
+ }
+ 
+ /// Drop the assertions on assignment targets in `modules` (see the module docs).
+-pub(crate) fn rewrite(modules: &[SourceModule]) -> Asserted {
+-    let done = crate::kept_scans::each("asserted_targets", modules, |_, m| {
+-        has_asserted_target(m).then(|| {
++pub(crate) fn rewrite(modules: &[SourceModule], looks: &Looks) -> Asserted {
++    let look = looks.of("look: asserted_targets", modules);
++    let done = crate::kept_scans::each("asserted_targets", modules, |i, m| {
++        (look[i].asserted_target && has_asserted_target(m)).then(|| {
+             let mut w = Rewrite::default();
+             let m = m.changed(|items| items.iter_mut().for_each(|i| w.item(i)));
+             (m, w.rmw)
+@@ -56,7 +58,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Asserted {
+ }
+ 
+ /// `e` through parentheses and non-null assertions, and whether it had an assertion.
+-fn unasserted(mut e: &ast::Expr) -> (&ast::Expr, bool) {
++pub(crate) fn unasserted(mut e: &ast::Expr) -> (&ast::Expr, bool) {
+     let mut asserted = false;
+     while let E::Paren(x) | E::NonNull(x) = &e.kind {
+         asserted |= matches!(e.kind, E::NonNull(_));
+diff --git a/crates/velt_sema/src/asserted_targets/tests.rs b/crates/velt_sema/src/asserted_targets/tests.rs
+index 65b522ce8e..ae4693a0c9 100644
+--- a/crates/velt_sema/src/asserted_targets/tests.rs
++++ b/crates/velt_sema/src/asserted_targets/tests.rs
+@@ -27,7 +27,7 @@ fn module(src: &str, is_std: bool) -> SourceModule {
+ /// is rewritten.
+ fn rewritten(body: &str) -> Option<Vec<String>> {
+     let m = module(&format!("function f() {{ {body} }}"), false);
+-    let out = rewrite(&[m]);
++    let out = rewrite(&[m], &Default::default());
+     let ast::ItemKind::Function(f) = out.modules?[0].ast.items[0].kind.clone() else {
+         panic!("not a function");
+     };
+@@ -156,7 +156,7 @@ fn nested_functions_and_values_are_rewritten() {
+     );
+     // A class method and a parameter default.
+     let src = "class C { m(p: number = (x! = 1)) { this.n! += 1; } }";
+-    let out = rewrite(&[module(src, false)]);
++    let out = rewrite(&[module(src, false)], &Default::default());
+     let ast::ItemKind::Class(c) = &out.modules.as_ref().unwrap()[0].ast.items[0].kind else {
+         panic!("not a class");
+     };
+@@ -174,7 +174,7 @@ fn modules_without_asserted_targets_are_not_copied() {
+     assert_eq!(rewritten("x = 1; a[0]! + 1; y = a[0]!; f(x!);"), None);
+     // Std is not rewritten.
+     let m = module("function f() { x! = 1; }", true);
+-    let out = rewrite(&[m]);
++    let out = rewrite(&[m], &Default::default());
+     assert!(out.modules.is_none() && out.rmw.is_empty());
+ }
+ 
+diff --git a/crates/velt_sema/src/body/expr/getter_only.rs b/crates/velt_sema/src/body/expr/getter_only.rs
+index 3bec8bac2f..4f171549c5 100644
+--- a/crates/velt_sema/src/body/expr/getter_only.rs
++++ b/crates/velt_sema/src/body/expr/getter_only.rs
+@@ -3,12 +3,9 @@
+ 
+ use velt_syntax::ast;
+ 
++use super::proxy_field_errors::GETTER_ONLY;
+ use crate::body::FnCx;
+ 
+-/// The bit of `object_copies.trap_proxies` for the answer, over those of the traps
+-/// (`proxy_field_errors`).
+-pub(super) const GETTER_ONLY: u16 = 1 << 15;
+-
+ impl FnCx<'_, '_> {
+     /// Has a class or an object literal of the program's own code a getter without a setter of the
+     /// same name?
+@@ -24,23 +21,18 @@ impl FnCx<'_, '_> {
+         self.cx.write_refusals |= self.cx.freezes_objects();
+         self.program_getter_only() || self.cx.write_refusals
+     }
+-
+-    /// [`Self::program_getter_only`], looked for once: [`GETTER_ONLY`] or 0.
+-    pub(super) fn find_getter_only(&self) -> u16 {
+-        let mut find = Find(false);
+-        for m in self.cx.modules.iter().filter(|m| !m.is_std) {
+-            velt_syntax::visit::walk_module(&m.ast, &mut find);
+-        }
+-        match find.0 {
+-            true => GETTER_ONLY,
+-            false => 0,
+-        }
+-    }
+ }
+ 
+-struct Find(bool);
++/// Looks for such a getter.
++#[derive(Default)]
++pub(super) struct Find(bool);
+ 
+ impl Find {
++    /// [`GETTER_ONLY`] or 0.
++    pub(super) fn bits(&self) -> u16 {
++        u16::from(self.0) * GETTER_ONLY
++    }
++
+     fn accessors<'a>(&mut self, all: impl Iterator<Item = (&'a str, bool)>) {
+         let (getters, setters): (Vec<_>, Vec<_>) = all.partition(|a| a.1);
+         self.0 |= getters.iter().any(|g| setters.iter().all(|s| s.0 != g.0));
+diff --git a/crates/velt_sema/src/body/expr/json_errors.rs b/crates/velt_sema/src/body/expr/json_errors.rs
+index a65c700223..851c269f18 100644
+--- a/crates/velt_sema/src/body/expr/json_errors.rs
++++ b/crates/velt_sema/src/body/expr/json_errors.rs
+@@ -14,6 +14,7 @@ use crate::units::asked::Question;
+ use velt_common::Span;
+ use velt_syntax::{ast, visit};
+ 
++use super::proxy_field_errors::{GETTER_THROWS, OWN_GETTER_THROWS, OWN_JSON_THROWS};
+ use crate::body::FnCx;
+ use crate::defs::{DefInfo, FnSource, ThrowSrc};
+ use crate::hir::{AdtKind, DefId, TyId, TyKind};
+@@ -56,19 +57,13 @@ impl<'a> visit::Visit<'a> for MayThrow {
+     }
+ }
+ 
+-/// The bits of `object_copies.trap_proxies` for [`FnCx::find_json_code`]'s answers, over those of
+-/// the traps (`proxy_field_errors`): an own `toJSON` that may throw, a getter of an object that
+-/// may, and one of an object or a class.
+-const OWN_JSON_THROWS: u16 = 1 << 14;
+-const OWN_GETTER_THROWS: u16 = 1 << 13;
+-const GETTER_THROWS: u16 = 1 << 12;
+-
+ /// What the code gives objects that `JSON.stringify` runs and that may throw, as the bits above: a
+ /// member `toJSON` of an object's own (in an object literal, as a class's field, by an assignment,
+ /// or under the text `"toJSON"`), and a getter (in an object literal, or by
+ /// `Object.defineProperty`).
+-struct OwnCode {
+-    found: u16,
++#[derive(Default)]
++pub(super) struct OwnCode {
++    pub(super) found: u16,
+     /// A member read may throw too: there is a getter that throws (found by a first walk).
+     reads: bool,
+ }
+@@ -175,20 +170,20 @@ impl<'a> visit::Visit<'a> for OwnCode {
+ }
+ 
+ impl FnCx<'_, '_> {
+-    /// What [`OwnCode`] finds, looked for once per check with the program's traps
+-    /// ([`Self::program_facts`]).
+-    pub(super) fn find_json_code(&self) -> u16 {
+-        let walk = |reads: bool| {
+-            let mut find = OwnCode { found: 0, reads };
+-            for m in self.cx.modules.iter().filter(|m| !m.is_std) {
+-                visit::walk_module(&m.ast, &mut find);
+-            }
+-            find.found
++    /// What [`OwnCode`] finds over what the first walk `found` ([`Self::program_facts`]): where there
++    /// is a getter that throws, a member read may throw as well.
++    pub(super) fn find_json_code(&self, found: u16) -> u16 {
++        if found & GETTER_THROWS == 0 {
++            return 0;
++        }
++        let mut find = OwnCode {
++            found: 0,
++            reads: true,
+         };
+-        match walk(false) {
+-            found if found & GETTER_THROWS != 0 => walk(true),
+-            found => found,
++        for m in self.cx.modules.iter().filter(|m| !m.is_std) {
++            visit::walk_module(&m.ast, &mut find);
+         }
++        find.found
+     }
+ 
+     /// A call at `span` that writes a value of `targs`' type as JSON, outside a `try` with a
+diff --git a/crates/velt_sema/src/body/expr/literal_receiver.rs b/crates/velt_sema/src/body/expr/literal_receiver.rs
+index 347da15354..613b17bb07 100644
+--- a/crates/velt_sema/src/body/expr/literal_receiver.rs
++++ b/crates/velt_sema/src/body/expr/literal_receiver.rs
+@@ -14,12 +14,10 @@
+ use velt_syntax::ast;
+ 
+ use super::iface_object::Written;
++use super::proxy_field_errors::RECEIVERS;
+ use crate::body::{FnCx, Want};
+ use crate::hir::{self, TyId, TyKind};
+ 
+-/// The bit of `object_copies.trap_proxies` for [`FnCx::passes_receivers`], below `GETTER_ONLY`'s.
+-const RECEIVERS: u16 = 1 << 14;
+-
+ /// The names of the hidden fields start with these (as a private field's, so that no key, copy or
+ /// text of the literal has them).
+ const GET: &str = "#get ";
+@@ -33,19 +31,6 @@ impl FnCx<'_, '_> {
+         self.program_has_traps() || self.program_facts(RECEIVERS) != 0
+     }
+ 
+-    /// Whether a `Reflect.get` or `Reflect.set` of the program's own code has a receiver, looked
+-    /// for once: [`RECEIVERS`] or 0.
+-    pub(super) fn find_receivers(&self) -> u16 {
+-        let mut find = Find(false);
+-        for m in self.cx.modules.iter().filter(|m| !m.is_std) {
+-            velt_syntax::visit::walk_module(&m.ast, &mut find);
+-        }
+-        match find.0 {
+-            true => RECEIVERS,
+-            false => 0,
+-        }
+-    }
+-
+     /// The hidden field of the member `name`, written `w`, that the literal stores as a function of
+     /// type `stored` (its `this` first): the function with `this` an `any` (module docs).
+     pub(super) fn receiver_member(
+@@ -106,9 +91,17 @@ impl FnCx<'_, '_> {
+     }
+ }
+ 
+-/// Finds a `Reflect.get(o, k, receiver)` or `Reflect.set(o, k, v, receiver)`, or one with a
++/// Looks for a `Reflect.get(o, k, receiver)` or `Reflect.set(o, k, v, receiver)`, or one with a
+ /// spread, which may give it.
+-struct Find(bool);
++#[derive(Default)]
++pub(super) struct Find(bool);
++
++impl Find {
++    /// [`RECEIVERS`] or 0.
++    pub(super) fn bits(&self) -> u16 {
++        u16::from(self.0) * RECEIVERS
++    }
++}
+ 
+ impl<'a> velt_syntax::visit::Visit<'a> for Find {
+     fn expr(&mut self, e: &'a ast::Expr) {
+diff --git a/crates/velt_sema/src/body/expr/method.rs b/crates/velt_sema/src/body/expr/method.rs
+index 227787ec1f..5a39d476d1 100644
+--- a/crates/velt_sema/src/body/expr/method.rs
++++ b/crates/velt_sema/src/body/expr/method.rs
+@@ -236,6 +236,7 @@ impl FnCx<'_, '_> {
+                 }
+             }
+             self.cx.ext_lookup.names = (n, names);
++            self.cx.ext_lookup.applicable.clear();
+         }
+         self.cx.ext_lookup.names.1.get(name)
+     }
+@@ -297,10 +298,19 @@ impl FnCx<'_, '_> {
+     /// `extend` blocks with a method `name` that apply to `recv`, with their type arguments.
+     fn applicable_extensions(&mut self, recv: TyId, name: &str) -> Vec<(usize, Vec<TyId>)> {
+         let mut out = vec![];
+-        let Some(found) = self.extensions_naming(name) else {
++        if self.extensions_naming(name).is_none() {
+             return out;
+-        };
+-        for i in found.clone() {
++        }
++        let lookup = &self.cx.ext_lookup;
++        let kept = lookup.applicable.get(&recv).and_then(|k| k.get(name));
++        if let Some(kept) = kept {
++            return kept.clone();
++        }
++        let found = lookup.names.1[name].clone();
++        // The same at every call, but where a type parameter's bounds, or the implementations there
++        // are so far, decide.
++        let mut keep = !self.cx.has_type_params(recv);
++        for i in found {
+             let target = self.cx.extensions[i].target;
+             let Some(slots) = self.instance_args(target, recv) else {
+                 continue;
+@@ -309,10 +319,15 @@ impl FnCx<'_, '_> {
+                 .iter()
+                 .map(|s| s.unwrap_or(self.cx.ty.error))
+                 .collect();
++            keep &= (self.cx.extensions[i].generics.bounds.iter()).all(|b| b.is_empty());
+             if self.extension_bounds_hold(i, &owner) {
+                 out.push((i, owner));
+             }
+         }
++        if keep {
++            let kept = self.cx.ext_lookup.applicable.entry(recv).or_default();
++            kept.insert(name.to_string(), out.clone());
++        }
+         out
+     }
+ 
+diff --git a/crates/velt_sema/src/body/expr/mod.rs b/crates/velt_sema/src/body/expr/mod.rs
+index f558e2f62b..6d9a75524c 100644
+--- a/crates/velt_sema/src/body/expr/mod.rs
++++ b/crates/velt_sema/src/body/expr/mod.rs
+@@ -265,6 +265,8 @@ mod literal_receiver;
+ mod literal_reserved_keys;
+ mod literal_this;
+ mod literal_this_result;
++pub(crate) mod own_facts;
++mod plain_values;
+ mod protected;
+ mod species;
+ mod timer_task;
+@@ -359,7 +361,7 @@ mod promise_union;
+ mod prop_values;
+ pub(crate) mod proxy;
+ mod proxy_call;
+-pub(in crate::body) mod proxy_field_errors;
++pub(crate) mod proxy_field_errors;
+ pub(crate) mod proxy_method_values;
+ mod proxy_record_errors;
+ mod proxy_refusals;
+@@ -515,24 +517,16 @@ impl FnCx<'_, '_> {
+         let h = self.missing_in_call(e, h);
+         let h = self.missing_json(e, h);
+         let made = node.map(|node| self.any_node_end(e.span, node));
+-        // A value typed by error-set variables (a rejection reason): its set must be known
+-        // (`throws::var_known`).
+-        self.cx.value_typed_by_vars(h.ty);
+-        // A check by units: std's traps as this round's seeds give them (`seeded_trap_value`).
+-        let h = self.seeded_trap_value(h);
++        let plain = self.is_everyday(h.ty);
++        let h = if plain { h } else { self.found_typed(h) };
+         let temps = std::mem::replace(&mut self.call_temps, outer);
+         let h = self.with_lets(temps, h);
+         // `s.add(x)`: the receiver it hands back, read as `want` says (`hand_back`).
+         let h = self.hand_back_want(h, want);
+-        // An `f32` that the body joins with a number (`number_reads`).
+-        let h = self.read_as_number(h, e.span);
+-        // An integer from the standard library is a number in user code (`numbers`).
+-        let h = self.std_number(h);
+-        // An `any | null` (a generic `T | undefined` with `T = any`: `Map.get`, `find`, an
+-        // optional field) is an `any` in user code, as in TypeScript.
+-        let h = self.collapse_dynamic_option(h);
+-        // A generic union holding `null` / `undefined` through a member, in its written form.
+-        let h = self.flatten_hidden_nothings(h);
++        let h = match plain {
++            true => h,
++            false => self.read_as_typed(h, e.span),
++        };
+         // A string a test found to be an enum's member, where one is wanted (`enum_values`).
+         let h = self.tested_enum(e, h, exp);
+         // The operand of a reflective operation sees a class instance brand's class.
+@@ -563,7 +557,13 @@ impl FnCx<'_, '_> {
+ 
+     fn expr_kind(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
+         use ast::ExprKind as A;
+-        let span = e.span;
++        // A name, a literal or `this`, more than half of all: it has no operand to note.
++        if matches!(e.kind, A::Ident(_) | A::Lit(_) | A::This) {
++            return match self.literal_typed(e, exp) {
++                Some(h) => h,
++                None => self.expr_by_kind(e, exp, want),
++            };
++        }
+         self.keep_tested_casts(e);
+         self.note_key_uses(e, exp);
+         if let Some(h) = self.literal_typed(e, exp) {
+@@ -594,9 +594,15 @@ impl FnCx<'_, '_> {
+         if let Some(h) = self.short_circuit(e, exp, want) {
+             return h;
+         }
+-        if let Some(h) = self.per_branch_expr(e, span) {
++        if let Some(h) = self.per_branch_expr(e, e.span) {
+             return h;
+         }
++        self.expr_by_kind(e, exp, want)
++    }
++
++    fn expr_by_kind(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
++        use ast::ExprKind as A;
++        let span = e.span;
+         match &e.kind {
+             A::Lit(l) => self.lit(l, exp, span, false),
+             A::Template { quasis, exprs } => self.template(quasis, exprs, span),
+diff --git a/crates/velt_sema/src/body/expr/own_facts.rs b/crates/velt_sema/src/body/expr/own_facts.rs
+new file mode 100644
+index 0000000000..e113999e42
+--- /dev/null
++++ b/crates/velt_sema/src/body/expr/own_facts.rs
+@@ -0,0 +1,30 @@
++//! The questions of [`super::proxy_field_errors`]' program facts that the walk over the program's own
++//! source for all of them answers (`crate::source_facts`).
++
++use velt_syntax::ast;
++use velt_syntax::visit::{Both, Visit};
++
++use super::{getter_only, json_errors, literal_receiver};
++
++/// Looks for each.
++#[derive(Default)]
++pub(crate) struct Finds(
++    Both<getter_only::Find, Both<json_errors::OwnCode, literal_receiver::Find>>,
++);
++
++impl Finds {
++    /// The bits of `FnCx::program_facts` found.
++    pub(crate) fn bits(&self) -> u16 {
++        let Both(getters, Both(json, receivers)) = &self.0;
++        getters.bits() | json.found | receivers.bits()
++    }
++}
++
++impl<'a> Visit<'a> for Finds {
++    fn item(&mut self, item: &'a ast::Item) {
++        self.0.item(item);
++    }
++    fn expr(&mut self, e: &'a ast::Expr) {
++        self.0.expr(e);
++    }
++}
+diff --git a/crates/velt_sema/src/body/expr/plain_values.rs b/crates/velt_sema/src/body/expr/plain_values.rs
+new file mode 100644
+index 0000000000..d58d2aa5a0
+--- /dev/null
++++ b/crates/velt_sema/src/body/expr/plain_values.rs
+@@ -0,0 +1,36 @@
++//! What a checked expression's value is asked of its type (its members, its errors, its nothing, its
++//! width), and the types that answer no to all of it, which most values have.
++
++use velt_common::Span;
++
++use crate::body::FnCx;
++use crate::hir::{self, TyId};
++
++impl FnCx<'_, '_> {
++    /// Has a value of type `t` nothing for [`Self::found_typed`] and [`Self::read_as_typed`]?
++    pub(super) fn is_everyday(&self, t: TyId) -> bool {
++        [self.cx.ty.f64, self.cx.ty.str_, self.cx.ty.bool_].contains(&t)
++    }
++
++    /// The value `h` as its expression gives it.
++    pub(super) fn found_typed(&mut self, h: hir::Expr) -> hir::Expr {
++        // A value typed by error-set variables (a rejection reason): its set must be known
++        // (`throws::var_known`).
++        self.cx.value_typed_by_vars(h.ty);
++        // A check by units: std's traps as this round's seeds give them (`seeded_trap_value`).
++        self.seeded_trap_value(h)
++    }
++
++    /// The value `h` of the expression at `at` as its type is read in the program's code.
++    pub(super) fn read_as_typed(&mut self, h: hir::Expr, at: Span) -> hir::Expr {
++        // An `f32` that the body joins with a number (`number_reads`).
++        let h = self.read_as_number(h, at);
++        // An integer from the standard library is a number in user code (`numbers`).
++        let h = self.std_number(h);
++        // An `any | null` (a generic `T | undefined` with `T = any`: `Map.get`, `find`, an
++        // optional field) is an `any` in user code, as in TypeScript.
++        let h = self.collapse_dynamic_option(h);
++        // A generic union holding `null` / `undefined` through a member, in its written form.
++        self.flatten_hidden_nothings(h)
++    }
++}
+diff --git a/crates/velt_sema/src/body/expr/proxy_field_errors.rs b/crates/velt_sema/src/body/expr/proxy_field_errors.rs
+index a82f7f1c3b..bd3d6fd955 100644
+--- a/crates/velt_sema/src/body/expr/proxy_field_errors.rs
++++ b/crates/velt_sema/src/body/expr/proxy_field_errors.rs
+@@ -23,6 +23,37 @@ use crate::defs::{DefInfo, FnKind};
+ use crate::hir::{self, DefId};
+ use crate::resolve::TyEnv;
+ 
++/// The bits of [`FnCx::program_facts`]: the lowest are [`TRAPS`]' and [`REFUSING`]'s
++/// (`FnCx::find_traps`), and each other question has one here, so that no two share one.
++///
++/// A `Reflect.get` or `Reflect.set` with a receiver (`literal_receiver`).
++pub(crate) const RECEIVERS: u16 = 1 << 11;
++/// A getter that may throw, of an object or a class (`json_errors`).
++pub(crate) const GETTER_THROWS: u16 = 1 << 12;
++/// A getter that may throw, of an object.
++pub(crate) const OWN_GETTER_THROWS: u16 = 1 << 13;
++/// An object's own `toJSON` that may throw.
++pub(crate) const OWN_JSON_THROWS: u16 = 1 << 14;
++/// A property with only a getter (`getter_only`).
++pub(crate) const GETTER_ONLY: u16 = 1 << 15;
++
++const _: () = {
++    let bits = [
++        RECEIVERS,
++        GETTER_THROWS,
++        OWN_GETTER_THROWS,
++        OWN_JSON_THROWS,
++        GETTER_ONLY,
++    ];
++    let mut taken = (1 << (TRAPS.len() + REFUSING.len())) - 1;
++    let mut i = 0;
++    while i < bits.len() {
++        assert!(taken & bits[i] == 0, "two questions share a bit");
++        taken |= bits[i];
++        i += 1;
++    }
++};
++
+ /// [`FnCx::program_facts`] of the program, found if no body asked yet.
+ pub(crate) fn settle_program_facts(cx: &mut Ctx) {
+     let env = TyEnv::new(cx.root, &[]);
+@@ -50,10 +81,8 @@ impl FnCx<'_, '_> {
+         let all = match self.cx.object_copies.trap_proxies {
+             Some(all) => all,
+             None => {
+-                self.find_traps()
+-                    | self.find_getter_only()
+-                    | self.find_json_code()
+-                    | self.find_receivers()
++                let own = self.cx.source_facts().bits;
++                self.find_traps() | own | self.find_json_code(own)
+             }
+         };
+         self.cx.object_copies.trap_proxies = Some(all);
+diff --git a/crates/velt_sema/src/body/expr/union_write.rs b/crates/velt_sema/src/body/expr/union_write.rs
+index 474e4e1801..3a0f598249 100644
+--- a/crates/velt_sema/src/body/expr/union_write.rs
++++ b/crates/velt_sema/src/body/expr/union_write.rs
+@@ -130,6 +130,16 @@ impl FnCx<'_, '_> {
+             ast::ExprKind::Cast { expr, .. } => expr,
+             _ => e,
+         };
++        // `this.f = v`, nearly every write in a class: `this` is of its class where nothing narrows it.
++        if matches!(strip_parens(e).kind, ast::ExprKind::This) {
++            if let Some(this) = self
++                .declared_local("this")
++                .filter(|&l| !self.is_narrowed(l))
++            {
++                let ty = self.f.locals[this.0 as usize].ty;
++                self.cx.union_def(ty)?;
++            }
++        }
+         if !super::method_value::is_path(inner) {
+             let declared = self.declared_place(e)?;
+             let core = self.cx.ty.core(declared).unwrap_or(declared);
+diff --git a/crates/velt_sema/src/call_sigs.rs b/crates/velt_sema/src/call_sigs.rs
+index c408b38363..5b4a645016 100644
+--- a/crates/velt_sema/src/call_sigs.rs
++++ b/crates/velt_sema/src/call_sigs.rs
+@@ -370,7 +370,7 @@ fn or_undefined(ty: ast::TypeExpr) -> ast::TypeExpr {
+ /// What the signatures of the user's modules can't have: parameter initializers (TypeScript's
+ /// TS2371), in call signatures and in signatures without a body (interface methods without one,
+ /// abstract methods, `declare`d functions).
+-pub(crate) fn check(modules: &[SourceModule]) -> Vec<Diagnostic> {
++pub(crate) fn check(modules: &[SourceModule], looks: &crate::to_rewrite::Looks) -> Vec<Diagnostic> {
+     struct Sigs(Vec<Diagnostic>);
+     impl Sigs {
+         fn sig(&mut self, s: &ast::CallSig) {
+@@ -441,8 +441,9 @@ pub(crate) fn check(modules: &[SourceModule]) -> Vec<Diagnostic> {
+         }
+     }
+     // Each module on its own (`crate::par`), the errors in module order.
++    let look = looks.of("look: call_sigs::check", modules);
+     let own: Vec<_> = (modules.iter().enumerate())
+-        .filter(|(_, m)| !m.is_std)
++        .filter(|&(i, m)| !m.is_std && look[i].bodiless_default)
+         .map(|(i, m)| (i, m, ()))
+         .collect();
+     let found = crate::kept_scans::map("call_sigs::check", &own, |(_, m, ())| {
+diff --git a/crates/velt_sema/src/called_params.rs b/crates/velt_sema/src/called_params.rs
+index cd4a44b06d..e5bab64e3c 100644
+--- a/crates/velt_sema/src/called_params.rs
++++ b/crates/velt_sema/src/called_params.rs
+@@ -22,22 +22,15 @@ impl Ctx<'_> {
+             return false;
+         }
+         if self.for_fns.called.is_none() {
+-            let mut found = Functions::default();
+-            for m in self.modules.iter().filter(|m| !m.is_std) {
+-                visit::walk_module(&m.ast, &mut found);
+-            }
+-            let extended = |c: &str| found.extended.contains(c);
+-            let methods = (found.methods.into_iter()).filter(|(c, _)| !extended(c));
+-            let mut all = found.only_called;
+-            all.extend(methods.flat_map(|(_, params)| params));
+-            self.for_fns.called = Some(all);
++            self.for_fns.called = Some((*self.source_facts().only_called).clone());
+         }
+         (self.for_fns.called.as_ref()).is_some_and(|all| all.contains(&param))
+     }
+ }
+ 
++/// What the program's source has of them (`crate::source_facts`).
+ #[derive(Default)]
+-struct Functions<'a> {
++pub(crate) struct Functions<'a> {
+     /// The functions' parameters.
+     only_called: FxHashSet<Span>,
+     /// Those of the methods of each class, by its name.
+@@ -46,6 +39,16 @@ struct Functions<'a> {
+     extended: FxHashSet<&'a str>,
+ }
+ 
++impl Functions<'_> {
++    /// Where the parameters are declared that are only called (module docs).
++    pub(crate) fn only_called(self) -> FxHashSet<Span> {
++        let methods = (self.methods.into_iter()).filter(|(c, _)| !self.extended.contains(c));
++        let mut all = self.only_called;
++        all.extend(methods.flat_map(|(_, params)| params));
++        all
++    }
++}
++
+ impl<'a> Visit<'a> for Functions<'a> {
+     fn item(&mut self, item: &'a ast::Item) {
+         match &item.kind {
+diff --git a/crates/velt_sema/src/ctx/extension_lookup.rs b/crates/velt_sema/src/ctx/extension_lookup.rs
+index ca75d487b4..91633024e2 100644
+--- a/crates/velt_sema/src/ctx/extension_lookup.rs
++++ b/crates/velt_sema/src/ctx/extension_lookup.rs
+@@ -4,6 +4,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
+ 
+ use crate::hir::TyId;
+ 
++/// Extensions, by index, with the type arguments that make their targets a type.
++pub(crate) type Applicable = Vec<(usize, Vec<TyId>)>;
++
+ /// The method-name index of the `extend` blocks, and the method names looked up on built-in vector
+ /// types.
+ #[derive(Clone, Default)]
+@@ -11,6 +14,9 @@ pub(crate) struct ExtensionLookup {
+     /// The extensions declaring each method name, built for the first `.0` extensions
+     /// (body/expr/method.rs `applicable_extensions`).
+     pub names: (usize, FxHashMap<String, Vec<usize>>),
++    /// The blocks that apply to each type a method name was looked up on, with their type arguments,
++    /// for the same extensions (`applicable_extensions`, which says of which types).
++    pub applicable: FxHashMap<TyId, FxHashMap<String, Applicable>>,
+     /// The names looked up through `extend` blocks on each built-in vector type, found or not
+     /// (`FnCx::extension_method`, `FnCx::static_op`; an operator is the lookup of its method): a
+     /// block added in the middle of the check may not answer one differently
+diff --git a/crates/velt_sema/src/ctx/mod.rs b/crates/velt_sema/src/ctx/mod.rs
+index e4f0351cb5..dcdde6c279 100644
+--- a/crates/velt_sema/src/ctx/mod.rs
++++ b/crates/velt_sema/src/ctx/mod.rs
+@@ -436,6 +436,7 @@ pub(crate) struct Ctx<'m> {
+     pub any_kept_fns: FxHashSet<DefId>,
+     /// The functions of the program that may give back a wrapper (`throws::wrappers`).
+     pub wrapped_params: Option<std::rc::Rc<crate::throws::Wrapped>>,
++    pub(crate) source_facts: Option<crate::source_facts::SourceFacts>, // One walk's answers.
+     /// Where the `catch` clauses checked are, but for std's.
+     pub catch_spans: FxHashSet<Span>,
+     /// Functions without a written result that return a caught error (`thrown_values.rs`).
+diff --git a/crates/velt_sema/src/ctx/new.rs b/crates/velt_sema/src/ctx/new.rs
+index 163a37159a..a8cba0d807 100644
+--- a/crates/velt_sema/src/ctx/new.rs
++++ b/crates/velt_sema/src/ctx/new.rs
+@@ -227,6 +227,7 @@ impl<'m> Ctx<'m> {
+             any_off_fns: Default::default(),
+             any_kept_fns: Default::default(),
+             wrapped_params: None,
++            source_facts: None,
+             catch_spans: Default::default(),
+             returns_caught: Default::default(),
+             written_throws_fns: Default::default(),
+diff --git a/crates/velt_sema/src/defined_accessors/mod.rs b/crates/velt_sema/src/defined_accessors/mod.rs
+index 986d30bbf6..be84adc40e 100644
+--- a/crates/velt_sema/src/defined_accessors/mod.rs
++++ b/crates/velt_sema/src/defined_accessors/mod.rs
+@@ -43,6 +43,7 @@ use velt_common::{Diagnostic, Span};
+ use velt_syntax::ast::{self, ExprKind as E, ItemKind as I, StmtKind as S};
+ use velt_syntax::visit::{self, Visit};
+ 
++use crate::to_rewrite::Looks;
+ use crate::SourceModule;
+ 
+ /// Does `e` call `Object.defineProperty` with an accessor descriptor literal?
+@@ -193,11 +194,16 @@ fn declares_object(module: &ast::Module) -> bool {
+ }
+ 
+ /// The rewritten modules (`None`: no module defines an accessor), and the errors found.
+-pub(crate) fn rewrite(modules: &[SourceModule]) -> (Vec<Diagnostic>, Option<Vec<SourceModule>>) {
+-    let wanted =
+-        |m: &SourceModule| !m.is_std && defines_accessors(&m.ast) && !declares_object(&m.ast);
+-    let done = crate::kept_scans::each("defined_accessors", modules, |_, m| {
+-        wanted(m).then(|| {
++pub(crate) fn rewrite(
++    modules: &[SourceModule],
++    looks: &Looks,
++) -> (Vec<Diagnostic>, Option<Vec<SourceModule>>) {
++    let look = looks.of("look: defined_accessors", modules);
++    let wanted = |i: usize, m: &SourceModule| {
++        !m.is_std && look[i].accessor && defines_accessors(&m.ast) && !declares_object(&m.ast)
++    };
++    let done = crate::kept_scans::each("defined_accessors", modules, |i, m| {
++        wanted(i, m).then(|| {
+             let mut diags = vec![];
+             let mut w = Bodies { diags: &mut diags };
+             let m = m.changed(|items| items.iter_mut().for_each(|i| w.item(i)));
+diff --git a/crates/velt_sema/src/defined_props.rs b/crates/velt_sema/src/defined_props.rs
+index 5d6f864175..98b128cff4 100644
+--- a/crates/velt_sema/src/defined_props.rs
++++ b/crates/velt_sema/src/defined_props.rs
+@@ -67,17 +67,24 @@ impl Brands {
+ 
+ /// The brands of `modules` (the program's own; std defines none), and the modules with each
+ /// brand's field added to the type it is defined on (`None`: nothing to add).
+-pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceModule>>) {
++pub(crate) fn rewrite(
++    modules: &[SourceModule],
++    looks: &crate::to_rewrite::Looks,
++) -> (Brands, Option<Vec<SourceModule>>) {
+     let mut brands = Brands::default();
+     // (type name, field, written type): the members to add.
+     let mut adds: Vec<(String, ast::Ident, ast::TypeExpr)> = vec![];
+     // (module, key) of each symbol member an asserted literal adds.
+     let mut cast_keys: Vec<(usize, String)> = vec![];
+     // Each module scanned on its own (`crate::kept_scans`), its findings appended in module order.
++    let look = looks.of("look: defined_props", modules);
+     let own: Vec<(usize, &SourceModule)> = (modules.iter().enumerate())
+         .filter(|(_, m)| !m.is_std)
+         .collect();
+-    let work: Vec<_> = own.iter().map(|&(i, m)| (i, m, ())).collect();
++    let found: Vec<(usize, &SourceModule)> = (own.iter().copied())
++        .filter(|&(i, _)| look[i].defined_prop)
++        .collect();
++    let work: Vec<_> = found.iter().map(|&(i, m)| (i, m, ())).collect();
+     let scanned = crate::kept_scans::map("defined_props", &work, |&(i, m, ())| {
+         let (mut brands, mut adds) = (Brands::default(), vec![]);
+         let mut scan = Scan {
+@@ -92,7 +99,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceMod
+         let (strings, asserted) = (scan.strings, scan.asserted);
+         (brands, adds, strings, asserted, module_consts(&m.ast))
+     });
+-    for ((i, _), scan) in own.iter().zip(scanned) {
++    for ((i, _), scan) in found.iter().zip(scanned) {
+         let i = *i;
+         let (found, added, strings, asserted, consts) = &*scan;
+         brands.sites.extend_from_slice(&found.sites);
+diff --git a/crates/velt_sema/src/enum_objects.rs b/crates/velt_sema/src/enum_objects.rs
+index e1485ca586..5344f8d9a5 100644
+--- a/crates/velt_sema/src/enum_objects.rs
++++ b/crates/velt_sema/src/enum_objects.rs
+@@ -222,8 +222,11 @@ impl<'a> Visit<'a> for Inner<'_> {
+ }
+ 
+ /// [`crate::init_this::rewrite`], then [`rewrite`].
+-pub(crate) fn after_initializers(modules: &[SourceModule]) -> Option<Vec<SourceModule>> {
+-    let inits = crate::init_this::rewrite(modules);
++pub(crate) fn after_initializers(
++    modules: &[SourceModule],
++    looks: &crate::to_rewrite::Looks,
++) -> Option<Vec<SourceModule>> {
++    let inits = crate::init_this::rewrite(modules, looks);
+     rewrite(inits.as_deref().unwrap_or(modules)).or(inits)
+ }
+ 
+diff --git a/crates/velt_sema/src/generic_arrows/mod.rs b/crates/velt_sema/src/generic_arrows/mod.rs
+index 8ee9f5507c..fcfc4ac461 100644
+--- a/crates/velt_sema/src/generic_arrows/mod.rs
++++ b/crates/velt_sema/src/generic_arrows/mod.rs
+@@ -19,6 +19,8 @@ mod local;
+ mod recursive;
+ mod typed;
+ 
++pub(crate) use typed::named_by;
++
+ pub(crate) use typed::subst as subst_names;
+ 
+ use rustc_hash::FxHashSet;
+@@ -54,7 +56,7 @@ struct Scanned {
+ 
+ /// The modules with their liftable generic arrow constants rewritten into functions, or `None`
+ /// when no module has one (the common case: nothing is copied).
+-pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
++pub(crate) fn lift(modules: &[SourceModule], looks: &crate::to_rewrite::Looks) -> Option<Lifted> {
+     let types = typed::GenericFnTypes::new(modules);
+     // Which items declare a local one: only those are rewritten (the rewriter's scope analysis
+     // of a whole function is not run for the rest of the program).
+@@ -66,8 +68,18 @@ pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
+         .collect();
+     // What it reads of other modules is what a constant's type names, when that may be a generic
+     // function type.
++    let look = looks.of("look: generic_arrows", modules);
+     let own = |s: &Scanned| s.named.iter().all(|n| !types.may_name(n));
+     let scanned = crate::kept_scans::map_while("generic_arrows", &work, own, |&(k, m, ())| {
++        let named = &look[k].constant_types;
++        if !look[k].fn_constant && !named.iter().any(|n| types.may_name(n)) {
++            return Scanned {
++                has: vec![],
++                cyclic: FxHashSet::default(),
++                any: false,
++                named: named.clone(),
++            };
++        }
+         let asked = std::cell::RefCell::new(vec![]);
+         let has: Vec<bool> = (m.ast.items.iter())
+             .map(|i| local::item_has_asking(i, &types, k, &asked))
+@@ -307,7 +319,7 @@ mod tests {
+             jsx_runtime: None,
+             lazy_bodies: Default::default(),
+         };
+-        lift(&[m]).map(|l| l.modules[0].ast.items[0].kind.clone())
++        lift(&[m], &Default::default()).map(|l| l.modules[0].ast.items[0].kind.clone())
+     }
+ 
+     #[test]
+@@ -369,7 +381,7 @@ mod tests {
+                 jsx_runtime: None,
+                 lazy_bodies: Default::default(),
+             };
+-            let l = lift(&[m])?;
++            let l = lift(&[m], &Default::default())?;
+             match l.modules[0].ast.items[at].kind.clone() {
+                 ast::ItemKind::Function(f) => Some(f),
+                 _ => None,
+diff --git a/crates/velt_sema/src/generic_arrows/typed.rs b/crates/velt_sema/src/generic_arrows/typed.rs
+index a157b78362..12ff4587dd 100644
+--- a/crates/velt_sema/src/generic_arrows/typed.rs
++++ b/crates/velt_sema/src/generic_arrows/typed.rs
+@@ -296,7 +296,7 @@ impl<'m> GenericFnTypes<'m> {
+ 
+ /// The name the type of the constant `v` is written as: all [`GenericFnTypes::may_declare`] asks
+ /// of other modules.
+-pub(super) fn named_by(v: &ast::VarDecl) -> Option<&str> {
++pub(crate) fn named_by(v: &ast::VarDecl) -> Option<&str> {
+     match (v.kind, v.ty.as_ref().map(|t| &t.kind)) {
+         (ast::VarKind::Const, Some(K::Named { path, .. })) if path.len() == 1 => {
+             Some(&path[0].name)
+diff --git a/crates/velt_sema/src/global_this/keys.rs b/crates/velt_sema/src/global_this/keys.rs
+index 933859081c..9c2ff65190 100644
+--- a/crates/velt_sema/src/global_this/keys.rs
++++ b/crates/velt_sema/src/global_this/keys.rs
+@@ -13,7 +13,7 @@ use crate::SourceModule;
+ pub(super) const GLOBAL_THIS: &str = "globalThis";
+ 
+ /// The names of `globalThis` in Node: itself, and `global`.
+-pub(super) fn names_global(name: &str) -> bool {
++pub(crate) fn names_global(name: &str) -> bool {
+     name == GLOBAL_THIS || name == "global"
+ }
+ 
+diff --git a/crates/velt_sema/src/global_this/mod.rs b/crates/velt_sema/src/global_this/mod.rs
+index 7d484fe0aa..203db1ea71 100644
+--- a/crates/velt_sema/src/global_this/mod.rs
++++ b/crates/velt_sema/src/global_this/mod.rs
+@@ -31,6 +31,8 @@
+ mod keys;
+ mod walk;
+ 
++pub(crate) use keys::names_global;
++
+ pub(crate) use walk::{DEFINE_KEY_CHECK, DELETE_KEY_CHECK, KEY_CHECK};
+ 
+ use rustc_hash::{FxHashMap, FxHashSet};
+@@ -120,13 +122,16 @@ pub(crate) fn slot_name(key: &str) -> String {
+ /// and the modules rewritten (`None`: no module names `globalThis`).
+ pub(crate) fn rewrite(
+     modules: &[SourceModule],
++    looks: &crate::to_rewrite::Looks,
+ ) -> (GlobalProps, Vec<Diagnostic>, Option<Vec<SourceModule>>) {
+     let mut props = GlobalProps::default();
+     let mut diags = vec![];
+-    let names = |m: &SourceModule| !m.is_std && keys::mentions(&m.ast);
++    let look = looks.of("look: global_this", modules);
++    let names =
++        |i: usize, m: &SourceModule| !m.is_std && look[i].global_this && keys::mentions(&m.ast);
+     let typed = |m: &SourceModule| m.ast.items.iter().any(|i| declared_type(i).is_some());
+     // Each module scanned on its own (`crate::par`).
+-    let scanned = crate::kept_scans::each("global_this", modules, |_, m| (names(m), typed(m)));
++    let scanned = crate::kept_scans::each("global_this", modules, |i, m| (names(i, m), typed(m)));
+     if !scanned.iter().any(|s| s.0 || s.1) {
+         return (props, diags, None);
+     }
+diff --git a/crates/velt_sema/src/ide/mod.rs b/crates/velt_sema/src/ide/mod.rs
+index 6073a5a2f2..5277639c1e 100644
+--- a/crates/velt_sema/src/ide/mod.rs
++++ b/crates/velt_sema/src/ide/mod.rs
+@@ -136,13 +136,14 @@ fn analyze(
+     let global_ns = crate::namespaces::global_namespaces(modules);
+     let (flat, ns_private, ns_diags) = crate::namespaces::flatten(modules);
+     let modules = flat.as_deref().unwrap_or(modules);
+-    let lifted = crate::generic_arrows::lift(modules);
++    let looks = crate::to_rewrite::Looks::default();
++    let lifted = crate::generic_arrows::lift(modules, &looks);
+     let modules = lifted.as_ref().map_or(modules, |l| &l.modules[..]);
+     let overloaded = crate::overloads::rewrite(modules);
+     let modules = overloaded.as_ref().map_or(modules, |o| &o.modules[..]);
+-    let inits = crate::enum_keys::rewrite(modules);
++    let inits = crate::enum_keys::rewrite(modules, &looks);
+     let modules = inits.as_deref().unwrap_or(modules);
+-    let closures = crate::nested_closures::rewrite(modules);
++    let closures = crate::nested_closures::rewrite(modules, &looks);
+     let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
+     // The array literals that keep their literal types (`crate::body::kept_literals`).
+     let kept = std::cell::RefCell::new(crate::body::kept_literals::Kept::default());
+diff --git a/crates/velt_sema/src/init_this.rs b/crates/velt_sema/src/init_this.rs
+index ff1e438dc2..c51fe94236 100644
+--- a/crates/velt_sema/src/init_this.rs
++++ b/crates/velt_sema/src/init_this.rs
+@@ -25,17 +25,19 @@ use crate::ast_walk_mut::{walk_class, MutWalk};
+ use crate::body::{FnCx, LocalKind, Want};
+ use crate::ctx::Ctx;
+ use crate::hir::{self, DefId, TyId};
++use crate::to_rewrite::Looks;
+ use crate::SourceModule;
+ 
+ /// What the name of a hidden method starts with, before the field's (module docs).
+ const PREFIX: &str = "#init ";
+ 
+ /// The program with its initializers that use `this` made methods (`None`: there are none).
+-pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Vec<SourceModule>> {
++pub(crate) fn rewrite(modules: &[SourceModule], looks: &Looks) -> Option<Vec<SourceModule>> {
++    let look = looks.of("look: init_this", modules);
+     // Std has none: they were an error before.
+-    let done = crate::kept_scans::each("init_this", modules, |_, m| {
++    let done = crate::kept_scans::each("init_this", modules, |i, m| {
+         let mut f = Finds(false);
+-        if !m.is_std {
++        if !m.is_std && look[i].init_this {
+             visit::walk_module(&m.ast, &mut f);
+         }
+         (f.0).then(|| m.changed(|items| items.iter_mut().for_each(|i| Rw.item(i))))
+@@ -86,7 +88,7 @@ impl MutWalk for Rw {
+ }
+ 
+ /// Is `f` an instance field whose initializer uses `this` or `super`?
+-fn moves(f: &ast::Field) -> bool {
++pub(crate) fn moves(f: &ast::Field) -> bool {
+     !f.is_static && f.default.as_ref().is_some_and(uses_this)
+ }
+ 
+diff --git a/crates/velt_sema/src/kept_scans_tests.rs b/crates/velt_sema/src/kept_scans_tests.rs
+index 049e1cbe4d..6251ac051a 100644
+--- a/crates/velt_sema/src/kept_scans_tests.rs
++++ b/crates/velt_sema/src/kept_scans_tests.rs
+@@ -75,11 +75,12 @@ fn a_rewrite_hands_on_the_tree_it_made_before() {
+         module(0, "function f(o: { n?: number }) { o.n! += 1; }"),
+         module(1, "function g() {}"),
+     ];
+-    let rewrite = || crate::asserted_targets::rewrite(&modules).modules;
++    let rewrite = || crate::asserted_targets::rewrite(&modules, &Default::default()).modules;
+     let mut scans = Scans::default();
+     let first = with(&mut scans, rewrite).expect("one is rewritten");
+     let again = with(&mut scans, rewrite).expect("one is rewritten");
+-    assert_eq!(scans.found(), 2);
++    // Of each module, what is in it (`crate::to_rewrite`) and what the rewrite made of it.
++    assert_eq!(scans.found(), 4);
+     assert!(!Arc::ptr_eq(&first[0].ast, &modules[0].ast));
+     assert!(Arc::ptr_eq(&first[0].ast, &again[0].ast));
+     assert!(Arc::ptr_eq(&again[1].ast, &modules[1].ast));
+@@ -108,7 +109,9 @@ function count() {{ (globalThis as {{ n?: {ty} }}).n = {value}; }}"
+     ];
+     let mut scans = Scans::default();
+     let mut brands = |ms: &[SourceModule]| {
+-        let out = with(&mut scans, || crate::defined_props::rewrite(ms).1);
++        let out = with(&mut scans, || {
++            crate::defined_props::rewrite(ms, &Default::default()).1
++        });
+         out.expect("`Cell` gets a member")[0].ast.clone()
+     };
+     let first = brands(&modules);
+@@ -124,7 +127,9 @@ function count() {{ (globalThis as {{ n?: {ty} }}).n = {value}; }}"
+ 
+     let mut scans = Scans::default();
+     let mut slots = |ms: &[SourceModule]| {
+-        let out = with(&mut scans, || crate::global_this::rewrite(ms).2);
++        let out = with(&mut scans, || {
++            crate::global_this::rewrite(ms, &Default::default()).2
++        });
+         out.expect("a slot is made")[1].ast.clone()
+     };
+     let first = slots(&modules);
+@@ -246,8 +251,11 @@ fn the_rewrite_of_enums_hands_on_the_trees_it_made_before() {
+     ];
+     let mut scans = Scans::default();
+     let mut rewrite = |modules: &[SourceModule]| {
+-        let made = with(&mut scans, || crate::enum_keys::rewrite(modules)).expect("it uses one");
+-        let fresh = crate::enum_keys::rewrite(modules).expect("the same");
++        let made = with(&mut scans, || {
++            crate::enum_keys::rewrite(modules, &Default::default())
++        })
++        .expect("it uses one");
++        let fresh = crate::enum_keys::rewrite(modules, &Default::default()).expect("the same");
+         for (a, b) in made.iter().zip(&fresh) {
+             assert_eq!(format!("{:?}", a.ast), format!("{:?}", b.ast));
+         }
+diff --git a/crates/velt_sema/src/known.rs b/crates/velt_sema/src/known.rs
+index 669b8ac970..9ce69e7262 100644
+--- a/crates/velt_sema/src/known.rs
++++ b/crates/velt_sema/src/known.rs
+@@ -8,6 +8,7 @@
+ use crate::ctx::{Ctx, Item};
+ use crate::defs::DefInfo;
+ use crate::hir::{self, AdtKind, DefId, IntTy, TyId, TyKind};
++pub(crate) use crate::known_classes::{PreludeClass, PreludeClasses};
+ use crate::type_reach::Look;
+ use velt_common::std_hooks::Hook;
+ use velt_common::Span;
+@@ -15,20 +16,6 @@ use velt_common::Span;
+ /// The method of the prelude's `Comparable<T>`; `a < b` on a bounded `T` calls it.
+ pub(crate) const COMPARE_TO: &str = "compareTo";
+ 
+-/// The prelude classes the checker asks for most (at every method call, every Copy check),
+-/// remembered by [`Ctx::prelude_class`] once found instead of looked up by name each time.
+-#[derive(Clone, Copy)]
+-pub(crate) enum PreludeClass {
+-    Generator,
+-    AsyncGenerator,
+-    Mutex,
+-    RwLock,
+-}
+-
+-/// The defs of the [`PreludeClass`]es found so far.
+-#[derive(Clone, Default)]
+-pub(crate) struct PreludeClasses([std::cell::OnceCell<DefId>; 4]);
+-
+ /// The interfaces a generator may be declared to return (`Generator<T, E>` implements them).
+ pub const SYNC_RESULTS: [&str; 4] = ["Iterator", "Iterable", "IterableIterator", "IteratorObject"];
+ 
+@@ -234,6 +221,14 @@ impl Ctx<'_> {
+     /// name `name` (`velt_common::std_hook!`). By units std's unit has it whatever the program names:
+     /// whether the program has a class is [`Self::loads_adt`]'s to say.
+     pub fn prelude_adt(&self, name: &str) -> Option<DefId> {
++        match PreludeClass::named(name) {
++            Some(c) => self.prelude_class(c),
++            None => self.find_prelude_adt(name),
++        }
++    }
++
++    /// [`Self::prelude_adt`], looked up.
++    pub(crate) fn find_prelude_adt(&self, name: &str) -> Option<DefId> {
+         let found = match self.prelude.get(name) {
+             Some(it) => Some(*it),
+             None => self.std_def(name),
+@@ -289,23 +284,6 @@ impl Ctx<'_> {
+             .collect()
+     }
+ 
+-    /// [`Self::prelude_adt`] of `c`, kept once found: a prelude class's def never changes, and
+-    /// one not loaded yet is looked up again.
+-    pub(crate) fn prelude_class(&self, c: PreludeClass) -> Option<DefId> {
+-        let cell = &self.prelude_classes.0[c as usize];
+-        if let Some(d) = cell.get() {
+-            return Some(*d);
+-        }
+-        let name = match c {
+-            PreludeClass::Generator => "Generator",
+-            PreludeClass::AsyncGenerator => "AsyncGenerator",
+-            PreludeClass::Mutex => "Mutex",
+-            PreludeClass::RwLock => "RwLock",
+-        };
+-        let d = self.prelude_adt(name)?;
+-        Some(*cell.get_or_init(|| d))
+-    }
+-
+     /// The prelude's `Generator<T, E>` class: what calling a generator creates.
+     pub fn generator_class(&self) -> Option<DefId> {
+         self.prelude_class(PreludeClass::Generator)
+diff --git a/crates/velt_sema/src/known_classes.rs b/crates/velt_sema/src/known_classes.rs
+new file mode 100644
+index 0000000000..d97784d6b2
+--- /dev/null
++++ b/crates/velt_sema/src/known_classes.rs
+@@ -0,0 +1,110 @@
++//! The prelude's classes that a check asks for most, each kept once it was found (`crate::known`).
++
++use crate::ctx::Ctx;
++use crate::hir::DefId;
++
++/// The prelude classes the checker asks for most (at every method call, every Copy check),
++/// remembered by [`Ctx::prelude_class`] once found instead of looked up by name each time.
++#[derive(Clone, Copy)]
++pub(crate) enum PreludeClass {
++    Generator,
++    AsyncGenerator,
++    Mutex,
++    RwLock,
++    Map,
++    Set,
++    Record,
++    Date,
++    Error,
++    Proxy,
++}
++
++impl PreludeClass {
++    /// Those [`Ctx::prelude_adt`] is asked for by name at every call, member or field.
++    pub(crate) fn named(name: &str) -> Option<PreludeClass> {
++        Some(match name {
++            "Map" => PreludeClass::Map,
++            "Set" => PreludeClass::Set,
++            "Record" => PreludeClass::Record,
++            "Date" => PreludeClass::Date,
++            "Error" => PreludeClass::Error,
++            "Proxy" => PreludeClass::Proxy,
++            _ => return None,
++        })
++    }
++}
++
++/// The defs of the [`PreludeClass`]es found so far.
++#[derive(Clone, Default)]
++pub(crate) struct PreludeClasses {
++    found: [std::cell::OnceCell<DefId>; 10],
++    lacks: Lacks,
++}
++
++/// Which the prelude lacks while it has `.0` names, a bit each: most programs load few of them.
++#[derive(Clone, Default)]
++struct Lacks(std::cell::Cell<(usize, u16)>);
++
++impl Lacks {
++    /// Is it known that a prelude of `names` names lacks `c`?
++    fn has(&self, names: usize, c: PreludeClass) -> bool {
++        let (then, which) = self.0.get();
++        then == names && which & (1 << c as u16) != 0
++    }
++
++    fn note(&self, names: usize, c: PreludeClass) {
++        let (then, which) = self.0.get();
++        let which = if then == names { which } else { 0 };
++        self.0.set((names, which | 1 << c as u16));
++    }
++}
++
++impl Ctx<'_> {
++    /// [`Self::prelude_adt`] of `c`, kept once found: a prelude class's def never changes, and
++    /// one not loaded yet is looked up again once the prelude has more names.
++    pub(crate) fn prelude_class(&self, c: PreludeClass) -> Option<DefId> {
++        let cell = &self.prelude_classes.found[c as usize];
++        if let Some(d) = cell.get() {
++            return Some(*d);
++        }
++        let name = match c {
++            PreludeClass::Generator => "Generator",
++            PreludeClass::AsyncGenerator => "AsyncGenerator",
++            PreludeClass::Mutex => "Mutex",
++            PreludeClass::RwLock => "RwLock",
++            PreludeClass::Map => "Map",
++            PreludeClass::Set => "Set",
++            PreludeClass::Record => "Record",
++            PreludeClass::Date => "Date",
++            PreludeClass::Error => "Error",
++            PreludeClass::Proxy => "Proxy",
++        };
++        let (names, lacks) = (self.prelude.len(), &self.prelude_classes.lacks);
++        if lacks.has(names, c) {
++            return None;
++        }
++        if !self.prelude.contains_key(name) {
++            lacks.note(names, c);
++        }
++        let d = self.find_prelude_adt(name)?;
++        Some(*cell.get_or_init(|| d))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// What a prelude lacks is known of that prelude only: with more names it may have the class.
++    #[test]
++    fn a_class_the_prelude_lacked_is_asked_for_again_when_it_has_more_names() {
++        let lacks = Lacks::default();
++        assert!(!lacks.has(0, PreludeClass::Map));
++        lacks.note(3, PreludeClass::Map);
++        lacks.note(3, PreludeClass::Proxy);
++        assert!(lacks.has(3, PreludeClass::Map) && lacks.has(3, PreludeClass::Proxy));
++        assert!(!lacks.has(3, PreludeClass::Set) && !lacks.has(4, PreludeClass::Map));
++        lacks.note(4, PreludeClass::Set);
++        assert!(lacks.has(4, PreludeClass::Set) && !lacks.has(4, PreludeClass::Map));
++    }
++}
+diff --git a/crates/velt_sema/src/lib.rs b/crates/velt_sema/src/lib.rs
+index 7d6fbcf92c..3957210484 100644
+--- a/crates/velt_sema/src/lib.rs
++++ b/crates/velt_sema/src/lib.rs
+@@ -170,6 +170,7 @@ mod kept_reload;
+ mod kept_scans;
+ mod key_groups;
+ mod known;
++mod known_classes;
+ mod known_locks;
+ mod known_weak;
+ mod layout_merge;
+@@ -220,6 +221,7 @@ mod script_locals;
+ mod script_tdz;
+ mod settled_errors;
+ mod solved_matches;
++mod source_facts;
+ mod source_module;
+ mod source_scans;
+ pub mod spread_sources;
+@@ -232,6 +234,7 @@ mod synth_ifaces;
+ mod thread_locals;
+ mod throws;
+ mod timings;
++mod to_rewrite;
+ mod ts_protocol;
+ mod tuple_rest;
+ mod type_defaults;
+diff --git a/crates/velt_sema/src/nested_closures/mod.rs b/crates/velt_sema/src/nested_closures/mod.rs
+index ede6a631d2..5128324f66 100644
+--- a/crates/velt_sema/src/nested_closures/mod.rs
++++ b/crates/velt_sema/src/nested_closures/mod.rs
+@@ -76,14 +76,18 @@ pub(crate) struct ClosureGroup {
+ }
+ 
+ /// The rewritten modules, or `None` when no function body declares a nested function.
+-pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
+-    // Every body of every module is walked.
+-    let done = crate::kept_scans::each("nested_closures", modules, |_, m| {
+-        let nested = m.ast.items.iter().any(|i| {
+-            let mut s = Scan::default();
+-            s.item_bodies(i);
+-            s.nested_fn
+-        });
++pub(crate) fn rewrite(
++    modules: &[SourceModule],
++    looks: &crate::to_rewrite::Looks,
++) -> Option<Rewritten> {
++    let look = looks.of("look: nested_closures", modules);
++    let done = crate::kept_scans::each("nested_closures", modules, |i, m| {
++        let nested = look[i].nested_fn
++            && m.ast.items.iter().any(|i| {
++                let mut s = Scan::default();
++                s.item_bodies(i);
++                s.nested_fn
++            });
+         nested.then(|| {
+             let mut rw = Rw::default();
+             let mut items = m.ast.items.clone();
+diff --git a/crates/velt_sema/src/ownership/local_async/record.rs b/crates/velt_sema/src/ownership/local_async/record.rs
+index 476a95a8af..fa0761a1b8 100644
+--- a/crates/velt_sema/src/ownership/local_async/record.rs
++++ b/crates/velt_sema/src/ownership/local_async/record.rs
+@@ -62,7 +62,12 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
+     if !by_units && !shares_a_function(cx) {
+         return;
+     }
++    // Of the closures only lowering reads it; a plain check keeps no more than std's unit. The
++    // `clone()`s below then don't see what a closure in a field changes: of theirs the check itself
++    // reads `RegExp`'s alone (`ownership/many.rs`), which holds no closure.
++    let read = crate::body::lazy_std::lowers(cx) || cx.units_stage == crate::units::Stage::Std;
+     let closures: Vec<DefId> = (base..cx.defs.len() as u32)
++        .filter(|_| read)
+         .map(DefId)
+         .filter(|d| matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if !f.captures.is_empty()))
+         .collect();
+diff --git a/crates/velt_sema/src/param_copies.rs b/crates/velt_sema/src/param_copies.rs
+index c3d3419ed1..63c51f3899 100644
+--- a/crates/velt_sema/src/param_copies.rs
++++ b/crates/velt_sema/src/param_copies.rs
+@@ -25,6 +25,7 @@ use velt_syntax::visit::{self, Visit};
+ 
+ use crate::ast_walk::children_mut;
+ use crate::ast_walk_mut::MutWalk;
++use crate::to_rewrite::Looks;
+ use crate::SourceModule;
+ 
+ /// The prefix of a renamed parameter (module docs).
+@@ -79,10 +80,11 @@ pub(crate) struct Copied {
+ }
+ 
+ /// The program with its arrows' assigned parameters copied (`None`: no arrow assigns one).
+-pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Copied> {
++pub(crate) fn rewrite(modules: &[SourceModule], looks: &Looks) -> Option<Copied> {
++    let look = looks.of("look: param_copies", modules);
+     // Std is not scanned: none of its arrows assigns a parameter, which was an error before.
+-    let done = crate::kept_scans::each("param_copies", modules, |_, m| {
+-        (!m.is_std && found_in(&m.ast)).then(|| {
++    let done = crate::kept_scans::each("param_copies", modules, |i, m| {
++        (!m.is_std && look[i].assigned_param && found_in(&m.ast)).then(|| {
+             let mut rw = Rw::default();
+             let m = m.changed(|items| items.iter_mut().for_each(|i| rw.item(i)));
+             (m, rw.renamed)
+@@ -103,12 +105,17 @@ fn found_in(m: &ast::Module) -> bool {
+     f.0
+ }
+ 
++/// Is `e` an arrow that assigns one of its parameters that may be renamed?
++pub(crate) fn assigns_param(e: &ast::Expr) -> bool {
++    !renamed(e).is_empty()
++}
++
+ /// Does some arrow assign one of its parameters that may be renamed?
+ struct Finds(bool);
+ 
+ impl<'a> Visit<'a> for Finds {
+     fn expr(&mut self, e: &'a ast::Expr) {
+-        if !self.0 && matches!(e.kind, E::Arrow { .. }) && !renamed(e).is_empty() {
++        if !self.0 && assigns_param(e) {
+             self.0 = true;
+         }
+     }
+diff --git a/crates/velt_sema/src/shared_modules_tests.rs b/crates/velt_sema/src/shared_modules_tests.rs
+index 3296db19a6..1b4a5a796a 100644
+--- a/crates/velt_sema/src/shared_modules_tests.rs
++++ b/crates/velt_sema/src/shared_modules_tests.rs
+@@ -46,7 +46,7 @@ fn a_rewrite_copies_only_the_modules_it_changes() {
+             crate::module_chunks::split(m, 0).modules
+         }),
+         ("asserted targets", "function f(o: { n?: number }) { o.n! += 1; }", |m| {
+-            crate::asserted_targets::rewrite(m).modules
++            crate::asserted_targets::rewrite(m, &Default::default()).modules
+         }),
+         ("destructuring", "const [a, b] = [1, 2]; function f() { return a + b; }", |m| {
+             crate::module_destructure::rewrite(m)
+@@ -61,7 +61,7 @@ fn a_rewrite_copies_only_the_modules_it_changes() {
+             crate::call_sigs::rewrite(m, None).0
+         }),
+         ("generic arrows", "const id = <T>(x: T): T => x;", |m| {
+-            crate::generic_arrows::lift(m).map(|l| l.modules)
++            crate::generic_arrows::lift(m, &Default::default()).map(|l| l.modules)
+         }),
+         ("overloads", "function f(x: number): number; function f(x: string): string; function f(x: any): any { return x; }", |m| {
+             crate::overloads::rewrite(m).map(|o| o.modules)
+@@ -70,19 +70,19 @@ fn a_rewrite_copies_only_the_modules_it_changes() {
+             crate::recursive_aliases::rewrite(m).0
+         }),
+         ("globalThis", "function f() { (globalThis as { k?: number }).k = 1; }", |m| {
+-            crate::global_this::rewrite(m).2
++            crate::global_this::rewrite(m, &Default::default()).2
+         }),
+         ("accessors", "function f() { const o = { a: 1 }; Object.defineProperty(o, \"b\", { get() { return 1; } }); return o; }", |m| {
+-            crate::defined_accessors::rewrite(m).1
++            crate::defined_accessors::rewrite(m, &Default::default()).1
+         }),
+         ("initializers", "class C { a = 1; b = new D(this); } class D { constructor(c: C) {} }", |m| {
+-            crate::enum_keys::rewrite(m)
++            crate::enum_keys::rewrite(m, &Default::default())
+         }),
+         ("parameters", "const f = (n: number) => { n += 1; return n; };", |m| {
+-            crate::param_copies::rewrite(m).map(|c| c.modules)
++            crate::param_copies::rewrite(m, &Default::default()).map(|c| c.modules)
+         }),
+         ("nested functions", "function f(n: number) { function g() { return n; } return g(); }", |m| {
+-            crate::nested_closures::rewrite(m).map(|c| c.modules)
++            crate::nested_closures::rewrite(m, &Default::default()).map(|c| c.modules)
+         }),
+     ];
+     for (what, src, rewrite) in cases {
+diff --git a/crates/velt_sema/src/source_facts.rs b/crates/velt_sema/src/source_facts.rs
+new file mode 100644
+index 0000000000..d2e307d565
+--- /dev/null
++++ b/crates/velt_sema/src/source_facts.rs
+@@ -0,0 +1,146 @@
++//! What the check of the bodies asks of the program's own source at its first calls, member reads and
++//! arguments, whatever they are: every one of these questions is about each function and class of the
++//! program, so one walk over it answers them all. Each asker keeps its answer as it needs it.
++//!
++//! An answer is read off the syntax trees alone. The walk is of the modules there are when it runs: a
++//! question first asked after another module came (generated code) takes a walk of its own.
++
++use std::rc::Rc;
++
++use rustc_hash::FxHashSet;
++use velt_common::Span;
++use velt_syntax::visit::{walk_module, Both};
++
++use crate::body::expr::own_facts::Finds;
++use crate::called_params::Functions;
++use crate::ctx::Ctx;
++use crate::throws::{Wrapped, WrapperSource};
++
++/// The answers of one walk.
++#[derive(Clone)]
++pub(crate) struct SourceFacts {
++    /// How many modules there were.
++    modules: usize,
++    /// The bits of `FnCx::program_facts` that one walk tells.
++    pub(crate) bits: u16,
++    /// `Ctx::wrapped_params`.
++    pub(crate) wrapped: Rc<Wrapped>,
++    /// `Ctx::only_called`.
++    pub(crate) only_called: Rc<FxHashSet<Span>>,
++}
++
++impl Ctx<'_> {
++    /// The answers for the modules there are now.
++    pub(crate) fn source_facts(&mut self) -> SourceFacts {
++        let modules = self.modules.len();
++        if let Some(f) = self.source_facts.as_ref().filter(|f| f.modules == modules) {
++            return f.clone();
++        }
++        let mut found = Both(
++            Finds::default(),
++            Both(WrapperSource::default(), Functions::default()),
++        );
++        for m in self.modules.iter().filter(|m| !m.is_std) {
++            walk_module(&m.ast, &mut found);
++        }
++        let Both(finds, Both(wrappers, called)) = found;
++        let std = self.modules.iter().filter(|m| m.is_std).map(|m| m.file);
++        let facts = SourceFacts {
++            modules,
++            bits: finds.bits(),
++            wrapped: Rc::new(Wrapped::of(wrappers, std.collect())),
++            only_called: Rc::new(called.only_called()),
++        };
++        self.source_facts = Some(facts.clone());
++        facts
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::SourceModule;
++    use velt_common::FileId;
++
++    fn module(file: u32, path: &str, src: &str) -> SourceModule {
++        let (ast, errors) = velt_syntax::parse_file(FileId(file), src);
++        assert!(errors.is_empty(), "{errors:?}");
++        SourceModule {
++            path: path.into(),
++            is_std: false,
++            package: None,
++            worker_class: Default::default(),
++            extra: false,
++            file: FileId(file),
++            ast: ast.into(),
++            imports: Default::default(),
++            jsx_runtime: None,
++            lazy_bodies: Default::default(),
++        }
++    }
++
++    /// The walk answers each question for itself.
++    #[test]
++    fn each_question_is_answered_on_its_own() {
++        use crate::body::expr::proxy_field_errors::{
++            GETTER_ONLY, GETTER_THROWS, OWN_GETTER_THROWS, OWN_JSON_THROWS, RECEIVERS,
++        };
++        let plain = "function plain(n: number): number { return n; }\n";
++        let ask = |text: &str| {
++            let modules = [module(0, "main", &format!("{plain}{text}"))];
++            let mut cx = Ctx::new(&modules, 0);
++            let f = cx.source_facts();
++            (f.bits, f.only_called.len(), f.wrapped.marked())
++        };
++        assert_eq!(ask(""), (0, 0, 0));
++        for (text, bits) in [
++            ("class A { get a(): number { return 1; } }", GETTER_ONLY),
++            (
++                "class A { get a(): number { throw 1; } set a(n: number) { console.log(n); } }",
++                GETTER_THROWS,
++            ),
++            (
++                "const o = { get a() { throw 1; }, set a(n: number) { console.log(n); } };",
++                GETTER_THROWS | OWN_GETTER_THROWS,
++            ),
++            ("const o = { toJSON() { throw 1; } };", OWN_JSON_THROWS),
++            ("Reflect.get({}, \"a\", {});", RECEIVERS),
++        ] {
++            assert_eq!(ask(text), (bits, 0, 0), "{text}");
++        }
++        let called = "function twice(f: () => number): number { return f() + f(); }";
++        assert_eq!(ask(called), (0, 1, 0));
++        let wraps = "function kept<T>(v: T): T { return v as any as T; }";
++        assert_eq!(ask(wraps), (0, 0, 1));
++    }
++
++    /// A module generated in the middle of the check has functions too: what the walk before it found
++    /// is no answer about them.
++    #[test]
++    fn a_module_that_came_since_is_walked_too() {
++        let first = [module(
++            0,
++            "main",
++            "function pick(f: (a: number) => number, n: number): number { return f(n + n); }",
++        )];
++        let later = module(
++            1,
++            "made",
++            "function twice(g: () => number): number { return g() + g(); }\n\
++             class Reads { get only(): number { return 1; } }\n\
++             function kept<T>(v: T): T { return v as any as T; }",
++        );
++        let mut cx = Ctx::new(&first, 0);
++        let before = cx.source_facts();
++        assert_eq!((before.only_called.len(), before.bits), (1, 0));
++        assert!(
++            Rc::ptr_eq(&before.wrapped, &cx.source_facts().wrapped),
++            "walked again"
++        );
++        cx.modules.push(&later);
++        let after = cx.source_facts();
++        assert_eq!(after.only_called.len(), 2);
++        assert_ne!(after.bits, 0, "the getter without a setter");
++        assert!(!Rc::ptr_eq(&before.wrapped, &after.wrapped));
++    }
++}
+diff --git a/crates/velt_sema/src/std_load.rs b/crates/velt_sema/src/std_load.rs
+index 50699f4b57..0d6deb5a6f 100644
+--- a/crates/velt_sema/src/std_load.rs
++++ b/crates/velt_sema/src/std_load.rs
+@@ -263,7 +263,8 @@ fn rewrite(b: StdBatch) -> Batch {
+         refused: _,
+     } = b;
+     let mut diags = vec![];
+-    diags.extend(crate::call_sigs::check(&modules));
++    let looks = crate::to_rewrite::Looks::default();
++    diags.extend(crate::call_sigs::check(&modules, &looks));
+     let (flat, ns_private, d) = crate::namespaces::flatten(&modules);
+     diags.extend(d);
+     modules = flat.unwrap_or(modules);
+@@ -274,7 +275,7 @@ fn rewrite(b: StdBatch) -> Batch {
+     diags.extend(d);
+     modules = callable.unwrap_or(modules);
+     let (mut local_fns, mut all_fns, mut unsafe_fns) = Default::default();
+-    if let Some(l) = crate::generic_arrows::lift(&modules) {
++    if let Some(l) = crate::generic_arrows::lift(&modules, &looks) {
+         (local_fns, all_fns, unsafe_fns) = (l.local_fns, l.all_fns, l.unsafe_fns);
+         modules = l.modules;
+     }
+@@ -288,7 +289,7 @@ fn rewrite(b: StdBatch) -> Batch {
+     let (aliased, blocked) = crate::recursive_aliases::rewrite(&modules);
+     modules = aliased.unwrap_or(modules);
+     let (mut kept, mut groups) = Default::default();
+-    if let Some(c) = crate::nested_closures::rewrite(&modules) {
++    if let Some(c) = crate::nested_closures::rewrite(&modules, &looks) {
+         diags.extend(c.diags);
+         (kept, groups) = (c.kept, c.groups);
+         modules = c.modules;
+diff --git a/crates/velt_sema/src/throws/mod.rs b/crates/velt_sema/src/throws/mod.rs
+index 2c05eb8979..2d58617c73 100644
+--- a/crates/velt_sema/src/throws/mod.rs
++++ b/crates/velt_sema/src/throws/mod.rs
+@@ -69,7 +69,7 @@ mod walk;
+ mod walk_tests;
+ mod wrappers;
+ mod written_args;
+-pub(crate) use wrappers::{gives_wrappers, Wrapped, Wraps};
++pub(crate) use wrappers::{gives_wrappers, Found as WrapperSource, Wrapped, Wraps};
+ mod written_params;
+ 
+ use rustc_hash::FxHashSet;
+diff --git a/crates/velt_sema/src/throws/wrappers.rs b/crates/velt_sema/src/throws/wrappers.rs
+index 6b9972c7e5..086636ac75 100644
+--- a/crates/velt_sema/src/throws/wrappers.rs
++++ b/crates/velt_sema/src/throws/wrappers.rs
+@@ -62,7 +62,7 @@ struct Generic<'a> {
+ 
+ /// What the program's source has of functions and of other names for them.
+ #[derive(Default)]
+-struct Found<'a> {
++pub(crate) struct Found<'a> {
+     generics: Vec<Generic<'a>>,
+     /// `const other = name`, `{ other: name }`, `import { name as other }`.
+     aliases: Vec<(&'a str, &'a str)>,
+@@ -308,9 +308,15 @@ impl<'a> Visit<'a> for Found<'a> {
+ }
+ 
+ impl Wrapped {
++    /// How many parameters are marked.
++    #[cfg(test)]
++    pub(crate) fn marked(&self) -> usize {
++        self.marked.len()
++    }
++
+     /// The functions that may give back a wrapper: those that make one, and those that name one of
+     /// these, by any of its names.
+-    fn of(found: Found, std: FxHashSet<FileId>) -> Self {
++    pub(crate) fn of(found: Found, std: FxHashSet<FileId>) -> Self {
+         // What a name being one of a wrapper's makes one: the functions that name it, and its other
+         // names. Each is looked at once, so a chain of functions costs its length.
+         let mut named: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+@@ -372,12 +378,7 @@ impl Ctx<'_> {
+         if let Some(found) = &self.wrapped_params {
+             return found.clone();
+         }
+-        let mut found = Found::default();
+-        for m in self.modules.iter().filter(|m| !m.is_std) {
+-            visit::walk_module(&m.ast, &mut found);
+-        }
+-        let std = self.modules.iter().filter(|m| m.is_std).map(|m| m.file);
+-        let found = Rc::new(Wrapped::of(found, std.collect()));
++        let found = self.source_facts().wrapped;
+         self.wrapped_params = Some(found.clone());
+         found
+     }
+diff --git a/crates/velt_sema/src/to_rewrite.rs b/crates/velt_sema/src/to_rewrite.rs
+new file mode 100644
+index 0000000000..cd8174bfdc
+--- /dev/null
++++ b/crates/velt_sema/src/to_rewrite.rs
+@@ -0,0 +1,196 @@
++//! Which of the source rewrites have something to do in a module, found by one walk over it.
++//!
++//! Most programs give most rewrites nothing to do, and each finds that out by reading every
++//! expression. [`Looks::of`] reads a module once for all of them. Its answer is "maybe": it is
++//! never no where a rewrite would change or report something, and a rewrite told yes looks itself.
++//! A test asks both ways of every program in tests/golden.
++//! A module that a rewrite changed is another tree, which is walked again when it is asked of.
++
++use std::cell::RefCell;
++use std::sync::Arc;
++
++use rustc_hash::{FxHashMap, FxHashSet};
++use velt_syntax::ast::{self, ExprKind as E, ItemKind as I, StmtKind as S, TypeExprKind as T};
++use velt_syntax::visit::{self, Visit};
++
++use crate::SourceModule;
++
++/// What was found in one module. `false` is certain.
++#[derive(Default)]
++pub(crate) struct Look {
++    /// An assignment or update whose target is asserted (`asserted_targets`).
++    pub asserted_target: bool,
++    /// A signature without a body that has a parameter initializer (`call_sigs::check`).
++    pub bodiless_default: bool,
++    /// A constant that may be a function, by what it is given (`generic_arrows`).
++    pub fn_constant: bool,
++    /// The types that constants name, which may be generic function types (`generic_arrows`).
++    pub constant_types: Vec<String>,
++    /// `globalThis` or `global` (`global_this`).
++    pub global_this: bool,
++    /// An accessor or a hidden property that is defined by a call (`defined_accessors`).
++    pub accessor: bool,
++    /// A property that is defined by a call, or has a computed key (`defined_props`).
++    pub defined_prop: bool,
++    /// A field's initializer that uses `this` (`init_this`).
++    pub init_this: bool,
++    /// An arrow that assigns its parameter (`param_copies`).
++    pub assigned_param: bool,
++    /// A function declared in a body (`nested_closures`).
++    pub nested_fn: bool,
++}
++
++/// The [`Look`]s of one check's rewrites, by syntax tree.
++#[derive(Default)]
++pub(crate) struct Looks {
++    /// By the tree's address, which the entry keeps from being another's.
++    found: RefCell<FxHashMap<*const ast::Module, Looked>>,
++    /// Say yes to everything, so that each rewrite looks itself.
++    #[cfg(test)]
++    everywhere: bool,
++}
++
++/// A tree, and what is in it.
++type Looked = (Arc<ast::Module>, Arc<Look>);
++
++impl Looks {
++    /// What is in each of `modules`, for the rewrite `asker` (a name of its own, by which a kept
++    /// check's reload finds the answers again: `crate::kept_scans`).
++    pub(crate) fn of(&self, asker: &'static str, modules: &[SourceModule]) -> Vec<Arc<Look>> {
++        #[cfg(test)]
++        if self.everywhere {
++            return modules.iter().map(|_| Arc::new(tests::all())).collect();
++        }
++        let mut found = self.found.borrow_mut();
++        let new: Vec<_> = (modules.iter().enumerate())
++            .filter(|(_, m)| !found.contains_key(&Arc::as_ptr(&m.ast)))
++            .map(|(i, m)| (i, m, ()))
++            .collect();
++        let looks = crate::kept_scans::map(asker, &new, |(_, m, ())| look(&m.ast));
++        for ((_, m, ()), l) in new.iter().zip(looks) {
++            found.insert(Arc::as_ptr(&m.ast), (m.ast.clone(), l));
++        }
++        (modules.iter())
++            .map(|m| found[&Arc::as_ptr(&m.ast)].1.clone())
++            .collect()
++    }
++}
++
++fn look(m: &ast::Module) -> Look {
++    let mut f = Finds::default();
++    visit::walk_module(m, &mut f);
++    f.look.constant_types = f.types.into_iter().map(str::to_string).collect();
++    f.look
++}
++
++#[derive(Default)]
++struct Finds<'a> {
++    look: Look,
++    types: FxHashSet<&'a str>,
++}
++
++impl<'a> Finds<'a> {
++    fn sig(&mut self, s: &ast::FnSig) {
++        // An optional parameter's default is the `undefined` that the parser gives it.
++        let given = |p: &ast::Param| p.default.is_some() && !p.optional && !p.rest;
++        self.look.bodiless_default |= s.params.iter().any(given);
++    }
++}
++
++/// Also visits the defaults in patterns and of arrows' parameters, which the walk leaves out and
++/// some rewrites read.
++impl<'a> Visit<'a> for Finds<'a> {
++    fn item(&mut self, item: &'a ast::Item) {
++        match &item.kind {
++            I::Class(t) => {
++                self.look.init_this |= t.fields.iter().any(crate::init_this::moves);
++                (t.methods.iter().filter(|m| m.is_abstract)).for_each(|m| self.sig(&m.decl.sig));
++            }
++            I::Interface(i) => {
++                i.call_sigs.iter().for_each(|s| self.sig(&s.sig));
++                (i.methods.iter().filter(|m| m.body.is_none())).for_each(|m| self.sig(&m.sig));
++            }
++            I::ExternFn(sig) => self.sig(sig),
++            _ => {}
++        }
++    }
++
++    fn function(&mut self, sig: &'a ast::FnSig, _body: &'a ast::Block) {
++        for p in sig.params.iter().filter_map(|p| p.pattern.as_ref()) {
++            visit::walk_pattern(p, self);
++        }
++    }
++
++    fn stmt(&mut self, s: &'a ast::Stmt) {
++        match &s.kind {
++            S::Item(i) => self.look.nested_fn |= matches!(i.kind, I::Function(_)),
++            S::ForOf { pattern, .. } => visit::walk_pattern(pattern, self),
++            S::Try {
++                catch: Some((Some(p), _)),
++                ..
++            } => visit::walk_pattern(p, self),
++            _ => {}
++        }
++    }
++
++    fn var_decl(&mut self, v: &'a ast::VarDecl) {
++        visit::walk_pattern(&v.pattern, self);
++        if v.kind == ast::VarKind::Const {
++            let init = v.init.as_ref().map(|e| &e.kind);
++            self.look.fn_constant |= matches!(init, Some(E::Arrow { .. } | E::Function(_)))
++                || matches!(&v.ty, Some(t) if matches!(t.kind, T::GenericFunction { .. }));
++            self.types.extend(crate::generic_arrows::named_by(v));
++        }
++    }
++
++    fn expr(&mut self, e: &'a ast::Expr) {
++        match &e.kind {
++            E::Ident(id) => {
++                self.look.global_this |= crate::global_this::names_global(&id.name);
++            }
++            E::Assign { target, op, .. } => {
++                self.look.asserted_target |= crate::asserted_targets::unasserted(target).1;
++                self.look.defined_prop |= op.is_none() && matches!(target.kind, E::Index { .. });
++            }
++            E::Update { target, .. } => {
++                self.look.asserted_target |= crate::asserted_targets::unasserted(target).1;
++            }
++            E::Call { callee, .. } => {
++                if let E::Member { prop, .. } = &callee.kind {
++                    if matches!(prop.name.as_str(), "defineProperty" | "defineProperties") {
++                        self.look.defined_prop = true;
++                        self.look.accessor |= crate::defined_accessors::defines_accessor(e);
++                    }
++                }
++            }
++            E::Object(props) => {
++                self.look.defined_prop |= props.iter().any(
++                    |p| matches!(p, ast::ObjectProp::KeyValue(k, _) if k.name.starts_with('[')),
++                );
++            }
++            E::Arrow { params, .. } => {
++                for p in params {
++                    if let Some(d) = &p.default {
++                        visit::walk_expr(d, self);
++                    }
++                    if let Some(p) = &p.pattern {
++                        visit::walk_pattern(p, self);
++                    }
++                }
++                self.look.assigned_param =
++                    self.look.assigned_param || crate::param_copies::assigns_param(e);
++            }
++            _ => {}
++        }
++    }
++
++    fn ty(&mut self, t: &'a ast::TypeExpr) {
++        if let T::Callable { sigs, .. } = &t.kind {
++            sigs.iter().for_each(|s| self.sig(&s.sig));
++        }
++    }
++}
++
++#[cfg(test)]
++#[path = "to_rewrite_tests.rs"]
++mod tests;
+diff --git a/crates/velt_sema/src/to_rewrite_tests.rs b/crates/velt_sema/src/to_rewrite_tests.rs
+new file mode 100644
+index 0000000000..0bddac5ac6
+--- /dev/null
++++ b/crates/velt_sema/src/to_rewrite_tests.rs
+@@ -0,0 +1,291 @@
++//! One walk finds what each rewrite has to do: every form a rewrite acts on makes its answer yes,
++//! also where the general walk doesn't look (defaults in patterns and of arrows' parameters), and
++//! a plain module makes all of them no. And no golden has anything for a rewrite where it says no.
++
++use std::sync::Arc;
++
++use super::{Look, Looks};
++use crate::SourceModule;
++
++/// Something of everything.
++pub(super) fn all() -> Look {
++    Look {
++        asserted_target: true,
++        bodiless_default: true,
++        fn_constant: true,
++        constant_types: vec![],
++        global_this: true,
++        accessor: true,
++        defined_prop: true,
++        init_this: true,
++        assigned_param: true,
++        nested_fn: true,
++    }
++}
++
++fn module(src: &str) -> SourceModule {
++    let (ast, diags) = velt_syntax::parse_file(velt_common::FileId(1), src);
++    assert!(!diags.iter().any(|d| d.is_error()), "{src}: {diags:?}");
++    SourceModule {
++        path: "main".into(),
++        is_std: false,
++        package: None,
++        worker_class: Default::default(),
++        extra: false,
++        file: velt_common::FileId(1),
++        ast: ast.into(),
++        imports: Default::default(),
++        jsx_runtime: None,
++        lazy_bodies: Default::default(),
++    }
++}
++
++/// The names of what `l` says may be there.
++fn yes(l: &Look) -> Vec<&'static str> {
++    let Look {
++        asserted_target,
++        bodiless_default,
++        fn_constant,
++        constant_types,
++        global_this,
++        accessor,
++        defined_prop,
++        init_this,
++        assigned_param,
++        nested_fn,
++    } = l;
++    [
++        (*asserted_target, "asserted_target"),
++        (*bodiless_default, "bodiless_default"),
++        (*fn_constant, "fn_constant"),
++        (!constant_types.is_empty(), "constant_types"),
++        (*global_this, "global_this"),
++        (*accessor, "accessor"),
++        (*defined_prop, "defined_prop"),
++        (*init_this, "init_this"),
++        (*assigned_param, "assigned_param"),
++        (*nested_fn, "nested_fn"),
++    ]
++    .into_iter()
++    .filter_map(|(is, name)| is.then_some(name))
++    .collect()
++}
++
++#[test]
++fn each_form_a_rewrite_acts_on_is_found() {
++    let cases: &[(&str, &[&str])] = &[
++        ("class A { n = 1; f(k: number) { let t = 0; for (const x of [k]) { t += x; } this.n = t; return { t }; } }", &[]),
++        ("function f(o: { n?: number }) { o.n! = 1; }", &["asserted_target"]),
++        ("function f(o: { n?: number }) { (o.n!)++; }", &["asserted_target"]),
++        // In a default, which the general walk leaves out.
++        ("function f(o: { n?: number }) { const { a = (o.n! = 1) } = { a: 2 }; return a; }", &["asserted_target"]),
++        ("function f(o: { n?: number }) { return ((a: number = (o.n! = 1)) => a)(); }", &["asserted_target"]),
++        ("function f(o: { n?: number }) { for (const { a = (o.n! = 1) } of [{ a: 2 }]) { console.log(a); } }", &["asserted_target"]),
++        ("interface I { f(a?: number): void; (b: number): void }", &[]),
++        ("const f = (n: number) => n;", &["fn_constant"]),
++        ("function g() { const f = function (n: number) { return n; }; return f; }", &["fn_constant"]),
++        ("const f: <T>(x: T) => T = make();", &["fn_constant"]),
++        ("const f: Same = make();", &["constant_types"]),
++        ("let f: Same = make();", &[]),
++        ("function f() { return globalThis; }", &["global_this"]),
++        ("function f() { return global.x; }", &["global_this"]),
++        ("function f(o: any) { Object.defineProperty(o, \"b\", { value: 1 }); }", &["defined_prop"]),
++        ("function f(o: any) { Object.defineProperty(o, \"b\", { get() { return 1; } }); }", &["accessor", "defined_prop"]),
++        ("function f(o: any) { Object.defineProperties(o, { b: { value: 1 } }); }", &["defined_prop"]),
++        ("function f(o: any, k: string) { o[k] = 1; }", &["defined_prop"]),
++        ("function f(k: string) { return { [k]: 1 }; }", &["defined_prop"]),
++        ("class A { a = 1; b = this.a; }", &["init_this"]),
++        ("function f() { return [1].map((n) => { n += 1; return n; }); }", &["assigned_param"]),
++        ("function f() { function g() { return 1; } return g(); }", &["nested_fn"]),
++        ("const f = () => { function g() { return 1; } return g(); };", &["fn_constant", "nested_fn"]),
++    ];
++    for (src, want) in cases {
++        let found = Looks::default().of("look: test", &[module(src)]);
++        assert_eq!(&yes(&found[0]), want, "{src}");
++    }
++}
++
++/// A parameter's default in a signature without a body is an error of the parser or of
++/// `call_sigs::check`, by where it is.
++#[test]
++fn a_signature_with_a_default_is_found() {
++    for src in [
++        "interface I { f(a: number = 1): void }",
++        "interface I { (a: number = 1): void }",
++        "type C = { (a: number = 1): void; (a: string): void };",
++        "abstract class A { abstract f(a: number = 1): void; }",
++        "declare function f(a: number = 1): void;",
++    ] {
++        let found = Looks::default().of("look: test", &[module(src)]);
++        assert!(found[0].bodiless_default, "{src}");
++    }
++}
++
++/// A tree is walked once however many ask of it, and one that a rewrite made is walked anew.
++#[test]
++fn a_changed_module_is_looked_at_again() {
++    let looks = Looks::default();
++    let plain = [module("function f() { return 1; }")];
++    let first = looks.of("look: test", &plain);
++    assert!(Arc::ptr_eq(&first[0], &looks.of("look: other", &plain)[0]));
++    let items = module("function f() { return globalThis; }")
++        .ast
++        .items
++        .clone();
++    let changed = [plain[0].with_items(items)];
++    assert!(looks.of("look: test", &changed)[0].global_this);
++    assert!(!looks.of("look: test", &plain)[0].global_this);
++}
++
++/// What the rewrites make of `modules` one after the other, as a check runs them, and what each
++/// says besides, told by `looks` where to look.
++fn rewritten(modules: &[SourceModule], looks: &Looks) -> Vec<(&'static str, String)> {
++    let mut out = vec![];
++    let mut now = modules.to_vec();
++    let mut step = |what, now: &mut Vec<SourceModule>, new: Option<Vec<SourceModule>>, said| {
++        let new = new.unwrap_or_else(|| now.clone());
++        let changed = |(n, w): (&SourceModule, &SourceModule)| {
++            (!Arc::ptr_eq(&n.ast, &w.ast)).then(|| format!("{:?}", n.ast))
++        };
++        let trees: Vec<_> = new.iter().zip(&*now).map(changed).collect();
++        out.push((what, format!("{said} {trees:?}")));
++        *now = new;
++    };
++    let a = crate::asserted_targets::rewrite(&now, looks);
++    let rmw = a.rmw.len();
++    step("asserted_targets", &mut now, a.modules, rmw.to_string());
++    let errors = crate::call_sigs::check(&now, looks);
++    step("call_sigs", &mut now, None, format!("{errors:?}"));
++    let l = crate::generic_arrows::lift(&now, looks);
++    let fns = l
++        .as_ref()
++        .map(|l| (l.local_fns.len(), l.all_fns.len(), l.unsafe_fns.len()));
++    step(
++        "generic_arrows",
++        &mut now,
++        l.map(|l| l.modules),
++        format!("{fns:?}"),
++    );
++    let (props, errors, new) = crate::global_this::rewrite(&now, looks);
++    step(
++        "global_this",
++        &mut now,
++        new,
++        format!("{props:?} {errors:?}"),
++    );
++    let (errors, new) = crate::defined_accessors::rewrite(&now, looks);
++    step("defined_accessors", &mut now, new, format!("{errors:?}"));
++    let (brands, new) = crate::defined_props::rewrite(&now, looks);
++    step("defined_props", &mut now, new, format!("{brands:?}"));
++    let new = crate::init_this::rewrite(&now, looks);
++    step("init_this", &mut now, new, String::new());
++    let c = crate::param_copies::rewrite(&now, looks);
++    let renamed = c.as_ref().map(|c| c.renamed.len());
++    step(
++        "param_copies",
++        &mut now,
++        c.map(|c| c.modules),
++        format!("{renamed:?}"),
++    );
++    let c = crate::nested_closures::rewrite(&now, looks);
++    let said = c
++        .as_ref()
++        .map(|c| (format!("{:?}", c.diags), c.kept.len(), c.groups.len()));
++    step(
++        "nested_closures",
++        &mut now,
++        c.map(|c| c.modules),
++        format!("{said:?}"),
++    );
++    out
++}
++
++/// Whoever teaches a rewrite a new form teaches the walk it too: a golden with the form is red here
++/// until then.
++#[test]
++fn no_golden_has_anything_for_a_rewrite_where_the_look_says_no() {
++    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden");
++    let mut files = vec![];
++    let mut dirs = vec![std::path::PathBuf::from(root)];
++    while let Some(d) = dirs.pop() {
++        for e in std::fs::read_dir(d).unwrap() {
++            let path = e.unwrap().path();
++            match path.extension() {
++                _ if path.is_dir() => dirs.push(path),
++                Some(x) if x == "velt" => files.push(path),
++                _ => {}
++            }
++        }
++    }
++    let next = std::sync::atomic::AtomicUsize::new(0);
++    let wrong = std::sync::Mutex::new(vec![]);
++    let compare = || {
++        while let Some(path) = files.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
++            // One that isn't text or doesn't parse is never rewritten.
++            let Ok(src) = std::fs::read_to_string(path) else {
++                continue;
++            };
++            let (ast, errors) = velt_syntax::parse_file(velt_common::FileId(1), &src);
++            if errors.iter().any(|d| d.is_error()) {
++                continue;
++            }
++            let modules = [module("").with_ast(ast)];
++            let everywhere = Looks {
++                everywhere: true,
++                ..Looks::default()
++            };
++            let told = rewritten(&modules, &Looks::default());
++            for (a, b) in told.iter().zip(rewritten(&modules, &everywhere)) {
++                if *a != b {
++                    wrong
++                        .lock()
++                        .unwrap()
++                        .push(format!("{}: {}", a.0, path.display()));
++                    break;
++                }
++            }
++        }
++    };
++    std::thread::scope(|s| {
++        for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get()) {
++            // Some goldens nest very deep.
++            let big = std::thread::Builder::new().stack_size(256 << 20);
++            big.spawn_scoped(s, compare).unwrap();
++        }
++    });
++    let wrong = wrong.into_inner().unwrap();
++    assert!(files.len() > 5000, "{} goldens", files.len());
++    assert!(
++        wrong.is_empty(),
++        "the look missed something for:\n{}",
++        wrong.join("\n")
++    );
++}
++
++/// What a constant's type names may be in another file, which the look doesn't know: it names the
++/// type, and the rewrite looks it up.
++#[test]
++fn a_constant_of_another_files_function_type_is_found() {
++    // An arrow is one by itself; the other is only by what `Same` is.
++    for value in ["(x) => x", "lib.pick"] {
++        let mut types = module("export type Same = <T>(x: T) => T;");
++        types.path = "types".into();
++        let main = format!("import {{ Same }} from \"./types\"; const same: Same = {value};");
++        let mut main = module(&main);
++        main.imports = vec![("./types".into(), "types".into())].into();
++        let modules = [types, main];
++        let looks = Looks::default();
++        let lifted = crate::generic_arrows::lift(&modules, &looks);
++        let lifted = lifted.unwrap_or_else(|| panic!("{value}: `same` is a function"));
++        assert!(Arc::ptr_eq(&lifted.modules[0].ast, &modules[0].ast));
++        assert!(!Arc::ptr_eq(&lifted.modules[1].ast, &modules[1].ast));
++        let everywhere = Looks {
++            everywhere: true,
++            ..Looks::default()
++        };
++        assert_eq!(
++            rewritten(&modules, &looks),
++            rewritten(&modules, &everywhere)
++        );
++    }
++}
+diff --git a/crates/velt_sema/src/units/codec/unit.rs b/crates/velt_sema/src/units/codec/unit.rs
+index ca3bf944cd..6f74c83875 100644
+--- a/crates/velt_sema/src/units/codec/unit.rs
++++ b/crates/velt_sema/src/units/codec/unit.rs
+@@ -175,7 +175,7 @@ unit_fields! {
+         decorated_checked,
+     ],
+     memo: [
+-        throwing_to_json, marked_aliases, wrapped_params, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
++        throwing_to_json, marked_aliases, wrapped_params, source_facts, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
+         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
+         shared_memo, pure_fns, subclasses, native_libraries, element_movers, tag_written, cause_written, cause_given, any_reasons, values_thrown, value_of_classes, to_primitive_classes,
+         decorator_scopes, export_memo, crossing_seen, units_walk, asking, erase_twins, without_readonly, short_texts,
+diff --git a/crates/velt_sema/src/whole_check.rs b/crates/velt_sema/src/whole_check.rs
+index f5e84fd9c1..20248e4e52 100644
+--- a/crates/velt_sema/src/whole_check.rs
++++ b/crates/velt_sema/src/whole_check.rs
+@@ -93,17 +93,18 @@ fn check_renaming(
+         false => None,
+     };
+     let rewrite_start = std::time::Instant::now();
++    let looks = to_rewrite::Looks::default();
+     let chunks = timings::pass("rewrite: module_chunks", || {
+         module_chunks::split(modules, root)
+     });
+     let modules = chunks.modules.as_deref().unwrap_or(modules);
+     let asserted = timings::pass("rewrite: asserted_targets", || {
+-        asserted_targets::rewrite(modules)
++        asserted_targets::rewrite(modules, &looks)
+     });
+     let modules = asserted.modules.as_deref().unwrap_or(modules);
+     let mut merge_diags = chunks.diags.clone();
+     merge_diags.extend(timings::pass("rewrite: call_sigs::check", || {
+-        call_sigs::check(modules)
++        call_sigs::check(modules, &looks)
+     }));
+     let destructured = timings::pass("rewrite: module_destructure", || {
+         module_destructure::rewrite(modules)
+@@ -129,7 +130,9 @@ fn check_renaming(
+     });
+     merge_diags.extend(diags);
+     let modules = callable.as_deref().unwrap_or(modules);
+-    let lifted = timings::pass("rewrite: generic_arrows", || generic_arrows::lift(modules));
++    let lifted = timings::pass("rewrite: generic_arrows", || {
++        generic_arrows::lift(modules, &looks)
++    });
+     let modules = lifted.as_ref().map_or(modules, |l| &l.modules[..]);
+     let overloaded = timings::pass("rewrite: overloads", || overloads::rewrite(modules));
+     let modules = overloaded.as_ref().map_or(modules, |o| &o.modules[..]);
+@@ -137,27 +140,31 @@ fn check_renaming(
+         recursive_aliases::rewrite(modules)
+     });
+     let modules = rewritten.as_deref().unwrap_or(modules);
+-    let (global_props, global_diags, globals) =
+-        timings::pass("rewrite: global_this", || global_this::rewrite(modules));
++    let (global_props, global_diags, globals) = timings::pass("rewrite: global_this", || {
++        global_this::rewrite(modules, &looks)
++    });
+     merge_diags.extend(global_diags);
+     let modules = globals.as_deref().unwrap_or(modules);
+     let (accessor_diags, accessors) = timings::pass("rewrite: defined_accessors", || {
+-        defined_accessors::rewrite(modules)
++        defined_accessors::rewrite(modules, &looks)
+     });
+     merge_diags.extend(accessor_diags);
+     let modules = accessors.as_deref().unwrap_or(modules);
+-    let (brands, branded) =
+-        timings::pass("rewrite: defined_props", || defined_props::rewrite(modules));
++    let (brands, branded) = timings::pass("rewrite: defined_props", || {
++        defined_props::rewrite(modules, &looks)
++    });
+     let modules = branded.as_deref().unwrap_or(modules);
+-    let inits = timings::pass("rewrite: init_this", || enum_keys::rewrite(modules));
++    let inits = timings::pass("rewrite: init_this", || enum_keys::rewrite(modules, &looks));
+     let modules = inits.as_deref().unwrap_or(modules);
+-    let copied = timings::pass("rewrite: param_copies", || param_copies::rewrite(modules));
++    let copied = timings::pass("rewrite: param_copies", || {
++        param_copies::rewrite(modules, &looks)
++    });
+     if let Some(c) = &copied {
+         renamed.extend(c.renamed.iter().cloned());
+     }
+     let modules = copied.as_ref().map_or(modules, |c| &c.modules[..]);
+     let closures = timings::pass("rewrite: nested_closures", || {
+-        nested_closures::rewrite(modules)
++        nested_closures::rewrite(modules, &looks)
+     });
+     let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
+     let Some(root_mod) = modules.get(root) else {
+diff --git a/crates/velt_sema/tests/lang_extend_ambiguity.rs b/crates/velt_sema/tests/lang_extend_ambiguity.rs
+index e0f1afcbc1..fecc7d8d0c 100644
+--- a/crates/velt_sema/tests/lang_extend_ambiguity.rs
++++ b/crates/velt_sema/tests/lang_extend_ambiguity.rs
+@@ -42,3 +42,22 @@ fn a_class_method_of_the_name_is_no_extension_method() {
+          function main() { const p = new Pair<number, number>(1, 2); console.log(p.m()); }",
+     );
+ }
++
++/// Which blocks apply to a type is kept from call to call, but not where a type parameter's bounds
++/// decide: the `T[]` of a function with a bound has the method, that of one without has not.
++#[test]
++fn a_block_with_a_bound_applies_by_each_functions_own_type_parameter() {
++    let block = "interface Named { name: string }
++extend<T extends Named> T[] { firstName(): string { return this[0]!.name; } }";
++    let bound = "function f<T extends Named>(xs: T[]): string { return xs.firstName(); }";
++    let free = "function g<T>(xs: T[]): string { return xs.firstName(); }";
++    ok_src(&format!("{block}\n{bound}\nfunction main() {{}}"));
++    for both in [[bound, free], [free, bound]] {
++        let errors = err_src(&format!(
++            "{block}\n{}\nfunction main() {{}}",
++            both.join("\n")
++        ));
++        let none = "no method named `firstName` found for type `T[]`";
++        assert_eq!(errors.matches(none).count(), 1, "{errors}");
++    }
++}
+diff --git a/crates/velt_sema/tests/plain_values.rs b/crates/velt_sema/tests/plain_values.rs
+new file mode 100644
+index 0000000000..940df04443
+--- /dev/null
++++ b/crates/velt_sema/tests/plain_values.rs
+@@ -0,0 +1,27 @@
++//! Names, literals and values of type number, string and boolean are asked fewer questions
++//! (body/expr/plain_values.rs, `FnCx::expr_kind`). Every other expression is asked them all.
++
++mod common;
++
++use common::programs::ok_src;
++
++#[test]
++fn a_value_that_may_be_nothing_or_anything_is_read_as_anything() {
++    // `Map.get` gives an `any | undefined`, which is an `any` in the program.
++    ok_src(
++        "function read(m: Map<string, any>): number { const v = m.get(\"a\"); const n: number = v; return n; }
++         function main() { console.log(read(new Map<string, any>([[\"a\", 3]]))); }",
++    );
++}
++
++#[test]
++fn a_push_gives_nothing_where_nothing_is_wanted() {
++    // As the whole result, and in the branches of a `?:`.
++    ok_src(
++        "const add = (xs: number[]): void => xs.push(1);
++         function each(xs: number[], ys: number[]): void {
++           xs.forEach((x) => (x > 1 ? ys.push(x) : ys.push(0)));
++         }
++         function main() { const xs = [1]; add(xs); each(xs, []); }",
++    );
++}
+diff --git a/crates/velt_sema/tests/program_facts.rs b/crates/velt_sema/tests/program_facts.rs
+index 27decdfb16..3222f7e308 100644
+--- a/crates/velt_sema/tests/program_facts.rs
++++ b/crates/velt_sema/tests/program_facts.rs
+@@ -95,3 +95,28 @@ fn a_std_body_with_a_dispatch_over_the_programs_classes_is_the_programs_glue() {
+     let (main, _) = function(&p, "main");
+     assert!(!p.glue_bodies.contains(&main));
+ }
++
++/// What a program's own code does is found by one walk, a bit for each question. That it passes
++/// another object as `this` once shared the bit of its throwing `toJSON`, so either was taken for
++/// both.
++#[test]
++fn a_receiver_and_a_throwing_to_json_are_two_facts() {
++    let with = |more: &str| {
++        let p = ok_src(&format!(
++            "function text(v: any): string {{ return JSON.stringify(v); }}
++             function make() {{ return {{ n: 1, m() {{ return this.n; }} }}; }}
++             function main() {{ console.log(text(1), make().m()); {more} }}"
++        ));
++        let throws = match &p.defs[function(&p, "text").0 .0 as usize] {
++            Def::Fn(f) => f.throws.is_some(),
++            _ => unreachable!(),
++        };
++        (throws, format!("{:?}", p.defs).contains("#call m"))
++    };
++    assert_eq!(with(""), (false, false));
++    let receiver = "const o: any = { a: 1 }; console.log(Reflect.get(o, \"a\", { a: 2 }));";
++    assert_eq!(with(receiver), (false, true));
++    let to_json =
++        "const o: any = { toJSON() { throw new Error(\"no\"); } }; try { text(o); } catch (e) {}";
++    assert_eq!(with(to_json), (true, false));
++}
+diff --git a/crates/velt_syntax/src/visit/mod.rs b/crates/velt_syntax/src/visit/mod.rs
+index ff5641715b..b0aad16e1c 100644
+--- a/crates/velt_syntax/src/visit/mod.rs
++++ b/crates/velt_syntax/src/visit/mod.rs
+@@ -36,6 +36,37 @@ pub trait Visit<'a> {
+     fn ty(&mut self, _t: &'a ast::TypeExpr) {}
+ }
+ 
++/// Two visitors on one walk: each callback runs the first's, then the second's.
++#[derive(Default)]
++pub struct Both<A, B>(pub A, pub B);
++
++impl<'a, A: Visit<'a>, B: Visit<'a>> Visit<'a> for Both<A, B> {
++    fn item(&mut self, item: &'a ast::Item) {
++        self.0.item(item);
++        self.1.item(item);
++    }
++    fn function(&mut self, sig: &'a ast::FnSig, body: &'a ast::Block) {
++        self.0.function(sig, body);
++        self.1.function(sig, body);
++    }
++    fn stmt(&mut self, s: &'a ast::Stmt) {
++        self.0.stmt(s);
++        self.1.stmt(s);
++    }
++    fn var_decl(&mut self, v: &'a ast::VarDecl) {
++        self.0.var_decl(v);
++        self.1.var_decl(v);
++    }
++    fn expr(&mut self, e: &'a ast::Expr) {
++        self.0.expr(e);
++        self.1.expr(e);
++    }
++    fn ty(&mut self, t: &'a ast::TypeExpr) {
++        self.0.ty(t);
++        self.1.ty(t);
++    }
++}
++
+ /// Calls `f` with the path of every type query (`typeof a.b`) in type `t`.
+ pub fn type_queries<'a>(t: &'a ast::TypeExpr, f: &mut dyn FnMut(&'a [ast::Ident])) {
+     struct Queries<'f, 'a>(&'f mut dyn FnMut(&'a [ast::Ident]));
+diff --git a/crates/veltc/src/driver/units_pay.rs b/crates/veltc/src/driver/units_pay.rs
+index 56ee56ddbf..1afe6dba71 100644
+--- a/crates/veltc/src/driver/units_pay.rs
++++ b/crates/veltc/src/driver/units_pay.rs
+@@ -134,7 +134,9 @@ fn little(scope: &CheckScope, note: &Note, loaded: &Loaded) -> Option<String> {
+ 
+ /// Why the unit can't serve `loaded`, if so.
+ fn not_served(loaded: &Loaded) -> Option<String> {
+-    velt_sema::may_have_error_message_getters(&loaded.modules)
++    let getters = || velt_sema::may_have_error_message_getters(&loaded.modules);
++    let any = bodies::own_uses(loaded).message_getter;
++    (any && *loaded.own.error_getters.get_or_init(getters))
+         .then(|| "it has `get message()` on a class extending `Error`".to_string())
+ }
+ 
+@@ -593,21 +595,7 @@ fn more_rounds() -> usize {
+ /// is most of what a build saves by the unit. One without reaches less of std, unless something else
+ /// tells that it does not ([`bodies`]).
+ pub(super) fn runs_tasks(loaded: &Loaded) -> bool {
+-    use velt_syntax::ast;
+-    struct Tasks(bool);
+-    impl<'a> velt_syntax::visit::Visit<'a> for Tasks {
+-        fn function(&mut self, sig: &'a ast::FnSig, _: &'a ast::Block) {
+-            self.0 |= sig.is_async;
+-        }
+-        fn expr(&mut self, e: &'a ast::Expr) {
+-            self.0 |= matches!(e.kind, ast::ExprKind::Arrow { is_async: true, .. });
+-        }
+-    }
+-    (loaded.modules.iter().filter(|m| !m.is_std)).any(|m| {
+-        let mut tasks = Tasks(false);
+-        velt_syntax::visit::walk_module(&m.ast, &mut tasks);
+-        tasks.0
+-    })
++    bodies::own_uses(loaded).tasks
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/veltc/src/driver/units_pay/bodies.rs b/crates/veltc/src/driver/units_pay/bodies.rs
+index 0a169a1017..4a5f5b24e5 100644
+--- a/crates/veltc/src/driver/units_pay/bodies.rs
++++ b/crates/veltc/src/driver/units_pay/bodies.rs
+@@ -9,7 +9,7 @@
+ //! that brings the first regular expression or takes the last away: most of what these programs use
+ //! comes with it.
+ 
+-use velt_loader::Loaded;
++use velt_loader::{Loaded, OwnUses};
+ use velt_syntax::ast;
+ 
+ /// How many functions of std a build looks at whole, and leaves to the unit, at least for the unit to
+@@ -80,36 +80,49 @@ impl Used {
+ /// has it: a regular expression, or for a build, which takes in what a check knows without looking,
+ /// `JSON.parse` or `JSON.stringify`?
+ pub(super) fn uses_much(check_only: bool, loaded: &Loaded) -> bool {
+-    struct Much {
+-        json: bool,
+-        found: bool,
+-    }
+-    impl<'a> velt_syntax::visit::Visit<'a> for Much {
++    let uses = own_uses(loaded);
++    uses.regex || !check_only && uses.json
++}
++
++/// What the code of `loaded` outside std has, looked for once.
++pub(super) fn own_uses(loaded: &Loaded) -> OwnUses {
++    let own = loaded.modules.iter().filter(|m| !m.is_std);
++    *(loaded.own.uses).get_or_init(|| uses_of(own.map(|m| &*m.ast)))
++}
++
++/// What `modules` have.
++fn uses_of<'m>(modules: impl Iterator<Item = &'m ast::Module>) -> OwnUses {
++    struct Find(OwnUses);
++    impl<'a> velt_syntax::visit::Visit<'a> for Find {
++        fn item(&mut self, item: &'a ast::Item) {
++            if let ast::ItemKind::Class(c) = &item.kind {
++                let own = c.methods.iter().filter(|m| m.is_getter && !m.is_static);
++                self.0.message_getter |= own.map(|m| &m.decl).any(|d| d.sig.name.name == "message");
++            }
++        }
++        fn function(&mut self, sig: &'a ast::FnSig, _: &'a ast::Block) {
++            self.0.tasks |= sig.is_async;
++        }
+         fn expr(&mut self, e: &'a ast::Expr) {
+-            self.found |= match &e.kind {
++            match &e.kind {
++                ast::ExprKind::Arrow { is_async, .. } => self.0.tasks |= is_async,
+                 // What the parser makes of `/ab+c/` too.
+-                ast::ExprKind::New { class, .. } => match &class.kind {
+-                    ast::TypeExprKind::Named { path, .. } => {
+-                        matches!(path.as_slice(), [id] if id.name == "RegExp")
++                ast::ExprKind::New { class, .. } => {
++                    if let ast::TypeExprKind::Named { path, .. } = &class.kind {
++                        self.0.regex |= matches!(path.as_slice(), [id] if id.name == "RegExp");
+                     }
+-                    _ => false,
+-                },
+-                ast::ExprKind::Member { object, prop, .. } if self.json => {
+-                    matches!(&object.kind, ast::ExprKind::Ident(id) if id.name == "JSON")
+-                        && matches!(&*prop.name, "parse" | "stringify")
+                 }
+-                _ => false,
+-            };
++                ast::ExprKind::Member { object, prop, .. } => {
++                    self.0.json |= matches!(&object.kind, ast::ExprKind::Ident(id) if id.name == "JSON")
++                        && matches!(&*prop.name, "parse" | "stringify");
++                }
++                _ => {}
++            }
+         }
+     }
+-    let mut much = Much {
+-        json: !check_only,
+-        found: false,
+-    };
+-    for m in loaded.modules.iter().filter(|m| !m.is_std) {
+-        velt_syntax::visit::walk_module(&m.ast, &mut much);
+-    }
+-    much.found
++    let mut find = Find(OwnUses::default());
++    modules.for_each(|m| velt_syntax::visit::walk_module(m, &mut find));
++    find.0
+ }
+ 
+ /// [`uses_much`] by the `text` of the program's root file alone. A `/` where a value starts, and no
+diff --git a/crates/veltc/src/driver/units_pay/bodies_tests.rs b/crates/veltc/src/driver/units_pay/bodies_tests.rs
+index 658139385f..bfa00d04e0 100644
+--- a/crates/veltc/src/driver/units_pay/bodies_tests.rs
++++ b/crates/veltc/src/driver/units_pay/bodies_tests.rs
+@@ -1,4 +1,4 @@
+-use super::{names_much, Used, FEW_FOR_BUILD, FEW_FOR_CHECK};
++use super::{names_much, uses_of, Used, FEW_FOR_BUILD, FEW_FOR_CHECK};
+ 
+ #[test]
+ fn each_way_has_a_limit_for_builds_and_one_for_checks() {
+@@ -86,3 +86,33 @@ fn a_regular_expression_and_json_are_seen_in_a_text() {
+         assert!(names_much(false, text) && !names_much(true, text), "{text}");
+     }
+ }
++
++/// One walk over the program's modules finds each use for itself, in whichever module it is.
++#[test]
++fn each_use_of_the_programs_code_is_found_on_its_own() {
++    let uses = |text: &str| {
++        let parsed = ["function plain(n: number) { return JSON; }", text].map(|t| {
++            let (module, errors) = velt_syntax::parse_file(velt_common::FileId(0), t);
++            assert!(errors.is_empty(), "{text}: {errors:?}");
++            module
++        });
++        let u = uses_of(parsed.iter());
++        [u.regex, u.json, u.tasks, u.message_getter]
++    };
++    for (n, text) in [
++        (0, "const r = /ab+c/;"),
++        (0, "const r = new RegExp(\"a\");"),
++        (1, "function f(t: string) { return JSON.parse<number>(t); }"),
++        (1, "console.log([1].map((n) => JSON.stringify(n)));"),
++        (2, "async function f() {}"),
++        (2, "const f = async () => 1;"),
++        (2, "class A { async f() {} }"),
++        (3, "class A { get message(): string { return \"\"; } }"),
++    ] {
++        let mut only = [false; 4];
++        only[n] = true;
++        assert_eq!(uses(text), only, "{text}");
++    }
++    let text = "class A { static get message(): string { return \"\"; } message2 = 1; }";
++    assert_eq!(uses(text), [false; 4]);
++}

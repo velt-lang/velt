@@ -1,0 +1,34 @@
+// Two interfaces over one type and one field, each written through: a setter for each.
+interface Counted {
+  n: number;
+}
+interface Named {
+  n: number;
+  s: string;
+}
+
+class K {
+  n = 1;
+  s = "k";
+}
+
+function one<T extends Counted>(x: T): void {
+  x.n = 7;
+}
+
+function two<T extends Named>(x: T): void {
+  x.n = 8;
+}
+
+function first(k: K): number {
+  one(k);
+  return k.n;
+}
+
+function second(k: K): number {
+  two(k);
+  return k.n;
+}
+
+const k = new K();
+console.log(first(k), second(k), k.s);

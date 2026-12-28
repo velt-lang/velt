@@ -1,0 +1,79 @@
+load (1.28955078125, 2.6181640625, 2.75830078125) cores 4
+service99  plain      best   2251.0  median   2347.6  (   +0.0)  peak    439 MB
+     paths taken: set()
+service99  copy4      best   1866.7  median   1950.4  ( -397.1)  peak    644 MB
+     paths taken: {'not decoded yet (20711, 22325)'}
+     threads: 10519 functions, 4 threads, 262 at a time; not decoded yet (20711, 22325); copies made at 26.8, checked at 297.0 ms
+     threads: 0: 2620 functions, from 27.2 to 292.5, on a core 263.4, waiting 0.0 ms; longest main 7.7 ms; 0 modules more
+     threads: 1: 2397 functions, from 27.4 to 288.2, on a core 259.6, waiting 0.0 ms; longest f65::install65 8.4 ms; 0 modules more
+     threads: 2: 3144 functions, from 27.4 to 296.7, on a core 263.8, waiting 3.6 ms; longest f131::install131 7.0 ms; 0 modules more
+     threads: 3: 2358 functions, from 27.5 to 288.7, on a core 259.3, waiting 0.1 ms; longest f196::install196 7.5 ms; 0 modules more
+     put: fields, ms: [("fn_sites", 26.5), ("object_impls", 11.3), ("fn_shapes", 9.6), ("sigq", 1.4), ("kept_fns", 1.3), ("defaults_checked", 0.7), ("js_api_modules", 0.7), ("field_only", 0.7), ("field_only_of", 0.6), ("fn_defs", 0.6), ("throwing_ops", 0.5), ("unions", 0.4), ("prelude", 0.4), ("closure_counts", 0.4)]
+     threads: joined at 439.5, copies dropped at 447.6, all at 450.0 ms; rss 650 MB
+service99  own2       best   2016.4  median   2079.6  ( -267.9)  peak    510 MB
+     paths taken: {'not decoded yet (20711, 22325)'}
+     threads: 10519 functions, 2 threads, 525 at a time; not decoded yet (20711, 22325); copies made at 15.7, checked at 513.6 ms
+     threads: 0: 7894 functions, from 16.5 to 508.5, on a core 489.8, waiting 0.0 ms; longest velt_simd_has_aes_arm 0.0 ms; 0 modules more
+     threads: the state itself: the first 2625 functions, to 513.5, on a core 495.8, waiting 0.0 ms
+     put: fields, ms: [("fn_shapes", 8.6), ("object_impls", 6.1), ("fn_sites", 5.8), ("kept_fns", 0.3), ("unions", 0.3), ("sigq", 0.3), ("js_api_modules", 0.3), ("throwing_ops", 0.2), ("defs", 0.2), ("field_only_of", 0.2), ("field_only", 0.2), ("defaults_checked", 0.2), ("field_defaults_checked", 0.1), ("info", 0.1)]
+     threads: joined at 585.8, copies dropped at 593.3, all at 595.8 ms; rss 515 MB
+service99  own4       best   1861.1  median   1910.2  ( -437.4)  peak    599 MB
+     paths taken: {'not decoded yet (20711, 22325)'}
+     threads: 10519 functions, 4 threads, 262 at a time; not decoded yet (20711, 22325); copies made at 29.9, checked at 293.1 ms
+     threads: 0: 3144 functions, from 30.7 to 277.3, on a core 245.2, waiting 0.1 ms; longest velt_simd_has_aes_arm 0.0 ms; 0 modules more
+     threads: 1: 3144 functions, from 30.6 to 284.2, on a core 248.8, waiting 4.4 ms; longest velt_simd_has_aes_arm 0.0 ms; 0 modules more
+     threads: 2: 3183 functions, from 30.7 to 266.8, on a core 232.8, waiting 0.3 ms; longest velt_simd_has_aes_arm 0.0 ms; 0 modules more
+     threads: the state itself: the first 1048 functions, to 292.9, on a core 262.7, waiting 1.3 ms
+     put: fields, ms: [("fn_sites", 17.9), ("object_impls", 9.2), ("fn_shapes", 8.0), ("kept_fns", 1.0), ("sigq", 0.8), ("js_api_modules", 0.5), ("field_only_of", 0.5), ("field_only", 0.5), ("fn_defs", 0.4), ("defaults_checked", 0.4), ("unions", 0.4), ("throwing_ops", 0.3), ("prelude", 0.3), ("lazy", 0.2)]
+     threads: joined at 396.0, copies dropped at 401.0, all at 403.4 ms; rss 624 MB
+load (1.08447265625, 2.06201171875, 2.52880859375)
+load (1.08447265625, 2.06201171875, 2.52880859375) cores 4
+service20  plain      best    471.3  median    487.8  (   +0.0)  peak    240 MB
+     paths taken: set()
+service20  copy4      best    428.5  median    438.5  (  -49.3)  peak    385 MB
+     paths taken: {'not decoded yet (20711, 22325)'}
+     threads: 2095 functions, 4 threads, 52 at a time; not decoded yet (20711, 22325); copies made at 16.8, checked at 68.8 ms
+     threads: 0: 468 functions, from 17.0 to 66.3, on a core 52.0, waiting 0.0 ms; longest f0::install0 2.7 ms; 0 modules more
+     threads: 1: 483 functions, from 17.1 to 66.6, on a core 48.7, waiting 0.0 ms; longest f13::install13 3.1 ms; 0 modules more
+     threads: 2: 624 functions, from 17.3 to 68.1, on a core 48.6, waiting 0.0 ms; longest f39::install39 3.1 ms; 0 modules more
+     threads: 3: 520 functions, from 17.2 to 68.6, on a core 48.5, waiting 0.1 ms; longest f26::install26 2.9 ms; 0 modules more
+     put: fields, ms: [("fn_sites", 5.6), ("object_impls", 2.4), ("fn_shapes", 2.2), ("kept_fns", 1.3), ("sigq", 1.0), ("js_api_modules", 0.8), ("prelude", 0.3), ("lazy", 0.2), ("defaults_checked", 0.2), ("cpu_targets", 0.2), ("gen", 0.2), ("field_only", 0.2), ("field_only_of", 0.1), ("fn_defs", 0.1)]
+     threads: joined at 106.3, copies dropped at 110.1, all at 110.8 ms; rss 385 MB
+service20  own4       best    414.2  median    425.1  (  -62.7)  peak    359 MB
+     paths taken: {'not decoded yet (20711, 22325)'}
+     threads: 2095 functions, 4 threads, 52 at a time; not decoded yet (20711, 22325); copies made at 16.2, checked at 69.9 ms
+     threads: 0: 639 functions, from 16.6 to 64.3, on a core 46.5, waiting 0.0 ms; longest velt_simd_has_aes_arm 0.0 ms; 0 modules more
+     threads: 1: 624 functions, from 16.8 to 67.6, on a core 50.4, waiting 0.0 ms; longest velt_simd_has_aes_arm 0.0 ms; 0 modules more
+     threads: 2: 624 functions, from 16.8 to 68.4, on a core 50.2, waiting 0.1 ms; longest velt_simd_has_aes_arm 0.0 ms; 0 modules more
+     threads: the state itself: the first 208 functions, to 69.6, on a core 50.4, waiting 0.0 ms
+     put: fields, ms: [("fn_sites", 3.9), ("object_impls", 1.9), ("fn_shapes", 1.8), ("kept_fns", 1.1), ("sigq", 0.8), ("js_api_modules", 0.5), ("prelude", 0.3), ("lazy", 0.2), ("cpu_targets", 0.2), ("gen", 0.1), ("defaults_checked", 0.1), ("field_only", 0.1), ("field_only_of", 0.1), ("fn_defs", 0.1)]
+     threads: joined at 95.3, copies dropped at 97.6, all at 98.2 ms; rss 351 MB
+load (1.13427734375, 2.0087890625, 2.5009765625)
+CLOCK END
+count: infer_local_async: a graph of 49188 nodes, each body walked once
+count: infer_local_async: a round
+count: infer_local_async: a round
+count: circles among 12711 functions: 0 functions in 0 of more than one, the largest []; 0 more read themselves
+count: infer_modes: 12711 functions, 12712 visits
+count: throws: round 1 of 12711 functions, 0 evaluated before it
+count: throws: round 2 of 12711 functions, 7455 evaluated before it
+count: throws: round 3 of 12711 functions, 10963 evaluated before it
+rc 0 0 lines on stderr
+51023201
+rc 0 11 lines on stderr
+big run 1 same bytes
+rc 0 11 lines on stderr
+big run 2 same bytes
+VIR END
+Counter({'same': 600})
+1 MISSED | info | put: info: a type.fields: 1: MISSED: an entry that was there changed;
+6 another value | type_level.converts_made | put: type_level.converts_made: 1: two copies give it another value;
+5 got shorter | info | put: info: a function.soft_moves: 2: a list got shorter;
+32 lent whole | fn_defs | put: fn_defs: 1: lent whole;
+
+Counter({'same': 600})
+2 MISSED | info | put: info: a type.fields: 1: MISSED: an entry that was there changed;
+5 another value | type_level.converts_made | put: type_level.converts_made: 1: two copies give it another value;
+2 got shorter | info | put: info: a function.soft_moves: 1: a list got shorter;
+20 lent whole | fn_defs | put: fn_defs: 1: lent whole;
+STEP1 END
