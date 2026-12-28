@@ -309,15 +309,60 @@ fn held_outside(f: &hir::FnDef) -> FxHashSet<hir::LocalId> {
         .collect()
 }
 
-/// Is `e` a place that is read where it is, whose value stays there?
-fn only_read(e: &hir::Expr) -> bool {
+/// May code that is only lent a value of type `t` end something the value holds: is one of std's
+/// classes in it, `Map` and `Set` aside, or something whose class isn't known?
+fn changes_behind_a_borrow(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+    if !seen.insert(t) {
+        return false;
+    }
+    if cx.dynamic(t).is_some() {
+        return true;
+    }
+    let mut any_of = |ts: &[TyId]| ts.iter().any(|&t| changes_behind_a_borrow(cx, t, seen));
+    match cx.ty.kind(t) {
+        TyKind::Dyn(..) | TyKind::Param(_) => true,
+        TyKind::Array(x) | TyKind::Option(x, _) | TyKind::Shared(x) => any_of(&[*x]),
+        TyKind::Map(k, v) | TyKind::Promise(k, v) | TyKind::Result(k, v) => any_of(&[*k, *v]),
+        TyKind::Tuple(xs) => any_of(xs),
+        TyKind::Adt(d, args) => {
+            let held = match &cx.info[d.0 as usize] {
+                DefInfo::Adt(a) if cx.modules[a.module].is_std => {
+                    !["Map", "Set"].iter().any(|n| cx.prelude_adt(n) == Some(*d))
+                }
+                DefInfo::Adt(a) => a.fields.iter().any(|f| any_of(&[f.ty])),
+                DefInfo::Enum(e) => {
+                    let of = e.variants.iter().flat_map(|v| &v.payload);
+                    of.copied().any(|t| any_of(&[t]))
+                }
+                _ => true,
+            };
+            held || any_of(args)
+        }
+        _ => false,
+    }
+}
+
+/// Is a value of type `t` a number, a text or the like?
+fn holds_nothing(cx: &Ctx, t: TyId) -> bool {
+    use TyKind::{Bool, Float, Int, Literal, Str, Symbol, Unit};
+    matches!(
+        cx.ty.kind(t),
+        Int(_) | Float(_) | Bool | Str | Unit | Literal(_) | Symbol
+    )
+}
+
+/// Is `e` a place that is read where it is, whose value stays there? (A copy of anything but a number
+/// or the like is another reference, which ends here.)
+fn only_read(cx: &Ctx, e: &hir::Expr) -> bool {
     match &e.kind {
         E::Local(_, m)
         | E::Field { mode: m, .. }
         | E::Index { mode: m, .. }
         | E::UnwrapSome(_, m)
-        | E::UnwrapVariant { mode: m, .. } => matches!(m, UseMode::Borrow | UseMode::Copy),
-        E::Downcast(x) | E::Upcast(x) => only_read(x),
+        | E::UnwrapVariant { mode: m, .. } => {
+            *m == UseMode::Borrow || *m == UseMode::Copy && holds_nothing(cx, e.ty)
+        }
+        E::Downcast(x) | E::Upcast(x) => only_read(cx, x),
         _ => false,
     }
 }
@@ -447,6 +492,22 @@ impl<'a, 'm> FactsOf<'a, 'm> {
         self.cx.modules.get(module).is_none_or(|m| m.is_std)
     }
 
+    /// Is the body `callee` runs one of the program's, which this check reads?
+    fn is_read(&self, callee: &hir::Callee) -> bool {
+        matches!(callee, hir::Callee::Def(d, _) if !self.is_std_def(*d))
+    }
+
+    /// Notes what may end in a call of code that isn't read here, though it only borrows `args`: what an
+    /// object of std's holds, which may change itself behind a borrow (`ConcurrentMap.delete`), and what
+    /// one of a class not known here does. An array, a `Map` or a `Set` takes what changes it as such.
+    fn unread(&mut self, args: &[hir::Expr]) {
+        for a in args {
+            if changes_behind_a_borrow(self.cx, a.ty, &mut FxHashSet::default()) {
+                self.facts.ends.insert(a.ty);
+            }
+        }
+    }
+
     /// The methods a call through slot `slot` of interface `iface` may run.
     fn iface_methods(&mut self, iface: DefId, slot: u32) {
         self.facts.slots.push((iface, slot));
@@ -463,13 +524,15 @@ impl crate::visit::VisitMut for FactsOf<'_, '_> {
     fn expr(&mut self, e: &mut hir::Expr) {
         if !self.std {
             self.facts.tys.insert(e.ty);
-            if !only_read(e) {
+            if !only_read(self.cx, e) {
                 self.facts.ends.insert(e.ty);
             }
             match &e.kind {
                 E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
                     self.facts.ends.insert(place.ty);
                 }
+                E::Call { callee, args } if !self.is_read(callee) => self.unread(args),
+                E::New { def, args, .. } if self.is_std_def(*def) => self.unread(args),
                 E::Closure(c) => {
                     if let Some(Some(hir::Def::Fn(c))) = self.cx.defs.get(c.0 as usize) {
                         let kept = c.captures.iter().filter(|k| k.mode == PassMode::Owned);

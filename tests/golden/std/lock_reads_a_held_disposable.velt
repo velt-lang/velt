@@ -1,6 +1,8 @@
 // A function passed to a lock's `with`, `read` or `write` that reads a value with a dispose, or one that
 // holds such a value: whoever made the function, or gave it the value, holds it until the lock is free
 // again. So no dispose runs under the lock, and what the dispose does with module state is no matter.
+import { ConcurrentMap } from "velt/collections";
+
 let closed = 0;
 
 class Pen {
@@ -13,6 +15,9 @@ class Pen {
 class Window {
   fullScreen: boolean = false;
   pens: Pen[] = [new Pen()];
+  title: string = "w";
+  // It may end a pen behind a borrow, where it is used: not where another field is read.
+  named: ConcurrentMap<string, Pen> = new ConcurrentMap<string, Pen>();
   size(): number {
     return this.pens.length;
   }
@@ -32,7 +37,7 @@ function main() {
   const other = new RwLock<number[]>([1, 2]);
   each((win) => {
     own.with((l) => {
-      l.push(`${win.fullScreen}`);
+      l.push(`${win.fullScreen} ${win.title.length}`);
     });
     own.with((l) => l.push(`${win.size()} ${colorOf(win, 0)}`));
     const n = other.read((xs) => xs.length + win.pens[0].color);

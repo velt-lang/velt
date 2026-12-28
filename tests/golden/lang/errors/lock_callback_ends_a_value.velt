@@ -1,4 +1,8 @@
-// A value whose last holder can end while a lock is held: its dispose would run under the lock.
+// A value whose last holder can end while a lock is held: its dispose would run under the lock. Also
+// where the code that ends it is only lent what holds it: an object of std's may change itself behind a
+// borrow (`ConcurrentMap.delete`), and so may one of the program's that holds such an object.
+import { ConcurrentMap } from "velt/collections";
+
 let closed = 0;
 
 class Pen {
@@ -10,6 +14,26 @@ class Pen {
 
 class Box {
   pen: Pen = new Pen();
+}
+
+interface Bag {
+  drop(name: string): void;
+}
+
+class Store implements Bag {
+  byName: ConcurrentMap<string, Pen> = new ConcurrentMap<string, Pen>();
+  drop(name: string): void {
+    this.byName.delete(name);
+  }
+}
+
+class Guarded {
+  pens: Mutex<Pen[]> = new Mutex<Pen[]>([new Pen()]);
+  drop(): void {
+    this.pens.with((p) => {
+      p.pop();
+    });
+  }
 }
 
 function replaced(box: Box): void {
@@ -39,6 +63,40 @@ function main() {
   own.with((l) => {
     const last = box.pen;
     l.push(last.color);
+  });
+  const byName = new Map<string, Pen>([["a", new Pen()]]);
+  own.with((l) => {
+    byName.delete("a");
+    l.push(3);
+  });
+  own.with((l) => {
+    byName.clear();
+    l.push(4);
+  });
+  const shelf = new ConcurrentMap<string, Pen>();
+  shelf.set("a", new Pen());
+  own.with((l) => {
+    shelf.delete("a");
+    l.push(5);
+  });
+  const store = new Store();
+  own.with((l) => {
+    store.drop("a");
+    l.push(6);
+  });
+  own.with((l) => {
+    store.byName.delete("a");
+    l.push(7);
+  });
+  const guarded = new Guarded();
+  own.with((l) => {
+    guarded.drop();
+    l.push(8);
+  });
+  const bag: Bag = store;
+  own.with((l) => {
+    bag.drop("a");
+    l.push(9);
   });
   console.log(closed);
 }
