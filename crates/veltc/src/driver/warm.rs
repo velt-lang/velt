@@ -376,14 +376,17 @@ pub(super) enum DevOpt {
 pub fn between_saves(
     kept: Option<&mut velt_sema::KeptCheck>,
     lowering: Option<&mut velt_vir::KeptLowering>,
+    waiting: &velt_sema::Waiting,
 ) {
     let work = || {
         if let Some(lowering) = lowering {
             lowering.settle();
         }
         if let Some(kept) = kept {
-            kept.prepare();
+            kept.prepare(waiting);
         }
+        // What the reload and the making of these freed: the process keeps running.
+        super::memory::give_back();
     };
     // Without a thread the next reload does it.
     let _ = std::thread::scope(|s| {

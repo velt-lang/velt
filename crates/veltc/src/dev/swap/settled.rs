@@ -193,6 +193,7 @@ mod tests {
         let flags = Report {
             verbose: false,
             details: false,
+            early: true,
         };
         // As `velt dev` builds the first version: like those after it.
         let mut sess = cold_session(
@@ -252,6 +253,7 @@ mod tests {
     const QUIET: Report = Report {
         verbose: false,
         details: false,
+        early: true,
     };
 
     /// The program `text` in a directory of its own, running, with what `velt dev` keeps of it.
@@ -376,7 +378,7 @@ mod tests {
     }
 
     /// A mistake in a body, and what became of the save.
-    fn mistaken(now: &str, then: Option<&str>) -> Option<Reloaded> {
+    fn mistaken(flags: Report, now: &str, then: Option<&str>) -> Option<Reloaded> {
         let (dir, opts, mut session, mut carried) = kept(&program("one"));
         let main = dir.path().join("main.velt");
         std::fs::write(&main, now).unwrap();
@@ -388,13 +390,14 @@ mod tests {
             attempt(
                 &mut session,
                 &opts,
-                QUIET,
+                flags,
                 carried,
                 (&[], false),
                 |_| Ok(()),
             )
         };
         let first = reload(&mut carried);
+        super::super::early::AFTER.take();
         // The save that mends it is checked from what was kept, whatever became of that one.
         std::fs::write(&main, program("two")).unwrap();
         let done = reload(&mut carried);
@@ -411,10 +414,26 @@ mod tests {
     #[test]
     fn a_newer_save_ends_the_check_behind_a_mistake() {
         let wrong = program("one").replace("return \"one\";", "return missing;");
-        let first = mistaken(&wrong, Some(&program("two")));
+        let first = mistaken(QUIET, &wrong, Some(&program("two")));
         assert_eq!(first, Some(Reloaded::Overtaken));
-        let first = mistaken(&wrong, None);
+        let first = mistaken(QUIET, &wrong, None);
         assert!(matches!(first, Some(Reloaded::Failed { .. })), "{first:?}");
+    }
+
+    /// A program that started `velt dev` (`--control`) gets every error with the answer, and always an
+    /// answer: nothing is said before it, and no newer file ends its build.
+    #[test]
+    fn a_program_gets_a_mistake_with_the_answer_alone() {
+        let wrong = program("one").replace("return \"one\";", "return missing;");
+        let flags = Report {
+            early: false,
+            ..QUIET
+        };
+        let first = mistaken(flags, &wrong, Some(&program("two")));
+        let Some(Reloaded::Failed { diagnostics, .. }) = first else {
+            panic!("{first:?}");
+        };
+        assert!(diagnostics.contains("missing"), "{diagnostics}");
     }
 
     /// A mistake that was said and that the whole check doesn't find holds nothing up: the version is

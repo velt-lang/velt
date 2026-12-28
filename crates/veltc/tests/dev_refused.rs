@@ -43,8 +43,10 @@ fn fails(text: &str) -> String {
 }
 
 struct Session {
-    dir: TestDir,
+    /// Before its directory: fields are dropped in this order, and Windows removes none that a program
+    /// runs in.
     dev: Dev,
+    dir: TestDir,
 }
 
 impl Session {
@@ -53,7 +55,7 @@ impl Session {
         std::fs::write(dir.path().join("package.velt"), MANIFEST).unwrap();
         std::fs::write(dir.path().join("main.velt"), PROGRAM).unwrap();
         let dev = Dev::start(dir.path(), &[]);
-        let session = Session { dir, dev };
+        let session = Session { dev, dir };
         session.count(Mark::default(), "a red b one");
         session
     }

@@ -231,6 +231,7 @@ fn host_reload(
     let flags = super::Report {
         verbose: false,
         details: false,
+        early: true,
     };
     super::reload_with(session, &opts, flags, carried, |_| load)
 }

@@ -45,11 +45,48 @@ use velt_build_cache::Warmed;
 /// The CPUs the programs of `users/` are built for: this machine's, then the target's default.
 const CPUS: [Option<&str>; 2] = [Some("native"), None];
 
+/// Without clang nothing is compiled by LLVM.
+fn has_clang() -> bool {
+    velt_codegen_llvm::find_clang().is_some()
+}
+
+/// The marker of this warm-up in the build cache at `root`, and the one of all there is.
+fn marker(root: &Path, all: bool) -> (PathBuf, PathBuf) {
+    let marker = |kind| velt_build_cache::warm_marker(root, &toolchain_key(), kind);
+    let whole = marker(Warmed::All);
+    let marker = match has_clang() {
+        _ if all => whole.clone(),
+        true => marker(Warmed::Objects),
+        false => marker(Warmed::Code),
+    };
+    (marker, whole)
+}
+
+/// The lock of the warm-up that leaves `marker`, until it is dropped: one per toolchain at a time.
+/// `None` where another one has it, which does the work.
+fn take_lock(root: &Path, marker: &Path) -> Result<Option<std::fs::File>, String> {
+    std::fs::create_dir_all(marker.parent().unwrap_or(root))
+        .map_err(|e| format!("cannot create `{}`: {e}", root.display()))?;
+    let lock = std::fs::File::create(marker.with_extension("lock"))
+        .map_err(|e| format!("cannot create a lock in `{}`: {e}", root.display()))?;
+    Ok(lock.try_lock().is_ok().then_some(lock))
+}
+
 /// `velt cache warm [--all] [--background]`.
 pub fn warm_command(background: bool, all: bool) -> Result<(), String> {
     if background && !wanted_in_background() {
         return Ok(());
     }
+    // One in the background has its lock before it writes anything: a warm-up beside it, on all the cores,
+    // would else overtake it and say that the cache is warm while this one still writes there.
+    let early = match crate::build_cache::root() {
+        Some(root) if !background && crate::build_cache::in_background() => {
+            take_lock(&root, &marker(&root, all && has_clang()).0)
+                .ok()
+                .flatten()
+        }
+        _ => None,
+    };
     if !background {
         // Without it checks are whole-program, as before: no reason to warm nothing else.
         if let Err(e) = make_std_unit() {
@@ -69,29 +106,21 @@ pub fn warm_command(background: bool, all: bool) -> Result<(), String> {
     let Some(dir) = warm_dir() else {
         return Err("no warm-up programs: this velt has no share/velt/warm/".into());
     };
-    let clang = velt_codegen_llvm::find_clang().is_some();
-    // Without clang nothing is compiled by LLVM.
+    let clang = has_clang();
     let all = all && clang;
-    let marker = |kind| velt_build_cache::warm_marker(&root, &toolchain_key(), kind);
-    let whole = marker(Warmed::All);
-    let marker = match clang {
-        _ if all => whole.clone(),
-        true => marker(Warmed::Objects),
-        false => marker(Warmed::Code),
-    };
+    let (marker, whole) = marker(&root, all);
     if marker.is_file() || whole.is_file() {
         eprintln!("velt: the build cache is warm for this velt already");
         return Ok(());
     }
-    std::fs::create_dir_all(marker.parent().unwrap_or(&root))
-        .map_err(|e| format!("cannot create `{}`: {e}", root.display()))?;
-    // One warm-up per toolchain at a time: another one running does the work.
-    let lock = std::fs::File::create(marker.with_extension("lock"))
-        .map_err(|e| format!("cannot create a lock in `{}`: {e}", root.display()))?;
-    if lock.try_lock().is_err() {
+    let lock = match early {
+        Some(lock) => Some(lock),
+        None => take_lock(&root, &marker)?,
+    };
+    let Some(_lock) = lock else {
         eprintln!("velt: the build cache is being warmed by another velt");
         return Ok(());
-    }
+    };
     let programs = programs(&dir, all);
     // The objects are thrown away: what counts is what codegen stored in the cache.
     let (out, held) = velt_build_cache::hold_warm_out(&root)

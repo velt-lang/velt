@@ -1,0 +1,50 @@
+// What the compiler does in the background after an install (`velt cache warm-packages`): it reads what is
+// installed. Here it is started as the background process is, and waited for.
+
+import { readDirSync, rmSync } from "velt/fs";
+import { describe, expect, it } from "velt/test";
+import { testCompiler } from "../../vpm/tests/support/build_program";
+import { Env, Sandbox } from "./support/sandbox";
+
+/** What an install leaves for its background process. */
+function background(s: Sandbox): Env {
+  return {
+    VELT_CLI: s.velt,
+    VELT_IN_BACKGROUND: "1",
+    VELT_UNITS_SAY: "1",
+    VELT_BUILD_CACHE: s.path("build-cache"),
+  };
+}
+
+const WARM = ["cache", "warm-packages"];
+
+/** A project `app` that `velt add` gave the package `greet` of the registry. */
+async function added(): Promise<Sandbox> {
+  const s = await Sandbox.make();
+  await s.ok("", ["new", "greet", "--lib"]);
+  await s.ok("greet", ["publish"]);
+  await s.ok("", ["new", "app"]);
+  await s.ok("app", ["add", "greet"]);
+  return s;
+}
+
+describe("the background process of an install", () => {
+  it("finds what `velt add` installed", async () => {
+    const s = await added();
+    const said = await s.with(testCompiler(), background(s)).ok("app", WARM);
+    expect(said).toContain("compiling `greet` ahead: done");
+  });
+
+  // A package removed since came back, from the registry of the command that started it.
+  it("fetches and writes nothing when a package is gone", async () => {
+    const s = await added();
+    rmSync(s.path("home/cache/greet-0.1.0"), { recursive: true });
+    const records = s.path("app/target/velt");
+    const before = readDirSync(records).sort().join();
+    rmSync(`${records}/${before}`);
+    const said = await s.with(testCompiler(), background(s)).ok("app", WARM);
+    expect(said).toContain("are not installed as they were");
+    expect(s.has("home/cache/greet-0.1.0")).toBe(false);
+    expect(readDirSync(records).join()).toBe("");
+  });
+});

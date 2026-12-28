@@ -132,11 +132,14 @@ impl Differential {
             let again = cold_build();
             (sess, built) = (again.0, again.1?);
         }
-        let Some(kept) = sess.kept.take() else {
+        let Some(mut kept) = sess.kept.take() else {
             eprintln!("no check kept: {}", files[0].1.lines().next().unwrap_or(""));
             return None;
         };
         let last = sess.debug_kept.take().map(|k| (built, k));
+        // What the dev loop does before it waits for a save: a reload then has a copy and the
+        // passes' answers.
+        driver::between_saves(Some(&mut kept), None, &Default::default());
         Some(Differential {
             base: Snapshot::of_build(&sess, &opts.input),
             cold_files: driver::copy_files(&sess.sm),
@@ -275,7 +278,9 @@ impl Differential {
         let (kept, lowering) = (self.kept.as_mut(), self.lowering.as_mut());
         std::thread::scope(|s| {
             (std::thread::Builder::new().stack_size(256 << 10))
-                .spawn_scoped(s, || driver::between_saves(kept, lowering))
+                .spawn_scoped(s, || {
+                    driver::between_saves(kept, lowering, &Default::default())
+                })
                 .expect("a thread")
                 .join()
                 .expect("no panic");

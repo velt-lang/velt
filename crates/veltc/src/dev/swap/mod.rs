@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
 use crate::dev::handover::reload::{reply_reload, wait_reload, Reloaded};
@@ -15,36 +16,41 @@ use velt_codegen_cl::{DevSession, Reload};
 use super::native::{source_files, Fingerprint};
 use ahead::{Ahead, Changed};
 
-use crate::cli::BuildArgs;
+use crate::cli::DevArgs;
 use crate::commands::{failure_code, report};
 use crate::driver::{self, BuildOptions, Session};
 use velt_vir::vir::Program;
 
 /// For tests: a host with this set crashes when asked to reload, as one whose swap faults
 /// would: `segv` by a write to an inaccessible page once the build is done, anything else by an
-/// abort at once; with `exit` its program ends while it does, and with `stay` the reload never ends.
+/// abort at once; with `exit` its program ends while it does, with `stay` the reload never ends, and with
+/// `panic` the compiler has an internal error, which the program outlives (`velt dev --control --exe`:
+/// each build has one).
 pub const CRASH_ON_RELOAD_ENV: &str = "VELT_DEV_CRASH_ON_RELOAD";
 
 /// Answer reload requests on `channel` on a background thread for the life of the program;
-/// `args` says what to report (`-v`, `--timings`).
+/// `args` says what to report (`-v`, `--timings`, `--control`).
 pub fn serve_reloads(
     channel: Stream,
     opts: BuildOptions,
     mut session: DevSession,
     mut carried: Carried,
-    args: &BuildArgs,
+    args: &DevArgs,
 ) {
     let flags = Report {
-        verbose: args.verbose,
-        details: args.timings,
+        verbose: args.build.verbose,
+        details: args.build.timings,
+        early: !args.control,
     };
     let natives = Fingerprint::of(opts.packages.as_ref());
     let crash = std::env::var(CRASH_ON_RELOAD_ENV).ok();
     let spawned = std::thread::Builder::new()
         .name("velt-dev-reload".into())
         .spawn(move || {
-            carried.prepare();
-            while let Ok(changed) = wait_reload(&channel) {
+            let requests = Requests::of(Arc::new(channel));
+            requests.next();
+            carried.prepare(&requests.waiting);
+            while let Some(changed) = requests.wait() {
                 step(Step::Started);
                 match crash.as_deref() {
                     Some("exit") => super::host::ending(),
@@ -54,6 +60,7 @@ pub fn serve_reloads(
                             std::thread::park();
                         }
                     }
+                    Some("panic") => panic!("ICE: asked for by {CRASH_ON_RELOAD_ENV}"),
                     Some("segv") => FAULT_IN_SWAP.store(true, Ordering::Relaxed),
                     Some(_) => std::process::abort(),
                     None => {}
@@ -76,7 +83,7 @@ pub fn serve_reloads(
                     }
                     break;
                 }
-                if reply_reload(&channel, &reply).is_err() {
+                if reply_reload(&requests.channel, &reply).is_err() {
                     break;
                 }
                 // The new code runs; what the next save's comparison needs is made while the
@@ -85,12 +92,66 @@ pub fn serve_reloads(
                 if let Some((running, _)) = running.filter(|_| carried.ahead.is_none()) {
                     session.keep_running(running);
                 }
-                carried.prepare();
+                requests.next();
+                carried.prepare(&requests.waiting);
             }
         });
     if let Err(e) = spawned {
         // Without the thread the supervisor's reload request fails and it restarts instead.
         crate::style::error(&format!("velt dev: cannot start the reload thread: {e}"));
+    }
+}
+
+/// The reload requests on the channel, read on a thread of their own: so what is made between saves
+/// sees that one came, and gives way.
+struct Requests {
+    channel: Arc<Stream>,
+    /// One was read, and not taken yet.
+    waiting: velt_sema::Waiting,
+    /// Asks for the next to be read. Only once the last is answered: on Windows a read of the channel
+    /// under way holds up a write of it.
+    next: mpsc::Sender<()>,
+    read: mpsc::Receiver<Vec<PathBuf>>,
+}
+
+impl Requests {
+    fn of(channel: Arc<Stream>) -> Requests {
+        let (next, asked) = mpsc::channel::<()>();
+        let (give, read) = mpsc::channel();
+        let waiting = velt_sema::Waiting::default();
+        let (from, seen) = (channel.clone(), waiting.clone());
+        // Without the thread `wait` gives none, and the supervisor restarts instead.
+        let _ = std::thread::Builder::new()
+            .name("velt-dev-requests".into())
+            .spawn(move || {
+                while asked.recv().is_ok() {
+                    let Ok(changed) = wait_reload(&from) else {
+                        return;
+                    };
+                    seen.store(true, Ordering::Relaxed);
+                    if give.send(changed).is_err() {
+                        return;
+                    }
+                }
+            });
+        Requests {
+            channel,
+            waiting,
+            next,
+            read,
+        }
+    }
+
+    /// The last request is answered: the next may be read.
+    fn next(&self) {
+        let _ = self.next.send(());
+    }
+
+    /// The next request; `None` once the supervisor has gone away.
+    fn wait(&self) -> Option<Vec<PathBuf>> {
+        let changed = self.read.recv().ok();
+        self.waiting.store(false, Ordering::Relaxed);
+        changed
     }
 }
 
@@ -127,6 +188,9 @@ struct Report {
     verbose: bool,
     /// `--timings`: each stage's breakdown too.
     details: bool,
+    /// A mistake before the whole check confirms it (`early`). Not to a program (`--control`): it is given
+    /// each build's errors once, and says itself when a newer build takes this one's place.
+    early: bool,
 }
 
 /// What a reload takes from the running version, and leaves for the next one.
@@ -166,9 +230,10 @@ pub struct Carried {
 impl Carried {
     /// What the next reload needs and can be made while nobody waits: after the program started
     /// and after each reload was answered.
-    fn prepare(&mut self) {
+    /// `waiting`: a save came meanwhile.
+    fn prepare(&mut self, waiting: &velt_sema::Waiting) {
         if self.warm {
-            driver::between_saves(self.kept.as_mut(), self.kept_lowering.as_mut());
+            driver::between_saves(self.kept.as_mut(), self.kept_lowering.as_mut(), waiting);
         }
     }
 
@@ -217,6 +282,8 @@ fn cold_session(
     sess.show_details = flags.details;
     sess.verbose = flags.verbose;
     sess.counted_seed = Some(running.clone());
+    // For the next start: the restart of a version that can't be swapped in is one.
+    sess.dev_start = driver::DevStart::Next;
     sess.closures_before = Some(closures.clone());
     sess.keep_check = flags.verbose || warm_enabled();
     sess.keep_lowering = warm_enabled();
@@ -391,7 +458,7 @@ fn attempt(
                     carried.dev_program = unused;
                     return None;
                 }
-                said = early::Said::of(&mut sess);
+                said = (flags.early).then(|| early::Said::of(&mut sess)).flatten();
                 if verbose {
                     whole = sess.warm_refused.take().unwrap_or_default();
                     crate::style::line(format_args!("velt dev: the cold front end: {whole}"));
@@ -497,6 +564,7 @@ fn attempt(
             failure_code(&err);
             return Some(Reloaded::Failed {
                 files: files_read(&sess, opts, carried),
+                diagnostics: super::diagnostics(&sess, &err),
             });
         }
     };

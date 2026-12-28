@@ -50,6 +50,7 @@ fn reload_both(before: &str, after: &str) -> Vec<Reloaded> {
         let flags = super::Report {
             verbose: false,
             details: false,
+            early: true,
         };
         let reloaded = super::reload_with(&mut session, &opts, flags, &mut carried, |_| Ok(()));
         assert!(

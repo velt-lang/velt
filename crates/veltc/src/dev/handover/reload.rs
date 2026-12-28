@@ -6,7 +6,8 @@
 //! - host → supervisor: `swapped <n>\n` (n functions swapped in), `restart <reason>\n` (the
 //!   program must restart to run the new version), `failed\n` (the new version did not build), or
 //!   `overtaken\n` (a newer save came, and nothing was decided of this one: ask again); then one line
-//!   per source file the build read, and an empty line.
+//!   per source file the build read, and an empty line; after `failed` one line more, the diagnostics
+//!   as JSON.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -34,6 +35,8 @@ pub enum Reloaded {
     Failed {
         /// Every source file the build read.
         files: Vec<ReadFile>,
+        /// The diagnostics, as `check --json` lists them.
+        diagnostics: String,
     },
     /// A newer save came while this one was checked, which was given up: the host is as it was, and
     /// is to be asked again.
@@ -62,11 +65,15 @@ pub fn reply_reload(stream: &Stream, reply: &Reloaded) -> io::Result<()> {
         Reloaded::Restart { reason, files } => {
             (format!("restart {}", reason.replace('\n', " ")), files)
         }
-        Reloaded::Failed { files } => ("failed".to_string(), files),
+        Reloaded::Failed { files, .. } => ("failed".to_string(), files),
         Reloaded::Overtaken => ("overtaken".to_string(), &none),
     };
     let mut text = format!("{head}\n");
     super::push_files(&mut text, files);
+    if let Reloaded::Failed { diagnostics, .. } = reply {
+        text.push_str(diagnostics);
+        text.push('\n');
+    }
     (&*stream).write_all(text.as_bytes())
 }
 
@@ -104,7 +111,10 @@ pub fn request_reload(stream: &Stream, changed: &[PathBuf]) -> io::Result<Reload
         return Ok(Reloaded::Restart { reason, files });
     }
     match head.as_str() {
-        "failed" => Ok(Reloaded::Failed { files }),
+        "failed" => Ok(Reloaded::Failed {
+            files,
+            diagnostics: super::read_diagnostics(&mut reader)?.unwrap_or_default(),
+        }),
         "overtaken" => Ok(Reloaded::Overtaken),
         other => Err(io::Error::other(format!("bad reload reply `{other}`"))),
     }
@@ -132,7 +142,7 @@ mod tests {
         ];
         let sent = files.clone();
         let host = std::thread::spawn(move || {
-            let stream = report_build(&name, true, &sent).unwrap().unwrap();
+            let stream = report_build(&name, None, &sent).unwrap().unwrap();
             let replies = [
                 Reloaded::Swapped {
                     functions: 3,
@@ -143,7 +153,10 @@ mod tests {
                     files: vec![],
                 },
                 Reloaded::Overtaken,
-                Reloaded::Failed { files: sent },
+                Reloaded::Failed {
+                    files: sent,
+                    diagnostics: "[2]".into(),
+                },
             ];
             for reply in &replies {
                 assert_eq!(wait_reload(&stream).unwrap(), changed());
@@ -168,7 +181,10 @@ mod tests {
         assert_eq!(request_reload(&s, &changed()).unwrap(), Reloaded::Overtaken);
         assert_eq!(
             request_reload(&s, &changed()).unwrap(),
-            Reloaded::Failed { files }
+            Reloaded::Failed {
+                files,
+                diagnostics: "[2]".into()
+            }
         );
         drop(s);
         host.join().unwrap();

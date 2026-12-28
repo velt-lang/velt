@@ -1085,7 +1085,8 @@ swapped into the running program), `restart <reason>\n` (the program must restar
 new version; nothing was changed), `failed\n` (the build failed; the host printed the
 diagnostics) or `overtaken\n` (a file changed again while the host checked, so it gave the check
 up; the supervisor asks again at once), each followed by one line per source file the build read
-and an empty line. A closed channel means the other side has gone away.
+and an empty line; after `failed` comes one line more, the diagnostics as `check --json` lists them.
+A closed channel means the other side has gone away.
 
 On macOS and Linux `VELT_DEV_SUPERVISOR` gives a host the supervisor's process id. The host takes it
 out of its environment before the program runs, and ends itself, with the program, once that process

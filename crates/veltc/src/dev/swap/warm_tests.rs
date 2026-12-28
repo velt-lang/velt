@@ -21,7 +21,9 @@ mod generators;
 mod lazy_return;
 mod literals;
 mod mistakes;
+mod modes;
 mod plain_tuples;
+mod proxies;
 mod readers;
 mod same_types;
 mod std_modules;
@@ -384,6 +386,7 @@ function twice(n: number): number { return n * 2; }
         let flags = super::Report {
             verbose: true,
             details: false,
+            early: true,
         };
         let reloaded = super::reload_with(&mut session, &opts, flags, &mut carried, |_| Ok(()));
         assert!(

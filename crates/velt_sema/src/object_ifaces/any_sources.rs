@@ -20,7 +20,7 @@ impl Ctx<'_> {
     /// [`Self::note_dyn_object_source`] in the body of `by` (`None`: outside a function).
     pub(crate) fn note_dyn_object_source_in(&mut self, t: TyId, by: Option<DefId>) {
         let app = self.units_stage == Stage::App;
-        if self.units_stage == Stage::Std {
+        if self.makes_unit() {
             self.unit_sums.any_types.entry(t).or_default().note(by);
         }
         let mut todo = vec![t];
