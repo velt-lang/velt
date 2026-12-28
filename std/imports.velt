@@ -510,6 +510,8 @@ export const imports: Imports = {
     js: "./fs/whole/none.velt",
     default: "./fs/whole/posix.velt",
   },
+  /** One read of an open file (std/fs/whole/read_all.velt): a descriptor's, a handle's on Windows. */
+  "#fs-read": { win32: "./fs/whole/read_win32.velt", default: "./fs/whole/read_posix.velt" },
   /**
    * The files `readFile` and `readFileBytes` read on the calling thread rather than the blocking
    * pool: Linux's procfs and cgroup files (std/fs/whole/pseudo_linux.velt), none elsewhere.

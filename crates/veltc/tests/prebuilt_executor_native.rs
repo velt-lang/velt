@@ -543,6 +543,36 @@ fn a_program_with_a_c_callback_links_the_object() {
     );
 }
 
+/// Functions of std the object must have ready. One that starts to throw, or that calls a function it is
+/// given, which may, falls out of the object: every debug program that uses it then compiles it, and all
+/// that it calls, and nothing says so.
+const READY: &[&str] = &[
+    "std/fs/whole/ready::fileText",
+    "std/fs/whole/ready::kernelText",
+    "std/fs/whole/ready::went",
+    "std/fs/whole/pseudo_path::kernelPath",
+];
+
+/// How many plain functions the object has at least: 1,800 when this was set.
+const READY_COUNT: usize = 1700;
+
+/// The object `fill` left in the cache of `dir` has its plain functions ready ([`READY`]).
+fn has_its_entries(dir: &Path) {
+    let manifests = std::fs::read_dir(dir.join("cache/warm/hooks")).unwrap();
+    let texts = manifests.map(|m| std::fs::read_to_string(m.unwrap().path()).unwrap_or_default());
+    let entries = |text: &str| text.matches("velt_obj_").count();
+    let object = texts.max_by_key(|t| entries(t)).unwrap();
+    assert!(
+        entries(&object) >= READY_COUNT,
+        "{} entries",
+        entries(&object)
+    );
+    for name in READY {
+        let symbol = format!("velt_obj_{}", velt_vir::mangle::mangle(name));
+        assert!(object.contains(&symbol), "`{name}` isn't ready");
+    }
+}
+
 /// A build that starts from std's unit calls the objects too, hooks and plain functions alike,
 /// though its std has them all checked: it compiles no more functions than a whole-program build
 /// that calls them, and the program does the same, reports of errors and exit codes included.
@@ -551,6 +581,9 @@ fn a_build_from_std_s_unit_calls_the_objects() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     fill(dir);
+    if SHARES {
+        has_its_entries(dir);
+    }
     let units = dir.join("units");
     let disk = ("VELT_UNITS_DISK", units.to_str().unwrap());
     let made = no_window::command(env!("CARGO_BIN_EXE_velt"))
