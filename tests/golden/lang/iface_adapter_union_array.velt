@@ -1,0 +1,12 @@
+// check: no leaks
+// The array stores both tags and the reader sees them through another generic call.
+function pair<T, U>(a: T, b: U): (T | U)[] {
+  return [a, b];
+}
+
+function printBoth<U>(u: U) {
+  const xs = pair(3, u);
+  for (const x of xs) console.log(typeof x, String(x));
+}
+
+printBoth("ok");
